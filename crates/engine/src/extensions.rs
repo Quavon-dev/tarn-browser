@@ -1094,12 +1094,14 @@ fn open_popout(
     let own = url.absoluteString().zip(base.host()).is_some_and(|(url, host)| own_page(&url.to_string(), &host.to_string()));
     let open =
         POPOUTS.with_borrow(|list| list.iter().filter(|w| w.ivars().popout.borrow().as_ref().is_some_and(|p| std::ptr::eq(&*p.context, context))).count());
+    if !own || open >= MAX_POPOUTS {
+        return None;
+    }
     let app = trusted(context);
-    let allowed = app
+    let may_open = app
         || is_options(context, url)
-            && (clicked || popup_shown(context))
-            && OPTIONS_OPENED.with(|recent| crate::delegates::within_burst(recent, crate::delegates::POPUP_BURST));
-    if !own || open >= MAX_POPOUTS || !allowed {
+            && (clicked || popup_shown(context) && OPTIONS_OPENED.with(|recent| crate::delegates::within_burst(recent, crate::delegates::POPUP_BURST)));
+    if !may_open {
         return None;
     }
     let frame = if app { frame } else { NSRect::new(NSPoint::new(f64::NAN, f64::NAN), NSSize::new(0.0, 0.0)) };
