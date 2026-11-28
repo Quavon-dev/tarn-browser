@@ -61,6 +61,16 @@ impl Browser {
         }
     }
 
+    /// A tab dropped on one side of the page outside a split: the two split there.
+    pub fn drop_beside(&mut self, dragged: TabKey, before: bool) {
+        if let Some(active) = self.model.active
+            && !self.elsewhere.contains(&dragged)
+            && self.splits.join_at(active, dragged, before)
+        {
+            self.activate(dragged);
+        }
+    }
+
     /// A tab dropped on a pane, or on the middle of its row: two panes of one split swap, any
     /// other tab joins.
     pub fn drop_on_pane(&mut self, target: TabKey, dragged: TabKey) {

@@ -137,6 +137,9 @@ pub(crate) fn banner(text: impl Into<SharedString>) -> gpui::Div {
 pub fn render(b: &mut Browser, window: &mut Window, cx: &mut Context<Browser>) -> AnyElement {
     b.settle_motion(window, cx);
     b.settle_split();
+    if b.split_shown.moving() {
+        window.request_animation_frame();
+    }
     b.settle_screen(cx);
     b.show_returned_media(window, cx);
     if b.capture_overlay.as_ref().is_some_and(|o| b.model.active != Some(o.key)) {
@@ -349,12 +352,13 @@ fn page_body(b: &mut Browser, window: &mut Window, blocked: Option<&crate::block
         }
         page_frame().relative().child(overlay).into_any_element()
     } else {
-        page_view(b)
+        page_view(b, reduce, cx)
     }
 }
 
-fn page_view(b: &Browser) -> AnyElement {
+fn page_view(b: &Browser, reduce: bool, cx: &mut Context<Browser>) -> AnyElement {
     let view = b.active_view();
+    let dropping = b.page_drop.filter(|_| b.tab_drag.is_some());
     let preset = b.responsive_preset();
     let slide = b.sidebar_slide().filter(|_| preset.is_none());
     let held = b.sidebar_held.clone();
@@ -366,6 +370,11 @@ fn page_view(b: &Browser) -> AnyElement {
             view.set_alpha(alpha.into());
             let (x, y) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
             let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+            // The drop zone is drawn by GPUI, below the page's native view, so the page steps into the half the drop leaves it.
+            if let Some(before) = dropping {
+                view.set_frame((x + if before { w / 2. } else { 0. }).into(), y.into(), (w / 2.).into(), h.into());
+                return;
+            }
             let fit = preset.map(|preset| devkit::responsive::fit(&preset, w, h));
             let page = fit.as_ref().map_or((x, y, w, h), |fit| (x + fit.x, y + fit.y, fit.width, fit.height));
             let width = held_width(&held, &view, page.2, slide);
@@ -385,7 +394,52 @@ fn page_view(b: &Browser) -> AnyElement {
         |_, _, _, _| {},
     )
     .size_full();
-    page_frame().child(page).into_any_element()
+    let card = page_frame()
+        .relative()
+        .child(page)
+        .children(dropping.map(|before| drop_zone(before, reduce)))
+        .on_drag_move(cx.listener(|b, e: &gpui::DragMoveEvent<crate::sidebar::DraggedTab>, _, cx| {
+            let dragged = e.drag(cx).key;
+            let share = f32::from(e.event.position.x - e.bounds.origin.x) / f32::from(e.bounds.size.width).max(1.);
+            let over = e.bounds.contains(&e.event.position) && !crate::shared::live_elsewhere(dragged, cx);
+            let side = b.splits.drop_side(b.model.active, dragged, share).filter(|_| over);
+            if b.page_drop != side {
+                b.page_drop = side;
+                cx.notify();
+            }
+        }))
+        .on_drop(cx.listener(|b, dragged: &crate::sidebar::DraggedTab, window, cx| {
+            if let Some(before) = b.page_drop.take() {
+                b.drop_beside(dragged.key, before, window, cx);
+            }
+        }));
+    match b.page_share() {
+        Some(share) => crate::split::area().child(crate::split::place(share, card)).into_any_element(),
+        None => card.into_any_element(),
+    }
+}
+
+/// The half of the page a dragged tab would take as a new pane.
+fn drop_zone(before: bool, reduce: bool) -> AnyElement {
+    let label = browser_core::split::side_label(before);
+    let zone = div()
+        .size_full()
+        .rounded(px(Theme::radius_page() - 2.))
+        .bg(Theme::accent_soft())
+        .border_1()
+        .border_color(Theme::accent())
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_end()
+        .gap_1p5()
+        .pb_6()
+        .text_size(px(TEXT_SMALL))
+        .text_color(Theme::accent_text())
+        .child(icon(Icon::Columns, ICON_SMALL, Theme::accent_text()))
+        .child(label);
+    let half = div().absolute().top_0().bottom_0().w(relative(0.5)).p_1p5().map(|d| if before { d.left_0() } else { d.right_0() });
+    half.child(pop_in(zone, label, reduce)).into_any_element()
 }
 
 fn page_frame() -> gpui::Div {

@@ -15,6 +15,13 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
+- Split View moves smoothly: when a split opens, closes, gains or loses a pane, swaps panes or
+  turns between side by side and stacked, the panes glide to their new places and a new pane grows
+  in instead of appearing at once. Dragging a tab from the sidebar onto a page shows
+  which half it will take and splits the page on that side, on macOS, Windows and Linux; on the iPad and Android tablets a tab
+  swiped sideways from the sidebar onto the page does the same. On macOS,
+  Windows and Linux a split's tabs share one row in the sidebar, as on the iPad and Android
+  tablets. Reduce Motion turns the movement off.
 - Tarn uses less memory and battery. When the system runs critically short of memory, temporary
   tabs off screen sleep at once instead of after five minutes; a memory warning keeps the five
   minutes, and in Low Power Mode, Battery Saver or the power saver profile they sleep after ten

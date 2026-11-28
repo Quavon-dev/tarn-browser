@@ -425,6 +425,8 @@ pub struct Browser {
     /// otherwise whether the tab lands below that row rather than above it.
     pub(crate) split_drop: Option<(TabKey, Option<&'static str>, bool)>,
     pub(crate) tab_drag: Option<TabKey>,
+    /// Over the page outside a split, whether a dragged tab would join it on the left.
+    pub(crate) page_drop: Option<bool>,
     adopting: Option<TabKey>,
     /// A private or burner window whose space could not be made: it shows no space while it closes.
     pub(crate) abandoned: bool,
@@ -648,6 +650,7 @@ impl Browser {
             split_shown: Default::default(),
             split_drop: None,
             tab_drag: None,
+            page_drop: None,
             adopting: None,
             abandoned: false,
             ghost: Default::default(),

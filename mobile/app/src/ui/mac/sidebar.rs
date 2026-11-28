@@ -522,7 +522,7 @@ fn tab_row(bar: Bar, key: TabKey, depth: usize) -> View {
         }))
         .child(state_glyph(ui, key, shown))
         .child(when(closable, move || close.clone()));
-    draggable(bar, key, with_menu(bar, Target::Tab(key), row))
+    draggable(bar, key, with_menu(bar, Target::Tab(key), crate::ui::split::swipe_to_page(ui, key, move || bar.renaming.get_untracked() == Some(key), row)))
         .on_mouse_enter(move |_: &MouseEvent| {
             bar.slid.set(None);
             hovered.set(true);
@@ -765,7 +765,7 @@ fn tiles(bar: Bar) -> View {
                     (false, (false, false)) => Theme::hairline(),
                 })
                 .child(tab_icon(ui, key, TILE_ICON, 18.));
-            draggable(bar, key, with_menu(bar, Target::Tab(key), tile))
+            draggable(bar, key, with_menu(bar, Target::Tab(key), crate::ui::split::swipe_to_page(ui, key, || false, tile)))
         },
     ));
     spot(bar, Spot::Tiles, grid)

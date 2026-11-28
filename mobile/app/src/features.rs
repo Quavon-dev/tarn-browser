@@ -178,6 +178,15 @@ impl<D: Platform> Shell<D> {
         }
     }
 
+    /// A tab dropped on one side of the page outside a split: the two split there.
+    pub fn drop_beside(&mut self, dragged: TabKey, before: bool) {
+        if let Some(active) = self.model.active
+            && self.splits.join_at(active, dragged, before)
+        {
+            self.activate(dragged);
+        }
+    }
+
     /// Takes `key` out of its split; a split left with one pane ends.
     pub fn leave_split(&mut self, key: TabKey) {
         if let Some(heir) = self.splits.leave(key).filter(|_| self.model.active == Some(key)) {

@@ -757,6 +757,7 @@ fn tab_row(b: &Browser, t: &Tab, indent: f32, cx: &mut Context<Browser>) -> AnyE
         // The other tabs of a split carry the edge too: in the accent for the split on screen.
         .when(!active && b.splits.contains(key), |d| d.child(edge(if b.in_split(key) { Theme::accent() } else { Theme::faint() })))
         .when(!active, |d| d.hover(|s| s.bg(Theme::hover())))
+        .when(b.tab_drag == Some(key), |d| d.opacity(0.45))
         .when(closable && b.motion.rested.is_some() && b.motion.hovered.is_none(), |d| {
             let this = cx.entity().downgrade();
             d.child(
@@ -966,7 +967,9 @@ fn rows(b: &Browser, group: Option<Id>, show: impl Fn(&Tab) -> bool, near: Optio
     tab_rows(b, &tabs, 0., near, cx)
 }
 
-/// One row per tab, a split's panes one below the other at the place of the first of them. With
+const SPLIT_CHIP_GAP: f32 = 4.;
+
+/// One row per tab, a split's panes side by side at the place of the first of them. With
 /// `near`, which gives the part of the rows worth building from their whole height, the rows
 /// outside it are left out for spacers of their height, except the first and last, the active,
 /// animating, renamed and dragged ones and the keyboard's, so focus and drops still reach them.
@@ -975,7 +978,7 @@ fn tab_rows(b: &Browser, tabs: &[(&Tab, bool)], indent: f32, near: Option<&dyn F
     let entries: Vec<(&Tab, Option<Vec<TabKey>>)> =
         tabs.iter().filter_map(|&(t, leaving)| if leaving { Some((t, None)) } else { Some((t, Some(b.splits.entry(b.model.key(t), &keys)?))) }).collect();
     let gap = Theme::row_gap();
-    let heights: Vec<f32> = entries.iter().map(|(_, panes)| panes.as_ref().map_or(1, Vec::len) as f32 * (Theme::tab_row() + gap) - gap).collect();
+    let heights = vec![Theme::tab_row(); entries.len()];
     let whole = heights.iter().map(|h| h + gap).sum::<f32>() - gap;
     let near = near.map_or(f32::NEG_INFINITY..f32::INFINITY, |near| near(whole));
     let focused = b.motion.keyboard.and_then(|k| entries.iter().position(|(_, panes)| panes.as_ref().is_some_and(|p| p.contains(&k))));
@@ -999,9 +1002,8 @@ fn tab_rows(b: &Browser, tabs: &[(&Tab, bool)], indent: f32, near: Option<&dyn F
                 (t, Some(panes)) if panes.len() == 1 => tab_row(b, t, indent, cx),
                 (_, Some(panes)) => div()
                     .flex()
-                    .flex_col()
-                    .gap(px(gap))
-                    .children(panes.iter().filter_map(|k| b.model.tab(*k)).map(|t| tab_row(b, t, indent, cx)))
+                    .gap(px(SPLIT_CHIP_GAP))
+                    .children(panes.iter().filter_map(|k| b.model.tab(*k)).map(|t| div().flex_1().min_w_0().child(tab_row(b, t, indent, cx))))
                     .into_any_element(),
             },
         })
@@ -1283,7 +1285,8 @@ fn group_card(b: &Browser, ix: usize, g: &Group, cx: &mut Context<Browser>) -> A
         )));
     let toggling = b.motion.toggled_group.is_some_and(|(gid, at)| gid == id && at.elapsed() < FADE);
     let is_active = |t: &Tab| b.model.active == Some(b.model.key(t));
-    let all = b.model.tabs.iter().filter(|t| t.kind == TabKind::Ephemeral && t.group_id == Some(id)).count();
+    let keys: Vec<TabKey> = b.model.tabs.iter().filter(|t| t.kind == TabKind::Ephemeral && t.group_id == Some(id)).map(|t| b.model.key(t)).collect();
+    let all = keys.iter().filter(|k| b.splits.entry(**k, &keys).is_some()).count();
     let active = b.model.tabs.iter().filter(|t| t.group_id == Some(id) && is_active(t)).count();
     let tabs = rows(b, Some(id), |t| !g.collapsed || toggling || is_active(t), None, cx);
     let (from, to) = if g.collapsed { (inner_height(all), inner_height(active)) } else { (inner_height(active), inner_height(all)) };

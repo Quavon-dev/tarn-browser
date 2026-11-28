@@ -21,6 +21,24 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### A new pane grows from its outer edge with its page held back (2026-11-28)
+
+What it does: a pane new to the screen in Split View grows out of the outer edge it lies against,
+and its page stays hidden until the pane is nearly its full size, so the page does not visibly
+reflow through every width.
+Shared API: `browser_core::split::{tween, follows}`; the pane is new when it is missing from the
+move's starting layout.
+Reference: `crates/app/src/split.rs` (`Shown::arriving`, `came`, the alpha in `pane`).
+
+- [x] Windows — same code in `crates/app`
+- [ ] Linux — NSH's layout animation moves the web view frame without a per-frame hook: a view out
+  of sight waits at an empty rect in the corner, so a joining pane grows from there, and the view
+  needs an opacity that rises late in the move (`linux/src/ui.rs` `web_views`,
+  `linux/src/ui/split.rs` `view_rect`)
+- [ ] iOS — a view out of sight sits in the flex flow (`mobile/app/src/ui/mod.rs`, the `None` arm of
+  the pane style), so where a joining pane starts is unchecked; the late fade is missing too
+- [ ] Android — the same
+
 ### Sidebar row windowing (2026-11-28, fb7e0b29)
 
 What it does: with hundreds of loose tabs the sidebar builds only the rows near the visible part of
