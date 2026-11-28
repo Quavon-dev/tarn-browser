@@ -424,6 +424,11 @@ Security and privacy
        and the job never touches the production track.
      - Every upload of an app, nightly or release, carries a build number above all earlier
        uploads of that app, so a nightly never reuses, replaces or blocks a release's number.
+   - **Store environments without approval.** The `ios-store` and `android-store` environments
+     may deploy without a reviewer's approval, so nightly store uploads run on their own. They
+     still accept deployments from `main` only, only `mobile-store.yml` enters them, and every
+     condition of the store publishing and nightly store testing exceptions still holds. Release
+     store uploads then run without approval too.
    - **Local agent control** (threat model S22). Desktop Tarn may expose one local-only IPC
      listener per running data directory for agent control, under all of these conditions:
      - It is off by default, opens only after the user opts in, and accepts connections only from

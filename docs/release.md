@@ -381,8 +381,8 @@ The `ios-store` environment holds base64 `IOS_DISTRIBUTION_P12` and
 Environment variables `ASC_KEY_ID` and `ASC_ISSUER_ID` identify the App Store Connect team API key.
 The configured app is `de.quavon.tarn`, App Store Connect app `6835617312`, Apple team `CFV35FGSHF`.
 The dedicated team API key `Tarn GitHub Releases` uses App Manager rather than Admin. Apple team
-API keys apply to every app on the team and cannot be restricted to Tarn; the approved `ios-store`
-environment and trusted workflow are the boundary around that wider credential.
+API keys apply to every app on the team and cannot be restricted to Tarn; the `ios-store`
+environment, limited to `main`, and the trusted workflow are the boundary around that wider credential.
 
 The job validates an unexpired App Store distribution profile with the exact team and app
 identifier, no debug entitlement and no development/ad-hoc device list. It rejects ZIP traversal,
@@ -524,8 +524,9 @@ Applied by hand in the repository and organisation settings; no workflow changes
       that outside accounts can start (pull requests, issues, comments) runs on anything but
       `ubuntu-24.04`, `macos-15` or `windows-2025`, so a self-hosted label such as `ubuntu-fast` is refused too.
 
-- [ ] `ios-store` and `android-store` environments: only `main` may deploy; require a maintainer's
-      approval and disable administrator bypass. The store workflow checks the same branch and
+- [ ] `ios-store` and `android-store` environments: only `main` may deploy and no reviewer is
+      required (AGENTS.md, store environments without approval), so nightly uploads run on their
+      own and release uploads need no approval either. The store workflow checks the same branch and
       repository before entering a job. Store secrets belong only to the corresponding environment.
 - [ ] Google WIF provider and Play service-account permissions follow "Store submission"; verify the
       repository/owner IDs, subject, branch and workflow identity conditions before granting access.
