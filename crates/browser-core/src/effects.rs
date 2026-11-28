@@ -4,7 +4,7 @@ pub const STILL: f32 = 0.4;
 
 /// Frames per second the shells request while an effect is on screen in the active window.
 pub const FPS: f32 = 24.;
-pub const IDLE: std::time::Duration = std::time::Duration::from_secs(60);
+pub const IDLE: std::time::Duration = std::time::Duration::from_secs(15);
 
 pub fn awake(since_input: std::time::Duration) -> bool {
     since_input < IDLE
@@ -340,7 +340,7 @@ mod tests {
     }
 
     #[test]
-    fn animations_hold_after_a_minute_without_input() {
+    fn animations_hold_after_15_seconds_without_input() {
         assert!(awake(std::time::Duration::ZERO));
         assert!(awake(IDLE - std::time::Duration::from_millis(1)));
         assert!(!awake(IDLE));
