@@ -18,11 +18,17 @@ use url::Url;
 
 use crate::data::Platform;
 
-pub const LIVE_TABS: usize = 6;
 pub const SUGGESTIONS: usize = 6;
+pub const LIVE_TABS_DEFAULT: usize = 1;
 pub const FILTER_SWITCHES: [(&str, &str, bool); 4] =
     [("block_ads", "Ads", true), ("block_trackers", "Trackers", true), ("block_annoyances", "Cookie banners", true), ("block_malware", "Malware", true)];
 pub const BURNER_PREFIX: &str = "burner:";
+
+/// How many tabs stay live; a phone keeps six unless Settings says otherwise, where the desktop clients keep ten.
+pub fn live_tabs(store: &Store) -> usize {
+    use browser_core::settings::{LIVE_TABS, LIVE_TABS_KEY, choice};
+    LIVE_TABS[choice(store, LIVE_TABS_KEY, &LIVE_TABS, LIVE_TABS_DEFAULT)].parse().unwrap_or(6)
+}
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Page {
@@ -171,6 +177,8 @@ pub struct Shell<D: Platform> {
     pub(crate) crashed: HashSet<TabKey>,
     pub hang: engine::lifecycle::Hang<TabKey>,
     back_forward: engine::lifecycle::BackForwardTrim<TabKey>,
+    used: HashMap<TabKey, std::time::Instant>,
+    pub saving_power: bool,
     pub(crate) seq: u64,
     pub themes: crate::themes::Themes,
     pub ext: crate::extensions::Runtime,
@@ -189,7 +197,7 @@ fn downloads_sink() -> Rc<dyn Fn(engine::Event)> {
 impl<D: Platform> Shell<D> {
     pub fn open(dir: &Path) -> Self {
         let core = Core::open(dir, false);
-        let mut model = Model::new(LIVE_TABS);
+        let mut model = Model::new(live_tabs(&core.disk));
         model.reload_spaces(&core);
         let ix = if D::private_process() {
             model.private_space(&core).filter(|&ix| model.spaces.get(ix).is_some_and(|s| s.private)).unwrap_or(usize::MAX)
@@ -243,6 +251,8 @@ impl<D: Platform> Shell<D> {
             crashed: HashSet::new(),
             hang: Default::default(),
             back_forward: Default::default(),
+            used: HashMap::new(),
+            saving_power: false,
             seq: 0,
             themes,
             ext: crate::extensions::Runtime::default(),
@@ -375,7 +385,10 @@ impl<D: Platform> Shell<D> {
         }
         let _span = (self.model.active != Some(key)).then(|| engine::startup::span(engine::startup::TAB_SWITCH));
         let now = std::time::Instant::now();
-        self.visible_tabs().into_iter().for_each(|k| self.back_forward.shown(k, now));
+        for tab in self.visible_tabs() {
+            self.back_forward.shown(tab, now);
+            self.used.insert(tab, now);
+        }
         self.model.active = Some(key);
         if self.external.as_ref().is_some_and(|(k, _)| *k != key) {
             self.external = None;
@@ -618,6 +631,7 @@ impl<D: Platform> Shell<D> {
         self.drop_scripts(key);
         self.extension_tab_gone(key, false);
         self.model.lifecycle.remove(key);
+        self.used.remove(&key);
         self.pages.remove(&key);
         self.loads.remove(&key);
         self.prompts.retain(|p| p.tab != key);
@@ -968,11 +982,17 @@ impl<D: Platform> Shell<D> {
     }
 
     pub fn suggestion_history(&self) -> Vec<HistoryEntry> {
+        if !self.suggesting() {
+            return Vec::new();
+        }
         self.profile_id().and_then(|id| self.store().history(id, 500).ok()).unwrap_or_default()
     }
 
     pub fn suggest_from(&self, history: &[HistoryEntry], typed: &str, value: &str) -> (Vec<HistoryEntry>, Option<suggest::Completion>) {
         let _span = engine::startup::span(engine::startup::PALETTE_QUERY);
+        if !self.suggesting() {
+            return (Vec::new(), None);
+        }
         let (rows, completion) = suggest::edit(typed, value, &self.model.tabs, history, SUGGESTIONS, browser_core::now());
         (rows.into_iter().cloned().collect(), completion)
     }
@@ -1034,6 +1054,43 @@ impl<D: Platform> Shell<D> {
         let shown = self.visible_tabs();
         let live: Vec<(TabKey, bool)> = self.model.lifecycle.live().map(|k| (k, shown.contains(&k))).collect();
         self.back_forward.due(live, now).into_iter().map(|k| Effect::Command(k, "dropBackForwardCache", Value::Null)).collect()
+    }
+
+    /// Applies the tab choices of Settings: tabs beyond the live-tab limit sleep at once, and turning
+    /// sleeping on after Never counts every idle time from now.
+    pub fn set_tab_choice(&mut self, key: &str, name: &str) -> Vec<Effect> {
+        let was_never = browser_core::settings::sleep_after(&self.core.disk).is_none();
+        self.core.disk.set_setting(key, name).ok();
+        let shown = self.visible_tabs();
+        let media = self.player.tab();
+        for key in self.model.lifecycle.set_max_live(live_tabs(&self.core.disk), |k| media == Some(k) || shown.contains(&k)) {
+            self.unmount(key);
+        }
+        let now = std::time::Instant::now();
+        if was_never && browser_core::settings::sleep_after(&self.core.disk).is_some() {
+            self.used.values_mut().for_each(|used| *used = now);
+        }
+        self.sleep_idle_tabs(now, browser_core::settings::Pressure::Normal);
+        Vec::new()
+    }
+
+    /// Puts to sleep the temporary tabs off screen for `settings::max_idle`; pinned tabs, tiles and the tab
+    /// holding the mini-player stay awake.
+    pub fn sleep_idle_tabs(&mut self, now: std::time::Instant, pressure: browser_core::settings::Pressure) -> bool {
+        let max_idle = browser_core::settings::max_idle(browser_core::settings::sleep_after(&self.core.disk), pressure, self.saving_power);
+        let shown = self.visible_tabs();
+        let media = self.player.tab();
+        let live: Vec<TabKey> = self.model.lifecycle.live().collect();
+        let before = live.len();
+        for key in live {
+            let ephemeral = self.model.tab(key).map(|t| t.kind == store::TabKind::Ephemeral);
+            let used = *self.used.entry(key).or_insert(now);
+            if ephemeral == Some(true) && !shown.contains(&key) && media != Some(key) && max_idle.is_some_and(|max| now.saturating_duration_since(used) >= max)
+            {
+                self.unmount(key);
+            }
+        }
+        self.model.lifecycle.live().count() != before
     }
 
     /// Pings the shown page, as `engine::lifecycle::Hang` asks, every `PING_EVERY` while `active`.

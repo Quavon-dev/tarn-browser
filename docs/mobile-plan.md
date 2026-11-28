@@ -528,8 +528,10 @@ off wherever WebView supports the setting (`WebSettingsCompat.setDownloadFavicon
 takes no icon from it. Android implements `readIconLinks` and `fetchIcon` but the shell never sends
 them. The background tab memory budget is a gap: neither iOS nor
 Android lets an app read the memory of the web content or renderer process, and both reclaim it
-themselves under pressure. For the same reason a phone keeps six tabs live (`shell::LIVE_TABS`), not
-the desktop default of ten from `browser_core::settings`, to stay within a phone's memory.
+themselves under pressure. For the same reason a phone keeps six tabs live by default
+(`shell::LIVE_TABS_DEFAULT`), not the desktop default of ten from `browser_core::settings`, to stay within a
+phone's memory; Settings › Tabs chooses three, six, ten or sixteen, and how long a temporary tab off screen
+waits before it sleeps (`Shell::sleep_idle_tabs`, once a minute).
 A live tab off screen for a minute or two drops the pages WebKit keeps for Back on iOS, as on macOS
 (`Shell::drop_back_forward_caches`, `engine::lifecycle::BackForwardTrim`, the `dropBackForwardCache`
 command). Gap: Android's WebView has no call to drop its back/forward cache, so it ignores the command.
@@ -910,8 +912,8 @@ there is no motion yet, no tooltips (touch) and no accent picker (the stored mac
 macOS icon set has no share or ellipsis glyph, so Share uses `arrow-up-right` and Menu uses `sidebar`.
 Permission prompts offer Allow Once, Deny and Always Allow instead of the Mac's Allow and Deny with a Remember
 toggle, which would be a second tap target on a phone; Always Allow is what Remember saves.
-Settings have no Suggestions switch yet, so history rows and the address field's inline completion are
-always on (macOS gates both on Settings › Suggestions); both are computed on the device from local history, as on macOS.
+Settings › Search › Suggestions turns the history rows and the address field's inline completion off, as on macOS;
+both are computed on the device from local history.
 Screenshots: `mobile/ios/evidence/design/` (phone and iPad).
 
 ### Tablet layout: Touch or Mac

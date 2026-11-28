@@ -18,6 +18,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use browser_core::settings::Pressure;
 use browser_core::tabs::TabKey;
 use nsh_core::prelude::*;
 use nsh_core::{LayoutAnimation, LayoutCurve, LayoutTransition};
@@ -692,7 +693,17 @@ pub fn App() -> impl IntoElement {
     };
     follow();
     set_interval(Duration::from_secs(60), follow);
-    set_interval(Duration::from_secs(60), move || ui.run_quietly(|s| s.drop_back_forward_caches(Instant::now())));
+    set_interval(Duration::from_secs(60), move || {
+        let mut slept = false;
+        ui.run_quietly(|s| {
+            let now = Instant::now();
+            slept = s.sleep_idle_tabs(now, Pressure::Normal);
+            s.drop_back_forward_caches(now)
+        });
+        if slept {
+            ui.act_on_screen(|_| Vec::new());
+        }
+    });
     set_interval(engine::lifecycle::PING_EVERY, move || {
         let active = untracked(lifecycle) == nsh_core::platform::Lifecycle::Active;
         ui.run_quietly(|s| s.ping_page(Instant::now(), active));

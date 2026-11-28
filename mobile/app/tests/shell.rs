@@ -20,6 +20,10 @@ fn add_profile<D: Platform>(shell: &mut Shell<D>, name: &str) -> bool {
     shell.save_space(&draft)
 }
 
+fn live_tabs() -> usize {
+    browser_core::settings::LIVE_TABS[tarn_mobile::shell::LIVE_TABS_DEFAULT].parse().unwrap()
+}
+
 fn open() -> (tempfile::TempDir, TestShell) {
     let dir = tempfile::tempdir().unwrap();
     let shell = TestShell::open(dir.path());
@@ -101,7 +105,7 @@ fn a_slept_file_tab_wakes_as_open_file() {
     shell.open_file(&url);
     let file = active(&shell);
     finish(&mut shell, url.as_str(), "page.html");
-    for n in 0..tarn_mobile::shell::LIVE_TABS {
+    for n in 0..live_tabs() {
         shell.new_tab(Some(&format!("https://t{n}.test/")));
     }
     assert!(shell.views().iter().all(|v| v.key != file), "the file tab sleeps");
@@ -238,7 +242,7 @@ fn only_recent_tabs_keep_a_view() {
     for n in 0..10 {
         shell.new_tab(Some(&format!("https://t{n}.test/")));
     }
-    assert_eq!(shell.views().len(), tarn_mobile::shell::LIVE_TABS);
+    assert_eq!(shell.views().len(), live_tabs());
 }
 
 #[test]
@@ -507,7 +511,7 @@ fn an_evicted_tab_loses_its_prompts() {
     let (_dir, mut shell) = open();
     let first = active(&shell);
     shell.event(first, "prompt", &json!({ "id": 1, "kind": "alert", "origin": "https://a.test" }), 1);
-    for n in 0..tarn_mobile::shell::LIVE_TABS {
+    for n in 0..live_tabs() {
         shell.new_tab(Some(&format!("https://t{n}.test/")));
     }
     assert!(shell.prompts.is_empty());
@@ -1001,7 +1005,7 @@ fn split_panes_stay_live_and_a_closed_pane_focuses_its_neighbour() {
     assert_eq!(shell.shown_split().map(|s| s.panes().to_vec()), Some(vec![a, c]));
     assert_eq!(shell.pane_share(a), Some((0., 0., 0.5, 1.)));
     assert_eq!(shell.pane_share(b), None);
-    for _ in 0..tarn_mobile::shell::LIVE_TABS {
+    for _ in 0..live_tabs() {
         shell.new_tab(Some("https://more.example/"));
     }
     shell.activate(c);
@@ -1044,7 +1048,7 @@ fn closing_the_private_space_ends_its_splits_even_when_their_panes_sleep() {
     assert!(shell.splits.contains(a) && a.private);
     let c = shell.new_tab(Some("https://c.example/")).unwrap();
     shell.activate(c);
-    for _ in 0..tarn_mobile::shell::LIVE_TABS {
+    for _ in 0..live_tabs() {
         shell.new_tab(Some("https://more.example/"));
     }
     shell.close_private();
@@ -1112,7 +1116,7 @@ fn waking_a_sleeping_pane_keeps_the_live_panes_views() {
     shell.activate(a);
     shell.split_with(b);
     shell.activate(a);
-    for _ in 1..tarn_mobile::shell::LIVE_TABS {
+    for _ in 1..live_tabs() {
         shell.new_tab(Some("https://more.example/"));
     }
     let before = shell.model.lifecycle.born(a);
@@ -1261,4 +1265,65 @@ fn a_page_started_load_keeps_its_certificate_page_through_the_engines_error_page
     let page = shell.active_page().unwrap();
     assert!(page.cert.is_some() && page.engine_error_page && !page.loading);
     assert_eq!(shell.leave_cert_page(), vec![Effect::Command(key, "back", Value::Null)]);
+}
+
+#[test]
+fn suggestions_stay_empty_while_the_switch_is_off() {
+    let (_dir, mut shell) = open();
+    shell.navigate("https://docs.rs/");
+    finish(&mut shell, "https://docs.rs/", "Docs.rs");
+    shell.navigate("https://example.com/");
+    finish(&mut shell, "https://example.com/", "Example Domain");
+    assert!(!shell.suggestion_history().is_empty());
+    shell.set_setting_on(browser_core::settings::SUGGESTIONS, false);
+    assert!(shell.suggestion_history().is_empty());
+    assert_eq!(shell.suggestions("doc", "docs"), (Vec::new(), None));
+}
+
+#[test]
+fn background_tabs_sleep_by_idle_time_pressure_and_power_saving_but_not_the_shown_or_pinned_tab() {
+    use browser_core::settings::{Pressure, SLEEP_AFTER_KEY};
+    use std::time::{Duration, Instant};
+    let (_dir, mut shell) = open();
+    let first = active(&shell);
+    let pinned = shell.new_tab(Some("https://pinned.test/")).unwrap();
+    shell.toggle_pin(pinned);
+    let idle = shell.new_tab(Some("https://idle.test/")).unwrap();
+    let shown = shell.new_tab(Some("https://shown.test/")).unwrap();
+    let minutes = |n: u64| Instant::now() + Duration::from_secs(n * 60);
+    let live = |shell: &TestShell, key| shell.model.lifecycle.live().any(|k| k == key);
+    shell.set_tab_choice(SLEEP_AFTER_KEY, "10 minutes");
+    assert!(!shell.sleep_idle_tabs(minutes(9), Pressure::Normal));
+    assert!(shell.sleep_idle_tabs(minutes(11), Pressure::Normal));
+    assert!(!live(&shell, first) && !live(&shell, idle), "idle temporary tabs sleep");
+    assert!(live(&shell, pinned) && live(&shell, shown), "a pinned tab and the shown tab stay awake");
+
+    shell.activate(idle);
+    assert!(shell.sleep_idle_tabs(minutes(6), Pressure::Warning), "short of memory, five minutes are enough");
+    assert!(!live(&shell, shown) && live(&shell, idle) && live(&shell, pinned));
+
+    shell.activate(shown);
+    assert!(shell.sleep_idle_tabs(minutes(0), Pressure::Critical), "critically short, every background tab sleeps at once");
+    assert!(!live(&shell, idle) && live(&shell, shown) && live(&shell, pinned));
+
+    shell.activate(idle);
+    shell.set_tab_choice(SLEEP_AFTER_KEY, "2 hours");
+    shell.saving_power = true;
+    assert!(!shell.sleep_idle_tabs(minutes(9), Pressure::Normal));
+    assert!(shell.sleep_idle_tabs(minutes(11), Pressure::Normal), "saving power, ten minutes are enough");
+
+    shell.activate(shown);
+    shell.set_tab_choice(SLEEP_AFTER_KEY, "Never");
+    assert!(!shell.sleep_idle_tabs(minutes(0), Pressure::Critical), "Never stays Never");
+}
+
+#[test]
+fn fewer_awake_tabs_put_the_least_recent_ones_to_sleep_at_once() {
+    let (_dir, mut shell) = open();
+    for n in 0..4 {
+        shell.new_tab(Some(&format!("https://t{n}.test/")));
+    }
+    assert_eq!(shell.views().len(), 5);
+    shell.set_tab_choice(browser_core::settings::LIVE_TABS_KEY, "3");
+    assert_eq!(shell.views().len(), 3);
 }

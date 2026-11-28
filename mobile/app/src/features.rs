@@ -529,6 +529,10 @@ impl<D: Platform> Shell<D> {
         browser_core::settings::search_shortcuts(&self.core.disk)
     }
 
+    pub fn suggesting(&self) -> bool {
+        !self.core.disk.setting(browser_core::settings::SUGGESTIONS).ok().flatten().is_some_and(|v| v == "off")
+    }
+
     pub fn setting_on(&self, key: &str) -> bool {
         self.core.disk.setting(key).ok().flatten().is_some_and(|v| v == "on")
     }

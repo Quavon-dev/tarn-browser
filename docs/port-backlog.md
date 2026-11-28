@@ -463,8 +463,8 @@ macOS reference: `crates/app/src/settings.rs` (`tabs`, `search`), `crates/app/sr
 
 - [x] Windows — same code in `crates/app`
 - [x] Linux — `linux/src/ui/settings.rs` (Tabs, Search › Suggestions), `linux/src/memory.rs`
-- [ ] iOS — `mobile/app` keeps a fixed `LIVE_TABS` of 6 and always suggests; the Settings sheet needs both choices and the switch
-- [ ] Android — same as iOS
+- [x] iOS — `mobile/app`: Settings › Tabs and Settings › Search › Suggestions, `Shell::{set_tab_choice, sleep_idle_tabs}`; a phone keeps six tabs live by default, and the memory budget is a documented gap (`docs/mobile-plan.md`)
+- [x] Android — same code in `mobile/app`
 
 ### Save Page as PDF and Print… in the share menu (2026-11-17)
 
