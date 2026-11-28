@@ -18,6 +18,7 @@ use gpui::{
 use store::{Bookmark, Download, HistoryEntry, Id, Snapshot, Tab};
 use ui::controls::{button, caption, empty, icon_button, key_hint, surface, tooltip};
 use ui::icon::{ICON_SMALL, Icon, icon};
+use ui::motion::hover_fill;
 use ui::motion::{EXIT, POP, SETTLE, animate, animate_linear, arrive};
 use ui::text::OneLine;
 use ui::text::bounded_title;
@@ -505,7 +506,8 @@ impl LibraryWindow {
             .rounded(px(Theme::radius_row()))
             .cursor_pointer()
             .font_weight(FontWeight::SEMIBOLD)
-            .hover(|s| s.bg(Theme::hover()))
+            .relative()
+            .child(hover_fill(Theme::radius_row()))
             .child(icon(Icon::ChevronLeft, 14., Theme::muted()))
             .child(div().flex_1().one_line(SharedString::from(title)))
             .children(tally.map(|n| div().flex_none().px_1().text_size(px(TEXT_SMALL)).font_weight(FontWeight::NORMAL).text_color(Theme::muted()).child(n)))
@@ -614,7 +616,7 @@ impl LibraryWindow {
             .rounded(px(Theme::radius_row()))
             .cursor_pointer()
             .when(selected, |d| d.bg(Theme::selected()))
-            .when(!selected, |d| d.hover(|s| s.bg(Theme::hover())))
+            .when(!selected, |d| d.relative().child(hover_fill(Theme::radius_row())))
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                 let next = if *hovered { Some(ix) } else { this.hovered.filter(|h| *h != ix) };
                 if next != this.hovered {

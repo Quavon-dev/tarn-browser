@@ -39,6 +39,48 @@ Reference: `crates/app/src/split.rs` (`Shown::arriving`, `came`, the alpha in `p
   the pane style), so where a joining pane starts is unchecked; the late fade is missing too
 - [ ] Android — the same
 
+### Custom space colour (2026-11-28)
+
+What it does: the New Space and Edit Space card offers a Custom swatch after the palette; picking it
+shows a field for a hex colour such as `#3a7bd5`, saved as the space's colour.
+Shared API: `browser_core::space_card::custom_color` (parses what the user typed),
+`browser_core::space_card::color_rgb` (resolves a stored name or `#rrggbb`; both `Theme::profile_color`
+use it, so every client already draws a custom colour).
+Reference: `crates/app/src/spaces.rs` (`SpaceCard::color`, `CUSTOM`, `Field::Custom`).
+
+- [x] Windows — same code in `crates/app`
+- [ ] Linux — the space cards in `linux/src/ui/library.rs` (`swatches`, `new_space_panel`, `space_panel`) need the swatch and a hex field
+- [ ] iOS, Android — the space sheet in `mobile/app/src/ui/sheets.rs` needs the swatch and a hex field
+
+### Toolbar in the sidebar and auto-hide on tablets (2026-11-28)
+
+What it does: Settings › Appearance › Design › Design puts Back, Forward, Reload and the address
+field at the top of the sidebar (Sidebar), in a bar above the page (Classic) or in a slimmer bar
+(Compact), and Hide sidebar automatically slides the hidden sidebar in at the window's edge.
+Shared API: `browser_core::prefs::{SIDEBAR_TOOLBAR, COMPACT_TOOLBAR}`.
+Reference: `crates/app/src/sidebar.rs` (`content`), `crates/app/src/toolbar.rs` (`sidebar_address`,
+`history`), `linux/src/ui/chrome.rs`.
+
+- [x] Windows — same code in `crates/app`
+- [x] Linux
+- [ ] iOS, Android — the tablet Mac layout keeps the address in the toolbar and offers no Design
+  choice: the sidebar header needs room for Split View, Share and the extensions the toolbar holds,
+  and the address field must raise the on-screen keyboard under a field at the top; the Mac layout
+  also has no automatic hiding of the sidebar yet
+
+### Tab previews setting (2026-11-28)
+
+What it does: resting the pointer on a tab shows a snapshot of its page without holding Alt (not
+for private-space tabs), and Settings › Appearance › Design › Tab previews picks Page, Title or Off.
+Shared API: `browser_core::prefs::{HOVER_CARDS, PAGE_PREVIEWS}`.
+Reference: `crates/app/src/hover_card.rs` (`schedule_hover_card`, `request_shot`), `crates/app/src/settings.rs`.
+
+- [x] Windows — same code in `crates/app`
+- [x] Linux
+- [ ] iOS, Android — the Mac layout shows no tab hover card yet, though a trackpad or mouse hovers
+  rows there (`on_mouse_enter` in `mobile/app/src/ui/mac/sidebar.rs`); a finger has no hover, so the
+  Touch layout and phones need none
+
 ### Sidebar row windowing (2026-11-28, fb7e0b29)
 
 What it does: with hundreds of loose tabs the sidebar builds only the rows near the visible part of
@@ -164,7 +206,7 @@ Reference: `crates/app/src/browser/views.rs` (`activate`) and the `find_after_lo
 
 ### See-through window for the Glass design (2026-11-25)
 
-What it does: with Settings › Appearance › Design on Glass, the window lets the desktop show
+What it does: with Settings › Appearance › Design › Window on Glass, the window lets the desktop show
 through behind the sidebar and toolbar, as far as text stays readable.
 Shared API: `browser_core::theme_library::look` with the `Backing` the window can have.
 Reference: `crates/app/src/themes.rs` (`window_background`), `linux/src/browser/themes.rs`.
@@ -573,7 +615,7 @@ macOS reference: `crates/app/src/sidebar.rs` (`chosen_icon`, `icon_picker`, `gro
 
 ### Clean Up (2026-11-16, reworked 2026-11-17)
 
-What it does: the Clean Up button in the New Tab row sorts the space's loose tabs into tab groups by what each page
+What it does: Tidy, on the rule above the loose tabs, sorts the space's loose tabs into tab groups by what each page
 is (on this device: a known site decides, else host labels, path and title words), into the user's own
 group when that group already holds two or more tabs of the same host and no other group does,
 orders category groups and keeps tabs of one host together; Undo Sort in its toast puts the layout
@@ -582,10 +624,10 @@ Shared API: `browser_core::cleanup::{plan, apply, undo, category}`. `apply` and 
 `Store::apply_layout` transaction; `plan` and `category` take no `Store`. Archiving goes through
 `Model::archive_unused`.
 macOS reference: `crates/app/src/browser/context.rs` (`clean_up_tabs`, `undo_sort`), `crates/app/src/toast.rs`
-(`Action::UndoSort`), `crates/app/src/sidebar.rs` (`ephemeral`).
+(`Action::UndoSort`), `crates/app/src/sidebar.rs` (`tidy`).
 
 - [x] Windows — same code in `crates/app`
-- [x] Linux — `linux/src/ui.rs` (`new_tab_row`), `linux/src/ui/groups.rs` (group card and panel), `linux/src/browser/groups.rs` (`clean_up_tabs`, `undo_sort`, `ToastAction::UndoSort`), Settings › Tabs in `linux/src/ui/settings.rs`
+- [x] Linux — `linux/src/ui/chrome.rs` (`tidy`), `linux/src/ui/groups.rs` (group card and panel), `linux/src/browser/groups.rs` (`clean_up_tabs`, `undo_sort`, `ToastAction::UndoSort`), Settings › Tabs in `linux/src/ui/settings.rs`
 - [ ] iOS — the tablet Mac layout sorts by category with Undo Sort in its toast
   (`mobile/app/src/ui/mac/sidebar.rs`, `browser_core::sidebar::{clean_up, undo_sort}`); archiving unused tabs and the
   phone and Touch layouts are still missing

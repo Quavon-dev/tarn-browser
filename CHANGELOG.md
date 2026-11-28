@@ -8,6 +8,29 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- A space can take a colour of its own: the space card's Custom swatch takes a hex value such as `#3a7bd5` on macOS and Windows; every client shows it.
+- The toolbar can sit in the sidebar, and does by default: Back, Forward, Reload and the address
+  field move above the tabs, and the page gets the window's full height. Under the tiles, Chats
+  lists the profile's four latest assistant chats with their time (shown only while the profile's
+  AI is on, never in a private space); the pen starts a new one, and Settings › Appearance ›
+  Design › Chats, View › Chats in Sidebar, the command bar or right-clicking Chats hides them. A
+  rule with Tidy sorts loose tabs into groups (right-click for the other ways to organise). Loose
+  tabs come before the groups, which show as cards; a closed group takes its colour and shows its
+  first sites and how many tabs it holds. Pinned folders show as the same cards, closed ones with
+  their sites and count, an empty one with a place to drop tabs; as cards, pinned tabs leave out
+  the pin. A tab of the space you are in that retitled itself while you looked elsewhere, such as
+  an inbox count, shows a dot until you open it; this is kept in memory only. The tab whose media
+  the mini-player follows shows a speaker, a muted tab a crossed-out one, and sleeping tabs keep
+  their colour. At the bottom, a card says when an agent controls the window or needs you, and on
+  Windows when an update waits for Restart; downloads, the space switcher (which lists your
+  spaces) and your profile's menu (Settings, Library, profiles) sit along the bottom edge, and
+  their menus open upwards. With tabs on top or the sidebar hidden the toolbar comes back as
+  Compact. Settings › Appearance › Design › Design, View › Toolbar in Sidebar or the command bar switch
+  back to Classic or Compact. On macOS, Windows and Linux (Linux has no View menu). The Mac layout
+  on iPad and Android tablets gets the same sidebar (Chats, Tidy, cards, the dot, the speaker,
+  sleeping tabs in colour, and downloads, the space switcher and the profile menu along the bottom
+  edge), while Back, Forward, Reload and the address field stay in the toolbar above the page; the
+  command bar's Chats in Sidebar hides Chats there too.
 - On iPhone, iPad and Android, Settings › Tabs chooses how many tabs stay awake and how long a
   temporary tab off screen waits before it sleeps, and Settings › Search can turn suggestions off,
   as on the desktop. Phones and tablets now sleep background tabs after 30 minutes by default;
@@ -17,11 +40,33 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 - Split View moves smoothly: when a split opens, closes, gains or loses a pane, swaps panes or
   turns between side by side and stacked, the panes glide to their new places and a new pane grows
-  in instead of appearing at once. Dragging a tab from the sidebar onto a page shows
-  which half it will take and splits the page on that side, on macOS, Windows and Linux; on the iPad and Android tablets a tab
-  swiped sideways from the sidebar onto the page does the same. On macOS,
-  Windows and Linux a split's tabs share one row in the sidebar, as on the iPad and Android
-  tablets. Reduce Motion turns the movement off.
+  in instead of appearing at once. Dragging a tab from the sidebar onto a page shows which half it
+  will take and splits the page on that side, on macOS, Windows and Linux; on the iPad and Android
+  tablets a tab swiped sideways from the sidebar onto the page does the same. On macOS, Windows and
+  Linux a split's tabs share one row in the sidebar, as on the iPad and Android tablets. Reduce
+  Motion turns the movement off.
+- Changes of state move instead of snapping: buttons, rows, tiles and segments fade their hover and press fills in and out, switches slide, a selection blends from one item to the next, a folder's chevron turns back from wherever it is when clicked again, and a closing group blends into its colour, on every client. Tabs open out and fold shut; on macOS and Windows the active tab's highlight grows and shrinks, elsewhere it fades. Reduce Motion turns all of it off.
+- Resting the pointer on a tab shows a snapshot of its page above its title when the tab is awake,
+  without holding ⌥; the title takes one line and the card no longer cuts off the lines under it.
+  Settings › Appearance › Design › Tab previews picks Page, Title or Off. Snapshots stay on the
+  computer and are dropped when the pointer leaves. A tab in a private space shows its snapshot
+  only while ⌥ (Alt on Linux) is held. Chromium tabs on macOS show the title card. On macOS,
+  Windows and Linux.
+- Settings › Appearance › Design gathers every layout option in one place. Its first choice, also
+  called Design, puts Back, Forward and the address field at the top of the sidebar (Sidebar), in
+  a bar above the page (Classic) or in a slimmer bar (Compact); the sidebar itself looks the same
+  with all three. Beside it: tabs in the sidebar or on top, the window Solid or Glass, Corners
+  (Square, Theme, Round, Rounder, now in Solid too, where Theme keeps the theme's own until you pick
+  others), large pinned-site tiles or a compact row, groups and folders as cards or with the classic
+  coloured badges, Chats, the dot on changed tabs, dimmed sleeping tabs, tab previews, compact
+  density and hiding the sidebar automatically. On macOS, Windows and Linux, and the sidebar
+  options in the Mac layout on iPad and Android tablets.
+- The assistant opens as a card beside the page, drawn like the sidebar in every theme and in
+  Glass: a slimmer header with Saved Chats, New Chat and Close, a rounder question field that holds
+  the model picker and a round Send (Stop while it answers) button, and a quieter note on what Send
+  carries. On macOS, Windows and Linux, and beside the page in the Mac layout on iPad and Android
+  tablets; the question field with the model picker and the round Send also in the assistant sheet
+  on iPhone and Android phones.
 - Tarn uses less memory and battery. When the system runs critically short of memory, temporary
   tabs off screen sleep at once instead of after five minutes; a memory warning keeps the five
   minutes, and in Low Power Mode, Battery Saver or the power saver profile they sleep after ten
@@ -40,6 +85,11 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- Tarn no longer quits on start on macOS and Windows when a sidebar tab group was left closed.
+- On macOS the toolbar's buttons line up with the window's traffic lights, and in full screen the toolbar and sidebar no longer keep an empty gap where the hidden traffic lights would be.
+- The space card's colour picker shows which colour is chosen again; "no colour" no longer turns into a dark disc that hides its check.
+- An empty space's sidebar shows a short hint under New tab instead of a lone divider and Tidy.
+- With tabs on top on macOS and Windows, titles end in an ellipsis instead of a cut letter, keep a readable width, and use the room of the close button until the pointer rests on the tab.
 - A web page stuck in a loop no longer keeps a processor core busy after its tab is closed or put
   to sleep: in WebKit tabs on macOS Tarn ends its process after ten seconds. Chromium tabs,
   Windows, Linux, iPhone, iPad and Android are not covered.

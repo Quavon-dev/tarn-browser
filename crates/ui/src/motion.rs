@@ -1,7 +1,13 @@
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use gpui::{Animation, AnimationExt, AnyElement, ElementId, IntoElement, Styled, px};
+pub use browser_core::motion::{GROW, HOVER_IN, HOVER_OUT, SLIDE_TO, Tween, bounce, spring};
+use gpui::{
+    Animation, AnimationExt, AnyElement, App, Bounds, DispatchPhase, Element, ElementId, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId,
+    IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Rgba, Styled, Window, div, px,
+};
 
 pub const POP: Duration = Duration::from_millis(160);
 pub const FADE: Duration = Duration::from_millis(130);
@@ -26,19 +32,6 @@ pub fn set_reduced(reduce: bool) {
 
 pub fn reduced() -> bool {
     REDUCE.load(Ordering::Relaxed)
-}
-
-/// A critically damped spring, rescaled so it ends exactly at 1.
-pub fn spring(t: f32) -> f32 {
-    let curve = |t: f32| 1. - (1. + 9. * t) * (-9. * t).exp();
-    (curve(t) / curve(1.)).clamp(0., 1.)
-}
-
-pub fn bounce(t: f32) -> f32 {
-    let (zeta, omega) = (0.62_f32, 11.5_f32);
-    let damped = omega * (1. - zeta * zeta).sqrt();
-    let curve = |t: f32| 1. - (-zeta * omega * t).exp() * ((damped * t).cos() + zeta * omega / damped * (damped * t).sin());
-    if t >= 1. { 1. } else { curve(t) / curve(1.) }
 }
 
 /// Runs `step` from 0 to 1 on the spring when the element first appears.
@@ -121,29 +114,241 @@ pub fn fade_in<E: Styled + IntoElement + 'static>(element: E, id: impl Into<Elem
     animate(element, id, FADE, reduce, |e, t| e.opacity(t))
 }
 
+/// How long `step` takes to carry `element` to a new `target`; reduced motion jumps.
+fn length(duration: Duration) -> Duration {
+    if reduced() { Duration::ZERO } else { duration }
+}
+
+/// Builds `element` with a value heading for `target`: when `target` changes, the value moves on
+/// from wherever it is, so a change that arrives midway turns round instead of jumping.
+pub fn transition<E: IntoElement + 'static>(
+    id: impl Into<ElementId>,
+    target: f32,
+    duration: Duration,
+    element: E,
+    step: impl Fn(E, f32) -> E + 'static,
+) -> Transition<E> {
+    Transition { id: id.into(), target, duration, element: Some(element), step: Box::new(step) }
+}
+
+pub struct Transition<E> {
+    id: ElementId,
+    target: f32,
+    duration: Duration,
+    element: Option<E>,
+    step: Box<dyn Fn(E, f32) -> E>,
+}
+
+impl<E: IntoElement + 'static> IntoElement for Transition<E> {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl<E: IntoElement + 'static> Element for Transition<E> {
+    type RequestLayoutState = AnyElement;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        Some(self.id.clone())
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(&mut self, id: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, AnyElement) {
+        let now = Instant::now();
+        let (target, duration) = (self.target, length(self.duration));
+        let (value, moving) = window.with_element_state(id.expect("a transition has an id"), |tween: Option<Tween>, _| {
+            let mut tween = tween.unwrap_or_else(|| Tween::at(target, now));
+            tween.retarget(target, duration, now);
+            ((tween.value(now), !tween.settled(now)), tween)
+        });
+        if moving {
+            window.request_animation_frame();
+        }
+        let element = self.element.take().expect("laid out once");
+        let mut element = (self.step)(element, value).into_any_element();
+        (element.request_layout(window, cx), element)
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        element: &mut AnyElement,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        element.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        element: &mut AnyElement,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        element.paint(window, cx);
+    }
+}
+
+/// A fill behind its parent's content that fades in while `on` and out when it turns off, from
+/// wherever it is: a selection or active state that blends instead of snapping. The parent needs
+/// an id and `relative()`.
+pub fn state_fill(on: bool, color: Rgba, radius: f32) -> Transition<gpui::Div> {
+    transition("state-fill", on as u8 as f32, SLIDE_TO, div().absolute().inset_0().rounded(px(radius)).bg(color), |d, t| d.opacity(t))
+}
+
+/// A fill over its parent that fades in while the pointer rests on it and deepens while it is
+/// pressed, and fades back out from wherever it got to. The parent needs an id and `relative()`;
+/// it keeps its own click handling, since the fill takes no clicks.
+pub fn hover_fill(radius: f32) -> HoverFill {
+    hover_fill_with(radius, crate::theme::Theme::hover(), crate::theme::Theme::pressed())
+}
+
+pub fn hover_fill_with(radius: f32, hover: Rgba, pressed: Rgba) -> HoverFill {
+    HoverFill { radius, hover, pressed }
+}
+
+pub struct HoverFill {
+    radius: f32,
+    hover: Rgba,
+    pressed: Rgba,
+}
+
+#[derive(Clone)]
+pub struct Pointer {
+    hover: Tween,
+    press: Tween,
+    hovered: Rc<Cell<bool>>,
+    pressed: Rc<Cell<bool>>,
+}
+
+impl IntoElement for HoverFill {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+/// `to` laid over `from` at `t`, 0 to 1.
+pub fn mix(from: Rgba, to: Rgba, t: f32) -> Rgba {
+    let at = |a: f32, b: f32| a + (b - a) * t;
+    Rgba { r: at(from.r, to.r), g: at(from.g, to.g), b: at(from.b, to.b), a: at(from.a, to.a) }
+}
+
+impl Element for HoverFill {
+    type RequestLayoutState = (AnyElement, Pointer);
+    type PrepaintState = Hitbox;
+
+    fn id(&self) -> Option<ElementId> {
+        Some("hover-fill".into())
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let now = Instant::now();
+        let pointer = window.with_element_state(id.expect("a hover fill has an id"), |pointer: Option<Pointer>, _| {
+            let mut p =
+                pointer.unwrap_or_else(|| Pointer { hover: Tween::at(0., now), press: Tween::at(0., now), hovered: Rc::default(), pressed: Rc::default() });
+            let hovered = p.hovered.get();
+            p.hover.retarget(hovered as u8 as f32, length(if hovered { HOVER_IN } else { HOVER_OUT }), now);
+            let pressed = p.pressed.get() && hovered;
+            p.press.retarget(pressed as u8 as f32, length(if pressed { Duration::from_millis(40) } else { HOVER_IN }), now);
+            (p.clone(), p)
+        });
+        if !pointer.hover.settled(now) || !pointer.press.settled(now) {
+            window.request_animation_frame();
+        }
+        let clear = Rgba { a: 0., ..self.hover };
+        let color = mix(mix(clear, self.hover, pointer.hover.value(now)), self.pressed, pointer.press.value(now));
+        let mut fill = div().absolute().inset_0().rounded(px(self.radius)).bg(color).into_any_element();
+        (fill.request_layout(window, cx), (fill, pointer))
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        (fill, _): &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Hitbox {
+        fill.prepaint(window, cx);
+        window.insert_hitbox(bounds, HitboxBehavior::Normal)
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        (fill, pointer): &mut Self::RequestLayoutState,
+        hitbox: &mut Hitbox,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        fill.paint(window, cx);
+        let (hovered, pressed) = (pointer.hovered.clone(), pointer.pressed.clone());
+        // A row that moved under a resting pointer counts as hovered without a move event.
+        if hitbox.is_hovered(window) != hovered.get() {
+            hovered.set(!hovered.get());
+            // `refresh` does nothing while painting; the next frame picks the change up.
+            window.request_animation_frame();
+        }
+        let hit = hitbox.clone();
+        window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, _| {
+            if phase == DispatchPhase::Bubble && hit.is_hovered(window) != hovered.get() {
+                hovered.set(!hovered.get());
+                window.refresh();
+            }
+        });
+        let left = pointer.hovered.clone();
+        window.on_mouse_event(move |_: &MouseExitEvent, _, window, _| {
+            if left.replace(false) {
+                window.refresh();
+            }
+        });
+        let (hit, down) = (hitbox.clone(), pressed.clone());
+        window.on_mouse_event(move |e: &MouseDownEvent, phase, window, _| {
+            if phase == DispatchPhase::Bubble && e.button == MouseButton::Left && hit.is_hovered(window) {
+                down.set(true);
+                window.refresh();
+            }
+        });
+        window.on_mouse_event(move |_: &MouseUpEvent, phase, window, _| {
+            if phase == DispatchPhase::Capture && pressed.replace(false) {
+                window.refresh();
+            }
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::{Duration, Instant};
 
-    use super::{bounce, phase, progress, spring};
-
-    #[test]
-    fn spring_runs_from_zero_to_one_without_overshoot() {
-        assert_eq!(spring(0.), 0.);
-        assert_eq!(spring(1.), 1.);
-        let samples: Vec<f32> = (0..=20).map(|i| spring(i as f32 / 20.)).collect();
-        assert!(samples.windows(2).all(|w| w[0] <= w[1]));
-        assert!(spring(0.5) > 0.9, "settles early like an ease-out");
-    }
-
-    #[test]
-    fn bounce_overshoots_a_little_then_settles_at_one() {
-        assert_eq!(bounce(0.), 0.);
-        assert_eq!(bounce(1.), 1.);
-        let peak = (0..=100).map(|i| bounce(i as f32 / 100.)).fold(0., f32::max);
-        assert!((1.03..1.12).contains(&peak), "{peak}");
-        assert!((bounce(0.97) - 1.).abs() < 0.01, "settled by the end");
-    }
+    use super::{phase, progress};
 
     #[test]
     fn a_pop_up_swings_less_than_its_window_inset() {

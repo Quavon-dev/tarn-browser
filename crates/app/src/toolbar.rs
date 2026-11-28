@@ -7,6 +7,7 @@ use std::time::Duration;
 use store::WebEngine;
 use ui::controls::{icon_button, icon_frame, shown_on_hover, spinner, tab_stop, tooltip};
 use ui::icon::{ICON, Icon, icon};
+use ui::motion::{hover_fill, hover_fill_with};
 use ui::text::bounded_title;
 use ui::theme::{SYSTEM_FONT, Secure, TEXT, TEXT_SMALL, TOOLBAR_HEIGHT, TRAFFIC_LIGHT_INSET, Theme};
 use url::Url;
@@ -25,9 +26,31 @@ pub fn shield_badge(level: ShieldLevel) -> &'static str {
 }
 
 pub fn render(b: &Browser, cx: &mut Context<Browser>) -> AnyElement {
-    let inset = (TRAFFIC_LIGHT_INSET - (b.sidebar_width + SIDEBAR_MARGIN) * b.sidebar_shown()).max(8.);
-    let bar = if b.pref(Pref::CompactToolbar) { render_compact(b, cx).pl(px(inset)) } else { render_classic(b, inset, cx).pl_2() };
-    bar.h(px(TOOLBAR_HEIGHT))
+    let folded = if b.sidebar_chrome() { b.sidebar_shown() } else { 0. };
+    let lights = if b.lights_hidden() { 0. } else { TRAFFIC_LIGHT_INSET };
+    let inset = (lights - (b.sidebar_width + SIDEBAR_MARGIN) * b.sidebar_shown()).max(8.);
+    // The strip the folded toolbar leaves, which it shrinks towards so the page does not jump.
+    let strip = if b.devtools_on() {
+        TOOLBAR_HEIGHT
+    } else if cfg!(windows) {
+        CAPTION
+    } else {
+        SIDEBAR_MARGIN
+    };
+    let (bar, height) = if folded >= 1. {
+        (div().justify_end().gap_2().when(b.devtools_on(), |d| d.child(devtools(b, cx))).children(app_menu_button(b, cx)), strip)
+    } else if b.pref(Pref::CompactToolbar) || b.pref(Pref::SidebarToolbar) {
+        (render_compact(b, cx).pl(px(inset)), strip + (TOOLBAR_HEIGHT - strip) * (1. - folded))
+    } else {
+        (render_classic(b, inset, cx).pl_2(), TOOLBAR_HEIGHT)
+    };
+    bar.h(px(height))
+        // Level with the traffic lights, which macOS centres lower than the bar's middle, as the sidebar header is.
+        .when(b.traffic_lights() && height > SIDEBAR_MARGIN, |d| {
+            let open = if strip < TOOLBAR_HEIGHT { (height - strip) / (TOOLBAR_HEIGHT - strip) } else { 1. };
+            d.pt(px(SIDEBAR_MARGIN * open))
+        })
+        .when(folded > 0. && folded < 1., |d| d.overflow_hidden().opacity(1. - folded))
         .flex_none()
         .pr_2()
         .flex()
@@ -42,6 +65,26 @@ pub fn render(b: &Browser, cx: &mut Context<Browser>) -> AnyElement {
         .window_control_area(gpui::WindowControlArea::Drag)
         .children(ui::controls::window_controls())
         .into_any_element()
+}
+
+/// The strip Windows keeps above the page for its window buttons while the sidebar holds the toolbar.
+const CAPTION: f32 = 32.;
+
+impl Browser {
+    /// Whether the sidebar holds the navigation buttons and the address field.
+    pub(crate) fn sidebar_chrome(&self) -> bool {
+        self.pref(Pref::SidebarToolbar) && self.tab_placement == browser_core::layout::TabPlacement::Side
+    }
+
+    /// Whether macOS draws its traffic lights over the window's top left: not in full screen.
+    pub(crate) fn traffic_lights(&self) -> bool {
+        cfg!(target_os = "macos") && !self.fullscreen
+    }
+
+    /// Full screen on macOS, where the space kept for the traffic lights would sit empty.
+    pub(crate) fn lights_hidden(&self) -> bool {
+        cfg!(target_os = "macos") && self.fullscreen
+    }
 }
 
 /// The shortest time the reload arrow spins after Reload, so a page served from cache still shows it.
@@ -89,19 +132,24 @@ fn private_mark(b: &Browser) -> Option<impl IntoElement> {
 }
 
 fn navigation(b: &Browser, page: &PageState, cx: &mut Context<Browser>) -> Div {
-    let reload = tab_stop(reload_button(b, page, cx));
-    let sidebar = if b.sidebar_open { "Hide Sidebar" } else { "Show Sidebar" };
+    div().occlude().flex().flex_none().items_center().gap(px(2.)).child(sidebar_toggle(b, cx)).child(history(b, page, cx)).children(private_mark(b))
+}
+
+pub(crate) fn sidebar_toggle(b: &Browser, cx: &mut Context<Browser>) -> Stateful<Div> {
+    let tip = if b.sidebar_open { "Hide Sidebar" } else { "Show Sidebar" };
+    tab_stop(icon_button("toggle-sidebar", Icon::Sidebar, true))
+        .tooltip(crate::shortcuts::tip(tip, &crate::ToggleSidebar))
+        .on_click(cx.listener(|b, _, _, cx| b.toggle_sidebar(cx)))
+}
+
+/// Back, Forward and Reload.
+pub(crate) fn history(b: &Browser, page: &PageState, cx: &mut Context<Browser>) -> Div {
     div()
         .occlude()
         .flex()
         .flex_none()
         .items_center()
         .gap(px(2.))
-        .child(
-            tab_stop(icon_button("toggle-sidebar", Icon::Sidebar, true))
-                .tooltip(crate::shortcuts::tip(sidebar, &crate::ToggleSidebar))
-                .on_click(cx.listener(|b, _, _, cx| b.toggle_sidebar(cx))),
-        )
         .child(
             icon_button("back", Icon::Back, page.can_back)
                 .when(page.can_back, tab_stop)
@@ -114,9 +162,56 @@ fn navigation(b: &Browser, page: &PageState, cx: &mut Context<Browser>) -> Div {
                 .tooltip(crate::shortcuts::tip("Forward", &crate::Forward))
                 .on_click(cx.listener(|b, _, _, _| b.forward())),
         )
-        .child(reload)
-        .children(private_mark(b))
+        .child(tab_stop(reload_button(b, page, cx)))
 }
+
+/// The address field as a pill in the sidebar, with the extension buttons beside it.
+pub(crate) fn sidebar_address(b: &Browser, cx: &mut Context<Browser>) -> Div {
+    let site = site(b);
+    forget_share_anchor(b, &site);
+    let (text, color) = if site.host.is_some() { address_text(&site) } else { ("Search or type a URL".to_owned(), Secure::faint()) };
+    let field = tab_stop(div().id("address"))
+        .occlude()
+        .group("address")
+        .flex_1()
+        .min_w_0()
+        .h(px(PILL))
+        .pl(px(if site.controls { CHIP_INSET + 2. } else { 12. }))
+        .pr(px(CHIP_INSET + 2.))
+        .flex()
+        .items_center()
+        .gap_2()
+        .rounded(px(PILL / 2.))
+        .font_family(SYSTEM_FONT)
+        .bg(Secure::chip())
+        .border_1()
+        .border_color(Secure::hairline())
+        .whitespace_nowrap()
+        .cursor_pointer()
+        .relative()
+        .child(hover_fill_with(PILL / 2., Secure::hover(), Secure::pressed()))
+        .on_click(cx.listener(|b, _, window, cx| open_address(b, window, cx)))
+        .on_mouse_down(MouseButton::Right, cx.listener(|b, _, w, cx| b.address_menu(w, cx)))
+        .child(measure(b.address.field.clone()))
+        // Round, to sit inside the round field.
+        .map(|d| if site.controls { d.child(shield_button(b, &site, 999., cx)) } else { d.child(icon(Icon::Search, 16., Secure::muted())) })
+        // Row-reversed, so a host too wide for the pill loses its start, not its registrable domain.
+        .child(
+            div().flex_1().min_w_0().overflow_hidden().flex().flex_row_reverse().child(div().flex_1()).child(div().flex_none().text_color(color).child(text)),
+        )
+        .children(reader_button(b, cx))
+        .children(mute_button(b, cx))
+        .children(engine_badge(b, cx))
+        .when(site.controls, |d| d.child(share_button(b, "address", cx)).child(bookmark_button(b, &site, "address", cx)));
+    div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .child(div().flex_1().min_w_0().relative().flex().child(measure(b.address.slot.clone())).child(field))
+        .child(crate::extensions::buttons(b, cx))
+}
+
+const PILL: f32 = 36.;
 
 fn page_actions(b: &Browser) -> Div {
     let page = b.model.active.is_some();
@@ -194,7 +289,8 @@ fn site_count(b: &Browser, site: &Site) -> Option<i64> {
     Some(b.site_stopped(b.model.active?, site.url.as_ref()?)).filter(|n| *n > 0)
 }
 
-fn shield_button(b: &Browser, site: &Site, cx: &mut Context<Browser>) -> impl IntoElement {
+/// The shield chip, with corners of `radius`: round inside the round sidebar field.
+fn shield_button(b: &Browser, site: &Site, radius: f32, cx: &mut Context<Browser>) -> Stateful<Div> {
     let level = site.url.as_ref().map(|u| b.level_for(u.as_str())).unwrap_or_default();
     let overridden = site.host.as_deref().is_some_and(|h| b.has_override(h));
     let shield_color = if level == ShieldLevel::Standard { Secure::muted() } else { Secure::shield_raised() };
@@ -208,13 +304,13 @@ fn shield_button(b: &Browser, site: &Site, cx: &mut Context<Browser>) -> impl In
         .flex_none()
         .items_center()
         .gap_1()
-        .rounded(px(Theme::radius_row() - 1. - CHIP_INSET))
+        .rounded(px(radius))
         .bg(if open || overridden { Secure::pressed() } else { Secure::control() })
-        .when(!open, |d| d.hover(|s| s.bg(Secure::hover())).active(|s| s.bg(Secure::pressed())))
+        .relative()
+        .when(!open, |d| d.child(hover_fill_with(radius, Secure::hover(), Secure::pressed())))
         .cursor_pointer()
         .text_size(px(TEXT_SMALL))
         .text_color(shield_color)
-        .relative()
         .child(measure(b.site_popover.anchor.clone()))
         .when(!open, |d| {
             let stopped = count.map(|n| format!(" · {} stopped on this site", browser_core::shield_card::thousands(n.unsigned_abs()))).unwrap_or_default();
@@ -239,8 +335,8 @@ fn chip_frame(id: &'static str, enabled: bool) -> Stateful<Div> {
         .flex()
         .flex_none()
         .items_center()
-        .rounded(px(Theme::radius_row() - 1. - CHIP_INSET))
-        .when(enabled, |d| d.hover(|s| s.bg(Secure::hover())).active(|s| s.bg(Secure::pressed())).cursor_pointer())
+        .rounded(px(chip_radius()))
+        .when(enabled, |d| d.relative().child(hover_fill_with(chip_radius(), Secure::hover(), Secure::pressed())).cursor_pointer())
 }
 
 fn chip_button(id: &'static str, glyph: Icon, enabled: bool) -> Stateful<Div> {
@@ -333,6 +429,10 @@ fn engine_badge(b: &Browser, cx: &mut Context<Browser>) -> Option<Stateful<Div>>
 const FIELD: f32 = 30.;
 const CHIP_INSET: f32 = 3.;
 const CHIP: f32 = FIELD - 2. - 2. * CHIP_INSET;
+/// A chip's corners, inset from the field's by the chip's margin.
+fn chip_radius() -> f32 {
+    Theme::radius_row() - 1. - CHIP_INSET
+}
 
 fn origin_chip(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
     let site = site(b);
@@ -354,17 +454,16 @@ fn origin_chip(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
         .border_color(Secure::hairline())
         .font_family(SYSTEM_FONT)
         .cursor_pointer()
-        .hover(|s| s.bg(Secure::hover()))
-        .active(|s| s.bg(Secure::pressed()))
+        .relative()
+        .child(hover_fill_with(Theme::radius_row(), Secure::hover(), Secure::pressed()))
         .when(b.inline_editing(), |d| d.bg(Secure::pressed()))
         .on_click(cx.listener(|b, _, window, cx| open_address(b, window, cx)))
         .on_mouse_down(MouseButton::Right, cx.listener(|b, _, w, cx| b.address_menu(w, cx)))
         .on_scroll_wheel(cx.listener(|b, e, w, cx| b.toolbar_swipe(e, true, w, cx)))
-        .relative()
         .child(measure(b.address.field.clone()))
         // Both sides share the spare room equally, so the host stays centred in the chip.
         .child(div().flex_1().flex().items_center().map(|d| match site.controls {
-            true => d.child(shield_button(b, &site, cx)),
+            true => d.child(shield_button(b, &site, chip_radius(), cx)),
             false => d.child(div().w(px(28.)).flex().justify_center().child(icon(Icon::Search, ICON, Secure::faint()))),
         }))
         .child(tail_first(div(), text, color))
@@ -408,14 +507,14 @@ fn render_compact(b: &Browser, cx: &mut Context<Browser>) -> Div {
                     .rounded(px(Theme::radius_row()))
                     .whitespace_nowrap()
                     .cursor_pointer()
-                    .hover(|s| s.bg(Theme::hover()))
-                    .active(|s| s.bg(Theme::pressed()))
+                    .relative()
+                    .child(hover_fill(Theme::radius_row()))
                     .on_click(cx.listener(|b, _, window, cx| open_address(b, window, cx)))
                     .on_mouse_down(MouseButton::Right, cx.listener(|b, _, w, cx| b.address_menu(w, cx)))
                     .on_scroll_wheel(cx.listener(|b, e, w, cx| b.toolbar_swipe(e, true, w, cx)))
                     .relative()
                     .child(measure(b.address.field.clone()))
-                    .when(site.controls, |d| d.child(shield_button(b, &site, cx)))
+                    .when(site.controls, |d| d.child(shield_button(b, &site, chip_radius(), cx)))
                     .child(tail_first(div(), text, color))
                     .when_some(title, |d, title| {
                         d.child(div().flex_none().text_color(Theme::faint()).child("—")).child(
@@ -492,8 +591,8 @@ fn devtools(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
                 .cursor_pointer()
                 .text_size(px(TEXT_SMALL))
                 .text_color(if preset.is_some() { Theme::accent() } else { Theme::muted() })
-                .hover(|s| s.bg(Theme::hover()))
-                .active(|s| s.bg(Theme::pressed()))
+                .relative()
+                .child(hover_fill(Theme::radius_row()))
                 .tooltip(tooltip("Responsive Size", None))
                 .child(icon(Icon::Smartphone, 14., if preset.is_some() { Theme::accent() } else { Theme::muted() }))
                 .when_some(preset, |d, p| d.child(SharedString::from(format!("{} {}×{}", p.name, p.width, p.height))))
@@ -525,7 +624,7 @@ mod tests {
     fn security_ui_uses_no_themable_colour() {
         let allowed = ["radius_", "elevation(", "warning(", "danger(", "success(", "on_accent("];
         let sources = [
-            (include_str!("toolbar.rs"), ["fn address_text(", "fn shield_button(", "fn origin_chip("].as_slice()),
+            (include_str!("toolbar.rs"), ["fn address_text(", "fn shield_button(", "fn origin_chip(", "fn sidebar_address("].as_slice()),
             (include_str!("content.rs"), ["fn floating(", "fn banner(", "fn prompt_card(", "fn start_shield("].as_slice()),
             (include_str!("blocking.rs"), ["pub fn render_blocked(", "pub fn render_cert_error(", "fn cert_viewer("].as_slice()),
             (include_str!("link_peek.rs"), ["fn peek_origin("].as_slice()),
@@ -543,6 +642,7 @@ mod tests {
                     checked += 1;
                 }
                 assert!(!body.contains(" surface(") && !body.contains(" button("), "{name} uses a themable control");
+                assert!(!body.contains("hover_fill(") && !body.contains("state_fill("), "{name} uses a themable fill; give it Secure colours");
                 checked += 1;
             }
         }

@@ -9,6 +9,7 @@ use gpui::{
 use ui::controls::{POPOVER_INSET, open_popup, popover, secure_surface};
 use ui::icon::{ICON_MEDIUM, Icon, icon};
 use ui::motion::{EXIT, POPUP_TRAVEL, SETTLE, animate, animate_linear, arrive};
+use ui::motion::{hover_fill, hover_fill_with};
 use ui::theme::{Elevation, SYSTEM_FONT, Secure, TEXT, Theme};
 
 use crate::browser::Browser;
@@ -454,8 +455,8 @@ fn card(toast: &Toast, main: WindowHandle<Browser>) -> gpui::Stateful<gpui::Div>
                     .cursor_pointer()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(Theme::accent_text())
-                    .hover(|s| s.bg(Theme::hover()))
-                    .active(|s| s.bg(Theme::pressed()))
+                    .relative()
+                    .child(hover_fill(Theme::radius_row()))
                     .child(label)
                     .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                         main.update(cx, |b, window, cx| b.take_toast_action(window, cx)).ok();
@@ -516,8 +517,8 @@ fn secure_card(toast: &Toast, main: WindowHandle<Browser>) -> gpui::Stateful<gpu
                     .cursor_pointer()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(Secure::text())
-                    .hover(|s| s.bg(Secure::hover()))
-                    .active(|s| s.bg(Secure::pressed()))
+                    .relative()
+                    .child(hover_fill_with(Theme::radius_row(), Secure::hover(), Secure::pressed()))
                     .child(label)
                     .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                         main.update(cx, |b, window, cx| b.take_toast_action(window, cx)).ok();

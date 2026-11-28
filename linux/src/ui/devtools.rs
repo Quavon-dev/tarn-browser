@@ -2,6 +2,7 @@ use browser_core::tabs::TabKey;
 use devkit::json_view::{Kind, Tree};
 use nsh_core::JsonValue;
 use nsh_core::prelude::*;
+use tarn_nsh_shared::motion::Smooth;
 
 use super::panels::section;
 use super::tools::{line, note};
@@ -53,6 +54,7 @@ fn tree_rows(ui: Ui, tree: &Tree) -> View {
                 let name = if row.open { "Collapse" } else { "Expand" };
                 crate::controls::pressable(name, move || act(ui, |b| b.toggle_json_node(&path)))
                     .flex_row()
+                    .smooth()
                     .hover(|s| s.bg(Theme::hover()))
                     .child(line.flex_1())
                     .into_element()
