@@ -237,6 +237,9 @@ impl<P, I: Clone> Runtime<P, I> {
             l.stored = stored;
             return Vec::new();
         }
+        if self.loaded(profile, &id).is_some() {
+            self.session.forget(profile, Some(&id));
+        }
         let mut effects = self.unload(profile, &id);
         let p = self.profile(profile);
         p.router.add(&package);
@@ -678,6 +681,22 @@ mod tests {
         let lockdown = Policy { lockdown_hosts: vec!["shop.test".into()], ..policy() };
         assert_eq!(rt.access(1, "aa", "shop.test", &lockdown, now), Access::Denied);
         assert!(rt.tab_gone(3, true).is_empty());
+        assert_ne!(rt.access(1, "aa", "shop.test", &policy(), now), Access::Granted);
+    }
+
+    #[test]
+    fn an_update_drops_this_sessions_answers_and_the_same_files_keep_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_in_memory().unwrap();
+        let mut rt = Rt::default();
+        let now = Instant::now();
+        let once = Answer { profile: 1, install_id: "aa".into(), host: "shop.test".into(), allow: true, remember: false, tab: Some(3) };
+        rt.insert(row("aa", dir.path()), package(dir.path(), "aa", false), Vec::new(), None, Reason::Load, &call());
+        rt.answer(&once, &store, now);
+        rt.insert(row("aa", dir.path()), package(dir.path(), "aa", false), Vec::new(), None, Reason::Load, &call());
+        assert_eq!(rt.access(1, "aa", "shop.test", &policy(), now), Access::Granted);
+        let update = InstalledExtension { sha256: "other".into(), ..row("aa", dir.path()) };
+        rt.insert(update, package(dir.path(), "aa", false), Vec::new(), None, Reason::Update, &call());
         assert_ne!(rt.access(1, "aa", "shop.test", &policy(), now), Access::Granted);
     }
 
