@@ -10,6 +10,7 @@ use gpui::{
 use ui::controls::{button, field, icon_button, list_row, secure_button, secure_ghost_button, secure_surface, surface, tab_stop, tooltip};
 use ui::icon::{ICON_MEDIUM, ICON_SMALL, Icon, MARK, icon};
 use ui::motion::{EXIT, FADE, SLIDE, pop_in, pop_out, progress};
+use ui::motion::{hover_fill, hover_fill_with};
 use ui::text::OneLine;
 use ui::theme::{Elevation, Secure, TEXT, TEXT_SMALL, TEXT_TITLE, Theme};
 
@@ -588,7 +589,8 @@ pub(crate) fn more_button(ix: usize, label: &str, selected: bool) -> Stateful<gp
         .justify_center()
         .rounded(px(Theme::radius_small()))
         .cursor_pointer()
-        .hover(|s| s.bg(Theme::hover()))
+        .relative()
+        .child(hover_fill(Theme::radius_small()))
         .when(!selected, |d| d.opacity(0.).group_hover("suggestion", |s| s.opacity(1.)))
         .tooltip(tooltip(format!("Actions for {label}"), Some("\u{2192}".into())))
         .child(icon(Icon::Ellipsis, ICON_SMALL, Theme::muted()))
@@ -724,8 +726,8 @@ fn start(b: &Browser, reduce: bool, cx: &mut Context<Browser>) -> AnyElement {
                 .child(
                     tab_stop(chip(div()).id("start-space"))
                         .cursor_pointer()
-                        .hover(|s| s.bg(Theme::hover()))
-                        .active(|s| s.bg(Theme::pressed()))
+                        .relative()
+                        .child(hover_fill(Theme::radius_row()))
                         .tooltip(tooltip("Space Options", None))
                         .child(profile_dot(&color, 8.))
                         .child(icon(Icon::Folder, 12., Theme::muted()))
@@ -766,8 +768,8 @@ fn start(b: &Browser, reduce: bool, cx: &mut Context<Browser>) -> AnyElement {
                 chip(div())
                     .id(("server", port as usize))
                     .cursor_pointer()
-                    .hover(|s| s.bg(Theme::hover()))
-                    .active(|s| s.bg(Theme::pressed()))
+                    .relative()
+                    .child(hover_fill(Theme::radius_row()))
                     .child(SharedString::from(format!("localhost:{port}")))
                     .on_click(cx.listener(move |b, _, w, cx| b.open_local_server(port, w, cx)))
             }))
@@ -972,8 +974,8 @@ fn start_shield(level: shield::ShieldLevel) -> Stateful<gpui::Div> {
         .border_color(Secure::hairline())
         .bg(Secure::chip())
         .cursor_pointer()
-        .hover(|s| s.bg(Secure::hover()))
-        .active(|s| s.bg(Secure::pressed()))
+        .relative()
+        .child(hover_fill_with(999., Secure::hover(), Secure::pressed()))
         .tooltip(tooltip(format!("Shield: {} — Change Level", shield_badge(level)), None))
         .font_family(ui::theme::SYSTEM_FONT)
         .text_size(px(TEXT_SMALL))

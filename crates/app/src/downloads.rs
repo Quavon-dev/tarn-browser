@@ -9,6 +9,7 @@ use gpui::{
 use store::{Download, Id};
 use ui::controls::{POPOVER_INSET, empty, icon_button, list_row, open_popup, popover, tab_stop, text_lines, tooltip};
 use ui::icon::{Icon, icon};
+use ui::motion::hover_fill;
 use ui::motion::{REOPEN_GUARD, popover_motion};
 use ui::text::OneLine;
 use ui::text::bounded_title;
@@ -462,7 +463,8 @@ impl Render for DownloadsWindow {
             .border_t_1()
             .border_color(Theme::hairline())
             .cursor_pointer()
-            .hover(|s| s.bg(Theme::hover()))
+            .relative()
+            .child(hover_fill(Theme::radius_row()))
             .child("View all downloads")
             .child(icon(Icon::ArrowUpRight, 14., Theme::muted()))
             .on_click(cx.listener(|this, _, window, cx| this.view_all(window, cx)));

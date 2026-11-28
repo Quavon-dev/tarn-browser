@@ -21,6 +21,7 @@ use gpui::{
 use shield::ShieldLevel;
 use ui::controls::{button, caption, field, icon_button, icon_frame, note, row_action, segment, segmented, shown_on_hover, tab_stop, text_lines, tooltip};
 use ui::icon::{Icon, icon};
+use ui::motion::hover_fill;
 use ui::motion::{FADE, SLIDE, progress};
 use ui::text::OneLine;
 use ui::text_input::{TextInput, TextInputEvent};
@@ -1008,8 +1009,9 @@ fn model_chip(b: &Browser, cx: &mut Context<Browser>) -> gpui::Stateful<gpui::Di
             .text_size(px(TEXT_SMALL))
             .text_color(Theme::muted())
             .cursor_pointer()
-            .hover(|s| s.bg(Theme::hover()).text_color(Theme::text()))
-            .active(|s| s.bg(Theme::pressed()))
+            .relative()
+            .hover(|s| s.text_color(Theme::text()))
+            .child(hover_fill(999.))
             .child(name)
             .child(icon(if open { Icon::ChevronDown } else { Icon::ChevronUp }, 10., Theme::faint())),
     )
@@ -1120,6 +1122,7 @@ fn chat_list(profile: store::Id, open: Option<store::Id>, b: &Browser, window: &
         let title = chat.title.clone();
         let reveal = |control| shown_on_hover(control, "assistant-chat-row");
         div()
+            .id(("assistant-chat-row", id as u64))
             .group("assistant-chat-row")
             .flex()
             .items_center()
@@ -1127,7 +1130,7 @@ fn chat_list(profile: store::Id, open: Option<store::Id>, b: &Browser, window: &
             .pr_1()
             .rounded(px(Theme::radius_row()))
             .when(open == Some(id), |d| d.bg(Theme::selected()))
-            .when(open != Some(id), |d| d.hover(|s| s.bg(Theme::hover())))
+            .when(open != Some(id), |d| d.relative().child(hover_fill(Theme::radius_row())))
             .child(
                 tab_stop(
                     div()
@@ -1243,7 +1246,7 @@ fn chat(view: &ChatView, b: &Browser, window: &mut Window, cx: &mut Context<Brow
                                 .rounded(px(Theme::radius_small()))
                                 .cursor_pointer()
                                 .when(at == selected, |d| d.bg(Theme::selected()))
-                                .when(at != selected, |d| d.hover(|s| s.bg(Theme::hover())))
+                                .when(at != selected, |d| d.relative().child(hover_fill(Theme::radius_small())))
                                 .child(div().font_weight(FontWeight::MEDIUM).one_line(format!("/{name}")))
                                 .child(div().text_size(px(TEXT_SMALL)).text_color(Theme::muted()).one_line(template.clone())),
                         )
@@ -1458,8 +1461,8 @@ fn empty_chat(cx: &mut Context<Browser>) -> AnyElement {
                     .bg(Theme::control())
                     .text_size(px(TEXT_SMALL))
                     .cursor_pointer()
-                    .hover(|s| s.bg(Theme::hover()))
-                    .active(|s| s.bg(Theme::pressed()))
+                    .relative()
+                    .child(hover_fill(999.))
                     .child(*name),
             )
             .on_click(cx.listener(move |b, _, w, cx| {

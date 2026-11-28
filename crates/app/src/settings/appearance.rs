@@ -12,6 +12,7 @@ use gpui::{
 };
 use store::Id;
 use ui::controls::{button, field, group, note, row, section, secure_button, segment, segmented, swatch, switch_row, tab_stop, wide_row};
+use ui::motion::hover_fill;
 use ui::text::bounded_title;
 use ui::text_input::{TextInput, TextInputEvent};
 use ui::theme::{Secure, TEXT_SMALL, Theme};
@@ -657,7 +658,8 @@ impl SettingsWindow {
             .border_color(if focused { Theme::accent() } else { Theme::surface_edge() })
             .bg(Theme::panel_row())
             .cursor_pointer()
-            .hover(|s| s.bg(Theme::hover()))
+            .relative()
+            .child(hover_fill(Theme::radius_group()))
             .child(
                 div().h(px(46.)).flex().rounded(px(Theme::radius_row())).overflow_hidden().child(div().w(px(36.)).h_full().bg(rgba(sidebar))).child(
                     div()

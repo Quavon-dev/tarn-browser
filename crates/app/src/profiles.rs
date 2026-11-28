@@ -9,6 +9,7 @@ use store::{Id, Profile};
 use ui::command::ENGINES;
 use ui::controls::{button, caption, key_hint, segment, segmented, surface, swatch, switch, text_block};
 use ui::icon::{Icon, icon};
+use ui::motion::hover_fill;
 use ui::motion::pop_in;
 use ui::text_input::{TextInput, TextInputEvent};
 use ui::theme::{Elevation, PROFILE_COLORS, TEXT, TEXT_SMALL, TEXT_TITLE, Theme};
@@ -389,8 +390,9 @@ pub(crate) fn choice_row(id: impl Into<gpui::ElementId>, selected: bool) -> gpui
         .gap_2p5()
         .rounded(px(Theme::radius_row()))
         .cursor_pointer()
-        .when(selected, |d| d.bg(Theme::selected()))
-        .when(!selected, |d| d.hover(|s| s.bg(Theme::hover())).active(|s| s.bg(Theme::pressed())))
+        .relative()
+        .child(ui::motion::state_fill(selected, Theme::selected(), Theme::radius_row()))
+        .when(!selected, |d| d.child(hover_fill(Theme::radius_row())))
 }
 
 pub(crate) fn color_row(

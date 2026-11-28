@@ -7,6 +7,7 @@ use std::time::Duration;
 use store::WebEngine;
 use ui::controls::{icon_button, icon_frame, shown_on_hover, spinner, tab_stop, tooltip};
 use ui::icon::{ICON, Icon, icon};
+use ui::motion::{hover_fill, hover_fill_with};
 use ui::text::bounded_title;
 use ui::theme::{SYSTEM_FONT, Secure, TEXT, TEXT_SMALL, TOOLBAR_HEIGHT, TRAFFIC_LIGHT_INSET, Theme};
 use url::Url;
@@ -170,8 +171,8 @@ pub(crate) fn sidebar_address(b: &Browser, cx: &mut Context<Browser>) -> Div {
         .border_color(Secure::hairline())
         .whitespace_nowrap()
         .cursor_pointer()
-        .hover(|s| s.bg(Secure::hover()))
-        .active(|s| s.bg(Secure::pressed()))
+        .relative()
+        .child(hover_fill_with(PILL / 2., Secure::hover(), Secure::pressed()))
         .on_click(cx.listener(|b, _, window, cx| open_address(b, window, cx)))
         .on_mouse_down(MouseButton::Right, cx.listener(|b, _, w, cx| b.address_menu(w, cx)))
         .relative()
@@ -288,7 +289,7 @@ fn shield_button(b: &Browser, site: &Site, cx: &mut Context<Browser>) -> Statefu
         .gap_1()
         .rounded(px(Theme::radius_row() - 1. - CHIP_INSET))
         .bg(if open || overridden { Secure::pressed() } else { Secure::control() })
-        .when(!open, |d| d.hover(|s| s.bg(Secure::hover())).active(|s| s.bg(Secure::pressed())))
+        .when(!open, |d| d.relative().child(hover_fill_with(Theme::radius_row(), Secure::hover(), Secure::pressed())))
         .cursor_pointer()
         .text_size(px(TEXT_SMALL))
         .text_color(shield_color)
@@ -318,7 +319,7 @@ fn chip_frame(id: &'static str, enabled: bool) -> Stateful<Div> {
         .flex_none()
         .items_center()
         .rounded(px(Theme::radius_row() - 1. - CHIP_INSET))
-        .when(enabled, |d| d.hover(|s| s.bg(Secure::hover())).active(|s| s.bg(Secure::pressed())).cursor_pointer())
+        .when(enabled, |d| d.relative().child(hover_fill_with(Theme::radius_row(), Secure::hover(), Secure::pressed())).cursor_pointer())
 }
 
 fn chip_button(id: &'static str, glyph: Icon, enabled: bool) -> Stateful<Div> {
@@ -432,8 +433,8 @@ fn origin_chip(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
         .border_color(Secure::hairline())
         .font_family(SYSTEM_FONT)
         .cursor_pointer()
-        .hover(|s| s.bg(Secure::hover()))
-        .active(|s| s.bg(Secure::pressed()))
+        .relative()
+        .child(hover_fill_with(Theme::radius_row(), Secure::hover(), Secure::pressed()))
         .when(b.inline_editing(), |d| d.bg(Secure::pressed()))
         .on_click(cx.listener(|b, _, window, cx| open_address(b, window, cx)))
         .on_mouse_down(MouseButton::Right, cx.listener(|b, _, w, cx| b.address_menu(w, cx)))
@@ -486,8 +487,8 @@ fn render_compact(b: &Browser, cx: &mut Context<Browser>) -> Div {
                     .rounded(px(Theme::radius_row()))
                     .whitespace_nowrap()
                     .cursor_pointer()
-                    .hover(|s| s.bg(Theme::hover()))
-                    .active(|s| s.bg(Theme::pressed()))
+                    .relative()
+                    .child(hover_fill(Theme::radius_row()))
                     .on_click(cx.listener(|b, _, window, cx| open_address(b, window, cx)))
                     .on_mouse_down(MouseButton::Right, cx.listener(|b, _, w, cx| b.address_menu(w, cx)))
                     .on_scroll_wheel(cx.listener(|b, e, w, cx| b.toolbar_swipe(e, true, w, cx)))
@@ -570,8 +571,8 @@ fn devtools(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
                 .cursor_pointer()
                 .text_size(px(TEXT_SMALL))
                 .text_color(if preset.is_some() { Theme::accent() } else { Theme::muted() })
-                .hover(|s| s.bg(Theme::hover()))
-                .active(|s| s.bg(Theme::pressed()))
+                .relative()
+                .child(hover_fill(Theme::radius_row()))
                 .tooltip(tooltip("Responsive Size", None))
                 .child(icon(Icon::Smartphone, 14., if preset.is_some() { Theme::accent() } else { Theme::muted() }))
                 .when_some(preset, |d, p| d.child(SharedString::from(format!("{} {}×{}", p.name, p.width, p.height))))

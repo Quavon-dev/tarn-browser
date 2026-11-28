@@ -1,5 +1,6 @@
 use super::*;
 use ui::controls::{empty_state, row_action};
+use ui::motion::hover_fill;
 
 impl SettingsWindow {
     pub(super) fn permissions(&self, s: Snapshot, cx: &mut Context<Self>) -> AnyElement {
@@ -66,8 +67,8 @@ impl SettingsWindow {
             levels.child(
                 tab_stop(row(ix == 0).id(l.as_str()))
                     .cursor_pointer()
-                    .hover(|s| s.bg(Theme::hover()))
-                    .active(|s| s.bg(Theme::pressed()))
+                    .relative()
+                    .child(hover_fill(Theme::radius_row()))
                     .child(radio(l == level))
                     .child(text_block(shield_badge(l), level_description(l)))
                     .on_click(cx.listener(move |this, _, window, cx| {

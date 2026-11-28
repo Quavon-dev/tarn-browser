@@ -4,6 +4,7 @@ use gpui::{
 };
 use ui::controls::{icon_button, tab_stop, tooltip};
 use ui::icon::Icon;
+use ui::motion::{TAB_IN, animate_linear, hover_fill, phase, spring};
 use ui::text::{OneLine, bounded_title};
 use ui::theme::{TEXT, Theme};
 
@@ -56,8 +57,11 @@ fn chip(b: &Browser, key: TabKey, pinned: bool, cx: &mut Context<Browser>) -> Op
         .gap(px(GAP))
         .rounded(px(Theme::radius_row()))
         .cursor_pointer()
-        .when(active, |d| d.bg(Theme::selected()).border_1().border_color(Theme::surface_edge()))
-        .when(!active, |d| d.hover(|s| s.bg(Theme::hover())))
+        .relative()
+        .border_1()
+        .border_color(if active { Theme::surface_edge() } else { gpui::transparent_black().into() })
+        .child(ui::motion::state_fill(active, Theme::selected(), Theme::radius_row()))
+        .when(!active, |d| d.child(hover_fill(Theme::radius_row())))
         .child(tab_icon(b, &t.url, ui::icon::ICON_MEDIUM, asleep))
         .on_click(cx.listener(move |b, _, window, cx| b.switch_to(key, window, cx)))
         .on_mouse_down(MouseButton::Right, cx.listener(move |b, _, window, cx| b.tab_menu(key, window, cx)));
@@ -96,5 +100,14 @@ fn chip(b: &Browser, key: TabKey, pinned: bool, cx: &mut Context<Browser>) -> Op
                 }),
             )
     };
-    Some(row.into_any_element())
+    let reduce = b.pref(crate::prefs::Pref::ReduceMotion);
+    if !b.motion.entering.iter().any(|(id, _)| *id == key.id) {
+        return Some(row.into_any_element());
+    }
+    // A new tab opens out from nothing beside its neighbours, then its title fades in.
+    let (min, max) = if pinned { (Theme::tab_row() + 6., Theme::tab_row() + 6.) } else { (MIN_TAB_WIDTH, TAB_WIDTH) };
+    Some(animate_linear(row, ("strip-in", key.id as u64), TAB_IN, reduce, move |el, p| {
+        let open = spring(phase(p, 0., 0.6));
+        el.min_w(px(min * open)).max_w(px(max * open)).overflow_hidden().opacity(spring(phase(p, 0.2, 1.)))
+    }))
 }

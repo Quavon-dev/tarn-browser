@@ -34,6 +34,7 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
+- On macOS and Windows, changes of state move instead of snapping: buttons, rows and segments fade their hover and press fills in and out, switches slide, a selection blends from one item to the next, a folder's chevron turns back from wherever it is when clicked again, a closing group blends into its colour, and a new tab in the top strip opens out. Reduce Motion turns all of it off.
 - Resting the pointer on a tab shows a snapshot of its page above its title when the tab is awake,
   without holding ⌥; the title takes one line and the card no longer cuts off the lines under it.
   Settings › Appearance › Design › Tab previews picks Page, Title or Off. Snapshots stay on the

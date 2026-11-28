@@ -17,6 +17,7 @@ use ui::controls::{
 };
 use ui::icon::{Icon, icon};
 use ui::motion::fade_in;
+use ui::motion::hover_fill;
 use ui::text::OneLine;
 use ui::text::bounded_title;
 use ui::text_input::{TextInput, TextInputEvent};
@@ -735,10 +736,10 @@ impl Render for SettingsWindow {
                     .gap_2()
                     .rounded(px(Theme::radius_small()))
                     .cursor_pointer()
-                    .when(selected, |d| d.bg(Theme::selected()).font_weight(FontWeight::MEDIUM))
-                    .when(!selected, |d| {
-                        d.text_color(Theme::muted()).hover(|s| s.bg(Theme::hover()).text_color(Theme::text())).active(|s| s.bg(Theme::pressed()))
-                    })
+                    .relative()
+                    .child(ui::motion::state_fill(selected, Theme::selected(), Theme::radius_small()))
+                    .when(selected, |d| d.font_weight(FontWeight::MEDIUM))
+                    .when(!selected, |d| d.text_color(Theme::muted()).hover(|s| s.text_color(Theme::text())).child(hover_fill(Theme::radius_small())))
                     .child(icon(glyph, 15., if selected { Theme::text() } else { Theme::muted() }))
                     .child(label(text))
                     .on_click(cx.listener(move |this, _, window, cx| {

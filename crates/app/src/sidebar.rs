@@ -9,7 +9,9 @@ use gpui::{
 use store::{Folder, Group, Id, Tab, TabKind};
 use ui::controls::{button, favicon, field, focus_ring, icon_button, spinner, tab_stop, tooltip};
 use ui::icon::{ICON, ICON_SMALL, Icon, icon};
-use ui::motion::{EXIT, FADE, SETTLE, SLIDE, SWEEP, TAB_IN, TAB_OUT, animate, animate_linear, arrive, bounce, phase, progress, spring};
+use ui::motion::{
+    EXIT, FADE, GROW, SETTLE, SLIDE, SLIDE_TO, SWEEP, TAB_IN, TAB_OUT, animate, animate_linear, arrive, bounce, hover_fill, phase, progress, spring, transition,
+};
 use ui::text::OneLine;
 use ui::text::bounded_title;
 use ui::theme::{Elevation, PROFILE_COLORS, TEXT, TEXT_SMALL, TEXT_TINY, TOOLBAR_HEIGHT, TRAFFIC_LIGHT_INSET, Theme};
@@ -37,7 +39,7 @@ const DRAG_IDLE: Duration = Duration::from_secs(2);
 /// Sidebar rows that are animating in or out, and the group whose open state just changed.
 #[derive(Default)]
 pub struct Motion {
-    entering: Vec<(Id, Instant)>,
+    pub(crate) entering: Vec<(Id, Instant)>,
     /// Private stores number tabs on their own, so a row is told apart by store and by when it left.
     leaving: Vec<(bool, Instant, Tab)>,
     pub(crate) toggled_group: Option<(Id, Instant)>,
@@ -50,19 +52,14 @@ pub struct Motion {
     pub(crate) pointer: Option<Point<Pixels>>,
     /// Where the pointer rested when rows moved under it; the row there already shows its button.
     pub(crate) rested: Option<Point<Pixels>>,
-    shown_active: Option<TabKey>,
-    deselected: Vec<(TabKey, Instant)>,
     loading: HashSet<TabKey>,
     load_flips: Vec<(TabKey, Instant)>,
 }
 
 impl Motion {
-    fn note(&mut self, active: Option<TabKey>, loading: HashSet<TabKey>, reduce: bool, now: Instant) {
-        self.deselected.retain(|(k, at)| !reduce && now - *at < TAB_OUT && Some(*k) != active);
+    fn note(&mut self, loading: HashSet<TabKey>, reduce: bool, now: Instant) {
         self.load_flips.retain(|(_, at)| !reduce && now - *at < TAB_IN);
-        let was = std::mem::replace(&mut self.shown_active, active);
         if !reduce {
-            self.deselected.extend(was.filter(|k| Some(*k) != active).map(|k| (k, now)));
             self.load_flips.extend(loading.symmetric_difference(&self.loading).map(|k| (*k, now)));
         }
         self.loading = loading;
@@ -260,7 +257,7 @@ impl Browser {
 
     pub(crate) fn note_motion(&mut self) {
         let loading = self.pages.iter().filter(|(_, p)| p.loading).map(|(k, _)| *k).collect();
-        self.motion.note(self.model.active, loading, self.pref(Pref::ReduceMotion), Instant::now());
+        self.motion.note(loading, self.pref(Pref::ReduceMotion), Instant::now());
     }
 
     /// Slides from the space at `from`, whose lists are given, to the current one, picking up
@@ -570,8 +567,8 @@ fn footer(b: &Browser, titles: Div, cx: &mut Context<Browser>) -> Div {
             .justify_center()
             .rounded_full()
             .cursor_pointer()
-            .hover(|s| s.bg(Theme::hover()))
-            .active(|s| s.bg(Theme::pressed()))
+            .relative()
+            .child(hover_fill(999.))
             .child(crate::address::measure(at.clone()))
             .tooltip(tooltip(SharedString::from(if name.is_empty() { "Profile".to_owned() } else { bounded_title(&name) }), None))
             .child(avatar(color, 22., initial))
@@ -640,7 +637,9 @@ fn chats(b: &Browser, cx: &mut Context<Browser>) -> Option<Div> {
     let header = keyboard_row(div().id("chats-header"), |b, w, cx| b.chats_menu(w, cx), cx)
         .rounded(px(Theme::radius_row()))
         .cursor_pointer()
-        .hover(|s| s.bg(Theme::hover()).text_color(Theme::text()))
+        .relative()
+        .hover(|s| s.text_color(Theme::text()))
+        .child(hover_fill(Theme::radius_row()))
         .on_click(cx.listener(|b, _, _, cx| {
             b.chats_open = !b.chats_open;
             cx.notify();
@@ -677,7 +676,7 @@ fn chats(b: &Browser, cx: &mut Context<Browser>) -> Option<Div> {
             .rounded(px(Theme::radius_row()))
             .cursor_pointer()
             .when(active, |d| d.bg(Theme::selected()))
-            .when(!active, |d| d.hover(|s| s.bg(Theme::hover())))
+            .when(!active, |d| d.relative().child(hover_fill(Theme::radius_row())))
             .child(div().size(px(16.)).flex_none().flex().items_center().justify_center().child(icon(Icon::MessageCircle, ICON, Theme::muted())))
             .child(div().flex_1().one_line(SharedString::from(bounded_title(&row.title))))
             .child(div().flex_none().text_size(px(TEXT_SMALL)).text_color(Theme::faint()).child(row.when))
@@ -702,7 +701,7 @@ fn tidy(b: &Browser, cx: &mut Context<Browser>) -> Div {
             .rounded(px(Theme::radius_row()))
             .text_size(px(TEXT_SMALL))
             .text_color(if enabled { Theme::muted() } else { Theme::faint() })
-            .when(enabled, |d| d.cursor_pointer().hover(|s| s.bg(Theme::hover()).text_color(Theme::text())))
+            .when(enabled, |d| d.cursor_pointer().relative().hover(|s| s.text_color(Theme::text())).child(hover_fill(Theme::radius_row())))
             .child(icon(Icon::BroomSparkles, 13., if enabled { Theme::muted() } else { Theme::faint() }))
             .child("Tidy")
             .tooltip(tooltip("Tidy: sort loose tabs into groups — right-click or ⇧F10 for more", None))
@@ -740,7 +739,7 @@ fn title(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
         .gap_1()
         .rounded(px(Theme::radius_row()))
         .when(renaming, |d| d.flex_1())
-        .when(!renaming, |d| d.cursor_pointer().hover(|s| s.bg(Theme::hover())).active(|s| s.bg(Theme::pressed())))
+        .when(!renaming, |d| d.cursor_pointer().relative().child(hover_fill(Theme::radius_row())))
         .child(crate::address::measure(at.clone()))
         .on_click(cx.listener(move |b, _, w, cx| menu(b, Some(at.get()), w, cx)))
         .on_mouse_down(MouseButton::Right, cx.listener(move |b, _, w, cx| menu(b, None, w, cx)))
@@ -816,13 +815,12 @@ fn chevron_turn(open: bool, t: f32) -> gpui::Radians {
     radians(std::f32::consts::FRAC_PI_2 * if open { t } else { 1. - t })
 }
 
-/// A chevron that turns between closed and open each time `open` changes.
-fn chevron(b: &Browser, id: Id, open: bool) -> AnyElement {
-    let turn = move |t: f32| chevron_turn(open, t);
-    let glyph = icon(Icon::ChevronRight, ICON_SMALL, Theme::muted()).with_transformation(Transformation::rotate(turn(1.)));
-    animate_linear(glyph, (if open { "open" } else { "shut" }, id as u64), SETTLE, b.pref(Pref::ReduceMotion), move |g, t| {
-        g.with_transformation(Transformation::rotate(turn(bounce(t))))
-    })
+/// A chevron that turns between closed and open each time `open` changes, and turns back from
+/// wherever it is when clicked again midway.
+fn chevron(id: Id, open: bool) -> AnyElement {
+    let glyph = icon(Icon::ChevronRight, ICON_SMALL, Theme::muted());
+    transition(("chevron", id as u64), open as u8 as f32, SLIDE_TO, glyph, |g, t| g.with_transformation(Transformation::rotate(chevron_turn(true, t))))
+        .into_any_element()
 }
 
 fn tiles(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
@@ -863,7 +861,7 @@ fn tiles(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
                     (false, false, false) if !Theme::is_light() => Rgba { a: 0., ..Theme::hairline() },
                     (false, false, false) => Theme::hairline(),
                 })
-                .when(!active, |d| d.hover(|s| s.bg(Theme::hover())))
+                .when(!active, |d| d.relative().child(hover_fill(Theme::radius_row())))
                 .cursor_pointer()
                 .child(match (b.loading(key), b.still()) {
                     (true, false) => spinner(18., Theme::space_label()).into_any_element(),
@@ -909,21 +907,16 @@ fn tab_row(b: &Browser, t: &Tab, indent: f32, cx: &mut Context<Browser>) -> AnyE
         .rounded(px(Theme::radius_row()))
         .map(|d| {
             let highlight = || div().absolute().inset_0().rounded(px(Theme::radius_row())).bg(Theme::selected()).border_1().border_color(Theme::surface_edge());
-            let reduce = b.pref(Pref::ReduceMotion);
-            if active {
-                d.child(animate_linear(highlight(), ("tab-active", t.id as u64), TAB_IN, reduce, |el, p| {
-                    let inset = |most: f32| px(most * (1. - spring(p)));
-                    el.top(inset(Theme::tab_row() / 2. - 4.)).bottom(inset(Theme::tab_row() / 2. - 4.)).left(inset(12.)).right(inset(12.)).opacity(spring(p))
-                }))
-            } else if b.motion.deselected.iter().any(|(k, _)| *k == key) {
-                d.child(animate(highlight(), ("tab-inactive", t.id as u64), TAB_OUT, reduce, |el, p| el.opacity(1. - p)))
-            } else {
-                d
-            }
+            // Grows from the row's middle when it turns active and shrinks back when it stops, turning
+            // round midway on a quick switch back.
+            d.child(transition(("tab-highlight", t.id as u64), active as u8 as f32, SLIDE_TO, highlight(), |el, p| {
+                let inset = |most: f32| px(most * (1. - p));
+                el.top(inset(Theme::tab_row() / 2. - 4.)).bottom(inset(Theme::tab_row() / 2. - 4.)).left(inset(12.)).right(inset(12.)).opacity(p)
+            }))
         })
         // The other tabs of a split carry the edge too: in the accent for the split on screen.
         .when(!active && b.splits.contains(key), |d| d.child(edge(if b.in_split(key) { Theme::accent() } else { Theme::faint() })))
-        .when(!active, |d| d.hover(|s| s.bg(Theme::hover())))
+        .when(!active, |d| d.relative().child(hover_fill(Theme::radius_row())))
         .when(closable && b.motion.rested.is_some() && b.motion.hovered.is_none(), |d| {
             let this = cx.entity().downgrade();
             d.child(
@@ -1239,7 +1232,8 @@ fn folder(b: &Browser, f: &Folder, depth: usize, cx: &mut Context<Browser>) -> A
         .cursor_pointer()
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(Theme::text())
-        .hover(|s| s.bg(Theme::hover()))
+        .relative()
+        .child(hover_fill(Theme::radius_row()))
         .drag_over::<DraggedTab>(|s, _, _, _| s.bg(Theme::accent_soft()))
         .on_drop(cx.listener(tab_drop(TabKind::Pinned, Some(id), None, None)))
         .drag_over::<DraggedFolder>(|s, _, _, _| s.bg(Theme::accent_soft()))
@@ -1255,7 +1249,7 @@ fn folder(b: &Browser, f: &Folder, depth: usize, cx: &mut Context<Browser>) -> A
         .when(chrome && depth == 0, |d| d.h(px(Theme::tab_row() - 2.)).pl_1p5().pr_1p5().gap_2().font_weight(FontWeight::MEDIUM))
         .child(div().flex_none().size(px(if chrome && depth == 0 { 18. } else { 16. })).flex().items_center().justify_center().child(glyph))
         .child(name(b, RenameTarget::Folder(id), &f.name, cx))
-        .child(chevron(b, id, open))
+        .child(chevron(id, open))
         .when_some(tree.as_ref().filter(|_| chrome), |d, tree| {
             d.child(div().flex_1()).child(summary_row(b, browser_core::sidebar::folder_summary(&b.model, tree)))
         });
@@ -1322,8 +1316,9 @@ fn ephemeral(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
                 .rounded(px(Theme::radius_row()))
                 .text_color(Theme::muted())
                 .cursor_pointer()
-                .hover(|s| s.bg(Theme::hover()).text_color(Theme::text()))
-                .active(|s| s.bg(Theme::pressed()))
+                .relative()
+                .hover(|s| s.text_color(Theme::text()))
+                .child(hover_fill(Theme::radius_row()))
                 .child(div().size(px(16.)).flex().flex_none().items_center().justify_center().child(icon(Icon::Plus, ICON, Theme::muted())))
                 .child(div().flex_1().child("New tab"))
                 .on_click(cx.listener(|b, _, window, cx| b.new_tab_page(window, cx))),
@@ -1441,7 +1436,8 @@ fn group_card(b: &Browser, ix: usize, g: &Group, cx: &mut Context<Browser>) -> A
         .rounded(px(Theme::radius_row()))
         .cursor_pointer()
         .font_weight(FontWeight::MEDIUM)
-        .hover(|s| s.bg(Theme::hover()))
+        .relative()
+        .child(hover_fill(Theme::radius_row()))
         .on_mouse_down(MouseButton::Right, cx.listener(move |b, _, w, cx| b.group_menu(id, w, cx)))
         .on_click(cx.listener(move |b, event: &ClickEvent, window, cx| match event.click_count() {
             0 | 1 => b.toggle_group(id, cx),
@@ -1459,7 +1455,7 @@ fn group_card(b: &Browser, ix: usize, g: &Group, cx: &mut Context<Browser>) -> A
             false => d.child(group_avatar(g, 18.)),
         })
         .child(name(b, RenameTarget::Group(id), &g.name, cx))
-        .child(chevron(b, id, !g.collapsed))
+        .child(chevron(id, !g.collapsed))
         .child(div().flex_1())
         .map(|d| match (chrome, g.collapsed) {
             (true, true) => d.child(summary_row(b, browser_core::sidebar::group_summary(&b.model, id))),
@@ -1492,7 +1488,8 @@ fn group_card(b: &Browser, ix: usize, g: &Group, cx: &mut Context<Browser>) -> A
         let key = (if g.collapsed { "group-shut" } else { "group-open" }, id as u64);
         animate(card, key, FADE, b.pref(Pref::ReduceMotion), move |el, t| if toggling { el.h(px(from + (to - from) * t)) } else { el })
     });
-    div()
+    let tint = Rgba { a: 0.2, ..group_color(g) };
+    let card = div()
         .id(("group-card", id as u64))
         .flex()
         .flex_col()
@@ -1500,7 +1497,6 @@ fn group_card(b: &Browser, ix: usize, g: &Group, cx: &mut Context<Browser>) -> A
         .my_0p5()
         .p(px(INNER_PAD))
         .rounded(px(Theme::radius_tile()))
-        .bg(if chrome && g.collapsed { Rgba { a: 0.2, ..group_color(g) } } else { Theme::group() })
         .border_1()
         .border_color(Theme::hairline())
         .drag_over::<DraggedTab>(|s, _, _, _| s.border_color(Theme::accent()))
@@ -1509,7 +1505,9 @@ fn group_card(b: &Browser, ix: usize, g: &Group, cx: &mut Context<Browser>) -> A
         .on_drop(cx.listener(move |b, dragged: &DraggedGroup, _, cx| b.move_group(dragged.id, ix, cx)))
         .child(header)
         .children(icon_picker(b, RenameTarget::Group(id), &g.icon, cx))
-        .children(inner)
+        .children(inner);
+    // A closing group takes on its colour as it folds, and lets it go as it opens.
+    transition(("group-tint", id as u64), (chrome && g.collapsed) as u8 as f32, GROW, card, move |el, t| el.bg(ui::motion::mix(Theme::group(), tint, t)))
         .into_any_element()
 }
 
@@ -1555,26 +1553,22 @@ mod tests {
     }
 
     #[test]
-    fn motion_notes_deselected_tabs_and_loading_flips_unless_reduced() {
-        let (a, b, c) = (TabKey { private: false, id: 1 }, TabKey { private: false, id: 2 }, TabKey { private: false, id: 3 });
+    fn motion_notes_loading_flips_unless_reduced() {
+        let (a, b) = (TabKey { private: false, id: 1 }, TabKey { private: false, id: 2 });
         let now = Instant::now();
         let mut motion = Motion::default();
-        motion.note(Some(a), HashSet::from([a]), false, now);
-        assert!(motion.deselected.is_empty());
+        motion.note(HashSet::from([a]), false, now);
         assert_eq!(motion.load_flips, vec![(a, now)]);
-        motion.note(Some(b), HashSet::new(), false, now);
-        motion.note(Some(c), HashSet::new(), false, now);
-        assert_eq!(motion.deselected, vec![(a, now), (b, now)], "a fast switch keeps the earlier fade");
+        motion.note(HashSet::new(), false, now);
+        motion.note(HashSet::new(), false, now);
         assert_eq!(motion.load_flips, vec![(a, now), (a, now)]);
-        motion.note(Some(a), HashSet::new(), false, now);
-        assert_eq!(motion.deselected, vec![(b, now), (c, now)], "a tab active again has no fade");
-        let mut reduced = Motion { deselected: motion.deselected.clone(), load_flips: motion.load_flips.clone(), ..Default::default() };
-        reduced.note(Some(a), HashSet::new(), true, now);
-        assert!(reduced.deselected.is_empty() && reduced.load_flips.is_empty(), "turning on Reduce Motion drops transitions in flight");
-        motion.note(Some(a), HashSet::new(), false, now + TAB_IN.max(TAB_OUT));
-        assert!(motion.deselected.is_empty() && motion.load_flips.is_empty(), "old entries expire");
-        motion.note(Some(b), HashSet::from([b]), true, now + TAB_IN * 2);
-        assert!(motion.deselected.is_empty() && motion.load_flips.is_empty(), "reduce records nothing");
+        let mut reduced = Motion { load_flips: motion.load_flips.clone(), ..Default::default() };
+        reduced.note(HashSet::new(), true, now);
+        assert!(reduced.load_flips.is_empty(), "turning on Reduce Motion drops transitions in flight");
+        motion.note(HashSet::new(), false, now + TAB_IN.max(TAB_OUT));
+        assert!(motion.load_flips.is_empty(), "old entries expire");
+        motion.note(HashSet::from([b]), true, now + TAB_IN * 2);
+        assert!(motion.load_flips.is_empty(), "reduce records nothing");
     }
 
     #[test]

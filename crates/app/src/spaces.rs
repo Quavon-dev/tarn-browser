@@ -9,6 +9,7 @@ use gpui::{
 use store::{Id, Profile, Schedule};
 use ui::controls::{button, caption, popup_options, swatch, tooltip};
 use ui::icon::{Icon, SPACE_ICONS, icon};
+use ui::motion::hover_fill;
 use ui::motion::{FADE, REOPEN_GUARD, animate, rise_in};
 use ui::text::bounded_title;
 use ui::text_input::{TextInput, TextInputEvent};
@@ -571,9 +572,9 @@ pub(crate) fn parts(b: &Browser, editor: &ProfileEditor, card: &SpaceCard, windo
             .justify_center()
             .rounded(px(Theme::radius_row()))
             .cursor_pointer()
-            .when(on, |d| d.bg(Theme::selected()))
-            .hover(|s| s.bg(Theme::hover()))
-            .active(|s| s.bg(Theme::pressed()))
+            .relative()
+            .child(ui::motion::state_fill(on, Theme::selected(), Theme::radius_row()))
+            .when(!on, |d| d.child(hover_fill(Theme::radius_row())))
             .child(icon(*glyph, 16., if on { tint } else { Theme::muted() }))
             .on_click(cx.listener(move |b, _, _, cx| b.update_card(cx, |c| c.icon = ix)))
     });
@@ -616,9 +617,9 @@ fn schedule_rows(schedule: Schedule, [days_ring, start_ring, end_ring]: [bool; 3
             .rounded(px(Theme::radius_row()))
             .cursor_pointer()
             .text_color(if on { Theme::text() } else { Theme::muted() })
-            .when(on, |d| d.bg(Theme::selected()))
-            .hover(|s| s.bg(Theme::hover()))
-            .active(|s| s.bg(Theme::pressed()))
+            .relative()
+            .child(ui::motion::state_fill(on, Theme::selected(), Theme::radius_row()))
+            .when(!on, |d| d.child(hover_fill(Theme::radius_row())))
             .child(name)
             .on_click(cx.listener(move |b, _, _, cx| b.update_card(cx, |c| c.schedule.days ^= 1 << bit)))
     });
