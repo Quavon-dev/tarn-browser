@@ -129,6 +129,8 @@ chrome.storage.onChanged.addListener((changes, area) => {
 
     const BACKGROUND: &str = r#"
 let recorded = Promise.resolve();
+chrome.runtime.onStartup.addListener(() => chrome.storage.local.set({started: 1}));
+chrome.runtime.onInstalled.addListener((d) => chrome.storage.local.set({installed: d.reason}));
 chrome.storage.onChanged.addListener((c, area) => {
   if (area === "session") return;
   recorded = recorded.then(async () => {
@@ -157,6 +159,7 @@ async function selftest(tabId) {
   out.windows = (await chrome.windows.getAll()).length;
   out.menu = await new Promise((resolve) => chrome.contextMenus.create({id: "m", title: "m"}, () => resolve(chrome.runtime.lastError ? String(chrome.runtime.lastError.message) : "created")));
   out.created = await chrome.tabs.create({url: "http://127.0.0.1:__PORT__/created"}).then((t) => Boolean(t), (e) => String(e));
+  out.lifecycle = await chrome.storage.local.get(["installed", "started"]);
   await chrome.action.setBadgeText({text: "7"});
   out.badge = await chrome.action.getBadgeText({});
   out.alarms = (await chrome.alarms.getAll()).map((a) => a.name);
@@ -182,6 +185,7 @@ chrome.runtime.onConnect.addListener((port) => port.onMessage.addListener((m) =>
   data.stored = (await chrome.storage.local.get("a")).a;
   data.id = typeof chrome.runtime.id;
   data.who = WHO;
+  data.at = Date.now();
   AFTER
   chrome.runtime.sendMessage({q: "report", who: WHO, data});
 })();
@@ -331,6 +335,11 @@ chrome.runtime.onConnect.addListener((port) => port.onMessage.addListener((m) =>
         ok("windows.getAll", &w["windows"], 1.into());
         ok("contextMenus.create", &w["menu"], "created".into());
         ok("tabs.create of a web page from an unpacked extension is refused", &w["created"], false.into());
+        ok("runtime.onStartup fires on load", &w["lifecycle"]["started"], 1.into());
+        assert!(
+            w["lifecycle"]["installed"].is_null(),
+            "WebKit does not deliver runtime.onInstalled to a controller-loaded extension (docs/architecture.md): {r:#}"
+        );
         ok("scripting.executeScript", &w["scripting"], 42.into());
         ok("action badge", &w["badge"], "7".into());
         ok("alarms.create and getAll", &w["alarms"], serde_json::json!(["tick"]));
@@ -373,6 +382,10 @@ chrome.runtime.onConnect.addListener((port) => port.onMessage.addListener((m) =>
         let r = granted.results().unwrap_or_else(|| panic!("title {:?}", granted.view.title()));
         println!("options: {:#}", r["options"]);
         assert_eq!(r["options"]["i18n"], "hello page", "options: {r:#}");
+        let opened = r["options"]["at"].clone();
+        data.open_extension_options(extension);
+        spin(15.0, &|| granted.results().is_some_and(|r| r["options"]["at"] != opened));
+        assert_ne!(granted.results().unwrap()["options"]["at"], opened, "the Options button opens the page without a popup");
     }
 }
 

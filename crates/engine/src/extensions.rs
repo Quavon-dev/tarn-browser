@@ -138,6 +138,11 @@ impl Extension {
         (required, optional)
     }
 
+    pub fn has_options(&self) -> bool {
+        // SAFETY: main-thread read of a loaded extension.
+        unsafe { self.web.hasOptionsPage() }
+    }
+
     pub fn has_active_tab(&self) -> bool {
         self.api_permissions().0.iter().any(|p| p == "activeTab")
     }
@@ -396,7 +401,7 @@ impl Profile {
                 if self.controller.loadExtensionContext_error(&context).is_err() {
                     continue;
                 }
-                context.loadBackgroundContentWithCompletionHandler(&RcBlock::new(|_: *mut NSError| {}));
+                //XX
                 if enabled.privileged() {
                     NATIVE.with_borrow_mut(|native| native.push((context.clone(), extension.path.clone())));
                 }
@@ -468,6 +473,21 @@ impl Profile {
         CLICKED.with_borrow_mut(|clicked| *clicked = Some((context.clone(), std::time::Instant::now())));
         // SAFETY: main thread; WebKit calls the delegate to present the popup.
         unsafe { context.performActionForTab(tab.as_deref().map(ProtocolObject::from_ref)) };
+    }
+
+    /// Opens the extension's own options page in a pop-out window, for a click of the user's.
+    pub(crate) fn open_options(&self, extension: &Extension) {
+        let Some(context) = self.contexts.get(&extension.key) else { return };
+        // SAFETY: main-thread read of a loaded context.
+        let Some(url) = (unsafe { context.optionsPageURL() }) else { return };
+        let centred = NSRect::new(NSPoint::new(f64::NAN, f64::NAN), NSSize::new(0.0, 0.0));
+        if let Some((window, tab)) = open_popout(&self.controller, &url, centred, context, true) {
+            // SAFETY: main thread; `POPOUTS` keeps the window and its tab alive until it closes.
+            unsafe {
+                context.didOpenWindow(ProtocolObject::from_ref(&*window));
+                context.didOpenTab(ProtocolObject::from_ref(&*tab));
+            }
+        }
     }
 
     /// Keys of the extensions that loaded into this profile's controller.
@@ -861,7 +881,7 @@ define_class!(
         ) {
             // SAFETY: main-thread reads of a live configuration.
             let (url, frame) = unsafe { (configuration.tabURLs().firstObject(), configuration.frame()) };
-            let Some((window, tab)) = url.and_then(|url| open_popout(controller, &url, frame, context)) else {
+            let Some((window, tab)) = url.and_then(|url| open_popout(controller, &url, frame, context, false)) else {
                 let error = NSError::new(1, &NSString::from_str("TarnExtensionWindow"));
                 done.call((std::ptr::null_mut(), Retained::as_ptr(&error).cast_mut()));
                 return;
@@ -889,7 +909,7 @@ define_class!(
             // SAFETY: main-thread reads of a live configuration.
             let (url, active) = unsafe { (configuration.url(), configuration.shouldBeActive()) };
             let centred = NSRect::new(NSPoint::new(f64::NAN, f64::NAN), NSSize::new(0.0, 0.0));
-            if let Some((window, tab)) = url.as_deref().and_then(|url| open_popout(controller, url, centred, context)) {
+            if let Some((window, tab)) = url.as_deref().and_then(|url| open_popout(controller, url, centred, context, false)) {
                 let opened = ProtocolObject::<dyn WKWebExtensionTab>::from_ref(&*tab);
                 done.call((opened as *const _ as *mut _, std::ptr::null_mut()));
                 // SAFETY: main thread; `POPOUTS` keeps the window and its tab alive until it closes.
@@ -1065,6 +1085,7 @@ fn open_popout(
     url: &NSURL,
     frame: NSRect,
     context: &WKWebExtensionContext,
+    clicked: bool,
 ) -> Option<(Retained<Window>, Retained<Tab>)> {
     let mtm = MainThreadMarker::new()?;
     // SAFETY: main-thread reads of a loaded context.
@@ -1072,7 +1093,7 @@ fn open_popout(
     let own = url.absoluteString().zip(base.host()).is_some_and(|(url, host)| own_page(&url.to_string(), &host.to_string()));
     let open =
         POPOUTS.with_borrow(|list| list.iter().filter(|w| w.ivars().popout.borrow().as_ref().is_some_and(|p| std::ptr::eq(&*p.context, context))).count());
-    if !own || open >= MAX_POPOUTS || !(trusted(context) || opens_options(context, url)) {
+    if !own || open >= MAX_POPOUTS || !(trusted(context) || is_options(context, url) && (clicked || popup_shown(context))) {
         return None;
     }
     let length = |value: f64, fallback: f64| if value.is_finite() && value > 0.0 { value.clamp(POPOUT_MIN_SIDE, POPOUT_MAX_SIDE) } else { fallback };
@@ -1264,12 +1285,15 @@ pub fn on_open_tab(handler: impl Fn(String, url::Url, bool) + 'static) {
     OPEN_TAB.with_borrow_mut(|h| *h = Some(Rc::new(handler)));
 }
 
+fn is_options(context: &WKWebExtensionContext, url: &NSURL) -> bool {
+    // SAFETY: main-thread read of a loaded context.
+    unsafe { context.optionsPageURL() }.is_some_and(|o| o.absoluteString() == url.absoluteString())
+}
+
 /// An unpacked extension's popup, which the user opened with a toolbar click, may open the
 /// extension's own options page.
-fn opens_options(context: &WKWebExtensionContext, url: &NSURL) -> bool {
-    // SAFETY: main-thread reads of a loaded context and the popover it showed.
-    let options = unsafe { context.optionsPageURL() }.is_some_and(|o| o.absoluteString() == url.absoluteString());
-    options && SHOWN.with_borrow(|shown| shown.as_ref().is_some_and(|(c, popover)| std::ptr::eq(&**c, context) && popover.isShown()))
+fn popup_shown(context: &WKWebExtensionContext) -> bool {
+    SHOWN.with_borrow(|shown| shown.as_ref().is_some_and(|(c, popover)| std::ptr::eq(&**c, context) && popover.isShown()))
 }
 
 /// App extensions; unpacked ones get no pop-out windows and no popup they open themselves.

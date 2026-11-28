@@ -21,6 +21,18 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### Install an extension from a folder (2026-11-29)
+
+What it does: Settings › Extensions installs an unpacked extension folder through the same consent as a
+.zip or .crx file.
+Shared API: `browser_core::extensions::Install::File` with a directory, packed by
+`browser_core::ext_package::zip_folder`.
+Reference: `crates/app/src/settings/extensions.rs` (macOS and Windows).
+
+- [ ] Linux — a folder choice beside the file choice in `nsh-shared/src/extensions.rs`; the dialog returns bytes today
+- [ ] iOS — as Linux, through the platform's folder picker
+- [ ] Android — as Linux, through the platform's folder picker
+
 ### What popular Chrome extensions still need from Tarn's runtime (2026-11-28)
 
 What it does: extensions such as Dark Reader, Vimium, Refined GitHub and Video Speed Controller

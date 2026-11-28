@@ -316,6 +316,12 @@ impl DataStore {
         }
     }
 
+    pub fn open_extension_options(&self, extension: &extensions::Extension) {
+        if let Some(profile) = &*self.extensions.borrow() {
+            profile.open_options(extension);
+        }
+    }
+
     /// Unloads this profile's extensions and removes what they stored, in memory or on disk; they
     /// run again after the next `set_extensions`. `done` runs once WebKit finished.
     pub fn remove_extension_data(&self, done: impl FnOnce() + 'static) {

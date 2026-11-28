@@ -551,7 +551,7 @@ impl Browser {
                     permissions: shown(&r.permissions.lines().collect::<Vec<_>>().join(", ")),
                     enabled: r.enabled,
                     all_sites: (may_use_all_sites(&r.source) && !self.pref(Pref::ExtensionsEverySite)).then_some(r.all_sites),
-                    options: tarn.has_options(id, &r.install_id),
+                    options: tarn.has_options(id, &r.install_id) || (r.source != "appex" && loaded.is_some_and(Extension::has_options)),
                 }
             })
             .collect();
@@ -1123,6 +1123,23 @@ impl Browser {
         cx.notify();
     }
 
+    /// The Options control in Settings: the options page of a Tarn install or of a WebKit one.
+    pub fn open_extension_options(&mut self, install_id: String) {
+        let Some(space) = self.model.current_space().filter(|s| !s.private) else { return };
+        let profile = space.space.profile_id;
+        if self.core.tarn.borrow().has_options(profile, &install_id) {
+            return self.tarn_options(install_id);
+        }
+        let Some(row) = self.core.disk.extensions(profile).ok().and_then(|rows| rows.into_iter().find(|r| r.install_id == install_id && r.source != "appex"))
+        else {
+            return;
+        };
+        let ext = self.core.extensions.borrow();
+        if let (Some(extension), Some(rt)) = (ext.unpacked.get(&row.path), self.core.profiles.borrow().get(&(false, profile))) {
+            rt.data.open_extension_options(extension);
+        }
+    }
+
     fn open_extension(&mut self, key: &str) {
         let Some(space) = self.model.current_space() else { return };
         let ext = self.core.extensions.borrow();
@@ -1156,11 +1173,18 @@ pub fn buttons(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
         })
         .collect();
     drop(extensions);
+    let in_chromium = b.model.active.and_then(|k| b.views.get(&k)).is_some_and(|v| v.is_chromium());
     let tarn = crate::tarn_ext::buttons(b, cx);
     div().flex().items_center().gap(px(2.)).children(tarn).children(shown_buttons.into_iter().map(|(ix, key, name, icon)| {
         let denied = engine::extensions::denied_request(&seed, &key);
         let seed = seed.clone();
-        let name = if denied { format!("{name} \u{2014} a request was denied") } else { name };
+        let name = if in_chromium {
+            format!("{name} \u{2014} runs in WebKit tabs")
+        } else if denied {
+            format!("{name} \u{2014} a request was denied")
+        } else {
+            name
+        };
         let button = match icon {
             Some(icon) => div()
                 .id(("extension", ix))
@@ -1188,6 +1212,9 @@ pub fn buttons(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
                 }
             }))
             .on_click(cx.listener(move |b, _, _, cx| {
+                if in_chromium {
+                    return;
+                }
                 b.extension_clicked = Some(ix);
                 engine::extensions::clear_denied_request(&seed, &key);
                 b.open_extension(&key);

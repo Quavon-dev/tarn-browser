@@ -203,7 +203,7 @@ impl SettingsWindow {
                 if let (true, Some(id)) = (e.options, e.install_id.clone()) {
                     actions = actions.child(row_action(("extension-options", ix), Icon::Gear, "Options").on_click(cx.listener(move |this, _, _, cx| {
                         let id = id.clone();
-                        this.with_browser(cx, move |b, _, _| b.tarn_options(id))
+                        this.with_browser(cx, move |b, _, _| b.open_extension_options(id))
                     })));
                 }
                 if let Some(id) = e.install_id.clone() {
@@ -258,26 +258,11 @@ impl SettingsWindow {
                 downloads,
                 OFF,
             )))
-            .child(row(false).child(leading_icon(Icon::FileArchive)).child(label("A .zip or .crx file")).child(
-                button("install-file", "Choose File\u{2026}", false).on_click(cx.listener(|this, _, _, cx| {
-                    let paths = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: None });
-                    let main = this.main;
-                    cx.spawn(async move |_, cx| {
-                        let Ok(Ok(Some(paths))) = paths.await else { return };
-                        let Some(path) = paths.into_iter().next() else { return };
-                        main.update(cx, |b, _, cx| {
-                            if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip") || e.eq_ignore_ascii_case("crx")) {
-                                b.install_extension(crate::extensions::Install::File(path), None, cx);
-                            } else {
-                                b.core.extensions.borrow_mut().notices.push("Choose a .zip or .crx extension file.".to_owned());
-                                cx.notify();
-                            }
-                        })
-                        .ok();
-                    })
-                    .detach();
-                })),
-            ))
+            .child(row(false).child(leading_icon(Icon::FileArchive)).child(label("A folder, .zip or .crx file")).child({
+                let mixed = cx.can_select_mixed_files_and_dirs();
+                let buttons = div().flex().gap_2().child(choose_package("install-file", "Choose File\u{2026}", mixed, false, cx));
+                buttons.when(!mixed, |d| d.child(choose_package("install-folder", "Choose Folder\u{2026}", true, true, cx)))
+            }))
             .child(
                 row(false).child(leading_icon(Icon::Reload)).child(label("Installed from GitHub or the catalog")).child(available(
                     button("extension-updates", "Check for Updates", false)
@@ -388,4 +373,25 @@ impl SettingsWindow {
             .child(rules)
             .into_any_element()
     }
+}
+
+fn choose_package(id: &'static str, label: &'static str, directories: bool, folders_only: bool, cx: &mut Context<SettingsWindow>) -> impl IntoElement {
+    button(id, label, false).on_click(cx.listener(move |this, _, _, cx| {
+        let paths = cx.prompt_for_paths(gpui::PathPromptOptions { files: !folders_only, directories, multiple: false, prompt: None });
+        let main = this.main;
+        cx.spawn(async move |_, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else { return };
+            let Some(path) = paths.into_iter().next() else { return };
+            main.update(cx, |b, _, cx| {
+                if path.is_dir() || path.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip") || e.eq_ignore_ascii_case("crx")) {
+                    b.install_extension(crate::extensions::Install::File(path), None, cx);
+                } else {
+                    b.core.extensions.borrow_mut().notices.push("Choose a folder, or a .zip or .crx extension file.".to_owned());
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }))
 }

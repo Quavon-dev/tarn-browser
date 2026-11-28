@@ -244,6 +244,8 @@ impl DataStore {
 
     pub fn open_extension_popup(&self, _extension: &Extension) {}
 
+    pub fn open_extension_options(&self, _extension: &Extension) {}
+
     pub fn remove_extension_data(&self, done: impl FnOnce() + 'static) {
         done();
     }
