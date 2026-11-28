@@ -1,7 +1,9 @@
 use std::cell::RefCell;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use block2::RcBlock;
+use browser_core::settings::Pressure;
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyClass, AnyObject, Bool};
 use objc2::{MainThreadMarker, msg_send};
@@ -156,6 +158,46 @@ pub fn owner_answer(request: u64) -> Option<bool> {
         (_, OWNER_ASKING) => None,
         (_, state) => Some(state == OWNER_CONFIRMED),
     }
+}
+
+static MEMORY_WARNED: AtomicBool = AtomicBool::new(false);
+
+fn watch_memory_warnings() {
+    static WATCHING: std::sync::Once = std::sync::Once::new();
+    WATCHING.call_once(|| {
+        let Some(class) = AnyClass::get(c"NSNotificationCenter") else { return };
+        let warned = RcBlock::new(|_: *mut AnyObject| MEMORY_WARNED.store(true, Ordering::Relaxed));
+        // SAFETY: the default center is a plain getter; the observer block is copied by the center, which keeps
+        // it and its token for the life of the process, and it only sets an atomic flag, on whichever thread posts.
+        unsafe {
+            let center: Option<Retained<AnyObject>> = msg_send![class, defaultCenter];
+            let Some(center) = center else { return };
+            let _: Option<Retained<AnyObject>> = msg_send![
+                &*center,
+                addObserverForName: &*NSString::from_str("UIApplicationDidReceiveMemoryWarningNotification"),
+                object: std::ptr::null::<AnyObject>(),
+                queue: std::ptr::null::<AnyObject>(),
+                usingBlock: &*warned
+            ];
+        }
+    });
+}
+
+/// The system's memory warning since the last call, which iOS gives at one level (`Critical`), and whether Low
+/// Power Mode is on.
+pub fn device_state() -> (Pressure, bool) {
+    watch_memory_warnings();
+    let pressure = if MEMORY_WARNED.swap(false, Ordering::Relaxed) { Pressure::Critical } else { Pressure::Normal };
+    let Some(class) = AnyClass::get(c"NSProcessInfo") else { return (pressure, false) };
+    // SAFETY: processInfo is a plain getter on a shared object, and isLowPowerModeEnabled reads one flag from it.
+    let low_power = unsafe {
+        let info: Option<Retained<AnyObject>> = msg_send![class, processInfo];
+        info.is_some_and(|info| {
+            let on: Bool = msg_send![&*info, isLowPowerModeEnabled];
+            on.as_bool()
+        })
+    };
+    (pressure, low_power)
 }
 
 pub use crate::fetch::fetch;

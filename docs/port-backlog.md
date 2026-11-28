@@ -63,6 +63,38 @@ Reference: `crates/app/src/hover_card.rs` (`schedule_hover_card`, `request_shot`
   rows there (`on_mouse_enter` in `mobile/app/src/ui/mac/sidebar.rs`); a finger has no hover, so the
   Touch layout and phones need none
 
+### Sidebar row windowing (2026-11-28, fb7e0b29)
+
+What it does: with hundreds of loose tabs the sidebar builds only the rows near the visible part of
+the list and stands in spacers of their exact height for the rest, so scrolling stays smooth.
+Shared API: `browser_core::sidebar::spans`, which turns row heights, the near range and a keep rule into rows
+and spacers; the keep rule (the first, last, active, animating, renamed, dragged and keyboard-focused rows)
+lives in `crates/app/src/sidebar.rs`.
+Reference: `crates/app/src/sidebar.rs`.
+
+- [x] Windows — same code in `crates/app`
+- [ ] Linux — NSH's `virtual_list` needs rows that do not capture their tab, so it can build a row on demand,
+  and a keyboard order that tolerates rows that are not built (`linux/src/ui.rs` `sidebar_rows`)
+- [ ] iOS — the tab list in `mobile/app/src/ui/mac/sidebar.rs` builds every row; the same two changes
+- [ ] Android — the same
+
+### End a stuck page process on Windows and with Chromium on macOS (2026-11-28, 35d20ac2)
+
+What it does: a page process that keeps running a loop after its tab closed or slept is ended after
+ten seconds, so it stops using a processor core.
+Shared API: `engine::lifecycle::{stuck, STUCK_WAIT}`.
+Reference: `crates/app/src/memory.rs` (`end_stray_process`), `crates/platform/src/memory.rs`
+(`started`, `executable`, `kill`) on macOS.
+
+- [ ] Windows — `end_stray_process` is a no-op: not verified whether CEF ends a looping renderer once its
+  browser closes. If it does not, apply the macOS rule to the renderer (Chromium's `--type=renderer` process of
+  `tarn.exe`) and add `started`, `executable` and `kill` for Windows to `platform::memory`
+- [ ] macOS with Chromium — the same question for the Chromium renderer helper; `should_end` ends only
+  `com.apple.WebKit.WebContent`
+- [x] Linux — a documented gap, `docs/nsh-plan.md`
+- [x] iOS — a documented gap, `docs/mobile-plan.md`
+- [x] Android — a documented gap, `docs/mobile-plan.md`
+
 ### Delete a profile's last space (2026-11-26)
 
 What it does: deleting a profile's last space deletes the profile with it, after a confirmation
@@ -261,21 +293,6 @@ Reference: `.github/workflows/release.yml` (`windows` job, portable zip; `assets
   tarball with `tarn-portable`) in `linux/packaging/build-all.sh`, which needs WebKitGTK 6 from the
   distribution or bundles it.
 
-### Hand freed memory back to the system (2026-11-24)
-
-What it does: once a minute, after tabs closed or slept, and once when Tarn leaves the front, the
-shell returns memory it freed to the system, so it holds less while idle.
-Shared API: `engine::lifecycle::release_memory(closed, was_active, active)`; macOS calls
-`platform::memory::release_free`, Linux `engine::trim::release_free`.
-Reference: `crates/app/src/shared.rs` (minute tick), `linux/src/ui.rs` (`SCHEDULE_TICK`).
-
-- [x] Windows — same code in `crates/app`; the Windows heap decommits free pages itself
-- [x] Linux — `malloc_trim` through `engine::trim`
-- [ ] iOS — call `malloc_zone_pressure_relief` from the shell's minute tick or memory warning in
-  `mobile/app`
-- [ ] Android — no allocator call needed beyond `onTrimMemory`; wire the decision into
-  `mobile/android` once the shell has a minute tick
-
 ### Client certificate picker (2026-11-23)
 
 What it does: when the page's own site asks for a TLS client certificate, a tab-modal prompt lists
@@ -448,23 +465,6 @@ Reference: `crates/app/src/browser/context.rs` (`view_prefs`), `crates/app/src/s
 - [ ] iOS — the switch in `mobile/app`; the same `_WKFeature` flags on the `WKWebView` in `mobile/ios`
 - [ ] Android — the switch in `mobile/app`; `WebSettingsCompat.setWebAuthenticationSupport` in `TarnWebView`
 
-### Typed input keeps a tab awake; sleep keeps the scroll offset (2026-11-19)
-
-What it does: a background tab whose page has form input the user typed is not put to sleep by the
-idle timer, the live-tab limit or the memory budget (Sleep Tab still sleeps it); a tab that sleeps
-scrolls back to where it was once its page loads again. Neither applies under Lockdown, where no
-script of Tarn's runs on the page.
-Shared API: `engine::page_scripts::{PAGE_KEEP, page_keep, PageKeep, scroll_script}`;
-`engine::WebView::{page_keep, scroll_to}`.
-Reference: `crates/app/src/tabs.rs` (`sleep_keeping_scroll`), `crates/app/src/browser.rs`
-(`PageState::scroll_back`), `crates/app/src/browser/events.rs` (`Event::Finished`).
-
-- [x] Windows — same code in `crates/app`, `crates/engine/src/view_windows.rs`
-- [ ] Linux — run `PAGE_KEEP` in the isolated world before `sleep_tab` / `unload` in
-  `linux/src/memory.rs`, and `scroll_script` on the next load-finished of that page
-- [ ] iOS — `mobile/ios` web view: the same two scripts around the `mobile/app` lifecycle eviction
-- [ ] Android — `TarnWebView`: the same two scripts around the `mobile/app` lifecycle eviction
-
 ### New Private Window and New Burner Window from the Dock (2026-11-19)
 
 What it does: the app icon's menu (Dock on macOS, jump list on Windows) opens a new window straight
@@ -493,20 +493,6 @@ macOS reference: `crates/app/src/settings/privacy.rs` (`developer`); Linux: `lin
   `WKWebView.isInspectable` in `mobile/ios` behind the switch, off under Lockdown
 - [ ] Android — the same pane and `WebView.setWebContentsDebuggingEnabled` in `TarnWebView`, which
   turns it off today, behind the switch
-
-### Tab sleeping choices and the Suggestions switch (2026-11-17)
-
-What it does: Settings chooses how many tabs stay awake (3, 6, 10, 16) and how long a background tab
-waits before it sleeps (Never, 10 minutes, 30 minutes, 2 hours); a switch turns history
-suggestions, the inline completion and full-text matches off.
-Shared API: `browser_core::settings::{live_tabs, sleep_after, max_idle, LIVE_TABS, SLEEP_AFTER, SUGGESTIONS}`,
-`engine::lifecycle::Lifecycle::set_max_live`.
-macOS reference: `crates/app/src/settings.rs` (`tabs`, `search`), `crates/app/src/prefs.rs` (`set_choice`), `crates/app/src/tabs.rs` (`sleep_idle_tabs`).
-
-- [x] Windows — same code in `crates/app`
-- [x] Linux — `linux/src/ui/settings.rs` (Tabs, Search › Suggestions), `linux/src/memory.rs`
-- [ ] iOS — `mobile/app` keeps a fixed `LIVE_TABS` of 6 and always suggests; the Settings sheet needs both choices and the switch
-- [ ] Android — same as iOS
 
 ### Save Page as PDF and Print… in the share menu (2026-11-17)
 

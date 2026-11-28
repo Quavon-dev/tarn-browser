@@ -31,6 +31,10 @@ All notable changes to Tarn are documented in this file. The format is based on
   sleeping tabs in colour, and downloads, the space switcher and the profile menu along the bottom
   edge), while Back, Forward, Reload and the address field stay in the toolbar above the page; the
   command bar's Chats in Sidebar hides Chats there too.
+- On iPhone, iPad and Android, Settings › Tabs chooses how many tabs stay awake and how long a
+  temporary tab off screen waits before it sleeps, and Settings › Search can turn suggestions off,
+  as on the desktop. Phones and tablets now sleep background tabs after 30 minutes by default;
+  they did not sleep them on a timer before.
 
 ### Changed
 
@@ -56,6 +60,21 @@ All notable changes to Tarn are documented in this file. The format is based on
   carries. On macOS, Windows and Linux, and beside the page in the Mac layout on iPad and Android
   tablets; the question field with the model picker and the round Send also in the assistant sheet
   on iPhone and Android phones.
+- Tarn uses less memory and battery. When the system runs critically short of memory, temporary
+  tabs off screen sleep at once instead of after five minutes; a memory warning keeps the five
+  minutes, and in Low Power Mode, Battery Saver or the power saver profile they sleep after ten
+  minutes at most. None of this applies when Sleep after is Never, and pinned tabs, tiles, tabs
+  playing media and the tabs on screen stay awake. macOS notices memory pressure as it happens;
+  Windows and Linux do so for critical pressure and check for a warning once a minute; iPhone,
+  iPad and Android check every five seconds while Tarn is in front. Android now hands freed memory
+  back to the system once a minute, as desktop does.
+- A blank new tab stops its animation 15 seconds after your last input instead of 60, so an idle
+  window uses almost no processor time.
+- On macOS and Windows the sidebar builds only the rows near what you can see, so scrolling and
+  switching spaces stay smooth with hundreds of tabs.
+- On Linux, iPhone, iPad and Android, a background tab with something typed into a form stays
+  awake, and a tab that slept scrolls back to where it was when you return, as on macOS and
+  Windows.
 
 ### Fixed
 
@@ -64,6 +83,11 @@ All notable changes to Tarn are documented in this file. The format is based on
 - The space card's colour picker shows which colour is chosen again; "no colour" no longer turns into a dark disc that hides its check.
 - An empty space's sidebar shows a short hint under New tab instead of a lone divider and Tidy.
 - With tabs on top on macOS and Windows, titles end in an ellipsis instead of a cut letter, keep a readable width, and use the room of the close button until the pointer rests on the tab.
+- A web page stuck in a loop no longer keeps a processor core busy after its tab is closed or put
+  to sleep: in WebKit tabs on macOS Tarn ends its process after ten seconds. Chromium tabs,
+  Windows, Linux, iPhone, iPad and Android are not covered.
+- The memory Tarn shows for a tab, and uses to decide which tabs to sleep, no longer counts system
+  libraries shared with other processes on Windows and Linux.
 
 ## [0.1.8] - 2026-11-27
 

@@ -8,6 +8,10 @@ use std::time::{Duration, Instant};
 /// How long an awake background tab must have gone unused before it counts as heavy.
 pub const HEAVY_IDLE: Duration = Duration::from_secs(60);
 
+/// How many tabs beyond the limit `activate_sparing` keeps live; a page can claim typed input, so
+/// the number it can hold awake is bounded.
+pub const MAX_SPARED: usize = 4;
+
 pub struct Lifecycle<T> {
     max_live: usize,
     /// Each live tab with the number it got when it became live.
@@ -22,17 +26,31 @@ impl<T: Copy + Eq + Hash> Lifecycle<T> {
 
     /// Marks `tab` active and returns the tabs that must be hibernated now.
     pub fn activate(&mut self, tab: T) -> Vec<T> {
+        self.activate_sparing(tab, |_| false)
+    }
+
+    /// As `activate`, but a tab beyond the limit that `spare` names stays live, least recent, with its
+    /// number: the `MAX_SPARED` most recent of them, the rest are evicted.
+    pub fn activate_sparing(&mut self, tab: T, spare: impl Fn(T) -> bool) -> Vec<T> {
         let born = self.born(tab).unwrap_or_else(|| self.take_number());
         self.live.retain(|(t, _)| *t != tab);
         self.live.push_front((tab, born));
-        self.live.split_off(self.max_live.min(self.live.len())).into_iter().map(|(t, _)| t).collect()
+        let (spared, mut evicted): (Vec<_>, Vec<_>) = self.live.split_off(self.max_live.min(self.live.len())).into_iter().partition(|(t, _)| spare(*t));
+        self.live.extend(spared.iter().take(MAX_SPARED).copied());
+        evicted.extend(spared.into_iter().skip(MAX_SPARED));
+        evicted.into_iter().map(|(t, _)| t).collect()
     }
 
     /// Activates the panes `others` shown beside `tab`, then `tab`: the live ones first, so waking
     /// a sleeping pane cannot evict one that is still live and renumber its view.
     pub fn activate_with(&mut self, others: &[T], tab: T) -> Vec<T> {
+        self.activate_with_sparing(others, tab, |_| false)
+    }
+
+    /// As `activate_with`, sparing the tabs `spare` names as `activate_sparing` does.
+    pub fn activate_with_sparing(&mut self, others: &[T], tab: T, spare: impl Fn(T) -> bool) -> Vec<T> {
         let (live, asleep): (Vec<T>, Vec<T>) = others.iter().copied().chain([tab]).partition(|t| self.born(*t).is_some());
-        live.into_iter().chain(asleep).chain([tab]).flat_map(|t| self.activate(t)).collect()
+        live.into_iter().chain(asleep).chain([tab]).flat_map(|t| self.activate_sparing(t, &spare)).collect()
     }
 
     /// Puts back, as the least recently used, a tab whose hibernation was put off; the next
@@ -59,6 +77,12 @@ impl<T: Copy + Eq + Hash> Lifecycle<T> {
             stays
         });
         evicted
+    }
+
+    /// `set_max_live`, where besides the `awake` tabs at most `MAX_SPARED` `spare` ones stay beyond it.
+    pub fn set_max_live_sparing(&mut self, max_live: usize, awake: impl Fn(T) -> bool, spare: impl Fn(T) -> bool) -> Vec<T> {
+        let spared = std::cell::Cell::new(0);
+        self.set_max_live(max_live, |t| awake(t) || (spare(t) && spared.replace(spared.get() + 1) < MAX_SPARED))
     }
 
     pub fn remove(&mut self, tab: T) {
@@ -164,6 +188,15 @@ impl<T: Copy + Eq + Hash> BackForwardTrim<T> {
     }
 }
 
+/// How long a page process may take to wind down once its view is gone.
+pub const STUCK_WAIT: Duration = Duration::from_secs(10);
+
+/// Whether a page process whose view went `wait` ago used at least four fifths of one core since:
+/// stuck in a loop rather than winding down. A process whose count went back is another process.
+pub fn stuck(cpu_before_ns: u64, cpu_after_ns: u64, wait: Duration) -> bool {
+    cpu_after_ns.checked_sub(cpu_before_ns).is_some_and(|used| u128::from(used) * 5 >= wait.as_nanos() * 4)
+}
+
 pub fn release_memory(closed: bool, was_active: bool, active: bool) -> bool {
     closed || (was_active && !active)
 }
@@ -233,6 +266,17 @@ impl<T: Copy + Eq> Hang<T> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_process_is_stuck_when_it_kept_most_of_a_core_busy() {
+        use super::{STUCK_WAIT, stuck};
+        let ns = |s: f64| (s * 1e9) as u64;
+        assert!(stuck(ns(5.), ns(5. + 8.), STUCK_WAIT));
+        assert!(stuck(0, ns(20.), STUCK_WAIT), "several threads may use more than one core");
+        assert!(!stuck(ns(5.), ns(5. + 7.9), STUCK_WAIT));
+        assert!(!stuck(ns(5.), ns(5.), STUCK_WAIT), "an idle process winds down");
+        assert!(!stuck(ns(5.), ns(1.), STUCK_WAIT), "a count that went back belongs to another process");
+    }
+
     #[test]
     fn a_page_that_stops_answering_is_hung_until_it_answers_or_the_user_waits() {
         use super::{HANG_AFTER, Hang};
@@ -383,6 +427,57 @@ mod tests {
         assert!(lc.born(1).is_some() && lc.born(1) != first, "a reused id is a new view");
         lc.keep(3);
         assert!(lc.born(3).is_some_and(|n| Some(n) != lc.born(1)));
+    }
+
+    #[test]
+    fn a_spared_tab_beyond_the_limit_stays_live_with_its_number() {
+        let mut lc = Lifecycle::new(2);
+        lc.activate(1);
+        lc.activate(2);
+        let born = lc.born(1);
+        assert!(lc.activate_sparing(3, |t| t == 1).is_empty());
+        assert_eq!(lc.live().collect::<Vec<_>>(), [3, 2, 1]);
+        assert_eq!(lc.born(1), born);
+        assert_eq!(lc.activate_sparing(4, |t| t == 1), [2]);
+        assert_eq!(lc.live().collect::<Vec<_>>(), [4, 3, 1]);
+    }
+
+    #[test]
+    fn no_more_than_the_spare_cap_stay_live_beyond_the_limit() {
+        let mut lc = Lifecycle::new(1);
+        let tabs: Vec<u32> = (1..=MAX_SPARED as u32 + 3).collect();
+        for tab in &tabs {
+            lc.activate_sparing(*tab, |_| true);
+        }
+        let last = *tabs.last().unwrap();
+        assert_eq!(lc.live().count(), 1 + MAX_SPARED);
+        assert_eq!(lc.activate_sparing(last + 1, |_| true).len(), 1, "the cap holds on every activation");
+        assert_eq!(lc.live().count(), 1 + MAX_SPARED);
+    }
+
+    #[test]
+    fn lowering_the_limit_spares_no_more_than_the_cap() {
+        let mut lc = Lifecycle::new(20);
+        for tab in 1..=10u32 {
+            lc.activate(tab);
+        }
+        let evicted = lc.set_max_live_sparing(1, |t| t == 1, |_| true);
+        assert_eq!(evicted.len(), 10 - 2 - MAX_SPARED);
+        assert!(lc.live().any(|t| t == 1), "an awake tab stays outside the cap");
+        assert_eq!(lc.live().count(), 2 + MAX_SPARED);
+    }
+
+    #[test]
+    fn the_spare_cap_holds_when_a_split_is_activated() {
+        let mut lc = Lifecycle::new(1);
+        let tabs: Vec<u32> = (1..=MAX_SPARED as u32 + 3).collect();
+        for tab in &tabs {
+            lc.activate_with_sparing(&[], *tab, |_| true);
+        }
+        let last = tabs.len() as u32;
+        assert_eq!(lc.live().count(), 1 + MAX_SPARED);
+        lc.activate_with_sparing(&[last + 1], last + 2, |_| true);
+        assert_eq!(lc.live().count(), 1 + MAX_SPARED);
     }
 
     #[test]

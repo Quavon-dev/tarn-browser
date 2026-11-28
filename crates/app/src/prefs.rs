@@ -394,7 +394,8 @@ impl Browser {
 
     /// The most recent tabs stay awake.
     fn set_live_tabs(&mut self, max: usize, cx: &mut Context<Self>) {
-        for key in self.model.lifecycle.set_max_live(max, |k| self.typed_in.contains(&k)) {
+        let typed_in = &self.typed_in;
+        for key in self.model.lifecycle.set_max_live_sparing(max, |_| false, |k| typed_in.contains(&k)) {
             self.sleep_unless_playing(key, cx);
         }
     }

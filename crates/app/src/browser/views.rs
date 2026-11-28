@@ -321,10 +321,11 @@ impl Browser {
         let left = Instant::now();
         self.seen.extend(self.model.active.into_iter().chain([key]).map(|k| (k, left)));
         self.typed_in.remove(&key);
-        let evicted = self.model.lifecycle.activate_with(&partners, key);
+        let typed_in = &self.typed_in;
+        let evicted = self.model.lifecycle.activate_with_sparing(&partners, key, |t| typed_in.contains(&t));
         for evicted in evicted {
-            if evicted == key || partners.contains(&evicted) || self.typed_in.contains(&evicted) {
-                // The split's panes, and tabs with typed input, stay awake above the live-tab limit.
+            if evicted == key || partners.contains(&evicted) {
+                // The split's panes stay awake above the live-tab limit.
                 self.model.lifecycle.keep(evicted);
             } else {
                 self.sleep_unless_playing(evicted, cx);
@@ -452,7 +453,9 @@ impl Browser {
 
     pub(crate) fn hibernate(&mut self, key: TabKey, cx: &mut Context<Self>) {
         self.save_state(key);
-        self.take_view(key);
+        if let Some(view) = self.take_view(key) {
+            crate::memory::end_stray_process(view, cx);
+        }
         self.json_pages.remove(&key);
         self.drop_reader(key);
         self.view_generation.remove(&key);
@@ -528,7 +531,9 @@ impl Browser {
         if !key.private {
             self.core.tarn.borrow().send(crate::tarn_ext::Msg::TabClosed(key.id as u64));
         }
-        self.take_view(key);
+        if let Some(view) = self.take_view(key) {
+            crate::memory::end_stray_process(view, cx);
+        }
         self.link_loads.remove(&key);
         self.json_pages.remove(&key);
         self.drop_reader(key);

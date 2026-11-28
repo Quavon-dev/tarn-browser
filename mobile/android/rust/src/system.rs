@@ -31,6 +31,30 @@ pub fn owner_answer(request: u64) -> Option<bool> {
     }
 }
 
+/// The memory pressure the system reported since the last call, from `onTrimMemory`, and whether Battery Saver is on.
+pub fn device_state() -> (browser_core::settings::Pressure, bool) {
+    use browser_core::settings::Pressure;
+    let state = crate::host::call_int("deviceState").unwrap_or(0);
+    let pressure = match state & 3 {
+        2 => Pressure::Critical,
+        1 => Pressure::Warning,
+        _ => Pressure::Normal,
+    };
+    (pressure, state & 4 != 0)
+}
+
+pub fn release_free() {
+    #[cfg(target_os = "android")]
+    {
+        const M_PURGE: std::ffi::c_int = -101;
+        unsafe extern "C" {
+            fn mallopt(param: std::ffi::c_int, value: std::ffi::c_int) -> std::ffi::c_int;
+        }
+        // SAFETY: bionic's mallopt(M_PURGE) only returns unused memory to the system (API 28) and may be called from any thread.
+        unsafe { mallopt(M_PURGE, 0) };
+    }
+}
+
 pub fn stop_speaking() {
     crate::host::call_string("stopSpeaking", "");
 }

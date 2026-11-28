@@ -1,6 +1,10 @@
+use std::rc::Rc;
+
 use browser_core::command::ENGINES;
 use browser_core::layout::Layout;
-use browser_core::settings::{SEARCH_SHORTCUTS, SEARCH_SHORTCUTS_NOTE};
+use browser_core::settings::{
+    LIVE_TABS, LIVE_TABS_KEY, SEARCH_SHORTCUTS, SEARCH_SHORTCUTS_NOTE, SLEEP_AFTER_DEFAULT, SLEEP_AFTER_KEY, SUGGESTIONS, choice, sleep_after_options,
+};
 use browser_core::tabs::TabKey;
 use nsh_base::{alert_dialog, button, input};
 use nsh_core::keymap::When;
@@ -13,7 +17,7 @@ use super::sheets;
 use super::{
     Screen, Ui, caption, detail_row, framed, heading, icon_button, icons, label, pill, row, section, segmented, small, surface, switch_row, text_field,
 };
-use crate::shell::{FILTER_SWITCHES, SpaceItem};
+use crate::shell::{FILTER_SWITCHES, LIVE_TABS_DEFAULT, SpaceItem};
 use crate::theme::{GAP, SHEET_WIDTH, Secure, TAB_MIN_WIDTH, TAB_PREVIEW_HEIGHT, TEXT_TITLE, TOUCH_TARGET, Theme};
 use tarn_nsh_shared::appearance::choice_row;
 use tarn_nsh_shared::controls::{Segment, described, empty, empty_state, list_row, row_action, section_with};
@@ -781,8 +785,8 @@ impl tarn_nsh_shared::notes::Host for Notes {
     }
 }
 
-const TOUCH_PANES: [Pane; 9] =
-    [Pane::Profile, Pane::General, Pane::Appearance, Pane::Search, Pane::Privacy, Pane::Permissions, Pane::Snippets, Pane::Notes, Pane::Ai];
+const TOUCH_PANES: [Pane; 10] =
+    [Pane::Profile, Pane::General, Pane::Appearance, Pane::Tabs, Pane::Search, Pane::Privacy, Pane::Permissions, Pane::Snippets, Pane::Notes, Pane::Ai];
 
 pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
     let body = view().gap_2();
@@ -830,6 +834,14 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                     .child(pill("Open-source licences", move || ui.show(Screen::Licences))),
             ),
         Pane::Appearance => body.child(layout_choice(ui)).child(super::appearance::pane(ui)),
+        Pane::Tabs => body
+            .child(section_with("Memory", "Sleeping tabs reload when you return; pinned tabs, tiles and tabs playing media stay awake."))
+            .child(section("Tabs kept awake"))
+            .child(tab_choices(ui, LIVE_TABS_KEY, LIVE_TABS.to_vec(), LIVE_TABS_DEFAULT))
+            .child(caption("Fewer saves memory.").px_1())
+            .child(section("Sleep background tabs after"))
+            .child(tab_choices(ui, SLEEP_AFTER_KEY, sleep_after_options(), SLEEP_AFTER_DEFAULT))
+            .child(caption("Sooner when memory is short or the device saves power.").number_of_lines(0).px_1()),
         Pane::Search => body
             .child(section("Search engine"))
             .child(segmented(
@@ -850,6 +862,20 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                     })
                     .collect(),
             ))
+            .child(section("Suggestions"))
+            .child(framed(group().child(described(
+                switch_row(
+                    "Suggest open tabs and history",
+                    move || ui.read_data(|s| s.suggesting()),
+                    move || {
+                        ui.act(|s| {
+                            let on = s.suggesting();
+                            s.set_setting_on(SUGGESTIONS, !on)
+                        })
+                    },
+                ),
+                "Shown under the address field while you type. Nothing you type leaves this device before you open it.",
+            ))))
             .child(section("History"))
             .child(framed(group().child(described(
                 switch_row(
@@ -915,8 +941,26 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
         Pane::Ai if !tarn_nsh_shared::assistant::offered(super::assistant::Host(ui)) => return None,
         Pane::Ai => body.child(tarn_nsh_shared::assistant::settings_pane(super::assistant::Host(ui), ui.chat)),
         Pane::Profiles => body.child(spaces(ui)),
-        Pane::Tabs | Pane::Developer | Pane::Shortcuts => return None,
+        Pane::Developer | Pane::Shortcuts => return None,
     })
+}
+
+fn tab_choices(ui: Ui, key: &'static str, options: Vec<&'static str>, default: usize) -> View {
+    let all = Rc::new(options.clone());
+    segmented(
+        options
+            .into_iter()
+            .enumerate()
+            .map(|(ix, name)| {
+                let all = all.clone();
+                (
+                    name.to_owned(),
+                    Box::new(move || ui.read_data(|s| choice(&s.core.disk, key, &all, default)) == ix) as Box<dyn Fn() -> bool>,
+                    Box::new(move || ui.act(|s| s.set_tab_choice(key, name))) as Box<dyn Fn()>,
+                )
+            })
+            .collect(),
+    )
 }
 
 pub(super) fn your_data(ui: Ui) -> View {

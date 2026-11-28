@@ -879,6 +879,9 @@ impl Browser {
     }
 
     pub(crate) fn closing(&mut self, cx: &mut App) {
+        for view in self.views.values().cloned().chain(self.link_peek.view.clone()) {
+            crate::memory::end_stray_process(view, cx);
+        }
         if let Some(profile) = self.model.burn_agent(&self.core) {
             self.views.clear();
             self.forget_favicons((true, profile));

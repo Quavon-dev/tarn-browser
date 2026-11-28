@@ -24,6 +24,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use tarn_nsh_shared::motion::Smooth;
 
+use browser_core::settings::Pressure;
 use browser_core::tabs::TabKey;
 use futures_util::StreamExt;
 use nsh_base::input;
@@ -379,8 +380,9 @@ fn sample(ui: Ui) {
     let changed = BROWSERS.with_borrow_mut(|windows| {
         let b = windows.get_mut(&ui.window)?;
         b.sample_processes();
+        let slept = b.expire_keeps(std::time::Instant::now());
         let heavy = b.heavy_tabs();
-        let changed = heavy != b.heavy_shown;
+        let changed = slept || heavy != b.heavy_shown;
         b.heavy_shown = heavy;
         Some(changed)
     });
@@ -2868,6 +2870,7 @@ fn retire_window(ui: Ui, here: &WindowRef) {
     act(ui, Browser::close_window);
     BROWSERS.with_borrow_mut(|windows| windows.remove(&ui.window));
     WINDOWS.with_borrow_mut(|windows| windows.retain(|w| w.window != ui.window));
+    crate::memory::forget_critical(ui.window);
     if !here.is_main() {
         WINDOW_REFS.with_borrow_mut(|refs| refs.remove(&ui.window));
     }
@@ -3108,13 +3111,17 @@ fn browser_window(ui: Ui) -> AnyElement {
         let active = untracked(lifecycle) == nsh_core::platform::Lifecycle::Active;
         act_quietly(ui, |b| {
             b.schedule_tick();
-            b.idle_tick(windows);
+            b.idle_tick(windows, Pressure::Normal);
         });
         let live = read(ui, |b| b.model.lifecycle.live().count()).unwrap_or(0);
         if engine::lifecycle::release_memory(live < live_before.replace(live), WAS_ACTIVE.replace(active), active) {
             engine::trim::release_free();
         }
     }));
+    crate::memory::on_critical(ui.window, move || {
+        let windows = WINDOWS.with_borrow(|windows| windows.len());
+        act_quietly(ui, |b| b.idle_tick(windows, Pressure::Critical));
+    });
     drop(set_interval(engine::lifecycle::PING_EVERY, move || ping(ui)));
     drop(set_interval(SAMPLE_TICK, move || {
         if ui.speaking.get_untracked() && !crate::speech::speaking() {

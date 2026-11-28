@@ -1,6 +1,7 @@
 use super::*;
 use crate::browser::pages::HISTORY_TEXT;
 use crate::browser::spaces::SpaceCommand;
+use browser_core::settings::Pressure;
 use browser_core::space_card::SpaceDraft;
 
 fn browser() -> (tempfile::TempDir, Browser) {
@@ -738,14 +739,17 @@ fn the_tab_choices_set_the_live_limit_and_the_sleep_time() {
     assert!(live(&b, tabs[0]), "a playing tab stays awake");
     assert!(tabs[2..].iter().all(|k| live(&b, *k)));
     assert!(!b.set_sleep_after(0));
-    b.sleep_idle_tabs(Instant::now() + Duration::from_secs(3 * 3_600), true);
+    b.sleep_idle_tabs(Instant::now() + Duration::from_secs(3 * 3_600), Pressure::Warning, false);
+    b.settle_sleeps();
     assert!(live(&b, tabs[2]), "Never keeps idle tabs awake, short of memory too");
     assert!(!b.set_sleep_after(9), "an unknown choice is ignored");
     assert!(b.set_sleep_after(1), "turning sleep on after Never counts idle times afresh");
     b.apply_tab_choices(true, 1);
-    b.sleep_idle_tabs(Instant::now() + Duration::from_secs(9 * 60), false);
+    b.sleep_idle_tabs(Instant::now() + Duration::from_secs(9 * 60), Pressure::Normal, false);
+    b.settle_sleeps();
     assert!(live(&b, tabs[2]));
-    b.sleep_idle_tabs(Instant::now() + Duration::from_secs(11 * 60), false);
+    b.sleep_idle_tabs(Instant::now() + Duration::from_secs(11 * 60), Pressure::Normal, false);
+    b.settle_sleeps();
     assert!(!live(&b, tabs[2]) && live(&b, tabs[4]), "after ten minutes, not the shown tab");
 }
 
@@ -778,13 +782,121 @@ fn background_tabs_over_the_memory_budget_sleep_heaviest_first() {
     let live = |b: &Browser, key| b.model.lifecycle.live().any(|k| k == key);
 
     b.sleep_over_budget(start, 1500);
+
+    b.settle_sleeps();
     assert!(!live(&b, heavy) && b.pages[&heavy].load.is_none(), "the heaviest idle tab sleeps");
     assert!([pinned, recent, playing, pane, shown].iter().all(|k| live(&b, *k)), "pinned, recent, playing and shown tabs stay awake");
 
     b.sleep_over_budget(start + Duration::from_secs(31 * 60), 1000);
+
+    b.settle_sleeps();
     assert!(!live(&b, pinned), "a pinned tab sleeps after half an hour");
     assert!(live(&b, recent), "only as many sleep as the budget needs");
     assert!(live(&b, playing) && live(&b, pane) && live(&b, shown));
+}
+
+fn answer_keep(b: &mut Browser, key: TabKey, url: &str, keep: Value) {
+    let seq = b.outbox.iter().rev().find(|(k, n, _)| *k == key && *n == "readKeep").map(|(_, _, a)| a["seq"].clone()).expect("the page was asked");
+    b.on_event(key, "pageKeep", &json!({ "seq": seq, "url": url, "text": keep.to_string() }));
+}
+
+#[test]
+fn typed_input_keeps_a_tab_awake_and_a_slept_tab_scrolls_back_once_its_page_loads() {
+    use std::time::{Duration, Instant};
+    let (_dir, mut b) = browser();
+    let (typed, plain) = (b.new_tab("https://typed.test/").unwrap(), b.new_tab("https://plain.test/").unwrap());
+    b.new_tab("https://shown.test/").unwrap();
+    visit(&mut b, typed, "https://typed.test/");
+    visit(&mut b, plain, "https://plain.test/");
+    let live = |b: &Browser, key| b.model.lifecycle.live().any(|k| k == key);
+    let late = Instant::now() + Duration::from_secs(2 * 3_600);
+    b.outbox.clear();
+    b.sleep_idle_tabs(late, Pressure::Normal, false);
+    assert_eq!(asked(&b, "readKeep").len(), 2, "each idle tab is asked what sleep would lose");
+    assert!(live(&b, typed) && live(&b, plain), "until the page answers, the tab stays awake");
+    answer_keep(&mut b, typed, "https://typed.test/", json!({ "edited": true, "x": 0, "y": 40 }));
+    answer_keep(&mut b, plain, "https://plain.test/", json!({ "edited": false, "x": 0, "y": 640 }));
+    assert!(live(&b, typed) && b.typed_in.contains(&typed), "typed input keeps the tab awake");
+    assert!(!live(&b, plain) && b.pages[&plain].load.is_none());
+    b.outbox.clear();
+    b.sleep_idle_tabs(late, Pressure::Critical, false);
+    b.sleep_over_budget(Instant::now(), 0);
+    assert!(asked(&b, "readKeep").is_empty() && live(&b, typed), "neither the idle timer nor the budget asks again");
+    b.sleep_tab(typed);
+    answer_keep(&mut b, typed, "https://typed.test/", json!({ "edited": true, "x": 0, "y": 0 }));
+    assert!(!live(&b, typed) && !b.typed_in.contains(&typed), "Sleep Tab sleeps it anyway");
+    b.activate(plain);
+    b.outbox.clear();
+    b.on_event(plain, "committed", &json!({ "url": "https://plain.test/", "title": "T" }));
+    assert!(asked(&b, "scrollTo").is_empty(), "the offset waits for the load to finish");
+    b.on_event(plain, "finished", &json!({ "url": "https://plain.test/", "title": "T" }));
+    assert_eq!(asked(&b, "scrollTo"), [json!({ "x": 0.0, "y": 640.0 })]);
+    b.outbox.clear();
+    b.on_event(plain, "finished", &json!({ "url": "https://plain.test/", "title": "T" }));
+    assert!(asked(&b, "scrollTo").is_empty(), "once");
+}
+
+#[test]
+fn typed_input_keeps_a_tab_above_the_live_tab_limit_and_a_plain_one_sleeps() {
+    let (_dir, mut b) = browser();
+    b.set_live_tabs(0);
+    b.apply_tab_choices(false, 1);
+    let live = |b: &Browser, key| b.model.lifecycle.live().any(|k| k == key);
+    let typed = b.new_tab("https://typed.test/").unwrap();
+    visit(&mut b, typed, "https://typed.test/");
+    let plain = b.new_tab("https://plain.test/").unwrap();
+    visit(&mut b, plain, "https://plain.test/");
+    assert_eq!(asked(&b, "readKeep").len(), 1, "the tab that left the screen is asked what sleep would lose");
+    answer_keep(&mut b, typed, "https://typed.test/", json!({ "edited": true, "x": 0, "y": 0 }));
+    for n in 0..3 {
+        let key = b.new_tab(&format!("https://more{n}.test/")).unwrap();
+        visit(&mut b, key, &format!("https://more{n}.test/"));
+    }
+    assert!(!live(&b, plain), "an ordinary tab beyond the limit sleeps");
+    assert!(live(&b, typed) && b.typed_in.contains(&typed), "typed input keeps its tab awake beyond the limit");
+}
+
+#[test]
+fn a_tab_slept_by_the_live_tab_limit_scrolls_back_to_where_it_was_left() {
+    let (_dir, mut b) = browser();
+    b.set_live_tabs(0);
+    b.apply_tab_choices(false, 1);
+    let first = b.new_tab("https://first.test/").unwrap();
+    visit(&mut b, first, "https://first.test/");
+    let second = b.new_tab("https://second.test/").unwrap();
+    visit(&mut b, second, "https://second.test/");
+    answer_keep(&mut b, first, "https://first.test/", json!({ "edited": false, "x": 0, "y": 480 }));
+    for n in 0..3 {
+        let key = b.new_tab(&format!("https://more{n}.test/")).unwrap();
+        visit(&mut b, key, &format!("https://more{n}.test/"));
+    }
+    assert!(!b.model.lifecycle.live().any(|k| k == first));
+    b.activate(first);
+    b.outbox.clear();
+    b.on_event(first, "finished", &json!({ "url": "https://first.test/", "title": "T" }));
+    assert_eq!(asked(&b, "scrollTo"), [json!({ "x": 0.0, "y": 480.0 })]);
+}
+
+#[test]
+fn a_page_that_does_not_answer_sleeps_after_the_wait_and_lockdown_asks_nothing() {
+    use std::time::{Duration, Instant};
+    let (_dir, mut b) = browser();
+    let silent = b.new_tab("https://silent.test/").unwrap();
+    b.new_tab("https://shown.test/").unwrap();
+    visit(&mut b, silent, "https://silent.test/");
+    b.outbox.clear();
+    b.sleep_tab(silent);
+    assert!(!b.expire_keeps(Instant::now()) && b.model.lifecycle.live().any(|k| k == silent));
+    assert!(b.expire_keeps(Instant::now() + Duration::from_secs(6)));
+    assert!(!b.model.lifecycle.live().any(|k| k == silent) && b.pages[&silent].scroll_back.is_none());
+    let locked = b.new_tab("https://locked.test/").unwrap();
+    visit(&mut b, locked, "https://locked.test/");
+    b.set_site_level(Some(ShieldLevel::Lockdown));
+    b.new_tab("https://other.test/").unwrap();
+    b.outbox.clear();
+    b.sleep_tab(locked);
+    assert!(asked(&b, "readKeep").is_empty(), "no script of Tarn's runs on a Lockdown page");
+    assert!(!b.model.lifecycle.live().any(|k| k == locked), "it sleeps at once, as the scroll offset and typed input are not read");
 }
 
 #[test]
@@ -799,10 +911,12 @@ fn sleep_after_never_turns_the_memory_budget_off() {
     b.used.insert(heavy, Instant::now() - Duration::from_secs(11 * 60));
     let live = |b: &Browser| b.model.lifecycle.live().any(|k| k == heavy);
     b.set_sleep_after(0);
-    b.idle_tick(1);
+    b.idle_tick(1, Pressure::Normal);
+    b.settle_sleeps();
     assert!(live(&b), "Never keeps the budget from sleeping tabs");
     b.set_sleep_after(2);
-    b.idle_tick(1);
+    b.idle_tick(1, Pressure::Normal);
+    b.settle_sleeps();
     assert!(!live(&b), "with a sleep time the budget applies");
 }
 
@@ -1413,6 +1527,7 @@ fn page_commands_copy_the_title_or_a_markdown_link_and_close_or_sleep_tabs() {
     assert_ne!(copy, key);
     assert!(b.pages[&copy].load.as_ref().is_some_and(|(u, _)| u == "https://a.test/x"));
     b.sleep_tabs(b.model.other_tabs(copy));
+    b.settle_sleeps();
     assert!(b.model.lifecycle.live().all(|k| k == copy));
     b.close_all_tabs();
     assert_eq!(b.model.tabs.len(), 1, "a blank tab replaces them");

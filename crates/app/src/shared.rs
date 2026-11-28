@@ -252,6 +252,23 @@ pub(crate) fn start(cx: &mut App) -> bool {
         }
     })
     .detach();
+    let (pressure, mut raised) = mpsc::unbounded();
+    platform::memory::on_pressure(move || drop(pressure.unbounded_send(())));
+    cx.spawn(async move |cx| {
+        while raised.next().await.is_some() {
+            if cx
+                .update(|cx| {
+                    each(cx, |b, _, cx| {
+                        b.sleep_idle_tabs(cx);
+                    })
+                })
+                .is_err()
+            {
+                break;
+            }
+        }
+    })
+    .detach();
     cx.spawn(async move |cx| {
         let mut was_active = true;
         loop {

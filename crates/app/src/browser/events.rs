@@ -446,7 +446,9 @@ impl Browser {
     ) {
         if self.model.tab(key).is_some() && self.views.contains_key(&key) {
             self.forget_media(key);
-            self.views.remove(&key);
+            if let Some(view) = self.views.remove(&key) {
+                crate::memory::end_stray_process(view, cx);
+            }
             // The old view's last events are dropped; the new one says when its load starts.
             let page = self.pages.entry(key).or_default();
             page.loading = false;

@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use shield::ShieldLevel;
@@ -554,6 +555,31 @@ fn summary<'a>(tabs: impl Iterator<Item = &'a Tab>) -> (Vec<String>, usize) {
     (tabs.iter().take(3).map(|t| t.url.clone()).collect(), tabs.len())
 }
 
+#[derive(Debug, PartialEq)]
+pub enum Span {
+    Row(usize),
+    Gap(f32),
+}
+
+/// Which of the rows `heights` tall and `gap` apart to build: those that reach into `near`,
+/// measured from the first row's top, and those `keep` asks for. Each run of the others is one
+/// gap as tall as they are together, so the list keeps its height.
+pub fn spans(heights: &[f32], gap: f32, near: Range<f32>, keep: impl Fn(usize) -> bool) -> Vec<Span> {
+    let mut out = Vec::new();
+    let mut y = 0.;
+    for (ix, &height) in heights.iter().enumerate() {
+        if y + height > near.start && y < near.end || keep(ix) {
+            out.push(Span::Row(ix));
+        } else if let Some(Span::Gap(run)) = out.last_mut() {
+            *run += gap + height;
+        } else {
+            out.push(Span::Gap(height));
+        }
+        y += height + gap;
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -620,6 +646,23 @@ mod tests {
 
     use super::*;
     use crate::TestCore;
+
+    #[test]
+    fn rows_away_from_the_view_become_gaps_of_their_height() {
+        let heights = [10., 10., 22., 10., 10., 10.];
+        assert_eq!(spans(&heights, 2., 30.0..40., |_| false), [Span::Gap(22.), Span::Row(2), Span::Gap(34.)], "only the split row reaches in");
+        assert_eq!(
+            spans(&heights, 2., 30.0..40., |ix| ix == 4),
+            [Span::Gap(22.), Span::Row(2), Span::Gap(10.), Span::Row(4), Span::Gap(10.)],
+            "a kept row splits a gap"
+        );
+        assert_eq!(spans(&heights, 2., f32::NEG_INFINITY..f32::INFINITY, |_| false).len(), heights.len());
+        let total = |spans: Vec<Span>| -> f32 {
+            let n = spans.len() as f32;
+            spans.iter().map(|s| if let Span::Gap(h) = s { *h } else { 0. }).sum::<f32>() + (n - 1.) * 2.
+        };
+        assert_eq!(total(spans(&heights, 2., 1000.0..2000., |_| false)), heights.iter().sum::<f32>() + 5. * 2., "a single gap keeps the height");
+    }
 
     fn opened() -> (tempfile::TempDir, TestCore, Model) {
         let dir = tempfile::tempdir().unwrap();

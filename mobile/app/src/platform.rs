@@ -44,6 +44,10 @@ mod system {
     pub fn fetch(_: &str, _: u64) -> Result<(u16, Option<String>, Vec<u8>), String> {
         Err("This build has no network transport.".to_owned())
     }
+
+    pub fn device_state() -> (browser_core::settings::Pressure, bool) {
+        Default::default()
+    }
 }
 
 #[cfg(all(target_os = "ios", feature = "foundation-models"))]
@@ -179,6 +183,16 @@ pub async fn confirm_owner(reason: String) -> bool {
 
 pub fn stop_speaking() {
     drop(run_on_main_thread(system::stop_speaking));
+}
+
+pub fn release_free() {
+    #[cfg(target_os = "android")]
+    system::release_free();
+}
+
+/// The memory pressure the system reported since the last call, and whether it saves power.
+pub async fn device_state() -> (browser_core::settings::Pressure, bool) {
+    run_on_main_thread(system::device_state).await.unwrap_or_default()
 }
 
 #[cfg(target_os = "android")]
