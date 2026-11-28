@@ -4,14 +4,16 @@ use gpui::{
 };
 use ui::controls::{icon_button, tab_stop, tooltip};
 use ui::icon::Icon;
+use ui::text::{OneLine, bounded_title};
 use ui::theme::{TEXT, Theme};
 
 use crate::browser::{Browser, TabKey};
-use crate::sidebar::{SIDEBAR_MARGIN, keyboard_row, tab_icon};
+use crate::sidebar::{CLOSE_WIDTH, SIDEBAR_MARGIN, keyboard_row, tab_icon};
 use crate::tabs::display_title;
 
 const TAB_WIDTH: f32 = 200.;
-const MIN_TAB_WIDTH: f32 = 96.;
+const MIN_TAB_WIDTH: f32 = 148.;
+const GAP: f32 = 8.;
 
 /// Tabs on top: the pinned tabs as icons, then the others, in a strip above the page.
 pub fn render(b: &mut Browser, cx: &mut Context<Browser>) -> AnyElement {
@@ -51,7 +53,7 @@ fn chip(b: &Browser, key: TabKey, pinned: bool, cx: &mut Context<Browser>) -> Op
         .h(px(Theme::tab_row()))
         .flex()
         .items_center()
-        .gap_2()
+        .gap(px(GAP))
         .rounded(px(Theme::radius_row()))
         .cursor_pointer()
         .when(active, |d| d.bg(Theme::selected()).border_1().border_color(Theme::surface_edge()))
@@ -66,20 +68,20 @@ fn chip(b: &Browser, key: TabKey, pinned: bool, cx: &mut Context<Browser>) -> Op
             .min_w(px(MIN_TAB_WIDTH))
             .max_w(px(TAB_WIDTH))
             .pl_2p5()
-            .pr_0p5()
+            .pr_1()
             .child(
                 div()
                     .flex_1()
-                    .min_w_0()
-                    .truncate()
                     .text_color(if asleep { Theme::asleep() } else { Theme::text() })
                     .when(active, |d| d.font_weight(FontWeight::MEDIUM))
-                    .child(title),
+                    .one_line(SharedString::from(bounded_title(&title))),
             )
             .child(
                 icon_button(("strip-close", key.id as u64), Icon::Close, true)
                     .tab_stop(false)
-                    .when(!active, |d| d.opacity(0.).group_hover("strip-tab", |s| s.opacity(1.)))
+                    .overflow_hidden()
+                    // Hidden, the button and its gap give the title the whole tab.
+                    .when(!active, |d| d.w(px(0.)).ml(px(-GAP)).opacity(0.).group_hover("strip-tab", |s| s.w(px(CLOSE_WIDTH)).ml(px(0.)).opacity(1.)))
                     .tooltip(crate::shortcuts::tip("Close Tab", &crate::CloseTab))
                     .on_click(cx.listener(move |b, _, window, cx| {
                         cx.stop_propagation();

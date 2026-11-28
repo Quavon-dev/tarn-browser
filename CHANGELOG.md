@@ -58,6 +58,7 @@ All notable changes to Tarn are documented in this file. The format is based on
 ### Fixed
 
 - Tarn no longer quits on start on macOS and Windows when a sidebar tab group was left closed.
+- With tabs on top on macOS and Windows, titles end in an ellipsis instead of a cut letter, keep a readable width, and use the room of the close button until the pointer rests on the tab.
 
 ## [0.1.8] - 2026-11-27
 

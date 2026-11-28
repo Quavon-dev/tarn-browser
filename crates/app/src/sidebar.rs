@@ -27,7 +27,7 @@ pub(crate) const HEADER_HEIGHT: f32 = TOOLBAR_HEIGHT - SIDEBAR_MARGIN;
 /// Where the header starts, clear of the window's traffic lights.
 const NOTCH_WIDTH: f32 = TRAFFIC_LIGHT_INSET - SIDEBAR_MARGIN - 4.;
 pub(crate) const TILE_GAP: f32 = 8.;
-const CLOSE_WIDTH: f32 = 28.;
+pub(crate) const CLOSE_WIDTH: f32 = 28.;
 /// The row's `gap_2p5`.
 const CLOSE_GAP: f32 = 10.;
 const INNER_PAD: f32 = 3.;
