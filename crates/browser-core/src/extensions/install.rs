@@ -97,7 +97,6 @@ pub struct Offer {
     pub version: String,
     pub description: String,
     pub apis: Vec<String>,
-    pub optional_apis: Vec<String>,
     /// Site patterns it lists as optional, which Tarn never grants.
     pub optional: Vec<String>,
     pub sites: Vec<String>,
@@ -145,7 +144,6 @@ pub fn fetch(net: &dyn Fetch, what: Install, slot: &Slot, revoked: &BTreeSet<(St
         version: shown(&package.manifest.version),
         description: shown(&package.description),
         apis,
-        optional_apis: package.manifest.optional_apis.clone(),
         optional: package.manifest.optional_hosts.clone(),
         sites,
     }))
@@ -260,9 +258,8 @@ pub fn carry_over(store: &Store, row: InstalledExtension, prev: &InstalledExtens
 
 /// Checks an offer against its catalog entry and the installed version.
 pub fn pending(slot: Slot, offer: Offer) -> Result<Pending, String> {
-    let required: Vec<String> = offer.apis.iter().filter(|a| !offer.optional_apis.contains(a)).cloned().collect();
     let hosts: Vec<String> = offer.sites.iter().chain(&offer.optional).cloned().collect();
-    if let Err(why) = vet(&offer.unpacked, slot.previous.as_ref(), &offer.version, &required, &offer.optional_apis, &hosts) {
+    if let Err(why) = vet(&offer.unpacked, slot.previous.as_ref(), &offer.version, &offer.apis, &[], &hosts) {
         slot.discard();
         return Err(why);
     }
@@ -465,11 +462,9 @@ pub fn store_sheet(entry: &Entry) -> (String, Vec<String>) {
         lines.push(shown(&entry.description));
     }
     lines.push(format!("Source: {}", badge(&format!("official:{}", entry.id))));
-    if !entry.permissions.is_empty() {
-        lines.push(format!("Uses: {}", list(&entry.permissions)));
-    }
-    if !entry.optional_permissions.is_empty() {
-        lines.push(format!("May ask for: {}", list(&entry.optional_permissions)));
+    let apis: Vec<String> = entry.permissions.iter().chain(&entry.optional_permissions).cloned().collect();
+    if !apis.is_empty() {
+        lines.push(format!("Uses: {}", list(&apis)));
     }
     lines.push(if entry.hosts.is_empty() { "Asks for no sites.".to_owned() } else { format!("Wants to read and change: {}", list(&entry.hosts)) });
     lines.push("It asks you on every site before it runs there, unless you let it use every site it lists.".to_owned());
@@ -760,9 +755,7 @@ mod tests {
         };
         let (title, lines) = store_sheet(&entry);
         assert_eq!(title, "Install \u{201C}Helper\u{201D} 1.0?");
-        assert!(
-            lines.contains(&"Source: Official".to_owned()) && lines.contains(&"Uses: storage".to_owned()) && lines.contains(&"May ask for: tabs".to_owned())
-        );
+        assert!(lines.contains(&"Source: Official".to_owned()) && lines.contains(&"Uses: storage, tabs".to_owned()), "optional APIs are listed as granted");
         assert!(lines.contains(&"Wants to read and change: *://*.shop.test/*".to_owned()) && lines.last().map(String::as_str) == Some(STORE_FETCH_NOTE));
         assert!(store_confirmed("helper", "official:helper") && !store_confirmed("helper", "official:other") && !store_confirmed("helper", "github:1"));
     }

@@ -326,6 +326,9 @@ impl<D: Platform> Shell<D> {
     /// Opens the install's options page in the popup's place; a popup or options page already
     /// on screen closes first.
     pub fn open_options(&mut self, profile: Id, install_id: &str, now: Instant) -> Vec<Effect> {
+        if self.ext.rt.page(profile, install_id, PageKind::Options).is_some() {
+            return std::mem::take(&mut self.ext.queued);
+        }
         let mut effects = self.close_popup();
         if let Some(page) = self.page(profile, install_id, PageKind::Options) {
             self.ext.rt.page_opened(profile, install_id, PageKind::Options, page, now);

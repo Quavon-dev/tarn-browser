@@ -253,6 +253,8 @@ pub struct Router {
     seen: Option<BTreeMap<TabId, TabInfo>>,
     last_site: HashMap<TabId, (Option<String>, String)>,
     stale_titles: HashMap<TabId, String>,
+    /// Tabs whose main frame committed a document since the router last saw them.
+    committed: HashSet<TabId>,
     alarms: HashMap<String, BTreeMap<String, Alarm>>,
 }
 
@@ -365,6 +367,7 @@ impl Router {
     /// The tab's main frame committed a new document: an `activeTab` grant ends, and so do the
     /// ports of its frames.
     pub fn navigated(&mut self, tab: TabId) -> Vec<Out> {
+        self.committed.insert(tab);
         self.active_tab.retain(|_, (t, _)| *t != tab);
         self.end_ports(|e| in_tab(e.from, tab), None, None)
     }
@@ -392,7 +395,7 @@ impl Router {
     pub fn clicked(&mut self, install_id: &str, tab: &TabInfo, env: &Env) -> Vec<Out> {
         self.observe_titles(env.tabs);
         let Some(installed) = self.installs.get(install_id) else { return Vec::new() };
-        if installed.active_tab {
+        if installed.active_tab && tab.url.as_ref().and_then(|u| web_host(u)).is_some() {
             self.active_tab.insert(install_id.to_owned(), (tab.id, tab.url.as_ref().and_then(|u| web_host(u)).map(str::to_owned)));
         }
         if installed.popup.is_some() || !installed.background {
@@ -474,7 +477,12 @@ impl Router {
         let page = matches!(sender.from, From::Page(_));
         let arg = |n: usize| args.get(n).cloned().unwrap_or(Value::Null);
         let result: Result<Value, String> = match call {
-            "ready" if page => return self.ready(sender),
+            "ready" if page => {
+                if self.seen.is_none() && !env.tabs.is_empty() {
+                    self.seen = Some(env.tabs.iter().map(|t| (t.id, t.clone())).collect());
+                }
+                return self.ready(sender);
+            }
             "reply" => return self.answered(sender, arg(0).as_u64(), arg(1), env.now),
             "runtime.sendMessage" => return self.send_to_pages(sender, id, arg(0), env),
             "port.open" => return self.open_port(sender, args, env),
@@ -849,7 +857,7 @@ impl Router {
     /// toolbar button was clicked in (`activeTab`), for as long as it shows the host it showed then.
     fn visible(&self, install_id: &str, tab: &TabInfo, env: &Env) -> bool {
         let host = tab.url.as_ref().and_then(|u| web_host(u));
-        let given = self.active_tab.get(install_id).is_some_and(|(id, at)| *id == tab.id && at.as_deref() == host);
+        let given = self.active_tab.get(install_id).is_some_and(|(id, at)| *id == tab.id && at.is_some() && at.as_deref() == host);
         let clicked = given && !tab.url.as_ref().is_some_and(|u| (env.locked)(u));
         clicked || tab.url.as_ref().is_some_and(|u| self.granted(install_id, u, env))
     }
@@ -864,24 +872,24 @@ impl Router {
         out
     }
 
-    /// A shell stores a tab's new address before its new title, so a tab that moved to another
-    /// host with its title unchanged still shows the old site's title: it is reported as empty
-    /// until it changes, so an install that may see only the new site never learns the old one's.
+    /// A shell stores a tab's new address before its new title, and a title change may go unseen
+    /// while no page listens, so a tab that moved to another host shows an empty title until it
+    /// changes, so an install that may see only the new site never learns the old one's.
     fn observe_titles(&mut self, tabs: &[TabInfo]) {
         if tabs.is_empty() {
             return;
         }
         for tab in tabs {
             let site = tab.url.as_ref().and_then(|u| web_host(u)).map(str::to_owned);
-            if let Some((host, title)) = self.last_site.get(&tab.id)
-                && *host != site
-                && *title == tab.title
-            {
+            let moved = self.last_site.get(&tab.id).map_or_else(|| self.committed.contains(&tab.id), |(host, _)| *host != site);
+            if moved {
                 self.stale_titles.insert(tab.id, tab.title.clone());
             }
+            self.committed.remove(&tab.id);
             self.last_site.insert(tab.id, (site, tab.title.clone()));
         }
         self.last_site.retain(|id, _| tabs.iter().any(|t| t.id == *id));
+        self.committed.retain(|id| tabs.iter().any(|t| t.id == *id));
         self.stale_titles.retain(|id, title| tabs.iter().any(|t| t.id == *id && t.title == *title));
     }
 
@@ -922,7 +930,7 @@ impl Router {
                     if old.url != tab.url {
                         change.insert("url".to_owned(), tab.url.as_ref().map_or(Value::Null, |u| u.as_str().into()));
                     }
-                    if old.title != tab.title {
+                    if old.title != tab.title && self.stale_titles.get(&tab.id) != Some(&tab.title) {
                         change.insert("title".to_owned(), tab.title.clone().into());
                     }
                 }
@@ -1026,9 +1034,7 @@ impl Router {
                 if a.at > env.now {
                     return true;
                 }
-                {
-                    due.push((install_id.clone(), json!({"event": "alarms.onAlarm", "args": [alarm_json(name, a)]}).to_string()));
-                }
+                due.push((install_id.clone(), json!({"event": "alarms.onAlarm", "args": [alarm_json(name, a)]}).to_string()));
                 let Some(period) = a.period else { return false };
                 (a.at, a.scheduled) = (env.now + period, wall + period.as_millis() as u64);
                 true

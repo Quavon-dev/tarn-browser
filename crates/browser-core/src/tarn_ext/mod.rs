@@ -145,10 +145,6 @@ impl Package {
         url::Url::parse(&resources::base_url(&self.origin_id)).ok()?.join(&manifest::package_path(path)?).ok()
     }
 
-    pub fn popup_url(&self) -> Option<url::Url> {
-        self.url(self.manifest.action.as_ref()?.popup.as_deref()?)
-    }
-
     /// The address of a popup target: a package path, then an optional query or fragment.
     pub fn target_url(&self, target: &str) -> Option<url::Url> {
         let (path, tail) = target.split_at(target.find(['?', '#']).unwrap_or(target.len()));

@@ -888,7 +888,9 @@ fn tab_events_are_wanted_only_while_a_page_is_open_and_start_afresh() {
     ready_background(&mut w, now);
     let mut after = tabs.clone();
     after.truncate(1);
-    assert!(w.router.tabs_changed(&env_of(&after, now)).is_empty(), "the first listing after a gap only records");
+    let removed = posts(&w.router.tabs_changed(&env_of(&after, now)));
+    assert_eq!(removed.len(), 1, "a page's ready seeds the tabs, so what changes after it is heard");
+    assert_eq!(removed[0].1["event"], "tabs.onRemoved");
 }
 
 #[test]
@@ -1163,4 +1165,69 @@ fn alarm_names_are_bounded_and_every_open_page_hears_the_alarm() {
     let tabs = w.tabs.clone();
     let heard: Vec<Target> = posts(&w.router.fire_alarms(&env_of(&tabs, now + Duration::from_secs(60)))).into_iter().map(|(to, _)| to).collect();
     assert_eq!(heard, [Target::Page(PageKind::Background), Target::Page(PageKind::Popup), Target::Page(PageKind::Options)]);
+}
+
+#[test]
+fn an_unobserved_title_is_not_handed_over_when_a_tab_moves_to_a_granted_site() {
+    let mut w = world(json!({}));
+    let now = Instant::now();
+    ready_background(&mut w, now);
+    let tabs = w.tabs.clone();
+    w.router.tabs_changed(&env_of(&tabs, now));
+    w.tabs[1].title = "Secret".into();
+    w.tabs[1].url = Some(url("https://www.shop.test/pay"));
+    let get = |w: &mut World, call: &str, args: Value| posts(&w.send(BACKGROUND, json!({"id": 1, "call": call, "args": args}), now))[0].1["result"].clone();
+    assert_eq!(get(&mut w, "tabs.get", json!([2]))["title"], "");
+    assert_eq!(get(&mut w, "tabs.query", json!([{"url": "*://*.shop.test/*"}]))[1]["title"], "");
+    let mut fresh = world(json!({}));
+    ready_background(&mut fresh, now);
+    let before = fresh.tabs.clone();
+    fresh.router.tabs_changed(&env_of(&before, now));
+    fresh.tabs[1].title = "Secret".into();
+    fresh.tabs[1].url = Some(url("https://www.shop.test/pay"));
+    let moved = fresh.tabs.clone();
+    let events = posts(&fresh.router.tabs_changed(&env_of(&moved, now)));
+    assert_eq!(events[0].1["args"][2]["title"], "", "the event's tab carries no title either");
+    assert_eq!(events[0].1["args"][1], json!({"url": "https://www.shop.test/pay"}));
+    w.tabs[1].title = "Pay".into();
+    assert_eq!(get(&mut w, "tabs.get", json!([2]))["title"], "Pay");
+}
+
+#[test]
+fn an_active_tab_grant_needs_a_web_page_at_both_ends() {
+    let mut w = world(json!({"permissions": ["storage", "activeTab", "declarativeNetRequest"]}));
+    let now = Instant::now();
+    w.tabs[1].url = Some(url("about:blank"));
+    let blank = w.tabs[1].clone();
+    let tabs = w.tabs.clone();
+    w.router.clicked(ID, &blank, &env_of(&tabs, now));
+    w.tabs[1].url = Some(url("file:///etc/hosts"));
+    let get = posts(&w.send(BACKGROUND, json!({"id": 1, "call": "tabs.get", "args": [2]}), now));
+    assert_eq!(get[0].1["result"], json!({"id": 2, "active": false}), "a click on a blank page grants nothing for a later page");
+}
+
+#[test]
+fn a_title_that_landed_unseen_is_never_handed_over_after_a_navigation() {
+    let mut w = world(json!({}));
+    let now = Instant::now();
+    ready_background(&mut w, now);
+    let tabs = w.tabs.clone();
+    w.router.tabs_changed(&env_of(&tabs, now));
+    w.tabs[1].title = "Bank statement".into();
+    let landed = w.tabs.clone();
+    w.router.navigated(2);
+    w.tabs[1].url = Some(url("https://www.shop.test/"));
+    let moved = w.tabs.clone();
+    let events = posts(&w.router.tabs_changed(&env_of(&moved, now)));
+    assert!(!events.iter().any(|(_, e)| e.to_string().contains("Bank statement")), "{events:?}");
+    let info = posts(&w.send(BACKGROUND, json!({"id": 1, "call": "tabs.get", "args": [2]}), now));
+    assert_eq!(info[0].1["result"]["title"], "");
+    drop(landed);
+
+    let mut fresh = world(json!({}));
+    fresh.router.navigated(2);
+    fresh.tabs[1].url = Some(url("https://www.shop.test/"));
+    fresh.tabs[1].title = "Bank statement".into();
+    let first = posts(&fresh.send(BACKGROUND, json!({"id": 1, "call": "tabs.get", "args": [2]}), now));
+    assert_eq!(first[0].1["result"]["title"], "", "a commit the router never saw the tab before also hides the first title");
 }

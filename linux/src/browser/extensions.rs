@@ -60,7 +60,7 @@ impl Browser {
 
     /// Whether this window shows a persistent space of `profile`.
     pub fn shows_profile(&self, profile: Id) -> bool {
-        self.model.current_space().is_some_and(|s| !s.private && s.space.profile_id == profile) && !self.model.burner_shown()
+        self.model.current_space().is_some_and(|s| !s.private && s.space.profile_id == profile)
     }
 
     pub fn extension_buttons(&self) -> Vec<(Id, Button)> {

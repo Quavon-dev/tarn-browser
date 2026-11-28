@@ -118,7 +118,7 @@ fn loading_hands_the_engine_scripts_pages_and_no_rules_without_a_grant() {
     assert!(rules.is_empty(), "no DNR rules before the user allows a site: {rules:?}");
     let package = s.shell.ext.rt.loaded(s.profile, ID).unwrap().package.clone();
     let served = ext::SERVED.with(|m| m.borrow().get(&s.store_id).cloned()).unwrap();
-    let popup = served(&package.popup_url().unwrap());
+    let popup = served(&package.target_url("popup.html").unwrap());
     assert_eq!((popup.status, popup.csp), (200, Some(browser_core::tarn_ext::resources::PAGE_CSP)));
     let outside = Url::parse(&format!("tarn-extension://{}/%2e%2e/%2e%2e/secret", package.origin_id)).unwrap();
     assert_ne!(served(&outside).status, 200);
@@ -392,6 +392,9 @@ fn the_options_page_opens_in_the_popup_s_place_from_the_list_or_a_page() {
     let page = s.shell.popup().unwrap();
     assert_eq!(page.kind, PageKind::Options);
     assert!(page.url.ends_with("/options.html") && page.bootstrap.contains("\"page\":true"));
+    let before = s.shell.popup().unwrap();
+    assert!(s.shell.open_options(s.profile, ID, now).is_empty());
+    assert_eq!(s.shell.popup(), Some(before), "an options page already open is kept");
     s.shell.close_popup();
     assert!(s.shell.popup().is_none());
     running_background(&mut s, now);

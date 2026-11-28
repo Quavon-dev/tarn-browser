@@ -220,9 +220,12 @@ pub fn parse_revoked(stored: &str) -> BTreeSet<(String, String)> {
 }
 
 /// Whether the loaded extension asks for nothing beyond what its entry lists.
+/// An API permission is granted whether the entry lists it as required or optional, so both lists
+/// cover both.
 pub fn covers(entry: &Entry, permissions: &[String], optional: &[String], hosts: &[String]) -> bool {
     let listed = |have: &[String], want: &[String]| want.iter().all(|w| have.contains(w));
-    listed(&entry.permissions, permissions) && listed(&entry.optional_permissions, optional) && listed(&entry.hosts, hosts)
+    let apis: Vec<String> = entry.permissions.iter().chain(&entry.optional_permissions).cloned().collect();
+    listed(&apis, permissions) && listed(&apis, optional) && listed(&entry.hosts, hosts)
 }
 
 #[cfg(test)]

@@ -35,6 +35,7 @@ use crate::shared::AppCore;
 pub(crate) const TICK: Duration = Duration::from_secs(5);
 const OPTIONS_INSET: f64 = 16.;
 const OPTIONS_TOP: f64 = 48.;
+const OPTIONS_NEEDS_WINDOW: &str = "Open a window of this profile to see the extension's options.";
 #[cfg(target_os = "macos")]
 const GROUP: &str = "tarn-ext";
 
@@ -472,8 +473,12 @@ fn open_options(core: &Rc<AppCore>, profile: Id, install: &str, toggle: bool, cx
             anchor = Some((host, f64::from(f32::from(window.viewport_size().width)) - OPTIONS_INSET, OPTIONS_TOP));
         }
     });
-    if let Some((host, x, y)) = anchor {
-        show_page(core, profile, install, PageKind::Options, (&host, x, y));
+    match anchor {
+        Some((host, x, y)) => show_page(core, profile, install, PageKind::Options, (&host, x, y)),
+        None => {
+            core.extensions.borrow_mut().notices.push(OPTIONS_NEEDS_WINDOW.to_owned());
+            cx.refresh_windows();
+        }
     }
 }
 
