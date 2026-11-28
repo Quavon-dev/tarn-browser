@@ -375,7 +375,7 @@ pub fn render(b: &mut Browser, window: &Window, cx: &mut Context<Browser>) -> An
         b.split_drop = None;
     }
     let bg = background(b, false);
-    content(b, NOTCH_WIDTH + 10., Some(window), cx)
+    content(b, if b.lights_hidden() { TILE_GAP + 4. } else { NOTCH_WIDTH + 10. }, Some(window), cx)
         .relative()
         .w(px(b.sidebar_width))
         .flex_none()
@@ -480,7 +480,7 @@ fn content(b: &mut Browser, inset: f32, window: Option<&Window>, cx: &mut Contex
             .child(crate::toolbar::sidebar_toggle(b, cx))
             .child(div().flex_1().h_full().window_control_area(gpui::WindowControlArea::Drag))
             .child(crate::toolbar::history(b, &page, cx))
-    } else if docked && cfg!(target_os = "macos") {
+    } else if docked && b.traffic_lights() {
         // With the toolbar above the page this row only keeps the traffic lights clear.
         header.child(div().flex_1().h_full().window_control_area(gpui::WindowControlArea::Drag))
     } else {

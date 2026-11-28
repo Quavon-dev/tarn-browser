@@ -27,7 +27,8 @@ pub fn shield_badge(level: ShieldLevel) -> &'static str {
 
 pub fn render(b: &Browser, cx: &mut Context<Browser>) -> AnyElement {
     let folded = if b.sidebar_chrome() { b.sidebar_shown() } else { 0. };
-    let inset = (TRAFFIC_LIGHT_INSET - (b.sidebar_width + SIDEBAR_MARGIN) * b.sidebar_shown()).max(8.);
+    let lights = if b.lights_hidden() { 0. } else { TRAFFIC_LIGHT_INSET };
+    let inset = (lights - (b.sidebar_width + SIDEBAR_MARGIN) * b.sidebar_shown()).max(8.);
     // The strip the folded toolbar leaves, which it shrinks towards so the page does not jump.
     let strip = if b.devtools_on() {
         TOOLBAR_HEIGHT
@@ -44,6 +45,8 @@ pub fn render(b: &Browser, cx: &mut Context<Browser>) -> AnyElement {
         (render_classic(b, inset, cx).pl_2(), TOOLBAR_HEIGHT)
     };
     bar.h(px(height))
+        // Level with the traffic lights, which macOS centres lower than the bar's middle, as the sidebar header is.
+        .when(b.traffic_lights() && height == TOOLBAR_HEIGHT, |d| d.pt(px(SIDEBAR_MARGIN)))
         .when(folded > 0. && folded < 1., |d| d.overflow_hidden().opacity(1. - folded))
         .flex_none()
         .pr_2()
@@ -68,6 +71,16 @@ impl Browser {
     /// Whether the sidebar holds the navigation buttons and the address field.
     pub(crate) fn sidebar_chrome(&self) -> bool {
         self.pref(Pref::SidebarToolbar) && self.tab_placement == browser_core::layout::TabPlacement::Side
+    }
+
+    /// Whether macOS draws its traffic lights over the window's top left: not in full screen.
+    pub(crate) fn traffic_lights(&self) -> bool {
+        cfg!(target_os = "macos") && !self.fullscreen
+    }
+
+    /// Full screen on macOS, where the space kept for the traffic lights would sit empty.
+    pub(crate) fn lights_hidden(&self) -> bool {
+        cfg!(target_os = "macos") && self.fullscreen
     }
 }
 

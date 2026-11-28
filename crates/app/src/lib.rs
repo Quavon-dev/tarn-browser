@@ -207,6 +207,7 @@ pub(crate) fn command_action(command: browser_core::palette::Command) -> Option<
 impl Render for Browser {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         engine::startup::mark("first window render");
+        self.fullscreen = window.is_fullscreen();
         if !engine::startup::frames_traced() {
             return self.render_root(window, cx);
         }

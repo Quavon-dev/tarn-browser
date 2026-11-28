@@ -60,6 +60,7 @@ All notable changes to Tarn are documented in this file. The format is based on
 ### Fixed
 
 - Tarn no longer quits on start on macOS and Windows when a sidebar tab group was left closed.
+- On macOS the toolbar's buttons line up with the window's traffic lights, and in full screen the toolbar and sidebar no longer keep an empty gap where the hidden traffic lights would be.
 - The space card's colour picker shows which colour is chosen again; "no colour" no longer turns into a dark disc that hides its check.
 - An empty space's sidebar shows a short hint under New tab instead of a lone divider and Tidy.
 - With tabs on top on macOS and Windows, titles end in an ellipsis instead of a cut letter, keep a readable width, and use the room of the close button until the pointer rests on the tab.

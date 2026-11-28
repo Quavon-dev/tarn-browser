@@ -407,6 +407,8 @@ pub struct Browser {
     pub(crate) floating: crate::content::Floating,
     pub bookmarks: Vec<Bookmark>,
     pub(crate) motion: crate::sidebar::Motion,
+    /// Whether the window fills the screen, where macOS hides its traffic lights.
+    pub(crate) fullscreen: bool,
     pub(crate) extension_clicked: Option<usize>,
     pub(crate) menu: crate::menubar::State,
     pub(crate) address: crate::address::Address,
@@ -635,6 +637,7 @@ impl Browser {
             floating: Default::default(),
             bookmarks: Vec::new(),
             motion: Default::default(),
+            fullscreen: false,
             extension_clicked: None,
             menu: Default::default(),
             address: Default::default(),
