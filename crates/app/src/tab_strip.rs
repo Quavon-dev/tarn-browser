@@ -4,7 +4,7 @@ use gpui::{
 };
 use ui::controls::{icon_button, tab_stop, tooltip};
 use ui::icon::Icon;
-use ui::motion::{TAB_IN, animate_linear, hover_fill, phase, spring};
+use ui::motion::{TAB_IN, TAB_OUT, animate_linear, hover_fill, phase, spring};
 use ui::text::{OneLine, bounded_title};
 use ui::theme::{TEXT, Theme};
 
@@ -20,7 +20,12 @@ const GAP: f32 = 8.;
 pub fn render(b: &mut Browser, cx: &mut Context<Browser>) -> AnyElement {
     let strip = browser_core::sidebar::strip(&b.model);
     let pinned: Vec<AnyElement> = strip.pinned.iter().filter_map(|k| chip(b, *k, true, cx)).collect();
-    let tabs: Vec<AnyElement> = strip.tabs.iter().filter_map(|k| chip(b, *k, false, cx)).collect();
+    let mut tabs: Vec<AnyElement> = strip.tabs.iter().filter_map(|k| chip(b, *k, false, cx)).collect();
+    // A closed tab keeps its place while it folds shut, after the open tab that came before it.
+    for t in b.strip_leaving() {
+        let after = strip.tabs.iter().rposition(|k| b.model.tab(*k).is_some_and(|o| o.group_id == t.group_id && o.position < t.position));
+        tabs.insert(after.map_or(0, |ix| (ix + 1).min(tabs.len())), leaving_chip(b, t));
+    }
     div()
         .id("tab-strip")
         .flex_none()
@@ -110,4 +115,23 @@ fn chip(b: &Browser, key: TabKey, pinned: bool, cx: &mut Context<Browser>) -> Op
         let open = spring(phase(p, 0., 0.6));
         el.min_w(px(min * open)).max_w(px(max * open)).overflow_hidden().opacity(spring(phase(p, 0.2, 1.)))
     }))
+}
+
+/// A closed tab's chip folding shut where it was.
+fn leaving_chip(b: &Browser, t: &store::Tab) -> AnyElement {
+    let chip = div()
+        .h(px(Theme::tab_row()))
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(GAP))
+        .pl_2p5()
+        .overflow_hidden()
+        .text_color(Theme::muted())
+        .child(tab_icon(b, &t.url, ui::icon::ICON_MEDIUM, false))
+        .child(div().flex_1().one_line(SharedString::from(bounded_title(&display_title(t)))));
+    animate_linear(chip, ("strip-out", t.id as u64), TAB_OUT, false, |el, p| {
+        let (gone, close) = (spring(phase(p, 0., 0.6)), spring(phase(p, 0.3, 1.)));
+        el.opacity(1. - gone).w(px(MIN_TAB_WIDTH * (1. - close)))
+    })
 }

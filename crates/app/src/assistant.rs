@@ -1533,7 +1533,7 @@ fn tab_picker(b: &Browser, cx: &Context<Browser>) -> AnyElement {
                 .into_any_element();
         }
         let key = choice.key;
-        tab_stop(row.hover(|s| s.bg(Theme::control())).cursor_pointer())
+        tab_stop(row.relative().child(ui::motion::hover_fill_with(Theme::radius_row(), Theme::control(), Theme::pressed())).cursor_pointer())
             .tooltip(tooltip(choice.url, None))
             .on_click(cx.listener(move |b, _, _, cx| b.add_tab(key, cx)))
             .into_any_element()

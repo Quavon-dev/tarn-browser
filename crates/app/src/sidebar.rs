@@ -10,7 +10,8 @@ use store::{Folder, Group, Id, Tab, TabKind};
 use ui::controls::{button, favicon, field, focus_ring, icon_button, spinner, tab_stop, tooltip};
 use ui::icon::{ICON, ICON_SMALL, Icon, icon};
 use ui::motion::{
-    EXIT, FADE, GROW, SETTLE, SLIDE, SLIDE_TO, SWEEP, TAB_IN, TAB_OUT, animate, animate_linear, arrive, bounce, hover_fill, phase, progress, spring, transition,
+    EXIT, FADE, GROW, SETTLE, SLIDE, SLIDE_TO, SWEEP, TAB_IN, TAB_OUT, animate, animate_linear, arrive, bounce, hover_fill, phase, progress, spring,
+    state_fill, transition,
 };
 use ui::text::OneLine;
 use ui::text::bounded_title;
@@ -844,14 +845,17 @@ fn tiles(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
             let key = b.model.key(t);
             let active = b.model.active == Some(key);
             let title: SharedString = label(t).into();
+            let radius = if small { Theme::radius_row() } else { Theme::radius_tile() };
             let tile = keyboard_row(div().id(("tile", t.id as u64)), move |b, w, cx| b.tab_menu(key, w, cx), cx)
                 .w_full()
                 .h(px(height))
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(if small { Theme::radius_row() } else { Theme::radius_tile() }))
-                .bg(if active { Theme::selected() } else { Theme::raised() })
+                .relative()
+                .rounded(px(radius))
+                .bg(Theme::raised())
+                .child(state_fill(active, Theme::selected(), radius))
                 .border_1()
                 .border_color(match (active, b.in_split(key), b.splits.contains(key)) {
                     (true, _, _) => Theme::sidebar_edge(),
@@ -861,7 +865,7 @@ fn tiles(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
                     (false, false, false) if !Theme::is_light() => Rgba { a: 0., ..Theme::hairline() },
                     (false, false, false) => Theme::hairline(),
                 })
-                .when(!active, |d| d.relative().child(hover_fill(Theme::radius_row())))
+                .when(!active, |d| d.child(hover_fill(radius)))
                 .cursor_pointer()
                 .child(match (b.loading(key), b.still()) {
                     (true, false) => spinner(18., Theme::space_label()).into_any_element(),
@@ -1106,6 +1110,14 @@ fn state_glyph(t: &Tab, asleep: bool, busy: bool, sound: Option<bool>, pin: bool
         _ => return None,
     };
     Some(icon(glyph, 13., Theme::faint()))
+}
+
+impl Browser {
+    /// The closed loose tabs of this space still folding out of the list.
+    pub(crate) fn strip_leaving(&self) -> Vec<&Tab> {
+        let space = self.model.current_space().map(|s| s.space.id);
+        self.motion.leaving.iter().filter(|(private, _, t)| *private == self.model.private() && Some(t.space_id) == space).map(|(.., t)| t).collect()
+    }
 }
 
 /// A closed tab's row collapsing out of the list.
