@@ -313,8 +313,10 @@ icons and brand mark are `crates/ui`'s own files. Deviations:
   KWallet without its Secret Service interface, as `oo7` speaks only the Secret Service API; a
   profile that keeps its key there imports only its `v10` cookies.
 - Tab sleeping follows macOS: a tab sleeps beyond the live-tab limit (ten by default), or after
-  30 minutes (by default) off screen (five minutes while `MemAvailable` in `/proc/meminfo` is under a tenth of `MemTotal`, the
-  counterpart of the macOS kernel pressure level); pinned tabs and tiles skip the idle timer, and a
+  30 minutes (by default) off screen (five minutes while `MemAvailable` in `/proc/meminfo` is under a
+  tenth of `MemTotal`, none at all under a twentieth, and ten minutes while GIO's power profile
+  monitor reports power saver; the counterpart of the macOS kernel pressure level and
+  low-power mode, with GIO's memory monitor running the sweep at once on a critical warning); pinned tabs and tiles skip the idle timer, and a
   tab playing audio or using the camera or microphone stays awake (WebKitGTK `is-playing-audio` and
   capture states). Sleeping rows are greyed (`Theme::asleep`, the site tile dimmed). Gap: WebKitGTK
   has no playback-state query like WebKit's `requestMediaPlaybackState`, so silent or muted video
@@ -324,11 +326,23 @@ icons and brand mark are `crates/ui`'s own files. Deviations:
   used in the last ten minutes (pinned: 30 minutes) or one in the split stays awake. "Tabs kept awake"
   and "Sleep background tabs after" are in Settings › Tabs, as on macOS, with the macOS options
   and defaults from `browser_core::settings`; Never stops idle sleeping and the memory budget,
-  short of memory too.
+  short of memory too. Before a background tab sleeps its page reports whether the user typed into a
+  form field and where it is scrolled (`engine::page_scripts::PAGE_KEEP`, in the isolated world,
+  never under Lockdown): typed input keeps the tab awake against the idle timer, the live-tab limit
+  (at most four tabs beyond it) and the budget, though Sleep Tab still sleeps it, and the scroll offset returns when the page
+  loads again. A page that does not answer within five seconds (two for Sleep Tab) sleeps.
   Evidence: `linux/evidence/parity-sleeping-tabs.png`.
 - A background tab off screen for a minute or two drops the processes WebKit keeps for its earlier
   pages on macOS and iOS (`engine::lifecycle::BackForwardTrim`). Gap: WebKitGTK has no call to drop
-  one view's back/forward cache, so a Linux tab keeps them until it sleeps.
+  one view's back/forward cache, so a Linux tab keeps them until it sleeps: `webkit6` 0.6.1 offers
+  `Settings::enable_page_cache`, which decides whether pages are cached at all, and
+  `WebContext::set_cache_model`, which is process-wide; neither is documented to release what a view
+  already holds.
+- A web process stuck in a loop after its view went away because its tab slept or closed is not ended
+  as on macOS (`engine::lifecycle::stuck`). Gap: WebKitGTK has no API for the process id of a view's
+  web process; the shell only guesses which new `WebKitWebProcess` below it belongs to which view
+  (`claim_process`), which is good enough to measure a tab's memory and CPU but not to end a process,
+  as a wrong guess would kill the page of another tab or a link peek.
 - Picture in Picture (macOS command and `⌘⌃P`, and its automatic move when a tab with playing video
   leaves the screen) has no Linux counterpart. Gap: WebKitGTK has no Picture-in-Picture; WebKit's
   video presentation mode exists only on its Cocoa ports, and the pinned `webkit6` 0.6.1 has no API

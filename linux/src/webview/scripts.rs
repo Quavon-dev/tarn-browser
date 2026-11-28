@@ -79,6 +79,10 @@ pub fn command(state: &Rc<State>, name: &str, args: &JsonValue) -> bool {
             run(state, body, move |s, url, text| s.emit("jsonText", json!({ "seq": seq, "url": url, "text": text })));
         }
         "ping" => run(state, Some(page_scripts::PING.to_owned()), move |s, _, _| s.emit("pong", json!({ "seq": seq }))),
+        "readKeep" => {
+            run(state, Some(page_scripts::PAGE_KEEP.to_owned()), move |s, url, text| s.emit("pageKeep", json!({ "seq": seq, "url": url, "text": text })))
+        }
+        "scrollTo" => run(state, Some(page_scripts::scroll_script((args["x"].as_f64().unwrap_or(0.), args["y"].as_f64().unwrap_or(0.)))), |_, _, _| {}),
         "readSelection" => {
             run(state, Some(page_scripts::SELECTED_TEXT.to_owned()), move |s, url, text| {
                 s.emit("selection", json!({ "seq": seq, "url": url, "text": browser_core::page_ops::selection_answer(&text) }))

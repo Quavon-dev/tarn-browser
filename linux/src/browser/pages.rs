@@ -20,6 +20,7 @@ pub enum Request {
     Pick(TabKey),
     PickRect(TabKey, (f64, f64)),
     Media(TabKey),
+    Keep(TabKey),
     Insert(TabKey),
     IconLinks(TabKey, super::icons::Profile, String, engine::favicon::Ticket),
     IconData(TabKey, super::icons::Profile, String, engine::favicon::Ticket),
@@ -79,7 +80,7 @@ impl Browser {
     }
 
     pub fn suggestions(&self) -> bool {
-        self.setting_on(browser_core::settings::SUGGESTIONS)
+        browser_core::settings::suggestions(&self.core.disk)
     }
 
     pub fn search_shortcuts(&self) -> bool {
@@ -128,7 +129,7 @@ impl Browser {
         (self.level_for(key, url.as_str()) != ShieldLevel::Lockdown).then_some(url)
     }
 
-    pub(super) fn ask(&mut self, key: TabKey, request: Request, name: &'static str, args: Value) {
+    pub(crate) fn ask(&mut self, key: TabKey, request: Request, name: &'static str, args: Value) {
         let seq = self.next_seq();
         self.requests.insert(seq, request);
         let mut args = args;
@@ -161,6 +162,7 @@ impl Browser {
                 self.zap_picked(key, &selector);
             }
             ("mediaState", Some(Request::Media(k))) if k == key => self.media_answered(key, text),
+            ("pageKeep", Some(Request::Keep(k))) if k == key => self.keep_answered(key, text),
             ("picked", Some(Request::PickRect(k, page))) if k == key => self.element_picked(key, data["rect"].as_str().unwrap_or_default(), page),
             _ => {}
         }

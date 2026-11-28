@@ -440,6 +440,12 @@ final class TarnWebView implements NshComponent {
             case "ping" -> runSync(page == null ? null : Native.pingScript(), answer -> emit("pong", "seq", seq));
             case "readSelection" -> runAsync(page == null ? null : Native.selectedTextScript(), SCRIPT_WAIT_MS, text -> emit("selection", "seq", seq, "url", url, "text", Native.selectionAnswer(text)));
             case "readMedia" -> runAsync(page == null ? null : Native.mediaStateScript(), SCRIPT_WAIT_MS, text -> emit("mediaState", "seq", seq, "url", url, "text", Native.mediaAnswer(text)));
+            case "readKeep" -> runAsync(page == null ? null : Native.keepScript(), SCRIPT_WAIT_MS, text -> emit("pageKeep", "seq", seq, "url", url, "text", text));
+            case "scrollTo" -> {
+                double x = args.get("x") instanceof Number n ? n.doubleValue() : 0;
+                double y = args.get("y") instanceof Number n ? n.doubleValue() : 0;
+                runAsync(page == null ? null : Native.scrollScript(x, y), SCRIPT_WAIT_MS, text -> {});
+            }
             case "media" -> {
                 double seconds = args.get("seconds") instanceof Number n ? n.doubleValue() : Double.NaN;
                 runAsync(page == null ? null : Native.mediaCommandScript(Prompts.text(args, "action"), seconds), SCRIPT_WAIT_MS, text -> {});

@@ -13,6 +13,7 @@ use crate::data::Platform;
 use crate::shell::{Effect, Shell};
 
 pub const HISTORY_TEXT: &str = "history_text";
+const MAX_KEEP_ANSWER: usize = 256;
 pub const SORT_DOWNLOADS: &str = "sort_downloads";
 const MAX_SNIPPET: usize = 320;
 
@@ -24,6 +25,7 @@ pub enum Script {
     IconLinks,
     Icon,
     Media,
+    Keep,
     Assistant,
     AssistantTab,
 }
@@ -103,6 +105,23 @@ impl<D: Platform> Shell<D> {
         vec![Effect::Command(key, name, args)]
     }
 
+    /// Asks a tab that leaves the screen what sleeping it would lose: a background tab takes no input, so the answer holds
+    /// until the tab is shown again.
+    pub(crate) fn ask_keep(&mut self, key: TabKey) {
+        let web_page = self.pages.get(&key).and_then(|p| p.committed.as_deref()).is_some_and(web);
+        if web_page && self.model.lifecycle.live().any(|k| k == key) {
+            let effects = self.ask(key, Script::Keep, "readKeep", json!({}));
+            self.ext.queued.extend(effects);
+        }
+    }
+
+    fn keep_answered(&mut self, key: TabKey, data: &Value) {
+        let answer = text(data, "text");
+        if let Some(url) = self.answer_for(key, data, Script::Keep).filter(|_| answer.len() <= MAX_KEEP_ANSWER) {
+            self.kept.insert(key, (url, engine::page_scripts::page_keep(&answer)));
+        }
+    }
+
     pub(crate) fn drop_scripts(&mut self, key: TabKey) {
         for ((profile, host), ticket) in self.icon_asks.remove(&key).unwrap_or_default() {
             self.icons.withdraw(&profile, &host, ticket);
@@ -129,7 +148,11 @@ impl<D: Platform> Shell<D> {
         if !self.pages.get(&key).and_then(|p| p.committed.as_deref()).is_some_and(web) {
             return Vec::new();
         }
-        let mut effects = if D::page_world_scripts() { Vec::new() } else { self.ask(key, Script::Probe, "readArticle", json!({ "probe": true })) };
+        let offset = self.pages.get(&key).and_then(|p| p.committed.clone()).and_then(|url| self.scroll_back_to(key, &url));
+        let mut effects: Vec<Effect> = offset.map(|(x, y)| Effect::Command(key, "scrollTo", json!({ "x": x, "y": y }))).into_iter().collect();
+        if !D::page_world_scripts() {
+            effects.extend(self.ask(key, Script::Probe, "readArticle", json!({ "probe": true })));
+        }
         if !self.model.private() && self.records() && self.setting_on(HISTORY_TEXT) && self.visits.contains_key(&key) {
             effects.extend(self.ask(key, Script::Text, "readText", json!({ "maxChars": store::MAX_HISTORY_TEXT })));
         }
@@ -287,6 +310,7 @@ impl<D: Platform> Shell<D> {
             "iconData" => self.icon_event(key, name, data, favicon::normalize(&text(data, "text"))),
             "textFound" => self.text_found(key, data),
             "mediaState" => self.media_answered(key, data),
+            "pageKeep" => self.keep_answered(key, data),
             "picked" if self.capturing.is_some_and(|(k, ..)| k == key) => return self.capture_picked(key, data),
             "picked" => self.picked(key, data),
             "shielded" => self.shielded_event(key, data),

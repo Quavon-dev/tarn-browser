@@ -250,6 +250,16 @@ pub extern "system" fn Java_dev_tarn_android_Native_mediaStateScript(mut env: JN
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_keepScript(mut env: JNIEnv, _: JClass) -> jstring {
+    java_string(&mut env, Some(engine::page_scripts::PAGE_KEEP.to_owned()))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_scrollScript(mut env: JNIEnv, _: JClass, x: jdouble, y: jdouble) -> jstring {
+    java_string(&mut env, Some(engine::page_scripts::scroll_script((x, y))))
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_tarn_android_Native_mediaCommandScript(mut env: JNIEnv, _: JClass, action: JString, seconds: jdouble) -> jstring {
     let args = serde_json::json!({ "action": string(&mut env, &action), "seconds": seconds });
     java_string(&mut env, browser_core::page_ops::media_command(&args).map(engine::page_scripts::media_command_script))

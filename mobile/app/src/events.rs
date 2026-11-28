@@ -100,7 +100,7 @@ impl<D: Platform> Shell<D> {
             "textInserted" => self.text_inserted(key, data),
             "prompt" => return self.prompt(key, data),
             crate::extensions::MESSAGE => return self.extension_message(key, data, std::time::Instant::now()),
-            "article" | "pageText" | "iconLinks" | "iconData" | "textFound" | "picked" | "shielded" | "mediaState" => {
+            "article" | "pageText" | "iconLinks" | "iconData" | "textFound" | "picked" | "shielded" | "mediaState" | "pageKeep" => {
                 return self.script_event(key, name, data);
             }
             "found" if self.model.active == Some(key) => {

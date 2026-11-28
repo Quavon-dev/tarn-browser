@@ -3,17 +3,24 @@ use std::hash::Hash;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use browser_core::settings;
+use browser_core::settings::{self, Pressure};
 use browser_core::tabs::TabKey;
+use engine::page_scripts;
 use store::TabKind;
+use webkit6::gio::{self, prelude::*};
 
 use crate::browser::Browser;
+use crate::browser::pages::Request;
 
 const WINDOW: Duration = Duration::from_secs(60);
 const MB: f64 = (1u64 << 20) as f64;
 const TICK_NS: u64 = 10_000_000;
 const WEB_PROCESS: &str = "WebKitWebProces";
 const HEAVY_TABS: usize = 3;
+const KEEP_WAIT: Duration = Duration::from_secs(5);
+const EXPLICIT_KEEP_WAIT: Duration = Duration::from_secs(2);
+const WARNING_SHARE: u64 = 10;
+const CRITICAL_SHARE: u64 = 20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Usage {
@@ -85,23 +92,26 @@ fn stat_fields(stat: &str) -> Option<Vec<&str>> {
     Some(rest.split_whitespace().collect())
 }
 
-pub fn parse_usage(stat: &str, status: &str) -> Option<Usage> {
+fn kilobytes(text: &str, field: &str) -> Option<u64> {
+    text.lines().find_map(|l| l.strip_prefix(field))?.split_whitespace().next()?.parse().ok()
+}
+
+pub fn parse_usage(stat: &str, status: &str, smaps_rollup: Option<&str>) -> Option<Usage> {
     let fields = stat_fields(stat)?;
     let ticks = fields.get(11)?.parse::<u64>().ok()? + fields.get(12)?.parse::<u64>().ok()?;
-    let kb = status.lines().find_map(|l| l.strip_prefix("VmRSS:"))?.split_whitespace().next()?.parse::<u64>().ok()?;
+    let kb = smaps_rollup.and_then(|s| kilobytes(s, "Pss:")).or_else(|| kilobytes(status, "VmRSS:"))?;
     Some(Usage { footprint: kb * 1024, cpu_ns: ticks * TICK_NS })
 }
 
-pub fn usage(root: &Path, pid: i32, ancestor: i32) -> Option<Usage> {
-    let dir = root.join(pid.to_string());
-    let stat = std::fs::read_to_string(dir.join("stat")).ok()?;
+fn web_process_stat(root: &Path, pid: i32, ancestor: i32) -> Option<String> {
+    let stat = std::fs::read_to_string(root.join(pid.to_string()).join("stat")).ok()?;
     let (mut parent, name) = parent_and_name(&stat)?;
     if name != WEB_PROCESS {
         return None;
     }
     for _ in 0..64 {
         if parent == ancestor {
-            return parse_usage(&stat, &std::fs::read_to_string(dir.join("status")).ok()?);
+            return Some(stat);
         }
         if parent <= 1 {
             return None;
@@ -111,9 +121,58 @@ pub fn usage(root: &Path, pid: i32, ancestor: i32) -> Option<Usage> {
     None
 }
 
-pub fn pressure(meminfo: &str) -> bool {
+pub fn usage(root: &Path, pid: i32, ancestor: i32) -> Option<Usage> {
+    let stat = web_process_stat(root, pid, ancestor)?;
+    let dir = root.join(pid.to_string());
+    let smaps = std::fs::read_to_string(dir.join("smaps_rollup")).ok();
+    parse_usage(&stat, &std::fs::read_to_string(dir.join("status")).ok()?, smaps.as_deref())
+}
+
+pub fn pressure(meminfo: &str) -> Pressure {
     let field = |name: &str| meminfo.lines().find_map(|l| l.strip_prefix(name)?.split_whitespace().next()?.parse::<u64>().ok());
-    field("MemAvailable:").zip(field("MemTotal:")).is_some_and(|(available, total)| available * 10 < total)
+    match field("MemAvailable:").zip(field("MemTotal:")) {
+        Some((available, total)) if available * CRITICAL_SHARE < total => Pressure::Critical,
+        Some((available, total)) if available * WARNING_SHARE < total => Pressure::Warning,
+        _ => Pressure::Normal,
+    }
+}
+
+pub fn warning_level(level: gio::MemoryMonitorWarningLevel) -> Pressure {
+    match level {
+        gio::MemoryMonitorWarningLevel::Critical => Pressure::Critical,
+        _ => Pressure::Warning,
+    }
+}
+
+thread_local! {
+    static ON_CRITICAL: std::cell::RefCell<HashMap<u64, std::rc::Rc<dyn Fn()>>> = std::cell::RefCell::default();
+    static MONITOR: std::cell::OnceCell<gio::MemoryMonitor> = const { std::cell::OnceCell::new() };
+}
+
+/// Runs `act` for `window` when the system reports critically low memory; a later call for the same
+/// window replaces the earlier one, and `forget_critical` drops it.
+pub fn on_critical(window: u64, act: impl Fn() + 'static) {
+    MONITOR.with(|monitor| {
+        monitor.get_or_init(|| {
+            let monitor = gio::MemoryMonitor::dup_default();
+            monitor.connect_low_memory_warning(|_, level| {
+                if warning_level(level) == Pressure::Critical {
+                    let acts: Vec<_> = ON_CRITICAL.with_borrow(|acts| acts.values().cloned().collect());
+                    acts.iter().for_each(|act| act());
+                }
+            });
+            monitor
+        });
+    });
+    ON_CRITICAL.with_borrow_mut(|acts| acts.insert(window, std::rc::Rc::new(act)));
+}
+
+pub fn forget_critical(window: u64) {
+    ON_CRITICAL.with_borrow_mut(|acts| acts.remove(&window));
+}
+
+fn saving_power() -> bool {
+    gio::PowerProfileMonitor::get_default().is_power_saver_enabled()
 }
 
 fn parent_and_name(stat: &str) -> Option<(i32, &str)> {
@@ -175,9 +234,71 @@ impl Browser {
     }
 
     pub fn sleep_tab(&mut self, key: TabKey) {
-        if self.model.active == Some(key) {
+        self.ask_keep(key, false, EXPLICIT_KEEP_WAIT);
+    }
+
+    pub fn sleep_unless_typed(&mut self, key: TabKey) {
+        self.ask_keep(key, true, KEEP_WAIT);
+    }
+
+    fn ask_keep(&mut self, key: TabKey, spare_input: bool, wait: Duration) {
+        if self.model.active == Some(key) || self.keeping.contains_key(&key) {
             return;
         }
+        if self.unlocked(key).is_none() || !self.model.lifecycle.live().any(|k| k == key) {
+            self.model.lifecycle.remove(key);
+            return self.unload(key);
+        }
+        self.model.lifecycle.keep(key);
+        self.keeping.insert(key, (Instant::now() + wait, spare_input));
+        self.ask(key, Request::Keep(key), "readKeep", serde_json::Value::Null);
+    }
+
+    pub(super) fn ask_leaving(&mut self, key: TabKey) {
+        if self.unlocked(key).is_some() && self.model.lifecycle.live().any(|k| k == key) {
+            self.ask(key, Request::Keep(key), "readKeep", serde_json::Value::Null);
+        }
+    }
+
+    pub(super) fn keep_answered(&mut self, key: TabKey, answer: &str) {
+        let keep = page_scripts::page_keep(answer);
+        if let Some((_, spare_input)) = self.keeping.remove(&key) {
+            self.sleep_keeping(key, keep, spare_input);
+        } else if self.model.active != Some(key) && self.model.lifecycle.live().any(|k| k == key) {
+            let page = self.pages.entry(key).or_default();
+            page.scroll_back = (keep.scroll != (0., 0.)).then(|| (page.url.clone(), keep.scroll));
+            if keep.edited {
+                self.typed_in.insert(key);
+            } else {
+                self.typed_in.remove(&key);
+            }
+        }
+    }
+
+    pub fn expire_keeps(&mut self, now: Instant) -> bool {
+        let due: Vec<_> = self.keeping.iter().filter(|(_, (at, _))| *at <= now).map(|(key, (_, spare_input))| (*key, *spare_input)).collect();
+        for (key, spare_input) in &due {
+            self.keeping.remove(key);
+            self.sleep_keeping(*key, Default::default(), *spare_input);
+        }
+        !due.is_empty()
+    }
+
+    #[cfg(test)]
+    pub fn settle_sleeps(&mut self) {
+        self.expire_keeps(Instant::now() + KEEP_WAIT);
+    }
+
+    fn sleep_keeping(&mut self, key: TabKey, keep: page_scripts::PageKeep, spare_input: bool) {
+        if self.model.active == Some(key) || self.in_split(key) || !self.model.lifecycle.live().any(|k| k == key) {
+            return;
+        }
+        if spare_input && keep.edited {
+            self.typed_in.insert(key);
+            return;
+        }
+        let page = self.pages.entry(key).or_default();
+        page.scroll_back = (keep.scroll != (0., 0.)).then(|| (page.url.clone(), keep.scroll));
         self.model.lifecycle.remove(key);
         self.unload(key);
     }
@@ -188,6 +309,8 @@ impl Browser {
         }
         self.processes.remove(&key);
         self.playing.remove(&key);
+        self.typed_in.remove(&key);
+        self.keeping.remove(&key);
     }
 
     pub fn forget_silent_views(&mut self) {
@@ -195,10 +318,10 @@ impl Browser {
         self.playing.retain(|k| shown.contains(k));
     }
 
-    pub fn idle_tick(&mut self, windows: usize) {
-        let short = std::fs::read_to_string("/proc/meminfo").is_ok_and(|m| pressure(&m));
+    pub fn idle_tick(&mut self, windows: usize, reported: Pressure) {
+        let measured = std::fs::read_to_string("/proc/meminfo").map_or(Pressure::Normal, |m| pressure(&m));
         let now = Instant::now();
-        self.sleep_idle_tabs(now, short);
+        self.sleep_idle_tabs(now, measured.max(reported), saving_power());
         if settings::sleep_after(&self.core.disk).is_some() {
             self.sleep_over_budget(now, engine::lifecycle::BACKGROUND_BUDGET / windows.max(1) as u64);
         }
@@ -215,11 +338,11 @@ impl Browser {
                 let pinned = self.model.tab(k).is_some_and(|t| t.kind != TabKind::Ephemeral);
                 let idle = self.used.get(&k).map_or(Duration::ZERO, |used| now.saturating_duration_since(*used));
                 let share = costs.get(&k).map_or(0, |c| c.footprint / c.sharing as u64);
-                (k, share, self.playing.contains(&k), engine::lifecycle::budget_idle(idle, pinned))
+                (k, share, self.playing.contains(&k) || self.typed_in.contains(&k), engine::lifecycle::budget_idle(idle, pinned))
             })
             .collect();
         for key in engine::lifecycle::over_budget(awake, budget) {
-            self.sleep_tab(key);
+            self.sleep_unless_typed(key);
         }
     }
 
@@ -238,19 +361,23 @@ impl Browser {
 
     pub fn apply_tab_choices(&mut self, restart: bool, windows: usize) {
         let shown = self.model.active.map(|active| self.split_partners(active).into_iter().chain([active]).collect::<Vec<_>>()).unwrap_or_default();
-        let playing = &self.playing;
-        for key in self.model.lifecycle.set_max_live(settings::live_tabs(&self.core.disk), |k| playing.contains(&k) || shown.contains(&k)) {
+        let (playing, typed_in) = (&self.playing, &self.typed_in);
+        for key in self.model.lifecycle.set_max_live_sparing(
+            settings::live_tabs(&self.core.disk),
+            |k| playing.contains(&k) || shown.contains(&k),
+            |k| typed_in.contains(&k),
+        ) {
             self.unload(key);
         }
         if restart {
             let now = Instant::now();
             self.used.values_mut().for_each(|used| *used = now);
         }
-        self.idle_tick(windows);
+        self.idle_tick(windows, Pressure::Normal);
     }
 
-    pub fn sleep_idle_tabs(&mut self, now: Instant, pressure: bool) {
-        let max_idle = settings::max_idle(settings::sleep_after(&self.core.disk), pressure);
+    pub fn sleep_idle_tabs(&mut self, now: Instant, pressure: Pressure, saving_power: bool) {
+        let max_idle = settings::max_idle(settings::sleep_after(&self.core.disk), pressure, saving_power);
         self.forget_silent_views();
         let live: Vec<TabKey> = self.model.lifecycle.live().collect();
         for key in live {
@@ -263,9 +390,10 @@ impl Browser {
             if ephemeral
                 && self.model.active != Some(key)
                 && !self.playing.contains(&key)
+                && !self.typed_in.contains(&key)
                 && max_idle.is_some_and(|max| now.saturating_duration_since(used) >= max)
             {
-                self.sleep_tab(key);
+                self.sleep_unless_typed(key);
             }
         }
     }
@@ -283,10 +411,13 @@ mod tests {
     fn proc_files_parse_into_memory_and_cpu_time() {
         let stat = "4242 (WebKitWebProces) S 4200 4242 4200 0 -1 4194560 100 0 0 0 250 50 0 0 20 0 30 0";
         let status = "Name:\tWebKitWebProcess\nVmRSS:\t  204800 kB\nThreads:\t30\n";
-        assert_eq!(parse_usage(stat, status), Some(usage_of(204_800 * 1024, 300 * TICK_NS)));
+        let smaps = "55d0-7ffc ---p 00000000 00:00 0 [rollup]\nRss:\t  204800 kB\nPss:\t  51200 kB\nPss_Anon:\t 1 kB\n";
+        assert_eq!(parse_usage(stat, status, None), Some(usage_of(204_800 * 1024, 300 * TICK_NS)));
+        assert_eq!(parse_usage(stat, status, Some(smaps)), Some(usage_of(51_200 * 1024, 300 * TICK_NS)));
+        assert_eq!(parse_usage(stat, status, Some("Rss: 1 kB\n")), Some(usage_of(204_800 * 1024, 300 * TICK_NS)), "a rollup without Pss");
         assert_eq!(parent_and_name(stat), Some((4200, "WebKitWebProces")));
         assert_eq!(parent_and_name("7 (a) b)) S 1 7"), Some((1, "a) b)")));
-        assert_eq!(parse_usage("garbage", status), None);
+        assert_eq!(parse_usage("garbage", status, None), None);
     }
 
     #[test]
@@ -328,9 +459,19 @@ mod tests {
     }
 
     #[test]
-    fn memory_is_short_below_a_tenth_available() {
-        assert!(pressure("MemTotal:       16000000 kB\nMemFree: 1 kB\nMemAvailable:    1500000 kB\n"));
-        assert!(!pressure("MemTotal:       16000000 kB\nMemAvailable:    1700000 kB\n"));
-        assert!(!pressure("MemTotal: 16000000 kB\n"), "an old kernel without MemAvailable");
+    fn memory_is_short_below_a_tenth_available_and_critical_below_a_twentieth() {
+        let meminfo = |available: u64| format!("MemTotal:       16000000 kB\nMemFree: 1 kB\nMemAvailable:    {available} kB\n");
+        assert_eq!(pressure(&meminfo(1_700_000)), Pressure::Normal);
+        assert_eq!(pressure(&meminfo(1_500_000)), Pressure::Warning);
+        assert_eq!(pressure(&meminfo(700_000)), Pressure::Critical);
+        assert_eq!(pressure("MemTotal: 16000000 kB\n"), Pressure::Normal, "an old kernel without MemAvailable");
+    }
+
+    #[test]
+    fn the_system_monitor_levels_map_to_pressure() {
+        use gio::MemoryMonitorWarningLevel as Level;
+        assert_eq!(warning_level(Level::Low), Pressure::Warning);
+        assert_eq!(warning_level(Level::Medium), Pressure::Warning);
+        assert_eq!(warning_level(Level::Critical), Pressure::Critical);
     }
 }

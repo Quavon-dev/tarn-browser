@@ -18,6 +18,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use browser_core::settings::Pressure;
 use browser_core::tabs::TabKey;
 use nsh_core::prelude::*;
 use nsh_core::{LayoutAnimation, LayoutCurve, LayoutTransition};
@@ -34,6 +35,7 @@ pub use controls::{
 
 pub type AppShell = Shell<Data>;
 
+const DEVICE_POLL: Duration = Duration::from_secs(5);
 const SEARCH_ROW: f32 = 48.;
 const SEARCH_WIDTH: f32 = 520.;
 const PANE_HEADER: f32 = 40.;
@@ -692,10 +694,49 @@ pub fn App() -> impl IntoElement {
     };
     follow();
     set_interval(Duration::from_secs(60), follow);
-    set_interval(Duration::from_secs(60), move || ui.run_quietly(|s| s.drop_back_forward_caches(Instant::now())));
-    set_interval(engine::lifecycle::PING_EVERY, move || {
+    let (live_before, was_active) = (std::cell::Cell::new(0), std::cell::Cell::new(true));
+    set_interval(Duration::from_secs(60), move || {
+        let (mut slept, mut live) = (false, 0);
+        ui.run_quietly(|s| {
+            let now = Instant::now();
+            slept = s.sleep_idle_tabs(now, Pressure::Normal);
+            live = s.model.lifecycle.live().count();
+            s.drop_back_forward_caches(now)
+        });
         let active = untracked(lifecycle) == nsh_core::platform::Lifecycle::Active;
-        ui.run_quietly(|s| s.ping_page(Instant::now(), active));
+        if engine::lifecycle::release_memory(live < live_before.replace(live), was_active.replace(active), active) {
+            crate::platform::release_free();
+        }
+        if slept {
+            ui.act_on_screen(|_| Vec::new());
+        }
+    });
+    effect(move || {
+        if lifecycle() == nsh_core::platform::Lifecycle::Active {
+            spawn(async {
+                crate::platform::device_state().await;
+            });
+            set_interval(engine::lifecycle::PING_EVERY, move || ui.run_quietly(|s| s.ping_page(Instant::now(), true)));
+        } else {
+            untracked(|| ui.run_quietly(|s| s.ping_page(Instant::now(), false)));
+        }
+    });
+    set_interval(DEVICE_POLL, move || {
+        if untracked(lifecycle) != nsh_core::platform::Lifecycle::Active {
+            return;
+        }
+        spawn(async move {
+            let (pressure, saving_power) = crate::platform::device_state().await;
+            let mut slept = false;
+            ui.run_quietly(|s| {
+                s.saving_power = saving_power;
+                slept = pressure > Pressure::Normal && s.sleep_idle_tabs(Instant::now(), pressure);
+                Vec::new()
+            });
+            if slept {
+                ui.act_on_screen(|_| Vec::new());
+            }
+        });
     });
     media::poll(ui);
     extensions::start(ui);

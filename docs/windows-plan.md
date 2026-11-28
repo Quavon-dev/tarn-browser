@@ -47,7 +47,9 @@ WebView2 plan and are kept for the security mapping; where they disagree, this s
   focus to GPUI on a click. When the pointer leaves a GPUI window (into a page, a pop-up or
   another window), GPUI gets a move just outside it, which clears the hover it would otherwise
   keep. Key presses with Ctrl or Alt (except editing keys) also go to GPUI.
-- **Platform:** AI token in the Credential Manager, memory pressure from `GlobalMemoryStatusEx`,
+- **Platform:** AI token in the Credential Manager, memory pressure from `GlobalMemoryStatusEx` (nine tenths of physical memory in use is a warning) and
+  `LowMemoryResourceNotification` (critical, which also wakes the tab sweep as it happens), Battery Saver from
+  `GetSystemPowerStatus`,
   data in `%LOCALAPPDATA%\Tarn`, or the shell's Local AppData known folder (the one the installer
   and uninstaller use) when the variable is missing (user-only ACL inherited, no Unix modes). The
   installer needs no administrator rights and always installs into the current

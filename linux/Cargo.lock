@@ -4706,6 +4706,7 @@ dependencies = [
  "engine",
  "futures-channel",
  "futures-util",
+ "gio",
  "nsh-base",
  "nsh-core",
  "nsh-platform-linux",

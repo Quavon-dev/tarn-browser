@@ -22,6 +22,17 @@ pub const SLEEP_AFTER: [(&str, Option<Duration>); 4] = [
 pub const SLEEP_AFTER_DEFAULT: usize = 2;
 /// How long a background tab may stay unused while the system is short of memory.
 pub const PRESSURE_IDLE: Duration = Duration::from_secs(300);
+/// How long a background tab may stay unused while the system saves power.
+pub const SAVING_POWER_IDLE: Duration = Duration::from_secs(600);
+
+/// How short of memory the system says it is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Pressure {
+    #[default]
+    Normal,
+    Warning,
+    Critical,
+}
 
 pub fn option_index(options: &[&str], stored: Option<&str>) -> Option<usize> {
     options.iter().position(|o| Some(*o) == stored)
@@ -46,7 +57,18 @@ pub fn sleep_after_options() -> Vec<&'static str> {
 }
 
 pub fn live_tabs(store: &Store) -> usize {
-    LIVE_TABS[choice(store, LIVE_TABS_KEY, &LIVE_TABS, LIVE_TABS_DEFAULT)].parse().unwrap_or(10)
+    live_tabs_or(store, LIVE_TABS_DEFAULT)
+}
+
+/// How many tabs stay live, the option at `default` when none is stored: a client with less memory
+/// to spare passes its own.
+pub fn live_tabs_or(store: &Store, default: usize) -> usize {
+    LIVE_TABS[choice(store, LIVE_TABS_KEY, &LIVE_TABS, default)].parse().unwrap_or(10)
+}
+
+/// Suggestions under the address field; on unless turned off.
+pub fn suggestions(store: &Store) -> bool {
+    store.setting(SUGGESTIONS).ok().flatten().as_deref() != Some("off")
 }
 
 /// How long a tab may stay off screen before it sleeps; `None` leaves sleeping to the tab limit.
@@ -55,9 +77,17 @@ pub fn sleep_after(store: &Store) -> Option<Duration> {
     SLEEP_AFTER[SLEEP_AFTER.iter().position(|(name, _)| Some(*name) == stored.as_deref()).unwrap_or(SLEEP_AFTER_DEFAULT)].1
 }
 
-/// The idle time after which a background tab sleeps: short of memory, at most `PRESSURE_IDLE`.
-pub fn max_idle(sleep_after: Option<Duration>, pressure: bool) -> Option<Duration> {
-    sleep_after.map(|idle| if pressure { idle.min(PRESSURE_IDLE) } else { idle })
+/// The idle time after which a background tab sleeps: saving power at most `SAVING_POWER_IDLE`, short
+/// of memory at most `PRESSURE_IDLE`, and critically short none at all.
+pub fn max_idle(sleep_after: Option<Duration>, pressure: Pressure, saving_power: bool) -> Option<Duration> {
+    sleep_after.map(|idle| {
+        let idle = if saving_power { idle.min(SAVING_POWER_IDLE) } else { idle };
+        match pressure {
+            Pressure::Normal => idle,
+            Pressure::Warning => idle.min(PRESSURE_IDLE),
+            Pressure::Critical => Duration::ZERO,
+        }
+    })
 }
 
 /// Whether every word of `query` starts a word of `text`, ignoring case; how Settings search finds a pane.
@@ -85,19 +115,30 @@ mod tests {
         store.set_setting(LIVE_TABS_KEY, "16").unwrap();
         store.set_setting(SLEEP_AFTER_KEY, "Never").unwrap();
         assert_eq!((live_tabs(&store), sleep_after(&store)), (16, None));
+        assert!(suggestions(&store), "suggestions are on by default");
+        store.set_setting(SUGGESTIONS, "off").unwrap();
+        assert!(!suggestions(&store));
+        assert_eq!(live_tabs_or(&store, 1), 16, "a stored choice beats the client's default");
         assert!(passkeys(&store), "passkeys are on by default");
         store.set_setting(PASSKEYS, "off").unwrap();
         assert!(!passkeys(&store));
         store.set_setting(LIVE_TABS_KEY, "999").unwrap();
         store.set_setting(SLEEP_AFTER_KEY, "1 week").unwrap();
         assert_eq!((live_tabs(&store), sleep_after(&store)), (10, Some(Duration::from_secs(1_800))));
+        assert_eq!(live_tabs_or(&store, 1), 6);
     }
 
     #[test]
-    fn pressure_shortens_sleep_but_never_turns_it_on() {
-        let ten = Some(Duration::from_secs(600));
-        assert_eq!(max_idle(ten, false), ten);
-        assert_eq!(max_idle(ten, true), Some(PRESSURE_IDLE));
-        assert_eq!(max_idle(None, true), None);
+    fn pressure_and_saving_power_shorten_sleep_but_never_turn_it_on() {
+        let (ten, two_hours) = (Some(Duration::from_secs(600)), Some(Duration::from_secs(7_200)));
+        assert_eq!(max_idle(ten, Pressure::Normal, false), ten);
+        assert_eq!(max_idle(ten, Pressure::Warning, false), Some(PRESSURE_IDLE));
+        assert_eq!(max_idle(ten, Pressure::Critical, false), Some(Duration::ZERO));
+        assert_eq!(max_idle(two_hours, Pressure::Normal, true), Some(SAVING_POWER_IDLE));
+        assert_eq!(max_idle(two_hours, Pressure::Warning, true), Some(PRESSURE_IDLE));
+        assert_eq!(max_idle(Some(Duration::from_secs(60)), Pressure::Normal, true), Some(Duration::from_secs(60)));
+        for pressure in [Pressure::Normal, Pressure::Warning, Pressure::Critical] {
+            assert_eq!(max_idle(None, pressure, true), None);
+        }
     }
 }
