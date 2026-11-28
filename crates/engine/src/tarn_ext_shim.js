@@ -8,6 +8,7 @@
     const ports = new Map();
     const tabEvents = new Map(['onCreated', 'onUpdated', 'onActivated', 'onRemoved'].map(name => ['tabs.' + name, new Set()]));
     const alarmEvents = new Map([['alarms.onAlarm', new Set()]]);
+    const NO_RECEIVER = 'Could not establish connection. Receiving end does not exist.';
     let next = 1, lastError;
 
     const send = (call, args) => new Promise((resolve, reject) => {
@@ -81,10 +82,28 @@
         return port;
     };
 
+    const closed = (open, error) => {
+        lastError = typeof error === 'string' ? { message: error } : undefined;
+        try { fire(open.disconnect, open.port); } finally { lastError = undefined; }
+    };
+
+    const refuse = reference => {
+        const open = ports.get(reference);
+        ports.delete(reference);
+        Promise.resolve().then(() => closed(open, NO_RECEIVER));
+    };
+
     const openPort = (kind, name, ...target) => {
         const reference = -(next++);
         const port = makePort(reference, String(name || ''), undefined);
-        try { notify('port.open', reference, kind, port.name, ...target); } catch (e) { ports.delete(reference); }
+        try { notify('port.open', reference, kind, port.name, ...target); } catch (e) { refuse(reference); }
+        return port;
+    };
+
+    const refusedPort = name => {
+        const reference = -(next++);
+        const port = makePort(reference, String(name || ''), undefined);
+        refuse(reference);
         return port;
     };
 
@@ -108,9 +127,7 @@
         if (m.event === 'port.onDisconnect') {
             if (!open) return;
             ports.delete(m.port);
-            lastError = typeof m.error === 'string' ? { message: m.error } : undefined;
-            try { fire(open.disconnect, open.port); } finally { lastError = undefined; }
-            return;
+            return closed(open, m.error);
         }
         const p = pending.get(m.id);
         if (!p) return;
@@ -132,7 +149,10 @@
         getURL: path => config.base + String(path).replace(/^\/+/, ''),
         getManifest: () => JSON.parse(config.manifest),
         sendMessage: api('runtime.sendMessage'),
-        connect: (...args) => openPort('runtime', (args.find(a => a && typeof a === 'object') || {}).name),
+        connect: (...args) => {
+            const name = (args.find(a => a && typeof a === 'object') || {}).name;
+            return typeof args[0] === 'string' && args[0] !== config.id ? refusedPort(name) : openPort('runtime', name);
+        },
         onMessage: event(listeners.message),
         onConnect: event(listeners.connect),
         get lastError() { return lastError; },

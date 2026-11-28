@@ -1,5 +1,5 @@
 //! Runs the extension shim against a fake bridge in Node's `vm` sandbox. Skips, with a line on
-//! stderr, where Node is not installed.
+//! stderr, where Node is not installed; any other failure to run it fails the test.
 
 use std::process::Command;
 
@@ -7,9 +7,13 @@ use serde_json::json;
 
 #[test]
 fn shim_answers_calls_and_fires_events() {
-    if Command::new("node").arg("--version").output().is_err() {
-        eprintln!("skipped: node is not installed");
-        return;
+    match Command::new("node").arg("--version").output() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!("skipped: node is not installed");
+            return;
+        }
+        Err(e) => panic!("node could not be run: {e}"),
+        Ok(_) => {}
     }
     let dir = tempfile::tempdir().unwrap();
     let script = dir.path().join("shim.js");
