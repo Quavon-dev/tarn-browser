@@ -25,6 +25,7 @@ use shield::ShieldLevel;
 use store::{Id, InstalledExtension};
 use ui::controls::{icon_button, tooltip};
 use ui::icon::Icon;
+use ui::motion::hover_fill;
 use ui::theme::{TEXT_TINY, Theme};
 use url::Url;
 
@@ -695,8 +696,8 @@ pub(crate) fn buttons(b: &Browser, cx: &mut gpui::Context<Browser>) -> Vec<gpui:
                     .justify_center()
                     .rounded(px(Theme::radius_row()))
                     .cursor_pointer()
-                    .hover(|s| s.bg(Theme::hover()))
-                    .active(|s| s.bg(Theme::pressed()))
+                    .relative()
+                    .child(hover_fill(Theme::radius_row()))
                     .child(img(icon).w(px(16.)).h(px(16.))),
                 None => icon_button(("tarn-extension", ix), Icon::Braces, true),
             };

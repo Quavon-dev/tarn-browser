@@ -1,3 +1,4 @@
+use crate::motion::Smooth;
 use nsh_base::{ButtonElement, button};
 use nsh_core::prelude::*;
 
@@ -101,7 +102,7 @@ pub fn menu_item(name: impl Into<String>, enabled: bool, press: impl Fn() + 'sta
         .rounded(px(Theme::radius_small()))
         .text_color(if enabled { Theme::text } else { Theme::faint })
         .child(text(name).text_size(px(TEXT)).flex_1().truncate());
-    if enabled { item.on_press(press).hover(|s| s.bg(Theme::accent()).text_color(Theme::on_fill(Theme::accent()))) } else { item }
+    if enabled { item.on_press(press).smooth().hover(|s| s.bg(Theme::accent()).text_color(Theme::on_fill(Theme::accent()))) } else { item }
 }
 
 pub fn menu_check(name: impl Into<String>, checked: bool, press: impl Fn() + 'static) -> ButtonElement {
@@ -117,6 +118,7 @@ pub fn menu_check(name: impl Into<String>, checked: bool, press: impl Fn() + 'st
         .px_1()
         .rounded(px(Theme::radius_small()))
         .text_color(Theme::text)
+        .smooth()
         .hover(|s| s.bg(Theme::accent()).text_color(Theme::on_fill(Theme::accent())))
         .child(view().w(px(14.)).items_center().children(checked.then(|| icons::icon(icons::CHECK, 12.))))
         .child(text(name).text_size(px(TEXT)).flex_1().truncate())

@@ -82,6 +82,8 @@ pub struct Ui {
     pub area: Signal<Bounds<Points>>,
     /// A pane header being dragged, and the pane it would swap with.
     pub dragging: Signal<Option<(TabKey, Option<TabKey>)>>,
+    /// Over the page outside a split, whether a tab swiped out of the sidebar would join it on the left.
+    pub page_drop: Signal<Option<bool>>,
     /// The suggestion row the keyboard's arrows highlight.
     pub picked: Signal<Option<usize>>,
     pub screen: Signal<Screen>,
@@ -100,6 +102,8 @@ pub struct Ui {
     pub popovers: mac::popovers::Anchors,
     pub switcher: Signal<Option<browser_core::switcher::Switcher>>,
     pub chat: tarn_nsh_shared::assistant::Chat,
+    /// The pane the Mac layout's Settings window shows.
+    pub settings_pane: Signal<tarn_nsh_shared::panes::Pane>,
     pub root: Owner,
 }
 
@@ -328,8 +332,13 @@ fn apply(f: impl FnOnce(&mut AppShell) -> Vec<Effect>) -> Vec<Effect> {
     SHELL.with(|s| {
         let mut shell = s.borrow_mut();
         let shell = shell.as_mut().expect("the shell opens with the app");
-        let before = shell.model.active;
+        let on_screen = |s: &AppShell| browser_core::split::on_screen(s.shown_split(), s.model.active);
+        let (before, shares) = (shell.model.active, on_screen(shell));
         let mut effects = f(shell);
+        if window().width.0 >= WIDE_LAYOUT && !split::resizing() && browser_core::split::follows(&shares, &on_screen(shell)) {
+            tarn_nsh_shared::motion::animate_next(tarn_nsh_shared::motion::SLIDE);
+        }
+        shell.model.seen();
         effects.extend(shell.settle_media(before));
         effects.extend(shell.take_effects());
         effects
@@ -395,7 +404,11 @@ fn web_view(ui: Ui, item: ReadSignal<ViewProps>) -> impl IntoElement {
                     Theme::surface_edge()
                 })
             }
-            None => s.flex_1(),
+            // The drop zone is drawn below the page's native view, so the page steps into the half the drop leaves it.
+            None => match ui.page_drop.get().filter(|_| ui.read(|s| s.model.active == Some(key))) {
+                Some(before) => s.absolute().left(relative(if before { 0.5 } else { 0. })).top(px(0.)).w(relative(0.5)).h(relative(1.)),
+                None => s.flex_1(),
+            },
         })
         .style_when(
             move || {
@@ -622,6 +635,7 @@ pub fn App() -> impl IntoElement {
         changes: signal(0),
         area: signal(Bounds::default()),
         dragging: signal(None),
+        page_drop: signal(None),
         picked: signal(None),
         screen: signal(Screen::Browse),
         address: signal(String::new()),
@@ -637,6 +651,7 @@ pub fn App() -> impl IntoElement {
         popovers: mac::popovers::Anchors::default(),
         switcher: signal(None),
         chat: tarn_nsh_shared::assistant::Chat::new(),
+        settings_pane: signal(tarn_nsh_shared::panes::Pane::Profile),
     };
     let extensions_open = std::cell::Cell::new(false);
     effect(move || {
@@ -673,6 +688,15 @@ pub fn App() -> impl IntoElement {
             }
             tarn_nsh_shared::controls::set_density(if mac { Density::Desktop } else { Density::Touch });
             ui.mac.set(mac);
+        }
+    });
+    effect(move || {
+        let loose_first = ui.mac.get() && !ui.read_data(|s| s.tabs_on_top());
+        if ui.read_data(|s| s.model.loose_first) != loose_first {
+            ui.act_on_screen(|s| {
+                s.model.loose_first = loose_first;
+                Vec::new()
+            });
         }
     });
     on_back_press(move || untracked(|| back(ui)));
@@ -769,6 +793,7 @@ pub fn App() -> impl IntoElement {
                 )
                 .child(each(move || pages.get(), |v: &ViewProps| (v.key, v.born), move |item, _| web_view(ui, item)))
                 .child(split::dividers(ui))
+                .child(split::drop_zone(ui))
                 .child(capture::layer(ui))
                 .child(media::bar(ui, false))
                 .child(start(ui))

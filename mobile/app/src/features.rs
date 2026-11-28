@@ -178,6 +178,15 @@ impl<D: Platform> Shell<D> {
         }
     }
 
+    /// A tab dropped on one side of the page outside a split: the two split there.
+    pub fn drop_beside(&mut self, dragged: TabKey, before: bool) {
+        if let Some(active) = self.model.active
+            && self.splits.join_at(active, dragged, before)
+        {
+            self.activate(dragged);
+        }
+    }
+
     /// Takes `key` out of its split; a split left with one pane ends.
     pub fn leave_split(&mut self, key: TabKey) {
         if let Some(heir) = self.splits.leave(key).filter(|_| self.model.active == Some(key)) {
@@ -547,6 +556,19 @@ impl<D: Platform> Shell<D> {
 
     pub fn tabs_on_top(&self) -> bool {
         self.tab_placement == browser_core::layout::TabPlacement::Top
+    }
+
+    pub fn switch_on(&self, switch: browser_core::prefs::Switch) -> bool {
+        switch.on(&self.core.disk)
+    }
+
+    pub fn set_switch(&mut self, switch: browser_core::prefs::Switch, on: bool) {
+        switch.set(&self.core.disk, on);
+    }
+
+    /// The profile whose latest chats the sidebar lists: its AI is on and it is not private.
+    pub fn chat_profile(&self) -> Option<store::Id> {
+        browser_core::sidebar::chat_profile(&self.model, &self.core)
     }
 
     /// Tabs on top hide the sidebar of the Mac layout; back at the side it shows as it was.

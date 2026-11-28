@@ -290,7 +290,7 @@ impl Theme {
         vec![shadow(0.18, y * 3., blur * 3.), shadow(0.28, y, blur), shadow(0.25, 1., 2.)]
     }
     pub fn profile_color(name: &str) -> Option<Rgba> {
-        PROFILE_COLORS.iter().find(|(n, _)| *n == name).map(|(_, c)| rgb(*c))
+        browser_core::space_card::color_rgb(name, &PROFILE_COLORS).map(rgb)
     }
     pub fn monogram(host: &str) -> Rgba {
         let hash = host.bytes().fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32));

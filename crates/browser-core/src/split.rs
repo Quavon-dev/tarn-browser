@@ -68,6 +68,53 @@ pub fn pane_at(rects: &[Rect], x: f32, y: f32) -> Option<usize> {
     rects.iter().position(|(rx, ry, w, h)| x >= *rx && x < rx + w && y >= *ry && y < ry + h)
 }
 
+/// The whole split area, which a page outside a split fills.
+pub const WHOLE: Share = (0., 0., 1., 1.);
+
+/// Where the panes of `to` are at progress `t`, 0 to 1 and already eased, of a move from `from`.
+/// A pane new to the screen grows out of the outer edge it lies against.
+pub fn tween<K: PartialEq + Copy>(from: &[(K, Share)], to: &[(K, Share)], t: f32) -> Vec<(K, Share)> {
+    let mix = |a: f32, b: f32| a * (1. - t) + b * t;
+    to.iter()
+        .map(|&(key, end)| {
+            let (x, y, w, h) = from.iter().find(|(k, _)| *k == key).map_or_else(|| emerging(end), |(_, start)| *start);
+            (key, (mix(x, end.0), mix(y, end.1), mix(w, end.2), mix(h, end.3)))
+        })
+        .collect()
+}
+
+fn emerging((x, y, w, h): Share) -> Share {
+    match () {
+        _ if w < 1. => (if x > 0. { 1. } else { 0. }, y, 0., h),
+        _ if h < 1. => (x, if y > 0. { 1. } else { 0. }, w, 0.),
+        _ => (x, y, w, h),
+    }
+}
+
+/// Each pane on screen with its place: those of the split `shown`, else the `active` page alone
+/// filling the whole area.
+pub fn on_screen<K: PartialEq + Copy>(shown: Option<&Split<K>>, active: Option<K>) -> Vec<(K, Share)> {
+    match shown {
+        Some(split) => split.shares(),
+        None => active.map(|key| vec![(key, WHOLE)]).unwrap_or_default(),
+    }
+}
+
+/// Whether the eye can follow a move from `from` to `to`: some pane stays on screen. Anything
+/// else is a switch to other tabs, which shows at once.
+pub fn follows<K: PartialEq>(from: &[(K, Share)], to: &[(K, Share)]) -> bool {
+    from != to && to.iter().any(|(key, _)| from.iter().any(|(k, _)| k == key))
+}
+
+/// Whether a tab dropped on a page at `share` of its width, from the left, joins it on the left.
+pub fn drops_before(share: f32) -> bool {
+    share < 0.5
+}
+
+pub fn side_label(before: bool) -> &'static str {
+    if before { "Split on the left" } else { "Split on the right" }
+}
+
 /// The panes with `key` added at the end, unless it is there already or the split is full.
 pub fn with_pane<K: PartialEq + Copy>(panes: &[K], key: K) -> Option<Vec<K>> {
     (!panes.contains(&key) && panes.len() < MAX_PANES).then(|| panes.iter().copied().chain([key]).collect())
@@ -110,6 +157,11 @@ impl<K: PartialEq + Copy> Split<K> {
 
     pub fn dividers(&self) -> Vec<(Divider, Share)> {
         dividers(self.panes.len(), self.ratio, self.row, self.stacked)
+    }
+
+    /// Each pane with its place in the layout.
+    pub fn shares(&self) -> Vec<(K, Share)> {
+        self.panes.iter().copied().zip(self.layout()).collect()
     }
 }
 
@@ -186,14 +238,30 @@ impl<K: PartialEq + Copy> Splits<K> {
     }
 
     pub fn join(&mut self, anchor: K, key: K) -> bool {
+        self.join_at(anchor, key, false)
+    }
+
+    /// Joins `key` to `anchor` as `join` does, `before` it in the layout or else at the end.
+    pub fn join_at(&mut self, anchor: K, key: K, before: bool) -> bool {
         if !self.can_join(anchor, key) {
             return false;
         }
         match self.of_mut(anchor) {
+            Some(split) if before => {
+                let ix = split.panes.iter().position(|k| *k == anchor).unwrap_or(0);
+                split.panes.insert(ix, key);
+            }
             Some(split) => split.panes.push(key),
-            None => self.0.push(Split { panes: vec![anchor, key], ratio: 0.5, row: 0.5, stacked: false }),
+            None => self.0.push(Split { panes: if before { vec![key, anchor] } else { vec![anchor, key] }, ratio: 0.5, row: 0.5, stacked: false }),
         }
         true
+    }
+
+    /// Over the `active` page outside a split, at `share` of its width from the left: whether
+    /// `dragged` dropped there would join it on the left, or `None` when it may not join.
+    pub fn drop_side(&self, active: Option<K>, dragged: K, share: f32) -> Option<bool> {
+        let active = active.filter(|a| !self.contains(*a))?;
+        self.can_join(active, dragged).then(|| drops_before(share))
     }
 
     /// What dropping `dragged` on the middle of `target`'s row or on its pane does, if anything.
@@ -358,6 +426,58 @@ mod tests {
         assert_eq!(ratio_at(10., 1000.), MIN_RATIO);
         assert_eq!(ratio_at(0., 0.), MIN_RATIO);
         assert!(drops_into(0.5) && !drops_into(0.1) && !drops_into(0.9));
+    }
+
+    #[test]
+    fn panes_move_from_where_they_were_and_new_ones_grow_from_the_edge() {
+        let from = [(1, WHOLE)];
+        let to = [(2, (0., 0., 0.5, 1.)), (1, (0.5, 0., 0.5, 1.))];
+        assert_eq!(tween(&from, &to, 0.), [(2, (0., 0., 0., 1.)), (1, WHOLE)]);
+        assert_eq!(tween(&from, &to, 1.), to);
+        assert_eq!(tween(&from, &to, 0.5)[1], (1, (0.25, 0., 0.75, 1.)));
+        let right = [(1, (0., 0., 0.5, 1.)), (2, (0.5, 0., 0.5, 1.))];
+        assert_eq!(tween(&from, &right, 0.)[1], (2, (1., 0., 0., 1.)));
+        let below = [(1, (0., 0., 1., 0.5)), (2, (0., 0.5, 1., 0.5))];
+        assert_eq!(tween(&from, &below, 0.)[1], (2, (0., 1., 1., 0.)));
+    }
+
+    #[test]
+    fn the_page_outside_a_split_fills_the_screen() {
+        let s = splits(&[&[1, 2]]);
+        assert_eq!(on_screen(s.of(1), Some(1)), [(1, (0., 0., 0.5, 1.)), (2, (0.5, 0., 0.5, 1.))]);
+        assert_eq!(on_screen(s.of(3), Some(3)), [(3, WHOLE)]);
+        assert_eq!(on_screen::<u8>(None, None), []);
+        assert!(!follows(&on_screen(s.of(3), Some(3)), &on_screen(s.of(1), Some(1))), "switching to a split is no move");
+    }
+
+    #[test]
+    fn only_a_move_that_keeps_a_pane_on_screen_is_followed() {
+        let half = [(1, (0., 0., 0.5, 1.)), (2, (0.5, 0., 0.5, 1.))];
+        assert!(follows(&[(1, WHOLE)], &half));
+        assert!(follows(&half, &[(2, WHOLE)]));
+        assert!(!follows(&half, &half));
+        assert!(!follows(&[(3, WHOLE)], &half), "another tab is a switch, not a move");
+        assert!(!follows(&[], &half));
+    }
+
+    #[test]
+    fn a_tab_dropped_on_a_page_joins_it_on_that_side() {
+        assert!(drops_before(0.2) && !drops_before(0.7));
+        let open = splits(&[&[5, 6]]);
+        assert_eq!(open.drop_side(Some(1), 2, 0.2), Some(true));
+        assert_eq!(open.drop_side(Some(1), 2, 0.8), Some(false));
+        assert_eq!(open.drop_side(Some(1), 1, 0.2), None, "a page does not split with itself");
+        assert_eq!(open.drop_side(Some(5), 2, 0.2), None, "a page in a split is no page outside one");
+        assert_eq!(open.drop_side(Some(1), 6, 0.2), None, "a tab in another split stays there");
+        assert_eq!(open.drop_side(None, 2, 0.2), None);
+        assert_eq!(side_label(true), "Split on the left");
+        let mut s = Splits::default();
+        assert!(s.join_at(1, 2, true));
+        assert_eq!(panes(&s), [&[2, 1][..]]);
+        assert!(s.join_at(1, 3, true));
+        assert_eq!(panes(&s), [&[2, 3, 1][..]]);
+        assert!(s.join(1, 4) && !s.join_at(1, 4, true));
+        assert_eq!(panes(&s), [&[2, 3, 1, 4][..]]);
     }
 
     #[test]

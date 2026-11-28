@@ -7,8 +7,9 @@
 **An open-source, keyboard-first browser with built-in tracker and ad blocking.**<br>
 Switch tabs by typing, browse with separate profiles, and set privacy controls per site. Built in Rust, with no telemetry or accounts.
 
-**[Download Tarn](https://tarnbrowser.com/download)** · [See the demo](#demo) · [Contribute](CONTRIBUTING.md)
+**[Download Tarn](https://tarnbrowser.com/download)** · **[Get the Nightly](https://github.com/Quavon-dev/tarn-browser/releases/tag/nightly)** · [See the demo](#demo) · [Contribute](CONTRIBUTING.md)
 
+[![Nightly build](https://img.shields.io/badge/nightly-download-7b3fe4.svg)](https://github.com/Quavon-dev/tarn-browser/releases/tag/nightly)
 [![CI](https://github.com/Quavon-dev/tarn-browser/actions/workflows/ci.yml/badge.svg)](https://github.com/Quavon-dev/tarn-browser/actions/workflows/ci.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/Quavon-dev/tarn-browser/badge)](https://scorecard.dev/viewer/?uri=github.com/Quavon-dev/tarn-browser)
 [![Licence: GPL-3.0-or-later](https://img.shields.io/badge/licence-GPL--3.0--or--later-blue.svg)](LICENSE)
@@ -28,6 +29,11 @@ Switch tabs by typing, browse with separate profiles, and set privacy controls p
 > **Status:** pre-1.0. Features, settings and stored data can change between releases without a
 > migration path.
 
+> [!TIP]
+> **Coming from Arc?** Arc stops working on 22 December 2026. Tarn has a sidebar, spaces and Split
+> View with up to four tabs, and imports Arc's history and bookmarks on macOS and Windows:
+> [move from Arc](https://tarnbrowser.com/guides/move-from-arc).
+
 ## Get Tarn
 
 | Platform | How |
@@ -36,6 +42,7 @@ Switch tabs by typing, browse with separate profiles, and set privacy controls p
 | **Linux** | `.deb`, `.rpm` or Arch `.pkg.tar.zst` from the [newest release that lists them](https://github.com/Quavon-dev/tarn-browser/releases); also in the AUR and Tarn's apt and dnf repositories |
 | **Windows** | Unsigned preview: setup `.exe` from the [newest release that lists them](https://github.com/Quavon-dev/tarn-browser/releases), PowerShell installer or portable zip (below) |
 | **iOS / Android** | Still in testing |
+| **Nightly** | Built from `main` each night it changes, newer than the latest release and less tested: `Tarn-nightly.dmg` (macOS), the Windows setup `.exe` or portable zip, and the Android APK from the [nightly release](https://github.com/Quavon-dev/tarn-browser/releases/tag/nightly). On macOS and Windows, Settings › General › Nightly builds keeps updating to the next nightly |
 
 Requirements are under [Platforms](#platforms); more installation options on [tarnbrowser.com/download](https://tarnbrowser.com/download).
 

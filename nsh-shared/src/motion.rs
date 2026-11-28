@@ -109,6 +109,22 @@ pub const RELOAD_SPIN: Duration = Duration::from_millis(600);
 pub const SPRING_DAMPING: f32 = 1.;
 pub const SHAKE: Duration = browser_core::palette::SHAKE;
 
+/// Changes of colour, opacity, shadow and transform ease to their new value instead of jumping:
+/// hover and press fills, a selection, a tint, a turning chevron. Reduce Motion keeps them instant.
+pub trait Smooth: Styled + Sized {
+    fn smooth(self) -> Self {
+        // Reactive, so turning Reduce Motion on stills elements built before it.
+        self.transition().duration(|| if reduced() { 0. } else { ms(browser_core::motion::HOVER_OUT) }).ease_out()
+    }
+}
+
+impl<S: Styled> Smooth for S {}
+
+/// A right chevron that turns down while `open`, and back from wherever it is when it changes again.
+pub fn chevron(open: impl Fn() -> bool + 'static, size: f32) -> View {
+    view().child(crate::icons::icon(crate::icons::CHEVRON_RIGHT, size)).rotate(move || radians(if open() { std::f32::consts::FRAC_PI_2 } else { 0. })).smooth()
+}
+
 /// One sideways shake of `palette::shake` over `SHAKE`.
 pub fn shake() -> MotionSpec {
     const STEPS: u16 = 24;

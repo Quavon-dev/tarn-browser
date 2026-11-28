@@ -343,12 +343,17 @@ commit.
 
 ## Store submission (protected CI)
 
-`mobile-store.yml` signs published stable releases for TestFlight and Google Play internal testing.
-It runs only by `workflow_dispatch` on `main`, never on a release tag, pull request or nightly.
+`mobile-store.yml` signs published stable releases for TestFlight and Google Play internal testing,
+and the `nightly` pre-release for TestFlight external testing and Google Play open testing.
+It runs only by `workflow_dispatch` on `main`, never on a release tag or pull request.
 After a full release is published, `release.yml` dispatches it explicitly: GitHub suppresses release
 webhooks created with `GITHUB_TOKEN`. `release-published.yml` also dispatches for releases published
-outside that workflow, only when both mobile assets and `SHA256SUMS` exist. macOS-only releases
-and nightly builds never start store uploads. This implements automatic testing uploads only.
+outside that workflow, only when both mobile assets and `SHA256SUMS` exist. After a nightly build,
+`nightly.yml`'s `mobile-store` job, which holds only `actions: write` and `contents: read`,
+dispatches it with `tag=nightly` when the published nightly carries the version that run built and
+the run is in its first attempt; no store credential
+reaches `nightly.yml` or its builds. macOS-only releases never start store uploads. This implements
+automatic testing uploads only.
 Public App Store submission and Google Play production publishing require a separate configured
 review/listing/production workflow after the first store tests succeed.
 
@@ -356,22 +361,61 @@ Each platform enters its own protected environment and checks out the dispatch's
 commit, with credentials persistence disabled. Before any signing secret is placed in a step's
 process environment, `scripts/mobile-store.py` downloads that platform's unsigned artifact and
 `SHA256SUMS` from the published release. Both must have valid GitHub attestations from
-`release.yml`, on GitHub-hosted runners, with a signer identity at `main` or that release tag.
+`release.yml`, on GitHub-hosted runners, with a signer identity at `main` or that release tag (only `main` for the nightly).
 The certificate's source digest must match the resolved release commit, and the verified custom
 predicate must name the requested tag and that commit; the artifact must also match the attested
-checksum file. Drafts, prereleases, moving tags and
-releases without both mobile files fail closed. Only the trusted script from `main` executes;
+checksum file. For the nightly the tag's commit must be on `main`, and its version comes from the
+`windows-update.json` that the attested checksum file lists; a nightly not built on the highest
+release fails. A release fails unless it is the highest release and the current nightly is not yet
+built on it: a nightly built on a release carries a higher build number, so a release's store job,
+which starts once the release is published, has to finish before the next nightly (02:23 UTC);
+otherwise release the next patch. A release whose store job
+cannot read the nightly's `windows-update.json`, or finds no `X.Y.Z.RUN` version in it, for example
+while a failed run left the nightly as a draft, fails too. Each store run is named `Mobile stores <tag> <platform>`, and just before
+its upload (iOS before `altool`, Android before the Play edit) each side checks the other: a release
+repeats its checks and fails while a nightly store run is queued or running, and a nightly fails
+unless it is still built on the highest release and no release store run is queued, waiting or
+running. Whichever checks second refuses, so the two never upload out of order; run the refused
+one again afterwards, unless the current nightly is by then built on the release that was refused,
+which then needs the next release. Each tag has its own concurrency group. The store environments
+need no reviewer's approval, so nightly store uploads run on their own after each nightly and a
+release's store upload starts once the approved release is published. `nightly.yml` refuses a
+full re-run, because the run number is the nightly's build number and a re-run could pair it with a
+newer `main`; a re-run of only its failed build jobs publishes the nightly without a store upload,
+which the next nightly makes only once `main` or the highest release changes; start the workflow
+again for an upload sooner. When its `find` job failed, start the workflow again. `find` builds
+the commit its run started from, as the attestation names that one. A scheduled run skips a commit
+older than the one the `nightly` tag names and a manual run fails on it; a manual run may rebuild the
+nightly's own commit under a new run number. The dispatch passes the nightly's version, and both
+store jobs refuse at verification a nightly that has been replaced since. A release store run given
+a `version` input is refused, and a malformed `version` is refused before any request. Re-running a
+failed `ios-testflight` job long after its run gives testers that run's nightly, which may be older
+than the current one. Drafts, prereleases other than the
+nightly, moving tags and releases without both mobile files fail closed. Only the trusted script from `main` executes;
 no build tools, dependency installers or released code run in either credential job.
 
-The stores refuse a build number they already have (`build` in `mobile/app/nsh.json`,
-`versionCode` in `mobile/android/host/build.gradle.kts`). Raise both for every uploaded release.
-Once the current `version` is approved on the App Store, TestFlight also needs a higher `version`
-(and Android `versionName` must match). Rerunning a successful upload is not idempotent: the stores
-reject an existing build number. After one platform fails, retry only it:
+The stores refuse a build number they already have, so `release.yml` writes it into the iOS
+bundle (`CFBundleVersion`) and `mobile/android/host/build.gradle.kts` (`versionCode`) as it builds,
+from `scripts/mobile-store.py build-numbers`: `(major × 10000 + minor × 100 + patch) × 100000 + run`,
+where `run` is 0 for release `vX.Y.Z` and the nightly's run number for nightly `X.Y.Z.run`, which is
+built on the highest release. Release 0.1.9 is 10900000, the nightly after it 10900140 and release
+0.1.10 11000000, above every nightly before it. Major, minor and patch stay below 100 and the run
+below 100000; Play's limit of 2100000000 is reached at 2.10.0. The hand-typed `build` and
+`versionCode` serve local builds only, and a release built before this scheme (0.1.8 and earlier,
+with build 9) cannot go through the store job again. A nightly's iOS version is the next patch (0.1.10 for
+0.1.9.140), as Apple takes no build for a version it has released; its Android `versionName` is the
+nightly's version, as on the desktop Nightly channel. The sideload APK carries the same versionCode,
+so a sideloaded nightly installs over the release it is built on, but that release does not install
+over the nightly: Android refuses the lower number until the next release. iOS checks the build number in `Info.plist` before signing; Android signs the AAB and compares the
+expected versionCode with Play's answer after the upload, before it sets the track.
+Rerunning a successful release upload is not idempotent: the stores reject an existing build
+number. For a nightly whose iOS upload succeeded but whose TestFlight group step failed, re-run that
+failed `ios-testflight` job: it reuses the verified upload's version. After one platform fails,
+retry only it:
 
 ```sh
 gh workflow run mobile-store.yml --ref main -f tag=vX.Y.Z -f platform=ios
-# platform can also be android or both
+# platform can also be android or both; for the nightly, -f tag=nightly -f version=X.Y.Z.RUN
 ```
 
 ### iOS: TestFlight
@@ -381,14 +425,14 @@ The `ios-store` environment holds base64 `IOS_DISTRIBUTION_P12` and
 Environment variables `ASC_KEY_ID` and `ASC_ISSUER_ID` identify the App Store Connect team API key.
 The configured app is `de.quavon.tarn`, App Store Connect app `6835617312`, Apple team `CFV35FGSHF`.
 The dedicated team API key `Tarn GitHub Releases` uses App Manager rather than Admin. Apple team
-API keys apply to every app on the team and cannot be restricted to Tarn; the approved `ios-store`
-environment and trusted workflow are the boundary around that wider credential.
+API keys apply to every app on the team and cannot be restricted to Tarn; the `ios-store`
+environment, limited to `main`, and the trusted workflow are the boundary around that wider credential.
 
 The job validates an unexpired App Store distribution profile with the exact team and app
 identifier, no debug entitlement and no development/ad-hoc device list. It rejects ZIP traversal,
 links and nested code (Tarn's bundle currently has no frameworks or extensions), caps extraction at
 1 GiB and 20,000 ZIP entries, checks the bundle
-version against the release tag, and signs with the one imported identity whose certificate the
+version and build number against the release tag or the nightly's version, and signs with the one imported identity whose certificate the
 profile lists, which must be an Apple Distribution or iOS Distribution (`iPhone Distribution:`)
 certificate. Before secrets are exposed, the job downloads Apple's public
 [WWDR G3 intermediate](https://www.apple.com/certificateauthority/AppleWWDRCAG3.cer), verifies
@@ -398,12 +442,19 @@ leaf issuer matches G3 and requires a valid code-signing identity rather than re
 success; both certificate kinds must be issued by G3. Apple [identifies G3 as the Apple Distribution intermediate](https://developer.apple.com/help/account/certificates/wwdr-intermediate-certificates/);
 its availability is explicit rather than dependent on a runner image's Xcode initialization. `codesign` signs
 only the verified bundle with the profile's entitlements; `altool` validates and uploads the IPA.
-Apple processes the upload for TestFlight; this does not submit it for public App Store review or
-configure tester groups. The default-browser entitlement needs Apple's approval and a matching
+Apple processes the upload for TestFlight; a release is not submitted for review or given to tester
+groups. For the nightly, the separate `ios-testflight` job, which never sees the signing certificate,
+talks to the App Store Connect API with a JWT of at most 15 minutes, signed with the same key by `openssl` (ES256): it waits up to
+40 minutes for the build to be processed and 15 for it to be ready for external testing, sets the build's What to Test text (en-US) and submits it for Beta App Review when Apple asks for one (`READY_FOR_BETA_SUBMISSION`;
+a build already in or through review needs none), and adds it to the one external TestFlight group
+named `Nightly`, the group `mobile-store.yml` names. It fails when that group is missing, internal
+or not unique, and never calls an App Store version or review endpoint. Create the group in App
+Store Connect with its testers, and fill in the Test Information that Beta App Review needs, before
+the first nightly upload. The default-browser entitlement needs Apple's approval and a matching
 profile before signing. Temporary keychains, profiles, keys and bundles are deleted on exit and
 in an `always()` cleanup step; nothing signed is uploaded as a GitHub artifact.
 
-### Android: Play internal testing
+### Android: Play internal and open testing
 
 The `android-store` environment holds base64 `ANDROID_UPLOAD_KEYSTORE`,
 `ANDROID_UPLOAD_KEYSTORE_PASSWORD`, `ANDROID_UPLOAD_KEY_ALIAS` and `ANDROID_UPLOAD_KEY_PASSWORD`.
@@ -426,15 +477,19 @@ Android Publisher API and IAM Credentials API, and invite the service-account em
 with access only to Tarn and testing releases. No production publishing permission is required.
 
 The standard-library uploader creates an edit, uploads the AAB, compares Play's returned SHA-256
-with the signed file, sets only the `internal` track, validates and commits the edit. The commit
+with the signed file and the build number with the expected one, sets only the `internal` track
+for a release or the open testing track (`beta`) for the nightly, validates and commits the edit. The commit
 explicitly requests `changesInReviewBehavior=ERROR_IF_IN_REVIEW`, so an existing review causes failure instead of being
-cancelled. It also requests `changesNotSentForReview=true`, which Google documents as deferring
-review after rejection. That parameter is not a general guarantee that no review will be needed.
+cancelled. For a release it also requests `changesNotSentForReview=true`, which Google documents
+as deferring review after rejection. The nightly's commit leaves it out, so Google reviews the open
+testing release, which goes out as `completed` once approved; Play takes no `completed` release
+from an app still being set up, so the nightly's Android upload fails until that setup and the first
+release are done. A nightly also fails while Google still reviews the previous one. That parameter is not a general guarantee that no review will be needed.
 Unsupported or rejected parameters fail the upload; the workflow never retries with those guards
 removed. Complete any required review in Play Console. A failed edit is discarded when possible;
 it otherwise expires. API errors name the failing call and report its HTTP status with Google's
 error status and message (printable ASCII, at most 300 characters), never the rest of the response
-or a token; the job log is public, so the message is all it shows. `PLAY_RELEASE_STATUS`
+or a token; the job log is public, so the message is all it shows. For releases, `PLAY_RELEASE_STATUS`
 defaults to `draft`, which works with an app still being set up and leaves the release
 unpublished. Once the app's required Play Console setup and first release are complete, a
 maintainer can set it to `completed` to distribute to internal testers when Google permits the
@@ -524,8 +579,9 @@ Applied by hand in the repository and organisation settings; no workflow changes
       that outside accounts can start (pull requests, issues, comments) runs on anything but
       `ubuntu-24.04`, `macos-15` or `windows-2025`, so a self-hosted label such as `ubuntu-fast` is refused too.
 
-- [ ] `ios-store` and `android-store` environments: only `main` may deploy; require a maintainer's
-      approval and disable administrator bypass. The store workflow checks the same branch and
+- [ ] `ios-store` and `android-store` environments: only `main` may deploy and no reviewer is
+      required (AGENTS.md, store environments without approval), so nightly uploads run on their
+      own and release uploads need no approval either. The store workflow checks the same branch and
       repository before entering a job. Store secrets belong only to the corresponding environment.
 - [ ] Google WIF provider and Play service-account permissions follow "Store submission"; verify the
       repository/owner IDs, subject, branch and workflow identity conditions before granting access.

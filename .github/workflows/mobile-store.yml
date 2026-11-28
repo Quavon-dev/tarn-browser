@@ -1,10 +1,11 @@
 name: Mobile stores
+run-name: Mobile stores ${{ inputs.tag }} ${{ inputs.platform }}
 
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Published stable release tag (vX.Y.Z)
+        description: Published stable release tag (vX.Y.Z), or nightly for the nightly pre-release
         type: string
         required: true
       platform:
@@ -12,6 +13,10 @@ on:
         type: choice
         options: [both, ios, android]
         default: both
+      version:
+        description: For tag nightly, the nightly version (X.Y.Z.RUN) to upload; any other is refused
+        type: string
+        default: ''
 
 permissions: {}
 
@@ -28,6 +33,9 @@ jobs:
     permissions:
       contents: read
       attestations: read
+      actions: read
+    outputs:
+      version: ${{ steps.upload.outputs.version }}
     env:
       TAG: ${{ inputs.tag }}
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
@@ -42,12 +50,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: python3 scripts/mobile-store.py verify "$TAG" ios "$RUNNER_TEMP/verified"
+          EXPECTED: ${{ inputs.version }}
+        run: python3 scripts/mobile-store.py verify "$TAG" ios "$RUNNER_TEMP/verified" --expected "$EXPECTED"
       - name: Verify Apple signing intermediate before credentials
         run: |
           curl -fsSL https://www.apple.com/certificateauthority/AppleWWDRCAG3.cer -o "$RUNNER_TEMP/verified/AppleWWDRCAG3.cer"
           echo "dcf21878c77f4198e4b4614f03d696d89c66c66008d4244e1b99161aac91601f  $RUNNER_TEMP/verified/AppleWWDRCAG3.cer" | shasum -a 256 -c -
       - name: Sign and upload to TestFlight
+        id: upload
         env:
           IOS_DISTRIBUTION_P12: ${{ secrets.IOS_DISTRIBUTION_P12 }}
           IOS_DISTRIBUTION_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_PASSWORD }}
@@ -55,6 +65,8 @@ jobs:
           ASC_API_KEY: ${{ secrets.ASC_API_KEY }}
           ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           umask 077
@@ -75,7 +87,8 @@ jobs:
           printf '%s' "$IOS_PROVISIONING_PROFILE" | base64 --decode > "$work/profile.mobileprovision"
           printf '%s' "$ASC_API_KEY" > "$work/private_keys/AuthKey_${ASC_KEY_ID}.p8"
           security cms -D -i "$work/profile.mobileprovision" > "$work/profile.plist"
-          python3 scripts/mobile-store.py prepare-ios "$RUNNER_TEMP/verified/Tarn-${TAG}-ios-unsigned.zip" "$work/profile.plist" "$work/Payload" "$TAG"
+          version="$(<"$RUNNER_TEMP/verified/version")"
+          python3 scripts/mobile-store.py prepare-ios "$RUNNER_TEMP/verified/Tarn-${TAG}-ios-unsigned.zip" "$work/profile.plist" "$work/Payload" "$TAG" "$version"
           password="$(openssl rand -hex 32)"
           security create-keychain -p "$password" "$keychain"
           security set-keychain-settings -lut 1800 "$keychain"
@@ -123,11 +136,17 @@ jobs:
             validate=(xcrun altool --validate-app -t ios -f "$work/Tarn.ipa" --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID")
             upload=(xcrun altool --upload-app -t ios -f "$work/Tarn.ipa" --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID")
           fi
+          if [[ "$TAG" == nightly ]]; then
+            python3 scripts/mobile-store.py check-nightly "$version"
+          else
+            python3 scripts/mobile-store.py check-release "$TAG"
+          fi
           "${validate[@]}" 2>&1 | tee "$work/validate.log"
           grep -Eq "VERIFY( '[^']*')? SUCCEEDED|No errors validating" "$work/validate.log" || { echo "::error::altool reported no successful validation (it can exit 0 after a rejection)"; exit 1; }
           "${upload[@]}" 2>&1 | tee "$work/upload.log"
           grep -Eq "UPLOAD( '[^']*')? SUCCEEDED|No errors uploading" "$work/upload.log" || { echo "::error::altool reported no successful upload (it can exit 0 after a rejection)"; exit 1; }
-          echo "Uploaded $TAG to App Store Connect app 6835617312 for TestFlight processing." >> "$GITHUB_STEP_SUMMARY"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Uploaded $TAG $version to App Store Connect app 6835617312 for TestFlight processing." >> "$GITHUB_STEP_SUMMARY"
       - name: Remove temporary signing data
         if: always()
         run: |
@@ -138,6 +157,35 @@ jobs:
           rm -rf "$RUNNER_TEMP/ios-store" "$RUNNER_TEMP/verified"
           exit "$status"
 
+  ios-testflight:
+    needs: ios
+    if: github.repository == 'Quavon-dev/tarn-browser' && github.ref == 'refs/heads/main' && inputs.tag == 'nightly'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    environment: ios-store
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/mobile-store.py
+          sparse-checkout-cone-mode: false
+      - name: Give the nightly to the Nightly external TestFlight group
+        env:
+          ASC_API_KEY: ${{ secrets.ASC_API_KEY }}
+          ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
+          VERSION: ${{ needs.ios.outputs.version }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir "$RUNNER_TEMP/asc"
+          trap 'rm -rf "$RUNNER_TEMP/asc"' EXIT
+          printf '%s' "$ASC_API_KEY" > "$RUNNER_TEMP/asc/AuthKey.p8"
+          python3 scripts/mobile-store.py distribute-nightly-ios "$VERSION" Nightly "$RUNNER_TEMP/asc/AuthKey.p8" | tee -a "$GITHUB_STEP_SUMMARY"
+
   android:
     if: github.repository == 'Quavon-dev/tarn-browser' && github.ref == 'refs/heads/main' && (inputs.platform == 'both' || inputs.platform == 'android')
     runs-on: ubuntu-24.04
@@ -146,6 +194,7 @@ jobs:
     permissions:
       contents: read
       attestations: read
+      actions: read
       id-token: write
     env:
       TAG: ${{ inputs.tag }}
@@ -169,7 +218,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: python3 scripts/mobile-store.py verify "$TAG" android "$RUNNER_TEMP/verified"
+          EXPECTED: ${{ inputs.version }}
+        run: python3 scripts/mobile-store.py verify "$TAG" android "$RUNNER_TEMP/verified" --expected "$EXPECTED"
       - name: Sign Play upload bundle
         env:
           ANDROID_UPLOAD_KEYSTORE: ${{ secrets.ANDROID_UPLOAD_KEYSTORE }}
@@ -196,13 +246,15 @@ jobs:
           access_token_scopes: https://www.googleapis.com/auth/androidpublisher
           create_credentials_file: false
           export_environment_variables: false
-      - name: Upload to Play internal testing
+      - name: Upload to Play internal testing, or open testing for the nightly
         env:
           PLAY_ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
           PLAY_RELEASE_STATUS: ${{ vars.PLAY_RELEASE_STATUS || 'draft' }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          python3 scripts/mobile-store.py publish-android "$RUNNER_TEMP/android-store/Tarn.aab" "$TAG"
-          echo "Uploaded $TAG to Play internal testing ($PLAY_RELEASE_STATUS)." >> "$GITHUB_STEP_SUMMARY"
+          set -euo pipefail
+          python3 scripts/mobile-store.py publish-android "$RUNNER_TEMP/android-store/Tarn.aab" "$TAG" "$(<"$RUNNER_TEMP/verified/version")" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Remove temporary signing data
         if: always()
         run: rm -rf "$RUNNER_TEMP/android-store" "$RUNNER_TEMP/verified"

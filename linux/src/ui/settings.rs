@@ -3,6 +3,7 @@ use nsh_core::file_dialog::{FileFilter, SaveDialog};
 use nsh_core::prelude::*;
 use shield::{Category, ShieldLevel};
 use tarn_nsh_shared::controls::{described, empty, list_row, row_action, section_with};
+use tarn_nsh_shared::motion::Smooth;
 use tarn_nsh_shared::panes::{self, GROUPS, Pane};
 
 use super::panels::{capitalised, levels};
@@ -475,6 +476,7 @@ fn nav_row(name: &'static str, glyph: &'static str, selected: bool, open: impl F
         .px(px(10.))
         .rounded(px(Theme::radius_row()))
         .bg(if selected { Theme::selected() } else { rgba(0) })
+        .smooth()
         .hover(|s| s.bg(Theme::hover()))
         .text_color(tint)
         .child(crate::icons::icon(glyph, 14.))

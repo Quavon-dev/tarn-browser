@@ -172,7 +172,7 @@ Gaps, with their reason:
 | **Data directory** | App container | App-private storage | `$XDG_DATA_HOME/tarn`, mode `0700` |
 | **Default browser** | `com.apple.developer.web-browser` entitlement | `ROLE_BROWSER` via `RoleManager` | `.desktop` file, set through GIO as the XDG default (`mimeapps.list`) for http, https and HTML; Settings › Profile offers Make Default when the installed `de.quavon.tarn.desktop` is not the default. Gap: not in the Flatpak, whose sandbox keeps its own `mimeapps.list` and no portal sets the default browser |
 | **Updates** | App Store | Play Store, plus a signed APK on GitHub | Distribution packages; engine updates come from the distribution |
-| **Nightly channel** | Gap: the App Store installs only what Apple reviewed; TestFlight is the place for nightlies | Gap: the Play Store decides which build installs; its internal testing track is the place for nightlies | Gap: the package manager installs from the repositories the user added; `linux-repo.yml` publishes releases only |
+| **Nightly channel** | Gap: the App Store installs only what Apple reviewed; nightlies go to TestFlight's external `Nightly` group | Gap: the Play Store decides which build installs; nightlies go to its open testing track | Gap: the package manager installs from the repositories the user added; `linux-repo.yml` publishes releases only |
 | **System share** (share menu More…) | `UIActivityViewController` | `ACTION_SEND` chooser | Gap: Linux desktops have no system share sheet: xdg-desktop-portal has no share portal, and neither GTK 4 nor NSH has a share API, so the share menu leaves More… out |
 | **Claude CLI bridge** | No | No | Unix socket in `$XDG_RUNTIME_DIR`, peer checked with `SO_PEERCRED` (later) |
 | **Sync** (M9) | Encrypted file in iCloud Drive or Files | Storage Access Framework folder | Folder picker |
@@ -321,7 +321,8 @@ icons and brand mark are `crates/ui`'s own files. Deviations:
   monitor reports power saver; the counterpart of the macOS kernel pressure level and
   low-power mode, with GIO's memory monitor running the sweep at once on a critical warning); pinned tabs and tiles skip the idle timer, and a
   tab playing audio or using the camera or microphone stays awake (WebKitGTK `is-playing-audio` and
-  capture states). Sleeping rows are greyed (`Theme::asleep`, the site tile dimmed). Gap: WebKitGTK
+  capture states). Sleeping rows' titles are greyed (`Theme::asleep`); their site tiles dim, with a
+  moon, with Settings › Appearance › Design › Dim sleeping tabs. Gap: WebKitGTK
   has no playback-state query like WebKit's `requestMediaPlaybackState`, so silent or muted video
   does not keep a tab awake. Once a minute the awake background tabs whose web processes together
   hold more than `engine::lifecycle::BACKGROUND_BUDGET` (split between windows) sleep, heaviest
@@ -398,6 +399,10 @@ icons and brand mark are `crates/ui`'s own files. Deviations:
   screen the user had chosen; and when the window manager ends full screen during a page's full
   screen, the shell stays hidden until the page leaves it or Esc. A screenshot whose tab closes
   before WebKit returns the image is saved but not listed, and shows no toast.
+- The sidebar with the toolbar in it follows macOS (`linux/src/ui/chrome.rs`); its menus are the
+  Linux panels, the footer's opening upwards from the bottom of the page area. It shows no card for
+  an update waiting for Restart: Tarn has no updater on Linux, where updates come from the
+  distribution's packages (§5, Updates).
 - Gap: no Picture in Picture. WebKitGTK has no Picture-in-Picture API; WebKit's video presentation
   modes exist only in its Cocoa ports, so Linux has no Picture in Picture command (macOS ⌘⌃P).
 - Not a gap but a design decision: Linux uses only the distribution's WebKitGTK, never a bundled

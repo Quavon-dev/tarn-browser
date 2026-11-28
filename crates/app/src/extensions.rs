@@ -13,6 +13,7 @@ use shield::catalog::{self, Index};
 use store::{Id, InstalledExtension};
 use ui::controls::{icon_button, tooltip};
 use ui::icon::Icon;
+use ui::motion::hover_fill;
 use ui::theme::Theme;
 
 use crate::browser::{Browser, TabKey};
@@ -1165,8 +1166,8 @@ pub fn buttons(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
                 .justify_center()
                 .rounded(px(Theme::radius_row()))
                 .cursor_pointer()
-                .hover(|s| s.bg(Theme::hover()))
-                .active(|s| s.bg(Theme::pressed()))
+                .relative()
+                .child(hover_fill(Theme::radius_row()))
                 .child(img(icon).w(px(16.)).h(px(16.))),
             None => icon_button(("extension", ix), Icon::Braces, true),
         };

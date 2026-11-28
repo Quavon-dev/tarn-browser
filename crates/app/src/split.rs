@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Instant;
 
 use browser_core::split::{self, Divider};
 use futures::StreamExt;
@@ -11,11 +12,13 @@ use gpui::{
 };
 use ui::controls::{icon_button, tooltip};
 use ui::icon::Icon;
+use ui::motion::{SLIDE, phase, progress};
 use ui::text::OneLine;
 use ui::theme::{Elevation, TEXT_SMALL, Theme};
 use url::Url;
 
 use crate::browser::{Browser, TabKey};
+use crate::prefs::Pref;
 use crate::sidebar::DraggedTab;
 
 actions!(tarn, [ToggleSplitView, FocusNextPane, FocusPreviousPane, SwapPanes, RotateSplitLayout, RemoveFromSplitView, CloseSplitView]);
@@ -32,6 +35,14 @@ pub struct Shown {
     panes: Vec<TabKey>,
     rects: Rc<RefCell<Vec<split::Rect>>>,
     _clicks: Option<(engine::menu::EventMonitor, Task<()>)>,
+    /// Where the panes on screen belong, a page outside a split filling the whole area.
+    target: Vec<(TabKey, split::Share)>,
+    /// Where the panes were when they last started to move, and when.
+    moving: Option<(Vec<(TabKey, split::Share)>, Instant)>,
+    /// Panes new to the screen and when they came; a move that changes course keeps them coming.
+    arrivals: Vec<(TabKey, Instant)>,
+    /// A divider was dragged: the panes follow the pointer instead of moving after it.
+    pub(crate) resized: bool,
 }
 
 #[derive(Clone)]
@@ -44,6 +55,40 @@ impl Render for DividerDrag {
 }
 
 impl Shown {
+    pub(crate) fn moving(&self) -> bool {
+        self.moving.as_ref().is_some_and(|(_, at)| at.elapsed() < SLIDE)
+    }
+
+    pub(crate) fn shares(&self) -> Vec<(TabKey, split::Share)> {
+        match self.moving.as_ref().filter(|_| self.moving()) {
+            Some((from, at)) => split::tween(from, &self.target, progress(*at, SLIDE)),
+            None => self.target.clone(),
+        }
+    }
+
+    /// How far `key`'s page has faded in: late in its pane's growth, so it does not reflow in sight through every width.
+    fn shown(&self, key: TabKey) -> f32 {
+        self.arrivals.iter().find(|(k, _)| *k == key).map_or(1., |(_, at)| phase(at.elapsed().as_secs_f32() / SLIDE.as_secs_f32(), 0.6, 1.))
+    }
+
+    /// Moves the panes towards `target` from where they are drawn, unless `still` or the eye
+    /// could not follow; a pane new to the screen keeps coming in when the move changes course.
+    fn retarget(&mut self, target: Vec<(TabKey, split::Share)>, still: bool, now: Instant) {
+        if target == self.target {
+            return;
+        }
+        let from = self.shares();
+        let follow = !still && split::follows(&from, &target);
+        self.arrivals.retain(|(k, at)| follow && now - *at < SLIDE && target.iter().any(|(t, _)| t == k));
+        if follow {
+            let new: Vec<TabKey> =
+                target.iter().map(|(k, _)| *k).filter(|k| !from.iter().any(|(f, _)| f == k) && !self.arrivals.iter().any(|(a, _)| a == k)).collect();
+            self.arrivals.extend(new.into_iter().map(|k| (k, now)));
+        }
+        self.moving = follow.then_some((from, now));
+        self.target = target;
+    }
+
     pub(crate) fn pane_rect(&self, key: TabKey) -> Option<split::Rect> {
         let ix = self.panes.iter().position(|k| *k == key)?;
         self.rects.borrow().get(ix).copied()
@@ -115,14 +160,14 @@ impl Browser {
                 }
             }
         };
-        self.join_split(active, partner, window, cx);
+        self.join_split(active, partner, false, window, cx);
     }
 
     /// Adds `key` to the active tab's split or starts one with the two; the active tab itself gets
     /// a partner.
     pub fn split_with(&mut self, key: TabKey, window: &mut Window, cx: &mut Context<Self>) {
         match self.model.active.filter(|a| *a != key) {
-            Some(active) => self.join_split(active, key, window, cx),
+            Some(active) => self.join_split(active, key, false, window, cx),
             None => self.open_split(window, cx),
         }
     }
@@ -137,8 +182,8 @@ impl Browser {
     }
 
     /// Puts `key` into `anchor`'s split, or starts one with the two, and focuses `key`.
-    fn join_split(&mut self, anchor: TabKey, key: TabKey, window: &mut Window, cx: &mut Context<Self>) {
-        if self.splits.join(anchor, key) {
+    fn join_split(&mut self, anchor: TabKey, key: TabKey, before: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.splits.join_at(anchor, key, before) {
             self.activate(key, window, cx);
         }
     }
@@ -150,8 +195,24 @@ impl Browser {
             return;
         }
         if !self.swap_panes(dragged, target, cx) {
-            self.join_split(target, dragged, window, cx);
+            self.join_split(target, dragged, false, window, cx);
         }
+    }
+
+    /// A tab dropped on one side of the page outside a split: the two split there.
+    pub(crate) fn drop_beside(&mut self, dragged: TabKey, before: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.in_main(window, cx, move |b, window, cx| b.drop_beside(dragged, before, window, cx)) {
+            return;
+        }
+        if let Some(active) = self.model.active.filter(|a| self.splits.can_join(*a, dragged) && !crate::shared::live_elsewhere(dragged, cx)) {
+            self.join_split(active, dragged, before, window, cx);
+            // The page already stands where the drop puts it; its move starts there.
+            if let Some(stands) = self.splits.of(active).and_then(|s| s.shares().into_iter().find(|(k, _)| *k == active)) {
+                self.split_shown.target = vec![stands];
+                self.split_shown.moving = None;
+            }
+        }
+        cx.notify();
     }
 
     /// Takes `key` out of its split; the tab stays open and a split left with one pane ends.
@@ -245,6 +306,19 @@ impl Browser {
             }
         }
         self.split_shown.panes = shown;
+        let target = if self.overlay_open() { Vec::new() } else { split::on_screen(self.shown_split(), self.model.active) };
+        let resized = std::mem::take(&mut self.split_shown.resized);
+        let still = resized || self.pref(Pref::ReduceMotion);
+        self.split_shown.retarget(target, still, Instant::now());
+        if !self.split_shown.moving() {
+            self.split_shown.moving = None;
+        }
+    }
+
+    /// Where the active page outside a split is drawn while it moves out of one.
+    pub(crate) fn page_share(&self) -> Option<split::Share> {
+        let key = self.model.active?;
+        self.split_shown.shares().into_iter().find(|(k, _)| *k == key).map(|(_, share)| share).filter(|share| *share != split::WHOLE)
     }
 }
 
@@ -253,26 +327,22 @@ pub fn render(b: &Browser, window: &Window, cx: &mut Context<Browser>) -> Option
     b.split_shown.rects.borrow_mut().resize(split.panes().len(), (0., 0., 0., 0.));
     let width = f32::from(window.viewport_size().width) - b.sidebar_width * b.sidebar_shown();
     let splits = Rc::new(b.splits.clone());
+    let shares = b.split_shown.shares();
+    let moving = b.split_shown.moving();
     let cells: Vec<Div> = split
         .panes()
         .iter()
-        .zip(split.layout())
         .enumerate()
-        .map(|(ix, (key, (x, y, w, h)))| {
+        .map(|(ix, key)| {
+            let (x, y, w, h) = shares.iter().find(|(k, _)| k == key).map_or(split::WHOLE, |(_, share)| *share);
             // A pane at the right edge keeps its width while the sidebar slides; one left of another would cover it.
             let share = (x + w >= 0.999).then_some(w);
-            let card = pane(b, &splits, ix, *key, w * width >= HOST_ROOM, share, cx);
-            div().absolute().left(relative(x)).top(relative(y)).w(relative(w)).h(relative(h)).p(px(GAP / 2.)).child(card)
+            place((x, y, w, h), pane(b, &splits, ix, *key, w * width >= HOST_ROOM, share, cx))
         })
         .collect();
-    let grips: Vec<AnyElement> = split.dividers().into_iter().map(|(divider, line)| grip(divider, line, cx)).collect();
-    let area = div()
+    let grips: Vec<AnyElement> = if moving { Vec::new() } else { split.dividers().into_iter().map(|(divider, line)| grip(divider, line, cx)).collect() };
+    let area = area()
         .id("split")
-        .flex_1()
-        .min_h_0()
-        .relative()
-        .mx(px(-GAP / 2.))
-        .my(px(-GAP / 2.))
         .on_drag_move(cx.listener(|b, e: &DragMoveEvent<DividerDrag>, _, cx| {
             let (at, size) = (e.event.position - e.bounds.origin, e.bounds.size);
             let divider = e.drag(cx).0;
@@ -281,12 +351,24 @@ pub fn render(b: &Browser, window: &Window, cx: &mut Context<Browser>) -> Option
                 Divider::Row => split::ratio_at(f32::from(at.y), f32::from(size.height)),
             };
             if b.model.active.is_some_and(|a| b.splits.resize(a, divider, share)) {
+                b.split_shown.resized = true;
                 b.split_moved(cx);
             }
         }))
         .children(cells)
         .children(grips);
     Some(area.into_any_element())
+}
+
+/// The area the panes are laid out in: the page's own, widened by half a gap on each side so
+/// the gaps between panes fall inside it.
+pub(crate) fn area() -> Div {
+    div().flex_1().min_h_0().relative().mx(px(-GAP / 2.)).my(px(-GAP / 2.))
+}
+
+/// A pane's card at its place in the area.
+pub(crate) fn place((x, y, w, h): split::Share, card: impl IntoElement) -> Div {
+    div().absolute().left(relative(x)).top(relative(y)).w(relative(w)).h(relative(h)).p(px(GAP / 2.)).flex().flex_col().child(card)
 }
 
 /// The handle on a divider: dragging resizes, a double click evens the panes out again.
@@ -379,6 +461,7 @@ fn pane(b: &Browser, splits: &Rc<split::Splits<TabKey>>, ix: usize, key: TabKey,
     let splits = splits.clone();
     let slide = share.and_then(|share| b.sidebar_slide().map(|(shown, full)| (shown, full * share)));
     let held = b.sidebar_held.clone();
+    let alpha = b.split_shown.shown(key);
     let page = canvas(
         move |bounds, window, _| {
             let (x, y) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
@@ -391,7 +474,7 @@ fn pane(b: &Browser, splits: &Rc<split::Splits<TabKey>>, ix: usize, key: TabKey,
                 window.on_next_frame(|window, _| window.refresh());
             }
             let Some(view) = &view else { return };
-            view.set_alpha(1.);
+            view.set_alpha(alpha.into());
             // The pane draws a page the gate stopped, and JSON, itself; the web view stays out of sight.
             if covered {
                 view.set_frame(0., 0., 0., 0.);
@@ -436,4 +519,26 @@ fn pane(b: &Browser, splits: &Rc<split::Splits<TabKey>>, ix: usize, key: TabKey,
         .on_drop(cx.listener(move |b, dragged: &DraggedTab, window, cx| b.drop_on_pane(key, dragged.key, window, cx)))
         .child(header)
         .child(body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pane_still_coming_in_keeps_coming_when_the_move_changes_course() {
+        let (a, b, c) = (TabKey { private: false, id: 1 }, TabKey { private: false, id: 2 }, TabKey { private: false, id: 3 });
+        let (left, right) = ((0., 0., 0.5, 1.), (0.5, 0., 0.5, 1.));
+        let mut shown = Shown::default();
+        let start = Instant::now();
+        shown.retarget(vec![(a, split::WHOLE)], false, start);
+        shown.retarget(vec![(a, left), (b, right)], false, start);
+        assert_eq!(shown.arrivals, [(b, start)], "the new pane comes in");
+        shown.retarget(vec![(b, left), (a, right)], false, start + SLIDE / 4);
+        assert_eq!(shown.arrivals, [(b, start)], "a swap mid-way keeps it coming from when it started");
+        shown.retarget(vec![(c, split::WHOLE)], false, start + SLIDE / 2);
+        assert!(shown.arrivals.is_empty() && shown.moving.is_none(), "a switch to another tab is no move");
+        shown.retarget(vec![(c, left), (a, right)], true, start + SLIDE);
+        assert!(shown.arrivals.is_empty() && shown.moving.is_none(), "a still change moves nothing in");
+    }
 }

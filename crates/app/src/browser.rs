@@ -407,6 +407,8 @@ pub struct Browser {
     pub(crate) floating: crate::content::Floating,
     pub bookmarks: Vec<Bookmark>,
     pub(crate) motion: crate::sidebar::Motion,
+    /// Whether the window fills the screen, where macOS hides its traffic lights.
+    pub(crate) fullscreen: bool,
     pub(crate) extension_clicked: Option<usize>,
     pub(crate) menu: crate::menubar::State,
     pub(crate) address: crate::address::Address,
@@ -425,6 +427,8 @@ pub struct Browser {
     /// otherwise whether the tab lands below that row rather than above it.
     pub(crate) split_drop: Option<(TabKey, Option<&'static str>, bool)>,
     pub(crate) tab_drag: Option<TabKey>,
+    /// Over the page outside a split, whether a dragged tab would join it on the left.
+    pub(crate) page_drop: Option<bool>,
     adopting: Option<TabKey>,
     /// A private or burner window whose space could not be made: it shows no space while it closes.
     pub(crate) abandoned: bool,
@@ -432,8 +436,9 @@ pub struct Browser {
     pub shortcuts_open: bool,
     pub(crate) tab_switcher: Option<crate::switcher::Open>,
     pub(crate) shortcuts_scroll: gpui::ScrollHandle,
-    pub(crate) space_strip_scroll: gpui::ScrollHandle,
-    pub(crate) space_strip_shown: std::cell::Cell<Option<(usize, usize, i32)>>,
+    /// The sidebar's chats, read again once the store or the profile changes.
+    pub(crate) chat_rows: std::cell::RefCell<browser_core::sidebar::ChatList>,
+    pub(crate) chats_open: bool,
     pub reader: Option<crate::reader::Reader>,
     pub reader_layout: crate::reader::Layout,
     /// This window's row; its engine is the window engine.
@@ -634,6 +639,7 @@ impl Browser {
             floating: Default::default(),
             bookmarks: Vec::new(),
             motion: Default::default(),
+            fullscreen: false,
             extension_clicked: None,
             menu: Default::default(),
             address: Default::default(),
@@ -648,14 +654,15 @@ impl Browser {
             split_shown: Default::default(),
             split_drop: None,
             tab_drag: None,
+            page_drop: None,
             adopting: None,
             abandoned: false,
             ghost: Default::default(),
             shortcuts_open: false,
             tab_switcher: None,
             shortcuts_scroll: gpui::ScrollHandle::new(),
-            space_strip_scroll: gpui::ScrollHandle::new(),
-            space_strip_shown: Default::default(),
+            chat_rows: Default::default(),
+            chats_open: true,
             reader: None,
             reader_layout: Default::default(),
             saved,

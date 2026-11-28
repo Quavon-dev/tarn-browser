@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use browser_core::split::{self, Divider, Share};
 use browser_core::tabs::TabKey;
 use nsh_core::prelude::*;
@@ -9,6 +11,19 @@ const GRIP: f32 = 24.;
 /// How far a finger moves before a press on a header becomes a drag, or stops counting as a tap on a divider.
 const SLOP: f32 = 10.;
 const DOUBLE_TAP_MS: f64 = 350.;
+
+thread_local!(static RESIZING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+
+/// Whether a divider is held, so the panes follow the finger rather than move after it.
+pub(super) fn resizing() -> bool {
+    RESIZING.get()
+}
+
+fn hold(held: Signal<bool>, holding: &std::cell::Cell<bool>, on: bool) {
+    held.set(on);
+    holding.set(on);
+    RESIZING.set(on);
+}
 
 /// `e`'s finger in the page area's points.
 fn in_area(ui: Ui, e: &ResponderEvent) -> (f32, f32, Size<Points>) {
@@ -56,6 +71,63 @@ pub(super) fn draggable(ui: Ui, key: TabKey, header: View) -> View {
         .on_responder_terminate(move |_: &ResponderEvent| ui.dragging.set(None))
 }
 
+/// A sidebar row that, swiped sideways onto the page outside a split, splits the page on the side
+/// it is let go; an upright swipe still scrolls the list and a tap still reaches the row.
+pub(super) fn swipe_to_page(ui: Ui, key: TabKey, held_still: impl Fn() -> bool + 'static, row: View) -> View {
+    // A row removed mid-swipe sends no release.
+    let swiping = Rc::new(std::cell::Cell::new(false));
+    cleanup({
+        let swiping = swiping.clone();
+        move || {
+            if swiping.get() {
+                ui.page_drop.set(None);
+            }
+        }
+    });
+    let side = move |e: &ResponderEvent| {
+        let (x, y, size) = in_area(ui, e);
+        let over = x >= 0. && y >= 0. && x < size.width.0 && y < size.height.0;
+        ui.read(|s| s.splits.drop_side(s.model.active, key, x / size.width.0.max(1.))).filter(|_| over)
+    };
+    row.claim_touches(TouchClaim::on_move().ask(move |r: &ClaimRequest| {
+        let d = r.event.gesture.delta;
+        if d.x.0 > SLOP && d.x.0 > d.y.0.abs() * 2. && !held_still() {
+            r.claim();
+        }
+    }))
+    .on_responder_move({
+        let swiping = swiping.clone();
+        move |e: &ResponderEvent| {
+            swiping.set(true);
+            let over = side(e);
+            if ui.page_drop.get_untracked() != over {
+                ui.page_drop.set(over);
+            }
+        }
+    })
+    .on_responder_release({
+        let swiping = swiping.clone();
+        move |e: &ResponderEvent| {
+            swiping.set(false);
+            ui.page_drop.set(None);
+            if let Some(before) = side(e) {
+                ui.act_on_screen(|s| {
+                    s.drop_beside(key, before);
+                    Vec::new()
+                });
+            }
+        }
+    })
+    .on_responder_terminate(move |_: &ResponderEvent| {
+        swiping.set(false);
+        ui.page_drop.set(None);
+    })
+}
+
+pub(super) fn drop_zone(ui: Ui) -> impl IntoElement {
+    dynamic(move || ui.page_drop.get().map(tarn_nsh_shared::page_overlay::split_drop_zone))
+}
+
 /// The handles on the dividers of the split on screen.
 pub(super) fn dividers(ui: Ui) -> impl IntoElement {
     let lines = move || if ui.wide() && ui.browsing() { ui.read(|s| s.shown_split().map(|s| s.dividers()).unwrap_or_default()) } else { Vec::new() };
@@ -67,6 +139,16 @@ fn grip(ui: Ui, line: ReadSignal<(Divider, Share)>) -> impl IntoElement {
     let divider = line.get_untracked().0;
     let column = divider == Divider::Column;
     let held = signal(false);
+    // A grip removed while held sends no release.
+    let holding = Rc::new(std::cell::Cell::new(false));
+    cleanup({
+        let holding = holding.clone();
+        move || {
+            if holding.get() {
+                RESIZING.set(false);
+            }
+        }
+    });
     let tapped = signal(f64::NEG_INFINITY);
     let resize = move |share: f32| {
         ui.act_on_screen(|s| {
@@ -91,28 +173,34 @@ fn grip(ui: Ui, line: ReadSignal<(Divider, Share)>) -> impl IntoElement {
         .label(if column { "Column divider" } else { "Row divider" })
         .test_id(if column { "column-divider" } else { "row-divider" })
         .claim_touches(TouchClaim::on_start())
-        .on_responder_grant(move |_: &ResponderEvent| held.set(true))
+        .on_responder_grant({
+            let holding = holding.clone();
+            move |_: &ResponderEvent| hold(held, &holding, true)
+        })
         .on_responder_move(move |e: &ResponderEvent| {
             let (x, y, size) = in_area(ui, e);
             resize(if column { split::ratio_at(x, size.width.0) } else { split::ratio_at(y, size.height.0) });
         })
-        .on_responder_release(move |e: &ResponderEvent| {
-            held.set(false);
-            let d = e.gesture.delta;
-            if d.x.0.abs().max(d.y.0.abs()) > SLOP {
-                return;
-            }
-            if e.timestamp - tapped.get_untracked() > DOUBLE_TAP_MS {
-                return tapped.set(e.timestamp);
-            }
-            tapped.set(f64::NEG_INFINITY);
-            ui.act_on_screen(|s| {
-                if let Some(active) = s.model.active {
-                    s.splits.equalise(active);
+        .on_responder_release({
+            let holding = holding.clone();
+            move |e: &ResponderEvent| {
+                hold(held, &holding, false);
+                let d = e.gesture.delta;
+                if d.x.0.abs().max(d.y.0.abs()) > SLOP {
+                    return;
                 }
-                Vec::new()
-            });
+                if e.timestamp - tapped.get_untracked() > DOUBLE_TAP_MS {
+                    return tapped.set(e.timestamp);
+                }
+                tapped.set(f64::NEG_INFINITY);
+                ui.act_on_screen(|s| {
+                    if let Some(active) = s.model.active {
+                        s.splits.equalise(active);
+                    }
+                    Vec::new()
+                });
+            }
         })
-        .on_responder_terminate(move |_: &ResponderEvent| held.set(false))
+        .on_responder_terminate(move |_: &ResponderEvent| hold(held, &holding, false))
         .child(if column { pill.w(px(4.)).h(px(36.)) } else { pill.w(px(36.)).h(px(4.)) })
 }
