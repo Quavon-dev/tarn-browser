@@ -515,6 +515,7 @@ impl Browser {
             Some(view) => view.load(url),
             None => {
                 self.store(key.private).update_tab_page(key.id, url.as_str(), "").ok();
+                self.store(key.private).set_interaction_state(key.id, None).ok();
                 self.reload_space();
                 if self.model.active == Some(key) {
                     self.activate(key, window, cx);

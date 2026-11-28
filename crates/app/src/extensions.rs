@@ -115,6 +115,12 @@ impl Candidate {
         }
     }
 
+    /// The patterns an update keeps site answers for: a Tarn package's optional sites are never granted, so none are kept.
+    fn carried_patterns(&self) -> (Vec<String>, Vec<String>) {
+        let (hosts, optional) = self.host_patterns();
+        (hosts, if matches!(self, Candidate::Tarn(_)) { Vec::new() } else { optional })
+    }
+
     /// What the row records as confirmed: a Tarn package's optional sites are never granted, so
     /// they are not part of it.
     fn confirmed_lines(&self) -> String {
@@ -873,7 +879,7 @@ impl Browser {
         let hosts_before = self.core.disk.extension_hosts(profile_id, &p.row.install_id).unwrap_or_default();
         let row = match &p.slot.previous {
             Some(prev) => {
-                let (hosts, optional) = p.extension.host_patterns();
+                let (hosts, optional) = p.extension.carried_patterns();
                 install::carry_over(&self.core.disk, p.row.clone(), prev, &hosts, &optional)
             }
             None => p.row.clone(),
@@ -1211,6 +1217,24 @@ mod tests {
         assert_eq!(candidate.api_permissions(), (vec!["storage".to_owned(), "activeTab".to_owned(), "alarms".to_owned()], Vec::new()));
         assert_eq!(candidate.host_patterns().1, ["https://*/*"], "listed, so the consent can say it is never granted");
         assert_eq!(candidate.confirmed_lines(), "storage\nactiveTab\nalarms\n*://*.example.com/*", "an optional site is not recorded as confirmed");
+    }
+
+    #[test]
+    fn an_update_keeps_no_answer_for_a_site_that_became_optional() {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest = serde_json::json!({
+            "manifest_version": 3, "name": "Helper", "version": "2", "browser_specific_settings": {"tarn": {"runtime": 1}},
+            "optional_host_permissions": ["https://b.test/*"],
+        });
+        std::fs::write(dir.path().join("manifest.json"), manifest.to_string()).unwrap();
+        let candidate = Candidate::Tarn(Box::new(browser_core::tarn_ext::load(dir.path(), None, "aa", "SEED", &[]).unwrap()));
+        let store = store::Store::open_in_memory().unwrap();
+        let profile = store.create_profile("P", "SEED", false).unwrap().id;
+        let row = store::InstalledExtension { profile_id: profile, install_id: "aa".into(), ..Default::default() };
+        store.set_extension_host(profile, "aa", "b.test", true).unwrap();
+        let (hosts, optional) = candidate.carried_patterns();
+        install::carry_over(&store, row.clone(), &row, &hosts, &optional);
+        assert!(store.extension_hosts(profile, "aa").unwrap().is_empty());
     }
 
     #[test]
