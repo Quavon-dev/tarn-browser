@@ -182,7 +182,7 @@ impl<P, I: Clone> Runtime<P, I> {
         let package = &self.loaded(profile, install_id).filter(|_| policy.level != ShieldLevel::Lockdown)?.package;
         match kind {
             PageKind::Background => package.background_url(),
-            PageKind::Popup => package.url(self.profiles.get(&profile)?.router.popup(install_id)?),
+            PageKind::Popup => package.target_url(self.profiles.get(&profile)?.router.popup(install_id)?),
             PageKind::Options => package.options_url(),
         }
     }
@@ -539,6 +539,12 @@ impl<P, I: Clone> Runtime<P, I> {
             effects.extend(self.effects(profile, outs));
         }
         effects
+    }
+
+    /// Whether an open page of the profile can hear tab events; a shell lists the tabs for
+    /// `tabs_changed` only then.
+    pub fn wants_tab_events(&mut self, profile: Id) -> bool {
+        self.profiles.get_mut(&profile).is_some_and(|p| p.router.listening())
     }
 
     /// The profile's tabs as the shell lists them now (`Call::tabs`, all of them): the installs'

@@ -46,6 +46,7 @@ pub(crate) enum Msg {
     Answered(Answer),
     Clicked { profile: Id, install: String, tab: Option<u64>, host: Host, x: f64, y: f64 },
     Options { profile: Id, install: String },
+    TabsChanged(Id),
     TabClosed(u64),
     Navigated { profile: Id, tab: u64 },
 }
@@ -333,7 +334,7 @@ fn tab_infos(core: &AppCore, profile: Id, cx: &mut App) -> Vec<TabInfo> {
 
 /// The installs' pages hear the profile's tab changes since the last call.
 fn sync_tabs(core: &Rc<AppCore>, profile: Id, cx: &mut App) {
-    if core.tarn.borrow().rt.installs(profile).next().is_none() {
+    if !core.tarn.borrow_mut().rt.wants_tab_events(profile) {
         return;
     }
     let tabs = tab_infos(core, profile, cx);
@@ -373,6 +374,7 @@ pub(crate) fn on_msg(msg: Msg, cx: &mut App) {
         Msg::Answered(answer) => answered(&core, answer, cx),
         Msg::Clicked { profile, install, tab, host, x, y } => clicked(&core, profile, &install, tab, (&host, x, y), cx),
         Msg::Options { profile, install } => open_options(&core, profile, &install, true, cx),
+        Msg::TabsChanged(profile) => sync_tabs(&core, profile, cx),
         Msg::TabClosed(tab) => {
             let (effects, profiles) = {
                 let mut tarn = core.tarn.borrow_mut();
@@ -451,7 +453,8 @@ fn show_page(core: &Rc<AppCore>, profile: Id, install: &str, kind: PageKind, (ho
     }
 }
 
-/// Opens the install's options page at the top right of a window; with `toggle` an open one closes.
+/// Opens the install's options page at the top right of a window showing the profile's persistent
+/// space, and nowhere else; with `toggle` an open one closes.
 fn open_options(core: &Rc<AppCore>, profile: Id, install: &str, toggle: bool, cx: &mut App) {
     if core.tarn.borrow().rt.page(profile, install, PageKind::Options).is_some() {
         if toggle && let Some(page) = core.tarn.borrow_mut().rt.take_page(profile, install, PageKind::Options) {
@@ -461,7 +464,9 @@ fn open_options(core: &Rc<AppCore>, profile: Id, install: &str, toggle: bool, cx
     }
     let mut anchor = None;
     crate::shared::each(cx, |b, window, _| {
+        let shows = b.model.current_space().is_some_and(|s| !s.private && s.space.profile_id == profile);
         if anchor.is_none()
+            && shows
             && let Some(host) = b.host.clone()
         {
             anchor = Some((host, f64::from(f32::from(window.viewport_size().width)) - OPTIONS_INSET, OPTIONS_TOP));

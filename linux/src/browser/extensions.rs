@@ -58,6 +58,11 @@ impl Browser {
         extensions::activated((!key.private).then_some(key.id as u64));
     }
 
+    /// Whether this window shows a persistent space of `profile`.
+    pub fn shows_profile(&self, profile: Id) -> bool {
+        self.model.current_space().is_some_and(|s| !s.private && s.space.profile_id == profile) && !self.model.burner_shown()
+    }
+
     pub fn extension_buttons(&self) -> Vec<(Id, Button)> {
         let Some(key) = self.model.active.filter(|k| !k.private) else { return Vec::new() };
         let Some(profile) = self.ext_profile(key) else { return Vec::new() };

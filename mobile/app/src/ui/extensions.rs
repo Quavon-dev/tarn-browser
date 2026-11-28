@@ -94,7 +94,9 @@ impl Host for Exts {
     }
     fn open_options(self, profile: Id, install_id: &str) {
         self.0.act(|s| s.open_options(profile, install_id, Instant::now()));
-        self.0.show(Screen::ExtensionPopup);
+        if self.0.read(|s| s.popup().is_some()) {
+            self.0.show(Screen::ExtensionPopup);
+        }
     }
     fn notice(self) -> Option<String> {
         (!ext::worlds_supported()).then(|| NO_WORLDS.to_owned())

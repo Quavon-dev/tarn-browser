@@ -98,6 +98,7 @@ impl SettingsWindow {
             .children(list("Optional permissions", &c.optional_apis).map(|d| row(false).child(d)))
             .children(list("Sites it asks for (you are asked per site)", &c.hosts).map(|d| row(false).child(d)))
             .children(list("Optional sites", &c.optional_hosts).map(|d| row(false).child(d)))
+            .children(list("Lists as optional, which Tarn never grants", &c.ungranted).map(|d| row(false).child(d)))
             .children(list("Changes", &c.changes).map(|d| row(false).child(d)));
         if c.active_tab {
             card = card.child(row(false).child(note("Clicking its toolbar button gives it the page you are on, in that tab.")));

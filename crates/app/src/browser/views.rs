@@ -298,6 +298,9 @@ impl Browser {
             let leaving: Vec<TabKey> = self.views.keys().copied().filter(|k| self.model.active == Some(*k) || self.in_split(*k)).collect();
             leaving.into_iter().for_each(|k| self.back_forward.shown(k, now));
             self.leave_page_fullscreen(window);
+            if let Some(profile) = self.profile_of(key).filter(|_| !key.private) {
+                self.core.tarn.borrow().send(crate::tarn_ext::Msg::TabsChanged(profile));
+            }
         }
         let mut fading = false;
         if switched

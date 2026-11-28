@@ -29,11 +29,12 @@ pub(super) fn route(core: Rc<Core<Data>>) {
         while let Some(note) = notes.next().await {
             let windows = WINDOWS.with_borrow(Vec::clone);
             if let Note::PageClosed(page) = note {
-                windows.iter().filter(|ui| ui.ext_popup.get_untracked().is_some_and(|(_, _, p)| p == page)).for_each(|ui| ui.ext_popup.set(None));
+                windows.iter().filter(|ui| ui.ext_popup.get_untracked().is_some_and(|(_, _, p, _)| p == page)).for_each(|ui| ui.ext_popup.set(None));
                 continue;
             }
             if let Note::OpenOptions { profile, install } = &note {
-                if let Some(ui) = windows.first() {
+                let shown = windows.iter().find(|ui| read(**ui, |b| b.shows_profile(*profile)) == Some(true));
+                if let Some(ui) = shown {
                     show_popup(*ui, Some((*profile, install.clone(), PageKind::Options)));
                 }
                 continue;
@@ -65,7 +66,7 @@ pub(super) fn buttons(ui: Ui) -> AnyElement {
             let press = move || {
                 let mut open = false;
                 act(ui, |b| open = b.click_extension(profile, &install));
-                let shown = ui.ext_popup.get_untracked().is_some_and(|(_, i, _)| i == install);
+                let shown = popup_shown(ui.ext_popup.get_untracked().as_ref(), &install);
                 show_popup(ui, (open && !shown).then(|| (profile, install.clone(), PageKind::Popup)));
             };
             let badge = (!button.state.badge_text.is_empty()).then(|| {
@@ -96,17 +97,22 @@ pub(super) fn buttons(ui: Ui) -> AnyElement {
     })
 }
 
+/// Whether `install`'s popup, not its options page, is the page on screen.
+fn popup_shown(shown: Option<&(Id, String, u64, PageKind)>, install: &str) -> bool {
+    shown.is_some_and(|(_, i, _, kind)| i == install && *kind == PageKind::Popup)
+}
+
 /// Closes the popup on screen and opens `next`'s page, if any.
 pub(super) fn show_popup(ui: Ui, next: Option<(Id, String, PageKind)>) {
-    if let Some((profile, install, page)) = ui.ext_popup.get_untracked() {
+    if let Some((profile, install, page, _)) = ui.ext_popup.get_untracked() {
         extensions::popup_closed(profile, &install, page);
     }
-    ui.ext_popup.set(next.and_then(|(profile, install, kind)| Some((profile, install.clone(), extensions::open_page(profile, &install, kind)?))));
+    ui.ext_popup.set(next.and_then(|(profile, install, kind)| Some((profile, install.clone(), extensions::open_page(profile, &install, kind)?, kind))));
 }
 
 pub(super) fn popup_panel(ui: Ui) -> AnyElement {
     dynamic(move || {
-        let (_, _, page) = ui.ext_popup.get()?;
+        let (_, _, page, _) = ui.ext_popup.get()?;
         let close = move || show_popup(ui, None);
         let page = native(popup::NAME).prop("page", JsonValue::from(page)).w(px(POPUP_WIDTH)).h(px(POPUP_HEIGHT));
         Some(view().flex_row().justify_end().mb_2().child(
@@ -229,4 +235,17 @@ pub(super) fn store_link(ui: Ui, key: TabKey, id: &str) {
 
 pub(super) fn pane(ui: Ui) -> AnyElement {
     tarn_nsh_shared::extensions::extensions(Installs(ui))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_open_options_page_is_not_the_popup() {
+        let options = (1, "a".to_owned(), 5, PageKind::Options);
+        let popup = (1, "a".to_owned(), 6, PageKind::Popup);
+        assert!(!popup_shown(Some(&options), "a"), "the toolbar button opens the popup over it");
+        assert!(popup_shown(Some(&popup), "a") && !popup_shown(Some(&popup), "b") && !popup_shown(None, "a"));
+    }
 }

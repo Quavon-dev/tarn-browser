@@ -97,6 +97,8 @@ pub struct Offer {
     pub version: String,
     pub description: String,
     pub apis: Vec<String>,
+    pub optional_apis: Vec<String>,
+    /// Site patterns it lists as optional, which Tarn never grants.
     pub optional: Vec<String>,
     pub sites: Vec<String>,
 }
@@ -143,7 +145,8 @@ pub fn fetch(net: &dyn Fetch, what: Install, slot: &Slot, revoked: &BTreeSet<(St
         version: shown(&package.manifest.version),
         description: shown(&package.description),
         apis,
-        optional: package.manifest.optional.clone(),
+        optional_apis: package.manifest.optional_apis.clone(),
+        optional: package.manifest.optional_hosts.clone(),
         sites,
     }))
 }
@@ -257,7 +260,9 @@ pub fn carry_over(store: &Store, row: InstalledExtension, prev: &InstalledExtens
 
 /// Checks an offer against its catalog entry and the installed version.
 pub fn pending(slot: Slot, offer: Offer) -> Result<Pending, String> {
-    if let Err(why) = vet(&offer.unpacked, slot.previous.as_ref(), &offer.version, &offer.apis, &offer.optional, &offer.sites) {
+    let required: Vec<String> = offer.apis.iter().filter(|a| !offer.optional_apis.contains(a)).cloned().collect();
+    let hosts: Vec<String> = offer.sites.iter().chain(&offer.optional).cloned().collect();
+    if let Err(why) = vet(&offer.unpacked, slot.previous.as_ref(), &offer.version, &required, &offer.optional_apis, &hosts) {
         slot.discard();
         return Err(why);
     }

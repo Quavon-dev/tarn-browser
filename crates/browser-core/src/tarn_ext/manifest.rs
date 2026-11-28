@@ -36,7 +36,6 @@ const INERT_TEXT: &[&str] = &["update_url", "key", "minimum_chrome_version", "ve
 const SCRIPT_KEYS: &[&str] = &["matches", "exclude_matches", "js", "css", "run_at", "all_frames", "world", "match_about_blank", "match_origin_as_fallback"];
 const ACTION_KEYS: &[&str] = &["default_popup", "default_icon", "default_title"];
 const BACKGROUND_KEYS: &[&str] = &["service_worker", "type", "scripts"];
-const PERMISSIONS: &[&str] = &["storage", "unlimitedStorage", "tabs", "activeTab", "declarativeNetRequest", "declarativeNetRequestWithHostAccess", "alarms"];
 const MAX_CONTENT_SCRIPTS: usize = 64;
 const MAX_LIST: usize = 256;
 
@@ -86,7 +85,10 @@ pub struct Manifest {
     pub tabs: bool,
     pub active_tab: bool,
     pub alarms: bool,
-    pub optional: Vec<String>,
+    /// API permissions the manifest lists as optional; they are granted like the others.
+    pub optional_apis: Vec<String>,
+    /// Site patterns it lists as optional; nothing in Tarn grants them.
+    pub optional_hosts: Vec<String>,
     pub rule_files: Vec<String>,
     pub action: Option<Action>,
     pub options: Option<String>,
@@ -203,7 +205,9 @@ pub fn parse(manifest: &Value) -> Result<Manifest, String> {
         .filter(|v| !v.is_empty() && v.len() <= 64 && v.split('.').all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())))
         .ok_or("This extension cannot be installed: \"version\" must be dotted numbers.")?;
     let (mut storage, mut unlimited_storage, mut tabs, mut active_tab, mut alarms, mut dnr) = (false, false, false, false, false, false);
-    for p in field("permissions").map(|v| strings(v, "permissions")).transpose()?.unwrap_or_default() {
+    let optional_apis = field("optional_permissions").map(|v| strings(v, "optional_permissions")).transpose()?.unwrap_or_default();
+    let required = field("permissions").map(|v| strings(v, "permissions")).transpose()?.unwrap_or_default();
+    for p in required.iter().chain(&optional_apis) {
         match p.as_str() {
             "storage" => storage = true,
             "unlimitedStorage" => unlimited_storage = true,
@@ -214,16 +218,13 @@ pub fn parse(manifest: &Value) -> Result<Manifest, String> {
             other => return refuse(format!("the permission \"{other}\" is not supported")),
         }
     }
-    let mut optional = Vec::new();
-    for p in field("optional_permissions").map(|v| strings(v, "optional_permissions")).transpose()?.unwrap_or_default() {
-        if !PERMISSIONS.contains(&p.as_str()) {
-            return refuse(format!("the permission \"{p}\" is not supported"));
-        }
-        optional.push(p);
-    }
-    for p in field("optional_host_permissions").map(|v| patterns(v, "optional_host_permissions")).transpose()?.unwrap_or_default() {
-        optional.push(p.as_str().to_owned());
-    }
+    let optional_hosts: Vec<String> = field("optional_host_permissions")
+        .map(|v| patterns(v, "optional_host_permissions"))
+        .transpose()?
+        .unwrap_or_default()
+        .iter()
+        .map(|p| p.as_str().to_owned())
+        .collect();
     let mut content_scripts = Vec::new();
     if let Some(list) = field("content_scripts") {
         let Some(list) = list.as_array().filter(|l| l.len() <= MAX_CONTENT_SCRIPTS) else { return refuse("\"content_scripts\" must be a short list") };
@@ -344,7 +345,8 @@ pub fn parse(manifest: &Value) -> Result<Manifest, String> {
         tabs,
         active_tab,
         alarms,
-        optional,
+        optional_apis,
+        optional_hosts,
         rule_files,
         action,
         options,
@@ -367,7 +369,8 @@ impl Manifest {
     }
 
     /// What the consent prompt lists and the install row confirms: API permissions, then site patterns.
-    /// `optional` is listed apart and never granted: nothing in Tarn asks for it later.
+    /// An optional API permission is granted like the others; optional sites are listed apart in
+    /// `optional_hosts` and never granted.
     pub fn consent(&self) -> (Vec<String>, Vec<String>) {
         let apis = [
             (self.storage, "storage"),
@@ -454,8 +457,21 @@ mod tests {
         let parsed = parse(&m).unwrap();
         assert!(parsed.tabs && parsed.unlimited_storage && parsed.active_tab && parsed.storage && parsed.alarms);
         assert_eq!(parsed.rule_files, ["r.json"]);
-        assert_eq!(parsed.optional, ["tabs", "https://*/*"]);
+        assert_eq!(
+            (parsed.optional_apis.as_slice(), parsed.optional_hosts.as_slice()),
+            (["tabs".to_owned()].as_slice(), ["https://*/*".to_owned()].as_slice())
+        );
         assert!(!parsed.wants_host("b.test"), "an optional host is never wanted");
+    }
+
+    #[test]
+    fn an_optional_api_permission_is_granted_and_an_optional_site_never_is() {
+        let m = json!({"manifest_version": 3, "name": "O", "version": "1", "optional_permissions": ["storage", "alarms"], "optional_host_permissions": ["https://a.test/*"]});
+        let parsed = parse(&m).unwrap();
+        assert!(parsed.storage && parsed.alarms);
+        assert_eq!(parsed.consent(), (vec!["storage".to_owned(), "alarms".to_owned()], Vec::<String>::new()));
+        assert_eq!((parsed.optional_apis.len(), parsed.optional_hosts.as_slice()), (2, ["https://a.test/*".to_owned()].as_slice()));
+        assert!(!parsed.wants_host("a.test"));
     }
 
     #[test]

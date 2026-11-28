@@ -180,7 +180,8 @@ impl State {
     }
 
     fn tabs_changed(&mut self) -> Effects {
-        self.rt.profiles().into_iter().flat_map(|profile| self.call(profile, |rt, call| rt.tabs_changed(profile, call))).collect()
+        let listening: Vec<Id> = self.rt.profiles().into_iter().filter(|p| self.rt.wants_tab_events(*p)).collect();
+        listening.into_iter().flat_map(|profile| self.call(profile, |rt, call| rt.tabs_changed(profile, call))).collect()
     }
 
     fn lists(&self) -> Vec<String> {

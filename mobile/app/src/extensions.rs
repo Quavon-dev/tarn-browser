@@ -152,24 +152,29 @@ impl<D: Platform> Shell<D> {
         decision.run
     }
 
-    fn tab_infos(&self) -> Vec<TabInfo> {
+    /// Every persistent tab of the profile, in all its spaces, as the router lists them; the
+    /// tabs of the space on screen show their live address and title.
+    fn tab_infos(&self, profile: Id) -> Vec<TabInfo> {
         if self.model.private() {
             return Vec::new();
         }
-        self.model
-            .tabs
+        let shown: std::collections::HashSet<Id> = self.model.tabs.iter().map(|t| t.id).collect();
+        let spaces = self.core.disk.every_space(profile).unwrap_or_default();
+        spaces
             .iter()
+            .flat_map(|s| self.core.disk.tabs(s.id).unwrap_or_default())
             .map(|t| {
-                let key = self.model.key(t);
-                let url = Url::parse(&self.tab_url(key)).ok();
-                let title = self.pages.get(&key).map_or_else(|| t.title.clone(), |p| p.title.clone());
-                TabInfo { id: key.id as u64, url, title, active: self.model.active == Some(key), current_window: true }
+                let key = TabKey { private: false, id: t.id };
+                let live = shown.contains(&t.id);
+                let url = Url::parse(&if live { self.tab_url(key) } else { t.url.clone() }).ok();
+                let title = self.pages.get(&key).filter(|_| live).map_or_else(|| t.title.clone(), |p| p.title.clone());
+                TabInfo { id: key.id as u64, url, title, active: self.model.active == Some(key), current_window: live }
             })
             .collect()
     }
 
     fn route(&mut self, profile: Id, now: Instant, f: impl FnOnce(&mut runtime::Runtime<PageView>, &Call) -> Effects) -> Vec<Effect> {
-        let tabs = if self.extension_profile() == Some(profile) { self.tab_infos() } else { Vec::new() };
+        let tabs = if self.extension_profile() == Some(profile) { self.tab_infos(profile) } else { Vec::new() };
         let policy = self.policy(profile);
         let outs = f(&mut self.ext.rt, &Call { tabs: &tabs, store: Some(&self.core.disk), policy: &policy, now });
         self.carry(outs, now)
@@ -261,8 +266,8 @@ impl<D: Platform> Shell<D> {
                 }
                 runtime::Effect::OpenOptions { profile, install_id } => {
                     if self.extension_profile() == Some(profile) {
-                        self.open_options(profile, &install_id, now);
-                        self.ext.show_popup = true;
+                        effects.extend(self.open_options(profile, &install_id, now));
+                        self.ext.show_popup = self.popup().is_some();
                     }
                 }
                 runtime::Effect::CloseTab { profile, tab } => {
@@ -307,7 +312,7 @@ impl<D: Platform> Shell<D> {
     /// The user chose an action entry: its popup opens, or its background hears `onClicked`.
     pub fn click_action(&mut self, install_id: &str, now: Instant) -> Vec<Effect> {
         let Some(profile) = self.extension_profile() else { return Vec::new() };
-        let Some(tab) = self.model.active.and_then(|k| self.tab_infos().into_iter().find(|t| t.id == k.id as u64)) else { return Vec::new() };
+        let Some(tab) = self.model.active.and_then(|k| self.tab_infos(profile).into_iter().find(|t| t.id == k.id as u64)) else { return Vec::new() };
         let mut effects = self.route(profile, now, |rt, call| rt.clicked(profile, install_id, &tab, call));
         if self.popup().is_none()
             && let Some(page) = self.page(profile, install_id, PageKind::Popup)
@@ -318,14 +323,15 @@ impl<D: Platform> Shell<D> {
         effects
     }
 
-    /// Opens the install's options page in the popup's place, unless a popup is open.
+    /// Opens the install's options page in the popup's place; a popup or options page already
+    /// on screen closes first.
     pub fn open_options(&mut self, profile: Id, install_id: &str, now: Instant) -> Vec<Effect> {
-        if self.popup().is_none()
-            && let Some(page) = self.page(profile, install_id, PageKind::Options)
-        {
+        let mut effects = self.close_popup();
+        if let Some(page) = self.page(profile, install_id, PageKind::Options) {
             self.ext.rt.page_opened(profile, install_id, PageKind::Options, page, now);
         }
-        std::mem::take(&mut self.ext.queued)
+        effects.extend(std::mem::take(&mut self.ext.queued));
+        effects
     }
 
     /// The action popup or options page on screen.
@@ -383,7 +389,7 @@ impl<D: Platform> Shell<D> {
 
     /// The pages of the installs on screen hear the tab changes since the last call.
     fn extension_tabs_changed(&mut self, now: Instant) -> Vec<Effect> {
-        let Some(profile) = self.extension_profile() else { return Vec::new() };
+        let Some(profile) = self.extension_profile().filter(|p| self.ext.rt.wants_tab_events(*p)) else { return Vec::new() };
         self.route(profile, now, |rt, call| rt.tabs_changed(profile, call))
     }
 
@@ -399,7 +405,8 @@ impl<D: Platform> Shell<D> {
                 self.push_rules(profile, Instant::now());
             }
         }
-        let effects = self.carry(outs, Instant::now());
+        let mut effects = self.carry(outs, Instant::now());
+        effects.extend(self.extension_tabs_changed(Instant::now()));
         self.ext.queued.extend(effects);
     }
 

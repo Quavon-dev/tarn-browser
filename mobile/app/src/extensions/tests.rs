@@ -329,8 +329,7 @@ fn a_tab_event_reaches_the_background() {
     let mut s = setup();
     let now = Instant::now();
     running_background(&mut s, now);
-    let title = background_events(&s.shell.extensions_tick(now));
-    assert_eq!((title[0]["event"].as_str(), title[0]["args"][1].clone()), (Some("tabs.onUpdated"), json!({"title": "Cart"})));
+    assert!(background_events(&s.shell.extensions_tick(now)).is_empty(), "the first look only records the tabs");
     assert!(background_events(&s.shell.extensions_tick(now)).is_empty(), "nothing changed since");
     s.shell.new_tab(Some("https://shop.test/new"));
     let events = background_events(&s.shell.extensions_tick(now));
@@ -399,4 +398,26 @@ fn the_options_page_opens_in_the_popup_s_place_from_the_list_or_a_page() {
     let open = json!({"world": world().name(), "json": json!({"id": 9, "call": "runtime.openOptionsPage", "args": []}).to_string()});
     s.shell.page_message(s.profile, ID, PageKind::Background, &open, now);
     assert!(s.shell.ext.show_popup && s.shell.popup().is_some_and(|p| p.kind == PageKind::Options));
+}
+
+#[test]
+fn switching_space_raises_no_tab_events_and_a_popup_makes_way_for_options() {
+    let mut s = setup();
+    let now = Instant::now();
+    running_background(&mut s, now);
+    s.shell.extensions_tick(now);
+    assert!(background_events(&s.shell.extensions_tick(now)).is_empty());
+    s.shell.core.disk.create_space(s.profile, "Two", "").unwrap();
+    s.shell.model.reload_spaces(&s.shell.core);
+    let other = s.shell.model.spaces.iter().position(|sp| sp.space.name == "Two").unwrap();
+    s.shell.switch_space(other);
+    let events = background_events(&s.shell.extensions_tick(now));
+    assert!(events.iter().all(|e| e["event"] != "tabs.onRemoved"), "tabs of the other space are still there: {events:?}");
+
+    s.shell.click_action(ID, now);
+    assert_eq!(s.shell.popup().unwrap().kind, PageKind::Popup);
+    let open = json!({"world": world().name(), "json": json!({"id": 9, "call": "runtime.openOptionsPage", "args": []}).to_string()});
+    s.shell.page_message(s.profile, ID, PageKind::Background, &open, now);
+    assert_eq!(s.shell.popup().map(|p| p.kind), Some(PageKind::Options), "the popup closed and the options page opened");
+    assert!(s.shell.ext.show_popup);
 }

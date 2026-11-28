@@ -71,6 +71,8 @@ pub struct Consent {
     pub optional_apis: Vec<String>,
     pub hosts: Vec<String>,
     pub optional_hosts: Vec<String>,
+    /// Sites a Tarn package lists as optional, which Tarn never grants.
+    pub ungranted: Vec<String>,
     pub active_tab: bool,
     pub unreviewed: bool,
     /// For an update: what changed since the confirmed version.
@@ -101,14 +103,23 @@ impl Candidate {
     fn api_permissions(&self) -> (Vec<String>, Vec<String>) {
         match self {
             Candidate::Classic(e) => e.api_permissions(),
-            Candidate::Tarn(p) => (p.manifest.consent().0, p.manifest.optional.clone()),
+            Candidate::Tarn(p) => (p.manifest.consent().0, Vec::new()),
         }
     }
 
     fn host_patterns(&self) -> (Vec<String>, Vec<String>) {
         match self {
             Candidate::Classic(e) => e.host_patterns(),
-            Candidate::Tarn(p) => (p.manifest.consent().1, Vec::new()),
+            Candidate::Tarn(p) => (p.manifest.consent().1, p.manifest.optional_hosts.clone()),
+        }
+    }
+
+    /// What the row records as confirmed: a Tarn package's optional sites are never granted, so
+    /// they are not part of it.
+    fn confirmed_lines(&self) -> String {
+        match self {
+            Candidate::Classic(e) => confirmed(e),
+            Candidate::Tarn(p) => permission_lines((p.manifest.consent().0, Vec::new()), (p.manifest.consent().1, Vec::new())),
         }
     }
 
@@ -204,6 +215,8 @@ impl Extensions {
                 changes.push("Its \"Allow on every site\" switch turns off, since it asks for more sites.".to_owned());
             }
         }
+        let tarn = matches!(p.extension, Candidate::Tarn(_));
+        let (optional_hosts, ungranted) = if tarn { (Vec::new(), optional_hosts) } else { (optional_hosts, Vec::new()) };
         Some(Consent {
             name: shown(&p.extension.name()),
             version: shown(&p.extension.version()),
@@ -214,6 +227,7 @@ impl Extensions {
             optional_apis,
             hosts,
             optional_hosts,
+            ungranted,
             changes,
         })
     }
@@ -813,7 +827,7 @@ impl Browser {
             discard(Some(why), self, cx);
             return cx.notify();
         }
-        let permissions = permission_lines(extension.api_permissions(), extension.host_patterns());
+        let permissions = extension.confirmed_lines();
         let row = u.row(slot.profile_id, &slot.install_id, extension.name(), extension.version(), permissions);
         let mut ext = self.core.extensions.borrow_mut();
         ext.busy = None;
@@ -1187,13 +1201,15 @@ mod tests {
             "browser_specific_settings": {"tarn": {"runtime": 1}},
             "permissions": ["storage", "activeTab"],
             "host_permissions": ["*://*.example.com/*"],
+            "optional_permissions": ["alarms"], "optional_host_permissions": ["https://*/*"],
         });
         std::fs::write(dir.path().join("manifest.json"), manifest.to_string()).unwrap();
         assert!(browser_core::tarn_ext::uses_tarn_runtime(dir.path(), true));
         let candidate = Candidate::Tarn(Box::new(browser_core::tarn_ext::load(dir.path(), None, "aa", "SEED", &[]).unwrap()));
         assert_eq!((candidate.name(), candidate.version(), candidate.has_active_tab()), ("Helper".to_owned(), "1.2".to_owned(), true));
-        assert_eq!(candidate.api_permissions(), (vec!["storage".to_owned(), "activeTab".to_owned()], Vec::new()));
-        assert_eq!(permission_lines(candidate.api_permissions(), candidate.host_patterns()), "storage\nactiveTab\n*://*.example.com/*");
+        assert_eq!(candidate.api_permissions(), (vec!["storage".to_owned(), "activeTab".to_owned(), "alarms".to_owned()], Vec::new()));
+        assert_eq!(candidate.host_patterns().1, ["https://*/*"], "listed, so the consent can say it is never granted");
+        assert_eq!(candidate.confirmed_lines(), "storage\nactiveTab\nalarms\n*://*.example.com/*", "an optional site is not recorded as confirmed");
     }
 
     #[test]

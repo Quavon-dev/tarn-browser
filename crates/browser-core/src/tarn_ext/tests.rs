@@ -33,7 +33,8 @@ fn package(extra: Value) -> (tempfile::TempDir, Package) {
     if let (Some(m), Some(e)) = (manifest.as_object_mut(), extra.as_object()) {
         m.extend(e.clone());
     }
-    let files: [(&str, &str); 8] = [
+    let files: [(&str, &str); 9] = [
+        ("ui/other.html", "<p>other</p>"),
         ("options.html", "<p>options</p>"),
         ("popup.html", "<p>popup</p>"),
         ("c.js", "window.c = 1;"),
@@ -874,6 +875,23 @@ fn tab_events_show_urls_only_of_granted_tabs() {
 }
 
 #[test]
+fn tab_events_are_wanted_only_while_a_page_is_open_and_start_afresh() {
+    let mut w = world(json!({}));
+    let now = Instant::now();
+    assert!(!w.router.listening());
+    ready_background(&mut w, now);
+    assert!(w.router.listening());
+    let tabs = w.tabs.clone();
+    w.router.tabs_changed(&env_of(&tabs, now));
+    w.router.page_closed(ID, PageKind::Background, &env_of(&tabs, now));
+    assert!(!w.router.listening(), "no page, no listing");
+    ready_background(&mut w, now);
+    let mut after = tabs.clone();
+    after.truncate(1);
+    assert!(w.router.tabs_changed(&env_of(&after, now)).is_empty(), "the first listing after a gap only records");
+}
+
+#[test]
 fn tab_events_skip_lockdown_hosts_and_pages_that_are_not_running() {
     let mut w = world(json!({}));
     let now = Instant::now();
@@ -905,8 +923,11 @@ fn tabs_get_answers_one_tab_as_tabs_query_shows_it() {
 #[test]
 fn tabs_update_remove_and_reload_change_only_tabs_the_install_may_see() {
     let mut w = world(json!({}));
-    let now = Instant::now();
-    let call = |w: &mut World, name: &str, args: Value| w.send(BACKGROUND, json!({"id": 1, "call": name, "args": args}), now);
+    let (now, step) = (Instant::now(), std::cell::Cell::new(0));
+    let call = |w: &mut World, name: &str, args: Value| {
+        step.set(step.get() + 1);
+        w.send(BACKGROUND, json!({"id": 1, "call": name, "args": args}), now + Duration::from_secs(11 * step.get()))
+    };
     let changed = |out: &[Out]| out.iter().filter(|o| matches!(o, Out::UpdateTab { .. } | Out::ReloadTab(_) | Out::CloseTab(_))).count();
     let error = |out: &[Out]| posts(out).last().and_then(|(_, v)| v["error"].as_str().map(str::to_owned));
 
@@ -926,25 +947,42 @@ fn tabs_update_remove_and_reload_change_only_tabs_the_install_may_see() {
     assert_eq!(out[0], Out::CloseTab(1));
     assert_eq!(changed(&out), 1);
     assert_eq!(changed(&call(&mut w, "tabs.remove", json!([(0..17).collect::<Vec<_>>()]))), 0, "at most MAX_CLOSED tabs");
-
     for bad in ["http://192.168.1.1/", "file:///etc/passwd", "javascript:alert(1)", "popup.html"] {
         assert_eq!(changed(&call(&mut w, "tabs.update", json!([1, {"url": bad}]))), 0, "{bad}");
     }
     assert_eq!(changed(&call(&mut w, "tabs.reload", json!([1]))), 1);
     assert_eq!(changed(&call(&mut w, "tabs.reload", json!([]))), 1, "the active tab");
-    let out = call(&mut w, "tabs.reload", json!([1]));
-    assert_eq!((changed(&out), error(&out).as_deref()), (0, Some("tabs.reload: too many tabs opened or navigated.")), "reloads share the navigation rate");
     assert_eq!(changed(&w.send(CONTENT, json!({"id": 1, "call": "tabs.remove", "args": [1]}), now)), 0, "pages only");
-    assert_eq!(changed(&call(&mut w, "tabs.update", json!([1, {"url": "https://example.com/"}]))), 0, "update shares the rate too");
-    let later = now + Duration::from_secs(10);
-    let out = w.send(BACKGROUND, json!({"id": 1, "call": "tabs.update", "args": [1, {"url": "https://example.com/"}]}), later);
-    assert_eq!(changed(&out), 1);
 
     let tabs = w.tabs.clone();
-    let locked = Env { locked: &|_| true, tabs: &tabs, access: &granted, store: None, now: later + Duration::from_secs(20) };
+    let locked = Env { locked: &|_| true, tabs: &tabs, access: &granted, store: None, now: now + Duration::from_secs(900) };
     let sender = Sender { install_id: ID.into(), from: BACKGROUND, origin: None };
     let out = w.router.handle(&sender, &json!({"id": 1, "call": "tabs.remove", "args": [1]}).to_string(), &locked);
     assert_eq!(changed(&out), 0, "a Lockdown host is never changed");
+}
+
+#[test]
+fn every_navigation_an_extension_starts_shares_one_rate() {
+    let mut w = world(json!({"options_ui": {"page": "options.html"}}));
+    let now = Instant::now();
+    let try_call = |w: &mut World, name: &str, args: Value, at: Duration| {
+        let out = w.send(BACKGROUND, json!({"id": 1, "call": name, "args": args}), now + at);
+        posts(&out).last().and_then(|(_, v)| v["error"].as_str().map(str::to_owned))
+    };
+    let (none, second) = (Duration::ZERO, Duration::from_secs(1));
+    assert_eq!(try_call(&mut w, "tabs.reload", json!([1]), none), None);
+    assert_eq!(try_call(&mut w, "tabs.update", json!([1, {"active": true}]), none), None, "bringing a tab to the front counts");
+    assert_eq!(try_call(&mut w, "tabs.remove", json!([1]), none), None, "so does closing one");
+    for (name, args) in [
+        ("tabs.reload", json!([1])),
+        ("tabs.update", json!([1, {"active": true}])),
+        ("tabs.remove", json!([1])),
+        ("runtime.openOptionsPage", json!([])),
+        ("tabs.create", json!([{"url": "https://example.com/"}])),
+    ] {
+        assert_eq!(try_call(&mut w, name, args, second).as_deref(), Some(&*format!("{name}: too many tabs opened or navigated.")), "{name}");
+    }
+    assert_eq!(try_call(&mut w, "runtime.openOptionsPage", json!([]), Duration::from_secs(10)), None);
 }
 
 #[test]
@@ -1051,10 +1089,15 @@ fn the_action_can_be_asked_and_given_a_popup_and_an_icon() {
     assert_eq!(w.router.popup(ID), Some("popup.html"));
     assert!(call(&mut w, "action.setPopup", json!([{"popup": "/ui/other.html"}])).0);
     assert_eq!(w.router.popup(ID), Some("ui/other.html"));
+    assert!(call(&mut w, "action.setPopup", json!([{"popup": "ui/other.html?tab=1#top"}])).0, "a query and fragment stay");
+    assert_eq!(w.router.popup(ID), Some("ui/other.html?tab=1#top"));
+    let shown = w.package.target_url("ui/other.html?tab=1#top").unwrap();
+    assert_eq!((shown.path(), shown.query(), shown.fragment()), ("/ui/other.html", Some("tab=1"), Some("top")));
+    assert!(call(&mut w, "action.setPopup", json!([{"popup": "missing.html"}])).1["error"].as_str().unwrap().contains("file of the package"));
     for bad in [json!([{"popup": "../x.html"}]), json!([{"popup": 1}]), json!([{"popup": "a.html", "tabId": 1}])] {
         assert!(call(&mut w, "action.setPopup", bad).1["error"].as_str().unwrap().starts_with("action.setPopup:"));
     }
-    assert_eq!(w.router.popup(ID), Some("ui/other.html"));
+    assert_eq!(w.router.popup(ID), Some("ui/other.html?tab=1#top"));
     call(&mut w, "action.setPopup", json!([{"popup": ""}]));
     assert_eq!(w.router.popup(ID), None);
     let tab = w.tabs[0].clone();
@@ -1067,4 +1110,57 @@ fn the_action_can_be_asked_and_given_a_popup_and_an_icon() {
         assert!(call(&mut w, "action.setIcon", bad).1["error"].as_str().unwrap().starts_with("action.setIcon:"));
     }
     assert_eq!(w.router.action(ID, None).icon.len(), 2, "a refused icon changes nothing");
+}
+
+#[test]
+fn a_tab_that_moves_to_a_granted_site_does_not_hand_over_the_old_sites_title() {
+    let mut w = world(json!({}));
+    let now = Instant::now();
+    let get = |w: &mut World| posts(&w.send(BACKGROUND, json!({"id": 1, "call": "tabs.get", "args": [2]}), now))[0].1["result"].clone();
+    assert_eq!(get(&mut w), json!({"id": 2, "active": false}));
+    w.tabs[1].url = Some(url("https://www.shop.test/pay"));
+    assert_eq!(get(&mut w), json!({"id": 2, "active": false, "url": "https://www.shop.test/pay", "title": ""}), "the title is still the bank's");
+    w.tabs[1].title = "Pay".into();
+    assert_eq!(get(&mut w)["title"], "Pay");
+    w.tabs[1].url = Some(url("https://www.shop.test/cart"));
+    assert_eq!(get(&mut w)["title"], "Pay", "the same site keeps its title");
+}
+
+#[test]
+fn an_active_tab_grant_follows_neither_a_lockdown_host_nor_another_site() {
+    let mut w = world(json!({"permissions": ["storage", "activeTab", "declarativeNetRequest"]}));
+    let now = Instant::now();
+    let bank = w.tabs[1].clone();
+    let tabs = w.tabs.clone();
+    w.router.clicked(ID, &bank, &env_of(&tabs, now));
+    let get = |w: &mut World, locked: bool| {
+        let tabs = w.tabs.clone();
+        let env = Env { locked: &move |_| locked, tabs: &tabs, access: &granted, store: None, now };
+        let sender = Sender { install_id: ID.into(), from: BACKGROUND, origin: None };
+        posts(&w.router.handle(&sender, &json!({"id": 1, "call": "tabs.get", "args": [2]}).to_string(), &env))[0].1["result"].clone()
+    };
+    assert_eq!(get(&mut w, false)["url"], "https://bank.test/");
+    assert!(get(&mut w, true).get("url").is_none(), "a host at Lockdown is not shown");
+    w.tabs[1].url = Some(url("https://bank.test/login"));
+    assert!(get(&mut w, false).get("url").is_some(), "the same host");
+    w.tabs[1].url = Some(url("https://other.test/"));
+    assert!(get(&mut w, false).get("url").is_none(), "another host, before the shell reported the navigation");
+}
+
+#[test]
+fn alarm_names_are_bounded_and_every_open_page_hears_the_alarm() {
+    let mut w = world(json!({"permissions": ["storage", "alarms", "declarativeNetRequest"]}));
+    let now = Instant::now();
+    let long = "n".repeat(1025);
+    let refused = posts(&w.send(BACKGROUND, json!({"id": 1, "call": "alarms.create", "args": [long, {"delayInMinutes": 1}]}), now));
+    assert_eq!(refused[0].1["error"], "alarms.create: the name is longer than 1 KiB.");
+    w.send(BACKGROUND, json!({"id": 1, "call": "alarms.create", "args": ["a", {"delayInMinutes": 1}]}), now);
+    ready_background(&mut w, now);
+    for kind in [PageKind::Popup, PageKind::Options] {
+        w.router.page_opened(ID, kind, now);
+        w.send(From::Page(kind), json!({"id": null, "call": "ready", "args": []}), now);
+    }
+    let tabs = w.tabs.clone();
+    let heard: Vec<Target> = posts(&w.router.fire_alarms(&env_of(&tabs, now + Duration::from_secs(60)))).into_iter().map(|(to, _)| to).collect();
+    assert_eq!(heard, [Target::Page(PageKind::Background), Target::Page(PageKind::Popup), Target::Page(PageKind::Options)]);
 }

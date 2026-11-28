@@ -149,6 +149,19 @@ impl Package {
         self.url(self.manifest.action.as_ref()?.popup.as_deref()?)
     }
 
+    /// The address of a popup target: a package path, then an optional query or fragment.
+    pub fn target_url(&self, target: &str) -> Option<url::Url> {
+        let (path, tail) = target.split_at(target.find(['?', '#']).unwrap_or(target.len()));
+        let mut url = self.url(path)?;
+        let (query, fragment) = match tail.strip_prefix('?') {
+            Some(rest) => rest.split_once('#').map_or((Some(rest), None), |(q, f)| (Some(q), Some(f))),
+            None => (None, tail.strip_prefix('#')),
+        };
+        url.set_query(query);
+        url.set_fragment(fragment);
+        Some(url)
+    }
+
     pub fn options_url(&self) -> Option<url::Url> {
         self.url(self.manifest.options.as_deref()?)
     }
