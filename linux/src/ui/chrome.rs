@@ -55,9 +55,17 @@ fn address(ui: Ui) -> View {
         controls::pressable("Address", move || super::open_palette(ui)).flex_row().flex_1().min_w(px(0.)).h_full().items_center().child(dynamic(move || {
             let host = host();
             if host.is_empty() {
-                return body("Search or type a URL").text_color(Theme::faint()).flex_1().min_w(px(0.)).truncate();
+                return view().flex_1().min_w(px(0.)).child(body("Search or type a URL").text_color(Secure::faint()).truncate());
             }
-            body(host).text_color(if ui.snap.with(|s| s.secure) { Secure::text() } else { Secure::warning() }).flex_1().min_w(px(0.)).truncate()
+            // Clipped from the start, so a host too wide for the pill keeps its registrable domain.
+            view()
+                .flex_row()
+                .flex_1()
+                .min_w(px(0.))
+                .overflow_hidden()
+                .justify_end()
+                .child(body(host).text_color(if ui.snap.with(|s| s.secure) { Secure::text() } else { Secure::warning() }).flex_shrink(0.))
+                .child(view().flex_1())
         }));
     let pill = view()
         .flex_row()
@@ -69,16 +77,16 @@ fn address(ui: Ui) -> View {
         .pl(px(4.))
         .pr(px(4.))
         .rounded(px(PILL / 2.))
-        .bg(Theme::raised)
+        .bg(Secure::chip())
         .border_1()
-        .border_color(move || if ui.editing.get() { Theme::accent_text() } else { Theme::hairline() })
+        .border_color(move || if ui.editing.get() { Theme::accent_text() } else { Secure::hairline() })
         .font_family(SYSTEM_FONT)
         .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
         .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
         .on_context_menu(move |_: &ContextMenuEvent| super::address_menu(ui))
         .child(themed(move || {
             if ui.snap.with(|s| s.host.is_empty()) {
-                view().w(px(28.)).items_center().text_color(Theme::muted()).child(icons::icon(icons::SEARCH, 16.)).into_element()
+                view().w(px(28.)).items_center().text_color(Secure::muted()).child(icons::icon(icons::SEARCH, 16.)).into_element()
             } else {
                 super::shield_chip(ui).rounded_full().into_element()
             }

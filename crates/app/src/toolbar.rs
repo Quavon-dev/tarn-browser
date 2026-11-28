@@ -165,20 +165,23 @@ pub(crate) fn sidebar_address(b: &Browser, cx: &mut Context<Browser>) -> Div {
         .items_center()
         .gap_2()
         .rounded(px(PILL / 2.))
-        .bg(Theme::raised())
+        .bg(Secure::chip())
         .border_1()
-        .border_color(Theme::hairline())
+        .border_color(Secure::hairline())
         .whitespace_nowrap()
         .cursor_pointer()
-        .hover(|s| s.bg(Theme::hover()))
-        .active(|s| s.bg(Theme::pressed()))
+        .hover(|s| s.bg(Secure::hover()))
+        .active(|s| s.bg(Secure::pressed()))
         .on_click(cx.listener(|b, _, window, cx| open_address(b, window, cx)))
         .on_mouse_down(MouseButton::Right, cx.listener(|b, _, w, cx| b.address_menu(w, cx)))
         .relative()
         .child(measure(b.address.field.clone()))
         // Round, to sit inside the round field.
-        .map(|d| if site.controls { d.child(shield_button(b, &site, cx).rounded_full()) } else { d.child(icon(Icon::Search, 16., Theme::muted())) })
-        .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().text_color(color).child(text))
+        .map(|d| if site.controls { d.child(shield_button(b, &site, cx).rounded_full()) } else { d.child(icon(Icon::Search, 16., Secure::muted())) })
+        // Row-reversed, so a host too wide for the pill loses its start, not its registrable domain.
+        .child(
+            div().flex_1().min_w_0().overflow_hidden().flex().flex_row_reverse().child(div().flex_1()).child(div().flex_none().text_color(color).child(text)),
+        )
         .children(reader_button(b, cx))
         .children(mute_button(b, cx))
         .children(engine_badge(b, cx))
@@ -600,7 +603,7 @@ mod tests {
     fn security_ui_uses_no_themable_colour() {
         let allowed = ["radius_", "elevation(", "warning(", "danger(", "success(", "on_accent("];
         let sources = [
-            (include_str!("toolbar.rs"), ["fn address_text(", "fn shield_button(", "fn origin_chip("].as_slice()),
+            (include_str!("toolbar.rs"), ["fn address_text(", "fn shield_button(", "fn origin_chip(", "fn sidebar_address("].as_slice()),
             (include_str!("content.rs"), ["fn floating(", "fn banner(", "fn prompt_card(", "fn start_shield("].as_slice()),
             (include_str!("blocking.rs"), ["pub fn render_blocked(", "pub fn render_cert_error(", "fn cert_viewer("].as_slice()),
             (include_str!("link_peek.rs"), ["fn peek_origin("].as_slice()),
