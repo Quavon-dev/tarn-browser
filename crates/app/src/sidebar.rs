@@ -1,10 +1,12 @@
-use std::collections::HashSet;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, AppContext, Background, Bounds, ClickEvent, Context, Div, DragMoveEvent, Empty, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
-    MouseButton, MouseMoveEvent, ParentElement, Pixels, Point, Render, Rgba, SharedString, Stateful, StatefulInteractiveElement, Styled, StyledImage, Task,
-    Transformation, Window, canvas, div, img, percentage, prelude::FluentBuilder, px, rgb,
+    MouseButton, MouseMoveEvent, ParentElement, Pixels, Point, Render, Rgba, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement, Styled,
+    StyledImage, Task, Transformation, Window, canvas, div, img, percentage, prelude::FluentBuilder, px, rgb,
 };
 use store::{Folder, Group, Id, Tab, TabKind};
 use ui::controls::{button, favicon, field, focus_ring, icon_button, spinner, tooltip};
@@ -54,6 +56,10 @@ pub struct Motion {
     deselected: Vec<(TabKey, Instant)>,
     loading: HashSet<TabKey>,
     load_flips: Vec<(TabKey, Instant)>,
+    /// Each space's list, by index, for where it is scrolled and where its sections were laid out.
+    lists: RefCell<HashMap<usize, ScrollHandle>>,
+    /// The row the arrow or Tab keys last moved the focus from; it and its neighbours stay built.
+    keyboard: Option<TabKey>,
 }
 
 impl Motion {
@@ -88,6 +94,13 @@ impl Motion {
             self.leave(k, Instant::now(), self.grown(k));
         }
         self.rested = self.pointer;
+    }
+
+    fn animating(&self, key: TabKey) -> bool {
+        self.entering.iter().any(|(id, _)| *id == key.id)
+            || self.deselected.iter().any(|(k, _)| *k == key)
+            || self.load_flips.iter().any(|(k, _)| *k == key)
+            || self.grown(key) > 0.
     }
 
     pub(crate) fn near_rest(&self, at: Point<Pixels>) -> bool {
@@ -506,12 +519,14 @@ fn content(b: &mut Browser, inset: f32, cx: &mut Context<Browser>) -> Div {
 
 /// Keyed by the space, so the two lists of a slide keep apart their scroll and row animations.
 fn list(b: &Browser, cx: &mut Context<Browser>) -> Stateful<Div> {
+    let scroll = b.motion.lists.borrow_mut().entry(b.model.space_ix).or_default().clone();
     let mut list = div().id(("space-list", b.model.space_ix));
     // GPUI scrolls a vertical list by a purely horizontal delta, which would scroll it during swipes.
     list.style().restrict_scroll_to_axis = Some(true);
     list.absolute()
         .size_full()
         .overflow_y_scroll()
+        .track_scroll(&scroll)
         .on_scroll_wheel(cx.listener(|b, _, _, _| b.motion.forget_pointer()))
         .on_mouse_move(cx.listener(|b, e: &MouseMoveEvent, _, _| {
             b.motion.pointer = Some(e.position);
@@ -528,7 +543,7 @@ fn list(b: &Browser, cx: &mut Context<Browser>) -> Stateful<Div> {
         .child(tiles(b, cx))
         .child(pinned(b, cx))
         .child(div().mx_2().my_1p5().h(px(1.)).bg(Theme::hairline()))
-        .child(ephemeral(b, cx))
+        .child(ephemeral(b, &scroll, cx))
 }
 
 fn title(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
@@ -706,7 +721,14 @@ fn tab_row(b: &Browser, t: &Tab, indent: f32, cx: &mut Context<Browser>) -> AnyE
     let engine = b.tab_web_engine(key);
     let burner = b.model.burner_shown();
     let edge = |color| div().absolute().left_0().top(px(9.)).bottom(px(9.)).w(px(3.)).rounded_full().bg(color);
-    let row = keyboard_row(div().id(("tab", t.id as u64)), move |b, w, cx| b.tab_menu(key, w, cx), cx)
+    // Registered before `keyboard_row`'s handler, which stops the key once it moved the focus.
+    let moves_focus = cx.listener(move |b, e: &KeyDownEvent, _, cx| {
+        if matches!(e.keystroke.key.as_str(), "up" | "down" | "tab") && b.motion.keyboard != Some(key) {
+            b.motion.keyboard = Some(key);
+            cx.notify();
+        }
+    });
+    let row = keyboard_row(div().id(("tab", t.id as u64)).on_key_down(moves_focus), move |b, w, cx| b.tab_menu(key, w, cx), cx)
         .group("tab")
         .relative()
         .h(px(Theme::tab_row()))
@@ -924,7 +946,7 @@ fn leaving_row(b: &Browser, t: &Tab) -> AnyElement {
 }
 
 /// The unpinned tabs of a group (or of none), with closing tabs kept in their old place.
-fn rows(b: &Browser, group: Option<Id>, show: impl Fn(&Tab) -> bool, cx: &mut Context<Browser>) -> Vec<AnyElement> {
+fn rows(b: &Browser, group: Option<Id>, show: impl Fn(&Tab) -> bool, near: Option<&dyn Fn(f32) -> Range<f32>>, cx: &mut Context<Browser>) -> Vec<AnyElement> {
     let space = b.model.current_space().map(|s| s.space.id);
     let mut tabs: Vec<(&Tab, bool)> = b
         .model
@@ -941,28 +963,77 @@ fn rows(b: &Browser, group: Option<Id>, show: impl Fn(&Tab) -> bool, cx: &mut Co
         )
         .collect();
     tabs.sort_by_key(|(t, _)| t.position);
-    tab_rows(b, &tabs, 0., cx)
+    tab_rows(b, &tabs, 0., near, cx)
 }
 
-/// One row per tab, a split's panes one below the other at the place of the first of them.
-fn tab_rows(b: &Browser, tabs: &[(&Tab, bool)], indent: f32, cx: &mut Context<Browser>) -> Vec<AnyElement> {
+/// One row per tab, a split's panes one below the other at the place of the first of them. With
+/// `near`, which gives the part of the rows worth building from their whole height, the rows
+/// outside it are left out for spacers of their height, except the first and last, the active,
+/// animating, renamed and dragged ones and the keyboard's, so focus and drops still reach them.
+fn tab_rows(b: &Browser, tabs: &[(&Tab, bool)], indent: f32, near: Option<&dyn Fn(f32) -> Range<f32>>, cx: &mut Context<Browser>) -> Vec<AnyElement> {
     let keys: Vec<TabKey> = tabs.iter().filter(|(_, leaving)| !leaving).map(|(t, _)| b.model.key(t)).collect();
-    tabs.iter()
-        .filter_map(|&(t, leaving)| {
-            if leaving {
-                return Some(leaving_row(b, t));
-            }
-            Some(match b.splits.entry(b.model.key(t), &keys)?.as_slice() {
-                [_] => tab_row(b, t, indent, cx),
-                panes => div()
+    let entries: Vec<(&Tab, Option<Vec<TabKey>>)> =
+        tabs.iter().filter_map(|&(t, leaving)| if leaving { Some((t, None)) } else { Some((t, Some(b.splits.entry(b.model.key(t), &keys)?))) }).collect();
+    let gap = Theme::row_gap();
+    let heights: Vec<f32> = entries.iter().map(|(_, panes)| panes.as_ref().map_or(1, Vec::len) as f32 * (Theme::tab_row() + gap) - gap).collect();
+    let whole = heights.iter().map(|h| h + gap).sum::<f32>() - gap;
+    let near = near.map_or(f32::NEG_INFINITY..f32::INFINITY, |near| near(whole));
+    let focused = b.motion.keyboard.and_then(|k| entries.iter().position(|(_, panes)| panes.as_ref().is_some_and(|p| p.contains(&k))));
+    let keep = |ix: usize| {
+        let (_, panes) = &entries[ix];
+        ix == 0
+            || ix + 1 == entries.len()
+            || focused.is_some_and(|f| f.abs_diff(ix) <= 1)
+            || panes.as_ref().is_none_or(|panes| {
+                panes
+                    .iter()
+                    .any(|&k| b.model.active == Some(k) || b.tab_drag == Some(k) || b.motion.animating(k) || b.rename_input(RenameTarget::Tab(k.id)).is_some())
+            })
+    };
+    spans(&heights, gap, near, keep)
+        .into_iter()
+        .map(|span| match span {
+            Span::Gap(height) => div().h(px(height)).flex_none().into_any_element(),
+            Span::Row(ix) => match &entries[ix] {
+                (t, None) => leaving_row(b, t),
+                (t, Some(panes)) if panes.len() == 1 => tab_row(b, t, indent, cx),
+                (_, Some(panes)) => div()
                     .flex()
                     .flex_col()
-                    .gap(px(Theme::row_gap()))
+                    .gap(px(gap))
                     .children(panes.iter().filter_map(|k| b.model.tab(*k)).map(|t| tab_row(b, t, indent, cx)))
                     .into_any_element(),
-            })
+            },
         })
         .collect()
+}
+
+/// Before the list's first layout, how far down from the top of the rows they are built.
+const NEAR_FIRST_LAYOUT: f32 = 4000.;
+
+#[derive(Debug, PartialEq)]
+enum Span {
+    Row(usize),
+    Gap(f32),
+}
+
+/// Which of the rows `heights` tall and `gap` apart to build: those that reach into `near`,
+/// measured from the first row's top, and those `keep` asks for. Each run of the others is one
+/// gap as tall as they are together, so the list keeps its height.
+fn spans(heights: &[f32], gap: f32, near: Range<f32>, keep: impl Fn(usize) -> bool) -> Vec<Span> {
+    let mut out = Vec::new();
+    let mut y = 0.;
+    for (ix, &height) in heights.iter().enumerate() {
+        if y + height > near.start && y < near.end || keep(ix) {
+            out.push(Span::Row(ix));
+        } else if let Some(Span::Gap(run)) = out.last_mut() {
+            *run += gap + height;
+        } else {
+            out.push(Span::Gap(height));
+        }
+        y += height + gap;
+    }
+    out
 }
 
 fn pinned(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
@@ -993,7 +1064,7 @@ fn pinned(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
             )
         });
     let loose: Vec<(&Tab, bool)> = b.model.tabs.iter().filter(|t| t.kind == TabKind::Pinned && t.folder_id.is_none()).map(|t| (t, false)).collect();
-    col = col.children(tab_rows(b, &loose, 0., cx));
+    col = col.children(tab_rows(b, &loose, 0., None, cx));
     let folders: Vec<AnyElement> = b.model.folders.iter().filter(|f| f.parent_id.is_none()).map(|f| folder(b, f, 0, cx)).collect();
     col.drag_over::<DraggedFolder>(|s, _, _, _| s.bg(Theme::accent_soft()))
         .on_drop(cx.listener(|b, dragged: &DraggedFolder, _, cx| b.move_folder(dragged.id, None, cx)))
@@ -1041,20 +1112,40 @@ fn folder(b: &Browser, f: &Folder, depth: usize, cx: &mut Context<Browser>) -> A
         return col.children(active.map(|t| tab_row(b, t, indent + 16., cx)).collect::<Vec<_>>()).into_any_element();
     }
     let tabs: Vec<(&Tab, bool)> = b.model.tabs.iter().filter(|t| t.kind == TabKind::Pinned && t.folder_id == Some(id)).map(|t| (t, false)).collect();
-    let tabs = tab_rows(b, &tabs, indent + 16., cx);
+    let tabs = tab_rows(b, &tabs, indent + 16., None, cx);
     let subfolders: Vec<AnyElement> = b.model.folders.iter().filter(|c| c.parent_id == Some(id)).map(|c| folder(b, c, depth + 1, cx)).collect();
     let col = col.children(tabs).children(subfolders);
     if depth == 0 { col.my_1().p(px(INNER_PAD)).rounded(px(Theme::radius_tile())).bg(Theme::group()) } else { col }.into_any_element()
 }
 
-fn ephemeral(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
+/// Where `scroll`'s list and its last section were laid out.
+fn laid_out(scroll: &ScrollHandle) -> (Bounds<Pixels>, Option<Bounds<Pixels>>) {
+    (scroll.bounds(), scroll.children_count().checked_sub(1).and_then(|ix| scroll.bounds_for_item(ix)))
+}
+
+/// The last section of `scroll`'s list. Its loose rows are built only near the part of the list on
+/// screen, placed from where the list and section were in the last layout; before one, the rows
+/// near the list's top are built. A layout that moved them renders again, so no blank shows.
+fn ephemeral(b: &Browser, scroll: &ScrollHandle, cx: &mut Context<Browser>) -> impl IntoElement {
+    let pad = Theme::tab_row() * 2.;
+    let seen = laid_out(scroll);
+    let (list, section) = seen;
+    let top = f32::from(-scroll.offset().y);
+    let height = f32::from(list.size.height);
+    let near = move |rows: f32| match section {
+        Some(section) => {
+            let first = f32::from(section.bottom() - list.top()) - pad - rows;
+            top - height - first..top + 2. * height - first
+        }
+        None => 0.0..NEAR_FIRST_LAYOUT,
+    };
     div()
         .id("ephemeral")
         .flex()
         .flex_col()
         .gap(px(Theme::row_gap()))
         .min_h(px(120.))
-        .pb(px(Theme::tab_row() * 2.))
+        .pb(px(pad))
         .rounded(px(Theme::radius_row()))
         .drag_over::<DraggedTab>(|s, _, _, _| s.bg(Theme::accent_soft()))
         .on_drop(cx.listener(tab_drop(TabKind::Ephemeral, None, None, None)))
@@ -1090,7 +1181,19 @@ fn ephemeral(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
                 .on_click(cx.listener(|b, _, window, cx| b.new_tab_page(window, cx))),
         )
         .children(b.model.groups.iter().enumerate().map(|(ix, g)| group_card(b, ix, g, cx)).collect::<Vec<_>>())
-        .children(rows(b, None, |_| true, cx))
+        .children(rows(b, None, |_| true, Some(&near), cx))
+        .child({
+            let (this, scroll) = (cx.entity().downgrade(), scroll.clone());
+            canvas(
+                move |_, window, cx| {
+                    if laid_out(&scroll) != seen {
+                        window.defer(cx, move |_, cx| drop(this.update(cx, |_, cx| cx.notify())));
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+        })
 }
 
 /// A group's or folder's chosen icon, drawn `size` and `color` when it is a symbol; `None` for none.
@@ -1207,7 +1310,7 @@ fn group_card(b: &Browser, ix: usize, g: &Group, cx: &mut Context<Browser>) -> A
     let is_active = |t: &Tab| b.model.active == Some(b.model.key(t));
     let all = b.model.tabs.iter().filter(|t| t.kind == TabKind::Ephemeral && t.group_id == Some(id)).count();
     let active = b.model.tabs.iter().filter(|t| t.group_id == Some(id) && is_active(t)).count();
-    let tabs = rows(b, Some(id), |t| !g.collapsed || toggling || is_active(t), cx);
+    let tabs = rows(b, Some(id), |t| !g.collapsed || toggling || is_active(t), None, cx);
     let (from, to) = if g.collapsed { (inner_height(all), inner_height(active)) } else { (inner_height(active), inner_height(all)) };
     let inner = (!tabs.is_empty()).then(|| {
         let card = div()
@@ -1326,7 +1429,7 @@ fn space_dots(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
 mod tests {
     use std::collections::HashSet;
 
-    use super::{Motion, SIDEBAR_WIDTH, TAB_IN, TAB_OUT, inner_height, mix, tile_grid};
+    use super::{Motion, SIDEBAR_WIDTH, Span, TAB_IN, TAB_OUT, inner_height, mix, spans, tile_grid};
     use crate::browser::TabKey;
     use gpui::{Bounds, Rgba, point, px, size};
     use std::time::{Duration, Instant};
@@ -1391,6 +1494,23 @@ mod tests {
         assert_eq!(tile_grid(SIDEBAR_WIDTH, 9), (4, 53.));
         assert_eq!(tile_grid(420., 9).0, 7, "a wider sidebar fits more in a row");
         assert_eq!(tile_grid(SIDEBAR_WIDTH, 2), (2, 53.), "two tiles share the row and keep their height");
+    }
+
+    #[test]
+    fn rows_away_from_the_view_become_gaps_of_their_height() {
+        let heights = [10., 10., 22., 10., 10., 10.];
+        assert_eq!(spans(&heights, 2., 30.0..40., |_| false), [Span::Gap(22.), Span::Row(2), Span::Gap(34.)], "only the split row reaches in");
+        assert_eq!(
+            spans(&heights, 2., 30.0..40., |ix| ix == 4),
+            [Span::Gap(22.), Span::Row(2), Span::Gap(10.), Span::Row(4), Span::Gap(10.)],
+            "a kept row splits a gap"
+        );
+        assert_eq!(spans(&heights, 2., f32::NEG_INFINITY..f32::INFINITY, |_| false).len(), heights.len());
+        let total = |spans: Vec<Span>| -> f32 {
+            let n = spans.len() as f32;
+            spans.iter().map(|s| if let Span::Gap(h) = s { *h } else { 0. }).sum::<f32>() + (n - 1.) * 2.
+        };
+        assert_eq!(total(spans(&heights, 2., 1000.0..2000., |_| false)), heights.iter().sum::<f32>() + 5. * 2., "a single gap keeps the height");
     }
 
     #[test]
