@@ -1,5 +1,6 @@
 use super::*;
 use crate::data::StoreKey;
+use browser_core::settings::Pressure;
 
 fn browser() -> (tempfile::TempDir, Browser) {
     let dir = tempfile::tempdir().unwrap();
@@ -558,6 +559,22 @@ fn a_playing_tab_stays_awake_beyond_the_live_tab_limit() {
 }
 
 #[test]
+fn critical_memory_sleeps_idle_tabs_at_once_and_power_saving_after_ten_minutes() {
+    use std::time::{Duration, Instant};
+    let (_dir, mut b) = browser();
+    let (idle, _shown) = (b.new_tab("https://idle.test/").unwrap(), b.new_tab("https://shown.test/").unwrap());
+    let live = |b: &Browser, key| b.model.lifecycle.live().any(|k| k == key);
+    b.sleep_idle_tabs(Instant::now() + Duration::from_secs(9 * 60), Pressure::Normal, true);
+    assert!(live(&b, idle));
+    b.sleep_idle_tabs(Instant::now() + Duration::from_secs(11 * 60), Pressure::Normal, true);
+    assert!(!live(&b, idle));
+    b.activate(idle);
+    b.new_tab("https://other.test/");
+    b.sleep_idle_tabs(Instant::now(), Pressure::Critical, false);
+    assert!(!live(&b, idle), "a tab used a moment ago sleeps when memory is critical");
+}
+
+#[test]
 fn idle_background_tabs_sleep_after_half_an_hour_or_five_minutes_when_memory_is_short() {
     use std::time::{Duration, Instant};
     let (_dir, mut b) = browser();
@@ -569,16 +586,16 @@ fn idle_background_tabs_sleep_after_half_an_hour_or_five_minutes_when_memory_is_
     let shown = b.new_tab("https://shown.test/").unwrap();
     let start = Instant::now();
     let live = |b: &Browser, key| b.model.lifecycle.live().any(|k| k == key);
-    b.sleep_idle_tabs(start + Duration::from_secs(6 * 60), false);
+    b.sleep_idle_tabs(start + Duration::from_secs(6 * 60), Pressure::Normal, false);
     assert!(live(&b, idle), "five minutes are not enough while memory is plentiful");
-    b.sleep_idle_tabs(start + Duration::from_secs(6 * 60), true);
+    b.sleep_idle_tabs(start + Duration::from_secs(6 * 60), Pressure::Warning, false);
     assert!(!live(&b, idle) && b.pages[&idle].load.is_none());
     assert!(live(&b, pinned) && live(&b, playing) && live(&b, shown), "pinned, playing and shown tabs stay awake");
     b.activate(idle);
     b.activate(shown);
-    b.sleep_idle_tabs(Instant::now() + Duration::from_secs(29 * 60), false);
+    b.sleep_idle_tabs(Instant::now() + Duration::from_secs(29 * 60), Pressure::Normal, false);
     assert!(live(&b, idle));
-    b.sleep_idle_tabs(Instant::now() + Duration::from_secs(31 * 60), false);
+    b.sleep_idle_tabs(Instant::now() + Duration::from_secs(31 * 60), Pressure::Normal, false);
     assert!(!live(&b, idle) && live(&b, shown));
 }
 
@@ -590,11 +607,11 @@ fn a_tab_whose_view_went_with_its_space_is_no_longer_playing_nor_overdue() {
     b.on_event(first, "playing", &json!({ "playing": true }));
     let later = b.new_tab("https://later.test/").unwrap();
     b.save_space(&b.new_space_draft());
-    b.sleep_idle_tabs(Instant::now() + Duration::from_secs(40 * 60), false);
+    b.sleep_idle_tabs(Instant::now() + Duration::from_secs(40 * 60), Pressure::Normal, false);
     assert!(!b.playing.contains(&first), "its view is gone, so it no longer plays");
     b.switch_space_by_user(0);
     b.activate(later);
-    b.sleep_idle_tabs(Instant::now() + Duration::from_secs(41 * 60), false);
+    b.sleep_idle_tabs(Instant::now() + Duration::from_secs(41 * 60), Pressure::Normal, false);
     assert!(b.model.lifecycle.live().any(|k| k == first), "the idle time starts again when its space is shown");
 }
 

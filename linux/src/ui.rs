@@ -22,6 +22,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use browser_core::settings::Pressure;
 use browser_core::tabs::TabKey;
 use futures_util::StreamExt;
 use nsh_base::input;
@@ -3171,13 +3172,17 @@ fn browser_window(ui: Ui) -> AnyElement {
         let active = untracked(lifecycle) == nsh_core::platform::Lifecycle::Active;
         act_quietly(ui, |b| {
             b.schedule_tick();
-            b.idle_tick(windows);
+            b.idle_tick(windows, Pressure::Normal);
         });
         let live = read(ui, |b| b.model.lifecycle.live().count()).unwrap_or(0);
         if engine::lifecycle::release_memory(live < live_before.replace(live), WAS_ACTIVE.replace(active), active) {
             engine::trim::release_free();
         }
     }));
+    crate::memory::on_critical(move || {
+        let windows = WINDOWS.with_borrow(|windows| windows.len());
+        act_quietly(ui, |b| b.idle_tick(windows, Pressure::Critical));
+    });
     drop(set_interval(engine::lifecycle::PING_EVERY, move || ping(ui)));
     drop(set_interval(SAMPLE_TICK, move || {
         if ui.speaking.get_untracked() && !crate::speech::speaking() {

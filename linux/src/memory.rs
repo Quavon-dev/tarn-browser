@@ -3,9 +3,10 @@ use std::hash::Hash;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use browser_core::settings;
+use browser_core::settings::{self, Pressure};
 use browser_core::tabs::TabKey;
 use store::TabKind;
+use webkit6::gio::{self, prelude::*};
 
 use crate::browser::Browser;
 
@@ -14,6 +15,8 @@ const MB: f64 = (1u64 << 20) as f64;
 const TICK_NS: u64 = 10_000_000;
 const WEB_PROCESS: &str = "WebKitWebProces";
 const HEAVY_TABS: usize = 3;
+const WARNING_SHARE: u64 = 10;
+const CRITICAL_SHARE: u64 = 20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Usage {
@@ -116,9 +119,32 @@ pub fn usage(root: &Path, pid: i32, ancestor: i32) -> Option<Usage> {
     None
 }
 
-pub fn pressure(meminfo: &str) -> bool {
+pub fn pressure(meminfo: &str) -> Pressure {
     let field = |name: &str| meminfo.lines().find_map(|l| l.strip_prefix(name)?.split_whitespace().next()?.parse::<u64>().ok());
-    field("MemAvailable:").zip(field("MemTotal:")).is_some_and(|(available, total)| available * 10 < total)
+    match field("MemAvailable:").zip(field("MemTotal:")) {
+        Some((available, total)) if available * CRITICAL_SHARE < total => Pressure::Critical,
+        Some((available, total)) if available * WARNING_SHARE < total => Pressure::Warning,
+        _ => Pressure::Normal,
+    }
+}
+
+pub fn warning_level(level: gio::MemoryMonitorWarningLevel) -> Pressure {
+    match level {
+        gio::MemoryMonitorWarningLevel::Critical => Pressure::Critical,
+        _ => Pressure::Warning,
+    }
+}
+
+pub fn on_critical(act: impl Fn() + 'static) {
+    gio::MemoryMonitor::dup_default().connect_low_memory_warning(move |_, level| {
+        if warning_level(level) == Pressure::Critical {
+            act();
+        }
+    });
+}
+
+fn saving_power() -> bool {
+    gio::PowerProfileMonitor::get_default().is_power_saver_enabled()
 }
 
 fn parent_and_name(stat: &str) -> Option<(i32, &str)> {
@@ -200,10 +226,10 @@ impl Browser {
         self.playing.retain(|k| shown.contains(k));
     }
 
-    pub fn idle_tick(&mut self, windows: usize) {
-        let short = std::fs::read_to_string("/proc/meminfo").is_ok_and(|m| pressure(&m));
+    pub fn idle_tick(&mut self, windows: usize, reported: Pressure) {
+        let measured = std::fs::read_to_string("/proc/meminfo").map_or(Pressure::Normal, |m| pressure(&m));
         let now = Instant::now();
-        self.sleep_idle_tabs(now, short);
+        self.sleep_idle_tabs(now, measured.max(reported), saving_power());
         if settings::sleep_after(&self.core.disk).is_some() {
             self.sleep_over_budget(now, engine::lifecycle::BACKGROUND_BUDGET / windows.max(1) as u64);
         }
@@ -251,12 +277,11 @@ impl Browser {
             let now = Instant::now();
             self.used.values_mut().for_each(|used| *used = now);
         }
-        self.idle_tick(windows);
+        self.idle_tick(windows, Pressure::Normal);
     }
 
-    pub fn sleep_idle_tabs(&mut self, now: Instant, pressure: bool) {
-        let max_idle =
-            settings::max_idle(settings::sleep_after(&self.core.disk), if pressure { settings::Pressure::Warning } else { settings::Pressure::Normal }, false);
+    pub fn sleep_idle_tabs(&mut self, now: Instant, pressure: Pressure, saving_power: bool) {
+        let max_idle = settings::max_idle(settings::sleep_after(&self.core.disk), pressure, saving_power);
         self.forget_silent_views();
         let live: Vec<TabKey> = self.model.lifecycle.live().collect();
         for key in live {
@@ -337,9 +362,19 @@ mod tests {
     }
 
     #[test]
-    fn memory_is_short_below_a_tenth_available() {
-        assert!(pressure("MemTotal:       16000000 kB\nMemFree: 1 kB\nMemAvailable:    1500000 kB\n"));
-        assert!(!pressure("MemTotal:       16000000 kB\nMemAvailable:    1700000 kB\n"));
-        assert!(!pressure("MemTotal: 16000000 kB\n"), "an old kernel without MemAvailable");
+    fn memory_is_short_below_a_tenth_available_and_critical_below_a_twentieth() {
+        let meminfo = |available: u64| format!("MemTotal:       16000000 kB\nMemFree: 1 kB\nMemAvailable:    {available} kB\n");
+        assert_eq!(pressure(&meminfo(1_700_000)), Pressure::Normal);
+        assert_eq!(pressure(&meminfo(1_500_000)), Pressure::Warning);
+        assert_eq!(pressure(&meminfo(700_000)), Pressure::Critical);
+        assert_eq!(pressure("MemTotal: 16000000 kB\n"), Pressure::Normal, "an old kernel without MemAvailable");
+    }
+
+    #[test]
+    fn the_system_monitor_levels_map_to_pressure() {
+        use gio::MemoryMonitorWarningLevel as Level;
+        assert_eq!(warning_level(Level::Low), Pressure::Warning);
+        assert_eq!(warning_level(Level::Medium), Pressure::Warning);
+        assert_eq!(warning_level(Level::Critical), Pressure::Critical);
     }
 }

@@ -1,6 +1,7 @@
 use super::*;
 use crate::browser::pages::HISTORY_TEXT;
 use crate::browser::spaces::SpaceCommand;
+use browser_core::settings::Pressure;
 use browser_core::space_card::SpaceDraft;
 
 fn browser() -> (tempfile::TempDir, Browser) {
@@ -738,14 +739,14 @@ fn the_tab_choices_set_the_live_limit_and_the_sleep_time() {
     assert!(live(&b, tabs[0]), "a playing tab stays awake");
     assert!(tabs[2..].iter().all(|k| live(&b, *k)));
     assert!(!b.set_sleep_after(0));
-    b.sleep_idle_tabs(Instant::now() + Duration::from_secs(3 * 3_600), true);
+    b.sleep_idle_tabs(Instant::now() + Duration::from_secs(3 * 3_600), Pressure::Warning, false);
     assert!(live(&b, tabs[2]), "Never keeps idle tabs awake, short of memory too");
     assert!(!b.set_sleep_after(9), "an unknown choice is ignored");
     assert!(b.set_sleep_after(1), "turning sleep on after Never counts idle times afresh");
     b.apply_tab_choices(true, 1);
-    b.sleep_idle_tabs(Instant::now() + Duration::from_secs(9 * 60), false);
+    b.sleep_idle_tabs(Instant::now() + Duration::from_secs(9 * 60), Pressure::Normal, false);
     assert!(live(&b, tabs[2]));
-    b.sleep_idle_tabs(Instant::now() + Duration::from_secs(11 * 60), false);
+    b.sleep_idle_tabs(Instant::now() + Duration::from_secs(11 * 60), Pressure::Normal, false);
     assert!(!live(&b, tabs[2]) && live(&b, tabs[4]), "after ten minutes, not the shown tab");
 }
 
@@ -799,10 +800,10 @@ fn sleep_after_never_turns_the_memory_budget_off() {
     b.used.insert(heavy, Instant::now() - Duration::from_secs(11 * 60));
     let live = |b: &Browser| b.model.lifecycle.live().any(|k| k == heavy);
     b.set_sleep_after(0);
-    b.idle_tick(1);
+    b.idle_tick(1, Pressure::Normal);
     assert!(live(&b), "Never keeps the budget from sleeping tabs");
     b.set_sleep_after(2);
-    b.idle_tick(1);
+    b.idle_tick(1, Pressure::Normal);
     assert!(!live(&b), "with a sleep time the budget applies");
 }
 
