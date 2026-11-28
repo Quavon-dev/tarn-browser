@@ -5,6 +5,7 @@ use gpui::{
 };
 use ui::controls::button;
 use ui::icon::{Icon, icon};
+use ui::motion::hover_fill;
 use ui::theme::{TEXT_SMALL, Theme};
 use url::Url;
 
@@ -79,7 +80,10 @@ pub fn render_json(key: TabKey, page: &JsonPage, cx: &mut Context<Browser>) -> A
                     .whitespace_nowrap()
                     .overflow_hidden()
                     .when(expandable, |d| {
-                        d.cursor_pointer().hover(|s| s.bg(Theme::hover())).on_click(cx.listener(move |b, _, _, cx| b.toggle_json_node(key, path.clone(), cx)))
+                        d.cursor_pointer()
+                            .relative()
+                            .child(hover_fill(Theme::radius_row()))
+                            .on_click(cx.listener(move |b, _, _, cx| b.toggle_json_node(key, path.clone(), cx)))
                     })
                     .child(
                         div()

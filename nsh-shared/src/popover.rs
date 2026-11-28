@@ -1,3 +1,4 @@
+use crate::motion::Smooth;
 use nsh_base::{ButtonElement, button};
 use nsh_core::prelude::*;
 
@@ -92,6 +93,7 @@ pub fn row(height: f32, glyph: Option<&'static str>, name: &str, keys: Option<St
         .mx(px(PAD))
         .px_2()
         .rounded(px(Theme::radius_row()))
+        .smooth()
         .hover(|s| s.bg(Theme::hover()))
         .active(|s| s.bg(Theme::pressed()))
         .children(glyph.map(|g| view().text_color(Theme::muted).child(icons::icon(g, GLYPH))))

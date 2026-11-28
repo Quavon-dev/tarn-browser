@@ -1,0 +1,130 @@
+//! Motion shared by every shell: how long a change of state takes, the curves it follows, and
+//! `Tween`, which carries a change on from where it is when the next one arrives.
+
+use std::time::{Duration, Instant};
+
+/// A colour or opacity change under the pointer: hover, press, focus.
+pub const HOVER_IN: Duration = Duration::from_millis(90);
+pub const HOVER_OUT: Duration = Duration::from_millis(160);
+/// A highlight or knob moving to its new place: the selected tab, a segment, a switch.
+pub const SLIDE_TO: Duration = Duration::from_millis(200);
+/// Something opening or closing in place: a folder, a group, a panel.
+pub const GROW: Duration = Duration::from_millis(240);
+
+/// A critically damped spring, rescaled so it ends exactly at 1.
+pub fn spring(t: f32) -> f32 {
+    let curve = |t: f32| 1. - (1. + 9. * t) * (-9. * t).exp();
+    (curve(t.clamp(0., 1.)) / curve(1.)).clamp(0., 1.)
+}
+
+/// A spring that overshoots a little before it settles at 1.
+pub fn bounce(t: f32) -> f32 {
+    let (zeta, omega) = (0.62_f32, 11.5_f32);
+    let damped = omega * (1. - zeta * zeta).sqrt();
+    let curve = |t: f32| 1. - (-zeta * omega * t).exp() * ((damped * t).cos() + zeta * omega / damped * (damped * t).sin());
+    if t >= 1. { 1. } else { curve(t.max(0.)) / curve(1.) }
+}
+
+/// A value on its way to a target. A new target starts from wherever the value is, so a change
+/// that arrives halfway turns back smoothly instead of jumping.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tween {
+    from: f32,
+    to: f32,
+    start: Instant,
+    duration: Duration,
+}
+
+impl Tween {
+    /// A tween resting at `value`.
+    pub fn at(value: f32, now: Instant) -> Self {
+        Self { from: value, to: value, start: now, duration: Duration::ZERO }
+    }
+
+    pub fn target(&self) -> f32 {
+        self.to
+    }
+
+    fn progress(&self, now: Instant) -> f32 {
+        if self.duration.is_zero() {
+            return 1.;
+        }
+        (now.saturating_duration_since(self.start).as_secs_f32() / self.duration.as_secs_f32()).min(1.)
+    }
+
+    pub fn value(&self, now: Instant) -> f32 {
+        self.from + (self.to - self.from) * spring(self.progress(now))
+    }
+
+    pub fn settled(&self, now: Instant) -> bool {
+        self.progress(now) >= 1.
+    }
+
+    /// Heads for `to` over `duration` from the value at `now`; a zero duration jumps there, as
+    /// reduced motion asks. The same target again changes nothing.
+    pub fn retarget(&mut self, to: f32, duration: Duration, now: Instant) {
+        if to == self.to {
+            if duration.is_zero() {
+                *self = Self::at(to, now);
+            }
+            return;
+        }
+        let from = if duration.is_zero() { to } else { self.value(now) };
+        *self = Self { from, to, start: now, duration };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MS: fn(u64) -> Duration = Duration::from_millis;
+
+    #[test]
+    fn curves_run_from_zero_to_one() {
+        assert_eq!((spring(0.), spring(1.), bounce(0.), bounce(1.)), (0., 1., 0., 1.));
+        let samples: Vec<f32> = (0..=20).map(|i| spring(i as f32 / 20.)).collect();
+        assert!(samples.windows(2).all(|w| w[0] <= w[1]));
+        assert!(spring(0.5) > 0.9, "settles early like an ease-out");
+        assert!((bounce(0.97) - 1.).abs() < 0.01, "settled by the end");
+        let peak = (0..=100).map(|i| bounce(i as f32 / 100.)).fold(0., f32::max);
+        assert!((1.03..1.12).contains(&peak), "{peak}");
+    }
+
+    #[test]
+    fn a_retarget_midway_starts_from_the_current_value() {
+        let t0 = Instant::now();
+        let mut t = Tween::at(0., t0);
+        t.retarget(1., MS(200), t0);
+        let mid = t0 + MS(60);
+        let there = t.value(mid);
+        assert!(there > 0.2 && there < 1.);
+        t.retarget(0., MS(200), mid);
+        assert!((t.value(mid) - there).abs() < 1e-6, "no jump when it turns round");
+        assert!(t.value(mid + MS(30)) < there);
+        assert_eq!(t.value(mid + MS(200)), 0.);
+    }
+
+    #[test]
+    fn a_settled_tween_reports_its_target() {
+        let t0 = Instant::now();
+        let mut t = Tween::at(2., t0);
+        assert!(t.settled(t0));
+        t.retarget(5., MS(100), t0);
+        assert!(!t.settled(t0 + MS(50)));
+        assert!(t.settled(t0 + MS(100)) && t.value(t0 + MS(100)) == 5.);
+        t.retarget(5., MS(100), t0 + MS(300));
+        assert!(t.settled(t0 + MS(300)), "the same target again starts nothing");
+    }
+
+    #[test]
+    fn reduced_motion_jumps_to_the_target() {
+        let t0 = Instant::now();
+        let mut t = Tween::at(0., t0);
+        t.retarget(1., MS(200), t0);
+        t.retarget(1., Duration::ZERO, t0 + MS(10));
+        assert_eq!(t.value(t0 + MS(10)), 1.);
+        t.retarget(0., Duration::ZERO, t0 + MS(10));
+        assert!(t.settled(t0 + MS(10)) && t.value(t0 + MS(10)) == 0.);
+    }
+}

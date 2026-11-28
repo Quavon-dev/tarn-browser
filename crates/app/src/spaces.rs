@@ -4,18 +4,19 @@ use std::time::Instant;
 
 use gpui::{
     AnyElement, App, AppContext, Bounds, Context, Div, Entity, Focusable, InteractiveElement, IntoElement, ParentElement, Render, StatefulInteractiveElement,
-    Styled, Subscription, Task, WeakEntity, Window, actions, canvas, div, point, prelude::FluentBuilder, px, rgb, size,
+    Styled, Subscription, Task, WeakEntity, Window, actions, canvas, div, point, prelude::FluentBuilder, px, size,
 };
 use store::{Id, Profile, Schedule};
-use ui::controls::{button, caption, popup_options};
+use ui::controls::{button, caption, popup_options, swatch, tooltip};
 use ui::icon::{Icon, SPACE_ICONS, icon};
+use ui::motion::hover_fill;
 use ui::motion::{FADE, REOPEN_GUARD, animate, rise_in};
 use ui::text::bounded_title;
 use ui::text_input::{TextInput, TextInputEvent};
 use ui::theme::{PROFILE_COLORS, TEXT_SMALL, TOOLBAR_HEIGHT, Theme};
 
-use browser_core::space_card::SpaceDraft;
 pub use browser_core::space_card::space_name;
+use browser_core::space_card::{SpaceDraft, custom_color};
 
 use crate::browser::Browser;
 use crate::library::SPACE_ROW;
@@ -39,10 +40,24 @@ pub struct SpaceCard {
     private: bool,
     profile: Option<Id>,
     name: Entity<TextInput>,
+    /// An index into `PROFILE_COLORS`, or `CUSTOM` for the colour typed in `custom`.
     color: Option<usize>,
+    custom: Entity<TextInput>,
     icon: usize,
     schedule: Schedule,
-    _subscription: Subscription,
+    _subscriptions: [Subscription; 2],
+}
+
+const CUSTOM: usize = PROFILE_COLORS.len();
+
+impl SpaceCard {
+    fn color(&self, cx: &App) -> String {
+        match self.color {
+            Some(CUSTOM) => custom_color(self.custom.read(cx).text()).unwrap_or_default(),
+            Some(ix) => PROFILE_COLORS[ix].0.to_owned(),
+            None => String::new(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -52,6 +67,7 @@ enum Field {
     ProfileColor,
     Name,
     Color,
+    Custom,
     Icon,
     Days,
     Start,
@@ -103,7 +119,8 @@ impl Browser {
             None => SpaceDraft::new(&self.model.spaces, self.model.current_space(), &self.core.disk.profiles().unwrap_or_default()),
         };
         let SpaceDraft { editing, private, profile, schedule, .. } = draft;
-        let color = PROFILE_COLORS.iter().position(|(n, _)| *n == draft.color);
+        let typed = draft.color.starts_with('#').then(|| custom_color(&draft.color)).flatten();
+        let color = PROFILE_COLORS.iter().position(|(n, _)| *n == draft.color).or(typed.is_some().then_some(CUSTOM));
         let icon = SPACE_ICONS.iter().position(|(n, _)| *n == draft.icon).unwrap_or(0);
         self.start_editor(None, true, window, cx);
         let name = cx.new(|cx| {
@@ -111,14 +128,20 @@ impl Browser {
             input.set_text(draft.name, cx);
             input
         });
-        let subscription = cx.subscribe_in(&name, window, |b, _, event: &TextInputEvent, window, cx| match event {
+        let custom = cx.new(|cx| {
+            let mut input = TextInput::new("#3a7bd5", cx);
+            input.set_text(typed.unwrap_or_default(), cx);
+            input
+        });
+        let events = |b: &mut Browser, _: &Entity<TextInput>, event: &TextInputEvent, window: &mut Window, cx: &mut Context<Browser>| match event {
             TextInputEvent::Submit => b.confirm_space(window, cx),
             TextInputEvent::Cancel => b.dismiss_overlay(window, cx),
             TextInputEvent::MenuClosed => b.space_menu_closed(cx),
             _ => cx.notify(),
-        });
+        };
+        let subscriptions = [cx.subscribe_in(&name, window, events), cx.subscribe_in(&custom, window, events)];
         let Some(editor) = &mut self.profile_editor else { return };
-        editor.space = Some(SpaceCard { editing, private, profile, name: name.clone(), color, icon, schedule, _subscription: subscription });
+        editor.space = Some(SpaceCard { editing, private, profile, name: name.clone(), color, custom, icon, schedule, _subscriptions: subscriptions });
         editor.field = usize::from(editing.is_none());
         self.show_space_popover(window, cx);
         cx.notify();
@@ -239,6 +262,9 @@ impl Browser {
         fields.push(Field::Name);
         if !card.private {
             fields.push(Field::Color);
+            if card.color == Some(CUSTOM) {
+                fields.push(Field::Custom);
+            }
         }
         fields.push(Field::Icon);
         if card.editing.is_some() && !card.private {
@@ -255,7 +281,7 @@ impl Browser {
             private: card.private,
             profile: card.profile,
             name: card.name.read(cx).text().to_owned(),
-            color: card.color.map_or("", |ix| PROFILE_COLORS[ix].0).into(),
+            color: card.color(cx),
             icon: SPACE_ICONS[card.icon].0.into(),
             schedule: card.schedule,
             profile_name: editor.name.read(cx).text().to_owned(),
@@ -264,6 +290,11 @@ impl Browser {
     }
 
     fn space_ready(&self, profiles: &[Profile], cx: &App) -> Option<(SpaceDraft, String, Option<String>)> {
+        // A custom colour that is not yet a hex value keeps the card open rather than saving no colour.
+        let card = self.space_card()?;
+        if card.color == Some(CUSTOM) && custom_color(card.custom.read(cx).text()).is_none() {
+            return None;
+        }
         let draft = self.card_draft(cx)?;
         let (name, profile_name) = draft.ready(&self.model.spaces, profiles)?;
         Some((draft, name, profile_name))
@@ -276,6 +307,8 @@ impl Browser {
         let at = |f: Field| fields.iter().position(|x| *x == f);
         let current = if card.name.focus_handle(cx).is_focused(window) {
             at(Field::Name)
+        } else if card.custom.focus_handle(cx).is_focused(window) {
+            at(Field::Custom)
         } else if editor.name.focus_handle(cx).is_focused(window) {
             at(Field::ProfileName)
         } else {
@@ -284,6 +317,7 @@ impl Browser {
         let next = (current.unwrap_or(0) as isize + step).rem_euclid(fields.len().max(1) as isize) as usize;
         let focus = match fields.get(next) {
             Some(Field::Name) => card.name.focus_handle(cx),
+            Some(Field::Custom) => card.custom.focus_handle(cx),
             Some(Field::ProfileName) => editor.name.focus_handle(cx),
             _ => editor.focus.clone(),
         };
@@ -304,7 +338,7 @@ impl Browser {
                     card.profile = profiles[wrap(ix, profiles.len())];
                 }
                 Some(Field::ProfileColor) => e.color = wrap(e.color, PROFILE_COLORS.len()),
-                Some(Field::Color) => card.color = wrap(card.color.map_or(0, |c| c + 1), PROFILE_COLORS.len() + 1).checked_sub(1),
+                Some(Field::Color) => card.color = wrap(card.color.map_or(0, |c| c + 1), CUSTOM + 2).checked_sub(1),
                 Some(Field::Icon) => card.icon = wrap(card.icon, SPACE_ICONS.len()),
                 Some(Field::Days) => {
                     // A custom set of days steps to the presets next to "none" rather than jumping to it.
@@ -371,7 +405,7 @@ impl SpacePopover {
             let menu = this.browser.upgrade().is_some_and(|b| {
                 let b = b.read(cx);
                 let open = |input: &Entity<TextInput>| input.read(cx).menu_open();
-                b.profile_editor.as_ref().is_some_and(|e| open(&e.name) || e.space.as_ref().is_some_and(|c| open(&c.name)))
+                b.profile_editor.as_ref().is_some_and(|e| open(&e.name) || e.space.as_ref().is_some_and(|c| open(&c.name) || open(&c.custom)))
             });
             if !window.is_window_active() && !menu {
                 this.browser.update(cx, |b, _| b.space_closed = Some(Instant::now())).ok();
@@ -465,7 +499,7 @@ pub(crate) fn parts(b: &Browser, editor: &ProfileEditor, card: &SpaceCard, windo
     let fields = b.space_fields();
     let ring = |f: Field| fields.get(editor.field) == Some(&f) && editor.focus.is_focused(window);
     let creating = card.editing.is_none();
-    let tint = card.color.map_or(Theme::text(), |ix| rgb(PROFILE_COLORS[ix].1));
+    let tint = Theme::profile_color(&card.color(cx)).unwrap_or(Theme::text());
     let profiles = if creating { b.core.disk.profiles().unwrap_or_default() } else { Vec::new() };
     let mut body = div().flex().flex_col().gap_2();
     if creating {
@@ -493,7 +527,7 @@ pub(crate) fn parts(b: &Browser, editor: &ProfileEditor, card: &SpaceCard, windo
                 .child(div().pt_1().child(caption("Profile Name")))
                 .child(input(editor.name.focus_handle(cx).is_focused(window)).child(editor.name.clone()))
                 .child(div().pt_1().child(caption("Profile Color")))
-                .child(color_row("new-profile-color", Some(editor.color), false, ring(Field::ProfileColor), cx, |e, ix| e.color = ix.unwrap_or(e.color)));
+                .child(color_row("new-profile-color", Some(editor.color), false, ring(Field::ProfileColor), cx, |e, ix| e.color = ix.unwrap_or(e.color), None));
         }
         body = body.child(div().pt_1().child(caption("Space Name")));
     } else {
@@ -501,11 +535,40 @@ pub(crate) fn parts(b: &Browser, editor: &ProfileEditor, card: &SpaceCard, windo
     }
     body = body.child(input(card.name.focus_handle(cx).is_focused(window)).child(card.name.clone()));
     if !card.private {
-        body = body.child(div().pt_1().child(caption("Color"))).child(color_row("space-color", card.color, true, ring(Field::Color), cx, |e, ix| {
+        let chosen = card.color == Some(CUSTOM);
+        let typed = custom_color(card.custom.read(cx).text());
+        let fill = typed.as_deref().and_then(Theme::profile_color).filter(|_| chosen);
+        let custom = swatch("space-color-custom", fill.unwrap_or(Theme::raised()), chosen, 26.)
+            .tooltip(tooltip("Custom Colour", None))
+            .map(|d| match fill {
+                Some(fill) => d.child(icon(Icon::Check, 14., Theme::on_fill(fill))),
+                None => d.child(icon(Icon::Plus, 14., Theme::muted())),
+            })
+            .on_click(cx.listener(|b, _, window, cx| {
+                let Some(card) = b.profile_editor.as_mut().and_then(|e| e.space.as_mut()) else { return };
+                card.color = Some(CUSTOM);
+                let focus = card.custom.focus_handle(cx);
+                window.focus(&focus);
+                cx.notify();
+            }));
+        let pick = |e: &mut ProfileEditor, ix| {
             if let Some(card) = &mut e.space {
                 card.color = ix;
             }
-        }));
+        };
+        let row = color_row("space-color", card.color, true, ring(Field::Color), cx, pick, Some(custom.into_any_element()));
+        body = body.child(div().pt_1().child(caption("Color"))).child(row);
+        if chosen {
+            let focused = card.custom.focus_handle(cx).is_focused(window);
+            body = body.child(
+                div().flex().items_center().gap_2().child(input(focused).w(px(120.)).child(card.custom.clone())).child(
+                    div()
+                        .text_size(px(TEXT_SMALL))
+                        .text_color(if typed.is_some() || card.custom.read(cx).text().is_empty() { Theme::muted() } else { Theme::warning() })
+                        .child("A hex colour, such as #3a7bd5"),
+                ),
+            );
+        }
     }
     let icons = SPACE_ICONS.iter().enumerate().map(|(ix, (_, glyph))| {
         let on = ix == card.icon;
@@ -518,9 +581,9 @@ pub(crate) fn parts(b: &Browser, editor: &ProfileEditor, card: &SpaceCard, windo
             .justify_center()
             .rounded(px(Theme::radius_row()))
             .cursor_pointer()
-            .when(on, |d| d.bg(Theme::selected()))
-            .hover(|s| s.bg(Theme::hover()))
-            .active(|s| s.bg(Theme::pressed()))
+            .relative()
+            .child(ui::motion::state_fill(on, Theme::selected(), Theme::radius_row()))
+            .when(!on, |d| d.child(hover_fill(Theme::radius_row())))
             .child(icon(*glyph, 16., if on { tint } else { Theme::muted() }))
             .on_click(cx.listener(move |b, _, _, cx| b.update_card(cx, |c| c.icon = ix)))
     });
@@ -563,9 +626,9 @@ fn schedule_rows(schedule: Schedule, [days_ring, start_ring, end_ring]: [bool; 3
             .rounded(px(Theme::radius_row()))
             .cursor_pointer()
             .text_color(if on { Theme::text() } else { Theme::muted() })
-            .when(on, |d| d.bg(Theme::selected()))
-            .hover(|s| s.bg(Theme::hover()))
-            .active(|s| s.bg(Theme::pressed()))
+            .relative()
+            .child(ui::motion::state_fill(on, Theme::selected(), Theme::radius_row()))
+            .when(!on, |d| d.child(hover_fill(Theme::radius_row())))
             .child(name)
             .on_click(cx.listener(move |b, _, _, cx| b.update_card(cx, |c| c.schedule.days ^= 1 << bit)))
     });

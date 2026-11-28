@@ -12,6 +12,7 @@ use gpui::{
 };
 use store::Id;
 use ui::controls::{button, field, group, note, row, section, secure_button, segment, segmented, swatch, switch_row, tab_stop, wide_row};
+use ui::motion::hover_fill;
 use ui::text::bounded_title;
 use ui::text_input::{TextInput, TextInputEvent};
 use ui::theme::{Secure, TEXT_SMALL, Theme};
@@ -500,27 +501,28 @@ impl SettingsWindow {
         let (reached, safe) = (core.themes.borrow().reached, core.themes.borrow().safe);
         let mut rows = vec![
             wide_row(
-                true,
+                false,
                 text_block(
-                    "Design",
+                    "Window",
                     if cfg!(target_os = "macos") {
                         "Glass makes the window translucent over your desktop, with rounder, softer panels."
                     } else {
                         "Glass gives rounder, softer panels."
                     },
                 ),
-                Self::picks("design", on, [("Classic", false), ("Glass", true)], library::set_glass_on, cx),
+                Self::picks("design", on, [("Solid", false), ("Glass", true)], library::set_glass_on, cx),
             )
             .into_any_element(),
         ];
-        if !on {
-            return rows;
-        }
+        let picked = if on { glass.corners } else { library::classic_corners(&core.disk) };
         let corners = browser_core::theme::Corners::ALL.map(|c| (c.label(), c));
-        let corners =
-            wide_row(false, text_block("Corners", "How round panels and cards are."), Self::picks("corners", glass.corners, corners, library::set_corners, cx))
-                .into_any_element();
-        if !cfg!(target_os = "macos") {
+        let corners = wide_row(
+            false,
+            text_block("Corners", "How round panels, cards and tiles are. Theme keeps the theme's own."),
+            Self::picks("corners", picked, corners, if on { library::set_corners } else { library::set_classic_corners }, cx),
+        )
+        .into_any_element();
+        if !on || !cfg!(target_os = "macos") {
             rows.push(corners);
             return rows;
         }
@@ -656,7 +658,8 @@ impl SettingsWindow {
             .border_color(if focused { Theme::accent() } else { Theme::surface_edge() })
             .bg(Theme::panel_row())
             .cursor_pointer()
-            .hover(|s| s.bg(Theme::hover()))
+            .relative()
+            .child(hover_fill(Theme::radius_group()))
             .child(
                 div().h(px(46.)).flex().rounded(px(Theme::radius_row())).overflow_hidden().child(div().w(px(36.)).h_full().bg(rgba(sidebar))).child(
                     div()

@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 use std::rc::Rc;
+use tarn_nsh_shared::motion::Smooth;
 
 use browser_core::Core;
 use browser_core::prompts::Prompt;
@@ -78,6 +79,7 @@ pub(super) fn buttons(ui: Ui) -> AnyElement {
                 .items_center()
                 .justify_center()
                 .rounded(px(Theme::radius_small()))
+                .smooth()
                 .hover(|s| s.bg(Theme::hover()))
                 .child(match &button.icon {
                     Some(path) => image(path.clone()).w(px(16.)).h(px(16.)).into_element(),

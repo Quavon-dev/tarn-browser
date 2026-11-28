@@ -9,6 +9,7 @@ use gpui::{
 };
 
 use crate::icon::{Icon, icon};
+use crate::motion::{hover_fill, hover_fill_with, state_fill};
 use crate::text::OneLine;
 use crate::theme::{Elevation, ROW_HEIGHT, SYSTEM_FONT, Secure, TEXT, TEXT_SMALL, Theme};
 
@@ -21,24 +22,19 @@ pub fn icon_text_button(id: impl Into<ElementId>, glyph: Icon, text: impl Into<S
 }
 
 fn themed_button(id: impl Into<ElementId>, glyph: Option<Icon>, text: impl Into<SharedString>, primary: bool, enabled: bool) -> Stateful<Div> {
-    let colors = if primary { (Theme::accent(), Theme::surface_edge()) } else { (Theme::control(), Theme::hairline()) };
-    let label = if primary { Theme::on_fill(Theme::accent()) } else { Theme::text() };
-    pill(id, glyph, text, primary, enabled, colors, label).when(enabled && !primary, |d| d.hover(|s| s.bg(Theme::hover())).active(|s| s.bg(Theme::pressed())))
+    let colors =
+        if primary { (Theme::accent(), Theme::surface_edge(), Theme::on_fill(Theme::accent())) } else { (Theme::control(), Theme::hairline(), Theme::text()) };
+    pill(id, glyph, text, primary, enabled, colors, (Theme::hover(), Theme::pressed()))
 }
 
 /// A button on a security surface (prompts, banners, blocking pages), in colours no theme sets.
 pub fn secure_button(id: impl Into<ElementId>, text: impl Into<SharedString>, primary: bool) -> Stateful<Div> {
-    let colors = if primary { (Secure::accent(), Secure::surface_edge()) } else { (Secure::control(), Secure::hairline()) };
-    pill(id, None, text, primary, true, colors, if primary { Theme::on_accent() } else { Secure::text() })
-        .font_family(SYSTEM_FONT)
-        .when(!primary, |d| d.hover(|s| s.bg(Secure::hover())).active(|s| s.bg(Secure::pressed())))
+    let colors = if primary { (Secure::accent(), Secure::surface_edge(), Theme::on_accent()) } else { (Secure::control(), Secure::hairline(), Secure::text()) };
+    pill(id, None, text, primary, true, colors, (Secure::hover(), Secure::pressed())).font_family(SYSTEM_FONT)
 }
 
 pub fn secure_ghost_button(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Stateful<Div> {
-    pill(id, None, text, false, true, (Secure::surface(), Secure::surface()), Secure::text())
-        .font_family(SYSTEM_FONT)
-        .hover(|s| s.bg(Secure::hover()))
-        .active(|s| s.bg(Secure::pressed()))
+    pill(id, None, text, false, true, (Secure::surface(), Secure::surface(), Secure::text()), (Secure::hover(), Secure::pressed())).font_family(SYSTEM_FONT)
 }
 
 fn pill(
@@ -47,11 +43,14 @@ fn pill(
     text: impl Into<SharedString>,
     primary: bool,
     enabled: bool,
-    (fill, edge): (Rgba, Rgba),
-    color: Rgba,
+    (fill, edge, color): (Rgba, Rgba, Rgba),
+    (hover, pressed): (Rgba, Rgba),
 ) -> Stateful<Div> {
+    // A filled button lightens under the pointer and darkens when pressed; a plain one takes the fill.
+    let (hover, pressed) = if primary { (gpui::rgba(0xffffff26), gpui::rgba(0x00000026)) } else { (hover, pressed) };
     div()
         .id(id)
+        .relative()
         .flex_none()
         .h(px(26.))
         .px_3()
@@ -66,7 +65,7 @@ fn pill(
         .when(primary, |d| d.font_weight(FontWeight::MEDIUM))
         .text_color(color)
         .map(|d| if enabled { tab_stop(d.cursor_pointer()) } else { d.opacity(0.4) })
-        .when(enabled && primary, |d| d.hover(|s| s.opacity(0.88)).active(|s| s.opacity(0.7)))
+        .when(enabled, |d| d.child(hover_fill_with(999., hover, pressed)))
         .children(glyph.map(|g| icon(g, 13., Theme::muted())))
         .child(text.into())
 }
@@ -253,34 +252,14 @@ pub fn switch(on: bool) -> Div {
         .child(knob())
 }
 
-thread_local! {
-    static SWITCHES: RefCell<std::collections::HashMap<ElementId, (bool, u64)>> = RefCell::default();
-}
-
-const MAX_SWITCHES: usize = 256;
-
+/// A switch whose knob slides and whose track blends to its new state, turning round from
+/// wherever it is when flipped again midway.
 pub fn sliding_switch(id: impl Into<ElementId>, on: bool) -> gpui::AnyElement {
-    let id = id.into();
-    let flips = SWITCHES.with(|s| {
-        let mut s = s.borrow_mut();
-        if s.len() >= MAX_SWITCHES && !s.contains_key(&id) {
-            s.clear();
-        }
-        let entry = s.entry(id.clone()).or_insert((on, 0));
-        if entry.0 != on {
-            *entry = (on, entry.1 + 1);
-        }
-        entry.1
-    });
-    if flips == 0 || crate::motion::reduced() {
-        return switch(on).into_any_element();
-    }
-    let track = div().relative().w(px(34.)).h(px(20.)).flex_none().rounded_full().bg(if on { Theme::accent() } else { Theme::faint() });
-    let (from, to) = if on { (2., 16.) } else { (16., 2.) };
-    let key = ElementId::NamedChild(Box::new(id), SharedString::from(format!("flip-{flips}")));
-    crate::motion::animate_linear(track, key, crate::motion::SETTLE, false, move |track, t| {
-        track.child(knob().absolute().top(px(2.)).left(px(from + (to - from) * crate::motion::bounce(t))))
+    let track = div().relative().w(px(34.)).h(px(20.)).flex_none().rounded_full();
+    crate::motion::transition(id, on as u8 as f32, crate::motion::SLIDE_TO, track, |track, t| {
+        track.bg(crate::motion::mix(Theme::faint(), Theme::accent(), t)).child(knob().absolute().top(px(2.)).left(px(2. + 14. * t)))
     })
+    .into_any_element()
 }
 
 fn knob() -> Div {
@@ -304,9 +283,10 @@ pub fn segment(id: impl Into<ElementId>, text: impl Into<SharedString>, selected
         .rounded_full()
         .cursor_pointer()
         .text_size(px(TEXT_SMALL))
-        .when(selected, |d| d.bg(Theme::selected()).text_color(Theme::text()).font_weight(FontWeight::MEDIUM))
-        .when(!selected, |d| d.text_color(Theme::muted()).hover(|s| s.bg(Theme::hover()).text_color(Theme::text())))
-        .active(|s| s.bg(Theme::pressed()))
+        .relative()
+        .child(state_fill(selected, Theme::selected(), 999.))
+        .when(selected, |d| d.text_color(Theme::text()).font_weight(FontWeight::MEDIUM))
+        .when(!selected, |d| d.text_color(Theme::muted()).hover(|s| s.text_color(Theme::text())).child(hover_fill(999.)))
         .child(text.into())
 }
 
@@ -405,8 +385,9 @@ pub fn icon_frame(id: impl Into<ElementId>, enabled: bool) -> Stateful<Div> {
         .flex_none()
         .items_center()
         .justify_center()
+        .relative()
         .rounded(px(Theme::radius_row()))
-        .when(enabled, |d| tab_stop(d.hover(|s| s.bg(Theme::hover())).active(|s| s.bg(Theme::pressed())).cursor_pointer()))
+        .when(enabled, |d| tab_stop(d.cursor_pointer().child(hover_fill(Theme::radius_row()))))
 }
 
 #[derive(Clone)]
@@ -605,7 +586,7 @@ pub fn wide_row(first: bool, text: Div, control: impl IntoElement) -> Div {
 pub fn switch_row(id: impl Into<ElementId>, first: bool, body: impl IntoElement, on: bool) -> Stateful<Div> {
     let id = id.into();
     let knob = sliding_switch(ElementId::NamedChild(Box::new(id.clone()), "switch".into()), on);
-    tab_stop(row(first).id(id).cursor_pointer().hover(|s| s.bg(Theme::hover())).active(|s| s.bg(Theme::pressed())).child(body).child(knob))
+    tab_stop(row(first).id(id).cursor_pointer().child(hover_fill(0.)).child(body).child(knob))
 }
 
 /// An interactive list row: one line high (`ROW_HEIGHT`), highlighted while `selected`,
@@ -619,9 +600,11 @@ pub fn list_row(id: impl Into<ElementId>, selected: bool) -> Stateful<Div> {
         .flex()
         .items_center()
         .gap_2p5()
+        .relative()
         .rounded(px(Theme::radius_row()))
         .cursor_pointer()
-        .map(|d| if selected { d.bg(Theme::selected()) } else { d.hover(|s| s.bg(Theme::hover())).active(|s| s.bg(Theme::pressed())) })
+        .child(state_fill(selected, Theme::selected(), Theme::radius_row()))
+        .when(!selected, |d| d.child(hover_fill(Theme::radius_row())))
 }
 
 /// The text column of a row: shrinks and wraps beside the row's control. `flex_1`'s relative

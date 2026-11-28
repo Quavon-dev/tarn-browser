@@ -9,6 +9,7 @@ use store::{Id, Profile};
 use ui::command::ENGINES;
 use ui::controls::{button, caption, key_hint, segment, segmented, surface, swatch, switch, text_block};
 use ui::icon::{Icon, icon};
+use ui::motion::hover_fill;
 use ui::motion::pop_in;
 use ui::text_input::{TextInput, TextInputEvent};
 use ui::theme::{Elevation, PROFILE_COLORS, TEXT, TEXT_SMALL, TEXT_TITLE, Theme};
@@ -389,8 +390,9 @@ pub(crate) fn choice_row(id: impl Into<gpui::ElementId>, selected: bool) -> gpui
         .gap_2p5()
         .rounded(px(Theme::radius_row()))
         .cursor_pointer()
-        .when(selected, |d| d.bg(Theme::selected()))
-        .when(!selected, |d| d.hover(|s| s.bg(Theme::hover())).active(|s| s.bg(Theme::pressed())))
+        .relative()
+        .child(ui::motion::state_fill(selected, Theme::selected(), Theme::radius_row()))
+        .when(!selected, |d| d.child(hover_fill(Theme::radius_row())))
 }
 
 pub(crate) fn color_row(
@@ -400,20 +402,22 @@ pub(crate) fn color_row(
     ring: bool,
     cx: &mut Context<Browser>,
     pick: fn(&mut ProfileEditor, Option<usize>),
+    extra: Option<gpui::AnyElement>,
 ) -> Div {
     let none = none.then(|| {
         let glyph = if selected.is_none() { Icon::Check } else { Icon::Close };
-        swatch((id, PROFILE_COLORS.len()), transparent_black().into(), selected.is_none(), 26.)
+        // Opaque, so the selection ring, a shadow, does not show through it.
+        swatch((id, PROFILE_COLORS.len()), Theme::raised(), selected.is_none(), 26.)
             .child(icon(glyph, 14., Theme::muted()))
             .on_click(cx.listener(move |b, _, _, cx| b.update_editor(cx, |e| pick(e, None))))
     });
     let colors = PROFILE_COLORS.iter().enumerate().map(|(ix, (_, c))| {
         let on = selected == Some(ix);
         swatch((id, ix), rgb(*c), on, 26.)
-            .when(on, |d| d.child(icon(Icon::Check, 14., Theme::text())))
+            .when(on, |d| d.child(icon(Icon::Check, 14., Theme::on_fill(rgb(*c)))))
             .on_click(cx.listener(move |b, _, _, cx| b.update_editor(cx, |e| pick(e, Some(ix)))))
     });
-    div().flex().ml(px(-4.)).child(focus_ring(div().flex(), ring).child(div().flex().gap_2p5().children(none).children(colors)))
+    div().flex().ml(px(-4.)).child(focus_ring(div().flex(), ring).child(div().flex().gap_2p5().children(none).children(colors).children(extra)))
 }
 
 fn details(b: &Browser, editor: &ProfileEditor, window: &Window, cx: &mut Context<Browser>) -> Div {
@@ -434,7 +438,7 @@ fn details(b: &Browser, editor: &ProfileEditor, window: &Window, cx: &mut Contex
             d.when_some(message, |d, message| d.child(div().text_size(px(TEXT_SMALL)).text_color(Theme::warning()).child(message)))
         })
         .child(div().pt_2().child(caption("Color")))
-        .child(color_row("profile-color", Some(editor.color), false, ring(1), cx, |e, ix| e.color = ix.unwrap_or(e.color)))
+        .child(color_row("profile-color", Some(editor.color), false, ring(1), cx, |e, ix| e.color = ix.unwrap_or(e.color), None))
         .when(!candidates.is_empty(), |d| {
             d.child(
                 div()

@@ -274,7 +274,7 @@ impl Theme {
     }
 
     pub fn profile_color(name: &str) -> Option<Rgba> {
-        PROFILE_COLORS.iter().find(|(n, _)| *n == name).map(|(_, c)| rgb(*c))
+        browser_core::space_card::color_rgb(name, &PROFILE_COLORS).map(rgb)
     }
 
     /// A stable colour per host, so a site keeps its tint across tiles, rows and sessions.
