@@ -246,6 +246,31 @@ pub(super) fn store_link(ui: Ui, key: TabKey, id: &str) {
     }
 }
 
+/// The command bar's extension rows: install one, and the options page of each install that has
+/// one; `None` installs.
+pub(super) fn command_rows(ui: Ui) -> Vec<(String, Option<(Id, String)>)> {
+    use tarn_nsh_shared::extensions::Host;
+    let host = Installs(ui);
+    let Some((profile, _)) = host.profile() else { return Vec::new() };
+    let installed = host.with_store(|s| s.extensions(profile).unwrap_or_default());
+    let options = installed.into_iter().filter(|r| host.has_options(profile, &r.install_id));
+    let rows = options.map(|r| (format!("Extension Options: {}", browser_core::text::bounded_title(&r.name)), Some((profile, r.install_id))));
+    std::iter::once(("Install Extension\u{2026}".to_owned(), None)).chain(rows).collect()
+}
+
+pub(super) fn run_row(ui: Ui, row: Option<(Id, String)>) {
+    use tarn_nsh_shared::extensions::Host;
+    match row {
+        Some((profile, install)) => Installs(ui).open_options(profile, &install),
+        None => {
+            ui.ext_pane.set(true);
+            ui.panel.set(Panel::Settings);
+            act(ui, |_| {});
+            tarn_nsh_shared::extensions::choose_file(Installs(ui));
+        }
+    }
+}
+
 pub(super) fn pane(ui: Ui) -> AnyElement {
     tarn_nsh_shared::extensions::extensions(Installs(ui))
 }

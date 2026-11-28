@@ -163,7 +163,7 @@ impl Browser {
         }
     }
 
-    /// "Switch to" and "Move Tab to" rows for the other spaces, ranked like the command table.
+    /// "Switch to" and "Move Tab to" rows for the other spaces, then the extension rows, ranked like the command table.
     pub(super) fn space_commands(&self, query: &str) -> Vec<Suggestion> {
         let mut rows: Vec<(String, Box<dyn gpui::Action>)> = Vec::new();
         for (ix, s) in self.model.spaces.iter().enumerate().filter(|(ix, _)| *ix != self.model.space_ix) {

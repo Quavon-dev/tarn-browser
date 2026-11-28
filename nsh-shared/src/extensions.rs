@@ -509,6 +509,11 @@ pub fn extensions<H: Host>(host: H) -> AnyElement {
     dynamic(move || body(pane)).into_element()
 }
 
+/// Asks for a package file and starts its install, as the Choose File button does.
+pub fn choose_file<H: Host>(host: H) {
+    opened(host).pick_file();
+}
+
 pub fn store_link<H: Host>(host: H, tab: TabKey, id: &str) -> Result<(), String> {
     let pane = opened(host);
     let (mut sheet, busy) = pane.state.with_untracked(|s| (s.sheet.clone(), s.busy || s.pending.is_some() || s.choice.is_some()));
