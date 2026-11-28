@@ -406,23 +406,6 @@ Reference: `crates/app/src/browser/context.rs` (`view_prefs`), `crates/app/src/s
 - [ ] iOS — the switch in `mobile/app`; the same `_WKFeature` flags on the `WKWebView` in `mobile/ios`
 - [ ] Android — the switch in `mobile/app`; `WebSettingsCompat.setWebAuthenticationSupport` in `TarnWebView`
 
-### Typed input keeps a tab awake; sleep keeps the scroll offset (2026-11-19)
-
-What it does: a background tab whose page has form input the user typed is not put to sleep by the
-idle timer, the live-tab limit or the memory budget (Sleep Tab still sleeps it); a tab that sleeps
-scrolls back to where it was once its page loads again. Neither applies under Lockdown, where no
-script of Tarn's runs on the page.
-Shared API: `engine::page_scripts::{PAGE_KEEP, page_keep, PageKeep, scroll_script}`;
-`engine::WebView::{page_keep, scroll_to}`.
-Reference: `crates/app/src/tabs.rs` (`sleep_keeping_scroll`), `crates/app/src/browser.rs`
-(`PageState::scroll_back`), `crates/app/src/browser/events.rs` (`Event::Finished`).
-
-- [x] Windows — same code in `crates/app`, `crates/engine/src/view_windows.rs`
-- [x] Linux — `linux/src/memory.rs` (`ask_keep`, `sleep_keeping`), `linux/src/webview/scripts.rs`
-  (`readKeep`, `scrollTo`)
-- [ ] iOS — `mobile/ios` web view: the same two scripts around the `mobile/app` lifecycle eviction
-- [ ] Android — `TarnWebView`: the same two scripts around the `mobile/app` lifecycle eviction
-
 ### New Private Window and New Burner Window from the Dock (2026-11-19)
 
 What it does: the app icon's menu (Dock on macOS, jump list on Windows) opens a new window straight

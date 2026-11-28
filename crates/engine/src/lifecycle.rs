@@ -22,17 +22,29 @@ impl<T: Copy + Eq + Hash> Lifecycle<T> {
 
     /// Marks `tab` active and returns the tabs that must be hibernated now.
     pub fn activate(&mut self, tab: T) -> Vec<T> {
+        self.activate_sparing(tab, |_| false)
+    }
+
+    /// As `activate`, but a tab beyond the limit that `spare` names stays live, least recent, with its number.
+    pub fn activate_sparing(&mut self, tab: T, spare: impl Fn(T) -> bool) -> Vec<T> {
         let born = self.born(tab).unwrap_or_else(|| self.take_number());
         self.live.retain(|(t, _)| *t != tab);
         self.live.push_front((tab, born));
-        self.live.split_off(self.max_live.min(self.live.len())).into_iter().map(|(t, _)| t).collect()
+        let (spared, evicted): (Vec<_>, Vec<_>) = self.live.split_off(self.max_live.min(self.live.len())).into_iter().partition(|(t, _)| spare(*t));
+        self.live.extend(spared);
+        evicted.into_iter().map(|(t, _)| t).collect()
     }
 
     /// Activates the panes `others` shown beside `tab`, then `tab`: the live ones first, so waking
     /// a sleeping pane cannot evict one that is still live and renumber its view.
     pub fn activate_with(&mut self, others: &[T], tab: T) -> Vec<T> {
+        self.activate_with_sparing(others, tab, |_| false)
+    }
+
+    /// As `activate_with`, sparing the tabs `spare` names as `activate_sparing` does.
+    pub fn activate_with_sparing(&mut self, others: &[T], tab: T, spare: impl Fn(T) -> bool) -> Vec<T> {
         let (live, asleep): (Vec<T>, Vec<T>) = others.iter().copied().chain([tab]).partition(|t| self.born(*t).is_some());
-        live.into_iter().chain(asleep).chain([tab]).flat_map(|t| self.activate(t)).collect()
+        live.into_iter().chain(asleep).chain([tab]).flat_map(|t| self.activate_sparing(t, &spare)).collect()
     }
 
     /// Puts back, as the least recently used, a tab whose hibernation was put off; the next
@@ -403,6 +415,19 @@ mod tests {
         assert!(lc.born(1).is_some() && lc.born(1) != first, "a reused id is a new view");
         lc.keep(3);
         assert!(lc.born(3).is_some_and(|n| Some(n) != lc.born(1)));
+    }
+
+    #[test]
+    fn a_spared_tab_beyond_the_limit_stays_live_with_its_number() {
+        let mut lc = Lifecycle::new(2);
+        lc.activate(1);
+        lc.activate(2);
+        let born = lc.born(1);
+        assert!(lc.activate_sparing(3, |t| t == 1).is_empty());
+        assert_eq!(lc.live().collect::<Vec<_>>(), [3, 2, 1]);
+        assert_eq!(lc.born(1), born);
+        assert_eq!(lc.activate_sparing(4, |t| t == 1), [2]);
+        assert_eq!(lc.live().collect::<Vec<_>>(), [4, 3, 1]);
     }
 
     #[test]

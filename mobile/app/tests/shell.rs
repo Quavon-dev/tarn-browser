@@ -1327,3 +1327,67 @@ fn fewer_awake_tabs_put_the_least_recent_ones_to_sleep_at_once() {
     shell.set_tab_choice(browser_core::settings::LIVE_TABS_KEY, "3");
     assert_eq!(shell.views().len(), 3);
 }
+
+fn answer_keep(shell: &mut TestShell, key: browser_core::tabs::TabKey, url: &str, answer: &str) {
+    let seq = shell
+        .take_effects()
+        .into_iter()
+        .find_map(|e| match e {
+            Effect::Command(k, "readKeep", args) if k == key => args["seq"].as_u64(),
+            _ => None,
+        })
+        .expect("the tab was asked what sleeping would lose");
+    shell.event(key, "pageKeep", &json!({ "seq": seq, "url": url, "text": answer }), 3);
+}
+
+fn open_page(shell: &mut TestShell, url: &str) -> browser_core::tabs::TabKey {
+    shell.new_tab(Some(url));
+    finish(shell, url, "Page");
+    active(shell)
+}
+
+#[test]
+fn a_tab_with_typed_input_is_not_put_to_sleep_by_the_limit_or_the_idle_time() {
+    use browser_core::settings::{LIVE_TABS_KEY, Pressure, SLEEP_AFTER_KEY};
+    use std::time::{Duration, Instant};
+    let (_dir, mut shell) = open();
+    shell.set_tab_choice(LIVE_TABS_KEY, "3");
+    finish(&mut shell, "https://a.test/", "A");
+    let a = active(&shell);
+    let b = open_page(&mut shell, "https://b.test/");
+    answer_keep(&mut shell, a, "https://a.test/", r#"{"edited":true,"x":0,"y":0}"#);
+    let c = open_page(&mut shell, "https://c.test/");
+    answer_keep(&mut shell, b, "https://b.test/", r#"{"edited":false,"x":0,"y":0}"#);
+    open_page(&mut shell, "https://d.test/");
+    open_page(&mut shell, "https://e.test/");
+    let live = |shell: &TestShell, key| shell.model.lifecycle.live().any(|k| k == key);
+    assert!(live(&shell, a), "the limit spares the tab with typed input");
+    assert!(!live(&shell, b) && live(&shell, c));
+    shell.set_tab_choice(SLEEP_AFTER_KEY, "10 minutes");
+    shell.sleep_idle_tabs(Instant::now() + Duration::from_secs(3_600), Pressure::Critical);
+    assert!(live(&shell, a), "the idle timer and memory pressure spare it too");
+    assert!(!live(&shell, c));
+    shell.toggle_pin(a);
+    shell.close_or_unload(a);
+    assert!(!live(&shell, a), "Sleep Tab still sleeps it");
+}
+
+#[test]
+fn a_slept_tab_scrolls_back_once_its_page_loads_again() {
+    use browser_core::settings::LIVE_TABS_KEY;
+    let (_dir, mut shell) = open();
+    shell.set_tab_choice(LIVE_TABS_KEY, "3");
+    finish(&mut shell, "https://a.test/", "A");
+    let a = active(&shell);
+    open_page(&mut shell, "https://b.test/");
+    answer_keep(&mut shell, a, "https://a.test/", r#"{"edited":false,"x":0,"y":640}"#);
+    open_page(&mut shell, "https://c.test/");
+    open_page(&mut shell, "https://d.test/");
+    assert!(!shell.model.lifecycle.live().any(|k| k == a), "the limit put it to sleep");
+    shell.activate(a);
+    let page = json!({ "url": "https://a.test/", "title": "A", "canGoBack": false, "canGoForward": false });
+    shell.event(a, "committed", &page, 4);
+    let effects = shell.event(a, "finished", &page, 5);
+    assert!(effects.contains(&Effect::Command(a, "scrollTo", json!({ "x": 0.0, "y": 640.0 }))));
+    assert!(!shell.event(a, "finished", &page, 6).iter().any(|e| matches!(e, Effect::Command(_, "scrollTo", _))), "only once");
+}

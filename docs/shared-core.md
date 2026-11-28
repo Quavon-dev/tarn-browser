@@ -86,7 +86,7 @@ Every shell's web view offers the same operations and reports the same events. T
   that answer empty under Lockdown; `browser_core::page_ops` checks every answer and command
   (`selection`, `MediaState::parse`, `media_command`, `snapshot_area`); components emit only
   `selection_answer` and `media_answer` of a script's answer. NSH components:
-  `readSelection` (`selection`), `ping` (`pong`), `readMedia` (`mediaState`), `media` and `snapshotRect`
+  `readSelection` (`selection`), `ping` (`pong`), `readMedia` (`mediaState`), `readKeep` (`pageKeep`), `scrollTo`, `media` and `snapshotRect`
   (`snapshotRect`), `docs/mobile-plan.md` §2. `set_assistant_menu(Option<Vec<String>>)` (NSH prop
   `assistantMenu`, a list of command names or null, read by `view_policy::menu_commands`; at most
   `view_policy::MAX_MENU_COMMANDS`) gives

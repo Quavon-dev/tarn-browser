@@ -109,6 +109,10 @@ final class Native {
 
     static native String mediaStateScript();
 
+    static native String keepScript();
+
+    static native String scrollScript(double x, double y);
+
     static native String mediaCommandScript(String action, double seconds);
 
     static native double[] snapshotArea(boolean fullPage, double x, double y, double width, double height, double scale);
