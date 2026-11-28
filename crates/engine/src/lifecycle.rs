@@ -164,6 +164,15 @@ impl<T: Copy + Eq + Hash> BackForwardTrim<T> {
     }
 }
 
+/// How long a page process may take to wind down once its view is gone.
+pub const STUCK_WAIT: Duration = Duration::from_secs(10);
+
+/// Whether a page process whose view went `wait` ago used at least four fifths of one core since:
+/// stuck in a loop rather than winding down. A process whose count went back is another process.
+pub fn stuck(cpu_before_ns: u64, cpu_after_ns: u64, wait: Duration) -> bool {
+    cpu_after_ns.checked_sub(cpu_before_ns).is_some_and(|used| u128::from(used) * 5 >= wait.as_nanos() * 4)
+}
+
 pub fn release_memory(closed: bool, was_active: bool, active: bool) -> bool {
     closed || (was_active && !active)
 }
@@ -233,6 +242,17 @@ impl<T: Copy + Eq> Hang<T> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_process_is_stuck_when_it_kept_most_of_a_core_busy() {
+        use super::{STUCK_WAIT, stuck};
+        let ns = |s: f64| (s * 1e9) as u64;
+        assert!(stuck(ns(5.), ns(5. + 8.), STUCK_WAIT));
+        assert!(stuck(0, ns(20.), STUCK_WAIT), "several threads may use more than one core");
+        assert!(!stuck(ns(5.), ns(5. + 7.9), STUCK_WAIT));
+        assert!(!stuck(ns(5.), ns(5.), STUCK_WAIT), "an idle process winds down");
+        assert!(!stuck(ns(5.), ns(1.), STUCK_WAIT), "a count that went back belongs to another process");
+    }
+
     #[test]
     fn a_page_that_stops_answering_is_hung_until_it_answers_or_the_user_waits() {
         use super::{HANG_AFTER, Hang};

@@ -250,7 +250,8 @@ impl Browser {
     }
 
     pub fn sleep_idle_tabs(&mut self, now: Instant, pressure: bool) {
-        let max_idle = settings::max_idle(settings::sleep_after(&self.core.disk), pressure);
+        let max_idle =
+            settings::max_idle(settings::sleep_after(&self.core.disk), if pressure { settings::Pressure::Warning } else { settings::Pressure::Normal }, false);
         self.forget_silent_views();
         let live: Vec<TabKey> = self.model.lifecycle.live().collect();
         for key in live {
