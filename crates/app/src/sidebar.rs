@@ -623,7 +623,7 @@ fn list(b: &Browser, cx: &mut Context<Browser>) -> Stateful<Div> {
 impl Browser {
     /// Whether `key` plays sound (`Some(false)`) or is muted (`Some(true)`).
     fn sound(&self, key: TabKey) -> Option<bool> {
-        let playing = self.mini_player.player.shown(&[]).is_some_and(|(k, m)| k == key && m.playing);
+        let playing = self.playing.contains(&key) || self.mini_player.player.shown(&[]).is_some_and(|(k, m)| k == key && m.playing);
         if self.tab_muted(key) { Some(true) } else { playing.then_some(false) }
     }
 

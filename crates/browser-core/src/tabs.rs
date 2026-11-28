@@ -531,7 +531,7 @@ impl Model {
         store.move_tab_to(tab.id, TabKind::Ephemeral, None, self.insert_index(opened), group.map(Some)).ok();
         let tabs = &self.tabs;
         self.openers.retain(|k, _| tabs.iter().any(|t| t.id == k.id && private == k.private));
-        self.unread.retain(|k| tabs.iter().any(|t| t.id == k.id && private == k.private));
+        self.unread.retain(|k| core.store(k.private).tab(k.id).is_ok());
         if let Opened::Link(opener) = opened {
             self.openers.insert(key, opener);
         }
@@ -1241,6 +1241,26 @@ mod tests {
         model.reload_spaces(&core);
         assert!(model.current_space().is_none(), "a deleted space is not read from a stale index");
         assert!(model.switch_space(&core, 9).is_none());
+    }
+
+    #[test]
+    fn a_tab_marked_unread_keeps_its_mark_while_another_space_opens_tabs() {
+        let (_dir, core, mut model) = opened();
+        let p = core.disk.profiles().unwrap()[0].id;
+        let home = model.spaces[0].space.id;
+        core.disk.create_space(p, "Other", "").unwrap();
+        let tab = core.disk.create_tab(home, TabKind::Ephemeral, None, "https://mail.test/", "").unwrap();
+        model.reload_spaces(&core);
+        model.reload_space(&core);
+        let key = model.key(&tab);
+        model.note_title(key, "Inbox", "(1) Inbox", false);
+        model.switch_space(&core, 1).unwrap();
+        model.new_tab(&core, "https://b.test/", None).unwrap();
+        model.switch_space(&core, 0).unwrap();
+        assert!(model.unread(key));
+        core.disk.delete_tab(tab.id).unwrap();
+        model.new_tab(&core, "https://c.test/", None).unwrap();
+        assert!(!model.unread(key), "a closed tab's mark goes");
     }
 
     #[test]

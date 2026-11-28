@@ -102,7 +102,7 @@ fn asleep(s: &AppShell, key: TabKey) -> bool {
     s.model.active != Some(key) && !s.model.lifecycle.live().any(|k| k == key)
 }
 
-fn tab_icon(ui: Ui, key: TabKey, size: f32, spin: f32, dim: bool) -> AnyElement {
+fn tab_icon(ui: Ui, key: TabKey, size: f32, spin: f32) -> AnyElement {
     let loading = computed(move || ui.read(|s| s.pages.get(&key).is_some_and(|p| p.loading)));
     let state = computed(move || {
         ui.read(|s| {
@@ -116,7 +116,7 @@ fn tab_icon(ui: Ui, key: TabKey, size: f32, spin: f32, dim: bool) -> AnyElement 
         }
         popping(view().child(dynamic(move || {
             let (icon, host, asleep) = state.get();
-            site_tile(icon, &host, size).opacity(if asleep && dim { 0.4_f32 } else { 1. })
+            site_tile(icon, &host, size).opacity(if asleep && ui.read_data(|s| s.switch_on(DIM_SLEEPING)) { 0.4_f32 } else { 1. })
         })))
         .into_element()
     })
@@ -579,7 +579,7 @@ fn tab_row(bar: Bar, key: TabKey, depth: usize) -> View {
                 view().absolute().left(px(0.)).top(px(9.)).bottom(px(9.)).w(px(3.)).rounded_full().bg(if on { Theme::accent() } else { Theme::faint() })
             })
         }))
-        .child(view().w(px(GLYPH)).h(px(GLYPH)).flex_none().items_center().justify_center().child(tab_icon(ui, key, GLYPH, 14., bar.look.get_untracked().dim)))
+        .child(view().w(px(GLYPH)).h(px(GLYPH)).flex_none().items_center().justify_center().child(tab_icon(ui, key, GLYPH, 14.)))
         .child(dynamic(move || {
             ui.read(|s| s.model.burner_shown()).then(|| {
                 view()
@@ -876,7 +876,7 @@ fn tiles(bar: Bar) -> View {
                     (false, (true, false)) => Theme::faint(),
                     (false, (false, false)) => Theme::hairline(),
                 })
-                .child(tab_icon(ui, key, glyph, 18., look.dim));
+                .child(tab_icon(ui, key, glyph, 18.));
             draggable(bar, key, with_menu(bar, Target::Tab(key), tile))
         },
     ));
@@ -1302,7 +1302,7 @@ fn strip_chip(ui: Ui, (key, pinned): (TabKey, bool)) -> AnyElement {
         .active(|s| s.bg(Theme::pressed()))
         .border_1()
         .border_color(move || if active() { Theme::surface_edge() } else { Theme::clear() })
-        .child(view().w(px(GLYPH)).h(px(GLYPH)).flex_none().items_center().justify_center().child(tab_icon(ui, key, GLYPH, 14., true)));
+        .child(view().w(px(GLYPH)).h(px(GLYPH)).flex_none().items_center().justify_center().child(tab_icon(ui, key, GLYPH, 14.)));
     if pinned {
         return chip.w(move || px(Theme::tab_row() + 6.)).justify_center().into_element();
     }
