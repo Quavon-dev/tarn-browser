@@ -533,6 +533,7 @@ impl Browser {
         let Some(id) = self.current_profile_id() else { return Vec::new() };
         let rows = self.core.disk.extensions(id).unwrap_or_default();
         let ext = self.core.extensions.borrow();
+        let running = ext.running.get(&(false, id)).cloned().unwrap_or_default();
         let tarn = self.core.tarn.borrow();
         let mut out: Vec<Row> = rows
             .iter()
@@ -551,7 +552,8 @@ impl Browser {
                     permissions: shown(&r.permissions.lines().collect::<Vec<_>>().join(", ")),
                     enabled: r.enabled,
                     all_sites: (may_use_all_sites(&r.source) && !self.pref(Pref::ExtensionsEverySite)).then_some(r.all_sites),
-                    options: tarn.has_options(id, &r.install_id) || (r.source != "appex" && loaded.is_some_and(Extension::has_options)),
+                    options: tarn.has_options(id, &r.install_id)
+                        || (r.source != "appex" && loaded.is_some_and(|e| e.has_options() && running.contains(&e.key))),
                 }
             })
             .collect();
@@ -1121,6 +1123,44 @@ impl Browser {
     pub fn dismiss_extension_notices(&mut self, cx: &mut Context<Self>) {
         self.core.extensions.borrow_mut().notices.clear();
         cx.notify();
+    }
+
+    /// Asks for an extension package and installs it: a folder, .zip or .crx file where the dialog
+    /// mixes them, only folders with `folders_only`.
+    pub fn choose_extension_package(&mut self, folders_only: bool, cx: &mut Context<Self>) {
+        let directories = folders_only || cx.can_select_mixed_files_and_dirs();
+        let paths = cx.prompt_for_paths(gpui::PathPromptOptions { files: !folders_only, directories, multiple: false, prompt: None });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else { return };
+            let Some(path) = paths.into_iter().next() else { return };
+            this.update(cx, |b, cx| {
+                if path.is_dir() || path.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip") || e.eq_ignore_ascii_case("crx")) {
+                    b.install_extension(Install::File(path), None, cx);
+                } else {
+                    b.core.extensions.borrow_mut().notices.push("Choose a folder, or a .zip or .crx extension file.".to_owned());
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Palette rows: install an extension, and the options page of each extension that has one.
+    pub(crate) fn extension_commands(&self, query: &str) -> Vec<(String, Box<dyn gpui::Action>)> {
+        if !self.extensions_allowed() {
+            return Vec::new();
+        }
+        let mut rows: Vec<(String, Box<dyn gpui::Action>)> = vec![("Install Extension\u{2026}".to_owned(), Box::new(crate::menubar::InstallExtension))];
+        for row in self.extension_rows().into_iter().filter(|r| r.options) {
+            if let Some(install_id) = row.install_id {
+                rows.push((format!("Extension Options: {}", ui::text::bounded_title(&row.name)), Box::new(crate::menubar::ExtensionOptions { install_id })));
+            }
+        }
+        browser_core::command::rank_commands(query, rows.iter().map(|(label, _)| (label.as_str(), "extension add-on install options settings")))
+            .into_iter()
+            .map(|ix| (rows[ix].0.clone(), rows[ix].1.boxed_clone()))
+            .collect()
     }
 
     /// The Options control in Settings: the options page of a Tarn install or of a WebKit one.

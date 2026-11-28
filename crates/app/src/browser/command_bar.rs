@@ -175,10 +175,19 @@ impl Browser {
                 rows.push((format!("Move Tab to {name}"), Box::new(crate::menubar::MoveToSpace { ix })));
             }
         }
-        command::rank_commands(query, rows.iter().map(|(label, _)| (label.as_str(), "space workspace")))
-            .into_iter()
-            .map(|ix| Suggestion { section: None, label: rows[ix].0.clone(), detail: String::new(), target: Target::Action(rows[ix].1.boxed_clone()) })
-            .collect()
+        let ranked = command::rank_commands(query, rows.iter().map(|(label, _)| (label.as_str(), "space workspace"))).into_iter().map(|ix| Suggestion {
+            section: None,
+            label: rows[ix].0.clone(),
+            detail: String::new(),
+            target: Target::Action(rows[ix].1.boxed_clone()),
+        });
+        let extensions = self.extension_commands(query).into_iter().map(|(label, action)| Suggestion {
+            section: None,
+            label,
+            detail: String::new(),
+            target: Target::Action(action),
+        });
+        ranked.chain(extensions).collect()
     }
 
     pub(super) fn update_suggestions(&mut self, cx: &mut Context<Self>) {

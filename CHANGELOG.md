@@ -17,7 +17,8 @@ All notable changes to Tarn are documented in this file. The format is based on
   add them, with the offending key named.
 - On macOS an unmodified Chrome Manifest V3 extension runs in WebKit tabs with the common `chrome.*`
   APIs (messages, storage, tabs, ports, alarms, `declarativeNetRequest`, popups), still asking per
-  site. Settings › Extensions has an Options button for each, and Choose File… takes an
+  site. Settings › Extensions has an Options button for each (also in the command bar, with Install
+  Extension…), and Choose File… takes an
   extension folder (on Windows, Choose Folder…) as well as a .zip or .crx file. In a Chromium tab the
   toolbar says such an extension runs in WebKit tabs.
 - A space can take a colour of its own: the space card's Custom swatch takes a hex value such as `#3a7bd5` on macOS and Windows; every client shows it.
