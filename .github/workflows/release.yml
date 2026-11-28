@@ -286,9 +286,15 @@ jobs:
           IPHONEOS_DEPLOYMENT_TARGET: "17.0"
           # App Store Connect takes only builds made with the iOS 26 SDK or later; macos-15 defaults to Xcode 16.
           DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+          NIGHTLY_VERSION: ${{ inputs.nightly && inputs.version || '' }}
         run: |
           (cd mobile/app && nsh package --target ios -o "$RUNNER_TEMP/ios")
           app="$RUNNER_TEMP/ios/Tarn.app"
+          # Every store upload needs a build number above all earlier ones (scripts/mobile-store.py build_numbers).
+          numbers="$(python3 scripts/mobile-store.py build-numbers "$TAG" "${NIGHTLY_VERSION:-${TAG#v}}")"
+          read -r short code <<<"$numbers"
+          plutil -replace CFBundleShortVersionString -string "$short" "$app/Info.plist"
+          plutil -replace CFBundleVersion -string "$code" "$app/Info.plist"
           plutil -extract UIRequiredDeviceCapabilities json -o - "$app/Info.plist" | grep -q '"arm64"' || { echo "Info.plist lacks arm64 in UIRequiredDeviceCapabilities" >&2; exit 1; }
           cp mobile/ios/PrivacyInfo.xcprivacy "$app/"
           xcode="$(xcodebuild -version)"
@@ -354,7 +360,18 @@ jobs:
           tar -xzf "$RUNNER_TEMP/nsh-android.tar.gz" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/nsh/bin" >> "$GITHUB_PATH"
       - name: Android (unsigned)
+        env:
+          NIGHTLY_VERSION: ${{ inputs.nightly && inputs.version || '' }}
         run: |
+          version="${NIGHTLY_VERSION:-${TAG#v}}"
+          numbers="$(python3 scripts/mobile-store.py build-numbers "$TAG" "$version")"
+          read -r _ code <<<"$numbers"
+          gradle=mobile/android/host/build.gradle.kts
+          sed -i -E "s/^( *versionCode = ).*$/\1$code/; s/^( *versionName = ).*$/\1\"$version\"/" "$gradle"
+          if ! grep -qxF "        versionCode = $code" "$gradle" || ! grep -qxF "        versionName = \"$version\"" "$gradle"; then
+            echo "could not set versionCode $code and versionName $version in $gradle" >&2
+            exit 1
+          fi
           GRADLE_TASK="assembleRelease bundleRelease" mobile/android/build.sh
           mkdir "$RUNNER_TEMP/out-android" "$RUNNER_TEMP/out-apk"
           cp mobile/android/host/build/outputs/apk/release/*.apk "$RUNNER_TEMP/out-apk/Tarn-${TAG}-android-unsigned.apk"

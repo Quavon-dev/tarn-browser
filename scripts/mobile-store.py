@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Verify released mobile artifacts and prepare store submissions without building code."""
 import argparse
+import base64
 import datetime
 import hashlib
 import http.client
@@ -12,18 +13,48 @@ import re
 import stat
 import subprocess
 import sys
+import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 
 PREDICATE = 'https://github.com/Quavon-dev/tarn-browser/attestations/release/v1'
 PACKAGE = 'de.quavon.tarn'
 TEAM = 'CFV35FGSHF'
+ASC_APP = '6835617312'
+NIGHTLY = 'nightly'
+RUN_TITLE = 'Mobile stores'
+NUMBER = r'(0|[1-9][0-9]*)'
 
 
 def validate_tag(tag: str) -> None:
     if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', tag):
         raise ValueError('store uploads require a stable vX.Y.Z release tag')
+
+
+def build_numbers(version: str) -> tuple[str, int]:
+    match = re.fullmatch(rf'{NUMBER}\.{NUMBER}\.{NUMBER}(?:\.([1-9][0-9]*))?', version)
+    if not match:
+        raise ValueError(f'mobile version {version!r} is not X.Y.Z or X.Y.Z.RUN')
+    major, minor, patch = (int(part) for part in match.groups()[:3])
+    run = int(match[4] or 0)
+    code = (major * 10_000 + minor * 100 + patch) * 100_000 + run
+    if max(major, minor, patch) >= 100 or run >= 100_000 or code > 2_100_000_000:
+        raise ValueError(f'mobile version {version} is outside the build number range')
+    # Apple accepts no build for a version it has released, so a nightly carries the next patch version.
+    return (f'{major}.{minor}.{patch + 1}' if match[4] else version), code
+
+
+def store_build(tag: str, version: str) -> tuple[str, int]:
+    if tag == NIGHTLY:
+        if version.count('.') != 3:
+            raise ValueError('a nightly needs its X.Y.Z.RUN version')
+    else:
+        validate_tag(tag)
+        if version != tag[1:]:
+            raise ValueError(f'version {version} does not match the release tag {tag}')
+    return build_numbers(version)
 
 
 def checksum(sums: str, name: str, content: bytes) -> None:
@@ -49,6 +80,13 @@ def gh(*args: str) -> str:
     return subprocess.check_output(['gh', *args], text=True)
 
 
+def highest_release(repo: str) -> str:
+    pages = json.loads(gh('api', '--paginate', '--slurp', f'repos/{repo}/releases?per_page=100'))
+    tags = [release['tag_name'] for page in pages for release in page
+            if not release['draft'] and not release['prerelease'] and re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', release['tag_name'])]
+    return max(tags, key=lambda tag: tuple(int(part) for part in tag[1:].split('.')), default='v0.0.0')
+
+
 def release_commit(repo: str, tag: str) -> str:
     obj = json.loads(gh('api', f'repos/{repo}/git/ref/tags/{tag}'))['object']
     for _ in range(8):
@@ -60,35 +98,81 @@ def release_commit(repo: str, tag: str) -> str:
     raise ValueError('release tag does not resolve to a commit')
 
 
+def active_store_runs(repo: str, nightly: bool, statuses: tuple[str, ...]) -> list:
+    runs = json.loads(gh('run', 'list', '--repo', repo, '--workflow', 'mobile-store.yml', '--limit', '100',
+                         '--json', 'databaseId,status,displayTitle'))
+    own = os.environ.get('GITHUB_RUN_ID', '')
+    prefix = f'{RUN_TITLE} {NIGHTLY} ' if nightly else f'{RUN_TITLE} v'
+    return [run for run in runs if str(run['databaseId']) != own and run['status'] in statuses
+            and run['displayTitle'].startswith(prefix)]
+
+
+def check_release(repo: str, tag: str, version: str) -> None:
+    store_build(tag, version)
+    if tag != highest_release(repo):
+        raise ValueError(f'{tag} is not the highest release, so its build number would not be above every upload')
+    if active_store_runs(repo, True, ('queued', 'in_progress', 'pending', 'requested')):
+        raise ValueError('a nightly store upload is running; run this release upload again once it has finished')
+    built = json.loads(gh('release', 'download', NIGHTLY, '--repo', repo, '--pattern', 'windows-update.json', '--output', '-'))
+    built = str(built.get('version', '')) if isinstance(built, dict) else ''
+    if built.startswith(f'{version}.'):
+        raise ValueError(f'nightly {built} is already built on {tag} with a higher build number; release a new version instead')
+
+
+def check_nightly(repo: str, version: str) -> None:
+    store_build(NIGHTLY, version)
+    if f'v{version.rsplit(".", 1)[0]}' != highest_release(repo):
+        raise ValueError(f'nightly {version} is not built on the highest release, so its build number would not be the highest')
+    if active_store_runs(repo, False, ('queued', 'in_progress', 'waiting', 'pending', 'requested')):
+        raise ValueError('a release store upload is waiting or running; the next nightly uploads after it')
+
+
 def verify(tag: str, platform: str, destination: Path) -> None:
-    validate_tag(tag)
+    nightly = tag == NIGHTLY
+    if not nightly:
+        validate_tag(tag)
     repo = os.environ['GH_REPO']
     if repo != 'Quavon-dev/tarn-browser':
         raise ValueError('store publishing is restricted to Quavon-dev/tarn-browser')
     release = json.loads(gh('api', f'repos/{repo}/releases/tags/{tag}'))
-    if release['draft'] or release['prerelease'] or release['tag_name'] != tag:
-        raise ValueError('release must be published and stable')
+    if release['draft'] or release['prerelease'] != nightly or release['tag_name'] != tag:
+        raise ValueError('release must be published and stable, or the published nightly pre-release')
     ios = f'Tarn-{tag}-ios-unsigned.zip'
     android = f'Tarn-{tag}-android-unsigned.aab'
+    feed = 'windows-update.json'
     names = [item['name'] for item in release['assets']]
-    if any(names.count(name) != 1 for name in ('SHA256SUMS', ios, android)):
-        raise ValueError('release must contain checksums and both mobile artifacts exactly once')
+    if any(names.count(name) != 1 for name in ('SHA256SUMS', ios, android, *([feed] if nightly else []))):
+        raise ValueError('release must contain checksums, both mobile artifacts and, for the nightly, its windows-update.json exactly once')
     commit = release_commit(repo, tag)
+    if nightly and gh('api', f'repos/{repo}/compare/main...{commit}', '--jq', '.status').strip() not in ('behind', 'identical'):
+        raise ValueError('the nightly tag names a commit that is not on main')
     destination.mkdir(parents=True, exist_ok=False)
     artifact = ios if platform == 'ios' else android
+    refs = 'heads/main' if nightly else f'(heads/main|tags/{re.escape(tag)})'
     for name in ('SHA256SUMS', artifact):
         gh('release', 'download', tag, '--repo', repo, '--pattern', name, '--dir', str(destination))
         verified = json.loads(gh(
             'attestation', 'verify', str(destination / name), '--repo', repo,
             '--deny-self-hosted-runners', '--source-digest', commit,
             '--cert-identity-regex',
-            rf'^https://github\.com/{re.escape(repo)}/\.github/workflows/release\.yml@refs/(heads/main|tags/{re.escape(tag)})$',
+            rf'^https://github\.com/{re.escape(repo)}/\.github/workflows/release\.yml@refs/{refs}$',
             '--predicate-type', PREDICATE, '--format', 'json'))
         check_predicate(verified, commit, tag)
-    checksum((destination / 'SHA256SUMS').read_text(), artifact, (destination / artifact).read_bytes())
+    sums = (destination / 'SHA256SUMS').read_text()
+    checksum(sums, artifact, (destination / artifact).read_bytes())
+    version = tag[1:]
+    if nightly:
+        gh('release', 'download', tag, '--repo', repo, '--pattern', feed, '--dir', str(destination))
+        content = (destination / feed).read_bytes()
+        checksum(sums, feed, content)
+        version = str(json.loads(content).get('version', ''))
+        check_nightly(repo, version)
+    else:
+        check_release(repo, tag, version)
     if release_commit(repo, tag) != commit:
         raise ValueError('release tag moved during verification')
-    print(f'Verified {tag} ({commit}): {artifact}')
+    (destination / 'version').write_text(version + '\n')
+    print(f'Verified {tag} {version} ({commit}): {artifact}')
 
 
 def extract_ios(archive: Path, destination: Path) -> None:
@@ -109,8 +193,8 @@ def extract_ios(archive: Path, destination: Path) -> None:
         source.extractall(destination)
 
 
-def prepare_ios(archive: Path, profile_path: Path, destination: Path, tag: str) -> None:
-    validate_tag(tag)
+def prepare_ios(archive: Path, profile_path: Path, destination: Path, tag: str, version: str) -> None:
+    short, code = store_build(tag, version)
     profile = plistlib.loads(profile_path.read_bytes())
     entitlements = profile['Entitlements']
     if (profile['TeamIdentifier'] != [TEAM]
@@ -124,8 +208,7 @@ def prepare_ios(archive: Path, profile_path: Path, destination: Path, tag: str) 
     app = destination / 'Tarn.app'
     info = plistlib.loads((app / 'Info.plist').read_bytes())
     if (info.get('CFBundleIdentifier') != PACKAGE or info.get('CFBundleExecutable') != 'Tarn'
-            or info.get('CFBundleShortVersionString') != tag[1:]
-            or not re.fullmatch(r'[0-9]+', str(info.get('CFBundleVersion', '')))):
+            or info.get('CFBundleShortVersionString') != short or info.get('CFBundleVersion') != str(code)):
         raise ValueError('iOS bundle identity, version or build number does not match the release')
     capabilities = info.get('UIRequiredDeviceCapabilities')
     if not isinstance(capabilities, list) or 'arm64' not in capabilities:
@@ -134,6 +217,13 @@ def prepare_ios(archive: Path, profile_path: Path, destination: Path, tag: str) 
     fingerprints = [hashlib.sha1(cert).hexdigest().upper() for cert in profile['DeveloperCertificates']]
     (destination.parent / 'profile-certificates.txt').write_text('\n'.join(fingerprints) + '\n')
     (app / 'Tarn').chmod(0o755)
+
+
+def api_failure(api: str, method: str, endpoint: str, code: int, reason: str) -> ValueError:
+    # Only the service's own status and message, never the bearer token, the query or the full response.
+    reason = ' '.join(re.sub(r'[^\x20-\x7e]', ' ', reason).split())[:300]
+    call = endpoint.split('?', 1)[0]
+    return ValueError(f'{api} {method} {call} failed with HTTP {code}: {reason or "no reason given"}')
 
 
 def play_request(method: str, endpoint: str, token: str, body=None, bundle: Path | None = None) -> dict:
@@ -151,23 +241,25 @@ def play_request(method: str, endpoint: str, token: str, body=None, bundle: Path
             content = response.read()
             return json.loads(content) if content else {}
     except urllib.error.HTTPError as error:
-        # Report only Google's error status and message, never the bearer token or the full response.
         try:
             detail = json.loads(error.read()).get('error', {})
             reason = f"{detail.get('status', '')} {detail.get('message', '')}"
         except (ValueError, AttributeError, OSError, http.client.HTTPException):
             reason = ''
-        reason = ' '.join(re.sub(r'[^\x20-\x7e]', ' ', reason).split())[:300]
-        call = endpoint.split('?', 1)[0]
-        raise ValueError(f'Play API {method} {call} failed with HTTP {error.code}: {reason or "no reason given"}') from None
+        raise api_failure('Play API', method, endpoint, error.code, reason) from None
 
 
-def publish_android(bundle: Path, tag: str) -> None:
-    validate_tag(tag)
+def publish_android(bundle: Path, tag: str, version: str) -> None:
+    _, code = store_build(tag, version)
     token = os.environ['PLAY_ACCESS_TOKEN']
-    status = os.environ.get('PLAY_RELEASE_STATUS', 'draft')
-    if status not in ('draft', 'completed'):
-        raise ValueError('Play internal release status must be draft or completed')
+    if tag == NIGHTLY:
+        track, name, status, review = 'beta', version, 'completed', ''
+        check_nightly(os.environ['GH_REPO'], version)
+    else:
+        track, name, status, review = 'internal', tag, os.environ.get('PLAY_RELEASE_STATUS', 'draft'), '&changesNotSentForReview=true'
+        if status not in ('draft', 'completed'):
+            raise ValueError('Play internal release status must be draft or completed')
+        check_release(os.environ['GH_REPO'], tag, version)
     base = f'androidpublisher/v3/applications/{PACKAGE}/edits'
     edit = play_request('POST', base, token, {})['id']
     if not re.fullmatch(r'[A-Za-z0-9_-]+', edit):
@@ -177,21 +269,132 @@ def publish_android(bundle: Path, tag: str) -> None:
         uploaded = play_request('POST', f'upload/{endpoint}/bundles?uploadType=media', token, bundle=bundle)
         if uploaded['sha256'].lower() != hashlib.sha256(bundle.read_bytes()).hexdigest():
             raise ValueError('Play uploaded bundle checksum mismatch')
-        version = str(uploaded['versionCode'])
-        if not re.fullmatch(r'[0-9]+', version):
-            raise ValueError('unexpected Play version code')
-        play_request('PUT', f'{endpoint}/tracks/internal', token, {
-            'track': 'internal', 'releases': [{'name': tag, 'versionCodes': [version], 'status': status}]})
+        if str(uploaded['versionCode']) != str(code):
+            raise ValueError(f'Play bundle versionCode {uploaded["versionCode"]} is not {code}')
+        play_request('PUT', f'{endpoint}/tracks/{track}', token, {
+            'track': track, 'releases': [{'name': name, 'versionCodes': [str(code)], 'status': status}]})
         play_request('POST', f'{endpoint}:validate', token)
-        play_request('POST', f'{endpoint}:commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW'
-                     '&changesNotSentForReview=true', token)
+        play_request('POST', f'{endpoint}:commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW{review}', token)
     except Exception:
         try:
             play_request('DELETE', endpoint, token)
         except (ValueError, urllib.error.URLError):
             print('Could not discard failed Play edit; it expires automatically', file=sys.stderr)
         raise
-    print(f'Uploaded {tag}, versionCode {version}, to Play internal ({status})')
+    print(f'Uploaded {name}, versionCode {code}, to Play {track} ({status})')
+
+
+def base64url(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b'=').decode()
+
+
+def jose_signature(der: bytes) -> bytes:
+    # OpenSSL writes ECDSA signatures as DER; JWT ES256 takes the fixed 64-byte r || s (RFC 7518 3.4).
+    if len(der) < 8 or der[0] != 0x30 or der[1] != len(der) - 2:
+        raise ValueError('unexpected ECDSA signature encoding')
+    parts, position = [], 2
+    for _ in range(2):
+        length = der[position + 1] if position + 1 < len(der) else 0
+        value = der[position + 2:position + 2 + length]
+        if der[position] != 0x02 or not 1 <= length <= 33 or len(value) != length or len(value.lstrip(b'\0')) > 32:
+            raise ValueError('unexpected ECDSA signature encoding')
+        parts.append(value.lstrip(b'\0').rjust(32, b'\0'))
+        position += 2 + length
+    if position != len(der):
+        raise ValueError('unexpected ECDSA signature encoding')
+    return b''.join(parts)
+
+
+ASC_TOKEN: dict = {}
+
+
+def asc_token(key: Path) -> str:
+    now = int(time.time())
+    if ASC_TOKEN.get('key') == key and ASC_TOKEN.get('exp', 0) - now > 120:
+        return ASC_TOKEN['token']
+    key_id, issuer = os.environ['ASC_KEY_ID'], os.environ['ASC_ISSUER_ID']
+    if not re.fullmatch(r'[A-Z0-9]{10}', key_id) or not re.fullmatch(r'[0-9a-fA-F-]{36}', issuer):
+        raise ValueError('ASC_KEY_ID or ASC_ISSUER_ID is malformed')
+    header = base64url(json.dumps({'alg': 'ES256', 'kid': key_id, 'typ': 'JWT'}).encode())
+    claims = base64url(json.dumps({'iss': issuer, 'iat': now, 'exp': now + 900, 'aud': 'appstoreconnect-v1'}).encode())
+    signed = f'{header}.{claims}'
+    der = subprocess.run(['openssl', 'dgst', '-sha256', '-sign', str(key)], input=signed.encode(),
+                         capture_output=True, check=True).stdout
+    ASC_TOKEN.update(key=key, exp=now + 900, token=f'{signed}.{base64url(jose_signature(der))}')
+    return ASC_TOKEN['token']
+
+
+def asc_request(method: str, endpoint: str, key: Path, body=None, attempts: int = 3) -> dict:
+    request = urllib.request.Request(
+        'https://api.appstoreconnect.apple.com/' + endpoint, method=method,
+        data=json.dumps(body).encode() if body is not None else None,
+        headers={'Authorization': f'Bearer {asc_token(key)}', 'Content-Type': 'application/json'})
+    try:
+        with urllib.request.urlopen(request, timeout=120) as response:
+            content = response.read()
+            return json.loads(content) if content else {}
+    except (OSError, http.client.HTTPException) as error:
+        if method == 'GET' and attempts > 1 and (not isinstance(error, urllib.error.HTTPError) or error.code >= 500):
+            time.sleep(10)
+            return asc_request(method, endpoint, key, body, attempts - 1)
+        if not isinstance(error, urllib.error.HTTPError):
+            raise
+        try:
+            errors = json.loads(error.read()).get('errors', [])
+            reason = '; '.join(f"{item.get('title', '')}: {item.get('detail', '')}" for item in errors[:3])
+        except (ValueError, AttributeError, TypeError, OSError, http.client.HTTPException):
+            reason = ''
+        raise api_failure('App Store Connect API', method, endpoint, error.code, reason) from None
+
+
+def wait_for(read, ready, failed: str, timeout: float, interval: float = 30):
+    deadline = time.monotonic() + timeout
+    while True:
+        value = read()
+        if ready(value):
+            return value
+        if time.monotonic() > deadline:
+            raise ValueError(failed)
+        time.sleep(interval)
+
+
+def nightly_ios_builds(version: str, key: Path) -> list:
+    short, code = store_build(NIGHTLY, version)
+    query = urllib.parse.urlencode({'filter[app]': ASC_APP, 'filter[version]': str(code),
+                                    'filter[preReleaseVersion.version]': short, 'limit': '2'})
+    builds = asc_request('GET', f'v1/builds?{query}', key)['data']
+    if len(builds) > 1 or builds and builds[0]['attributes']['version'] != str(code):
+        raise ValueError(f'App Store Connect lists an unexpected build for {short} ({code})')
+    return builds
+
+
+def distribute_nightly_ios(version: str, group: str, key: Path) -> None:
+    short, code = store_build(NIGHTLY, version)
+
+    def processed(builds: list) -> bool:
+        state = builds[0]['attributes']['processingState'] if builds else 'PROCESSING'
+        if state not in ('PROCESSING', 'VALID'):
+            raise ValueError(f'App Store Connect did not accept build {code}: {state}')
+        return state == 'VALID'
+    builds = wait_for(lambda: nightly_ios_builds(version, key), processed,
+                      f'build {code} was not processed in time', timeout=40 * 60)
+    build = builds[0]['id']
+    if not re.fullmatch(r'[A-Za-z0-9-]+', build):
+        raise ValueError('unexpected App Store Connect build identifier')
+    groups = asc_request('GET', 'v1/betaGroups?' + urllib.parse.urlencode({'filter[app]': ASC_APP, 'filter[name]': group}), key)['data']
+    groups = [item for item in groups if item['attributes']['name'] == group]
+    if len(groups) != 1 or groups[0]['attributes']['isInternalGroup'] is not False or not re.fullmatch(r'[A-Za-z0-9-]+', groups[0]['id']):
+        raise ValueError(f'App Store Connect needs exactly one external TestFlight group named {group}')
+    state = wait_for(lambda: asc_request('GET', f'v1/builds/{build}/buildBetaDetail', key)['data']['attributes']['externalBuildState'],
+                     lambda value: value != 'PROCESSING', f'build {code} was not ready for external testing in time', timeout=15 * 60)
+    if state == 'READY_FOR_BETA_SUBMISSION':
+        asc_request('POST', 'v1/betaAppReviewSubmissions', key, {'data': {
+            'type': 'betaAppReviewSubmissions', 'relationships': {'build': {'data': {'type': 'builds', 'id': build}}}}})
+        state = 'WAITING_FOR_BETA_REVIEW'
+    elif state not in ('WAITING_FOR_BETA_REVIEW', 'IN_BETA_REVIEW', 'BETA_APPROVED', 'READY_FOR_BETA_TESTING', 'IN_BETA_TESTING'):
+        raise ValueError(f'build {code} cannot go to external testing: {state}')
+    asc_request('POST', f'v1/betaGroups/{groups[0]["id"]}/relationships/builds', key, {'data': [{'type': 'builds', 'id': build}]})
+    print(f'Build {short} ({code}) is in TestFlight group {group}: {state}')
 
 
 def main() -> None:
@@ -206,18 +409,39 @@ def main() -> None:
     ios.add_argument('profile', type=Path)
     ios.add_argument('destination', type=Path)
     ios.add_argument('tag')
+    ios.add_argument('version')
+    release = sub.add_parser('check-release')
+    release.add_argument('tag')
+    nightly = sub.add_parser('check-nightly')
+    nightly.add_argument('version')
+    testflight = sub.add_parser('distribute-nightly-ios')
+    testflight.add_argument('version')
+    testflight.add_argument('group')
+    testflight.add_argument('key', type=Path)
     android = sub.add_parser('publish-android')
     android.add_argument('bundle', type=Path)
     android.add_argument('tag')
+    android.add_argument('version')
+    numbers = sub.add_parser('build-numbers')
+    numbers.add_argument('tag')
+    numbers.add_argument('version')
     args = parser.parse_args()
     try:
         if args.command == 'verify':
             verify(args.tag, args.platform, args.destination)
         elif args.command == 'prepare-ios':
-            prepare_ios(args.archive, args.profile, args.destination, args.tag)
+            prepare_ios(args.archive, args.profile, args.destination, args.tag, args.version)
+        elif args.command == 'check-release':
+            check_release(os.environ['GH_REPO'], args.tag, args.tag[1:])
+        elif args.command == 'check-nightly':
+            check_nightly(os.environ['GH_REPO'], args.version)
+        elif args.command == 'distribute-nightly-ios':
+            distribute_nightly_ios(args.version, args.group, args.key)
+        elif args.command == 'build-numbers':
+            print(*store_build(args.tag, args.version))
         else:
-            publish_android(args.bundle, args.tag)
-    except (ValueError, KeyError, OSError, subprocess.CalledProcessError) as error:
+            publish_android(args.bundle, args.tag, args.version)
+    except (ValueError, KeyError, OSError, http.client.HTTPException, subprocess.CalledProcessError) as error:
         parser.exit(1, f'{error}\n')
 
 

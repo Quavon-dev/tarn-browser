@@ -29,8 +29,14 @@ jobs:
           GH_REPO: ${{ github.repository }}
           MANUAL: ${{ github.event_name == 'workflow_dispatch' }}
           RUN: ${{ github.run_number }}
+          ATTEMPT: ${{ github.run_attempt }}
         run: |
           set -euo pipefail
+          # The run number is the nightly's build number in the stores, so it must name one commit only.
+          if [[ "$ATTEMPT" != 1 ]]; then
+            echo "::error::a re-run would reuse build number $RUN for a newer main; start the workflow again instead"
+            exit 1
+          fi
           sha="$(gh api "repos/$GH_REPO/commits/main" --jq .sha)"
           built="$(gh api "repos/$GH_REPO/git/ref/tags/nightly" --jq .object.sha 2>/dev/null)" || built=none
           # After the highest release and before the next, whatever version main already carries.
@@ -93,3 +99,30 @@ jobs:
       ANDROID_SIDELOAD_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_SIDELOAD_KEYSTORE_PASSWORD }}
       ANDROID_SIDELOAD_KEY_ALIAS: ${{ secrets.ANDROID_SIDELOAD_KEY_ALIAS }}
       ANDROID_SIDELOAD_KEY_PASSWORD: ${{ secrets.ANDROID_SIDELOAD_KEY_PASSWORD }}
+
+  # Store credentials stay in mobile-store.yml, which verifies the published nightly before using them.
+  mobile-store:
+    needs: [find, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.find.outputs.version }}
+          ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          if [[ "$ATTEMPT" != 1 ]]; then
+            echo "::notice::a re-run publishes the nightly but leaves the store upload to the next nightly"
+            exit 0
+          fi
+          published="$(gh release download nightly --repo "$GH_REPO" --pattern windows-update.json --output - | jq -er .version)"
+          if [[ "$published" != "$VERSION" ]]; then
+            [[ "$published" =~ ^[0-9]+(\.[0-9]+){3}$ ]] || published="an unexpected version"
+            echo "::notice::the nightly holds $published, not $VERSION; no store upload"
+            exit 0
+          fi
+          gh workflow run mobile-store.yml --ref main -f tag=nightly -f platform=both

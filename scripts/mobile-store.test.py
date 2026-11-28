@@ -3,7 +3,9 @@ import hashlib
 import http.client
 import importlib.util
 import io
+import json
 from pathlib import Path
+import subprocess
 import tempfile
 import sys
 import unittest
@@ -19,6 +21,11 @@ spec.loader.exec_module(store)
 
 
 class VerificationTests(unittest.TestCase):
+    def setUp(self):
+        runs = patch.object(store, 'active_store_runs', return_value=[])
+        runs.start()
+        self.addCleanup(runs.stop)
+
     def test_tag_rejects_nightly_and_injection(self):
         for tag in ('nightly', 'v1.2.3-beta', '../v1.2.3', 'v1.2.3\n', '-v1.2.3'):
             with self.subTest(tag=tag), self.assertRaises(ValueError):
@@ -63,7 +70,7 @@ class VerificationTests(unittest.TestCase):
                    'Entitlements': {'application-identifier': f'{store.TEAM}.{store.PACKAGE}',
                                     'com.apple.developer.team-identifier': store.TEAM}}
         info = {'CFBundleIdentifier': store.PACKAGE, 'CFBundleExecutable': 'Tarn',
-                'CFBundleShortVersionString': '1.2.3', 'CFBundleVersion': '5',
+                'CFBundleShortVersionString': '1.2.3', 'CFBundleVersion': '1020300000',
                 'UIRequiredDeviceCapabilities': ['arm64']}
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -74,7 +81,7 @@ class VerificationTests(unittest.TestCase):
                 output.writestr('Tarn.app/Info.plist', store.plistlib.dumps(info))
                 output.writestr('Tarn.app/Tarn', b'synthetic executable')
             destination = root / 'Payload'
-            store.prepare_ios(archive, profile_path, destination, 'v1.2.3')
+            store.prepare_ios(archive, profile_path, destination, 'v1.2.3', '1.2.3')
             self.assertEqual((destination / 'Tarn.app/Tarn').stat().st_mode & 0o777, 0o755)
             self.assertEqual(store.plistlib.loads((root / 'entitlements.plist').read_bytes()), profile['Entitlements'])
             self.assertEqual((root / 'profile-certificates.txt').read_text(),
@@ -84,7 +91,7 @@ class VerificationTests(unittest.TestCase):
                 output.writestr('Tarn.app/Info.plist', store.plistlib.dumps(info))
                 output.writestr('Tarn.app/Tarn', b'synthetic executable')
             with self.assertRaises(ValueError):
-                store.prepare_ios(archive, profile_path, root / 'Missing', 'v1.2.3')
+                store.prepare_ios(archive, profile_path, root / 'Missing', 'v1.2.3', '1.2.3')
             oversized = zipfile.ZipInfo('Tarn.app/large')
             oversized.file_size = 1024 ** 3 + 1
             with patch.object(store.zipfile.ZipFile, 'infolist', return_value=[oversized]):
@@ -109,11 +116,16 @@ class VerificationTests(unittest.TestCase):
                                                          f'Tarn-{tag}-android-unsigned.aab')]}
         attestation = [{'verificationResult': {'statement': {
             'predicateType': store.PREDICATE, 'predicate': {'commit': 'a' * 40, 'tag': tag}}}}]
-        for tampered, moved in ((False, False), (True, False), (False, True)):
-            with self.subTest(tampered=tampered, moved=moved), tempfile.TemporaryDirectory() as folder:
+        cases = ((False, False, tag, '1.2.2.40'), (True, False, tag, '1.2.2.40'), (False, True, tag, '1.2.2.40'),
+                 (False, False, 'v1.3.0', '1.2.2.40'), (False, False, tag, '1.2.3.41'))
+        for tampered, moved, highest, built in cases:
+            with self.subTest(tampered=tampered, moved=moved, highest=highest, built=built), tempfile.TemporaryDirectory() as folder:
                 def fake_gh(*args):
                     if args[0] == 'api':
                         return store.json.dumps(release)
+                    if args[:3] == ('release', 'download', store.NIGHTLY):
+                        self.assertEqual(args[args.index('--output') + 1], '-')
+                        return store.json.dumps({'version': built})
                     if args[:2] == ('release', 'download'):
                         name = args[args.index('--pattern') + 1]
                         destination = Path(args[args.index('--dir') + 1])
@@ -138,9 +150,9 @@ class VerificationTests(unittest.TestCase):
                         return store.json.dumps(attestation)
                     self.fail(f'unexpected gh command: {args}')
                 with patch.dict(store.os.environ, {'GH_REPO': 'Quavon-dev/tarn-browser'}):
-                    with patch.object(store, 'gh', side_effect=fake_gh):
+                    with patch.object(store, 'gh', side_effect=fake_gh), patch.object(store, 'highest_release', return_value=highest):
                         with patch.object(store, 'release_commit', side_effect=['a' * 40, ('b' if moved else 'a') * 40]):
-                            if tampered or moved:
+                            if tampered or moved or highest != tag or built.startswith('1.2.3.'):
                                 with self.assertRaises(ValueError):
                                     store.verify(tag, 'ios', Path(folder) / 'verified')
                             else:
@@ -160,32 +172,32 @@ class VerificationTests(unittest.TestCase):
                 path = Path(folder) / 'profile.plist'
                 path.write_bytes(store.plistlib.dumps(profile))
                 with self.assertRaises(ValueError):
-                    store.prepare_ios(Path('missing.zip'), path, Path(folder) / 'Payload', 'v1.2.3')
+                    store.prepare_ios(Path('missing.zip'), path, Path(folder) / 'Payload', 'v1.2.3', '1.2.3')
 
     def test_play_only_internal_draft_and_digest_checked(self):
-        with tempfile.TemporaryDirectory() as folder:
+        with tempfile.TemporaryDirectory() as folder, patch.object(store, 'check_release'):
             bundle = Path(folder) / 'app.aab'
             bundle.write_bytes(b'bundle')
             digest = hashlib.sha256(b'bundle').hexdigest()
             for status in ('draft', 'completed'):
-                responses = [{'id': 'edit'}, {'versionCode': 5, 'sha256': digest}, {}, {}, {}]
-                with patch.dict(store.os.environ, {'PLAY_ACCESS_TOKEN': 'synthetic', 'PLAY_RELEASE_STATUS': status}):
+                responses = [{'id': 'edit'}, {'versionCode': 1020300000, 'sha256': digest}, {}, {}, {}]
+                with patch.dict(store.os.environ, {'PLAY_ACCESS_TOKEN': 'synthetic', 'GH_REPO': 'r', 'PLAY_RELEASE_STATUS': status}):
                     with patch.object(store, 'play_request', side_effect=responses) as api:
-                        store.publish_android(bundle, 'v1.2.3')
+                        store.publish_android(bundle, 'v1.2.3', '1.2.3')
                         track = api.call_args_list[2]
                         self.assertTrue(track.args[1].endswith('/tracks/internal'))
                         self.assertEqual(track.args[3]['releases'][0]['status'], status)
                         commit = api.call_args_list[-1]
                         self.assertIn('changesInReviewBehavior=ERROR_IF_IN_REVIEW', commit.args[1])
                         self.assertIn('changesNotSentForReview=true', commit.args[1])
-            with patch.dict(store.os.environ, {'PLAY_ACCESS_TOKEN': 'synthetic', 'PLAY_RELEASE_STATUS': 'production'}):
+            with patch.dict(store.os.environ, {'PLAY_ACCESS_TOKEN': 'synthetic', 'GH_REPO': 'r', 'PLAY_RELEASE_STATUS': 'production'}):
                 with patch.object(store, 'play_request') as api, self.assertRaises(ValueError):
-                    store.publish_android(bundle, 'v1.2.3')
+                    store.publish_android(bundle, 'v1.2.3', '1.2.3')
                 api.assert_not_called()
             responses = [{'id': 'edit'}, {'versionCode': 5, 'sha256': 'bad'}, {}]
-            with patch.dict(store.os.environ, {'PLAY_ACCESS_TOKEN': 'synthetic', 'PLAY_RELEASE_STATUS': 'draft'}):
+            with patch.dict(store.os.environ, {'PLAY_ACCESS_TOKEN': 'synthetic', 'GH_REPO': 'r', 'PLAY_RELEASE_STATUS': 'draft'}):
                 with patch.object(store, 'play_request', side_effect=responses) as api, self.assertRaises(ValueError):
-                    store.publish_android(bundle, 'v1.2.3')
+                    store.publish_android(bundle, 'v1.2.3', '1.2.3')
                 self.assertEqual(api.call_args_list[-1].args[0], 'DELETE')
 
     def test_play_error_names_call_and_reason_without_token(self):
@@ -207,6 +219,398 @@ class VerificationTests(unittest.TestCase):
             with patch.object(store.urllib.request, 'urlopen', side_effect=error), self.assertRaises(ValueError) as raised:
                 store.play_request('DELETE', 'androidpublisher/v3/applications/x/edits/e', 'synthetic-token')
         self.assertIn('HTTP 400: no reason given', str(raised.exception))
+
+
+def play_responses(code: int, digest: str) -> list:
+    return [{'id': 'edit'}, {'versionCode': code, 'sha256': digest}, {}, {}, {}]
+
+
+class BuildNumberTests(unittest.TestCase):
+    def test_numbers_rise_from_release_to_nightly_to_next_release(self):
+        self.assertEqual(store.build_numbers('0.1.9'), ('0.1.9', 10900000))
+        self.assertEqual(store.build_numbers('0.1.9.140'), ('0.1.10', 10900140))
+        self.assertEqual(store.build_numbers('0.1.10'), ('0.1.10', 11000000))
+        ordered = ['0.1.8', '0.1.8.1', '0.1.8.99999', '0.1.9', '0.1.9.140', '0.1.10', '0.2.0', '1.0.0', '2.10.0']
+        codes = [store.build_numbers(version)[1] for version in ordered]
+        self.assertEqual(codes, sorted(set(codes)))
+        self.assertEqual(codes[-1], 2_100_000_000)
+
+    def test_numbers_reject_malformed_and_out_of_range(self):
+        for version in ('', '1.2', '1.2.3.4.5', 'v1.2.3', '01.2.3', '1.2.3.0', '1.2.3.01', '1.100.0', '1.2.3.100000',
+                        '2.10.1', '1.2.3\n', ' 1.2.3', '1.2.3-beta'):
+            with self.subTest(version=version), self.assertRaises(ValueError):
+                store.build_numbers(version)
+
+    def test_store_build_ties_version_to_tag(self):
+        self.assertEqual(store.store_build('v1.2.3', '1.2.3'), ('1.2.3', 1020300000))
+        self.assertEqual(store.store_build('nightly', '1.2.3.7'), ('1.2.4', 1020300007))
+        for tag, version in (('v1.2.3', '1.2.4'), ('v1.2.3', '1.2.3.7'), ('nightly', '1.2.3'), ('v1.2', '1.2'),
+                             ('Nightly', '1.2.3.7')):
+            with self.subTest(tag=tag, version=version), self.assertRaises(ValueError):
+                store.store_build(tag, version)
+
+    def test_highest_release_ignores_drafts_prereleases_and_other_tags(self):
+        pages = [[{'tag_name': 'v0.1.10', 'draft': False, 'prerelease': False},
+                  {'tag_name': 'v0.1.9', 'draft': False, 'prerelease': False},
+                  {'tag_name': 'v0.2.0', 'draft': True, 'prerelease': False}],
+                 [{'tag_name': 'nightly', 'draft': False, 'prerelease': True},
+                  {'tag_name': 'v0.3.0', 'draft': False, 'prerelease': True},
+                  {'tag_name': 'v0.1.11.2', 'draft': False, 'prerelease': False}]]
+        with patch.object(store, 'gh', return_value=json.dumps(pages)):
+            self.assertEqual(store.highest_release('Quavon-dev/tarn-browser'), 'v0.1.10')
+        with patch.object(store, 'gh', return_value='[]'):
+            self.assertEqual(store.highest_release('Quavon-dev/tarn-browser'), 'v0.0.0')
+
+
+class NightlyVerificationTests(unittest.TestCase):
+    def setUp(self):
+        runs = patch.object(store, 'active_store_runs', return_value=[])
+        runs.start()
+        self.addCleanup(runs.stop)
+
+    commit = 'a' * 40
+
+    def run_verify(self, folder: Path, version='0.1.9.140', highest='v0.1.9', compare='behind',
+                   prerelease=True, tampered_feed=False, moved=False, platform='android'):
+        artifact = 'Tarn-nightly-android-unsigned.aab' if platform == 'android' else 'Tarn-nightly-ios-unsigned.zip'
+        feed = json.dumps({'version': version}).encode()
+        sums = (f'{hashlib.sha256(b"build").hexdigest()}  ./{artifact}\n'
+                f'{hashlib.sha256(feed).hexdigest()}  ./windows-update.json\n').encode()
+        names = ['SHA256SUMS', 'Tarn-nightly-ios-unsigned.zip', 'Tarn-nightly-android-unsigned.aab',
+                 'windows-update.json', 'replaced.SHA256SUMS', 'replaced.Tarn-nightly-android-unsigned.aab']
+        release = {'draft': False, 'prerelease': prerelease, 'tag_name': 'nightly', 'assets': [{'name': name} for name in names]}
+        attestation = [{'verificationResult': {'statement': {
+            'predicateType': store.PREDICATE, 'predicate': {'commit': self.commit, 'tag': 'nightly'}}}}]
+
+        def fake_gh(*args):
+            if args[:2] == ('api', 'repos/Quavon-dev/tarn-browser/releases/tags/nightly'):
+                return json.dumps(release)
+            if args[:2] == ('api', f'repos/Quavon-dev/tarn-browser/compare/main...{self.commit}'):
+                return compare + '\n'
+            if args[:2] == ('release', 'download'):
+                name = args[args.index('--pattern') + 1]
+                content = {'SHA256SUMS': sums, 'windows-update.json': json.dumps({'version': version, 'critical': True}).encode() if tampered_feed else feed}
+                (Path(args[args.index('--dir') + 1]) / name).write_bytes(content.get(name, b'build'))
+                return ''
+            if args[:2] == ('attestation', 'verify'):
+                identity = args[args.index('--cert-identity-regex') + 1]
+                prefix = 'https://github.com/Quavon-dev/tarn-browser/.github/workflows/'
+                self.assertIsNotNone(store.re.fullmatch(identity, prefix + 'release.yml@refs/heads/main'))
+                for other in ('release.yml@refs/tags/nightly', 'release.yml@refs/heads/nightly', 'nightly.yml@refs/heads/main'):
+                    self.assertIsNone(store.re.fullmatch(identity, prefix + other))
+                self.assertEqual(args[args.index('--source-digest') + 1], self.commit)
+                self.assertIn('--deny-self-hosted-runners', args)
+                return json.dumps(attestation)
+            self.fail(f'unexpected gh command: {args}')
+        destination = folder / 'verified'
+        with patch.dict(store.os.environ, {'GH_REPO': 'Quavon-dev/tarn-browser'}), \
+                patch.object(store, 'gh', side_effect=fake_gh), \
+                patch.object(store, 'highest_release', return_value=highest), \
+                patch.object(store, 'release_commit', side_effect=[self.commit, ('b' if moved else 'a') * 40]):
+            store.verify('nightly', platform, destination)
+        return (destination / 'version').read_text()
+
+    def test_nightly_verification_records_its_version(self):
+        for platform in ('android', 'ios'):
+            with self.subTest(platform=platform), tempfile.TemporaryDirectory() as folder:
+                self.assertEqual(self.run_verify(Path(folder), platform=platform, compare='identical'), '0.1.9.140\n')
+
+    def test_nightly_verification_rejects_unbound_or_stale_builds(self):
+        cases = {'not on main': {'compare': 'diverged'}, 'ahead of main': {'compare': 'ahead'},
+                 'stable release named nightly': {'prerelease': False}, 'feed not in checksums': {'tampered_feed': True},
+                 'release since built': {'highest': 'v0.1.10'}, 'three-part version': {'version': '0.1.9'},
+                 'tag moved': {'moved': True}}
+        for name, case in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as folder, self.assertRaises(ValueError):
+                self.run_verify(Path(folder), **case)
+
+    def test_stable_verification_rejects_prerelease(self):
+        release = {'draft': False, 'prerelease': True, 'tag_name': 'v1.2.3', 'assets': []}
+        with patch.dict(store.os.environ, {'GH_REPO': 'Quavon-dev/tarn-browser'}), \
+                patch.object(store, 'gh', return_value=json.dumps(release)), self.assertRaises(ValueError):
+            store.verify('v1.2.3', 'ios', Path('never-created'))
+
+    def test_nightly_ios_bundle_carries_next_patch_and_build(self):
+        now = store.datetime.datetime.now(store.datetime.timezone.utc).replace(tzinfo=None)
+        profile = {'TeamIdentifier': [store.TEAM], 'ExpirationDate': now + store.datetime.timedelta(days=1),
+                   'DeveloperCertificates': [], 'Entitlements': {'application-identifier': f'{store.TEAM}.{store.PACKAGE}',
+                                                                'com.apple.developer.team-identifier': store.TEAM}}
+        for short, build, accepted in (('0.1.10', '10900140', True), ('0.1.9', '10900140', False),
+                                       ('0.1.10', '10900139', False), ('0.1.10', '9', False)):
+            with self.subTest(short=short, build=build), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                (root / 'profile.plist').write_bytes(store.plistlib.dumps(profile))
+                info = {'CFBundleIdentifier': store.PACKAGE, 'CFBundleExecutable': 'Tarn', 'CFBundleShortVersionString': short,
+                        'CFBundleVersion': build, 'UIRequiredDeviceCapabilities': ['arm64']}
+                with zipfile.ZipFile(root / 'app.zip', 'w') as output:
+                    output.writestr('Tarn.app/Info.plist', store.plistlib.dumps(info))
+                    output.writestr('Tarn.app/Tarn', b'synthetic executable')
+                prepare = lambda: store.prepare_ios(root / 'app.zip', root / 'profile.plist', root / 'Payload', 'nightly', '0.1.9.140')
+                if accepted:
+                    prepare()
+                else:
+                    with self.assertRaises(ValueError):
+                        prepare()
+
+
+class NightlyPlayTests(unittest.TestCase):
+    def setUp(self):
+        for name in ('active_store_runs', 'check_nightly'):
+            stub = patch.object(store, name, return_value=[] if name == 'active_store_runs' else None)
+            stub.start()
+            self.addCleanup(stub.stop)
+        environment = patch.dict(store.os.environ, {'GH_REPO': 'Quavon-dev/tarn-browser'})
+        environment.start()
+        self.addCleanup(environment.stop)
+
+    def test_nightly_goes_to_open_testing_and_is_sent_for_review(self):
+        with tempfile.TemporaryDirectory() as folder:
+            bundle = Path(folder) / 'app.aab'
+            bundle.write_bytes(b'bundle')
+            digest = hashlib.sha256(b'bundle').hexdigest()
+            env = {'PLAY_ACCESS_TOKEN': 'synthetic', 'PLAY_RELEASE_STATUS': 'draft'}
+            with patch.dict(store.os.environ, env), patch.object(store, 'play_request', side_effect=play_responses(10900140, digest)) as api:
+                store.publish_android(bundle, 'nightly', '0.1.9.140')
+            track = api.call_args_list[2]
+            self.assertTrue(track.args[1].endswith('/tracks/beta'))
+            self.assertEqual(track.args[3], {'track': 'beta', 'releases': [
+                {'name': '0.1.9.140', 'versionCodes': ['10900140'], 'status': 'completed'}]})
+            commit = api.call_args_list[-1].args[1]
+            self.assertTrue(commit.endswith(':commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW'))
+            self.assertNotIn('changesNotSentForReview', commit)
+            self.assertFalse(any('production' in call.args[1] or 'internal' in call.args[1] for call in api.call_args_list))
+
+    def test_play_rejects_unexpected_version_code(self):
+        with tempfile.TemporaryDirectory() as folder:
+            bundle = Path(folder) / 'app.aab'
+            bundle.write_bytes(b'bundle')
+            digest = hashlib.sha256(b'bundle').hexdigest()
+            for tag, version, code in (('nightly', '0.1.9.140', 10900139), ('v0.1.9', '0.1.9', 9)):
+                with self.subTest(tag=tag), patch.dict(store.os.environ, {'PLAY_ACCESS_TOKEN': 'synthetic', 'GH_REPO': 'r'}), \
+                        patch.object(store, 'check_release'):
+                    with patch.object(store, 'play_request', side_effect=play_responses(code, digest)) as api, self.assertRaises(ValueError):
+                        store.publish_android(bundle, tag, version)
+                    self.assertEqual(api.call_args_list[-1].args[0], 'DELETE')
+                    self.assertFalse(any('/tracks/' in call.args[1] for call in api.call_args_list))
+
+    def test_release_upload_checks_again_before_any_play_call(self):
+        env = {'PLAY_ACCESS_TOKEN': 'synthetic', 'GH_REPO': 'Quavon-dev/tarn-browser'}
+        with patch.dict(store.os.environ, env), patch.object(store, 'play_request') as api, \
+                patch.object(store, 'check_release', side_effect=ValueError('nightly built')) as check, self.assertRaises(ValueError):
+            store.publish_android(Path('app.aab'), 'v0.1.9', '0.1.9')
+        check.assert_called_once_with('Quavon-dev/tarn-browser', 'v0.1.9', '0.1.9')
+        api.assert_not_called()
+
+    def test_check_release_refuses_lower_or_overtaken_releases(self):
+        cases = (('v0.1.9', '0.1.8.30', None), ('v0.1.9', '0.1.9.31', ValueError), ('v0.1.10', '0.1.8.30', ValueError),
+                 ('v0.1.9', '[]', None))
+        for highest, built, error in cases:
+            feed = built if built.startswith('[') else store.json.dumps({'version': built})
+            with self.subTest(highest=highest, built=built), patch.object(store, 'highest_release', return_value=highest), \
+                    patch.object(store, 'gh', return_value=feed):
+                if error:
+                    with self.assertRaises(error):
+                        store.check_release('r', 'v0.1.9', '0.1.9')
+                else:
+                    store.check_release('r', 'v0.1.9', '0.1.9')
+
+
+class StoreRunGuardTests(unittest.TestCase):
+    runs = [{'databaseId': 1, 'status': 'in_progress', 'displayTitle': 'Mobile stores nightly both'},
+            {'databaseId': 2, 'status': 'waiting', 'displayTitle': 'Mobile stores nightly ios'},
+            {'databaseId': 3, 'status': 'waiting', 'displayTitle': 'Mobile stores v0.1.9 both'},
+            {'databaseId': 4, 'status': 'completed', 'displayTitle': 'Mobile stores v0.1.8 both'},
+            {'databaseId': 5, 'status': 'in_progress', 'displayTitle': 'Mobile stores'}]
+
+    def active(self, nightly, statuses, own='1'):
+        with patch.object(store, 'gh', return_value=store.json.dumps(self.runs)) as gh, \
+                patch.dict(store.os.environ, {'GITHUB_RUN_ID': own}):
+            ids = [run['databaseId'] for run in store.active_store_runs('r', nightly, statuses)]
+        self.assertIn('mobile-store.yml', gh.call_args.args)
+        return ids
+
+    def test_runs_are_told_apart_by_title_status_and_own_id(self):
+        self.assertEqual(self.active(True, ('in_progress', 'waiting'), own='9'), [1, 2])
+        self.assertEqual(self.active(True, ('in_progress', 'waiting')), [2])
+        self.assertEqual(self.active(True, ('in_progress',)), [])
+        self.assertEqual(self.active(False, ('in_progress', 'waiting')), [3])
+        self.assertEqual(self.active(False, ('completed',)), [4])
+
+    def test_release_waits_for_running_nightly_and_nightly_for_any_release(self):
+        feed = store.json.dumps({'version': '0.1.8.30'})
+        with patch.object(store, 'highest_release', return_value='v0.1.9'), patch.object(store, 'gh', return_value=feed):
+            for runs, error in (([], None), ([{'databaseId': 1}], ValueError)):
+                with self.subTest(runs=runs), patch.object(store, 'active_store_runs', return_value=runs) as active:
+                    if error:
+                        with self.assertRaises(error):
+                            store.check_release('r', 'v0.1.9', '0.1.9')
+                    else:
+                        store.check_release('r', 'v0.1.9', '0.1.9')
+                    self.assertEqual(active.call_args.args[1:], (True, ('queued', 'in_progress', 'pending', 'requested')))
+                with self.subTest(runs=runs, nightly=True), patch.object(store, 'active_store_runs', return_value=runs) as active:
+                    if error:
+                        with self.assertRaises(error):
+                            store.check_nightly('r', '0.1.9.31')
+                    else:
+                        store.check_nightly('r', '0.1.9.31')
+                    self.assertEqual(active.call_args.args[1:], (False, ('queued', 'in_progress', 'waiting', 'pending', 'requested')))
+            with patch.object(store, 'active_store_runs', return_value=[]), self.assertRaises(ValueError):
+                store.check_nightly('r', '0.1.8.31')
+
+    def test_nightly_play_upload_checks_again_before_any_play_call(self):
+        env = {'PLAY_ACCESS_TOKEN': 'synthetic', 'GH_REPO': 'Quavon-dev/tarn-browser'}
+        with patch.dict(store.os.environ, env), patch.object(store, 'play_request') as api, \
+                patch.object(store, 'check_nightly', side_effect=ValueError('release running')) as check, self.assertRaises(ValueError):
+            store.publish_android(Path('app.aab'), 'nightly', '0.1.9.140')
+        check.assert_called_once_with('Quavon-dev/tarn-browser', '0.1.9.140')
+        api.assert_not_called()
+
+
+class AppStoreConnectTests(unittest.TestCase):
+    def test_jose_signature_round_trips_through_openssl(self):
+        with tempfile.TemporaryDirectory() as folder:
+            key = Path(folder) / 'synthetic.p8'
+            subprocess.run(['openssl', 'genpkey', '-algorithm', 'EC', '-pkeyopt', 'ec_paramgen_curve:P-256', '-out', str(key)],
+                           check=True, capture_output=True)
+            public = Path(folder) / 'public.pem'
+            subprocess.run(['openssl', 'pkey', '-in', str(key), '-pubout', '-out', str(public)], check=True, capture_output=True)
+            with patch.dict(store.os.environ, {'ASC_KEY_ID': 'ABCDE12345', 'ASC_ISSUER_ID': '0' * 8 + '-0000-0000-0000-' + '0' * 12}):
+                token = store.asc_token(key)
+            header, claims, signature = token.split('.')
+            decode = lambda part: store.base64.urlsafe_b64decode(part + '=' * (-len(part) % 4))
+            self.assertEqual(json.loads(decode(header)), {'alg': 'ES256', 'kid': 'ABCDE12345', 'typ': 'JWT'})
+            payload = json.loads(decode(claims))
+            self.assertEqual(payload['aud'], 'appstoreconnect-v1')
+            self.assertLessEqual(payload['exp'] - payload['iat'], 20 * 60)
+            raw = decode(signature)
+            self.assertEqual(len(raw), 64)
+
+            def der_integer(value: bytes) -> bytes:
+                value = value.lstrip(b'\0') or b'\0'
+                value = b'\0' + value if value[0] & 0x80 else value
+                return bytes([2, len(value)]) + value
+            body = der_integer(raw[:32]) + der_integer(raw[32:])
+            (Path(folder) / 'signature.der').write_bytes(bytes([0x30, len(body)]) + body)
+            (Path(folder) / 'signed').write_text(f'{header}.{claims}')
+            subprocess.run(['openssl', 'dgst', '-sha256', '-verify', str(public), '-signature', str(Path(folder) / 'signature.der'),
+                            str(Path(folder) / 'signed')], check=True, capture_output=True)
+
+    def test_jose_signature_rejects_malformed_der(self):
+        good = bytes([0x30, 8, 2, 2, 0, 1, 2, 2, 0, 2])
+        self.assertEqual(store.jose_signature(good), b'\0' * 31 + b'\1' + b'\0' * 31 + b'\2')
+        for der in (b'', good[:-1], b'\x31' + good[1:], good[:2] + b'\x03' + good[3:], good + b'\0',
+                    bytes([0x30, 38, 2, 34]) + b'\1' * 34 + bytes([2, 0])):
+            with self.subTest(der=der), self.assertRaises(ValueError):
+                store.jose_signature(der)
+
+    def test_asc_error_names_call_and_reason_without_token(self):
+        body = io.BytesIO(b'{"errors":[{"status":"409","code":"ENTITY_ERROR","title":"Conflict","detail":"Build \\u202e taken"}]}')
+        error = urllib.error.HTTPError('https://example.invalid', 409, 'Conflict', {}, body)
+        with patch.object(store, 'asc_token', return_value='synthetic-token'), \
+                patch.object(store.urllib.request, 'urlopen', side_effect=error), self.assertRaises(ValueError) as raised:
+            store.asc_request('GET', 'v1/builds?filter[app]=1', Path('key.p8'))
+        message = str(raised.exception)
+        self.assertIn('App Store Connect API GET v1/builds failed with HTTP 409: Conflict: Build taken', message)
+        self.assertNotIn('synthetic-token', message)
+        self.assertNotIn('filter', message)
+
+    def test_asc_retries_only_reads_on_server_or_network_errors(self):
+        class Answer(io.BytesIO):
+            def __exit__(self, *exc):
+                return None
+        ok = Answer(b'{"data": []}')
+        server = lambda: urllib.error.HTTPError('https://example.invalid', 503, 'Unavailable', {}, io.BytesIO(b''))
+        cases = (('GET', [server(), ConnectionResetError('reset'), ok], 3, True),
+                 ('GET', [urllib.error.URLError('down'), ok], 2, True),
+                 ('GET', [server(), server(), server()], 3, False),
+                 ('POST', [server()], 1, False),
+                 ('GET', [urllib.error.HTTPError('https://example.invalid', 404, 'Missing', {}, io.BytesIO(b''))], 1, False))
+        for method, answers, tries, succeeds in cases:
+            ok.seek(0)
+            with self.subTest(method=method, tries=tries), patch.object(store, 'asc_token', return_value='t'), \
+                    patch.object(store.time, 'sleep'), patch.object(store.urllib.request, 'urlopen', side_effect=answers) as opened:
+                if succeeds:
+                    self.assertEqual(store.asc_request(method, 'v1/builds', Path('key.p8')), {'data': []})
+                else:
+                    with self.assertRaises((ValueError, urllib.error.URLError)):
+                        store.asc_request(method, 'v1/builds', Path('key.p8'), body={} if method == 'POST' else None)
+                self.assertEqual(opened.call_count, tries)
+
+    def test_asc_token_is_reused_until_close_to_expiry(self):
+        store.ASC_TOKEN.clear()
+        env = {'ASC_KEY_ID': 'ABCDE12345', 'ASC_ISSUER_ID': '0' * 8 + '-0000-0000-0000-' + '0' * 12}
+        signed = subprocess.CompletedProcess([], 0, stdout=bytes([0x30, 6, 2, 1, 1, 2, 1, 2]))
+        with patch.dict(store.os.environ, env), patch.object(store.subprocess, 'run', return_value=signed) as run, \
+                patch.object(store.time, 'time', side_effect=[1000, 1500, 1790]):
+            first = store.asc_token(Path('key.p8'))
+            self.assertEqual(store.asc_token(Path('key.p8')), first)
+            store.asc_token(Path('key.p8'))
+        self.assertEqual(run.call_count, 2)
+        store.ASC_TOKEN.clear()
+
+    def distribute(self, builds, groups, states, group='Nightly'):
+        calls = []
+        build_pages = iter(builds)
+        state_values = iter(states)
+
+        def fake(method, endpoint, key, body=None):
+            calls.append((method, endpoint, body))
+            if endpoint.startswith('v1/builds?'):
+                return {'data': next(build_pages)}
+            if endpoint.startswith('v1/betaGroups?'):
+                return {'data': groups}
+            if endpoint.endswith('/buildBetaDetail'):
+                return {'data': {'attributes': {'externalBuildState': next(state_values)}}}
+            return {}
+        with patch.object(store, 'asc_request', side_effect=fake), patch.object(store.time, 'sleep'):
+            try:
+                store.distribute_nightly_ios('0.1.9.140', group, Path('key.p8'))
+            finally:
+                self.calls = calls
+        return calls
+
+    build = {'id': 'build-1', 'attributes': {'version': '10900140', 'processingState': 'VALID'}}
+    external = {'id': 'group-1', 'attributes': {'name': 'Nightly', 'isInternalGroup': False}}
+
+    def test_nightly_waits_for_processing_submits_for_beta_review_and_joins_group(self):
+        processing = dict(self.build, attributes=dict(self.build['attributes'], processingState='PROCESSING'))
+        calls = self.distribute([[], [processing], [self.build]], [self.external], ['PROCESSING', 'READY_FOR_BETA_SUBMISSION'])
+        query = store.urllib.parse.parse_qs(calls[0][1].split('?', 1)[1])
+        self.assertEqual(query, {'filter[app]': [store.ASC_APP], 'filter[version]': ['10900140'],
+                                 'filter[preReleaseVersion.version]': ['0.1.10'], 'limit': ['2']})
+        posts = [call for call in calls if call[0] == 'POST']
+        self.assertEqual(posts, [
+            ('POST', 'v1/betaAppReviewSubmissions', {'data': {'type': 'betaAppReviewSubmissions',
+                                                              'relationships': {'build': {'data': {'type': 'builds', 'id': 'build-1'}}}}}),
+            ('POST', 'v1/betaGroups/group-1/relationships/builds', {'data': [{'type': 'builds', 'id': 'build-1'}]})])
+        self.assertFalse(any('appStoreVersion' in call[1] or 'reviewSubmissions' in call[1].replace('betaAppReviewSubmissions', '')
+                             for call in calls))
+
+    def test_nightly_skips_review_already_requested_or_approved(self):
+        for state in ('WAITING_FOR_BETA_REVIEW', 'IN_BETA_REVIEW', 'BETA_APPROVED', 'IN_BETA_TESTING'):
+            with self.subTest(state=state):
+                calls = self.distribute([[self.build]], [self.external], [state])
+                self.assertEqual([call[1] for call in calls if call[0] == 'POST'], ['v1/betaGroups/group-1/relationships/builds'])
+
+    def test_nightly_refuses_internal_missing_rejected_and_failed(self):
+        internal = dict(self.external, attributes={'name': 'Nightly', 'isInternalGroup': True})
+        failed = dict(self.build, attributes=dict(self.build['attributes'], processingState='INVALID'))
+        other = dict(self.build, attributes=dict(self.build['attributes'], version='10900139'))
+        cases = {'internal group': ([[self.build]], [internal], []), 'no group': ([[self.build]], [], []),
+                 'two groups': ([[self.build]], [self.external, self.external], []),
+                 'similar name only': ([[self.build]], [dict(self.external, attributes={'name': 'Nightly 2', 'isInternalGroup': False})], []),
+                 'rejected': ([[self.build]], [self.external], ['BETA_REJECTED']),
+                 'export compliance': ([[self.build]], [self.external], ['MISSING_EXPORT_COMPLIANCE']),
+                 'processing failed': ([[failed]], [self.external], []), 'other build': ([[other]], [self.external], []),
+                 'two builds': ([[self.build, self.build]], [self.external], [])}
+        for name, (builds, groups, states) in cases.items():
+            with self.subTest(name), self.assertRaises(ValueError):
+                self.distribute(builds, groups, states)
+            self.assertFalse(any(call[0] == 'POST' for call in self.calls))
+
+    def test_nightly_times_out_when_build_never_appears(self):
+        with patch.object(store.time, 'monotonic', side_effect=[0, 10, 46 * 60]), self.assertRaises(ValueError):
+            self.distribute([[], []], [self.external], [])
 
 
 if __name__ == '__main__':
