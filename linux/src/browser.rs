@@ -156,6 +156,7 @@ pub struct Browser {
     pub playing: HashSet<TabKey>,
     pub typed_in: HashSet<TabKey>,
     pub keeping: HashMap<TabKey, (std::time::Instant, bool)>,
+    pub winding: Vec<crate::memory::Winding>,
     pub player: browser_core::media::Player,
     /// The tab and committed address Insert Snippet opened on.
     snippet_page: Option<(TabKey, String)>,
@@ -281,6 +282,7 @@ impl Browser {
             playing: HashSet::new(),
             typed_in: HashSet::new(),
             keeping: HashMap::new(),
+            winding: Vec::new(),
             player: Default::default(),
             snippet_page: None,
             swipe: Default::default(),
@@ -617,7 +619,8 @@ impl Browser {
         self.pages.remove(&key);
         self.articles.remove(&key);
         self.counted.remove(&key);
-        self.processes.remove(&key);
+        let pid = self.processes.remove(&key);
+        self.wind_down(pid);
         self.typed_in.remove(&key);
         self.keeping.remove(&key);
         self.used.remove(&key);

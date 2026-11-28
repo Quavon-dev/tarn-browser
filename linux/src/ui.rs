@@ -371,8 +371,10 @@ fn pong(ui: Ui, key: TabKey, data: &serde_json::Value) {
 
 fn sample(ui: Ui) {
     let changed = BROWSERS.with_borrow_mut(|windows| {
+        let in_use: HashSet<i32> = windows.values().flat_map(|b| b.processes.values().copied()).collect();
         let b = windows.get_mut(&ui.window)?;
         b.sample_processes();
+        b.reap_stuck(&in_use);
         let slept = b.expire_keeps(std::time::Instant::now());
         let heavy = b.heavy_tabs();
         let changed = slept || heavy != b.heavy_shown;
