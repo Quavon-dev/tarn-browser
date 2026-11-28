@@ -452,7 +452,9 @@ impl Browser {
 
     pub(crate) fn hibernate(&mut self, key: TabKey, cx: &mut Context<Self>) {
         self.save_state(key);
-        self.take_view(key);
+        if let Some(view) = self.take_view(key) {
+            self.end_stray_process(view, cx);
+        }
         self.json_pages.remove(&key);
         self.drop_reader(key);
         self.view_generation.remove(&key);
@@ -528,7 +530,9 @@ impl Browser {
         if !key.private {
             self.core.tarn.borrow().send(crate::tarn_ext::Msg::TabClosed(key.id as u64));
         }
-        self.take_view(key);
+        if let Some(view) = self.take_view(key) {
+            self.end_stray_process(view, cx);
+        }
         self.link_loads.remove(&key);
         self.json_pages.remove(&key);
         self.drop_reader(key);

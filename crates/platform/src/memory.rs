@@ -9,6 +9,10 @@ unsafe extern "C" {
     fn proc_pid_rusage(pid: c_int, flavor: c_int, buffer: *mut c_void) -> c_int;
     fn mach_timebase_info(info: *mut [u32; 2]) -> c_int;
     fn malloc_zone_pressure_relief(zone: *mut c_void, goal: usize) -> usize;
+    fn proc_pidinfo(pid: c_int, flavor: c_int, arg: u64, buffer: *mut c_void, size: c_int) -> c_int;
+    fn proc_pidpath(pid: c_int, buffer: *mut c_void, size: u32) -> c_int;
+    #[link_name = "kill"]
+    fn kill_process(pid: c_int, signal: c_int) -> c_int;
     static _dispatch_source_type_memorypressure: c_void;
     fn dispatch_get_global_queue(identifier: isize, flags: usize) -> *mut c_void;
     fn dispatch_source_create(kind: *const c_void, handle: usize, mask: usize, queue: *mut c_void) -> *mut c_void;
@@ -33,6 +37,25 @@ struct RusageInfoV2 {
     _wakeups_pageins_wired_resident: [u64; 5],
     phys_footprint: u64,
     _rest: [u64; 10],
+}
+
+#[cfg(target_os = "macos")]
+const PROC_PIDTBSDINFO: c_int = 3;
+#[cfg(target_os = "macos")]
+const PROC_PIDPATHINFO_MAXSIZE: usize = 4096;
+#[cfg(target_os = "macos")]
+const SIGKILL: c_int = 9;
+
+/// `struct proc_bsdinfo` from `<sys/proc_info.h>`.
+#[cfg(target_os = "macos")]
+#[repr(C)]
+#[derive(Default)]
+struct ProcBsdInfo {
+    _ids: [u32; 12],
+    _names: [u32; 12],
+    _counts: [u32; 6],
+    start_sec: u64,
+    start_usec: u64,
 }
 
 /// What a process costs: the memory Activity Monitor shows and the CPU time it has used.
@@ -85,6 +108,93 @@ pub fn usage(pid: i32) -> Option<Usage> {
     unsafe { CloseHandle(process) };
     let ticks = |t: FILETIME| (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime);
     read.then(|| Usage { footprint: counters.PrivateUsage as u64, cpu_ns: (ticks(times[2]) + ticks(times[3])) * 100 })
+}
+
+/// When the process started, in microseconds since the epoch on macOS; two readings differ when a
+/// process id was reused. `None` when it is gone or not readable.
+#[cfg(target_os = "macos")]
+pub fn started(pid: i32) -> Option<u64> {
+    let mut info = ProcBsdInfo::default();
+    let size = size_of::<ProcBsdInfo>() as c_int;
+    // SAFETY: `info` has the layout of `proc_bsdinfo`, the flavor written for `PROC_PIDTBSDINFO`.
+    let read = unsafe { proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
+    (read == size).then(|| info.start_sec * 1_000_000 + info.start_usec)
+}
+
+/// The executable of the process, `None` when it is gone or not readable.
+#[cfg(target_os = "macos")]
+pub fn executable(pid: i32) -> Option<std::path::PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    let mut buffer = vec![0u8; PROC_PIDPATHINFO_MAXSIZE];
+    // SAFETY: `buffer` is writable for the length passed.
+    let len = unsafe { proc_pidpath(pid, buffer.as_mut_ptr().cast(), buffer.len() as u32) };
+    (len > 0).then(|| std::path::PathBuf::from(std::ffi::OsStr::from_bytes(&buffer[..len as usize])))
+}
+
+/// Ends the process at once.
+#[cfg(target_os = "macos")]
+pub fn kill(pid: i32) {
+    // SAFETY: sends SIGKILL to a process id; the caller has checked what the id names.
+    unsafe { kill_process(pid, SIGKILL) };
+}
+
+/// When the process was created, in 100 ns ticks since 1601; two readings differ when a process id
+/// was reused. `None` when it is gone or not readable.
+#[cfg(windows)]
+pub fn started(pid: i32) -> Option<u64> {
+    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME};
+    use windows_sys::Win32::System::Threading::{GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    let pid = u32::try_from(pid).ok()?;
+    // SAFETY: a handle opened here is closed below; null means no access.
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if process.is_null() {
+        return None;
+    }
+    // SAFETY: all-zero times are valid out-parameters.
+    let mut times: [FILETIME; 4] = unsafe { std::mem::zeroed() };
+    // SAFETY: `process` is open with query access; the pointers are valid for the call.
+    let read = unsafe { GetProcessTimes(process, &raw mut times[0], &raw mut times[1], &raw mut times[2], &raw mut times[3]) != 0 };
+    // SAFETY: closes the handle opened above.
+    unsafe { CloseHandle(process) };
+    read.then(|| (u64::from(times[0].dwHighDateTime) << 32) | u64::from(times[0].dwLowDateTime))
+}
+
+/// The executable of the process, `None` when it is gone or not readable.
+#[cfg(windows)]
+pub fn executable(pid: i32) -> Option<std::path::PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
+    let pid = u32::try_from(pid).ok()?;
+    // SAFETY: a handle opened here is closed below; null means no access.
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if process.is_null() {
+        return None;
+    }
+    let mut buffer = [0u16; 1024];
+    let mut len = buffer.len() as u32;
+    // SAFETY: `process` is open with query access; `buffer` is writable for `len` units, which the call updates.
+    let read = unsafe { QueryFullProcessImageNameW(process, 0, buffer.as_mut_ptr(), &mut len) != 0 };
+    // SAFETY: closes the handle opened above.
+    unsafe { CloseHandle(process) };
+    read.then(|| std::path::PathBuf::from(std::ffi::OsString::from_wide(&buffer[..len as usize])))
+}
+
+/// Ends the process at once.
+#[cfg(windows)]
+pub fn kill(pid: i32) {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess};
+    let Ok(pid) = u32::try_from(pid) else { return };
+    // SAFETY: a handle opened here is closed below; null means no access.
+    let process = unsafe { OpenProcess(PROCESS_TERMINATE, 0, pid) };
+    if !process.is_null() {
+        // SAFETY: `process` is open with terminate access; the caller has checked what the id names.
+        unsafe {
+            TerminateProcess(process, 1);
+            CloseHandle(process);
+        }
+    }
 }
 
 /// How short of memory the system is.
@@ -218,6 +328,13 @@ mod tests {
         let read = super::pressure();
         assert!([super::Level::Normal, super::Level::Warning, super::Level::Critical].contains(&read));
         super::saving_power();
+    }
+
+    #[test]
+    fn this_process_is_identified() {
+        let pid = std::process::id() as i32;
+        assert!(super::started(pid).is_some_and(|t| t > 0));
+        assert_eq!(super::executable(pid).unwrap().canonicalize().unwrap(), std::env::current_exe().unwrap().canonicalize().unwrap());
     }
 
     #[test]
