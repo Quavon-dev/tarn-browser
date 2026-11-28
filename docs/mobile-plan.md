@@ -531,7 +531,15 @@ Android lets an app read the memory of the web content or renderer process, and 
 themselves under pressure. For the same reason a phone keeps six tabs live by default
 (`shell::LIVE_TABS_DEFAULT`), not the desktop default of ten from `browser_core::settings`, to stay within a
 phone's memory; Settings › Tabs chooses three, six, ten or sixteen, and how long a temporary tab off screen
-waits before it sleeps (`Shell::sleep_idle_tabs`, once a minute).
+waits before it sleeps (`Shell::sleep_idle_tabs`, once a minute). Every five seconds the shell asks the
+platform for the system's state (`platform::device_state`): iOS reports its memory warning
+(`UIApplicationDidReceiveMemoryWarningNotification`, one level, so `Pressure::Critical`) and Low Power Mode;
+Android reports `onTrimMemory` and Battery Saver (`PowerManager.isPowerSaveMode`). A warning sleeps every
+temporary tab off screen at once, and power saving shortens the idle wait (`browser_core::settings::max_idle`).
+Since API 34 Android sends only `TRIM_MEMORY_UI_HIDDEN` and `TRIM_MEMORY_BACKGROUND` (the `RUNNING_*`,
+`MODERATE` and `COMPLETE` levels are deprecated and never delivered), so on current Android the sweep runs
+when the app goes to the background (`Pressure::Warning`); on API 33 and older `RUNNING_CRITICAL` and
+`COMPLETE` give `Critical` and `RUNNING_LOW` and `RUNNING_MODERATE` give `Warning`.
 A live tab off screen for a minute or two drops the pages WebKit keeps for Back on iOS, as on macOS
 (`Shell::drop_back_forward_caches`, `engine::lifecycle::BackForwardTrim`, the `dropBackForwardCache`
 command). Gap: Android's WebView has no call to drop its back/forward cache, so it ignores the command.

@@ -35,6 +35,7 @@ pub use controls::{
 
 pub type AppShell = Shell<Data>;
 
+const DEVICE_POLL: Duration = Duration::from_secs(5);
 const SEARCH_ROW: f32 = 48.;
 const SEARCH_WIDTH: f32 = 520.;
 const PANE_HEADER: f32 = 40.;
@@ -707,6 +708,20 @@ pub fn App() -> impl IntoElement {
     set_interval(engine::lifecycle::PING_EVERY, move || {
         let active = untracked(lifecycle) == nsh_core::platform::Lifecycle::Active;
         ui.run_quietly(|s| s.ping_page(Instant::now(), active));
+    });
+    set_interval(DEVICE_POLL, move || {
+        spawn(async move {
+            let (pressure, saving_power) = crate::platform::device_state().await;
+            let mut slept = false;
+            ui.run_quietly(|s| {
+                s.saving_power = saving_power;
+                slept = pressure > Pressure::Normal && s.sleep_idle_tabs(Instant::now(), pressure);
+                Vec::new()
+            });
+            if slept {
+                ui.act_on_screen(|_| Vec::new());
+            }
+        });
     });
     media::poll(ui);
     extensions::start(ui);

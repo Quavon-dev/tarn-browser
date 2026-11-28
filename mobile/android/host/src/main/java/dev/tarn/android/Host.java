@@ -5,6 +5,7 @@ import android.app.KeyguardManager;
 import android.hardware.biometrics.BiometricManager;
 import android.hardware.biometrics.BiometricPrompt;
 import android.content.ClipData;
+import android.content.ComponentCallbacks2;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
@@ -17,6 +18,7 @@ import android.speech.tts.TextToSpeech;
 import android.speech.tts.Voice;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 
 import androidx.core.content.FileProvider;
 
@@ -59,7 +61,25 @@ final class Host {
     private static int ownerScreen;
     private static CancellationSignal ownerPrompt;
 
+    private static final AtomicInteger trim = new AtomicInteger();
+
     private Host() {}
+
+    /** Records the system's memory pressure for the shell: 1 is a warning, 2 critical. Since API 34 only BACKGROUND and UI_HIDDEN are delivered. */
+    static void trimmed(int level) {
+        int pressure = level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE ? 2
+                : level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ? 1
+                : level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ? 0
+                : level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ? 2
+                : level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE ? 1 : 0;
+        trim.accumulateAndGet(pressure, Math::max);
+    }
+
+    /** The pressure reported since the last call in the low two bits, and 4 while Battery Saver is on. */
+    static int deviceState() {
+        PowerManager power = (PowerManager) app.getSystemService(Context.POWER_SERVICE);
+        return trim.getAndSet(0) | (power != null && power.isPowerSaveMode() ? 4 : 0);
+    }
 
     static void wipeStore(String uuid) {
         MAIN.post(() -> Stores.wipe(app, uuid));

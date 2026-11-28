@@ -31,6 +31,18 @@ pub fn owner_answer(request: u64) -> Option<bool> {
     }
 }
 
+/// The memory pressure the system reported since the last call, from `onTrimMemory`, and whether Battery Saver is on.
+pub fn device_state() -> (browser_core::settings::Pressure, bool) {
+    use browser_core::settings::Pressure;
+    let state = crate::host::call_int("deviceState").unwrap_or(0);
+    let pressure = match state & 3 {
+        2 => Pressure::Critical,
+        1 => Pressure::Warning,
+        _ => Pressure::Normal,
+    };
+    (pressure, state & 4 != 0)
+}
+
 pub fn stop_speaking() {
     crate::host::call_string("stopSpeaking", "");
 }

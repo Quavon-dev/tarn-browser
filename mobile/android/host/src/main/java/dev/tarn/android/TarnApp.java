@@ -30,6 +30,12 @@ public final class TarnApp extends Application {
         Downloads.sweep(this);
     }
 
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        Host.trimmed(level);
+    }
+
     static final ServiceWorkerClient SERVICE_WORKERS = new ServiceWorkerClient() {
         @Override
         public WebResourceResponse shouldInterceptRequest(WebResourceRequest request) {

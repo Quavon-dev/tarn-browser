@@ -229,10 +229,10 @@ Reference: `crates/app/src/shared.rs` (minute tick), `linux/src/ui.rs` (`SCHEDUL
 
 - [x] Windows — same code in `crates/app`; the Windows heap decommits free pages itself
 - [x] Linux — `malloc_trim` through `engine::trim`
-- [ ] iOS — call `malloc_zone_pressure_relief` from the shell's minute tick or memory warning in
-  `mobile/app`
-- [ ] Android — no allocator call needed beyond `onTrimMemory`; wire the decision into
-  `mobile/android` once the shell has a minute tick
+- [x] iOS — no call: in a test process on macOS libmalloc, which iOS shares, `malloc_zone_pressure_relief` returned 0
+  bytes and left the footprint unchanged after 150 MB of blocks were freed (plain `free` had already returned them);
+  the memory warning instead sleeps the background tabs (`Shell::sleep_idle_tabs`). Not measured on a device
+- [x] Android — no allocator call; `onTrimMemory` feeds the same tab sweep (`Host.trimmed`, `Shell::sleep_idle_tabs`)
 
 ### Client certificate picker (2026-11-23)
 
