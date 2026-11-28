@@ -49,7 +49,6 @@ pub(crate) enum Msg {
     Options { profile: Id, install: String },
     TabsChanged(Id),
     TabClosed(u64),
-    Navigated { profile: Id, tab: u64, title: String, host: Option<String> },
 }
 
 type Effects = Vec<Effect<ExtensionPage>>;
@@ -390,11 +389,6 @@ pub(crate) fn on_msg(msg: Msg, cx: &mut App) {
                 sync_tabs(&core, profile, cx);
             }
         }
-        Msg::Navigated { profile, tab, title, host } => {
-            let effects = core.tarn.borrow_mut().rt.navigated(profile, tab, &title, host.as_deref());
-            run(&core, effects, cx);
-            sync_tabs(&core, profile, cx);
-        }
     }
 }
 
@@ -613,11 +607,11 @@ impl Browser {
         }
         let Some(profile) = self.profile_of(key) else { return };
         let host = url.host_str().map(|h| h.trim_end_matches('.').to_ascii_lowercase());
+        let navigated;
         let (asks, sender) = {
             let mut tarn = self.core.tarn.borrow_mut();
             let held = self.store(false).tab(key.id).ok();
-            let held_host = held.as_ref().and_then(|t| Url::parse(&t.url).ok()).and_then(|u| u.host_str().map(str::to_owned));
-            tarn.send(Msg::Navigated { profile, tab: key.id as u64, title: held.map(|t| t.title).unwrap_or_default(), host: held_host });
+            navigated = tarn.rt.navigated(profile, key.id as u64, held.as_ref().map_or("", |t| &t.title), held.as_ref().map(|t| t.url.as_str()));
             let (asks, dropped): (Vec<_>, Vec<_>) =
                 tarn.asks.remove(&(key.id as u64)).unwrap_or_default().into_iter().partition(|(_, _, h)| Some(h) == host.as_ref());
             for (profile, install, asked) in dropped {
@@ -625,6 +619,11 @@ impl Browser {
             }
             (asks, tarn.sender.clone())
         };
+        let core = self.core.clone();
+        cx.defer(move |cx| {
+            run(&core, navigated, cx);
+            sync_tabs(&core, profile, cx);
+        });
         let Some(sender) = sender else { return };
         for (profile, install, asked) in asks {
             let Some((name, _)) = self.core.tarn.borrow().loaded(profile, &install) else { continue };

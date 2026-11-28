@@ -405,9 +405,9 @@ pub fn prompt_dropped(profile: Id, install_id: &str, host: &str) {
     with(|rt| rt.rt.prompt_dropped(profile, install_id, host));
 }
 
-pub fn navigated(profile: Id, tab: u64, held_title: &str, held_host: Option<&str>) {
+pub fn navigated(profile: Id, tab: u64, held_title: &str, held_url: Option<&str>) {
     carry_out(with(|rt| {
-        let mut effects = rt.rt.navigated(profile, tab, held_title, held_host);
+        let mut effects = rt.rt.navigated(profile, tab, held_title, held_url);
         effects.extend(rt.tabs_changed());
         effects
     }));

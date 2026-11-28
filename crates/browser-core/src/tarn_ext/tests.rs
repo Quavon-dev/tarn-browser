@@ -1178,10 +1178,10 @@ fn an_unseen_round_trip_through_another_site_hands_over_no_title() {
     ready_background(&mut w, now);
     let tabs = w.tabs.clone();
     w.router.tabs_changed(&env_of(&tabs, now));
-    w.router.navigated(1, "Cart", Some("www.shop.test"));
+    w.router.navigated(1, "Cart", Some("https://www.shop.test/cart"));
     w.tabs[0].url = Some(url("https://bank.test/"));
     w.tabs[0].title = "Secret".into();
-    w.router.navigated(1, "Secret", Some("bank.test"));
+    w.router.navigated(1, "Secret", Some("https://bank.test/"));
     w.tabs[0].url = Some(url("https://www.shop.test/cart2"));
     let sent = posts(&w.send(CONTENT, json!({"id": 5, "call": "runtime.sendMessage", "args": ["hi"]}), now));
     assert_eq!(sent[0].1["sender"]["tab"]["title"], "", "sender.tab");
@@ -1199,12 +1199,13 @@ fn a_reloaded_woken_or_restored_tab_keeps_its_title_and_a_new_page_shows_its_own
     let mut w = world(json!({}));
     let now = Instant::now();
     ready_background(&mut w, now);
-    w.router.navigated(1, "Cart", Some("www.shop.test"));
+    w.router.navigated(1, "Cart", Some("https://www.shop.test/cart"));
     assert_eq!(title_of(&mut w, 1, now), "Cart", "same host: a reload, a wake or a restore");
     w.tabs[0].url = Some(url("https://www.shop.test/other"));
-    w.router.navigated(1, "Cart", Some("www.shop.test"));
+    w.router.navigated(1, "Cart", Some("https://www.shop.test/cart"));
     assert_eq!(title_of(&mut w, 1, now), "Cart", "another page of the same site");
-    w.router.navigated(1, "Cart", Some("elsewhere.test"));
+    w.tabs[0].url = Some(url("https://other.shop.test/"));
+    w.router.navigated(1, "Cart", Some("https://www.shop.test/other"));
     assert_eq!(title_of(&mut w, 1, now), "", "the page it left was on another host");
     w.tabs[0].title = "Checkout".into();
     assert_eq!(title_of(&mut w, 1, now), "Checkout", "the new page's own title");
@@ -1213,4 +1214,27 @@ fn a_reloaded_woken_or_restored_tab_keeps_its_title_and_a_new_page_shows_its_own
     w.router.tab_closed(1);
     w.tabs[0].title = "Cart".into();
     assert_eq!(title_of(&mut w, 1, now), "Cart", "a closed tab's state is forgotten");
+}
+
+#[test]
+fn a_second_move_before_a_new_title_keeps_the_original_site_and_the_scheme_counts() {
+    let mut w = world(json!({}));
+    let now = Instant::now();
+    ready_background(&mut w, now);
+    w.tabs[0].url = Some(url("https://bank.test/"));
+    w.tabs[0].title = "Secret".into();
+    w.router.navigated(1, "Secret", Some("https://bank.test/"));
+    w.tabs[0].url = Some(url("https://www.shop.test/a"));
+    w.router.navigated(1, "Secret", Some("https://www.shop.test/a"));
+    w.tabs[0].url = Some(url("https://www.shop.test/b"));
+    w.router.navigated(1, "Secret", Some("https://www.shop.test/a"));
+    assert_eq!(title_of(&mut w, 1, now), "", "still the bank's title, though the held and current host agree");
+    w.tabs[0].title = "Shop".into();
+    assert_eq!(title_of(&mut w, 1, now), "Shop");
+
+    w.tabs[0].url = Some(url("http://www.shop.test/plain"));
+    w.tabs[0].title = "Plain".into();
+    w.router.navigated(1, "Plain", Some("http://www.shop.test/plain"));
+    w.tabs[0].url = Some(url("https://www.shop.test/plain"));
+    assert_eq!(title_of(&mut w, 1, now), "", "an http title does not survive the commit to https");
 }

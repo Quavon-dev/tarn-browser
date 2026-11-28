@@ -35,8 +35,7 @@ impl Browser {
     pub(super) fn ext_navigated(&self, key: TabKey) {
         if let Some(profile) = self.ext_profile(key) {
             let held = self.core.store(false).tab(key.id).ok();
-            let host = held.as_ref().and_then(|t| url::Url::parse(&t.url).ok()).and_then(|u| u.host_str().map(str::to_owned));
-            extensions::navigated(profile, key.id as u64, held.as_ref().map_or("", |t| &t.title), host.as_deref());
+            extensions::navigated(profile, key.id as u64, held.as_ref().map_or("", |t| &t.title), held.as_ref().map(|t| t.url.as_str()));
         }
     }
 
