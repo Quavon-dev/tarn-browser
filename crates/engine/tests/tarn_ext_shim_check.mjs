@@ -73,6 +73,10 @@ receive({ event: 'tabs.onRemoved', args: [3, { isWindowClosing: false }] });
 check(run('tabLog.join()') === 'created3,updated3T3,activated3,removed3false', 'tab events fire with their arguments');
 run('chrome.tabs.update(3, { active: true }); chrome.tabs.reload(3); chrome.tabs.remove([3])');
 check(posted.slice(-3).map(p => p.call).join() === 'tabs.update,tabs.reload,tabs.remove', 'tabs write calls post');
+run('var fired = []; chrome.alarms.onAlarm.addListener(a => fired.push(a.name)); chrome.alarms.create("tick", { delayInMinutes: 1 }); chrome.alarms.clearAll()');
+check(posted.slice(-2).map(p => p.call).join() === 'alarms.create,alarms.clearAll' && posted.slice(-2)[0].args[0] === 'tick', 'alarms post');
+receive({ event: 'alarms.onAlarm', args: [{ name: 'tick' }] });
+check(run('fired.join()') === 'tick', 'onAlarm fires');
 run('chrome.tabs.get(3)');
 check(last().call === 'tabs.get' && last().args[0] === 3, 'tabs.get posts');
 

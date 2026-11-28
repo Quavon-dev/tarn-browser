@@ -539,12 +539,19 @@ impl<P, I: Clone> Runtime<P, I> {
         self.effects(profile, outs)
     }
 
-    /// Stops idle background pages; true when a Once grant ran out and the rule lists must be
+    /// Stops idle background pages and wakes them for due alarms (not at Lockdown); true when a Once grant ran out and the rule lists must be
     /// applied again.
     pub fn tick(&mut self, now: Instant) -> (Vec<Effect<P>>, bool) {
         let mut effects = Vec::new();
         for profile in self.profiles() {
-            effects.extend(self.route_last(profile, Some(now), |router, env| router.tick(env)));
+            let open = self.profiles.get(&profile).and_then(|p| p.last.as_ref()).is_some_and(|p| p.level != ShieldLevel::Lockdown);
+            effects.extend(self.route_last(profile, Some(now), |router, env| {
+                let mut out = router.tick(env);
+                if open {
+                    out.extend(router.fire_alarms(env));
+                }
+                out
+            }));
         }
         let expired = self.expiry.is_some_and(|at| at <= now);
         if expired {
@@ -583,7 +590,7 @@ mod tests {
         let mut manifest = json!({
             "manifest_version": 3, "name": "Helper", "version": "2.1",
             "browser_specific_settings": {"tarn": {"runtime": 1}},
-            "permissions": ["storage"],
+            "permissions": ["storage", "alarms"],
             "content_scripts": [{"matches": ["*://*.shop.test/*"], "js": ["c.js"]}],
             "background": {"service_worker": "bg.js"},
         });
@@ -802,6 +809,25 @@ mod tests {
         let mut rt = Rt::default();
         rt.expect(profile, "bb", Reason::Install);
         assert_eq!(starts(&replace(&mut rt)), 1, "the install the shell just wrote hears onInstalled");
+    }
+
+    #[test]
+    fn a_due_alarm_wakes_the_background_but_never_at_lockdown() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut rt = Rt::default();
+        rt.insert(row("aa", dir.path()), package(dir.path(), "aa", false), Vec::new(), None, Reason::Load, &call());
+        let now = Instant::now();
+        rt.page_opened(1, "aa", PageKind::Background, "background", now);
+        let page = Sender { install_id: "aa".into(), from: From::Page(PageKind::Background), origin: None };
+        rt.handle(1, &page, r#"{"id":1,"call":"alarms.create","args":["a",{"delayInMinutes":0.5}]}"#, &Call { now, ..call() });
+        let starts = |effects: Vec<Effect<&'static str>>| effects.iter().filter(|e| matches!(e, Effect::StartBackground { .. })).count();
+        let due = now + std::time::Duration::from_secs(31);
+        let locked = Policy { level: ShieldLevel::Lockdown, ..policy() };
+        assert!(rt.level_changed(1, &locked).len() == 1, "the background page closes");
+        assert_eq!(starts(rt.tick(due).0), 0, "no alarm fires at Lockdown");
+        rt.level_changed(1, &policy());
+        assert_eq!(starts(rt.tick(due).0), 1, "it fires once Lockdown is over");
+        assert_eq!(starts(rt.tick(due + std::time::Duration::from_secs(31)).0), 0, "and only once");
     }
 
     fn with_port(dir: &Path, tabs: &[TabInfo]) -> Rt {

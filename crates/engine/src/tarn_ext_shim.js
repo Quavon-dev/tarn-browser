@@ -7,6 +7,7 @@
     const listeners = { message: new Set(), changed: new Set(), clicked: new Set(), installed: new Set(), startup: new Set(), connect: new Set() };
     const ports = new Map();
     const tabEvents = new Map(['onCreated', 'onUpdated', 'onActivated', 'onRemoved'].map(name => ['tabs.' + name, new Set()]));
+    const alarmEvents = new Map([['alarms.onAlarm', new Set()]]);
     let next = 1, lastError;
 
     const send = (call, args) => new Promise((resolve, reject) => {
@@ -96,7 +97,8 @@
         if (m.event === 'action.onClicked') return fire(listeners.clicked, m.tab);
         if (m.event === 'runtime.onInstalled') return fire(listeners.installed, m.details);
         if (m.event === 'runtime.onStartup') return fire(listeners.startup);
-        if (tabEvents.has(m.event)) return fire(tabEvents.get(m.event), ...(Array.isArray(m.args) ? m.args : []));
+        const eventSet = tabEvents.get(m.event) || alarmEvents.get(m.event);
+        if (eventSet) return fire(eventSet, ...(Array.isArray(m.args) ? m.args : []));
         if (m.event === 'runtime.onConnect') {
             if (!listeners.connect.size) return notify('port.disconnect', m.port, true);
             return fire(listeners.connect, makePort(m.port, String(m.name || ''), m.sender));
@@ -161,6 +163,10 @@
             setTitle: api('action.setTitle'),
             onClicked: event(listeners.clicked),
         };
+        if (config.alarms) {
+            chrome.alarms = Object.fromEntries(['create', 'get', 'getAll', 'clear', 'clearAll'].map(op => [op, api('alarms.' + op)]));
+            chrome.alarms.onAlarm = event(alarmEvents.get('alarms.onAlarm'));
+        }
         globalThis.addEventListener('load', () => post(JSON.stringify({ id: null, call: 'ready', args: [] })), { once: true });
     }
     globalThis.chrome = chrome;

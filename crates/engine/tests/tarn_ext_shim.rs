@@ -13,7 +13,8 @@ fn shim_answers_calls_and_fires_events() {
     }
     let dir = tempfile::tempdir().unwrap();
     let script = dir.path().join("shim.js");
-    let config = json!({"id": "abc", "base": "tarn-extension://abc/", "manifest": "{}", "messages": {}, "locale": "en", "storage": true, "page": true});
+    let config =
+        json!({"id": "abc", "base": "tarn-extension://abc/", "manifest": "{}", "messages": {}, "locale": "en", "storage": true, "alarms": true, "page": true});
     std::fs::write(&script, engine::tarn_ext::bootstrap(&config)).unwrap();
     let output = Command::new("node").arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/tarn_ext_shim_check.mjs")).arg(&script).output().expect("node");
     let stdout = String::from_utf8_lossy(&output.stdout);

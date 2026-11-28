@@ -133,6 +133,7 @@ impl Package {
             "messages": messages,
             "locale": self.locale,
             "storage": self.manifest.storage,
+            "alarms": self.manifest.alarms,
             "page": page,
         }))
     }

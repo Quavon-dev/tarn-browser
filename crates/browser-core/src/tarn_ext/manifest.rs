@@ -25,7 +25,7 @@ const TOP_KEYS: &[&str] = &[
 const SCRIPT_KEYS: &[&str] = &["matches", "exclude_matches", "js", "css", "run_at", "all_frames"];
 const ACTION_KEYS: &[&str] = &["default_popup", "default_icon", "default_title"];
 const BACKGROUND_KEYS: &[&str] = &["service_worker", "type"];
-const PERMISSIONS: &[&str] = &["storage", "activeTab", "declarativeNetRequest"];
+const PERMISSIONS: &[&str] = &["storage", "activeTab", "declarativeNetRequest", "alarms"];
 const MAX_CONTENT_SCRIPTS: usize = 64;
 const MAX_LIST: usize = 256;
 
@@ -69,6 +69,7 @@ pub struct Manifest {
     pub host_permissions: Vec<Pattern>,
     pub storage: bool,
     pub active_tab: bool,
+    pub alarms: bool,
     pub rule_files: Vec<String>,
     pub action: Option<Action>,
     pub background: Option<Background>,
@@ -162,12 +163,14 @@ pub fn parse(manifest: &Value) -> Result<Manifest, String> {
         .ok_or("This Tarn extension cannot be installed: \"version\" must be dotted numbers.")?;
     let mut storage = false;
     let mut active_tab = false;
+    let mut alarms = false;
     let mut dnr = false;
     for key in ["permissions", "optional_permissions"] {
         for p in field(key).map(|v| strings(v, key)).transpose()?.unwrap_or_default() {
             match p.as_str() {
                 "storage" => storage = true,
                 "activeTab" => active_tab = true,
+                "alarms" => alarms = true,
                 "declarativeNetRequest" => dnr = true,
                 other if !PERMISSIONS.contains(&other) => return refuse(format!("the permission \"{other}\" is not supported")),
                 _ => {}
@@ -268,6 +271,7 @@ pub fn parse(manifest: &Value) -> Result<Manifest, String> {
         host_permissions: field("host_permissions").map(|v| patterns(v, "host_permissions")).transpose()?.unwrap_or_default(),
         storage,
         active_tab,
+        alarms,
         rule_files,
         action,
         background,
@@ -290,7 +294,7 @@ impl Manifest {
 
     /// What the consent prompt lists and the install row confirms: API permissions, then site patterns.
     pub fn consent(&self) -> (Vec<String>, Vec<String>) {
-        let apis = [(self.storage, "storage"), (self.active_tab, "activeTab"), (!self.rule_files.is_empty(), "declarativeNetRequest")];
+        let apis = [(self.storage, "storage"), (self.active_tab, "activeTab"), (self.alarms, "alarms"), (!self.rule_files.is_empty(), "declarativeNetRequest")];
         let apis = apis.into_iter().filter(|(on, _)| *on).map(|(_, name)| name.to_owned()).collect();
         (apis, self.wanted().iter().map(|p| p.as_str().to_owned()).collect())
     }
@@ -344,7 +348,7 @@ mod tests {
     #[test]
     fn the_subset_parses_with_defaults() {
         let mut m = with("content_scripts", json!([{"matches": ["*://*.a.test/*"], "js": ["/c.js"], "css": ["./c.css"]}]));
-        m["permissions"] = json!(["storage", "declarativeNetRequest"]);
+        m["permissions"] = json!(["storage", "declarativeNetRequest", "alarms"]);
         m["host_permissions"] = json!(["https://b.test/*"]);
         m["declarative_net_request"] =
             json!({"rule_resources": [{"id": "r", "enabled": true, "path": "rules.json"}, {"id": "s", "enabled": false, "path": "off.json"}]});
@@ -356,11 +360,14 @@ mod tests {
         assert_eq!((script.run_at, script.all_frames), (RunAt::DocumentIdle, false));
         assert_eq!(script.js, ["c.js"]);
         assert_eq!(parsed.rule_files, ["rules.json"]);
-        assert!(parsed.background.as_ref().unwrap().module && parsed.storage && !parsed.active_tab);
+        assert!(parsed.background.as_ref().unwrap().module && parsed.storage && parsed.alarms && !parsed.active_tab);
         assert!(parsed.wants_host("x.a.test") && parsed.wants_host("b.test") && !parsed.wants_host("c.test"));
         assert_eq!(
             parsed.consent(),
-            (vec!["storage".to_owned(), "declarativeNetRequest".to_owned()], vec!["*://*.a.test/*".to_owned(), "https://b.test/*".to_owned()])
+            (
+                vec!["storage".to_owned(), "alarms".to_owned(), "declarativeNetRequest".to_owned()],
+                vec!["*://*.a.test/*".to_owned(), "https://b.test/*".to_owned()]
+            )
         );
         let icons = &parsed.action.as_ref().unwrap().icons;
         assert_eq!(select_icon(icons, 32), Some("i48.png"));

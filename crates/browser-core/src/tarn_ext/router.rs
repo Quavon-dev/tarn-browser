@@ -3,7 +3,7 @@
 //! who receives what is made here so all clients behave alike.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use engine::tarn_ext::{FrameId, MAX_MESSAGE_BYTES, PageKind};
 use serde_json::{Map, Value, json};
@@ -19,6 +19,9 @@ pub const MAX_KEY_BYTES: usize = 1024;
 pub const IDLE: Duration = Duration::from_secs(30);
 pub const MAX_OPENED: usize = 3;
 pub const MAX_CLOSED: usize = 16;
+pub const MAX_ALARMS: usize = 64;
+pub const MIN_ALARM: Duration = Duration::from_secs(30);
+const MAX_ALARM_MINUTES: f64 = 60. * 24. * 366.;
 pub const OPENED_WINDOW: Duration = Duration::from_secs(10);
 pub const MAX_BADGE_CHARS: usize = 4;
 pub const MAX_QUEUED: usize = 64;
@@ -121,6 +124,7 @@ struct Installed {
     origin_id: String,
     title: String,
     storage: bool,
+    alarms: bool,
     active_tab: bool,
     background: bool,
     popup: bool,
@@ -208,6 +212,14 @@ struct Port {
     receiver: PortEnd,
 }
 
+/// An alarm of an install: due at `at`, then every `period` if it has one. `scheduled` is what
+/// `chrome.alarms` shows, in milliseconds since the epoch.
+struct Alarm {
+    at: Instant,
+    scheduled: u64,
+    period: Option<Duration>,
+}
+
 struct PageState {
     ready: bool,
     queue: Vec<String>,
@@ -231,6 +243,7 @@ pub struct Router {
     next_port: u64,
     startup: HashSet<String>,
     seen: Option<BTreeMap<TabId, TabInfo>>,
+    alarms: HashMap<String, BTreeMap<String, Alarm>>,
 }
 
 fn target(from: From) -> Target {
@@ -268,6 +281,7 @@ impl Router {
                 origin_id: package.origin_id.clone(),
                 title: crate::theme_fetch::shown(&title),
                 storage: m.storage,
+                alarms: m.alarms,
                 active_tab: m.active_tab,
                 background: m.background.is_some(),
                 popup: m.action.as_ref().is_some_and(|a| a.popup.is_some()),
@@ -284,6 +298,7 @@ impl Router {
         self.pages.remove(&(install_id.to_owned(), PageKind::Popup));
         out.extend(self.end_ports(|e| matches!(e.from, From::Page(_)), Some(install_id), Some(env)));
         self.startup.remove(install_id);
+        self.alarms.remove(install_id);
         self.installs.remove(install_id);
         self.deliveries.retain(|_, d| d.install_id != install_id);
         for area in Area::KEPT {
@@ -405,7 +420,7 @@ impl Router {
 
     pub fn handle(&mut self, sender: &Sender, json: &str, env: &Env) -> Vec<Out> {
         let Some(installed) = self.installs.get(&sender.install_id) else { return Vec::new() };
-        let storage_allowed = installed.storage;
+        let (storage_allowed, alarms_allowed) = (installed.storage, installed.alarms);
         if let From::Tab { tab, frame } = sender.from {
             let Some(info) = env.tabs.iter().find(|t| t.id == tab) else { return Vec::new() };
             let document = match frame {
@@ -470,6 +485,7 @@ impl Router {
                 return self.finish(sender, id, done);
             }
             "action.setBadgeText" | "action.setBadgeBackgroundColor" | "action.setTitle" if page => self.set_action(&sender.install_id, call, &arg(0), env),
+            c if c.starts_with("alarms.") && page && alarms_allowed => self.alarm_call(&sender.install_id, c, &arg(0), &arg(1), env.now),
             c if c.starts_with("storage.") && storage_allowed => return self.storage_call(sender, id, c, &arg(0), env),
             _ => Err(format!("{call} is not available here.")),
         };
@@ -883,6 +899,65 @@ impl Router {
         Ok(Value::Array(tabs))
     }
 
+    /// `alarms.create([name], info)`, `get`, `getAll`, `clear` and `clearAll`. A delay or period
+    /// below `MIN_ALARM` is raised to it, as Chrome does; at most `MAX_ALARMS` per install.
+    fn alarm_call(&mut self, install_id: &str, call: &str, first: &Value, second: &Value, now: Instant) -> Result<Value, String> {
+        let (name, info) = if first.is_object() { (String::new(), first) } else { (first.as_str().unwrap_or_default().to_owned(), second) };
+        let wall = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+        let alarms = self.alarms.entry(install_id.to_owned()).or_default();
+        match call {
+            "alarms.create" => {
+                let minutes = |key: &str| match &info[key] {
+                    Value::Null => Ok(None),
+                    v => v
+                        .as_f64()
+                        .filter(|m| (0. ..=MAX_ALARM_MINUTES).contains(m))
+                        .map(|m| Some(Duration::from_secs_f64(m * 60.).max(MIN_ALARM)))
+                        .ok_or_else(|| format!("alarms.create: \"{key}\" must be a number of minutes.")),
+                };
+                let (delay, period) = (minutes("delayInMinutes")?, minutes("periodInMinutes")?);
+                let when = info["when"].as_f64().map(|w| Duration::from_millis((w - wall as f64).clamp(0., MAX_ALARM_MINUTES * 60_000.) as u64).max(MIN_ALARM));
+                let first = match (when, delay, period) {
+                    (Some(_), Some(_), _) => return Err("alarms.create: set \"when\" or \"delayInMinutes\", not both.".to_owned()),
+                    (Some(d), None, _) | (None, Some(d), _) | (None, None, Some(d)) => d,
+                    (None, None, None) => return Err("alarms.create: set \"when\", \"delayInMinutes\" or \"periodInMinutes\".".to_owned()),
+                };
+                if alarms.len() >= MAX_ALARMS && !alarms.contains_key(&name) {
+                    return Err("alarms.create: too many alarms.".to_owned());
+                }
+                alarms.insert(name, Alarm { at: now + first, scheduled: wall + first.as_millis() as u64, period });
+                Ok(Value::Null)
+            }
+            "alarms.get" => Ok(alarms.get(&name).map_or(Value::Null, |a| alarm_json(&name, a))),
+            "alarms.getAll" => Ok(alarms.iter().map(|(name, a)| alarm_json(name, a)).collect()),
+            "alarms.clear" => Ok(alarms.remove(&name).is_some().into()),
+            "alarms.clearAll" => Ok((!std::mem::take(alarms).is_empty()).into()),
+            _ => Err(format!("{call} is not available here.")),
+        }
+    }
+
+    /// Sends `alarms.onAlarm` for the alarms that are due and sets the next of a repeating one a
+    /// period from now. The background page starts for it. The shell does not call this at Lockdown.
+    pub fn fire_alarms(&mut self, env: &Env) -> Vec<Out> {
+        let wall = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+        let mut due = Vec::new();
+        for (install_id, alarms) in &mut self.alarms {
+            alarms.retain(|name, a| {
+                if a.at > env.now {
+                    return true;
+                }
+                if self.installs.get(install_id).is_some_and(|i| i.background) {
+                    due.push((install_id.clone(), json!({"event": "alarms.onAlarm", "args": [alarm_json(name, a)]}).to_string()));
+                }
+                let Some(period) = a.period else { return false };
+                (a.at, a.scheduled) = (env.now + period, wall + period.as_millis() as u64);
+                true
+            });
+        }
+        due.sort();
+        due.into_iter().flat_map(|(install_id, json)| self.deliver_to_page(&install_id, PageKind::Background, json, env.now)).collect()
+    }
+
     /// A call's reply, after the effects it asked for.
     fn finish(&self, sender: &Sender, id: Option<u64>, done: Result<(Value, Vec<Out>), String>) -> Vec<Out> {
         let (result, mut out) = match done {
@@ -1087,6 +1162,14 @@ impl Router {
         out.extend(id.map(|id| self.reply(sender, id, result)));
         out
     }
+}
+
+fn alarm_json(name: &str, alarm: &Alarm) -> Value {
+    let mut out = json!({"name": name, "scheduledTime": alarm.scheduled});
+    if let Some(period) = alarm.period {
+        out["periodInMinutes"] = (period.as_secs_f64() / 60.).into();
+    }
+    out
 }
 
 fn platform_info() -> Value {

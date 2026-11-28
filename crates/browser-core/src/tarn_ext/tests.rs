@@ -9,7 +9,9 @@ use store::{InstalledExtension, Store};
 use url::Url;
 
 use super::grants::{Answer, Install};
-use super::router::{Env, From, IDLE, MAX_DELIVERIES, MAX_PORTS, MAX_QUEUED, MAX_RATE, Out, QUOTA_BYTES, REPLY_TIMEOUT, Router, Sender, TabInfo, Target};
+use super::router::{
+    Env, From, IDLE, MAX_ALARMS, MAX_DELIVERIES, MAX_PORTS, MAX_QUEUED, MAX_RATE, Out, QUOTA_BYTES, REPLY_TIMEOUT, Router, Sender, TabInfo, Target,
+};
 use super::*;
 
 const ID: &str = "0a1b2c";
@@ -929,4 +931,55 @@ fn tabs_update_remove_and_reload_change_only_tabs_the_install_may_see() {
     let sender = Sender { install_id: ID.into(), from: BACKGROUND, origin: None };
     let out = w.router.handle(&sender, &json!({"id": 1, "call": "tabs.remove", "args": [1]}).to_string(), &locked);
     assert_eq!(changed(&out), 0, "a Lockdown host is never changed");
+}
+
+#[test]
+fn alarms_are_clamped_capped_and_wake_the_background() {
+    let mut w = world(json!({"permissions": ["storage", "alarms", "declarativeNetRequest"]}));
+    let now = Instant::now();
+    let call = |w: &mut World, name: &str, args: Value| posts(&w.send(BACKGROUND, json!({"id": 1, "call": name, "args": args}), now))[0].1.clone();
+    assert_eq!(call(&mut w, "alarms.create", json!(["once", {"delayInMinutes": 0.01}])), json!({"id": 1, "result": null}));
+    call(&mut w, "alarms.create", json!([{"periodInMinutes": 1}]));
+    let once = call(&mut w, "alarms.get", json!(["once"]))["result"].clone();
+    assert!(once.get("periodInMinutes").is_none());
+    let (soon, wall) =
+        (once["scheduledTime"].as_u64().unwrap(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64);
+    assert!((29_000..=31_000).contains(&(soon - wall)), "raised to 30 s: {}", soon - wall);
+    assert_eq!(call(&mut w, "alarms.get", json!([]))["result"]["periodInMinutes"], 1.0);
+    for bad in
+        [json!(["x", {}]), json!(["x", {"when": 1, "delayInMinutes": 1}]), json!(["x", {"delayInMinutes": -1}]), json!(["x", {"delayInMinutes": "soon"}])]
+    {
+        assert!(call(&mut w, "alarms.create", bad)["error"].as_str().unwrap().starts_with("alarms.create:"));
+    }
+
+    let tabs = w.tabs.clone();
+    assert!(w.router.fire_alarms(&env_of(&tabs, now + Duration::from_secs(29))).is_empty());
+    assert_eq!(w.router.fire_alarms(&env_of(&tabs, now + Duration::from_secs(30))), [Out::StartBackground(ID.into())], "a due alarm starts the background");
+    w.router.page_opened(ID, PageKind::Background, now);
+    let events = posts(&w.send(BACKGROUND, json!({"id": null, "call": "ready", "args": []}), now));
+    assert_eq!(events.iter().map(|(_, e)| e["args"][0]["name"].clone()).collect::<Vec<_>>(), ["once"], "a repeating alarm first fires after its period");
+    assert_eq!(call(&mut w, "alarms.get", json!(["once"]))["result"], Value::Null, "a one-shot alarm is gone");
+    assert_eq!(call(&mut w, "alarms.getAll", json!([]))["result"].as_array().unwrap().len(), 1, "a repeating one stays");
+    let mut at = |secs: u64| w.router.fire_alarms(&env_of(&tabs, now + Duration::from_secs(secs)));
+    assert!(at(59).is_empty());
+    assert_eq!(posts(&at(60)).len(), 1);
+    assert!(at(119).is_empty() && posts(&at(120)).len() == 1, "every period after it fired");
+
+    assert_eq!(call(&mut w, "alarms.clear", json!([""]))["result"], true);
+    assert_eq!(call(&mut w, "alarms.clear", json!([""]))["result"], false);
+    for n in 0..MAX_ALARMS {
+        assert!(call(&mut w, "alarms.create", json!([format!("a{n}"), {"delayInMinutes": 1}]))["error"].is_null());
+    }
+    assert_eq!(call(&mut w, "alarms.create", json!(["more", {"delayInMinutes": 1}]))["error"], "alarms.create: too many alarms.");
+    assert!(call(&mut w, "alarms.create", json!(["a0", {"delayInMinutes": 2}]))["error"].is_null(), "replacing one is not another alarm");
+    assert_eq!(call(&mut w, "alarms.clearAll", json!([]))["result"], true);
+    assert_eq!(call(&mut w, "alarms.getAll", json!([]))["result"], json!([]));
+
+    call(&mut w, "alarms.create", json!(["gone", {"delayInMinutes": 1}]));
+    w.router.remove(ID, &env_of(&tabs, now));
+    assert!(w.router.fire_alarms(&env_of(&tabs, now + Duration::from_secs(300))).is_empty(), "removing the install removes its alarms");
+
+    let mut plain = world(json!({}));
+    let denied = posts(&plain.send(BACKGROUND, json!({"id": 1, "call": "alarms.create", "args": ["x", {"delayInMinutes": 1}]}), now));
+    assert!(denied[0].1["error"].as_str().unwrap().contains("not available"), "the alarms permission is needed");
 }

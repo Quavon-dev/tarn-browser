@@ -18,7 +18,8 @@ All notable changes to Tarn are documented in this file. The format is based on
   `runtime.onConnect` and `tabs.connect`, and read tabs with `tabs.get`, `tabs.getCurrent` and the
   `tabs.onCreated`, `onUpdated`, `onActivated` and `onRemoved` events, and change tabs with
   `tabs.update`, `tabs.remove` and `tabs.reload`, only on tabs they may see (macOS, Windows, Linux,
-  iOS, Android).
+  iOS, Android), and schedule work with `alarms` (at most 64, none sooner than 30 seconds, kept
+  while Tarn runs; the new `alarms` permission is listed when installing).
 
 ### Changed
 

@@ -254,7 +254,7 @@ after the sheet appeared (on macOS and Windows also only while `Browser::layout_
 The shim (`tarn_ext_shim.js`) defines `chrome.*` and `browser.*` and talks only through these two
 functions: it sends `{"id": <n or null>, "call": "<api>", "args": [...]}` and receives
 `{"id": <n>, "result": ...}`, `{"id": <n>, "error": "..."}` or an event
-(`{"event": "runtime.onMessage" | "runtime.onConnect" | "runtime.onInstalled" | "runtime.onStartup" | "storage.onChanged" | "port.onMessage" | "port.onDisconnect" | "action.onClicked" | "tabs.onCreated" | "tabs.onUpdated" | "tabs.onActivated" | "tabs.onRemoved", ...}`). Every decision
+(`{"event": "runtime.onMessage" | "runtime.onConnect" | "runtime.onInstalled" | "runtime.onStartup" | "storage.onChanged" | "port.onMessage" | "port.onDisconnect" | "action.onClicked" | "tabs.onCreated" | "tabs.onUpdated" | "tabs.onActivated" | "tabs.onRemoved" | "alarms.onAlarm", ...}`). Every decision
 on a message (who may receive it, grants, quotas, rate, `tabs.*` filtering) is made by
 `tarn_ext::router::Router`; the shell carries out the runtime's `Effect`s. Network rules compile per
 install with `tarn_ext::rule_list` into one content rule list that WebKit engines load and other
@@ -271,6 +271,9 @@ call only records). Only the install's running pages hear the result, and a tab 
 starts the background page.
 `tabs.update`, `tabs.remove` and `tabs.reload` come back as `Effect::UpdateTab`, `CloseTab` and
 `ReloadTab`, which a shell carries out for a persistent tab its current space shows and for no other.
+Alarms live only in the router's memory (they end with the app) and fire from the shell's tick: `Runtime::tick`
+wakes the background page for a due alarm, up to one tick (5 s) late and not while the app is suspended,
+and never at Lockdown, where a due alarm waits.
 
 ## 2. Where new logic goes
 

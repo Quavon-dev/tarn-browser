@@ -17,7 +17,7 @@ fn fixture(dir: &Path) {
     let manifest = json!({
         "manifest_version": 3, "name": "Shop Helper", "version": "1.0",
         "browser_specific_settings": {"tarn": {"runtime": 1}},
-        "permissions": ["storage", "declarativeNetRequest"],
+        "permissions": ["storage", "alarms", "declarativeNetRequest"],
         "content_scripts": [{"matches": ["*://*.shop.test/*"], "js": ["c.js"], "css": ["c.css"]}],
         "declarative_net_request": {"rule_resources": [{"id": "r", "enabled": true, "path": "rules.json"}]},
         "background": {"service_worker": "bg.js"},
@@ -367,4 +367,17 @@ fn an_extension_changes_only_tabs_of_the_profile_on_screen() {
     assert_eq!(reload, vec![Effect::Command(first, "reload", Value::Null)]);
     s.shell.carry(vec![runtime::Effect::CloseTab { profile: s.profile, tab: second.id as u64 }], now);
     assert!(s.shell.model.tab(second).is_none());
+}
+
+#[test]
+fn a_due_alarm_reaches_the_background_on_the_shell_tick() {
+    let mut s = setup();
+    let now = Instant::now();
+    running_background(&mut s, now);
+    let create = json!({"world": world().name(), "json": json!({"id": 3, "call": "alarms.create", "args": ["a", {"delayInMinutes": 0.5}]}).to_string()});
+    s.shell.page_message(s.profile, ID, PageKind::Background, &create, now);
+    let early = background_events(&s.shell.extensions_tick(now + Duration::from_secs(29)));
+    assert!(early.iter().all(|e| e["event"] != "alarms.onAlarm"));
+    let events = background_events(&s.shell.extensions_tick(now + Duration::from_secs(31)));
+    assert!(events.iter().any(|e| e["event"] == "alarms.onAlarm" && e["args"][0]["name"] == "a"), "{events:?}");
 }
