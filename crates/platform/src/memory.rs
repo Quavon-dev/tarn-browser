@@ -52,11 +52,11 @@ pub fn usage(pid: i32) -> Option<Usage> {
 }
 
 /// The usage of a process of this user, `None` when it is gone or not readable: its resident
-/// memory (working set) and its CPU time.
+/// private memory (what only it holds, shared DLL pages left out) and its CPU time.
 #[cfg(windows)]
 pub fn usage(pid: i32) -> Option<Usage> {
     use windows_sys::Win32::Foundation::{CloseHandle, FILETIME};
-    use windows_sys::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+    use windows_sys::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX};
     use windows_sys::Win32::System::Threading::{GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
     let pid = u32::try_from(pid).ok()?;
     // SAFETY: a handle opened here is closed below; null means no access.
@@ -65,17 +65,18 @@ pub fn usage(pid: i32) -> Option<Usage> {
         return None;
     }
     // SAFETY: all-zero counters and times are valid out-parameters of the sizes passed.
-    let (mut counters, mut times): (PROCESS_MEMORY_COUNTERS, [FILETIME; 4]) = unsafe { std::mem::zeroed() };
-    counters.cb = size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
-    // SAFETY: `process` is open with query access; the pointers are valid for the calls.
+    let (mut counters, mut times): (PROCESS_MEMORY_COUNTERS_EX, [FILETIME; 4]) = unsafe { std::mem::zeroed() };
+    counters.cb = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+    // SAFETY: `process` is open with query access; the pointers are valid for the calls, and the
+    // EX struct starts with the plain counters, which is how `GetProcessMemoryInfo` takes it.
     let read = unsafe {
-        GetProcessMemoryInfo(process, &raw mut counters, counters.cb) != 0
+        GetProcessMemoryInfo(process, (&raw mut counters).cast(), counters.cb) != 0
             && GetProcessTimes(process, &raw mut times[0], &raw mut times[1], &raw mut times[2], &raw mut times[3]) != 0
     };
     // SAFETY: closes the handle opened above.
     unsafe { CloseHandle(process) };
     let ticks = |t: FILETIME| (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime);
-    read.then(|| Usage { footprint: counters.WorkingSetSize as u64, cpu_ns: (ticks(times[2]) + ticks(times[3])) * 100 })
+    read.then(|| Usage { footprint: counters.PrivateUsage as u64, cpu_ns: (ticks(times[2]) + ticks(times[3])) * 100 })
 }
 
 /// Whether the kernel reports its warning or critical memory pressure level.
