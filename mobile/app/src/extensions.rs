@@ -323,8 +323,8 @@ impl<D: Platform> Shell<D> {
         effects
     }
 
-    /// Opens the install's options page in the popup's place; a popup or options page already
-    /// on screen closes first.
+    /// Opens the install's options page in the popup's place; an open popup closes first, and an
+    /// options page already open stays.
     pub fn open_options(&mut self, profile: Id, install_id: &str, now: Instant) -> Vec<Effect> {
         if self.ext.rt.page(profile, install_id, PageKind::Options).is_some() {
             return std::mem::take(&mut self.ext.queued);
@@ -416,7 +416,8 @@ impl<D: Platform> Shell<D> {
     /// The tab's main frame committed a new document.
     pub(crate) fn extension_navigated(&mut self, key: TabKey) {
         if let Some(profile) = self.extension_profile().filter(|_| !key.private) {
-            let outs = self.ext.rt.navigated(profile, key.id as u64);
+            let held = self.pages.get(&key).map_or_else(|| self.model.tab(key).map(|t| t.title.clone()).unwrap_or_default(), |p| p.title.clone());
+            let outs = self.ext.rt.navigated(profile, key.id as u64, &held);
             let mut effects = self.carry(outs, Instant::now());
             effects.extend(self.extension_tabs_changed(Instant::now()));
             self.ext.queued.extend(effects);

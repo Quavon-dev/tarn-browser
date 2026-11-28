@@ -34,7 +34,8 @@ impl Browser {
 
     pub(super) fn ext_navigated(&self, key: TabKey) {
         if let Some(profile) = self.ext_profile(key) {
-            extensions::navigated(profile, key.id as u64);
+            let held = self.core.store(false).tab(key.id).map(|t| t.title).unwrap_or_default();
+            extensions::navigated(profile, key.id as u64, &held);
         }
     }
 

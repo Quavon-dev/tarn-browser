@@ -553,9 +553,10 @@ impl<P, I: Clone> Runtime<P, I> {
         self.route(profile, call, |router, env| router.tabs_changed(env))
     }
 
-    /// The tab's main frame committed a new document: the ports of its frames end.
-    pub fn navigated(&mut self, profile: Id, tab: u64) -> Vec<Effect<P>> {
-        let outs = self.profiles.get_mut(&profile).map(|p| p.router.navigated(tab)).unwrap_or_default();
+    /// The tab's main frame committed a new document while the shell held `held_title` for it: the
+    /// ports of its frames end (see `Router::navigated`).
+    pub fn navigated(&mut self, profile: Id, tab: u64, held_title: &str) -> Vec<Effect<P>> {
+        let outs = self.profiles.get_mut(&profile).map(|p| p.router.navigated(tab, held_title)).unwrap_or_default();
         self.effects(profile, outs)
     }
 

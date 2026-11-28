@@ -455,7 +455,7 @@ fn tabs_query_shows_urls_only_of_granted_or_clicked_tabs() {
     w.router.clicked(ID, &bank, &env);
     let clicked = posts(&w.send(BACKGROUND, json!({"id": 3, "call": "tabs.query", "args": [{"active": false}]}), now));
     assert_eq!(clicked[0].1["result"][0]["url"], "https://bank.test/");
-    w.router.navigated(2);
+    w.router.navigated(2, "");
     let after = posts(&w.send(BACKGROUND, json!({"id": 4, "call": "tabs.query", "args": [{"active": false}]}), now));
     assert!(after[0].1["result"][0].get("url").is_none());
     let to_bank = posts(&w.send(BACKGROUND, json!({"id": 5, "call": "tabs.sendMessage", "args": [2, "hi"]}), now));
@@ -642,7 +642,7 @@ fn ports_carry_messages_both_ways_and_close_with_their_end() {
     assert!(w.send(BACKGROUND, json!({"id": null, "call": "port.post", "args": [-1, "x"]}), now).is_empty());
 
     open(&mut w, BACKGROUND, -1, vec![json!("tabs"), json!("n"), json!(1)]);
-    assert_eq!(posts(&w.router.navigated(1)), [(Target::Page(PageKind::Background), disconnect(-1, None))], "a new document ends its frames' ports");
+    assert_eq!(posts(&w.router.navigated(1, "")), [(Target::Page(PageKind::Background), disconnect(-1, None))], "a new document ends its frames' ports");
 
     let opened = open(&mut w, CONTENT, -3, vec![json!("runtime"), json!("again")]);
     assert_eq!(opened.len(), 1);
@@ -1115,20 +1115,6 @@ fn the_action_can_be_asked_and_given_a_popup_and_an_icon() {
 }
 
 #[test]
-fn a_tab_that_moves_to_a_granted_site_does_not_hand_over_the_old_sites_title() {
-    let mut w = world(json!({}));
-    let now = Instant::now();
-    let get = |w: &mut World| posts(&w.send(BACKGROUND, json!({"id": 1, "call": "tabs.get", "args": [2]}), now))[0].1["result"].clone();
-    assert_eq!(get(&mut w), json!({"id": 2, "active": false}));
-    w.tabs[1].url = Some(url("https://www.shop.test/pay"));
-    assert_eq!(get(&mut w), json!({"id": 2, "active": false, "url": "https://www.shop.test/pay", "title": ""}), "the title is still the bank's");
-    w.tabs[1].title = "Pay".into();
-    assert_eq!(get(&mut w)["title"], "Pay");
-    w.tabs[1].url = Some(url("https://www.shop.test/cart"));
-    assert_eq!(get(&mut w)["title"], "Pay", "the same site keeps its title");
-}
-
-#[test]
 fn an_active_tab_grant_follows_neither_a_lockdown_host_nor_another_site() {
     let mut w = world(json!({"permissions": ["storage", "activeTab", "declarativeNetRequest"]}));
     let now = Instant::now();
@@ -1168,32 +1154,6 @@ fn alarm_names_are_bounded_and_every_open_page_hears_the_alarm() {
 }
 
 #[test]
-fn an_unobserved_title_is_not_handed_over_when_a_tab_moves_to_a_granted_site() {
-    let mut w = world(json!({}));
-    let now = Instant::now();
-    ready_background(&mut w, now);
-    let tabs = w.tabs.clone();
-    w.router.tabs_changed(&env_of(&tabs, now));
-    w.tabs[1].title = "Secret".into();
-    w.tabs[1].url = Some(url("https://www.shop.test/pay"));
-    let get = |w: &mut World, call: &str, args: Value| posts(&w.send(BACKGROUND, json!({"id": 1, "call": call, "args": args}), now))[0].1["result"].clone();
-    assert_eq!(get(&mut w, "tabs.get", json!([2]))["title"], "");
-    assert_eq!(get(&mut w, "tabs.query", json!([{"url": "*://*.shop.test/*"}]))[1]["title"], "");
-    let mut fresh = world(json!({}));
-    ready_background(&mut fresh, now);
-    let before = fresh.tabs.clone();
-    fresh.router.tabs_changed(&env_of(&before, now));
-    fresh.tabs[1].title = "Secret".into();
-    fresh.tabs[1].url = Some(url("https://www.shop.test/pay"));
-    let moved = fresh.tabs.clone();
-    let events = posts(&fresh.router.tabs_changed(&env_of(&moved, now)));
-    assert_eq!(events[0].1["args"][2]["title"], "", "the event's tab carries no title either");
-    assert_eq!(events[0].1["args"][1], json!({"url": "https://www.shop.test/pay"}));
-    w.tabs[1].title = "Pay".into();
-    assert_eq!(get(&mut w, "tabs.get", json!([2]))["title"], "Pay");
-}
-
-#[test]
 fn an_active_tab_grant_needs_a_web_page_at_both_ends() {
     let mut w = world(json!({"permissions": ["storage", "activeTab", "declarativeNetRequest"]}));
     let now = Instant::now();
@@ -1206,28 +1166,49 @@ fn an_active_tab_grant_needs_a_web_page_at_both_ends() {
     assert_eq!(get[0].1["result"], json!({"id": 2, "active": false}), "a click on a blank page grants nothing for a later page");
 }
 
+fn title_of(w: &mut World, tab: u64, now: Instant) -> Value {
+    let got = posts(&w.send(BACKGROUND, json!({"id": 1, "call": "tabs.get", "args": [tab]}), now));
+    got[0].1["result"]["title"].clone()
+}
+
 #[test]
-fn a_title_that_landed_unseen_is_never_handed_over_after_a_navigation() {
+fn an_unseen_round_trip_through_another_site_hands_over_no_title() {
     let mut w = world(json!({}));
     let now = Instant::now();
     ready_background(&mut w, now);
     let tabs = w.tabs.clone();
     w.router.tabs_changed(&env_of(&tabs, now));
-    w.tabs[1].title = "Bank statement".into();
-    let landed = w.tabs.clone();
-    w.router.navigated(2);
-    w.tabs[1].url = Some(url("https://www.shop.test/"));
+    w.router.navigated(1, "Cart");
+    w.router.navigated(1, "Cart");
+    w.tabs[0].url = Some(url("https://bank.test/"));
+    w.tabs[0].title = "Secret".into();
+    w.router.navigated(1, "Secret");
+    w.tabs[0].url = Some(url("https://www.shop.test/cart2"));
+    let sent = posts(&w.send(CONTENT, json!({"id": 5, "call": "runtime.sendMessage", "args": ["hi"]}), now));
+    assert_eq!(sent[0].1["sender"]["tab"]["title"], "", "sender.tab");
+    assert_eq!(title_of(&mut w, 1, now), "");
+    let query = posts(&w.send(BACKGROUND, json!({"id": 2, "call": "tabs.query", "args": [{"active": true}]}), now));
+    assert_eq!(query[0].1["result"][0]["title"], "");
     let moved = w.tabs.clone();
-    let events = posts(&w.router.tabs_changed(&env_of(&moved, now)));
-    assert!(!events.iter().any(|(_, e)| e.to_string().contains("Bank statement")), "{events:?}");
-    let info = posts(&w.send(BACKGROUND, json!({"id": 1, "call": "tabs.get", "args": [2]}), now));
-    assert_eq!(info[0].1["result"]["title"], "");
-    drop(landed);
+    assert!(!posts(&w.router.tabs_changed(&env_of(&moved, now))).iter().any(|(_, e)| e.to_string().contains("Secret")), "no event carries it");
+    w.tabs[0].title = "Cart 2".into();
+    assert_eq!(title_of(&mut w, 1, now), "Cart 2", "a title after the commit shows");
+}
 
-    let mut fresh = world(json!({}));
-    fresh.router.navigated(2);
-    fresh.tabs[1].url = Some(url("https://www.shop.test/"));
-    fresh.tabs[1].title = "Bank statement".into();
-    let first = posts(&fresh.send(BACKGROUND, json!({"id": 1, "call": "tabs.get", "args": [2]}), now));
-    assert_eq!(first[0].1["result"]["title"], "", "a commit the router never saw the tab before also hides the first title");
+#[test]
+fn a_real_title_loaded_after_a_commit_shows_and_a_restored_tab_keeps_its_title() {
+    let mut w = world(json!({}));
+    let now = Instant::now();
+    ready_background(&mut w, now);
+    w.router.navigated(1, "Cart");
+    assert_eq!(title_of(&mut w, 1, now), "Cart", "the first commit the router sees is a restore, not a move");
+    w.router.navigated(1, "Cart");
+    assert_eq!(title_of(&mut w, 1, now), "", "the page it left");
+    w.tabs[0].title = "Checkout".into();
+    assert_eq!(title_of(&mut w, 1, now), "Checkout", "the new page's own title");
+    let sent = posts(&w.send(CONTENT, json!({"id": 5, "call": "runtime.sendMessage", "args": ["hi"]}), now));
+    assert_eq!(sent[0].1["sender"]["tab"]["title"], "Checkout");
+    w.router.tab_closed(1);
+    w.router.navigated(1, "Gone");
+    assert_eq!(title_of(&mut w, 1, now), "Checkout", "a closed tab's state is forgotten");
 }

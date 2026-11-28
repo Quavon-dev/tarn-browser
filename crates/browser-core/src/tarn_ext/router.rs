@@ -251,9 +251,8 @@ pub struct Router {
     next_port: u64,
     startup: HashSet<String>,
     seen: Option<BTreeMap<TabId, TabInfo>>,
-    last_site: HashMap<TabId, (Option<String>, String)>,
     stale_titles: HashMap<TabId, String>,
-    /// Tabs whose main frame committed a document since the router last saw them.
+    /// Tabs whose first main-frame commit the router has seen.
     committed: HashSet<TabId>,
     alarms: HashMap<String, BTreeMap<String, Alarm>>,
 }
@@ -359,6 +358,8 @@ impl Router {
         self.rate.retain(|(_, t), _| *t != Some(tab));
         self.active_tab.retain(|_, (t, _)| *t != tab);
         self.actions.retain(|(_, t), _| *t != Some(tab));
+        self.stale_titles.remove(&tab);
+        self.committed.remove(&tab);
         let mut out = self.end_ports(|e| in_tab(e.from, tab), None, None);
         out.extend(self.unanswered(|w| matches!(w, Waiter::Tab(t) | Waiter::Frame(t, _) if t == tab), None, Ok(Value::Null)));
         out
@@ -366,8 +367,14 @@ impl Router {
 
     /// The tab's main frame committed a new document: an `activeTab` grant ends, and so do the
     /// ports of its frames.
-    pub fn navigated(&mut self, tab: TabId) -> Vec<Out> {
-        self.committed.insert(tab);
+    ///
+    /// `held_title` is the title the shell holds for the tab at the commit: the page it left, since
+    /// the new page's title arrives later. The tab shows no title while its title is still that
+    /// one. The first commit the router sees of a tab (a restored one) names no earlier page.
+    pub fn navigated(&mut self, tab: TabId, held_title: &str) -> Vec<Out> {
+        if !self.committed.insert(tab) && !held_title.is_empty() {
+            self.stale_titles.insert(tab, held_title.to_owned());
+        }
         self.active_tab.retain(|_, (t, _)| *t != tab);
         self.end_ports(|e| in_tab(e.from, tab), None, None)
     }
@@ -857,7 +864,7 @@ impl Router {
     /// toolbar button was clicked in (`activeTab`), for as long as it shows the host it showed then.
     fn visible(&self, install_id: &str, tab: &TabInfo, env: &Env) -> bool {
         let host = tab.url.as_ref().and_then(|u| web_host(u));
-        let given = self.active_tab.get(install_id).is_some_and(|(id, at)| *id == tab.id && at.is_some() && at.as_deref() == host);
+        let given = self.active_tab.get(install_id).is_some_and(|(id, at)| *id == tab.id && at.as_deref() == host);
         let clicked = given && !tab.url.as_ref().is_some_and(|u| (env.locked)(u));
         clicked || tab.url.as_ref().is_some_and(|u| self.granted(install_id, u, env))
     }
@@ -872,25 +879,11 @@ impl Router {
         out
     }
 
-    /// A shell stores a tab's new address before its new title, and a title change may go unseen
-    /// while no page listens, so a tab that moved to another host shows an empty title until it
-    /// changes, so an install that may see only the new site never learns the old one's.
+    /// A stale title ends once the tab's title is another one.
     fn observe_titles(&mut self, tabs: &[TabInfo]) {
-        if tabs.is_empty() {
-            return;
+        if !tabs.is_empty() {
+            self.stale_titles.retain(|id, title| tabs.iter().any(|t| t.id == *id && t.title == *title));
         }
-        for tab in tabs {
-            let site = tab.url.as_ref().and_then(|u| web_host(u)).map(str::to_owned);
-            let moved = self.last_site.get(&tab.id).map_or_else(|| self.committed.contains(&tab.id), |(host, _)| *host != site);
-            if moved {
-                self.stale_titles.insert(tab.id, tab.title.clone());
-            }
-            self.committed.remove(&tab.id);
-            self.last_site.insert(tab.id, (site, tab.title.clone()));
-        }
-        self.last_site.retain(|id, _| tabs.iter().any(|t| t.id == *id));
-        self.committed.retain(|id| tabs.iter().any(|t| t.id == *id));
-        self.stale_titles.retain(|id, title| tabs.iter().any(|t| t.id == *id && t.title == *title));
     }
 
     fn tab(&self, install_id: &str, id: &Value, env: &Env) -> Result<Value, String> {

@@ -262,6 +262,20 @@ mod tests {
     }
 
     #[test]
+    fn an_api_is_covered_by_the_required_or_the_optional_list_only() {
+        let bytes = index(1, NOW);
+        let mut entry = verify(&bytes, &signed(&bytes), &public()).unwrap().extensions.remove(0);
+        entry.permissions = vec!["storage".into()];
+        entry.optional_permissions = vec!["tabs".into()];
+        entry.hosts = vec!["<all_urls>".into()];
+        let (storage, tabs, alarms) = (vec!["storage".to_owned()], vec!["tabs".to_owned()], vec!["alarms".to_owned()]);
+        assert!(covers(&entry, &tabs, &[], &entry.hosts), "a required API listed only as optional passes");
+        assert!(covers(&entry, &[], &storage, &entry.hosts), "so does an optional one listed as required");
+        assert!(!covers(&entry, &alarms, &[], &entry.hosts), "an API in neither list fails");
+        assert!(!covers(&entry, &[], &alarms, &entry.hosts));
+    }
+
+    #[test]
     fn a_signed_index_verifies_and_ignores_unknown_fields() {
         let bytes = index(2, NOW);
         let parsed = verify(&bytes, &signed(&bytes), &public()).unwrap();
