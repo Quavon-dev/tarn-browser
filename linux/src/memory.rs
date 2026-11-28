@@ -85,10 +85,14 @@ fn stat_fields(stat: &str) -> Option<Vec<&str>> {
     Some(rest.split_whitespace().collect())
 }
 
-pub fn parse_usage(stat: &str, status: &str) -> Option<Usage> {
+fn kilobytes(text: &str, field: &str) -> Option<u64> {
+    text.lines().find_map(|l| l.strip_prefix(field))?.split_whitespace().next()?.parse().ok()
+}
+
+pub fn parse_usage(stat: &str, status: &str, smaps_rollup: Option<&str>) -> Option<Usage> {
     let fields = stat_fields(stat)?;
     let ticks = fields.get(11)?.parse::<u64>().ok()? + fields.get(12)?.parse::<u64>().ok()?;
-    let kb = status.lines().find_map(|l| l.strip_prefix("VmRSS:"))?.split_whitespace().next()?.parse::<u64>().ok()?;
+    let kb = smaps_rollup.and_then(|s| kilobytes(s, "Pss:")).or_else(|| kilobytes(status, "VmRSS:"))?;
     Some(Usage { footprint: kb * 1024, cpu_ns: ticks * TICK_NS })
 }
 
@@ -101,7 +105,8 @@ pub fn usage(root: &Path, pid: i32, ancestor: i32) -> Option<Usage> {
     }
     for _ in 0..64 {
         if parent == ancestor {
-            return parse_usage(&stat, &std::fs::read_to_string(dir.join("status")).ok()?);
+            let smaps = std::fs::read_to_string(dir.join("smaps_rollup")).ok();
+            return parse_usage(&stat, &std::fs::read_to_string(dir.join("status")).ok()?, smaps.as_deref());
         }
         if parent <= 1 {
             return None;
@@ -284,10 +289,13 @@ mod tests {
     fn proc_files_parse_into_memory_and_cpu_time() {
         let stat = "4242 (WebKitWebProces) S 4200 4242 4200 0 -1 4194560 100 0 0 0 250 50 0 0 20 0 30 0";
         let status = "Name:\tWebKitWebProcess\nVmRSS:\t  204800 kB\nThreads:\t30\n";
-        assert_eq!(parse_usage(stat, status), Some(usage_of(204_800 * 1024, 300 * TICK_NS)));
+        let smaps = "55d0-7ffc ---p 00000000 00:00 0 [rollup]\nRss:\t  204800 kB\nPss:\t  51200 kB\nPss_Anon:\t 1 kB\n";
+        assert_eq!(parse_usage(stat, status, None), Some(usage_of(204_800 * 1024, 300 * TICK_NS)));
+        assert_eq!(parse_usage(stat, status, Some(smaps)), Some(usage_of(51_200 * 1024, 300 * TICK_NS)));
+        assert_eq!(parse_usage(stat, status, Some("Rss: 1 kB\n")), Some(usage_of(204_800 * 1024, 300 * TICK_NS)), "a rollup without Pss");
         assert_eq!(parent_and_name(stat), Some((4200, "WebKitWebProces")));
         assert_eq!(parent_and_name("7 (a) b)) S 1 7"), Some((1, "a) b)")));
-        assert_eq!(parse_usage("garbage", status), None);
+        assert_eq!(parse_usage("garbage", status, None), None);
     }
 
     #[test]
