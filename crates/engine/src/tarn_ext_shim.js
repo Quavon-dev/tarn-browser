@@ -6,6 +6,7 @@
     const pending = new Map();
     const listeners = { message: new Set(), changed: new Set(), clicked: new Set(), installed: new Set(), startup: new Set(), connect: new Set() };
     const ports = new Map();
+    const tabEvents = new Map(['onCreated', 'onUpdated', 'onActivated', 'onRemoved'].map(name => ['tabs.' + name, new Set()]));
     let next = 1, lastError;
 
     const send = (call, args) => new Promise((resolve, reject) => {
@@ -95,6 +96,7 @@
         if (m.event === 'action.onClicked') return fire(listeners.clicked, m.tab);
         if (m.event === 'runtime.onInstalled') return fire(listeners.installed, m.details);
         if (m.event === 'runtime.onStartup') return fire(listeners.startup);
+        if (tabEvents.has(m.event)) return fire(tabEvents.get(m.event), ...(Array.isArray(m.args) ? m.args : []));
         if (m.event === 'runtime.onConnect') {
             if (!listeners.connect.size) return notify('port.disconnect', m.port, true);
             return fire(listeners.connect, makePort(m.port, String(m.name || ''), m.sender));
@@ -143,10 +145,13 @@
         Object.assign(runtime, { getPlatformInfo: api('runtime.getPlatformInfo'), onInstalled: event(listeners.installed), onStartup: event(listeners.startup) });
         chrome.tabs = {
             query: api('tabs.query'),
+            get: api('tabs.get'),
+            getCurrent: api('tabs.getCurrent'),
             create: api('tabs.create'),
             sendMessage: api('tabs.sendMessage'),
             connect: (tab, info) => openPort('tabs', (info || {}).name, tab, info && info.frameId),
         };
+        for (const [name, set] of tabEvents) chrome.tabs[name.slice(5)] = event(set);
         chrome.action = {
             setBadgeText: api('action.setBadgeText'),
             setBadgeBackgroundColor: api('action.setBadgeBackgroundColor'),

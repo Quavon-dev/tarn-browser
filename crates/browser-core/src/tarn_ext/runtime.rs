@@ -521,6 +521,12 @@ impl<P, I: Clone> Runtime<P, I> {
         effects
     }
 
+    /// The profile's tabs as the shell lists them now (`Call::tabs`, all of them): the installs'
+    /// open pages hear which were created, changed, activated or removed since the last call.
+    pub fn tabs_changed(&mut self, profile: Id, call: &Call) -> Vec<Effect<P>> {
+        self.route(profile, call, |router, env| router.tabs_changed(env))
+    }
+
     /// The tab's main frame committed a new document: the ports of its frames end.
     pub fn navigated(&mut self, profile: Id, tab: u64) -> Vec<Effect<P>> {
         let outs = self.profiles.get_mut(&profile).map(|p| p.router.navigated(tab)).unwrap_or_default();

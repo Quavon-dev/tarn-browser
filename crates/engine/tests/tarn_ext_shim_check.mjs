@@ -65,5 +65,14 @@ check(last().call === 'port.disconnect' && last().args[0] === 7, 'accepted port 
 run('chrome.tabs.connect(5, { name: "t", frameId: 2 })');
 check(last().call === 'port.open' && last().args.slice(1).join() === 'tabs,t,5,2', 'tabs.connect names its target');
 
+run('var tabLog = []; chrome.tabs.onCreated.addListener(t => tabLog.push("created" + t.id)); chrome.tabs.onUpdated.addListener((id, change, t) => tabLog.push("updated" + id + change.title + t.id)); chrome.tabs.onActivated.addListener(a => tabLog.push("activated" + a.tabId)); chrome.tabs.onRemoved.addListener((id, info) => tabLog.push("removed" + id + info.isWindowClosing))');
+receive({ event: 'tabs.onCreated', args: [{ id: 3 }] });
+receive({ event: 'tabs.onUpdated', args: [3, { title: 'T' }, { id: 3 }] });
+receive({ event: 'tabs.onActivated', args: [{ tabId: 3 }] });
+receive({ event: 'tabs.onRemoved', args: [3, { isWindowClosing: false }] });
+check(run('tabLog.join()') === 'created3,updated3T3,activated3,removed3false', 'tab events fire with their arguments');
+run('chrome.tabs.get(3)');
+check(last().call === 'tabs.get' && last().args[0] === 3, 'tabs.get posts');
+
 console.log(ok ? 'ALL OK' : 'FAILED');
 process.exit(ok ? 0 : 1);

@@ -319,7 +319,8 @@ impl<D: Platform> Shell<D> {
     /// Stops idle background pages and renews the network rules when a Once answer ends.
     pub fn extensions_tick(&mut self, now: Instant) -> Vec<Effect> {
         let (outs, expired) = self.ext.rt.tick(now);
-        let effects = self.carry(outs, now);
+        let mut effects = self.carry(outs, now);
+        effects.extend(self.extension_tabs_changed(now));
         if expired {
             for profile in self.ext.rt.profiles() {
                 self.push_rules(profile, now);
@@ -337,6 +338,12 @@ impl<D: Platform> Shell<D> {
         for a in dropped {
             self.ext.rt.prompt_dropped(a.profile, &a.install_id, &a.host);
         }
+    }
+
+    /// The pages of the installs on screen hear the tab changes since the last call.
+    fn extension_tabs_changed(&mut self, now: Instant) -> Vec<Effect> {
+        let Some(profile) = self.extension_profile() else { return Vec::new() };
+        self.route(profile, now, |rt, call| rt.tabs_changed(profile, call))
     }
 
     /// A tab's view went away (closed or put to sleep): its pending replies end.
@@ -359,7 +366,8 @@ impl<D: Platform> Shell<D> {
     pub(crate) fn extension_navigated(&mut self, key: TabKey) {
         if let Some(profile) = self.extension_profile().filter(|_| !key.private) {
             let outs = self.ext.rt.navigated(profile, key.id as u64);
-            let effects = self.carry(outs, Instant::now());
+            let mut effects = self.carry(outs, Instant::now());
+            effects.extend(self.extension_tabs_changed(Instant::now()));
             self.ext.queued.extend(effects);
         }
     }

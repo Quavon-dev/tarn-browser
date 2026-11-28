@@ -324,6 +324,18 @@ fn tab_infos(core: &AppCore, profile: Id, cx: &mut App) -> Vec<TabInfo> {
         .collect()
 }
 
+/// The installs' pages hear the profile's tab changes since the last call.
+fn sync_tabs(core: &Rc<AppCore>, profile: Id, cx: &mut App) {
+    if core.tarn.borrow().rt.installs(profile).next().is_none() {
+        return;
+    }
+    let tabs = tab_infos(core, profile, cx);
+    let policy = policy(core, profile);
+    let call = Call { tabs: &tabs, store: Some(&core.disk), policy: &policy, now: Instant::now() };
+    let effects = core.tarn.borrow_mut().rt.tabs_changed(profile, &call);
+    run(core, effects, cx);
+}
+
 fn handle(core: &Rc<AppCore>, profile: Id, sender: Sender, json: &str, cx: &mut App) {
     let tabs = tab_infos(core, profile, cx);
     let policy = policy(core, profile);
@@ -364,11 +376,13 @@ pub(crate) fn on_msg(msg: Msg, cx: &mut App) {
             run(&core, effects, cx);
             for profile in profiles {
                 apply_rules(&core, profile);
+                sync_tabs(&core, profile, cx);
             }
         }
         Msg::Navigated { profile, tab } => {
             let effects = core.tarn.borrow_mut().rt.navigated(profile, tab);
             run(&core, effects, cx);
+            sync_tabs(&core, profile, cx);
         }
     }
 }
@@ -505,17 +519,18 @@ fn post(core: &AppCore, profile: Id, install: &str, target: Target, json: &str, 
     });
 }
 
-/// Every `TICK`: stops idle background pages and, once a Once grant ran out, applies the rule
-/// lists again.
+/// Every `TICK`: stops idle background pages, tells them of tab changes and, once a Once grant
+/// ran out, applies the rule lists again.
 pub(crate) fn tick(cx: &mut App) {
     let core = crate::shared::core(cx);
     let (effects, expired) = core.tarn.borrow_mut().rt.tick(Instant::now());
     run(&core, effects, cx);
-    if expired {
-        let profiles = core.tarn.borrow().rt.profiles();
-        for profile in profiles {
+    let profiles = core.tarn.borrow().rt.profiles();
+    for profile in profiles {
+        if expired {
             apply_rules(&core, profile);
         }
+        sync_tabs(&core, profile, cx);
     }
 }
 

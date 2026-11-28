@@ -309,3 +309,40 @@ fn a_site_set_to_lockdown_drops_the_rules_there_until_it_is_lifted() {
     assert!(s.shell.set_site_level(None));
     assert_eq!(rules().len(), 1, "lifting it brings them back");
 }
+
+fn background_events(effects: &[Effect]) -> Vec<Value> {
+    effects.iter().filter_map(|e| if let Effect::PagePost(_, PageKind::Background, json) = e { serde_json::from_str(json).ok() } else { None }).collect()
+}
+
+fn running_background(s: &mut Setup, now: Instant) {
+    gate(s, "https://shop.test/", now);
+    s.shell.answer_ask(true, true, now);
+    message(s, json!({"id": 2, "call": "runtime.sendMessage", "args": ["ping"]}));
+    let ready = json!({"world": world().name(), "json": json!({"id": null, "call": "ready", "args": []}).to_string()});
+    s.shell.page_message(s.profile, ID, PageKind::Background, &ready, now);
+}
+
+#[test]
+fn a_tab_event_reaches_the_background() {
+    let mut s = setup();
+    let now = Instant::now();
+    running_background(&mut s, now);
+    let title = background_events(&s.shell.extensions_tick(now));
+    assert_eq!((title[0]["event"].as_str(), title[0]["args"][1].clone()), (Some("tabs.onUpdated"), json!({"title": "Cart"})));
+    assert!(background_events(&s.shell.extensions_tick(now)).is_empty(), "nothing changed since");
+    s.shell.new_tab(Some("https://shop.test/new"));
+    let events = background_events(&s.shell.extensions_tick(now));
+    assert_eq!(events[0]["event"], "tabs.onCreated");
+    assert_eq!(events[0]["args"][0]["url"], "https://shop.test/new");
+}
+
+#[test]
+fn private_tabs_raise_no_events() {
+    let mut s = setup();
+    let now = Instant::now();
+    running_background(&mut s, now);
+    s.shell.extensions_tick(now);
+    s.shell.enter_private();
+    s.shell.new_tab(Some("https://shop.test/secret"));
+    assert!(background_events(&s.shell.extensions_tick(now)).is_empty());
+}

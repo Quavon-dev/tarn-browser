@@ -226,6 +226,7 @@ pub struct Router {
     ports: HashMap<u64, Port>,
     next_port: u64,
     startup: HashSet<String>,
+    seen: Option<BTreeMap<TabId, TabInfo>>,
 }
 
 fn target(from: From) -> Target {
@@ -442,6 +443,8 @@ impl Router {
             "runtime.getPlatformInfo" if page => Ok(platform_info()),
             "tabs.sendMessage" if page => return self.send_to_tab(sender, id, &arg(0), arg(1), &arg(2), env),
             "tabs.query" if page => self.query(&sender.install_id, &arg(0), env),
+            "tabs.get" if page => self.tab(&sender.install_id, &arg(0), env),
+            "tabs.getCurrent" if page => Ok(Value::Null),
             "tabs.create" if page => {
                 let (result, mut out) = match self.create(&sender.install_id, &arg(0), env.now) {
                     Ok((url, active)) => (Ok(json!({"url": url.as_str(), "active": active})), vec![Out::OpenTab { url, active }]),
@@ -789,6 +792,62 @@ impl Router {
         out
     }
 
+    fn tab(&self, install_id: &str, id: &Value, env: &Env) -> Result<Value, String> {
+        let tab = id.as_u64().and_then(|id| env.tabs.iter().find(|t| t.id == id));
+        tab.map(|t| self.tab_json(install_id, t, env)).ok_or_else(|| format!("No tab with id: {id}."))
+    }
+
+    /// The shell lists the profile's tabs as they are now: each install's open pages hear what
+    /// changed since the last call, with an address or title only for a tab the install may see.
+    /// The first call only records the tabs; a tab on a Lockdown host raises nothing. Pages that
+    /// are not running are not started for these events.
+    pub fn tabs_changed(&mut self, env: &Env) -> Vec<Out> {
+        let now: BTreeMap<TabId, TabInfo> = env.tabs.iter().map(|t| (t.id, t.clone())).collect();
+        let Some(before) = self.seen.replace(now.clone()) else { return Vec::new() };
+        let quiet = |t: &TabInfo| t.url.as_ref().is_some_and(|u| (env.locked)(u));
+        let mut out = Vec::new();
+        for install_id in self.installs.keys() {
+            let mut events = Vec::new();
+            for tab in env.tabs.iter().filter(|t| !quiet(t)) {
+                let Some(old) = before.get(&tab.id) else {
+                    events.push(json!({"event": "tabs.onCreated", "args": [self.tab_json(install_id, tab, env)]}));
+                    continue;
+                };
+                let mut change = Map::new();
+                if self.visible(install_id, tab, env) {
+                    if old.url != tab.url {
+                        change.insert("url".to_owned(), tab.url.as_ref().map_or(Value::Null, |u| u.as_str().into()));
+                    }
+                    if old.title != tab.title {
+                        change.insert("title".to_owned(), tab.title.clone().into());
+                    }
+                }
+                if !change.is_empty() {
+                    events.push(json!({"event": "tabs.onUpdated", "args": [tab.id, change, self.tab_json(install_id, tab, env)]}));
+                }
+                if tab.active && !old.active {
+                    events.push(json!({"event": "tabs.onActivated", "args": [{"tabId": tab.id}]}));
+                }
+            }
+            for gone in before.values().filter(|t| !now.contains_key(&t.id) && !quiet(t)) {
+                events.push(json!({"event": "tabs.onRemoved", "args": [gone.id, {"isWindowClosing": false}]}));
+            }
+            events.truncate(MAX_QUEUED);
+            out.extend(events.iter().flat_map(|e| self.to_ready_pages(install_id, &e.to_string())));
+        }
+        out
+    }
+
+    /// Posts to the install's pages that are running and ready; nothing starts, and the post is
+    /// not activity that keeps the background page alive.
+    fn to_ready_pages(&self, install_id: &str, json: &str) -> Vec<Out> {
+        [PageKind::Background, PageKind::Popup]
+            .into_iter()
+            .filter(|kind| self.pages.get(&(install_id.to_owned(), *kind)).is_some_and(|p| p.ready))
+            .map(|kind| Out::Post { install_id: install_id.to_owned(), target: Target::Page(kind), json: json.to_owned() })
+            .collect()
+    }
+
     fn query(&self, install_id: &str, info: &Value, env: &Env) -> Result<Value, String> {
         let flag = |key: &str| info.get(key).and_then(Value::as_bool);
         let patterns: Option<Vec<Pattern>> = match info.get("url") {
@@ -942,11 +1001,7 @@ impl Router {
             if area != Some(Area::Session) {
                 out.push(Out::Post { install_id: install_id.clone(), target: Target::AllTabs, json: body.clone() });
             }
-            for kind in [PageKind::Background, PageKind::Popup] {
-                if self.pages.get(&(install_id.clone(), kind)).is_some_and(|p| p.ready) {
-                    out.push(Out::Post { install_id: install_id.clone(), target: Target::Page(kind), json: body.clone() });
-                }
-            }
+            out.extend(self.to_ready_pages(&install_id, &body));
         }
         out.extend(id.map(|id| self.reply(sender, id, result)));
         out

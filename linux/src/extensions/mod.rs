@@ -175,6 +175,10 @@ impl State {
         f(&mut self.rt, &Call { tabs: &tabs, store: Some(&core.disk), policy: &policy, now: Instant::now() })
     }
 
+    fn tabs_changed(&mut self) -> Effects {
+        self.rt.profiles().into_iter().flat_map(|profile| self.call(profile, |rt, call| rt.tabs_changed(profile, call))).collect()
+    }
+
     fn lists(&self) -> Vec<String> {
         self.core().map(|c| shield::groups::switched_on(|k| c.disk.setting(k).ok().flatten())).unwrap_or_default()
     }
@@ -373,13 +377,17 @@ pub fn message(profile: Id, tab: u64, world: &str, json: &str) {
 }
 
 pub fn activated(tab: Option<u64>) {
-    with(|rt| rt.active = tab);
+    carry_out(with(|rt| {
+        rt.active = tab;
+        rt.tabs_changed()
+    }));
 }
 
 pub fn tab_closed(tab: u64) {
     carry_out(with(|rt| {
-        let effects = rt.rt.tab_gone(tab, true);
+        let mut effects = rt.rt.tab_gone(tab, true);
         rt.push_all_rules();
+        effects.extend(rt.tabs_changed());
         effects
     }));
 }
@@ -389,7 +397,11 @@ pub fn prompt_dropped(profile: Id, install_id: &str, host: &str) {
 }
 
 pub fn navigated(profile: Id, tab: u64) {
-    carry_out(with(|rt| rt.rt.navigated(profile, tab)));
+    carry_out(with(|rt| {
+        let mut effects = rt.rt.navigated(profile, tab);
+        effects.extend(rt.tabs_changed());
+        effects
+    }));
 }
 
 pub fn expect(profile: Id, install_id: &str, update: bool) {
@@ -401,10 +413,11 @@ pub fn tick() {
         if !rt.rt.has_installs() {
             return Vec::new();
         }
-        let (effects, expired) = rt.rt.tick(Instant::now());
+        let (mut effects, expired) = rt.rt.tick(Instant::now());
         if expired {
             rt.push_all_rules();
         }
+        effects.extend(rt.tabs_changed());
         effects
     });
     carry_out(effects);

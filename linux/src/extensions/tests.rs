@@ -288,3 +288,27 @@ fn a_page_the_runtime_closes_or_that_fails_leaves_the_ui() {
     reload_now(&f);
     assert!(sent().contains(&Note::PageClosed(77)), "a popup the runtime closes leaves the panel");
 }
+
+fn background_events(effects: Effects) -> Vec<Value> {
+    effects
+        .into_iter()
+        .filter_map(|e| match e {
+            Effect::Post { target: Target::Page(PageKind::Background), json, .. } => serde_json::from_str(&json).ok(),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_tab_event_reaches_the_background() {
+    let f = fixture("file");
+    assert!(with(|rt| rt.rt.page_opened(f.profile, INSTALL, PageKind::Background, Page(90), Instant::now())).is_none());
+    on_event(Event::PageMessage { page: 90, json: r#"{"id":null,"call":"ready","args":[]}"#.into() });
+    assert!(background_events(with(|rt| rt.tabs_changed())).is_empty(), "the first look only records the tabs");
+    let space = f.core.disk.spaces(f.profile).unwrap()[0].id;
+    let created = f.core.disk.create_tab(space, store::TabKind::Ephemeral, None, "http://127.0.0.1/new", "New").unwrap().id;
+    let events = background_events(with(|rt| rt.tabs_changed()));
+    assert_eq!(events.len(), 1);
+    assert_eq!((events[0]["event"].as_str(), events[0]["args"][0]["id"].as_i64()), (Some("tabs.onCreated"), Some(created)));
+    assert!(events[0]["args"][0].get("url").is_none(), "an ungranted tab shows no address");
+}

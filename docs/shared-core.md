@@ -254,7 +254,7 @@ after the sheet appeared (on macOS and Windows also only while `Browser::layout_
 The shim (`tarn_ext_shim.js`) defines `chrome.*` and `browser.*` and talks only through these two
 functions: it sends `{"id": <n or null>, "call": "<api>", "args": [...]}` and receives
 `{"id": <n>, "result": ...}`, `{"id": <n>, "error": "..."}` or an event
-(`{"event": "runtime.onMessage" | "runtime.onConnect" | "runtime.onInstalled" | "runtime.onStartup" | "storage.onChanged" | "port.onMessage" | "port.onDisconnect" | "action.onClicked", ...}`). Every decision
+(`{"event": "runtime.onMessage" | "runtime.onConnect" | "runtime.onInstalled" | "runtime.onStartup" | "storage.onChanged" | "port.onMessage" | "port.onDisconnect" | "action.onClicked" | "tabs.onCreated" | "tabs.onUpdated" | "tabs.onActivated" | "tabs.onRemoved", ...}`). Every decision
 on a message (who may receive it, grants, quotas, rate, `tabs.*` filtering) is made by
 `tarn_ext::router::Router`; the shell carries out the runtime's `Effect`s. Network rules compile per
 install with `tarn_ext::rule_list` into one content rule list that WebKit engines load and other
@@ -263,6 +263,12 @@ frame, `Subdocument` for a sub frame, so `load-context` holds); neither is attac
 Lockdown-level view. Shells build the runtime's `Policy` with `Core::extension_policy` and call
 `Runtime::level_changed` after a profile's Shield level changes, which closes its extension pages
 when it moved into Lockdown.
+
+Tab events are not reported by the engine: a shell passes the full list of the profile's persistent
+tabs (`Call::tabs`) to `Runtime::tabs_changed` on its tick and where it already learns of a
+navigation, activation or closing, and the router diffs it against the previous list (the first
+call only records). Only the install's running pages hear the result, and a tab event never
+starts the background page.
 
 ## 2. Where new logic goes
 

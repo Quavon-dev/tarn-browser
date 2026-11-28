@@ -820,3 +820,68 @@ fn a_tab_that_lost_its_grant_hears_nothing_when_the_background_stops_closes_or_g
     let out = posts(&w.router.page_closed(ID, PageKind::Background, &env_of(&tabs, now)));
     assert_eq!(out, [(Target::Frame { tab: 1, frame: FrameId::MAIN }, disconnect(-1, None))], "a granted tab still hears it");
 }
+
+#[test]
+fn tab_events_show_urls_only_of_granted_tabs() {
+    let mut w = world(json!({}));
+    let now = Instant::now();
+    ready_background(&mut w, now);
+    let before = w.tabs.clone();
+    assert!(w.router.tabs_changed(&env_of(&before, now)).is_empty(), "the first call only records");
+    let mut after = before.clone();
+    after[0].url = Some(url("https://www.shop.test/pay"));
+    after[0].title = "Pay".into();
+    after[1].url = Some(url("https://bank.test/login"));
+    after[1].title = "Login".into();
+    after[1].active = true;
+    after[0].active = false;
+    after.push(TabInfo { id: 3, url: Some(url("https://www.shop.test/new")), title: "New".into(), active: false, current_window: true });
+    after.push(TabInfo { id: 4, url: Some(url("https://bank.test/new")), title: "Secret".into(), active: false, current_window: true });
+    let events: Vec<Value> = posts(&w.router.tabs_changed(&env_of(&after, now)))
+        .into_iter()
+        .map(|(to, v)| {
+            assert_eq!(to, Target::Page(PageKind::Background));
+            v
+        })
+        .collect();
+    let names: Vec<&str> = events.iter().map(|e| e["event"].as_str().unwrap()).collect();
+    assert_eq!(names, ["tabs.onUpdated", "tabs.onActivated", "tabs.onCreated", "tabs.onCreated"]);
+    assert_eq!(
+        events[0]["args"],
+        json!([1, {"url": "https://www.shop.test/pay", "title": "Pay"}, {"id": 1, "active": false, "url": "https://www.shop.test/pay", "title": "Pay"}])
+    );
+    assert_eq!(events[1]["args"], json!([{"tabId": 2}]), "the bank's address change raised nothing but its activation");
+    assert_eq!(events[2]["args"], json!([{"id": 3, "active": false, "url": "https://www.shop.test/new", "title": "New"}]));
+    assert_eq!(events[3]["args"], json!([{"id": 4, "active": false}]), "an ungranted tab shows no address or title");
+    let removed = posts(&w.router.tabs_changed(&env_of(&after[..1], now)));
+    assert_eq!(removed.iter().map(|(_, v)| v["args"][0].clone()).collect::<Vec<_>>(), [json!(2), json!(3), json!(4)]);
+}
+
+#[test]
+fn tab_events_skip_lockdown_hosts_and_pages_that_are_not_running() {
+    let mut w = world(json!({}));
+    let now = Instant::now();
+    let tabs = w.tabs.clone();
+    w.router.tabs_changed(&env_of(&tabs, now));
+    let mut after = tabs.clone();
+    after[0].title = "Changed".into();
+    assert!(w.router.tabs_changed(&env_of(&after, now)).is_empty(), "no page is started for a tab event");
+    ready_background(&mut w, now);
+    let locked = Env { locked: &|u| u.host_str() == Some("www.shop.test"), tabs: &tabs, access: &granted, store: None, now };
+    after[0].title = "Again".into();
+    let quiet = Env { tabs: &after, ..locked };
+    assert!(w.router.tabs_changed(&quiet).is_empty(), "a Lockdown host raises nothing");
+    assert_eq!(posts(&w.router.tabs_changed(&env_of(&tabs, now))).len(), 1);
+}
+
+#[test]
+fn tabs_get_answers_one_tab_as_tabs_query_shows_it() {
+    let mut w = world(json!({}));
+    let now = Instant::now();
+    let got = posts(&w.send(BACKGROUND, json!({"id": 1, "call": "tabs.get", "args": [2]}), now));
+    assert_eq!(got[0].1["result"], json!({"id": 2, "active": false}));
+    let missing = posts(&w.send(BACKGROUND, json!({"id": 2, "call": "tabs.get", "args": [9]}), now));
+    assert_eq!(missing[0].1["error"], "No tab with id: 9.");
+    let current = posts(&w.send(BACKGROUND, json!({"id": 3, "call": "tabs.getCurrent", "args": []}), now));
+    assert_eq!(current[0].1, json!({"id": 3, "result": null}));
+}
