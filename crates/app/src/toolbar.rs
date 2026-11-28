@@ -182,6 +182,7 @@ pub(crate) fn sidebar_address(b: &Browser, cx: &mut Context<Browser>) -> Div {
         .items_center()
         .gap_2()
         .rounded(px(PILL / 2.))
+        .font_family(SYSTEM_FONT)
         .bg(Secure::chip())
         .border_1()
         .border_color(Secure::hairline())

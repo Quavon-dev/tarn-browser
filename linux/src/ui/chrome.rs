@@ -323,7 +323,8 @@ pub(super) fn space_rows(ui: Ui) -> View {
     let spaces = ui.snap.with_untracked(|s| s.spaces.iter().filter(|x| x.shown).cloned().collect::<Vec<_>>());
     group().children(spaces.into_iter().map(|space| {
         let ix = space.ix;
-        let name = space.name;
+        // The label names the profile too, so two profiles' spaces called Home tell apart.
+        let name = space.label;
         controls::row(name.clone(), move || {
             ui.panel.set(Panel::None);
             tarn_nsh_shared::motion::space_switch();

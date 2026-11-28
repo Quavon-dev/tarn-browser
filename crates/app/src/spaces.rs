@@ -405,7 +405,7 @@ impl SpacePopover {
             let menu = this.browser.upgrade().is_some_and(|b| {
                 let b = b.read(cx);
                 let open = |input: &Entity<TextInput>| input.read(cx).menu_open();
-                b.profile_editor.as_ref().is_some_and(|e| open(&e.name) || e.space.as_ref().is_some_and(|c| open(&c.name)))
+                b.profile_editor.as_ref().is_some_and(|e| open(&e.name) || e.space.as_ref().is_some_and(|c| open(&c.name) || open(&c.custom)))
             });
             if !window.is_window_active() && !menu {
                 this.browser.update(cx, |b, _| b.space_closed = Some(Instant::now())).ok();

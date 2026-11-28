@@ -23,9 +23,18 @@ pub fn render(b: &mut Browser, cx: &mut Context<Browser>) -> AnyElement {
     // Open tabs take the odd slots; a closed tab folds shut in the even slot after the open tab
     // that came before it, so several closing at once each keep their place.
     let mut tabs: Vec<(usize, AnyElement)> = strip.tabs.iter().enumerate().filter_map(|(ix, k)| Some((2 * ix + 1, chip(b, *k, false, cx)?))).collect();
+    let group_of = |k: &TabKey| b.model.tab(*k).map(|o| (o.group_id, o.position));
     for t in b.strip_leaving() {
-        let after = strip.tabs.iter().rposition(|k| b.model.tab(*k).is_some_and(|o| o.group_id == t.group_id && o.position < t.position));
-        tabs.push((after.map_or(0, |ix| 2 * ix + 2), leaving_chip(b, t)));
+        let after = strip.tabs.iter().rposition(|k| group_of(k).is_some_and(|(g, p)| g == t.group_id && p < t.position));
+        // First of its group: before the group's next tab, else at the end of where loose tabs go.
+        let first = strip.tabs.iter().position(|k| group_of(k).is_some_and(|(g, _)| g == t.group_id));
+        let slot = match (after, first) {
+            (Some(ix), _) => 2 * ix + 2,
+            (None, Some(ix)) => 2 * ix,
+            (None, None) if t.group_id.is_none() => 2 * strip.tabs.len(),
+            (None, None) => 0,
+        };
+        tabs.push((slot, leaving_chip(b, t)));
     }
     tabs.sort_by_key(|(slot, _)| *slot);
     let tabs = tabs.into_iter().map(|(_, tab)| tab);
