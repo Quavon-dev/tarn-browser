@@ -99,6 +99,7 @@ pub struct Offer {
     pub version: String,
     pub description: String,
     pub apis: Vec<String>,
+    pub optional: Vec<String>,
     pub sites: Vec<String>,
 }
 
@@ -148,6 +149,7 @@ pub fn fetch(net: &dyn Fetch, what: Install, slot: &Slot, revoked: &BTreeSet<(St
         version: shown(&package.manifest.version),
         description: shown(&package.description),
         apis,
+        optional: package.manifest.optional.clone(),
         sites,
     }))
 }
@@ -159,6 +161,7 @@ pub struct Pending {
     pub row: InstalledExtension,
     pub description: String,
     pub apis: Vec<String>,
+    pub optional: Vec<String>,
     pub sites: Vec<String>,
 }
 
@@ -185,6 +188,9 @@ impl Pending {
         out.push(format!("Source: {}", self.badge()));
         if !self.apis.is_empty() {
             out.push(format!("Uses: {}", self.apis.join(", ")));
+        }
+        if !self.optional.is_empty() {
+            out.push(format!("Lists as optional, which Tarn never grants: {}", self.optional.join(", ")));
         }
         out.push(if self.sites.is_empty() { "Asks for no sites.".to_owned() } else { format!("Wants to read and change: {}", self.sites.join(", ")) });
         out.push(if self.unverified() {
@@ -257,13 +263,13 @@ pub fn carry_over(store: &Store, row: InstalledExtension, prev: &InstalledExtens
 
 /// Checks an offer against its catalog entry and the installed version.
 pub fn pending(slot: Slot, offer: Offer) -> Result<Pending, String> {
-    if let Err(why) = vet(&offer.unpacked, slot.previous.as_ref(), &offer.version, &offer.apis, &[], &offer.sites) {
+    if let Err(why) = vet(&offer.unpacked, slot.previous.as_ref(), &offer.version, &offer.apis, &offer.optional, &offer.sites) {
         slot.discard();
         return Err(why);
     }
     let permissions = offer.apis.iter().chain(&offer.sites).cloned().collect::<Vec<_>>().join("\n");
     let row = offer.unpacked.row(slot.profile_id, &slot.install_id, offer.name, offer.version, permissions);
-    Ok(Pending { slot, row, description: offer.description, apis: offer.apis, sites: offer.sites })
+    Ok(Pending { slot, row, description: offer.description, apis: offer.apis, optional: offer.optional, sites: offer.sites })
 }
 
 /// The tree must still hash as it did when it was offered; then the row is stored, an update keeps

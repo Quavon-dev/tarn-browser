@@ -101,7 +101,7 @@ impl Candidate {
     fn api_permissions(&self) -> (Vec<String>, Vec<String>) {
         match self {
             Candidate::Classic(e) => e.api_permissions(),
-            Candidate::Tarn(p) => (p.manifest.consent().0, Vec::new()),
+            Candidate::Tarn(p) => (p.manifest.consent().0, p.manifest.optional.clone()),
         }
     }
 

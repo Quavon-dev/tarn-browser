@@ -74,9 +74,9 @@ fn parse(dir: &Path, install_id: &str, seed: &str, ui_locales: &[String]) -> Res
     let mut budget = MAX_INJECTED_BYTES;
     let mut read = |path: &str| -> Result<String, String> {
         let bytes = resources::read_inside(dir, path, MAX_SCRIPT_BYTES.min(budget))
-            .ok_or_else(|| format!("This Tarn extension cannot be installed: \"{path}\" is missing or too large."))?;
+            .ok_or_else(|| format!("This extension cannot be installed: \"{path}\" is missing or too large."))?;
         budget -= bytes.len() as u64;
-        String::from_utf8(bytes).map_err(|_| format!("This Tarn extension cannot be installed: \"{path}\" is not UTF-8."))
+        String::from_utf8(bytes).map_err(|_| format!("This extension cannot be installed: \"{path}\" is not UTF-8."))
     };
     let mut scripts = Vec::new();
     for c in &manifest.content_scripts {
@@ -87,14 +87,14 @@ fn parse(dir: &Path, install_id: &str, seed: &str, ui_locales: &[String]) -> Res
     let mut rule_files = Vec::new();
     for path in &manifest.rule_files {
         let bytes = resources::read_inside(dir, path, shield::dnr::MAX_FILE_BYTES as u64)
-            .ok_or_else(|| format!("This Tarn extension cannot be installed: the rule file \"{path}\" is missing or larger than 4 MiB."))?;
+            .ok_or_else(|| format!("This extension cannot be installed: the rule file \"{path}\" is missing or larger than 4 MiB."))?;
         rule_files.push(bytes);
     }
-    let rules = shield::dnr::compile(&rule_files.iter().map(Vec::as_slice).collect::<Vec<_>>())
-        .map_err(|e| format!("This Tarn extension cannot be installed: {e}."))?;
+    let rules =
+        shield::dnr::compile(&rule_files.iter().map(Vec::as_slice).collect::<Vec<_>>()).map_err(|e| format!("This extension cannot be installed: {e}."))?;
     for path in manifest.action.iter().flat_map(|a| &a.popup).chain(&manifest.options).chain(manifest.background.iter().map(|b| &b.script)) {
         if !dir.join(path).is_file() {
-            return Err(format!("This Tarn extension cannot be installed: \"{path}\" is missing."));
+            return Err(format!("This extension cannot be installed: \"{path}\" is missing."));
         }
     }
     let origin_id = origin_id(seed, install_id);
