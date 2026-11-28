@@ -34,6 +34,8 @@ pub(super) fn view_rect(ui: Ui, active: bool, pane: Option<usize>) -> Rect {
         Some(ix) => {
             ui.snap.with(|s| s.split.as_ref().and_then(|v| v.layout.get(ix).copied())).map(|share| page_rect(card_rect(share, area))).unwrap_or_default()
         }
+        // The drop zone is drawn below the page's native view, so the page steps into the half the drop leaves it.
+        None if active && let Some(before) = ui.page_drop.get() => (if before { area.0 / 2. } else { 0. }, 0., area.0 / 2., area.1),
         None if active => match ui.snap.with(|s| s.responsive) {
             Some(preset) => {
                 let fit = devkit::responsive::fit(&preset, area.0, area.1);
@@ -66,10 +68,25 @@ pub(super) fn drop_on_row(ui: Ui, key: TabKey, below: bool) {
     }
 }
 
-/// The button came up over the page area: a dragged tab drops on the pane named.
+/// The pointer left the page area; a leave into the page's own native view keeps a point inside it.
+pub(super) fn left_page(ui: Ui, e: &MouseEvent) {
+    let (x, y) = (e.position.x.0, e.position.y.0);
+    let (width, height) = ui.area.get_untracked();
+    let inside = x >= 0. && y >= 0. && x < width && y < height;
+    if !inside && ui.page_drop.with_untracked(Option::is_some) {
+        ui.page_drop.set(None);
+    }
+}
+
+/// The button came up over the page area: a dragged tab drops on the pane named, or beside the
+/// page outside a split.
 pub(super) fn released(ui: Ui) {
     if let Some((key, _)) = ui.split_drop.get_untracked() {
         drop_on(ui, key);
+    }
+    if let (Some(before), Some(dragged)) = (ui.page_drop.get_untracked(), ui.dragging.get_untracked()) {
+        release(ui);
+        act(ui, |b| b.drop_beside(dragged, before));
     }
 }
 
@@ -132,6 +149,9 @@ pub(super) fn release(ui: Ui) {
     if ui.tear_hint.with_untracked(Option::is_some) {
         ui.tear_hint.set(None);
     }
+    if ui.page_drop.with_untracked(Option::is_some) {
+        ui.page_drop.set(None);
+    }
     if ui.resizing.with_untracked(Option::is_some) {
         ui.resizing.set(None);
     }
@@ -161,7 +181,7 @@ pub(super) fn drop_leave(ui: Ui, key: TabKey) {
 pub(super) fn layer(ui: Ui) -> AnyElement {
     let shown = computed(move || ui.snap.with(|s| s.split.clone()));
     dynamic(move || {
-        let split = shown.get()?;
+        let Some(split) = shown.get() else { return ui.page_drop.get().map(tarn_nsh_shared::page_overlay::split_drop_zone) };
         let area = ui.area.get();
         let cards: Vec<View> = split.panes.into_iter().zip(&split.layout).map(|(pane, share)| card(ui, pane, card_rect(*share, area))).collect();
         let grips: Vec<View> = split.dividers.iter().map(|(divider, line)| grip(ui, *divider, *line, area)).collect();
@@ -187,6 +207,12 @@ pub(super) fn pointer_moved(ui: Ui, e: &MouseEvent) {
             Some(key) => drop_over(ui, key, true),
             None if ui.split_drop.with_untracked(Option::is_some) => ui.split_drop.set(None),
             None => {}
+        }
+        let side = ui.dragging.get_untracked().filter(|_| x >= 0. && y >= 0. && x < width && y < height).and_then(|dragged| {
+            read(ui, |b| b.splits.drop_side(b.model.active, dragged, x / width.max(1.)).filter(|_| !b.elsewhere.contains(&dragged))).flatten()
+        });
+        if ui.page_drop.get_untracked() != side {
+            ui.page_drop.set(side);
         }
         return;
     }
@@ -263,6 +289,7 @@ fn grip(ui: Ui, divider: Divider, (x, y, w, h): Share, (width, height): (f32, f3
     };
     let equalise = move |e: &PressEvent| {
         if e.clicks == 2 {
+            ui.resizing.set(None);
             act(ui, Browser::equalise_split);
         }
     };

@@ -38,6 +38,13 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
+- Split View moves smoothly: when a split opens, closes, gains or loses a pane, swaps panes or
+  turns between side by side and stacked, the panes glide to their new places and a new pane grows
+  in instead of appearing at once. Dragging a tab from the sidebar onto a page shows which half it
+  will take and splits the page on that side, on macOS, Windows and Linux; on the iPad and Android
+  tablets a tab swiped sideways from the sidebar onto the page does the same. On macOS, Windows and
+  Linux a split's tabs share one row in the sidebar, as on the iPad and Android tablets. Reduce
+  Motion turns the movement off.
 - Changes of state move instead of snapping: buttons, rows, tiles and segments fade their hover and press fills in and out, switches slide, a selection blends from one item to the next, a folder's chevron turns back from wherever it is when clicked again, and a closing group blends into its colour, on every client. Tabs open out and fold shut; on macOS and Windows the active tab's highlight grows and shrinks, elsewhere it fades. Reduce Motion turns all of it off.
 - Resting the pointer on a tab shows a snapshot of its page above its title when the tab is awake,
   without holding ⌥; the title takes one line and the card no longer cuts off the lines under it.

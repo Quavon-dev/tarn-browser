@@ -233,6 +233,34 @@ fn ruler(size: Signal<(f32, f32)>, zoom: impl Fn() -> f64 + Copy + 'static, top:
     .into_element()
 }
 
+/// The half of the page a tab dropped there would take as a new pane.
+pub fn split_drop_zone(before: bool) -> View {
+    view()
+        .absolute()
+        .z_index(1)
+        .top(px(0.))
+        .left(relative(if before { 0. } else { 0.5 }))
+        .w(relative(0.5))
+        .h(relative(1.))
+        .p(px(6.))
+        .pointer_events(PointerEvents::None)
+        .child(crate::motion::popping(
+            view()
+                .flex_1()
+                .flex_col()
+                .items_center()
+                .justify_end()
+                .gap(px(6.))
+                .pb(px(24.))
+                .rounded(px(Theme::radius_page() - 2.))
+                .bg(Theme::accent_soft())
+                .border_1()
+                .border_color(Theme::accent())
+                .child(crate::icons::icon(crate::icons::COLUMNS_2, 16.))
+                .child(crate::toolbar::small(browser_core::split::side_label(before)).text_color(Theme::accent_text())),
+        ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

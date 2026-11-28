@@ -223,6 +223,8 @@ pub struct Ui {
     /// The tab whose row or pane header is being dragged, and what dropping it now does where.
     dragging: Signal<Option<TabKey>>,
     split_drop: Signal<Option<(TabKey, &'static str)>>,
+    /// Over the page outside a split, whether a dragged tab would join it on the left.
+    page_drop: Signal<Option<bool>>,
     tear_hint: Signal<Option<&'static str>>,
     size: Signal<(f32, f32)>,
     resizing: Signal<Option<browser_core::split::Divider>>,
@@ -257,8 +259,9 @@ fn act_dyn(ui: Ui, f: &mut dyn FnMut(&mut Browser), rebuild: bool) {
         let elsewhere = live_elsewhere(windows, ui.window);
         let b = windows.get_mut(&ui.window)?;
         b.elsewhere = elsewhere;
-        let before = b.model.active;
+        let (before, on_screen) = (b.model.active, browser_core::split::on_screen(b.shown_split(), b.model.active));
         f(b);
+        let panes_move = browser_core::split::follows(&on_screen, &browser_core::split::on_screen(b.shown_split(), b.model.active));
         b.model.seen();
         b.model.loose_first = !b.tabs_on_top();
         b.settle_media(before);
@@ -292,9 +295,9 @@ fn act_dyn(ui: Ui, f: &mut dyn FnMut(&mut Browser), rebuild: bool) {
         for (_, other) in windows.iter_mut().filter(|(w, _)| **w != ui.window) {
             groups.iter().for_each(|(private, id)| other.model.closed_tabs.forget_group(*private, *id));
         }
-        Some((done, regrouped, pages))
+        Some((done, regrouped, pages, panes_move))
     });
-    let Some(((icons, commands, released, retired, cancelled, kept, snap, moved, forgotten, mode), regrouped, pages)) = done else { return };
+    let Some(((icons, commands, released, retired, cancelled, kept, snap, moved, forgotten, mode), regrouped, pages, panes_move)) = done else { return };
     if let Some(mode) = mode
         && let Some(here) = WINDOW_REFS.with_borrow(|refs| refs.get(&ui.window).cloned())
     {
@@ -307,6 +310,9 @@ fn act_dyn(ui: Ui, f: &mut dyn FnMut(&mut Browser), rebuild: bool) {
             Panel::Settings => ui.settings_pane.get_untracked() == tarn_nsh_shared::panes::Pane::Profile,
             _ => false,
         };
+    if panes_move && ui.resizing.with_untracked(Option::is_none) {
+        animate_next(SLIDE);
+    }
     ui.snap.set(snap);
     ui.chat.sync(assistant::Host(ui));
     if !pages.is_empty() {
@@ -560,6 +566,7 @@ fn web_views(ui: Ui) -> View {
         .on_layout(move |b: &Bounds<Points>| ui.area.set((b.size.width.0, b.size.height.0)))
         .on_mouse_move(move |e: &MouseEvent| split::pointer_moved(ui, e))
         .on_mouse_up(move |_: &MouseEvent| split::released(ui))
+        .on_mouse_leave(move |e: &MouseEvent| split::left_page(ui, e))
         .child(split::layer(ui))
         .child(each(
             move || ui.snap.with(|s| s.views.clone()),
@@ -799,14 +806,14 @@ fn list_row(ui: Ui, pinned: bool, item: ReadSignal<snapshot::Row>) -> AnyElement
         RowKind::Tab(key) => tab_row(ui, pinned, key, item),
         RowKind::Group(id) => groups::group_card(ui, id, item),
         RowKind::Split(_) => view()
-            .flex_col()
-            .gap(px(2.))
+            .flex_row()
+            .gap(px(4.))
             .child(each(
                 move || item.with(|r| r.panes.clone()),
                 |r| r.id(),
                 move |pane, _| {
                     let RowKind::Tab(key) = pane.with_untracked(|r| r.kind.clone()) else { return view().into_element() };
-                    tab_row(ui, pinned, key, pane)
+                    view().flex_1().min_w(px(0.)).child(tab_row(ui, pinned, key, pane)).into_element()
                 },
             ))
             .into_element(),
@@ -3018,6 +3025,7 @@ fn ui_for(window: u64, mut browser: Browser) -> Ui {
         area: signal((0., 0.)),
         dragging: signal(None),
         split_drop: signal(None),
+        page_drop: signal(None),
         tear_hint: signal(None),
         size: signal((0., 0.)),
         resizing: signal(None),
