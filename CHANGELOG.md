@@ -8,6 +8,7 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- A space can take a colour of its own: the space card's Custom swatch takes a hex value such as `#3a7bd5` on macOS and Windows; every client shows it.
 - The toolbar can sit in the sidebar, and does by default: Back, Forward, Reload and the address
   field move above the tabs, and the page gets the window's full height. Under the tiles, Chats
   lists the profile's four latest assistant chats with their time (shown only while the profile's
@@ -58,6 +59,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 ### Fixed
 
 - Tarn no longer quits on start on macOS and Windows when a sidebar tab group was left closed.
+- The space card's colour picker shows which colour is chosen again; "no colour" no longer turns into a dark disc that hides its check.
+- An empty space's sidebar shows a short hint under New tab instead of a lone divider and Tidy.
 - With tabs on top on macOS and Windows, titles end in an ellipsis instead of a cut letter, keep a readable width, and use the room of the close button until the pointer rests on the tab.
 
 ## [0.1.8] - 2026-11-27

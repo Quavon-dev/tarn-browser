@@ -122,6 +122,14 @@ pub fn strip(model: &Model) -> Strip {
     Strip { pinned, tabs }
 }
 
+/// What the sidebar says under "New tab" in a space without a tab or folder, where it leaves out
+/// the rule and Tidy.
+pub const EMPTY_SPACE_HINT: &str = "Tabs you open here stay in this space.";
+
+pub fn space_empty(model: &Model) -> bool {
+    model.tabs.is_empty() && model.folders.is_empty()
+}
+
 pub fn cleanable(model: &Model) -> bool {
     !model.burner_shown() && crate::cleanup::cleanable(&model.tabs)
 }

@@ -616,7 +616,7 @@ fn list(b: &Browser, cx: &mut Context<Browser>) -> Stateful<Div> {
         .child(tiles(b, cx))
         .when(b.pref(Pref::SidebarChats), |d| d.children(chats(b, cx)))
         .child(pinned(b, cx))
-        .child(tidy(b, cx))
+        .when(!browser_core::sidebar::space_empty(&b.model), |d| d.child(tidy(b, cx)))
         .child(ephemeral(b, cx))
 }
 
@@ -1328,6 +1328,9 @@ fn ephemeral(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
                 .child(div().flex_1().child("New tab"))
                 .on_click(cx.listener(|b, _, window, cx| b.new_tab_page(window, cx))),
         )
+        .when(browser_core::sidebar::space_empty(&b.model), |d| {
+            d.child(div().pl(px(36.)).pr_2().text_size(px(TEXT_SMALL)).text_color(Theme::faint()).child("Tabs you open here stay in this space."))
+        })
         .map(|d| {
             let groups = b.model.groups.iter().enumerate().map(|(ix, g)| group_card(b, ix, g, cx)).collect::<Vec<_>>();
             d.children(rows(b, None, |_| true, cx)).children(groups)

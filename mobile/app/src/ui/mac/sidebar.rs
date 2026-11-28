@@ -902,7 +902,8 @@ fn new_tab_row(bar: Bar) -> View {
         .active(|s| s.bg(Theme::pressed()))
         .child(view().w(px(GLYPH)).h(px(GLYPH)).flex_none().items_center().justify_center().child(glyphs::icon(glyphs::PLUS, 14.)))
         .child(text("New tab").text_size(px(TEXT)).flex_1());
-    view().flex_row().items_center().pr(px(2.)).child(new)
+    let hint = move || view().pl(px(ROW_INSET + GLYPH + CLOSE_GAP)).child(text(bar::EMPTY_SPACE_HINT).text_size(px(TEXT_SMALL)).text_color(Theme::faint));
+    view().flex_col().child(view().flex_row().items_center().pr(px(2.)).child(new)).child(when(move || ui.read(|s| bar::space_empty(&s.model)), hint))
 }
 
 fn open_chat(ui: Ui, id: Option<Id>) {
@@ -1232,7 +1233,7 @@ pub(super) fn sidebar(ui: Ui) -> impl IntoElement {
                 .child(when(move || ui.read(|s| s.model.tabs.iter().any(|t| t.kind == TabKind::Tile)), move || tiles(bar).pb_1()))
                 .child(look.chats.then(|| chats(bar)))
                 .child(pinned(bar))
-                .child(tidy(bar))
+                .child(when(move || !ui.read(|s| bar::space_empty(&s.model)), move || tidy(bar)))
                 .child(ephemeral(bar)),
         )
     });
