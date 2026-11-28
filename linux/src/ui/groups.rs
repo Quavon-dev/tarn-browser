@@ -1,6 +1,7 @@
 use browser_core::tabs::TabKey;
 use nsh_core::prelude::*;
 use store::Id;
+use tarn_nsh_shared::motion::Smooth;
 use tarn_nsh_shared::theme::PROFILE_COLORS;
 
 use super::panels::{capitalised, heading, menu_row, popover, rename_row};
@@ -69,7 +70,7 @@ fn card_glyph(icon: &str, open: bool, color: Rgba) -> View {
 }
 
 fn chevron(item: ReadSignal<Row>) -> View {
-    view().text_color(Theme::muted()).child(dynamic(move || icons::icon(if item.with(|r| r.open) { icons::CHEVRON_DOWN } else { icons::CHEVRON_RIGHT }, 12.)))
+    view().text_color(Theme::muted()).child(tarn_nsh_shared::motion::chevron(move || item.with(|r| r.open), 12.))
 }
 
 pub(super) fn group_card(ui: Ui, id: Id, item: ReadSignal<Row>) -> AnyElement {
@@ -113,6 +114,7 @@ pub(super) fn group_card(ui: Ui, id: Id, item: ReadSignal<Row>) -> AnyElement {
         .my(px(2.))
         .p(px(INNER_PAD))
         .rounded(px(Theme::radius_tile()))
+        .smooth()
         .bg(move || match item.with(|r| (r.summary.is_some(), r.color)) {
             (true, color) => Rgba { a: 0.2, ..rgb(color) },
             (false, _) => Theme::group(),

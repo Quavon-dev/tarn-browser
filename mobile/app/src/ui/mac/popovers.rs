@@ -3,6 +3,7 @@ use nsh_core::prelude::*;
 use shield::ShieldLevel;
 use tarn_nsh_shared::controls::{caps_label, empty_state, glyph_row, glyph_switch, group, icon_button, icon_pill, label, segmented, site_tile};
 use tarn_nsh_shared::icons as glyphs;
+use tarn_nsh_shared::motion::Smooth;
 use tarn_nsh_shared::popover::{self as pop, Anchor};
 use tarn_nsh_shared::sidebar::{MENU_WIDTH, menu_check, menu_item};
 use tarn_nsh_shared::toolbar::small;
@@ -250,6 +251,7 @@ fn site_settings(ui: Ui, host: Option<String>, secure: bool) -> impl IntoElement
         .items_center()
         .gap_1()
         .text_color(Theme::accent)
+        .smooth()
         .hover(|s| s.opacity(0.8))
         .child(small(move || if more.get() { "Fewer site settings" } else { "More site settings" }).text_color(Theme::accent))
         .child(dynamic(move || glyphs::icon(if more.get() { glyphs::CHEVRON_DOWN } else { glyphs::CHEVRON_RIGHT }, 12.)));
@@ -345,6 +347,7 @@ fn downloads(ui: Ui) -> impl IntoElement {
                     nsh_base::button()
                         .accessibility_label("Clear Downloads List")
                         .px_1()
+                        .smooth()
                         .hover(|s| s.opacity(0.8))
                         .on_press(move || {
                             ui.act(|s| {

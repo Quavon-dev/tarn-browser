@@ -1,3 +1,4 @@
+use crate::motion::Smooth;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -76,7 +77,7 @@ pub fn label(content: impl IntoReactive<SharedString>) -> Text {
 }
 
 pub fn pressable<M>(name: impl IntoProp<Option<SharedString>, M>, press: impl Fn() + 'static) -> ButtonElement {
-    tab_stop(button().accessibility_label(name).on_press(press).hover(|s| s.bg(Theme::hover())).active(|s| s.bg(Theme::pressed())))
+    tab_stop(button().accessibility_label(name).on_press(press).smooth().hover(|s| s.bg(Theme::hover())).active(|s| s.bg(Theme::pressed())))
 }
 
 /// A button reached with Tab: ringed while the keyboard focus shows on it, dimmed while disabled.
@@ -97,7 +98,7 @@ pub fn icon_button<M>(icon: impl IntoElement, name: impl IntoProp<Option<SharedS
 fn pill_button(name: String, glyph: Option<&str>, press: impl Fn() + 'static, primary: bool) -> ButtonElement {
     let m = metrics();
     let button = if primary {
-        tab_stop(button().accessibility_label(name.clone()).on_press(press).hover(|s| s.opacity(0.88)).active(|s| s.opacity(0.7)))
+        tab_stop(button().accessibility_label(name.clone()).on_press(press).smooth().hover(|s| s.opacity(0.88)).active(|s| s.opacity(0.7)))
     } else {
         pressable(name.clone(), press)
     }
@@ -130,6 +131,7 @@ pub fn secure_button(name: impl Into<String>, press: impl Fn() + 'static, primar
         .border_1()
         .border_color(edge)
         .bg(fill)
+        .smooth()
         .hover(move |s| if primary { s.opacity(0.88) } else { s.bg(Secure::hover()) })
         .active(move |s| if primary { s.opacity(0.7) } else { s.bg(Secure::pressed()) });
     let button = tab_stop(button);
@@ -153,6 +155,7 @@ pub fn secure_ghost(name: impl Into<String>, press: impl Fn() + 'static) -> Butt
             .h(px(m.pill_height))
             .px_3()
             .rounded(px(m.pill_height / 2.))
+            .smooth()
             .hover(|s| s.bg(Secure::hover()))
             .active(|s| s.bg(Secure::pressed())),
     )
@@ -248,6 +251,7 @@ fn switch_with(glyph: Option<&'static str>, name: String, on: impl Fn() -> bool 
         .accessibility_label(move || SharedString::from(format!("{spoken}: {}", if on() { "On" } else { "Off" })))
         .role(AccessibilityRole::Switch)
         .selected(on)
+        .smooth()
         .hover(|s| s.bg(Theme::hover()))
         .active(|s| s.bg(Theme::pressed()))
         .on_press(move || {

@@ -2,6 +2,7 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Instant;
+use tarn_nsh_shared::motion::Smooth;
 
 use browser_core::prefs::{DIM_SLEEPING, SIDEBAR_CARDS, SIDEBAR_CHATS, SMALL_TILES, UNREAD_DOTS};
 use browser_core::sidebar::{self as bar, DropAt, Row, RowKind, Swipe};
@@ -316,6 +317,7 @@ fn icon_picker(bar: Bar, target: Target) -> View {
                 .rounded(px(Theme::radius_row()))
                 .text_color(Theme::muted)
                 .bg(if chosen { Theme::selected() } else { Theme::clear() })
+                .smooth()
                 .hover(|s| s.bg(Theme::hover()))
                 .active(|s| s.bg(Theme::pressed()))
                 .child(glyphs::icon(glyph, 14.))
@@ -547,6 +549,7 @@ fn tab_row(bar: Bar, key: TabKey, depth: usize) -> View {
             } else {
                 None
             });
+            tarn_nsh_shared::motion::animate_next(tarn_nsh_shared::motion::POP);
             act(ui, |s| s.close_or_unload(key))
         }));
     let row = pressable_view()
@@ -781,6 +784,7 @@ fn folder_row(bar: Bar, id: Id, depth: usize) -> View {
         .pr(px(if card { 2. } else { ROW_INSET }))
         .gap(px(if card { 8. } else { CLOSE_GAP }))
         .rounded(px(Theme::radius_row()))
+        .smooth()
         .hover(|s| s.bg(Theme::hover()))
         .active(|s| s.bg(Theme::pressed()))
         .child(view().w(px(GLYPH)).h(px(GLYPH)).items_center().justify_center().text_color(if card { Theme::muted } else { Theme::space_label }).child(
@@ -790,7 +794,7 @@ fn folder_row(bar: Bar, id: Id, depth: usize) -> View {
             }),
         ))
         .child(text(name).text_size(px(TEXT)).font_weight(if card { FontWeight::MEDIUM } else { FontWeight::SEMIBOLD }).text_color(Theme::text).truncate())
-        .child(view().text_color(Theme::muted).child(dynamic(move || glyphs::icon(if open() { glyphs::CHEVRON_DOWN } else { glyphs::CHEVRON_RIGHT }, 12.))))
+        .child(view().text_color(Theme::muted).child(tarn_nsh_shared::motion::chevron(open, 12.)))
         .child(view().flex_1())
         .child(dynamic(move || {
             (card && !open()).then(|| summary_row(ui, ui.read(|s| bar::folder_summary(&s.model, &browser_core::tabs::folder_tree(&s.model.folders, id)))))
@@ -869,6 +873,7 @@ fn tiles(bar: Bar) -> View {
                 .justify_center()
                 .rounded(px(radius))
                 .bg(move || if active() { Theme::selected() } else { Theme::raised() })
+                .smooth()
                 .hover(move |s| if active() { s } else { s.bg(Theme::hover()) })
                 .active(|s| s.bg(Theme::pressed()))
                 .border_1()
@@ -889,7 +894,10 @@ fn new_tab_row(bar: Bar) -> View {
     let ui = bar.ui;
     let new = button()
         .accessibility_label("New Tab")
-        .on_press(move || bars::open_new_tab(ui))
+        .on_press(move || {
+            tarn_nsh_shared::motion::animate_next(tarn_nsh_shared::motion::POP);
+            bars::open_new_tab(ui)
+        })
         .flex_1()
         .flex_row()
         .items_center()
@@ -898,6 +906,7 @@ fn new_tab_row(bar: Bar) -> View {
         .gap(px(CLOSE_GAP))
         .rounded(px(Theme::radius_row()))
         .text_color(Theme::muted)
+        .smooth()
         .hover(|s| s.bg(Theme::hover()).text_color(Theme::text()))
         .active(|s| s.bg(Theme::pressed()))
         .child(view().w(px(GLYPH)).h(px(GLYPH)).flex_none().items_center().justify_center().child(glyphs::icon(glyphs::PLUS, 14.)))
@@ -942,6 +951,7 @@ fn chats(bar: Bar) -> AnyElement {
             .pl(px(ROW_INSET))
             .pr(px(2.))
             .rounded(px(Theme::radius_row()))
+            .smooth()
             .hover(|s| s.bg(Theme::hover()))
             .active(|s| s.bg(Theme::pressed()))
             .child(text("Chats").text_size(px(TEXT)).text_color(Theme::muted))
@@ -961,6 +971,7 @@ fn chats(bar: Bar) -> AnyElement {
                 .pr(px(ROW_INSET))
                 .rounded(px(Theme::radius_row()))
                 .bg(if shown == Some(id) { Theme::selected() } else { Theme::clear() })
+                .smooth()
                 .hover(|s| s.bg(Theme::hover()))
                 .active(|s| s.bg(Theme::pressed()))
                 .child(
@@ -999,6 +1010,7 @@ fn tidy(bar: Bar) -> View {
         .px(px(6.))
         .rounded(px(Theme::radius_row()))
         .text_color(tint)
+        .smooth()
         .hover(|s| s.bg(Theme::hover()))
         .active(|s| s.bg(Theme::pressed()))
         .child(glyphs::icon(glyphs::BROOM_SPARKLES, 13.))
@@ -1024,6 +1036,7 @@ fn group_card(bar: Bar, id: Id) -> View {
         .pr(px(2.))
         .gap_2()
         .rounded(px(Theme::radius_row()))
+        .smooth()
         .hover(|s| s.bg(Theme::hover()))
         .active(|s| s.bg(Theme::pressed()))
         .child(dynamic(move || {
@@ -1043,7 +1056,7 @@ fn group_card(bar: Bar, id: Id) -> View {
                 .into_element()
         }))
         .child(text(name).text_size(px(TEXT)).font_weight(FontWeight::MEDIUM).text_color(Theme::text).truncate())
-        .child(view().text_color(Theme::muted).child(dynamic(move || glyphs::icon(if group().2 { glyphs::CHEVRON_RIGHT } else { glyphs::CHEVRON_DOWN }, 12.))))
+        .child(view().text_color(Theme::muted).child(tarn_nsh_shared::motion::chevron(move || !group().2, 12.)))
         .child(view().flex_1())
         .child(dynamic(move || {
             if cards && group().2 {
@@ -1058,6 +1071,7 @@ fn group_card(bar: Bar, id: Id) -> View {
         .my(px(2.))
         .p(px(INNER_PAD))
         .rounded(px(Theme::radius_tile()))
+        .smooth()
         .bg(move || if cards && group().2 { Rgba { a: 0.2, ..color() } } else { Theme::group() })
         .border_1()
         .border_color(Theme::hairline)
@@ -1133,6 +1147,7 @@ fn footer(bar: Bar) -> View {
         .items_center()
         .gap_1()
         .rounded(px(Theme::radius_row()))
+        .smooth()
         .hover(|s| s.bg(Theme::hover()))
         .active(|s| s.bg(Theme::pressed()))
         .child(dynamic(move || {
@@ -1168,6 +1183,7 @@ fn footer(bar: Bar) -> View {
                 .items_center()
                 .justify_center()
                 .rounded_full()
+                .smooth()
                 .hover(|s| s.bg(Theme::hover()))
                 .active(|s| s.bg(Theme::pressed()))
                 .child(
@@ -1286,7 +1302,10 @@ pub(super) fn strip(ui: Ui) -> impl IntoElement {
         .accessible(true)
         .label("Tabs")
         .child(each(chips, |(k, _)| *k, move |item, _| strip_chip(ui, item.get_untracked())))
-        .child(glyph_button(glyphs::PLUS, "New Tab", Placement::Bottom, move || bars::open_new_tab(ui)))
+        .child(glyph_button(glyphs::PLUS, "New Tab", Placement::Bottom, move || {
+            tarn_nsh_shared::motion::animate_next(tarn_nsh_shared::motion::POP);
+            bars::open_new_tab(ui)
+        }))
 }
 
 fn strip_chip(ui: Ui, (key, pinned): (TabKey, bool)) -> AnyElement {
@@ -1322,6 +1341,9 @@ fn strip_chip(ui: Ui, (key, pinned): (TabKey, bool)) -> AnyElement {
                 .flex_1()
                 .truncate(),
         )
-        .child(glyph_button(glyphs::CLOSE, "Close Tab", Placement::Bottom, move || act(ui, |s| s.close_or_unload(key))))
+        .child(glyph_button(glyphs::CLOSE, "Close Tab", Placement::Bottom, move || {
+            tarn_nsh_shared::motion::animate_next(tarn_nsh_shared::motion::POP);
+            act(ui, |s| s.close_or_unload(key))
+        }))
         .into_element()
 }

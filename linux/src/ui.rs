@@ -22,6 +22,7 @@ mod tools;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use tarn_nsh_shared::motion::Smooth;
 
 use browser_core::tabs::TabKey;
 use futures_util::StreamExt;
@@ -821,11 +822,7 @@ fn folder_row(ui: Ui, id: store::Id, item: ReadSignal<snapshot::Row>) -> AnyElem
             keyboard_row(ui, item.with_untracked(snapshot::Row::id), row(move || Some(SharedString::from(name())), move || act(ui, |b| b.toggle_folder(id))))
                 .h(move || px(Theme::tab_row()))
                 .pl(move || px(8. + depth() * 16.))
-                .child(
-                    view()
-                        .text_color(Theme::muted())
-                        .child(dynamic(move || icons::icon(if item.with(|r| r.open) { icons::CHEVRON_DOWN } else { icons::CHEVRON_RIGHT }, 12.))),
-                )
+                .child(view().text_color(Theme::muted()).child(tarn_nsh_shared::motion::chevron(move || item.with(|r| r.open), 12.)))
                 .child(view().text_color(Theme::space_label()).child(dynamic(move || folder_icon(&item.with(|r| r.icon.clone())))))
                 .child(label(name).font_weight(FontWeight::SEMIBOLD).flex_1().truncate()),
         )
@@ -1350,6 +1347,7 @@ fn shield_chip(ui: Ui) -> nsh_base::ButtonElement {
         .flex_none()
         .rounded(px(Theme::radius_row() - 1. - CHIP_INSET))
         .bg(Secure::control())
+        .smooth()
         .hover(|s| s.bg(Secure::hover()))
         .text_color(color)
         .child(dynamic(move || {
@@ -2123,6 +2121,7 @@ fn start_card(ui: Ui) -> AnyElement {
                         move || show(ui, Panel::Shield),
                     )
                     .bg(Secure::chip())
+                    .smooth()
                     .hover(|s| s.bg(Secure::hover()))
                     .active(|s| s.bg(Secure::pressed()))
                     .border_color(Secure::hairline())

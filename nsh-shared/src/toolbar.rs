@@ -1,3 +1,4 @@
+use crate::motion::Smooth;
 use nsh_base::ButtonElement;
 use nsh_core::element::IntoProp;
 use nsh_core::prelude::*;
@@ -102,6 +103,7 @@ pub fn shield_chip(
         .px(px(6.))
         .rounded(px(chip_radius()))
         .bg(Secure::control)
+        .smooth()
         .hover(|s| s.bg(Secure::hover()))
         .active(|s| s.bg(Secure::pressed()))
         .text_color(color)
@@ -119,6 +121,7 @@ pub fn chip_button(glyph: &str, name: &str, on: impl Fn() -> bool + 'static, pre
         .items_center()
         .justify_center()
         .rounded(px(chip_radius()))
+        .smooth()
         .hover(|s| s.bg(Secure::hover()))
         .active(|s| s.bg(Secure::pressed()))
         .text_color(move || if on() { Theme::accent() } else { Secure::muted() })

@@ -21,21 +21,6 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
-### Motion between states (2026-11-28)
-
-What it does: a change of state moves from where it is to where it is going and turns round
-midway when it changes again: hover and press fills fade, a switch's knob slides and its track
-blends, a selection (segment, list row, settings item, active tab) fades in and out, a chevron
-turns, a closing group blends into its colour, and a new tab in the top strip opens out.
-Reduce Motion jumps to the end.
-Shared API: `browser_core::motion::{Tween, Presence}` and the durations beside them.
-Reference: `crates/ui/src/motion.rs` (`transition`, `hover_fill`, `state_fill`), `crates/ui/src/controls.rs`,
-`crates/app/src/sidebar.rs` (`chevron`, the tab highlight, `group_card`), `crates/app/src/tab_strip.rs`.
-
-- [x] Windows — same code in `crates/app`
-- [ ] Linux, iOS, Android — drive the same values through `Tween` in `nsh-shared/src/motion.rs`, and
-  give `nsh-shared/src/controls.rs` its `transition_colors`/`transition_opacity` fades
-
 ### Custom space colour (2026-11-28)
 
 What it does: the New Space and Edit Space card offers a Custom swatch after the palette; picking it
