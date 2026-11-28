@@ -28,11 +28,19 @@ pub fn render(b: &mut Browser, cx: &mut Context<Browser>) -> AnyElement {
         let after = strip.tabs.iter().rposition(|k| group_of(k).is_some_and(|(g, p)| g == t.group_id && p < t.position));
         // First of its group: before the group's next tab, else at the end of where loose tabs go.
         let first = strip.tabs.iter().position(|k| group_of(k).is_some_and(|(g, _)| g == t.group_id));
+        // A group's last tab: after the tabs of the groups listed before it, which lead the strip.
+        let earlier = |g: Option<store::Id>| match (g, t.group_id) {
+            (Some(g), Some(own)) => {
+                let at = |id| b.model.groups.iter().position(|x| x.id == id);
+                at(own).is_none_or(|own| at(g).is_some_and(|g| g < own))
+            }
+            (Some(_), None) => true,
+            (None, _) => false,
+        };
         let slot = match (after, first) {
             (Some(ix), _) => 2 * ix + 2,
             (None, Some(ix)) => 2 * ix,
-            (None, None) if t.group_id.is_none() => 2 * strip.tabs.len(),
-            (None, None) => 0,
+            (None, None) => strip.tabs.iter().rposition(|k| group_of(k).is_some_and(|(g, _)| earlier(g))).map_or(0, |ix| 2 * ix + 2),
         };
         tabs.push((slot, leaving_chip(b, t)));
     }
