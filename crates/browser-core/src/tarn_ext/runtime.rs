@@ -237,10 +237,11 @@ impl<P, I: Clone> Runtime<P, I> {
             l.stored = stored;
             return Vec::new();
         }
-        if self.loaded(profile, &id).is_some() {
+        let replacing = self.loaded(profile, &id).is_some();
+        let mut effects = self.unload(profile, &id);
+        if replacing {
             self.session.forget(profile, Some(&id));
         }
-        let mut effects = self.unload(profile, &id);
         let p = self.profile(profile);
         p.router.add(&package);
         package.serve(&p.resolver);
