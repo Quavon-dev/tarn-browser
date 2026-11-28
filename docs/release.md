@@ -367,8 +367,9 @@ predicate must name the requested tag and that commit; the artifact must also ma
 checksum file. For the nightly the tag's commit must be on `main`, and its version comes from the
 `windows-update.json` that the attested checksum file lists; a nightly not built on the highest
 release fails. A release fails unless it is the highest release and the current nightly is not yet
-built on it: a nightly built on a release carries a higher build number, so approve a release's
-store job before the next nightly (02:23 UTC), or release the next patch. A release whose store job
+built on it: a nightly built on a release carries a higher build number, so a release's store job,
+which starts once the release is published, has to finish before the next nightly (02:23 UTC);
+otherwise release the next patch. A release whose store job
 cannot read the nightly's `windows-update.json`, or finds no `X.Y.Z.RUN` version in it, for example
 while a failed run left the nightly as a draft, fails too. Each store run is named `Mobile stores <tag> <platform>`, and just before
 its upload (iOS before `altool`, Android before the Play edit) each side checks the other: a release
@@ -376,10 +377,9 @@ repeats its checks and fails while a nightly store run is queued or running, and
 unless it is still built on the highest release and no release store run is queued, waiting or
 running. Whichever checks second refuses, so the two never upload out of order; run the refused
 one again afterwards, unless the current nightly is by then built on the release that was refused,
-which then needs the next release. A nightly only waiting for approval does not hold back a release, since it
-checks again once approved. Each tag has its own concurrency group. Each nightly needs a
-reviewer's approval of `ios-store` twice (upload, then TestFlight group) and of `android-store`
-once, every night; reject a stale one rather than leaving it waiting. `nightly.yml` refuses a
+which then needs the next release. Each tag has its own concurrency group. The store environments
+need no reviewer's approval, so nightly store uploads run on their own after each nightly and a
+release's store upload starts once the approved release is published. `nightly.yml` refuses a
 full re-run, because the run number is the nightly's build number and a re-run could pair it with a
 newer `main`; a re-run of only its failed build jobs publishes the nightly without a store upload,
 which the next nightly makes only once `main` or the highest release changes; start the workflow
