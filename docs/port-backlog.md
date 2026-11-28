@@ -418,8 +418,8 @@ Reference: `crates/app/src/tabs.rs` (`sleep_keeping_scroll`), `crates/app/src/br
 (`PageState::scroll_back`), `crates/app/src/browser/events.rs` (`Event::Finished`).
 
 - [x] Windows — same code in `crates/app`, `crates/engine/src/view_windows.rs`
-- [ ] Linux — run `PAGE_KEEP` in the isolated world before `sleep_tab` / `unload` in
-  `linux/src/memory.rs`, and `scroll_script` on the next load-finished of that page
+- [x] Linux — `linux/src/memory.rs` (`ask_keep`, `sleep_keeping`), `linux/src/webview/scripts.rs`
+  (`readKeep`, `scrollTo`)
 - [ ] iOS — `mobile/ios` web view: the same two scripts around the `mobile/app` lifecycle eviction
 - [ ] Android — `TarnWebView`: the same two scripts around the `mobile/app` lifecycle eviction
 

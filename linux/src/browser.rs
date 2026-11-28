@@ -76,6 +76,8 @@ pub struct Page {
     /// commits: that visit counts toward inline completion (`suggest::typed_visit`).
     pub typed: Option<String>,
     pub muted_host: Option<String>,
+    /// The address and scroll offset the tab had when it went to sleep, restored when that address finishes loading again.
+    pub scroll_back: Option<(String, (f64, f64))>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -152,6 +154,8 @@ pub struct Browser {
     pub used: HashMap<TabKey, std::time::Instant>,
     pub heavy_shown: HashSet<TabKey>,
     pub playing: HashSet<TabKey>,
+    pub typed_in: HashSet<TabKey>,
+    pub keeping: HashMap<TabKey, (std::time::Instant, bool)>,
     pub player: browser_core::media::Player,
     /// The tab and committed address Insert Snippet opened on.
     snippet_page: Option<(TabKey, String)>,
@@ -275,6 +279,8 @@ impl Browser {
             used: HashMap::new(),
             heavy_shown: HashSet::new(),
             playing: HashSet::new(),
+            typed_in: HashSet::new(),
+            keeping: HashMap::new(),
             player: Default::default(),
             snippet_page: None,
             swipe: Default::default(),
@@ -442,6 +448,7 @@ impl Browser {
         let at = std::time::Instant::now();
         browser_core::prompts::restart(&mut self.guard_since, at);
         self.used.extend(self.model.active.into_iter().chain([key]).map(|k| (k, at)));
+        self.typed_in.remove(&key);
         self.model.active = Some(key);
         self.ext_activated(key);
         self.model.touch(&self.core, key, now());
@@ -450,10 +457,10 @@ impl Browser {
         let evicted = self.model.lifecycle.activate_with(&partners, key);
         for evicted in evicted {
             // The split's panes stay awake above the live-tab limit while it lasts.
-            if evicted == key || partners.contains(&evicted) || self.playing.contains(&evicted) {
+            if evicted == key || partners.contains(&evicted) || self.playing.contains(&evicted) || self.typed_in.contains(&evicted) {
                 self.model.lifecycle.keep(evicted);
             } else {
-                self.unload(evicted);
+                self.sleep_unless_typed(evicted);
             }
         }
         for shown in partners.into_iter().chain([key]) {
@@ -611,6 +618,8 @@ impl Browser {
         self.articles.remove(&key);
         self.counted.remove(&key);
         self.processes.remove(&key);
+        self.typed_in.remove(&key);
+        self.keeping.remove(&key);
         self.used.remove(&key);
         self.forget_devtools(key);
         self.withdraw_icons(|k| k == key);
@@ -1107,7 +1116,7 @@ impl Browser {
                 }
             }
             link_peek::PEEK_EVENT => self.open_link_peek(key, &text("url")),
-            "article" | "pageText" | "textFound" | "picked" | "mediaState" => self.on_script_event(key, name, data),
+            "article" | "pageText" | "textFound" | "picked" | "mediaState" | "pageKeep" => self.on_script_event(key, name, data),
             "iconLinks" => self.on_icon_event(key, data, None),
             "shielded" => self.on_shielded(key, data),
             "process" => {
@@ -1169,6 +1178,9 @@ impl Browser {
         let typed = finished && suggest::typed_visit(&mut page.typed, &url);
         if finished {
             page.crashed = false;
+            if let Some((_, (x, y))) = page.scroll_back.take_if(|(slept, _)| *slept == url) {
+                self.outbox.push((key, "scrollTo", json!({ "x": x, "y": y })));
+            }
         } else {
             page.error = None;
             page.cert = None;

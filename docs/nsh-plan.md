@@ -324,7 +324,11 @@ icons and brand mark are `crates/ui`'s own files. Deviations:
   used in the last ten minutes (pinned: 30 minutes) or one in the split stays awake. "Tabs kept awake"
   and "Sleep background tabs after" are in Settings › Tabs, as on macOS, with the macOS options
   and defaults from `browser_core::settings`; Never stops idle sleeping and the memory budget,
-  short of memory too.
+  short of memory too. Before a background tab sleeps its page reports whether the user typed into a
+  form field and where it is scrolled (`engine::page_scripts::PAGE_KEEP`, in the isolated world,
+  never under Lockdown): typed input keeps the tab awake against the idle timer, the live-tab limit
+  and the budget, though Sleep Tab still sleeps it, and the scroll offset returns when the page
+  loads again. A page that does not answer within five seconds (two for Sleep Tab) sleeps.
   Evidence: `linux/evidence/parity-sleeping-tabs.png`.
 - A background tab off screen for a minute or two drops the processes WebKit keeps for its earlier
   pages on macOS and iOS (`engine::lifecycle::BackForwardTrim`). Gap: WebKitGTK has no call to drop

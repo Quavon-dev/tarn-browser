@@ -373,8 +373,9 @@ fn sample(ui: Ui) {
     let changed = BROWSERS.with_borrow_mut(|windows| {
         let b = windows.get_mut(&ui.window)?;
         b.sample_processes();
+        let slept = b.expire_keeps(std::time::Instant::now());
         let heavy = b.heavy_tabs();
-        let changed = heavy != b.heavy_shown;
+        let changed = slept || heavy != b.heavy_shown;
         b.heavy_shown = heavy;
         Some(changed)
     });

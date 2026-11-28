@@ -281,6 +281,23 @@ fn the_selection_is_read_but_never_from_a_secret_field() {
 
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
+fn a_page_says_what_sleep_would_lose_and_scrolls_back_but_not_under_lockdown() {
+    gtk::init().expect("a display");
+    let state = view(ShieldLevel::Standard, "burner:0123456789abcdef0123456789abcdef");
+    let web = open(&state);
+    page_eval(&web, "document.body.style.height = '5000px'; 'ok'");
+    assert!(scripts::command(&state, "scrollTo", &json!({ "x": 0.0, "y": 700.0 })));
+    assert!(spin_until(|| page_eval(&web, "String(scrollY)") == "700", 20), "the page scrolled back to the offset");
+    let keep = ask(&state, "readKeep", json!({ "seq": 1 }), "pageKeep");
+    assert_eq!(engine::page_scripts::page_keep(keep["text"].as_str().unwrap()), engine::page_scripts::PageKeep { edited: false, scroll: (0., 700.) }, "{keep}");
+    let locked = view(ShieldLevel::Lockdown, "burner:0123456789abcdef0123456789abcdef");
+    open(&locked);
+    assert!(scripts::command(&locked, "scrollTo", &json!({ "x": 0.0, "y": 700.0 })));
+    assert_eq!(ask(&locked, "readKeep", json!({ "seq": 2 }), "pageKeep")["text"], "", "no script of Tarn's runs under Lockdown");
+}
+
+#[test]
+#[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn only_the_users_own_navigation_to_a_store_link_asks_to_install() {
     gtk::init().expect("a display");
     let state = view(ShieldLevel::Standard, "burner:0123456789abcdef0123456789abcdef");

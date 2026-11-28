@@ -5,16 +5,20 @@ use std::time::{Duration, Instant};
 
 use browser_core::settings::{self, Pressure};
 use browser_core::tabs::TabKey;
+use engine::page_scripts;
 use store::TabKind;
 use webkit6::gio::{self, prelude::*};
 
 use crate::browser::Browser;
+use crate::browser::pages::Request;
 
 const WINDOW: Duration = Duration::from_secs(60);
 const MB: f64 = (1u64 << 20) as f64;
 const TICK_NS: u64 = 10_000_000;
 const WEB_PROCESS: &str = "WebKitWebProces";
 const HEAVY_TABS: usize = 3;
+const KEEP_WAIT: Duration = Duration::from_secs(5);
+const EXPLICIT_KEEP_WAIT: Duration = Duration::from_secs(2);
 const WARNING_SHARE: u64 = 10;
 const CRITICAL_SHARE: u64 = 20;
 
@@ -206,9 +210,56 @@ impl Browser {
     }
 
     pub fn sleep_tab(&mut self, key: TabKey) {
-        if self.model.active == Some(key) {
+        self.ask_keep(key, false, EXPLICIT_KEEP_WAIT);
+    }
+
+    pub fn sleep_unless_typed(&mut self, key: TabKey) {
+        self.ask_keep(key, true, KEEP_WAIT);
+    }
+
+    fn ask_keep(&mut self, key: TabKey, spare_input: bool, wait: Duration) {
+        if self.model.active == Some(key) || self.keeping.contains_key(&key) {
             return;
         }
+        if self.unlocked(key).is_none() || !self.model.lifecycle.live().any(|k| k == key) {
+            self.model.lifecycle.remove(key);
+            return self.unload(key);
+        }
+        self.model.lifecycle.keep(key);
+        self.keeping.insert(key, (Instant::now() + wait, spare_input));
+        self.ask(key, Request::Keep(key), "readKeep", serde_json::Value::Null);
+    }
+
+    pub(super) fn keep_answered(&mut self, key: TabKey, answer: &str) {
+        if let Some((_, spare_input)) = self.keeping.remove(&key) {
+            self.sleep_keeping(key, page_scripts::page_keep(answer), spare_input);
+        }
+    }
+
+    pub fn expire_keeps(&mut self, now: Instant) -> bool {
+        let due: Vec<_> = self.keeping.iter().filter(|(_, (at, _))| *at <= now).map(|(key, (_, spare_input))| (*key, *spare_input)).collect();
+        for (key, spare_input) in &due {
+            self.keeping.remove(key);
+            self.sleep_keeping(*key, Default::default(), *spare_input);
+        }
+        !due.is_empty()
+    }
+
+    #[cfg(test)]
+    pub fn settle_sleeps(&mut self) {
+        self.expire_keeps(Instant::now() + KEEP_WAIT);
+    }
+
+    fn sleep_keeping(&mut self, key: TabKey, keep: page_scripts::PageKeep, spare_input: bool) {
+        if self.model.active == Some(key) || self.in_split(key) || !self.model.lifecycle.live().any(|k| k == key) {
+            return;
+        }
+        if spare_input && keep.edited {
+            self.typed_in.insert(key);
+            return;
+        }
+        let page = self.pages.entry(key).or_default();
+        page.scroll_back = (keep.scroll != (0., 0.)).then(|| (page.url.clone(), keep.scroll));
         self.model.lifecycle.remove(key);
         self.unload(key);
     }
@@ -219,6 +270,8 @@ impl Browser {
         }
         self.processes.remove(&key);
         self.playing.remove(&key);
+        self.typed_in.remove(&key);
+        self.keeping.remove(&key);
     }
 
     pub fn forget_silent_views(&mut self) {
@@ -246,11 +299,11 @@ impl Browser {
                 let pinned = self.model.tab(k).is_some_and(|t| t.kind != TabKind::Ephemeral);
                 let idle = self.used.get(&k).map_or(Duration::ZERO, |used| now.saturating_duration_since(*used));
                 let share = costs.get(&k).map_or(0, |c| c.footprint / c.sharing as u64);
-                (k, share, self.playing.contains(&k), engine::lifecycle::budget_idle(idle, pinned))
+                (k, share, self.playing.contains(&k) || self.typed_in.contains(&k), engine::lifecycle::budget_idle(idle, pinned))
             })
             .collect();
         for key in engine::lifecycle::over_budget(awake, budget) {
-            self.sleep_tab(key);
+            self.sleep_unless_typed(key);
         }
     }
 
@@ -269,8 +322,10 @@ impl Browser {
 
     pub fn apply_tab_choices(&mut self, restart: bool, windows: usize) {
         let shown = self.model.active.map(|active| self.split_partners(active).into_iter().chain([active]).collect::<Vec<_>>()).unwrap_or_default();
-        let playing = &self.playing;
-        for key in self.model.lifecycle.set_max_live(settings::live_tabs(&self.core.disk), |k| playing.contains(&k) || shown.contains(&k)) {
+        let (playing, typed_in) = (&self.playing, &self.typed_in);
+        for key in
+            self.model.lifecycle.set_max_live(settings::live_tabs(&self.core.disk), |k| playing.contains(&k) || typed_in.contains(&k) || shown.contains(&k))
+        {
             self.unload(key);
         }
         if restart {
@@ -294,9 +349,10 @@ impl Browser {
             if ephemeral
                 && self.model.active != Some(key)
                 && !self.playing.contains(&key)
+                && !self.typed_in.contains(&key)
                 && max_idle.is_some_and(|max| now.saturating_duration_since(used) >= max)
             {
-                self.sleep_tab(key);
+                self.sleep_unless_typed(key);
             }
         }
     }
