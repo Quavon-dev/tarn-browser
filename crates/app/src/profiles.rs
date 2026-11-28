@@ -403,14 +403,15 @@ pub(crate) fn color_row(
 ) -> Div {
     let none = none.then(|| {
         let glyph = if selected.is_none() { Icon::Check } else { Icon::Close };
-        swatch((id, PROFILE_COLORS.len()), transparent_black().into(), selected.is_none(), 26.)
+        // Opaque, so the selection ring, a shadow, does not show through it.
+        swatch((id, PROFILE_COLORS.len()), Theme::raised(), selected.is_none(), 26.)
             .child(icon(glyph, 14., Theme::muted()))
             .on_click(cx.listener(move |b, _, _, cx| b.update_editor(cx, |e| pick(e, None))))
     });
     let colors = PROFILE_COLORS.iter().enumerate().map(|(ix, (_, c))| {
         let on = selected == Some(ix);
         swatch((id, ix), rgb(*c), on, 26.)
-            .when(on, |d| d.child(icon(Icon::Check, 14., Theme::text())))
+            .when(on, |d| d.child(icon(Icon::Check, 14., gpui::white().into())))
             .on_click(cx.listener(move |b, _, _, cx| b.update_editor(cx, |e| pick(e, Some(ix)))))
     });
     div().flex().ml(px(-4.)).child(focus_ring(div().flex(), ring).child(div().flex().gap_2p5().children(none).children(colors)))

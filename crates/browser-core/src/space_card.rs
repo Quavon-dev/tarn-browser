@@ -35,6 +35,27 @@ fn name_chars(raw: &str) -> impl Iterator<Item = char> + '_ {
     raw.trim().chars().filter(|c| !c.is_control() && !is_bidi(*c))
 }
 
+/// A colour the user typed for a space, as `#rrggbb` in lower case; `#` and the short `#rgb`
+/// form are accepted.
+pub fn custom_color(raw: &str) -> Option<String> {
+    let digits = raw.trim().trim_start_matches('#');
+    let digits: String = match digits.len() {
+        3 => digits.chars().flat_map(|c| [c, c]).collect(),
+        6 => digits.to_owned(),
+        _ => return None,
+    };
+    digits.chars().all(|c| c.is_ascii_hexdigit()).then(|| format!("#{}", digits.to_ascii_lowercase()))
+}
+
+/// The RGB value of a stored colour: a name from `palette`, or a custom `#rrggbb`.
+pub fn color_rgb(stored: &str, palette: &[(&str, u32)]) -> Option<u32> {
+    if let Some((_, rgb)) = palette.iter().find(|(name, _)| *name == stored) {
+        return Some(*rgb);
+    }
+    let hex = custom_color(stored).filter(|_| stored.starts_with('#'))?;
+    u32::from_str_radix(&hex[1..], 16).ok()
+}
+
 pub fn space_name(raw: &str, spaces: &[SpaceRef], private: bool, profile: Option<Id>, editing: Option<Id>) -> Option<String> {
     let taken = spaces.iter().filter(|s| s.private == private && Some(s.space.profile_id) == profile && Some(s.space.id) != editing);
     valid_name(raw, taken.map(|s| s.space.name.as_str()))
@@ -143,6 +164,20 @@ impl SpaceDraft {
 mod tests {
     use super::*;
     use store::Space;
+
+    #[test]
+    fn a_typed_colour_is_kept_only_as_a_full_hex_value() {
+        assert_eq!(custom_color(" #3A7BD5 "), Some("#3a7bd5".into()));
+        assert_eq!(custom_color("f80"), Some("#ff8800".into()));
+        for bad in ["", "#12", "#12345", "#gggggg", "red", "#1234567", "url(x)"] {
+            assert_eq!(custom_color(bad), None, "{bad}");
+        }
+        let palette = [("blue", 0x0a84ff)];
+        assert_eq!(color_rgb("blue", &palette), Some(0x0a84ff));
+        assert_eq!(color_rgb("#ff8800", &palette), Some(0xff8800));
+        assert_eq!(color_rgb("ff8800", &palette), None, "a stored custom colour starts with #");
+        assert_eq!(color_rgb("", &palette), None);
+    }
 
     fn space(id: Id, profile_id: Id, name: &str, private: bool) -> SpaceRef {
         SpaceRef {

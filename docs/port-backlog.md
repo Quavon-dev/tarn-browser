@@ -21,6 +21,19 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### Custom space colour (2026-11-28)
+
+What it does: the New Space and Edit Space card offers a Custom swatch after the palette; picking it
+shows a field for a hex colour such as `#3a7bd5`, saved as the space's colour.
+Shared API: `browser_core::space_card::custom_color` (parses what the user typed),
+`browser_core::space_card::color_rgb` (resolves a stored name or `#rrggbb`; both `Theme::profile_color`
+use it, so every client already draws a custom colour).
+Reference: `crates/app/src/spaces.rs` (`SpaceCard::color`, `CUSTOM`, `Field::Custom`).
+
+- [x] Windows — same code in `crates/app`
+- [ ] Linux — the space card in `linux/src/ui/profiles.rs` needs the swatch and a hex field
+- [ ] iOS, Android — the space sheet in `mobile/app/src/ui/sheets.rs` needs the swatch and a hex field
+
 ### Toolbar in the sidebar and auto-hide on tablets (2026-11-28)
 
 What it does: Settings › Appearance › Design › Design puts Back, Forward, Reload and the address
