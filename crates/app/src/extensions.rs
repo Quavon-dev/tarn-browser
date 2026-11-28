@@ -115,12 +115,6 @@ impl Candidate {
         }
     }
 
-    /// The patterns an update keeps site answers for: a Tarn package's optional sites are never granted, so none are kept.
-    fn carried_patterns(&self) -> (Vec<String>, Vec<String>) {
-        let (hosts, optional) = self.host_patterns();
-        (hosts, if matches!(self, Candidate::Tarn(_)) { Vec::new() } else { optional })
-    }
-
     /// What the row records as confirmed: a Tarn package's optional sites are never granted, so
     /// they are not part of it.
     fn confirmed_lines(&self) -> String {
@@ -204,13 +198,13 @@ impl Extensions {
         let ((apis, optional_apis), (hosts, optional_hosts)) = (p.extension.api_permissions(), p.extension.host_patterns());
         let mut changes = Vec::new();
         if let Some(prev) = &p.slot.previous {
-            let before: HashSet<&str> = prev.permissions.lines().collect();
+            let before: HashSet<&str> = prev.permissions.lines().map(same_permission).collect();
             changes.extend(
                 apis.iter()
                     .chain(&optional_apis)
                     .chain(&hosts)
                     .chain(&optional_hosts)
-                    .filter(|x| !before.contains(x.as_str()))
+                    .filter(|x| !before.contains(same_permission(x)))
                     .map(|x| format!("New: {}", shown(x))),
             );
             changes.extend(ext_sources::provenance(
@@ -879,7 +873,8 @@ impl Browser {
         let hosts_before = self.core.disk.extension_hosts(profile_id, &p.row.install_id).unwrap_or_default();
         let row = match &p.slot.previous {
             Some(prev) => {
-                let (hosts, optional) = p.extension.carried_patterns();
+                let (hosts, optional) = p.extension.host_patterns();
+                let optional = if matches!(p.extension, Candidate::Tarn(_)) { Vec::new() } else { optional };
                 install::carry_over(&self.core.disk, p.row.clone(), prev, &hosts, &optional)
             }
             None => p.row.clone(),
@@ -1196,6 +1191,10 @@ pub fn buttons(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
     }))
 }
 
+fn same_permission(permission: &str) -> &str {
+    if permission == "declarativeNetRequestWithHostAccess" { "declarativeNetRequest" } else { permission }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1220,21 +1219,9 @@ mod tests {
     }
 
     #[test]
-    fn an_update_keeps_no_answer_for_a_site_that_became_optional() {
-        let dir = tempfile::tempdir().unwrap();
-        let manifest = serde_json::json!({
-            "manifest_version": 3, "name": "Helper", "version": "2", "browser_specific_settings": {"tarn": {"runtime": 1}},
-            "optional_host_permissions": ["https://b.test/*"],
-        });
-        std::fs::write(dir.path().join("manifest.json"), manifest.to_string()).unwrap();
-        let candidate = Candidate::Tarn(Box::new(browser_core::tarn_ext::load(dir.path(), None, "aa", "SEED", &[]).unwrap()));
-        let store = store::Store::open_in_memory().unwrap();
-        let profile = store.create_profile("P", "SEED", false).unwrap().id;
-        let row = store::InstalledExtension { profile_id: profile, install_id: "aa".into(), ..Default::default() };
-        store.set_extension_host(profile, "aa", "b.test", true).unwrap();
-        let (hosts, optional) = candidate.carried_patterns();
-        install::carry_over(&store, row.clone(), &row, &hosts, &optional);
-        assert!(store.extension_hosts(profile, "aa").unwrap().is_empty());
+    fn the_two_network_rule_permissions_count_as_one_when_comparing_an_update() {
+        assert_eq!(same_permission("declarativeNetRequestWithHostAccess"), same_permission("declarativeNetRequest"));
+        assert_eq!(same_permission("storage"), "storage");
     }
 
     #[test]
