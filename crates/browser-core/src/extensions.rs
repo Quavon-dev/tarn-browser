@@ -204,6 +204,7 @@ pub fn fetch_and_unpack(fetch: &dyn Fetch, what: Install, dir: PathBuf, revoked:
             asset = name;
             (download(fetch, &url)?, wrapped, Fetched::Github(resolved))
         }
+        Install::File(path) if path.is_dir() => (ext_package::zip_folder(&path)?, false, Fetched::File),
         Install::File(path) => {
             use std::io::Read;
             let file = std::fs::File::open(&path).map_err(|e| e.to_string())?;

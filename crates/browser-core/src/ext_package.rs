@@ -1,4 +1,4 @@
-//! Extension packages: unpack a `.zip` or `.crx`, hash the tree, sweep leftovers.
+//! Extension packages: unpack a `.zip`, `.crx` or folder, hash the tree, sweep leftovers.
 
 use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
@@ -9,6 +9,7 @@ use std::path::{Component, Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 use unicode_normalization::UnicodeNormalization;
+use zip::write::{SimpleFileOptions, ZipWriter};
 use zip::{CompressionMethod, ZipArchive};
 
 pub const MAX_ARCHIVE_BYTES: u64 = 64 << 20;
@@ -121,6 +122,45 @@ pub fn unpack(bytes: &[u8], dest: &Path, wrapped: bool) -> Result<()> {
         remove_tree(&temp).ok();
     }
     done
+}
+
+/// Packs the folder `root` as a zip for `unpack`, which then holds it to the same rules as any
+/// archive. Hidden entries are left out; a symlink or anything over the limits is refused.
+pub fn zip_folder(root: &Path) -> Result<Vec<u8>> {
+    fn add(zip: &mut ZipWriter<Cursor<Vec<u8>>>, root: &Path, dir: &Path, depth: usize, count: &mut usize, bytes: &mut u64) -> Result<()> {
+        if depth > MAX_DEPTH {
+            return refuse("the folder is nested too deeply");
+        }
+        for entry in fs::read_dir(dir).map_err(|e| e.to_string())? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            let (path, name) = (entry.path(), entry.file_name().to_string_lossy().into_owned());
+            if name.starts_with('.') {
+                continue;
+            }
+            let kind = fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
+            *count += 1;
+            if *count > MAX_ENTRIES {
+                return refuse("the folder has too many files");
+            }
+            if kind.is_dir() {
+                add(zip, root, &path, depth + 1, count, bytes)?;
+            } else if kind.is_file() {
+                *bytes += kind.len();
+                if *bytes > MAX_WRITTEN {
+                    return refuse("the folder is larger than 64 MB");
+                }
+                let relative = path.strip_prefix(root).map_err(|e| e.to_string())?.to_string_lossy().replace('\\', "/");
+                zip.start_file(relative, SimpleFileOptions::default().compression_method(CompressionMethod::Stored)).map_err(|e| e.to_string())?;
+                zip.write_all(&fs::read(&path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+            } else {
+                return refuse("the folder has a link or another kind of file");
+            }
+        }
+        Ok(())
+    }
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    add(&mut zip, root, root, 0, &mut 0, &mut 0)?;
+    Ok(zip.finish().map_err(|e| e.to_string())?.into_inner())
 }
 
 fn extract(zip: &[u8], temp: &Path, wrapped: bool) -> Result<()> {
@@ -287,7 +327,6 @@ pub fn sweep(root: &Path, keep: &[PathBuf]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use zip::write::{SimpleFileOptions, ZipWriter};
 
     fn archive(files: &[(&str, &[u8])]) -> Vec<u8> {
         let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
@@ -360,6 +399,30 @@ mod tests {
     fn refuses_duplicate_and_colliding_names() {
         refused(&[MANIFEST, ("A.js", b""), ("a.js", b"")]);
         refused(&[MANIFEST, ("caf\u{e9}.js", b""), ("cafe\u{301}.js", b"")]);
+    }
+
+    #[test]
+    fn a_folder_unpacks_like_its_zip_and_leaves_hidden_entries_out() {
+        let folder = tempfile::tempdir().unwrap();
+        fs::write(folder.path().join("manifest.json"), MANIFEST.1).unwrap();
+        fs::create_dir_all(folder.path().join("_locales/en")).unwrap();
+        fs::write(folder.path().join("_locales/en/messages.json"), b"{}").unwrap();
+        fs::create_dir(folder.path().join(".git")).unwrap();
+        fs::write(folder.path().join(".DS_Store"), b"x").unwrap();
+        let (from_folder, from_zip) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        unpack(&zip_folder(folder.path()).unwrap(), &from_folder.path().join("out"), false).unwrap();
+        unpack(&archive(&[MANIFEST, ("_locales/en/messages.json", b"{}")]), &from_zip.path().join("out"), false).unwrap();
+        assert_eq!(tree_sha256(&from_folder.path().join("out")).unwrap(), tree_sha256(&from_zip.path().join("out")).unwrap());
+        assert!(!from_folder.path().join("out/.git").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_with_a_symlink_is_refused() {
+        let folder = tempfile::tempdir().unwrap();
+        fs::write(folder.path().join("manifest.json"), MANIFEST.1).unwrap();
+        std::os::unix::fs::symlink("/etc/passwd", folder.path().join("link")).unwrap();
+        assert_eq!(zip_folder(folder.path()).unwrap_err(), "the folder has a link or another kind of file");
     }
 
     #[test]
