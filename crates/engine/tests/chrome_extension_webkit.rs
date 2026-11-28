@@ -54,7 +54,7 @@ mod window {
                     let path = first.split_whitespace().nth(1).unwrap_or_default().to_owned();
                     seen.lock().unwrap().push(path.clone());
                     let body = if path == "/page" {
-                        "<title>PAGE</title><p>page</p><script>document.documentElement.dataset.main = typeof (window.chrome && chrome.runtime && chrome.runtime.id)</script>"
+                        "<title>PAGE</title><p>page</p><script>document.documentElement.dataset.main = typeof (window.chrome && chrome.runtime && chrome.runtime.id); document.documentElement.dataset.browser = typeof window.browser + ':' + (window.browser && Object.getOwnPropertyNames(window.browser).join()) + ':' + typeof window.chrome</script>"
                     } else {
                         "<title>OTHER</title><p>other</p>"
                     };
@@ -67,7 +67,7 @@ mod window {
 
     const MANIFEST: &str = r#"{
   "manifest_version": 3, "name": "__MSG_name__", "version": "1.0", "default_locale": "en",
-  "permissions": ["storage", "tabs", "alarms", "declarativeNetRequest", "scripting"],
+  "permissions": ["storage", "tabs", "alarms", "declarativeNetRequest", "scripting", "contextMenus"],
   "host_permissions": ["<all_urls>"],
   "background": {"service_worker": "bg.js"},
   "action": {"default_popup": "popup.html", "default_title": "T"},
@@ -117,6 +117,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
     port.onMessage.addListener((m) => { resolve(m); port.disconnect(); });
     port.postMessage("hi");
   }));
+  await step("browser", () => document.documentElement.dataset.browser);
   await step("main", () => document.documentElement.dataset.main);
   await step("dnr", () => fetch("/blocked-by-dnr").then(() => "loaded", () => "blocked"));
   await step("worker", () => chrome.runtime.sendMessage({q: "selftest"}));
@@ -153,6 +154,9 @@ async function selftest(tabId) {
   });
   out.dnr = await fetch("http://127.0.0.1:__PORT__/blocked-by-dnr").then(() => "loaded", () => "blocked");
   out.scripting = (await chrome.scripting.executeScript({target: {tabId}, func: () => 40 + 2}))[0].result;
+  out.windows = (await chrome.windows.getAll()).length;
+  out.menu = await new Promise((resolve) => chrome.contextMenus.create({id: "m", title: "m"}, () => resolve(chrome.runtime.lastError ? String(chrome.runtime.lastError.message) : "created")));
+  out.created = await chrome.tabs.create({url: "http://127.0.0.1:__PORT__/created"}).then((t) => Boolean(t), (e) => String(e));
   await chrome.action.setBadgeText({text: "7"});
   out.badge = await chrome.action.getBadgeText({});
   out.alarms = (await chrome.alarms.getAll()).map((a) => a.name);
@@ -315,6 +319,7 @@ chrome.runtime.onConnect.addListener((port) => port.onMessage.addListener((m) =>
         ok("runtime.connect", &r["port"]["side"], "worker".into());
         ok("runtime.connect name", &r["port"]["name"], "c".into());
         ok("the page's own world sees no extension api", &r["main"], "undefined".into());
+        ok("the page's own world sees only WebKit's browser.runtime", &r["browser"], "object:runtime:undefined".into());
         ok("DNR blocks the page's request", &r["dnr"], "blocked".into());
         let w = &r["worker"];
         ok("tabs.sendMessage", &w["toContent"]["from"], "content".into());
@@ -323,6 +328,9 @@ chrome.runtime.onConnect.addListener((port) => port.onMessage.addListener((m) =>
         ok("storage.sync in the worker", &w["sync"], 3.into());
         ok("tabs.connect", &w["tabPort"]["side"], "content".into());
         ok("DNR blocks the worker's request", &w["dnr"], "blocked".into());
+        ok("windows.getAll", &w["windows"], 1.into());
+        ok("contextMenus.create", &w["menu"], "created".into());
+        ok("tabs.create of a web page from an unpacked extension is refused", &w["created"], false.into());
         ok("scripting.executeScript", &w["scripting"], 42.into());
         ok("action badge", &w["badge"], "7".into());
         ok("alarms.create and getAll", &w["alarms"], serde_json::json!(["tick"]));
@@ -334,6 +342,7 @@ chrome.runtime.onConnect.addListener((port) => port.onMessage.addListener((m) =>
         assert!(urls.iter().any(Value::is_null), "an ungranted tab shows none: {urls:?}");
         let seen_now = seen.lock().unwrap().clone();
         assert!(!seen_now.iter().any(|p| p == "/blocked-by-dnr"), "the rule stopped both requests before the network: {seen_now:?}");
+        assert!(!seen_now.iter().any(|p| p == "/created"), "no tab opened: {seen_now:?}");
 
         spin(3.0, &|| false);
         assert!(granted.results().unwrap()["options"].is_null(), "the worker alone cannot open the options page of an unpacked extension");
