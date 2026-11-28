@@ -31,8 +31,8 @@ pub trait Host: Copy + 'static {
     fn forget_answers(self, profile: Id, install_id: &str) -> Result<(), String>;
     /// The installs of the profile changed: the client reloads its extension runtime.
     fn changed(self);
-    /// The user just added the install (`update` false) or replaced it with a new version.
-    fn installed(self, install_id: &str, update: bool);
+    /// The user just added the install of `profile` (`update` false) or replaced it with a new version.
+    fn installed(self, profile: Id, install_id: &str, update: bool);
     /// Whether the install has an options page the client can show.
     fn has_options(self, profile: Id, install_id: &str) -> bool;
     /// Shows the install's options page.
@@ -173,7 +173,7 @@ impl<H: Host> Pane<H> {
         let done = if pending.slot.previous.is_some() { "Updated." } else { "Installed. It asks on each site before it runs there." };
         let result = self.host.with_store(|s| install::confirm(s, &pending));
         if result == Ok(true) {
-            self.host.installed(&pending.row.install_id, pending.slot.previous.is_some());
+            self.host.installed(pending.slot.profile_id, &pending.row.install_id, pending.slot.previous.is_some());
         }
         self.report(result.map(drop), done);
     }

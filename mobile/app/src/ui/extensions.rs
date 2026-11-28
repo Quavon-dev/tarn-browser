@@ -65,11 +65,9 @@ impl Host for Exts {
     fn ui_locales(self) -> Vec<String> {
         vec![locale().to_string()]
     }
-    fn installed(self, install_id: &str, update: bool) {
+    fn installed(self, profile: Id, install_id: &str, update: bool) {
         self.0.act(|s| {
-            if let Some(profile) = s.extension_profile() {
-                s.ext.rt.expect(profile, install_id, if update { Reason::Update } else { Reason::Install });
-            }
+            s.ext.rt.expect(profile, install_id, if update { Reason::Update } else { Reason::Install });
             Vec::new()
         });
     }
