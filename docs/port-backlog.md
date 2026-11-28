@@ -435,20 +435,6 @@ macOS reference: `crates/app/src/settings/privacy.rs` (`developer`); Linux: `lin
 - [ ] Android — the same pane and `WebView.setWebContentsDebuggingEnabled` in `TarnWebView`, which
   turns it off today, behind the switch
 
-### Tab sleeping choices and the Suggestions switch (2026-11-17)
-
-What it does: Settings chooses how many tabs stay awake (3, 6, 10, 16) and how long a background tab
-waits before it sleeps (Never, 10 minutes, 30 minutes, 2 hours); a switch turns history
-suggestions, the inline completion and full-text matches off.
-Shared API: `browser_core::settings::{live_tabs, sleep_after, max_idle, LIVE_TABS, SLEEP_AFTER, SUGGESTIONS}`,
-`engine::lifecycle::Lifecycle::set_max_live`.
-macOS reference: `crates/app/src/settings.rs` (`tabs`, `search`), `crates/app/src/prefs.rs` (`set_choice`), `crates/app/src/tabs.rs` (`sleep_idle_tabs`).
-
-- [x] Windows — same code in `crates/app`
-- [x] Linux — `linux/src/ui/settings.rs` (Tabs, Search › Suggestions), `linux/src/memory.rs`
-- [x] iOS — `mobile/app`: Settings › Tabs and Settings › Search › Suggestions, `Shell::{set_tab_choice, sleep_idle_tabs}`; a phone keeps six tabs live by default, and the memory budget is a documented gap (`docs/mobile-plan.md`)
-- [x] Android — same code in `mobile/app`
-
 ### Save Page as PDF and Print… in the share menu (2026-11-17)
 
 What it does: the share menu saves the page as a PDF (listed in Downloads) and opens the print
