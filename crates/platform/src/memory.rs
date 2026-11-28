@@ -9,7 +9,15 @@ unsafe extern "C" {
     fn proc_pid_rusage(pid: c_int, flavor: c_int, buffer: *mut c_void) -> c_int;
     fn mach_timebase_info(info: *mut [u32; 2]) -> c_int;
     fn malloc_zone_pressure_relief(zone: *mut c_void, goal: usize) -> usize;
+    static _dispatch_source_type_memorypressure: c_void;
+    fn dispatch_get_global_queue(identifier: isize, flags: usize) -> *mut c_void;
+    fn dispatch_source_create(kind: *const c_void, handle: usize, mask: usize, queue: *mut c_void) -> *mut c_void;
+    fn dispatch_source_set_event_handler(source: *mut c_void, handler: *const block2::Block<dyn Fn()>);
+    fn dispatch_resume(object: *mut c_void);
 }
+
+#[cfg(target_os = "macos")]
+const MEMORYPRESSURE_WARN_OR_CRITICAL: usize = 0x2 | 0x4;
 
 #[cfg(target_os = "macos")]
 const RUSAGE_INFO_V2: c_int = 2;
@@ -79,13 +87,48 @@ pub fn usage(pid: i32) -> Option<Usage> {
     read.then(|| Usage { footprint: counters.PrivateUsage as u64, cpu_ns: (ticks(times[2]) + ticks(times[3])) * 100 })
 }
 
-/// Whether the kernel reports its warning or critical memory pressure level.
+/// How short of memory the system is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Level {
+    Normal,
+    Warning,
+    Critical,
+}
+
+/// The memory pressure level the kernel reports.
 #[cfg(target_os = "macos")]
-pub fn pressure() -> bool {
+pub fn pressure() -> Level {
     let (mut level, mut len): (c_int, usize) = (0, size_of::<c_int>());
     // SAFETY: the name is NUL-terminated and `level` is a `c_int` of the length passed.
     let read = unsafe { sysctlbyname(c"kern.memorystatus_vm_pressure_level".as_ptr(), (&raw mut level).cast(), &raw mut len, std::ptr::null(), 0) };
-    read == 0 && level > 1
+    match (read, level) {
+        (0, 4..) => Level::Critical,
+        (0, 2..) => Level::Warning,
+        _ => Level::Normal,
+    }
+}
+
+/// Calls `wake` from a background thread each time the kernel raises its memory pressure to warning
+/// or critical, for the rest of the process.
+#[cfg(target_os = "macos")]
+pub fn on_pressure(wake: impl Fn() + Send + 'static) {
+    let handler = block2::RcBlock::new(wake);
+    // SAFETY: the memory pressure source type is a static of libdispatch, the global queue is never
+    // freed, and the source copies the handler block; the source is kept for the process lifetime.
+    unsafe {
+        let queue = dispatch_get_global_queue(0, 0);
+        let source = dispatch_source_create(&raw const _dispatch_source_type_memorypressure, 0, MEMORYPRESSURE_WARN_OR_CRITICAL, queue);
+        if !source.is_null() {
+            dispatch_source_set_event_handler(source, &*handler);
+            dispatch_resume(source);
+        }
+    }
+}
+
+/// Whether the system is in Low Power Mode.
+#[cfg(target_os = "macos")]
+pub fn saving_power() -> bool {
+    objc2_foundation::NSProcessInfo::processInfo().isLowPowerModeEnabled()
 }
 
 /// Hands memory freed inside the process back to the system, after a burst such as compiling the
@@ -100,16 +143,61 @@ pub fn release_free() {
 #[cfg(windows)]
 pub fn release_free() {}
 
-/// Windows names no pressure level; nine tenths of physical memory in use counts as one.
+/// Windows signals low memory as critical; nine tenths of physical memory in use counts as a warning.
 #[cfg(windows)]
-pub fn pressure() -> bool {
+pub fn pressure() -> Level {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Memory::{CreateMemoryResourceNotification, LowMemoryResourceNotification, QueryMemoryResourceNotification};
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut low = 0;
+    // SAFETY: a handle created here is closed below; null means the system gave none.
+    let notification = unsafe { CreateMemoryResourceNotification(LowMemoryResourceNotification) };
+    if !notification.is_null() {
+        // SAFETY: `notification` is a valid notification handle and `low` a valid out-parameter.
+        unsafe {
+            QueryMemoryResourceNotification(notification, &mut low);
+            CloseHandle(notification);
+        }
+    }
+    if low != 0 {
+        return Level::Critical;
+    }
     // SAFETY: an all-zero MEMORYSTATUSEX is valid; the call needs only its length set.
     let mut status: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
     status.dwLength = size_of::<MEMORYSTATUSEX>() as u32;
     // SAFETY: `status` is a valid, sized out-parameter.
     let read = unsafe { GlobalMemoryStatusEx(&mut status) };
-    read != 0 && status.dwMemoryLoad >= 90
+    if read != 0 && status.dwMemoryLoad >= 90 { Level::Warning } else { Level::Normal }
+}
+
+/// Calls `wake` from a background thread while the system is low on memory, at most every ten
+/// seconds, for the rest of the process.
+#[cfg(windows)]
+pub fn on_pressure(wake: impl Fn() + Send + 'static) {
+    use windows_sys::Win32::System::Memory::{CreateMemoryResourceNotification, LowMemoryResourceNotification};
+    use windows_sys::Win32::System::Threading::{INFINITE, WaitForSingleObject};
+    // SAFETY: the handle is kept open for the process lifetime; null means the system gave none.
+    let notification = unsafe { CreateMemoryResourceNotification(LowMemoryResourceNotification) } as usize;
+    if notification == 0 {
+        return;
+    }
+    std::thread::spawn(move || {
+        // SAFETY: the handle stays open, and a notification handle is waitable.
+        while unsafe { WaitForSingleObject(notification as _, INFINITE) } == 0 {
+            wake();
+            std::thread::sleep(std::time::Duration::from_secs(10));
+        }
+    });
+}
+
+/// Whether Battery Saver is on.
+#[cfg(windows)]
+pub fn saving_power() -> bool {
+    use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    // SAFETY: an all-zero SYSTEM_POWER_STATUS is a valid out-parameter.
+    let mut status: SYSTEM_POWER_STATUS = unsafe { std::mem::zeroed() };
+    // SAFETY: `status` is a valid, sized out-parameter.
+    unsafe { GetSystemPowerStatus(&mut status) != 0 && status.SystemStatusFlag == 1 }
 }
 
 #[cfg(test)]
@@ -124,10 +212,24 @@ mod tests {
         assert!([1, 2, 4].contains(&level));
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_level_is_one_of_three() {
+        let read = super::pressure();
+        assert!([super::Level::Normal, super::Level::Warning, super::Level::Critical].contains(&read));
+        super::saving_power();
+    }
+
+    #[test]
+    fn a_pressure_listener_can_be_installed() {
+        super::on_pressure(|| {});
+    }
+
     #[cfg(windows)]
     #[test]
     fn the_load_is_readable() {
         super::pressure();
+        super::saving_power();
     }
 
     #[test]

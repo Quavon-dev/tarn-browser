@@ -211,11 +211,15 @@ impl Browser {
     /// is Never, background tabs over their window's equal part of the memory budget sleep too, the
     /// heaviest first; pinned tabs only for the budget, once unused for `PINNED_IDLE`.
     pub(crate) fn sleep_idle_tabs(&mut self, cx: &mut Context<Self>) -> bool {
-        // Short of memory, a tab left for five minutes sleeps; the web processes are what holds the memory.
+        // Short of memory or power, tabs sleep sooner; the web processes are what holds the memory.
         let max_idle = browser_core::settings::max_idle(
             crate::prefs::sleep_after(&self.core.disk),
-            if platform::memory::pressure() { browser_core::settings::Pressure::Warning } else { browser_core::settings::Pressure::Normal },
-            false,
+            match platform::memory::pressure() {
+                platform::memory::Level::Normal => browser_core::settings::Pressure::Normal,
+                platform::memory::Level::Warning => browser_core::settings::Pressure::Warning,
+                platform::memory::Level::Critical => browser_core::settings::Pressure::Critical,
+            },
+            platform::memory::saving_power(),
         );
         let (now, keys, heavy) = (Instant::now(), self.views.keys().copied().collect::<Vec<_>>(), self.heavy.clone());
         let seen = self.seen.len();
