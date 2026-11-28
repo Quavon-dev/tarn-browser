@@ -3,6 +3,7 @@
 import argparse
 import datetime
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -150,8 +151,15 @@ def play_request(method: str, endpoint: str, token: str, body=None, bundle: Path
             content = response.read()
             return json.loads(content) if content else {}
     except urllib.error.HTTPError as error:
-        # Store responses may contain account data; report only the status, never the bearer token.
-        raise ValueError(f'Play API {method} failed with HTTP {error.code}; inspect Play Console setup') from None
+        # Report only Google's error status and message, never the bearer token or the full response.
+        try:
+            detail = json.loads(error.read()).get('error', {})
+            reason = f"{detail.get('status', '')} {detail.get('message', '')}"
+        except (ValueError, AttributeError, OSError, http.client.HTTPException):
+            reason = ''
+        reason = ' '.join(re.sub(r'[^\x20-\x7e]', ' ', reason).split())[:300]
+        call = endpoint.split('?', 1)[0]
+        raise ValueError(f'Play API {method} {call} failed with HTTP {error.code}: {reason or "no reason given"}') from None
 
 
 def publish_android(bundle: Path, tag: str) -> None:
