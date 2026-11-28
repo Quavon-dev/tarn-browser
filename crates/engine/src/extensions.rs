@@ -11,8 +11,8 @@ use objc2::rc::{Retained, Weak};
 use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
 use objc2_app_kit::{
-    NSAutoresizingMaskOptions, NSBackingStoreType, NSBitmapImageFileType, NSBitmapImageRep, NSPasteboard, NSPasteboardTypeString, NSPopoverBehavior, NSWindow,
-    NSWindowDelegate, NSWindowStyleMask,
+    NSAutoresizingMaskOptions, NSBackingStoreType, NSBitmapImageFileType, NSBitmapImageRep, NSPasteboard, NSPasteboardTypeString, NSPopover, NSPopoverBehavior,
+    NSWindow, NSWindowDelegate, NSWindowStyleMask,
 };
 use objc2_foundation::{
     NSArray, NSBundle, NSDate, NSDictionary, NSError, NSNotification, NSNumber, NSObject, NSPoint, NSRect, NSRectEdge, NSSet, NSSize, NSString, NSTimer, NSURL,
@@ -943,7 +943,8 @@ define_class!(
         ) {
             let clicked =
                 CLICKED.with_borrow_mut(Option::take).is_some_and(|(c, at)| std::ptr::eq(&*c, context) && at.elapsed() < std::time::Duration::from_secs(2));
-            let error = (!((clicked || trusted(context)) && present(controller, action))).then(|| NSError::new(1, &NSString::from_str("TarnExtensionPopup")));
+            let error =
+                (!((clicked || trusted(context)) && present(controller, action, context))).then(|| NSError::new(1, &NSString::from_str("TarnExtensionPopup")));
             done.call((error.as_ref().map_or(std::ptr::null_mut(), |e| Retained::as_ptr(e).cast_mut()),));
         }
 
@@ -1071,7 +1072,7 @@ fn open_popout(
     let own = url.absoluteString().zip(base.host()).is_some_and(|(url, host)| own_page(&url.to_string(), &host.to_string()));
     let open =
         POPOUTS.with_borrow(|list| list.iter().filter(|w| w.ivars().popout.borrow().as_ref().is_some_and(|p| std::ptr::eq(&*p.context, context))).count());
-    if !own || open >= MAX_POPOUTS || !trusted(context) {
+    if !own || open >= MAX_POPOUTS || !(trusted(context) || opens_options(context, url)) {
         return None;
     }
     let length = |value: f64, fallback: f64| if value.is_finite() && value > 0.0 { value.clamp(POPOUT_MIN_SIDE, POPOUT_MAX_SIDE) } else { fallback };
@@ -1111,12 +1112,13 @@ fn open_popout(
 }
 
 /// Shows the popup under the toolbar, at the top right of the active page; false without one on screen.
-fn present(controller: &WKWebExtensionController, action: &WKWebExtensionAction) -> bool {
+fn present(controller: &WKWebExtensionController, action: &WKWebExtensionAction, context: &WKWebExtensionContext) -> bool {
     let Some(view) = active_tab(controller).and_then(|t| t.ivars().view.load()) else { return false };
     // SAFETY: main thread; the anchor view is on screen (checked by `active_tab`), as AppKit requires.
     unsafe {
         let Some(popover) = action.popupPopover() else { return false };
         popover.setBehavior(NSPopoverBehavior::Transient);
+        SHOWN.with_borrow_mut(|shown| *shown = Some((context.retain(), popover.clone())));
         let bounds = view.bounds();
         let flipped = view.isFlipped();
         let x = (bounds.size.width - 40.0).max(0.0);
@@ -1198,6 +1200,8 @@ thread_local! {
     static MARKED: RefCell<std::collections::HashSet<(String, String)>> = RefCell::new(std::collections::HashSet::new());
     /// One prompt per extension and site in a session: (seed, key, host).
     static PROMPTED: RefCell<std::collections::HashSet<(String, String, String)>> = RefCell::new(std::collections::HashSet::new());
+    /// The popup an extension shows now, whose page may open the extension's options page.
+    static SHOWN: RefCell<Option<(Retained<WKWebExtensionContext>, Retained<NSPopover>)>> = const { RefCell::new(None) };
     /// The context of the last toolbar click, honoured for a popup for a moment only.
     static CLICKED: RefCell<Option<(Retained<WKWebExtensionContext>, std::time::Instant)>> = const { RefCell::new(None) };
     static DECISIONS: RefCell<Option<DecisionHandler>> = const { RefCell::new(None) };
@@ -1258,6 +1262,14 @@ pub fn on_host_decision(handler: impl Fn(HostDecision) + 'static) {
 /// store, the page and whether its window should come to the front.
 pub fn on_open_tab(handler: impl Fn(String, url::Url, bool) + 'static) {
     OPEN_TAB.with_borrow_mut(|h| *h = Some(Rc::new(handler)));
+}
+
+/// An unpacked extension's popup, which the user opened with a toolbar click, may open the
+/// extension's own options page.
+fn opens_options(context: &WKWebExtensionContext, url: &NSURL) -> bool {
+    // SAFETY: main-thread reads of a loaded context and the popover it showed.
+    let options = unsafe { context.optionsPageURL() }.is_some_and(|o| o.absoluteString() == url.absoluteString());
+    options && SHOWN.with_borrow(|shown| shown.as_ref().is_some_and(|(c, popover)| std::ptr::eq(&**c, context) && popover.isShown()))
 }
 
 /// App extensions; unpacked ones get no pop-out windows and no popup they open themselves.
@@ -1367,6 +1379,7 @@ thread_local! {
 
 fn release(context: &WKWebExtensionContext) {
     LOADED.with_borrow_mut(|loaded| loaded.retain(|l| !std::ptr::eq(&*l.context, context)));
+    SHOWN.with_borrow_mut(|shown| *shown = shown.take().filter(|(c, _)| !std::ptr::eq(&**c, context)));
     close_popouts(context);
     close_ports(context);
     NATIVE.with_borrow_mut(|native| native.retain(|(c, _)| !std::ptr::eq(&**c, context)));
