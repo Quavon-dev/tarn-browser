@@ -49,7 +49,7 @@ pub(crate) enum Msg {
     Options { profile: Id, install: String },
     TabsChanged(Id),
     TabClosed(u64),
-    Navigated { profile: Id, tab: u64, title: String },
+    Navigated { profile: Id, tab: u64, title: String, host: Option<String> },
 }
 
 type Effects = Vec<Effect<ExtensionPage>>;
@@ -390,8 +390,8 @@ pub(crate) fn on_msg(msg: Msg, cx: &mut App) {
                 sync_tabs(&core, profile, cx);
             }
         }
-        Msg::Navigated { profile, tab, title } => {
-            let effects = core.tarn.borrow_mut().rt.navigated(profile, tab, &title);
+        Msg::Navigated { profile, tab, title, host } => {
+            let effects = core.tarn.borrow_mut().rt.navigated(profile, tab, &title, host.as_deref());
             run(&core, effects, cx);
             sync_tabs(&core, profile, cx);
         }
@@ -615,8 +615,9 @@ impl Browser {
         let host = url.host_str().map(|h| h.trim_end_matches('.').to_ascii_lowercase());
         let (asks, sender) = {
             let mut tarn = self.core.tarn.borrow_mut();
-            let held = self.store(false).tab(key.id).map(|t| t.title).unwrap_or_default();
-            tarn.send(Msg::Navigated { profile, tab: key.id as u64, title: held });
+            let held = self.store(false).tab(key.id).ok();
+            let held_host = held.as_ref().and_then(|t| Url::parse(&t.url).ok()).and_then(|u| u.host_str().map(str::to_owned));
+            tarn.send(Msg::Navigated { profile, tab: key.id as u64, title: held.map(|t| t.title).unwrap_or_default(), host: held_host });
             let (asks, dropped): (Vec<_>, Vec<_>) =
                 tarn.asks.remove(&(key.id as u64)).unwrap_or_default().into_iter().partition(|(_, _, h)| Some(h) == host.as_ref());
             for (profile, install, asked) in dropped {

@@ -417,7 +417,8 @@ impl<D: Platform> Shell<D> {
     pub(crate) fn extension_navigated(&mut self, key: TabKey) {
         if let Some(profile) = self.extension_profile().filter(|_| !key.private) {
             let held = self.pages.get(&key).map_or_else(|| self.model.tab(key).map(|t| t.title.clone()).unwrap_or_default(), |p| p.title.clone());
-            let outs = self.ext.rt.navigated(profile, key.id as u64, &held);
+            let host = Url::parse(&self.tab_url(key)).ok().and_then(|u| u.host_str().map(str::to_owned));
+            let outs = self.ext.rt.navigated(profile, key.id as u64, &held, host.as_deref());
             let mut effects = self.carry(outs, Instant::now());
             effects.extend(self.extension_tabs_changed(Instant::now()));
             self.ext.queued.extend(effects);

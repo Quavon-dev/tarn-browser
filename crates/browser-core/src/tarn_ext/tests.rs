@@ -455,7 +455,7 @@ fn tabs_query_shows_urls_only_of_granted_or_clicked_tabs() {
     w.router.clicked(ID, &bank, &env);
     let clicked = posts(&w.send(BACKGROUND, json!({"id": 3, "call": "tabs.query", "args": [{"active": false}]}), now));
     assert_eq!(clicked[0].1["result"][0]["url"], "https://bank.test/");
-    w.router.navigated(2, "");
+    w.router.navigated(2, "", None);
     let after = posts(&w.send(BACKGROUND, json!({"id": 4, "call": "tabs.query", "args": [{"active": false}]}), now));
     assert!(after[0].1["result"][0].get("url").is_none());
     let to_bank = posts(&w.send(BACKGROUND, json!({"id": 5, "call": "tabs.sendMessage", "args": [2, "hi"]}), now));
@@ -642,7 +642,7 @@ fn ports_carry_messages_both_ways_and_close_with_their_end() {
     assert!(w.send(BACKGROUND, json!({"id": null, "call": "port.post", "args": [-1, "x"]}), now).is_empty());
 
     open(&mut w, BACKGROUND, -1, vec![json!("tabs"), json!("n"), json!(1)]);
-    assert_eq!(posts(&w.router.navigated(1, "")), [(Target::Page(PageKind::Background), disconnect(-1, None))], "a new document ends its frames' ports");
+    assert_eq!(posts(&w.router.navigated(1, "", None)), [(Target::Page(PageKind::Background), disconnect(-1, None))], "a new document ends its frames' ports");
 
     let opened = open(&mut w, CONTENT, -3, vec![json!("runtime"), json!("again")]);
     assert_eq!(opened.len(), 1);
@@ -1178,11 +1178,10 @@ fn an_unseen_round_trip_through_another_site_hands_over_no_title() {
     ready_background(&mut w, now);
     let tabs = w.tabs.clone();
     w.router.tabs_changed(&env_of(&tabs, now));
-    w.router.navigated(1, "Cart");
-    w.router.navigated(1, "Cart");
+    w.router.navigated(1, "Cart", Some("www.shop.test"));
     w.tabs[0].url = Some(url("https://bank.test/"));
     w.tabs[0].title = "Secret".into();
-    w.router.navigated(1, "Secret");
+    w.router.navigated(1, "Secret", Some("bank.test"));
     w.tabs[0].url = Some(url("https://www.shop.test/cart2"));
     let sent = posts(&w.send(CONTENT, json!({"id": 5, "call": "runtime.sendMessage", "args": ["hi"]}), now));
     assert_eq!(sent[0].1["sender"]["tab"]["title"], "", "sender.tab");
@@ -1196,19 +1195,22 @@ fn an_unseen_round_trip_through_another_site_hands_over_no_title() {
 }
 
 #[test]
-fn a_real_title_loaded_after_a_commit_shows_and_a_restored_tab_keeps_its_title() {
+fn a_reloaded_woken_or_restored_tab_keeps_its_title_and_a_new_page_shows_its_own() {
     let mut w = world(json!({}));
     let now = Instant::now();
     ready_background(&mut w, now);
-    w.router.navigated(1, "Cart");
-    assert_eq!(title_of(&mut w, 1, now), "Cart", "the first commit the router sees is a restore, not a move");
-    w.router.navigated(1, "Cart");
-    assert_eq!(title_of(&mut w, 1, now), "", "the page it left");
+    w.router.navigated(1, "Cart", Some("www.shop.test"));
+    assert_eq!(title_of(&mut w, 1, now), "Cart", "same host: a reload, a wake or a restore");
+    w.tabs[0].url = Some(url("https://www.shop.test/other"));
+    w.router.navigated(1, "Cart", Some("www.shop.test"));
+    assert_eq!(title_of(&mut w, 1, now), "Cart", "another page of the same site");
+    w.router.navigated(1, "Cart", Some("elsewhere.test"));
+    assert_eq!(title_of(&mut w, 1, now), "", "the page it left was on another host");
     w.tabs[0].title = "Checkout".into();
     assert_eq!(title_of(&mut w, 1, now), "Checkout", "the new page's own title");
     let sent = posts(&w.send(CONTENT, json!({"id": 5, "call": "runtime.sendMessage", "args": ["hi"]}), now));
     assert_eq!(sent[0].1["sender"]["tab"]["title"], "Checkout");
     w.router.tab_closed(1);
-    w.router.navigated(1, "Gone");
-    assert_eq!(title_of(&mut w, 1, now), "Checkout", "a closed tab's state is forgotten");
+    w.tabs[0].title = "Cart".into();
+    assert_eq!(title_of(&mut w, 1, now), "Cart", "a closed tab's state is forgotten");
 }
