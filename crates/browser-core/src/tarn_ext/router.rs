@@ -75,6 +75,8 @@ pub struct TabInfo {
     pub title: String,
     pub active: bool,
     pub current_window: bool,
+    /// Whether a window of the shell shows the tab's space, so that an update, reload or removal can reach it.
+    pub shown: bool,
 }
 
 /// What the shell knows at the moment of a call. `store` is `None` for a private profile, whose
@@ -685,6 +687,13 @@ impl Router {
             let ends = [to, PortEnd { from: sender.from, reference }];
             return ends.into_iter().filter(|e| matches!(e.from, From::Page(_))).flat_map(|e| self.disconnected(&sender.install_id, e, None)).collect();
         }
+        if let From::Page(kind) = to.from
+            && self.pages.get(&(sender.install_id.clone(), kind)).is_some_and(|p| !p.ready && p.queue.len() >= MAX_QUEUED)
+        {
+            self.ports.remove(&id);
+            let ends = [PortEnd { from: sender.from, reference }, to];
+            return ends.into_iter().flat_map(|e| self.disconnected(&sender.install_id, e, Some(QUEUE_FULL))).collect();
+        }
         let body = json!({"event": "port.onMessage", "port": to.reference, "message": args.get(1).cloned().unwrap_or(Value::Null)}).to_string();
         match to.from {
             From::Tab { tab, frame } => vec![Out::Post { install_id: sender.install_id.clone(), target: Target::Frame { tab, frame }, json: body }],
@@ -929,6 +938,9 @@ impl Router {
             for tab in env.tabs.iter().filter(|t| !quiet(t)) {
                 let Some(old) = before.get(&tab.id) else {
                     events.push(json!({"event": "tabs.onCreated", "args": [self.tab_json(install_id, tab, env)]}));
+                    if tab.active {
+                        events.push(json!({"event": "tabs.onActivated", "args": [{"tabId": tab.id}]}));
+                    }
                     continue;
                 };
                 let mut change = Map::new();
@@ -1031,15 +1043,24 @@ impl Router {
 
     /// Sends `alarms.onAlarm` for the alarms that are due and sets the next of a repeating one a
     /// period from now. The background page starts for it, if the install has one, and the
-    /// popup and options pages that are open hear it too. The shell does not call this at Lockdown.
+    /// popup and options pages that are open hear it too; an alarm the background's queue has no
+    /// room for stays due for the next call. The shell does not call this at Lockdown.
     pub fn fire_alarms(&mut self, env: &Env) -> Vec<Out> {
         let wall = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
         let mut due = Vec::new();
         for (install_id, alarms) in &mut self.alarms {
+            let queued = self.pages.get(&(install_id.clone(), PageKind::Background));
+            let mut room = match queued {
+                _ if !self.installs.get(install_id).is_some_and(|i| i.background) => usize::MAX,
+                Some(page) if page.ready => usize::MAX,
+                Some(page) => MAX_QUEUED.saturating_sub(page.queue.len()),
+                None => MAX_QUEUED - usize::from(self.startup.contains(install_id)),
+            };
             alarms.retain(|name, a| {
-                if a.at > env.now {
+                if a.at > env.now || room == 0 {
                     return true;
                 }
+                room -= 1;
                 due.push((install_id.clone(), json!({"event": "alarms.onAlarm", "args": [alarm_json(name, a)]}).to_string()));
                 let Some(period) = a.period else { return false };
                 (a.at, a.scheduled) = (env.now + period, wall + period.as_millis() as u64);
@@ -1075,8 +1096,8 @@ impl Router {
             Value::Null => env.tabs.iter().find(|t| t.active && t.current_window),
             _ => env.tabs.iter().find(|t| Some(t.id) == wanted),
         };
-        let may = |t: &&TabInfo| self.visible(install_id, t, env) && !t.url.as_ref().is_some_and(|u| (env.locked)(u));
-        found.filter(may).ok_or_else(|| wanted.map_or_else(|| "No active tab can be changed.".to_owned(), |id| format!("No tab with id: {id}.")))
+        let may = |t: &&TabInfo| t.shown && self.visible(install_id, t, env) && !t.url.as_ref().is_some_and(|u| (env.locked)(u));
+        found.filter(may).ok_or_else(|| if id.is_null() { "No active tab can be changed.".to_owned() } else { format!("No tab with id: {id}.") })
     }
 
     fn update_tab(&mut self, install_id: &str, tab: &Value, props: &Value, env: &Env) -> Result<(Value, Vec<Out>), String> {
@@ -1089,12 +1110,19 @@ impl Router {
         if active && url.is_none() {
             self.may_navigate(install_id, "tabs.update", env.now)?;
         }
+        let mut reply = self.tab_json(install_id, tab, env);
+        if active {
+            reply["active"] = true.into();
+        }
+        if let Some(url) = url.as_ref().filter(|_| reply.get("url").is_some()) {
+            reply["url"] = url.as_str().into();
+        }
         let out = (url.is_some() || active).then_some(Out::UpdateTab { tab: tab.id, url, active });
-        Ok((self.tab_json(install_id, tab, env), out.into_iter().collect()))
+        Ok((reply, out.into_iter().collect()))
     }
 
     fn reload_tab(&mut self, install_id: &str, tab: &Value, env: &Env) -> Result<(Value, Vec<Out>), String> {
-        let tab = self.find_tab(install_id, if tab.is_u64() { tab } else { &Value::Null }, env)?;
+        let tab = self.find_tab(install_id, if tab.is_object() { &Value::Null } else { tab }, env)?;
         self.may_navigate(install_id, "tabs.reload", env.now)?;
         Ok((Value::Null, vec![Out::ReloadTab(tab.id)]))
     }
@@ -1111,6 +1139,9 @@ impl Router {
         let mut tabs: Vec<TabId> = ids.iter().map(|id| self.find_tab(install_id, id, env).map(|t| t.id)).collect::<Result<_, _>>()?;
         tabs.sort_unstable();
         tabs.dedup();
+        if tabs.is_empty() {
+            return Ok((Value::Null, Vec::new()));
+        }
         self.may_navigate(install_id, "tabs.remove", env.now)?;
         Ok((Value::Null, tabs.into_iter().map(Out::CloseTab).collect()))
     }
@@ -1178,8 +1209,8 @@ impl Router {
             };
             return Ok(Value::Null);
         }
-        let base = self.action(install_id, tab);
-        let state = self.actions.entry((install_id.to_owned(), tab)).or_insert(ActionState { title: String::new(), ..base });
+        let key = (install_id.to_owned(), tab);
+        let mut state = self.actions.get(&key).cloned().unwrap_or_else(|| ActionState { title: String::new(), ..self.action(install_id, tab) });
         match call {
             "action.setBadgeText" => {
                 let text = details.get("text").and_then(Value::as_str).ok_or("action.setBadgeText: \"text\" is missing.")?;
@@ -1199,15 +1230,20 @@ impl Router {
                 state.title = crate::theme_fetch::shown(&title.chars().take(MAX_TITLE_CHARS).collect::<String>());
             }
         }
+        self.actions.insert(key, state);
         Ok(Value::Null)
     }
 
-    fn load(&mut self, install_id: &str, area: Area, env: &Env) {
-        let (key, profile) = (area.key(install_id), self.profile);
-        self.storage.entry(key.clone()).or_insert_with(|| {
-            let kept = env.store.filter(|_| area.on_disk()).and_then(|s| s.extension_storage(profile, &key).ok());
-            kept.unwrap_or_default().into_iter().collect()
-        });
+    fn load(&mut self, install_id: &str, area: Area, env: &Env) -> Result<(), String> {
+        let key = area.key(install_id);
+        if !self.storage.contains_key(&key) {
+            let kept = match env.store.filter(|_| area.on_disk()) {
+                Some(store) => store.extension_storage(self.profile, &key).map_err(|e| e.to_string())?,
+                None => Vec::new(),
+            };
+            self.storage.insert(key, kept.into_iter().collect());
+        }
+        Ok(())
     }
 
     fn storage_call(&mut self, sender: &Sender, id: Option<u64>, call: &str, arg: &Value, env: &Env) -> Vec<Out> {
@@ -1226,14 +1262,13 @@ impl Router {
         let parse = |s: &str| serde_json::from_str::<Value>(s).unwrap_or(Value::Null);
         let area = Area::parse(area_name).filter(|a| *a != Area::Session || matches!(sender.from, From::Page(_)));
         let mut changes: Vec<(String, Option<String>)> = Vec::new();
+        let loaded = if area.is_some_and(|a| a != Area::Managed) { Area::KEPT.into_iter().try_for_each(|a| self.load(&install_id, a, env)) } else { Ok(()) };
         let result: Result<Value, String> = match (area, op) {
             (None, _) => Err(format!("{call} is not available here.")),
             (Some(Area::Managed), "get") => Ok(Value::Object(arg.as_object().cloned().unwrap_or_default())),
             (Some(Area::Managed), _) => Err(format!("{call}: this area is read-only.")),
+            (Some(_), _) if loaded.is_err() => Err(format!("{call}: the stored items could not be read.")),
             (Some(area), _) => {
-                for a in Area::KEPT {
-                    self.load(&install_id, a, env);
-                }
                 let total: usize = Area::KEPT.iter().filter_map(|a| self.storage.get(&a.key(&install_id))).flatten().map(|(k, v)| k.len() + v.len()).sum();
                 let items = self.storage.entry(area.key(&install_id)).or_default();
                 match (op, arg) {

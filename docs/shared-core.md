@@ -277,7 +277,9 @@ navigation, activation or closing, only while `Runtime::wants_tab_events` says a
 call only records). Only the install's running pages hear the result, and a tab event never
 starts the background page.
 `tabs.update`, `tabs.remove` and `tabs.reload` come back as `Effect::UpdateTab`, `CloseTab` and
-`ReloadTab`, which a shell carries out for a persistent tab its current space shows and for no other.
+`ReloadTab`, which a shell carries out for a persistent tab its current space shows and for no other: the router
+refuses a tab the shell reports as not `TabInfo::shown`, so the call fails instead of reporting a success that did not
+happen. `CloseTab` of a pinned tab or tile unloads it, as the user's own close does.
 Alarms live only in the router's memory (they end with the app) and fire from the shell's tick: `Runtime::tick`
 wakes the background page (if the install has one) for a due alarm, and the open popup and options pages hear it too, up to one tick (5 s) late and not while the app is suspended,
 and never at Lockdown, where a due alarm waits.

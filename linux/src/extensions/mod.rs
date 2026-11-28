@@ -168,6 +168,7 @@ impl State {
                 title: t.title,
                 active: Some(t.id as u64) == self.active,
                 current_window: Some(t.space_id) == active_space,
+                shown: Some(t.space_id) == active_space,
             })
             .collect()
     }

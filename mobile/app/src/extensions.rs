@@ -168,7 +168,7 @@ impl<D: Platform> Shell<D> {
                 let live = shown.contains(&t.id);
                 let url = Url::parse(&if live { self.tab_url(key) } else { t.url.clone() }).ok();
                 let title = self.pages.get(&key).filter(|_| live).map_or_else(|| t.title.clone(), |p| p.title.clone());
-                TabInfo { id: key.id as u64, url, title, active: self.model.active == Some(key), current_window: live }
+                TabInfo { id: key.id as u64, url, title, active: self.model.active == Some(key), current_window: live, shown: live }
             })
             .collect()
     }

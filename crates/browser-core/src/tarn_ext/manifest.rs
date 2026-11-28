@@ -90,6 +90,8 @@ pub struct Manifest {
     /// Site patterns it lists as optional; nothing in Tarn grants them.
     pub optional_hosts: Vec<String>,
     pub rule_files: Vec<String>,
+    /// The network-rule permission as the manifest names it, which consent and catalog vetting keep.
+    pub dnr: Option<&'static str>,
     pub action: Option<Action>,
     pub options: Option<String>,
     pub background: Option<Background>,
@@ -204,7 +206,8 @@ pub fn parse(manifest: &Value) -> Result<Manifest, String> {
     let version = text("version")?
         .filter(|v| !v.is_empty() && v.len() <= 64 && v.split('.').all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())))
         .ok_or("This extension cannot be installed: \"version\" must be dotted numbers.")?;
-    let (mut storage, mut unlimited_storage, mut tabs, mut active_tab, mut alarms, mut dnr) = (false, false, false, false, false, false);
+    let (mut storage, mut unlimited_storage, mut tabs, mut active_tab, mut alarms) = (false, false, false, false, false);
+    let mut dnr: Option<&'static str> = None;
     let optional_apis = field("optional_permissions").map(|v| strings(v, "optional_permissions")).transpose()?.unwrap_or_default();
     let required = field("permissions").map(|v| strings(v, "permissions")).transpose()?.unwrap_or_default();
     for p in required.iter().chain(&optional_apis) {
@@ -214,7 +217,8 @@ pub fn parse(manifest: &Value) -> Result<Manifest, String> {
             "tabs" => tabs = true,
             "activeTab" => active_tab = true,
             "alarms" => alarms = true,
-            "declarativeNetRequest" | "declarativeNetRequestWithHostAccess" => dnr = true,
+            "declarativeNetRequest" => dnr = Some("declarativeNetRequest"),
+            "declarativeNetRequestWithHostAccess" => dnr = dnr.or(Some("declarativeNetRequestWithHostAccess")),
             other => return refuse(format!("the permission \"{other}\" is not supported")),
         }
     }
@@ -267,7 +271,7 @@ pub fn parse(manifest: &Value) -> Result<Manifest, String> {
     let mut rule_files = Vec::new();
     if let Some(v) = field("declarative_net_request") {
         let dnr_object = object(v, "declarative_net_request", &["rule_resources"])?;
-        if !dnr {
+        if dnr.is_none() {
             return refuse("\"declarative_net_request\" needs the \"declarativeNetRequest\" permission");
         }
         let Some(resources) = dnr_object.get("rule_resources").and_then(Value::as_array) else {
@@ -348,6 +352,7 @@ pub fn parse(manifest: &Value) -> Result<Manifest, String> {
         optional_apis,
         optional_hosts,
         rule_files,
+        dnr,
         action,
         options,
         background,
@@ -378,7 +383,7 @@ impl Manifest {
             (self.tabs, "tabs"),
             (self.active_tab, "activeTab"),
             (self.alarms, "alarms"),
-            (!self.rule_files.is_empty(), "declarativeNetRequest"),
+            (!self.rule_files.is_empty(), self.dnr.unwrap_or("declarativeNetRequest")),
         ];
         let apis = apis.into_iter().filter(|(on, _)| *on).map(|(_, name)| name.to_owned()).collect();
         (apis, self.wanted().iter().map(|p| p.as_str().to_owned()).collect())
@@ -457,6 +462,7 @@ mod tests {
         let parsed = parse(&m).unwrap();
         assert!(parsed.tabs && parsed.unlimited_storage && parsed.active_tab && parsed.storage && parsed.alarms);
         assert_eq!(parsed.rule_files, ["r.json"]);
+        assert!(parsed.consent().0.contains(&"declarativeNetRequestWithHostAccess".to_owned()), "consent keeps the name the manifest used");
         assert_eq!(
             (parsed.optional_apis.as_slice(), parsed.optional_hosts.as_slice()),
             (["tabs".to_owned()].as_slice(), ["https://*/*".to_owned()].as_slice())

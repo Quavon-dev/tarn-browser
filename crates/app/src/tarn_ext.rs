@@ -310,13 +310,16 @@ fn webkit_rules(core: &Rc<AppCore>, profile: Id, lists: &BTreeMap<String, String
 
 /// What the router needs to know now: the profile's tabs.
 fn tab_infos(core: &AppCore, profile: Id, cx: &mut App) -> Vec<TabInfo> {
-    let (mut active, mut current) = (HashSet::new(), HashSet::new());
+    let (mut active, mut current, mut shown) = (HashSet::new(), HashSet::new(), HashSet::new());
     crate::shared::each(cx, |b, window, _| {
         if let Some(key) = b.model.active.filter(|k| !k.private && b.profile_of(*k) == Some(profile)) {
             active.insert(key.id);
         }
-        if crate::shared::window_in_use(window) && b.model.current_space().is_some_and(|s| !s.private && s.space.profile_id == profile) {
-            current.extend(b.model.tabs.iter().map(|t| t.id));
+        if b.model.current_space().is_some_and(|s| !s.private && s.space.profile_id == profile) {
+            shown.extend(b.model.tabs.iter().map(|t| t.id));
+            if crate::shared::window_in_use(window) {
+                current.extend(b.model.tabs.iter().map(|t| t.id));
+            }
         }
     });
     let spaces = core.disk.every_space(profile).unwrap_or_default();
@@ -329,6 +332,7 @@ fn tab_infos(core: &AppCore, profile: Id, cx: &mut App) -> Vec<TabInfo> {
             title: t.title,
             active: active.contains(&t.id),
             current_window: current.contains(&t.id),
+            shown: shown.contains(&t.id),
         })
         .collect()
 }

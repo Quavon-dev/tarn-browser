@@ -228,6 +228,7 @@ impl<P, I: Clone> Runtime<P, I> {
     ) -> Vec<Effect<P>> {
         let profile = row.profile_id;
         let id = row.install_id.clone();
+        self.profile(profile).last = Some(call.policy.clone());
         if let Some(l) = self.profile(profile).loaded.get_mut(&id)
             && l.row.path == row.path
             && l.row.sha256 == row.sha256
@@ -236,7 +237,6 @@ impl<P, I: Clone> Runtime<P, I> {
             l.stored = stored;
             return Vec::new();
         }
-        self.profile(profile).last = Some(call.policy.clone());
         let mut effects = self.unload(profile, &id);
         let p = self.profile(profile);
         p.router.add(&package);
@@ -733,7 +733,7 @@ mod tests {
         let nav = FrameNav { url: &frame, top: &top, main_frame: false };
         assert_eq!(rt.gate(1, &world, &nav, &open, ShieldLevel::Standard, now).run, [0]);
         assert!(rt.gate(1, &world, &nav, &locked, ShieldLevel::Standard, now).run.is_empty());
-        let tabs = [TabInfo { id: 4, url: Some(top.clone()), title: String::new(), active: true, current_window: true }];
+        let tabs = [TabInfo { id: 4, url: Some(top.clone()), title: String::new(), active: true, current_window: true, shown: true }];
         let sender = Sender { install_id: "aa".into(), from: From::Tab { tab: 4, frame: engine::tarn_ext::FrameId(9) }, origin: Some(frame.clone()) };
         let json = r#"{"id":1,"call":"storage.get","args":[null]}"#;
         assert_eq!(rt.handle(1, &sender, json, &Call { tabs: &tabs, store: None, policy: &open, now }).len(), 1);
@@ -767,7 +767,7 @@ mod tests {
         let locked = Policy { level: ShieldLevel::Lockdown, ..policy() };
         assert!(rt.handle(1, &sender, json, &Call { tabs: &[], store: None, policy: &locked, now }).is_empty());
         assert_eq!(rt.handle(1, &sender, json, &Call { tabs: &[], store: None, policy: &policy(), now }).len(), 1);
-        let tab = TabInfo { id: 4, url: Url::parse("https://shop.test/").ok(), title: String::new(), active: true, current_window: true };
+        let tab = TabInfo { id: 4, url: Url::parse("https://shop.test/").ok(), title: String::new(), active: true, current_window: true, shown: true };
         assert!(rt.clicked(1, "aa", &tab, &Call { tabs: &[], store: None, policy: &locked, now }).is_empty());
         assert!(rt.level_changed(1, &policy()).is_empty());
         let mut closed: Vec<&str> = rt.level_changed(1, &locked).into_iter().filter_map(|e| if let Effect::Close(p) = e { Some(p) } else { None }).collect();
@@ -793,7 +793,7 @@ mod tests {
                 .map(|v| v["event"].to_string() + &v["details"]["reason"].to_string())
                 .collect::<Vec<_>>()
         };
-        let tab = TabInfo { id: 4, url: Url::parse("https://shop.test/").ok(), title: String::new(), active: true, current_window: true };
+        let tab = TabInfo { id: 4, url: Url::parse("https://shop.test/").ok(), title: String::new(), active: true, current_window: true, shown: true };
 
         let mut rt = Rt::default();
         let load = rt.insert(r.clone(), package(dir.path(), "aa", true), Vec::new(), None, Reason::Load, &call());
@@ -869,6 +869,27 @@ mod tests {
         assert_eq!(starts(rt.tick(due + std::time::Duration::from_secs(31)).0), 0, "and only once");
     }
 
+    #[test]
+    fn an_insert_of_the_same_files_still_records_the_policy_it_was_given() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut rt = Rt::default();
+        let r = row("aa", dir.path());
+        rt.insert(r.clone(), package(dir.path(), "aa", false), Vec::new(), None, Reason::Load, &call());
+        let now = Instant::now();
+        rt.page_opened(1, "aa", PageKind::Background, "background", now);
+        let page = Sender { install_id: "aa".into(), from: From::Page(PageKind::Background), origin: None };
+        rt.handle(1, &page, r#"{"id":null,"call":"ready","args":[]}"#, &Call { now, ..call() });
+        rt.handle(1, &page, r#"{"id":1,"call":"alarms.create","args":["a",{"delayInMinutes":0.5}]}"#, &Call { now, ..call() });
+        let locked = Policy { level: ShieldLevel::Lockdown, ..policy() };
+        assert!(rt.insert(r, package(dir.path(), "aa", false), Vec::new(), None, Reason::Load, &Call { policy: &locked, ..call() }).is_empty());
+        let due = now + std::time::Duration::from_secs(31);
+        let fired = rt.tick(due).0;
+        assert!(
+            !fired.iter().any(|e| matches!(e, Effect::Post { .. } | Effect::StartBackground { .. })),
+            "no alarm fires under the Lockdown policy the insert carried"
+        );
+    }
+
     fn with_port(dir: &Path, tabs: &[TabInfo]) -> Rt {
         let mut rt = Rt::default();
         let now = Instant::now();
@@ -890,7 +911,7 @@ mod tests {
     }
 
     fn shop_tab() -> TabInfo {
-        TabInfo { id: 4, url: Url::parse("https://www.shop.test/cart").ok(), title: String::new(), active: true, current_window: true }
+        TabInfo { id: 4, url: Url::parse("https://www.shop.test/cart").ok(), title: String::new(), active: true, current_window: true, shown: true }
     }
 
     #[test]

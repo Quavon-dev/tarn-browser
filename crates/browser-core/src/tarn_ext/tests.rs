@@ -215,8 +215,8 @@ fn world(extra: Value) -> World {
     let mut router = Router::new(profile);
     router.add(&package);
     let tabs = vec![
-        TabInfo { id: 1, url: Some(url("https://www.shop.test/cart")), title: "Cart".into(), active: true, current_window: true },
-        TabInfo { id: 2, url: Some(url("https://bank.test/")), title: "Bank".into(), active: false, current_window: true },
+        TabInfo { id: 1, url: Some(url("https://www.shop.test/cart")), title: "Cart".into(), active: true, current_window: true, shown: true },
+        TabInfo { id: 2, url: Some(url("https://bank.test/")), title: "Bank".into(), active: false, current_window: true, shown: true },
     ];
     World { router, tabs, store, _dir: dir, package }
 }
@@ -852,8 +852,8 @@ fn tab_events_show_urls_only_of_granted_tabs() {
     after[1].title = "Login".into();
     after[1].active = true;
     after[0].active = false;
-    after.push(TabInfo { id: 3, url: Some(url("https://www.shop.test/new")), title: "New".into(), active: false, current_window: true });
-    after.push(TabInfo { id: 4, url: Some(url("https://bank.test/new")), title: "Secret".into(), active: false, current_window: true });
+    after.push(TabInfo { id: 3, url: Some(url("https://www.shop.test/new")), title: "New".into(), active: false, current_window: true, shown: true });
+    after.push(TabInfo { id: 4, url: Some(url("https://bank.test/new")), title: "Secret".into(), active: false, current_window: true, shown: true });
     let events: Vec<Value> = posts(&w.router.tabs_changed(&env_of(&after, now)))
         .into_iter()
         .map(|(to, v)| {
@@ -992,13 +992,14 @@ fn alarms_are_clamped_capped_and_wake_the_background() {
     let mut w = world(json!({"permissions": ["storage", "alarms", "declarativeNetRequest"]}));
     let now = Instant::now();
     let call = |w: &mut World, name: &str, args: Value| posts(&w.send(BACKGROUND, json!({"id": 1, "call": name, "args": args}), now))[0].1.clone();
+    let before = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
     assert_eq!(call(&mut w, "alarms.create", json!(["once", {"delayInMinutes": 0.01}])), json!({"id": 1, "result": null}));
     call(&mut w, "alarms.create", json!([{"periodInMinutes": 1}]));
     let once = call(&mut w, "alarms.get", json!(["once"]))["result"].clone();
     assert!(once.get("periodInMinutes").is_none());
-    let (soon, wall) =
-        (once["scheduledTime"].as_u64().unwrap(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64);
-    assert!((29_000..=31_000).contains(&(soon - wall)), "raised to 30 s: {}", soon - wall);
+    let wall = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    let (soon, after) = (once["scheduledTime"].as_u64().unwrap(), wall());
+    assert!(soon >= before + 30_000 && soon <= after + 30_000, "raised to 30 s: {soon} outside {before}..{after} plus 30 s");
     assert_eq!(call(&mut w, "alarms.get", json!([]))["result"]["periodInMinutes"], 1.0);
     for bad in
         [json!(["x", {}]), json!(["x", {"when": 1, "delayInMinutes": 1}]), json!(["x", {"delayInMinutes": -1}]), json!(["x", {"delayInMinutes": "soon"}])]
@@ -1237,4 +1238,106 @@ fn a_second_move_before_a_new_title_keeps_the_original_site_and_the_scheme_count
     w.router.navigated(1, "Plain", Some("http://www.shop.test/plain"));
     w.tabs[0].url = Some(url("https://www.shop.test/plain"));
     assert_eq!(title_of(&mut w, 1, now), "", "an http title does not survive the commit to https");
+}
+
+#[test]
+fn a_port_message_that_meets_a_full_queue_disconnects_its_sender() {
+    let mut w = world(json!({}));
+    let now = Instant::now();
+    assert_eq!(w.send(CONTENT, json!({"id": null, "call": "port.open", "args": [-1, "runtime", "chat"]}), now), [Out::StartBackground(ID.into())]);
+    w.router.page_opened(ID, PageKind::Background, now);
+    for n in 0..MAX_QUEUED - 1 {
+        w.send(CONTENT, json!({"id": null, "call": "runtime.sendMessage", "args": [n]}), now);
+    }
+    let out = posts(&w.send(CONTENT, json!({"id": null, "call": "port.post", "args": [-1, "late"]}), now));
+    let to_content = (Target::Frame { tab: 1, frame: FrameId::MAIN }, disconnect(-1, Some("Too many messages are waiting for the extension's page.")));
+    assert_eq!(out, [to_content], "the sender hears of the dropped message");
+    assert!(w.send(CONTENT, json!({"id": null, "call": "port.post", "args": [-1, "again"]}), now).is_empty(), "the port is gone");
+}
+
+#[test]
+fn a_tab_that_appears_active_raises_on_activated() {
+    let mut w = world(json!({}));
+    let now = Instant::now();
+    ready_background(&mut w, now);
+    let before = w.tabs.clone();
+    w.router.tabs_changed(&env_of(&before, now));
+    let mut after = before.clone();
+    after[0].active = false;
+    after.push(TabInfo { id: 3, url: Some(url("https://www.shop.test/new")), title: "New".into(), active: true, current_window: true, shown: true });
+    let names = |out: Vec<Out>| posts(&out).into_iter().map(|(_, v)| v["event"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+    assert_eq!(names(w.router.tabs_changed(&env_of(&after, now))), ["tabs.onCreated", "tabs.onActivated"]);
+    after.push(TabInfo { id: 4, url: Some(url("https://www.shop.test/bg")), title: "Bg".into(), active: false, current_window: true, shown: true });
+    assert_eq!(names(w.router.tabs_changed(&env_of(&after, now))), ["tabs.onCreated"], "an inactive new tab is not activated");
+}
+
+#[test]
+fn tabs_calls_answer_what_they_did_and_refuse_what_no_window_shows() {
+    let mut w = world(json!({}));
+    let (now, step) = (Instant::now(), std::cell::Cell::new(0));
+    let call = |w: &mut World, name: &str, args: Value| {
+        step.set(step.get() + 1);
+        w.send(BACKGROUND, json!({"id": 1, "call": name, "args": args}), now + Duration::from_secs(11 * step.get()))
+    };
+    let reply = |out: &[Out]| posts(out).last().map(|(_, v)| v.clone()).unwrap();
+    let changed = |out: &[Out]| out.iter().filter(|o| matches!(o, Out::UpdateTab { .. } | Out::ReloadTab(_) | Out::CloseTab(_))).count();
+
+    w.tabs[0].active = false;
+    let out = call(&mut w, "tabs.update", json!([1, {"url": "https://www.shop.test/pay", "active": true}]));
+    assert_eq!(
+        reply(&out)["result"],
+        json!({"id": 1, "active": true, "url": "https://www.shop.test/pay", "title": "Cart"}),
+        "the reply shows the state asked for"
+    );
+    let out = call(&mut w, "tabs.update", json!([1, {"url": "https://example.com/"}]));
+    assert_eq!(reply(&out)["result"]["url"], "https://example.com/");
+
+    for bad in [json!([-1]), json!(["1"]), json!([1.5])] {
+        let out = call(&mut w, "tabs.reload", bad);
+        assert_eq!((changed(&out), reply(&out)["error"].is_string()), (0, true), "an invalid id reloads nothing");
+    }
+    w.tabs[0].active = true;
+    assert_eq!(changed(&call(&mut w, "tabs.reload", json!([{"bypassCache": true}]))), 1, "properties alone mean the active tab");
+
+    let out = call(&mut w, "tabs.remove", json!([[]]));
+    assert_eq!((changed(&out), reply(&out)["error"].is_null()), (0, true));
+    for n in 0..3 {
+        assert_eq!(changed(&call(&mut w, "tabs.reload", json!([1]))), 1, "an empty removal charged nothing: reload {n}");
+    }
+
+    w.tabs[0].shown = false;
+    for (name, args) in [("tabs.update", json!([1, {"active": true}])), ("tabs.reload", json!([1])), ("tabs.remove", json!([1])), ("tabs.reload", json!([]))] {
+        let out = call(&mut w, name, args);
+        assert_eq!(changed(&out), 0, "{name}: a tab no window shows");
+        assert!(reply(&out)["error"].is_string(), "{name} says so");
+    }
+}
+
+#[test]
+fn a_rejected_action_call_leaves_a_tab_inheriting_the_global_state() {
+    let mut w = world(json!({}));
+    let now = Instant::now();
+    let call = |w: &mut World, name: &str, args: Value| posts(&w.send(BACKGROUND, json!({"id": 1, "call": name, "args": args}), now))[0].1.clone();
+    call(&mut w, "action.setBadgeText", json!([{"text": "A"}]));
+    assert!(call(&mut w, "action.setIcon", json!([{"tabId": 1}]))["error"].is_string());
+    call(&mut w, "action.setBadgeText", json!([{"text": "B"}]));
+    assert_eq!(call(&mut w, "action.getBadgeText", json!([{"tabId": 1}]))["result"], "B");
+}
+
+#[test]
+fn due_alarms_wait_for_room_in_the_background_queue() {
+    let mut w = world(json!({"permissions": ["storage", "alarms", "declarativeNetRequest"]}));
+    let now = Instant::now();
+    for n in 0..MAX_ALARMS {
+        w.send(BACKGROUND, json!({"id": null, "call": "alarms.create", "args": [format!("a{n}"), {"delayInMinutes": 0.5}]}), now);
+    }
+    w.router.started(ID, super::router::Reason::Load, now);
+    let (tabs, due) = (w.tabs.clone(), now + Duration::from_secs(30));
+    assert_eq!(w.router.fire_alarms(&env_of(&tabs, due)), [Out::StartBackground(ID.into())]);
+    w.router.page_opened(ID, PageKind::Background, due);
+    let first = posts(&w.send(BACKGROUND, json!({"id": null, "call": "ready", "args": []}), due));
+    assert_eq!(first.len(), MAX_QUEUED, "the startup event and the alarms that fit");
+    assert_eq!(first[0].1["event"], "runtime.onStartup");
+    let rest = posts(&w.router.fire_alarms(&env_of(&tabs, due)));
+    assert_eq!(rest.len(), 1, "the alarm that did not fit fires on the next call");
 }
