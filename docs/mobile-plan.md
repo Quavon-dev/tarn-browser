@@ -546,11 +546,11 @@ the only levels Android sends (the `RUNNING_*`, `MODERATE` and `COMPLETE` levels
 delivered), so on current Android the low-memory flag is the only pressure signal; on API 33 and older
 `RUNNING_CRITICAL` and `COMPLETE` also give `Critical` and `RUNNING_LOW` and `RUNNING_MODERATE` give `Warning`.
 The shell stops the hung-page ping and this poll while the app is not active and starts them again when it is.
-Gaps: neither client hands freed memory back to the system as desktop does once a minute
-(`engine::lifecycle::release_memory`). On iOS in a test process on macOS libmalloc, which iOS shares,
+Android hands freed memory back to the system as desktop does (`engine::lifecycle::release_memory` on the minute
+tick, then bionic `mallopt(M_PURGE)`, API 28 and up, which is the minimum). Gap: iOS does not. In a test process on macOS libmalloc, which iOS shares,
 `malloc_zone_pressure_relief` returned 0 bytes and left the footprint unchanged after 150 MB of blocks were freed
 (plain `free` had already returned them), and the memory warning sleeps the background tabs instead (not measured
-on a device); Android has no allocator call, and `onTrimMemory` feeds the same sweep. Neither client ends a page
+on a device), and `onTrimMemory` feeds the same sweep on Android. Neither client ends a page
 process stuck in a loop after its tab closes or sleeps, as macOS does (`engine::lifecycle::stuck`): the
 OS owns the `WKWebView` and Android WebView processes and gives an app no process id or call to end one.
 A live tab off screen for a minute or two drops the pages WebKit keeps for Back on iOS, as on macOS

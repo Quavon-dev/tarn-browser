@@ -983,18 +983,18 @@ fn tab_rows(b: &Browser, tabs: &[(&Tab, bool)], indent: f32, near: Option<&dyn F
         let (_, panes) = &entries[ix];
         ix == 0
             || ix + 1 == entries.len()
-            || focused.is_some_and(|f| f.abs_diff(ix) <= 1)
+            || focused.is_some_and(|f| f.abs_diff(ix) <= 2)
             || panes.as_ref().is_none_or(|panes| {
                 panes
                     .iter()
                     .any(|&k| b.model.active == Some(k) || b.tab_drag == Some(k) || b.motion.animating(k) || b.rename_input(RenameTarget::Tab(k.id)).is_some())
             })
     };
-    spans(&heights, gap, near, keep)
+    browser_core::sidebar::spans(&heights, gap, near, keep)
         .into_iter()
         .map(|span| match span {
-            Span::Gap(height) => div().h(px(height)).flex_none().into_any_element(),
-            Span::Row(ix) => match &entries[ix] {
+            browser_core::sidebar::Span::Gap(height) => div().h(px(height)).flex_none().into_any_element(),
+            browser_core::sidebar::Span::Row(ix) => match &entries[ix] {
                 (t, None) => leaving_row(b, t),
                 (t, Some(panes)) if panes.len() == 1 => tab_row(b, t, indent, cx),
                 (_, Some(panes)) => div()
@@ -1010,31 +1010,6 @@ fn tab_rows(b: &Browser, tabs: &[(&Tab, bool)], indent: f32, near: Option<&dyn F
 
 /// Before the list's first layout, how far down from the top of the rows they are built.
 const NEAR_FIRST_LAYOUT: f32 = 4000.;
-
-#[derive(Debug, PartialEq)]
-enum Span {
-    Row(usize),
-    Gap(f32),
-}
-
-/// Which of the rows `heights` tall and `gap` apart to build: those that reach into `near`,
-/// measured from the first row's top, and those `keep` asks for. Each run of the others is one
-/// gap as tall as they are together, so the list keeps its height.
-fn spans(heights: &[f32], gap: f32, near: Range<f32>, keep: impl Fn(usize) -> bool) -> Vec<Span> {
-    let mut out = Vec::new();
-    let mut y = 0.;
-    for (ix, &height) in heights.iter().enumerate() {
-        if y + height > near.start && y < near.end || keep(ix) {
-            out.push(Span::Row(ix));
-        } else if let Some(Span::Gap(run)) = out.last_mut() {
-            *run += gap + height;
-        } else {
-            out.push(Span::Gap(height));
-        }
-        y += height + gap;
-    }
-    out
-}
 
 fn pinned(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
     let mut col = div()
@@ -1429,7 +1404,7 @@ fn space_dots(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
 mod tests {
     use std::collections::HashSet;
 
-    use super::{Motion, SIDEBAR_WIDTH, Span, TAB_IN, TAB_OUT, inner_height, mix, spans, tile_grid};
+    use super::{Motion, SIDEBAR_WIDTH, TAB_IN, TAB_OUT, inner_height, mix, tile_grid};
     use crate::browser::TabKey;
     use gpui::{Bounds, Rgba, point, px, size};
     use std::time::{Duration, Instant};
@@ -1494,23 +1469,6 @@ mod tests {
         assert_eq!(tile_grid(SIDEBAR_WIDTH, 9), (4, 53.));
         assert_eq!(tile_grid(420., 9).0, 7, "a wider sidebar fits more in a row");
         assert_eq!(tile_grid(SIDEBAR_WIDTH, 2), (2, 53.), "two tiles share the row and keep their height");
-    }
-
-    #[test]
-    fn rows_away_from_the_view_become_gaps_of_their_height() {
-        let heights = [10., 10., 22., 10., 10., 10.];
-        assert_eq!(spans(&heights, 2., 30.0..40., |_| false), [Span::Gap(22.), Span::Row(2), Span::Gap(34.)], "only the split row reaches in");
-        assert_eq!(
-            spans(&heights, 2., 30.0..40., |ix| ix == 4),
-            [Span::Gap(22.), Span::Row(2), Span::Gap(10.), Span::Row(4), Span::Gap(10.)],
-            "a kept row splits a gap"
-        );
-        assert_eq!(spans(&heights, 2., f32::NEG_INFINITY..f32::INFINITY, |_| false).len(), heights.len());
-        let total = |spans: Vec<Span>| -> f32 {
-            let n = spans.len() as f32;
-            spans.iter().map(|s| if let Span::Gap(h) = s { *h } else { 0. }).sum::<f32>() + (n - 1.) * 2.
-        };
-        assert_eq!(total(spans(&heights, 2., 1000.0..2000., |_| false)), heights.iter().sum::<f32>() + 5. * 2., "a single gap keeps the height");
     }
 
     #[test]

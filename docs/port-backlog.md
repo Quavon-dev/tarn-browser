@@ -25,8 +25,9 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 What it does: with hundreds of loose tabs the sidebar builds only the rows near the visible part of
 the list and stands in spacers of their exact height for the rest, so scrolling stays smooth.
-Shared API: none yet; the rule (rows more than a viewport away become spacers; the first, last,
-active, animating, renamed, dragged and keyboard-focused rows stay built) lives in `crates/app/src/sidebar.rs`.
+Shared API: `browser_core::sidebar::spans`, which turns row heights, the near range and a keep rule into rows
+and spacers; the keep rule (the first, last, active, animating, renamed, dragged and keyboard-focused rows)
+lives in `crates/app/src/sidebar.rs`.
 Reference: `crates/app/src/sidebar.rs`.
 
 - [x] Windows — same code in `crates/app`

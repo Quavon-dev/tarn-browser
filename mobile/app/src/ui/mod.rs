@@ -694,13 +694,19 @@ pub fn App() -> impl IntoElement {
     };
     follow();
     set_interval(Duration::from_secs(60), follow);
+    let (live_before, was_active) = (std::cell::Cell::new(0), std::cell::Cell::new(true));
     set_interval(Duration::from_secs(60), move || {
-        let mut slept = false;
+        let (mut slept, mut live) = (false, 0);
         ui.run_quietly(|s| {
             let now = Instant::now();
             slept = s.sleep_idle_tabs(now, Pressure::Normal);
+            live = s.model.lifecycle.live().count();
             s.drop_back_forward_caches(now)
         });
+        let active = untracked(lifecycle) == nsh_core::platform::Lifecycle::Active;
+        if engine::lifecycle::release_memory(live < live_before.replace(live), was_active.replace(active), active) {
+            crate::platform::release_free();
+        }
         if slept {
             ui.act_on_screen(|_| Vec::new());
         }

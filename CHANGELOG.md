@@ -21,7 +21,8 @@ All notable changes to Tarn are documented in this file. The format is based on
   minutes at most. None of this applies when Sleep after is Never, and pinned tabs, tiles, tabs
   playing media and the tabs on screen stay awake. macOS notices memory pressure as it happens;
   Windows and Linux do so for critical pressure and check for a warning once a minute; iPhone,
-  iPad and Android check every five seconds while Tarn is in front.
+  iPad and Android check every five seconds while Tarn is in front. Android now hands freed memory
+  back to the system once a minute, as desktop does.
 - A blank new tab stops its animation 15 seconds after your last input instead of 60, so an idle
   window uses almost no processor time.
 - On macOS and Windows the sidebar builds only the rows near what you can see, so scrolling and

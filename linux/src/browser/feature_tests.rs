@@ -857,6 +857,27 @@ fn typed_input_keeps_a_tab_above_the_live_tab_limit_and_a_plain_one_sleeps() {
 }
 
 #[test]
+fn a_tab_slept_by_the_live_tab_limit_scrolls_back_to_where_it_was_left() {
+    let (_dir, mut b) = browser();
+    b.set_live_tabs(0);
+    b.apply_tab_choices(false, 1);
+    let first = b.new_tab("https://first.test/").unwrap();
+    visit(&mut b, first, "https://first.test/");
+    let second = b.new_tab("https://second.test/").unwrap();
+    visit(&mut b, second, "https://second.test/");
+    answer_keep(&mut b, first, "https://first.test/", json!({ "edited": false, "x": 0, "y": 480 }));
+    for n in 0..3 {
+        let key = b.new_tab(&format!("https://more{n}.test/")).unwrap();
+        visit(&mut b, key, &format!("https://more{n}.test/"));
+    }
+    assert!(!b.model.lifecycle.live().any(|k| k == first));
+    b.activate(first);
+    b.outbox.clear();
+    b.on_event(first, "finished", &json!({ "url": "https://first.test/", "title": "T" }));
+    assert_eq!(asked(&b, "scrollTo"), [json!({ "x": 0.0, "y": 480.0 })]);
+}
+
+#[test]
 fn a_page_that_does_not_answer_sleeps_after_the_wait_and_lockdown_asks_nothing() {
     use std::time::{Duration, Instant};
     let (_dir, mut b) = browser();

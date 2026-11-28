@@ -43,6 +43,18 @@ pub fn device_state() -> (browser_core::settings::Pressure, bool) {
     (pressure, state & 4 != 0)
 }
 
+pub fn release_free() {
+    #[cfg(target_os = "android")]
+    {
+        const M_PURGE: std::ffi::c_int = -101;
+        unsafe extern "C" {
+            fn mallopt(param: std::ffi::c_int, value: std::ffi::c_int) -> std::ffi::c_int;
+        }
+        // SAFETY: bionic's mallopt(M_PURGE) only returns unused memory to the system (API 28) and may be called from any thread.
+        unsafe { mallopt(M_PURGE, 0) };
+    }
+}
+
 pub fn stop_speaking() {
     crate::host::call_string("stopSpeaking", "");
 }

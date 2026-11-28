@@ -473,6 +473,8 @@ impl Browser {
                 let stored = self.model.tab(shown).map(|t| t.url.clone()).unwrap_or_else(|| tab.url.clone());
                 let url = self.pages.get(&shown).map(|p| p.url.clone()).filter(|u| !u.is_empty()).unwrap_or(stored);
                 self.load(shown, &url);
+            } else if let Some(page) = self.pages.get_mut(&shown) {
+                page.scroll_back = None;
             }
         }
         self.save_window();

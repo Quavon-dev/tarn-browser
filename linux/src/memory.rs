@@ -265,6 +265,8 @@ impl Browser {
         if let Some((_, spare_input)) = self.keeping.remove(&key) {
             self.sleep_keeping(key, keep, spare_input);
         } else if self.model.active != Some(key) && self.model.lifecycle.live().any(|k| k == key) {
+            let page = self.pages.entry(key).or_default();
+            page.scroll_back = (keep.scroll != (0., 0.)).then(|| (page.url.clone(), keep.scroll));
             if keep.edited {
                 self.typed_in.insert(key);
             } else {
