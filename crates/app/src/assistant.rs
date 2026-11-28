@@ -1524,6 +1524,8 @@ fn tab_picker(b: &Browser, cx: &Context<Browser>) -> AnyElement {
             .h(px(26.))
             .rounded(px(Theme::radius_small()))
             .text_size(px(TEXT_SMALL))
+            .relative()
+            .when(choice.awake, |d| d.child(ui::motion::hover_fill_with(Theme::radius_small(), Theme::control(), Theme::pressed())))
             .child(div().flex_1().min_w_0().one_line(choice.title.clone()));
         if !choice.awake {
             return row
@@ -1533,10 +1535,7 @@ fn tab_picker(b: &Browser, cx: &Context<Browser>) -> AnyElement {
                 .into_any_element();
         }
         let key = choice.key;
-        tab_stop(row.relative().child(ui::motion::hover_fill_with(Theme::radius_row(), Theme::control(), Theme::pressed())).cursor_pointer())
-            .tooltip(tooltip(choice.url, None))
-            .on_click(cx.listener(move |b, _, _, cx| b.add_tab(key, cx)))
-            .into_any_element()
+        tab_stop(row.cursor_pointer()).tooltip(tooltip(choice.url, None)).on_click(cx.listener(move |b, _, _, cx| b.add_tab(key, cx))).into_any_element()
     }))
     .into_any_element()
 }

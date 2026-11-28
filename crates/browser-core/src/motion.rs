@@ -1,5 +1,5 @@
 //! Motion shared by every shell: how long a change of state takes, the curves it follows, and
-//! `Tween` and `Presence`, which carry a change on from where it is when the next one arrives.
+//! `Tween`, which carries a change on from where it is when the next one arrives.
 
 use std::time::{Duration, Instant};
 
@@ -10,9 +10,6 @@ pub const HOVER_OUT: Duration = Duration::from_millis(160);
 pub const SLIDE_TO: Duration = Duration::from_millis(200);
 /// Something opening or closing in place: a folder, a group, a panel.
 pub const GROW: Duration = Duration::from_millis(240);
-/// Something arriving or leaving: a tab, a pop-up, a toast.
-pub const ENTER: Duration = Duration::from_millis(170);
-pub const LEAVE: Duration = Duration::from_millis(120);
 
 /// A critically damped spring, rescaled so it ends exactly at 1.
 pub fn spring(t: f32) -> f32 {
@@ -77,50 +74,6 @@ impl Tween {
     }
 }
 
-/// Which items are arriving, shown or leaving: an item that goes stays drawn while it leaves, and
-/// one that comes back while leaving turns round from where it was.
-#[derive(Clone, Debug, Default)]
-pub struct Presence<K> {
-    items: Vec<(K, Tween)>,
-}
-
-impl<K: PartialEq + Clone> Presence<K> {
-    /// Notes the items present now. New ones enter from 0 unless `first` (the first look, which
-    /// shows what is already there at once); gone ones leave towards 0. Zero durations jump.
-    pub fn update(&mut self, present: &[K], enter: Duration, leave: Duration, now: Instant) {
-        let first = self.items.is_empty();
-        self.items.retain(|(_, t)| !(t.target() == 0. && t.settled(now)));
-        for (key, tween) in &mut self.items {
-            if present.contains(key) {
-                tween.retarget(1., enter, now);
-            } else {
-                tween.retarget(0., leave, now);
-            }
-        }
-        for key in present {
-            if !self.items.iter().any(|(k, _)| k == key) {
-                let mut tween = Tween::at(if first { 1. } else { 0. }, now);
-                tween.retarget(1., enter, now);
-                self.items.push((key.clone(), tween));
-            }
-        }
-    }
-
-    /// How far `key` is shown, 0 to 1; `None` once it has left.
-    pub fn shown(&self, key: &K, now: Instant) -> Option<f32> {
-        self.items.iter().find(|(k, _)| k == key).map(|(_, t)| t.value(now))
-    }
-
-    /// The items still leaving, with how far each is still shown.
-    pub fn leaving(&self, now: Instant) -> impl Iterator<Item = (&K, f32)> {
-        self.items.iter().filter(move |(_, t)| t.target() == 0. && !t.settled(now)).map(move |(k, t)| (k, t.value(now)))
-    }
-
-    pub fn settled(&self, now: Instant) -> bool {
-        self.items.iter().all(|(_, t)| t.settled(now))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -132,6 +85,8 @@ mod tests {
         assert_eq!((spring(0.), spring(1.), bounce(0.), bounce(1.)), (0., 1., 0., 1.));
         let samples: Vec<f32> = (0..=20).map(|i| spring(i as f32 / 20.)).collect();
         assert!(samples.windows(2).all(|w| w[0] <= w[1]));
+        assert!(spring(0.5) > 0.9, "settles early like an ease-out");
+        assert!((bounce(0.97) - 1.).abs() < 0.01, "settled by the end");
         let peak = (0..=100).map(|i| bounce(i as f32 / 100.)).fold(0., f32::max);
         assert!((1.03..1.12).contains(&peak), "{peak}");
     }
@@ -171,34 +126,5 @@ mod tests {
         assert_eq!(t.value(t0 + MS(10)), 1.);
         t.retarget(0., Duration::ZERO, t0 + MS(10));
         assert!(t.settled(t0 + MS(10)) && t.value(t0 + MS(10)) == 0.);
-    }
-
-    #[test]
-    fn a_key_readded_while_leaving_turns_round_instead_of_popping() {
-        let t0 = Instant::now();
-        let mut p = Presence::default();
-        p.update(&["a", "b"], MS(100), MS(100), t0);
-        assert_eq!(p.shown(&"a", t0), Some(1.), "what is there at first shows at once");
-        p.update(&["a"], MS(100), MS(100), t0);
-        let mid = t0 + MS(30);
-        let leaving = p.shown(&"b", mid).unwrap();
-        assert!(leaving < 1. && leaving > 0.);
-        assert_eq!(p.leaving(mid).map(|(k, _)| *k).collect::<Vec<_>>(), ["b"]);
-        p.update(&["a", "b"], MS(100), MS(100), mid);
-        assert!((p.shown(&"b", mid).unwrap() - leaving).abs() < 1e-6);
-        assert_eq!(p.shown(&"b", mid + MS(100)), Some(1.));
-    }
-
-    #[test]
-    fn presence_drops_a_key_once_it_has_left_and_new_keys_enter() {
-        let t0 = Instant::now();
-        let mut p = Presence::default();
-        p.update(&[1], MS(100), MS(50), t0);
-        p.update(&[1, 2], MS(100), MS(50), t0);
-        assert_eq!(p.shown(&2, t0), Some(0.));
-        p.update(&[2], MS(100), MS(50), t0 + MS(100));
-        p.update(&[2], MS(100), MS(50), t0 + MS(200));
-        assert_eq!(p.shown(&1, t0 + MS(200)), None);
-        assert!(p.settled(t0 + MS(200)));
     }
 }

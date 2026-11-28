@@ -31,7 +31,7 @@ use it, so every client already draws a custom colour).
 Reference: `crates/app/src/spaces.rs` (`SpaceCard::color`, `CUSTOM`, `Field::Custom`).
 
 - [x] Windows — same code in `crates/app`
-- [ ] Linux — the space card in `linux/src/ui/profiles.rs` needs the swatch and a hex field
+- [ ] Linux — the space cards in `linux/src/ui/library.rs` (`swatches`, `new_space_panel`, `space_panel`) need the swatch and a hex field
 - [ ] iOS, Android — the space sheet in `mobile/app/src/ui/sheets.rs` needs the swatch and a hex field
 
 ### Toolbar in the sidebar and auto-hide on tablets (2026-11-28)

@@ -20,12 +20,15 @@ const GAP: f32 = 8.;
 pub fn render(b: &mut Browser, cx: &mut Context<Browser>) -> AnyElement {
     let strip = browser_core::sidebar::strip(&b.model);
     let pinned: Vec<AnyElement> = strip.pinned.iter().filter_map(|k| chip(b, *k, true, cx)).collect();
-    let mut tabs: Vec<AnyElement> = strip.tabs.iter().filter_map(|k| chip(b, *k, false, cx)).collect();
-    // A closed tab keeps its place while it folds shut, after the open tab that came before it.
+    // Open tabs take the odd slots; a closed tab folds shut in the even slot after the open tab
+    // that came before it, so several closing at once each keep their place.
+    let mut tabs: Vec<(usize, AnyElement)> = strip.tabs.iter().enumerate().filter_map(|(ix, k)| Some((2 * ix + 1, chip(b, *k, false, cx)?))).collect();
     for t in b.strip_leaving() {
         let after = strip.tabs.iter().rposition(|k| b.model.tab(*k).is_some_and(|o| o.group_id == t.group_id && o.position < t.position));
-        tabs.insert(after.map_or(0, |ix| (ix + 1).min(tabs.len())), leaving_chip(b, t));
+        tabs.push((after.map_or(0, |ix| 2 * ix + 2), leaving_chip(b, t)));
     }
+    tabs.sort_by_key(|(slot, _)| *slot);
+    let tabs = tabs.into_iter().map(|(_, tab)| tab);
     div()
         .id("tab-strip")
         .flex_none()

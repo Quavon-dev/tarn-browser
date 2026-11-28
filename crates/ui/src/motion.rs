@@ -3,7 +3,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-pub use browser_core::motion::{ENTER, GROW, HOVER_IN, HOVER_OUT, LEAVE, Presence, SLIDE_TO, Tween, bounce, spring};
+pub use browser_core::motion::{GROW, HOVER_IN, HOVER_OUT, SLIDE_TO, Tween, bounce, spring};
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Bounds, DispatchPhase, Element, ElementId, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId,
     IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Rgba, Styled, Window, div, px,
@@ -313,7 +313,8 @@ impl Element for HoverFill {
         // A row that moved under a resting pointer counts as hovered without a move event.
         if hitbox.is_hovered(window) != hovered.get() {
             hovered.set(!hovered.get());
-            window.refresh();
+            // `refresh` does nothing while painting; the next frame picks the change up.
+            window.request_animation_frame();
         }
         let hit = hitbox.clone();
         window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, _| {

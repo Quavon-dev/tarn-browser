@@ -68,7 +68,7 @@ impl SettingsWindow {
                 tab_stop(row(ix == 0).id(l.as_str()))
                     .cursor_pointer()
                     .relative()
-                    .child(hover_fill(Theme::radius_row()))
+                    .child(hover_fill(0.))
                     .child(radio(l == level))
                     .child(text_block(shield_badge(l), level_description(l)))
                     .on_click(cx.listener(move |this, _, window, cx| {

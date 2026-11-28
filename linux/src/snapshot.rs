@@ -195,6 +195,8 @@ pub struct Snapshot {
     /// Groups and folders as cards.
     pub cards: bool,
     pub small_tiles: bool,
+    /// A space without a tab or folder, whose sidebar shows a hint in place of the rule and Tidy.
+    pub empty: bool,
     /// Sleeping tabs greyed out with a moon.
     pub dim: bool,
     pub chats: Option<Vec<browser_core::sidebar::ChatRow>>,
@@ -588,6 +590,7 @@ pub fn snapshot_with(b: &Browser, web_shown: bool, heavy: &HashSet<TabKey>) -> S
         chrome: b.sidebar_chrome(),
         cards: b.pref(browser_core::prefs::SIDEBAR_CARDS),
         small_tiles: b.pref(browser_core::prefs::SMALL_TILES),
+        empty: browser_core::sidebar::space_empty(&b.model),
         dim: b.pref(browser_core::prefs::DIM_SLEEPING),
         chats: b.sidebar_chats(),
         avatar: b.model.current_space().and_then(|s| {

@@ -290,6 +290,11 @@ impl Browser {
     }
 
     fn space_ready(&self, profiles: &[Profile], cx: &App) -> Option<(SpaceDraft, String, Option<String>)> {
+        // A custom colour that is not yet a hex value keeps the card open rather than saving no colour.
+        let card = self.space_card()?;
+        if card.color == Some(CUSTOM) && custom_color(card.custom.read(cx).text()).is_none() {
+            return None;
+        }
         let draft = self.card_draft(cx)?;
         let (name, profile_name) = draft.ready(&self.model.spaces, profiles)?;
         Some((draft, name, profile_name))
@@ -522,7 +527,7 @@ pub(crate) fn parts(b: &Browser, editor: &ProfileEditor, card: &SpaceCard, windo
                 .child(div().pt_1().child(caption("Profile Name")))
                 .child(input(editor.name.focus_handle(cx).is_focused(window)).child(editor.name.clone()))
                 .child(div().pt_1().child(caption("Profile Color")))
-                .child(color_row("new-profile-color", Some(editor.color), false, ring(Field::ProfileColor), cx, |e, ix| e.color = ix.unwrap_or(e.color)));
+                .child(color_row("new-profile-color", Some(editor.color), false, ring(Field::ProfileColor), cx, |e, ix| e.color = ix.unwrap_or(e.color), None));
         }
         body = body.child(div().pt_1().child(caption("Space Name")));
     } else {
@@ -532,10 +537,13 @@ pub(crate) fn parts(b: &Browser, editor: &ProfileEditor, card: &SpaceCard, windo
     if !card.private {
         let chosen = card.color == Some(CUSTOM);
         let typed = custom_color(card.custom.read(cx).text());
-        let custom = swatch("space-color-custom", typed.as_deref().and_then(Theme::profile_color).filter(|_| chosen).unwrap_or(Theme::raised()), chosen, 26.)
+        let fill = typed.as_deref().and_then(Theme::profile_color).filter(|_| chosen);
+        let custom = swatch("space-color-custom", fill.unwrap_or(Theme::raised()), chosen, 26.)
             .tooltip(tooltip("Custom Colour", None))
-            .when(!chosen || typed.is_none(), |d| d.child(icon(Icon::Plus, 14., Theme::muted())))
-            .when(chosen && typed.is_some(), |d| d.child(icon(Icon::Check, 14., gpui::white().into())))
+            .map(|d| match fill {
+                Some(fill) => d.child(icon(Icon::Check, 14., Theme::on_fill(fill))),
+                None => d.child(icon(Icon::Plus, 14., Theme::muted())),
+            })
             .on_click(cx.listener(|b, _, window, cx| {
                 let Some(card) = b.profile_editor.as_mut().and_then(|e| e.space.as_mut()) else { return };
                 card.color = Some(CUSTOM);
@@ -543,12 +551,13 @@ pub(crate) fn parts(b: &Browser, editor: &ProfileEditor, card: &SpaceCard, windo
                 window.focus(&focus);
                 cx.notify();
             }));
-        let row = color_row("space-color", card.color.filter(|c| *c != CUSTOM), true, ring(Field::Color), cx, |e, ix| {
+        let pick = |e: &mut ProfileEditor, ix| {
             if let Some(card) = &mut e.space {
                 card.color = ix;
             }
-        });
-        body = body.child(div().pt_1().child(caption("Color"))).child(row.gap_2p5().child(custom));
+        };
+        let row = color_row("space-color", card.color, true, ring(Field::Color), cx, pick, Some(custom.into_any_element()));
+        body = body.child(div().pt_1().child(caption("Color"))).child(row);
         if chosen {
             let focused = card.custom.focus_handle(cx).is_focused(window);
             body = body.child(

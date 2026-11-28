@@ -113,7 +113,8 @@ pub const SHAKE: Duration = browser_core::palette::SHAKE;
 /// hover and press fills, a selection, a tint, a turning chevron. Reduce Motion keeps them instant.
 pub trait Smooth: Styled + Sized {
     fn smooth(self) -> Self {
-        if reduced() { self } else { self.transition().duration(ms(browser_core::motion::HOVER_OUT)).ease_out() }
+        // Reactive, so turning Reduce Motion on stills elements built before it.
+        self.transition().duration(|| if reduced() { 0. } else { ms(browser_core::motion::HOVER_OUT) }).ease_out()
     }
 }
 

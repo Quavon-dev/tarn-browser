@@ -1031,7 +1031,7 @@ fn new_tab_row(ui: Ui) -> View {
 fn sidebar(ui: Ui, card: bool) -> View {
     let chrome = computed(move || ui.snap.with(|s| s.chrome));
     let header = dynamic(move || if chrome.get() { chrome::header(ui).into_element() } else { view().h(px(4.)).into_element() });
-    let empty = move || ui.snap.with(|s| s.tiles.is_empty() && s.rows.is_empty());
+    let empty = move || ui.snap.with(|s| s.empty);
     let list = view()
         .flex_col()
         .gap(px(2.))

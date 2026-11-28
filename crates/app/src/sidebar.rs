@@ -854,7 +854,10 @@ fn tiles(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
                 .justify_center()
                 .relative()
                 .rounded(px(radius))
-                .bg(Theme::raised())
+                // The raised fill gives way to the selected one, so an active tile looks as it always did.
+                .child(transition("tile-rest", (!active) as u8 as f32, SLIDE_TO, div().absolute().inset_0().rounded(px(radius)).bg(Theme::raised()), |d, t| {
+                    d.opacity(t)
+                }))
                 .child(state_fill(active, Theme::selected(), radius))
                 .border_1()
                 .border_color(match (active, b.in_split(key), b.splits.contains(key)) {
@@ -1336,7 +1339,7 @@ fn ephemeral(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
                 .on_click(cx.listener(|b, _, window, cx| b.new_tab_page(window, cx))),
         )
         .when(browser_core::sidebar::space_empty(&b.model), |d| {
-            d.child(div().pl(px(36.)).pr_2().text_size(px(TEXT_SMALL)).text_color(Theme::faint()).child("Tabs you open here stay in this space."))
+            d.child(div().pl(px(36.)).pr_2().text_size(px(TEXT_SMALL)).text_color(Theme::faint()).child(browser_core::sidebar::EMPTY_SPACE_HINT))
         })
         .map(|d| {
             let groups = b.model.groups.iter().enumerate().map(|(ix, g)| group_card(b, ix, g, cx)).collect::<Vec<_>>();

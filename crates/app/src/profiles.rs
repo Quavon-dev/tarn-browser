@@ -402,6 +402,7 @@ pub(crate) fn color_row(
     ring: bool,
     cx: &mut Context<Browser>,
     pick: fn(&mut ProfileEditor, Option<usize>),
+    extra: Option<gpui::AnyElement>,
 ) -> Div {
     let none = none.then(|| {
         let glyph = if selected.is_none() { Icon::Check } else { Icon::Close };
@@ -413,10 +414,10 @@ pub(crate) fn color_row(
     let colors = PROFILE_COLORS.iter().enumerate().map(|(ix, (_, c))| {
         let on = selected == Some(ix);
         swatch((id, ix), rgb(*c), on, 26.)
-            .when(on, |d| d.child(icon(Icon::Check, 14., gpui::white().into())))
+            .when(on, |d| d.child(icon(Icon::Check, 14., Theme::on_fill(rgb(*c)))))
             .on_click(cx.listener(move |b, _, _, cx| b.update_editor(cx, |e| pick(e, Some(ix)))))
     });
-    div().flex().ml(px(-4.)).child(focus_ring(div().flex(), ring).child(div().flex().gap_2p5().children(none).children(colors)))
+    div().flex().ml(px(-4.)).child(focus_ring(div().flex(), ring).child(div().flex().gap_2p5().children(none).children(colors).children(extra)))
 }
 
 fn details(b: &Browser, editor: &ProfileEditor, window: &Window, cx: &mut Context<Browser>) -> Div {
@@ -437,7 +438,7 @@ fn details(b: &Browser, editor: &ProfileEditor, window: &Window, cx: &mut Contex
             d.when_some(message, |d, message| d.child(div().text_size(px(TEXT_SMALL)).text_color(Theme::warning()).child(message)))
         })
         .child(div().pt_2().child(caption("Color")))
-        .child(color_row("profile-color", Some(editor.color), false, ring(1), cx, |e, ix| e.color = ix.unwrap_or(e.color)))
+        .child(color_row("profile-color", Some(editor.color), false, ring(1), cx, |e, ix| e.color = ix.unwrap_or(e.color), None))
         .when(!candidates.is_empty(), |d| {
             d.child(
                 div()
