@@ -783,7 +783,8 @@ define_class!(
             let (main, url) = unsafe { (action.targetFrame().is_none_or(|f| f.isMainFrame()), action.request().URL().and_then(|u| u.absoluteString())) };
             // SAFETY: main-thread read of a loaded context.
             let host = self.ivars().popout.borrow().as_ref().and_then(|p| unsafe { p.context.baseURL() }.host());
-            let allow = !main || url.zip(host).is_some_and(|(url, host)| own_page(&url.to_string(), &host.to_string()));
+            let framed = !main && self.ivars().popout.borrow().as_ref().is_some_and(|p| trusted(&p.context));
+            let allow = framed || url.zip(host).is_some_and(|(url, host)| own_page(&url.to_string(), &host.to_string()));
             handler.call((if allow { WKNavigationActionPolicy::Allow } else { WKNavigationActionPolicy::Cancel },));
         }
     }
@@ -1093,9 +1094,15 @@ fn open_popout(
     let own = url.absoluteString().zip(base.host()).is_some_and(|(url, host)| own_page(&url.to_string(), &host.to_string()));
     let open =
         POPOUTS.with_borrow(|list| list.iter().filter(|w| w.ivars().popout.borrow().as_ref().is_some_and(|p| std::ptr::eq(&*p.context, context))).count());
-    if !own || open >= MAX_POPOUTS || !(trusted(context) || is_options(context, url) && (clicked || popup_shown(context))) {
+    let app = trusted(context);
+    let allowed = app
+        || is_options(context, url)
+            && (clicked || popup_shown(context))
+            && OPTIONS_OPENED.with(|recent| crate::delegates::within_burst(recent, crate::delegates::POPUP_BURST));
+    if !own || open >= MAX_POPOUTS || !allowed {
         return None;
     }
+    let frame = if app { frame } else { NSRect::new(NSPoint::new(f64::NAN, f64::NAN), NSSize::new(0.0, 0.0)) };
     let length = |value: f64, fallback: f64| if value.is_finite() && value > 0.0 { value.clamp(POPOUT_MIN_SIDE, POPOUT_MAX_SIDE) } else { fallback };
     let rect = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(length(frame.size.width, POPOUT_SIZE.0), length(frame.size.height, POPOUT_SIZE.1)));
     // SAFETY: main-thread creation and configuration of fresh AppKit and WebKit objects. The panel is
@@ -1227,6 +1234,7 @@ thread_local! {
     static CLICKED: RefCell<Option<(Retained<WKWebExtensionContext>, std::time::Instant)>> = const { RefCell::new(None) };
     static DECISIONS: RefCell<Option<DecisionHandler>> = const { RefCell::new(None) };
     static OPEN_TAB: RefCell<Option<OpenTabHandler>> = const { RefCell::new(None) };
+    static OPTIONS_OPENED: RefCell<std::collections::VecDeque<std::time::Instant>> = const { RefCell::new(std::collections::VecDeque::new()) };
     static TABS_OPENED: RefCell<std::collections::VecDeque<std::time::Instant>> = const { RefCell::new(std::collections::VecDeque::new()) };
 }
 
