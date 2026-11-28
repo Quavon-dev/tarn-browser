@@ -39,6 +39,8 @@ pub struct Shown {
     target: Vec<(TabKey, split::Share)>,
     /// Where the panes were when they last started to move, and when.
     moving: Option<(Vec<(TabKey, split::Share)>, Instant)>,
+    /// Panes new to the screen and when they came; a move that changes course keeps them coming.
+    arrivals: Vec<(TabKey, Instant)>,
     /// A divider was dragged: the panes follow the pointer instead of moving after it.
     pub(crate) resized: bool,
 }
@@ -64,13 +66,27 @@ impl Shown {
         }
     }
 
-    fn came(&self) -> f32 {
-        self.moving.as_ref().map_or(1., |(_, at)| at.elapsed().as_secs_f32() / SLIDE.as_secs_f32())
+    /// How far `key`'s page has faded in: late in its pane's growth, so it does not reflow in sight through every width.
+    fn shown(&self, key: TabKey) -> f32 {
+        self.arrivals.iter().find(|(k, _)| *k == key).map_or(1., |(_, at)| phase(at.elapsed().as_secs_f32() / SLIDE.as_secs_f32(), 0.6, 1.))
     }
 
-    /// Whether `key`'s page fades in as its pane grows onto the screen.
-    fn arriving(&self, key: TabKey) -> bool {
-        self.moving.as_ref().is_some_and(|(from, _)| !from.iter().any(|(k, _)| *k == key))
+    /// Moves the panes towards `target` from where they are drawn, unless `still` or the eye
+    /// could not follow; a pane new to the screen keeps coming in when the move changes course.
+    fn retarget(&mut self, target: Vec<(TabKey, split::Share)>, still: bool, now: Instant) {
+        if target == self.target {
+            return;
+        }
+        let from = self.shares();
+        let follow = !still && split::follows(&from, &target);
+        self.arrivals.retain(|(k, at)| follow && now - *at < SLIDE && target.iter().any(|(t, _)| t == k));
+        if follow {
+            let new: Vec<TabKey> =
+                target.iter().map(|(k, _)| *k).filter(|k| !from.iter().any(|(f, _)| f == k) && !self.arrivals.iter().any(|(a, _)| a == k)).collect();
+            self.arrivals.extend(new.into_iter().map(|k| (k, now)));
+        }
+        self.moving = follow.then_some((from, now));
+        self.target = target;
     }
 
     pub(crate) fn pane_rect(&self, key: TabKey) -> Option<split::Rect> {
@@ -292,12 +308,8 @@ impl Browser {
         self.split_shown.panes = shown;
         let target = if self.overlay_open() { Vec::new() } else { split::on_screen(self.shown_split(), self.model.active) };
         let resized = std::mem::take(&mut self.split_shown.resized);
-        if target != self.split_shown.target {
-            let from = self.split_shown.shares();
-            let follow = !resized && !self.pref(Pref::ReduceMotion) && split::follows(&from, &target);
-            self.split_shown.moving = follow.then(|| (from, Instant::now()));
-            self.split_shown.target = target;
-        }
+        let still = resized || self.pref(Pref::ReduceMotion);
+        self.split_shown.retarget(target, still, Instant::now());
         if !self.split_shown.moving() {
             self.split_shown.moving = None;
         }
@@ -449,8 +461,7 @@ fn pane(b: &Browser, splits: &Rc<split::Splits<TabKey>>, ix: usize, key: TabKey,
     let splits = splits.clone();
     let slide = share.and_then(|share| b.sidebar_slide().map(|(shown, full)| (shown, full * share)));
     let held = b.sidebar_held.clone();
-    // A new pane's page shows once the pane has nearly grown, so it does not reflow in sight through every width.
-    let alpha = if b.split_shown.arriving(key) { phase(b.split_shown.came(), 0.6, 1.) } else { 1. };
+    let alpha = b.split_shown.shown(key);
     let page = canvas(
         move |bounds, window, _| {
             let (x, y) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
@@ -508,4 +519,26 @@ fn pane(b: &Browser, splits: &Rc<split::Splits<TabKey>>, ix: usize, key: TabKey,
         .on_drop(cx.listener(move |b, dragged: &DraggedTab, window, cx| b.drop_on_pane(key, dragged.key, window, cx)))
         .child(header)
         .child(body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pane_still_coming_in_keeps_coming_when_the_move_changes_course() {
+        let (a, b, c) = (TabKey { private: false, id: 1 }, TabKey { private: false, id: 2 }, TabKey { private: false, id: 3 });
+        let (left, right) = ((0., 0., 0.5, 1.), (0.5, 0., 0.5, 1.));
+        let mut shown = Shown::default();
+        let start = Instant::now();
+        shown.retarget(vec![(a, split::WHOLE)], false, start);
+        shown.retarget(vec![(a, left), (b, right)], false, start);
+        assert_eq!(shown.arrivals, [(b, start)], "the new pane comes in");
+        shown.retarget(vec![(b, left), (a, right)], false, start + SLIDE / 4);
+        assert_eq!(shown.arrivals, [(b, start)], "a swap mid-way keeps it coming from when it started");
+        shown.retarget(vec![(c, split::WHOLE)], false, start + SLIDE / 2);
+        assert!(shown.arrivals.is_empty() && shown.moving.is_none(), "a switch to another tab is no move");
+        shown.retarget(vec![(c, left), (a, right)], true, start + SLIDE);
+        assert!(shown.arrivals.is_empty() && shown.moving.is_none(), "a still change moves nothing in");
+    }
 }

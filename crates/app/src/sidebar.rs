@@ -909,6 +909,8 @@ fn tab_row(b: &Browser, t: &Tab, indent: f32, cx: &mut Context<Browser>) -> AnyE
     let drifted = drift.is_some();
     let renaming = b.rename_input(RenameTarget::Tab(t.id)).is_some();
     let entering = b.motion.entering.iter().any(|(id, _)| *id == t.id);
+    // The row's fade in sets its opacity too, so the drag's dimming is applied through it.
+    let lit = if b.tab_drag == Some(key) { 0.45 } else { 1. };
     let engine = b.tab_web_engine(key);
     let burner = b.model.burner_shown();
     let edge = |color| div().absolute().left_0().top(px(9.)).bottom(px(9.)).w(px(3.)).rounded_full().bg(color);
@@ -943,7 +945,7 @@ fn tab_row(b: &Browser, t: &Tab, indent: f32, cx: &mut Context<Browser>) -> AnyE
         // The other tabs of a split carry the edge too: in the accent for the split on screen.
         .when(!active && b.splits.contains(key), |d| d.child(edge(if b.in_split(key) { Theme::accent() } else { Theme::faint() })))
         .when(!active, |d| d.relative().child(hover_fill(Theme::radius_row())))
-        .when(b.tab_drag == Some(key), |d| d.opacity(0.45))
+        .opacity(lit)
         .when(closable && b.motion.rested.is_some() && b.motion.hovered.is_none(), |d| {
             let this = cx.entity().downgrade();
             d.child(
@@ -1115,11 +1117,11 @@ fn tab_row(b: &Browser, t: &Tab, indent: f32, cx: &mut Context<Browser>) -> AnyE
             }
         }));
     if !entering {
-        return animate(row, ("tab-in", t.id as u64), FADE, b.pref(Pref::ReduceMotion), |el, p| el.opacity(p));
+        return animate(row, ("tab-in", t.id as u64), FADE, b.pref(Pref::ReduceMotion), move |el, p| el.opacity(p * lit));
     }
-    animate_linear(row, ("tab-in", t.id as u64), TAB_IN, b.pref(Pref::ReduceMotion), |el, p| {
+    animate_linear(row, ("tab-in", t.id as u64), TAB_IN, b.pref(Pref::ReduceMotion), move |el, p| {
         let (open, sweep) = (spring(phase(p, 0., 0.6)), phase(p, 0.15, 1.));
-        el.h(px(Theme::tab_row() * open)).opacity(spring(sweep)).left(px(-SWEEP * (1. - bounce(sweep))))
+        el.h(px(Theme::tab_row() * open)).opacity(spring(sweep) * lit).left(px(-SWEEP * (1. - bounce(sweep))))
     })
 }
 

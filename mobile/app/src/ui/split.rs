@@ -107,10 +107,10 @@ pub(super) fn swipe_to_page(ui: Ui, key: TabKey, held_still: impl Fn() -> bool +
     })
     .on_responder_release({
         let swiping = swiping.clone();
-        move |_: &ResponderEvent| {
+        move |e: &ResponderEvent| {
             swiping.set(false);
-            if let Some(before) = ui.page_drop.get_untracked() {
-                ui.page_drop.set(None);
+            ui.page_drop.set(None);
+            if let Some(before) = side(e) {
                 ui.act_on_screen(|s| {
                     s.drop_beside(key, before);
                     Vec::new()
