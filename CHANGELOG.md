@@ -16,8 +16,9 @@ All notable changes to Tarn are documented in this file. The format is based on
   and `storage.managed`, `runtime.onInstalled`, `runtime.onStartup` and
   `runtime.getPlatformInfo`, and long-lived connections through `runtime.connect`,
   `runtime.onConnect` and `tabs.connect`, and read tabs with `tabs.get`, `tabs.getCurrent` and the
-  `tabs.onCreated`, `onUpdated`, `onActivated` and `onRemoved` events (macOS, Windows, Linux, iOS,
-  Android).
+  `tabs.onCreated`, `onUpdated`, `onActivated` and `onRemoved` events, and change tabs with
+  `tabs.update`, `tabs.remove` and `tabs.reload`, only on tabs they may see (macOS, Windows, Linux,
+  iOS, Android).
 
 ### Changed
 

@@ -98,6 +98,9 @@ pub enum Effect<P> {
     StartBackground { profile: Id, install_id: String },
     Close(P),
     OpenTab { profile: Id, url: Url, active: bool },
+    UpdateTab { profile: Id, tab: u64, url: Option<Url>, active: bool },
+    CloseTab { profile: Id, tab: u64 },
+    ReloadTab { profile: Id, tab: u64 },
     ActionChanged(Id),
 }
 
@@ -383,6 +386,9 @@ impl<P, I: Clone> Runtime<P, I> {
                 Out::StartBackground(install_id) => Some(Effect::StartBackground { profile, install_id }),
                 Out::StopBackground(install_id) => self.profiles.get_mut(&profile)?.pages.remove(&(install_id, PageKind::Background)).map(Effect::Close),
                 Out::OpenTab { url, active } => Some(Effect::OpenTab { profile, url, active }),
+                Out::UpdateTab { tab, url, active } => Some(Effect::UpdateTab { profile, tab, url, active }),
+                Out::CloseTab(tab) => Some(Effect::CloseTab { profile, tab }),
+                Out::ReloadTab(tab) => Some(Effect::ReloadTab { profile, tab }),
                 Out::ActionChanged(_) => Some(Effect::ActionChanged(profile)),
             })
             .collect()

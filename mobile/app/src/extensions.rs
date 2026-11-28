@@ -246,6 +246,29 @@ impl<D: Platform> Shell<D> {
                         }
                     }
                 }
+                runtime::Effect::UpdateTab { profile, tab, url, active } => {
+                    let key = TabKey { private: false, id: tab as Id };
+                    if self.extension_profile() == Some(profile) && self.model.tab(key).is_some() {
+                        if let Some(url) = url {
+                            self.load_in(key, url.as_str(), None);
+                        }
+                        if active {
+                            self.activate(key);
+                        }
+                    }
+                }
+                runtime::Effect::CloseTab { profile, tab } => {
+                    let key = TabKey { private: false, id: tab as Id };
+                    if self.extension_profile() == Some(profile) && self.model.tab(key).is_some() {
+                        self.close_or_unload(key);
+                    }
+                }
+                runtime::Effect::ReloadTab { profile, tab } => {
+                    let key = TabKey { private: false, id: tab as Id };
+                    if self.extension_profile() == Some(profile) && self.model.tab(key).is_some() {
+                        effects.push(Effect::Command(key, "reload", Value::Null));
+                    }
+                }
                 runtime::Effect::Close(_) | runtime::Effect::ActionChanged(_) => {}
             }
         }

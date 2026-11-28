@@ -21,6 +21,12 @@ impl Browser {
         (!key.private).then(|| self.model.profile_of(&self.core, key)).flatten()
     }
 
+    /// The persistent tab `tab` of `profile` if this window's space shows it.
+    fn own_tab(&self, profile: Id, tab: u64) -> Option<TabKey> {
+        let key = TabKey { private: false, id: tab as Id };
+        (self.model.tab(key).is_some() && self.ext_profile(key) == Some(profile)).then_some(key)
+    }
+
     pub(super) fn on_extension_message(&mut self, key: TabKey, data: &Value) {
         let (Some(profile), Some(world), Some(json)) = (self.ext_profile(key), data["world"].as_str(), data["json"].as_str()) else { return };
         extensions::message(profile, key.id as u64, world, json);
@@ -98,6 +104,23 @@ impl Browser {
                 }
                 true
             }
+            Note::UpdateTab { profile, tab, url, active } => self.own_tab(*profile, *tab).is_some_and(|key| {
+                if let Some(url) = url {
+                    self.load(key, url.as_str());
+                }
+                if *active {
+                    self.activate(key);
+                }
+                true
+            }),
+            Note::CloseTab { profile, tab } => self.own_tab(*profile, *tab).is_some_and(|key| {
+                self.close_tab(key);
+                true
+            }),
+            Note::ReloadTab { profile, tab } => self.own_tab(*profile, *tab).is_some_and(|key| {
+                self.outbox.push((key, "reload", Value::Null));
+                true
+            }),
             Note::Changed | Note::PageClosed(_) => false,
         }
     }

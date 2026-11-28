@@ -26,6 +26,9 @@ use crate::webview::ext::{self as view, Event, PageSpec};
 pub enum Note {
     Ask { profile: Id, tab: u64, install: String, host: String },
     OpenTab { profile: Id, url: Url, active: bool },
+    UpdateTab { profile: Id, tab: u64, url: Option<Url>, active: bool },
+    CloseTab { profile: Id, tab: u64 },
+    ReloadTab { profile: Id, tab: u64 },
     Changed,
     PageClosed(u64),
 }
@@ -225,6 +228,9 @@ fn carry_out(effects: Effects) {
                 with(|rt| note(rt, Note::PageClosed(id)));
             }
             Effect::OpenTab { profile, url, active } => with(|rt| note(rt, Note::OpenTab { profile, url, active })),
+            Effect::UpdateTab { profile, tab, url, active } => with(|rt| note(rt, Note::UpdateTab { profile, tab, url, active })),
+            Effect::CloseTab { profile, tab } => with(|rt| note(rt, Note::CloseTab { profile, tab })),
+            Effect::ReloadTab { profile, tab } => with(|rt| note(rt, Note::ReloadTab { profile, tab })),
             Effect::ActionChanged(_) => with(|rt| note(rt, Note::Changed)),
         }
     }

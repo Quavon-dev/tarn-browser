@@ -495,21 +495,28 @@ impl Browser {
     }
 
     pub fn navigate(&mut self, url: &Url, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(key) = self.model.active {
-            self.link_loads.remove(&key);
-            let page = self.pages.entry(key).or_default();
-            page.retry = Some(url.clone());
-            page.loads += 1;
+        match self.model.active {
+            Some(key) => self.navigate_tab(key, url, window, cx),
+            None => self.new_tab(url, window, cx),
         }
-        match (self.active_view(), self.model.active) {
-            (Some(view), Some(key)) if view.is_chromium() && self.level_for(url.as_str()) == ShieldLevel::Lockdown => self.rebuild_view(key, url, cx),
-            (Some(view), _) => view.load(url),
-            (None, Some(key)) => {
+    }
+
+    /// Loads `url` in tab `key`; only the tab in front comes to the front when it had no view.
+    pub(crate) fn navigate_tab(&mut self, key: TabKey, url: &Url, window: &mut Window, cx: &mut Context<Self>) {
+        self.link_loads.remove(&key);
+        let page = self.pages.entry(key).or_default();
+        page.retry = Some(url.clone());
+        page.loads += 1;
+        match self.views.get(&key).cloned() {
+            Some(view) if view.is_chromium() && self.level_for(url.as_str()) == ShieldLevel::Lockdown => self.rebuild_view(key, url, cx),
+            Some(view) => view.load(url),
+            None => {
                 self.store(key.private).update_tab_page(key.id, url.as_str(), "").ok();
                 self.reload_space();
-                self.activate(key, window, cx);
+                if self.model.active == Some(key) {
+                    self.activate(key, window, cx);
+                }
             }
-            (None, None) => self.new_tab(url, window, cx),
         }
     }
 

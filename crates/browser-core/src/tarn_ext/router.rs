@@ -18,6 +18,7 @@ pub const QUOTA_BYTES: usize = 5 << 20;
 pub const MAX_KEY_BYTES: usize = 1024;
 pub const IDLE: Duration = Duration::from_secs(30);
 pub const MAX_OPENED: usize = 3;
+pub const MAX_CLOSED: usize = 16;
 pub const OPENED_WINDOW: Duration = Duration::from_secs(10);
 pub const MAX_BADGE_CHARS: usize = 4;
 pub const MAX_QUEUED: usize = 64;
@@ -103,6 +104,9 @@ pub enum Out {
     StartBackground(String),
     StopBackground(String),
     OpenTab { url: Url, active: bool },
+    UpdateTab { tab: TabId, url: Option<Url>, active: bool },
+    CloseTab(TabId),
+    ReloadTab(TabId),
     ActionChanged(String),
 }
 
@@ -446,12 +450,24 @@ impl Router {
             "tabs.get" if page => self.tab(&sender.install_id, &arg(0), env),
             "tabs.getCurrent" if page => Ok(Value::Null),
             "tabs.create" if page => {
-                let (result, mut out) = match self.create(&sender.install_id, &arg(0), env.now) {
-                    Ok((url, active)) => (Ok(json!({"url": url.as_str(), "active": active})), vec![Out::OpenTab { url, active }]),
-                    Err(e) => (Err(e), Vec::new()),
+                let done = self.create(&sender.install_id, &arg(0), env.now);
+                return self.finish(sender, id, done);
+            }
+            "tabs.update" if page => {
+                let done = if arg(0).is_object() {
+                    self.update_tab(&sender.install_id, &Value::Null, &arg(0), env)
+                } else {
+                    self.update_tab(&sender.install_id, &arg(0), &arg(1), env)
                 };
-                out.extend(id.map(|id| self.reply(sender, id, result)));
-                return out;
+                return self.finish(sender, id, done);
+            }
+            "tabs.reload" if page => {
+                let done = self.reload_tab(&sender.install_id, &arg(0), env);
+                return self.finish(sender, id, done);
+            }
+            "tabs.remove" if page => {
+                let done = self.close_tabs(&sender.install_id, &arg(0), env);
+                return self.finish(sender, id, done);
             }
             "action.setBadgeText" | "action.setBadgeBackgroundColor" | "action.setTitle" if page => self.set_action(&sender.install_id, call, &arg(0), env),
             c if c.starts_with("storage.") && storage_allowed => return self.storage_call(sender, id, c, &arg(0), env),
@@ -867,23 +883,88 @@ impl Router {
         Ok(Value::Array(tabs))
     }
 
-    /// Web pages only, through `nav_policy`, never a private-network address (S10), at most
-    /// `MAX_OPENED` per `OPENED_WINDOW` per install.
-    fn create(&mut self, install_id: &str, props: &Value, now: Instant) -> Result<(Url, bool), String> {
-        let url = props.get("url").and_then(Value::as_str).and_then(|u| Url::parse(u).ok()).ok_or("tabs.create: \"url\" must be an absolute web address.")?;
-        if !engine::tarn_ext::opens_as_tab(&url) {
-            return Err("tabs.create: this address cannot be opened.".to_owned());
+    /// A call's reply, after the effects it asked for.
+    fn finish(&self, sender: &Sender, id: Option<u64>, done: Result<(Value, Vec<Out>), String>) -> Vec<Out> {
+        let (result, mut out) = match done {
+            Ok((value, out)) => (Ok(value), out),
+            Err(e) => (Err(e), Vec::new()),
+        };
+        out.extend(id.map(|id| self.reply(sender, id, result)));
+        out
+    }
+
+    /// The tab `id` names (the active tab of the current window for `null`), if the install may
+    /// see it and its host is not at Lockdown: the tabs it may change.
+    fn find_tab<'e>(&self, install_id: &str, id: &Value, env: &Env<'e>) -> Result<&'e TabInfo, String> {
+        let wanted = id.as_u64();
+        let found = match id {
+            Value::Null => env.tabs.iter().find(|t| t.active && t.current_window),
+            _ => env.tabs.iter().find(|t| Some(t.id) == wanted),
+        };
+        let may = |t: &&TabInfo| self.visible(install_id, t, env) && !t.url.as_ref().is_some_and(|u| (env.locked)(u));
+        found.filter(may).ok_or_else(|| wanted.map_or_else(|| "No active tab can be changed.".to_owned(), |id| format!("No tab with id: {id}.")))
+    }
+
+    fn update_tab(&mut self, install_id: &str, tab: &Value, props: &Value, env: &Env) -> Result<(Value, Vec<Out>), String> {
+        let tab = self.find_tab(install_id, tab, env)?;
+        let url = match &props["url"] {
+            Value::Null => None,
+            url => Some(self.checked_url(install_id, "tabs.update", url, env.now)?),
+        };
+        let active = props["active"].as_bool() == Some(true);
+        let out = (url.is_some() || active).then_some(Out::UpdateTab { tab: tab.id, url, active });
+        Ok((self.tab_json(install_id, tab, env), out.into_iter().collect()))
+    }
+
+    fn reload_tab(&mut self, install_id: &str, tab: &Value, env: &Env) -> Result<(Value, Vec<Out>), String> {
+        let tab = self.find_tab(install_id, if tab.is_u64() { tab } else { &Value::Null }, env)?;
+        self.may_navigate(install_id, "tabs.reload", env.now)?;
+        Ok((Value::Null, vec![Out::ReloadTab(tab.id)]))
+    }
+
+    /// All of the tabs or none: every id must be a tab the install may change.
+    fn close_tabs(&self, install_id: &str, ids: &Value, env: &Env) -> Result<(Value, Vec<Out>), String> {
+        let ids = match ids {
+            Value::Array(list) => list.as_slice(),
+            one => std::slice::from_ref(one),
+        };
+        if ids.len() > MAX_CLOSED || ids.iter().any(|id| !id.is_u64()) {
+            return Err(format!("tabs.remove: \"tabIds\" must be at most {MAX_CLOSED} tab ids."));
         }
+        let mut tabs: Vec<TabId> = ids.iter().map(|id| self.find_tab(install_id, id, env).map(|t| t.id)).collect::<Result<_, _>>()?;
+        tabs.sort_unstable();
+        tabs.dedup();
+        Ok((Value::Null, tabs.into_iter().map(Out::CloseTab).collect()))
+    }
+
+    fn create(&mut self, install_id: &str, props: &Value, now: Instant) -> Result<(Value, Vec<Out>), String> {
+        let url = self.checked_url(install_id, "tabs.create", &props["url"], now)?;
+        let active = props["active"].as_bool().unwrap_or(true);
+        Ok((json!({"url": url.as_str(), "active": active}), vec![Out::OpenTab { url, active }]))
+    }
+
+    /// Web pages only, through `nav_policy`, never a private-network address (S10); it counts
+    /// toward `MAX_OPENED` like every navigation an extension starts.
+    fn checked_url(&mut self, install_id: &str, call: &str, url: &Value, now: Instant) -> Result<Url, String> {
+        let url = url.as_str().and_then(|u| Url::parse(u).ok()).ok_or_else(|| format!("{call}: \"url\" must be an absolute web address."))?;
+        if !engine::tarn_ext::opens_as_tab(&url) {
+            return Err(format!("{call}: this address cannot be opened."));
+        }
+        self.may_navigate(install_id, call, now)?;
+        Ok(url)
+    }
+
+    /// At most `MAX_OPENED` tabs opened, navigated or reloaded per `OPENED_WINDOW` per install.
+    fn may_navigate(&mut self, install_id: &str, call: &str, now: Instant) -> Result<(), String> {
         let opened = self.opened.entry(install_id.to_owned()).or_default();
         while opened.front().is_some_and(|t| now.duration_since(*t) >= OPENED_WINDOW) {
             opened.pop_front();
         }
         if opened.len() >= MAX_OPENED {
-            return Err("tabs.create: too many tabs opened.".to_owned());
+            return Err(format!("{call}: too many tabs opened or navigated."));
         }
         opened.push_back(now);
-        let active = props.get("active").and_then(Value::as_bool).unwrap_or(true);
-        Ok((url, active))
+        Ok(())
     }
 
     fn set_action(&mut self, install_id: &str, call: &str, details: &Value, env: &Env) -> Result<Value, String> {

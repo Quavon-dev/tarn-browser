@@ -885,3 +885,48 @@ fn tabs_get_answers_one_tab_as_tabs_query_shows_it() {
     let current = posts(&w.send(BACKGROUND, json!({"id": 3, "call": "tabs.getCurrent", "args": []}), now));
     assert_eq!(current[0].1, json!({"id": 3, "result": null}));
 }
+
+#[test]
+fn tabs_update_remove_and_reload_change_only_tabs_the_install_may_see() {
+    let mut w = world(json!({}));
+    let now = Instant::now();
+    let call = |w: &mut World, name: &str, args: Value| w.send(BACKGROUND, json!({"id": 1, "call": name, "args": args}), now);
+    let changed = |out: &[Out]| out.iter().filter(|o| matches!(o, Out::UpdateTab { .. } | Out::ReloadTab(_) | Out::CloseTab(_))).count();
+    let error = |out: &[Out]| posts(out).last().and_then(|(_, v)| v["error"].as_str().map(str::to_owned));
+
+    let out = call(&mut w, "tabs.update", json!([1, {"url": "https://example.com/", "active": true}]));
+    assert!(out.contains(&Out::UpdateTab { tab: 1, url: Some(url("https://example.com/")), active: true }));
+    let out = call(&mut w, "tabs.update", json!([{"active": true}]));
+    assert!(out.contains(&Out::UpdateTab { tab: 1, url: None, active: true }), "no id means the active tab of the current window");
+    assert_eq!(changed(&call(&mut w, "tabs.update", json!([1, {"active": false}]))), 0, "nothing to carry out");
+
+    for (name, args) in [("tabs.update", json!([2, {"url": "https://example.com/"}])), ("tabs.reload", json!([2])), ("tabs.remove", json!([2]))] {
+        let out = call(&mut w, name, args);
+        assert_eq!((changed(&out), error(&out).as_deref()), (0, Some("No tab with id: 2.")), "{name}: a tab the install may not see");
+    }
+    assert_eq!(changed(&call(&mut w, "tabs.remove", json!([[1, 2]]))), 0, "all of the tabs or none");
+    assert_eq!(changed(&call(&mut w, "tabs.remove", json!(["1"]))), 0, "tabIds are numbers");
+    let out = call(&mut w, "tabs.remove", json!([[1, 1]]));
+    assert_eq!(out[0], Out::CloseTab(1));
+    assert_eq!(changed(&out), 1);
+    assert_eq!(changed(&call(&mut w, "tabs.remove", json!([(0..17).collect::<Vec<_>>()]))), 0, "at most MAX_CLOSED tabs");
+
+    for bad in ["http://192.168.1.1/", "file:///etc/passwd", "javascript:alert(1)", "popup.html"] {
+        assert_eq!(changed(&call(&mut w, "tabs.update", json!([1, {"url": bad}]))), 0, "{bad}");
+    }
+    assert_eq!(changed(&call(&mut w, "tabs.reload", json!([1]))), 1);
+    assert_eq!(changed(&call(&mut w, "tabs.reload", json!([]))), 1, "the active tab");
+    let out = call(&mut w, "tabs.reload", json!([1]));
+    assert_eq!((changed(&out), error(&out).as_deref()), (0, Some("tabs.reload: too many tabs opened or navigated.")), "reloads share the navigation rate");
+    assert_eq!(changed(&w.send(CONTENT, json!({"id": 1, "call": "tabs.remove", "args": [1]}), now)), 0, "pages only");
+    assert_eq!(changed(&call(&mut w, "tabs.update", json!([1, {"url": "https://example.com/"}]))), 0, "update shares the rate too");
+    let later = now + Duration::from_secs(10);
+    let out = w.send(BACKGROUND, json!({"id": 1, "call": "tabs.update", "args": [1, {"url": "https://example.com/"}]}), later);
+    assert_eq!(changed(&out), 1);
+
+    let tabs = w.tabs.clone();
+    let locked = Env { locked: &|_| true, tabs: &tabs, access: &granted, store: None, now: later + Duration::from_secs(20) };
+    let sender = Sender { install_id: ID.into(), from: BACKGROUND, origin: None };
+    let out = w.router.handle(&sender, &json!({"id": 1, "call": "tabs.remove", "args": [1]}).to_string(), &locked);
+    assert_eq!(changed(&out), 0, "a Lockdown host is never changed");
+}

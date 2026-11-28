@@ -346,3 +346,25 @@ fn private_tabs_raise_no_events() {
     s.shell.new_tab(Some("https://shop.test/secret"));
     assert!(background_events(&s.shell.extensions_tick(now)).is_empty());
 }
+
+#[test]
+fn an_extension_changes_only_tabs_of_the_profile_on_screen() {
+    let mut s = setup();
+    let now = Instant::now();
+    let first = s.tab;
+    let second = s.shell.new_tab(Some("https://shop.test/two")).unwrap();
+    let update = |profile, tab: TabKey, url: Option<&str>| runtime::Effect::UpdateTab {
+        profile,
+        tab: tab.id as u64,
+        url: url.map(|u| Url::parse(u).unwrap()),
+        active: true,
+    };
+    s.shell.carry(vec![update(s.profile + 1, first, None)], now);
+    assert_eq!(s.shell.model.active, Some(second), "not another profile's tab");
+    s.shell.carry(vec![update(s.profile, first, Some("https://shop.test/three"))], now);
+    assert_eq!((s.shell.model.active, s.shell.pages[&first].url.as_str()), (Some(first), "https://shop.test/three"));
+    let reload = s.shell.carry(vec![runtime::Effect::ReloadTab { profile: s.profile, tab: first.id as u64 }], now);
+    assert_eq!(reload, vec![Effect::Command(first, "reload", Value::Null)]);
+    s.shell.carry(vec![runtime::Effect::CloseTab { profile: s.profile, tab: second.id as u64 }], now);
+    assert!(s.shell.model.tab(second).is_none());
+}

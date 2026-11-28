@@ -148,6 +148,9 @@
             get: api('tabs.get'),
             getCurrent: api('tabs.getCurrent'),
             create: api('tabs.create'),
+            update: api('tabs.update'),
+            remove: api('tabs.remove'),
+            reload: api('tabs.reload'),
             sendMessage: api('tabs.sendMessage'),
             connect: (tab, info) => openPort('tabs', (info || {}).name, tab, info && info.frameId),
         };

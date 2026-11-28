@@ -71,6 +71,8 @@ receive({ event: 'tabs.onUpdated', args: [3, { title: 'T' }, { id: 3 }] });
 receive({ event: 'tabs.onActivated', args: [{ tabId: 3 }] });
 receive({ event: 'tabs.onRemoved', args: [3, { isWindowClosing: false }] });
 check(run('tabLog.join()') === 'created3,updated3T3,activated3,removed3false', 'tab events fire with their arguments');
+run('chrome.tabs.update(3, { active: true }); chrome.tabs.reload(3); chrome.tabs.remove([3])');
+check(posted.slice(-3).map(p => p.call).join() === 'tabs.update,tabs.reload,tabs.remove', 'tabs write calls post');
 run('chrome.tabs.get(3)');
 check(last().call === 'tabs.get' && last().args[0] === 3, 'tabs.get posts');
 

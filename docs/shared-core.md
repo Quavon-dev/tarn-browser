@@ -269,6 +269,8 @@ tabs (`Call::tabs`) to `Runtime::tabs_changed` on its tick and where it already 
 navigation, activation or closing, and the router diffs it against the previous list (the first
 call only records). Only the install's running pages hear the result, and a tab event never
 starts the background page.
+`tabs.update`, `tabs.remove` and `tabs.reload` come back as `Effect::UpdateTab`, `CloseTab` and
+`ReloadTab`, which a shell carries out for a persistent tab its current space shows and for no other.
 
 ## 2. Where new logic goes
 

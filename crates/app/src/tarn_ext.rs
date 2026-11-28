@@ -484,9 +484,35 @@ fn run(core: &Rc<AppCore>, effects: Effects, cx: &mut App) {
                     crate::extensions::open_tab(&seed, &url, active, cx);
                 }
             }
+            Effect::UpdateTab { tab, url, active, .. } => in_tab_window(cx, tab, |b, key, window, cx| {
+                if let Some(url) = url {
+                    b.navigate_tab(key, &url, window, cx);
+                }
+                if active {
+                    b.activate(key, window, cx);
+                }
+            }),
+            Effect::CloseTab { tab, .. } => in_tab_window(cx, tab, |b, key, window, cx| b.close_tab(key, window, cx)),
+            Effect::ReloadTab { tab, .. } => in_tab_window(cx, tab, |b, key, _, _| {
+                b.reload_view(key, false);
+            }),
             Effect::ActionChanged(_) => cx.refresh_windows(),
         }
     }
+}
+
+/// Runs `f` in the first window whose current space shows the persistent tab `tab`; a private
+/// space never does.
+fn in_tab_window(cx: &mut App, tab: u64, f: impl FnOnce(&mut Browser, TabKey, &mut gpui::Window, &mut gpui::Context<Browser>)) {
+    let key = TabKey { private: false, id: tab as Id };
+    let mut f = Some(f);
+    crate::shared::each(cx, |b, window, cx| {
+        if b.model.tab(key).is_some()
+            && let Some(f) = f.take()
+        {
+            f(b, key, window, cx);
+        }
+    });
 }
 
 fn any_host(cx: &mut App) -> Option<Host> {
