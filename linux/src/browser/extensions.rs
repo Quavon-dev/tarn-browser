@@ -56,7 +56,8 @@ impl Browser {
     }
 
     pub(super) fn ext_activated(&self, key: TabKey) {
-        extensions::activated((!key.private).then_some(key.id as u64));
+        let space = self.model.current_space().filter(|s| !s.private).map(|s| s.space.id);
+        extensions::activated(self.window.id, (!key.private).then_some(key.id as u64), space);
     }
 
     /// Whether this window shows a persistent space of `profile`.

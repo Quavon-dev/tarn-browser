@@ -1331,6 +1331,7 @@ impl Browser {
         self.burn_agent();
         self.model.release_confined(&self.core);
         self.core.disk.delete_window(self.window.id).ok();
+        crate::extensions::window_closed(self.window.id);
     }
 
     /// Deletes everything of an agent window's profile and releases its website data, as `burn`.

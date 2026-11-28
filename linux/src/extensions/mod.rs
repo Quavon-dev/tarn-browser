@@ -56,6 +56,7 @@ struct State {
     rt: Runtime,
     uuids: HashMap<Id, String>,
     active: Option<u64>,
+    shown: HashMap<Id, Id>,
     notes: Option<UnboundedSender<Note>>,
     #[cfg(test)]
     sent: Vec<Note>,
@@ -168,7 +169,7 @@ impl State {
                 title: t.title,
                 active: Some(t.id as u64) == self.active,
                 current_window: Some(t.space_id) == active_space,
-                shown: Some(t.space_id) == active_space,
+                shown: self.shown.values().any(|space| *space == t.space_id),
             })
             .collect()
     }
@@ -386,11 +387,20 @@ pub fn message(profile: Id, tab: u64, world: &str, json: &str) {
     carry_out(with(|rt| rt.call(profile, |rt, call| rt.handle(profile, &sender, json, call))));
 }
 
-pub fn activated(tab: Option<u64>) {
+/// A window activated `tab` while showing `space`; `None` for both in a private space or burner tab.
+pub fn activated(window: Id, tab: Option<u64>, space: Option<Id>) {
     carry_out(with(|rt| {
         rt.active = tab;
+        match space {
+            Some(space) => rt.shown.insert(window, space),
+            None => rt.shown.remove(&window),
+        };
         rt.tabs_changed()
     }));
+}
+
+pub fn window_closed(window: Id) {
+    with(|rt| rt.shown.remove(&window));
 }
 
 pub fn tab_closed(tab: u64) {

@@ -331,3 +331,20 @@ fn the_options_page_has_a_spec_and_closes_like_the_popup() {
     carry_out(vec![Effect::OpenOptions { profile: f.profile, install_id: INSTALL.into() }]);
     assert_eq!(sent(), [Note::OpenOptions { profile: f.profile, install: INSTALL.into() }]);
 }
+
+#[test]
+fn every_window_reports_the_space_it_shows() {
+    let f = fixture("official:fixture");
+    let first = f.core.disk.tabs(f.core.disk.spaces(f.profile).unwrap()[0].id).unwrap()[0].space_id;
+    let other = f.core.disk.create_space(f.profile, "Other", "").unwrap().id;
+    let tab = f.core.disk.create_tab(other, store::TabKind::Ephemeral, None, "http://127.0.0.1/other", "Other").unwrap().id as u64;
+    let shown = |tab| with(|rt| rt.tabs(f.profile).into_iter().find(|t| t.id == tab).map(|t| t.shown));
+    activated(1, Some(f.tab), Some(first));
+    assert_eq!((shown(f.tab), shown(tab)), (Some(true), Some(false)));
+    activated(2, Some(tab), Some(other));
+    assert_eq!((shown(f.tab), shown(tab)), (Some(true), Some(true)), "a second window's space counts too");
+    activated(1, None, None);
+    assert_eq!((shown(f.tab), shown(tab)), (Some(false), Some(true)), "a private space shows no persistent tab");
+    window_closed(2);
+    assert_eq!(shown(tab), Some(false));
+}
