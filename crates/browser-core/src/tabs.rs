@@ -517,6 +517,8 @@ impl Model {
 
     /// A new unpinned tab placed by `insert_index`; a link's tab joins its opener's group.
     pub fn open_tab<D: WebsiteData>(&mut self, core: &Core<D>, url: &str, web_engine: Option<WebEngine>, opened: Opened) -> Option<TabKey> {
+        // Before the new row, whose id SQLite may take from a closed unread tab.
+        self.unread.retain(|k| core.store(k.private).tab(k.id).is_ok());
         let space = self.current_space()?;
         let (private, store) = (space.private, core.store(space.private));
         let tab = store.create_tab(space.space.id, TabKind::Ephemeral, None, url, "").ok()?;
@@ -531,7 +533,6 @@ impl Model {
         store.move_tab_to(tab.id, TabKind::Ephemeral, None, self.insert_index(opened), group.map(Some)).ok();
         let tabs = &self.tabs;
         self.openers.retain(|k, _| tabs.iter().any(|t| t.id == k.id && private == k.private));
-        self.unread.retain(|k| core.store(k.private).tab(k.id).is_ok());
         if let Opened::Link(opener) = opened {
             self.openers.insert(key, opener);
         }

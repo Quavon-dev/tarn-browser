@@ -813,7 +813,7 @@ fn pinned_block(bar: Bar, block: Vec<Row>) -> View {
                 .justify_center()
                 .child(text("Drag tabs here").text_size(px(TEXT_SMALL)).text_color(Theme::faint))
         };
-        return view()
+        let card = view()
             .my(px(2.))
             .p(px(INNER_PAD))
             .rounded(px(Theme::radius_tile()))
@@ -822,6 +822,8 @@ fn pinned_block(bar: Bar, block: Vec<Row>) -> View {
             .border_color(Theme::hairline)
             .child(list)
             .child(when(move || empty() && bar.pointer.get(), hint));
+        // Registered after its header, so the whole card, "Drag tabs here" included, takes the drop.
+        return spot(bar, Spot::Folder(id), card);
     }
     view()
         .relative()

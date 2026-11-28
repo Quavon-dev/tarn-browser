@@ -144,8 +144,9 @@ fn new_chat(ui: Ui) {
 }
 
 fn open_chat(ui: Ui, id: Id) {
-    ui.chat.restore(assistant::Host(ui), id);
-    assistant::open(ui, false);
+    if ui.chat.restore(assistant::Host(ui), id) {
+        assistant::open(ui, false);
+    }
     // Redraws the list, which marks the chat now open.
     act(ui, |_| {});
 }
