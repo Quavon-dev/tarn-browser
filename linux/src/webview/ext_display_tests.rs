@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use super::*;
 use crate::extensions::Note;
-use crate::extensions::tests::{Fixture, fixture};
+use crate::extensions::tests::{Fixture, fixture, fixture_with};
 use store::Id;
 
 const PAGE: &str = "<!doctype html><html><body><div id=\"marker\">m</div><script src=\"/blocked.js\"></script><script src=\"/ok.js\"></script></body></html>";
@@ -296,6 +296,66 @@ fn nothing_runs_in_a_private_or_lockdown_view_or_before_a_grant_in_a_view() {
     let overridden = tab_view(&f, &uuid, level);
     load(&overridden, &s.url, &["finished", "failed"]);
     empty(&overridden, "a host set to Lockdown");
+}
+
+#[test]
+#[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
+fn an_unmodified_extension_connects_a_port_and_fires_an_alarm() {
+    settled(an_unmodified_extension_connects_a_port_and_fires_an_alarm_in_a_view);
+}
+
+fn an_unmodified_extension_connects_a_port_and_fires_an_alarm_in_a_view() {
+    let f = fixture_with("file", |dir| {
+        let manifest_path = dir.join("manifest.json");
+        let mut manifest: JsonValue = serde_json::from_slice(&std::fs::read(&manifest_path).unwrap()).unwrap();
+        manifest.as_object_mut().unwrap().remove("browser_specific_settings");
+        manifest["permissions"] = json!(["storage", "alarms", "declarativeNetRequest"]);
+        std::fs::write(&manifest_path, manifest.to_string()).unwrap();
+        std::fs::write(
+            dir.join("background.js"),
+            "chrome.runtime.onConnect.addListener(p => p.onMessage.addListener(m => { chrome.alarms.create('soon', { delayInMinutes: 0.5 }); p.postMessage({ echo: m.hi }); }));\n\
+             chrome.alarms.onAlarm.addListener(a => chrome.action.setBadgeText({ text: a.name }));",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("content.js"),
+            "const p = chrome.runtime.connect({ name: 'p' });\n\
+             p.onMessage.addListener(m => { document.documentElement.dataset.tarnPort = m.echo; });\n\
+             p.postMessage({ hi: 'port' });\n\
+             chrome.storage.sync.set({ s: 1 }).then(() => chrome.storage.sync.get('s')).then(v => { document.documentElement.dataset.tarnSync = v.s; });",
+        )
+        .unwrap();
+    });
+    bridge();
+    grant(&f, "127.0.0.1", true, true);
+    let state = persistent_view(&f);
+    spin_until(|| false, 3);
+    let web = open(&state, &server().url);
+    let wait = |name: &str, want: &str, secs: u64| {
+        spin_until(
+            || {
+                crate::extensions::tick();
+                forward(&state, &f);
+                data(&web, name) == want
+            },
+            secs,
+        )
+    };
+    assert!(wait("tarnPort", "port", 40), "a port from the content script reaches the background and answers: {}", data(&web, "tarnPort"));
+    assert!(wait("tarnSync", "1", 20), "storage.sync answers the content script: {}", data(&web, "tarnSync"));
+    let badge = || crate::extensions::buttons(f.profile, Some(f.tab)).first().map(|b| b.state.badge_text.clone());
+    assert!(
+        spin_until(
+            || {
+                crate::extensions::tick();
+                forward(&state, &f);
+                badge().as_deref() == Some("soon")
+            },
+            60
+        ),
+        "the alarm fires and wakes the background page: {:?}",
+        badge()
+    );
 }
 
 #[test]

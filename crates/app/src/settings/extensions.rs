@@ -10,7 +10,7 @@ impl SettingsWindow {
         }
         let mut page = div();
         if cfg!(windows) {
-            page = page.child(note("Windows runs Tarn extensions only; Safari and Chrome extensions need their own engine and are not available here."));
+            page = page.child(note("Windows runs Chrome Manifest V3 extensions that stay within the subset Tarn supports; an extension that asks for more is refused when you add it, and Safari extensions are not available here."));
         }
         page = self.extension_notices(page, &s, cx);
         if let Some(sheet) = s.store_sheet {

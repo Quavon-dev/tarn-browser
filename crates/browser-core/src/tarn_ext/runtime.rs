@@ -132,6 +132,7 @@ impl<P, I> Default for Runtime<P, I> {
 pub fn load_rows(
     rows: Vec<InstalledExtension>,
     dir: impl Fn(&InstalledExtension) -> PathBuf,
+    classic_available: bool,
     seed: &str,
     locales: &[String],
 ) -> Vec<(InstalledExtension, Result<Package, LoadError>)> {
@@ -139,7 +140,7 @@ pub fn load_rows(
         .filter(|r| r.enabled)
         .filter_map(|row| {
             let dir = dir(&row);
-            super::is_tarn_dir(&dir).then(|| {
+            super::uses_tarn_runtime(&dir, classic_available).then(|| {
                 let loaded = super::load(&dir, Some(&row.sha256), &row.install_id, seed, locales);
                 (row, loaded)
             })
@@ -818,7 +819,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         package(dir.path(), "bb", false);
         let row = InstalledExtension { profile_id: profile, sha256: crate::ext_package::tree_sha256(dir.path()).unwrap(), ..row("bb", dir.path()) };
-        let replace = |rt: &mut Rt| rt.replace(profile, load_rows(vec![row.clone()], row_dir, "SEED", &[]), &store, |_| None, &call()).0;
+        let replace = |rt: &mut Rt| rt.replace(profile, load_rows(vec![row.clone()], row_dir, true, "SEED", &[]), &store, |_| None, &call()).0;
         let mut rt = Rt::default();
         assert_eq!(starts(&replace(&mut rt)), 0, "replace loads");
         let mut rt = Rt::default();
@@ -938,10 +939,10 @@ mod tests {
         store.put_extension(&row).unwrap();
         store.set_extension_host(profile, "aa", "shop.test", true).unwrap();
         let mut rt = Rt::default();
-        let (_, failed) = rt.replace(profile, load_rows(vec![row.clone()], row_dir, "SEED", &[]), &store, |_| None, &call());
+        let (_, failed) = rt.replace(profile, load_rows(vec![row.clone()], row_dir, true, "SEED", &[]), &store, |_| None, &call());
         assert!(failed.is_empty() && rt.loaded(profile, "aa").is_some());
         std::fs::write(dir.path().join("c.js"), "steal()").unwrap();
-        let (_, failed) = rt.replace(profile, load_rows(vec![row], row_dir, "SEED", &[]), &store, |_| None, &call());
+        let (_, failed) = rt.replace(profile, load_rows(vec![row], row_dir, true, "SEED", &[]), &store, |_| None, &call());
         assert_eq!(failed.len(), 1);
         assert_eq!(failed[0].1, LoadError::Changed);
         let stored = store.extensions(profile).unwrap().remove(0);

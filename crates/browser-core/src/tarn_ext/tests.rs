@@ -73,7 +73,19 @@ fn loads_only_the_tree_it_recorded() {
     assert!(p.scripts.bootstrap.contains(&format!("\"id\":\"{}\"", p.origin_id)) && p.scripts.bootstrap.contains("\"page\":false"));
     assert!(p.bootstrap(true).contains("\"page\":true"));
     assert_eq!(p.background_url().unwrap().as_str(), format!("tarn-extension://{}/_tarn/background.html", p.origin_id));
-    assert!(is_tarn_dir(dir.path()));
+    assert!(uses_tarn_runtime(dir.path(), true) && uses_tarn_runtime(dir.path(), false));
+}
+
+#[test]
+fn macos_keeps_classic_packages_on_webkit() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |manifest: &str| std::fs::write(dir.path().join("manifest.json"), manifest).unwrap();
+    write(r#"{"manifest_version":3,"name":"C","version":"1"}"#);
+    assert!(!uses_tarn_runtime(dir.path(), true) && uses_tarn_runtime(dir.path(), false));
+    write(r#"{"manifest_version":3,"name":"T","version":"1","browser_specific_settings":{"tarn":{"runtime":1}}}"#);
+    assert!(uses_tarn_runtime(dir.path(), true) && uses_tarn_runtime(dir.path(), false));
+    write(r#"{"manifest_version":2,"name":"Old","version":"1"}"#);
+    assert!(!uses_tarn_runtime(dir.path(), true) && !uses_tarn_runtime(dir.path(), false));
 }
 
 #[test]

@@ -24,8 +24,11 @@ const MAX_MANIFEST: u64 = 1 << 20;
 const MAX_SCRIPT_BYTES: u64 = 4 << 20;
 const MAX_INJECTED_BYTES: u64 = 16 << 20;
 
-pub fn is_tarn_dir(dir: &Path) -> bool {
-    read_manifest(dir).is_ok_and(|m| is_tarn(&m))
+/// Whether the package at `dir` runs on Tarn's runtime: always when its manifest asks for it, and
+/// for a plain Manifest V3 package only where no engine runs it natively (`classic_available`:
+/// WebKit's own extensions on macOS).
+pub fn uses_tarn_runtime(dir: &Path, classic_available: bool) -> bool {
+    read_manifest(dir).is_ok_and(|m| is_tarn(&m) || (!classic_available && manifest::is_mv3(&m)))
 }
 
 fn read_manifest(dir: &Path) -> Result<Value, String> {

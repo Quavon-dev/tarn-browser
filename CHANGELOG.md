@@ -8,6 +8,13 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- Unmodified Chrome Manifest V3 extensions within the subset Tarn supports now install from a
+  folder, a .zip or .crx file or GitHub on Windows, Linux, iPhone, iPad and Android, with
+  per-site approval and no store, account or update service; on macOS they keep running in WebKit.
+  Extensions that need `scripting`, `contextMenus`, `commands`, `notifications`, `webNavigation`,
+  `cookies`, `webRequest`, `history`, `bookmarks`, `downloads`, `web_accessible_resources`, a
+  page-world content script, a custom content security policy or a side panel are refused when you
+  add them, with the offending key named.
 - On iPhone, iPad and Android, Settings › Tabs chooses how many tabs stay awake and how long a
   temporary tab off screen waits before it sleeps, and Settings › Search can turn suggestions off,
   as on the desktop. Phones and tablets now sleep background tabs after 30 minutes by default;

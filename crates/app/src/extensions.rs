@@ -366,7 +366,7 @@ fn checked(profile_id: Id, row: InstalledExtension, hash: Option<String>, cx: &m
                 core.extensions.borrow_mut().verified.insert(row.path.clone());
                 return refresh(profile_id, cx);
             }
-            if browser_core::tarn_ext::is_tarn_dir(Path::new(&row.path)) {
+            if browser_core::tarn_ext::uses_tarn_runtime(Path::new(&row.path), cfg!(target_os = "macos")) {
                 return crate::tarn_ext::load(profile_id, row, cx);
             }
             let path = row.path.clone();
@@ -615,7 +615,7 @@ impl Browser {
     pub fn forget_extension_answers(&mut self, install_id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(row) = self.row_of(install_id) else { return };
         match crate::tarn_ext::forget_answers(&self.core, row.profile_id, install_id) {
-            Ok(()) if row.source != "appex" && browser_core::tarn_ext::is_tarn_dir(Path::new(&row.path)) => {}
+            Ok(()) if row.source != "appex" && browser_core::tarn_ext::uses_tarn_runtime(Path::new(&row.path), cfg!(target_os = "macos")) => {}
             Ok(()) => self.after_extension_change(row.profile_id, window, cx),
             Err(e) => eprintln!("tarn: the site answers of extension {install_id} were not forgotten: {e}"),
         }
@@ -633,7 +633,7 @@ impl Browser {
     pub fn remove_extension(&mut self, install_id: &str, cx: &mut Context<Self>) {
         let Some(row) = self.row_of(install_id) else { return };
         let key = if row.source == "appex" { row.path.clone() } else { row.install_id.clone() };
-        let tarn = row.source != "appex" && browser_core::tarn_ext::is_tarn_dir(Path::new(&row.path));
+        let tarn = row.source != "appex" && browser_core::tarn_ext::uses_tarn_runtime(Path::new(&row.path), cfg!(target_os = "macos"));
         let core = self.core.clone();
         let async_cx = cx.to_async();
         let done = move || {
@@ -759,7 +759,7 @@ impl Browser {
         let mut async_cx = cx.to_async();
         let dir = unpacked.dir.clone();
         let (core, leftover) = (self.core.clone(), slot.new_install.clone().unwrap_or_else(|| dir.clone()));
-        if browser_core::tarn_ext::is_tarn_dir(&dir) {
+        if browser_core::tarn_ext::uses_tarn_runtime(&dir, cfg!(target_os = "macos")) {
             let seed = self.core.disk.profile(slot.profile_id).map(|p| p.data_store_uuid).unwrap_or_default();
             let (id, locales) = (slot.install_id.clone(), crate::tarn_ext::ui_locales());
             let work = cx.background_executor().spawn(async move {
@@ -1189,7 +1189,7 @@ mod tests {
             "host_permissions": ["*://*.example.com/*"],
         });
         std::fs::write(dir.path().join("manifest.json"), manifest.to_string()).unwrap();
-        assert!(browser_core::tarn_ext::is_tarn_dir(dir.path()));
+        assert!(browser_core::tarn_ext::uses_tarn_runtime(dir.path(), true));
         let candidate = Candidate::Tarn(Box::new(browser_core::tarn_ext::load(dir.path(), None, "aa", "SEED", &[]).unwrap()));
         assert_eq!((candidate.name(), candidate.version(), candidate.has_active_tab()), ("Helper".to_owned(), "1.2".to_owned(), true));
         assert_eq!(candidate.api_permissions(), (vec!["storage".to_owned(), "activeTab".to_owned()], Vec::new()));

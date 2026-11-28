@@ -335,7 +335,7 @@ pub fn reload(profile: Id) {
     let locales = ui_locales();
     detached(async move {
         let worker = seed.clone();
-        let results = nsh_core::prelude::blocking(move || runtime::load_rows(rows, runtime::row_dir, &worker, &locales)).await.unwrap_or_default();
+        let results = nsh_core::prelude::blocking(move || runtime::load_rows(rows, runtime::row_dir, false, &worker, &locales)).await.unwrap_or_default();
         apply(profile, &seed, results);
     });
 }

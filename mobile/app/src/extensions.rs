@@ -97,7 +97,7 @@ impl<D: Platform> Shell<D> {
         let Some(seed) = self.core.profiles.borrow().get(&(false, profile)).map(|rt| rt.own_store.clone()) else { return };
         let rows = self.core.disk.extensions(profile).unwrap_or_default();
         let root = self.ext.root.clone();
-        let results = runtime::load_rows(rows, |row| installed_dir(&root, row), &seed, &self.ext.locales);
+        let results = runtime::load_rows(rows, |row| installed_dir(&root, row), false, &seed, &self.ext.locales);
         let policy = self.policy(profile);
         let call = Call { tabs: &[], store: Some(&self.core.disk), policy: &policy, now: Instant::now() };
         let (outs, failed) = self.ext.rt.replace(profile, results, &self.core.disk, |_| None, &call);

@@ -402,7 +402,7 @@ fn github_row<H: Host>(pane: Pane<H>) -> View {
                 .flex_col()
                 .w_full()
                 .child(label("From GitHub"))
-                .child(small("A Tarn extension from a repository's release. Tarn asks GitHub only when you press Install.")),
+                .child(small("An extension from a repository's release. Tarn asks GitHub only when you press Install.")),
         )
         .child(field)
         .child(pill(if busy { "Working\u{2026}" } else { "Install" }, install))
@@ -487,7 +487,7 @@ fn body<H: Host>(pane: Pane<H>) -> View {
     .child(
         group().child(github_row(pane)).child(
             row()
-                .child(view().flex_col().flex_1().child(label("A package file")).child(small("A .zip or .crx Tarn extension. Nobody reviewed it.")))
+                .child(view().flex_col().flex_1().child(label("A package file")).child(small("A .zip or .crx extension package. Nobody reviewed it.")))
                 .child(accent_pill("Choose File\u{2026}", move || pane.pick_file())),
         ),
     )

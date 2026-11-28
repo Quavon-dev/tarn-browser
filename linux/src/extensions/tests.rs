@@ -27,6 +27,10 @@ pub struct Fixture {
 }
 
 pub fn fixture(source: &str) -> Fixture {
+    fixture_with(source, |_| {})
+}
+
+pub fn fixture_with(source: &str, prepare: impl FnOnce(&Path)) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let core = crate::browser::Browser::open_core(dir.path());
     let profile = core.disk.profiles().unwrap()[0].id;
@@ -35,6 +39,7 @@ pub fn fixture(source: &str) -> Fixture {
     let tab = core.disk.create_tab(space, store::TabKind::Ephemeral, None, "http://127.0.0.1/page", "Page").unwrap().id as u64;
     let path = dir.path().join("extensions").join(INSTALL).join("1");
     copy(&fixture_dir(), &path);
+    prepare(&path);
     let row = InstalledExtension {
         profile_id: profile,
         install_id: INSTALL.to_owned(),
@@ -71,7 +76,7 @@ pub fn reload_now(f: &Fixture) {
 fn load_now(core: &Core<Data>, profile: Id) {
     let seed = core.disk.profile(profile).unwrap().data_store_uuid;
     let rows = core.disk.extensions(profile).unwrap().into_iter().filter(|r| r.enabled).collect();
-    apply(profile, &seed, runtime::load_rows(rows, runtime::row_dir, &seed, &["en".to_owned()]));
+    apply(profile, &seed, runtime::load_rows(rows, runtime::row_dir, false, &seed, &["en".to_owned()]));
 }
 
 pub struct Attached {

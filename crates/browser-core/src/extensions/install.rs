@@ -30,8 +30,6 @@ pub const STORE_CHANGED: &str = "The official catalog changed since you opened t
 pub const STORE_FETCH_NOTE: &str = "Tarn downloads it from GitHub only when you press Install.";
 pub const STORE_UNKNOWN: &str = "This extension is not in Tarn's official catalog.";
 pub const STORE_WITHDRAWN: &str = "This extension was withdrawn from the official catalog.";
-pub const NOT_TARN: &str =
-    "This is not a Tarn extension. Only extensions whose manifest sets browser_specific_settings.tarn.runtime to 1 run in this version of Tarn.";
 
 /// Where one install or update unpacks.
 #[derive(Clone, Debug)]
@@ -133,10 +131,6 @@ pub fn fetch(net: &dyn Fetch, what: Install, slot: &Slot, revoked: &BTreeSet<(St
         slot.discard();
         Err(shown(&why))
     };
-    if !tarn_ext::is_tarn_dir(&unpacked.dir) {
-        slot.discard();
-        return Err(NOT_TARN.to_owned());
-    }
     let package = match tarn_ext::load(&unpacked.dir, Some(&unpacked.tree), &slot.install_id, seed, locales) {
         Ok(p) => p,
         Err(LoadError::Changed) => return refuse("The extension changed while it was unpacked.".to_owned()),
@@ -587,16 +581,37 @@ mod tests {
     }
 
     #[test]
-    fn a_classic_extension_is_refused_and_leaves_nothing() {
+    fn an_unmodified_mv3_package_installs_and_an_unsupported_one_leaves_nothing() {
         let root = tempfile::tempdir().unwrap();
         let store = Store::open(root.path()).unwrap();
         let profile = store.create_profile("P", "2fda0aba-1c3e-4e0b-9c51-4f7f1b2d3e4a", false).unwrap().id;
-        let file = root.path().join("classic.zip");
-        std::fs::write(&file, zip(r#"{"manifest_version":3,"name":"Classic","version":"1"}"#)).unwrap();
-        let slot = slot(&store, profile, &root.path().join("Extensions"), None, || "0123456789abcdef0123456789abcdef".to_owned()).unwrap();
-        let err = fetch(&NoNet, Install::File(file), &slot, &BTreeSet::new(), "seed", &[]).unwrap_err();
-        assert_eq!(err, NOT_TARN);
+        let id = || "0123456789abcdef0123456789abcdef".to_owned();
+        let fetch_zip = |manifest: &str| {
+            let file = root.path().join("chrome.zip");
+            std::fs::write(&file, zip(manifest)).unwrap();
+            let slot = slot(&store, profile, &root.path().join("Extensions"), None, id).unwrap();
+            (fetch(&NoNet, Install::File(file), &slot, &BTreeSet::new(), "seed", &[]), slot)
+        };
+        let plain = r#"{"manifest_version":3,"name":"Chrome","version":"1","update_url":"https://clients2.google.com/service/update2/crx",
+            "permissions":["storage","tabs"],"optional_host_permissions":["https://*/*"],"host_permissions":["https://a.test/*"],
+            "content_scripts":[{"matches":["https://a.test/*"],"js":["c.js"]}]}"#;
+        let (offer, slot) = fetch_zip(plain);
+        let Fetched::Offer(offer) = offer.unwrap() else { panic!("no offer") };
+        assert_eq!(
+            (offer.apis.as_slice(), offer.optional.as_slice()),
+            (["storage".to_owned(), "tabs".to_owned()].as_slice(), ["https://*/*".to_owned()].as_slice())
+        );
+        let p = pending(slot, offer).unwrap();
+        assert!(p.unverified() && p.lines().iter().any(|l| l.contains("never grants")));
+        assert!(confirm(&store, &p).unwrap());
+        assert!(!store.extensions(profile).unwrap()[0].all_sites);
+        remove(&store, &root.path().join("Extensions"), &store.extensions(profile).unwrap()[0]).unwrap();
+
+        let (err, slot) = fetch_zip(r#"{"manifest_version":3,"name":"Chrome","version":"1","permissions":["scripting"]}"#);
+        assert!(err.unwrap_err().contains("\"scripting\""));
         assert!(!slot.new_install.unwrap().exists());
+        let (err, _) = fetch_zip(r#"{"manifest_version":2,"name":"Old","version":"1"}"#);
+        assert!(err.unwrap_err().contains("Manifest V3"));
     }
 
     #[test]

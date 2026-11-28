@@ -28,7 +28,7 @@ const FILES: &[(&str, &str)] = &[
         "manifest.json",
         r#"{"manifest_version": 3, "name": "Tarn Runtime Test", "version": "1.0",
             "browser_specific_settings": {"tarn": {"runtime": 1}},
-            "permissions": ["storage", "declarativeNetRequest"],
+            "permissions": ["storage", "alarms", "declarativeNetRequest"],
             "host_permissions": ["http://127.0.0.1/*", "http://localhost/*"],
             "content_scripts": [
                 {"matches": ["http://127.0.0.1/*"], "js": ["content.js"], "run_at": "document_end"},
@@ -42,10 +42,18 @@ const FILES: &[(&str, &str)] = &[
         "const beacon = s => { new Image().src = '/beacon?' + encodeURIComponent(s); };\n\
          beacon('content ' + location.pathname);\n\
          chrome.runtime.sendMessage({ ping: 1 }).then(r => beacon('reply ' + JSON.stringify(r)), e => beacon('error ' + e.message));\n\
-         chrome.storage.local.set({ n: 7 }).then(() => chrome.storage.local.get('n')).then(v => beacon('storage ' + v.n));",
+         chrome.storage.local.set({ n: 7 }).then(() => chrome.storage.local.get('n')).then(v => beacon('storage ' + v.n));\n\
+         chrome.storage.sync.set({ s: 3 }).then(() => chrome.storage.sync.get('s')).then(v => beacon('sync ' + v.s));\n\
+         const port = chrome.runtime.connect({ name: 'p' });\n\
+         port.onMessage.addListener(m => { beacon('port ' + m.echo); beacon('alarm ' + m.alarms); });\n\
+         port.postMessage({ hi: 5 });",
     ),
     ("frame.js", "new Image().src = '/beacon?' + encodeURIComponent('frame ' + location.host);"),
-    ("background.js", "chrome.runtime.onMessage.addListener((m, sender, reply) => { reply({ pong: m.ping, frame: sender.frameId, url: sender.url }); });"),
+    (
+        "background.js",
+        "chrome.runtime.onMessage.addListener((m, sender, reply) => { reply({ pong: m.ping, frame: sender.frameId, url: sender.url }); });\n\
+         chrome.runtime.onConnect.addListener(p => p.onMessage.addListener(m => chrome.alarms.create('later', { delayInMinutes: 5 }).then(() => chrome.alarms.getAll()).then(a => p.postMessage({ echo: m.hi, alarms: a.map(x => x.name).join() }))));",
+    ),
     ("rules.json", r#"[{"id": 1, "action": {"type": "block"}, "condition": {"urlFilter": "blocked.js"}}]"#),
 ];
 
@@ -182,7 +190,7 @@ fn runs_in(app: &Path, chromium: bool) {
 
     let got = visit(app, data.path(), port, &seen, |s| {
         let b = beacons(s, port);
-        ["main ", "reply ", "storage "].iter().all(|w| b.iter().any(|x| x.starts_with(w)))
+        ["main ", "reply ", "storage ", "sync ", "alarm ", "port "].iter().all(|w| b.iter().any(|x| x.starts_with(w)))
     });
     assert_eq!(got.contains(&format!("127.0.0.1:{port} /granted from Chrome")), chromium, "{engine} shows the page: {got:?}");
     let b = beacons(&got, port);
@@ -195,6 +203,10 @@ fn runs_in(app: &Path, chromium: bool) {
         "{engine}: the background page answers, naming the sender's frame and page: {b:?}"
     );
     assert!(b.contains(&"storage 7".to_owned()), "{engine}: storage keeps what the script set: {b:?}");
+    assert!(
+        b.contains(&"sync 3".to_owned()) && b.contains(&"alarm later".to_owned()) && b.contains(&"port 5".to_owned()),
+        "{engine}: sync storage, an alarm and a port work: {b:?}"
+    );
     assert!(b.contains(&"main undefined,undefined,".to_owned()), "{engine}: the page's main world sees no bridge: {b:?}");
     assert!(!got.iter().any(|s| s.ends_with(" /blocked.js")), "{engine}: the rule blocks on the granted site: {got:?}");
     assert!(got.contains(&format!("localhost:{port} /inner")), "{engine}: the frame of the host without a grant loads: {got:?}");
@@ -204,6 +216,22 @@ fn runs_in(app: &Path, chromium: bool) {
     let got = visit(app, data.path(), port, &seen, |s| s.iter().any(|x| x.contains(" /granted")));
     assert!(got.contains(&format!("127.0.0.1:{port} /granted")), "{engine}: the Lockdown profile shows the page in WebKit: {got:?}");
     assert!(!got.iter().any(|s| s.contains("/beacon?")), "{engine}: and runs no extension: {got:?}");
+}
+
+/// On macOS a package without the `tarn` key stays a WebKit extension, so the app test above runs
+/// the opted-in one; the same files without the key must still load on Tarn's runtime where no
+/// engine runs them natively.
+#[test]
+fn the_same_package_without_the_tarn_key_loads_on_tarns_runtime_where_nothing_else_runs_it() {
+    let package = tempfile::tempdir().unwrap();
+    for (name, text) in FILES {
+        let text = if *name == "manifest.json" { text.replace(r#""browser_specific_settings": {"tarn": {"runtime": 1}},"#, "") } else { (*text).to_owned() };
+        std::fs::write(package.path().join(name), text).unwrap();
+    }
+    assert!(!browser_core::tarn_ext::uses_tarn_runtime(package.path(), true));
+    assert!(browser_core::tarn_ext::uses_tarn_runtime(package.path(), false));
+    let loaded = browser_core::tarn_ext::load(package.path(), None, INSTALL_ID, "seed", &["en".to_owned()]);
+    assert!(loaded.is_ok_and(|p| p.manifest.alarms && p.manifest.storage));
 }
 
 #[test]
