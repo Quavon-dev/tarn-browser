@@ -12,6 +12,10 @@ All notable changes to Tarn are documented in this file. The format is based on
   temporary tab off screen waits before it sleeps, and Settings › Search can turn suggestions off,
   as on the desktop. Phones and tablets now sleep background tabs after 30 minutes by default;
   they did not sleep them on a timer before.
+- Tarn extensions gain `storage.sync` (kept on this device, never uploaded), `storage.session`
+  and `storage.managed`, `runtime.onInstalled`, `runtime.onStartup` and
+  `runtime.getPlatformInfo`, and long-lived connections through `runtime.connect`,
+  `runtime.onConnect` and `tabs.connect` (macOS, Windows, Linux, iOS, Android).
 
 ### Changed
 

@@ -2,7 +2,7 @@
 //! what the engine and shell say it is (`Sender`), never what a message claims; every decision on
 //! who receives what is made here so all clients behave alike.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
 use engine::tarn_ext::{FrameId, MAX_MESSAGE_BYTES, PageKind};
@@ -23,15 +23,26 @@ pub const MAX_BADGE_CHARS: usize = 4;
 pub const MAX_QUEUED: usize = 64;
 pub const REPLY_TIMEOUT: Duration = Duration::from_secs(30);
 pub const MAX_DELIVERIES: usize = 256;
+pub const MAX_PORTS: usize = 64;
 const SETTLE: Duration = Duration::from_secs(1);
 const MAX_TITLE_CHARS: usize = 256;
 const NO_RECEIVER: &str = "Could not establish connection. Receiving end does not exist.";
 const NO_ANSWER: &str = "The message port closed before a response was received.";
 const NOT_STARTED: &str = "The extension's background page did not start.";
 const QUEUE_FULL: &str = "Too many messages are waiting for the extension's page.";
+const TOO_MANY_PORTS: &str = "Too many ports are open.";
 const TOO_MANY: &str = "Too many messages are waiting for an answer.";
 
 pub type TabId = u64;
+
+/// Why an install's code started: the user added it, a new version replaced it, or the profile
+/// opened with it already there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reason {
+    Install,
+    Update,
+    Load,
+}
 
 /// Where a message came from, as the engine reported it: a frame of a tab's view, where the
 /// install's world runs, or one of the install's own pages.
@@ -65,6 +76,8 @@ pub struct TabInfo {
 pub struct Env<'a> {
     pub tabs: &'a [TabInfo],
     pub access: &'a dyn Fn(&str, &str) -> Access,
+    /// Whether a page is on a host set to Lockdown.
+    pub locked: &'a dyn Fn(&Url) -> bool,
     pub store: Option<&'a Store>,
     pub now: Instant,
 }
@@ -111,6 +124,41 @@ struct Installed {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+enum Area {
+    Local,
+    Sync,
+    Session,
+    Managed,
+}
+
+impl Area {
+    const KEPT: [Area; 3] = [Area::Local, Area::Sync, Area::Session];
+
+    fn parse(name: &str) -> Option<Area> {
+        Some(match name {
+            "local" => Area::Local,
+            "sync" => Area::Sync,
+            "session" => Area::Session,
+            "managed" => Area::Managed,
+            _ => return None,
+        })
+    }
+
+    /// The key of the area's items in `Router::storage` and, for the areas kept on disk, in the store.
+    fn key(self, install_id: &str) -> String {
+        match self {
+            Area::Local | Area::Managed => install_id.to_owned(),
+            Area::Sync => Store::sync_key(install_id),
+            Area::Session => format!("{install_id}#session"),
+        }
+    }
+
+    fn on_disk(self) -> bool {
+        matches!(self, Area::Local | Area::Sync)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Waiter {
     Frame(TabId, FrameId),
     Tab(TabId),
@@ -139,6 +187,23 @@ struct Delivery {
     answered: bool,
 }
 
+/// One side of a port: the world it lives in, and the number that world knows it by. The opener
+/// numbers its ports below zero itself; the router numbers the ones it hands the receiver above.
+#[derive(Clone, Copy)]
+struct PortEnd {
+    from: From,
+    reference: i64,
+}
+
+struct Port {
+    install_id: String,
+    opener_url: Option<Url>,
+    /// The top page of the tab at one end when the port opened; a navigation ends the port.
+    top: Option<Url>,
+    opener: PortEnd,
+    receiver: PortEnd,
+}
+
 struct PageState {
     ready: bool,
     queue: Vec<String>,
@@ -158,6 +223,9 @@ pub struct Router {
     actions: HashMap<(String, Option<TabId>), ActionState>,
     active_tab: HashMap<String, TabId>,
     pages: HashMap<(String, PageKind), PageState>,
+    ports: HashMap<u64, Port>,
+    next_port: u64,
+    startup: HashSet<String>,
 }
 
 fn target(from: From) -> Target {
@@ -165,6 +233,10 @@ fn target(from: From) -> Target {
         From::Tab { tab, frame } => Target::Frame { tab, frame },
         From::Page(kind) => Target::Page(kind),
     }
+}
+
+fn in_tab(from: From, tab: TabId) -> bool {
+    matches!(from, From::Tab { tab: t, .. } if t == tab)
 }
 
 fn web_host(url: &Url) -> Option<&str> {
@@ -199,15 +271,19 @@ impl Router {
         );
     }
 
-    pub fn remove(&mut self, install_id: &str) -> Vec<Out> {
+    pub fn remove(&mut self, install_id: &str, env: &Env) -> Vec<Out> {
         let mut out = Vec::new();
         if self.pages.remove(&(install_id.to_owned(), PageKind::Background)).is_some() {
             out.push(Out::StopBackground(install_id.to_owned()));
         }
         self.pages.remove(&(install_id.to_owned(), PageKind::Popup));
+        out.extend(self.end_ports(|e| matches!(e.from, From::Page(_)), Some(install_id), Some(env)));
+        self.startup.remove(install_id);
         self.installs.remove(install_id);
         self.deliveries.retain(|_, d| d.install_id != install_id);
-        self.storage.remove(install_id);
+        for area in Area::KEPT {
+            self.storage.remove(&area.key(install_id));
+        }
         self.actions.retain(|(i, _), _| i != install_id);
         self.active_tab.remove(install_id);
         self.rate.retain(|(i, _), _| i != install_id);
@@ -231,21 +307,45 @@ impl Router {
         self.pages.entry((install_id.to_owned(), kind)).or_insert(PageState { ready: false, queue: Vec::new(), started: now, last: now });
     }
 
-    pub fn page_closed(&mut self, install_id: &str, kind: PageKind) -> Vec<Out> {
+    pub fn page_closed(&mut self, install_id: &str, kind: PageKind, env: &Env) -> Vec<Out> {
         self.pages.remove(&(install_id.to_owned(), kind));
-        self.unanswered(|w| w == Waiter::Page(kind), Some(install_id), Ok(Value::Null))
+        let mut out = self.end_ports(|e| e.from == From::Page(kind), Some(install_id), Some(env));
+        out.extend(self.unanswered(|w| w == Waiter::Page(kind), Some(install_id), Ok(Value::Null)));
+        out
     }
 
     pub fn tab_closed(&mut self, tab: TabId) -> Vec<Out> {
         self.rate.retain(|(_, t), _| *t != Some(tab));
         self.active_tab.retain(|_, t| *t != tab);
         self.actions.retain(|(_, t), _| *t != Some(tab));
-        self.unanswered(|w| matches!(w, Waiter::Tab(t) | Waiter::Frame(t, _) if t == tab), None, Ok(Value::Null))
+        let mut out = self.end_ports(|e| in_tab(e.from, tab), None, None);
+        out.extend(self.unanswered(|w| matches!(w, Waiter::Tab(t) | Waiter::Frame(t, _) if t == tab), None, Ok(Value::Null)));
+        out
     }
 
-    /// The tab's main frame committed a new document: an `activeTab` grant ends.
-    pub fn navigated(&mut self, tab: TabId) {
+    /// The tab's main frame committed a new document: an `activeTab` grant ends, and so do the
+    /// ports of its frames.
+    pub fn navigated(&mut self, tab: TabId) -> Vec<Out> {
         self.active_tab.retain(|_, t| *t != tab);
+        self.end_ports(|e| in_tab(e.from, tab), None, None)
+    }
+
+    /// The install's code started: its background hears `runtime.onInstalled` after an install or
+    /// update. After a load it hears `runtime.onStartup` when the background first starts.
+    pub fn started(&mut self, install_id: &str, reason: Reason, now: Instant) -> Vec<Out> {
+        if !self.installs.get(install_id).is_some_and(|i| i.background) {
+            return Vec::new();
+        }
+        let why = match reason {
+            Reason::Load => {
+                self.startup.insert(install_id.to_owned());
+                return Vec::new();
+            }
+            Reason::Install => "install",
+            Reason::Update => "update",
+        };
+        let event = json!({"event": "runtime.onInstalled", "details": {"reason": why}});
+        self.deliver_to_page(install_id, PageKind::Background, event.to_string(), now)
     }
 
     /// The user clicked the install's toolbar button (or menu entry) with `tab` in front. With a
@@ -265,7 +365,8 @@ impl Router {
     /// Stops background pages idle for `IDLE`, and those that did not get ready within it: the
     /// calls waiting for such a page get an error. Only events and messages to a page count as
     /// activity, not its own calls. Calls unanswered after `REPLY_TIMEOUT` end.
-    pub fn tick(&mut self, now: Instant) -> Vec<Out> {
+    pub fn tick(&mut self, env: &Env) -> Vec<Out> {
+        let now = env.now;
         let waited: Vec<String> =
             self.deliveries.values().filter(|d| d.waiting.contains(&Waiter::Page(PageKind::Background))).map(|d| d.install_id.clone()).collect();
         let stopped: Vec<(String, bool)> = self
@@ -282,6 +383,7 @@ impl Router {
         for (install_id, failed) in stopped {
             self.pages.remove(&(install_id.clone(), PageKind::Background));
             out.push(Out::StopBackground(install_id.clone()));
+            out.extend(self.end_ports(|e| e.from == From::Page(PageKind::Background), Some(&install_id), Some(env)));
             if failed {
                 out.extend(self.unanswered(|w| w == Waiter::Page(PageKind::Background), Some(&install_id), Err(NOT_STARTED.to_owned())));
             }
@@ -334,6 +436,10 @@ impl Router {
             "ready" if page => return self.ready(sender),
             "reply" => return self.answered(sender, arg(0).as_u64(), arg(1), env.now),
             "runtime.sendMessage" => return self.send_to_pages(sender, id, arg(0), env),
+            "port.open" => return self.open_port(sender, args, env),
+            "port.post" => return self.port_post(sender, args, env),
+            "port.disconnect" => return self.port_close(sender, args, env),
+            "runtime.getPlatformInfo" if page => Ok(platform_info()),
             "tabs.sendMessage" if page => return self.send_to_tab(sender, id, &arg(0), arg(1), &arg(2), env),
             "tabs.query" if page => self.query(&sender.install_id, &arg(0), env),
             "tabs.create" if page => {
@@ -356,6 +462,157 @@ impl Router {
             out.push(self.reply(sender, id, result));
         }
         out
+    }
+
+    /// The page a `runtime.connect` from `from` reaches: the background, else an open popup.
+    fn port_page(&self, install_id: &str, from: From) -> Option<From> {
+        let room = |kind: PageKind| self.pages.get(&(install_id.to_owned(), kind)).is_none_or(|p| p.ready || p.queue.len() < MAX_QUEUED);
+        let background = self.installs.get(install_id).is_some_and(|i| i.background) && from != From::Page(PageKind::Background) && room(PageKind::Background);
+        let popup = self.pages.contains_key(&(install_id.to_owned(), PageKind::Popup)) && from != From::Page(PageKind::Popup) && room(PageKind::Popup);
+        background.then_some(PageKind::Background).or(popup.then_some(PageKind::Popup)).map(From::Page)
+    }
+
+    fn peer(&self, install_id: &str, from: From, reference: i64) -> Option<(u64, PortEnd)> {
+        self.ports.iter().filter(|(_, p)| p.install_id == install_id).find_map(|(id, p)| {
+            let mine = |e: &PortEnd| e.from == from && e.reference == reference;
+            if mine(&p.opener) { Some((*id, p.receiver)) } else { mine(&p.receiver).then_some((*id, p.opener)) }
+        })
+    }
+
+    /// Tells a port's end that the port closed, without starting its page.
+    fn disconnected(&mut self, install_id: &str, end: PortEnd, error: Option<&str>) -> Vec<Out> {
+        let json = json!({"event": "port.onDisconnect", "port": end.reference, "error": error}).to_string();
+        match end.from {
+            From::Tab { tab, frame } => vec![Out::Post { install_id: install_id.to_owned(), target: Target::Frame { tab, frame }, json }],
+            From::Page(kind) => match self.pages.get_mut(&(install_id.to_owned(), kind)) {
+                Some(page) if page.ready => vec![Out::Post { install_id: install_id.to_owned(), target: Target::Page(kind), json }],
+                Some(page) => {
+                    if page.queue.len() < MAX_QUEUED {
+                        page.queue.push(json);
+                    }
+                    Vec::new()
+                }
+                None => Vec::new(),
+            },
+        }
+    }
+
+    /// Closes the ports with an end for which `ended` holds; the other end hears of it.
+    fn end_ports(&mut self, ended: impl Fn(&PortEnd) -> bool, install_id: Option<&str>, env: Option<&Env>) -> Vec<Out> {
+        let gone: Vec<u64> = self
+            .ports
+            .iter()
+            .filter(|(_, p)| install_id.is_none_or(|i| i == p.install_id) && (ended(&p.opener) || ended(&p.receiver)))
+            .map(|(id, _)| *id)
+            .collect();
+        let mut out = Vec::new();
+        for id in gone {
+            let Some(port) = self.ports.remove(&id) else { continue };
+            for end in [port.opener, port.receiver].into_iter().filter(|e| !ended(e)) {
+                if self.end_reachable(&port, end, &port.install_id, env) {
+                    out.extend(self.disconnected(&port.install_id, end, None));
+                }
+            }
+        }
+        out
+    }
+
+    /// `port.open` `[reference, "runtime" | "tabs", name, tab, frameId]`: the sender's new port
+    /// reaches the install's pages, or a tab's frame the install holds a grant for.
+    fn open_port(&mut self, sender: &Sender, args: &[Value], env: &Env) -> Vec<Out> {
+        let install_id = sender.install_id.as_str();
+        let Some(reference) = args.first().and_then(Value::as_i64).filter(|r| *r < 0) else { return Vec::new() };
+        let opener = PortEnd { from: sender.from, reference };
+        let mut out = self.end_ports(|e| e.from == opener.from && e.reference == reference, Some(install_id), Some(env));
+        if self.ports.values().filter(|p| p.install_id == install_id).count() >= MAX_PORTS {
+            out.extend(self.disconnected(install_id, opener, Some(TOO_MANY_PORTS)));
+            return out;
+        }
+        let receiver = match (args.get(1).and_then(Value::as_str), sender.from) {
+            (Some("runtime"), from) => self.port_page(install_id, from),
+            (Some("tabs"), From::Page(_)) => {
+                let tab = args.get(3).and_then(Value::as_u64).and_then(|t| env.tabs.iter().find(|i| i.id == t));
+                let reachable = tab.filter(|t| t.url.as_ref().is_some_and(|u| self.granted(install_id, u, env)));
+                reachable.map(|t| From::Tab { tab: t.id, frame: args.get(4).and_then(Value::as_u64).map_or(FrameId::MAIN, FrameId) })
+            }
+            _ => None,
+        };
+        let Some(receiver) = receiver else {
+            out.extend(self.disconnected(install_id, opener, Some(NO_RECEIVER)));
+            return out;
+        };
+        let tab = [receiver, sender.from].into_iter().find_map(|f| if let From::Tab { tab, .. } = f { Some(tab) } else { None });
+        let top = tab.and_then(|t| env.tabs.iter().find(|i| i.id == t)).and_then(|t| t.url.clone());
+        self.next_port += 1;
+        let id = self.next_port;
+        self.ports.insert(
+            id,
+            Port {
+                install_id: install_id.to_owned(),
+                top,
+                opener_url: sender.origin.clone(),
+                opener,
+                receiver: PortEnd { from: receiver, reference: id as i64 },
+            },
+        );
+        let name = args.get(2).and_then(Value::as_str).unwrap_or_default();
+        let body = json!({"event": "runtime.onConnect", "port": id, "name": name, "sender": self.sender_json(sender, env)}).to_string();
+        out.extend(match receiver {
+            From::Page(kind) => self.deliver_to_page(install_id, kind, body, env.now),
+            From::Tab { tab, frame } => vec![Out::Post { install_id: install_id.to_owned(), target: Target::Frame { tab, frame }, json: body }],
+        });
+        out
+    }
+
+    /// Whether a post on port `id` still holds: the opener's frame shows the origin it opened
+    /// from, and a tab at the other end is still one the install holds a grant for (for the
+    /// opener's own subframe, its origin).
+    fn port_holds(&self, id: u64, sender: &Sender, to: PortEnd, env: &Env) -> bool {
+        let Some(port) = self.ports.get(&id) else { return false };
+        let same_document = sender.from != port.opener.from || sender.origin.as_ref().map(Url::origin) == port.opener_url.as_ref().map(Url::origin);
+        let reachable = self.end_reachable(port, to, &sender.install_id, Some(env));
+        same_document && reachable
+    }
+
+    /// Whether a tab at `end` of `port` is one the install holds a grant for; for the opener's
+    /// own subframe, its origin. A page end always is.
+    fn end_reachable(&self, port: &Port, end: PortEnd, install_id: &str, env: Option<&Env>) -> bool {
+        let From::Tab { frame, .. } = end.from else { return true };
+        let Some(env) = env else { return false };
+        let own_frame = frame != FrameId::MAIN && port.opener.from == end.from && port.opener.reference == end.reference;
+        let document = port.opener_url.as_ref().filter(|_| own_frame).or(port.top.as_ref());
+        let unlocked = port.top.as_ref().is_none_or(|u| !(env.locked)(u));
+        unlocked && document.is_some_and(|u| self.granted(install_id, u, env))
+    }
+
+    /// `port.post` `[reference, message]`, on to the port's other end.
+    fn port_post(&mut self, sender: &Sender, args: &[Value], env: &Env) -> Vec<Out> {
+        let Some(reference) = args.first().and_then(Value::as_i64) else { return Vec::new() };
+        let Some((id, to)) = self.peer(&sender.install_id, sender.from, reference) else { return Vec::new() };
+        if !self.port_holds(id, sender, to, env) {
+            self.ports.remove(&id);
+            let ends = [to, PortEnd { from: sender.from, reference }];
+            return ends.into_iter().filter(|e| matches!(e.from, From::Page(_))).flat_map(|e| self.disconnected(&sender.install_id, e, None)).collect();
+        }
+        let body = json!({"event": "port.onMessage", "port": to.reference, "message": args.get(1).cloned().unwrap_or(Value::Null)}).to_string();
+        match to.from {
+            From::Tab { tab, frame } => vec![Out::Post { install_id: sender.install_id.clone(), target: Target::Frame { tab, frame }, json: body }],
+            From::Page(kind) if self.pages.contains_key(&(sender.install_id.clone(), kind)) => self.deliver_to_page(&sender.install_id, kind, body, env.now),
+            From::Page(_) => Vec::new(),
+        }
+    }
+
+    /// `port.disconnect` `[reference, refused]`; `refused` is a receiver with no listener.
+    fn port_close(&mut self, sender: &Sender, args: &[Value], env: &Env) -> Vec<Out> {
+        let Some(reference) = args.first().and_then(Value::as_i64) else { return Vec::new() };
+        let Some((id, other)) = self.peer(&sender.install_id, sender.from, reference) else { return Vec::new() };
+        let refused = args.get(1).and_then(Value::as_bool) == Some(true) && other.reference < 0;
+        let reachable = self.ports.get(&id).is_some_and(|p| self.end_reachable(p, other, &sender.install_id, Some(env)));
+        self.ports.remove(&id);
+        if !reachable {
+            return Vec::new();
+        }
+        self.disconnected(&sender.install_id, other, refused.then_some(NO_RECEIVER))
     }
 
     fn reply(&self, sender: &Sender, id: u64, result: Result<Value, String>) -> Out {
@@ -388,7 +645,9 @@ impl Router {
                 Vec::new()
             }
             None if kind == PageKind::Background => {
-                self.pages.insert(key, PageState { ready: false, queue: vec![json], started: now, last: now });
+                let startup = self.startup.remove(install_id).then(|| json!({"event": "runtime.onStartup"}).to_string());
+                let queue = startup.into_iter().chain([json]).collect();
+                self.pages.insert(key, PageState { ready: false, queue, started: now, last: now });
                 vec![Out::StartBackground(install_id.to_owned())]
             }
             None => Vec::new(),
@@ -593,16 +852,20 @@ impl Router {
         Ok(Value::Null)
     }
 
-    fn items(&mut self, install_id: &str, env: &Env) -> &mut BTreeMap<String, String> {
-        let profile = self.profile;
-        self.storage
-            .entry(install_id.to_owned())
-            .or_insert_with(|| env.store.and_then(|s| s.extension_storage(profile, install_id).ok()).unwrap_or_default().into_iter().collect())
+    fn load(&mut self, install_id: &str, area: Area, env: &Env) {
+        let (key, profile) = (area.key(install_id), self.profile);
+        self.storage.entry(key.clone()).or_insert_with(|| {
+            let kept = env.store.filter(|_| area.on_disk()).and_then(|s| s.extension_storage(profile, &key).ok());
+            kept.unwrap_or_default().into_iter().collect()
+        });
     }
 
     fn storage_call(&mut self, sender: &Sender, id: Option<u64>, call: &str, arg: &Value, env: &Env) -> Vec<Out> {
         let install_id = sender.install_id.clone();
         let profile = self.profile;
+        let rest = call.strip_prefix("storage.").unwrap_or(call);
+        let (area_name, op) = rest.split_once('.').unwrap_or(("local", rest));
+        let call = format!("storage.{area_name}.{op}");
         let wanted = |k: &str| match arg {
             Value::Null => true,
             Value::String(s) => s == k,
@@ -611,42 +874,53 @@ impl Router {
             _ => false,
         };
         let parse = |s: &str| serde_json::from_str::<Value>(s).unwrap_or(Value::Null);
-        let items = self.items(&install_id, env);
+        let area = Area::parse(area_name).filter(|a| *a != Area::Session || matches!(sender.from, From::Page(_)));
         let mut changes: Vec<(String, Option<String>)> = Vec::new();
-        let result: Result<Value, String> = match (call, arg) {
-            ("storage.get", _) => {
-                let mut out: Map<String, Value> = arg.as_object().cloned().unwrap_or_default();
-                out.extend(items.iter().filter(|(k, _)| wanted(k)).map(|(k, v)| (k.clone(), parse(v))));
-                Ok(Value::Object(out))
-            }
-            ("storage.getBytesInUse", _) => Ok(items.iter().filter(|(k, _)| wanted(k)).map(|(k, v)| k.len() + v.len()).sum::<usize>().into()),
-            ("storage.set", Value::Object(new)) if new.keys().any(|k| k.len() > MAX_KEY_BYTES) => {
-                Err("storage.local.set: a key is longer than 1 KiB.".to_owned())
-            }
-            ("storage.set", Value::Object(new)) => {
-                let total: usize = items.iter().map(|(k, v)| k.len() + v.len()).sum();
-                changes = new.iter().map(|(k, v)| (k.clone(), Some(v.to_string()))).collect();
-                let after = changes.iter().fold(total, |sum, (k, v)| {
-                    let old = items.get(k).map_or(0, |o| k.len() + o.len());
-                    sum - old + k.len() + v.as_ref().map_or(0, String::len)
-                });
-                if after > QUOTA_BYTES {
-                    changes.clear();
-                    Err("QUOTA_BYTES quota exceeded".to_owned())
-                } else {
-                    Ok(Value::Null)
+        let result: Result<Value, String> = match (area, op) {
+            (None, _) => Err(format!("{call} is not available here.")),
+            (Some(Area::Managed), "get") => Ok(Value::Object(arg.as_object().cloned().unwrap_or_default())),
+            (Some(Area::Managed), _) => Err(format!("{call}: this area is read-only.")),
+            (Some(area), _) => {
+                for a in Area::KEPT {
+                    self.load(&install_id, a, env);
+                }
+                let total: usize = Area::KEPT.iter().filter_map(|a| self.storage.get(&a.key(&install_id))).flatten().map(|(k, v)| k.len() + v.len()).sum();
+                let items = self.storage.entry(area.key(&install_id)).or_default();
+                match (op, arg) {
+                    ("get", _) => {
+                        let mut out: Map<String, Value> = arg.as_object().cloned().unwrap_or_default();
+                        out.extend(items.iter().filter(|(k, _)| wanted(k)).map(|(k, v)| (k.clone(), parse(v))));
+                        Ok(Value::Object(out))
+                    }
+                    ("getBytesInUse", _) => Ok(items.iter().filter(|(k, _)| wanted(k)).map(|(k, v)| k.len() + v.len()).sum::<usize>().into()),
+                    ("set", Value::Object(new)) if new.keys().any(|k| k.len() > MAX_KEY_BYTES) => Err(format!("{call}: a key is longer than 1 KiB.")),
+                    ("set", Value::Object(new)) => {
+                        changes = new.iter().map(|(k, v)| (k.clone(), Some(v.to_string()))).collect();
+                        let after = changes.iter().fold(total, |sum, (k, v)| {
+                            let old = items.get(k).map_or(0, |o| k.len() + o.len());
+                            sum - old + k.len() + v.as_ref().map_or(0, String::len)
+                        });
+                        if after > QUOTA_BYTES {
+                            changes.clear();
+                            Err("QUOTA_BYTES quota exceeded".to_owned())
+                        } else {
+                            Ok(Value::Null)
+                        }
+                    }
+                    ("set", _) => Err(format!("{call}: items must be an object.")),
+                    ("remove", Value::String(_) | Value::Array(_)) | ("clear", _) => {
+                        changes = items.keys().filter(|k| op == "clear" || wanted(k)).map(|k| (k.clone(), None)).collect();
+                        Ok(Value::Null)
+                    }
+                    _ => Err(format!("{call} is not available here.")),
                 }
             }
-            ("storage.set", _) => Err("storage.local.set: items must be an object.".to_owned()),
-            ("storage.remove", Value::String(_) | Value::Array(_)) | ("storage.clear", _) => {
-                changes = items.keys().filter(|k| call == "storage.clear" || wanted(k)).map(|k| (k.clone(), None)).collect();
-                Ok(Value::Null)
-            }
-            _ => Err(format!("{call} is not available here.")),
         };
-        let saved = changes.is_empty() || env.store.is_none_or(|s| s.change_extension_storage(profile, &install_id, &changes).is_ok());
+        let key = area.map(|a| a.key(&install_id)).unwrap_or_default();
+        let saved =
+            changes.is_empty() || area.is_some_and(|a| !a.on_disk()) || env.store.is_none_or(|s| s.change_extension_storage(profile, &key, &changes).is_ok());
         let mut diff = Map::new();
-        if saved {
+        if let (true, Some(items)) = (saved, self.storage.get_mut(&key)) {
             for (k, v) in &changes {
                 let old = match v {
                     Some(v) => items.insert(k.clone(), v.clone()),
@@ -661,11 +935,13 @@ impl Router {
                 diff.insert(k.clone(), Value::Object(change));
             }
         }
-        let result = if saved { result } else { Err("storage.local: the change could not be saved.".to_owned()) };
+        let result = if saved { result } else { Err(format!("storage.{area_name}: the change could not be saved.")) };
         let mut out = Vec::new();
         if !diff.is_empty() {
-            let body = json!({"event": "storage.onChanged", "changes": diff}).to_string();
-            out.push(Out::Post { install_id: install_id.clone(), target: Target::AllTabs, json: body.clone() });
+            let body = json!({"event": "storage.onChanged", "changes": diff, "area": area_name}).to_string();
+            if area != Some(Area::Session) {
+                out.push(Out::Post { install_id: install_id.clone(), target: Target::AllTabs, json: body.clone() });
+            }
             for kind in [PageKind::Background, PageKind::Popup] {
                 if self.pages.get(&(install_id.clone(), kind)).is_some_and(|p| p.ready) {
                     out.push(Out::Post { install_id: install_id.clone(), target: Target::Page(kind), json: body.clone() });
@@ -675,6 +951,21 @@ impl Router {
         out.extend(id.map(|id| self.reply(sender, id, result)));
         out
     }
+}
+
+fn platform_info() -> Value {
+    let os = match std::env::consts::OS {
+        "macos" | "ios" => "mac",
+        "windows" => "win",
+        os => os,
+    };
+    let arch = match std::env::consts::ARCH {
+        "x86_64" => "x86-64",
+        "x86" => "x86-32",
+        "aarch64" => "arm64",
+        arch => arch,
+    };
+    json!({"os": os, "arch": arch, "nacl_arch": arch})
 }
 
 fn color(value: Option<&Value>) -> Option<[u8; 4]> {

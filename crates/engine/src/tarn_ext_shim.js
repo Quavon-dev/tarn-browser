@@ -4,7 +4,8 @@
     try { delete globalThis.__tarnExtPost; } catch (e) {}
     if (typeof post !== 'function' || Object.prototype.hasOwnProperty.call(globalThis, '__tarnExtReceive')) return;
     const pending = new Map();
-    const listeners = { message: new Set(), changed: new Set(), clicked: new Set() };
+    const listeners = { message: new Set(), changed: new Set(), clicked: new Set(), installed: new Set(), startup: new Set(), connect: new Set() };
+    const ports = new Map();
     let next = 1, lastError;
 
     const send = (call, args) => new Promise((resolve, reject) => {
@@ -59,13 +60,54 @@
         }
     };
 
+    const notify = (type, ...args) => post(JSON.stringify({ id: null, call: type, args }));
+
+    const makePort = (reference, name, sender) => {
+        const message = new Set(), disconnect = new Set();
+        const port = {
+            name,
+            sender,
+            postMessage: m => {
+                if (!ports.has(reference)) throw new Error('Attempting to use a disconnected port object');
+                try { notify('port.post', reference, m); } catch (e) {}
+            },
+            disconnect: () => { if (ports.delete(reference)) notify('port.disconnect', reference); },
+            onMessage: event(message),
+            onDisconnect: event(disconnect),
+        };
+        ports.set(reference, { port, message, disconnect });
+        return port;
+    };
+
+    const openPort = (kind, name, ...target) => {
+        const reference = -(next++);
+        const port = makePort(reference, String(name || ''), undefined);
+        try { notify('port.open', reference, kind, port.name, ...target); } catch (e) { ports.delete(reference); }
+        return port;
+    };
+
     const receive = json => {
         let m;
         try { m = JSON.parse(json); } catch (e) { return; }
         if (!m || typeof m !== 'object') return;
         if (m.event === 'runtime.onMessage') return deliver(m);
-        if (m.event === 'storage.onChanged') return fire(listeners.changed, m.changes, 'local');
+        if (m.event === 'storage.onChanged') return fire(listeners.changed, m.changes, m.area);
         if (m.event === 'action.onClicked') return fire(listeners.clicked, m.tab);
+        if (m.event === 'runtime.onInstalled') return fire(listeners.installed, m.details);
+        if (m.event === 'runtime.onStartup') return fire(listeners.startup);
+        if (m.event === 'runtime.onConnect') {
+            if (!listeners.connect.size) return notify('port.disconnect', m.port, true);
+            return fire(listeners.connect, makePort(m.port, String(m.name || ''), m.sender));
+        }
+        const open = ports.get(m.port);
+        if (m.event === 'port.onMessage') return open && fire(open.message, m.message, open.port);
+        if (m.event === 'port.onDisconnect') {
+            if (!open) return;
+            ports.delete(m.port);
+            lastError = typeof m.error === 'string' ? { message: m.error } : undefined;
+            try { fire(open.disconnect, open.port); } finally { lastError = undefined; }
+            return;
+        }
         const p = pending.get(m.id);
         if (!p) return;
         pending.delete(m.id);
@@ -86,17 +128,25 @@
         getURL: path => config.base + String(path).replace(/^\/+/, ''),
         getManifest: () => JSON.parse(config.manifest),
         sendMessage: api('runtime.sendMessage'),
+        connect: (...args) => openPort('runtime', (args.find(a => a && typeof a === 'object') || {}).name),
         onMessage: event(listeners.message),
+        onConnect: event(listeners.connect),
         get lastError() { return lastError; },
     };
     const chrome = { runtime, i18n: { getMessage, getUILanguage: () => config.locale } };
     if (config.storage) {
-        const local = {};
-        for (const name of ['get', 'set', 'remove', 'clear', 'getBytesInUse']) local[name] = api('storage.' + name);
-        chrome.storage = { local, onChanged: event(listeners.changed) };
+        const area = name => Object.fromEntries(['get', 'set', 'remove', 'clear', 'getBytesInUse'].map(op => [op, api('storage.' + name + '.' + op)]));
+        chrome.storage = { local: area('local'), sync: area('sync'), managed: { get: api('storage.managed.get') }, onChanged: event(listeners.changed) };
+        if (config.page) chrome.storage.session = area('session');
     }
     if (config.page) {
-        chrome.tabs = { query: api('tabs.query'), create: api('tabs.create'), sendMessage: api('tabs.sendMessage') };
+        Object.assign(runtime, { getPlatformInfo: api('runtime.getPlatformInfo'), onInstalled: event(listeners.installed), onStartup: event(listeners.startup) });
+        chrome.tabs = {
+            query: api('tabs.query'),
+            create: api('tabs.create'),
+            sendMessage: api('tabs.sendMessage'),
+            connect: (tab, info) => openPort('tabs', (info || {}).name, tab, info && info.frameId),
+        };
         chrome.action = {
             setBadgeText: api('action.setBadgeText'),
             setBadgeBackgroundColor: api('action.setBadgeBackgroundColor'),

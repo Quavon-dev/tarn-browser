@@ -267,8 +267,9 @@ pub fn pending(slot: Slot, offer: Offer) -> Result<Pending, String> {
 }
 
 /// The tree must still hash as it did when it was offered; then the row is stored, an update keeps
-/// the switches and the site answers still covered, and the old version's files go.
-pub fn confirm(store: &Store, p: &Pending) -> Result<(), String> {
+/// the switches and the site answers still covered, and the old version's files go. Returns whether
+/// the stored install is on.
+pub fn confirm(store: &Store, p: &Pending) -> Result<bool, String> {
     if ext_package::tree_sha256(&p.slot.dir).ok().as_deref() != Some(p.row.sha256.as_str()) {
         p.slot.discard();
         return Err("The extension changed while you were deciding and was not installed.".to_owned());
@@ -286,7 +287,7 @@ pub fn confirm(store: &Store, p: &Pending) -> Result<(), String> {
     {
         ext_package::remove_tree(&installed_dir(root, prev)).ok();
     }
-    Ok(())
+    Ok(row.enabled)
 }
 
 /// Removes the install, its site answers, its storage and its files.
@@ -550,7 +551,7 @@ mod tests {
         assert!(p.unverified() && p.lines().iter().any(|l| l == UNREVIEWED));
         assert_eq!(p.badge(), "Unverified · file");
         assert!(store.extensions(profile).unwrap().is_empty(), "nothing is stored before consent");
-        confirm(&store, &p).unwrap();
+        assert!(confirm(&store, &p).unwrap());
         let rows = store.extensions(profile).unwrap();
         assert_eq!(rows.len(), 1);
         assert!(rows[0].enabled && !rows[0].all_sites && rows[0].source == "file");
@@ -558,6 +559,25 @@ mod tests {
         remove(&store, &root.path().join("Extensions"), &rows[0]).unwrap();
         assert!(store.extensions(profile).unwrap().is_empty());
         assert!(!slot.dir.exists());
+    }
+
+    #[test]
+    fn an_update_of_a_disabled_install_stays_off() {
+        let root = tempfile::tempdir().unwrap();
+        let (store, dir) = (Store::open(root.path()).unwrap(), root.path().join("Extensions"));
+        let profile = store.create_profile("P", "2fda0aba-1c3e-4e0b-9c51-4f7f1b2d3e4a", false).unwrap().id;
+        let id = || "0123456789abcdef0123456789abcdef".to_owned();
+        let install = |manifest: &str, update_of: Option<&str>| {
+            let file = root.path().join("helper.zip");
+            std::fs::write(&file, zip(manifest)).unwrap();
+            let slot = slot(&store, profile, &dir, update_of, id).unwrap();
+            let Fetched::Offer(offer) = fetch(&NoNet, Install::File(file), &slot, &BTreeSet::new(), "seed", &[]).unwrap() else { panic!("no offer") };
+            confirm(&store, &pending(slot, offer).unwrap()).unwrap()
+        };
+        assert!(install(TARN, None));
+        let row = store.extensions(profile).unwrap().remove(0);
+        set_enabled(&store, &row, false).unwrap();
+        assert!(!install(&TARN.replace("\"1.0\"", "\"1.1\""), Some(&row.install_id)));
     }
 
     #[test]

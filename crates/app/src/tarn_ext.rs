@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use browser_core::tarn_ext::grants::Answer;
 use browser_core::tarn_ext::router::{From, Sender, TabInfo, Target};
-use browser_core::tarn_ext::runtime::{Action, Call, Effect, Policy, Runtime};
+use browser_core::tarn_ext::runtime::{Action, Call, Effect, Policy, Reason, Runtime};
 use browser_core::tarn_ext::{self as core_ext, LoadError, Package};
 use engine::tarn_ext::{ExtensionView, FrameId, FrameNav, Gate, PageKind, PageSpec, World};
 use engine::{Event, ExtensionPage, Host, Prompt};
@@ -135,7 +135,7 @@ pub(crate) fn load(profile: Id, row: InstalledExtension, cx: &mut App) {
             let core = crate::shared::core(cx);
             match result {
                 Ok(package) => {
-                    add(&core, row.clone(), *package);
+                    add(&core, row.clone(), *package, Reason::Load, cx);
                     core.extensions.borrow_mut().mark_verified(&row.path);
                 }
                 Err(LoadError::Changed) => {
@@ -156,11 +156,14 @@ pub(crate) fn load(profile: Id, row: InstalledExtension, cx: &mut App) {
 }
 
 /// Runs a confirmed or checked package in its profile.
-pub(crate) fn add(core: &AppCore, row: InstalledExtension, package: Package) {
+pub(crate) fn add(core: &Rc<AppCore>, row: InstalledExtension, package: Package, reason: Reason, cx: &mut App) {
     let stored = core.disk.extension_hosts(row.profile_id, &row.install_id).unwrap_or_default();
     let icon = package.icon_png(32).map(|png| Arc::new(Image::from_bytes(ImageFormat::Png, png)));
-    let replaced = core.tarn.borrow_mut().rt.insert(row, package, stored, icon);
-    drop(replaced);
+    let policy = policy(core, row.profile_id);
+    let call = Call { tabs: &[], store: Some(&core.disk), policy: &policy, now: Instant::now() };
+    let effects = core.tarn.borrow_mut().rt.insert(row, package, stored, icon, reason, &call);
+    let core = core.clone();
+    cx.defer(move |cx| run(&core, effects, cx));
 }
 
 /// Brings the profile's views, pages and rules in line with its rows: an install turned off or
@@ -363,7 +366,10 @@ pub(crate) fn on_msg(msg: Msg, cx: &mut App) {
                 apply_rules(&core, profile);
             }
         }
-        Msg::Navigated { profile, tab } => core.tarn.borrow_mut().rt.navigated(profile, tab),
+        Msg::Navigated { profile, tab } => {
+            let effects = core.tarn.borrow_mut().rt.navigated(profile, tab);
+            run(&core, effects, cx);
+        }
     }
 }
 

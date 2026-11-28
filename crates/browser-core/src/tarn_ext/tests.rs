@@ -9,7 +9,7 @@ use store::{InstalledExtension, Store};
 use url::Url;
 
 use super::grants::{Answer, Install};
-use super::router::{Env, From, MAX_DELIVERIES, MAX_QUEUED, MAX_RATE, Out, QUOTA_BYTES, REPLY_TIMEOUT, Router, Sender, TabInfo, Target};
+use super::router::{Env, From, IDLE, MAX_DELIVERIES, MAX_PORTS, MAX_QUEUED, MAX_RATE, Out, QUOTA_BYTES, REPLY_TIMEOUT, Router, Sender, TabInfo, Target};
 use super::*;
 
 const ID: &str = "0a1b2c";
@@ -214,7 +214,7 @@ impl World {
     }
 
     fn send_raw(&mut self, from: From, json: &str, now: Instant) -> Vec<Out> {
-        let env = Env { tabs: &self.tabs, access: &granted, store: Some(&self.store), now };
+        let env = Env { locked: &|_| false, tabs: &self.tabs, access: &granted, store: Some(&self.store), now };
         self.router.handle(&Sender { install_id: ID.into(), from, origin: None }, json, &env)
     }
 }
@@ -248,8 +248,8 @@ fn messages_start_the_background_wait_for_it_and_find_their_way_back() {
     assert!(w.send(From::Tab { tab: 1, frame: FrameId(3) }, json!({"id": null, "call": "reply", "args": [delivery, "forged"]}), now).is_empty());
     let answer = posts(&w.send(BACKGROUND, json!({"id": null, "call": "reply", "args": [delivery, {"ok": true}]}), now));
     assert_eq!(answer, [(Target::Frame { tab: 1, frame: FrameId::MAIN }, json!({"id": 5, "result": {"ok": true}}))]);
-    assert!(w.router.tick(now + Duration::from_secs(29)).is_empty());
-    assert_eq!(w.router.tick(now + Duration::from_secs(30)), [Out::StopBackground(ID.into())]);
+    assert!(w.router.tick(&env_of(&w.tabs, now + Duration::from_secs(29))).is_empty());
+    assert_eq!(w.router.tick(&env_of(&w.tabs, now + Duration::from_secs(30))), [Out::StopBackground(ID.into())]);
 }
 
 #[test]
@@ -260,7 +260,7 @@ fn identity_comes_from_the_engine_and_ungranted_tabs_are_dropped() {
     let refused = posts(&w.send(CONTENT, claim, now));
     assert!(refused[0].1["error"].as_str().unwrap().contains("not available"), "a content script is not a page whatever it claims");
     assert!(w.send(From::Tab { tab: 2, frame: FrameId::MAIN }, json!({"id": 1, "call": "storage.get", "args": [null]}), now).is_empty());
-    let env = Env { tabs: &w.tabs, access: &granted, store: None, now };
+    let env = Env { locked: &|_| false, tabs: &w.tabs, access: &granted, store: None, now };
     assert!(
         w.router
             .handle(&Sender { install_id: "unknown".into(), from: CONTENT, origin: None }, r#"{"id":1,"call":"storage.get","args":[null]}"#, &env)
@@ -275,7 +275,7 @@ fn a_subframe_is_heard_only_with_a_grant_for_its_own_origin() {
     let now = Instant::now();
     let get = json!({"id": 1, "call": "storage.get", "args": [null]}).to_string();
     let mut from_frame = |origin: Option<&str>| {
-        let env = Env { tabs: &w.tabs, access: &granted, store: None, now };
+        let env = Env { locked: &|_| false, tabs: &w.tabs, access: &granted, store: None, now };
         let sender = Sender { install_id: ID.into(), from: From::Tab { tab: 2, frame: FrameId(7) }, origin: origin.map(url) };
         posts(&w.router.handle(&sender, &get, &env))
     };
@@ -293,8 +293,8 @@ fn a_background_page_that_never_gets_ready_fails_its_callers() {
     for n in 0..MAX_QUEUED + 10 {
         w.send(CONTENT, json!({"id": null, "call": "runtime.sendMessage", "args": [n]}), now);
     }
-    assert!(w.router.tick(now + Duration::from_secs(29)).is_empty());
-    let out = w.router.tick(now + Duration::from_secs(30));
+    assert!(w.router.tick(&env_of(&w.tabs, now + Duration::from_secs(29))).is_empty());
+    let out = w.router.tick(&env_of(&w.tabs, now + Duration::from_secs(30)));
     assert_eq!(out[0], Out::StopBackground(ID.into()));
     assert_eq!(posts(&out), [(Target::Frame { tab: 1, frame: FrameId::MAIN }, json!({"id": 5, "error": "The extension's background page did not start."}))]);
     assert_eq!(w.send(CONTENT, json!({"id": 6, "call": "runtime.sendMessage", "args": [1]}), now), [Out::StartBackground(ID.into())]);
@@ -320,7 +320,7 @@ fn a_message_beyond_the_queue_is_answered_and_the_background_still_stops() {
         [(Target::Frame { tab: 1, frame: FrameId::MAIN }, json!({"id": 7, "error": "Too many messages are waiting for the extension's page."}))]
     );
     assert_eq!(w.send(BACKGROUND, json!({"id": null, "call": "ready", "args": []}), now).len(), MAX_QUEUED);
-    assert_eq!(w.router.tick(now + Duration::from_secs(30)), [Out::StopBackground(ID.into())]);
+    assert_eq!(w.router.tick(&env_of(&w.tabs, now + Duration::from_secs(30))), [Out::StopBackground(ID.into())]);
 }
 
 #[test]
@@ -344,7 +344,10 @@ fn storage_keeps_its_quota_persists_and_reports_changes() {
     let mut w = world(json!({}));
     let now = Instant::now();
     let out = posts(&w.send(CONTENT, json!({"id": 1, "call": "storage.set", "args": [{"a": [1, 2], "b": "x"}]}), now));
-    assert_eq!(out[0], (Target::AllTabs, json!({"event": "storage.onChanged", "changes": {"a": {"newValue": [1, 2]}, "b": {"newValue": "x"}}})));
+    assert_eq!(
+        out[0],
+        (Target::AllTabs, json!({"event": "storage.onChanged", "changes": {"a": {"newValue": [1, 2]}, "b": {"newValue": "x"}}, "area": "local"}))
+    );
     assert_eq!(out[1].1, json!({"id": 1, "result": null}));
     assert_eq!(w.store.extension_storage(w.router_profile(), ID).unwrap().len(), 2);
     let got = posts(&w.send(CONTENT, json!({"id": 2, "call": "storage.get", "args": [{"a": 0, "z": 9}]}), now));
@@ -366,12 +369,52 @@ fn storage_keeps_its_quota_persists_and_reports_changes() {
 }
 
 #[test]
+fn storage_areas_are_separate_and_share_one_quota() {
+    let mut w = world(json!({}));
+    let now = Instant::now();
+    let call = |w: &mut World, from: From, name: &str, arg: Value| posts(&w.send(from, json!({"id": 1, "call": name, "args": [arg]}), now));
+    let changed = call(&mut w, CONTENT, "storage.sync.set", json!({"a": 2}));
+    assert_eq!(changed[0], (Target::AllTabs, json!({"event": "storage.onChanged", "changes": {"a": {"newValue": 2}}, "area": "sync"})));
+    call(&mut w, CONTENT, "storage.local.set", json!({"a": 1}));
+    assert_eq!(call(&mut w, CONTENT, "storage.get", json!("a"))[0].1["result"], json!({"a": 1}), "the unnamed area is local");
+    assert_eq!(call(&mut w, CONTENT, "storage.sync.get", json!("a"))[0].1["result"], json!({"a": 2}));
+    let profile = w.router_profile();
+    assert_eq!(w.store.extension_storage(profile, ID).unwrap(), [("a".to_owned(), "1".to_owned())]);
+    assert_eq!(w.store.extension_storage(profile, &format!("{ID}#sync")).unwrap(), [("a".to_owned(), "2".to_owned())]);
+
+    let refused = call(&mut w, CONTENT, "storage.session.set", json!({"a": 3}));
+    assert!(refused[0].1["error"].is_string(), "only the install's own pages reach session storage");
+    let session = call(&mut w, BACKGROUND, "storage.session.set", json!({"a": 3}));
+    assert_eq!(session.len(), 1, "a session change reaches no content script");
+    assert_eq!(call(&mut w, BACKGROUND, "storage.session.get", Value::Null)[0].1["result"], json!({"a": 3}));
+    assert_eq!(w.store.extension_storage(profile, &format!("{ID}#session")).unwrap().len(), 0);
+
+    assert_eq!(call(&mut w, CONTENT, "storage.managed.get", json!({"d": 1}))[0].1["result"], json!({"d": 1}));
+    assert!(call(&mut w, CONTENT, "storage.managed.set", json!({"a": 1}))[0].1["error"].is_string());
+    assert!(call(&mut w, CONTENT, "storage.other.get", Value::Null)[0].1["error"].is_string());
+
+    let chunk = "y".repeat(900 << 10);
+    for n in 0..QUOTA_BYTES / (900 << 10) {
+        let fits = call(&mut w, CONTENT, "storage.local.set", json!({format!("c{n}"): chunk}));
+        assert!(fits.last().unwrap().1.get("error").is_none());
+    }
+    for area in ["storage.sync.set", "storage.session.set"] {
+        let over = call(&mut w, BACKGROUND, area, json!({"big": chunk}));
+        assert_eq!(over[0].1["error"], "QUOTA_BYTES quota exceeded", "{area}");
+    }
+    let cleared = call(&mut w, CONTENT, "storage.sync.clear", Value::Null);
+    assert_eq!(cleared[0].1["changes"]["a"], json!({"oldValue": 2}));
+    assert!(w.store.extension_storage(profile, &format!("{ID}#sync")).unwrap().is_empty());
+    assert_eq!(call(&mut w, CONTENT, "storage.local.get", json!("a"))[0].1["result"], json!({"a": 1}));
+}
+
+#[test]
 fn storage_needs_its_permission_and_stays_in_memory_when_private() {
     let mut w = world(json!({"permissions": ["declarativeNetRequest"]}));
     let out = posts(&w.send(CONTENT, json!({"id": 1, "call": "storage.set", "args": [{"a": 1}]}), Instant::now()));
     assert!(out[0].1["error"].is_string());
     let mut w = world(json!({}));
-    let env = Env { tabs: &w.tabs, access: &granted, store: None, now: Instant::now() };
+    let env = Env { locked: &|_| false, tabs: &w.tabs, access: &granted, store: None, now: Instant::now() };
     w.router.handle(&Sender { install_id: ID.into(), from: CONTENT, origin: None }, r#"{"id":1,"call":"storage.set","args":[{"a":1}]}"#, &env);
     assert!(w.store.extension_storage(w.router_profile(), ID).unwrap().is_empty());
 }
@@ -391,7 +434,7 @@ fn tabs_query_shows_urls_only_of_granted_or_clicked_tabs() {
     let by_url = posts(&w.send(BACKGROUND, json!({"id": 2, "call": "tabs.query", "args": [{"url": "*://bank.test/*"}]}), now));
     assert_eq!(by_url[0].1["result"], json!([]), "an ungranted tab is not found by its address");
     let bank = w.tabs[1].clone();
-    let env = Env { tabs: &w.tabs, access: &granted, store: None, now };
+    let env = Env { locked: &|_| false, tabs: &w.tabs, access: &granted, store: None, now };
     w.router.clicked(ID, &bank, &env);
     let clicked = posts(&w.send(BACKGROUND, json!({"id": 3, "call": "tabs.query", "args": [{"active": false}]}), now));
     assert_eq!(clicked[0].1["result"][0]["url"], "https://bank.test/");
@@ -447,8 +490,8 @@ fn unanswered_calls_expire_and_are_capped() {
     w.send(CONTENT, json!({"id": 1, "call": "runtime.sendMessage", "args": [1]}), now);
     w.router.page_opened(ID, PageKind::Background, now);
     w.send(BACKGROUND, json!({"id": null, "call": "ready", "args": []}), now);
-    assert!(w.router.tick(now + Duration::from_secs(29)).is_empty());
-    let out = w.router.tick(now + REPLY_TIMEOUT);
+    assert!(w.router.tick(&env_of(&w.tabs, now + Duration::from_secs(29))).is_empty());
+    let out = w.router.tick(&env_of(&w.tabs, now + REPLY_TIMEOUT));
     assert_eq!(
         posts(&out),
         [(Target::Frame { tab: 1, frame: FrameId::MAIN }, json!({"id": 1, "error": "The message port closed before a response was received."}))]
@@ -471,7 +514,7 @@ fn the_background_stays_up_only_for_events_to_it() {
     for s in 1..40 {
         w.send(BACKGROUND, json!({"id": s, "call": "storage.get", "args": [null]}), now + Duration::from_secs(s));
     }
-    assert_eq!(w.router.tick(now + Duration::from_secs(40)), [Out::StopBackground(ID.into())]);
+    assert_eq!(w.router.tick(&env_of(&w.tabs, now + Duration::from_secs(40))), [Out::StopBackground(ID.into())]);
 }
 
 #[test]
@@ -483,12 +526,12 @@ fn a_tab_answer_without_a_value_waits_for_the_other_frames() {
     let delivery = sent[0].1["delivery"].clone();
     assert!(w.send(CONTENT, json!({"id": null, "call": "reply", "args": [delivery, null]}), now).is_empty());
     let frame = Sender { install_id: ID.into(), from: From::Tab { tab: 1, frame: FrameId(5) }, origin: Some(url("https://cdn.shop.test")) };
-    let env = Env { tabs: &w.tabs, access: &granted, store: None, now };
+    let env = Env { locked: &|_| false, tabs: &w.tabs, access: &granted, store: None, now };
     let answer = posts(&w.router.handle(&frame, &json!({"id": null, "call": "reply", "args": [delivery, "real"]}).to_string(), &env));
     assert_eq!(answer, [(Target::Page(PageKind::Background), json!({"id": 4, "result": "real"}))]);
     let sent = posts(&w.send(BACKGROUND, json!({"id": 5, "call": "tabs.sendMessage", "args": [1, "hi"]}), now));
     w.send(CONTENT, json!({"id": null, "call": "reply", "args": [sent[0].1["delivery"], null]}), now);
-    let settled = posts(&w.router.tick(now + Duration::from_secs(1)));
+    let settled = posts(&w.router.tick(&env_of(&w.tabs, now + Duration::from_secs(1))));
     assert_eq!(settled, [(Target::Page(PageKind::Background), json!({"id": 5, "result": null}))]);
 }
 
@@ -500,7 +543,7 @@ fn badges_need_an_open_tab_and_main_frames_their_tab_origin() {
     assert!(gone[0].1["error"].is_string());
     assert_eq!(w.router.action(ID, Some(99)).badge_text, "");
     let get = json!({"id": 1, "call": "storage.get", "args": [null]}).to_string();
-    let env = Env { tabs: &w.tabs, access: &granted, store: None, now };
+    let env = Env { locked: &|_| false, tabs: &w.tabs, access: &granted, store: None, now };
     let main = |origin: &str| Sender { install_id: ID.into(), from: CONTENT, origin: Some(url(origin)) };
     assert!(w.router.handle(&main("https://evil.test"), &get, &env).is_empty(), "the engine's origin is not the tab's");
     assert_eq!(posts(&w.router.handle(&main("https://www.shop.test"), &get, &env)).len(), 1);
@@ -520,4 +563,260 @@ fn an_https_only_extension_does_not_reach_the_http_page_of_a_granted_host() {
     let mut w = world(json!({}));
     w.tabs[0].url = Some(url("http://www.shop.test/cart"));
     assert_eq!(posts(&w.send(CONTENT, json!({"id": 1, "call": "storage.get", "args": [null]}), now)).len(), 1, "a *:// pattern names http");
+}
+
+#[test]
+fn platform_info_answers_pages_only() {
+    let mut w = world(json!({}));
+    let now = Instant::now();
+    let info = posts(&w.send(BACKGROUND, json!({"id": 1, "call": "runtime.getPlatformInfo", "args": []}), now));
+    assert!(info[0].1["result"]["os"].is_string() && info[0].1["result"]["arch"].is_string());
+    assert!(posts(&w.send(CONTENT, json!({"id": 2, "call": "runtime.getPlatformInfo", "args": []}), now))[0].1["error"].is_string());
+}
+
+const NO_RECEIVER: &str = "Could not establish connection. Receiving end does not exist.";
+
+fn disconnect(port: i64, error: Option<&str>) -> Value {
+    json!({"event": "port.onDisconnect", "port": port, "error": error})
+}
+
+fn ready_background(w: &mut World, now: Instant) {
+    w.router.page_opened(ID, PageKind::Background, now);
+    w.send(BACKGROUND, json!({"id": null, "call": "ready", "args": []}), now);
+}
+
+#[test]
+fn ports_carry_messages_both_ways_and_close_with_their_end() {
+    let mut w = world(json!({}));
+    let now = Instant::now();
+    let open = |w: &mut World, from: From, reference: i64, args: Vec<Value>| {
+        let args = [vec![json!(reference)], args].concat();
+        posts(&w.send(from, json!({"id": null, "call": "port.open", "args": args}), now))
+    };
+    assert_eq!(w.send(CONTENT, json!({"id": null, "call": "port.open", "args": [-1, "runtime", "chat"]}), now), [Out::StartBackground(ID.into())]);
+    ready_background(&mut w, now);
+    let connected = open(&mut w, CONTENT, -2, vec![json!("runtime"), json!("chat")]);
+    let (to, event) = &connected[0];
+    assert_eq!((*to, &event["event"], &event["name"]), (Target::Page(PageKind::Background), &json!("runtime.onConnect"), &json!("chat")));
+    assert_eq!(event["sender"]["tab"]["url"], "https://www.shop.test/cart", "the sender comes from the engine");
+    let port = event["port"].as_i64().unwrap();
+
+    let to_background = posts(&w.send(CONTENT, json!({"id": null, "call": "port.post", "args": [-2, {"n": 1}]}), now));
+    assert_eq!(to_background, [(Target::Page(PageKind::Background), json!({"event": "port.onMessage", "port": port, "message": {"n": 1}}))]);
+    let to_content = posts(&w.send(BACKGROUND, json!({"id": null, "call": "port.post", "args": [port, "back"]}), now));
+    assert_eq!(to_content, [(Target::Frame { tab: 1, frame: FrameId::MAIN }, json!({"event": "port.onMessage", "port": -2, "message": "back"}))]);
+    let forged = From::Tab { tab: 1, frame: FrameId(3) };
+    assert!(w.send(forged, json!({"id": null, "call": "port.post", "args": [-2, "x"]}), now).is_empty(), "a port belongs to the world that opened it");
+    assert!(
+        w.send(CONTENT, json!({"id": null, "call": "port.post", "args": [port, "x"]}), now).is_empty(),
+        "the opener cannot speak with the receiver's number"
+    );
+
+    let closed = posts(&w.send(BACKGROUND, json!({"id": null, "call": "port.disconnect", "args": [port]}), now));
+    assert_eq!(closed, [(Target::Frame { tab: 1, frame: FrameId::MAIN }, disconnect(-2, None))]);
+    assert!(w.send(CONTENT, json!({"id": null, "call": "port.post", "args": [-2, "late"]}), now).is_empty());
+
+    let to_tab = open(&mut w, BACKGROUND, -1, vec![json!("tabs"), json!("n"), json!(1)]);
+    assert_eq!(to_tab[0].0, Target::Frame { tab: 1, frame: FrameId::MAIN });
+    assert_eq!(to_tab[0].1["sender"], json!({"id": w.package.origin_id, "url": resources::base_url(&w.package.origin_id)}));
+    let tab_closed = posts(&w.router.tab_closed(1));
+    assert_eq!(tab_closed.len(), 2, "the opening call before the page started left a port too");
+    assert!(tab_closed.contains(&(Target::Page(PageKind::Background), disconnect(-1, None))));
+    assert!(w.send(BACKGROUND, json!({"id": null, "call": "port.post", "args": [-1, "x"]}), now).is_empty());
+
+    open(&mut w, BACKGROUND, -1, vec![json!("tabs"), json!("n"), json!(1)]);
+    assert_eq!(posts(&w.router.navigated(1)), [(Target::Page(PageKind::Background), disconnect(-1, None))], "a new document ends its frames' ports");
+
+    let opened = open(&mut w, CONTENT, -3, vec![json!("runtime"), json!("again")]);
+    assert_eq!(opened.len(), 1);
+    let ended = posts(&w.router.page_closed(ID, PageKind::Background, &env_of(&w.tabs, now)));
+    assert_eq!(ended, [(Target::Frame { tab: 1, frame: FrameId::MAIN }, disconnect(-3, None))]);
+
+    w.router.page_opened(ID, PageKind::Background, now);
+    w.send(BACKGROUND, json!({"id": null, "call": "ready", "args": []}), now);
+    let again = open(&mut w, CONTENT, -4, vec![json!("runtime"), json!("idle")]);
+    assert_eq!(again.len(), 1);
+    let stopped = w.router.tick(&env_of(&w.tabs, now + IDLE));
+    assert!(stopped.contains(&Out::StopBackground(ID.into())));
+    assert_eq!(posts(&stopped), [(Target::Frame { tab: 1, frame: FrameId::MAIN }, disconnect(-4, None))], "a stopped background ends its ports");
+
+    ready_background(&mut w, now);
+    let last = open(&mut w, CONTENT, -5, vec![json!("runtime"), json!("gone")]);
+    assert_eq!(last.len(), 1);
+    let removed = posts(&w.router.remove(ID, &env_of(&w.tabs, now)));
+    assert_eq!(removed, [(Target::Frame { tab: 1, frame: FrameId::MAIN }, disconnect(-5, None))], "the far end hears that the install went");
+    assert!(w.send(CONTENT, json!({"id": null, "call": "port.post", "args": [-5, "x"]}), now).is_empty());
+}
+
+#[test]
+fn a_port_to_an_ungranted_tab_is_refused() {
+    let mut w = world(json!({}));
+    let now = Instant::now();
+    ready_background(&mut w, now);
+    for tab in [json!(2), json!(99), json!("1")] {
+        let out = posts(&w.send(BACKGROUND, json!({"id": null, "call": "port.open", "args": [-1, "tabs", "n", tab]}), now));
+        assert_eq!(out, [(Target::Page(PageKind::Background), disconnect(-1, Some(NO_RECEIVER)))], "{tab}");
+    }
+    let from_content = posts(&w.send(CONTENT, json!({"id": null, "call": "port.open", "args": [-1, "tabs", "n", 1]}), now));
+    assert_eq!(from_content, [(Target::Frame { tab: 1, frame: FrameId::MAIN }, disconnect(-1, Some(NO_RECEIVER)))], "only pages reach tabs");
+    let silent = posts(&w.send(CONTENT, json!({"id": null, "call": "port.open", "args": [-1, "runtime", "n"]}), now));
+    let port = silent[0].1["port"].as_i64().unwrap();
+    let refused = posts(&w.send(BACKGROUND, json!({"id": null, "call": "port.disconnect", "args": [port, true]}), now));
+    assert_eq!(refused, [(Target::Frame { tab: 1, frame: FrameId::MAIN }, disconnect(-1, Some(NO_RECEIVER)))], "a receiver without a listener");
+    assert!(posts(&w.send(From::Tab { tab: 2, frame: FrameId::MAIN }, json!({"id": null, "call": "port.open", "args": [-1, "runtime", "n"]}), now)).is_empty());
+}
+
+#[test]
+fn ports_are_capped_and_rate_limited() {
+    let mut w = world(json!({}));
+    let now = Instant::now();
+    ready_background(&mut w, now);
+    for n in 1..=MAX_PORTS as i64 {
+        let out = posts(&w.send(BACKGROUND, json!({"id": null, "call": "port.open", "args": [-n, "tabs", "n", 1]}), now));
+        assert_eq!(out[0].1["event"], "runtime.onConnect");
+    }
+    let over = posts(&w.send(BACKGROUND, json!({"id": null, "call": "port.open", "args": [-100, "tabs", "n", 1]}), now));
+    assert_eq!(over, [(Target::Page(PageKind::Background), disconnect(-100, Some("Too many ports are open.")))]);
+    let closed = w.send(BACKGROUND, json!({"id": null, "call": "port.disconnect", "args": [-1]}), now);
+    assert_eq!(closed.len(), 1, "a closed port frees its place");
+
+    let mut w = world(json!({}));
+    w.send(BACKGROUND, json!({"id": null, "call": "port.open", "args": [-1, "tabs", "n", 1]}), now);
+    let post = json!({"id": null, "call": "port.post", "args": [-1, "m"]});
+    let delivered = (0..MAX_RATE + 20).filter(|_| !w.send(BACKGROUND, post.clone(), now).is_empty()).count();
+    assert_eq!(delivered, MAX_RATE - 1, "port messages count toward the rate limit");
+    assert!(!w.send(BACKGROUND, post, now + Duration::from_secs(1)).is_empty());
+    let big = format!(r#"{{"id":null,"call":"port.post","args":[-1,"{}"]}}"#, "x".repeat(1 << 20));
+    assert!(w.send_raw(BACKGROUND, &big, now + Duration::from_secs(2)).is_empty(), "and the size limit");
+}
+
+#[test]
+fn a_port_to_a_tab_ends_when_its_grant_does() {
+    let mut w = world(json!({}));
+    let now = Instant::now();
+    ready_background(&mut w, now);
+    w.send(BACKGROUND, json!({"id": null, "call": "port.open", "args": [-1, "tabs", "n", 1]}), now);
+    let post = json!({"id": null, "call": "port.post", "args": [-1, "secret"]});
+    assert_eq!(posts(&w.send(BACKGROUND, post.clone(), now)).len(), 1);
+    let denied = |_: &str, _: &str| Access::Denied;
+    let env = Env { locked: &|_| false, tabs: &w.tabs, access: &denied, store: None, now };
+    let out = posts(&w.router.handle(&Sender { install_id: ID.into(), from: BACKGROUND, origin: None }, &post.to_string(), &env));
+    assert_eq!(out, [(Target::Page(PageKind::Background), disconnect(-1, None))], "the ungranted tab hears nothing");
+    assert!(w.send(BACKGROUND, post, now).is_empty(), "the port is gone");
+}
+
+#[test]
+fn a_port_does_not_outlive_its_frames_document() {
+    let mut w = world(json!({}));
+    let now = Instant::now();
+    ready_background(&mut w, now);
+    let frame = From::Tab { tab: 1, frame: FrameId(7) };
+    let from = |origin: &str| Sender { install_id: ID.into(), from: frame, origin: Some(url(origin)) };
+    let open = json!({"id": null, "call": "port.open", "args": [-1, "runtime", "n"]}).to_string();
+    let post = json!({"id": null, "call": "port.post", "args": [-1, "x"]}).to_string();
+    let env = Env { locked: &|_| false, tabs: &w.tabs, access: &granted, store: None, now };
+    assert_eq!(posts(&w.router.handle(&from("https://cdn.shop.test"), &open, &env)).len(), 1);
+    assert_eq!(posts(&w.router.handle(&from("https://cdn.shop.test"), &post, &env)).len(), 1);
+    let out = posts(&w.router.handle(&from("https://other.shop.test"), &post, &env));
+    assert!(
+        out.len() == 1 && out[0].0 == Target::Page(PageKind::Background) && out[0].1["event"] == "port.onDisconnect",
+        "the next document cannot use the old port: {out:?}"
+    );
+}
+
+#[test]
+fn a_managed_or_refused_call_does_not_hide_stored_items() {
+    let mut w = world(json!({}));
+    let now = Instant::now();
+    let profile = w.router_profile();
+    w.store.change_extension_storage(profile, ID, &[("kept".to_owned(), Some("1".to_owned()))]).unwrap();
+    for call in ["storage.managed.get", "storage.other.get", "storage.session.get"] {
+        w.send(CONTENT, json!({"id": 1, "call": call, "args": [null]}), now);
+    }
+    let got = posts(&w.send(CONTENT, json!({"id": 2, "call": "storage.local.get", "args": [null]}), now));
+    assert_eq!(got[0].1["result"], json!({"kept": 1}));
+    let cleared = posts(&w.send(CONTENT, json!({"id": 3, "call": "storage.clear", "args": []}), now));
+    assert_eq!(cleared[0].1["changes"]["kept"], json!({"oldValue": 1}));
+}
+
+#[test]
+fn a_granted_subframe_keeps_its_port_under_an_ungranted_top() {
+    let mut w = world(json!({}));
+    let now = Instant::now();
+    ready_background(&mut w, now);
+    let frame = From::Tab { tab: 2, frame: FrameId(7) };
+    let widget = Sender { install_id: ID.into(), from: frame, origin: Some(url("https://cdn.shop.test")) };
+    let env = Env { locked: &|_| false, tabs: &w.tabs, access: &granted, store: None, now };
+    let open = json!({"id": null, "call": "port.open", "args": [-1, "runtime", "n"]}).to_string();
+    let port = posts(&w.router.handle(&widget, &open, &env))[0].1["port"].as_i64().unwrap();
+    let back = json!({"id": null, "call": "port.post", "args": [port, "hi"]}).to_string();
+    let background = Sender { install_id: ID.into(), from: BACKGROUND, origin: None };
+    let delivered = posts(&w.router.handle(&background, &back, &env));
+    assert_eq!(delivered, [(Target::Frame { tab: 2, frame: FrameId(7) }, json!({"event": "port.onMessage", "port": -1, "message": "hi"}))]);
+    let revoked = |_: &str, _: &str| Access::Denied;
+    let env = Env { locked: &|_| false, tabs: &w.tabs, access: &revoked, store: None, now };
+    let ended = posts(&w.router.handle(&background, &back, &env));
+    assert_eq!(ended, [(Target::Page(PageKind::Background), disconnect(port, None))], "revoking the frame's host ends it, and the frame hears nothing");
+}
+
+#[test]
+fn a_disconnect_does_not_reach_a_tab_that_lost_its_grant() {
+    let mut w = world(json!({}));
+    let now = Instant::now();
+    ready_background(&mut w, now);
+    let port = posts(&w.send(CONTENT, json!({"id": null, "call": "port.open", "args": [-1, "runtime", "n"]}), now))[0].1["port"].as_i64().unwrap();
+    let close = json!({"id": null, "call": "port.disconnect", "args": [port]}).to_string();
+    let denied = |_: &str, _: &str| Access::Denied;
+    let env = Env { locked: &|_| false, tabs: &w.tabs, access: &denied, store: None, now };
+    let out = w.router.handle(&Sender { install_id: ID.into(), from: BACKGROUND, origin: None }, &close, &env);
+    assert!(out.is_empty(), "the ungranted tab hears nothing: {out:?}");
+    assert!(w.send(BACKGROUND, json!({"id": null, "call": "port.post", "args": [port, "x"]}), now).is_empty(), "and the port is gone");
+}
+
+#[test]
+fn a_subframe_port_ends_when_its_top_goes_to_lockdown() {
+    let mut w = world(json!({}));
+    let now = Instant::now();
+    ready_background(&mut w, now);
+    let widget = Sender { install_id: ID.into(), from: From::Tab { tab: 2, frame: FrameId(7) }, origin: Some(url("https://cdn.shop.test")) };
+    let env = Env { locked: &|_| false, tabs: &w.tabs, access: &granted, store: None, now };
+    let open = json!({"id": null, "call": "port.open", "args": [-1, "runtime", "n"]}).to_string();
+    let port = posts(&w.router.handle(&widget, &open, &env))[0].1["port"].as_i64().unwrap();
+    let back = json!({"id": null, "call": "port.post", "args": [port, "hi"]}).to_string();
+    let background = Sender { install_id: ID.into(), from: BACKGROUND, origin: None };
+    assert_eq!(posts(&w.router.handle(&background, &back, &env)).len(), 1);
+    let locked = |u: &Url| u.host_str() == Some("bank.test");
+    let env = Env { locked: &locked, tabs: &w.tabs, access: &granted, store: None, now };
+    let out = posts(&w.router.handle(&background, &back, &env));
+    assert_eq!(out, [(Target::Page(PageKind::Background), disconnect(port, None))], "the frame hears nothing");
+}
+
+fn env_of(tabs: &[TabInfo], now: Instant) -> Env<'_> {
+    Env { locked: &|_| false, tabs, access: &granted, store: None, now }
+}
+
+#[test]
+fn a_tab_that_lost_its_grant_hears_nothing_when_the_background_stops_closes_or_goes() {
+    let denied = |_: &str, _: &str| Access::Denied;
+    let ended = |how: &dyn Fn(&mut World, Instant, &Env) -> Vec<Out>| {
+        let mut w = world(json!({}));
+        let now = Instant::now();
+        ready_background(&mut w, now);
+        w.send(CONTENT, json!({"id": null, "call": "port.open", "args": [-1, "runtime", "n"]}), now);
+        let later = now + IDLE;
+        let tabs = w.tabs.clone();
+        let revoked = Env { locked: &|_| false, tabs: &tabs, access: &denied, store: None, now: later };
+        posts(&how(&mut w, later, &revoked))
+    };
+    assert!(ended(&|w, _, env| w.router.tick(env)).is_empty(), "idle");
+    assert!(ended(&|w, _, env| w.router.page_closed(ID, PageKind::Background, env)).is_empty(), "closed");
+    assert!(ended(&|w, _, env| w.router.remove(ID, env)).is_empty(), "removed");
+
+    let mut w = world(json!({}));
+    let now = Instant::now();
+    ready_background(&mut w, now);
+    w.send(CONTENT, json!({"id": null, "call": "port.open", "args": [-1, "runtime", "n"]}), now);
+    let tabs = w.tabs.clone();
+    let out = posts(&w.router.page_closed(ID, PageKind::Background, &env_of(&tabs, now)));
+    assert_eq!(out, [(Target::Frame { tab: 1, frame: FrameId::MAIN }, disconnect(-1, None))], "a granted tab still hears it");
 }

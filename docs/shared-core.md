@@ -254,7 +254,7 @@ after the sheet appeared (on macOS and Windows also only while `Browser::layout_
 The shim (`tarn_ext_shim.js`) defines `chrome.*` and `browser.*` and talks only through these two
 functions: it sends `{"id": <n or null>, "call": "<api>", "args": [...]}` and receives
 `{"id": <n>, "result": ...}`, `{"id": <n>, "error": "..."}` or an event
-(`{"event": "runtime.onMessage" | "storage.onChanged" | "action.onClicked", ...}`). Every decision
+(`{"event": "runtime.onMessage" | "runtime.onConnect" | "runtime.onInstalled" | "runtime.onStartup" | "storage.onChanged" | "port.onMessage" | "port.onDisconnect" | "action.onClicked", ...}`). Every decision
 on a message (who may receive it, grants, quotas, rate, `tabs.*` filtering) is made by
 `tarn_ext::router::Router`; the shell carries out the runtime's `Effect`s. Network rules compile per
 install with `tarn_ext::rule_list` into one content rule list that WebKit engines load and other

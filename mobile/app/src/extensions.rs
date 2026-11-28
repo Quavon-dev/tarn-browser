@@ -96,7 +96,9 @@ impl<D: Platform> Shell<D> {
         let rows = self.core.disk.extensions(profile).unwrap_or_default();
         let root = self.ext.root.clone();
         let results = runtime::load_rows(rows, |row| installed_dir(&root, row), &seed, &self.ext.locales);
-        let (outs, failed) = self.ext.rt.replace(profile, results, &self.core.disk, |_| None);
+        let policy = self.policy(profile);
+        let call = Call { tabs: &[], store: Some(&self.core.disk), policy: &policy, now: Instant::now() };
+        let (outs, failed) = self.ext.rt.replace(profile, results, &self.core.disk, |_| None, &call);
         for (row, error) in failed {
             self.notice = Some(match error {
                 LoadError::Changed => format!("{} changed on disk and was turned off.", shown(&row.name)),
@@ -356,7 +358,9 @@ impl<D: Platform> Shell<D> {
     /// The tab's main frame committed a new document.
     pub(crate) fn extension_navigated(&mut self, key: TabKey) {
         if let Some(profile) = self.extension_profile().filter(|_| !key.private) {
-            self.ext.rt.navigated(profile, key.id as u64);
+            let outs = self.ext.rt.navigated(profile, key.id as u64);
+            let effects = self.carry(outs, Instant::now());
+            self.ext.queued.extend(effects);
         }
     }
 

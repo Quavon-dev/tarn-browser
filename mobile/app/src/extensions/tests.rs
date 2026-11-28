@@ -172,8 +172,10 @@ fn storage_and_messages_go_through_the_router() {
     assert!(page.url.ends_with("/_tarn/background.html") && page.bootstrap.contains("\"page\":true"));
     let ready = json!({"world": world().name(), "json": json!({"id": null, "call": "ready", "args": []}).to_string()});
     let delivered = s.shell.page_message(s.profile, ID, PageKind::Background, &ready, now);
-    let Some(Effect::PagePost(_, PageKind::Background, json)) = delivered.first() else { panic!("{delivered:?}") };
-    let delivery: Value = serde_json::from_str(json).unwrap();
+    let events: Vec<Value> =
+        delivered.iter().filter_map(|e| if let Effect::PagePost(_, PageKind::Background, json) = e { serde_json::from_str(json).ok() } else { None }).collect();
+    assert_eq!(events[0]["event"], "runtime.onStartup", "a load queues the startup event for the background's first start");
+    let delivery = events[1].clone();
     assert_eq!(delivery["message"], "ping");
     let reply = json!({"world": world().name(), "json": json!({"id": null, "call": "reply", "args": [delivery["delivery"], "pong"]}).to_string()});
     let effects = s.shell.page_message(s.profile, ID, PageKind::Background, &reply, now);

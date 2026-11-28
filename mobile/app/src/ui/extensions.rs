@@ -6,6 +6,7 @@ use std::time::Instant;
 
 use browser_core::extensions::install::access_title;
 use browser_core::tabs::TabKey;
+use browser_core::tarn_ext::runtime::Reason;
 use engine::tarn_ext::PageKind;
 use nsh_base::button;
 use nsh_core::prelude::*;
@@ -63,6 +64,14 @@ impl Host for Exts {
     }
     fn ui_locales(self) -> Vec<String> {
         vec![locale().to_string()]
+    }
+    fn installed(self, install_id: &str, update: bool) {
+        self.0.act(|s| {
+            if let Some(profile) = s.extension_profile() {
+                s.ext.rt.expect(profile, install_id, if update { Reason::Update } else { Reason::Install });
+            }
+            Vec::new()
+        });
     }
     fn changed(self) {
         self.0.act(|s| {

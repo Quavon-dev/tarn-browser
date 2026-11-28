@@ -31,6 +31,8 @@ pub trait Host: Copy + 'static {
     fn forget_answers(self, profile: Id, install_id: &str) -> Result<(), String>;
     /// The installs of the profile changed: the client reloads its extension runtime.
     fn changed(self);
+    /// The user just added the install (`update` false) or replaced it with a new version.
+    fn installed(self, install_id: &str, update: bool);
     /// A line the client wants shown above the list, such as a missing engine feature.
     fn notice(self) -> Option<String>;
     fn open_link(self, url: &'static str);
@@ -165,7 +167,11 @@ impl<H: Host> Pane<H> {
         let Some(pending) = self.state.with_untracked(|s| s.pending.clone()) else { return };
         self.set(|s| s.pending = None);
         let done = if pending.slot.previous.is_some() { "Updated." } else { "Installed. It asks on each site before it runs there." };
-        self.report(self.host.with_store(|s| install::confirm(s, &pending)), done);
+        let result = self.host.with_store(|s| install::confirm(s, &pending));
+        if result == Ok(true) {
+            self.host.installed(&pending.row.install_id, pending.slot.previous.is_some());
+        }
+        self.report(result.map(drop), done);
     }
 
     fn cancel(self) {

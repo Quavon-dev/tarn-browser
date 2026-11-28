@@ -351,7 +351,8 @@ fn apply(profile: Id, seed: &str, results: Results) {
     let Some(core) = with(|rt| rt.core()) else { return };
     let (effects, failed) = with(|rt| {
         rt.uuids.insert(profile, seed.to_owned());
-        let done = rt.rt.replace(profile, results, &core.disk, icon_file);
+        let call = Call { tabs: &[], store: Some(&core.disk), policy: &policy(&core, profile), now: Instant::now() };
+        let done = rt.rt.replace(profile, results, &core.disk, icon_file, &call);
         rt.push(profile);
         note(rt, Note::Changed);
         done
@@ -388,7 +389,11 @@ pub fn prompt_dropped(profile: Id, install_id: &str, host: &str) {
 }
 
 pub fn navigated(profile: Id, tab: u64) {
-    with(|rt| rt.rt.navigated(profile, tab));
+    carry_out(with(|rt| rt.rt.navigated(profile, tab)));
+}
+
+pub fn expect(profile: Id, install_id: &str, update: bool) {
+    with(|rt| rt.rt.expect(profile, install_id, if update { runtime::Reason::Update } else { runtime::Reason::Install }));
 }
 
 pub fn tick() {

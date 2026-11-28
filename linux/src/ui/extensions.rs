@@ -175,6 +175,11 @@ impl tarn_nsh_shared::extensions::Host for Installs {
     fn forget_answers(self, profile: Id, install_id: &str) -> Result<(), String> {
         extensions::forget_answers(profile, install_id)
     }
+    fn installed(self, install_id: &str, update: bool) {
+        if let Some((id, _)) = self.profile() {
+            extensions::expect(id, install_id, update);
+        }
+    }
     fn changed(self) {
         if let Some((id, _)) = self.profile() {
             extensions::reload(id);

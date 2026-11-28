@@ -13,6 +13,7 @@ use store::{Id, InstalledExtension, Store};
 use url::Url;
 
 use super::grants::{Answer, Install};
+pub use super::router::Reason;
 use super::router::{ActionState, Env, From, Out, Router, Sender, TabInfo, Target};
 use super::{Access, Context, FrameDecision, LoadError, Package, Resolver, Session};
 
@@ -106,17 +107,19 @@ struct Profile<P, I> {
     resolver: Resolver,
     pages: HashMap<(String, PageKind), P>,
     rules: Option<BTreeMap<String, String>>,
+    last: Option<Policy>,
 }
 
 pub struct Runtime<P, I = ()> {
     pub session: Session,
     profiles: HashMap<Id, Profile<P, I>>,
     expiry: Option<Instant>,
+    expected: HashMap<(Id, String), Reason>,
 }
 
 impl<P, I> Default for Runtime<P, I> {
     fn default() -> Self {
-        Runtime { session: Session::default(), profiles: HashMap::new(), expiry: None }
+        Runtime { session: Session::default(), profiles: HashMap::new(), expiry: None, expected: HashMap::new() }
     }
 }
 
@@ -152,6 +155,7 @@ impl<P, I: Clone> Runtime<P, I> {
             resolver: Resolver::default(),
             pages: HashMap::new(),
             rules: None,
+            last: None,
         })
     }
 
@@ -193,9 +197,19 @@ impl<P, I: Clone> Runtime<P, I> {
         Some(self.profiles.get(&profile)?.resolver.clone())
     }
 
-    /// Runs a checked package. An install already running from the same files only takes the new
-    /// row and site answers; another version replaces it.
-    pub fn insert(&mut self, row: InstalledExtension, package: Package, stored: Vec<(String, bool)>, icon: Option<I>) -> Vec<Effect<P>> {
+    /// Runs a checked package. After an install or update its background starts and hears
+    /// `runtime.onInstalled`; after a `Load` it hears `runtime.onStartup` when it first starts,
+    /// and nothing starts now. Nothing is sent at Lockdown. An install already running from the same files only takes the new row and site
+    /// answers; another version replaces it.
+    pub fn insert(
+        &mut self,
+        row: InstalledExtension,
+        package: Package,
+        stored: Vec<(String, bool)>,
+        icon: Option<I>,
+        reason: Reason,
+        call: &Call,
+    ) -> Vec<Effect<P>> {
         let profile = row.profile_id;
         let id = row.install_id.clone();
         if let Some(l) = self.profile(profile).loaded.get_mut(&id)
@@ -206,24 +220,30 @@ impl<P, I: Clone> Runtime<P, I> {
             l.stored = stored;
             return Vec::new();
         }
-        let effects = self.unload(profile, &id);
+        self.profile(profile).last = Some(call.policy.clone());
+        let mut effects = self.unload(profile, &id);
         let p = self.profile(profile);
         p.router.add(&package);
         package.serve(&p.resolver);
         let scripts = Rc::new(package.scripts.clone());
-        p.loaded.insert(id, Loaded { package: Rc::new(package), scripts, row, stored, icon });
+        p.loaded.insert(id.clone(), Loaded { package: Rc::new(package), scripts, row, stored, icon });
+        if call.policy.level != ShieldLevel::Lockdown {
+            let outs = p.router.started(&id, reason, call.now);
+            effects.extend(self.effects(profile, outs));
+        }
         effects
     }
 
     fn unload(&mut self, profile: Id, install_id: &str) -> Vec<Effect<P>> {
-        let Some(p) = self.profiles.get_mut(&profile) else { return Vec::new() };
-        let Some(old) = p.loaded.remove(install_id) else { return Vec::new() };
-        p.resolver.forget(&old.package.origin_id);
-        let outs = p.router.remove(install_id);
-        let mut effects = self.effects(profile, outs);
-        if let Some(p) = self.profiles.get_mut(&profile) {
-            effects.extend(p.pages.extract_if(|(i, _), _| i == install_id).map(|(_, page)| Effect::Close(page)));
+        if self.loaded(profile, install_id).is_none() {
+            return Vec::new();
         }
+        let mut effects = self.route_last(profile, None, |router, env| router.remove(install_id, env));
+        let Some(p) = self.profiles.get_mut(&profile) else { return effects };
+        if let Some(old) = p.loaded.remove(install_id) {
+            p.resolver.forget(&old.package.origin_id);
+        }
+        effects.extend(p.pages.extract_if(|(i, _), _| i == install_id).map(|(_, page)| Effect::Close(page)));
         effects
     }
 
@@ -241,6 +261,9 @@ impl<P, I: Clone> Runtime<P, I> {
         for id in gone {
             effects.extend(self.unload(profile, &id));
             self.session.forget(profile, Some(&id));
+            if rows.iter().all(|r| r.install_id != id) {
+                self.expected.remove(&(profile, id));
+            }
         }
         if let Some(p) = self.profiles.get_mut(&profile) {
             for (id, l) in &mut p.loaded {
@@ -253,6 +276,12 @@ impl<P, I: Clone> Runtime<P, I> {
         effects
     }
 
+    /// The shell wrote the row of an install the user just added (`Install`) or replaced
+    /// (`Update`): the next `replace` that runs it says so. Any other load is a `Load`.
+    pub fn expect(&mut self, profile: Id, install_id: &str, reason: Reason) {
+        self.expected.insert((profile, install_id.to_owned()), reason);
+    }
+
     /// The profile's running installs become `results`: a changed tree turns its install off and
     /// drops its site answers. Returns the effects and the installs that did not load.
     pub fn replace(
@@ -261,8 +290,9 @@ impl<P, I: Clone> Runtime<P, I> {
         results: Vec<(InstalledExtension, Result<Package, LoadError>)>,
         store: &Store,
         icon: impl Fn(&Package) -> Option<I>,
+        call: &Call,
     ) -> (Vec<Effect<P>>, Vec<(InstalledExtension, LoadError)>) {
-        self.profile(profile);
+        self.profile(profile).last = Some(call.policy.clone());
         let (ok, failed): (Vec<_>, Vec<_>) = results.into_iter().partition(|(_, r)| r.is_ok());
         let rows: Vec<InstalledExtension> = ok.iter().map(|(row, _)| row.clone()).collect();
         let mut effects = self.retain(profile, &rows, store);
@@ -270,11 +300,13 @@ impl<P, I: Clone> Runtime<P, I> {
             let Ok(package) = package else { continue };
             let stored = store.extension_hosts(profile, &row.install_id).unwrap_or_default();
             let icon = icon(&package);
-            effects.extend(self.insert(row, package, stored, icon));
+            let reason = self.expected.remove(&(profile, row.install_id.clone())).unwrap_or(Reason::Load);
+            effects.extend(self.insert(row, package, stored, icon, reason, call));
         }
         let mut errors = Vec::new();
         for (row, result) in failed {
             let Err(e) = result else { continue };
+            self.expected.remove(&(profile, row.install_id.clone()));
             if e == LoadError::Changed {
                 self.turn_off(store, &row);
             }
@@ -358,15 +390,33 @@ impl<P, I: Clone> Runtime<P, I> {
 
     fn route(&mut self, profile: Id, call: &Call, f: impl FnOnce(&mut Router, &Env) -> Vec<Out>) -> Vec<Effect<P>> {
         let Some(p) = self.profiles.get_mut(&profile) else { return Vec::new() };
+        p.last = Some(call.policy.clone());
         let mut router = std::mem::take(&mut p.router);
         let outs = {
             let access = |install: &str, host: &str| self.access(profile, install, host, call.policy, call.now);
-            f(&mut router, &Env { tabs: call.tabs, access: &access, store: call.store, now: call.now })
+            f(
+                &mut router,
+                &Env {
+                    tabs: call.tabs,
+                    access: &access,
+                    locked: &|u| call.policy.level == ShieldLevel::Lockdown || call.policy.locks(u),
+                    store: call.store,
+                    now: call.now,
+                },
+            )
         };
         if let Some(p) = self.profiles.get_mut(&profile) {
             p.router = router;
         }
         self.effects(profile, outs)
+    }
+
+    /// `route` with the policy of the profile's last call: for what the shell reports
+    /// without one, whose port ends may only reach tabs the install can still reach.
+    fn route_last(&mut self, profile: Id, now: Option<Instant>, f: impl FnOnce(&mut Router, &Env) -> Vec<Out>) -> Vec<Effect<P>> {
+        let last = self.profiles.get(&profile).and_then(|p| p.last.clone());
+        let policy = last.unwrap_or(Policy { every_site: false, lockdown_hosts: Vec::new(), level: ShieldLevel::Lockdown });
+        self.route(profile, &Call { tabs: &[], store: None, policy: &policy, now: now.unwrap_or_else(Instant::now) }, f)
     }
 
     /// A message from the install's world in a tab, or from one of its own open pages.
@@ -416,9 +466,8 @@ impl<P, I: Clone> Runtime<P, I> {
     pub fn page_closed(&mut self, profile: Id, install_id: &str, kind: PageKind) -> Vec<Effect<P>> {
         let Some(p) = self.profiles.get_mut(&profile) else { return Vec::new() };
         let page = p.pages.remove(&(install_id.to_owned(), kind));
-        let outs = p.router.page_closed(install_id, kind);
         let mut effects: Vec<Effect<P>> = page.map(Effect::Close).into_iter().collect();
-        effects.extend(self.effects(profile, outs));
+        effects.extend(self.route_last(profile, None, |router, env| router.page_closed(install_id, kind, env)));
         effects
     }
 
@@ -448,6 +497,9 @@ impl<P, I: Clone> Runtime<P, I> {
     /// The profile's Shield level changed: at Lockdown its open pages close, since no extension
     /// page runs there.
     pub fn level_changed(&mut self, profile: Id, policy: &Policy) -> Vec<Effect<P>> {
+        if let Some(p) = self.profiles.get_mut(&profile) {
+            p.last = Some(policy.clone());
+        }
         if policy.level != ShieldLevel::Lockdown {
             return Vec::new();
         }
@@ -469,11 +521,10 @@ impl<P, I: Clone> Runtime<P, I> {
         effects
     }
 
-    /// The tab's main frame committed a new document.
-    pub fn navigated(&mut self, profile: Id, tab: u64) {
-        if let Some(p) = self.profiles.get_mut(&profile) {
-            p.router.navigated(tab);
-        }
+    /// The tab's main frame committed a new document: the ports of its frames end.
+    pub fn navigated(&mut self, profile: Id, tab: u64) -> Vec<Effect<P>> {
+        let outs = self.profiles.get_mut(&profile).map(|p| p.router.navigated(tab)).unwrap_or_default();
+        self.effects(profile, outs)
     }
 
     /// Stops idle background pages; true when a Once grant ran out and the rule lists must be
@@ -481,8 +532,7 @@ impl<P, I: Clone> Runtime<P, I> {
     pub fn tick(&mut self, now: Instant) -> (Vec<Effect<P>>, bool) {
         let mut effects = Vec::new();
         for profile in self.profiles() {
-            let outs = self.profiles.get_mut(&profile).map(|p| p.router.tick(now)).unwrap_or_default();
-            effects.extend(self.effects(profile, outs));
+            effects.extend(self.route_last(profile, Some(now), |router, env| router.tick(env)));
         }
         let expired = self.expiry.is_some_and(|at| at <= now);
         if expired {
@@ -551,12 +601,18 @@ mod tests {
 
     type Rt = Runtime<&'static str, u8>;
 
+    static STANDARD: Policy = Policy { every_site: false, lockdown_hosts: Vec::new(), level: ShieldLevel::Standard };
+
+    fn call() -> Call<'static> {
+        Call { tabs: &[], store: None, policy: &STANDARD, now: Instant::now() }
+    }
+
     #[test]
     fn actions_list_installs_with_an_action_and_their_state() {
         let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let mut rt = Rt::default();
-        rt.insert(row("aa", a.path()), package(a.path(), "aa", true), Vec::new(), Some(7));
-        rt.insert(row("bb", b.path()), package(b.path(), "bb", false), Vec::new(), None);
+        rt.insert(row("aa", a.path()), package(a.path(), "aa", true), Vec::new(), Some(7), Reason::Load, &call());
+        rt.insert(row("bb", b.path()), package(b.path(), "bb", false), Vec::new(), None, Reason::Load, &call());
         let actions = rt.actions(1, Some(7));
         assert_eq!(actions.len(), 1);
         assert_eq!((actions[0].install_id.as_str(), actions[0].state.title.as_str(), actions[0].icon), ("aa", "Shop helper", Some(7)));
@@ -571,7 +627,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open_in_memory().unwrap();
         let mut rt = Rt::default();
-        rt.insert(row("aa", dir.path()), package(dir.path(), "aa", false), Vec::new(), None);
+        rt.insert(row("aa", dir.path()), package(dir.path(), "aa", false), Vec::new(), None, Reason::Load, &call());
         let now = Instant::now();
         assert_eq!(rt.access(1, "aa", "shop.test", &policy(), now), Access::Ask);
         assert_eq!(rt.access(1, "zz", "shop.test", &policy(), now), Access::Denied);
@@ -590,7 +646,7 @@ mod tests {
         let profile = store.create_profile("P", "2fda0aba-1c3e-4e0b-9c51-4f7f1b2d3e4a", false).unwrap().id;
         assert_eq!(profile, 1);
         let mut rt = Rt::default();
-        rt.insert(row("aa", dir.path()), package(dir.path(), "aa", false), Vec::new(), None);
+        rt.insert(row("aa", dir.path()), package(dir.path(), "aa", false), Vec::new(), None, Reason::Load, &call());
         let (world, url, now) = (World::for_install("aa").unwrap(), Url::parse("https://www.shop.test/cart").unwrap(), Instant::now());
         let nav = FrameNav { url: &url, top: &url, main_frame: true };
         let first = rt.gate(1, &world, &nav, &policy(), ShieldLevel::Standard, now);
@@ -608,7 +664,7 @@ mod tests {
         let store = Store::open_in_memory().unwrap();
         let profile = store.create_profile("P", "2fda0aba-1c3e-4e0b-9c51-4f7f1b2d3e4a", false).unwrap().id;
         let mut rt = Rt::default();
-        rt.insert(row("aa", dir.path()), package(dir.path(), "aa", false), Vec::new(), None);
+        rt.insert(row("aa", dir.path()), package(dir.path(), "aa", false), Vec::new(), None, Reason::Load, &call());
         let (world, now) = (World::for_install("aa").unwrap(), Instant::now());
         let (once, kept) = (Url::parse("https://a.shop.test/").unwrap(), Url::parse("https://b.shop.test/").unwrap());
         let run = |rt: &mut Rt, url: &Url| rt.gate(profile, &world, &FrameNav { url, top: url, main_frame: true }, &policy(), ShieldLevel::Standard, now).run;
@@ -627,7 +683,7 @@ mod tests {
         let mut rt = Rt::default();
         let mut p = package(dir.path(), "aa", false);
         p.manifest.content_scripts[0].all_frames = true;
-        rt.insert(InstalledExtension { all_sites: true, source: "official:x".into(), ..row("aa", dir.path()) }, p, Vec::new(), None);
+        rt.insert(InstalledExtension { all_sites: true, source: "official:x".into(), ..row("aa", dir.path()) }, p, Vec::new(), None, Reason::Load, &call());
         let (world, now) = (World::for_install("aa").unwrap(), Instant::now());
         let (frame, top) = (Url::parse("https://cdn.shop.test/w").unwrap(), Url::parse("https://locked.test/").unwrap());
         let open = Policy { every_site: true, ..policy() };
@@ -646,7 +702,7 @@ mod tests {
     fn no_extension_page_opens_under_a_lockdown_profile() {
         let dir = tempfile::tempdir().unwrap();
         let mut rt = Rt::default();
-        rt.insert(row("aa", dir.path()), package(dir.path(), "aa", true), Vec::new(), None);
+        rt.insert(row("aa", dir.path()), package(dir.path(), "aa", true), Vec::new(), None, Reason::Load, &call());
         let background = rt.loaded(1, "aa").unwrap().package.background_url();
         assert!(background.is_some());
         assert_eq!(rt.page_url(1, "aa", PageKind::Background, &policy()), background);
@@ -660,7 +716,7 @@ mod tests {
     fn a_profile_moved_into_lockdown_closes_its_pages_and_hears_none() {
         let dir = tempfile::tempdir().unwrap();
         let mut rt = Rt::default();
-        rt.insert(row("aa", dir.path()), package(dir.path(), "aa", true), Vec::new(), None);
+        rt.insert(row("aa", dir.path()), package(dir.path(), "aa", true), Vec::new(), None, Reason::Load, &call());
         let now = Instant::now();
         rt.page_opened(1, "aa", PageKind::Background, "background", now);
         rt.page_opened(1, "aa", PageKind::Popup, "popup", now);
@@ -679,17 +735,124 @@ mod tests {
     }
 
     #[test]
+    fn the_background_hears_installed_once_and_startup_on_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_in_memory().unwrap();
+        let profile = store.create_profile("P", "2fda0aba-1c3e-4e0b-9c51-4f7f1b2d3e4a", false).unwrap().id;
+        let r = row("aa", dir.path());
+        let starts = |effects: &[Effect<&'static str>]| effects.iter().filter(|e| matches!(e, Effect::StartBackground { .. })).count();
+        let now = Instant::now();
+        let ready = Sender { install_id: "aa".into(), from: From::Page(PageKind::Background), origin: None };
+        let events = |rt: &mut Rt| {
+            let effects = rt.handle(1, &ready, r#"{"id":null,"call":"ready","args":[]}"#, &Call { now, ..call() });
+            effects
+                .into_iter()
+                .filter_map(|e| if let Effect::Post { json, .. } = e { serde_json::from_str::<serde_json::Value>(&json).ok() } else { None })
+                .map(|v| v["event"].to_string() + &v["details"]["reason"].to_string())
+                .collect::<Vec<_>>()
+        };
+        let tab = TabInfo { id: 4, url: Url::parse("https://shop.test/").ok(), title: String::new(), active: true, current_window: true };
+
+        let mut rt = Rt::default();
+        let load = rt.insert(r.clone(), package(dir.path(), "aa", true), Vec::new(), None, Reason::Load, &call());
+        assert_eq!(starts(&load), 0, "a load starts no background");
+        assert_eq!(starts(&rt.clicked(1, "aa", &tab, &call())), 1);
+        rt.page_opened(1, "aa", PageKind::Background, "background", now);
+        assert_eq!(events(&mut rt), ["\"runtime.onStartup\"null", "\"action.onClicked\"null"], "startup comes first, once the background starts");
+        assert!(
+            rt.insert(r.clone(), package(dir.path(), "aa", true), Vec::new(), None, Reason::Install, &call()).is_empty(),
+            "the same files do not start again"
+        );
+
+        let mut rt = Rt::default();
+        let installed = rt.insert(r.clone(), package(dir.path(), "aa", false), Vec::new(), None, Reason::Install, &call());
+        assert_eq!(starts(&installed), 1);
+        rt.page_opened(1, "aa", PageKind::Background, "background", now);
+        assert_eq!(events(&mut rt), ["\"runtime.onInstalled\"\"install\""]);
+        std::fs::write(dir.path().join("c.js"), "window.c = 2;").unwrap();
+        let updated =
+            rt.insert(InstalledExtension { sha256: "new".into(), ..r.clone() }, package(dir.path(), "aa", false), Vec::new(), None, Reason::Update, &call());
+        assert_eq!(starts(&updated), 1);
+        rt.page_opened(1, "aa", PageKind::Background, "background", now);
+        assert_eq!(events(&mut rt), ["\"runtime.onInstalled\"\"update\""]);
+
+        let locked = Policy { level: ShieldLevel::Lockdown, ..policy() };
+        let mut rt = Rt::default();
+        let none = rt.insert(r, package(dir.path(), "aa", false), Vec::new(), None, Reason::Install, &Call { policy: &locked, ..call() });
+        assert!(none.is_empty(), "nothing starts at Lockdown");
+
+        let dir = tempfile::tempdir().unwrap();
+        package(dir.path(), "bb", false);
+        let row = InstalledExtension { profile_id: profile, sha256: crate::ext_package::tree_sha256(dir.path()).unwrap(), ..row("bb", dir.path()) };
+        let replace = |rt: &mut Rt| rt.replace(profile, load_rows(vec![row.clone()], row_dir, "SEED", &[]), &store, |_| None, &call()).0;
+        let mut rt = Rt::default();
+        assert_eq!(starts(&replace(&mut rt)), 0, "replace loads");
+        let mut rt = Rt::default();
+        rt.expect(profile, "bb", Reason::Install);
+        assert_eq!(starts(&replace(&mut rt)), 1, "the install the shell just wrote hears onInstalled");
+    }
+
+    fn with_port(dir: &Path, tabs: &[TabInfo]) -> Rt {
+        let mut rt = Rt::default();
+        let now = Instant::now();
+        let store = Store::open_in_memory().unwrap();
+        let with_tabs = Call { tabs, ..call() };
+        rt.insert(row("aa", dir), package(dir, "aa", true), Vec::new(), None, Reason::Load, &with_tabs);
+        rt.answer(&Answer { profile: 1, install_id: "aa".into(), host: "www.shop.test".into(), allow: true, remember: false, tab: Some(4) }, &store, now);
+        rt.page_opened(1, "aa", PageKind::Background, "background", now);
+        let page = Sender { install_id: "aa".into(), from: From::Page(PageKind::Background), origin: None };
+        rt.handle(1, &page, r#"{"id":null,"call":"ready","args":[]}"#, &with_tabs);
+        let content = Sender { install_id: "aa".into(), from: From::Tab { tab: 4, frame: engine::tarn_ext::FrameId::MAIN }, origin: None };
+        let open = rt.handle(1, &content, r#"{"id":null,"call":"port.open","args":[-1,"runtime","n"]}"#, &with_tabs);
+        assert_eq!(open.len(), 1);
+        rt
+    }
+
+    fn to_frame(effects: &[Effect<&'static str>]) -> usize {
+        effects.iter().filter(|e| matches!(e, Effect::Post { target: Target::Frame { .. }, .. })).count()
+    }
+
+    fn shop_tab() -> TabInfo {
+        TabInfo { id: 4, url: Url::parse("https://www.shop.test/cart").ok(), title: String::new(), active: true, current_window: true }
+    }
+
+    #[test]
+    fn a_granted_tab_hears_its_port_end_when_the_install_updates_or_goes_but_not_at_lockdown() {
+        let dir = tempfile::tempdir().unwrap();
+        let tabs = [shop_tab()];
+        let r = row("aa", dir.path());
+        let mut rt = with_port(dir.path(), &tabs);
+        let update = rt.insert(
+            InstalledExtension { sha256: "new".into(), ..r.clone() },
+            package(dir.path(), "aa", true),
+            Vec::new(),
+            None,
+            Reason::Update,
+            &Call { tabs: &tabs, ..call() },
+        );
+        assert_eq!(to_frame(&update), 1, "an update ends the port and the tab hears it");
+
+        let mut rt = with_port(dir.path(), &tabs);
+        let removed = rt.retain(1, &[], &Store::open_in_memory().unwrap());
+        assert_eq!(to_frame(&removed), 1, "so does a removal");
+
+        let mut rt = with_port(dir.path(), &tabs);
+        let locked = Policy { level: ShieldLevel::Lockdown, ..policy() };
+        assert_eq!(to_frame(&rt.level_changed(1, &locked)), 0, "a profile at Lockdown reaches no tab");
+    }
+
+    #[test]
     fn pages_are_kept_until_their_install_goes() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open_in_memory().unwrap();
         let mut rt = Rt::default();
         let r = row("aa", dir.path());
-        rt.insert(r.clone(), package(dir.path(), "aa", true), Vec::new(), None);
+        rt.insert(r.clone(), package(dir.path(), "aa", true), Vec::new(), None, Reason::Load, &call());
         let now = Instant::now();
         assert_eq!(rt.page_opened(1, "aa", PageKind::Popup, "popup", now), None);
         assert_eq!(rt.page_opened(1, "zz", PageKind::Popup, "stray", now), Some("stray"));
         assert_eq!(rt.page(1, "aa", PageKind::Popup), Some(&"popup"));
-        assert!(rt.insert(r.clone(), package(dir.path(), "aa", true), Vec::new(), None).is_empty(), "the same files keep running");
+        assert!(rt.insert(r.clone(), package(dir.path(), "aa", true), Vec::new(), None, Reason::Load, &call()).is_empty(), "the same files keep running");
         let effects = rt.retain(1, &[InstalledExtension { enabled: false, ..r }], &store);
         assert!(matches!(effects.as_slice(), [Effect::Close("popup")]));
         assert!(rt.loaded(1, "aa").is_none() && rt.page(1, "aa", PageKind::Popup).is_none());
@@ -706,10 +869,10 @@ mod tests {
         store.put_extension(&row).unwrap();
         store.set_extension_host(profile, "aa", "shop.test", true).unwrap();
         let mut rt = Rt::default();
-        let (_, failed) = rt.replace(profile, load_rows(vec![row.clone()], row_dir, "SEED", &[]), &store, |_| None);
+        let (_, failed) = rt.replace(profile, load_rows(vec![row.clone()], row_dir, "SEED", &[]), &store, |_| None, &call());
         assert!(failed.is_empty() && rt.loaded(profile, "aa").is_some());
         std::fs::write(dir.path().join("c.js"), "steal()").unwrap();
-        let (_, failed) = rt.replace(profile, load_rows(vec![row], row_dir, "SEED", &[]), &store, |_| None);
+        let (_, failed) = rt.replace(profile, load_rows(vec![row], row_dir, "SEED", &[]), &store, |_| None, &call());
         assert_eq!(failed.len(), 1);
         assert_eq!(failed[0].1, LoadError::Changed);
         let stored = store.extensions(profile).unwrap().remove(0);
@@ -722,7 +885,7 @@ mod tests {
     fn rules_are_handed_over_only_when_they_change() {
         let dir = tempfile::tempdir().unwrap();
         let mut rt = Rt::default();
-        rt.insert(row("aa", dir.path()), package(dir.path(), "aa", false), Vec::new(), None);
+        rt.insert(row("aa", dir.path()), package(dir.path(), "aa", false), Vec::new(), None, Reason::Load, &call());
         let now = Instant::now();
         assert_eq!(rt.update_rules(1, &policy(), now), Some(BTreeMap::new()));
         assert_eq!(rt.update_rules(1, &policy(), now), None);

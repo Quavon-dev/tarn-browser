@@ -24,6 +24,7 @@ pub use browser_core::extensions::Install;
 use browser_core::extensions::install::{self, CATALOG_SEEN_SETTING, Slot, StoreCatalog, StoreContext};
 pub use browser_core::extensions::install::{StoreToken, UNREVIEWED};
 use browser_core::extensions::{Step, Unpacked, badge, every_site, fetch_and_unpack, grew, may_use_all_sites, png_icon};
+use browser_core::tarn_ext::runtime::Reason;
 
 pub use browser_core::theme_fetch::DOWNLOADS_SETTING;
 const NOTICE_SETTING: &str = "extension_all_sites_notice";
@@ -874,7 +875,8 @@ impl Browser {
             }
             Candidate::Tarn(package) => {
                 if row.enabled {
-                    crate::tarn_ext::add(&self.core, row.clone(), *package);
+                    let reason = if p.slot.previous.is_some() { Reason::Update } else { Reason::Install };
+                    crate::tarn_ext::add(&self.core, row.clone(), *package, reason, cx);
                 }
                 self.core.extensions.borrow_mut().verified.insert(row.path.clone());
                 true

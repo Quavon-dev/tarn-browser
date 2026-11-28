@@ -1,0 +1,69 @@
+import fs from 'fs';
+import vm from 'vm';
+const src = fs.readFileSync(process.argv[2], 'utf8');
+let ok = true;
+const check = (c, m) => { if (!c) { ok = false; console.log('FAIL', m) } };
+const posted = [];
+const listeners = {};
+const ctx = { __tarnExtPost: json => posted.push(JSON.parse(json)), addEventListener: (type, f) => { listeners[type] = f }, console };
+vm.createContext(ctx);
+vm.runInContext(src, ctx);
+const run = code => vm.runInContext(code, ctx);
+const receive = message => run('__tarnExtReceive')(JSON.stringify(message));
+const last = () => posted[posted.length - 1];
+
+check(!('__tarnExtPost' in ctx), 'the bridge global is deleted');
+check(typeof listeners.load === 'function', 'load listener');
+listeners.load();
+check(last().call === 'ready', 'ready after load');
+
+const answer = run('chrome.runtime.sendMessage({a: 1})');
+check(last().call === 'runtime.sendMessage' && last().args[0].a === 1, 'call posted');
+receive({ id: last().id, result: 5 });
+check(await answer === 5, 'call resolves');
+
+run('var seen = "unset"; chrome.runtime.sendMessage(1, () => { seen = chrome.runtime.lastError && chrome.runtime.lastError.message })');
+receive({ id: last().id, error: 'nope' });
+await new Promise(r => setImmediate(r));
+check(run('seen') === 'nope' && run('chrome.runtime.lastError') === undefined, 'callback sees lastError only inside it');
+
+run('chrome.runtime.onMessage.addListener((m, s, respond) => { respond({ got: m }) })');
+receive({ event: 'runtime.onMessage', delivery: 7, message: 'hi', sender: {} });
+check(last().call === 'reply' && last().args[0] === 7 && last().args[1].got === 'hi', 'onMessage replies');
+
+run('var changes; chrome.storage.onChanged.addListener((c, area) => { changes = [c, area] })');
+receive({ event: 'storage.onChanged', changes: { k: { newValue: 1 } }, area: 'sync' });
+check(run('changes')[1] === 'sync', 'onChanged names the area');
+check(['local', 'sync', 'session', 'managed'].every(a => run('chrome.storage.' + a)) && run('chrome.storage.managed.set') === undefined, 'storage areas');
+
+run('var lifecycle = []; chrome.runtime.onInstalled.addListener(d => lifecycle.push(d.reason)); chrome.runtime.onStartup.addListener(() => lifecycle.push("startup"))');
+receive({ event: 'runtime.onInstalled', details: { reason: 'install' } });
+receive({ event: 'runtime.onStartup' });
+check(run('lifecycle.join()') === 'install,startup', 'lifecycle events fire');
+run('chrome.runtime.getPlatformInfo()');
+check(last().call === 'runtime.getPlatformInfo', 'getPlatformInfo posts');
+
+run('var got = [], seen = []; var port = chrome.runtime.connect({ name: "chat" }); port.onMessage.addListener(m => got.push(m)); port.onDisconnect.addListener(() => seen.push(chrome.runtime.lastError && chrome.runtime.lastError.message))');
+const open = last();
+check(open.call === 'port.open' && open.args[0] < 0 && open.args[1] === 'runtime' && open.args[2] === 'chat', 'port.open posted ' + JSON.stringify(open));
+receive({ event: 'port.onMessage', port: open.args[0], message: 'hi' });
+run('port.postMessage({ x: 1 })');
+check(run('got.join()') === 'hi' && last().call === 'port.post' && last().args[0] === open.args[0] && last().args[1].x === 1, 'port carries messages both ways');
+receive({ event: 'port.onDisconnect', port: open.args[0], error: 'gone' });
+check(run('seen.join()') === 'gone' && run('chrome.runtime.lastError') === undefined, 'port disconnects with its error');
+check(run('try { port.postMessage(1); "sent" } catch (e) { "threw" }') === 'threw', 'a disconnected port refuses messages');
+
+receive({ event: 'runtime.onConnect', port: 6, name: 'n', sender: {} });
+check(last().call === 'port.disconnect' && last().args[0] === 6 && last().args[1] === true, 'a port without a listener is refused');
+run('var accepted; chrome.runtime.onConnect.addListener(p => { accepted = p; p.onMessage.addListener(m => p.postMessage({ echo: m })) })');
+receive({ event: 'runtime.onConnect', port: 7, name: 'n', sender: {} });
+receive({ event: 'port.onMessage', port: 7, message: 'ping' });
+check(last().call === 'port.post' && last().args[0] === 7 && last().args[1].echo === 'ping', 'accepted port answers');
+run('accepted.disconnect()');
+check(last().call === 'port.disconnect' && last().args[0] === 7, 'accepted port disconnects');
+
+run('chrome.tabs.connect(5, { name: "t", frameId: 2 })');
+check(last().call === 'port.open' && last().args.slice(1).join() === 'tabs,t,5,2', 'tabs.connect names its target');
+
+console.log(ok ? 'ALL OK' : 'FAILED');
+process.exit(ok ? 0 : 1);
