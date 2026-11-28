@@ -908,11 +908,12 @@ pub fn panel_view(ui: Ui) -> AnyElement {
         let footer = matches!(panel, Panel::Profile(_) | Panel::SpaceMenu(_));
         let content = match panel {
             Panel::Settings => view().flex_col().flex_1().child(body).into_element(),
-            _ if footer => body,
+            // Sized to its rows, and scrolling once they outgrow the window.
+            _ if footer => scroll().flex_shrink(1.).min_h(px(0.)).child(body).into_element(),
             _ => scroll().flex_1().child(body).into_element(),
         };
         let column = view().flex_col().w(px(width)).child(content);
-        let column = if footer { column } else { column.flex_1() };
+        let column = if footer { column.flex_shrink(1.).min_h(px(0.)) } else { column.flex_1() };
         let outside = matches!(panel, Panel::NewSpace | Panel::Space)
             .then(|| nsh_base::button().accessibility_label("Close").on_press(move || show(ui, Panel::None)).absolute().inset_0());
         let area = view().flex_col().flex_1().relative().p_4().children(outside);

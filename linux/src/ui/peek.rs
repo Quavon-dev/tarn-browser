@@ -184,7 +184,10 @@ fn poll(ui: Ui) {
     if !wait.is_zero() && !held {
         return;
     }
-    if live && (held || ui.hover_card.with_untracked(|c| c.asked.is_none_or(|(k, _)| k != key))) {
+    // Without Alt, one snapshot per rest; one that came back empty is asked again after `REFRESH`.
+    let pictured =
+        ui.hover_card.with_untracked(|c| c.asked.is_some_and(|(k, _)| k == key) && c.shown.as_ref().is_some_and(|s| s.key == key && s.shot.is_some()));
+    if live && (held || !pictured) {
         request_shot(ui, key);
     }
     if ui.hover_card.with_untracked(|c| c.shown.as_ref().is_some_and(|s| s.key == key && s.live == live)) {

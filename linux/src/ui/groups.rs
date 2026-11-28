@@ -134,7 +134,7 @@ pub(super) fn group_card(ui: Ui, id: Id, item: ReadSignal<Row>) -> AnyElement {
 }
 
 /// A top folder of pinned tabs as a card like a group's: open it holds its rows, closed it sums
-/// them up; an open empty one takes a dropped tab.
+/// them up; its header, and an open empty one, take a dropped tab.
 pub(super) fn folder_card(ui: Ui, id: Id, item: ReadSignal<Row>) -> AnyElement {
     let name = move || item.with(|r| r.label.clone());
     let header = controls::row(move || Some(SharedString::from(name())), move || act(ui, |b| b.toggle_folder(id)))
@@ -168,7 +168,7 @@ pub(super) fn folder_card(ui: Ui, id: Id, item: ReadSignal<Row>) -> AnyElement {
         .border_1()
         .border_color(Theme::hairline())
         .on_context_menu(move |_: &ContextMenuEvent| show(ui, Panel::Folder(id)))
-        .child(header)
+        .child(view().on_mouse_up(move |_: &MouseEvent| super::chrome::drop_into_folder(ui, id)).child(header))
         .child(each(move || item.with(|r| r.panes.clone()), |r| r.id(), move |pane, _| list_row(ui, true, pane)))
         .child(when(move || item.with(|r| r.open && r.panes.is_empty()), move || empty.clone()))
         .into_element()
