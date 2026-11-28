@@ -13,6 +13,10 @@ on:
         type: choice
         options: [both, ios, android]
         default: both
+      version:
+        description: For tag nightly, the nightly version (X.Y.Z.RUN) to upload; any other is refused
+        type: string
+        default: ''
 
 permissions: {}
 
@@ -46,7 +50,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: python3 scripts/mobile-store.py verify "$TAG" ios "$RUNNER_TEMP/verified"
+          EXPECTED: ${{ inputs.version }}
+        run: python3 scripts/mobile-store.py verify "$TAG" ios "$RUNNER_TEMP/verified" --expected "$EXPECTED"
       - name: Verify Apple signing intermediate before credentials
         run: |
           curl -fsSL https://www.apple.com/certificateauthority/AppleWWDRCAG3.cer -o "$RUNNER_TEMP/verified/AppleWWDRCAG3.cer"
@@ -213,7 +218,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: python3 scripts/mobile-store.py verify "$TAG" android "$RUNNER_TEMP/verified"
+          EXPECTED: ${{ inputs.version }}
+        run: python3 scripts/mobile-store.py verify "$TAG" android "$RUNNER_TEMP/verified" --expected "$EXPECTED"
       - name: Sign Play upload bundle
         env:
           ANDROID_UPLOAD_KEYSTORE: ${{ secrets.ANDROID_UPLOAD_KEYSTORE }}

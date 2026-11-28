@@ -369,19 +369,26 @@ checksum file. For the nightly the tag's commit must be on `main`, and its versi
 release fails. A release fails unless it is the highest release and the current nightly is not yet
 built on it: a nightly built on a release carries a higher build number, so approve a release's
 store job before the next nightly (02:23 UTC), or release the next patch. A release whose store job
-cannot read the nightly's `windows-update.json`, for example while a failed run left the nightly
-as a draft, fails too. Each store run is named `Mobile stores <tag> <platform>`, and just before
+cannot read the nightly's `windows-update.json`, or finds no `X.Y.Z.RUN` version in it, for example
+while a failed run left the nightly as a draft, fails too. Each store run is named `Mobile stores <tag> <platform>`, and just before
 its upload (iOS before `altool`, Android before the Play edit) each side checks the other: a release
 repeats its checks and fails while a nightly store run is queued or running, and a nightly fails
 unless it is still built on the highest release and no release store run is queued, waiting or
 running. Whichever checks second refuses, so the two never upload out of order; run the refused
-one again afterwards. A nightly only waiting for approval does not hold back a release, since it
+one again afterwards, unless the current nightly is by then built on the release that was refused,
+which then needs the next release. A nightly only waiting for approval does not hold back a release, since it
 checks again once approved. Each tag has its own concurrency group. Each nightly needs a
 reviewer's approval of `ios-store` twice (upload, then TestFlight group) and of `android-store`
 once, every night; reject a stale one rather than leaving it waiting. `nightly.yml` refuses a
 full re-run, because the run number is the nightly's build number and a re-run could pair it with a
 newer `main`; a re-run of only its failed build jobs publishes the nightly without a store upload,
-which the next nightly makes. When its `find` job failed, start the workflow again. Re-running a
+which the next nightly makes only once `main` or the highest release changes; start the workflow
+again for an upload sooner. When its `find` job failed, start the workflow again. `find` builds
+the commit its run started from, as the attestation names that one. A scheduled run skips a commit
+older than the one the `nightly` tag names and a manual run fails on it; a manual run may rebuild the
+nightly's own commit under a new run number. The dispatch passes the nightly's version, and both
+store jobs refuse at verification a nightly that has been replaced since. A release store run given
+a `version` input is refused, and a malformed `version` is refused before any request. Re-running a
 failed `ios-testflight` job long after its run gives testers that run's nightly, which may be older
 than the current one. Drafts, prereleases other than the
 nightly, moving tags and releases without both mobile files fail closed. Only the trusted script from `main` executes;
@@ -399,7 +406,8 @@ with build 9) cannot go through the store job again. A nightly's iOS version is 
 0.1.9.140), as Apple takes no build for a version it has released; its Android `versionName` is the
 nightly's version, as on the desktop Nightly channel. The sideload APK carries the same versionCode,
 so a sideloaded nightly installs over the release it is built on, but that release does not install
-over the nightly: Android refuses the lower number until the next release. The store job checks the build number before signing and against Play's answer.
+over the nightly: Android refuses the lower number until the next release. iOS checks the build number in `Info.plist` before signing; Android signs the AAB and compares the
+expected versionCode with Play's answer after the upload, before it sets the track.
 Rerunning a successful release upload is not idempotent: the stores reject an existing build
 number. For a nightly whose iOS upload succeeded but whose TestFlight group step failed, re-run that
 failed `ios-testflight` job: it reuses the verified upload's version. After one platform fails,
@@ -407,7 +415,7 @@ retry only it:
 
 ```sh
 gh workflow run mobile-store.yml --ref main -f tag=vX.Y.Z -f platform=ios
-# tag can also be nightly; platform can also be android or both
+# platform can also be android or both; for the nightly, -f tag=nightly -f version=X.Y.Z.RUN
 ```
 
 ### iOS: TestFlight
@@ -437,7 +445,7 @@ only the verified bundle with the profile's entitlements; `altool` validates and
 Apple processes the upload for TestFlight; a release is not submitted for review or given to tester
 groups. For the nightly, the separate `ios-testflight` job, which never sees the signing certificate,
 talks to the App Store Connect API with a JWT of at most 15 minutes, signed with the same key by `openssl` (ES256): it waits up to
-40 minutes for the build to be processed and 15 for it to be ready for external testing, submits it for Beta App Review when Apple asks for one (`READY_FOR_BETA_SUBMISSION`;
+40 minutes for the build to be processed and 15 for it to be ready for external testing, sets the build's What to Test text (en-US) and submits it for Beta App Review when Apple asks for one (`READY_FOR_BETA_SUBMISSION`;
 a build already in or through review needs none), and adds it to the one external TestFlight group
 named `Nightly`, the group `mobile-store.yml` names. It fails when that group is missing, internal
 or not unique, and never calls an App Store version or review endpoint. Create the group in App

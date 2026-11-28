@@ -99,8 +99,9 @@ def release_commit(repo: str, tag: str) -> str:
 
 
 def active_store_runs(repo: str, nightly: bool, statuses: tuple[str, ...]) -> list:
-    runs = json.loads(gh('run', 'list', '--repo', repo, '--workflow', 'mobile-store.yml', '--limit', '100',
-                         '--json', 'databaseId,status,displayTitle'))
+    runs = [run for status in statuses for run in json.loads(gh(
+        'run', 'list', '--repo', repo, '--workflow', 'mobile-store.yml', '--status', status, '--limit', '100',
+        '--json', 'databaseId,status,displayTitle'))]
     own = os.environ.get('GITHUB_RUN_ID', '')
     prefix = f'{RUN_TITLE} {NIGHTLY} ' if nightly else f'{RUN_TITLE} v'
     return [run for run in runs if str(run['databaseId']) != own and run['status'] in statuses
@@ -115,6 +116,10 @@ def check_release(repo: str, tag: str, version: str) -> None:
         raise ValueError('a nightly store upload is running; run this release upload again once it has finished')
     built = json.loads(gh('release', 'download', NIGHTLY, '--repo', repo, '--pattern', 'windows-update.json', '--output', '-'))
     built = str(built.get('version', '')) if isinstance(built, dict) else ''
+    try:
+        store_build(NIGHTLY, built)
+    except ValueError:
+        raise ValueError("the nightly's windows-update.json holds no X.Y.Z.RUN version, so the release order cannot be checked") from None
     if built.startswith(f'{version}.'):
         raise ValueError(f'nightly {built} is already built on {tag} with a higher build number; release a new version instead')
 
@@ -127,8 +132,14 @@ def check_nightly(repo: str, version: str) -> None:
         raise ValueError('a release store upload is waiting or running; the next nightly uploads after it')
 
 
-def verify(tag: str, platform: str, destination: Path) -> None:
+def verify(tag: str, platform: str, destination: Path, expected: str = '') -> None:
     nightly = tag == NIGHTLY
+    if nightly:
+        if not expected:
+            raise ValueError('a nightly store upload needs the nightly version it was dispatched for')
+        store_build(NIGHTLY, expected)
+    elif expected:
+        raise ValueError('a release store upload takes no nightly version')
     if not nightly:
         validate_tag(tag)
     repo = os.environ['GH_REPO']
@@ -166,6 +177,8 @@ def verify(tag: str, platform: str, destination: Path) -> None:
         content = (destination / feed).read_bytes()
         checksum(sums, feed, content)
         version = str(json.loads(content).get('version', ''))
+        if version != expected:
+            raise ValueError(f'the nightly now holds {version}, not {expected}; the next nightly uploads it')
         check_nightly(repo, version)
     else:
         check_release(repo, tag, version)
@@ -294,7 +307,9 @@ def jose_signature(der: bytes) -> bytes:
         raise ValueError('unexpected ECDSA signature encoding')
     parts, position = [], 2
     for _ in range(2):
-        length = der[position + 1] if position + 1 < len(der) else 0
+        if position + 2 > len(der):
+            raise ValueError('unexpected ECDSA signature encoding')
+        length = der[position + 1]
         value = der[position + 2:position + 2 + length]
         if der[position] != 0x02 or not 1 <= length <= 33 or len(value) != length or len(value.lstrip(b'\0')) > 32:
             raise ValueError('unexpected ECDSA signature encoding')
@@ -334,7 +349,7 @@ def asc_request(method: str, endpoint: str, key: Path, body=None, attempts: int 
             content = response.read()
             return json.loads(content) if content else {}
     except (OSError, http.client.HTTPException) as error:
-        if method == 'GET' and attempts > 1 and (not isinstance(error, urllib.error.HTTPError) or error.code >= 500):
+        if method == 'GET' and attempts > 1 and (not isinstance(error, urllib.error.HTTPError) or error.code >= 500 or error.code == 429):
             time.sleep(10)
             return asc_request(method, endpoint, key, body, attempts - 1)
         if not isinstance(error, urllib.error.HTTPError):
@@ -368,6 +383,21 @@ def nightly_ios_builds(version: str, key: Path) -> list:
     return builds
 
 
+def set_whats_new(build: str, short: str, code: int, key: Path) -> None:
+    text = f"Nightly {short} ({code}), built from Tarn's main branch. It can contain unfinished features."
+    found = [item for item in asc_request('GET', f'v1/builds/{build}/betaBuildLocalizations', key)['data']
+             if item['attributes'].get('locale') == 'en-US']
+    if found:
+        if not re.fullmatch(r'[A-Za-z0-9-]+', found[0]['id']):
+            raise ValueError('unexpected App Store Connect localization identifier')
+        asc_request('PATCH', f'v1/betaBuildLocalizations/{found[0]["id"]}', key, {'data': {
+            'type': 'betaBuildLocalizations', 'id': found[0]['id'], 'attributes': {'whatsNew': text}}})
+    else:
+        asc_request('POST', 'v1/betaBuildLocalizations', key, {'data': {
+            'type': 'betaBuildLocalizations', 'attributes': {'locale': 'en-US', 'whatsNew': text},
+            'relationships': {'build': {'data': {'type': 'builds', 'id': build}}}}})
+
+
 def distribute_nightly_ios(version: str, group: str, key: Path) -> None:
     short, code = store_build(NIGHTLY, version)
 
@@ -388,6 +418,7 @@ def distribute_nightly_ios(version: str, group: str, key: Path) -> None:
     state = wait_for(lambda: asc_request('GET', f'v1/builds/{build}/buildBetaDetail', key)['data']['attributes']['externalBuildState'],
                      lambda value: value != 'PROCESSING', f'build {code} was not ready for external testing in time', timeout=15 * 60)
     if state == 'READY_FOR_BETA_SUBMISSION':
+        set_whats_new(build, short, code, key)
         asc_request('POST', 'v1/betaAppReviewSubmissions', key, {'data': {
             'type': 'betaAppReviewSubmissions', 'relationships': {'build': {'data': {'type': 'builds', 'id': build}}}}})
         state = 'WAITING_FOR_BETA_REVIEW'
@@ -404,6 +435,7 @@ def main() -> None:
     verify_parser.add_argument('tag')
     verify_parser.add_argument('platform', choices=('ios', 'android'))
     verify_parser.add_argument('destination', type=Path)
+    verify_parser.add_argument('--expected', default='')
     ios = sub.add_parser('prepare-ios')
     ios.add_argument('archive', type=Path)
     ios.add_argument('profile', type=Path)
@@ -428,7 +460,7 @@ def main() -> None:
     args = parser.parse_args()
     try:
         if args.command == 'verify':
-            verify(args.tag, args.platform, args.destination)
+            verify(args.tag, args.platform, args.destination, args.expected)
         elif args.command == 'prepare-ios':
             prepare_ios(args.archive, args.profile, args.destination, args.tag, args.version)
         elif args.command == 'check-release':
