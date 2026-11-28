@@ -422,8 +422,8 @@ Security and privacy
      - Android builds go only to Play's open testing track. The commit may send that release for
        Google's review instead of requesting deferral, but still fails while a review is pending,
        and the job never touches the production track.
-     - Nightly build numbers are distinct from and above those of the releases they follow, so a
-       nightly never replaces or blocks a release upload.
+     - Every upload of an app, nightly or release, carries a build number above all earlier
+       uploads of that app, so a nightly never reuses, replaces or blocks a release's number.
    - **Local agent control** (threat model S22). Desktop Tarn may expose one local-only IPC
      listener per running data directory for agent control, under all of these conditions:
      - It is off by default, opens only after the user opts in, and accepts connections only from
