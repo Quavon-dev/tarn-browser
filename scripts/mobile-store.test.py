@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import hashlib
+import http.client
 import importlib.util
 import io
 from pathlib import Path
@@ -199,6 +200,13 @@ class VerificationTests(unittest.TestCase):
         self.assertNotIn('synthetic-token', message)
         self.assertNotIn('?', message)
         self.assertTrue(message.isascii() and '\n' not in message)
+
+    def test_play_error_survives_truncated_body(self):
+        error = urllib.error.HTTPError('https://example.invalid', 400, 'Bad Request', {}, io.BytesIO(b''))
+        with patch.object(error, 'read', side_effect=http.client.IncompleteRead(b'{"err')):
+            with patch.object(store.urllib.request, 'urlopen', side_effect=error), self.assertRaises(ValueError) as raised:
+                store.play_request('DELETE', 'androidpublisher/v3/applications/x/edits/e', 'synthetic-token')
+        self.assertIn('HTTP 400: no reason given', str(raised.exception))
 
 
 if __name__ == '__main__':

@@ -3,6 +3,7 @@
 import argparse
 import datetime
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -154,7 +155,7 @@ def play_request(method: str, endpoint: str, token: str, body=None, bundle: Path
         try:
             detail = json.loads(error.read()).get('error', {})
             reason = f"{detail.get('status', '')} {detail.get('message', '')}"
-        except (ValueError, AttributeError):
+        except (ValueError, AttributeError, OSError, http.client.HTTPException):
             reason = ''
         reason = ' '.join(re.sub(r'[^\x20-\x7e]', ' ', reason).split())[:300]
         call = endpoint.split('?', 1)[0]
