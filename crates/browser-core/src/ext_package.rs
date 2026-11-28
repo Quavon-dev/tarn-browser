@@ -124,8 +124,38 @@ pub fn unpack(bytes: &[u8], dest: &Path, wrapped: bool) -> Result<()> {
     done
 }
 
+/// Opens a regular file without following a link, and reads it at most `limit` bytes.
+fn read_plain_file(path: &Path, before: &fs::Metadata, limit: u64) -> Result<Vec<u8>> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::custom_flags(&mut options, 0x0020_0000);
+    let file = options.open(path).map_err(|e| e.to_string())?;
+    let held = file.metadata().map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    let same = {
+        use std::os::unix::fs::MetadataExt;
+        (held.dev(), held.ino()) == (before.dev(), before.ino())
+    };
+    #[cfg(windows)]
+    let same = {
+        let _ = before;
+        std::os::windows::fs::MetadataExt::file_attributes(&held) & 0x400 == 0
+    };
+    if !held.is_file() || !same {
+        return refuse("the folder changed while it was read");
+    }
+    let mut bytes = Vec::new();
+    file.take(limit + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > limit {
+        return refuse("the folder is larger than 64 MB");
+    }
+    Ok(bytes)
+}
+
 /// Packs the folder `root` as a zip for `unpack`, which then holds it to the same rules as any
-/// archive. Hidden entries are left out; a symlink or anything over the limits is refused.
+/// archive. Hidden entries are left out; a link, a file that changes while it is read or anything
+/// over the limits is refused.
 pub fn zip_folder(root: &Path) -> Result<Vec<u8>> {
     fn add(zip: &mut ZipWriter<Cursor<Vec<u8>>>, root: &Path, dir: &Path, depth: usize, count: &mut usize, bytes: &mut u64) -> Result<()> {
         if depth > MAX_DEPTH {
@@ -145,13 +175,11 @@ pub fn zip_folder(root: &Path) -> Result<Vec<u8>> {
             if kind.is_dir() {
                 add(zip, root, &path, depth + 1, count, bytes)?;
             } else if kind.is_file() {
-                *bytes += kind.len();
-                if *bytes > MAX_WRITTEN {
-                    return refuse("the folder is larger than 64 MB");
-                }
+                let data = read_plain_file(&path, &kind, MAX_WRITTEN - *bytes)?;
+                *bytes += data.len() as u64;
                 let relative = path.strip_prefix(root).map_err(|e| e.to_string())?.to_string_lossy().replace('\\', "/");
                 zip.start_file(relative, SimpleFileOptions::default().compression_method(CompressionMethod::Stored)).map_err(|e| e.to_string())?;
-                zip.write_all(&fs::read(&path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+                zip.write_all(&data).map_err(|e| e.to_string())?;
             } else {
                 return refuse("the folder has a link or another kind of file");
             }
@@ -423,6 +451,18 @@ mod tests {
         fs::write(folder.path().join("manifest.json"), MANIFEST.1).unwrap();
         std::os::unix::fs::symlink("/etc/passwd", folder.path().join("link")).unwrap();
         assert_eq!(zip_folder(folder.path()).unwrap_err(), "the folder has a link or another kind of file");
+    }
+
+    #[test]
+    fn a_file_swapped_for_another_or_too_big_is_refused() {
+        let folder = tempfile::tempdir().unwrap();
+        let (a, b) = (folder.path().join("a"), folder.path().join("b"));
+        fs::write(&a, b"1").unwrap();
+        fs::write(&b, b"2").unwrap();
+        let before = fs::symlink_metadata(&a).unwrap();
+        assert_eq!(read_plain_file(&a, &before, 10).unwrap(), b"1");
+        assert_eq!(read_plain_file(&b, &before, 10).unwrap_err(), "the folder changed while it was read");
+        assert_eq!(read_plain_file(&a, &before, 0).unwrap_err(), "the folder is larger than 64 MB");
     }
 
     #[test]
