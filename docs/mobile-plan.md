@@ -542,7 +542,8 @@ temporary tab off screen at once, and power saving shortens the idle wait (`brow
 Since API 34 Android sends only `TRIM_MEMORY_UI_HIDDEN` and `TRIM_MEMORY_BACKGROUND` (the `RUNNING_*`,
 `MODERATE` and `COMPLETE` levels are deprecated and never delivered), so on current Android the sweep runs
 when the app goes to the background (`Pressure::Warning`); on API 33 and older `RUNNING_CRITICAL` and
-`COMPLETE` give `Critical` and `RUNNING_LOW` and `RUNNING_MODERATE` give `Warning`.
+`COMPLETE` give `Critical` and `RUNNING_LOW` and `RUNNING_MODERATE` give `Warning`. The shell stops the
+hung-page ping while the app is not active and starts it again when it is.
 A live tab off screen for a minute or two drops the pages WebKit keeps for Back on iOS, as on macOS
 (`Shell::drop_back_forward_caches`, `engine::lifecycle::BackForwardTrim`, the `dropBackForwardCache`
 command). Gap: Android's WebView has no call to drop its back/forward cache, so it ignores the command.

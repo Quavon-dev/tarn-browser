@@ -705,9 +705,12 @@ pub fn App() -> impl IntoElement {
             ui.act_on_screen(|_| Vec::new());
         }
     });
-    set_interval(engine::lifecycle::PING_EVERY, move || {
-        let active = untracked(lifecycle) == nsh_core::platform::Lifecycle::Active;
-        ui.run_quietly(|s| s.ping_page(Instant::now(), active));
+    effect(move || {
+        if lifecycle() == nsh_core::platform::Lifecycle::Active {
+            set_interval(engine::lifecycle::PING_EVERY, move || ui.run_quietly(|s| s.ping_page(Instant::now(), true)));
+        } else {
+            untracked(|| ui.run_quietly(|s| s.ping_page(Instant::now(), false)));
+        }
     });
     set_interval(DEVICE_POLL, move || {
         spawn(async move {
