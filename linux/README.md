@@ -178,6 +178,7 @@ linux/scripts/cargo.sh build                    # debug binary in the volume tar
 linux/scripts/test-display.sh                   # WebKitGTK tests under Xvfb (ephemeral store); runs scripts/display-tests.sh in the container
 linux/scripts/env.sh && linux/scripts/app.sh    # Xvfb + test server + the app; WM=openbox for a WM
 linux/scripts/scenario.sh <name> <address> [x y]...   # drives it, writes evidence/<name>.{txt,png}
+linux/scripts/mem-at-rest.sh [runs] [binary]    # PSS, process count and idle CPU of a blank window and ten tabs (medians)
 linux/packaging/build-all.sh deb-debian|deb-ubuntu|rpm|arch
 ```
 
