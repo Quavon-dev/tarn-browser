@@ -19,6 +19,7 @@ use url::Url;
 use crate::data::Platform;
 
 pub const SUGGESTIONS: usize = 6;
+/// A phone or tablet keeps six tabs live unless Settings says otherwise, where the desktop clients keep ten.
 pub const LIVE_TABS_DEFAULT: usize = 1;
 pub const FILTER_SWITCHES: [(&str, &str, bool); 4] =
     [("block_ads", "Ads", true), ("block_trackers", "Trackers", true), ("block_annoyances", "Cookie banners", true), ("block_malware", "Malware", true)];
@@ -27,12 +28,6 @@ pub const BURNER_PREFIX: &str = "burner:";
 /// Whether the user typed input into the tab's committed page, as read when the tab left the screen; sleeping would lose it.
 fn types_in(kept: &HashMap<TabKey, (String, engine::page_scripts::PageKeep)>, pages: &HashMap<TabKey, Page>, key: TabKey) -> bool {
     kept.get(&key).is_some_and(|(url, keep)| keep.edited && pages.get(&key).and_then(|p| p.committed.as_ref()) == Some(url))
-}
-
-/// How many tabs stay live; a phone keeps six unless Settings says otherwise, where the desktop clients keep ten.
-pub fn live_tabs(store: &Store) -> usize {
-    use browser_core::settings::{LIVE_TABS, LIVE_TABS_KEY, choice};
-    LIVE_TABS[choice(store, LIVE_TABS_KEY, &LIVE_TABS, LIVE_TABS_DEFAULT)].parse().unwrap_or(6)
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -205,7 +200,7 @@ fn downloads_sink() -> Rc<dyn Fn(engine::Event)> {
 impl<D: Platform> Shell<D> {
     pub fn open(dir: &Path) -> Self {
         let core = Core::open(dir, false);
-        let mut model = Model::new(live_tabs(&core.disk));
+        let mut model = Model::new(browser_core::settings::live_tabs_or(&core.disk, LIVE_TABS_DEFAULT));
         model.reload_spaces(&core);
         let ix = if D::private_process() {
             model.private_space(&core).filter(|&ix| model.spaces.get(ix).is_some_and(|s| s.private)).unwrap_or(usize::MAX)
@@ -1096,7 +1091,11 @@ impl<D: Platform> Shell<D> {
         let shown = self.visible_tabs();
         let media = self.player.tab();
         let (kept, pages) = (&self.kept, &self.pages);
-        for key in self.model.lifecycle.set_max_live(live_tabs(&self.core.disk), |k| media == Some(k) || shown.contains(&k) || types_in(kept, pages, k)) {
+        for key in self.model.lifecycle.set_max_live_sparing(
+            browser_core::settings::live_tabs_or(&self.core.disk, LIVE_TABS_DEFAULT),
+            |k| media == Some(k) || shown.contains(&k),
+            |k| types_in(kept, pages, k),
+        ) {
             self.sleep(key);
         }
         let now = std::time::Instant::now();

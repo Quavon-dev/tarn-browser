@@ -837,6 +837,26 @@ fn typed_input_keeps_a_tab_awake_and_a_slept_tab_scrolls_back_once_its_page_load
 }
 
 #[test]
+fn typed_input_keeps_a_tab_above_the_live_tab_limit_and_a_plain_one_sleeps() {
+    let (_dir, mut b) = browser();
+    b.set_live_tabs(0);
+    b.apply_tab_choices(false, 1);
+    let live = |b: &Browser, key| b.model.lifecycle.live().any(|k| k == key);
+    let typed = b.new_tab("https://typed.test/").unwrap();
+    visit(&mut b, typed, "https://typed.test/");
+    let plain = b.new_tab("https://plain.test/").unwrap();
+    visit(&mut b, plain, "https://plain.test/");
+    assert_eq!(asked(&b, "readKeep").len(), 1, "the tab that left the screen is asked what sleep would lose");
+    answer_keep(&mut b, typed, "https://typed.test/", json!({ "edited": true, "x": 0, "y": 0 }));
+    for n in 0..3 {
+        let key = b.new_tab(&format!("https://more{n}.test/")).unwrap();
+        visit(&mut b, key, &format!("https://more{n}.test/"));
+    }
+    assert!(!live(&b, plain), "an ordinary tab beyond the limit sleeps");
+    assert!(live(&b, typed) && b.typed_in.contains(&typed), "typed input keeps its tab awake beyond the limit");
+}
+
+#[test]
 fn a_page_that_does_not_answer_sleeps_after_the_wait_and_lockdown_asks_nothing() {
     use std::time::{Duration, Instant};
     let (_dir, mut b) = browser();

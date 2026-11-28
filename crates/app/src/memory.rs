@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::hash::Hash;
+#[cfg(any(target_os = "macos", test))]
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -80,47 +81,63 @@ pub(crate) fn detail(cost: Option<Cost>, asleep: bool) -> String {
     parts.join(" · ")
 }
 
+#[cfg(any(target_os = "macos", test))]
 const WEB_CONTENT: &str = "com.apple.WebKit.WebContent";
 
 /// Whether a page process that outlived its closed tab is still spinning and may be killed: `stuck`
 /// since the tab went, the same process (not a reused id), a WebKit page process and no view left
 /// that could be using it.
-fn should_end(cpu_before_ns: u64, cpu_after_ns: u64, same_start: bool, executable: Option<&Path>, in_use: bool) -> bool {
+#[cfg(any(target_os = "macos", test))]
+fn should_end(cpu_before_ns: u64, cpu_after_ns: u64, waited: Duration, same_start: bool, executable: Option<&Path>, in_use: bool) -> bool {
     !in_use
         && same_start
-        && engine::lifecycle::stuck(cpu_before_ns, cpu_after_ns, engine::lifecycle::STUCK_WAIT)
+        && engine::lifecycle::stuck(cpu_before_ns, cpu_after_ns, waited)
         && executable.and_then(Path::file_name).is_some_and(|name| name == WEB_CONTENT)
 }
 
-impl Browser {
-    /// Ends the page process of a view that was just dropped if it keeps running a loop: WebKit can
-    /// leave one behind that ignores the view going away.
-    #[cfg(target_os = "macos")]
-    pub(crate) fn end_stray_process(&self, view: std::rc::Rc<engine::WebView>, cx: &mut gpui::Context<Self>) {
-        let Some(pid) = view.process_id() else { return };
-        let (Some(started), Some(before)) = (platform::memory::started(pid), platform::memory::usage(pid)) else { return };
-        let view = std::rc::Rc::downgrade(&view);
-        cx.spawn(async move |_, cx| {
-            cx.background_executor().timer(engine::lifecycle::STUCK_WAIT).await;
-            cx.update(|cx| {
-                let mut in_use = view.strong_count() > 0;
-                crate::shared::each(cx, |b, _, _| in_use |= b.tab_processes().iter().any(|(_, p)| *p == pid));
-                let after = platform::memory::usage(pid);
-                let executable = platform::memory::executable(pid);
-                let same_start = platform::memory::started(pid) == Some(started);
-                if after.is_some_and(|after| should_end(before.cpu_ns, after.cpu_ns, same_start, executable.as_deref(), in_use)) {
-                    platform::memory::kill(pid);
-                }
-            })
-            .ok();
+/// Ends the page process of a view that was just dropped if it keeps running a loop: WebKit can
+/// leave one behind that ignores the view going away. Not while a view of the same site lives, as
+/// the process may host that site's workers.
+#[cfg(target_os = "macos")]
+pub(crate) fn end_stray_process(view: std::rc::Rc<engine::WebView>, cx: &mut gpui::App) {
+    let Some(pid) = view.process_id() else { return };
+    let site = view.url().as_ref().and_then(browser_core::agent::site_of);
+    let (Some(started), Some(before)) = (platform::memory::started(pid), platform::memory::usage(pid)) else { return };
+    let (view, since) = (std::rc::Rc::downgrade(&view), Instant::now());
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(engine::lifecycle::STUCK_WAIT).await;
+        cx.update(|cx| {
+            let mut in_use = view.strong_count() > 0;
+            let mut checked = 0;
+            crate::shared::each(cx, |b, _, _| {
+                in_use |= b.runs_in(pid, site.as_deref());
+                checked += 1;
+            });
+            in_use |= checked < crate::shared::browser_windows(cx);
+            let after = platform::memory::usage(pid);
+            let executable = platform::memory::executable(pid);
+            let same_start = platform::memory::started(pid) == Some(started);
+            if after.is_some_and(|after| should_end(before.cpu_ns, after.cpu_ns, since.elapsed(), same_start, executable.as_deref(), in_use)) {
+                platform::memory::kill(pid);
+            }
         })
-        .detach();
-    }
+        .ok();
+    })
+    .detach();
+}
 
-    /// Off until a Chromium renderer is seen to outlive its closed browser; `platform::memory` has
-    /// `started`, `executable` and `kill` for it.
-    #[cfg(windows)]
-    pub(crate) fn end_stray_process(&self, _view: std::rc::Rc<engine::WebView>, _cx: &mut gpui::Context<Self>) {}
+#[cfg(windows)]
+pub(crate) fn end_stray_process(_view: std::rc::Rc<engine::WebView>, _cx: &mut gpui::App) {}
+
+impl Browser {
+    /// Whether one of this window's web views, link peek included, runs in the process or shows `site`.
+    #[cfg(target_os = "macos")]
+    fn runs_in(&self, pid: i32, site: Option<&str>) -> bool {
+        self.views
+            .values()
+            .chain(&self.link_peek.view)
+            .any(|v| v.process_id() == Some(pid) || site.is_some_and(|site| v.url().as_ref().and_then(browser_core::agent::site_of).as_deref() == Some(site)))
+    }
 
     fn tab_processes(&self) -> Vec<(TabKey, i32)> {
         self.views.iter().filter_map(|(key, view)| Some((*key, view.process_id()?))).collect()
@@ -144,15 +161,16 @@ mod tests {
     #[test]
     fn only_a_spinning_unused_web_content_process_is_ended() {
         let web = Some(Path::new("/S/WebKit.framework/XPCServices/com.apple.WebKit.WebContent.xpc/Contents/MacOS/com.apple.WebKit.WebContent"));
-        let (busy, idle) = (10_000_000_000, 100_000_000);
-        assert!(should_end(0, busy, true, web, false));
-        assert!(!should_end(0, idle, true, web, false));
-        assert!(!should_end(0, busy, true, web, true));
-        assert!(!should_end(0, busy, false, web, false));
-        assert!(!should_end(busy, 0, true, web, false));
-        assert!(!should_end(0, busy, true, Some(Path::new("/usr/bin/yes")), false));
-        assert!(!should_end(0, busy, true, Some(Path::new("/S/com.apple.WebKit.WebContent.CaptivePortal")), false));
-        assert!(!should_end(0, busy, true, None, false));
+        let (busy, idle, wait) = (10_000_000_000, 100_000_000, engine::lifecycle::STUCK_WAIT);
+        assert!(should_end(0, busy, wait, true, web, false));
+        assert!(!should_end(0, idle, wait, true, web, false));
+        assert!(!should_end(0, busy, wait, true, web, true));
+        assert!(!should_end(0, busy, wait, false, web, false));
+        assert!(!should_end(busy, 0, wait, true, web, false));
+        assert!(!should_end(0, busy, wait, true, Some(Path::new("/usr/bin/yes")), false));
+        assert!(!should_end(0, busy, wait, true, Some(Path::new("/S/com.apple.WebKit.WebContent.CaptivePortal")), false));
+        assert!(!should_end(0, busy, wait, true, None, false));
+        assert!(!should_end(0, busy, wait * 2, true, web, false), "a late check measures the time it really waited");
     }
 
     fn usage(footprint: u64, cpu_ns: u64) -> Usage {

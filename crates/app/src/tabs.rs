@@ -184,6 +184,7 @@ impl Browser {
     /// answered the tab stays live, as the least recently used.
     pub(crate) fn sleep_unless_playing(&mut self, key: TabKey, cx: &mut Context<Self>) {
         let Some(view) = self.views.get(&key) else { return };
+        let spare_input = !self.typed_in.remove(&key) && self.typed_in.len() < engine::lifecycle::MAX_SPARED;
         self.model.lifecycle.keep(key);
         let (weak, (tx, mut rx)) = (Rc::downgrade(view), mpsc::unbounded());
         view.media_playing(move |playing| drop(tx.unbounded_send(playing)));
@@ -198,7 +199,7 @@ impl Browser {
                 this.update(cx, |b, cx| {
                     let same = b.same_view(key, &weak);
                     if same && b.model.active != Some(key) && !b.in_split(key) {
-                        b.sleep_keeping_scroll(key, true, cx);
+                        b.sleep_keeping_scroll(key, spare_input, cx);
                     }
                 })
                 .ok();

@@ -371,10 +371,8 @@ fn pong(ui: Ui, key: TabKey, data: &serde_json::Value) {
 
 fn sample(ui: Ui) {
     let changed = BROWSERS.with_borrow_mut(|windows| {
-        let in_use: HashSet<i32> = windows.values().flat_map(|b| b.processes.values().copied()).collect();
         let b = windows.get_mut(&ui.window)?;
         b.sample_processes();
-        b.reap_stuck(&in_use);
         let slept = b.expire_keeps(std::time::Instant::now());
         let heavy = b.heavy_tabs();
         let changed = slept || heavy != b.heavy_shown;
@@ -2936,6 +2934,7 @@ fn retire_window(ui: Ui, here: &WindowRef) {
     act(ui, Browser::close_window);
     BROWSERS.with_borrow_mut(|windows| windows.remove(&ui.window));
     WINDOWS.with_borrow_mut(|windows| windows.retain(|w| w.window != ui.window));
+    crate::memory::forget_critical(ui.window);
     if !here.is_main() {
         WINDOW_REFS.with_borrow_mut(|refs| refs.remove(&ui.window));
     }
@@ -3182,7 +3181,7 @@ fn browser_window(ui: Ui) -> AnyElement {
             engine::trim::release_free();
         }
     }));
-    crate::memory::on_critical(move || {
+    crate::memory::on_critical(ui.window, move || {
         let windows = WINDOWS.with_borrow(|windows| windows.len());
         act_quietly(ui, |b| b.idle_tick(windows, Pressure::Critical));
     });

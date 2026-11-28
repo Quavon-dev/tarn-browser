@@ -134,67 +134,11 @@ pub fn executable(pid: i32) -> Option<std::path::PathBuf> {
 /// Ends the process at once.
 #[cfg(target_os = "macos")]
 pub fn kill(pid: i32) {
+    if pid <= 1 {
+        return;
+    }
     // SAFETY: sends SIGKILL to a process id; the caller has checked what the id names.
     unsafe { kill_process(pid, SIGKILL) };
-}
-
-/// When the process was created, in 100 ns ticks since 1601; two readings differ when a process id
-/// was reused. `None` when it is gone or not readable.
-#[cfg(windows)]
-pub fn started(pid: i32) -> Option<u64> {
-    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME};
-    use windows_sys::Win32::System::Threading::{GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
-    let pid = u32::try_from(pid).ok()?;
-    // SAFETY: a handle opened here is closed below; null means no access.
-    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
-    if process.is_null() {
-        return None;
-    }
-    // SAFETY: all-zero times are valid out-parameters.
-    let mut times: [FILETIME; 4] = unsafe { std::mem::zeroed() };
-    // SAFETY: `process` is open with query access; the pointers are valid for the call.
-    let read = unsafe { GetProcessTimes(process, &raw mut times[0], &raw mut times[1], &raw mut times[2], &raw mut times[3]) != 0 };
-    // SAFETY: closes the handle opened above.
-    unsafe { CloseHandle(process) };
-    read.then(|| (u64::from(times[0].dwHighDateTime) << 32) | u64::from(times[0].dwLowDateTime))
-}
-
-/// The executable of the process, `None` when it is gone or not readable.
-#[cfg(windows)]
-pub fn executable(pid: i32) -> Option<std::path::PathBuf> {
-    use std::os::windows::ffi::OsStringExt;
-    use windows_sys::Win32::Foundation::CloseHandle;
-    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
-    let pid = u32::try_from(pid).ok()?;
-    // SAFETY: a handle opened here is closed below; null means no access.
-    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
-    if process.is_null() {
-        return None;
-    }
-    let mut buffer = [0u16; 1024];
-    let mut len = buffer.len() as u32;
-    // SAFETY: `process` is open with query access; `buffer` is writable for `len` units, which the call updates.
-    let read = unsafe { QueryFullProcessImageNameW(process, 0, buffer.as_mut_ptr(), &mut len) != 0 };
-    // SAFETY: closes the handle opened above.
-    unsafe { CloseHandle(process) };
-    read.then(|| std::path::PathBuf::from(std::ffi::OsString::from_wide(&buffer[..len as usize])))
-}
-
-/// Ends the process at once.
-#[cfg(windows)]
-pub fn kill(pid: i32) {
-    use windows_sys::Win32::Foundation::CloseHandle;
-    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess};
-    let Ok(pid) = u32::try_from(pid) else { return };
-    // SAFETY: a handle opened here is closed below; null means no access.
-    let process = unsafe { OpenProcess(PROCESS_TERMINATE, 0, pid) };
-    if !process.is_null() {
-        // SAFETY: `process` is open with terminate access; the caller has checked what the id names.
-        unsafe {
-            TerminateProcess(process, 1);
-            CloseHandle(process);
-        }
-    }
 }
 
 /// How short of memory the system is.
@@ -253,21 +197,25 @@ pub fn release_free() {
 #[cfg(windows)]
 pub fn release_free() {}
 
+/// The system's low-memory notification, created once and kept open for the process lifetime.
+#[cfg(windows)]
+fn low_memory_notification() -> Option<usize> {
+    use std::sync::OnceLock;
+    use windows_sys::Win32::System::Memory::{CreateMemoryResourceNotification, LowMemoryResourceNotification};
+    static NOTIFICATION: OnceLock<usize> = OnceLock::new();
+    // SAFETY: the handle is never closed; null means the system gave none.
+    Some(*NOTIFICATION.get_or_init(|| unsafe { CreateMemoryResourceNotification(LowMemoryResourceNotification) } as usize)).filter(|handle| *handle != 0)
+}
+
 /// Windows signals low memory as critical; nine tenths of physical memory in use counts as a warning.
 #[cfg(windows)]
 pub fn pressure() -> Level {
-    use windows_sys::Win32::Foundation::CloseHandle;
-    use windows_sys::Win32::System::Memory::{CreateMemoryResourceNotification, LowMemoryResourceNotification, QueryMemoryResourceNotification};
+    use windows_sys::Win32::System::Memory::QueryMemoryResourceNotification;
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     let mut low = 0;
-    // SAFETY: a handle created here is closed below; null means the system gave none.
-    let notification = unsafe { CreateMemoryResourceNotification(LowMemoryResourceNotification) };
-    if !notification.is_null() {
+    if let Some(notification) = low_memory_notification() {
         // SAFETY: `notification` is a valid notification handle and `low` a valid out-parameter.
-        unsafe {
-            QueryMemoryResourceNotification(notification, &mut low);
-            CloseHandle(notification);
-        }
+        unsafe { QueryMemoryResourceNotification(notification as _, &mut low) };
     }
     if low != 0 {
         return Level::Critical;
@@ -284,13 +232,8 @@ pub fn pressure() -> Level {
 /// seconds, for the rest of the process.
 #[cfg(windows)]
 pub fn on_pressure(wake: impl Fn() + Send + 'static) {
-    use windows_sys::Win32::System::Memory::{CreateMemoryResourceNotification, LowMemoryResourceNotification};
     use windows_sys::Win32::System::Threading::{INFINITE, WaitForSingleObject};
-    // SAFETY: the handle is kept open for the process lifetime; null means the system gave none.
-    let notification = unsafe { CreateMemoryResourceNotification(LowMemoryResourceNotification) } as usize;
-    if notification == 0 {
-        return;
-    }
+    let Some(notification) = low_memory_notification() else { return };
     std::thread::spawn(move || {
         // SAFETY: the handle stays open, and a notification handle is waitable.
         while unsafe { WaitForSingleObject(notification as _, INFINITE) } == 0 {
@@ -330,6 +273,7 @@ mod tests {
         super::saving_power();
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn this_process_is_identified() {
         let pid = std::process::id() as i32;

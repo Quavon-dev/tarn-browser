@@ -329,7 +329,7 @@ icons and brand mark are `crates/ui`'s own files. Deviations:
   short of memory too. Before a background tab sleeps its page reports whether the user typed into a
   form field and where it is scrolled (`engine::page_scripts::PAGE_KEEP`, in the isolated world,
   never under Lockdown): typed input keeps the tab awake against the idle timer, the live-tab limit
-  and the budget, though Sleep Tab still sleeps it, and the scroll offset returns when the page
+  (at most four tabs beyond it) and the budget, though Sleep Tab still sleeps it, and the scroll offset returns when the page
   loads again. A page that does not answer within five seconds (two for Sleep Tab) sleeps.
   Evidence: `linux/evidence/parity-sleeping-tabs.png`.
 - A background tab off screen for a minute or two drops the processes WebKit keeps for its earlier
@@ -338,11 +338,11 @@ icons and brand mark are `crates/ui`'s own files. Deviations:
   `Settings::enable_page_cache`, which decides whether pages are cached at all, and
   `WebContext::set_cache_model`, which is process-wide; neither is documented to release what a view
   already holds.
-- A web process whose view went away because its tab slept or closed is looked at again ten
-  seconds later (`engine::lifecycle::STUCK_WAIT`) and sent SIGKILL when it is still the same
-  process (start time in `/proc/<pid>/stat`), still a `WebKitWebProcess` below Tarn, used by no live
-  tab of any window, and kept most of a core busy meanwhile (`engine::lifecycle::stuck`):
-  `linux/src/memory.rs`.
+- A web process stuck in a loop after its view went away because its tab slept or closed is not ended
+  as on macOS (`engine::lifecycle::stuck`). Gap: WebKitGTK has no API for the process id of a view's
+  web process; the shell only guesses which new `WebKitWebProcess` below it belongs to which view
+  (`claim_process`), which is good enough to measure a tab's memory and CPU but not to end a process,
+  as a wrong guess would kill the page of another tab or a link peek.
 - Picture in Picture (macOS command and `⌘⌃P`, and its automatic move when a tab with playing video
   leaves the screen) has no Linux counterpart. Gap: WebKitGTK has no Picture-in-Picture; WebKit's
   video presentation mode exists only on its Cocoa ports, and the pinned `webkit6` 0.6.1 has no API

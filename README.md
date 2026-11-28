@@ -420,8 +420,8 @@ WebKit tabs and Windows).
 - Back, Forward or Reload to a page a form was sent for that is no longer kept asks before sending
   the form again; a page's own `history.back()` or a swipe never sends it and leaves a notice
   instead (macOS and iOS; Chromium tabs show their own page for it).
-- On macOS and Windows, a background tab whose page has form input you typed stays awake until you
-  sleep it yourself (a page can use this to keep its own tab awake, as with media), and a tab that
+- On every client, a background tab whose page has form input you typed stays awake until you
+  sleep it yourself, up to four beyond the live-tab limit (a page can use this to keep its own tab awake, as with media), and a tab that
   slept scrolls back to where you left it; neither applies under Lockdown, where no script of
   Tarn's runs on the page.
 
@@ -481,6 +481,17 @@ commit`. Without the variable nothing is printed; the output never names a URL.
 network, so it runs on a Mac desktop session, not in CI; compare its output before and after a
 startup change on the same machine. WebKit keeps the temporary profile's website data store under
 `~/Library/WebKit`.
+
+`scripts/mem-at-rest.sh [runs] [tabs]` measures Tarn at rest on a Mac: on a temporary data folder,
+with a blank window and then with `tabs` local pages, it prints the median footprint of Tarn and
+the WebKit or Chromium helpers it started, their number, and their CPU seconds over 60 s idle.
+`TARN_BIN` measures a given binary instead of building one, `FEATURES=chromium` builds with
+Chromium, and `SETTLE` sets the seconds waited before measuring (default 30).
+`linux/scripts/mem-at-rest.sh [runs] [binary]` measures Linux in its container under Xvfb (PSS instead
+of footprint): a blank window and then ten pages, 30 s after the last one opened. It builds nothing and
+takes no tab count, `SETTLE`, `TARN_BIN` or `FEATURES`: run `linux/scripts/cargo.sh build` first.
+`binary` is the path inside the container (default the debug build, `/target/debug/tarn`, passed to the container as `BIN`)
+and `TARN_LINUX_IMAGE` picks the image.
 
 `TARN_FRAME_TRACE=1` prints `tarn-frame <section> <µs>` to stderr for every render: the time
 since the previous one (`interval`), the whole render and its `sidebar`, `toolbar` and `content`

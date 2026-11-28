@@ -128,53 +128,6 @@ pub fn usage(root: &Path, pid: i32, ancestor: i32) -> Option<Usage> {
     parse_usage(&stat, &std::fs::read_to_string(dir.join("status")).ok()?, smaps.as_deref())
 }
 
-/// A web process whose view went away, as the shell found it, to be looked at again after `STUCK_WAIT`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Winding {
-    pub pid: i32,
-    started: u64,
-    cpu_ns: u64,
-    since: Instant,
-}
-
-fn start_and_cpu(stat: &str) -> Option<(u64, u64)> {
-    let fields = stat_fields(stat)?;
-    let ticks = fields.get(11)?.parse::<u64>().ok()? + fields.get(12)?.parse::<u64>().ok()?;
-    Some((fields.get(19)?.parse().ok()?, ticks * TICK_NS))
-}
-
-pub fn winding(root: &Path, pid: i32, ancestor: i32, now: Instant) -> Option<Winding> {
-    let (started, cpu_ns) = start_and_cpu(&web_process_stat(root, pid, ancestor)?)?;
-    Some(Winding { pid, started, cpu_ns, since: now })
-}
-
-/// Whether a winding web process is still the same process, no live tab uses it, and it kept most
-/// of a core busy since the view went: stuck in a loop, so only a kill ends it.
-fn stuck(before: &Winding, after: Option<(u64, u64)>, now: Instant, in_use: bool) -> bool {
-    after.is_some_and(|(started, cpu_ns)| {
-        !in_use && started == before.started && engine::lifecycle::stuck(before.cpu_ns, cpu_ns, now.saturating_duration_since(before.since))
-    })
-}
-
-fn kill(pid: i32) {
-    if let Some(pid) = rustix::process::Pid::from_raw(pid) {
-        rustix::process::kill_process(pid, rustix::process::Signal::KILL).ok();
-    }
-}
-
-/// Kills the winding web processes that `engine::lifecycle::STUCK_WAIT` has passed for and that are
-/// stuck; `in_use` holds the processes of every live tab. Returns those not yet due.
-pub fn reap(root: &Path, windings: Vec<Winding>, ancestor: i32, now: Instant, in_use: &HashSet<i32>) -> Vec<Winding> {
-    let (due, waiting): (Vec<_>, Vec<_>) = windings.into_iter().partition(|w| now.saturating_duration_since(w.since) >= engine::lifecycle::STUCK_WAIT);
-    for w in due {
-        let after = web_process_stat(root, w.pid, ancestor).and_then(|stat| start_and_cpu(&stat));
-        if stuck(&w, after, now, in_use.contains(&w.pid)) {
-            kill(w.pid);
-        }
-    }
-    waiting
-}
-
 pub fn pressure(meminfo: &str) -> Pressure {
     let field = |name: &str| meminfo.lines().find_map(|l| l.strip_prefix(name)?.split_whitespace().next()?.parse::<u64>().ok());
     match field("MemAvailable:").zip(field("MemTotal:")) {
@@ -191,12 +144,31 @@ pub fn warning_level(level: gio::MemoryMonitorWarningLevel) -> Pressure {
     }
 }
 
-pub fn on_critical(act: impl Fn() + 'static) {
-    gio::MemoryMonitor::dup_default().connect_low_memory_warning(move |_, level| {
-        if warning_level(level) == Pressure::Critical {
-            act();
-        }
+thread_local! {
+    static ON_CRITICAL: std::cell::RefCell<HashMap<u64, std::rc::Rc<dyn Fn()>>> = std::cell::RefCell::default();
+    static MONITOR: std::cell::OnceCell<gio::MemoryMonitor> = const { std::cell::OnceCell::new() };
+}
+
+/// Runs `act` for `window` when the system reports critically low memory; a later call for the same
+/// window replaces the earlier one, and `forget_critical` drops it.
+pub fn on_critical(window: u64, act: impl Fn() + 'static) {
+    MONITOR.with(|monitor| {
+        monitor.get_or_init(|| {
+            let monitor = gio::MemoryMonitor::dup_default();
+            monitor.connect_low_memory_warning(|_, level| {
+                if warning_level(level) == Pressure::Critical {
+                    let acts: Vec<_> = ON_CRITICAL.with_borrow(|acts| acts.values().cloned().collect());
+                    acts.iter().for_each(|act| act());
+                }
+            });
+            monitor
+        });
     });
+    ON_CRITICAL.with_borrow_mut(|acts| acts.insert(window, std::rc::Rc::new(act)));
+}
+
+pub fn forget_critical(window: u64) {
+    ON_CRITICAL.with_borrow_mut(|acts| acts.remove(&window));
 }
 
 fn saving_power() -> bool {
@@ -282,9 +254,22 @@ impl Browser {
         self.ask(key, Request::Keep(key), "readKeep", serde_json::Value::Null);
     }
 
+    pub(super) fn ask_leaving(&mut self, key: TabKey) {
+        if self.unlocked(key).is_some() && self.model.lifecycle.live().any(|k| k == key) {
+            self.ask(key, Request::Keep(key), "readKeep", serde_json::Value::Null);
+        }
+    }
+
     pub(super) fn keep_answered(&mut self, key: TabKey, answer: &str) {
+        let keep = page_scripts::page_keep(answer);
         if let Some((_, spare_input)) = self.keeping.remove(&key) {
-            self.sleep_keeping(key, page_scripts::page_keep(answer), spare_input);
+            self.sleep_keeping(key, keep, spare_input);
+        } else if self.model.active != Some(key) && self.model.lifecycle.live().any(|k| k == key) {
+            if keep.edited {
+                self.typed_in.insert(key);
+            } else {
+                self.typed_in.remove(&key);
+            }
         }
     }
 
@@ -320,21 +305,10 @@ impl Browser {
         if let Some(page) = self.pages.get_mut(&key) {
             (page.load, page.loading) = (None, false);
         }
-        let pid = self.processes.remove(&key);
-        self.wind_down(pid);
+        self.processes.remove(&key);
         self.playing.remove(&key);
         self.typed_in.remove(&key);
         self.keeping.remove(&key);
-    }
-
-    pub fn wind_down(&mut self, pid: Option<i32>) {
-        let Some(pid) = pid.filter(|p| !self.processes.values().any(|q| q == p) && !self.winding.iter().any(|w| w.pid == *p)) else { return };
-        self.winding.extend(winding(Path::new("/proc"), pid, std::process::id() as i32, Instant::now()));
-    }
-
-    pub fn reap_stuck(&mut self, in_use: &HashSet<i32>) {
-        let windings = std::mem::take(&mut self.winding);
-        self.winding = reap(Path::new("/proc"), windings, std::process::id() as i32, Instant::now(), in_use);
     }
 
     pub fn forget_silent_views(&mut self) {
@@ -386,9 +360,11 @@ impl Browser {
     pub fn apply_tab_choices(&mut self, restart: bool, windows: usize) {
         let shown = self.model.active.map(|active| self.split_partners(active).into_iter().chain([active]).collect::<Vec<_>>()).unwrap_or_default();
         let (playing, typed_in) = (&self.playing, &self.typed_in);
-        for key in
-            self.model.lifecycle.set_max_live(settings::live_tabs(&self.core.disk), |k| playing.contains(&k) || typed_in.contains(&k) || shown.contains(&k))
-        {
+        for key in self.model.lifecycle.set_max_live_sparing(
+            settings::live_tabs(&self.core.disk),
+            |k| playing.contains(&k) || shown.contains(&k),
+            |k| typed_in.contains(&k),
+        ) {
             self.unload(key);
         }
         if restart {
@@ -463,55 +439,6 @@ mod tests {
         assert!(usage(dir.path(), 12, 10).is_some());
         assert_eq!(usage(dir.path(), 20, 10), None, "a web process of another app");
         assert_eq!(usage(dir.path(), 11, 10), None, "a reused pid that is no web process");
-    }
-
-    #[test]
-    fn only_a_busy_unused_web_process_that_is_still_the_same_one_is_killed_after_the_wait() {
-        use std::os::unix::process::ExitStatusExt;
-        use std::process::{Child, Command};
-        let dir = tempfile::tempdir().unwrap();
-        let sleeper = || Command::new("sleep").arg("60").spawn().unwrap();
-        let set = |pid: u32, name: &str, ticks: u64, started: u64| {
-            let d = dir.path().join(pid.to_string());
-            std::fs::create_dir_all(&d).unwrap();
-            std::fs::write(d.join("stat"), format!("{pid} ({name}) R 10 0 0 0 0 0 0 0 0 0 {ticks} 0 0 0 0 0 1 0 {started}")).unwrap();
-        };
-        let (t0, wait) = (Instant::now(), engine::lifecycle::STUCK_WAIT);
-        let (busy, shared, reused, idle): (Child, Child, Child, Child) = (sleeper(), sleeper(), sleeper(), sleeper());
-        let mut windings = Vec::new();
-        for child in [&busy, &shared, &reused, &idle] {
-            set(child.id(), WEB_PROCESS, 0, 500);
-            windings.extend(winding(dir.path(), child.id() as i32, 10, t0));
-        }
-        assert_eq!(windings.len(), 4);
-        assert_eq!(winding(dir.path(), 4_000_000, 10, t0), None, "no such process");
-        set(busy.id(), WEB_PROCESS, 900, 500);
-        set(shared.id(), WEB_PROCESS, 900, 500);
-        set(reused.id(), WEB_PROCESS, 900, 501);
-        set(idle.id(), WEB_PROCESS, 10, 500);
-        let in_use = HashSet::from([shared.id() as i32]);
-        assert_eq!(reap(dir.path(), windings.clone(), 10, t0 + wait - Duration::from_secs(1), &in_use), windings, "nothing is looked at before the wait");
-        assert!(reap(dir.path(), windings, 10, t0 + wait, &in_use).is_empty());
-        let [mut busy, mut shared, mut reused, mut idle] = [busy, shared, reused, idle];
-        assert_eq!(busy.wait().unwrap().signal(), Some(9), "busy and unused");
-        for survivor in [&mut shared, &mut reused, &mut idle] {
-            assert!(survivor.try_wait().unwrap().is_none());
-            survivor.kill().unwrap();
-            survivor.wait().unwrap();
-        }
-    }
-
-    #[test]
-    fn a_winding_process_is_stuck_only_with_unchanged_start_and_a_busy_core() {
-        let t0 = Instant::now();
-        let before = Winding { pid: 7, started: 5, cpu_ns: 1_000_000_000, since: t0 };
-        let later = t0 + Duration::from_secs(10);
-        let busy = Some((5, 11_000_000_000));
-        assert!(stuck(&before, busy, later, false));
-        assert!(!stuck(&before, busy, later, true), "another tab uses it");
-        assert!(!stuck(&before, Some((6, 11_000_000_000)), later, false), "a reused pid");
-        assert!(!stuck(&before, Some((5, 2_000_000_000)), later, false), "winding down");
-        assert!(!stuck(&before, None, later, false), "gone or no web process any more");
     }
 
     #[test]

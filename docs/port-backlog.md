@@ -21,6 +21,37 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### Sidebar row windowing (2026-11-28, fb7e0b29)
+
+What it does: with hundreds of loose tabs the sidebar builds only the rows near the visible part of
+the list and stands in spacers of their exact height for the rest, so scrolling stays smooth.
+Shared API: none yet; the rule (rows more than a viewport away become spacers; the first, last,
+active, animating, renamed, dragged and keyboard-focused rows stay built) lives in `crates/app/src/sidebar.rs`.
+Reference: `crates/app/src/sidebar.rs`.
+
+- [x] Windows — same code in `crates/app`
+- [ ] Linux — NSH's `virtual_list` needs rows that do not capture their tab, so it can build a row on demand,
+  and a keyboard order that tolerates rows that are not built (`linux/src/ui.rs` `sidebar_rows`)
+- [ ] iOS — the tab list in `mobile/app/src/ui/mac/sidebar.rs` builds every row; the same two changes
+- [ ] Android — the same
+
+### End a stuck page process on Windows and with Chromium on macOS (2026-11-28, 35d20ac2)
+
+What it does: a page process that keeps running a loop after its tab closed or slept is ended after
+ten seconds, so it stops using a processor core.
+Shared API: `engine::lifecycle::{stuck, STUCK_WAIT}`.
+Reference: `crates/app/src/memory.rs` (`end_stray_process`), `crates/platform/src/memory.rs`
+(`started`, `executable`, `kill`) on macOS.
+
+- [ ] Windows — `end_stray_process` is a no-op: not verified whether CEF ends a looping renderer once its
+  browser closes. If it does not, apply the macOS rule to the renderer (Chromium's `--type=renderer` process of
+  `tarn.exe`) and add `started`, `executable` and `kill` for Windows to `platform::memory`
+- [ ] macOS with Chromium — the same question for the Chromium renderer helper; `should_end` ends only
+  `com.apple.WebKit.WebContent`
+- [x] Linux — a documented gap, `docs/nsh-plan.md`
+- [x] iOS — a documented gap, `docs/mobile-plan.md`
+- [x] Android — a documented gap, `docs/mobile-plan.md`
+
 ### Delete a profile's last space (2026-11-26)
 
 What it does: deleting a profile's last space deletes the profile with it, after a confirmation
@@ -218,21 +249,6 @@ Reference: `.github/workflows/release.yml` (`windows` job, portable zip; `assets
   (`linux/src/main.rs`) on the data folder as Windows does; and build a release archive (AppImage or
   tarball with `tarn-portable`) in `linux/packaging/build-all.sh`, which needs WebKitGTK 6 from the
   distribution or bundles it.
-
-### Hand freed memory back to the system (2026-11-24)
-
-What it does: once a minute, after tabs closed or slept, and once when Tarn leaves the front, the
-shell returns memory it freed to the system, so it holds less while idle.
-Shared API: `engine::lifecycle::release_memory(closed, was_active, active)`; macOS calls
-`platform::memory::release_free`, Linux `engine::trim::release_free`.
-Reference: `crates/app/src/shared.rs` (minute tick), `linux/src/ui.rs` (`SCHEDULE_TICK`).
-
-- [x] Windows — same code in `crates/app`; the Windows heap decommits free pages itself
-- [x] Linux — `malloc_trim` through `engine::trim`
-- [x] iOS — no call: in a test process on macOS libmalloc, which iOS shares, `malloc_zone_pressure_relief` returned 0
-  bytes and left the footprint unchanged after 150 MB of blocks were freed (plain `free` had already returned them);
-  the memory warning instead sleeps the background tabs (`Shell::sleep_idle_tabs`). Not measured on a device
-- [x] Android — no allocator call; `onTrimMemory` feeds the same tab sweep (`Host.trimmed`, `Shell::sleep_idle_tabs`)
 
 ### Client certificate picker (2026-11-23)
 

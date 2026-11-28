@@ -298,29 +298,6 @@ fn a_page_says_what_sleep_would_lose_and_scrolls_back_but_not_under_lockdown() {
 
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
-fn a_web_process_stuck_in_a_loop_is_killed_once_its_view_went_and_a_quiet_one_is_left() {
-    gtk::init().expect("a display");
-    let (busy, quiet) =
-        (view(ShieldLevel::Standard, "burner:0123456789abcdef0123456789abcdef"), view(ShieldLevel::Standard, "burner:fedcba9876543210fedcba9876543210"));
-    busy.web().unwrap().load_html("<script>for (;;) {}</script>", Some("http://page.test/"));
-    open(&quiet);
-    let (own, root) = (std::process::id() as i32, std::path::Path::new("/proc"));
-    spin_until(|| false, 3);
-    let mut pids: Vec<i32> = crate::memory::web_processes(root, own).into_iter().collect();
-    assert_eq!(pids.len(), 2, "each view has its web process");
-    pids.sort_by_key(|pid| crate::memory::usage(root, *pid, own).map_or(0, |u| u.cpu_ns));
-    let (quiet_pid, busy_pid) = (pids[0], pids[1]);
-    let windings: Vec<_> = [busy_pid, quiet_pid].into_iter().filter_map(|pid| crate::memory::winding(root, pid, own, Instant::now())).collect();
-    assert_eq!(windings.len(), 2);
-    let alive = |pid: i32| std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| !s.contains(") Z "));
-    spin_until(|| false, engine::lifecycle::STUCK_WAIT.as_secs());
-    assert!(crate::memory::reap(root, windings, own, Instant::now(), &HashSet::new()).is_empty());
-    assert!(spin_until(|| !alive(busy_pid), 10), "the looping process was killed");
-    assert!(alive(quiet_pid), "the quiet process was left");
-}
-
-#[test]
-#[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn only_the_users_own_navigation_to_a_store_link_asks_to_install() {
     gtk::init().expect("a display");
     let state = view(ShieldLevel::Standard, "burner:0123456789abcdef0123456789abcdef");

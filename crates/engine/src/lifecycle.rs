@@ -8,6 +8,10 @@ use std::time::{Duration, Instant};
 /// How long an awake background tab must have gone unused before it counts as heavy.
 pub const HEAVY_IDLE: Duration = Duration::from_secs(60);
 
+/// How many tabs beyond the limit `activate_sparing` keeps live; a page can claim typed input, so
+/// the number it can hold awake is bounded.
+pub const MAX_SPARED: usize = 4;
+
 pub struct Lifecycle<T> {
     max_live: usize,
     /// Each live tab with the number it got when it became live.
@@ -25,13 +29,15 @@ impl<T: Copy + Eq + Hash> Lifecycle<T> {
         self.activate_sparing(tab, |_| false)
     }
 
-    /// As `activate`, but a tab beyond the limit that `spare` names stays live, least recent, with its number.
+    /// As `activate`, but a tab beyond the limit that `spare` names stays live, least recent, with its
+    /// number: the `MAX_SPARED` most recent of them, the rest are evicted.
     pub fn activate_sparing(&mut self, tab: T, spare: impl Fn(T) -> bool) -> Vec<T> {
         let born = self.born(tab).unwrap_or_else(|| self.take_number());
         self.live.retain(|(t, _)| *t != tab);
         self.live.push_front((tab, born));
-        let (spared, evicted): (Vec<_>, Vec<_>) = self.live.split_off(self.max_live.min(self.live.len())).into_iter().partition(|(t, _)| spare(*t));
-        self.live.extend(spared);
+        let (spared, mut evicted): (Vec<_>, Vec<_>) = self.live.split_off(self.max_live.min(self.live.len())).into_iter().partition(|(t, _)| spare(*t));
+        self.live.extend(spared.iter().take(MAX_SPARED).copied());
+        evicted.extend(spared.into_iter().skip(MAX_SPARED));
         evicted.into_iter().map(|(t, _)| t).collect()
     }
 
@@ -71,6 +77,12 @@ impl<T: Copy + Eq + Hash> Lifecycle<T> {
             stays
         });
         evicted
+    }
+
+    /// `set_max_live`, where besides the `awake` tabs at most `MAX_SPARED` `spare` ones stay beyond it.
+    pub fn set_max_live_sparing(&mut self, max_live: usize, awake: impl Fn(T) -> bool, spare: impl Fn(T) -> bool) -> Vec<T> {
+        let spared = std::cell::Cell::new(0);
+        self.set_max_live(max_live, |t| awake(t) || (spare(t) && spared.replace(spared.get() + 1) < MAX_SPARED))
     }
 
     pub fn remove(&mut self, tab: T) {
@@ -428,6 +440,44 @@ mod tests {
         assert_eq!(lc.born(1), born);
         assert_eq!(lc.activate_sparing(4, |t| t == 1), [2]);
         assert_eq!(lc.live().collect::<Vec<_>>(), [4, 3, 1]);
+    }
+
+    #[test]
+    fn no_more_than_the_spare_cap_stay_live_beyond_the_limit() {
+        let mut lc = Lifecycle::new(1);
+        let tabs: Vec<u32> = (1..=MAX_SPARED as u32 + 3).collect();
+        for tab in &tabs {
+            lc.activate_sparing(*tab, |_| true);
+        }
+        let last = *tabs.last().unwrap();
+        assert_eq!(lc.live().count(), 1 + MAX_SPARED);
+        assert_eq!(lc.activate_sparing(last + 1, |_| true).len(), 1, "the cap holds on every activation");
+        assert_eq!(lc.live().count(), 1 + MAX_SPARED);
+    }
+
+    #[test]
+    fn lowering_the_limit_spares_no_more_than_the_cap() {
+        let mut lc = Lifecycle::new(20);
+        for tab in 1..=10u32 {
+            lc.activate(tab);
+        }
+        let evicted = lc.set_max_live_sparing(1, |t| t == 1, |_| true);
+        assert_eq!(evicted.len(), 10 - 2 - MAX_SPARED);
+        assert!(lc.live().any(|t| t == 1), "an awake tab stays outside the cap");
+        assert_eq!(lc.live().count(), 2 + MAX_SPARED);
+    }
+
+    #[test]
+    fn the_spare_cap_holds_when_a_split_is_activated() {
+        let mut lc = Lifecycle::new(1);
+        let tabs: Vec<u32> = (1..=MAX_SPARED as u32 + 3).collect();
+        for tab in &tabs {
+            lc.activate_with_sparing(&[], *tab, |_| true);
+        }
+        let last = tabs.len() as u32;
+        assert_eq!(lc.live().count(), 1 + MAX_SPARED);
+        lc.activate_with_sparing(&[last + 1], last + 2, |_| true);
+        assert_eq!(lc.live().count(), 1 + MAX_SPARED);
     }
 
     #[test]

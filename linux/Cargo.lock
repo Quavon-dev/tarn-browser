@@ -4710,7 +4710,6 @@ dependencies = [
  "nsh-base",
  "nsh-core",
  "nsh-platform-linux",
- "rustix",
  "serde",
  "serde_json",
  "shield",

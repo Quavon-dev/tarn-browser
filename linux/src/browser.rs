@@ -156,7 +156,6 @@ pub struct Browser {
     pub playing: HashSet<TabKey>,
     pub typed_in: HashSet<TabKey>,
     pub keeping: HashMap<TabKey, (std::time::Instant, bool)>,
-    pub winding: Vec<crate::memory::Winding>,
     pub player: browser_core::media::Player,
     /// The tab and committed address Insert Snippet opened on.
     snippet_page: Option<(TabKey, String)>,
@@ -282,7 +281,6 @@ impl Browser {
             playing: HashSet::new(),
             typed_in: HashSet::new(),
             keeping: HashMap::new(),
-            winding: Vec::new(),
             player: Default::default(),
             snippet_page: None,
             swipe: Default::default(),
@@ -450,20 +448,25 @@ impl Browser {
         let at = std::time::Instant::now();
         browser_core::prompts::restart(&mut self.guard_since, at);
         self.used.extend(self.model.active.into_iter().chain([key]).map(|k| (k, at)));
+        let leaving: Vec<TabKey> = self.model.active.map(|a| self.split_partners(a).into_iter().chain([a]).collect()).unwrap_or_default();
         self.typed_in.remove(&key);
         self.model.active = Some(key);
         self.ext_activated(key);
         self.model.touch(&self.core, key, now());
         self.forget_silent_views();
         let partners = self.split_partners(key);
-        let evicted = self.model.lifecycle.activate_with(&partners, key);
+        let typed_in = &self.typed_in;
+        let evicted = self.model.lifecycle.activate_with_sparing(&partners, key, |t| typed_in.contains(&t));
         for evicted in evicted {
             // The split's panes stay awake above the live-tab limit while it lasts.
-            if evicted == key || partners.contains(&evicted) || self.playing.contains(&evicted) || self.typed_in.contains(&evicted) {
+            if evicted == key || partners.contains(&evicted) || self.playing.contains(&evicted) {
                 self.model.lifecycle.keep(evicted);
             } else {
-                self.sleep_unless_typed(evicted);
+                self.unload(evicted);
             }
+        }
+        for tab in leaving.into_iter().filter(|t| *t != key && !partners.contains(t)) {
+            self.ask_leaving(tab);
         }
         for shown in partners.into_iter().chain([key]) {
             if self.pages.get(&shown).is_none_or(|p| p.load.is_none()) {
@@ -619,8 +622,7 @@ impl Browser {
         self.pages.remove(&key);
         self.articles.remove(&key);
         self.counted.remove(&key);
-        let pid = self.processes.remove(&key);
-        self.wind_down(pid);
+        self.processes.remove(&key);
         self.typed_in.remove(&key);
         self.keeping.remove(&key);
         self.used.remove(&key);

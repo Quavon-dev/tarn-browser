@@ -32,12 +32,19 @@ mb() { awk '{ for (i = 1; i < NF; i++) if ($i == "Footprint:") { v = $(i + 1); u
 cpu_seconds() {
   ps -o time= -p "$1" 2>/dev/null | awk '{ n = split($1, p, ":"); if (n == 3) print p[1] * 3600 + p[2] * 60 + p[3]; else print p[1] * 60 + p[2] }'
 }
+cpu_of_group() {
+  local p c
+  for p in $group; do
+    c="$(cpu_seconds "$p")"
+    [[ -n "$c" ]] && echo "$p $c"
+  done
+}
 median() { sort -n | awk '{ v[NR] = $1 } END { print NR % 2 ? v[(NR + 1) / 2] : (v[NR / 2] + v[NR / 2 + 1]) / 2 }'; }
 
 measure() {
   local name="$1"
   shift
-  local data before pid group total=0 count=0 cpu0=0 cpu1=0 p m
+  local data before pid group total=0 count=0 first second p m
   data="$(mktemp -d)"
   before="$(pgrep -f 'com.apple.WebKit' | sort || true)"
   TARN_DATA_DIR="$data" "$TARN_BIN" "$@" >/dev/null 2>&1 &
@@ -49,16 +56,14 @@ measure() {
     m="$(footprint "$p" 2>/dev/null | mb || true)"
     [[ -n "$m" ]] && total="$(awk -v a="$total" -v b="$m" 'BEGIN { print a + b }')"
     [[ "$p" != "$pid" ]] && count=$((count + 1))
-    cpu0="$(awk -v a="$cpu0" -v b="$(cpu_seconds "$p")" 'BEGIN { print a + b }')"
   done
+  first="$(cpu_of_group)"
   sleep 60
-  for p in $group; do
-    cpu1="$(awk -v a="$cpu1" -v b="$(cpu_seconds "$p")" 'BEGIN { print a + b }')"
-  done
+  second="$(cpu_of_group)"
   kill "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
   rm -rf "$data"
-  printf '%s %s %s %s\n' "$name" "$total" "$count" "$(awk -v a="$cpu0" -v b="$cpu1" 'BEGIN { print b - a }')"
+  printf '%s %s %s %s\n' "$name" "$total" "$count" "$(awk 'NR == FNR { a[$1] = $2; next } $1 in a { sum += $2 - a[$1] } END { print sum + 0 }' <(echo "$first") <(echo "$second"))"
 }
 
 urls=()

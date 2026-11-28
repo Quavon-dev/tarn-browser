@@ -707,12 +707,18 @@ pub fn App() -> impl IntoElement {
     });
     effect(move || {
         if lifecycle() == nsh_core::platform::Lifecycle::Active {
+            spawn(async {
+                crate::platform::device_state().await;
+            });
             set_interval(engine::lifecycle::PING_EVERY, move || ui.run_quietly(|s| s.ping_page(Instant::now(), true)));
         } else {
             untracked(|| ui.run_quietly(|s| s.ping_page(Instant::now(), false)));
         }
     });
     set_interval(DEVICE_POLL, move || {
+        if untracked(lifecycle) != nsh_core::platform::Lifecycle::Active {
+            return;
+        }
         spawn(async move {
             let (pressure, saving_power) = crate::platform::device_state().await;
             let mut slept = false;

@@ -178,7 +178,7 @@ its own text and a selector hiding part of itself.
 | command | `readMedia` | `{seq}` | Runs `engine::page_scripts::media_state_script()`: the first audible media element; it fetches nothing |
 | event | `mediaState` | `{seq, url, text}` | The component emits only `browser_core::page_ops::media_answer` of the answer (in Rust on Android); the shell keeps only `browser_core::page_ops::MediaState::parse(text)`; empty means none |
 | command | `readKeep` | `{seq}` | What sleeping the tab would lose: runs `engine::page_scripts::PAGE_KEEP` (answers empty under Lockdown). The shell asks a tab with a committed http(s) page as it leaves the screen, since a background tab takes no input |
-| event | `pageKeep` | `{seq, url, text}` | The shell keeps `engine::page_scripts::page_keep(text)` (at most 256 bytes, else dropped) for that `url`: whether the user typed input into the page, and its scroll offset. A tab with typed input is spared by the live-tab limit and the idle timer, never by Sleep Tab |
+| event | `pageKeep` | `{seq, url, text}` | The shell keeps `engine::page_scripts::page_keep(text)` (at most 256 bytes, else dropped) for that `url`: whether the user typed input into the page, and its scroll offset. A tab with typed input is spared by the live-tab limit (at most four beyond it) and the idle timer, never by Sleep Tab |
 | command | `scrollTo` | `{x, y}` | Runs `engine::page_scripts::scroll_script`, which retries while the page grows toward the offset until the user scrolls. The shell sends it after the first `finished` of a slept tab's page at the address it slept on; nothing runs under Lockdown |
 | command | `media` | `{action, seconds?}` | `play`, `pause` or `seekBy` on that element, checked with `browser_core::page_ops::media_command` and run as `engine::page_scripts::media_command_script`; no answer. WebKit runs it as the user's gesture; Android runs it in the page world without one, so `play` works only where the page has allowed playback |
 | command | `snapshotRect` | `{seq, fullPage: true}` or `{seq, x, y, width, height}` | Checked with `browser_core::page_ops::snapshot_area` (CSS pixels of the visible page, sides cut to `engine::view_policy::SNAPSHOT_MAX_SIDE` and the height to `SNAPSHOT_MAX_PIXELS` at the component's device scale). iOS and Android draw only the visible page, so a full page is the visible one there (gap below) |
@@ -534,16 +534,25 @@ Android lets an app read the memory of the web content or renderer process, and 
 themselves under pressure. For the same reason a phone keeps six tabs live by default
 (`shell::LIVE_TABS_DEFAULT`), not the desktop default of ten from `browser_core::settings`, to stay within a
 phone's memory; Settings › Tabs chooses three, six, ten or sixteen, and how long a temporary tab off screen
-waits before it sleeps (`Shell::sleep_idle_tabs`, once a minute). Every five seconds the shell asks the
+waits before it sleeps (`Shell::sleep_idle_tabs`, once a minute). While the app is in front, every five seconds the shell asks the
 platform for the system's state (`platform::device_state`): iOS reports its memory warning
 (`UIApplicationDidReceiveMemoryWarningNotification`, one level, so `Pressure::Critical`) and Low Power Mode;
-Android reports `onTrimMemory` and Battery Saver (`PowerManager.isPowerSaveMode`). A warning sleeps every
-temporary tab off screen at once, and power saving shortens the idle wait (`browser_core::settings::max_idle`).
-Since API 34 Android sends only `TRIM_MEMORY_UI_HIDDEN` and `TRIM_MEMORY_BACKGROUND` (the `RUNNING_*`,
-`MODERATE` and `COMPLETE` levels are deprecated and never delivered), so on current Android the sweep runs
-when the app goes to the background (`Pressure::Warning`); on API 33 and older `RUNNING_CRITICAL` and
-`COMPLETE` give `Critical` and `RUNNING_LOW` and `RUNNING_MODERATE` give `Warning`. The shell stops the
-hung-page ping while the app is not active and starts it again when it is.
+Android reports `onTrimMemory`, whether the system counts memory as low
+(`ActivityManager.MemoryInfo.lowMemory`, `Pressure::Critical`) and Battery Saver (`PowerManager.isPowerSaveMode`).
+A critical level sleeps every temporary tab off screen at once, a warning after five minutes unused, and power
+saving shortens the idle wait (`browser_core::settings::max_idle`). Leaving the screen is not pressure:
+`TRIM_MEMORY_UI_HIDDEN` and `TRIM_MEMORY_BACKGROUND` count for nothing in `Host.trimmed`. Since API 34 they are
+the only levels Android sends (the `RUNNING_*`, `MODERATE` and `COMPLETE` levels are deprecated and never
+delivered), so on current Android the low-memory flag is the only pressure signal; on API 33 and older
+`RUNNING_CRITICAL` and `COMPLETE` also give `Critical` and `RUNNING_LOW` and `RUNNING_MODERATE` give `Warning`.
+The shell stops the hung-page ping and this poll while the app is not active and starts them again when it is.
+Gaps: neither client hands freed memory back to the system as desktop does once a minute
+(`engine::lifecycle::release_memory`). On iOS in a test process on macOS libmalloc, which iOS shares,
+`malloc_zone_pressure_relief` returned 0 bytes and left the footprint unchanged after 150 MB of blocks were freed
+(plain `free` had already returned them), and the memory warning sleeps the background tabs instead (not measured
+on a device); Android has no allocator call, and `onTrimMemory` feeds the same sweep. Neither client ends a page
+process stuck in a loop after its tab closes or sleeps, as macOS does (`engine::lifecycle::stuck`): the
+OS owns the `WKWebView` and Android WebView processes and gives an app no process id or call to end one.
 A live tab off screen for a minute or two drops the pages WebKit keeps for Back on iOS, as on macOS
 (`Shell::drop_back_forward_caches`, `engine::lifecycle::BackForwardTrim`, the `dropBackForwardCache`
 command). Gap: Android's WebView has no call to drop its back/forward cache, so it ignores the command.

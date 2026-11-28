@@ -1,6 +1,7 @@
 package dev.tarn.android;
 
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.app.KeyguardManager;
 import android.hardware.biometrics.BiometricManager;
 import android.hardware.biometrics.BiometricPrompt;
@@ -65,10 +66,13 @@ final class Host {
 
     private Host() {}
 
-    /** Records the system's memory pressure for the shell: 1 is a warning, 2 critical. Since API 34 only BACKGROUND and UI_HIDDEN are delivered. */
+    /**
+     * Records the system's memory pressure for the shell: 1 is a warning, 2 critical. Leaving the
+     * screen (UI_HIDDEN, BACKGROUND) is not pressure; since API 34 nothing else is delivered, so
+     * deviceState also asks whether the system counts memory as low.
+     */
     static void trimmed(int level) {
         int pressure = level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE ? 2
-                : level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ? 1
                 : level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ? 0
                 : level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ? 2
                 : level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE ? 1 : 0;
@@ -78,7 +82,11 @@ final class Host {
     /** The pressure reported since the last call in the low two bits, and 4 while Battery Saver is on. */
     static int deviceState() {
         PowerManager power = (PowerManager) app.getSystemService(Context.POWER_SERVICE);
-        return trim.getAndSet(0) | (power != null && power.isPowerSaveMode() ? 4 : 0);
+        ActivityManager activities = (ActivityManager) app.getSystemService(Context.ACTIVITY_SERVICE);
+        ActivityManager.MemoryInfo memory = new ActivityManager.MemoryInfo();
+        if (activities != null) activities.getMemoryInfo(memory);
+        int pressure = Math.max(trim.getAndSet(0), memory.lowMemory ? 2 : 0);
+        return pressure | (power != null && power.isPowerSaveMode() ? 4 : 0);
     }
 
     static void wipeStore(String uuid) {

@@ -530,7 +530,7 @@ impl<D: Platform> Shell<D> {
     }
 
     pub fn suggesting(&self) -> bool {
-        !self.core.disk.setting(browser_core::settings::SUGGESTIONS).ok().flatten().is_some_and(|v| v == "off")
+        browser_core::settings::suggestions(&self.core.disk)
     }
 
     pub fn setting_on(&self, key: &str) -> bool {

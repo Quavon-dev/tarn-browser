@@ -80,7 +80,7 @@ impl Browser {
     }
 
     pub fn suggestions(&self) -> bool {
-        self.setting_on(browser_core::settings::SUGGESTIONS)
+        browser_core::settings::suggestions(&self.core.disk)
     }
 
     pub fn search_shortcuts(&self) -> bool {
