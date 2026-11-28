@@ -22,14 +22,17 @@
         }
     });
 
-    const api = call => (...args) => {
-        const callback = typeof args[args.length - 1] === 'function' ? args.pop() : null;
-        const promise = send(call, args);
+    const answer = (promise, callback) => {
         if (!callback) return promise;
         promise.then(value => callback(value), error => {
             lastError = { message: String((error && error.message) || error) };
             try { callback(); } finally { lastError = undefined; }
         });
+    };
+
+    const api = call => (...args) => {
+        const callback = typeof args[args.length - 1] === 'function' ? args.pop() : null;
+        return answer(send(call, args), callback);
     };
 
     const event = set => ({
@@ -96,14 +99,10 @@
     const openPort = (kind, name, ...target) => {
         const reference = -(next++);
         const port = makePort(reference, String(name || ''), undefined);
-        try { notify('port.open', reference, kind, port.name, ...target); } catch (e) { refuse(reference); }
-        return port;
-    };
-
-    const refusedPort = name => {
-        const reference = -(next++);
-        const port = makePort(reference, String(name || ''), undefined);
-        refuse(reference);
+        try {
+            if (kind === null) throw new Error(NO_RECEIVER);
+            notify('port.open', reference, kind, port.name, ...target);
+        } catch (e) { refuse(reference); }
         return port;
     };
 
@@ -144,14 +143,21 @@
         return text.replace(/\$(\$|[1-9])/g, (_, n) => n === '$' ? '$' : (list[n - 1] ?? ''));
     };
 
+    const sendToPages = api('runtime.sendMessage');
     const runtime = {
         id: config.id,
         getURL: path => config.base + String(path).replace(/^\/+/, ''),
         getManifest: () => JSON.parse(config.manifest),
-        sendMessage: api('runtime.sendMessage'),
+        sendMessage: (...args) => {
+            if (typeof args[0] !== 'string' || args.length < 2 || typeof args[1] === 'function') return sendToPages(...args);
+            const [id, ...rest] = args;
+            if (id === config.id) return sendToPages(...rest);
+            const callback = typeof rest[rest.length - 1] === 'function' ? rest.pop() : null;
+            return answer(Promise.reject(new Error(NO_RECEIVER)), callback);
+        },
         connect: (...args) => {
             const name = (args.find(a => a && typeof a === 'object') || {}).name;
-            return typeof args[0] === 'string' && args[0] !== config.id ? refusedPort(name) : openPort('runtime', name);
+            return typeof args[0] === 'string' && args[0] !== config.id ? openPort(null, name) : openPort('runtime', name);
         },
         onMessage: event(listeners.message),
         onConnect: event(listeners.connect),

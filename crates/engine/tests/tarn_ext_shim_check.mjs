@@ -77,6 +77,15 @@ postsFail = false;
 await new Promise(r => setImmediate(r));
 check(run('refused.length') === 2, 'a port the bridge could not open disconnects too');
 
+run('chrome.runtime.sendMessage(chrome.runtime.id, { own: 1 })');
+check(last().call === 'runtime.sendMessage' && last().args.length === 1 && last().args[0].own === 1, 'sendMessage with the own id sends the message, not the id');
+run('chrome.runtime.sendMessage("a string message")');
+check(last().args[0] === 'a string message', 'a lone string is the message');
+const sentBefore = posted.length;
+run('var foreign; chrome.runtime.sendMessage("other-extension-id", { x: 1 }).catch(e => { foreign = e.message })');
+await new Promise(r => setImmediate(r));
+check(posted.length === sentBefore && run('foreign').startsWith('Could not establish connection'), 'a message to another extension is refused');
+
 run('chrome.tabs.connect(5, { name: "t", frameId: 2 })');
 check(last().call === 'port.open' && last().args.slice(1).join() === 'tabs,t,5,2', 'tabs.connect names its target');
 
