@@ -401,7 +401,7 @@ impl Profile {
                 if self.controller.loadExtensionContext_error(&context).is_err() {
                     continue;
                 }
-                //XX
+                context.loadBackgroundContentWithCompletionHandler(&RcBlock::new(|_: *mut NSError| {}));
                 if enabled.privileged() {
                     NATIVE.with_borrow_mut(|native| native.push((context.clone(), extension.path.clone())));
                 }
