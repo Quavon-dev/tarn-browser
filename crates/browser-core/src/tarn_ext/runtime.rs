@@ -99,6 +99,7 @@ pub enum Effect<P> {
     Close(P),
     OpenTab { profile: Id, url: Url, active: bool },
     UpdateTab { profile: Id, tab: u64, url: Option<Url>, active: bool },
+    OpenOptions { profile: Id, install_id: String },
     CloseTab { profile: Id, tab: u64 },
     ReloadTab { profile: Id, tab: u64 },
     ActionChanged(Id),
@@ -180,8 +181,19 @@ impl<P, I: Clone> Runtime<P, I> {
         let package = &self.loaded(profile, install_id).filter(|_| policy.level != ShieldLevel::Lockdown)?.package;
         match kind {
             PageKind::Background => package.background_url(),
-            PageKind::Popup => package.popup_url(),
+            PageKind::Popup => package.url(self.profiles.get(&profile)?.router.popup(install_id)?),
+            PageKind::Options => package.options_url(),
         }
+    }
+
+    /// Whether the install has an options page (`PageKind::Options`) to open.
+    pub fn has_options(&self, profile: Id, install_id: &str) -> bool {
+        self.loaded(profile, install_id).is_some_and(|l| l.package.options_url().is_some())
+    }
+
+    /// Whether its toolbar button opens a popup (`PageKind::Popup`) rather than telling the background.
+    pub fn has_popup(&self, profile: Id, install_id: &str) -> bool {
+        self.profiles.get(&profile).is_some_and(|p| p.router.popup(install_id).is_some())
     }
 
     pub fn installs(&self, profile: Id) -> impl Iterator<Item = &Loaded<I>> {
@@ -387,6 +399,7 @@ impl<P, I: Clone> Runtime<P, I> {
                 Out::StopBackground(install_id) => self.profiles.get_mut(&profile)?.pages.remove(&(install_id, PageKind::Background)).map(Effect::Close),
                 Out::OpenTab { url, active } => Some(Effect::OpenTab { profile, url, active }),
                 Out::UpdateTab { tab, url, active } => Some(Effect::UpdateTab { profile, tab, url, active }),
+                Out::OpenOptions(install_id) => Some(Effect::OpenOptions { profile, install_id }),
                 Out::CloseTab(tab) => Some(Effect::CloseTab { profile, tab }),
                 Out::ReloadTab(tab) => Some(Effect::ReloadTab { profile, tab }),
                 Out::ActionChanged(_) => Some(Effect::ActionChanged(profile)),
@@ -574,7 +587,7 @@ impl<P, I: Clone> Runtime<P, I> {
                 install_id: id.clone(),
                 name: crate::theme_fetch::shown(&l.package.name),
                 state: p.router.action(id, tab),
-                popup: l.package.popup_url().is_some(),
+                popup: p.router.popup(id).is_some(),
                 icon: l.icon.clone(),
             })
             .collect()
@@ -593,6 +606,7 @@ mod tests {
             "permissions": ["storage", "alarms"],
             "content_scripts": [{"matches": ["*://*.shop.test/*"], "js": ["c.js"]}],
             "background": {"service_worker": "bg.js"},
+            "options_ui": {"page": "options.html"},
         });
         if action {
             manifest["action"] = json!({"default_title": "Shop helper"});
@@ -600,6 +614,7 @@ mod tests {
         std::fs::write(dir.join("manifest.json"), manifest.to_string()).unwrap();
         std::fs::write(dir.join("c.js"), "window.c = 1;").unwrap();
         std::fs::write(dir.join("bg.js"), "").unwrap();
+        std::fs::write(dir.join("options.html"), "").unwrap();
         super::super::load(dir, None, install, "SEED", &[]).unwrap()
     }
 
@@ -809,6 +824,22 @@ mod tests {
         let mut rt = Rt::default();
         rt.expect(profile, "bb", Reason::Install);
         assert_eq!(starts(&replace(&mut rt)), 1, "the install the shell just wrote hears onInstalled");
+    }
+
+    #[test]
+    fn the_options_page_has_an_address_unless_the_profile_is_at_lockdown() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut rt = Rt::default();
+        rt.insert(row("aa", dir.path()), package(dir.path(), "aa", false), Vec::new(), None, Reason::Load, &call());
+        let options = rt.page_url(1, "aa", PageKind::Options, &policy()).unwrap();
+        assert_eq!(options.path(), "/options.html");
+        assert!(rt.has_options(1, "aa") && !rt.has_options(1, "zz") && !rt.has_popup(1, "aa"));
+        assert_eq!(rt.page_url(1, "aa", PageKind::Options, &Policy { level: ShieldLevel::Lockdown, ..policy() }), None);
+        let now = Instant::now();
+        rt.page_opened(1, "aa", PageKind::Background, "background", now);
+        let page = Sender { install_id: "aa".into(), from: From::Page(PageKind::Background), origin: None };
+        let effects = rt.handle(1, &page, r#"{"id":1,"call":"runtime.openOptionsPage","args":[]}"#, &Call { now, ..call() });
+        assert!(effects.iter().any(|e| matches!(e, Effect::OpenOptions { profile: 1, install_id } if install_id == "aa")));
     }
 
     #[test]

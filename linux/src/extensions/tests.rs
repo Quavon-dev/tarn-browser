@@ -226,7 +226,7 @@ fn sent() -> Vec<Note> {
 fn no_extension_page_opens_at_a_lockdown_profile() {
     let f = fixture("official:fixture");
     set_profile_level(&f, ShieldLevel::Lockdown);
-    assert_eq!(open_popup(f.profile, INSTALL), None, "no popup opens");
+    assert_eq!(open_page(f.profile, INSTALL, PageKind::Popup), None, "no popup opens");
     carry_out(vec![Effect::StartBackground { profile: f.profile, install_id: INSTALL.into() }]);
     assert_eq!(with(|rt| rt.rt.pages().count()), 0, "no background page starts");
     set_profile_level(&f, ShieldLevel::Standard);
@@ -311,4 +311,18 @@ fn a_tab_event_reaches_the_background() {
     assert_eq!(events.len(), 1);
     assert_eq!((events[0]["event"].as_str(), events[0]["args"][0]["id"].as_i64()), (Some("tabs.onCreated"), Some(created)));
     assert!(events[0]["args"][0].get("url").is_none(), "an ungranted tab shows no address");
+}
+
+#[test]
+fn the_options_page_has_a_spec_and_closes_like_the_popup() {
+    let f = fixture("official:fixture");
+    assert!(has_options(f.profile, INSTALL));
+    let spec = with(|rt| rt.page_spec(f.profile, INSTALL, PageKind::Options)).expect("an options page opens at a profile that is not at Lockdown");
+    assert!(spec.url.path().ends_with("/options.html"));
+    assert!(with(|rt| rt.rt.page_opened(f.profile, INSTALL, PageKind::Options, Page(83), Instant::now())).is_none());
+    popup_closed(f.profile, INSTALL, 83);
+    assert!(with(|rt| rt.rt.page(f.profile, INSTALL, PageKind::Options).is_none()));
+    sent();
+    carry_out(vec![Effect::OpenOptions { profile: f.profile, install_id: INSTALL.into() }]);
+    assert_eq!(sent(), [Note::OpenOptions { profile: f.profile, install: INSTALL.into() }]);
 }

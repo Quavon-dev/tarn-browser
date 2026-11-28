@@ -33,6 +33,8 @@ use crate::prefs::Pref;
 use crate::shared::AppCore;
 
 pub(crate) const TICK: Duration = Duration::from_secs(5);
+const OPTIONS_INSET: f64 = 16.;
+const OPTIONS_TOP: f64 = 48.;
 #[cfg(target_os = "macos")]
 const GROUP: &str = "tarn-ext";
 
@@ -43,6 +45,7 @@ pub(crate) enum Msg {
     PageClosed { profile: Id, install: String, kind: PageKind },
     Answered(Answer),
     Clicked { profile: Id, install: String, tab: Option<u64>, host: Host, x: f64, y: f64 },
+    Options { profile: Id, install: String },
     TabClosed(u64),
     Navigated { profile: Id, tab: u64 },
 }
@@ -70,6 +73,10 @@ impl Tarn {
         if let Some(sender) = &self.sender {
             sender.unbounded_send(msg).ok();
         }
+    }
+
+    pub(crate) fn has_options(&self, profile: Id, install: &str) -> bool {
+        self.rt.has_options(profile, install)
     }
 
     pub(crate) fn loaded(&self, profile: Id, install: &str) -> Option<(String, String)> {
@@ -365,6 +372,7 @@ pub(crate) fn on_msg(msg: Msg, cx: &mut App) {
         }
         Msg::Answered(answer) => answered(&core, answer, cx),
         Msg::Clicked { profile, install, tab, host, x, y } => clicked(&core, profile, &install, tab, (&host, x, y), cx),
+        Msg::Options { profile, install } => open_options(&core, profile, &install, true, cx),
         Msg::TabClosed(tab) => {
             let (effects, profiles) = {
                 let mut tarn = core.tarn.borrow_mut();
@@ -427,14 +435,40 @@ fn clicked(core: &Rc<AppCore>, profile: Id, install: &str, tab: Option<u64>, (ho
     let call = Call { tabs: &tabs, store: Some(&core.disk), policy: &policy, now: Instant::now() };
     let effects = core.tarn.borrow_mut().rt.clicked(profile, install, &info, &call);
     run(core, effects, cx);
-    let popup = core.tarn.borrow().rt.page_url(profile, install, PageKind::Popup, &policy);
-    if let Some(url) = popup
-        && let Some(page) = open_page(core, profile, install, PageKind::Popup, host)
+    show_page(core, profile, install, PageKind::Popup, (host, x, y));
+}
+
+/// Opens the install's page of `kind` as a popover or overlay at `x, y` of `host`.
+fn show_page(core: &Rc<AppCore>, profile: Id, install: &str, kind: PageKind, (host, x, y): (&Host, f64, f64)) {
+    let url = core.tarn.borrow().rt.page_url(profile, install, kind, &policy(core, profile));
+    if let Some(url) = url
+        && let Some(page) = open_page(core, profile, install, kind, host)
     {
         page.load(&url);
         page.show_popup(host, x, y);
-        let replaced = core.tarn.borrow_mut().rt.page_opened(profile, install, PageKind::Popup, page, Instant::now());
+        let replaced = core.tarn.borrow_mut().rt.page_opened(profile, install, kind, page, Instant::now());
         drop(replaced);
+    }
+}
+
+/// Opens the install's options page at the top right of a window; with `toggle` an open one closes.
+fn open_options(core: &Rc<AppCore>, profile: Id, install: &str, toggle: bool, cx: &mut App) {
+    if core.tarn.borrow().rt.page(profile, install, PageKind::Options).is_some() {
+        if toggle && let Some(page) = core.tarn.borrow_mut().rt.take_page(profile, install, PageKind::Options) {
+            page.close_popup();
+        }
+        return;
+    }
+    let mut anchor = None;
+    crate::shared::each(cx, |b, window, _| {
+        if anchor.is_none()
+            && let Some(host) = b.host.clone()
+        {
+            anchor = Some((host, f64::from(f32::from(window.viewport_size().width)) - OPTIONS_INSET, OPTIONS_TOP));
+        }
+    });
+    if let Some((host, x, y)) = anchor {
+        show_page(core, profile, install, PageKind::Options, (&host, x, y));
     }
 }
 
@@ -492,6 +526,7 @@ fn run(core: &Rc<AppCore>, effects: Effects, cx: &mut App) {
                     b.activate(key, window, cx);
                 }
             }),
+            Effect::OpenOptions { profile, install_id } => open_options(core, profile, &install_id, false, cx),
             Effect::CloseTab { tab, .. } => in_tab_window(cx, tab, |b, key, window, cx| b.close_tab(key, window, cx)),
             Effect::ReloadTab { tab, .. } => in_tab_window(cx, tab, |b, key, _, _| {
                 b.reload_view(key, false);
@@ -589,6 +624,13 @@ impl Browser {
                 }
             });
             self.queue_prompt(key, prompt, window, cx);
+        }
+    }
+
+    /// The Options control of an install in Settings: its options page opens, or closes when open.
+    pub(crate) fn tarn_options(&self, install: String) {
+        if let Some(profile) = self.model.current_space().filter(|s| !s.private).map(|s| s.space.profile_id) {
+            self.core.tarn.borrow().send(Msg::Options { profile, install });
         }
     }
 

@@ -20,6 +20,7 @@ pub const IDLE: Duration = Duration::from_secs(30);
 pub const MAX_OPENED: usize = 3;
 pub const MAX_CLOSED: usize = 16;
 pub const MAX_ALARMS: usize = 64;
+const MAX_ICONS: usize = 16;
 pub const MIN_ALARM: Duration = Duration::from_secs(30);
 const MAX_ALARM_MINUTES: f64 = 60. * 24. * 366.;
 pub const OPENED_WINDOW: Duration = Duration::from_secs(10);
@@ -108,6 +109,7 @@ pub enum Out {
     StopBackground(String),
     OpenTab { url: Url, active: bool },
     UpdateTab { tab: TabId, url: Option<Url>, active: bool },
+    OpenOptions(String),
     CloseTab(TabId),
     ReloadTab(TabId),
     ActionChanged(String),
@@ -118,6 +120,8 @@ pub struct ActionState {
     pub title: String,
     pub badge_text: String,
     pub badge_color: Option<[u8; 4]>,
+    /// The icon `action.setIcon` named, as sizes and package paths; checked, never drawn.
+    pub icon: Vec<(u32, String)>,
 }
 
 struct Installed {
@@ -127,7 +131,8 @@ struct Installed {
     alarms: bool,
     active_tab: bool,
     background: bool,
-    popup: bool,
+    popup: Option<String>,
+    options: bool,
     sites: Vec<Pattern>,
 }
 
@@ -284,7 +289,8 @@ impl Router {
                 alarms: m.alarms,
                 active_tab: m.active_tab,
                 background: m.background.is_some(),
-                popup: m.action.as_ref().is_some_and(|a| a.popup.is_some()),
+                popup: m.action.as_ref().and_then(|a| a.popup.clone()),
+                options: m.options.is_some(),
                 sites: m.wanted().into_iter().cloned().collect(),
             },
         );
@@ -295,7 +301,9 @@ impl Router {
         if self.pages.remove(&(install_id.to_owned(), PageKind::Background)).is_some() {
             out.push(Out::StopBackground(install_id.to_owned()));
         }
-        self.pages.remove(&(install_id.to_owned(), PageKind::Popup));
+        for kind in [PageKind::Popup, PageKind::Options] {
+            self.pages.remove(&(install_id.to_owned(), kind));
+        }
         out.extend(self.end_ports(|e| matches!(e.from, From::Page(_)), Some(install_id), Some(env)));
         self.startup.remove(install_id);
         self.alarms.remove(install_id);
@@ -309,6 +317,11 @@ impl Router {
         self.rate.retain(|(i, _), _| i != install_id);
         self.opened.remove(install_id);
         out
+    }
+
+    /// The package path of the popup the action opens: the manifest's, or the one `action.setPopup` set.
+    pub fn popup(&self, install_id: &str) -> Option<&str> {
+        self.installs.get(install_id)?.popup.as_deref()
     }
 
     pub fn action(&self, install_id: &str, tab: Option<TabId>) -> ActionState {
@@ -375,7 +388,7 @@ impl Router {
         if installed.active_tab {
             self.active_tab.insert(install_id.to_owned(), tab.id);
         }
-        if installed.popup || !installed.background {
+        if installed.popup.is_some() || !installed.background {
             return Vec::new();
         }
         let info = self.tab_json(install_id, tab, env);
@@ -484,13 +497,23 @@ impl Router {
                 let done = self.close_tabs(&sender.install_id, &arg(0), env);
                 return self.finish(sender, id, done);
             }
-            "action.setBadgeText" | "action.setBadgeBackgroundColor" | "action.setTitle" if page => self.set_action(&sender.install_id, call, &arg(0), env),
+            "runtime.openOptionsPage" if page => match self.installs.get(&sender.install_id) {
+                Some(i) if i.options => {
+                    let out = vec![Out::OpenOptions(sender.install_id.clone())];
+                    return self.finish(sender, id, Ok((Value::Null, out)));
+                }
+                _ => Err("runtime.openOptionsPage: this extension has no options page.".to_owned()),
+            },
+            "action.getBadgeText" | "action.getTitle" | "action.getBadgeBackgroundColor" if page => self.get_action(&sender.install_id, call, &arg(0), env),
+            "action.setBadgeText" | "action.setBadgeBackgroundColor" | "action.setTitle" | "action.setIcon" | "action.setPopup" if page => {
+                self.set_action(&sender.install_id, call, &arg(0), env)
+            }
             c if c.starts_with("alarms.") && page && alarms_allowed => self.alarm_call(&sender.install_id, c, &arg(0), &arg(1), env.now),
             c if c.starts_with("storage.") && storage_allowed => return self.storage_call(sender, id, c, &arg(0), env),
             _ => Err(format!("{call} is not available here.")),
         };
         let mut out = Vec::new();
-        if result.is_ok() && call.starts_with("action.") {
+        if result.is_ok() && call.starts_with("action.set") {
             out.push(Out::ActionChanged(sender.install_id.clone()));
         }
         if let Some(id) = id {
@@ -736,8 +759,10 @@ impl Router {
         if installed.background && sender.from != From::Page(PageKind::Background) {
             kinds.push(PageKind::Background);
         }
-        if self.pages.contains_key(&(sender.install_id.clone(), PageKind::Popup)) && sender.from != From::Page(PageKind::Popup) {
-            kinds.push(PageKind::Popup);
+        for kind in [PageKind::Popup, PageKind::Options] {
+            if self.pages.contains_key(&(sender.install_id.clone(), kind)) && sender.from != From::Page(kind) {
+                kinds.push(kind);
+            }
         }
         if kinds.is_empty() {
             return id.map(|id| vec![self.reply(sender, id, Err(NO_RECEIVER.to_owned()))]).unwrap_or_default();
@@ -873,7 +898,7 @@ impl Router {
     /// Posts to the install's pages that are running and ready; nothing starts, and the post is
     /// not activity that keeps the background page alive.
     fn to_ready_pages(&self, install_id: &str, json: &str) -> Vec<Out> {
-        [PageKind::Background, PageKind::Popup]
+        [PageKind::Background, PageKind::Popup, PageKind::Options]
             .into_iter()
             .filter(|kind| self.pages.get(&(install_id.to_owned(), *kind)).is_some_and(|p| p.ready))
             .map(|kind| Out::Post { install_id: install_id.to_owned(), target: Target::Page(kind), json: json.to_owned() })
@@ -1042,11 +1067,34 @@ impl Router {
         Ok(())
     }
 
+    fn action_tab(details: &Value, env: &Env) -> Result<Option<TabId>, String> {
+        match details.get("tabId") {
+            None | Some(Value::Null) => Ok(None),
+            Some(t) => Ok(Some(t.as_u64().filter(|t| env.tabs.iter().any(|i| i.id == *t)).ok_or("action: no tab with this \"tabId\".")?)),
+        }
+    }
+
+    fn get_action(&self, install_id: &str, call: &str, details: &Value, env: &Env) -> Result<Value, String> {
+        let state = self.action(install_id, Self::action_tab(details, env)?);
+        Ok(match call {
+            "action.getBadgeText" => state.badge_text.into(),
+            "action.getTitle" => state.title.into(),
+            _ => state.badge_color.unwrap_or_default().to_vec().into(),
+        })
+    }
+
     fn set_action(&mut self, install_id: &str, call: &str, details: &Value, env: &Env) -> Result<Value, String> {
-        let tab = match details.get("tabId") {
-            None | Some(Value::Null) => None,
-            Some(t) => Some(t.as_u64().filter(|t| env.tabs.iter().any(|i| i.id == *t)).ok_or("action: no tab with this \"tabId\".")?),
-        };
+        let tab = Self::action_tab(details, env)?;
+        if call == "action.setPopup" {
+            let popup = details.get("popup").and_then(Value::as_str).ok_or("action.setPopup: \"popup\" is missing.")?;
+            if tab.is_some() {
+                return Err("action.setPopup: a popup is set for the whole extension.".to_owned());
+            }
+            let path =
+                (!popup.is_empty()).then(|| super::manifest::package_path(popup).ok_or("action.setPopup: \"popup\" names an unsafe path.")).transpose()?;
+            self.installs.get_mut(install_id).ok_or("action.setPopup: the extension is gone.")?.popup = path;
+            return Ok(Value::Null);
+        }
         let base = self.action(install_id, tab);
         let state = self.actions.entry((install_id.to_owned(), tab)).or_insert(ActionState { title: String::new(), ..base });
         match call {
@@ -1059,6 +1107,10 @@ impl Router {
                 state.badge_text = text;
             }
             "action.setBadgeBackgroundColor" => state.badge_color = Some(color(details.get("color")).ok_or("action.setBadgeBackgroundColor: invalid color.")?),
+            "action.setIcon" => {
+                state.icon =
+                    icon_paths(details.get("path")).ok_or("action.setIcon: \"path\" must name an icon file of the package; imageData is not supported.")?
+            }
             _ => {
                 let title = details.get("title").and_then(Value::as_str).ok_or("action.setTitle: \"title\" is missing.")?;
                 state.title = crate::theme_fetch::shown(&title.chars().take(MAX_TITLE_CHARS).collect::<String>());
@@ -1185,6 +1237,14 @@ fn platform_info() -> Value {
         arch => arch,
     };
     json!({"os": os, "arch": arch, "nacl_arch": arch})
+}
+
+fn icon_paths(value: Option<&Value>) -> Option<Vec<(u32, String)>> {
+    let path = |v: &Value| v.as_str().and_then(super::manifest::package_path);
+    match value? {
+        Value::Object(sizes) if sizes.len() <= MAX_ICONS => sizes.iter().map(|(size, p)| Some((size.parse().ok()?, path(p)?))).collect(),
+        one => Some(vec![(0, path(one)?)]),
+    }
 }
 
 fn color(value: Option<&Value>) -> Option<[u8; 4]> {

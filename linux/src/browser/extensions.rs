@@ -121,7 +121,7 @@ impl Browser {
                 self.outbox.push((key, "reload", Value::Null));
                 true
             }),
-            Note::Changed | Note::PageClosed(_) => false,
+            Note::Changed | Note::PageClosed(_) | Note::OpenOptions { .. } => false,
         }
     }
 

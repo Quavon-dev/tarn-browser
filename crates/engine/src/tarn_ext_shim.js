@@ -144,7 +144,7 @@
         if (config.page) chrome.storage.session = area('session');
     }
     if (config.page) {
-        Object.assign(runtime, { getPlatformInfo: api('runtime.getPlatformInfo'), onInstalled: event(listeners.installed), onStartup: event(listeners.startup) });
+        Object.assign(runtime, { getPlatformInfo: api('runtime.getPlatformInfo'), openOptionsPage: api('runtime.openOptionsPage'), onInstalled: event(listeners.installed), onStartup: event(listeners.startup) });
         chrome.tabs = {
             query: api('tabs.query'),
             get: api('tabs.get'),
@@ -161,6 +161,11 @@
             setBadgeText: api('action.setBadgeText'),
             setBadgeBackgroundColor: api('action.setBadgeBackgroundColor'),
             setTitle: api('action.setTitle'),
+            setPopup: api('action.setPopup'),
+            setIcon: api('action.setIcon'),
+            getBadgeText: api('action.getBadgeText'),
+            getBadgeBackgroundColor: api('action.getBadgeBackgroundColor'),
+            getTitle: api('action.getTitle'),
             onClicked: event(listeners.clicked),
         };
         if (config.alarms) {

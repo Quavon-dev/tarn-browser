@@ -22,6 +22,7 @@ fn fixture(dir: &Path) {
         "declarative_net_request": {"rule_resources": [{"id": "r", "enabled": true, "path": "rules.json"}]},
         "background": {"service_worker": "bg.js"},
         "action": {"default_popup": "popup.html", "default_title": "Helper"},
+        "options_ui": {"page": "options.html"},
     });
     let files = [
         ("manifest.json", manifest.to_string()),
@@ -30,6 +31,7 @@ fn fixture(dir: &Path) {
         ("bg.js", "chrome.runtime.onMessage.addListener((m, s, r) => r('pong'));".to_owned()),
         ("popup.html", "<!doctype html><script src=\"popup.js\"></script>".to_owned()),
         ("popup.js", "chrome.action.setBadgeText({text: '1'});".to_owned()),
+        ("options.html", "<!doctype html><p>options</p>".to_owned()),
         ("rules.json", r#"[{"id":1,"action":{"type":"block"},"condition":{"urlFilter":"||ads.test^","resourceTypes":["script"]}}]"#.to_owned()),
     ];
     std::fs::create_dir_all(dir).unwrap();
@@ -380,4 +382,21 @@ fn a_due_alarm_reaches_the_background_on_the_shell_tick() {
     assert!(early.iter().all(|e| e["event"] != "alarms.onAlarm"));
     let events = background_events(&s.shell.extensions_tick(now + Duration::from_secs(31)));
     assert!(events.iter().any(|e| e["event"] == "alarms.onAlarm" && e["args"][0]["name"] == "a"), "{events:?}");
+}
+
+#[test]
+fn the_options_page_opens_in_the_popup_s_place_from_the_list_or_a_page() {
+    let mut s = setup();
+    let now = Instant::now();
+    assert!(s.shell.ext.rt.has_options(s.profile, ID));
+    s.shell.open_options(s.profile, ID, now);
+    let page = s.shell.popup().unwrap();
+    assert_eq!(page.kind, PageKind::Options);
+    assert!(page.url.ends_with("/options.html") && page.bootstrap.contains("\"page\":true"));
+    s.shell.close_popup();
+    assert!(s.shell.popup().is_none());
+    running_background(&mut s, now);
+    let open = json!({"world": world().name(), "json": json!({"id": 9, "call": "runtime.openOptionsPage", "args": []}).to_string()});
+    s.shell.page_message(s.profile, ID, PageKind::Background, &open, now);
+    assert!(s.shell.ext.show_popup && s.shell.popup().is_some_and(|p| p.kind == PageKind::Options));
 }

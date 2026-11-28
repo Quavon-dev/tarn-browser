@@ -27,6 +27,7 @@ pub enum Note {
     Ask { profile: Id, tab: u64, install: String, host: String },
     OpenTab { profile: Id, url: Url, active: bool },
     UpdateTab { profile: Id, tab: u64, url: Option<Url>, active: bool },
+    OpenOptions { profile: Id, install: String },
     CloseTab { profile: Id, tab: u64 },
     ReloadTab { profile: Id, tab: u64 },
     Changed,
@@ -229,6 +230,7 @@ fn carry_out(effects: Effects) {
             }
             Effect::OpenTab { profile, url, active } => with(|rt| note(rt, Note::OpenTab { profile, url, active })),
             Effect::UpdateTab { profile, tab, url, active } => with(|rt| note(rt, Note::UpdateTab { profile, tab, url, active })),
+            Effect::OpenOptions { profile, install_id } => with(|rt| note(rt, Note::OpenOptions { profile, install: install_id })),
             Effect::CloseTab { profile, tab } => with(|rt| note(rt, Note::CloseTab { profile, tab })),
             Effect::ReloadTab { profile, tab } => with(|rt| note(rt, Note::ReloadTab { profile, tab })),
             Effect::ActionChanged(_) => with(|rt| note(rt, Note::Changed)),
@@ -435,7 +437,7 @@ pub fn buttons(profile: Id, tab: Option<u64>) -> Vec<Button> {
 
 pub fn clicked(profile: Id, install_id: &str, tab: u64) -> bool {
     let (popup, effects) = with(|rt| {
-        let popup = rt.rt.loaded(profile, install_id).is_some_and(|l| l.package.popup_url().is_some());
+        let popup = rt.rt.has_popup(profile, install_id);
         let Some(info) = rt.tabs(profile).into_iter().find(|t| t.id == tab) else { return (false, Vec::new()) };
         (popup, rt.call(profile, |rt, call| rt.clicked(profile, install_id, &info, call)))
     });
@@ -443,17 +445,19 @@ pub fn clicked(profile: Id, install_id: &str, tab: u64) -> bool {
     popup
 }
 
-/// Opens the install's popup; the GTK thread shows the returned page with `show_page`.
-pub fn open_popup(profile: Id, install_id: &str) -> Option<u64> {
-    start_page(profile, install_id, PageKind::Popup)
+/// Opens the install's popup or options page; the GTK thread shows the returned page with `show_page`.
+pub fn open_page(profile: Id, install_id: &str, kind: PageKind) -> Option<u64> {
+    start_page(profile, install_id, kind)
+}
+
+pub fn has_options(profile: Id, install_id: &str) -> bool {
+    with(|rt| rt.rt.has_options(profile, install_id))
 }
 
 pub fn popup_closed(profile: Id, install_id: &str, page: u64) {
     carry_out(with(|rt| {
-        if rt.rt.page(profile, install_id, PageKind::Popup).is_none_or(|p| p.0 != page) {
-            return Vec::new();
-        }
-        rt.rt.page_closed(profile, install_id, PageKind::Popup)
+        let shown = [PageKind::Popup, PageKind::Options].into_iter().find(|kind| rt.rt.page(profile, install_id, *kind).is_some_and(|p| p.0 == page));
+        shown.map(|kind| rt.rt.page_closed(profile, install_id, kind)).unwrap_or_default()
     }));
 }
 

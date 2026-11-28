@@ -33,6 +33,10 @@ pub trait Host: Copy + 'static {
     fn changed(self);
     /// The user just added the install (`update` false) or replaced it with a new version.
     fn installed(self, install_id: &str, update: bool);
+    /// Whether the install has an options page the client can show.
+    fn has_options(self, profile: Id, install_id: &str) -> bool;
+    /// Shows the install's options page.
+    fn open_options(self, profile: Id, install_id: &str);
     /// A line the client wants shown above the list, such as a missing engine feature.
     fn notice(self) -> Option<String>;
     fn open_link(self, url: &'static str);
@@ -297,7 +301,12 @@ fn installed<H: Host>(pane: Pane<H>, r: InstalledExtension) -> View {
         out = out.child(switch_row("Every site it lists", move || every, move || pane.report(host.with_store(|s| install::set_all_sites(s, &r, !every)), "")));
     }
     let (forget, update, remove) = (r.clone(), r.clone(), r.clone());
-    let mut buttons = row().child(pill("Forget Site Answers", move || {
+    let mut buttons = row();
+    if host.has_options(r.profile_id, &r.install_id) {
+        let options = r.clone();
+        buttons = buttons.child(pill("Options", move || host.open_options(options.profile_id, &options.install_id)));
+    }
+    buttons = buttons.child(pill("Forget Site Answers", move || {
         let cleared = host.forget_answers(forget.profile_id, &forget.install_id);
         pane.report(cleared, "It asks again on every site.");
     }));

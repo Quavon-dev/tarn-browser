@@ -77,6 +77,8 @@ run('var fired = []; chrome.alarms.onAlarm.addListener(a => fired.push(a.name));
 check(posted.slice(-2).map(p => p.call).join() === 'alarms.create,alarms.clearAll' && posted.slice(-2)[0].args[0] === 'tick', 'alarms post');
 receive({ event: 'alarms.onAlarm', args: [{ name: 'tick' }] });
 check(run('fired.join()') === 'tick', 'onAlarm fires');
+run('chrome.runtime.openOptionsPage(); chrome.action.setPopup({ popup: "p.html" }); chrome.action.setIcon({ path: "i.png" }); chrome.action.getBadgeText({}); chrome.action.getTitle({}); chrome.action.getBadgeBackgroundColor({})');
+check(posted.slice(-6).map(p => p.call).join() === 'runtime.openOptionsPage,action.setPopup,action.setIcon,action.getBadgeText,action.getTitle,action.getBadgeBackgroundColor', 'options and action calls post');
 run('chrome.tabs.get(3)');
 check(last().call === 'tabs.get' && last().args[0] === 3, 'tabs.get posts');
 

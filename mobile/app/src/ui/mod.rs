@@ -168,6 +168,9 @@ impl Ui {
             self.changes.update(|r| *r += 1);
         }
         dispatch(effects);
+        if SHELL.with(|s| s.borrow_mut().as_mut().is_some_and(|s| std::mem::take(&mut s.ext.show_popup))) {
+            self.show(Screen::ExtensionPopup);
+        }
     }
 
     /// Redraws only when the hung-page card appears or goes, so a ping or its answer never rebuilds an open form.

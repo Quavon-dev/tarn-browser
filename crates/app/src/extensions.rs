@@ -161,6 +161,7 @@ pub struct Row {
     pub permissions: String,
     pub enabled: bool,
     pub all_sites: Option<bool>,
+    pub options: bool,
 }
 
 pub struct CatalogRow {
@@ -529,6 +530,7 @@ impl Browser {
                     permissions: shown(&r.permissions.lines().collect::<Vec<_>>().join(", ")),
                     enabled: r.enabled,
                     all_sites: (may_use_all_sites(&r.source) && !self.pref(Pref::ExtensionsEverySite)).then_some(r.all_sites),
+                    options: tarn.has_options(id, &r.install_id),
                 }
             })
             .collect();
@@ -541,6 +543,7 @@ impl Browser {
                 permissions: shown(&app.permissions().join(", ")),
                 enabled: false,
                 all_sites: None,
+                options: false,
             });
         }
         out

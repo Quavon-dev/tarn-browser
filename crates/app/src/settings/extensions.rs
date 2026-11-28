@@ -199,6 +199,12 @@ impl SettingsWindow {
                             })),
                     );
                 }
+                if let (true, Some(id)) = (e.options, e.install_id.clone()) {
+                    actions = actions.child(row_action(("extension-options", ix), Icon::Gear, "Options").on_click(cx.listener(move |this, _, _, cx| {
+                        let id = id.clone();
+                        this.with_browser(cx, move |b, _, _| b.tarn_options(id))
+                    })));
+                }
                 if let Some(id) = e.install_id.clone() {
                     actions =
                         actions.child(row_action(("extension-forget", ix), Icon::Undo, "Forget Site Answers").on_click(cx.listener(move |this, _, _, cx| {

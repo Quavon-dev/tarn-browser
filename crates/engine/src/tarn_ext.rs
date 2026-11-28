@@ -101,6 +101,7 @@ pub type Gate = Rc<dyn Fn(&World, &FrameNav) -> Vec<usize>>;
 pub enum PageKind {
     Background,
     Popup,
+    Options,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

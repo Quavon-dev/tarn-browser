@@ -13,13 +13,16 @@ All notable changes to Tarn are documented in this file. The format is based on
   as on the desktop. Phones and tablets now sleep background tabs after 30 minutes by default;
   they did not sleep them on a timer before.
 - Tarn extensions gain `storage.sync` (kept on this device, never uploaded), `storage.session`
-  and `storage.managed`, `runtime.onInstalled`, `runtime.onStartup` and
-  `runtime.getPlatformInfo`, and long-lived connections through `runtime.connect`,
-  `runtime.onConnect` and `tabs.connect`, and read tabs with `tabs.get`, `tabs.getCurrent` and the
-  `tabs.onCreated`, `onUpdated`, `onActivated` and `onRemoved` events, and change tabs with
-  `tabs.update`, `tabs.remove` and `tabs.reload`, only on tabs they may see (macOS, Windows, Linux,
-  iOS, Android), and schedule work with `alarms` (at most 64, none sooner than 30 seconds, kept
-  while Tarn runs; the new `alarms` permission is listed when installing).
+  and `storage.managed`, `runtime.onInstalled`, `runtime.onStartup` and `runtime.getPlatformInfo`,
+  long-lived connections through `runtime.connect`, `runtime.onConnect` and `tabs.connect`, tab
+  reading with `tabs.get`, `tabs.getCurrent` and the `tabs.onCreated`, `onUpdated`, `onActivated`
+  and `onRemoved` events, tab changes with `tabs.update`, `tabs.remove` and `tabs.reload` (only on
+  tabs the extension may see), `alarms` (at most 64, none sooner than 30 seconds, kept while Tarn
+  runs; the new `alarms` permission is listed when installing), an options page
+  (`options_ui` or `options_page`, an Options button in Settings › Extensions and
+  `runtime.openOptionsPage`) and `action.setPopup`, `action.setIcon` (checked, not drawn),
+  `action.getTitle`, `action.getBadgeText` and `action.getBadgeBackgroundColor`, on macOS, Windows,
+  Linux, iOS and Android.
 
 ### Changed
 

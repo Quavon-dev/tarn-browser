@@ -14,6 +14,8 @@ const TOP_KEYS: &[&str] = &[
     "optional_permissions",
     "declarative_net_request",
     "action",
+    "options_ui",
+    "options_page",
     "background",
     "description",
     "author",
@@ -72,6 +74,7 @@ pub struct Manifest {
     pub alarms: bool,
     pub rule_files: Vec<String>,
     pub action: Option<Action>,
+    pub options: Option<String>,
     pub background: Option<Background>,
     pub icons: Vec<(u32, String)>,
 }
@@ -248,6 +251,18 @@ pub fn parse(manifest: &Value) -> Result<Manifest, String> {
             })
         })
         .transpose()?;
+    let unsafe_options = "This Tarn extension cannot be installed: the options page names an unsafe path.";
+    let options = match (field("options_ui"), field("options_page")) {
+        (Some(v), _) => {
+            let o = object(v, "options_ui", &["page", "open_in_tab"])?;
+            if o.get("open_in_tab").is_some_and(|b| !b.is_boolean()) {
+                return refuse("\"open_in_tab\" must be true or false");
+            }
+            Some(o.get("page").and_then(Value::as_str).and_then(package_path).ok_or(unsafe_options)?)
+        }
+        (None, Some(v)) => Some(v.as_str().and_then(package_path).ok_or(unsafe_options)?),
+        (None, None) => None,
+    };
     let background = field("background")
         .map(|v| -> Result<Background, String> {
             let b = object(v, "background", BACKGROUND_KEYS)?;
@@ -274,6 +289,7 @@ pub fn parse(manifest: &Value) -> Result<Manifest, String> {
         alarms,
         rule_files,
         action,
+        options,
         background,
         icons: field("icons").map(|v| icons(v, "icons")).transpose()?.unwrap_or_default(),
     })
@@ -334,6 +350,9 @@ mod tests {
             (with("content_scripts", json!([{"matches": ["<all_urls>"], "js": ["../a.js"]}])), "\"js\""),
             (with("action", json!({"default_popup": "p.html", "browser_style": true})), "\"browser_style\""),
             (with("background", json!({"scripts": ["bg.js"]})), "\"scripts\""),
+            (with("options_ui", json!({"page": "o.html", "chrome_style": true})), "\"chrome_style\""),
+            (with("options_ui", json!({"page": "../o.html"})), "options page"),
+            (with("options_page", json!(7)), "options page"),
             (with("declarative_net_request", json!({"rule_resources": []})), "\"declarativeNetRequest\""),
         ];
         for (manifest, named) in cases {
@@ -355,11 +374,13 @@ mod tests {
         m["background"] = json!({"service_worker": "bg.js", "type": "module"});
         m["action"] = json!({"default_popup": "popup.html", "default_icon": {"16": "i16.png", "48": "i48.png"}});
         m["description"] = json!("about");
+        m["options_ui"] = json!({"page": "/ui/options.html", "open_in_tab": true});
         let parsed = parse(&m).unwrap();
         let script = &parsed.content_scripts[0];
         assert_eq!((script.run_at, script.all_frames), (RunAt::DocumentIdle, false));
         assert_eq!(script.js, ["c.js"]);
         assert_eq!(parsed.rule_files, ["rules.json"]);
+        assert_eq!(parsed.options.as_deref(), Some("ui/options.html"));
         assert!(parsed.background.as_ref().unwrap().module && parsed.storage && parsed.alarms && !parsed.active_tab);
         assert!(parsed.wants_host("x.a.test") && parsed.wants_host("b.test") && !parsed.wants_host("c.test"));
         assert_eq!(

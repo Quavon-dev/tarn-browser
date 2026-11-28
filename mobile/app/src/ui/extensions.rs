@@ -89,6 +89,13 @@ impl Host for Exts {
         });
         result
     }
+    fn has_options(self, profile: Id, install_id: &str) -> bool {
+        self.0.read(|s| s.ext.rt.has_options(profile, install_id))
+    }
+    fn open_options(self, profile: Id, install_id: &str) {
+        self.0.act(|s| s.open_options(profile, install_id, Instant::now()));
+        self.0.show(Screen::ExtensionPopup);
+    }
     fn notice(self) -> Option<String> {
         (!ext::worlds_supported()).then(|| NO_WORLDS.to_owned())
     }
@@ -159,7 +166,14 @@ fn page_view(ui: Ui, page: PageView, hidden: bool) -> impl IntoElement {
     native("tarn.extpage")
         .element_ref(&handle)
         .prop("profile", json!(page.store_id))
-        .prop("kind", json!(if page.kind == PageKind::Background { "background" } else { "popup" }))
+        .prop(
+            "kind",
+            json!(match page.kind {
+                PageKind::Background => "background",
+                PageKind::Popup => "popup",
+                PageKind::Options => "options",
+            }),
+        )
         .prop("world", json!(page.world))
         .prop("bootstrap", json!(page.bootstrap))
         .prop("level", json!(page.level))

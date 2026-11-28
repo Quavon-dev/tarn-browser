@@ -56,6 +56,8 @@ pub struct Runtime {
     pub rt: runtime::Runtime<PageView>,
     pub asks: Vec<Ask>,
     pub queued: Vec<Effect>,
+    /// A page asked for its options: the UI shows the popup screen.
+    pub show_popup: bool,
     pub locales: Vec<String>,
     pub root: std::path::PathBuf,
 }
@@ -257,6 +259,12 @@ impl<D: Platform> Shell<D> {
                         }
                     }
                 }
+                runtime::Effect::OpenOptions { profile, install_id } => {
+                    if self.extension_profile() == Some(profile) {
+                        self.open_options(profile, &install_id, now);
+                        self.ext.show_popup = true;
+                    }
+                }
                 runtime::Effect::CloseTab { profile, tab } => {
                     let key = TabKey { private: false, id: tab as Id };
                     if self.extension_profile() == Some(profile) && self.model.tab(key).is_some() {
@@ -310,14 +318,24 @@ impl<D: Platform> Shell<D> {
         effects
     }
 
-    /// The action popup on screen.
+    /// Opens the install's options page in the popup's place, unless a popup is open.
+    pub fn open_options(&mut self, profile: Id, install_id: &str, now: Instant) -> Vec<Effect> {
+        if self.popup().is_none()
+            && let Some(page) = self.page(profile, install_id, PageKind::Options)
+        {
+            self.ext.rt.page_opened(profile, install_id, PageKind::Options, page, now);
+        }
+        std::mem::take(&mut self.ext.queued)
+    }
+
+    /// The action popup or options page on screen.
     pub fn popup(&self) -> Option<PageView> {
-        self.ext.rt.pages().find(|(_, _, kind, _)| *kind == PageKind::Popup).map(|(_, _, _, page)| page.clone())
+        self.ext.rt.pages().find(|(_, _, kind, _)| *kind != PageKind::Background).map(|(_, _, _, page)| page.clone())
     }
 
     pub fn close_popup(&mut self) -> Vec<Effect> {
         let Some(page) = self.popup() else { return Vec::new() };
-        let outs = self.ext.rt.page_closed(page.profile, &page.install_id, PageKind::Popup);
+        let outs = self.ext.rt.page_closed(page.profile, &page.install_id, page.kind);
         self.carry(outs, Instant::now())
     }
 

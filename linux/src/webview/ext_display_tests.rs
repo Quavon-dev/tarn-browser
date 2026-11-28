@@ -230,7 +230,7 @@ fn a_tarn_extension_runs_isolated_messages_stores_and_blocks_in_a_view() {
     assert!(spin_until(|| status.get() != 0, 20));
     assert_eq!(status.get(), 403, "the scheme handler refuses a view that is not the extension's own page");
 
-    let page = crate::extensions::open_popup(f.profile, "fixture01").expect("the popup opens");
+    let page = crate::extensions::open_page(f.profile, "fixture01", engine::tarn_ext::PageKind::Popup).expect("the popup opens");
     let shown = gtk::Box::new(gtk::Orientation::Vertical, 0);
     ext::show_page(page, &shown);
     assert!(spin_until(|| shown.first_child().is_some(), 20), "the popup opened");
@@ -474,7 +474,8 @@ fn the_runtime_on_the_shell_thread_drives_views_on_the_gtk_thread_in_a_view() {
     let asked = ask(Box::new(move || json!(crate::extensions::tests::asks().contains(&localhost))));
     assert_eq!(asked, json!(true), "the site prompt is raised for the ungranted host");
 
-    let page = ask(Box::new(move || json!(crate::extensions::open_popup(profile, "fixture01")))).as_u64().expect("the popup opens");
+    let page =
+        ask(Box::new(move || json!(crate::extensions::open_page(profile, "fixture01", engine::tarn_ext::PageKind::Popup)))).as_u64().expect("the popup opens");
     let shown = gtk::Box::new(gtk::Orientation::Vertical, 0);
     ext::show_page(page, &shown);
     assert!(spin_until(|| shown.first_child().is_some(), 20), "the popup is made on the GTK thread");

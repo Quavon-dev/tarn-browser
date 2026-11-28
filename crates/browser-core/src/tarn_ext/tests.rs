@@ -33,7 +33,9 @@ fn package(extra: Value) -> (tempfile::TempDir, Package) {
     if let (Some(m), Some(e)) = (manifest.as_object_mut(), extra.as_object()) {
         m.extend(e.clone());
     }
-    let files: [(&str, &str); 6] = [
+    let files: [(&str, &str); 8] = [
+        ("options.html", "<p>options</p>"),
+        ("popup.html", "<p>popup</p>"),
         ("c.js", "window.c = 1;"),
         ("f.js", "window.f = 1;"),
         ("c.css", "body{}"),
@@ -982,4 +984,75 @@ fn alarms_are_clamped_capped_and_wake_the_background() {
     let mut plain = world(json!({}));
     let denied = posts(&plain.send(BACKGROUND, json!({"id": 1, "call": "alarms.create", "args": ["x", {"delayInMinutes": 1}]}), now));
     assert!(denied[0].1["error"].as_str().unwrap().contains("not available"), "the alarms permission is needed");
+}
+
+#[test]
+fn the_options_page_opens_on_request_and_hears_what_the_pages_hear() {
+    let mut w = world(json!({"options_ui": {"page": "options.html"}}));
+    let now = Instant::now();
+    assert_eq!(w.package.options_url().unwrap().path(), "/options.html");
+    let out = w.send(BACKGROUND, json!({"id": 1, "call": "runtime.openOptionsPage", "args": []}), now);
+    assert_eq!(out[0], Out::OpenOptions(ID.into()));
+    assert_eq!(posts(&out)[0].1, json!({"id": 1, "result": null}));
+    assert!(
+        w.send(CONTENT, json!({"id": 2, "call": "runtime.openOptionsPage", "args": []}), now).iter().all(|o| !matches!(o, Out::OpenOptions(_))),
+        "pages only"
+    );
+
+    ready_background(&mut w, now);
+    w.router.page_opened(ID, PageKind::Options, now);
+    w.send(From::Page(PageKind::Options), json!({"id": null, "call": "ready", "args": []}), now);
+    let sent = posts(&w.send(BACKGROUND, json!({"id": null, "call": "runtime.sendMessage", "args": ["hi"]}), now));
+    assert_eq!(sent.iter().map(|(to, _)| *to).collect::<Vec<_>>(), [Target::Page(PageKind::Options)]);
+    let changed = posts(&w.send(BACKGROUND, json!({"id": null, "call": "storage.set", "args": [{"k": 1}]}), now));
+    assert!(changed.iter().any(|(to, v)| *to == Target::Page(PageKind::Options) && v["event"] == "storage.onChanged"));
+    w.router.page_closed(ID, PageKind::Options, &env_of(&w.tabs.clone(), now));
+    assert!(
+        posts(&w.send(BACKGROUND, json!({"id": null, "call": "storage.set", "args": [{"k": 2}]}), now))
+            .iter()
+            .all(|(to, _)| *to != Target::Page(PageKind::Options))
+    );
+
+    let mut plain = world(json!({}));
+    let none = posts(&plain.send(BACKGROUND, json!({"id": 1, "call": "runtime.openOptionsPage", "args": []}), now));
+    assert!(none[0].1["error"].as_str().unwrap().contains("no options page"));
+}
+
+#[test]
+fn the_action_can_be_asked_and_given_a_popup_and_an_icon() {
+    let mut w = world(json!({"action": {"default_popup": "popup.html", "default_title": "Helper"}}));
+    let now = Instant::now();
+    let call = |w: &mut World, name: &str, args: Value| {
+        let out = w.send(BACKGROUND, json!({"id": 1, "call": name, "args": args}), now);
+        (out.contains(&Out::ActionChanged(ID.into())), posts(&out).last().unwrap().1.clone())
+    };
+    assert_eq!(call(&mut w, "action.getTitle", json!([{}])), (false, json!({"id": 1, "result": "Helper"})), "asking changes nothing");
+    assert_eq!(call(&mut w, "action.getBadgeText", json!([{}])).1["result"], "");
+    assert_eq!(call(&mut w, "action.getBadgeBackgroundColor", json!([{}])).1["result"], json!([0, 0, 0, 0]));
+    call(&mut w, "action.setBadgeText", json!([{"text": "7", "tabId": 1}]));
+    call(&mut w, "action.setBadgeBackgroundColor", json!([{"color": "#f00"}]));
+    assert_eq!(call(&mut w, "action.getBadgeText", json!([{"tabId": 1}])).1["result"], "7");
+    assert_eq!(call(&mut w, "action.getBadgeText", json!([{}])).1["result"], "", "per tab, as set");
+    assert_eq!(call(&mut w, "action.getBadgeBackgroundColor", json!([{}])).1["result"], json!([255, 0, 0, 255]));
+    assert!(call(&mut w, "action.getTitle", json!([{"tabId": 9}])).1["error"].is_string());
+
+    assert_eq!(w.router.popup(ID), Some("popup.html"));
+    assert!(call(&mut w, "action.setPopup", json!([{"popup": "/ui/other.html"}])).0);
+    assert_eq!(w.router.popup(ID), Some("ui/other.html"));
+    for bad in [json!([{"popup": "../x.html"}]), json!([{"popup": 1}]), json!([{"popup": "a.html", "tabId": 1}])] {
+        assert!(call(&mut w, "action.setPopup", bad).1["error"].as_str().unwrap().starts_with("action.setPopup:"));
+    }
+    assert_eq!(w.router.popup(ID), Some("ui/other.html"));
+    call(&mut w, "action.setPopup", json!([{"popup": ""}]));
+    assert_eq!(w.router.popup(ID), None);
+    let tab = w.tabs[0].clone();
+    let env = env_of(&w.tabs, now);
+    assert_eq!(w.router.clicked(ID, &tab, &env), [Out::StartBackground(ID.into())], "without a popup the background hears the click");
+
+    assert!(call(&mut w, "action.setIcon", json!([{"path": {"16": "i16.png", "32": "/i/32.png"}}])).0);
+    assert_eq!(w.router.action(ID, None).icon, [(16, "i16.png".to_owned()), (32, "i/32.png".to_owned())]);
+    for bad in [json!([{"path": "../i.png"}]), json!([{"path": {"x": "i.png"}}]), json!([{"imageData": {}}]), json!([{}])] {
+        assert!(call(&mut w, "action.setIcon", bad).1["error"].as_str().unwrap().starts_with("action.setIcon:"));
+    }
+    assert_eq!(w.router.action(ID, None).icon.len(), 2, "a refused icon changes nothing");
 }

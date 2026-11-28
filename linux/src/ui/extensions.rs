@@ -4,6 +4,7 @@ use std::rc::Rc;
 use browser_core::Core;
 use browser_core::prompts::Prompt;
 use browser_core::tabs::TabKey;
+use engine::tarn_ext::PageKind;
 use futures_util::StreamExt;
 use nsh_core::JsonValue;
 use nsh_core::prelude::*;
@@ -29,6 +30,12 @@ pub(super) fn route(core: Rc<Core<Data>>) {
             let windows = WINDOWS.with_borrow(Vec::clone);
             if let Note::PageClosed(page) = note {
                 windows.iter().filter(|ui| ui.ext_popup.get_untracked().is_some_and(|(_, _, p)| p == page)).for_each(|ui| ui.ext_popup.set(None));
+                continue;
+            }
+            if let Note::OpenOptions { profile, install } = &note {
+                if let Some(ui) = windows.first() {
+                    show_popup(*ui, Some((*profile, install.clone(), PageKind::Options)));
+                }
                 continue;
             }
             let mut handled = false;
@@ -59,7 +66,7 @@ pub(super) fn buttons(ui: Ui) -> AnyElement {
                 let mut open = false;
                 act(ui, |b| open = b.click_extension(profile, &install));
                 let shown = ui.ext_popup.get_untracked().is_some_and(|(_, i, _)| i == install);
-                show_popup(ui, (open && !shown).then(|| (profile, install.clone())));
+                show_popup(ui, (open && !shown).then(|| (profile, install.clone(), PageKind::Popup)));
             };
             let badge = (!button.state.badge_text.is_empty()).then(|| {
                 view()
@@ -89,12 +96,12 @@ pub(super) fn buttons(ui: Ui) -> AnyElement {
     })
 }
 
-/// Closes the popup on screen and opens `next`'s, if any.
-pub(super) fn show_popup(ui: Ui, next: Option<(Id, String)>) {
+/// Closes the popup on screen and opens `next`'s page, if any.
+pub(super) fn show_popup(ui: Ui, next: Option<(Id, String, PageKind)>) {
     if let Some((profile, install, page)) = ui.ext_popup.get_untracked() {
         extensions::popup_closed(profile, &install, page);
     }
-    ui.ext_popup.set(next.and_then(|(profile, install)| Some((profile, install.clone(), extensions::open_popup(profile, &install)?))));
+    ui.ext_popup.set(next.and_then(|(profile, install, kind)| Some((profile, install.clone(), extensions::open_page(profile, &install, kind)?))));
 }
 
 pub(super) fn popup_panel(ui: Ui) -> AnyElement {
@@ -179,6 +186,12 @@ impl tarn_nsh_shared::extensions::Host for Installs {
         if let Some((id, _)) = self.profile() {
             extensions::expect(id, install_id, update);
         }
+    }
+    fn has_options(self, profile: Id, install_id: &str) -> bool {
+        extensions::has_options(profile, install_id)
+    }
+    fn open_options(self, profile: Id, install_id: &str) {
+        show_popup(self.0, Some((profile, install_id.to_owned(), PageKind::Options)));
     }
     fn changed(self) {
         if let Some((id, _)) = self.profile() {

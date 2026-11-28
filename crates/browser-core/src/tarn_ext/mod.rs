@@ -92,7 +92,7 @@ fn parse(dir: &Path, install_id: &str, seed: &str, ui_locales: &[String]) -> Res
     }
     let rules = shield::dnr::compile(&rule_files.iter().map(Vec::as_slice).collect::<Vec<_>>())
         .map_err(|e| format!("This Tarn extension cannot be installed: {e}."))?;
-    for path in manifest.action.iter().flat_map(|a| &a.popup).chain(manifest.background.iter().map(|b| &b.script)) {
+    for path in manifest.action.iter().flat_map(|a| &a.popup).chain(&manifest.options).chain(manifest.background.iter().map(|b| &b.script)) {
         if !dir.join(path).is_file() {
             return Err(format!("This Tarn extension cannot be installed: \"{path}\" is missing."));
         }
@@ -144,6 +144,10 @@ impl Package {
 
     pub fn popup_url(&self) -> Option<url::Url> {
         self.url(self.manifest.action.as_ref()?.popup.as_deref()?)
+    }
+
+    pub fn options_url(&self) -> Option<url::Url> {
+        self.url(self.manifest.options.as_deref()?)
     }
 
     pub fn background_url(&self) -> Option<url::Url> {

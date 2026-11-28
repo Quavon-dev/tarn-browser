@@ -275,6 +275,14 @@ Alarms live only in the router's memory (they end with the app) and fire from th
 wakes the background page for a due alarm, up to one tick (5 s) late and not while the app is suspended,
 and never at Lockdown, where a due alarm waits.
 
+The options page (`manifest.options`, `PageKind::Options`) opens in the place the popup uses on each
+client: a popover or overlay at the top right of the window on macOS and Windows, the popup panel on Linux
+and the popup screen on mobile, from the Options control of Settings › Extensions or
+`runtime.openOptionsPage` (`Effect::OpenOptions`). No engine matches on `PageKind`: the page is the same
+`PageSpec` view as the popup everywhere. `action.setPopup` changes the popup path for the whole extension
+(a package path, empty for none) and `action.setIcon` only records and checks the package paths it
+names (`ActionState::icon`); the toolbar keeps drawing the manifest icon.
+
 ## 2. Where new logic goes
 
 Logic without UI belongs in a shared crate, not in `crates/app`:
