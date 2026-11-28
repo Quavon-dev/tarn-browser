@@ -893,8 +893,8 @@ applies there.
 Not on iOS or Android, a platform gap: the stores decide which build a phone installs, so Settings ›
 General › Nightly builds (macOS and Windows, `docs/release.md` "Update channels") has no counterpart.
 The nightly pre-release carries the unsigned iOS build and the signed Android APK for testers;
-nightlies for phones would go through TestFlight and the Play internal testing track, uploaded by
-hand from a commit that raised the build number (`docs/release.md`, "Store submission").
+after each nightly, `mobile-store.yml` uploads it to TestFlight's external `Nightly` group and to
+Google Play's open testing track (`docs/release.md`, "Store submission").
 
 ## 5. Design
 
@@ -1002,6 +1002,7 @@ dragging, as it does on macOS.
 
 Stable full releases dispatch protected iOS and Android store jobs (`docs/release.md`, "Store submission").
 They verify release checksums and tag/commit attestations before signing, then upload to TestFlight and
-the Play internal track (draft until Play setup is complete). Nightlies and macOS-only releases do not
-enter store jobs; no store credentials reach builds. Public store submission and the iOS
+the Play internal track (draft until Play setup is complete). The nightly goes the same way to
+TestFlight external testing and Play open testing. macOS-only releases do not enter store jobs; no
+store credentials reach builds. Public store submission and the iOS
 default-browser entitlement approval remain maintainer steps.

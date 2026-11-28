@@ -35,6 +35,8 @@ All notable changes to Tarn are documented in this file. The format is based on
   temporary tab off screen waits before it sleeps, and Settings › Search can turn suggestions off,
   as on the desktop. Phones and tablets now sleep background tabs after 30 minutes by default;
   they did not sleep them on a timer before.
+- Nightly builds for iPhone, iPad and Android go to TestFlight external testing (the `Nightly`
+  group) and to Google Play's open testing track after each night's build.
 
 ### Changed
 
