@@ -432,11 +432,13 @@ cancelled. It also requests `changesNotSentForReview=true`, which Google documen
 review after rejection. That parameter is not a general guarantee that no review will be needed.
 Unsupported or rejected parameters fail the upload; the workflow never retries with those guards
 removed. Complete any required review in Play Console. A failed edit is discarded when possible;
-it otherwise expires. API errors report their HTTP status without printing account response bodies
-or tokens. `PLAY_RELEASE_STATUS` defaults to `draft`, which works
-with an app still being set up and leaves the release unpublished. Once the app's required Play
-Console setup and first release are complete, a maintainer can set it to `completed` to distribute
-to internal testers when Google permits the release. Google may still require a review or Console
+it otherwise expires. API errors name the failing call and report its HTTP status with Google's
+error status and message (printable ASCII, at most 300 characters), never the rest of the response
+or a token; the job log is public, so the message is all it shows. `PLAY_RELEASE_STATUS`
+defaults to `draft`, which works with an app still being set up and leaves the release
+unpublished. Once the app's required Play Console setup and first release are complete, a
+maintainer can set it to `completed` to distribute to internal testers when Google permits the
+release. Google may still require a review or Console
 action for an internal release; a successful upload does not mean public store publication.
 The workflow never targets production or explicitly submits a public release.
 If Google requires the initial bundle/release to be uploaded in Play Console before API access,

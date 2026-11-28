@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 import hashlib
 import importlib.util
+import io
 from pathlib import Path
 import tempfile
 import sys
 import unittest
 from unittest.mock import patch
+import urllib.error
 import zipfile
 
 sys.dont_write_bytecode = True
@@ -184,6 +186,19 @@ class VerificationTests(unittest.TestCase):
                 with patch.object(store, 'play_request', side_effect=responses) as api, self.assertRaises(ValueError):
                     store.publish_android(bundle, 'v1.2.3')
                 self.assertEqual(api.call_args_list[-1].args[0], 'DELETE')
+
+    def test_play_error_names_call_and_reason_without_token(self):
+        body = io.BytesIO(b'{"error":{"code":400,"status":"FAILED_PRECONDITION","message":"Bad\\nbundle \\u202e"}}')
+        error = urllib.error.HTTPError('https://example.invalid', 400, 'Bad Request', {}, body)
+        with patch.object(store.urllib.request, 'urlopen', side_effect=error), self.assertRaises(ValueError) as raised:
+            store.play_request('POST', 'androidpublisher/v3/applications/x/edits/e:commit?changesNotSentForReview=true', 'synthetic-token')
+        message = str(raised.exception)
+        self.assertIn('edits/e:commit', message)
+        self.assertIn('FAILED_PRECONDITION', message)
+        self.assertIn('Bad bundle', message)
+        self.assertNotIn('synthetic-token', message)
+        self.assertNotIn('?', message)
+        self.assertTrue(message.isascii() and '\n' not in message)
 
 
 if __name__ == '__main__':
