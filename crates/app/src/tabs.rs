@@ -572,7 +572,8 @@ fn share(costs: &HashMap<TabKey, Cost>, key: TabKey) -> u64 {
 }
 
 impl Browser {
-    /// Pings the shown page every `PING_EVERY` while the window lives.
+    /// Offers the shown page a ping every `PING_EVERY` while the window lives; `Hang::ping_while_used`
+    /// sends one only while the user used the computer recently.
     pub(crate) fn watch_hangs(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
@@ -590,7 +591,7 @@ impl Browser {
         let was = self.hang.hung(now);
         let active = engine::app_active();
         match self.model.active.filter(|_| active).and_then(|k| Some((k, self.views.get(&k)?.clone()))) {
-            Some((key, view)) if self.hang.ping(key, now) => {
+            Some((key, view)) if self.hang.ping_while_used(key, now, engine::input_idle()) => {
                 let (tx, mut rx) = mpsc::unbounded();
                 view.ping(move || drop(tx.unbounded_send(())));
                 cx.spawn(async move |this, cx| {

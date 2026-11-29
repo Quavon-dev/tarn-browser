@@ -206,11 +206,15 @@ pub const HANG_AFTER: Duration = Duration::from_secs(8);
 /// How often the shell pings the shown page with `page_scripts::PING`, which the page's own busy
 /// main thread holds back.
 pub const PING_EVERY: Duration = Duration::from_secs(2);
+/// A new ping goes out only while the user used the computer within this time, so an idle Tarn
+/// leaves the shown page alone; a ping already sent still counts towards `HANG_AFTER`.
+pub const PING_WHILE_USED: Duration = Duration::from_secs(30);
+
 /// The hung-page card's words, beside its Wait and Reload buttons.
 pub const HANG_NOTE: &str = "This page is not responding. Wait for it, or reload it in a new view.";
 
-/// Whether the page a window shows has stopped answering. The shell pings the shown tab every
-/// `PING_EVERY`, reports each answer, and shows the hung-page card while `hung` names a tab.
+/// Whether the page a window shows has stopped answering. The shell offers a ping to the shown tab
+/// every `PING_EVERY`, reports each answer, and shows the hung-page card while `hung` names a tab.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Hang<T> {
     tab: Option<T>,
@@ -233,6 +237,12 @@ impl<T: Copy + Eq> Hang<T> {
         let send = self.since.is_none();
         self.since.get_or_insert(now);
         send
+    }
+
+    /// As `ping`, but no new ping while the user has not used the computer for `PING_WHILE_USED`
+    /// (`input_idle` since the last keyboard, pointer or touch input); one already sent still counts.
+    pub fn ping_while_used(&mut self, tab: T, now: Instant, input_idle: Duration) -> bool {
+        input_idle < PING_WHILE_USED && self.ping(tab, now)
     }
 
     /// Any answer from `tab` shows it is alive.
@@ -275,6 +285,19 @@ mod tests {
         assert!(!stuck(ns(5.), ns(5. + 7.9), STUCK_WAIT));
         assert!(!stuck(ns(5.), ns(5.), STUCK_WAIT), "an idle process winds down");
         assert!(!stuck(ns(5.), ns(1.), STUCK_WAIT), "a count that went back belongs to another process");
+    }
+
+    #[test]
+    fn pings_go_out_only_while_the_computer_is_in_use() {
+        use super::{HANG_AFTER, Hang, PING_WHILE_USED};
+        use std::time::{Duration, Instant};
+        let t0 = Instant::now();
+        let mut hang = Hang::default();
+        assert!(!hang.ping_while_used(1, t0, PING_WHILE_USED), "an idle computer sends none");
+        assert_eq!(hang.hung(t0 + HANG_AFTER), None, "and starts no countdown");
+        assert!(hang.ping_while_used(1, t0, PING_WHILE_USED - Duration::from_millis(1)));
+        assert!(!hang.ping_while_used(1, t0, PING_WHILE_USED), "the user leaving does not cancel the ping sent");
+        assert_eq!(hang.hung(t0 + HANG_AFTER), Some(1));
     }
 
     #[test]

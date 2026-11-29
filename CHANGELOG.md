@@ -103,6 +103,8 @@ All notable changes to Tarn are documented in this file. The format is based on
   about 135), and on macOS and Windows a single key press no longer keeps the window redrawing for a
   second, so on macOS a tab switch shows the page sooner and costs about a quarter of the graphics
   power.
+  On macOS and Windows the page on screen is no longer pinged for hangs while you are away from the
+  computer.
 - Motion in more places, on every client; Reduce Motion keeps all of it instant, and what
   belongs to a private tab still goes at once.
   - Sidebar tabs on Linux and tablets: a new tab sweeps in and lands with a small spring, a

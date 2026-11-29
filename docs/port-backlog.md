@@ -21,6 +21,18 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### Hung-page pings only while the computer is in use (2026-11-29)
+
+What it does: the shell sends its every-two-seconds ping to the shown page only while the user used
+keyboard, pointer or touch within the last 30 seconds, so an idle Tarn stops waking the page's
+process; a page that stops answering while in use still gets the hung-page card.
+Shared API: `engine::lifecycle::Hang::ping_while_used`, given the time since the last input.
+Reference: `crates/app/src/tabs.rs` (`ping_page`), `engine::input_idle` (macOS and Windows).
+
+- [ ] Linux — call `ping_while_used` in `linux/src/browser/tab_actions.rs` with the session's idle time
+- [ ] iOS — gate the ping in `mobile/app/src/shell.rs` on the time since the last touch
+- [ ] Android — as iOS
+
 ### Dive intro on first launch (2026-11-29)
 
 What it does: the first-launch intro falls into the Tarn mark. Its four parts (mountains, ridge,
