@@ -322,25 +322,35 @@ impl SettingsWindow {
                 list
             }
         };
+        let (inspector, inspect) = if cfg!(windows) { ("DevTools", "Inspect") } else { ("Web Inspector", "Inspect Element") };
         div()
             .child(section("Developer tools"))
-            .child(group().child(
-                switch_row("developer-tools", true, label("Web Inspector, JSON viewer, responsive sizes and local servers"), on)
-                    .on_click(cx.listener(move |this, _, _, cx| this.with_browser(cx, |b, w, cx| b.set_developer(!on, w, cx)))),
-            ))
-            .child(note("Applies to every profile; open pages reload. Right-click a page and choose Inspect Element; the toolbar gains responsive sizes and Clear Site Data."))
+            .child(
+                group().child(
+                    switch_row("developer-tools", true, label(format!("{inspector}, JSON viewer, responsive sizes and local servers")), on)
+                        .on_click(cx.listener(move |this, _, _, cx| this.with_browser(cx, |b, w, cx| b.set_developer(!on, w, cx)))),
+                ),
+            )
+            .child(note(format!(
+                "Applies to every profile; open pages reload. Right-click a page and choose {inspect}; the toolbar gains responsive sizes and Clear Site Data."
+            )))
             .child(section("Developer profile"))
             .child(match dev_profile {
                 Some(name) => group().child(row(true).child(label(name)).child(value("Created"))),
-                None => group().child(row(true).child(label("A separate profile for development")).child(
-                    button("create-dev-profile", "Create", false)
-                        .on_click(cx.listener(|this, _, _, cx| this.with_browser(cx, |b, w, cx| b.create_dev_profile(w, cx)))),
-                )),
+                None => group().child(
+                    row(true).child(label("A separate profile for development")).child(
+                        button("create-dev-profile", "Create", false)
+                            .on_click(cx.listener(|this, _, _, cx| this.with_browser(cx, |b, w, cx| b.create_dev_profile(w, cx)))),
+                    ),
+                ),
             })
-            .child(note("Web Inspector and the developer tools are always on there; caches are cleared after every page load and Reload bypasses the cache."))
+            .child(note(format!(
+                "{inspector} and the other developer tools are always on there; caches are cleared after every page load and Reload bypasses the cache."
+            )))
             .child(heading(
                 "Local servers",
-                icon_text_button("refresh-servers", Icon::Reload, "Refresh").on_click(cx.listener(|this, _, _, cx| this.with_browser(cx, |b, _, cx| b.refresh_local_servers(cx)))),
+                icon_text_button("refresh-servers", Icon::Reload, "Refresh")
+                    .on_click(cx.listener(|this, _, _, cx| this.with_browser(cx, |b, _, cx| b.refresh_local_servers(cx)))),
             ))
             .child(servers)
             .into_any_element()

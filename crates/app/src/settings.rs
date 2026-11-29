@@ -116,8 +116,8 @@ const PANES: [(SettingsPane, Icon, &str, &str, &str); 14] = [
         SettingsPane::Developer,
         Icon::Code,
         "Developer",
-        "Web Inspector, the developer profile and local servers.",
-        "web inspector developer tools profile local servers localhost",
+        if cfg!(windows) { "DevTools, the developer profile and local servers." } else { "Web Inspector, the developer profile and local servers." },
+        "web inspector devtools inspect developer tools profile local servers localhost",
     ),
     (
         SettingsPane::Extensions,

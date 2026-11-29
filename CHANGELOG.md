@@ -145,6 +145,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- Windows: Settings › Developer calls the inspector DevTools and its page-menu item Inspect, as
+  Chromium does, instead of Safari's Web Inspector and Inspect Element.
 - On Windows, Tarn no longer crashes seconds after it opens a web page, such as the tabs it
   restores at launch: Chromium's answer when Tarn closes its connections, which it does whenever
   Shield's filter lists load or change, no longer reaches a missing callback.
