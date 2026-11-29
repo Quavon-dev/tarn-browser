@@ -170,6 +170,12 @@ pub(crate) fn sidebar_address(b: &Browser, cx: &mut Context<Browser>) -> Div {
     let site = site(b);
     forget_share_anchor(b, &site);
     let (text, color) = if site.host.is_some() { address_text(&site) } else { ("Search or type a URL".to_owned(), Secure::faint()) };
+    let reader = reader_button(b, cx).map(IntoElement::into_any_element);
+    let mute = mute_button(b, cx).map(IntoElement::into_any_element);
+    let engine = engine_badge(b, cx);
+    let marked = site.url.as_ref().is_some_and(|u| b.is_bookmarked(u.as_str()));
+    let trailing_shown =
+        reader.is_some() || mute.is_some() || engine.is_some() || site.controls && (b.address_hovered == Some("sidebar") || b.share_menu.is_open() || marked);
     let field = tab_stop(div().id("address"))
         .occlude()
         .flex_1()
@@ -179,7 +185,7 @@ pub(crate) fn sidebar_address(b: &Browser, cx: &mut Context<Browser>) -> Div {
         .pr(px(CHIP_INSET + 2.))
         .flex()
         .items_center()
-        .gap_2()
+        .gap(px(FIELD_GAP))
         .rounded(px(PILL / 2.))
         .font_family(SYSTEM_FONT)
         .bg(Secure::chip())
@@ -199,15 +205,16 @@ pub(crate) fn sidebar_address(b: &Browser, cx: &mut Context<Browser>) -> Div {
         .child(
             div().flex_1().min_w_0().overflow_hidden().flex().flex_row_reverse().child(div().flex_1()).child(div().flex_none().text_color(color).child(text)),
         )
-        // One row without gaps, so hidden Share and Bookmark leave no space between the chips.
+        // One row without gaps, which gives back the field's gap before it while none of its chips shows.
         .child(
             div()
                 .flex()
                 .flex_none()
                 .items_center()
-                .children(reader_button(b, cx))
-                .children(mute_button(b, cx))
-                .children(engine_badge(b, cx))
+                .when(!trailing_shown, |d| d.ml(px(-FIELD_GAP)))
+                .children(reader)
+                .children(mute)
+                .children(engine)
                 .when(site.controls, |d| d.child(share_button(b, "sidebar", cx)).child(bookmark_button(b, &site, "sidebar", cx))),
         );
     div()
@@ -219,6 +226,7 @@ pub(crate) fn sidebar_address(b: &Browser, cx: &mut Context<Browser>) -> Div {
 }
 
 const PILL: f32 = 36.;
+const FIELD_GAP: f32 = 8.;
 
 fn page_actions(b: &Browser) -> Div {
     let page = b.model.active.is_some();
