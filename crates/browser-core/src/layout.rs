@@ -68,10 +68,14 @@ impl TabPlacement {
         }
     }
 
+    pub fn save(self, store: &Store) -> Result<(), store::Error> {
+        store.set_setting(TABS_SETTING, self.key())
+    }
+
     /// The other placement, kept for the windows opened from now on.
     pub fn toggled(self, store: &Store) -> TabPlacement {
         let next = if self == TabPlacement::Top { TabPlacement::Side } else { TabPlacement::Top };
-        store.set_setting(TABS_SETTING, next.key()).ok();
+        next.save(store).ok();
         next
     }
 

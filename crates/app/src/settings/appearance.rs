@@ -524,6 +524,7 @@ impl SettingsWindow {
         .into_any_element();
         if !on || !cfg!(target_os = "macos") {
             rows.push(corners);
+            rows.extend(Self::frame_rows(&core.disk, cx));
             return rows;
         }
         let steps = library::TRANSPARENCY_STEPS.map(|v| (format!("{v} %"), v));
@@ -546,6 +547,29 @@ impl SettingsWindow {
                 .into_any_element(),
         );
         rows.push(corners);
+        rows.extend(Self::frame_rows(&core.disk, cx));
+        rows
+    }
+
+    fn frame_rows(disk: &store::Store, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        use browser_core::frame::{self, Preset};
+        let margin = frame::margin(disk);
+        let presets = Preset::ALL.map(|p| (p.label(), p.margin()));
+        let mut rows = vec![
+            wide_row(false, text_block("Frame", Preset::of(margin).note()), Self::picks("frame", Preset::of(margin).margin(), presets, frame::set_margin, cx))
+                .into_any_element(),
+        ];
+        if margin > 0 {
+            let steps = frame::STEPS.map(|m| (format!("{m} pt"), m));
+            rows.push(
+                wide_row(
+                    false,
+                    text_block("Thickness", "The room between the page and the window."),
+                    Self::picks("frame-thickness", frame::snap(margin), steps, frame::set_margin, cx),
+                )
+                .into_any_element(),
+            );
+        }
         rows
     }
 

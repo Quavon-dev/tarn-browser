@@ -7,7 +7,9 @@ Shield, prompts and warnings use a fixed palette no token reaches). Parsing and 
 `browser_core::theme`; the shells only apply the result.
 
 Sources: built-in themes, the official catalog (signed index), a GitHub release asset named
-`theme.css`, a local file, the colour editor or your own CSS in Settings › Appearance. Themes from
+`theme.css`, a local file, the colour editor, your own CSS in Settings › Appearance, or the colour
+step of setup, which writes one theme named Your Colours from one or two colours (rewritten in
+place each time, never a second copy). Themes from
 GitHub or a file are marked Unverified. Every installed theme is checked against a revocation list
 shipped with the filter bundle.
 

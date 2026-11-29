@@ -36,6 +36,8 @@ fn phone_snippets_assistant_tabs_capture_and_density() {
     });
     app.wait_for("label:Menu").unwrap();
     assert!(passes.load(std::sync::atomic::Ordering::Relaxed), "an address suggestion takes the first tap while the keyboard is up");
+    app.wait_for("label:Close Setup").unwrap();
+    app.press("label:Close Setup").unwrap();
     assert!(!app.screen().matches("label:Play").unwrap(), "no mini-player without media");
     assert!(!app.screen().matches("label:Pause").unwrap());
 

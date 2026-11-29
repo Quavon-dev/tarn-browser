@@ -7,6 +7,7 @@ mod controls;
 mod extensions;
 mod mac;
 mod media;
+mod onboarding;
 mod panels;
 mod prompt;
 mod share;
@@ -66,6 +67,7 @@ pub enum Screen {
     ExtensionPopup,
     Snippets,
     Assistant,
+    Setup,
 }
 
 thread_local! {
@@ -104,6 +106,7 @@ pub struct Ui {
     pub chat: tarn_nsh_shared::assistant::Chat,
     /// The pane the Mac layout's Settings window shows.
     pub settings_pane: Signal<tarn_nsh_shared::panes::Pane>,
+    pub setup: Signal<Option<onboarding::State>>,
     pub root: Owner,
 }
 
@@ -553,9 +556,13 @@ fn notice(ui: Ui) -> impl IntoElement {
     })
 }
 
+fn start_shown(ui: Ui) -> bool {
+    ui.read(|s| s.active_url().is_empty()) && ui.read(|s| s.model.active).and_then(|a| ui.pane(a)).is_none() && ui.browsing()
+}
+
 fn start(ui: Ui) -> impl IntoElement {
     when(
-        move || ui.read(|s| s.active_url().is_empty()) && ui.read(|s| s.model.active).and_then(|a| ui.pane(a)).is_none() && ui.browsing(),
+        move || start_shown(ui),
         move || {
             use browser_core::fog::{FRAME, frame, step};
             let fog = tarn_nsh_shared::fog::fog(
@@ -605,6 +612,9 @@ fn back(ui: Ui) -> bool {
         bars::cancel(ui);
         return true;
     }
+    if onboarding::end_intro(ui) {
+        return true;
+    }
     match ui.screen.get_untracked() {
         Screen::Browse => {
             let can = ui.read(|s| s.active_page().is_some_and(|p| p.back));
@@ -649,7 +659,9 @@ pub fn App() -> impl IntoElement {
         switcher: signal(None),
         chat: tarn_nsh_shared::assistant::Chat::new(),
         settings_pane: signal(tarn_nsh_shared::panes::Pane::Profile),
+        setup: signal(None),
     };
+    onboarding::watch(ui);
     let extensions_open = std::cell::Cell::new(false);
     effect(move || {
         let open = ui.screen.get() == Screen::Extensions;
@@ -778,6 +790,13 @@ pub fn App() -> impl IntoElement {
             view()
                 .flex_1()
                 .relative()
+                .style_with(move |s| {
+                    if !ui.mac.get() {
+                        return s;
+                    }
+                    let margin = px(Theme::frame());
+                    s.mx(margin).mb(margin).rounded(px(Theme::radius_page())).overflow_hidden()
+                })
                 .on_layout(move |bounds: &Bounds<Points>| ui.area.set(*bounds))
                 .child(
                     view()

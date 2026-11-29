@@ -27,6 +27,7 @@ mod memory;
 mod menu_glyphs;
 mod menubar;
 mod mini_player;
+mod onboarding;
 mod peek;
 mod prefs;
 mod profiles;
@@ -119,12 +120,13 @@ actions!(
 actions!(tarn, [AboutTarn, CheckForUpdates, RestartToUpdate, HideTarn, HideOthers, ShowAll, ToggleFullScreen, NewChromiumWindow, NewWindow]);
 actions!(tarn, [NewGroup, ToggleLibrary, BookmarkTab, BookmarkAllTabs, ToggleAutoHideSidebar, ToggleDownloads]);
 actions!(tarn, [Tab1, Tab2, Tab3, Tab4, Tab5, Tab6, Tab7, Tab8, LastTab, NextTab, PreviousTab, RecentTab, RecentTabBack, BurnerTab]);
-actions!(tarn, [CloseWindow, StopLoading, ReloadFromOrigin, NewPrivateWindow, NewBurnerWindow]);
+actions!(tarn, [CloseWindow, StopLoading, ReloadFromOrigin, NewPrivateWindow, NewBurnerWindow, SetUpTarn]);
 
 pub(crate) fn command_action(command: browser_core::palette::Command) -> Option<&'static dyn gpui::Action> {
     use browser_core::palette::Command as C;
     Some(match command {
         C::Settings => &Settings,
+        C::SetUpTarn => &SetUpTarn,
         C::OpenFile => &OpenFile,
         C::NewGroup => &NewGroup,
         C::BookmarkTab => &BookmarkTab,
@@ -295,6 +297,7 @@ impl Browser {
             )
             .children(assistant::render(self, window, cx))
             .child(watch)
+            .children(onboarding::intro_overlay(self, cx))
             .into_any_element()
     }
 
@@ -325,6 +328,8 @@ impl Browser {
                     b.dismiss_prompt(w, cx);
                 } else if b.find_open {
                     b.close_find(w, cx);
+                } else {
+                    b.setup_escape(w, cx);
                 }
             }))
             .on_modifiers_changed(cx.listener(|b, e: &gpui::ModifiersChangedEvent, w, cx| {
@@ -345,6 +350,7 @@ impl Browser {
                 cx.stop_propagation();
             }))
             .on_key_down(cx.listener(|b, e: &gpui::KeyDownEvent, w, cx| b.prompt_key(e, w, cx)))
+            .on_key_down(cx.listener(|b, e: &gpui::KeyDownEvent, w, cx| b.setup_key(e, w, cx)))
             .on_key_down(|e: &gpui::KeyDownEvent, w, cx| {
                 let m = e.keystroke.modifiers;
                 let in_field = w.context_stack().iter().any(|c| c.contains("TextInput"));
@@ -499,6 +505,7 @@ impl Browser {
                 cx.defer(themes::changed);
             }))
             .on_action(cx.listener(|b, _: &OpenAppMenu, window, cx| b.open_app_menu(window, cx)))
+            .on_action(cx.listener(|b, _: &SetUpTarn, window, cx| b.open_setup(window, cx)))
             .on_action(cx.listener(|b, _: &FocusNextRegion, w, cx| b.cycle_focus(false, w, cx)))
             .on_action(cx.listener(|b, _: &FocusPreviousRegion, w, cx| b.cycle_focus(true, w, cx)))
             // The mouse's buttons never arrive here, `watch_navigation_buttons` takes them; GPUI reports swipe events as these.
@@ -731,6 +738,23 @@ pub fn run() {
                 cx.on_action(|_: &RestartToUpdate, cx| shared::restart_to_update(cx));
             }
             shared::open_windows(cx);
+            if browser_core::onboarding::needed(&shared::core(cx).disk) {
+                let mut first = true;
+                shared::each(cx, |b, window, cx| {
+                    if first && b.model.agent_profile.is_none() {
+                        let over_link = b.model.active.is_some();
+                        if over_link {
+                            b.queue_setup(window, cx);
+                        } else {
+                            b.open_setup(window, cx);
+                        }
+                        first = b.setup.is_none();
+                        if !first && !over_link && browser_core::onboarding::take_intro(&b.core.disk) {
+                            b.play_setup_intro();
+                        }
+                    }
+                });
+            }
             // A jump-list entry that started Tarn arrives as its arguments, not from a running instance.
             #[cfg(windows)]
             if let [flag, index] = std::env::args().skip(1).collect::<Vec<_>>().as_slice()

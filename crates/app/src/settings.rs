@@ -81,7 +81,7 @@ const PANES: [(SettingsPane, Icon, &str, &str, &str); 14] = [
         Icon::Palette,
         "Appearance",
         "Theme, accent colour, motion and layout.",
-        "theme dark light match system accent colour color motion reduce toolbar compact density sidebar search bar effect tips design glass liquid transparency translucent blur corners round square pinned sites tiles favorites groups folders cards rows chats assistant changed unread dots sleeping dim hover preview snapshot window solid toolbar",
+        "theme dark light match system accent colour color motion reduce toolbar compact density sidebar search bar effect tips design glass liquid transparency translucent blur corners round square frame margin edge thickness colours tint pinned sites tiles favorites groups folders cards rows chats assistant changed unread dots sleeping dim hover preview snapshot window solid toolbar",
     ),
     (
         SettingsPane::Tabs,
@@ -935,6 +935,14 @@ impl SettingsWindow {
                     ),
                 )
             })
+            .child(section("Setup"))
+            .child(
+                group().child(
+                    row(true)
+                        .child(text_block("Set up Tarn again", "Walk through the first-run choices: tabs, colours, frame, search, Shield and apps."))
+                        .child(button("setup-again", "Set Up Tarn Again…", false).on_click(cx.listener(|this, _, _, cx| this.with_browser(cx, |b, w, cx| b.open_setup(w, cx))))),
+                ),
+            )
             .child(section("About"))
             .child(
                 group()

@@ -49,6 +49,7 @@ static TOKENS: RwLock<Tokens> = RwLock::new(Tokens::DARK);
 static FONT: RwLock<Option<SharedString>> = RwLock::new(None);
 static LIGHT: AtomicBool = AtomicBool::new(false);
 static COMPACT: AtomicBool = AtomicBool::new(false);
+static FRAME: AtomicU32 = AtomicU32::new(browser_core::frame::DEFAULT as u32);
 static GENERATION: AtomicU32 = AtomicU32::new(0);
 static ACCENT_TEXT: AtomicU32 = AtomicU32::new(0);
 
@@ -80,6 +81,13 @@ impl Theme {
     }
     pub fn is_light() -> bool {
         LIGHT.load(Ordering::Relaxed)
+    }
+    /// The room between the page and the window (`browser_core::frame`).
+    pub fn set_frame(margin: u8) {
+        FRAME.store(u32::from(margin), Ordering::Relaxed);
+    }
+    pub fn frame() -> f32 {
+        FRAME.load(Ordering::Relaxed) as f32
     }
     pub fn set_compact(on: bool) {
         COMPACT.store(on, Ordering::Relaxed);
@@ -238,7 +246,7 @@ impl Theme {
         get(|t| t.radius[2])
     }
     pub fn radius_page() -> f32 {
-        Self::radius_group()
+        browser_core::frame::page_radius(FRAME.load(Ordering::Relaxed) as u8, Self::radius_group())
     }
     pub fn radius_tile() -> f32 {
         get(|t| t.radius[3])

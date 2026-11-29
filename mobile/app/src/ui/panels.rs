@@ -52,6 +52,7 @@ pub fn panel(ui: Ui) -> impl IntoElement {
         let body = match screen {
             Screen::Browse | Screen::Share => return None,
             Screen::Find => return Some(find(ui).into_element()),
+            Screen::Setup => return Some(super::onboarding::page(ui).into_element()),
             Screen::Tabs => tabs(ui).into_element(),
             Screen::Menu => menu(ui).into_element(),
             Screen::Shield => site_shield(ui).into_element(),
@@ -470,20 +471,39 @@ pub(super) fn default_levels(ui: Ui) -> View {
     levels(
         move || Some(ui.read_data(|s| s.default_level())),
         move |level| {
-            let Some(level) = level else { return };
-            let set = move || {
-                ui.act(|s| {
-                    s.set_default_level(level);
-                    Vec::new()
-                })
-            };
-            match ui.read(|s| s.shield_wipes_data(level)) {
-                Some(profile) => confirm(browser_core::profiles::lockdown_question(&profile), browser_core::profiles::LOCKDOWN_WIPE, "Use Lockdown", set),
-                None => set(),
+            if let Some(level) = level {
+                set_default_level(ui, level, || {});
             }
         },
         false,
     )
+}
+
+/// Sets the profile's level, asking first when Lockdown would delete its site data.
+pub(super) fn set_default_level(ui: Ui, level: ShieldLevel, cancelled: impl FnOnce() + 'static) {
+    let set = move || {
+        ui.act(|s| {
+            s.set_default_level(level);
+            Vec::new()
+        })
+    };
+    let Some(profile) = ui.read(|s| s.shield_wipes_data(level)) else { return set() };
+    let answer = alert_dialog()
+        .title(browser_core::profiles::lockdown_question(&profile))
+        .description(browser_core::profiles::LOCKDOWN_WIPE)
+        .cancel("cancel", "Cancel")
+        .destructive("confirm", "Use Lockdown")
+        .close_on_escape(true)
+        .show();
+    Owner::detached().run(|| {
+        drop(spawn(async move {
+            if answer.await.is_ok_and(|a| a.action.as_deref() == Some("confirm")) {
+                set();
+            } else {
+                cancelled();
+            }
+        }))
+    });
 }
 
 fn levels(current: impl Fn() -> Option<ShieldLevel> + Copy + 'static, set: impl Fn(Option<ShieldLevel>) + Copy + 'static, with_default: bool) -> View {
@@ -617,7 +637,49 @@ pub(super) fn layout_rows(ui: Ui) -> Vec<AnyElement> {
             ("Top".to_owned(), Box::new(move || ui.read_data(|s| s.tabs_on_top())) as Box<dyn Fn() -> bool>, Box::new(move || pick(true)) as Box<dyn Fn()>),
         ])
     };
-    vec![mac_only(ui, move || choice_row("Tabs", "In the sidebar, or in a strip across the top with the sidebar hidden.", tabs()))]
+    let set_margin = move |margin: u8| {
+        ui.act(|s| {
+            if let Err(e) = browser_core::frame::set_margin(&s.core.disk, margin) {
+                s.toast_as(browser_core::toast::Tone::Warning, e);
+            }
+            s.apply_theme();
+            Vec::new()
+        })
+    };
+    let margin = move || ui.read_data(|s| browser_core::frame::margin(&s.core.disk));
+    let presets = move || {
+        segmented(
+            browser_core::frame::Preset::ALL
+                .into_iter()
+                .map(|p| {
+                    (
+                        p.label().to_owned(),
+                        Box::new(move || browser_core::frame::Preset::of(margin()) == p) as Box<dyn Fn() -> bool>,
+                        Box::new(move || set_margin(p.margin())) as Box<dyn Fn()>,
+                    )
+                })
+                .collect(),
+        )
+    };
+    let thickness = move || {
+        segmented(
+            browser_core::frame::STEPS
+                .into_iter()
+                .map(|m| {
+                    (
+                        format!("{m} pt"),
+                        Box::new(move || browser_core::frame::snap(margin()) == m) as Box<dyn Fn() -> bool>,
+                        Box::new(move || set_margin(m)) as Box<dyn Fn()>,
+                    )
+                })
+                .collect(),
+        )
+    };
+    vec![
+        mac_only(ui, move || choice_row("Tabs", "In the sidebar, or in a strip across the top with the sidebar hidden.", tabs())),
+        mac_only(ui, move || choice_row("Frame", "The room between the page and the window.", presets())),
+        when(move || ui.mac.get() && margin() > 0, move || choice_row("Thickness", "How wide the frame is.", thickness())).into_element(),
+    ]
 }
 
 /// Settings › Appearance › Design, below Corners: the Mac layout's sidebar; the address stays in the toolbar on touch.
@@ -821,6 +883,8 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                 ),
                 "Images, Videos, Audio, Documents, Archives and Installers inside Downloads.",
             ))))
+            .child(section("Setup"))
+            .child(framed(group().child(row(icons::SPARKLES, "Set Up Tarn Again…", move || super::onboarding::open(ui)))))
             .child(section("About"))
             .child(
                 view()

@@ -1560,6 +1560,13 @@ impl Store {
         Ok(())
     }
 
+    /// Stores `png` for `host` unless the profile has an icon for it already, dated as stale so the
+    /// first visit fetches the site's own icon in its place.
+    pub fn seed_favicon(&self, profile_id: Id, host: &str, png: &[u8]) -> Result<()> {
+        self.conn.execute("INSERT OR IGNORE INTO favicons (profile_id, host, png, updated_at) VALUES (?1, ?2, ?3, 0)", params![profile_id, host, png])?;
+        Ok(())
+    }
+
     /// Hosts whose icon was stored before `before` (Unix time in milliseconds).
     pub fn stale_favicons(&self, profile_id: Id, before: i64) -> Result<Vec<String>> {
         let mut stmt = self.conn.prepare("SELECT host FROM favicons WHERE profile_id = ?1 AND updated_at < ?2")?;
@@ -2730,6 +2737,10 @@ mod tests {
         store.set_favicon(1, "new.test", b"png").unwrap();
         assert_eq!(store.stale_favicons(1, before).unwrap(), ["old.test"]);
         assert!(store.stale_favicons(2, later).unwrap().is_empty());
+        store.seed_favicon(1, "new.test", b"seed").unwrap();
+        store.seed_favicon(1, "seeded.test", b"seed").unwrap();
+        assert!(store.favicons(1).unwrap().contains(&("new.test".into(), b"png".to_vec())), "a stored icon is kept");
+        assert!(store.stale_favicons(1, before).unwrap().contains(&"seeded.test".to_owned()), "a seed is replaced on the first visit");
     }
 
     #[test]

@@ -105,6 +105,7 @@ fn layout(ui: Ui) -> Layout {
                 "In the sidebar, or in a strip across the top with the sidebar hidden.",
                 segmented([(false, "Sidebar".to_owned()), (true, "Top".to_owned())].to_vec(), top, super::set_tabs_on_top),
             ),
+            frame_row(ui),
         ],
         sidebar: vec![
             choice(
@@ -138,4 +139,20 @@ fn layout(ui: Ui) -> Layout {
             ),
         ],
     }
+}
+
+fn frame_row(ui: Ui) -> View {
+    use browser_core::frame::{self, Preset};
+    let margin = frame::margin(&super::core().disk);
+    let set = move |m: u8| match frame::set_margin(&super::core().disk, m) {
+        Ok(()) => super::themes_changed(),
+        Err(e) => super::act(ui, |b| b.show_toast_as(browser_core::toast::Tone::Warning, e, None)),
+    };
+    let presets = Preset::ALL.iter().map(|p| (p.margin(), p.label().to_owned())).collect();
+    let row = choice("Frame", Preset::of(margin).note(), segmented(presets, Preset::of(margin).margin(), set));
+    if margin == 0 {
+        return row;
+    }
+    let steps = frame::STEPS.map(|m| (m, format!("{m} pt"))).to_vec();
+    row.child(small("Thickness")).child(segmented(steps, frame::snap(margin), set))
 }

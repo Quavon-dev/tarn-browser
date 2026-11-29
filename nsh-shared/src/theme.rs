@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{PoisonError, RwLock};
 
 use browser_core::effects::Effect;
@@ -43,6 +43,7 @@ pub const SYSTEM_FONT: &str = "system-ui";
 static FONT: RwLock<Option<String>> = RwLock::new(None);
 static LIGHT: AtomicBool = AtomicBool::new(false);
 static COMPACT: AtomicBool = AtomicBool::new(false);
+static FRAME: AtomicU8 = AtomicU8::new(browser_core::frame::DEFAULT);
 
 #[derive(Clone, Copy, Default)]
 struct Revision;
@@ -108,6 +109,16 @@ impl Theme {
         if COMPACT.swap(on, Ordering::Relaxed) != on {
             changed();
         }
+    }
+    /// The room between the page and the window (`browser_core::frame`).
+    pub fn set_frame(margin: u8) {
+        if FRAME.swap(margin, Ordering::Relaxed) != margin {
+            changed();
+        }
+    }
+    pub fn frame() -> f32 {
+        track();
+        f32::from(FRAME.load(Ordering::Relaxed))
     }
     pub fn tab_row() -> f32 {
         track();
@@ -257,7 +268,7 @@ impl Theme {
         get(|t| t.radius[2])
     }
     pub fn radius_page() -> f32 {
-        Self::radius_group()
+        browser_core::frame::page_radius(Self::frame() as u8, Self::radius_group())
     }
     pub fn radius_tile() -> f32 {
         get(|t| t.radius[3])

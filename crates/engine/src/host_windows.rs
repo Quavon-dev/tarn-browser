@@ -305,6 +305,11 @@ fn value(key: &str, name: &str) -> Option<String> {
     (status == 0).then(|| String::from_utf16_lossy(&buffer[..(size as usize / 2).saturating_sub(1)]))
 }
 
+/// Bundle identifiers are macOS's; Windows shows the letter tile instead.
+pub fn app_icon_png(_bundles: &[&str], _pixels: isize) -> Option<Vec<u8>> {
+    None
+}
+
 /// Whether the user chose Tarn for https links.
 pub fn is_default_browser() -> bool {
     value(r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice", "ProgId").as_deref() == Some(PROG_ID)

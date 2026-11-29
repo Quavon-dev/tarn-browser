@@ -1,5 +1,6 @@
 pub mod appearance;
 pub mod assistant;
+pub mod brands;
 pub mod card;
 pub mod controls;
 pub mod extensions;

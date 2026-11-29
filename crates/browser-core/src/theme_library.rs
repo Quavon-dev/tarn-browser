@@ -286,10 +286,105 @@ pub fn set_page_css(store: &Store, id: Id, on: bool) -> Result<(), String> {
 }
 
 pub fn reset(store: &Store) -> Result<(), String> {
-    for key in [DESIGN_SETTING, TRANSPARENCY_SETTING, CORNERS_SETTING, CLASSIC_CORNERS_SETTING, GLASS_BLUR.key] {
+    for key in [DESIGN_SETTING, TRANSPARENCY_SETTING, CORNERS_SETTING, CLASSIC_CORNERS_SETTING, GLASS_BLUR.key, crate::frame::SETTING] {
         store.delete_setting(key).map_err(|e| e.to_string())?;
     }
     Selection { dark: ThemeRef::DARK, light: ThemeRef::LIGHT, match_system: false }.save(store).map_err(|e| e.to_string())
+}
+
+pub const YOUR_COLOURS_SETTING: &str = "your_colours";
+const YOUR_COLOURS_THEME: &str = "your_colours.theme";
+pub const YOUR_COLOURS_NAME: &str = "Your Colours";
+
+/// The colours behind "Your Colours": one or two `0xRRGGBB` colours, how strong the tint is (0 to
+/// 100), the gradient's direction in degrees and whether it is a light theme.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tint {
+    pub colours: Vec<u32>,
+    pub intensity: u8,
+    pub angle: u16,
+    pub light: bool,
+}
+
+impl Default for Tint {
+    fn default() -> Self {
+        Tint { colours: vec![crate::prefs::ACCENTS[0].1], intensity: 60, angle: 135, light: false }
+    }
+}
+
+impl Tint {
+    pub const MAX_COLOURS: usize = 2;
+
+    fn key(&self) -> String {
+        let colours: Vec<String> = self.colours.iter().map(|c| format!("{c:06x}")).collect();
+        format!("{};{};{};{}", colours.join(","), self.intensity, self.angle, if self.light { "light" } else { "dark" })
+    }
+
+    fn parse(value: &str) -> Option<Tint> {
+        let mut parts = value.split(';');
+        let colours = parts.next()?.split(',').map(|c| (c.len() == 6).then(|| u32::from_str_radix(c, 16).ok()).flatten()).collect::<Option<Vec<u32>>>()?;
+        let intensity = parts.next()?.parse::<u8>().ok().filter(|i| *i <= 100)?;
+        let angle = parts.next()?.parse::<u16>().ok().filter(|a| *a < 360)?;
+        let light = match parts.next()? {
+            "light" => true,
+            "dark" => false,
+            _ => return None,
+        };
+        (parts.next().is_none() && (1..=Tint::MAX_COLOURS).contains(&colours.len())).then_some(Tint { colours, intensity, angle, light })
+    }
+
+    pub fn tokens(&self) -> Tokens {
+        let (base, scheme) = if self.light { (ThemeRef::LIGHT, Scheme::Light) } else { (ThemeRef::BuiltIn(theme::BUILT_IN[2].0), Scheme::Dark) };
+        let css = theme::BUILT_IN.iter().find(|(id, _)| ThemeRef::BuiltIn(id) == base).map_or(theme::BUILT_IN[0].1, |(_, css)| css);
+        let base = theme::parse(css, Source::BuiltIn).map_or(Tokens::DARK, |p| p.tokens);
+        let first = self.colours.first().copied().unwrap_or(crate::prefs::ACCENTS[0].1);
+        let second = self.colours.get(1).copied().unwrap_or(first);
+        theme::tinted(&base, [first, second], self.intensity, f32::from(self.angle), scheme)
+    }
+}
+
+pub fn your_colours(store: &Store) -> Option<Tint> {
+    store.setting(YOUR_COLOURS_SETTING).ok().flatten().and_then(|v| Tint::parse(&v))
+}
+
+/// Whether Your Colours is the theme in use, for either scheme.
+pub fn your_colours_active(store: &Store) -> bool {
+    let Some(id) = store.setting(YOUR_COLOURS_THEME).ok().flatten().and_then(|v| v.parse::<Id>().ok()) else { return false };
+    let selection = theme::Selection::load(store);
+    [selection.dark, selection.light].contains(&ThemeRef::Stored(id))
+}
+
+/// Writes `tint` as the "Your Colours" theme, in place of the one written before, and shows it.
+pub fn set_your_colours(store: &Store, tint: &Tint, now: i64) -> Result<Id, String> {
+    if !(1..=Tint::MAX_COLOURS).contains(&tint.colours.len()) {
+        return Err("Pick one or two colours.".to_owned());
+    }
+    let parsed = theme::Parsed {
+        meta: theme::Meta {
+            name: YOUR_COLOURS_NAME.to_owned(),
+            author: String::new(),
+            version: String::new(),
+            scheme: if tint.light { Scheme::Light } else { Scheme::Dark },
+        },
+        tokens: tint.tokens(),
+        font: None,
+        adjusted: Vec::new(),
+        warnings: Vec::new(),
+        sites: Vec::new(),
+    };
+    let css = theme::to_css(&parsed);
+    let previous = store
+        .setting(YOUR_COLOURS_THEME)
+        .ok()
+        .flatten()
+        .and_then(|v| v.parse::<Id>().ok())
+        .filter(|id| store.theme(*id).ok().flatten().is_some_and(|t| t.source == "yours" && t.name == YOUR_COLOURS_NAME));
+    let origin = Origin { sha256: sha256(css.as_bytes()), ..Default::default() };
+    let id = theme::save(store, previous.unwrap_or(0), "yours", &css, origin, now)?;
+    store.set_setting(YOUR_COLOURS_THEME, &id.to_string()).map_err(|e| e.to_string())?;
+    store.set_setting(YOUR_COLOURS_SETTING, &tint.key()).map_err(|e| e.to_string())?;
+    select(store, ThemeRef::Stored(id), parsed.meta.scheme)?;
+    Ok(id)
 }
 
 pub fn exportable(store: &Store, id: &ThemeRef) -> Result<String, String> {
@@ -499,9 +594,10 @@ mod tests {
         set_blur(&s, false).unwrap();
         set_corners(&s, Corners::Theme).unwrap();
         set_classic_corners(&s, Corners::Square).unwrap();
+        crate::frame::set_margin(&s, 0).unwrap();
         reset(&s).unwrap();
         assert_eq!((glass_on(&s), glass_settings(&s)), (false, Glass::default()));
-        assert_eq!(classic_corners(&s), Corners::Theme);
+        assert_eq!((classic_corners(&s), crate::frame::margin(&s)), (Corners::Theme, crate::frame::DEFAULT));
     }
 
     #[test]
@@ -530,5 +626,33 @@ mod tests {
         assert_eq!(read_bytes("Lagoon.CSS", b"a".to_vec()).unwrap(), "a");
         assert!(read_bytes("theme.txt", b"a".to_vec()).is_err());
         assert!(read_bytes("t.css", vec![b' '; theme::MAX_THEME_BYTES + 1]).is_err());
+    }
+
+    #[test]
+    fn your_colours_is_one_theme_rewritten_in_place() {
+        let (_d, s) = store();
+        assert_eq!(your_colours(&s), None);
+        let tint = Tint { colours: vec![0xa550a7, 0x0a7aff], intensity: 80, angle: 135, light: false };
+        let id = set_your_colours(&s, &tint, 1).unwrap();
+        assert_eq!(your_colours(&s).as_ref(), Some(&tint));
+        assert_eq!(Selection::load(&s).dark, ThemeRef::Stored(id));
+        let active = current(&s, false, false);
+        assert_eq!(active.parsed.meta.name, YOUR_COLOURS_NAME);
+        assert_eq!(active.parsed.tokens.accent, 0xa550a7ff);
+        let again = set_your_colours(&s, &Tint { intensity: 20, ..tint.clone() }, 2).unwrap();
+        assert_eq!(again, id, "rewritten, not added");
+        assert_eq!(cards(&s).iter().filter(|c| c.name == YOUR_COLOURS_NAME).count(), 1);
+        assert_eq!(s.theme(id).unwrap().unwrap().source, "yours", "Tarn wrote it, so it is the user's own, not Unverified");
+        remove(&s, id).unwrap();
+        let other = add(&s, "@tarn-theme { name: \"Other\"; scheme: dark; }\n:root { --tarn-accent: #ff0000; }", 4).unwrap();
+        let mine = set_your_colours(&s, &tint, 5).unwrap();
+        assert_ne!(mine, other);
+        assert_eq!(s.theme(other).unwrap().unwrap().name, "Other", "a theme that took the old id is left alone");
+        assert!(set_your_colours(&s, &Tint { colours: vec![], ..tint.clone() }, 3).is_err());
+        assert!(set_your_colours(&s, &Tint { colours: vec![1, 2, 3], ..tint }, 3).is_err());
+        for bad in ["", "zzzzzz;60;135;dark", "a550a7;101;135;dark", "a550a7;60;360;dark", "a550a7;60;1;dim", "a550a7,1,2;60;1;dark", "a550a7;60;1;dark;x"] {
+            s.set_setting(YOUR_COLOURS_SETTING, bad).unwrap();
+            assert_eq!(your_colours(&s), None, "{bad}");
+        }
     }
 }

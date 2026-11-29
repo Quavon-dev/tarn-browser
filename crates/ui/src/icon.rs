@@ -177,6 +177,45 @@ pub fn space_icon(name: &str) -> Icon {
 
 pub const MARK: &str = "brand/mark.svg";
 
+/// The asset path of a brand glyph named by `browser_core::onboarding`.
+pub fn brand_path(slug: &str) -> String {
+    format!("brands/{slug}.svg")
+}
+
+fn brand(path: &str) -> Option<&'static [u8]> {
+    macro_rules! brands {
+        ($($slug:literal),*) => {
+            match path {
+                $(concat!("brands/", $slug, ".svg") => Some(include_bytes!(concat!("../brands/", $slug, ".svg")).as_slice()),)*
+                _ => None,
+            }
+        };
+    }
+    brands!(
+        "arc",
+        "brave",
+        "duckduckgo",
+        "ecosia",
+        "figma",
+        "firefoxbrowser",
+        "github",
+        "gmail",
+        "google",
+        "googlecalendar",
+        "googlechrome",
+        "googledocs",
+        "googledrive",
+        "linear",
+        "notion",
+        "safari",
+        "slack",
+        "spotify",
+        "startpage",
+        "youtube",
+        "zenbrowser"
+    )
+}
+
 pub fn icon(icon: Icon, size: f32, color: Rgba) -> Svg {
     svg().path(icon.path()).size(px(size)).flex_none().text_color(color)
 }
@@ -186,7 +225,7 @@ pub struct Assets;
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
         let mark = (path == MARK).then_some(include_bytes!("../brand/mark.svg").as_slice());
-        Ok(bytes(path).or(mark).map(Cow::Borrowed))
+        Ok(bytes(path).or(mark).or_else(|| brand(path)).map(Cow::Borrowed))
     }
 
     fn list(&self, path: &str) -> gpui::Result<Vec<SharedString>> {
@@ -206,6 +245,9 @@ mod tests {
             assert!(text.starts_with("<svg") && text.trim_end().ends_with("</svg>"), "{icon:?}");
         }
         assert!(Assets.load(MARK).unwrap().is_some());
+        for slug in browser_core::onboarding::brands() {
+            assert!(Assets.load(&brand_path(slug)).unwrap().is_some(), "{slug}");
+        }
         assert!(Assets.load("icons/none.svg").unwrap().is_none());
         for (label, glyph) in browser_core::command::GLYPHS.iter().copied().chain([("fallback", "command")]) {
             assert!(Icon::named(glyph).is_some(), "{label} names {glyph}, which has no icon");

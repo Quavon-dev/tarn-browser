@@ -58,7 +58,7 @@ impl Browser {
     /// While the sidebar slides: how far it is shown and its whole share of the page's width.
     pub(crate) fn sidebar_slide(&self) -> Option<(f32, f32)> {
         self.sidebar_toggled.filter(|at| at.elapsed() < SLIDE && !self.pref(Pref::ReduceMotion))?;
-        Some((self.sidebar_shown(), self.sidebar_width + crate::sidebar::SIDEBAR_MARGIN - GUTTER_SHIFT))
+        Some((self.sidebar_shown(), self.sidebar_width + crate::sidebar::SIDEBAR_MARGIN - gutter_shift()))
     }
 
     pub fn dismiss_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -122,6 +122,10 @@ pub(crate) fn held_width(held: &RefCell<HeldWidths>, view: &Rc<WebView>, width: 
 /// How much the page area's left gutter narrows as the sidebar shows; the sidebar's share of the
 /// page's width is its own width less this.
 const GUTTER_SHIFT: f32 = 2.;
+
+fn gutter_shift() -> f32 {
+    GUTTER_SHIFT.min(Theme::frame())
+}
 
 pub(crate) fn banner(text: impl Into<SharedString>) -> gpui::Div {
     floating()
@@ -310,9 +314,10 @@ fn floating_panel(b: &mut Browser, items: Vec<(Ghost, gpui::Div)>, reduce: bool,
         let ghost = banner(text.clone()).text_color(*color).min_h(px(0.)).h(px(BANNER_HEIGHT * (1. - t))).mb(px(8. * (1. - t))).opacity(1. - t);
         cards.insert((*ix).min(cards.len()), ghost.into_any_element());
     }
-    let left = 8. - GUTTER_SHIFT * b.sidebar_shown();
-    let area = div().absolute().top_0().bottom(px(8.)).left(px(left)).right(px(8.)).child(crate::address::measure(b.address.content.clone()));
-    div().flex_1().min_h_0().relative().flex().flex_col().p(px(8.)).pt_0().pl(px(left)).text_color(Theme::text()).child(area).children(cards)
+    let frame = Theme::frame();
+    let left = frame - gutter_shift() * b.sidebar_shown();
+    let area = div().absolute().top_0().bottom(px(frame)).left(px(left)).right(px(frame)).child(crate::address::measure(b.address.content.clone()));
+    div().flex_1().min_h_0().relative().flex().flex_col().p(px(frame)).pt_0().pl(px(left)).text_color(Theme::text()).child(area).children(cards)
 }
 
 fn page_body(b: &mut Browser, window: &mut Window, blocked: Option<&crate::blocking::BlockedPage>, reduce: bool, cx: &mut Context<Browser>) -> AnyElement {
@@ -324,6 +329,8 @@ fn page_body(b: &mut Browser, window: &mut Window, blocked: Option<&crate::block
 
     if let Some(editor) = crate::profiles::render_editor(b, window, cx) {
         leaving(editor)
+    } else if let Some(setup) = crate::onboarding::render(b, cx) {
+        setup
     } else if b.shortcuts_open {
         leaving(pop_in(div().flex_1().min_h_0().flex().flex_col().child(crate::shortcuts::render(&b.shortcuts_scroll, cx)), "shortcuts", reduce))
     } else if let Some(reader) = crate::reader::render(b, cx) {
@@ -425,7 +432,7 @@ fn drop_zone(before: bool, reduce: bool) -> AnyElement {
     let label = browser_core::split::side_label(before);
     let zone = div()
         .size_full()
-        .rounded(px(Theme::radius_page() - 2.))
+        .rounded(px((Theme::radius_page() - 2.).max(0.)))
         .bg(Theme::accent_soft())
         .border_1()
         .border_color(Theme::accent())

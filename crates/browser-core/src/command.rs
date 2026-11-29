@@ -11,6 +11,13 @@ pub struct Engine {
     param: &'static str,
 }
 
+impl Engine {
+    /// An address on the engine's site, for its stored icon.
+    pub fn site(&self) -> &'static str {
+        self.url
+    }
+}
+
 /// The first entry is the default.
 pub const ENGINES: [Engine; 6] = [
     Engine { name: "DuckDuckGo", url: "https://duckduckgo.com/", param: "q" },

@@ -42,7 +42,7 @@ const DEVELOPER_SETTING: &str = devkit::SETTING;
 const FILTER_SETTING_WARNING: &str = "The filter-list setting could not be saved";
 /// The page sits 1pt inside its frame, so its corners are 1pt tighter than the frame's.
 pub(crate) fn page_corner() -> f64 {
-    ui::theme::Theme::radius_page() as f64 - 1.
+    (ui::theme::Theme::radius_page() as f64 - 1.).max(0.)
 }
 
 /// Redraws the windows that draw spinners on the first display frame `SPIN_STEP` after `drawn`, so
@@ -363,7 +363,7 @@ pub struct Browser {
     pub local_servers: Option<Vec<u16>>,
     pub json_pages: HashMap<TabKey, JsonPage>,
     pub(crate) events: mpsc::UnboundedSender<Msg>,
-    focus: FocusHandle,
+    pub(crate) focus: FocusHandle,
     _tasks: Vec<Task<()>>,
     _subscriptions: Vec<Subscription>,
     pub swipe: crate::gestures::Swipe,
@@ -434,6 +434,7 @@ pub struct Browser {
     pub(crate) abandoned: bool,
     pub(crate) ghost: crate::tear_off::Ghosting,
     pub shortcuts_open: bool,
+    pub(crate) setup: Option<crate::onboarding::Setup>,
     pub(crate) tab_switcher: Option<crate::switcher::Open>,
     pub(crate) shortcuts_scroll: gpui::ScrollHandle,
     /// The sidebar's chats, read again once the store or the profile changes.
@@ -659,6 +660,7 @@ impl Browser {
             abandoned: false,
             ghost: Default::default(),
             shortcuts_open: false,
+            setup: None,
             tab_switcher: None,
             shortcuts_scroll: gpui::ScrollHandle::new(),
             chat_rows: Default::default(),

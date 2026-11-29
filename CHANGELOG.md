@@ -8,6 +8,30 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- First-run setup: a new install opens a setup card in the page area, and the window around it
+  changes as you pick. It starts with a choice of Quick start (where you come from, search,
+  Shield and apps, with layout and keys taken from that browser) or Every detail. It asks where
+  you are coming from (Arc, Dia, Chrome, Safari, Firefox, Zen, Brave or Edge, or starting fresh)
+  and sets itself up that way, and offers that browser's import where Tarn found it. Every
+  detail then asks where tabs go, where the address field sits, what a new tab shows, what ⌃Tab
+  does, whether unused tabs move to Archived Tabs, a few small habits, a colour (swatches, or
+  one or two colours with shade, intensity and direction, saved as the theme Your Colours),
+  Glass or Classic, how much frame the page has, the search engine, the Shield level and which
+  apps to pin. Pinned apps stay asleep until opened; setup sends nothing. Browser, search engine
+  and app tiles show the app installed on this device, the site icon Tarn already has, or the
+  brand's logo (from Simple Icons, CC0). Lockdown asks before it applies. The last step sums up
+  what was set. Back, Skip (which leaves a step as it was) and Close Setup on every step; Set Up
+  Tarn Again in Settings and the command bar. On macOS, Windows, Linux, iOS and Android; phones
+  leave out tabs and frame, touch clients ⌃Tab, the address field, archiving and import.
+- The first launch opens with a short intro: a night sky over the Tarn lake, the mark rising from
+  the horizon and the name spelled out. A key, a click or a tap skips it, and Reduce Motion
+  leaves it out.
+- On macOS and Windows, apps pinned in setup show their icon before their first visit, drawn on
+  the device.
+- Settings › Appearance › Frame: Framed, Thin or Edge to edge, and its thickness. On iPad the
+  page now sits in the same 8 pt frame as on the desktop clients by default. Settings ›
+  Shortcuts › ⌃Tab: step through tabs as in Chrome, or the recent-tabs switcher.
+
 - A space can take a colour of its own: the space card's Custom swatch takes a hex value such as `#3a7bd5` on macOS and Windows; every client shows it.
 - The toolbar can sit in the sidebar, and does by default: Back, Forward, Reload and the address
   field move above the tabs, and the page gets the window's full height. Under the tiles, Chats

@@ -33,6 +33,16 @@ fn the_phone_shell_opens_tabs_spaces_and_settings() {
     let mut config = EngineConfig::new(Root::of::<tarn_mobile::App>());
     config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::now());
     let mut app = Headless::start(config).unwrap();
+    app.wait_for("Tap to skip").unwrap();
+    app.back().unwrap();
+    app.wait_for_gone("Tap to skip", WAIT).expect("Back during the intro ends the intro");
+    app.wait_for("Make Tarn yours").expect("and leaves setup open");
+    app.press("label:Menu").unwrap();
+    app.wait_for("label:Find in Page").unwrap();
+    app.back().unwrap();
+    app.wait_for("Make Tarn yours").expect("leaving setup keeps it pending, and the start page shows it again");
+    app.wait_for("label:Close Setup").unwrap();
+    app.press("label:Close Setup").unwrap();
     app.wait_for("label:Tabs 1").unwrap();
     assert!(!app.screen().enabled("label:Back").unwrap(), "a new tab has nothing to go back to");
     assert!(!app.screen().enabled("label:Forward").unwrap());

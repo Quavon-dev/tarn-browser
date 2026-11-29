@@ -21,6 +21,28 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### Icons for apps pinned in first-run setup (2026-11-29)
+
+What it does: apps pinned in setup show the installed app's icon or the brand logo before their
+first visit, without fetching anything; the site's own icon replaces it on the first visit.
+Shared API: `store::Store::seed_favicon`, `browser_core::onboarding::{app_brand, app_icons}`.
+Reference: `crates/app/src/onboarding.rs` (`seed_pin_icons`, `brand_png`).
+
+- [x] Windows — same code in `crates/app` (brand logos; no installed icons yet)
+- [ ] Linux — `linux/src/ui/onboarding.rs` needs to render the brand glyph to PNG and call `seed_favicon`
+- [ ] iOS — `mobile/app/src/ui/onboarding.rs`, the same
+- [ ] Android — the same
+
+### Installed browser icons in first-run setup on Windows (2026-11-29)
+
+What it does: the "Where are you coming from?" tiles show the icon of each browser installed on
+the device instead of a letter.
+Shared API: `browser_core::onboarding::Source::mac_bundles`; Windows needs its own app ids.
+Reference: `crates/app/src/onboarding.rs` (`installed_icons`), `engine::app_icon_png` (macOS).
+
+- [ ] Windows — `engine::app_icon_png` in `crates/engine/src/host_windows.rs` returns `None`; it
+  needs the browsers' registered executables (`StartMenuInternet`) and their icons
+
 ### A new pane grows from its outer edge with its page held back (2026-11-28)
 
 What it does: a pane new to the screen in Split View grows out of the outer edge it lies against,

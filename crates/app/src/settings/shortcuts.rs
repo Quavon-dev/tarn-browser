@@ -30,6 +30,16 @@ impl SettingsWindow {
                     }),
             )
             .children(self.shortcut_error.clone().map(|e| note(e).text_color(Theme::warning())));
+        let mode = keymap::ctrl_tab(&crate::shortcuts::MAC, &crate::shared::core(cx).disk);
+        let ctrl_tab = keymap::CtrlTab::ALL.into_iter().enumerate().map(|(ix, choice)| {
+            tab_stop(segment(("ctrl-tab", ix), choice.label(), choice == mode)).on_click(cx.listener(move |this, _, _, cx| {
+                this.recording = None;
+                this.shortcut_error = keymap::set_ctrl_tab(&crate::shortcuts::MAC, &crate::shared::core(cx).disk, choice).err();
+                cx.defer(crate::shortcuts::rebind);
+                cx.notify();
+            }))
+        });
+        pane = pane.child(group().child(wide_row(true, text_block(browser_core::onboarding::CTRL_TAB, mode.note()), segmented().children(ctrl_tab))));
         for (title, items) in crate::shortcuts::sections() {
             let mut list = group();
             for (ix, (name, keys)) in items.iter().enumerate() {

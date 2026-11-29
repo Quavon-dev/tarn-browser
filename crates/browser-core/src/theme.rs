@@ -1093,6 +1093,39 @@ fn soften(c: u32) -> u32 {
     (c & !0xff) | ((c & 0xff) as f32 * 0.6).round() as u32
 }
 
+/// `a` moved `k` of the way to `b`, keeping `a`'s alpha; colours are `0xRRGGBBAA`.
+fn toward(a: u32, b: u32, k: f32) -> u32 {
+    let k = k.clamp(0., 1.);
+    let mix = |shift: u32| ((a >> shift & 0xff) as f32 * (1. - k) + (b >> shift & 0xff) as f32 * k).round() as u32;
+    (mix(24) << 24) | (mix(16) << 16) | (mix(8) << 8) | (a & 0xff)
+}
+
+/// `base` tinted with up to two colours (`0xRRGGBB`): the backdrop and sidebar run from the first
+/// to the second at `angle`, and the panels take a little of the first. `intensity` (0 to 100) is
+/// how strong the tint is. The theme parser still lifts text to its contrast floor.
+pub fn tinted(base: &Tokens, colours: [u32; 2], intensity: u8, angle: f32, scheme: Scheme) -> Tokens {
+    let k = f32::from(intensity.min(100)) / 100.;
+    let shade = |rgb: u32| match scheme {
+        Scheme::Dark => toward(rgb << 8 | 0xff, 0x000000ff, 0.62),
+        Scheme::Light => toward(rgb << 8 | 0xff, 0xffffffff, 0.72),
+    };
+    let (a, b) = (shade(colours[0]), shade(colours[1]));
+    let glow = toward(colours[0] << 8 | 0xff, 0xffffffff, 0.45);
+    let mut t = *base;
+    t.backdrop = Gradient { angle, from: toward(base.backdrop.from, a, k), to: toward(base.backdrop.to, b, k) };
+    t.sidebar = Gradient { angle, from: toward(base.sidebar.from, a, k * 0.9), to: toward(base.sidebar.to, b, k * 0.9) };
+    for slot in [&mut t.surface, &mut t.page, &mut t.panel, &mut t.panel_nav, &mut t.panel_row] {
+        *slot = toward(*slot, a, k * 0.5);
+    }
+    for slot in [&mut t.sidebar_edge, &mut t.surface_edge, &mut t.separator, &mut t.raised, &mut t.group, &mut t.hover, &mut t.pressed, &mut t.hairline] {
+        *slot = toward(*slot, glow, k * 0.6);
+    }
+    t.space_label = toward(t.space_label, glow, k * 0.5);
+    t.fog = [toward(t.fog[0], a, k), toward(t.fog[1], b, k), t.fog[2], toward(t.fog[3], glow, k)];
+    t.accent = colours[0] << 8 | 0xff;
+    t
+}
+
 /// `tokens` in the Glass design: rounder corners, softer edges and, where `can` allows, a window
 /// that shows the desktop. Returns the tokens, how the window is backed and the transparency
 /// reached, which is the requested one unless text could not stay readable on a light and a dark
@@ -1558,6 +1591,30 @@ mod tests {
     fn glass_keeps_text_readable_over_any_desktop_at_every_transparency() {
         for (id, _) in BUILT_IN {
             assert_glass_readable(&built_in_tokens(id), id);
+        }
+    }
+
+    #[test]
+    fn tinted_themes_stay_readable_once_parsed() {
+        let base = built_in_tokens("graphite");
+        assert_eq!(tinted(&base, [0x8c8c8c, 0x8c8c8c], 0, 135., Scheme::Dark).backdrop.from, base.backdrop.from, "no tint is the base");
+        let mut seed = 0x2545f4914f6cdd1du64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed as u32
+        };
+        for ix in 0..120 {
+            let (scheme, name) = if ix % 3 == 0 { (Scheme::Light, "tarn-light") } else { (Scheme::Dark, "graphite") };
+            let t = tinted(&built_in_tokens(name), [next() & 0xffffff, next() & 0xffffff], (next() % 101) as u8, (next() % 360) as f32, scheme);
+            let meta = Meta { name: "t".into(), author: String::new(), version: String::new(), scheme };
+            let css = to_css(&Parsed { meta, tokens: t, font: None, adjusted: vec![], warnings: vec![], sites: vec![] });
+            let parsed = parse(&css, Source::Yours).unwrap().tokens;
+            for bg in parsed.text_backgrounds() {
+                assert!(contrast(parsed.text, bg) >= 4.5, "tint {ix}");
+            }
+            assert_glass_readable(&parsed, &format!("tint {ix}"));
         }
     }
 

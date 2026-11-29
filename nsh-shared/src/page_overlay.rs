@@ -252,7 +252,7 @@ pub fn split_drop_zone(before: bool) -> View {
                 .justify_end()
                 .gap(px(6.))
                 .pb(px(24.))
-                .rounded(px(Theme::radius_page() - 2.))
+                .rounded(px((Theme::radius_page() - 2.).max(0.)))
                 .bg(Theme::accent_soft())
                 .border_1()
                 .border_color(Theme::accent())

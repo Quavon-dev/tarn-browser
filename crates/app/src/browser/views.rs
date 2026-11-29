@@ -291,6 +291,7 @@ impl Browser {
         if self.model.tab(key).is_none() {
             return;
         }
+        self.forget_setup_resume();
         let switched = self.model.active != Some(key);
         let _span = switched.then(|| engine::startup::span(engine::startup::TAB_SWITCH)).flatten();
         if switched {
