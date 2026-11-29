@@ -35,6 +35,9 @@ use crate::prefs::Pref;
 use crate::shared::AppCore;
 
 pub(crate) const TICK: Duration = Duration::from_secs(5);
+/// How often an idle runtime is looked at again: the first tick after the first extension loads may
+/// come this late, within the 30 s Chrome allows an alarm.
+const IDLE_TICK: Duration = Duration::from_secs(30);
 const OPTIONS_INSET: f64 = 16.;
 const OPTIONS_TOP: f64 = 48.;
 const OPTIONS_NEEDS_WINDOW: &str = "Open a window of this profile to see the extension's options.";
@@ -638,10 +641,13 @@ fn post(core: &AppCore, profile: Id, install: &str, target: Target, json: &str, 
     });
 }
 
-/// Every `TICK`: stops idle background pages, tells them of tab changes and, once a Once grant
-/// ran out, applies the rule lists again.
-pub(crate) fn tick(cx: &mut App) {
+/// Stops idle background pages, tells them of tab changes and, once a Once grant ran out, applies
+/// the rule lists again; returns when to tick next: `TICK`, or `IDLE_TICK` with no extension loaded.
+pub(crate) fn tick(cx: &mut App) -> Duration {
     let core = crate::shared::core(cx);
+    if core.tarn.borrow().rt.idle() {
+        return IDLE_TICK;
+    }
     let (effects, expired) = core.tarn.borrow_mut().rt.tick(Instant::now());
     run(&core, effects, cx);
     let profiles = core.tarn.borrow().rt.profiles();
@@ -651,6 +657,7 @@ pub(crate) fn tick(cx: &mut App) {
         }
         sync_tabs(&core, profile, cx);
     }
+    TICK
 }
 
 impl Browser {

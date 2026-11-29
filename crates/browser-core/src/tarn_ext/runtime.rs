@@ -201,6 +201,11 @@ impl<P, I: Clone> Runtime<P, I> {
         self.profiles.keys().copied().collect()
     }
 
+    /// Whether a tick has nothing to do: no profile has loaded extensions and no grant expires.
+    pub fn idle(&self) -> bool {
+        self.profiles.values().all(|p| p.loaded.is_empty()) && self.expiry.is_none()
+    }
+
     pub fn has_profile(&self, profile: Id) -> bool {
         self.profiles.contains_key(&profile)
     }
@@ -707,6 +712,17 @@ mod tests {
         assert!(rt.has_installs());
         assert!(!Rt::default().has_installs());
         assert_eq!(rt.loaded(1, "bb").map(|l| l.package.manifest.version.as_str()), Some("2.1"));
+    }
+
+    #[test]
+    fn a_runtime_without_extensions_is_idle() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut rt = Rt::default();
+        assert!(rt.idle());
+        rt.insert(row("aa", dir.path()), package(dir.path(), "aa", false), Vec::new(), None, Reason::Load, &call());
+        assert!(!rt.idle());
+        rt.retain(1, &[], &Store::open_in_memory().unwrap());
+        assert!(rt.idle(), "the profile entry outlives its last extension");
     }
 
     #[test]
