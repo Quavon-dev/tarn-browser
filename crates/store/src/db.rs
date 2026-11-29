@@ -245,6 +245,7 @@ const MIGRATIONS: &[&str] = &[
          PRIMARY KEY (profile_id, host, port)
      );",
     "ALTER TABLE spaces ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;",
+    "ALTER TABLE extensions ADD COLUMN tarn_runtime INTEGER NOT NULL DEFAULT 0;",
 ];
 /// Tables that belong to no profile: never exported, reset or synced with one.
 #[cfg(test)]
@@ -326,7 +327,7 @@ const THEME_COLUMNS: &str = "id, source, repo_id, owner_id, tag, name, version, 
 /// Kept by "Delete everything": the data goes, the installs stay.
 const KEPT_ON_RESET: [&str; 1] = ["extensions"];
 const EXTENSION_COLUMNS: &str =
-    "profile_id, install_id, source, path, name, version, sha256, archive_sha256, permissions, enabled, all_sites, owner_id, asset, release_tag";
+    "profile_id, install_id, source, path, name, version, sha256, archive_sha256, permissions, enabled, all_sites, owner_id, asset, release_tag, tarn_runtime";
 /// Leaves out the saved page state, which can be large; `interaction_state` reads it for one tab.
 const TAB_COLUMNS: &str = "id, space_id, folder_id, kind, url, title, position, last_active, group_id, pinned_url, custom_title, web_engine";
 
@@ -1927,9 +1928,9 @@ impl Store {
     pub fn put_extension(&self, e: &InstalledExtension) -> Result<()> {
         self.conn.execute(
             &format!(
-                "INSERT INTO extensions ({EXTENSION_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+                "INSERT INTO extensions ({EXTENSION_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
              ON CONFLICT (profile_id, install_id) DO UPDATE SET source = ?3, path = ?4, name = ?5, version = ?6, sha256 = ?7,
-             archive_sha256 = ?8, permissions = ?9, enabled = ?10, all_sites = ?11, owner_id = ?12, asset = ?13, release_tag = ?14"
+             archive_sha256 = ?8, permissions = ?9, enabled = ?10, all_sites = ?11, owner_id = ?12, asset = ?13, release_tag = ?14, tarn_runtime = ?15"
             ),
             params![
                 e.profile_id,
@@ -1945,7 +1946,8 @@ impl Store {
                 e.all_sites,
                 e.owner_id,
                 e.asset,
-                e.release_tag
+                e.release_tag,
+                e.tarn_runtime
             ],
         )?;
         Ok(())
@@ -2179,6 +2181,7 @@ fn extension_row(r: &Row) -> rusqlite::Result<InstalledExtension> {
         owner_id: r.get(11)?,
         asset: r.get(12)?,
         release_tag: r.get(13)?,
+        tarn_runtime: r.get(14)?,
     })
 }
 
@@ -2539,6 +2542,20 @@ mod tests {
     }
 
     #[test]
+    fn extensions_installed_before_the_runtime_column_keep_their_engine() {
+        let mut store = store_before("ADD COLUMN tarn_runtime");
+        store
+            .conn
+            .execute_batch(
+                "INSERT INTO profiles (id, name, data_store_uuid) VALUES (1, 'P', 'u1');
+             INSERT INTO extensions (profile_id, name, version, sha256, enabled, install_id, source, path) VALUES (1, 'E', '1', '', 1, 'i1', 'file', '/x');",
+            )
+            .unwrap();
+        store.migrate().unwrap();
+        assert!(!store.extensions(1).unwrap()[0].tarn_runtime);
+    }
+
+    #[test]
     fn extension_rows_and_host_decisions_go_with_remove_and_hosts_alone_with_reset() {
         let store = Store::open_in_memory().unwrap();
         let p = store.create_profile("P", "uuid", false).unwrap();
@@ -2546,6 +2563,7 @@ mod tests {
             InstalledExtension { profile_id: p.id, install_id: "i1".into(), source: "file".into(), path: "/x/1".into(), enabled: true, ..Default::default() };
         store.put_extension(&e).unwrap();
         e.path = "/x/2".into();
+        e.tarn_runtime = true;
         store.put_extension(&e).unwrap();
         assert_eq!(store.extensions(p.id).unwrap(), [e.clone()]);
         store.set_extension_host(p.id, "i1", "a.test", true).unwrap();

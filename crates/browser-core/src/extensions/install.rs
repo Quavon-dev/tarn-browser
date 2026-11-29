@@ -227,7 +227,7 @@ pub fn vet(
 
 impl Unpacked {
     /// The row stored once the user agrees, turned on and asking on every site.
-    pub fn row(&self, profile_id: Id, install_id: &str, name: String, version: String, permissions: String) -> InstalledExtension {
+    pub fn row(&self, profile_id: Id, install_id: &str, name: String, version: String, permissions: String, tarn_runtime: bool) -> InstalledExtension {
         InstalledExtension {
             profile_id,
             install_id: install_id.to_owned(),
@@ -243,6 +243,7 @@ impl Unpacked {
             owner_id: self.owner_id,
             asset: self.asset.clone(),
             release_tag: self.release_tag.clone(),
+            tarn_runtime,
         }
     }
 }
@@ -264,7 +265,7 @@ pub fn pending(slot: Slot, offer: Offer) -> Result<Pending, String> {
         return Err(why);
     }
     let permissions = offer.apis.iter().chain(&offer.sites).cloned().collect::<Vec<_>>().join("\n");
-    let row = offer.unpacked.row(slot.profile_id, &slot.install_id, offer.name, offer.version, permissions);
+    let row = offer.unpacked.row(slot.profile_id, &slot.install_id, offer.name, offer.version, permissions, true);
     Ok(Pending { slot, row, description: offer.description, apis: offer.apis, optional: offer.optional, sites: offer.sites })
 }
 

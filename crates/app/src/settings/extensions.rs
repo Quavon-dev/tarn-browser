@@ -31,7 +31,7 @@ impl SettingsWindow {
         if crate::extensions::catalog_configured() {
             page = self.official_extensions(page, s.catalog, downloads, cx);
         }
-        page.child(note("Extensions run in WebKit tabs of this profile only, never in the private space or in Lockdown profiles, and never on sites set to Lockdown. An extension that may not use every site asks for each site when it first meets it. Open pages reload when an extension is turned on or off."))
+        page.child(note("Extensions run in tabs of this profile only (on macOS, one that needs more than Tarn's own extension support runs in WebKit tabs only), never in the private space or in Lockdown profiles, and never on sites set to Lockdown. An extension that may not use every site asks for each site when it first meets it. Open pages reload when an extension is turned on or off."))
             .into_any_element()
     }
 

@@ -203,12 +203,17 @@ adds:
   main world, with the profile's Shield, private-network and HTTPS rules. Their messages arrive as
   `ExtensionMessage` with the install's world and `FrameId::MAIN`.
 
-A package reaches the runtime through `tarn_ext::uses_tarn_runtime(dir, classic_available)`: a
-package with `browser_specific_settings.tarn.runtime` always, a plain Manifest V3 package only where
-no engine runs it natively. macOS passes `true` (WebKit's own extensions keep running it, so stored
-installs and their storage stay where they are); Windows and the NSH clients pass `false`. The
-parser (`tarn_ext::manifest::parse`) is the same strict subset for both and names the key that
-refuses a package.
+An install or update is placed by `tarn_ext::place(dir, previous, classic_available, …)`, and a
+stored install reaches the runtime through `tarn_ext::uses_tarn_runtime(dir, classic_available,
+row.tarn_runtime)`: a package with `browser_specific_settings.tarn.runtime` always, a plain Manifest
+V3 package where no engine runs it natively or where its install was placed on the runtime. macOS
+passes `classic_available = true`: a new plain package goes to the runtime when the parser accepts
+it, so it runs in WebKit and Chromium tabs, and to WebKit's own extensions otherwise. The choice is
+stored per install (`InstalledExtension::tarn_runtime`) and kept by its updates, so storage never
+moves between runtimes: installs from before the column stay on WebKit, and an update of a runtime
+install that the parser refuses is refused. Windows and the NSH clients pass `false`. The parser
+(`tarn_ext::manifest::parse`) is the same strict subset for both and names the key that refuses a
+package.
 
 Engines that can only register scripts ahead of a document (WebKit's user scripts, Chromium's
 new-document scripts) carry the gate's answers in the scripts themselves: `tarn_ext::Decisions`

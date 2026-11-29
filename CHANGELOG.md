@@ -9,19 +9,20 @@ All notable changes to Tarn are documented in this file. The format is based on
 ### Added
 
 - Unmodified Chrome Manifest V3 extensions within the subset Tarn supports now install from a
-  .zip or .crx file or GitHub (and from a folder on Windows) on Windows, Linux, iPhone, iPad and Android, with
-  per-site approval and no store, account or update service; on macOS they keep running in WebKit.
-  Extensions that need `scripting`, `contextMenus`, `commands`, `notifications`, `webNavigation`,
-  `cookies`, `webRequest`, `history`, `bookmarks`, `downloads`, `web_accessible_resources`, a
-  page-world content script, a custom content security policy or a side panel are refused when you
-  add them, with the offending key named.
-- On macOS an unmodified Chrome Manifest V3 extension runs in WebKit tabs with the common `chrome.*`
-  APIs (messages, storage, tabs, ports, alarms, `declarativeNetRequest`, popups), still asking per
-  site. Settings › Extensions has an Options button for each (also in the command bar, with Install
-  Extension…), and Choose File… takes an
-  extension folder (on Windows, Choose Folder…) as well as a .zip or .crx file; a folder holding a link or a
-  hard-linked file is refused. In a Chromium tab the
-  toolbar says such an extension runs in WebKit tabs.
+  .zip or .crx file or GitHub (and from a folder on Windows) on Windows, Linux, iPhone, iPad and
+  Android, with per-site approval and no store, account or update service; on macOS they run in
+  WebKit and Chromium tabs alike. Elsewhere, extensions that need `scripting`, `contextMenus`,
+  `commands`, `notifications`, `webNavigation`, `cookies`, `webRequest`, `history`, `bookmarks`,
+  `downloads`, `web_accessible_resources`, a page-world content script, a custom content security
+  policy or a side panel are refused when you add them, with the offending key named.
+- On macOS an unmodified Chrome Manifest V3 extension that needs more than that subset runs in
+  WebKit tabs with the common `chrome.*` APIs (messages, storage, tabs, ports, alarms,
+  `declarativeNetRequest`, popups), still asking per site; an update keeps an extension on the
+  engine it was installed on, so its data stays. Settings › Extensions has an Options button for
+  each (also in the command bar, with Install Extension…), and Choose File… takes an extension
+  folder (on Windows, Choose Folder…) as well as a .zip or .crx file; a folder holding a link or a
+  hard-linked file is refused. In a Chromium tab the toolbar
+  says such an extension runs in WebKit tabs.
 - A space can take a colour of its own: the space card's Custom swatch takes a hex value such as `#3a7bd5` on macOS and Windows; every client shows it.
 - The toolbar can sit in the sidebar, and does by default: Back, Forward, Reload and the address
   field move above the tabs, and the page gets the window's full height. Under the tiles, Chats

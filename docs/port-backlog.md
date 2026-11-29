@@ -51,18 +51,6 @@ through `docs/threat-model.md` S18 first, on every client.
 - [ ] iOS — all of the above
 - [ ] Android — all of the above
 
-### Plain Manifest V3 packages in macOS Chromium tabs (2026-11-28)
-
-What it does: on macOS a plain Manifest V3 package runs on WebKit's own extensions, so it does not run
-in a tab that uses Chromium; a package with the `tarn` key runs in both.
-Shared API: `browser_core::tarn_ext::uses_tarn_runtime`, whose `classic_available` argument the macOS
-shell sets.
-Reference: `crates/app/src/extensions.rs`, `crates/app/src/tarn_ext.rs`.
-
-- [ ] macOS — let a plain package that stays within the subset run on Tarn's runtime in Chromium tabs
-  (or route it there once the profile's tabs use Chromium), with no second install and no orphaned
-  storage; the rule is the same Shield and grant machinery as for opted-in packages
-
 ### A new pane grows from its outer edge with its page held back (2026-11-28)
 
 What it does: a pane new to the screen in Split View grows out of the outer edge it lies against,

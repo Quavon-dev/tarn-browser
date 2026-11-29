@@ -15,6 +15,7 @@ use engine::tarn_ext::{FrameNav, Script, World, WorldScripts};
 use serde_json::{Value, json};
 use shield::ShieldLevel;
 use shield::dnr::{Rules, Scope};
+use store::InstalledExtension;
 
 pub use grants::{Access, Session};
 pub use manifest::{Manifest, is_tarn};
@@ -25,10 +26,43 @@ const MAX_SCRIPT_BYTES: u64 = 4 << 20;
 const MAX_INJECTED_BYTES: u64 = 16 << 20;
 
 /// Whether the package at `dir` runs on Tarn's runtime: always when its manifest asks for it, and
-/// for a plain Manifest V3 package only where no engine runs it natively (`classic_available`:
-/// WebKit's own extensions on macOS).
-pub fn uses_tarn_runtime(dir: &Path, classic_available: bool) -> bool {
-    read_manifest(dir).is_ok_and(|m| is_tarn(&m) || (!classic_available && manifest::is_mv3(&m)))
+/// for a plain Manifest V3 package when its install was placed there (`placed`, the row's
+/// `tarn_runtime`) or where no engine runs it natively (`classic_available`: WebKit's own
+/// extensions on macOS).
+pub fn uses_tarn_runtime(dir: &Path, classic_available: bool, placed: bool) -> bool {
+    read_manifest(dir).is_ok_and(|m| is_tarn(&m) || (manifest::is_mv3(&m) && (placed || !classic_available)))
+}
+
+/// Where an install, or an update of `previous`, of the package at `dir` runs: `Some` on Tarn's
+/// runtime, `None` on the engine's own extensions. A new plain Manifest V3 package goes to Tarn's
+/// runtime whenever it loads there, so it runs in every engine's tabs; an update stays where its
+/// install runs, because the other runtime has none of its storage, and is refused when it no
+/// longer loads there.
+pub fn place(
+    dir: &Path,
+    previous: Option<&InstalledExtension>,
+    classic_available: bool,
+    install_id: &str,
+    seed: &str,
+    ui_locales: &[String],
+) -> Result<Option<Package>, String> {
+    let placed = previous.is_none_or(|p| p.tarn_runtime || is_tarn_dir(Path::new(&p.path)));
+    if !uses_tarn_runtime(dir, classic_available, placed) {
+        return Ok(None);
+    }
+    match load(dir, None, install_id, seed, ui_locales) {
+        Ok(package) => Ok(Some(package)),
+        Err(LoadError::Changed) => Err("The extension changed while it was read.".to_owned()),
+        Err(LoadError::Refused(why)) if classic_available && !is_tarn_dir(dir) => match previous {
+            None => Ok(None),
+            Some(_) => Err(format!("{why} Updating would move it to WebKit tabs without its data, so the installed version stays.")),
+        },
+        Err(LoadError::Refused(why)) => Err(why),
+    }
+}
+
+fn is_tarn_dir(dir: &Path) -> bool {
+    read_manifest(dir).is_ok_and(|m| is_tarn(&m))
 }
 
 fn read_manifest(dir: &Path) -> Result<Value, String> {

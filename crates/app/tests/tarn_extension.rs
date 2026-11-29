@@ -262,12 +262,17 @@ fn plain_archive(kind: Archive, dir: &Path) -> PathBuf {
     }
 }
 
-/// A profile with a plain package unpacked as the app's install path does on macOS, where no Tarn
-/// runtime takes it, and 127.0.0.1 granted.
-fn profile_with_plain_package(kind: Archive) -> tempfile::TempDir {
+/// A profile with a plain package unpacked and placed as the app's install path does on macOS, and
+/// 127.0.0.1 granted. `before` writes the row as an install from before Tarn's runtime took plain
+/// packages there: it stays a WebKit extension.
+fn profile_with_plain_package(kind: Archive, before: bool, chromium: bool) -> tempfile::TempDir {
     let data = tempfile::tempdir().unwrap();
     let store = Store::open(data.path()).unwrap();
     store.set_setting("filter_updates", "off").unwrap();
+    if chromium {
+        store.set_setting("default_web_engine", "chromium").unwrap();
+        store.set_setting("chromium_notice_seen", "1").unwrap();
+    }
     let profile = store.create_profile("Personal", &uuid_for(data.path()), false).unwrap();
     store.create_space(profile.id, "Home", "").unwrap();
     let package = tempfile::tempdir().unwrap();
@@ -276,38 +281,42 @@ fn profile_with_plain_package(kind: Archive) -> tempfile::TempDir {
     let Ok(Step::Unpacked(unpacked)) = fetch_and_unpack(&NoNetwork, Install::File(archive), slot.dir.clone(), &BTreeSet::new()) else {
         panic!("a plain package unpacks");
     };
-    assert!(!browser_core::tarn_ext::uses_tarn_runtime(&unpacked.dir, true), "WebKit runs it on macOS");
-    assert!(browser_core::tarn_ext::uses_tarn_runtime(&unpacked.dir, false), "Tarn's runtime takes it where WebKit does not");
-    let row = unpacked.row(profile.id, INSTALL_ID, "Plain Chrome Test".to_owned(), "1.0".to_owned(), "storage\nhttp://127.0.0.1/*".to_owned());
+    let placed = browser_core::tarn_ext::place(&unpacked.dir, None, true, INSTALL_ID, &profile.data_store_uuid, &["en".to_owned()]);
+    assert!(placed.is_ok_and(|p| p.is_some()), "a new install that fits the subset runs on Tarn's runtime on macOS");
+    assert!(!browser_core::tarn_ext::uses_tarn_runtime(&unpacked.dir, true, false), "an install from before stays on WebKit");
+    let permissions = "storage\nhttp://127.0.0.1/*".to_owned();
+    let row = unpacked.row(profile.id, INSTALL_ID, "Plain Chrome Test".to_owned(), "1.0".to_owned(), permissions, !before);
     store.put_extension(&row).unwrap();
     store.set_extension_host(profile.id, INSTALL_ID, "127.0.0.1", true).unwrap();
     data
 }
 
-fn plain_package_runs_in_webkit_tabs(kind: Archive) {
+fn plain_package_runs(app: &Path, kind: Archive, before: bool, chromium: bool) {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let port = serve(seen.clone());
-    let data = profile_with_plain_package(kind);
-    let got = visit(Path::new(env!("CARGO_BIN_EXE_tarn")), data.path(), port, &seen, |s| {
+    let data = profile_with_plain_package(kind, before, chromium);
+    let got = visit(app, data.path(), port, &seen, |s| {
         let b = beacons(s, port);
-        ["reply ", "storage ", "i18n "].iter().all(|w| b.iter().any(|x| x.starts_with(w)))
+        ["main ", "reply ", "storage ", "i18n "].iter().all(|w| b.iter().any(|x| x.starts_with(w)))
     });
+    assert_eq!(got.contains(&format!("127.0.0.1:{port} /granted from Chrome")), chromium, "the page shows in the expected engine: {got:?}");
     let b = beacons(&got, port);
     assert!(b.contains(&"content /granted".to_owned()), "the content script runs on the granted host: {got:?}");
     assert!(b.iter().any(|x| x.starts_with("reply ") && x.contains("\"pong\":1")), "chrome.runtime.sendMessage reaches the worker: {b:?}");
     assert!(b.contains(&"storage 7".to_owned()), "chrome.storage.local keeps what the script set: {b:?}");
     assert!(b.contains(&"i18n hello".to_owned()), "chrome.i18n reads _locales: {b:?}");
-    assert!(b.contains(&"main undefined,object,".to_owned()), "the page's main world sees WebKit's browser object and no chrome.runtime.id: {b:?}");
+    let main = if before { "main undefined,object," } else { "main undefined,undefined," };
+    assert!(b.contains(&main.to_owned()), "WebKit's extensions give the main world a browser object, Tarn's runtime nothing: {b:?}");
 }
 
 #[test]
-fn a_plain_zip_and_crx_unpack_to_the_same_tree_and_stay_webkit_extensions_on_macos() {
+fn a_plain_zip_and_crx_unpack_to_the_same_tree_and_run_on_tarns_runtime() {
     let tree = |kind| {
         let (package, dest) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let archive = plain_archive(kind, package.path());
         let Ok(Step::Unpacked(u)) = fetch_and_unpack(&NoNetwork, Install::File(archive), dest.path().join("x"), &BTreeSet::new()) else { panic!("unpacks") };
         assert!(u.dir.join("_locales/en/messages.json").is_file());
-        assert!(!browser_core::tarn_ext::uses_tarn_runtime(&u.dir, true));
+        assert!(browser_core::tarn_ext::place(&u.dir, None, true, INSTALL_ID, "seed", &[]).is_ok_and(|p| p.is_some()));
         u.tree.clone()
     };
     assert_eq!(tree(Archive::Zip), tree(Archive::Crx));
@@ -316,27 +325,41 @@ fn a_plain_zip_and_crx_unpack_to_the_same_tree_and_stay_webkit_extensions_on_mac
 #[test]
 #[ignore = "opens windows"]
 fn a_plain_zip_runs_in_webkit_tabs() {
-    plain_package_runs_in_webkit_tabs(Archive::Zip);
+    plain_package_runs(Path::new(env!("CARGO_BIN_EXE_tarn")), Archive::Zip, false, false);
 }
 
 #[test]
 #[ignore = "opens windows"]
 fn a_plain_crx_runs_in_webkit_tabs() {
-    plain_package_runs_in_webkit_tabs(Archive::Crx);
+    plain_package_runs(Path::new(env!("CARGO_BIN_EXE_tarn")), Archive::Crx, false, false);
 }
 
-/// On macOS a package without the `tarn` key stays a WebKit extension, so the app test above runs
-/// the opted-in one; the same files without the key must still load on Tarn's runtime where no
-/// engine runs them natively.
 #[test]
-fn the_same_package_without_the_tarn_key_loads_on_tarns_runtime_where_nothing_else_runs_it() {
+#[ignore = "opens windows"]
+fn a_plain_install_from_before_stays_a_webkit_extension() {
+    plain_package_runs(Path::new(env!("CARGO_BIN_EXE_tarn")), Archive::Zip, true, false);
+}
+
+#[test]
+#[ignore = "opens windows and needs a signed bundle (TARN_CHROMIUM_BUNDLE)"]
+fn a_plain_zip_runs_in_chromium_tabs() {
+    let Some(bundle) = std::env::var_os("TARN_CHROMIUM_BUNDLE").map(PathBuf::from) else {
+        eprintln!("a_plain_zip_runs_in_chromium_tabs: skipped (set TARN_CHROMIUM_BUNDLE)");
+        return;
+    };
+    plain_package_runs(&bundle.join("Contents/MacOS/tarn"), Archive::Zip, false, true);
+}
+
+/// The opted-in package of the app tests without the `tarn` key still loads on Tarn's runtime.
+#[test]
+fn the_same_package_without_the_tarn_key_loads_on_tarns_runtime() {
     let package = tempfile::tempdir().unwrap();
     for (name, text) in FILES {
         let text = if *name == "manifest.json" { text.replace(r#""browser_specific_settings": {"tarn": {"runtime": 1}},"#, "") } else { (*text).to_owned() };
         std::fs::write(package.path().join(name), text).unwrap();
     }
-    assert!(!browser_core::tarn_ext::uses_tarn_runtime(package.path(), true));
-    assert!(browser_core::tarn_ext::uses_tarn_runtime(package.path(), false));
+    assert!(!browser_core::tarn_ext::uses_tarn_runtime(package.path(), true, false));
+    assert!(browser_core::tarn_ext::uses_tarn_runtime(package.path(), true, true) && browser_core::tarn_ext::uses_tarn_runtime(package.path(), false, false));
     let loaded = browser_core::tarn_ext::load(package.path(), None, INSTALL_ID, "seed", &["en".to_owned()]);
     assert!(loaded.is_ok_and(|p| p.manifest.alarms && p.manifest.storage));
 }

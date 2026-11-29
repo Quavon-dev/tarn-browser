@@ -140,7 +140,7 @@ pub fn load_rows(
         .filter(|r| r.enabled)
         .filter_map(|row| {
             let dir = dir(&row);
-            super::uses_tarn_runtime(&dir, classic_available).then(|| {
+            super::uses_tarn_runtime(&dir, classic_available, row.tarn_runtime).then(|| {
                 let loaded = super::load(&dir, Some(&row.sha256), &row.install_id, seed, locales);
                 (row, loaded)
             })

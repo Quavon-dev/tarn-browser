@@ -75,19 +75,40 @@ fn loads_only_the_tree_it_recorded() {
     assert!(p.scripts.bootstrap.contains(&format!("\"id\":\"{}\"", p.origin_id)) && p.scripts.bootstrap.contains("\"page\":false"));
     assert!(p.bootstrap(true).contains("\"page\":true"));
     assert_eq!(p.background_url().unwrap().as_str(), format!("tarn-extension://{}/_tarn/background.html", p.origin_id));
-    assert!(uses_tarn_runtime(dir.path(), true) && uses_tarn_runtime(dir.path(), false));
+    assert!(uses_tarn_runtime(dir.path(), true, false) && uses_tarn_runtime(dir.path(), false, false));
 }
 
 #[test]
-fn macos_keeps_classic_packages_on_webkit() {
+fn macos_keeps_classic_installs_on_webkit() {
     let dir = tempfile::tempdir().unwrap();
     let write = |manifest: &str| std::fs::write(dir.path().join("manifest.json"), manifest).unwrap();
     write(r#"{"manifest_version":3,"name":"C","version":"1"}"#);
-    assert!(!uses_tarn_runtime(dir.path(), true) && uses_tarn_runtime(dir.path(), false));
+    assert!(!uses_tarn_runtime(dir.path(), true, false) && uses_tarn_runtime(dir.path(), true, true) && uses_tarn_runtime(dir.path(), false, false));
     write(r#"{"manifest_version":3,"name":"T","version":"1","browser_specific_settings":{"tarn":{"runtime":1}}}"#);
-    assert!(uses_tarn_runtime(dir.path(), true) && uses_tarn_runtime(dir.path(), false));
+    assert!(uses_tarn_runtime(dir.path(), true, false) && uses_tarn_runtime(dir.path(), false, false));
     write(r#"{"manifest_version":2,"name":"Old","version":"1"}"#);
-    assert!(!uses_tarn_runtime(dir.path(), true) && !uses_tarn_runtime(dir.path(), false));
+    assert!(!uses_tarn_runtime(dir.path(), true, true) && !uses_tarn_runtime(dir.path(), false, true));
+}
+
+#[test]
+fn a_new_plain_package_runs_on_tarns_runtime_when_it_fits_and_its_updates_stay_put() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |manifest: &str| std::fs::write(dir.path().join("manifest.json"), manifest).unwrap();
+    let place = |previous: Option<&InstalledExtension>, classic: bool| place(dir.path(), previous, classic, ID, "SEED", &[]).map(|p| p.is_some());
+    let installed = |tarn_runtime: bool| InstalledExtension { path: "/gone".into(), tarn_runtime, ..row("file", false) };
+    write(r#"{"manifest_version":3,"name":"C","version":"1","permissions":["storage"]}"#);
+    assert_eq!(place(None, true), Ok(true), "fits the subset: Tarn's runtime, so it also runs in Chromium tabs");
+    assert_eq!(place(Some(&installed(true)), true), Ok(true));
+    assert_eq!(place(Some(&installed(false)), true), Ok(false), "an install already on WebKit keeps WebKit and its storage");
+    assert_eq!(place(Some(&installed(false)), false), Ok(true));
+    write(r#"{"manifest_version":3,"name":"C","version":"2","permissions":["scripting"]}"#);
+    assert_eq!(place(None, true), Ok(false), "needs more than the subset: WebKit's own extensions");
+    assert_eq!(place(Some(&installed(false)), true), Ok(false));
+    let refused = place(Some(&installed(true)), true).unwrap_err();
+    assert!(refused.contains("scripting") && refused.contains("installed version stays"), "{refused}");
+    assert!(place(None, false).unwrap_err().contains("scripting"));
+    write(r#"{"manifest_version":3,"name":"T","version":"1","permissions":["scripting"],"browser_specific_settings":{"tarn":{"runtime":1}}}"#);
+    assert!(place(None, true).unwrap_err().contains("scripting"), "a package that asks for Tarn's runtime never falls back");
 }
 
 #[test]

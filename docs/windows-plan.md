@@ -395,7 +395,7 @@ If item 1 fails, the fallback is a sidebar in its own WebView2 with the stricter
 - **Chromium's extension system (M8), a gap; Tarn's runtime runs the supported subset.** Every
   Manifest V3 package that stays within the subset (`tarn_ext::manifest`), with or without
   `browser_specific_settings.tarn.runtime`, runs on Windows as on macOS (macOS sends a plain package
-  to WebKit's own extensions instead, `tarn_ext::uses_tarn_runtime`); one that asks for more is
+  that asks for more to WebKit's own extensions instead, `tarn_ext::place`); one that asks for more is
   refused when added, with the key named. It works through: content scripts in an
   isolated world per install through new-document scripts and a binding of that world only (cross-site
   frames attached as targets of their own), rules

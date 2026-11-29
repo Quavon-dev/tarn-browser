@@ -69,6 +69,7 @@ fn setup() -> Setup {
         owner_id: 0,
         asset: String::new(),
         release_tag: String::new(),
+        tarn_runtime: true,
     };
     shell.core.disk.put_extension(&row).unwrap();
     shell.load_extensions(profile);
