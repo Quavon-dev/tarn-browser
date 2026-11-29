@@ -591,18 +591,21 @@ fn run(core: &Rc<AppCore>, effects: Effects, cx: &mut App) {
     }
 }
 
-/// Runs `f` in the first window whose current space shows the persistent tab `tab`; a private
-/// space never does.
+/// Runs `f` in the window that holds the persistent tab `tab`'s live view, else in the first one
+/// whose current space shows it; a private space never does.
 fn in_tab_window(cx: &mut App, tab: u64, f: impl FnOnce(&mut Browser, TabKey, &mut gpui::Window, &mut gpui::Context<Browser>)) {
     let key = TabKey { private: false, id: tab as Id };
     let mut f = Some(f);
-    crate::shared::each(cx, |b, window, cx| {
-        if b.model.tab(key).is_some()
-            && let Some(f) = f.take()
-        {
-            f(b, key, window, cx);
-        }
-    });
+    for live in [true, false] {
+        crate::shared::each(cx, |b, window, cx| {
+            if b.model.tab(key).is_some()
+                && (!live || b.views.contains_key(&key))
+                && let Some(f) = f.take()
+            {
+                f(b, key, window, cx);
+            }
+        });
+    }
 }
 
 fn any_host(cx: &mut App) -> Option<Host> {
