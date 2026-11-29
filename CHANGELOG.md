@@ -98,6 +98,7 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
+- On macOS the first page after starting Tarn appears sooner: the built-in protections (local-network block, HTTPS upgrade) are prepared as Tarn starts and reused from the last run while they are unchanged, instead of being compiled again for every profile.
 - On macOS, Tarn gives memory it no longer needs back to the system at once: just after it starts
   with one page open in WebKit it uses about 190 MB instead of about 770 MB.
 - With Chromium on macOS and Windows, Chromium no longer checks the time with Google or asks Google

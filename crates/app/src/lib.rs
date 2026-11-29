@@ -703,6 +703,7 @@ pub fn run() {
     record_panics(browser::data_dir());
     #[cfg(feature = "chromium")]
     engine::chromium::register_early_malloc_zone();
+    engine::prepare_builtin_rules();
     engine::menu::disable_saved_application_state();
     // macOS hands links from other apps to the default browser as an event, also at a cold launch.
     let (urls, mut opened) = futures::channel::mpsc::unbounded();

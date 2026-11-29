@@ -94,9 +94,9 @@ mod view_windows;
 #[cfg(windows)]
 pub use chromium::runtime::set_swipe_navigation;
 #[cfg(target_os = "macos")]
-pub use data_store::{DataStore, FilterLists, builtin_rules_failed};
+pub use data_store::{DataStore, FilterLists, builtin_rules_failed, prepare_builtin_rules};
 #[cfg(windows)]
-pub use data_store_windows::{DataStore, FilterLists, builtin_rules_failed};
+pub use data_store_windows::{DataStore, FilterLists, builtin_rules_failed, prepare_builtin_rules};
 pub use events::{Event, Protection};
 #[cfg(windows)]
 pub use host_windows::{

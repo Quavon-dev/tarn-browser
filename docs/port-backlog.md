@@ -21,6 +21,22 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### Built-in rules prepared at start and reused across runs (2026-11-29)
+
+What it does: the first page after a start appears sooner, because the built-in rule list
+(local-network block, HTTPS upgrade) is prepared as the app starts and a list compiled in an earlier
+run is reused while its rules are unchanged, instead of being compiled for every launch.
+Shared API: `shield::rules::builtin_id` (the store identifier, with a hash of the rules).
+Reference: `crates/engine/src/data_store.rs` (`prepare_builtin_rules`, `start_builtin_list`),
+called from `main` in `crates/app/src/lib.rs`.
+
+- [x] Windows — Chromium compiles no built-in list
+- [ ] Linux — `linux/src/webview/filters.rs` already shares one list per process (`BUILTIN`), but
+  compiles `tarn-builtin-<level>` with `save_future` at each start; look it up with `load_future`
+  under `builtin_id` first
+- [ ] iOS — `mobile/ios/src/component.rs` and `mobile/ios/src/extpage.rs` compile `tarn.builtin.<level>`
+  each time; look it up under `builtin_id` first and start it at launch
+- [x] Android — its rules are parsed in memory (`mobile/android/rust/src/policy.rs`), nothing is compiled
 ### Hung-page pings only while the computer is in use (2026-11-29)
 
 What it does: the shell sends its every-two-seconds ping to the shown page only while the user used

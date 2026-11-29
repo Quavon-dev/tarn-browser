@@ -467,6 +467,9 @@ pub fn builtin_rules_failed() -> bool {
     false
 }
 
+/// Chromium's built-in rules need no compiling.
+pub fn prepare_builtin_rules() {}
+
 #[cfg(test)]
 mod tests {
     #[test]
