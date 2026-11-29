@@ -556,6 +556,21 @@ fn start(root: &Path) -> bool {
     true
 }
 
+wrap_completion_callback! {
+    struct Ignored;
+
+    impl CompletionCallback {
+        fn on_complete(&self) {}
+    }
+}
+
+/// A completion callback for calls whose end Tarn does not wait for. CEF's `clear_http_cache`,
+/// `clear_http_auth_credentials` and `close_all_connections` bind their callback into the network
+/// service's reply without a null check, so `None` crashes the browser process once it arrives.
+pub(crate) fn ignored() -> CompletionCallback {
+    Ignored::new()
+}
+
 /// Runs `job` from the main queue, outside CEF's message loop: a browser created inside a CEF
 /// task or context callback never starts navigating (and one created from a context callback
 /// crashed in `add_child_view`).

@@ -145,6 +145,11 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- On Windows, Tarn no longer crashes seconds after it opens a web page, such as the tabs it
+  restores at launch: Chromium's answer when Tarn closes its connections, which it does whenever
+  Shield's filter lists load or change, no longer reaches a missing callback.
+- On Windows, quitting Tarn no longer ends in a crash report when the system's text input service
+  closes its windows after Tarn's own state is gone.
 - On macOS, Windows, Linux, iPhone and iPad the network rules of an extension on Tarn's runtime also
   apply to the first pages a profile opens after Tarn starts: those pages wait for the rules, at
   most five seconds, instead of loading without them.

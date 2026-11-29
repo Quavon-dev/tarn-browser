@@ -317,14 +317,14 @@ impl DataStore {
     }
 
     pub fn clear_cache(&self) {
-        with_live(&self.key, |context| context.clear_http_cache(None));
+        with_live(&self.key, |context| context.clear_http_cache(Some(&mut runtime::ignored())));
     }
 
     /// Forgets the certificates Chromium was told to continue past, so a removed exception asks again.
     pub fn clear_cert_decisions(&self) {
         with_live(&self.key, |context| {
             context.clear_certificate_exceptions(None);
-            context.close_all_connections(None);
+            context.close_all_connections(Some(&mut runtime::ignored()));
             crate::chromium::view::forget_continued(&self.key);
         });
     }
@@ -340,7 +340,7 @@ impl DataStore {
             if let Some(cookies) = context.cookie_manager(None) {
                 cookies.visit_all_cookies(Some(&mut SiteCookies::new(host, counted)));
             }
-            context.clear_http_cache(None);
+            context.clear_http_cache(Some(&mut runtime::ignored()));
         });
         // shortcut: the visit has no completion callback, so the count is read once it has had
         // time to run; upgrade when the shell needs an exact number.
@@ -391,10 +391,10 @@ fn empty(context: RequestContext) {
     if let Some(cookies) = context.cookie_manager(None) {
         cookies.delete_cookies(None, None, None);
     }
-    context.clear_http_cache(None);
-    context.clear_http_auth_credentials(None);
+    context.clear_http_cache(Some(&mut runtime::ignored()));
+    context.clear_http_auth_credentials(Some(&mut runtime::ignored()));
     context.clear_certificate_exceptions(None);
-    context.close_all_connections(None);
+    context.close_all_connections(Some(&mut runtime::ignored()));
 }
 
 /// Reports an import once Chromium has released every write's callback; an unanswered write

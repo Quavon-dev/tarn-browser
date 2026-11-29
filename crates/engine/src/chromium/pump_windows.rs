@@ -77,8 +77,10 @@ fn run_watches(msg: &MSG) -> bool {
     }
     // SAFETY: a plain query; a destroyed window gives null.
     let root = unsafe { GetAncestor(msg.hwnd, GA_ROOT) };
-    let watches: Vec<(usize, HWND, Rc<Watch>)> = WATCHES.with_borrow(|w| {
-        w.iter()
+    // Like `INACTIVE`, `WATCHES` may be gone while the thread exits; a panic in a hook aborts.
+    let Ok(watches) = WATCHES.try_with(|w| {
+        w.borrow()
+            .iter()
             .filter(|(_, host, watch)| match &**watch {
                 Watch::Moved(_) => matches!(msg.message, WM_MOUSEMOVE | WM_NCMOUSEMOVE),
                 Watch::Buttons(_) => *host == root && matches!(msg.message, WM_XBUTTONDOWN | WM_XBUTTONUP),
@@ -87,8 +89,10 @@ fn run_watches(msg: &MSG) -> bool {
                 Watch::Down(_) => *host == root && matches!(msg.message, WM_LBUTTONDOWN | WM_NCLBUTTONDOWN),
             })
             .cloned()
-            .collect()
-    });
+            .collect::<Vec<(usize, HWND, Rc<Watch>)>>()
+    }) else {
+        return false;
+    };
     if watches.is_empty() {
         return false;
     }
@@ -213,20 +217,23 @@ pub fn open_next_window_inactive(inactive: bool) {
 
 /// GPUI shows each pop-up window activated, which deactivates the browser window and closes what
 /// it had open; as on macOS, a pop-up opened without focus becomes active only when it is clicked.
+/// The text service destroys its windows after the thread's locals are gone at exit, so the hook
+/// reaches `INACTIVE` with `try_with`: a panic here aborts the process.
 unsafe extern "system" fn keep_popups_inactive(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     let key = wparam;
+    let kept_inactive = || INACTIVE.try_with(|set| set.borrow().contains(&key)) == Ok(true);
     match code as u32 {
         // SAFETY: for HCBT_CREATEWND, `lparam` is the CBT_CREATEWNDW whose `lpcs` describes the window.
         HCBT_CREATEWND if is_gpui(wparam as HWND) && unsafe { (*(*(lparam as *const CBT_CREATEWNDW)).lpcs).dwExStyle } & WS_EX_TOOLWINDOW != 0 => {
             if INACTIVE_NEXT.take() {
-                INACTIVE.with_borrow_mut(|set| set.insert(key));
+                let _ = INACTIVE.try_with(|set| set.borrow_mut().insert(key));
             }
         }
         HCBT_DESTROYWND => {
-            INACTIVE.with_borrow_mut(|set| set.remove(&key));
+            let _ = INACTIVE.try_with(|set| set.borrow_mut().remove(&key));
         }
         // SAFETY: for HCBT_ACTIVATE, `lparam` is the window's CBTACTIVATESTRUCT.
-        HCBT_ACTIVATE if unsafe { (*(lparam as *const CBTACTIVATESTRUCT)).fMouse } == 0 && INACTIVE.with_borrow(|set| set.contains(&key)) => return 1,
+        HCBT_ACTIVATE if unsafe { (*(lparam as *const CBTACTIVATESTRUCT)).fMouse } == 0 && kept_inactive() => return 1,
         _ => {}
     }
     // SAFETY: passes the hook on unchanged.
