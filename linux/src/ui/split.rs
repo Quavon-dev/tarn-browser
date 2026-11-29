@@ -248,9 +248,15 @@ fn card(ui: Ui, pane: Pane, (x, y, w, h): Rect) -> View {
         .ml(move || px(-BUTTONS_GAP * (1. - shown())))
         .opacity(shown)
         .transition_opacity()
-        // Out of the Tab order while hidden, so the keyboard never lands on a button it cannot see.
-        .child(icon_button(icons::ARROW_UP_RIGHT, "Remove from Split View", move || act(ui, |b| b.leave_split(key))).focusable(move || hovered.get()))
-        .child(icon_button(icons::CLOSE, "Close Tab", move || act(ui, |b| b.close_tab(key))).focusable(move || hovered.get()));
+        // Disabled while hidden, which keeps them out of the Tab order; they keep their look as they fade.
+        .child(
+            icon_button(icons::ARROW_UP_RIGHT, "Remove from Split View", move || act(ui, |b| b.leave_split(key)))
+                .disabled(move || !hovered.get())
+                .disabled_style(|s| s.opacity(1.)),
+        )
+        .child(
+            icon_button(icons::CLOSE, "Close Tab", move || act(ui, |b| b.close_tab(key))).disabled(move || !hovered.get()).disabled_style(|s| s.opacity(1.)),
+        );
     let hover = move |on: bool| {
         if !tarn_nsh_shared::motion::reduced() {
             slot.animate_layout(LayoutTransition::new(LayoutCurve::EaseOut, tarn_nsh_shared::motion::FADE.as_secs_f32() * 1000.));
