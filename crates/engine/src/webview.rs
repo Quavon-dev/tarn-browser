@@ -273,7 +273,7 @@ impl WebView {
                 _delegate: delegate,
                 tab,
                 builtin: data.builtin(level),
-                extension_rules: data.extension_rules_gate(),
+                extension_rules: if level == ShieldLevel::Lockdown { LoadGate::ready() } else { data.extension_rules_gate() },
                 queued: Rc::default(),
             }
         }

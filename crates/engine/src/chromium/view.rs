@@ -2092,7 +2092,8 @@ impl WebView {
     #[cfg(windows)]
     pub(crate) fn for_store(host: &Host, data: &crate::DataStore, lockdown: bool, filtered: bool, inspectable: bool, sink: Rc<dyn Fn(Event)>) -> Self {
         let (key, shield, cache) = (data.context_key().to_owned(), data.shield_key().to_owned(), data.cache_dir());
-        let inner = Self::inner(host, shield.clone(), key.clone(), None, data.extension_rules_gate(), sink);
+        let extension_rules = if lockdown { crate::load_gate::LoadGate::ready() } else { data.extension_rules_gate() };
+        let inner = Self::inner(host, shield.clone(), key.clone(), None, extension_rules, sink);
         inner.tab.inspectable.set(inspectable);
         inner.tab.lockdown_view.set(lockdown);
         inner.tab.filtered.set(filtered);
