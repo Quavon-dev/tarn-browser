@@ -128,17 +128,26 @@ pub fn unpack(bytes: &[u8], dest: &Path, wrapped: bool) -> Result<()> {
 fn read_plain_file(path: &Path, before: &fs::Metadata, limit: u64, root: &Path) -> Result<Vec<u8>> {
     let mut options = OpenOptions::new();
     options.read(true);
-    #[cfg(target_os = "macos")]
-    OpenOptionsExt::custom_flags(&mut options, 0x2000_0000);
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    OpenOptionsExt::custom_flags(&mut options, 0x2000_0000 | 0x4);
+    #[cfg(all(any(target_os = "linux", target_os = "android"), target_arch = "x86_64"))]
+    OpenOptionsExt::custom_flags(&mut options, 0o400_000 | 0o4000);
+    #[cfg(all(any(target_os = "linux", target_os = "android"), any(target_arch = "aarch64", target_arch = "arm")))]
+    OpenOptionsExt::custom_flags(&mut options, 0o100_000 | 0o4000);
     #[cfg(windows)]
     std::os::windows::fs::OpenOptionsExt::custom_flags(&mut options, 0x0020_0000);
     let file = options.open(path).map_err(|e| e.to_string())?;
     let held = file.metadata().map_err(|e| e.to_string())?;
     #[cfg(unix)]
-    let same = {
+    let (same, linked) = {
         use std::os::unix::fs::MetadataExt;
-        (held.dev(), held.ino()) == (before.dev(), before.ino())
+        ((held.dev(), held.ino()) == (before.dev(), before.ino()), held.nlink() > 1)
     };
+    #[cfg(windows)]
+    let linked = false;
+    if linked {
+        return refuse("a file in the folder is a hard link; copy the folder and choose the copy");
+    }
     #[cfg(windows)]
     let same = {
         let _ = before;
@@ -464,6 +473,26 @@ mod tests {
         fs::write(folder.path().join("manifest.json"), MANIFEST.1).unwrap();
         std::os::unix::fs::symlink("/etc/passwd", folder.path().join("link")).unwrap();
         assert_eq!(zip_folder(folder.path()).unwrap_err(), "the folder has a link or another kind of file");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_in_the_folder_is_refused_without_blocking() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(folder.path()).unwrap();
+        assert!(std::process::Command::new("mkfifo").arg(root.join("pipe")).status().unwrap().success());
+        let meta = fs::symlink_metadata(root.join("pipe")).unwrap();
+        assert!(read_plain_file(&root.join("pipe"), &meta, 10, &root).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_with_a_hard_linked_file_is_refused() {
+        let (folder, outside) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        fs::write(folder.path().join("manifest.json"), MANIFEST.1).unwrap();
+        fs::write(outside.path().join("secret"), b"x").unwrap();
+        fs::hard_link(outside.path().join("secret"), folder.path().join("data.js")).unwrap();
+        assert_eq!(zip_folder(folder.path()).unwrap_err(), "a file in the folder is a hard link; copy the folder and choose the copy");
     }
 
     #[cfg(unix)]

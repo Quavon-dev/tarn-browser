@@ -19,7 +19,8 @@ All notable changes to Tarn are documented in this file. The format is based on
   APIs (messages, storage, tabs, ports, alarms, `declarativeNetRequest`, popups), still asking per
   site. Settings › Extensions has an Options button for each (also in the command bar, with Install
   Extension…), and Choose File… takes an
-  extension folder (on Windows, Choose Folder…) as well as a .zip or .crx file. In a Chromium tab the
+  extension folder (on Windows, Choose Folder…) as well as a .zip or .crx file; a folder holding a link or a
+  hard-linked file is refused. In a Chromium tab the
   toolbar says such an extension runs in WebKit tabs.
 - A space can take a colour of its own: the space card's Custom swatch takes a hex value such as `#3a7bd5` on macOS and Windows; every client shows it.
 - The toolbar can sit in the sidebar, and does by default: Back, Forward, Reload and the address
