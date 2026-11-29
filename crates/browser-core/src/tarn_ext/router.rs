@@ -121,6 +121,13 @@ pub struct Env<'a> {
     pub now: Instant,
 }
 
+impl<'a> Env<'a> {
+    /// The tabs an install may know of: none on a Lockdown host.
+    fn listed(&self) -> impl Iterator<Item = &'a TabInfo> + '_ {
+        self.tabs.iter().filter(|t| !t.url.as_ref().is_some_and(|u| (self.locked)(u)))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
     Frame {
@@ -990,7 +997,7 @@ impl Router {
     }
 
     fn tab(&self, install_id: &str, id: &Value, env: &Env) -> Result<Value, String> {
-        let tab = id.as_u64().and_then(|id| env.tabs.iter().find(|t| t.id == id));
+        let tab = id.as_u64().and_then(|id| env.listed().find(|t| t.id == id));
         tab.map(|t| self.tab_json(install_id, t, env)).ok_or_else(|| format!("No tab with id: {id}."))
     }
 
@@ -1090,8 +1097,7 @@ impl Router {
         let index = info.get("index").and_then(Value::as_u64);
         let window = info.get("windowId").and_then(Value::as_i64);
         let tabs = env
-            .tabs
-            .iter()
+            .listed()
             .filter(|t| flag("active").is_none_or(|a| a == t.active))
             .filter(|t| flag("highlighted").is_none_or(|a| a == t.active))
             .filter(|t| flag("pinned").is_none_or(|p| p == t.pinned))
@@ -1287,7 +1293,7 @@ impl Router {
     fn action_tab(details: &Value, env: &Env) -> Result<Option<TabId>, String> {
         match details.get("tabId") {
             None | Some(Value::Null) => Ok(None),
-            Some(t) => Ok(Some(t.as_u64().filter(|t| env.tabs.iter().any(|i| i.id == *t)).ok_or("action: no tab with this \"tabId\".")?)),
+            Some(t) => Ok(Some(t.as_u64().filter(|t| env.listed().any(|i| i.id == *t)).ok_or("action: no tab with this \"tabId\".")?)),
         }
     }
 

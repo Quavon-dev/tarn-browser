@@ -1209,11 +1209,25 @@ fn an_active_tab_grant_follows_neither_a_lockdown_host_nor_another_site() {
         posts(&w.router.handle(&sender, &json!({"id": 1, "call": "tabs.get", "args": [2]}).to_string(), &env))[0].1["result"].clone()
     };
     assert_eq!(get(&mut w, false)["url"], "https://bank.test/");
-    assert!(get(&mut w, true).get("url").is_none(), "a host at Lockdown is not shown");
+    assert!(get(&mut w, true).is_null(), "a tab on a host at Lockdown is not listed");
     w.tabs[1].url = Some(url("https://bank.test/login"));
     assert!(get(&mut w, false).get("url").is_some(), "the same host");
     w.tabs[1].url = Some(url("https://other.test/"));
     assert!(get(&mut w, false).get("url").is_none(), "another host, before the shell reported the navigation");
+}
+
+#[test]
+fn tabs_on_a_lockdown_host_are_not_listed() {
+    let mut w = world(json!({"permissions": ["storage", "declarativeNetRequest"]}));
+    let tabs = w.tabs.clone();
+    let env = Env { locked: &|u| u.host_str() == Some("bank.test"), tabs: &tabs, access: &granted, store: None, now: Instant::now() };
+    let sender = Sender { install_id: ID.into(), from: BACKGROUND, origin: None };
+    let mut call = |call: &str, args: Value| posts(&w.router.handle(&sender, &json!({"id": 1, "call": call, "args": args}).to_string(), &env))[0].1.clone();
+    let ids: Vec<Value> = call("tabs.query", json!([{}]))["result"].as_array().unwrap().iter().map(|t| t["id"].clone()).collect();
+    assert_eq!(ids, [json!(1)]);
+    assert_eq!(call("tabs.get", json!([2]))["error"], "No tab with id: 2.");
+    assert!(call("tabs.get", json!([1]))["result"].is_object());
+    assert_eq!(call("action.getTitle", json!([{"tabId": 2}]))["error"], "action: no tab with this \"tabId\".");
 }
 
 #[test]
