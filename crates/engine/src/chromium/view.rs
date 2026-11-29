@@ -3286,7 +3286,7 @@ mod tests {
     #[test]
     fn page_scripts_skip_lockdown_and_paused_views() {
         let host = crate::Host { hwnd: std::ptr::null_mut() };
-        let inner = super::WebView::inner(&host, "s:ps".into(), "e:ps".into(), None, std::rc::Rc::new(|_| {}));
+        let inner = super::WebView::inner(&host, "s:ps".into(), "e:ps".into(), None, crate::load_gate::LoadGate::ready(), std::rc::Rc::new(|_| {}));
         let tab = &inner.tab;
         crate::data_store_windows::set_page_script_for_test("s:ps", Some("yt"));
         tab.filtered.set(true);
@@ -3302,7 +3302,7 @@ mod tests {
     #[test]
     fn late_page_script_replies_never_leave_two_registered() {
         let host = crate::Host { hwnd: std::ptr::null_mut() };
-        let inner = super::WebView::inner(&host, "s:t".into(), "e:t".into(), None, std::rc::Rc::new(|_| {}));
+        let inner = super::WebView::inner(&host, "s:t".into(), "e:t".into(), None, crate::load_gate::LoadGate::ready(), std::rc::Rc::new(|_| {}));
         let tab = &inner.tab;
         tab.page_hash.set(2);
         super::keep_page_script(tab, 1, Some("a".into()));
