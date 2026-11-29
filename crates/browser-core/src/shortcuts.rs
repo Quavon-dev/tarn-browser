@@ -411,7 +411,7 @@ pub fn ctrl_tab(k: &impl Keystrokes, disk: &store::Store) -> CtrlTab {
 }
 
 /// Swaps the tab-switching keys to `mode`. Picking the mode already in use keeps custom keys, a
-/// swap that would take keys another action uses is refused, and a failed write puts back all four.
+/// swap that would take keys another action uses is refused, and the four keys are saved together.
 pub fn set_ctrl_tab(k: &impl Keystrokes, disk: &store::Store, mode: CtrlTab) -> Result<(), String> {
     let map = keymap(k, &stored(disk));
     let swapped: Vec<&str> = CTRL_TAB_PAIRS.iter().flat_map(|(a, b)| [label(*a), label(*b)]).collect();
@@ -425,30 +425,19 @@ pub fn set_ctrl_tab(k: &impl Keystrokes, disk: &store::Store, mode: CtrlTab) -> 
     if ctrl_tab(k, disk) == mode {
         return Ok(());
     }
-    let actions: Vec<Action> = CTRL_TAB_PAIRS.iter().flat_map(|(a, b)| [*a, *b]).collect();
-    let before =
-        actions.iter().map(|a| disk.setting(&a.setting_key())).collect::<Result<Vec<_>, _>>().map_err(|e| format!("The shortcuts could not be read ({e})."))?;
-    let write = |action: Action, keys: Option<&str>| match keys {
-        Some(keys) if keys != default(k, action) => disk.set_setting(&action.setting_key(), keys),
-        _ => disk.delete_setting(&action.setting_key()),
-    };
-    let swap = || -> Result<(), store::Error> {
+    disk.batch(|disk| {
         for (recent, step) in CTRL_TAB_PAIRS {
             let (recent_keys, step_keys) = match mode {
                 CtrlTab::Recent => (default(k, recent), default(k, step)),
                 CtrlTab::Step => (default(k, step), default(k, recent)),
             };
-            write(recent, Some(&recent_keys))?;
-            write(step, Some(&step_keys))?;
+            for (action, keys) in [(recent, recent_keys), (step, step_keys)] {
+                if keys == default(k, action) { disk.delete_setting(&action.setting_key()) } else { disk.set_setting(&action.setting_key(), &keys) }?;
+            }
         }
         Ok(())
-    };
-    swap().map_err(|e| {
-        for (action, keys) in actions.iter().zip(&before) {
-            write(*action, keys.as_deref()).ok();
-        }
-        format!("The shortcut could not be saved ({e}).")
     })
+    .map_err(|e| format!("The shortcut could not be saved ({e})."))
 }
 
 #[cfg(test)]

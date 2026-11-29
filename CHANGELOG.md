@@ -19,7 +19,7 @@ All notable changes to Tarn are documented in this file. The format is based on
   Glass or Classic, how much frame the page has, the search engine, the Shield level and which
   apps to pin. Pinned apps stay asleep until opened; setup sends nothing. Browser, search engine
   and app tiles show the app installed on this device, the site icon Tarn already has, or the
-  brand's logo (from Simple Icons, CC0). Lockdown asks before it applies. The last step sums up
+  brand's logo (from Simple Icons; the marks belong to their owners). Lockdown asks before it applies. The last step sums up
   what was set. Back, Skip (which leaves a step as it was) and Close Setup on every step; Set Up
   Tarn Again in Settings and the command bar. On macOS, Windows, Linux, iOS and Android; phones
   leave out tabs and frame, touch clients ⌃Tab, the address field, archiving and import.

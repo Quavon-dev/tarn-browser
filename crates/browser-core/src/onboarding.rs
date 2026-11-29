@@ -23,11 +23,8 @@ pub fn needed(store: &Store) -> bool {
 const INTRO: &str = "onboarding_intro";
 const INTRO_DUE: &str = "due";
 
-/// Marks a new install: setup is pending and the first-launch intro is still to play.
-pub fn begin_fresh(store: &Store) -> Result<(), String> {
-    store.set_setting(INTRO, INTRO_DUE).map_err(|e| e.to_string())?;
-    begin(store)
-}
+/// The settings that mark a new install: setup is pending and the first-launch intro still to play.
+pub const FRESH: [(&str, &str); 2] = [(SETTING, PENDING), (INTRO, INTRO_DUE)];
 
 /// Whether the first-launch intro is still to play; true once, and only for a new install.
 pub fn take_intro(store: &Store) -> bool {
@@ -440,7 +437,7 @@ impl Choices {
             start_page: crate::prefs::NEW_TAB_START_PAGE.on(t.store),
             archive: crate::closed::archive_after_index(t.store),
             habits: HABITS.each_ref().map(|h| h.switch.on(t.store)),
-            tint: None,
+            tint: theme_library::your_colours(t.store).filter(|_| theme_library::your_colours_active(t.store)),
             glass: theme_library::glass_on(t.store),
             ctrl_tab: ctrl_tab(t.keys, t.store),
             margin: crate::frame::margin(t.store),
@@ -664,8 +661,7 @@ pub struct Flow {
 impl Flow {
     /// `found` lists the browser profiles import could read; empty where import is not offered.
     pub fn new<K: Keystrokes>(t: &Target<K>, client: Client, found: Vec<import::Source>, importable: bool) -> Flow {
-        let mut choices = Choices::current(t);
-        choices.tint = theme_library::your_colours(t.store).filter(|_| theme_library::your_colours_active(t.store));
+        let choices = Choices::current(t);
         let picker = std::array::from_fn(|ix| choices.tint.as_ref().and_then(|t| t.colours.get(ix)).map_or((200., 0.5), |c| hue_shade(*c)));
         Flow {
             client,
@@ -820,7 +816,8 @@ impl Flow {
     /// After a write failed, shows what the store holds, so picking the same choice tries again.
     fn reload<K: Keystrokes>(&mut self, t: &Target<K>) {
         let kept = self.choices.clone();
-        self.choices = Choices { pace: kept.pace, source: kept.source, tint: kept.tint, apps: kept.apps, ..Choices::current(t) };
+        self.choices = Choices { pace: kept.pace, source: kept.source, apps: kept.apps, ..Choices::current(t) };
+        self.sync_picker();
     }
 
     fn moved(&mut self, at: usize) {
@@ -1030,7 +1027,7 @@ mod tests {
         begin(&store).unwrap();
         assert!(needed(&store), "Set Up Tarn Again");
         assert!(!take_intro(&store), "setting up again never replays the first-launch intro");
-        begin_fresh(&store).unwrap();
+        FRESH.iter().for_each(|(key, value)| store.set_setting(key, value).unwrap());
         assert!(take_intro(&store) && !take_intro(&store), "a new install plays it once");
     }
 

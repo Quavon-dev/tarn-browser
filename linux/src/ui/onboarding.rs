@@ -73,8 +73,9 @@ fn installed_icon(names: &[&str]) -> Option<String> {
     found.file()?.path()?.to_str().map(str::to_owned)
 }
 
-/// Opens setup in this window, shown at once on the start page; never in a private space.
-pub fn open(ui: Ui) {
+/// Opens setup in this window, shown at once on the start page; never in a private space. False
+/// when it could not open here.
+pub fn open(ui: Ui) -> bool {
     let pending = ui.setup.get_untracked();
     ui.setup.set(None);
     let found = std::env::home_dir().map(|home| browser_core::import::sources(&home)).unwrap_or_default();
@@ -83,7 +84,7 @@ pub fn open(ui: Ui) {
         Flow::new(t, Client::Desktop, found, browser_core::import::available())
     }) else {
         ui.setup.set(pending);
-        return;
+        return false;
     };
     let icons = Source::ALL.iter().map(|s| installed_icon(s.desktop_icons())).chain((0..APPS.len()).map(|ix| installed_icon(setup::app_icons(ix).1))).collect();
     ui.setup.set(Some(Setup { flow, error: None, intro: false, icons }));
@@ -91,12 +92,12 @@ pub fn open(ui: Ui) {
     if start && ui.panel.get_untracked() != Panel::Setup {
         show(ui, Panel::Setup);
     }
+    true
 }
 
 /// Set Up Tarn Again: setup shows now, whatever tab or panel is open.
 pub fn reopen(ui: Ui) {
-    open(ui);
-    if ui.setup.with_untracked(Option::is_some) && ui.panel.get_untracked() != Panel::Setup {
+    if open(ui) && ui.panel.get_untracked() != Panel::Setup {
         show(ui, Panel::Setup);
     }
 }

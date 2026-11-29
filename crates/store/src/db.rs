@@ -433,6 +433,18 @@ impl Store {
         self.profile(self.conn.last_insert_rowid())
     }
 
+    /// Creates the first profile with its first space and `settings`, all or nothing.
+    pub fn create_first_profile(&self, name: &str, data_store_uuid: &str, space: &str, settings: &[(&str, &str)]) -> Result<Profile> {
+        self.batch(|s| {
+            let profile = s.create_profile(name, data_store_uuid, false)?;
+            s.create_space(profile.id, space, "")?;
+            for (key, value) in settings {
+                s.set_setting(key, value)?;
+            }
+            Ok(profile)
+        })
+    }
+
     pub fn profile(&self, id: Id) -> Result<Profile> {
         Ok(self.conn.query_row(
             "SELECT id, name, data_store_uuid, shield_level, ai_enabled, is_private, is_dev, color FROM profiles WHERE id = ?1",
@@ -2741,6 +2753,18 @@ mod tests {
         store.seed_favicon(1, "seeded.test", b"seed").unwrap();
         assert!(store.favicons(1).unwrap().contains(&("new.test".into(), b"png".to_vec())), "a stored icon is kept");
         assert!(store.stale_favicons(1, before).unwrap().contains(&"seeded.test".to_owned()), "a seed is replaced on the first visit");
+    }
+
+    #[test]
+    fn the_first_profile_comes_with_its_space_and_settings_or_not_at_all() {
+        let store = Store::open_in_memory().unwrap();
+        let p = store.create_first_profile("P", "u1", "Home", &[("a", "1")]).unwrap();
+        assert_eq!(store.spaces(p.id).unwrap().len(), 1);
+        assert_eq!(store.setting("a").unwrap().as_deref(), Some("1"));
+        let store = Store::open_in_memory().unwrap();
+        store.conn.execute_batch("CREATE TRIGGER fail BEFORE INSERT ON settings WHEN NEW.key = 'fail' BEGIN SELECT RAISE(ABORT, 'x'); END;").unwrap();
+        assert!(store.create_first_profile("P", "u1", "Home", &[("ok", "1"), ("fail", "1")]).is_err());
+        assert!(store.profiles().unwrap().is_empty() && store.setting("ok").unwrap().is_none(), "a failed step leaves nothing behind");
     }
 
     #[test]

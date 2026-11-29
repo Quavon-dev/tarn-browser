@@ -690,7 +690,7 @@ pub fn App() -> impl IntoElement {
             })
         });
     });
-    effect(move || {
+    let sync_layout = move || {
         let size = window();
         let setting = ui.read_data(|s| s.layout);
         let mac = browser_core::layout::effective(setting, size.width.0, size.height.0) == browser_core::layout::Layout::Mac;
@@ -701,7 +701,10 @@ pub fn App() -> impl IntoElement {
             tarn_nsh_shared::controls::set_density(if mac { Density::Desktop } else { Density::Touch });
             ui.mac.set(mac);
         }
-    });
+    };
+    // Effects start after the component is built, so setup would otherwise open in the phone flow.
+    untracked(sync_layout);
+    effect(sync_layout);
     onboarding::watch(ui);
     effect(move || {
         let loose_first = ui.mac.get() && !ui.read_data(|s| s.tabs_on_top());
