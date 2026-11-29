@@ -206,6 +206,8 @@ pub enum Error {
     Unsupported,
     Database(String),
     Format(&'static str),
+    /// The profile stopped taking imported data before this part could be written.
+    Closed,
 }
 
 impl fmt::Display for Error {
@@ -224,6 +226,7 @@ impl fmt::Display for Error {
             Error::Unsupported => f.write_str("not readable on this system"),
             Error::Database(e) => write!(f, "database: {e}"),
             Error::Format(what) => write!(f, "unexpected format: {what}"),
+            Error::Closed => f.write_str("the profile closed before they were written"),
         }
     }
 }

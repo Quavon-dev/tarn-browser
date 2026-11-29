@@ -15,9 +15,9 @@ use windows_sys::Win32::UI::Shell::{
     SHGetKnownFolderPath, SHOpenFolderAndSelectItems, SetWindowSubclass, ShellExecuteW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GWLP_HWNDPARENT, GetClientRect, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId, HTTRANSPARENT, HWND_TOP, MB_ICONWARNING, MB_OK, MessageBoxW,
-    SPI_GETCLIENTAREAANIMATION, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, SystemParametersInfoW, WM_NCDESTROY,
-    WM_NCHITTEST, WM_SIZE,
+    GWLP_HWNDPARENT, GetClientRect, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId, HTTRANSPARENT, HWND_TOP, MA_NOACTIVATE, MB_ICONWARNING,
+    MB_OK, MessageBoxW, SPI_GETCLIENTAREAANIMATION, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, SystemParametersInfoW,
+    WM_MOUSEACTIVATE, WM_NCDESTROY, WM_NCHITTEST, WM_SIZE,
 };
 use windows_sys::core::BOOL;
 
@@ -91,6 +91,13 @@ impl Host {
     pub fn ignore_mouse(&self) {
         // SAFETY: a window of this thread; the subclass is removed when the window is destroyed.
         unsafe { SetWindowSubclass(self.hwnd, Some(see_through_window), 2, 0) };
+    }
+
+    /// Keeps this pop-up window from taking focus when clicked, so the window it belongs to keeps
+    /// the keyboard and stays active while the pop-up's rows take the click.
+    pub fn never_activate(&self) {
+        // SAFETY: a window of this thread; the subclass is removed when the window is destroyed.
+        unsafe { SetWindowSubclass(self.hwnd, Some(inactive_window), 3, 0) };
     }
 
     /// A pop-up that `follow`s its browser window goes behind other apps with it, so nothing
@@ -190,6 +197,19 @@ unsafe extern "system" fn see_through_window(hwnd: HWND, message: u32, wparam: W
     if message == WM_NCDESTROY {
         // SAFETY: removes the subclass this module installed.
         unsafe { RemoveWindowSubclass(hwnd, Some(see_through_window), 2) };
+    }
+    // SAFETY: hands the message to the window's own procedure.
+    unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
+}
+
+unsafe extern "system" fn inactive_window(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM, _id: usize, _data: usize) -> LRESULT {
+    match message {
+        WM_MOUSEACTIVATE => return MA_NOACTIVATE as LRESULT,
+        // SAFETY: removes the subclass this module installed.
+        WM_NCDESTROY => unsafe {
+            RemoveWindowSubclass(hwnd, Some(inactive_window), 3);
+        },
+        _ => {}
     }
     // SAFETY: hands the message to the window's own procedure.
     unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }

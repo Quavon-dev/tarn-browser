@@ -344,6 +344,7 @@ pub struct Browser {
     pub(crate) reload_spin: Option<(TabKey, Instant)>,
     /// The address field under the pointer, which then shows its Share and Bookmark buttons.
     pub(crate) address_hovered: Option<&'static str>,
+    pub(crate) pane_hovered: Option<TabKey>,
     /// The tab in the tab strip under the pointer, which shows its Close button.
     pub(crate) strip_hovered: Option<TabKey>,
     /// Whether the pointer has left the window since it last moved in it.
@@ -390,7 +391,8 @@ pub struct Browser {
     pub(crate) samples: crate::memory::Samples,
     pub(crate) new_tab_group: Option<Id>,
     pub(crate) launcher_from: Option<TabKey>,
-    pub(crate) menu_open: bool,
+    /// Menus open from this window; a second can open before the first has closed.
+    pub(crate) menu_open: usize,
     pub(crate) seen: HashMap<TabKey, Instant>,
     pub(crate) back_forward: engine::lifecycle::BackForwardTrim<TabKey>,
     /// Awake tabs whose page last said it was playing, and the background tabs marked heavy.
@@ -593,6 +595,7 @@ impl Browser {
             space_switched_at: None,
             reload_spin: None,
             address_hovered: None,
+            pane_hovered: None,
             strip_hovered: None,
             pointer_away: false,
             hang: Default::default(),
@@ -631,7 +634,7 @@ impl Browser {
             samples: Default::default(),
             new_tab_group: None,
             launcher_from: None,
-            menu_open: false,
+            menu_open: 0,
             seen: HashMap::new(),
             back_forward: Default::default(),
             playing: HashSet::new(),

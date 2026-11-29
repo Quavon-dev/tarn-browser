@@ -112,7 +112,7 @@ impl Browser {
     }
 
     fn peek_busy(&self, cx: &App) -> bool {
-        self.renaming.is_some() || self.library.is_some() || self.downloads_popover.is_open() || self.menu_open || cx.has_active_drag()
+        self.renaming.is_some() || self.library.is_some() || self.downloads_popover.is_open() || self.menu_open > 0 || cx.has_active_drag()
     }
 
     /// Opens or closes once the hover rules' wait is over; a busy sidebar stays open and is asked again later.
@@ -247,7 +247,7 @@ impl PeekWindow {
                 }
                 let main = browser.update(cx, |b, _| {
                     let keyboard_here =
-                        b.renaming.is_some() || b.menu_open || b.library.is_some() || b.downloads_popover.is_open() || b.space_popover.is_some();
+                        b.renaming.is_some() || b.menu_open > 0 || b.library.is_some() || b.downloads_popover.is_open() || b.space_popover.is_some();
                     b.peek.main.filter(|_| !keyboard_here)
                 });
                 if let Ok(Some(main)) = main {

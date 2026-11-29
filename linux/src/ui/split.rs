@@ -1,6 +1,7 @@
 use browser_core::split::{self, Divider, Rect, Share};
 use browser_core::tabs::TabKey;
 use nsh_core::prelude::*;
+use nsh_core::{LayoutCurve, LayoutTransition};
 
 use super::{Ui, act, read, site_tile, tab_menu};
 use crate::browser::Browser;
@@ -11,6 +12,9 @@ use crate::theme::Theme;
 
 const GAP: f32 = 8.;
 const HEADER: f32 = 30.;
+/// Remove from Split View and Close Tab, side by side, and the header's gap before them.
+const BUTTONS: f32 = 56.;
+const BUTTONS_GAP: f32 = 8.;
 /// The narrowest pane whose header names the host beside the title.
 const HOST_ROOM: f32 = 380.;
 
@@ -230,6 +234,30 @@ fn card(ui: Ui, pane: Pane, (x, y, w, h): Rect) -> View {
     let Pane { key, title, host, focused } = pane;
     let dropping = move || ui.split_drop.with(|d| d.is_some_and(|(k, _)| k == key));
     let roomy = w >= HOST_ROOM && !host.is_empty();
+    // Hidden at rest so the title and host keep the width; on hover they slide aside for the buttons.
+    let hovered = signal(false);
+    let slot = element_ref();
+    let shown = move || hovered.get() as u8 as f32;
+    let buttons = view()
+        .element_ref(&slot)
+        .flex_row()
+        .flex_shrink_0()
+        .justify_end()
+        .overflow_hidden()
+        .w(move || px(BUTTONS * shown()))
+        .ml(move || px(-BUTTONS_GAP * (1. - shown())))
+        .opacity(shown)
+        .transition_opacity()
+        // Shown while one of them has the keyboard, so Tab never lands on a button it cannot see.
+        .focus_within(|s| s.w(px(BUTTONS)).ml(px(0.)).opacity(1.))
+        .child(icon_button(icons::ARROW_UP_RIGHT, "Remove from Split View", move || act(ui, |b| b.leave_split(key))))
+        .child(icon_button(icons::CLOSE, "Close Tab", move || act(ui, |b| b.close_tab(key))));
+    let hover = move |on: bool| {
+        if !tarn_nsh_shared::motion::reduced() {
+            slot.animate_layout(LayoutTransition::new(LayoutCurve::EaseOut, tarn_nsh_shared::motion::FADE.as_secs_f32() * 1000.));
+        }
+        hovered.set(on);
+    };
     let header = view()
         .flex_row()
         .items_center()
@@ -254,13 +282,16 @@ fn card(ui: Ui, pane: Pane, (x, y, w, h): Rect) -> View {
         .on_mouse_up(move |_: &MouseEvent| drop_on(ui, key))
         .on_context_menu(move |_: &ContextMenuEvent| tab_menu(ui, key))
         .on_mouse_move(move |_: &MouseEvent| drop_over(ui, key, true))
-        .on_mouse_leave(move |_: &MouseEvent| drop_leave(ui, key))
+        .on_mouse_enter(move |_: &MouseEvent| hover(true))
+        .on_mouse_leave(move |_: &MouseEvent| {
+            hover(false);
+            drop_leave(ui, key);
+        })
         .child(site_tile(ui, &host, 14.))
         .child(body(title).text_color(if focused { Theme::text() } else { Theme::muted() }).flex_1().truncate())
         .children(roomy.then(|| small(host.clone()).text_color(Theme::faint()).max_w(px(w * 0.4)).truncate()))
         .child(dynamic(move || ui.split_drop.with(|d| d.filter(|(k, _)| *k == key).map(|(_, does)| small(does).text_color(Theme::accent_text())))))
-        .child(icon_button(icons::ARROW_UP_RIGHT, "Remove from Split View", move || act(ui, |b| b.leave_split(key))))
-        .child(icon_button(icons::CLOSE, "Close Tab", move || act(ui, |b| b.close_tab(key))));
+        .child(buttons);
     view()
         .absolute()
         .left(px(x))

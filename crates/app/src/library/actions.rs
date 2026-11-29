@@ -218,7 +218,13 @@ impl LibraryWindow {
             }
             let kinds = Kinds { cookies, history: true, bookmarks: true };
             let browser_kind = source.browser;
-            let read = cx.background_executor().spawn(async move { data::read(&source, kinds) }).await;
+            let mut read = cx.background_executor().spawn(async move { data::read(&source, kinds) }).await;
+            if let Some(mut pending) = data::PendingHistory::take(&mut read, &core.disk, profile_id) {
+                while core.import_history_batch(profile_id, &mut pending) {
+                    cx.background_executor().timer(data::BATCH_PAUSE).await;
+                }
+                pending.finish(&mut read);
+            }
             let (tx, rx) = oneshot::channel();
             let summary = match core.import(profile_id, browser_kind, read, move |r| drop(tx.send(r))) {
                 // The engine answers each cookie write; a store closed meanwhile may never answer.
@@ -293,7 +299,8 @@ impl LibraryWindow {
         cx.stop_propagation();
         let Some(browser) = self.browser.upgrade() else { return };
         let b = browser.read(cx);
-        let Some(host) = b.host.clone() else { return };
+        // Windows' menu belongs to the window it opened from, so a click in the Library closes it.
+        let Some(host) = (if cfg!(windows) { engine::Host::from_window(window) } else { b.host.clone() }) else { return };
         let url = match &item {
             Item::Url(url) => Some(url.clone()),
             Item::Tab(key) => b.tab_url(*key),
@@ -349,11 +356,7 @@ impl LibraryWindow {
         }
         self.holding = true;
         cx.spawn_in(window, async move |this, cx| {
-            let (tx, rx) = oneshot::channel();
-            menu::show(&host, crate::menu_glyphs::with_glyphs(items), None, move |cmd| {
-                tx.send(cmd).ok();
-            });
-            let cmd = rx.await.ok();
+            let cmd = ui::menu::show(&host, crate::menu_glyphs::with_glyphs(items), None, false, cx).await;
             this.update_in(cx, |this, window, cx| {
                 this.holding = false;
                 match cmd {

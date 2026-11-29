@@ -10,9 +10,9 @@ use gpui::{
     AnyElement, AppContext, ClickEvent, Context, Div, DragMoveEvent, Empty, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, Render,
     SharedString, StatefulInteractiveElement, Styled, Task, Window, actions, canvas, div, px, relative,
 };
-use ui::controls::{icon_button, tooltip};
-use ui::icon::Icon;
-use ui::motion::{SLIDE, phase, progress};
+use ui::controls::{icon_frame, tooltip};
+use ui::icon::{Icon, icon};
+use ui::motion::{SLIDE, SLIDE_TO, phase, progress, transition};
 use ui::text::OneLine;
 use ui::theme::{Elevation, TEXT_SMALL, Theme};
 use url::Url;
@@ -25,6 +25,11 @@ actions!(tarn, [ToggleSplitView, FocusNextPane, FocusPreviousPane, SwapPanes, Ro
 
 pub const GAP: f32 = 8.;
 const HEADER: f32 = 30.;
+/// Remove from Split View and Close Tab, side by side; the header's gap before them; and the
+/// extra room the title keeps from the edge while they are hidden.
+const BUTTONS: f32 = 56.;
+const BUTTONS_GAP: f32 = 8.;
+const REST_INSET: f32 = 8.;
 /// The narrowest pane whose header names the host beside the title.
 const HOST_ROOM: f32 = 380.;
 
@@ -408,15 +413,32 @@ fn pane(b: &Browser, splits: &Rc<split::Splits<TabKey>>, ix: usize, key: TabKey,
     let title: SharedString = tab.map(crate::tabs::display_title).unwrap_or_default().into();
     let host = b.tab_url(key).and_then(|u| Url::parse(&u).ok()).map(|u| browser_core::command::address(&u).0).filter(|_| roomy);
     let keys = |action: &dyn gpui::Action| focused.then(|| SharedString::from(crate::shortcuts::keys(action, cx)));
-    let leave = icon_button(("pane-leave", ix), Icon::ArrowUpRight, true).tooltip(tooltip("Remove from Split View", keys(&RemoveFromSplitView)));
-    let close = icon_button(("pane-close", ix), Icon::Close, true).tooltip(tooltip("Close Tab", keys(&crate::CloseTab)));
+    // Hidden at rest so the title and host keep the width; on hover they slide aside for the buttons.
+    let shown = b.pane_hovered == Some(key);
+    // Keyboard focus only while shown; they keep their colour as they fade out.
+    let button = |id: &'static str, glyph: Icon| icon_frame((id, ix), shown).child(icon(glyph, 16., Theme::muted()));
+    let leave = button("pane-leave", Icon::ArrowUpRight).tooltip(tooltip("Remove from Split View", keys(&RemoveFromSplitView)));
+    let close = button("pane-close", Icon::Close).tooltip(tooltip("Close Tab", keys(&crate::CloseTab)));
+    let buttons = div()
+        .flex()
+        .flex_none()
+        .justify_end()
+        .overflow_hidden()
+        .child(leave.on_click(cx.listener(move |b, _, window, cx| {
+            cx.stop_propagation();
+            b.leave_split(key, window, cx);
+        })))
+        .child(close.on_click(cx.listener(move |b, _, window, cx| {
+            cx.stop_propagation();
+            b.close_tab(key, window, cx);
+        })));
     let header = div()
         .id(("pane-header", ix))
         .relative()
         .h(px(HEADER))
         .flex_none()
         .pl_2p5()
-        .map(|d| if focused { d.pr_0p5() } else { d.pr_2p5() })
+        .pr_0p5()
         .flex()
         .items_center()
         .gap_2()
@@ -429,23 +451,10 @@ fn pane(b: &Browser, splits: &Rc<split::Splits<TabKey>>, ix: usize, key: TabKey,
         .children(tab.map(|t| crate::sidebar::site_icon(b, &t.url, 14.)))
         .child(div().flex_1().one_line(title.clone()))
         .children(host.map(|host| crate::toolbar::tail_first(div().flex_none().max_w(relative(0.4)).text_size(px(TEXT_SMALL)), host, Theme::faint())))
-        .child(
-            div()
-                .flex()
-                .flex_none()
-                // Unfocused, the buttons float over the host only while the pane is hovered, so the text keeps the full width.
-                .when(!focused, |d| {
-                    d.absolute().top_0().bottom_0().right_0p5().items_center().bg(Theme::page()).opacity(0.).group_hover("pane", |s| s.opacity(1.))
-                })
-                .child(leave.on_click(cx.listener(move |b, _, window, cx| {
-                    cx.stop_propagation();
-                    b.leave_split(key, window, cx);
-                })))
-                .child(close.on_click(cx.listener(move |b, _, window, cx| {
-                    cx.stop_propagation();
-                    b.close_tab(key, window, cx);
-                }))),
-        )
+        .child(transition(("pane-buttons", ix), shown as u8 as f32, SLIDE_TO, buttons, |d, t| {
+            d.w(px(BUTTONS * t)).ml(px(-BUTTONS_GAP * (1. - t))).mr(px(REST_INSET * (1. - t))).opacity(t)
+        }))
+        .child(crate::address::hover_watch(b, shown, move |b, on| crate::address::hover_key(&mut b.pane_hovered, key, on), cx))
         .on_click(cx.listener(move |b, _, window, cx| b.switch_to(key, window, cx)))
         .on_mouse_down(MouseButton::Right, cx.listener(move |b, _, window, cx| b.tab_menu(key, window, cx)))
         .on_drag(DraggedTab { key, title }, |d, _, _, cx| cx.new(|_| d.clone()));
@@ -506,7 +515,6 @@ fn pane(b: &Browser, splits: &Rc<split::Splits<TabKey>>, ix: usize, key: TabKey,
             d.child(div().id(("pane-cover", ix)).absolute().inset_0().occlude().on_click(cx.listener(move |b, _, window, cx| b.switch_to(key, window, cx))))
         });
     div()
-        .group("pane")
         .size_full()
         .flex()
         .flex_col()

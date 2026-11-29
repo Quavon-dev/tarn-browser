@@ -214,6 +214,7 @@ impl Browser {
                     host = engine::Host::from_window(window);
                     if let Some(host) = &host {
                         host.round_corners(0., 0., 0., 0., f64::from(Theme::radius_page()));
+                        host.never_activate();
                     }
                     cx.new(|_| Dim { main, reduce, leaving: false })
                 });
@@ -225,6 +226,7 @@ impl Browser {
                     host = engine::Host::from_window(window);
                     if let Some(host) = &host {
                         host.round_corners(0., 0., 0., 0., f64::from(Theme::radius_card()));
+                        host.never_activate();
                     }
                     cx.new(|cx| Palette::new(browser.clone(), main, cx))
                 });

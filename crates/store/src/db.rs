@@ -368,6 +368,7 @@ pub struct Store {
     conn: Connection,
     settings_rev: std::sync::atomic::AtomicU64,
     chats_rev: std::sync::atomic::AtomicU64,
+    history_revs: std::sync::Mutex<std::collections::HashMap<Id, u64>>,
 }
 
 impl Store {
@@ -409,7 +410,7 @@ impl Store {
         conn.pragma_update(None, "foreign_keys", true)?;
         conn.pragma_update(None, "temp_store", "MEMORY")?;
         conn.pragma_update(None, "secure_delete", true)?;
-        let mut store = Store { conn, settings_rev: Default::default(), chats_rev: Default::default() };
+        let mut store = Store { conn, settings_rev: Default::default(), chats_rev: Default::default(), history_revs: Default::default() };
         store.migrate()?;
         Ok(store)
     }
@@ -1501,11 +1502,13 @@ impl Store {
             tx.execute(&format!("DELETE FROM {table} WHERE profile_id = ?1"), [profile_id])?;
         }
         tx.commit()?;
+        self.history_changed(profile_id);
         self.checkpoint()
     }
 
     pub fn delete_history_since(&self, profile_id: Id, since: i64) -> Result<()> {
         self.conn.execute("DELETE FROM history WHERE profile_id = ?1 AND visited_at >= ?2", params![profile_id, since])?;
+        self.history_changed(profile_id);
         self.checkpoint()
     }
 
@@ -1537,6 +1540,16 @@ impl Store {
 
     fn settings_changed(&self) {
         self.settings_rev.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Moves on whenever `profile_id`'s history is cleared or its data reset, so an import running in
+    /// batches does not fill it again. Removing one address leaves it, as the import may bring it back anyway.
+    pub fn history_changes(&self, profile_id: Id) -> u64 {
+        self.history_revs.lock().unwrap_or_else(|e| e.into_inner()).get(&profile_id).copied().unwrap_or(0)
+    }
+
+    fn history_changed(&self, profile_id: Id) {
+        *self.history_revs.lock().unwrap_or_else(|e| e.into_inner()).entry(profile_id).or_default() += 1;
     }
 
     /// Moves on with every write to the chats, for the sidebar's list of them.
@@ -1903,6 +1916,7 @@ impl Store {
         }
         tx.commit()?;
         self.chats_changed();
+        self.history_changed(profile_id);
         self.checkpoint().ok();
         Ok(())
     }
@@ -1926,6 +1940,7 @@ impl Store {
         };
         tx.commit()?;
         self.chats_changed();
+        self.history_changed(profile_id);
         self.checkpoint().ok();
         Ok(space)
     }
@@ -2349,7 +2364,7 @@ mod tests {
             conn.execute_batch(sql).unwrap();
         }
         conn.pragma_update(None, "user_version", at as i64).unwrap();
-        Store { conn, settings_rev: Default::default(), chats_rev: Default::default() }
+        Store { conn, settings_rev: Default::default(), chats_rev: Default::default(), history_revs: Default::default() }
     }
 
     #[test]

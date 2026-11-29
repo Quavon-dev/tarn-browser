@@ -71,7 +71,13 @@ fn start(ui: Ui, source: Source, cookies: bool) {
     let kinds = Kinds { cookies, history: true, bookmarks: true };
     ui.root.run(|| {
         drop(spawn(async move {
-            let read = blocking(move || data::read(&source, kinds)).await.unwrap_or_default();
+            let mut read = blocking(move || data::read(&source, kinds)).await.unwrap_or_default();
+            if let Some(mut pending) = data::PendingHistory::take(&mut read, &core().disk, profile_id) {
+                while core().import_history_batch(profile_id, &mut pending) {
+                    timer(data::BATCH_PAUSE).await;
+                }
+                pending.finish(&mut read);
+            }
             let (tx, rx) = oneshot::channel::<Report>();
             let summary = match core().import(profile_id, browser, read, move |r| drop(tx.send(r))) {
                 Ok(()) => match select(rx, Box::pin(timer(IMPORT_TIMEOUT))).await {

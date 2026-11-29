@@ -1042,8 +1042,9 @@ fn new_tab_row(ui: Ui) -> View {
 }
 
 fn sidebar(ui: Ui, card: bool) -> View {
-    let chrome = computed(move || ui.snap.with(|s| s.chrome));
-    let header = dynamic(move || if chrome.get() { chrome::header(ui).into_element() } else { view().h(px(4.)).into_element() });
+    // The floating card shows while the toolbar holds these, so it leaves them out.
+    let nav = computed(move || !card && ui.snap.with(|s| !s.tabs_top));
+    let header = dynamic(move || if nav.get() { chrome::header(ui).into_element() } else { view().h(px(4.)).into_element() });
     let empty = move || ui.snap.with(|s| s.empty);
     let list = view()
         .flex_col()
@@ -1483,15 +1484,18 @@ pub(super) fn shortcut_of(ui: Ui, action: Action) -> Option<String> {
 }
 
 fn toolbar(ui: Ui) -> View {
+    // The shown sidebar's top row holds these in every design.
+    let here = move || !ui.sidebar.get() || ui.snap.with(|s| s.tabs_top);
     let navigation = move || {
-        let button = |icon: &str, name: &str, press: fn(Ui)| controls::icon_button_at(icon, name, Placement::Right, move || press(ui));
-        view()
-            .flex_row()
-            .items_center()
-            .gap(px(2.))
-            .child(button(icons::SIDEBAR, "Toggle sidebar", toggle_sidebar))
-            .child(chrome::history(ui, Placement::Right))
-            .child(private_mark(ui))
+        let buttons = move || {
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(2.))
+                .child(controls::icon_button_at(icons::SIDEBAR, "Toggle sidebar", Placement::Right, move || toggle_sidebar(ui)))
+                .child(chrome::history(ui, Placement::Right))
+        };
+        view().flex_row().items_center().gap(px(2.)).child(when(here, buttons)).child(private_mark(ui))
     };
     let split_shown = computed(move || ui.snap.with(|s| s.split.is_some()));
     let actions = move || {

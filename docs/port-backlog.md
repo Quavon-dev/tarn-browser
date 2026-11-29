@@ -119,9 +119,10 @@ Reference: `crates/app/src/spaces.rs` (`SpaceCard::color`, `CUSTOM`, `Field::Cus
 
 ### Toolbar in the sidebar and auto-hide on tablets (2026-11-28)
 
-What it does: Settings › Appearance › Design › Design puts Back, Forward, Reload and the address
-field at the top of the sidebar (Sidebar), in a bar above the page (Classic) or in a slimmer bar
-(Compact), and Hide sidebar automatically slides the hidden sidebar in at the window's edge.
+What it does: Settings › Appearance › Design › Design puts the address field at the top of the
+sidebar (Sidebar), in a bar above the page (Classic) or in a slimmer bar (Compact); the sidebar
+toggle, Back, Forward and Reload stay at the top of the shown sidebar in all three. Hide sidebar
+automatically slides the hidden sidebar in at the window's edge.
 Shared API: `browser_core::prefs::{SIDEBAR_TOOLBAR, COMPACT_TOOLBAR}`.
 Reference: `crates/app/src/sidebar.rs` (`content`), `crates/app/src/toolbar.rs` (`sidebar_address`,
 `history`), `linux/src/ui/chrome.rs`.
