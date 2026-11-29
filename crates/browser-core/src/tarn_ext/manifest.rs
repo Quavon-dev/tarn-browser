@@ -85,8 +85,6 @@ pub struct Manifest {
     pub tabs: bool,
     pub active_tab: bool,
     pub alarms: bool,
-    /// API permissions the manifest lists as optional; they are granted like the others.
-    pub optional_apis: Vec<String>,
     /// Site patterns it lists as optional; nothing in Tarn grants them.
     pub optional_hosts: Vec<String>,
     pub rule_files: Vec<String>,
@@ -349,7 +347,6 @@ pub fn parse(manifest: &Value) -> Result<Manifest, String> {
         tabs,
         active_tab,
         alarms,
-        optional_apis,
         optional_hosts,
         rule_files,
         dnr,
@@ -463,10 +460,7 @@ mod tests {
         assert!(parsed.tabs && parsed.unlimited_storage && parsed.active_tab && parsed.storage && parsed.alarms);
         assert_eq!(parsed.rule_files, ["r.json"]);
         assert!(parsed.consent().0.contains(&"declarativeNetRequestWithHostAccess".to_owned()), "consent keeps the name the manifest used");
-        assert_eq!(
-            (parsed.optional_apis.as_slice(), parsed.optional_hosts.as_slice()),
-            (["tabs".to_owned()].as_slice(), ["https://*/*".to_owned()].as_slice())
-        );
+        assert_eq!(parsed.optional_hosts, ["https://*/*".to_owned()]);
         assert!(!parsed.wants_host("b.test"), "an optional host is never wanted");
     }
 
@@ -476,7 +470,7 @@ mod tests {
         let parsed = parse(&m).unwrap();
         assert!(parsed.storage && parsed.alarms);
         assert_eq!(parsed.consent(), (vec!["storage".to_owned(), "alarms".to_owned()], Vec::<String>::new()));
-        assert_eq!((parsed.optional_apis.len(), parsed.optional_hosts.as_slice()), (2, ["https://a.test/*".to_owned()].as_slice()));
+        assert_eq!(parsed.optional_hosts, ["https://a.test/*".to_owned()]);
         assert!(!parsed.wants_host("a.test"));
     }
 
