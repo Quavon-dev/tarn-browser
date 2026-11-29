@@ -74,6 +74,12 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
+- An idle Tarn uses less power. On macOS its window no longer wakes on every display refresh when
+  nothing changes, and on macOS and Windows the page on screen is no longer pinged for hangs while
+  you are away from the computer: one open tab at rest uses about a fifth of the CPU it did and
+  wakes the Mac 2 to 11 times a second instead of about 74.
+  On macOS the first tab switch after a pause is drawn in about 3 ms instead of about 10, because a
+  frame wanted after a pause is drawn at once instead of at the next display refresh.
 - On macOS Tarn opens its window and restores your tabs about 50 ms sooner: it looks for Safari
   web extensions in the Applications folder in the background instead of before opening the window.
 - Split View moves smoothly: when a split opens, closes, gains or loses a pane, swaps panes or

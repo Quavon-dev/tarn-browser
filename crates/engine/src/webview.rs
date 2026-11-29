@@ -1171,6 +1171,18 @@ pub fn screen_insets(display: u32) -> [f64; 4] {
     ]
 }
 
+/// How long ago the user last pressed a key, clicked or moved the pointer, in any app.
+pub fn input_idle() -> std::time::Duration {
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGEventSourceSecondsSinceLastEventType(state: i32, event_type: u32) -> f64;
+    }
+    // SAFETY: both arguments are plain values, no pointer is passed: 0 is
+    // kCGEventSourceStateCombinedSessionState and `u32::MAX` kCGAnyInputEventType.
+    let seconds = unsafe { CGEventSourceSecondsSinceLastEventType(0, u32::MAX) };
+    std::time::Duration::try_from_secs_f64(seconds).unwrap_or_default()
+}
+
 /// Whether Tarn is the frontmost app.
 pub fn app_active() -> bool {
     objc2::MainThreadMarker::new().is_some_and(|mtm| objc2_app_kit::NSApplication::sharedApplication(mtm).isActive())

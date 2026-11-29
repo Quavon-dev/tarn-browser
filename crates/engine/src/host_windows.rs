@@ -8,8 +8,11 @@ use windows_sys::Win32::Graphics::Gdi::{
 };
 use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree};
 use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegGetValueW, RegSetKeyValueW};
+use windows_sys::Win32::System::SystemInformation::GetTickCount;
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetKeyState, SetFocus, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, GetKeyState, GetLastInputInfo, LASTINPUTINFO, SetFocus, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+};
 use windows_sys::Win32::UI::Shell::{
     DefSubclassProc, FOLDERID_LocalAppData, ILCreateFromPathW, ILFree, RemoveWindowSubclass, SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify,
     SHGetKnownFolderPath, SHOpenFolderAndSelectItems, SetWindowSubclass, ShellExecuteW,
@@ -244,6 +247,18 @@ pub fn screen_insets(display: u32) -> [f64; 4] {
         return [0.; 4];
     }
     [0., 0., ((wl - ml) + (mr - wr)) / fw, ((wt - mt) + (mb - wb)) / fh]
+}
+
+/// How long ago the user last pressed a key, clicked or moved the pointer, in any app.
+pub fn input_idle() -> std::time::Duration {
+    let mut info = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    // SAFETY: `info` is a valid out-parameter whose size field is set.
+    if unsafe { GetLastInputInfo(&mut info) } == 0 {
+        return std::time::Duration::ZERO;
+    }
+    // SAFETY: reads the system tick count; both counts wrap together after 49.7 days.
+    let now = unsafe { GetTickCount() };
+    std::time::Duration::from_millis(u64::from(now.wrapping_sub(info.dwTime)))
 }
 
 /// Whether a window of this process is the foreground window.
