@@ -509,9 +509,10 @@ impl Profile {
         }
     }
 
-    /// Keys of the extensions that loaded into this profile's controller.
+    /// Keys of the extensions that loaded into this profile's controller; a delayed start that
+    /// failed has released its context.
     pub(crate) fn running(&self) -> Vec<String> {
-        self.contexts.keys().cloned().collect()
+        self.contexts.iter().filter(|(_, context)| loaded_key(context).is_some()).map(|(key, _)| key.clone()).collect()
     }
 
     /// Removes what the extension `key` stored, unloads it and deletes WebKit's folder for its
