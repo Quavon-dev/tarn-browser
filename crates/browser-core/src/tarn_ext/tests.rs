@@ -112,6 +112,21 @@ fn a_new_plain_package_runs_on_tarns_runtime_when_it_fits_and_its_updates_stay_p
 }
 
 #[test]
+fn an_update_never_switches_runtime() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |manifest: &str| std::fs::write(dir.path().join("manifest.json"), manifest).unwrap();
+    let place = |previous: &InstalledExtension| place(dir.path(), Some(previous), true, ID, "SEED", &[]).map(|p| p.is_some());
+    let installed = |tarn_runtime: bool| InstalledExtension { path: "/gone".into(), tarn_runtime, ..row("file", false) };
+    write(r#"{"manifest_version":2,"name":"C","version":"2"}"#);
+    let refused = place(&installed(true)).unwrap_err();
+    assert!(refused.contains("WebKit tabs") && refused.contains("installed version stays"), "{refused}");
+    write(r#"{"manifest_version":3,"name":"T","version":"2","browser_specific_settings":{"tarn":{"runtime":1}}}"#);
+    let refused = place(&installed(false)).unwrap_err();
+    assert!(refused.contains("Tarn's runtime") && refused.contains("installed version stays"), "{refused}");
+    assert_eq!(place(&installed(true)), Ok(true));
+}
+
+#[test]
 fn a_missing_file_or_bad_rule_refuses_the_package() {
     let (dir, _) = package(json!({}));
     std::fs::write(dir.path().join("rules.json"), r#"[{"id":7,"action":{"type":"redirect"}}]"#).unwrap();

@@ -36,8 +36,8 @@ pub fn uses_tarn_runtime(dir: &Path, classic_available: bool, placed: bool) -> b
 /// Where an install, or an update of `previous`, of the package at `dir` runs: `Some` on Tarn's
 /// runtime, `None` on the engine's own extensions. A new plain Manifest V3 package goes to Tarn's
 /// runtime whenever it loads there, so it runs in every engine's tabs; an update stays where its
-/// install runs, because the other runtime has none of its storage, and is refused when it no
-/// longer loads there.
+/// install runs, because the other runtime has none of its storage, and is refused when it would
+/// move or no longer loads there.
 pub fn place(
     dir: &Path,
     previous: Option<&InstalledExtension>,
@@ -46,9 +46,15 @@ pub fn place(
     seed: &str,
     ui_locales: &[String],
 ) -> Result<Option<Package>, String> {
-    let placed = previous.is_none_or(|p| p.tarn_runtime || is_tarn_dir(Path::new(&p.path)));
-    if !uses_tarn_runtime(dir, classic_available, placed) {
-        return Ok(None);
+    let was_tarn = previous.map(|p| p.tarn_runtime || is_tarn_dir(Path::new(&p.path)) || !classic_available);
+    let tarn = uses_tarn_runtime(dir, classic_available, was_tarn.unwrap_or(true));
+    match was_tarn {
+        Some(true) if !tarn => return Err("This update would move the extension to WebKit tabs without its data, so the installed version stays.".to_owned()),
+        Some(false) if tarn => {
+            return Err("This update would move the extension to Tarn's runtime without its data, so the installed version stays.".to_owned());
+        }
+        _ if !tarn => return Ok(None),
+        _ => {}
     }
     match load(dir, None, install_id, seed, ui_locales) {
         Ok(package) => Ok(Some(package)),
