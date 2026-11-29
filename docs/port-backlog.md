@@ -21,6 +21,18 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### Refuse a hard-linked file in an extension folder (2026-11-29)
+
+What it does: installing an extension from a folder refuses a file with more than one hard link,
+so a process that can write the folder cannot link a file from elsewhere into the package.
+Shared API: `browser_core::ext_package::zip_folder`, whose `read_plain_file` reads the link count
+from the open file.
+Reference: `crates/browser-core/src/ext_package.rs` (macOS and Linux through `MetadataExt::nlink`).
+
+- [ ] Windows — std's `MetadataExt::number_of_links` is unstable and `browser-core` forbids
+  `unsafe`; `winapi_util::file::information(&file)?.number_of_links()` (winapi-util is already in
+  `Cargo.lock`) reads it safely, as a new direct dependency of `browser-core` on Windows
+
 ### Install an extension from a folder (2026-11-29)
 
 What it does: Settings › Extensions installs an unpacked extension folder through the same consent as a
