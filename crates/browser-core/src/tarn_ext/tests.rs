@@ -1402,6 +1402,23 @@ fn a_tab_that_appears_active_raises_on_activated() {
 }
 
 #[test]
+fn while_the_user_is_away_some_listed_tab_stays_active_even_when_the_remembered_one_closes() {
+    let tab = |id: u64, window_id: u64, index: usize| TabInfo { id, window_id, index, ..TabInfo::default() };
+    let active = |tabs: Option<Vec<TabInfo>>| tabs.unwrap().iter().filter(|t| t.active).map(|t| t.id).collect::<Vec<_>>();
+    let mut last = None;
+    let mut here = vec![tab(1, 7, 0), tab(2, 7, 1), tab(3, 7, 2), tab(4, 8, 0)];
+    here[1].active = true;
+    assert!(runtime::keep_active(&here, &mut last).is_none(), "a listing with an active tab stays as it is");
+    let away = |ids: &[u64]| here.iter().filter(|t| ids.contains(&t.id)).map(|t| TabInfo { active: false, ..t.clone() }).collect::<Vec<_>>();
+    assert_eq!(active(runtime::keep_active(&away(&[1, 2, 3, 4]), &mut last)), [2], "the tab last active stays so");
+    let mut closed = away(&[1, 3, 4]);
+    closed[1].index = 1;
+    assert_eq!(active(runtime::keep_active(&closed, &mut last)), [3], "its right neighbour takes its place");
+    assert_eq!(active(runtime::keep_active(&away(&[1, 4]), &mut last)), [1], "then the left one, when none is right of it");
+    assert_eq!(active(runtime::keep_active(&away(&[4]), &mut last)), [4], "then a tab of another window");
+}
+
+#[test]
 fn tabs_calls_answer_what_they_did_and_refuse_what_no_window_shows() {
     let mut w = world(json!({}));
     let (now, step) = (Instant::now(), std::cell::Cell::new(0));

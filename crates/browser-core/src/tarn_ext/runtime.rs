@@ -113,7 +113,7 @@ struct Profile<P, I> {
     rules: Option<BTreeMap<String, String>>,
     last: Option<Policy>,
     /// The tab last listed as active, and its window.
-    last_active: Option<(u64, u64)>,
+    last_active: Option<(u64, u64, usize)>,
 }
 
 pub struct Runtime<P, I = ()> {
@@ -156,13 +156,18 @@ pub fn row_dir(row: &InstalledExtension) -> PathBuf {
 
 /// A listing with no active tab (the user is in a private space, a burner tab or another
 /// profile's space) keeps the tab last listed as active, and its window as the current one, so
-/// an extension cannot tell when or how long the user is away.
-fn keep_active(tabs: &[TabInfo], last: &mut Option<(u64, u64)>) -> Option<Vec<TabInfo>> {
+/// an extension cannot tell when or how long the user is away. When that tab closed meanwhile, its
+/// neighbour in the same window takes its place, as Chrome activates it, or else the first tab.
+pub(super) fn keep_active(tabs: &[TabInfo], last: &mut Option<(u64, u64, usize)>) -> Option<Vec<TabInfo>> {
     if let Some(t) = tabs.iter().find(|t| t.active) {
-        *last = Some((t.id, t.window_id));
+        *last = Some((t.id, t.window_id, t.index));
         return None;
     }
-    let (id, window) = last.filter(|(id, _)| tabs.iter().any(|t| t.id == *id))?;
+    let (id, window, index) = (*last)?;
+    let neighbour = || tabs.iter().filter(|t| t.window_id == window).min_by_key(|t| (t.index < index, t.index.abs_diff(index)));
+    let kept = tabs.iter().find(|t| t.id == id).or_else(neighbour).or_else(|| tabs.first())?;
+    *last = Some((kept.id, kept.window_id, kept.index));
+    let (id, window) = (kept.id, kept.window_id);
     let away = !tabs.iter().any(|t| t.current_window);
     Some(tabs.iter().map(|t| TabInfo { active: t.id == id, current_window: t.current_window || (away && t.window_id == window), ..t.clone() }).collect())
 }
