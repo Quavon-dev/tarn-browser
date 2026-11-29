@@ -5,7 +5,7 @@ use gpui::{
 use shield::ShieldLevel;
 use std::time::Duration;
 use store::WebEngine;
-use ui::controls::{icon_button, icon_frame, shown_on_hover, spinner, tab_stop, tooltip};
+use ui::controls::{focus_ring, icon_button, icon_frame, spinner, tab_stop, tooltip};
 use ui::icon::{ICON, Icon, icon};
 use ui::motion::{hover_fill, hover_fill_with};
 use ui::text::bounded_title;
@@ -170,9 +170,8 @@ pub(crate) fn sidebar_address(b: &Browser, cx: &mut Context<Browser>) -> Div {
     let site = site(b);
     forget_share_anchor(b, &site);
     let (text, color) = if site.host.is_some() { address_text(&site) } else { ("Search or type a URL".to_owned(), Secure::faint()) };
-    let field = tab_stop(div().id("address"))
+    let field = track_hover(tab_stop(div().id("address")), cx)
         .occlude()
-        .group("address")
         .flex_1()
         .min_w_0()
         .h(px(PILL))
@@ -202,7 +201,7 @@ pub(crate) fn sidebar_address(b: &Browser, cx: &mut Context<Browser>) -> Div {
         .children(reader_button(b, cx))
         .children(mute_button(b, cx))
         .children(engine_badge(b, cx))
-        .when(site.controls, |d| d.child(share_button(b, "address", cx)).child(bookmark_button(b, &site, "address", cx)));
+        .when(site.controls, |d| d.child(share_button(b, cx)).child(bookmark_button(b, &site, cx)));
     div()
         .flex()
         .items_center()
@@ -297,7 +296,6 @@ fn shield_button(b: &Browser, site: &Site, radius: f32, cx: &mut Context<Browser
     let open = b.site_popover.window.is_some();
     let count = site_count(b, site);
     tab_stop(div().id("shield"))
-        .occlude()
         .h(px(CHIP))
         .px_1p5()
         .flex()
@@ -343,10 +341,26 @@ fn chip_button(id: &'static str, glyph: Icon, enabled: bool) -> Stateful<Div> {
     chip_frame(id, enabled).child(icon(glyph, 14., if enabled { Secure::muted() } else { Secure::faint() }))
 }
 
-/// Shown while the pointer is over the address field `group` or the button has keyboard focus, or always when `pinned`.
-fn on_hover(button: Stateful<Div>, group: &'static str, pinned: bool) -> Stateful<Div> {
-    if pinned { button } else { shown_on_hover(button, group) }
+/// Shown while the pointer is over the address field or the button has keyboard focus, or always when `pinned`.
+/// Hidden, it takes no width, so a narrow field keeps its room for the host.
+fn on_hover(b: &Browser, button: Stateful<Div>, pinned: bool) -> Stateful<Div> {
+    if pinned || b.address_hovered {
+        return button;
+    }
+    button.w(px(0.)).px_0().overflow_hidden().opacity(0.).focus(|s| s.w(px(CHIP_BUTTON)).px_1p5().opacity(1.).shadow(focus_ring()))
 }
+
+/// Keeps `address_hovered` in step with the pointer over `field`.
+fn track_hover(field: Stateful<Div>, cx: &mut Context<Browser>) -> Stateful<Div> {
+    field.on_hover(cx.listener(|b, hovered: &bool, _, cx| {
+        if b.address_hovered != *hovered {
+            b.address_hovered = *hovered;
+            cx.notify();
+        }
+    }))
+}
+
+const CHIP_BUTTON: f32 = 26.;
 
 /// Share sits in the address field only for a page with a host; elsewhere its menu opens under the field, not where the button last was.
 fn forget_share_anchor(b: &Browser, site: &Site) {
@@ -355,10 +369,9 @@ fn forget_share_anchor(b: &Browser, site: &Site) {
     }
 }
 
-fn share_button(b: &Browser, group: &'static str, cx: &mut Context<Browser>) -> impl IntoElement {
+fn share_button(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
     let open = b.share_menu.is_open();
-    on_hover(chip_button("share", Icon::Share, true), group, open)
-        .occlude()
+    on_hover(b, chip_button("share", Icon::Share, true), open)
         .when(open, |d| d.bg(Secure::pressed()))
         .relative()
         .child(measure(b.share_menu.anchor.clone()))
@@ -369,12 +382,11 @@ fn share_button(b: &Browser, group: &'static str, cx: &mut Context<Browser>) -> 
         }))
 }
 
-fn bookmark_button(b: &Browser, site: &Site, group: &'static str, cx: &mut Context<Browser>) -> impl IntoElement {
+fn bookmark_button(b: &Browser, site: &Site, cx: &mut Context<Browser>) -> impl IntoElement {
     let url = site.url.as_ref().map(Url::to_string);
     let marked = url.as_deref().is_some_and(|u| b.is_bookmarked(u));
     let (glyph, tip) = if marked { (Icon::StarFill, "Remove Bookmark") } else { (Icon::Star, "Bookmark This Tab") };
-    on_hover(chip_button("bookmark", glyph, url.is_some()), group, marked)
-        .occlude()
+    on_hover(b, chip_button("bookmark", glyph, url.is_some()), marked)
         .tooltip(tooltip(tip, (!marked).then(|| crate::shortcuts::shown(&crate::BookmarkTab, cx).into())))
         .on_click(cx.listener(move |b, _, _, cx| {
             cx.stop_propagation();
@@ -398,7 +410,7 @@ fn reader_button(b: &Browser, cx: &mut Context<Browser>) -> Option<impl IntoElem
 
 fn mute_button(b: &Browser, cx: &mut Context<Browser>) -> Option<impl IntoElement> {
     let key = b.model.active.filter(|k| b.tab_muted(*k))?;
-    Some(chip_button("unmute", Icon::VolumeX, true).occlude().tooltip(tooltip("Unmute Site", None)).on_click(cx.listener(move |b, _, _, cx| {
+    Some(chip_button("unmute", Icon::VolumeX, true).tooltip(tooltip("Unmute Site", None)).on_click(cx.listener(move |b, _, _, cx| {
         cx.stop_propagation();
         b.toggle_site_muted(key, cx);
     })))
@@ -420,7 +432,7 @@ fn engine_badge(b: &Browser, cx: &mut Context<Browser>) -> Option<Stateful<Div>>
         WebEngine::Chromium => crate::shortcuts::tip("Reload in Chromium", &crate::tabs::ReloadInChromium),
         WebEngine::WebKit => crate::shortcuts::tip("Reload in WebKit", &crate::tabs::ReloadInWebKit),
     };
-    Some(badge.tooltip(tip).occlude().on_click(cx.listener(move |b, _, window, cx| {
+    Some(badge.tooltip(tip).on_click(cx.listener(move |b, _, window, cx| {
         cx.stop_propagation();
         b.switch_web_engine(key, to, window, cx);
     })))
@@ -438,9 +450,8 @@ fn origin_chip(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
     let site = site(b);
     forget_share_anchor(b, &site);
     let (text, color) = address_text(&site);
-    tab_stop(div().id("origin"))
+    track_hover(tab_stop(div().id("origin")), cx)
         .occlude()
-        .group("origin")
         .w_full()
         .max_w(px(560.))
         .h(px(FIELD))
@@ -477,7 +488,7 @@ fn origin_chip(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
                 .children(reader_button(b, cx))
                 .children(mute_button(b, cx))
                 .children(engine_badge(b, cx))
-                .when(site.controls, |d| d.child(share_button(b, "origin", cx)).child(bookmark_button(b, &site, "origin", cx))),
+                .when(site.controls, |d| d.child(share_button(b, cx)).child(bookmark_button(b, &site, cx))),
         )
 }
 
@@ -492,9 +503,8 @@ fn render_compact(b: &Browser, cx: &mut Context<Browser>) -> Div {
         .child(navigation(b, &page, cx))
         .child(
             div().flex_1().min_w_0().relative().flex().child(measure(b.address.slot.clone())).child(
-                tab_stop(div().id("address"))
+                track_hover(tab_stop(div().id("address")), cx)
                     .occlude()
-                    .group("address")
                     .flex_1()
                     .min_w_0()
                     .h(px(CHIP + 2. * CHIP_INSET))
@@ -530,7 +540,7 @@ fn render_compact(b: &Browser, cx: &mut Context<Browser>) -> Div {
                             .children(reader_button(b, cx))
                             .children(mute_button(b, cx))
                             .children(engine_badge(b, cx))
-                            .when(site.controls, |d| d.child(share_button(b, "address", cx)).child(bookmark_button(b, &site, "address", cx))),
+                            .when(site.controls, |d| d.child(share_button(b, cx)).child(bookmark_button(b, &site, cx))),
                     ),
             ),
         )
