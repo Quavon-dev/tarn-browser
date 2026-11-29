@@ -364,8 +364,16 @@ fn an_extension_changes_only_tabs_of_the_profile_on_screen() {
     assert_eq!(s.shell.model.active, Some(second), "not another profile's tab");
     s.shell.carry(vec![update(s.profile, first, Some("https://shop.test/three"))], now);
     assert_eq!((s.shell.model.active, s.shell.pages[&first].url.as_str()), (Some(first), "https://shop.test/three"));
+    assert!(s.shell.loads[&first].opener.is_some(), "an extension's navigation loads as a link, not as typed");
+    s.shell.loads.remove(&first);
     let reload = s.shell.carry(vec![runtime::Effect::ReloadTab { profile: s.profile, tab: first.id as u64 }], now);
-    assert_eq!(reload, vec![Effect::Command(first, "reload", Value::Null)]);
+    assert!(reload.is_empty());
+    let load = &s.shell.loads[&first];
+    assert_eq!(
+        (load.url.as_str(), load.opener.as_deref()),
+        ("https://shop.test/three", Some("https://shop.test/three")),
+        "a reload is a link to the same page"
+    );
     s.shell.carry(vec![runtime::Effect::CloseTab { profile: s.profile, tab: second.id as u64 }], now);
     assert!(s.shell.model.tab(second).is_none());
 }

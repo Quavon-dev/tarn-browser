@@ -358,8 +358,12 @@ fn an_extension_changes_only_tabs_the_space_shows_for_its_own_profile() {
     assert!(b.on_extension_note(&update(profile, first, Some("https://b.test/"), true)));
     assert_eq!(b.model.active, Some(first));
     assert_eq!(b.pages[&first].load.as_ref().map(|l| l.0.as_str()), Some("https://b.test/"));
+    assert!(b.pages[&first].link, "an extension's navigation loads as a link, not as typed");
+    b.pages.get_mut(&first).unwrap().url = "https://b.test/".into();
+    b.pages.get_mut(&first).unwrap().load = None;
     assert!(b.on_extension_note(&crate::extensions::Note::ReloadTab { profile, tab: first.id as u64 }));
-    assert_eq!(b.outbox.last().map(|o| o.1), Some("reload"));
+    assert_eq!(b.pages[&first].load.as_ref().map(|l| l.0.as_str()), Some("https://b.test/"), "a reload is a link to the same page");
+    assert!(b.pages[&first].link);
     assert!(b.on_extension_note(&crate::extensions::Note::CloseTab { profile, tab: second.id as u64 }));
     assert!(b.model.tab(second).is_none());
     b.private_space();

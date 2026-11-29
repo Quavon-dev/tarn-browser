@@ -172,7 +172,7 @@ pub struct Shell<D: Platform> {
     pub(crate) icon_asks: HashMap<TabKey, HashMap<IconAsk, engine::favicon::Ticket>>,
     pub(crate) shielded: HashMap<TabKey, HashSet<String>>,
     pub(crate) burner_from: Option<(bool, Id)>,
-    loads: HashMap<TabKey, Load>,
+    pub(crate) loads: HashMap<TabKey, Load>,
     pub(crate) visits: HashMap<TabKey, Id>,
     pub(crate) crashed: HashSet<TabKey>,
     pub hang: engine::lifecycle::Hang<TabKey>,
