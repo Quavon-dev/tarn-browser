@@ -201,11 +201,11 @@ pub(crate) fn start(cx: &mut App) -> bool {
     })
     .detach();
     cx.spawn(async move |cx| {
+        let mut wait = crate::tarn_ext::TICK;
         loop {
-            cx.background_executor().timer(crate::tarn_ext::TICK).await;
-            if cx.update(crate::tarn_ext::tick).is_err() {
-                break;
-            }
+            cx.background_executor().timer(wait).await;
+            let Ok(next) = cx.update(crate::tarn_ext::tick) else { break };
+            wait = next;
         }
     })
     .detach();

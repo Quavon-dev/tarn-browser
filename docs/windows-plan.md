@@ -369,6 +369,11 @@ If item 1 fails, the fallback is a sidebar in its own WebView2 with the stricter
 
 ## 8. Open risks
 
+- **Hang pings and pointer motion:** macOS sends the hung-page ping only after a key press, click
+  or scroll within `engine::lifecycle::PING_WHILE_USED`; Windows' `GetLastInputInfo` reports the
+  last input of any kind and cannot leave out pointer motion, so there a moving pointer keeps the
+  pings going.
+
 - **No back/forward cache drop:** macOS ends the processes WebKit keeps for a background tab's
   earlier pages (`engine::lifecycle::BackForwardTrim`, `engine::WebView::drop_back_forward_cache`). CEF has no call to flush one
   browser's back/forward cache; Chromium evicts it itself under memory pressure and after a timeout.
