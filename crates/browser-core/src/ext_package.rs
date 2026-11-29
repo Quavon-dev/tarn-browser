@@ -199,7 +199,9 @@ pub fn zip_folder(root: &Path) -> Result<Vec<u8>> {
             } else if kind.is_file() {
                 let data = read_plain_file(&path, &kind, MAX_WRITTEN - *bytes, root)?;
                 *bytes += data.len() as u64;
-                let relative = path.strip_prefix(root).map_err(|e| e.to_string())?.to_string_lossy().replace('\\', "/");
+                let parts: Option<Vec<&str>> = path.strip_prefix(root).map_err(|e| e.to_string())?.components().map(|c| c.as_os_str().to_str()).collect();
+                let Some(parts) = parts else { return refuse("the folder holds an unsafe file name") };
+                let relative = parts.join("/");
                 zip.start_file(relative, SimpleFileOptions::default().compression_method(CompressionMethod::Stored)).map_err(|e| e.to_string())?;
                 zip.write_all(&data).map_err(|e| e.to_string())?;
             } else {
@@ -477,6 +479,17 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn a_folder_file_name_with_a_backslash_is_refused_not_rewritten() {
+        let folder = tempfile::tempdir().unwrap();
+        fs::write(folder.path().join("manifest.json"), MANIFEST.1).unwrap();
+        fs::write(folder.path().join("a\\b.js"), b"x").unwrap();
+        let zip = zip_folder(folder.path()).unwrap();
+        let out = tempfile::tempdir().unwrap();
+        assert_eq!(unpack(&zip, &out.path().join("out"), false).unwrap_err(), "the archive holds an unsafe file name");
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn a_fifo_in_the_folder_is_refused_without_blocking() {
         let folder = tempfile::tempdir().unwrap();
         let root = fs::canonicalize(folder.path()).unwrap();
@@ -515,6 +528,7 @@ mod tests {
         fs::write(&b, b"2").unwrap();
         let before = fs::symlink_metadata(&a).unwrap();
         assert_eq!(read_plain_file(&a, &before, 10, &root).unwrap(), b"1");
+        #[cfg(unix)]
         assert_eq!(read_plain_file(&b, &before, 10, &root).unwrap_err(), "the folder changed while it was read");
         assert_eq!(read_plain_file(&a, &before, 0, &root).unwrap_err(), "the folder is larger than 64 MB");
     }
