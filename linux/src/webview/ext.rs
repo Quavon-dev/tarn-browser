@@ -430,16 +430,16 @@ pub(super) fn attach(state: &Rc<State>) {
             (store, token)
         });
         filters::compile_one(id, source, move |filter| {
-            if let Some((store, token)) = held {
-                HOLDS.with_borrow_mut(|h| h.compiled(&store, token));
-                settle(&store);
-            }
-            let Some(state) = weak.upgrade() else { return };
-            if let Some(filter) = filter
+            if let Some(state) = weak.upgrade()
+                && let Some(filter) = filter
                 && state.ext.filters.borrow().contains(&wanted)
                 && let Some(content) = state.content.borrow().as_ref()
             {
                 content.add_filter(&filter);
+            }
+            if let Some((store, token)) = held {
+                HOLDS.with_borrow_mut(|h| h.compiled(&store, token));
+                settle(&store);
             }
         });
     }

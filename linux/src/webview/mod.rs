@@ -426,7 +426,11 @@ fn stop(state: &State, web: &webkit6::WebView) {
 fn load(state: &Rc<State>, current: Option<String>) {
     let Some(web) = state.web() else { return };
     if ext::waits(state) {
-        return *state.ext.waiting_load.borrow_mut() = Some(current);
+        let mut waiting = state.ext.waiting_load.borrow_mut();
+        if current.is_some() || waiting.is_none() {
+            *waiting = Some(current);
+        }
+        return;
     }
     let wanted = state.load.borrow().clone();
     let (target, file) = match wanted {
