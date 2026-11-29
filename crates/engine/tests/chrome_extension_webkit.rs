@@ -82,6 +82,7 @@ mod window {
     const MESSAGES: &str = r#"{"name": {"message": "Chrome fixture"}, "greet": {"message": "hello $1"}}"#;
 
     const CONTENT: &str = r#"
+document.title += " injected";
 const r = {};
 const out = document.createElement("pre");
 document.body.append(out);
@@ -138,8 +139,16 @@ chrome.storage.onChanged.addListener((c, area) => {
     await chrome.storage.session.set({changes: [...changes, area + ":" + Object.keys(c).join()]});
   });
 });
-chrome.alarms.onAlarm.addListener((a) => chrome.storage.local.set({alarm: a.name}));
-chrome.alarms.create("tick", {when: Date.now() + 700});
+chrome.alarms.onAlarm.addListener(async (a) => {
+  const {alarmCreated} = await chrome.storage.local.get("alarmCreated");
+  await chrome.storage.local.set({alarm: {name: a.name, after: Date.now() - alarmCreated}});
+});
+chrome.storage.local.get("alarmCreated").then(({alarmCreated}) => {
+  if (alarmCreated) return;
+  const now = Date.now();
+  chrome.storage.local.set({alarmCreated: now});
+  chrome.alarms.create("tick", {when: now + 700});
+});
 async function selftest(tabId) {
   const out = {};
   const tabs = await chrome.tabs.query({});
@@ -303,6 +312,7 @@ chrome.runtime.onConnect.addListener((port) => port.onMessage.addListener((m) =>
         let r = granted.results().unwrap_or_else(|| panic!("nothing reported; title {:?} text {:?}", granted.view.title(), granted.last.borrow()));
         println!("results: {r:#}");
         assert_eq!(other.title(), "OTHER");
+        assert_eq!(granted.view.title(), "PAGE injected", "the content script runs on the granted host");
 
         let ok = |name: &str, actual: &Value, expected: Value| assert_eq!(*actual, expected, "{name}: {r:#}");
         ok("callback sendMessage", &r["callbackMessage"]["pong"], true.into());
@@ -349,8 +359,10 @@ chrome.runtime.onConnect.addListener((port) => port.onMessage.addListener((m) =>
         spin(3.0, &|| false);
         assert!(granted.results().unwrap()["options"].is_null(), "the worker alone cannot open the options page of an unpacked extension");
         extension_popup(&data, &extension, &granted);
-        spin(45.0, &|| granted.results().is_some_and(|r| r["alarm"] == "tick"));
-        assert_eq!(granted.results().unwrap()["alarm"], "tick", "alarms.onAlarm fires after the 30 second minimum");
+        spin(45.0, &|| granted.results().is_some_and(|r| r["alarm"]["name"] == "tick"));
+        let alarm = granted.results().unwrap()["alarm"].clone();
+        assert_eq!(alarm["name"], "tick", "alarms.onAlarm fires: {alarm}");
+        assert!(alarm["after"].as_f64().is_some_and(|ms| ms >= 30_000.0), "alarms.onAlarm waits for the 30 second minimum: {alarm}");
 
         enable(&["127.0.0.1", "localhost"], &["localhost"]);
         other.reload();
