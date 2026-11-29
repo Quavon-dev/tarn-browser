@@ -28,6 +28,10 @@ fn typed_addresses_load_with_a_new_sequence_and_the_site_level() {
     let first = b.pages[&key].load.clone().unwrap();
     assert_eq!(first.0, "https://example.com/");
     assert!(b.pages[&key].loading, "a load the shell starts shows as loading before it commits");
+    assert!(crate::extensions::is_loading(key.id as u64), "and extensions hear it before the engine starts it");
+    b.on_event(key, "started", &json!({}));
+    b.stop();
+    assert!(!crate::extensions::is_loading(key.id as u64), "a load the user stops ends for extensions too");
     b.navigate_in("example.com", false);
     assert!(b.pages[&key].load.as_ref().unwrap().1 > first.1, "the same URL loads again");
     b.on_event(key, "committed", &json!({ "url": "https://example.com/", "title": "", "canGoBack": false }));

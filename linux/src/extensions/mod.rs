@@ -428,6 +428,11 @@ pub fn loading(tab: u64, on: bool) {
     }));
 }
 
+#[cfg(test)]
+pub fn is_loading(tab: u64) -> bool {
+    with(|rt| rt.loading.contains(&tab))
+}
+
 pub fn tab_closed(tab: u64) {
     carry_out(with(|rt| {
         rt.loading.remove(&tab);
