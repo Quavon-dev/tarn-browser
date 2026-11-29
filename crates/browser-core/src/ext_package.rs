@@ -144,7 +144,7 @@ fn read_plain_file(path: &Path, before: &fs::Metadata, limit: u64, root: &Path) 
         ((held.dev(), held.ino()) == (before.dev(), before.ino()), held.nlink() > 1)
     };
     #[cfg(windows)]
-    let linked = false;
+    let linked = winapi_util::file::information(&file).map_err(|e| e.to_string())?.number_of_links() > 1;
     if linked {
         return refuse("a file in the folder is a hard link; copy the folder and choose the copy");
     }
