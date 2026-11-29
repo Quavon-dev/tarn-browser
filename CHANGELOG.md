@@ -120,9 +120,9 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
-- On macOS and Windows the network rules of an extension on Tarn's runtime also apply to the first
-  pages a profile opens after Tarn starts: those pages wait for the rules, at most five seconds,
-  instead of loading without them.
+- On macOS, Windows and Linux the network rules of an extension on Tarn's runtime also apply to the
+  first pages a profile opens after Tarn starts: those pages wait for the rules, at most five
+  seconds, instead of loading without them.
 - On iPhone, iPad and Android, Settings › Extensions no longer lets you manage or install
   extensions in a profile at Lockdown, as on macOS and Linux; its notice says why.
 - Tarn no longer quits on start on macOS and Windows when a sidebar tab group was left closed.

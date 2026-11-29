@@ -9,6 +9,7 @@ use std::time::Instant;
 use browser_core::Core;
 use browser_core::extensions::{EVERY_SITE_SETTING, every_site_setting};
 use browser_core::tarn_ext::grants::Answer;
+use browser_core::tarn_ext::load_hold;
 use browser_core::tarn_ext::router::{From, Sender, TabInfo, Target};
 use browser_core::tarn_ext::runtime::{self, Action, Call, Effect, Policy};
 use browser_core::tarn_ext::{LoadError, Package};
@@ -315,8 +316,22 @@ pub fn init(core: Rc<Core<Data>>) -> UnboundedReceiver<Note> {
             on_event(event);
         }
     });
-    profiles.into_iter().for_each(reload);
+    for profile in profiles {
+        hold_loads(profile);
+        reload(profile);
+    }
     rx
+}
+
+/// At startup a profile's tab loads wait for its installs' network rules, as in Chrome.
+fn hold_loads(profile: Id) {
+    let Some(core) = with(|rt| rt.core()) else { return };
+    let Ok(row) = core.disk.profile(profile) else { return };
+    let rows = core.disk.extensions(profile).unwrap_or_default();
+    let installs = load_hold::held_installs(rows, runtime::row_dir, false, policy(&core, profile).level);
+    if !row.is_private && !installs.is_empty() {
+        view::hold_loads(row.data_store_uuid, installs);
+    }
 }
 
 type Results = Vec<(InstalledExtension, Result<Package, LoadError>)>;
@@ -366,6 +381,7 @@ fn apply(profile: Id, seed: &str, results: Results) {
         let call = Call { tabs: &[], store: Some(&core.disk), policy: &policy(&core, profile), now: Instant::now() };
         let done = rt.rt.replace(profile, results, &core.disk, icon_file, &call);
         rt.push(profile);
+        view::release_loads(seed.to_owned());
         note(rt, Note::Changed);
         done
     });

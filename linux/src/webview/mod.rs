@@ -405,7 +405,7 @@ fn apply_zaps(state: &Rc<State>) {
     let (Some(json), Some(id)) = (json, id) else { return };
     let weak = Rc::downgrade(state);
     filters::compile_one(id.clone(), json, move |filter| {
-        let Some(state) = weak.upgrade() else { return };
+        let (Some(state), Some(filter)) = (weak.upgrade(), filter) else { return };
         if *state.zap_filter.borrow() == Some(id)
             && let Some(content) = state.content.borrow().as_ref()
         {
@@ -416,6 +416,9 @@ fn apply_zaps(state: &Rc<State>) {
 
 fn load(state: &Rc<State>, current: Option<String>) {
     let Some(web) = state.web() else { return };
+    if ext::waits(state) {
+        return *state.ext.waiting_load.borrow_mut() = Some(current);
+    }
     let wanted = state.load.borrow().clone();
     let (target, file) = match wanted {
         Some((url, seq)) if state.loaded_seq.get() != Some(seq) => {

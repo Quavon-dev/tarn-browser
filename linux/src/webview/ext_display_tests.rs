@@ -393,6 +393,42 @@ fn a_cross_site_frame_runs_all_frames_scripts_only_with_a_grant_for_its_own_host
 
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
+fn a_first_load_waits_for_the_installs_rules_at_most_the_limit() {
+    settled(a_first_load_waits_for_the_installs_rules_at_most_the_limit_in_a_view);
+}
+
+fn a_first_load_waits_for_the_installs_rules_at_most_the_limit_in_a_view() {
+    let f = fixture("file");
+    bridge();
+    grant(&f, "127.0.0.1", true, true);
+    let uuid = f.core.disk.profile(f.profile).unwrap().data_store_uuid;
+    let state = persistent_view(&f);
+    let s = server();
+    let first_load = |path: &str, seq: u64| {
+        state.events.borrow_mut().clear();
+        *state.load.borrow_mut() = Some((format!("{}{path}", s.url), seq));
+        super::load(&state, None);
+    };
+    ext::hold_loads(uuid.clone(), ["fixture01".to_owned()].into());
+    spin_until(|| false, 1);
+    first_load("", 1);
+    spin_until(|| false, 2);
+    assert!(!s.hit("/"), "the first load waits while the installs load");
+    crate::extensions::tests::reload_now(&f);
+    assert!(spin_until(|| state.events.borrow().iter().any(|(n, _)| n == "finished"), 30), "it goes ahead once their rules attached");
+    let web = state.web().unwrap();
+    assert_eq!(eval(&web, "return String(window.okRan) + ',' + String(window.blockedRan);", None), "1,undefined", "the rule acts on that first page");
+
+    ext::hold_loads(uuid, ["fixture01".to_owned()].into());
+    spin_until(|| false, 1);
+    let held = Instant::now();
+    first_load("late", 2);
+    assert!(spin_until(|| s.hit("/late"), 15), "a hold the shell never releases ends at the limit");
+    assert!(held.elapsed() >= browser_core::tarn_ext::load_hold::LIMIT - Duration::from_millis(1500), "it held until the limit: {:?}", held.elapsed());
+}
+
+#[test]
+#[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn a_once_grant_that_ends_or_a_deny_stops_scripts_messages_and_rules() {
     settled(a_once_grant_that_ends_or_a_deny_stops_scripts_messages_and_rules_in_a_view);
 }

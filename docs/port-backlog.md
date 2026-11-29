@@ -32,7 +32,7 @@ Reference: `crates/app/src/tarn_ext.rs` (`opened`, `release_if_ready`), `crates/
 Android needs nothing: it loads installs and sets its per-request rules before the profile's first
 load.
 
-- [ ] Linux — `linux/src/extensions/mod.rs` loads installs off the shell thread and each view
+- [x] Linux — `linux/src/extensions/mod.rs` loads installs off the shell thread and each view
   compiles their rules in `linux/src/webview/ext.rs` (`attach`); `linux/src/webview/mod.rs`
   (`apply`) would hold `load` per store until both are done
 - [ ] iOS — `mobile/ios/src/ext_view.rs` (`apply_rules`) compiles the rule lists per view after the
