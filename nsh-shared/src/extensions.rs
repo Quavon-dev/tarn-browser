@@ -29,8 +29,9 @@ pub trait Host: Copy + 'static {
     fn ui_locales(self) -> Vec<String>;
     /// Forgets the install's site answers, stored and of this session (`Runtime::forget_answers`).
     fn forget_answers(self, profile: Id, install_id: &str) -> Result<(), String>;
-    /// The installs of the profile changed: the client reloads its extension runtime.
-    fn changed(self);
+    /// The installs of `profile` changed (`None`: no persistent profile is shown): the client
+    /// reloads that profile's extension runtime and redraws.
+    fn changed(self, profile: Option<Id>);
     /// The user just added the install of `profile` (`update` false) or replaced it with a new version.
     fn installed(self, profile: Id, install_id: &str, update: bool);
     /// Whether the install has an options page the client can show.
@@ -86,12 +87,13 @@ impl<H: Host> Pane<H> {
         self.set(|s| s.message = Some((error, message)));
     }
 
-    fn report(self, result: Result<(), String>, done: &str) {
+    /// `profile` is the one whose installs the action changed; `None` for the profile shown.
+    fn report(self, profile: Option<Id>, result: Result<(), String>, done: &str) {
         match result {
             Ok(()) => self.say(false, done),
             Err(e) => self.say(true, e),
         }
-        self.host.changed();
+        self.host.changed(profile.or_else(|| self.host.profile().map(|(id, _)| id)));
     }
 
     fn rows(self) -> Vec<InstalledExtension> {
@@ -175,7 +177,7 @@ impl<H: Host> Pane<H> {
         if result == Ok(true) {
             self.host.installed(pending.slot.profile_id, &pending.row.install_id, pending.slot.previous.is_some());
         }
-        self.report(result.map(drop), done);
+        self.report(Some(pending.slot.profile_id), result.map(drop), done);
     }
 
     fn cancel(self) {
@@ -268,7 +270,7 @@ impl<H: Host> Pane<H> {
 
     fn remove(self, row: &InstalledExtension) {
         let root = self.host.root();
-        self.report(self.host.with_store(|s| install::remove(s, &root, row)), "Removed.");
+        self.report(Some(row.profile_id), self.host.with_store(|s| install::remove(s, &root, row)), "Removed.");
     }
 }
 
@@ -294,11 +296,15 @@ fn installed<H: Host>(pane: Pane<H>, r: InstalledExtension) -> View {
     let (on, every) = (r.enabled, r.all_sites);
     let mut out = group().child(row().child(view().flex_col().flex_1().child(label(shown(&r.name)).truncate()).child(small(detail)))).child({
         let r = r.clone();
-        switch_row("On in this profile", move || on, move || pane.report(host.with_store(|s| install::set_enabled(s, &r, !on)), ""))
+        switch_row("On in this profile", move || on, move || pane.report(Some(r.profile_id), host.with_store(|s| install::set_enabled(s, &r, !on)), ""))
     });
     if may_use_all_sites(&r.source) {
         let r = r.clone();
-        out = out.child(switch_row("Every site it lists", move || every, move || pane.report(host.with_store(|s| install::set_all_sites(s, &r, !every)), "")));
+        out = out.child(switch_row(
+            "Every site it lists",
+            move || every,
+            move || pane.report(Some(r.profile_id), host.with_store(|s| install::set_all_sites(s, &r, !every)), ""),
+        ));
     }
     let (forget, update, remove) = (r.clone(), r.clone(), r.clone());
     let mut buttons = row();
@@ -308,7 +314,7 @@ fn installed<H: Host>(pane: Pane<H>, r: InstalledExtension) -> View {
     }
     buttons = buttons.child(pill("Forget Site Answers", move || {
         let cleared = host.forget_answers(forget.profile_id, &forget.install_id);
-        pane.report(cleared, "It asks again on every site.");
+        pane.report(Some(forget.profile_id), cleared, "It asks again on every site.");
     }));
     if r.source != "file" {
         buttons = buttons.child(pill("Check for Update", move || pane.update(&update)));
@@ -478,7 +484,7 @@ fn body<H: Host>(pane: Pane<H>) -> View {
         move || every,
         move || {
             let saved = host.with_store(|s| s.set_setting(EVERY_SITE_SETTING, if every { "off" } else { "on" }).map_err(|e| e.to_string()));
-            pane.report(saved, "");
+            pane.report(None, saved, "");
         },
     ))))
     .child(view().px_1().pt_1().child(small("Unverified extensions always ask on each site.")))

@@ -73,9 +73,9 @@ impl Host for Exts {
             Vec::new()
         });
     }
-    fn changed(self) {
+    fn changed(self, profile: Option<Id>) {
         self.0.act(|s| {
-            if let Some(profile) = s.extension_profile() {
+            if let Some(profile) = profile {
                 s.load_extensions(profile);
             }
             Vec::new()

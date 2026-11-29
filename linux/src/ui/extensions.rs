@@ -214,8 +214,8 @@ impl tarn_nsh_shared::extensions::Host for Installs {
     fn open_options(self, profile: Id, install_id: &str) {
         show_popup(self.0, Some((profile, install_id.to_owned(), PageKind::Options)));
     }
-    fn changed(self) {
-        if let Some((id, _)) = self.profile() {
+    fn changed(self, profile: Option<Id>) {
+        if let Some(id) = profile {
             extensions::reload(id);
         }
         act(self.0, |_| {});
