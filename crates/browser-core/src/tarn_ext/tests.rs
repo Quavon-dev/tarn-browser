@@ -1419,6 +1419,29 @@ fn a_connect_reaches_an_open_options_page_when_there_is_no_background() {
 }
 
 #[test]
+fn a_page_that_is_not_ready_hears_every_port_close_but_none_it_never_heard_open() {
+    let mut w = world(json!({}));
+    let now = Instant::now();
+    w.router.page_opened(ID, PageKind::Background, now);
+    w.send(CONTENT, json!({"id": null, "call": "port.open", "args": [-1, "runtime", "n"]}), now);
+    w.send(CONTENT, json!({"id": null, "call": "port.disconnect", "args": [-1]}), now);
+    let flushed = posts(&w.send(BACKGROUND, json!({"id": null, "call": "ready", "args": []}), now));
+    assert!(flushed.iter().all(|(_, v)| v.get("port").is_none()), "a port the receiver never heard of ends unheard: {flushed:?}");
+
+    let options = From::Page(PageKind::Options);
+    w.router.page_opened(ID, PageKind::Options, now);
+    let opened = posts(&w.send(options, json!({"id": null, "call": "port.open", "args": [-1, "runtime", "n"]}), now));
+    let port = opened[0].1["port"].as_i64().unwrap();
+    for n in 0..MAX_QUEUED {
+        w.send(BACKGROUND, json!({"id": null, "call": "runtime.sendMessage", "args": [n]}), now);
+    }
+    w.send(BACKGROUND, json!({"id": null, "call": "port.disconnect", "args": [port]}), now);
+    let flushed = posts(&w.send(options, json!({"id": null, "call": "ready", "args": []}), now));
+    assert_eq!(flushed.len(), MAX_QUEUED + 1);
+    assert_eq!(flushed.last().unwrap().1, disconnect(-1, None), "the opener hears its port close even with a full queue");
+}
+
+#[test]
 fn tab_status_is_reported_when_a_load_starts_and_completes() {
     let mut w = world(json!({}));
     let now = Instant::now();

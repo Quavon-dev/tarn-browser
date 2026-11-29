@@ -632,7 +632,16 @@ impl Router {
             From::Page(kind) => match self.pages.get_mut(&(install_id.to_owned(), kind)) {
                 Some(page) if page.ready => vec![Out::Post { install_id: install_id.to_owned(), target: Target::Page(kind), json }],
                 Some(page) => {
-                    if page.queue.len() < MAX_QUEUED {
+                    let mut unheard = false;
+                    page.queue.retain(|queued| {
+                        let Ok(v) = serde_json::from_str::<Value>(queued) else { return true };
+                        let ours = v["port"].as_i64() == Some(end.reference);
+                        unheard |= ours && v["event"] == "runtime.onConnect";
+                        !ours
+                    });
+                    // Past MAX_QUEUED on purpose: a page must hear every port of its end close, and
+                    // there are at most MAX_PORTS of them.
+                    if !unheard {
                         page.queue.push(json);
                     }
                     Vec::new()
