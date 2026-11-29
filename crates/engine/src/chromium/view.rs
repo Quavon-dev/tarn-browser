@@ -173,7 +173,7 @@ fn forget_other_ports(store: &str, profile: &str, url: &Url, browser: Option<&Br
     // Chromium forgets per store, not per host: every Continue of the store goes.
     if let Some(context) = browser.and_then(|b| b.host()).and_then(|h| h.request_context()) {
         context.clear_certificate_exceptions(None);
-        context.close_all_connections(None);
+        context.close_all_connections(Some(&mut super::runtime::ignored()));
         continued.retain(|(s, ..)| s != store);
     }
 }

@@ -27,10 +27,10 @@ pub fn wipe(root: &Path, profile: &str, to: &str) {
         if let Some(cookies) = context.cookie_manager(None) {
             cookies.delete_cookies(None, None, None);
         }
-        context.clear_http_cache(None);
-        context.clear_http_auth_credentials(None);
+        context.clear_http_cache(Some(&mut runtime::ignored()));
+        context.clear_http_auth_credentials(Some(&mut runtime::ignored()));
         context.clear_certificate_exceptions(None);
-        context.close_all_connections(None);
+        context.close_all_connections(Some(&mut runtime::ignored()));
     });
 }
 
@@ -60,7 +60,7 @@ pub fn clear_cert_decisions() {
     if runtime::running() {
         runtime::with_context(|context| {
             context.clear_certificate_exceptions(None);
-            context.close_all_connections(None);
+            context.close_all_connections(Some(&mut runtime::ignored()));
             view::forget_continued("");
         });
     }
@@ -68,7 +68,7 @@ pub fn clear_cert_decisions() {
 
 pub fn clear_cache(root: &Path, profile: &str) {
     if runtime::running() && chromium_owner::owns(root, profile) {
-        runtime::with_context(|context| context.clear_http_cache(None));
+        runtime::with_context(|context| context.clear_http_cache(Some(&mut runtime::ignored())));
     }
 }
 
@@ -95,7 +95,7 @@ fn clear_cookies(context: &RequestContext, hosts: Vec<String>) {
     if let Some(cookies) = context.cookie_manager(None) {
         cookies.visit_all_cookies(Some(&mut SiteCookies::new(hosts)));
     }
-    context.clear_http_cache(None);
+    context.clear_http_cache(Some(&mut runtime::ignored()));
 }
 
 wrap_cookie_visitor! {
