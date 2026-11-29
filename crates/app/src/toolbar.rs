@@ -199,10 +199,17 @@ pub(crate) fn sidebar_address(b: &Browser, cx: &mut Context<Browser>) -> Div {
         .child(
             div().flex_1().min_w_0().overflow_hidden().flex().flex_row_reverse().child(div().flex_1()).child(div().flex_none().text_color(color).child(text)),
         )
-        .children(reader_button(b, cx))
-        .children(mute_button(b, cx))
-        .children(engine_badge(b, cx))
-        .when(site.controls, |d| d.child(share_button(b, "sidebar", cx)).child(bookmark_button(b, &site, "sidebar", cx)));
+        // One row without gaps, so hidden Share and Bookmark leave no space between the chips.
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .children(reader_button(b, cx))
+                .children(mute_button(b, cx))
+                .children(engine_badge(b, cx))
+                .when(site.controls, |d| d.child(share_button(b, "sidebar", cx)).child(bookmark_button(b, &site, "sidebar", cx))),
+        );
     div()
         .flex()
         .items_center()
