@@ -509,6 +509,19 @@ pub fn extensions<H: Host>(host: H) -> AnyElement {
     dynamic(move || body(pane)).into_element()
 }
 
+/// What a command bar searches an extension row by, besides its label.
+pub const COMMAND_KEYWORDS: &str = "extension add-on install options settings";
+
+/// The command bar's extension rows: install one, and the options page of each install that has
+/// one; `None` installs. None where extensions may not be managed.
+pub fn command_rows<H: Host>(host: H) -> Vec<(String, Option<(Id, String)>)> {
+    let Some((profile, _)) = host.profile() else { return Vec::new() };
+    let installed = host.with_store(|s| s.extensions(profile).unwrap_or_default());
+    let options = installed.into_iter().filter(|r| host.has_options(profile, &r.install_id));
+    let rows = options.map(|r| (format!("Extension Options: {}", browser_core::text::bounded_title(&r.name)), Some((profile, r.install_id))));
+    std::iter::once(("Install Extension\u{2026}".to_owned(), None)).chain(rows).collect()
+}
+
 /// Asks for a package file and starts its install, as the Choose File button does.
 pub fn choose_file<H: Host>(host: H) {
     opened(host).pick_file();

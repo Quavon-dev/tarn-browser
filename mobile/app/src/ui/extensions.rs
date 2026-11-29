@@ -126,6 +126,22 @@ pub(super) fn store_link(ui: Ui, key: TabKey, id: &str) {
     }
 }
 
+pub(super) fn command_rows(ui: Ui) -> Vec<(String, Option<(Id, String)>)> {
+    tarn_nsh_shared::extensions::command_rows(Exts(ui))
+}
+
+/// Runs a command bar extension row: an install's options page, or the package picker beside
+/// the Extensions pane for `None`.
+pub(super) fn run_row(ui: Ui, row: Option<(Id, String)>) {
+    match row {
+        Some((profile, install)) => Exts(ui).open_options(profile, &install),
+        None => {
+            ui.show(Screen::Extensions);
+            tarn_nsh_shared::extensions::choose_file(Exts(ui));
+        }
+    }
+}
+
 pub(super) fn pane(ui: Ui) -> AnyElement {
     extensions(Exts(ui))
 }

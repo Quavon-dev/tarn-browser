@@ -172,7 +172,7 @@ pub fn commands(ui: Ui, query: &str) -> Vec<(String, Command)> {
     let extra: Vec<(String, &str)> = spaces
         .iter()
         .map(|(l, _)| (l.clone(), "space workspace"))
-        .chain(extensions.iter().map(|(l, _)| (l.clone(), "extension add-on install options settings")))
+        .chain(extensions.iter().map(|(l, _)| (l.clone(), tarn_nsh_shared::extensions::COMMAND_KEYWORDS)))
         .collect();
     let answers = palette::answers(query).into_iter().map(|a| (a.label, Command::Copy(a.copy)));
     answers

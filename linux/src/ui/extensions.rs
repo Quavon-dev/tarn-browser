@@ -248,16 +248,8 @@ pub(super) fn store_link(ui: Ui, key: TabKey, id: &str) {
     }
 }
 
-/// The command bar's extension rows: install one, and the options page of each install that has
-/// one; `None` installs.
 pub(super) fn command_rows(ui: Ui) -> Vec<(String, Option<(Id, String)>)> {
-    use tarn_nsh_shared::extensions::Host;
-    let host = Installs(ui);
-    let Some((profile, _)) = host.profile() else { return Vec::new() };
-    let installed = host.with_store(|s| s.extensions(profile).unwrap_or_default());
-    let options = installed.into_iter().filter(|r| host.has_options(profile, &r.install_id));
-    let rows = options.map(|r| (format!("Extension Options: {}", browser_core::text::bounded_title(&r.name)), Some((profile, r.install_id))));
-    std::iter::once(("Install Extension\u{2026}".to_owned(), None)).chain(rows).collect()
+    tarn_nsh_shared::extensions::command_rows(Installs(ui))
 }
 
 pub(super) fn run_row(ui: Ui, row: Option<(Id, String)>) {
