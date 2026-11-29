@@ -512,6 +512,7 @@ impl Browser {
         let level = self.level_for(key, url);
         let paused = !self.filtered(key, url);
         let page = self.pages.entry(key).or_default();
+        let was_loading = page.loading;
         page.load = Some((url.to_owned(), seq));
         page.link = false;
         page.file = page.opened_file.as_deref() == Some(url);
@@ -524,6 +525,9 @@ impl Browser {
         page.found = None;
         if page.url.is_empty() {
             page.url = url.to_owned();
+        }
+        if !was_loading {
+            self.ext_loading(key, true);
         }
     }
 
@@ -818,8 +822,10 @@ impl Browser {
 
     pub fn stop(&mut self) {
         self.command("stop", Value::Null);
-        if let Some(page) = self.model.active.and_then(|k| self.pages.get_mut(&k)) {
+        let Some(key) = self.model.active else { return };
+        if let Some(page) = self.pages.get_mut(&key).filter(|p| p.loading) {
             page.loading = false;
+            self.ext_loading(key, false);
         }
     }
 
@@ -1055,6 +1061,15 @@ impl Browser {
     }
 
     pub fn on_event(&mut self, key: TabKey, name: &str, data: &Value) {
+        let was_loading = self.pages.get(&key).is_some_and(|p| p.loading);
+        self.on_page_event(key, name, data);
+        let loading = self.pages.get(&key).is_some_and(|p| p.loading);
+        if loading != was_loading {
+            self.ext_loading(key, loading);
+        }
+    }
+
+    fn on_page_event(&mut self, key: TabKey, name: &str, data: &Value) {
         let text = |k: &str| data[k].as_str().unwrap_or_default().to_owned();
         match name {
             "committed" | "finished" => {
@@ -1331,6 +1346,7 @@ impl Browser {
         self.burn_agent();
         self.model.release_confined(&self.core);
         self.core.disk.delete_window(self.window.id).ok();
+        crate::extensions::window_closed(self.window.id);
     }
 
     /// Deletes everything of an agent window's profile and releases its website data, as `burn`.

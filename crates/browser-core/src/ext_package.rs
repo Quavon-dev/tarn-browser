@@ -1,4 +1,4 @@
-//! Extension packages: unpack a `.zip` or `.crx`, hash the tree, sweep leftovers.
+//! Extension packages: unpack a `.zip`, `.crx` or folder, hash the tree, sweep leftovers.
 
 use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
@@ -9,6 +9,7 @@ use std::path::{Component, Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 use unicode_normalization::UnicodeNormalization;
+use zip::write::{SimpleFileOptions, ZipWriter};
 use zip::{CompressionMethod, ZipArchive};
 
 pub const MAX_ARCHIVE_BYTES: u64 = 64 << 20;
@@ -121,6 +122,97 @@ pub fn unpack(bytes: &[u8], dest: &Path, wrapped: bool) -> Result<()> {
         remove_tree(&temp).ok();
     }
     done
+}
+
+/// Opens a regular file without following a link, and reads it at most `limit` bytes.
+fn read_plain_file(path: &Path, before: &fs::Metadata, limit: u64, root: &Path) -> Result<Vec<u8>> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    OpenOptionsExt::custom_flags(&mut options, 0x2000_0000 | 0x4);
+    #[cfg(all(any(target_os = "linux", target_os = "android"), target_arch = "x86_64"))]
+    OpenOptionsExt::custom_flags(&mut options, 0o400_000 | 0o4000);
+    #[cfg(all(any(target_os = "linux", target_os = "android"), any(target_arch = "aarch64", target_arch = "arm")))]
+    OpenOptionsExt::custom_flags(&mut options, 0o100_000 | 0o4000);
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::custom_flags(&mut options, 0x0020_0000);
+    let file = options.open(path).map_err(|e| e.to_string())?;
+    let held = file.metadata().map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    let (same, linked) = {
+        use std::os::unix::fs::MetadataExt;
+        ((held.dev(), held.ino()) == (before.dev(), before.ino()), held.nlink() > 1)
+    };
+    #[cfg(windows)]
+    let linked = winapi_util::file::information(&file).map_err(|e| e.to_string())?.number_of_links() > 1;
+    if linked {
+        return refuse("a file in the folder is a hard link; copy the folder and choose the copy");
+    }
+    #[cfg(windows)]
+    let same = {
+        let _ = before;
+        std::os::windows::fs::MetadataExt::file_attributes(&held) & 0x400 == 0
+    };
+    #[cfg(target_os = "linux")]
+    let inside = {
+        use std::os::fd::AsRawFd;
+        fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd())).is_ok_and(|opened| opened.starts_with(root))
+    };
+    #[cfg(not(target_os = "linux"))]
+    let inside = {
+        let _ = root;
+        true
+    };
+    if !held.is_file() || !same || !inside {
+        return refuse("the folder changed while it was read");
+    }
+    let mut bytes = Vec::new();
+    file.take(limit + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > limit {
+        return refuse("the folder is larger than 64 MB");
+    }
+    Ok(bytes)
+}
+
+/// Packs the folder `root` as a zip for `unpack`, which then holds it to the same rules as any
+/// archive. Hidden entries are left out; a link, a file that changes while it is read or anything
+/// over the limits is refused.
+pub fn zip_folder(root: &Path) -> Result<Vec<u8>> {
+    let canonical = fs::canonicalize(root).map_err(|e| e.to_string())?;
+    fn add(zip: &mut ZipWriter<Cursor<Vec<u8>>>, root: &Path, dir: &Path, depth: usize, count: &mut usize, bytes: &mut u64) -> Result<()> {
+        if depth > MAX_DEPTH {
+            return refuse("the folder is nested too deeply");
+        }
+        for entry in fs::read_dir(dir).map_err(|e| e.to_string())? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            let (path, name) = (entry.path(), entry.file_name().to_string_lossy().into_owned());
+            if name.starts_with('.') {
+                continue;
+            }
+            let kind = fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
+            *count += 1;
+            if *count > MAX_ENTRIES {
+                return refuse("the folder has too many files");
+            }
+            if kind.is_dir() {
+                add(zip, root, &path, depth + 1, count, bytes)?;
+            } else if kind.is_file() {
+                let data = read_plain_file(&path, &kind, MAX_WRITTEN - *bytes, root)?;
+                *bytes += data.len() as u64;
+                let parts: Option<Vec<&str>> = path.strip_prefix(root).map_err(|e| e.to_string())?.components().map(|c| c.as_os_str().to_str()).collect();
+                let Some(parts) = parts else { return refuse("the folder holds an unsafe file name") };
+                let relative = parts.join("/");
+                zip.start_file(relative, SimpleFileOptions::default().compression_method(CompressionMethod::Stored)).map_err(|e| e.to_string())?;
+                zip.write_all(&data).map_err(|e| e.to_string())?;
+            } else {
+                return refuse("the folder has a link or another kind of file");
+            }
+        }
+        Ok(())
+    }
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    add(&mut zip, &canonical, &canonical, 0, &mut 0, &mut 0)?;
+    Ok(zip.finish().map_err(|e| e.to_string())?.into_inner())
 }
 
 fn extract(zip: &[u8], temp: &Path, wrapped: bool) -> Result<()> {
@@ -287,7 +379,6 @@ pub fn sweep(root: &Path, keep: &[PathBuf]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use zip::write::{SimpleFileOptions, ZipWriter};
 
     fn archive(files: &[(&str, &[u8])]) -> Vec<u8> {
         let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
@@ -360,6 +451,86 @@ mod tests {
     fn refuses_duplicate_and_colliding_names() {
         refused(&[MANIFEST, ("A.js", b""), ("a.js", b"")]);
         refused(&[MANIFEST, ("caf\u{e9}.js", b""), ("cafe\u{301}.js", b"")]);
+    }
+
+    #[test]
+    fn a_folder_unpacks_like_its_zip_and_leaves_hidden_entries_out() {
+        let folder = tempfile::tempdir().unwrap();
+        fs::write(folder.path().join("manifest.json"), MANIFEST.1).unwrap();
+        fs::create_dir_all(folder.path().join("_locales/en")).unwrap();
+        fs::write(folder.path().join("_locales/en/messages.json"), b"{}").unwrap();
+        fs::create_dir(folder.path().join(".git")).unwrap();
+        fs::write(folder.path().join(".DS_Store"), b"x").unwrap();
+        let (from_folder, from_zip) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        unpack(&zip_folder(folder.path()).unwrap(), &from_folder.path().join("out"), false).unwrap();
+        unpack(&archive(&[MANIFEST, ("_locales/en/messages.json", b"{}")]), &from_zip.path().join("out"), false).unwrap();
+        assert_eq!(tree_sha256(&from_folder.path().join("out")).unwrap(), tree_sha256(&from_zip.path().join("out")).unwrap());
+        assert!(!from_folder.path().join("out/.git").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_with_a_symlink_is_refused() {
+        let folder = tempfile::tempdir().unwrap();
+        fs::write(folder.path().join("manifest.json"), MANIFEST.1).unwrap();
+        std::os::unix::fs::symlink("/etc/passwd", folder.path().join("link")).unwrap();
+        assert_eq!(zip_folder(folder.path()).unwrap_err(), "the folder has a link or another kind of file");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_file_name_with_a_backslash_is_refused_not_rewritten() {
+        let folder = tempfile::tempdir().unwrap();
+        fs::write(folder.path().join("manifest.json"), MANIFEST.1).unwrap();
+        fs::write(folder.path().join("a\\b.js"), b"x").unwrap();
+        let zip = zip_folder(folder.path()).unwrap();
+        let out = tempfile::tempdir().unwrap();
+        assert_eq!(unpack(&zip, &out.path().join("out"), false).unwrap_err(), "the archive holds an unsafe file name");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_in_the_folder_is_refused_without_blocking() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(folder.path()).unwrap();
+        assert!(std::process::Command::new("mkfifo").arg(root.join("pipe")).status().unwrap().success());
+        let meta = fs::symlink_metadata(root.join("pipe")).unwrap();
+        assert!(read_plain_file(&root.join("pipe"), &meta, 10, &root).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_with_a_hard_linked_file_is_refused() {
+        let (folder, outside) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        fs::write(folder.path().join("manifest.json"), MANIFEST.1).unwrap();
+        fs::write(outside.path().join("secret"), b"x").unwrap();
+        fs::hard_link(outside.path().join("secret"), folder.path().join("data.js")).unwrap();
+        assert_eq!(zip_folder(folder.path()).unwrap_err(), "a file in the folder is a hard link; copy the folder and choose the copy");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_reached_through_a_directory_linked_outside_is_refused() {
+        let (folder, outside) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let root = fs::canonicalize(folder.path()).unwrap();
+        fs::write(outside.path().join("secret"), b"x").unwrap();
+        std::os::unix::fs::symlink(outside.path(), root.join("sub")).unwrap();
+        let real = fs::symlink_metadata(outside.path().join("secret")).unwrap();
+        assert!(read_plain_file(&root.join("sub/secret"), &real, 10, &root).is_err());
+    }
+
+    #[test]
+    fn a_file_swapped_for_another_or_too_big_is_refused() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(folder.path()).unwrap();
+        let (a, b) = (root.join("a"), root.join("b"));
+        fs::write(&a, b"1").unwrap();
+        fs::write(&b, b"2").unwrap();
+        let before = fs::symlink_metadata(&a).unwrap();
+        assert_eq!(read_plain_file(&a, &before, 10, &root).unwrap(), b"1");
+        #[cfg(unix)]
+        assert_eq!(read_plain_file(&b, &before, 10, &root).unwrap_err(), "the folder changed while it was read");
+        assert_eq!(read_plain_file(&a, &before, 0, &root).unwrap_err(), "the folder is larger than 64 MB");
     }
 
     #[test]

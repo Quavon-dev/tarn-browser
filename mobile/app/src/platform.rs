@@ -215,6 +215,7 @@ pub mod ext {
         pub static SCRIPTS: RefCell<HashMap<String, Vec<Rc<WorldScripts>>>> = RefCell::new(HashMap::new());
         pub static RULES: RefCell<HashMap<String, Vec<(String, String)>>> = RefCell::new(HashMap::new());
         pub static SERVED: RefCell<HashMap<String, Resources>> = RefCell::new(HashMap::new());
+        pub static LOADS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     }
 
     pub fn set_gate(gate: Gate) {
@@ -226,7 +227,16 @@ pub mod ext {
     }
 
     pub fn set_rule_lists(store_id: &str, lists: Vec<(String, String)>) {
+        LOADS.with(|l| l.borrow_mut().push(format!("rules {store_id}")));
         RULES.with(|r| r.borrow_mut().insert(store_id.to_owned(), lists));
+    }
+
+    pub fn hold_loads(store_id: &str, installs: std::collections::HashSet<String>) {
+        LOADS.with(|l| l.borrow_mut().push(format!("hold {store_id} {}", installs.len())));
+    }
+
+    pub fn release_loads(store_id: &str) {
+        LOADS.with(|l| l.borrow_mut().push(format!("release {store_id}")));
     }
 
     pub fn serve(store_id: &str, resources: Resources) {

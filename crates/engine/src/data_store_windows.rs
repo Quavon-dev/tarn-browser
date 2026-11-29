@@ -89,6 +89,8 @@ pub struct DataStore {
     uuid: Option<String>,
     downloads: Rc<dyn Fn(Event)>,
     cert_exceptions: crate::cert::Exceptions,
+    /// Held while the profile's extensions' network rules load (`hold_loads`).
+    rules_hold: crate::load_gate::LoadGate,
 }
 
 /// Removes the profile's Shield choices with its last store handle; its views then fail closed.
@@ -131,7 +133,21 @@ impl DataStore {
         let shield = next_shield();
         let cert_exceptions = crate::cert::Exceptions::default();
         crate::chromium::set_cert_exceptions_for(&shield.0, Some(cert_exceptions.clone()));
-        DataStore { key, shield, uuid, downloads, cert_exceptions }
+        DataStore { key, shield, uuid, downloads, cert_exceptions, rules_hold: crate::load_gate::LoadGate::ready() }
+    }
+
+    /// Holds the loads of this profile's tab views until `release_loads`, while its extensions'
+    /// network rules load, as Chrome defers navigations until its rulesets are loaded.
+    pub fn hold_loads(&self) {
+        self.rules_hold.hold();
+    }
+
+    pub fn release_loads(&self) {
+        self.rules_hold.settle(Ok(()));
+    }
+
+    pub(crate) fn extension_rules_gate(&self) -> crate::load_gate::LoadGate {
+        self.rules_hold.clone()
     }
 
     /// The profile's certificate exceptions; views read them on each certificate error.
@@ -243,6 +259,8 @@ impl DataStore {
     }
 
     pub fn open_extension_popup(&self, _extension: &Extension) {}
+
+    pub fn open_extension_options(&self, _extension: &Extension) {}
 
     pub fn remove_extension_data(&self, done: impl FnOnce() + 'static) {
         done();

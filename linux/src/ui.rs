@@ -196,7 +196,7 @@ pub struct Ui {
     toast_hovered: Signal<bool>,
     reloaded: Signal<u64>,
     settings_pane: Signal<tarn_nsh_shared::panes::Pane>,
-    ext_popup: Signal<Option<(store::Id, String, u64)>>,
+    ext_popup: Signal<Option<(store::Id, String, u64, engine::tarn_ext::PageKind)>>,
     ext_pane: Signal<bool>,
     remember: Signal<bool>,
     /// The suggestion row the arrow keys chose; 0 is what was typed.

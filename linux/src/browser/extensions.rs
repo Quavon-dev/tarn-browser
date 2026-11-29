@@ -21,6 +21,12 @@ impl Browser {
         (!key.private).then(|| self.model.profile_of(&self.core, key)).flatten()
     }
 
+    /// The persistent tab `tab` of `profile` if this window's space shows it.
+    fn own_tab(&self, profile: Id, tab: u64) -> Option<TabKey> {
+        let key = TabKey { private: false, id: tab as Id };
+        (self.model.tab(key).is_some() && self.ext_profile(key) == Some(profile)).then_some(key)
+    }
+
     pub(super) fn on_extension_message(&mut self, key: TabKey, data: &Value) {
         let (Some(profile), Some(world), Some(json)) = (self.ext_profile(key), data["world"].as_str(), data["json"].as_str()) else { return };
         extensions::message(profile, key.id as u64, world, json);
@@ -28,7 +34,14 @@ impl Browser {
 
     pub(super) fn ext_navigated(&self, key: TabKey) {
         if let Some(profile) = self.ext_profile(key) {
-            extensions::navigated(profile, key.id as u64);
+            let held = self.core.store(false).tab(key.id).ok();
+            extensions::navigated(profile, key.id as u64, held.as_ref().map_or("", |t| &t.title), held.as_ref().map(|t| t.url.as_str()));
+        }
+    }
+
+    pub(super) fn ext_loading(&self, key: TabKey, on: bool) {
+        if self.ext_profile(key).is_some() {
+            extensions::loading(key.id as u64, on);
         }
     }
 
@@ -49,7 +62,13 @@ impl Browser {
     }
 
     pub(super) fn ext_activated(&self, key: TabKey) {
-        extensions::activated((!key.private).then_some(key.id as u64));
+        let space = self.model.current_space().filter(|s| !s.private).map(|s| s.space.id);
+        extensions::activated(self.window.id, (!key.private).then_some(key.id as u64), space);
+    }
+
+    /// Whether this window shows a persistent space of `profile`.
+    pub fn shows_profile(&self, profile: Id) -> bool {
+        self.model.current_space().is_some_and(|s| !s.private && s.space.profile_id == profile)
     }
 
     pub fn extension_buttons(&self) -> Vec<(Id, Button)> {
@@ -98,7 +117,29 @@ impl Browser {
                 }
                 true
             }
-            Note::Changed | Note::PageClosed(_) => false,
+            Note::UpdateTab { profile, tab, url, active } => self.own_tab(*profile, *tab).is_some_and(|key| {
+                if let Some(url) = url {
+                    self.load(key, url.as_str());
+                    self.pages.entry(key).or_default().link = true;
+                }
+                if *active {
+                    self.activate(key);
+                }
+                true
+            }),
+            Note::CloseTab { profile, tab } => self.own_tab(*profile, *tab).is_some_and(|key| {
+                self.close_tab(key);
+                true
+            }),
+            Note::ReloadTab { profile, tab } => self.own_tab(*profile, *tab).is_some_and(|key| {
+                let page = self.pages.get(&key).map(|p| p.url.clone()).filter(|u| !u.is_empty());
+                if let Some(url) = page.or_else(|| self.model.tab(key).map(|t| t.url.clone()).filter(|u| !u.is_empty())) {
+                    self.load(key, &url);
+                    self.pages.entry(key).or_default().link = true;
+                }
+                true
+            }),
+            Note::Changed | Note::PageClosed(_) | Note::OpenOptions { .. } => false,
         }
     }
 

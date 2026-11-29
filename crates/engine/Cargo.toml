@@ -78,6 +78,10 @@ required-features = ["chromium"]
 workspace = true
 
 [[test]]
+name = "chrome_extension_webkit"
+harness = false
+
+[[test]]
 name = "extension_access"
 harness = false
 

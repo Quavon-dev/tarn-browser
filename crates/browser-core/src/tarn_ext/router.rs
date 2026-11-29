@@ -2,8 +2,8 @@
 //! what the engine and shell say it is (`Sender`), never what a message claims; every decision on
 //! who receives what is made here so all clients behave alike.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::time::{Duration, Instant};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use engine::tarn_ext::{FrameId, MAX_MESSAGE_BYTES, PageKind};
 use serde_json::{Map, Value, json};
@@ -18,20 +18,38 @@ pub const QUOTA_BYTES: usize = 5 << 20;
 pub const MAX_KEY_BYTES: usize = 1024;
 pub const IDLE: Duration = Duration::from_secs(30);
 pub const MAX_OPENED: usize = 3;
+pub const MAX_CLOSED: usize = 16;
+pub const MAX_ALARMS: usize = 64;
+const MAX_ICONS: usize = 16;
+const MAX_POPUP_TAIL: usize = 256;
+pub const MIN_ALARM: Duration = Duration::from_secs(30);
+const MAX_ALARM_MINUTES: f64 = 60. * 24. * 366.;
 pub const OPENED_WINDOW: Duration = Duration::from_secs(10);
 pub const MAX_BADGE_CHARS: usize = 4;
 pub const MAX_QUEUED: usize = 64;
 pub const REPLY_TIMEOUT: Duration = Duration::from_secs(30);
 pub const MAX_DELIVERIES: usize = 256;
+pub const MAX_PORTS: usize = 64;
 const SETTLE: Duration = Duration::from_secs(1);
 const MAX_TITLE_CHARS: usize = 256;
+const WINDOW_ID_CURRENT: i64 = -2;
 const NO_RECEIVER: &str = "Could not establish connection. Receiving end does not exist.";
 const NO_ANSWER: &str = "The message port closed before a response was received.";
 const NOT_STARTED: &str = "The extension's background page did not start.";
 const QUEUE_FULL: &str = "Too many messages are waiting for the extension's page.";
+const TOO_MANY_PORTS: &str = "Too many ports are open.";
 const TOO_MANY: &str = "Too many messages are waiting for an answer.";
 
 pub type TabId = u64;
+
+/// Why an install's code started: the user added it, a new version replaced it, or the profile
+/// opened with it already there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reason {
+    Install,
+    Update,
+    Load,
+}
 
 /// Where a message came from, as the engine reported it: a frame of a tab's view, where the
 /// install's world runs, or one of the install's own pages.
@@ -51,13 +69,45 @@ pub struct Sender {
 }
 
 /// A tab of the profile's persistent spaces; burner and private tabs are never listed.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct TabInfo {
     pub id: TabId,
     pub url: Option<Url>,
     pub title: String,
     pub active: bool,
     pub current_window: bool,
+    /// Whether a window of the shell shows the tab's space, so that an update, reload or removal can reach it.
+    pub shown: bool,
+    /// The tab's space, which stands for Chrome's window, and the tab's place in it.
+    pub window_id: u64,
+    pub index: usize,
+    pub pinned: bool,
+    pub loading: bool,
+}
+
+impl TabInfo {
+    /// Every tab of the profile's persistent spaces as the store holds it; the shell fills in
+    /// what only it knows (live address and title, activity, windows, loading).
+    pub fn listed(store: &Store, profile: Id) -> Vec<TabInfo> {
+        let spaces = store.every_space(profile).unwrap_or_default();
+        spaces
+            .iter()
+            .flat_map(|s| store.tabs(s.id).unwrap_or_default().into_iter().enumerate())
+            .map(|(index, t)| TabInfo {
+                id: t.id as TabId,
+                url: Url::parse(&t.url).ok(),
+                title: t.title,
+                window_id: t.space_id as u64,
+                index,
+                pinned: t.kind == store::TabKind::Pinned,
+                ..TabInfo::default()
+            })
+            .collect()
+    }
+
+    fn status(&self) -> &'static str {
+        if self.loading { "loading" } else { "complete" }
+    }
 }
 
 /// What the shell knows at the moment of a call. `store` is `None` for a private profile, whose
@@ -65,8 +115,17 @@ pub struct TabInfo {
 pub struct Env<'a> {
     pub tabs: &'a [TabInfo],
     pub access: &'a dyn Fn(&str, &str) -> Access,
+    /// Whether a page is on a host set to Lockdown.
+    pub locked: &'a dyn Fn(&Url) -> bool,
     pub store: Option<&'a Store>,
     pub now: Instant,
+}
+
+impl<'a> Env<'a> {
+    /// The tabs an install may know of: none on a Lockdown host.
+    fn listed(&self) -> impl Iterator<Item = &'a TabInfo> + '_ {
+        self.tabs.iter().filter(|t| !t.url.as_ref().is_some_and(|u| (self.locked)(u)))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,6 +149,10 @@ pub enum Out {
     StartBackground(String),
     StopBackground(String),
     OpenTab { url: Url, active: bool },
+    UpdateTab { tab: TabId, url: Option<Url>, active: bool },
+    OpenOptions(String),
+    CloseTab(TabId),
+    ReloadTab(TabId),
     ActionChanged(String),
 }
 
@@ -98,16 +161,59 @@ pub struct ActionState {
     pub title: String,
     pub badge_text: String,
     pub badge_color: Option<[u8; 4]>,
+    pub badge_text_color: Option<[u8; 4]>,
+    /// Set by `action.disable`; reported by `action.isEnabled`, the button still answers clicks.
+    pub disabled: bool,
+    /// The icon `action.setIcon` named, as sizes and package paths; checked, never drawn.
+    pub icon: Vec<(u32, String)>,
 }
 
 struct Installed {
+    dir: std::path::PathBuf,
     origin_id: String,
     title: String,
     storage: bool,
+    alarms: bool,
     active_tab: bool,
     background: bool,
-    popup: bool,
+    popup: Option<String>,
+    options: bool,
     sites: Vec<Pattern>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Area {
+    Local,
+    Sync,
+    Session,
+    Managed,
+}
+
+impl Area {
+    const KEPT: [Area; 3] = [Area::Local, Area::Sync, Area::Session];
+
+    fn parse(name: &str) -> Option<Area> {
+        Some(match name {
+            "local" => Area::Local,
+            "sync" => Area::Sync,
+            "session" => Area::Session,
+            "managed" => Area::Managed,
+            _ => return None,
+        })
+    }
+
+    /// The key of the area's items in `Router::storage` and, for the areas kept on disk, in the store.
+    fn key(self, install_id: &str) -> String {
+        match self {
+            Area::Local | Area::Managed => install_id.to_owned(),
+            Area::Sync => Store::sync_key(install_id),
+            Area::Session => format!("{install_id}#session"),
+        }
+    }
+
+    fn on_disk(self) -> bool {
+        matches!(self, Area::Local | Area::Sync)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -139,6 +245,31 @@ struct Delivery {
     answered: bool,
 }
 
+/// One side of a port: the world it lives in, and the number that world knows it by. The opener
+/// numbers its ports below zero itself; the router numbers the ones it hands the receiver above.
+#[derive(Clone, Copy)]
+struct PortEnd {
+    from: From,
+    reference: i64,
+}
+
+struct Port {
+    install_id: String,
+    opener_url: Option<Url>,
+    /// The top page of the tab at one end when the port opened; a navigation ends the port.
+    top: Option<Url>,
+    opener: PortEnd,
+    receiver: PortEnd,
+}
+
+/// An alarm of an install: due at `at`, then every `period` if it has one. `scheduled` is what
+/// `chrome.alarms` shows, in milliseconds since the epoch.
+struct Alarm {
+    at: Instant,
+    scheduled: u64,
+    period: Option<Duration>,
+}
+
 struct PageState {
     ready: bool,
     queue: Vec<String>,
@@ -156,8 +287,16 @@ pub struct Router {
     next_delivery: u64,
     storage: HashMap<String, BTreeMap<String, String>>,
     actions: HashMap<(String, Option<TabId>), ActionState>,
-    active_tab: HashMap<String, TabId>,
+    /// The tab each install's button was clicked in, and the host it showed then.
+    active_tab: HashMap<String, (TabId, Option<String>)>,
     pages: HashMap<(String, PageKind), PageState>,
+    ports: HashMap<u64, Port>,
+    next_port: u64,
+    startup: HashSet<String>,
+    seen: Option<BTreeMap<TabId, TabInfo>>,
+    /// Per tab, the title and site (scheme and host) it held when it last moved to another page.
+    stale_titles: HashMap<TabId, (String, Option<String>)>,
+    alarms: HashMap<String, BTreeMap<String, Alarm>>,
 }
 
 fn target(from: From) -> Target {
@@ -167,8 +306,37 @@ fn target(from: From) -> Target {
     }
 }
 
+fn in_tab(from: From, tab: TabId) -> bool {
+    matches!(from, From::Tab { tab: t, .. } if t == tab)
+}
+
+/// The scheme and host a title belongs to; a grant is made for a host, and `https` and `http`
+/// documents are told apart.
+fn site_of(url: &Url) -> Option<String> {
+    web_host(url).map(|h| format!("{}://{h}", url.scheme()))
+}
+
 fn web_host(url: &Url) -> Option<&str> {
     matches!(url.scheme(), "http" | "https").then(|| url.host_str()).flatten()
+}
+
+/// `tabs.query`'s title pattern: `*` stands for any run of characters, `?` for one.
+fn glob(pattern: &str, text: &str) -> bool {
+    let (p, t): (Vec<char>, Vec<char>) = (pattern.chars().collect(), text.chars().collect());
+    let (mut i, mut j, mut star, mut mark) = (0, 0, None, 0);
+    while j < t.len() {
+        if i < p.len() && p[i] == '*' {
+            (star, mark, i) = (Some(i), j, i + 1);
+        } else if i < p.len() && (p[i] == '?' || p[i] == t[j]) {
+            (i, j) = (i + 1, j + 1);
+        } else if let Some(s) = star {
+            (i, mark) = (s + 1, mark + 1);
+            j = mark;
+        } else {
+            return false;
+        }
+    }
+    p[i..].iter().all(|c| *c == '*')
 }
 
 /// The request id of a message too large to parse, read from the shim's `{"id":<n>,` prefix.
@@ -188,31 +356,46 @@ impl Router {
         self.installs.insert(
             package.install_id.clone(),
             Installed {
+                dir: package.dir.clone(),
                 origin_id: package.origin_id.clone(),
                 title: crate::theme_fetch::shown(&title),
                 storage: m.storage,
+                alarms: m.alarms,
                 active_tab: m.active_tab,
                 background: m.background.is_some(),
-                popup: m.action.as_ref().is_some_and(|a| a.popup.is_some()),
+                popup: m.action.as_ref().and_then(|a| a.popup.clone()),
+                options: m.options.is_some(),
                 sites: m.wanted().into_iter().cloned().collect(),
             },
         );
     }
 
-    pub fn remove(&mut self, install_id: &str) -> Vec<Out> {
+    pub fn remove(&mut self, install_id: &str, env: &Env) -> Vec<Out> {
         let mut out = Vec::new();
         if self.pages.remove(&(install_id.to_owned(), PageKind::Background)).is_some() {
             out.push(Out::StopBackground(install_id.to_owned()));
         }
-        self.pages.remove(&(install_id.to_owned(), PageKind::Popup));
+        for kind in [PageKind::Popup, PageKind::Options] {
+            self.pages.remove(&(install_id.to_owned(), kind));
+        }
+        out.extend(self.end_ports(|e| matches!(e.from, From::Page(_)), Some(install_id), Some(env)));
+        self.startup.remove(install_id);
+        self.alarms.remove(install_id);
         self.installs.remove(install_id);
         self.deliveries.retain(|_, d| d.install_id != install_id);
-        self.storage.remove(install_id);
+        for area in Area::KEPT {
+            self.storage.remove(&area.key(install_id));
+        }
         self.actions.retain(|(i, _), _| i != install_id);
         self.active_tab.remove(install_id);
         self.rate.retain(|(i, _), _| i != install_id);
         self.opened.remove(install_id);
         out
+    }
+
+    /// The package path of the popup the action opens: the manifest's, or the one `action.setPopup` set.
+    pub fn popup(&self, install_id: &str) -> Option<&str> {
+        self.installs.get(install_id)?.popup.as_deref()
     }
 
     pub fn action(&self, install_id: &str, tab: Option<TabId>) -> ActionState {
@@ -231,31 +414,67 @@ impl Router {
         self.pages.entry((install_id.to_owned(), kind)).or_insert(PageState { ready: false, queue: Vec::new(), started: now, last: now });
     }
 
-    pub fn page_closed(&mut self, install_id: &str, kind: PageKind) -> Vec<Out> {
+    pub fn page_closed(&mut self, install_id: &str, kind: PageKind, env: &Env) -> Vec<Out> {
         self.pages.remove(&(install_id.to_owned(), kind));
-        self.unanswered(|w| w == Waiter::Page(kind), Some(install_id), Ok(Value::Null))
+        let mut out = self.end_ports(|e| e.from == From::Page(kind), Some(install_id), Some(env));
+        out.extend(self.unanswered(|w| w == Waiter::Page(kind), Some(install_id), Ok(Value::Null)));
+        out
     }
 
     pub fn tab_closed(&mut self, tab: TabId) -> Vec<Out> {
         self.rate.retain(|(_, t), _| *t != Some(tab));
-        self.active_tab.retain(|_, t| *t != tab);
+        self.active_tab.retain(|_, (t, _)| *t != tab);
         self.actions.retain(|(_, t), _| *t != Some(tab));
-        self.unanswered(|w| matches!(w, Waiter::Tab(t) | Waiter::Frame(t, _) if t == tab), None, Ok(Value::Null))
+        self.stale_titles.remove(&tab);
+        let mut out = self.end_ports(|e| in_tab(e.from, tab), None, None);
+        out.extend(self.unanswered(|w| matches!(w, Waiter::Tab(t) | Waiter::Frame(t, _) if t == tab), None, Ok(Value::Null)));
+        out
     }
 
-    /// The tab's main frame committed a new document: an `activeTab` grant ends.
-    pub fn navigated(&mut self, tab: TabId) {
-        self.active_tab.retain(|_, t| *t != tab);
+    /// The tab's main frame committed a new document: an `activeTab` grant ends, and so do the
+    /// ports of its frames.
+    ///
+    /// `held_title` and `held_url` are what the shell held for the tab at the commit: the page
+    /// it left, since the new page's title arrives later. The tab shows no title while its title
+    /// is still that one and its host is not the held one; a reload, a tab woken from sleep or a
+    /// restored one stays on its host and keeps its title.
+    pub fn navigated(&mut self, tab: TabId, held_title: &str, held_url: Option<&str>) -> Vec<Out> {
+        let kept = self.stale_titles.get(&tab).is_some_and(|(title, _)| title == held_title);
+        if !held_title.is_empty() && !kept {
+            let site = held_url.and_then(|u| Url::parse(u).ok()).and_then(|u| site_of(&u));
+            self.stale_titles.insert(tab, (held_title.to_owned(), site));
+        }
+        self.active_tab.retain(|_, (t, _)| *t != tab);
+        self.end_ports(|e| in_tab(e.from, tab), None, None)
+    }
+
+    /// The install's code started: its background hears `runtime.onInstalled` after an install or
+    /// update. After a load it hears `runtime.onStartup` when the background first starts.
+    pub fn started(&mut self, install_id: &str, reason: Reason, now: Instant) -> Vec<Out> {
+        if !self.installs.get(install_id).is_some_and(|i| i.background) {
+            return Vec::new();
+        }
+        let why = match reason {
+            Reason::Load => {
+                self.startup.insert(install_id.to_owned());
+                return Vec::new();
+            }
+            Reason::Install => "install",
+            Reason::Update => "update",
+        };
+        let event = json!({"event": "runtime.onInstalled", "details": {"reason": why}});
+        self.deliver_to_page(install_id, PageKind::Background, event.to_string(), now)
     }
 
     /// The user clicked the install's toolbar button (or menu entry) with `tab` in front. With a
     /// popup the shell opens it; without, the background hears `action.onClicked`.
     pub fn clicked(&mut self, install_id: &str, tab: &TabInfo, env: &Env) -> Vec<Out> {
+        self.observe_titles(env.tabs);
         let Some(installed) = self.installs.get(install_id) else { return Vec::new() };
-        if installed.active_tab {
-            self.active_tab.insert(install_id.to_owned(), tab.id);
+        if installed.active_tab && tab.url.as_ref().and_then(|u| web_host(u)).is_some() {
+            self.active_tab.insert(install_id.to_owned(), (tab.id, tab.url.as_ref().and_then(|u| web_host(u)).map(str::to_owned)));
         }
-        if installed.popup || !installed.background {
+        if installed.popup.is_some() || !installed.background {
             return Vec::new();
         }
         let info = self.tab_json(install_id, tab, env);
@@ -265,7 +484,8 @@ impl Router {
     /// Stops background pages idle for `IDLE`, and those that did not get ready within it: the
     /// calls waiting for such a page get an error. Only events and messages to a page count as
     /// activity, not its own calls. Calls unanswered after `REPLY_TIMEOUT` end.
-    pub fn tick(&mut self, now: Instant) -> Vec<Out> {
+    pub fn tick(&mut self, env: &Env) -> Vec<Out> {
+        let now = env.now;
         let waited: Vec<String> =
             self.deliveries.values().filter(|d| d.waiting.contains(&Waiter::Page(PageKind::Background))).map(|d| d.install_id.clone()).collect();
         let stopped: Vec<(String, bool)> = self
@@ -282,6 +502,7 @@ impl Router {
         for (install_id, failed) in stopped {
             self.pages.remove(&(install_id.clone(), PageKind::Background));
             out.push(Out::StopBackground(install_id.clone()));
+            out.extend(self.end_ports(|e| e.from == From::Page(PageKind::Background), Some(&install_id), Some(env)));
             if failed {
                 out.extend(self.unanswered(|w| w == Waiter::Page(PageKind::Background), Some(&install_id), Err(NOT_STARTED.to_owned())));
             }
@@ -298,7 +519,8 @@ impl Router {
 
     pub fn handle(&mut self, sender: &Sender, json: &str, env: &Env) -> Vec<Out> {
         let Some(installed) = self.installs.get(&sender.install_id) else { return Vec::new() };
-        let storage_allowed = installed.storage;
+        let (storage_allowed, alarms_allowed) = (installed.storage, installed.alarms);
+        self.observe_titles(env.tabs);
         if let From::Tab { tab, frame } = sender.from {
             let Some(info) = env.tabs.iter().find(|t| t.id == tab) else { return Vec::new() };
             let document = match frame {
@@ -331,31 +553,251 @@ impl Router {
         let page = matches!(sender.from, From::Page(_));
         let arg = |n: usize| args.get(n).cloned().unwrap_or(Value::Null);
         let result: Result<Value, String> = match call {
-            "ready" if page => return self.ready(sender),
+            "ready" if page => {
+                if self.seen.is_none() && !env.tabs.is_empty() {
+                    self.seen = Some(env.tabs.iter().map(|t| (t.id, t.clone())).collect());
+                }
+                return self.ready(sender);
+            }
             "reply" => return self.answered(sender, arg(0).as_u64(), arg(1), env.now),
             "runtime.sendMessage" => return self.send_to_pages(sender, id, arg(0), env),
+            "port.open" => return self.open_port(sender, args, env),
+            "port.post" => return self.port_post(sender, args, env),
+            "port.disconnect" => return self.port_close(sender, args, env),
+            "runtime.getPlatformInfo" if page => Ok(platform_info()),
             "tabs.sendMessage" if page => return self.send_to_tab(sender, id, &arg(0), arg(1), &arg(2), env),
             "tabs.query" if page => self.query(&sender.install_id, &arg(0), env),
+            "tabs.get" if page => self.tab(&sender.install_id, &arg(0), env),
+            "tabs.getCurrent" if page => Ok(Value::Null),
             "tabs.create" if page => {
-                let (result, mut out) = match self.create(&sender.install_id, &arg(0), env.now) {
-                    Ok((url, active)) => (Ok(json!({"url": url.as_str(), "active": active})), vec![Out::OpenTab { url, active }]),
-                    Err(e) => (Err(e), Vec::new()),
-                };
-                out.extend(id.map(|id| self.reply(sender, id, result)));
-                return out;
+                let done = self.create(&sender.install_id, &arg(0), env.now);
+                return self.finish(sender, id, done);
             }
-            "action.setBadgeText" | "action.setBadgeBackgroundColor" | "action.setTitle" if page => self.set_action(&sender.install_id, call, &arg(0), env),
+            "tabs.update" if page => {
+                let done = if arg(0).is_object() {
+                    self.update_tab(&sender.install_id, &Value::Null, &arg(0), env)
+                } else {
+                    self.update_tab(&sender.install_id, &arg(0), &arg(1), env)
+                };
+                return self.finish(sender, id, done);
+            }
+            "tabs.reload" if page => {
+                let done = self.reload_tab(&sender.install_id, &arg(0), env);
+                return self.finish(sender, id, done);
+            }
+            "tabs.remove" if page => {
+                let done = self.close_tabs(&sender.install_id, &arg(0), env);
+                return self.finish(sender, id, done);
+            }
+            "runtime.openOptionsPage" if page => match self.installs.get(&sender.install_id) {
+                Some(i) if i.options => {
+                    if let Err(e) = self.may_navigate(&sender.install_id, call, env.now) {
+                        return self.finish(sender, id, Err(e));
+                    }
+                    let out = vec![Out::OpenOptions(sender.install_id.clone())];
+                    return self.finish(sender, id, Ok((Value::Null, out)));
+                }
+                _ => Err("runtime.openOptionsPage: this extension has no options page.".to_owned()),
+            },
+            "action.getBadgeText" | "action.getTitle" | "action.getBadgeBackgroundColor" | "action.getBadgeTextColor" | "action.getPopup" if page => {
+                self.get_action(&sender.install_id, call, &arg(0), env)
+            }
+            "action.isEnabled" if page => self.get_action(&sender.install_id, call, &json!({"tabId": arg(0)}), env),
+            "action.enable" | "action.disable" if page => self.set_action(&sender.install_id, call, &json!({"tabId": arg(0)}), env),
+            "action.setBadgeText"
+            | "action.setBadgeBackgroundColor"
+            | "action.setBadgeTextColor"
+            | "action.setTitle"
+            | "action.setIcon"
+            | "action.setPopup"
+                if page =>
+            {
+                self.set_action(&sender.install_id, call, &arg(0), env)
+            }
+            c if c.starts_with("alarms.") && page && alarms_allowed => self.alarm_call(&sender.install_id, c, &arg(0), &arg(1), env.now),
             c if c.starts_with("storage.") && storage_allowed => return self.storage_call(sender, id, c, &arg(0), env),
             _ => Err(format!("{call} is not available here.")),
         };
         let mut out = Vec::new();
-        if result.is_ok() && call.starts_with("action.") {
+        if result.is_ok() && (call.starts_with("action.set") || matches!(call, "action.enable" | "action.disable")) {
             out.push(Out::ActionChanged(sender.install_id.clone()));
         }
         if let Some(id) = id {
             out.push(self.reply(sender, id, result));
         }
         out
+    }
+
+    /// The page a `runtime.connect` from `from` reaches: the background, else an open popup, else
+    /// an open options page.
+    fn port_page(&self, install_id: &str, from: From) -> Option<From> {
+        let room = |kind: PageKind| self.pages.get(&(install_id.to_owned(), kind)).is_none_or(|p| p.ready || p.queue.len() < MAX_QUEUED);
+        let background = self.installs.get(install_id).is_some_and(|i| i.background) && from != From::Page(PageKind::Background) && room(PageKind::Background);
+        let open = |kind: PageKind| self.pages.contains_key(&(install_id.to_owned(), kind)) && from != From::Page(kind) && room(kind);
+        let kind = if background { Some(PageKind::Background) } else { [PageKind::Popup, PageKind::Options].into_iter().find(|k| open(*k)) };
+        kind.map(From::Page)
+    }
+
+    fn peer(&self, install_id: &str, from: From, reference: i64) -> Option<(u64, PortEnd)> {
+        self.ports.iter().filter(|(_, p)| p.install_id == install_id).find_map(|(id, p)| {
+            let mine = |e: &PortEnd| e.from == from && e.reference == reference;
+            if mine(&p.opener) { Some((*id, p.receiver)) } else { mine(&p.receiver).then_some((*id, p.opener)) }
+        })
+    }
+
+    /// Tells a port's end that the port closed, without starting its page.
+    fn disconnected(&mut self, install_id: &str, end: PortEnd, error: Option<&str>) -> Vec<Out> {
+        let json = json!({"event": "port.onDisconnect", "port": end.reference, "error": error}).to_string();
+        match end.from {
+            From::Tab { tab, frame } => vec![Out::Post { install_id: install_id.to_owned(), target: Target::Frame { tab, frame }, json }],
+            From::Page(kind) => match self.pages.get_mut(&(install_id.to_owned(), kind)) {
+                Some(page) if page.ready => vec![Out::Post { install_id: install_id.to_owned(), target: Target::Page(kind), json }],
+                Some(page) => {
+                    let mut unheard = false;
+                    page.queue.retain(|queued| {
+                        let Ok(v) = serde_json::from_str::<Value>(queued) else { return true };
+                        let ours = v["port"].as_i64() == Some(end.reference);
+                        unheard |= ours && v["event"] == "runtime.onConnect";
+                        !ours
+                    });
+                    // Past MAX_QUEUED on purpose: a page must hear every port of its end close, and
+                    // there are at most MAX_PORTS of them.
+                    if !unheard {
+                        page.queue.push(json);
+                    }
+                    Vec::new()
+                }
+                None => Vec::new(),
+            },
+        }
+    }
+
+    /// Closes the ports with an end for which `ended` holds; the other end hears of it.
+    fn end_ports(&mut self, ended: impl Fn(&PortEnd) -> bool, install_id: Option<&str>, env: Option<&Env>) -> Vec<Out> {
+        let gone: Vec<u64> = self
+            .ports
+            .iter()
+            .filter(|(_, p)| install_id.is_none_or(|i| i == p.install_id) && (ended(&p.opener) || ended(&p.receiver)))
+            .map(|(id, _)| *id)
+            .collect();
+        let mut out = Vec::new();
+        for id in gone {
+            let Some(port) = self.ports.remove(&id) else { continue };
+            for end in [port.opener, port.receiver].into_iter().filter(|e| !ended(e)) {
+                if self.end_reachable(&port, end, &port.install_id, env) {
+                    out.extend(self.disconnected(&port.install_id, end, None));
+                }
+            }
+        }
+        out
+    }
+
+    /// `port.open` `[reference, "runtime" | "tabs", name, tab, frameId]`: the sender's new port
+    /// reaches the install's pages, or a tab's frame the install holds a grant for.
+    fn open_port(&mut self, sender: &Sender, args: &[Value], env: &Env) -> Vec<Out> {
+        let install_id = sender.install_id.as_str();
+        let Some(reference) = args.first().and_then(Value::as_i64).filter(|r| *r < 0) else { return Vec::new() };
+        let opener = PortEnd { from: sender.from, reference };
+        let mut out = self.end_ports(|e| e.from == opener.from && e.reference == reference, Some(install_id), Some(env));
+        if self.ports.values().filter(|p| p.install_id == install_id).count() >= MAX_PORTS {
+            out.extend(self.disconnected(install_id, opener, Some(TOO_MANY_PORTS)));
+            return out;
+        }
+        let receiver = match (args.get(1).and_then(Value::as_str), sender.from) {
+            (Some("runtime"), from) => self.port_page(install_id, from),
+            (Some("tabs"), From::Page(_)) => {
+                let tab = args.get(3).and_then(Value::as_u64).and_then(|t| env.tabs.iter().find(|i| i.id == t));
+                let reachable = tab.filter(|t| t.url.as_ref().is_some_and(|u| self.granted(install_id, u, env)));
+                reachable.map(|t| From::Tab { tab: t.id, frame: args.get(4).and_then(Value::as_u64).map_or(FrameId::MAIN, FrameId) })
+            }
+            _ => None,
+        };
+        let Some(receiver) = receiver else {
+            out.extend(self.disconnected(install_id, opener, Some(NO_RECEIVER)));
+            return out;
+        };
+        let tab = [receiver, sender.from].into_iter().find_map(|f| if let From::Tab { tab, .. } = f { Some(tab) } else { None });
+        let top = tab.and_then(|t| env.tabs.iter().find(|i| i.id == t)).and_then(|t| t.url.clone());
+        self.next_port += 1;
+        let id = self.next_port;
+        self.ports.insert(
+            id,
+            Port {
+                install_id: install_id.to_owned(),
+                top,
+                opener_url: sender.origin.clone(),
+                opener,
+                receiver: PortEnd { from: receiver, reference: id as i64 },
+            },
+        );
+        let name = args.get(2).and_then(Value::as_str).unwrap_or_default();
+        let body = json!({"event": "runtime.onConnect", "port": id, "name": name, "sender": self.sender_json(sender, env)}).to_string();
+        out.extend(match receiver {
+            From::Page(kind) => self.deliver_to_page(install_id, kind, body, env.now),
+            From::Tab { tab, frame } => vec![Out::Post { install_id: install_id.to_owned(), target: Target::Frame { tab, frame }, json: body }],
+        });
+        out
+    }
+
+    /// Whether a post on port `id` still holds: the opener's frame shows the origin it opened
+    /// from, and a tab at the other end is still one the install holds a grant for (for the
+    /// opener's own subframe, its origin).
+    fn port_holds(&self, id: u64, sender: &Sender, to: PortEnd, env: &Env) -> bool {
+        let Some(port) = self.ports.get(&id) else { return false };
+        let same_document = sender.from != port.opener.from || sender.origin.as_ref().map(Url::origin) == port.opener_url.as_ref().map(Url::origin);
+        let reachable = self.end_reachable(port, to, &sender.install_id, Some(env));
+        same_document && reachable
+    }
+
+    /// Whether a tab at `end` of `port` is one the install holds a grant for; for the opener's
+    /// own subframe, its origin. A page end always is.
+    fn end_reachable(&self, port: &Port, end: PortEnd, install_id: &str, env: Option<&Env>) -> bool {
+        let From::Tab { frame, .. } = end.from else { return true };
+        let Some(env) = env else { return false };
+        let own_frame = frame != FrameId::MAIN && port.opener.from == end.from && port.opener.reference == end.reference;
+        let document = port.opener_url.as_ref().filter(|_| own_frame).or(port.top.as_ref());
+        let unlocked = port.top.as_ref().is_none_or(|u| !(env.locked)(u));
+        unlocked && document.is_some_and(|u| self.granted(install_id, u, env))
+    }
+
+    /// `port.post` `[reference, message]`, on to the port's other end.
+    fn port_post(&mut self, sender: &Sender, args: &[Value], env: &Env) -> Vec<Out> {
+        let Some(reference) = args.first().and_then(Value::as_i64) else { return Vec::new() };
+        let Some((id, to)) = self.peer(&sender.install_id, sender.from, reference) else { return Vec::new() };
+        if !self.port_holds(id, sender, to, env) {
+            self.ports.remove(&id);
+            let ends = [to, PortEnd { from: sender.from, reference }];
+            return ends.into_iter().filter(|e| matches!(e.from, From::Page(_))).flat_map(|e| self.disconnected(&sender.install_id, e, None)).collect();
+        }
+        if let From::Page(kind) = to.from
+            && self.pages.get(&(sender.install_id.clone(), kind)).is_some_and(|p| !p.ready && p.queue.len() >= MAX_QUEUED)
+        {
+            self.ports.remove(&id);
+            if let Some(page) = self.pages.get_mut(&(sender.install_id.clone(), kind)) {
+                let ours = |json: &String| serde_json::from_str::<Value>(json).is_ok_and(|v| v["port"].as_i64() == Some(to.reference));
+                page.queue.retain(|json| !ours(json));
+            }
+            return self.disconnected(&sender.install_id, PortEnd { from: sender.from, reference }, Some(QUEUE_FULL));
+        }
+        let body = json!({"event": "port.onMessage", "port": to.reference, "message": args.get(1).cloned().unwrap_or(Value::Null)}).to_string();
+        match to.from {
+            From::Tab { tab, frame } => vec![Out::Post { install_id: sender.install_id.clone(), target: Target::Frame { tab, frame }, json: body }],
+            From::Page(kind) if self.pages.contains_key(&(sender.install_id.clone(), kind)) => self.deliver_to_page(&sender.install_id, kind, body, env.now),
+            From::Page(_) => Vec::new(),
+        }
+    }
+
+    /// `port.disconnect` `[reference, refused]`; `refused` is a receiver with no listener.
+    fn port_close(&mut self, sender: &Sender, args: &[Value], env: &Env) -> Vec<Out> {
+        let Some(reference) = args.first().and_then(Value::as_i64) else { return Vec::new() };
+        let Some((id, other)) = self.peer(&sender.install_id, sender.from, reference) else { return Vec::new() };
+        let refused = args.get(1).and_then(Value::as_bool) == Some(true) && other.reference < 0;
+        let reachable = self.ports.get(&id).is_some_and(|p| self.end_reachable(p, other, &sender.install_id, Some(env)));
+        self.ports.remove(&id);
+        if !reachable {
+            return Vec::new();
+        }
+        self.disconnected(&sender.install_id, other, refused.then_some(NO_RECEIVER))
     }
 
     fn reply(&self, sender: &Sender, id: u64, result: Result<Value, String>) -> Out {
@@ -388,7 +830,9 @@ impl Router {
                 Vec::new()
             }
             None if kind == PageKind::Background => {
-                self.pages.insert(key, PageState { ready: false, queue: vec![json], started: now, last: now });
+                let startup = self.startup.remove(install_id).then(|| json!({"event": "runtime.onStartup"}).to_string());
+                let queue = startup.into_iter().chain([json]).collect();
+                self.pages.insert(key, PageState { ready: false, queue, started: now, last: now });
                 vec![Out::StartBackground(install_id.to_owned())]
             }
             None => Vec::new(),
@@ -442,8 +886,10 @@ impl Router {
         if installed.background && sender.from != From::Page(PageKind::Background) {
             kinds.push(PageKind::Background);
         }
-        if self.pages.contains_key(&(sender.install_id.clone(), PageKind::Popup)) && sender.from != From::Page(PageKind::Popup) {
-            kinds.push(PageKind::Popup);
+        for kind in [PageKind::Popup, PageKind::Options] {
+            if self.pages.contains_key(&(sender.install_id.clone(), kind)) && sender.from != From::Page(kind) {
+                kinds.push(kind);
+            }
         }
         if kinds.is_empty() {
             return id.map(|id| vec![self.reply(sender, id, Err(NO_RECEIVER.to_owned()))]).unwrap_or_default();
@@ -516,18 +962,122 @@ impl Router {
     }
 
     /// `url` and `title` only for tabs whose site the install holds a grant for, or the tab its
-    /// toolbar button was clicked in (`activeTab`).
+    /// toolbar button was clicked in (`activeTab`), for as long as it shows the host it showed then.
     fn visible(&self, install_id: &str, tab: &TabInfo, env: &Env) -> bool {
-        self.active_tab.get(install_id) == Some(&tab.id) || tab.url.as_ref().is_some_and(|u| self.granted(install_id, u, env))
+        let host = tab.url.as_ref().and_then(|u| web_host(u));
+        let given = self.active_tab.get(install_id).is_some_and(|(id, at)| *id == tab.id && at.as_deref() == host);
+        let clicked = given && !tab.url.as_ref().is_some_and(|u| (env.locked)(u));
+        clicked || tab.url.as_ref().is_some_and(|u| self.granted(install_id, u, env))
     }
 
     fn tab_json(&self, install_id: &str, tab: &TabInfo, env: &Env) -> Value {
-        let mut out = json!({"id": tab.id, "active": tab.active});
+        let mut out = json!({
+            "id": tab.id, "active": tab.active, "highlighted": tab.active, "windowId": tab.window_id, "index": tab.index,
+            "pinned": tab.pinned, "status": tab.status(), "incognito": false,
+        });
         if self.visible(install_id, tab, env) {
             out["url"] = tab.url.as_ref().map_or(Value::Null, |u| u.as_str().into());
-            out["title"] = tab.title.clone().into();
+            let stale = self.is_stale(tab);
+            out["title"] = if stale { String::new() } else { tab.title.clone() }.into();
         }
         out
+    }
+
+    /// Whether the tab's title is still the one it held on the page it left, on another host.
+    fn is_stale(&self, tab: &TabInfo) -> bool {
+        let site = tab.url.as_ref().and_then(site_of);
+        self.stale_titles.get(&tab.id).is_some_and(|(title, held)| *title == tab.title && *held != site)
+    }
+
+    /// A stale title ends once the tab's title is another one.
+    fn observe_titles(&mut self, tabs: &[TabInfo]) {
+        if !tabs.is_empty() {
+            self.stale_titles.retain(|id, (title, _)| tabs.iter().any(|t| t.id == *id && t.title == *title));
+        }
+    }
+
+    fn tab(&self, install_id: &str, id: &Value, env: &Env) -> Result<Value, String> {
+        let tab = id.as_u64().and_then(|id| env.listed().find(|t| t.id == id));
+        tab.map(|t| self.tab_json(install_id, t, env)).ok_or_else(|| format!("No tab with id: {id}."))
+    }
+
+    /// Whether any page of the profile's installs is open to hear tab events. When none is, the
+    /// next `tabs_changed` starts afresh, so a shell need not list the tabs meanwhile.
+    pub fn listening(&mut self) -> bool {
+        let any = self.pages.values().any(|p| p.ready);
+        if !any {
+            self.seen = None;
+        }
+        any
+    }
+
+    /// The shell lists the profile's tabs as they are now: each install's open pages hear what
+    /// changed since the last call, with an address or title only for a tab the install may see.
+    /// The first call only records the tabs; a tab on a Lockdown host raises nothing. Pages that
+    /// are not running are not started for these events.
+    pub fn tabs_changed(&mut self, env: &Env) -> Vec<Out> {
+        self.observe_titles(env.tabs);
+        let now: BTreeMap<TabId, TabInfo> = env.tabs.iter().map(|t| (t.id, t.clone())).collect();
+        let Some(before) = self.seen.replace(now.clone()) else { return Vec::new() };
+        let quiet = |t: &TabInfo| t.url.as_ref().is_some_and(|u| (env.locked)(u));
+        let mut out = Vec::new();
+        for install_id in self.installs.keys() {
+            let mut events = Vec::new();
+            for tab in env.tabs.iter().filter(|t| !quiet(t)) {
+                let Some(old) = before.get(&tab.id) else {
+                    events.push(json!({"event": "tabs.onCreated", "args": [self.tab_json(install_id, tab, env)]}));
+                    if tab.active {
+                        events.push(json!({"event": "tabs.onActivated", "args": [{"tabId": tab.id, "windowId": tab.window_id}]}));
+                    }
+                    continue;
+                };
+                let mut change = Map::new();
+                if self.visible(install_id, tab, env) {
+                    if old.url != tab.url {
+                        change.insert("url".to_owned(), tab.url.as_ref().map_or(Value::Null, |u| u.as_str().into()));
+                    }
+                    if old.title != tab.title && !self.is_stale(tab) {
+                        change.insert("title".to_owned(), tab.title.clone().into());
+                    }
+                    // A load that started and finished between two listings still reports both.
+                    let missed = old.url != tab.url && !old.loading && !tab.loading;
+                    if missed {
+                        let mut started = Map::from_iter([("status".to_owned(), "loading".into())]);
+                        started.extend(change.remove("url").map(|u| ("url".to_owned(), u)));
+                        events.push(json!({"event": "tabs.onUpdated", "args": [tab.id, started, self.tab_json(install_id, tab, env)]}));
+                    }
+                    if missed || old.loading != tab.loading {
+                        change.insert("status".to_owned(), tab.status().into());
+                    }
+                }
+                if !change.is_empty() {
+                    events.push(json!({"event": "tabs.onUpdated", "args": [tab.id, change, self.tab_json(install_id, tab, env)]}));
+                }
+                if tab.active && !old.active {
+                    events.push(json!({"event": "tabs.onActivated", "args": [{"tabId": tab.id, "windowId": tab.window_id}]}));
+                }
+            }
+            for gone in before.values().filter(|t| !now.contains_key(&t.id) && !quiet(t)) {
+                events.push(json!({"event": "tabs.onRemoved", "args": [gone.id, {"isWindowClosing": false}]}));
+            }
+            events.truncate(MAX_QUEUED);
+            out.extend(events.iter().flat_map(|e| self.to_ready_pages(install_id, &e.to_string())));
+        }
+        out
+    }
+
+    /// Posts to the install's pages that are running and ready; nothing starts, and the post is
+    /// not activity that keeps the background page alive.
+    fn to_ready_pages(&self, install_id: &str, json: &str) -> Vec<Out> {
+        self.to_ready_among(install_id, json, &[PageKind::Background, PageKind::Popup, PageKind::Options])
+    }
+
+    fn to_ready_among(&self, install_id: &str, json: &str, kinds: &[PageKind]) -> Vec<Out> {
+        kinds
+            .iter()
+            .filter(|kind| self.pages.get(&(install_id.to_owned(), **kind)).is_some_and(|p| p.ready))
+            .map(|kind| Out::Post { install_id: install_id.to_owned(), target: Target::Page(*kind), json: json.to_owned() })
+            .collect()
     }
 
     fn query(&self, install_id: &str, info: &Value, env: &Env) -> Result<Value, String> {
@@ -538,43 +1088,252 @@ impl Router {
             Some(Value::Array(list)) => Some(list.iter().map(|p| Pattern::parse(p.as_str().unwrap_or_default())).collect::<Result<_, _>>()?),
             Some(_) => return Err("tabs.query: \"url\" must be a match pattern.".to_owned()),
         };
+        let title = match info.get("title") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) => Some(s.as_str()),
+            Some(_) => return Err("tabs.query: \"title\" must be a string.".to_owned()),
+        };
+        let status = info.get("status").and_then(Value::as_str);
+        let index = info.get("index").and_then(Value::as_u64);
+        let window = info.get("windowId").and_then(Value::as_i64);
         let tabs = env
-            .tabs
-            .iter()
+            .listed()
             .filter(|t| flag("active").is_none_or(|a| a == t.active))
-            .filter(|t| flag("currentWindow").is_none_or(|c| c == t.current_window))
+            .filter(|t| flag("highlighted").is_none_or(|a| a == t.active))
+            .filter(|t| flag("pinned").is_none_or(|p| p == t.pinned))
+            .filter(|t| [flag("currentWindow"), flag("lastFocusedWindow")].into_iter().flatten().all(|c| c == t.current_window))
+            .filter(|t| window.is_none_or(|w| if w == WINDOW_ID_CURRENT { t.current_window } else { u64::try_from(w) == Ok(t.window_id) }))
+            .filter(|t| index.is_none_or(|i| i == t.index as u64))
+            .filter(|t| status.is_none_or(|s| s == t.status()))
+            .filter(|t| title.is_none_or(|g| self.visible(install_id, t, env) && !self.is_stale(t) && glob(g, &t.title)))
             .filter(|t| patterns.as_ref().is_none_or(|ps| self.visible(install_id, t, env) && t.url.as_ref().is_some_and(|u| ps.iter().any(|p| p.matches(u)))))
             .map(|t| self.tab_json(install_id, t, env))
             .collect();
         Ok(Value::Array(tabs))
     }
 
-    /// Web pages only, through `nav_policy`, never a private-network address (S10), at most
-    /// `MAX_OPENED` per `OPENED_WINDOW` per install.
-    fn create(&mut self, install_id: &str, props: &Value, now: Instant) -> Result<(Url, bool), String> {
-        let url = props.get("url").and_then(Value::as_str).and_then(|u| Url::parse(u).ok()).ok_or("tabs.create: \"url\" must be an absolute web address.")?;
-        if !engine::tarn_ext::opens_as_tab(&url) {
-            return Err("tabs.create: this address cannot be opened.".to_owned());
+    /// `alarms.create([name], info)`, `get`, `getAll`, `clear` and `clearAll`. A delay or period
+    /// below `MIN_ALARM` is raised to it, as Chrome does; at most `MAX_ALARMS` per install.
+    fn alarm_call(&mut self, install_id: &str, call: &str, first: &Value, second: &Value, now: Instant) -> Result<Value, String> {
+        let (name, info) = if first.is_object() { (String::new(), first) } else { (first.as_str().unwrap_or_default().to_owned(), second) };
+        let wall = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+        let alarms = self.alarms.entry(install_id.to_owned()).or_default();
+        match call {
+            "alarms.create" => {
+                if name.len() > MAX_KEY_BYTES {
+                    return Err("alarms.create: the name is longer than 1 KiB.".to_owned());
+                }
+                let minutes = |key: &str| match &info[key] {
+                    Value::Null => Ok(None),
+                    v => v
+                        .as_f64()
+                        .filter(|m| (0. ..=MAX_ALARM_MINUTES).contains(m))
+                        .map(|m| Some(Duration::from_secs_f64(m * 60.).max(MIN_ALARM)))
+                        .ok_or_else(|| format!("alarms.create: \"{key}\" must be a number of minutes.")),
+                };
+                let (delay, period) = (minutes("delayInMinutes")?, minutes("periodInMinutes")?);
+                let when = info["when"].as_f64().map(|w| Duration::from_millis((w - wall as f64).clamp(0., MAX_ALARM_MINUTES * 60_000.) as u64).max(MIN_ALARM));
+                let first = match (when, delay, period) {
+                    (Some(_), Some(_), _) => return Err("alarms.create: set \"when\" or \"delayInMinutes\", not both.".to_owned()),
+                    (Some(d), None, _) | (None, Some(d), _) | (None, None, Some(d)) => d,
+                    (None, None, None) => return Err("alarms.create: set \"when\", \"delayInMinutes\" or \"periodInMinutes\".".to_owned()),
+                };
+                if alarms.len() >= MAX_ALARMS && !alarms.contains_key(&name) {
+                    return Err("alarms.create: too many alarms.".to_owned());
+                }
+                alarms.insert(name, Alarm { at: now + first, scheduled: wall + first.as_millis() as u64, period });
+                Ok(Value::Null)
+            }
+            "alarms.get" => Ok(alarms.get(&name).map_or(Value::Null, |a| alarm_json(&name, a))),
+            "alarms.getAll" => Ok(alarms.iter().map(|(name, a)| alarm_json(name, a)).collect()),
+            "alarms.clear" => Ok(alarms.remove(&name).is_some().into()),
+            "alarms.clearAll" => Ok((!std::mem::take(alarms).is_empty()).into()),
+            _ => Err(format!("{call} is not available here.")),
         }
+    }
+
+    /// Sends `alarms.onAlarm` for the alarms that are due and sets the next of a repeating one a
+    /// period from now. The background page starts for it, if the install has one, and the
+    /// popup and options pages that are open hear it too; an alarm the background's queue has no
+    /// room for stays due for the next call. The shell does not call this at Lockdown.
+    pub fn fire_alarms(&mut self, env: &Env) -> Vec<Out> {
+        let wall = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+        let mut due = Vec::new();
+        for (install_id, alarms) in &mut self.alarms {
+            let queued = self.pages.get(&(install_id.clone(), PageKind::Background));
+            let mut room = match queued {
+                _ if !self.installs.get(install_id).is_some_and(|i| i.background) => usize::MAX,
+                Some(page) if page.ready => usize::MAX,
+                Some(page) => MAX_QUEUED.saturating_sub(page.queue.len()),
+                None => MAX_QUEUED - usize::from(self.startup.contains(install_id)),
+            };
+            alarms.retain(|name, a| {
+                if a.at > env.now || room == 0 {
+                    return true;
+                }
+                room -= 1;
+                due.push((install_id.clone(), json!({"event": "alarms.onAlarm", "args": [alarm_json(name, a)]}).to_string()));
+                let Some(period) = a.period else { return false };
+                (a.at, a.scheduled) = (env.now + period, wall + period.as_millis() as u64);
+                true
+            });
+        }
+        due.sort();
+        let mut out = Vec::new();
+        for (install_id, json) in due {
+            if self.installs.get(&install_id).is_some_and(|i| i.background) {
+                out.extend(self.deliver_to_page(&install_id, PageKind::Background, json.clone(), env.now));
+            }
+            out.extend(self.to_ready_among(&install_id, &json, &[PageKind::Popup, PageKind::Options]));
+        }
+        out
+    }
+
+    /// A call's reply, after the effects it asked for.
+    fn finish(&self, sender: &Sender, id: Option<u64>, done: Result<(Value, Vec<Out>), String>) -> Vec<Out> {
+        let (result, mut out) = match done {
+            Ok((value, out)) => (Ok(value), out),
+            Err(e) => (Err(e), Vec::new()),
+        };
+        out.extend(id.map(|id| self.reply(sender, id, result)));
+        out
+    }
+
+    /// The tab `id` names (the active tab of the current window for `null`), if the install may
+    /// see it and its host is not at Lockdown: the tabs it may change.
+    fn find_tab<'e>(&self, install_id: &str, id: &Value, env: &Env<'e>) -> Result<&'e TabInfo, String> {
+        let wanted = id.as_u64();
+        let found = match id {
+            Value::Null => env.tabs.iter().find(|t| t.active && t.current_window),
+            _ => env.tabs.iter().find(|t| Some(t.id) == wanted),
+        };
+        let may = |t: &&TabInfo| t.shown && self.visible(install_id, t, env) && !t.url.as_ref().is_some_and(|u| (env.locked)(u));
+        found.filter(may).ok_or_else(|| if id.is_null() { "No active tab can be changed.".to_owned() } else { format!("No tab with id: {id}.") })
+    }
+
+    fn update_tab(&mut self, install_id: &str, tab: &Value, props: &Value, env: &Env) -> Result<(Value, Vec<Out>), String> {
+        let tab = self.find_tab(install_id, tab, env)?;
+        let url = match &props["url"] {
+            Value::Null => None,
+            url => Some(self.checked_url(install_id, "tabs.update", url, env.now)?),
+        };
+        let active = props["active"].as_bool() == Some(true);
+        if active && url.is_none() {
+            self.may_navigate(install_id, "tabs.update", env.now)?;
+        }
+        let mut reply = self.tab_json(install_id, tab, env);
+        if active {
+            (reply["active"], reply["highlighted"]) = (true.into(), true.into());
+        }
+        if url.is_some() {
+            reply["status"] = "loading".into();
+        }
+        if let Some(url) = url.as_ref().filter(|_| reply.get("url").is_some()) {
+            reply["url"] = url.as_str().into();
+        }
+        let out = (url.is_some() || active).then_some(Out::UpdateTab { tab: tab.id, url, active });
+        Ok((reply, out.into_iter().collect()))
+    }
+
+    fn reload_tab(&mut self, install_id: &str, tab: &Value, env: &Env) -> Result<(Value, Vec<Out>), String> {
+        let tab = self.find_tab(install_id, if tab.is_object() { &Value::Null } else { tab }, env)?;
+        if tab.url.as_ref().is_some_and(|u| !engine::tarn_ext::opens_as_tab(u)) {
+            return Err("tabs.reload: this tab cannot be reloaded.".to_owned());
+        }
+        self.may_navigate(install_id, "tabs.reload", env.now)?;
+        Ok((Value::Null, vec![Out::ReloadTab(tab.id)]))
+    }
+
+    /// All of the tabs or none: every id must be a tab the install may change.
+    fn close_tabs(&mut self, install_id: &str, ids: &Value, env: &Env) -> Result<(Value, Vec<Out>), String> {
+        let ids = match ids {
+            Value::Array(list) => list.as_slice(),
+            one => std::slice::from_ref(one),
+        };
+        if ids.len() > MAX_CLOSED || ids.iter().any(|id| !id.is_u64()) {
+            return Err(format!("tabs.remove: \"tabIds\" must be at most {MAX_CLOSED} tab ids."));
+        }
+        let mut tabs: Vec<TabId> = ids.iter().map(|id| self.find_tab(install_id, id, env).map(|t| t.id)).collect::<Result<_, _>>()?;
+        tabs.sort_unstable();
+        tabs.dedup();
+        if tabs.is_empty() {
+            return Ok((Value::Null, Vec::new()));
+        }
+        self.may_navigate(install_id, "tabs.remove", env.now)?;
+        Ok((Value::Null, tabs.into_iter().map(Out::CloseTab).collect()))
+    }
+
+    fn create(&mut self, install_id: &str, props: &Value, now: Instant) -> Result<(Value, Vec<Out>), String> {
+        let url = self.checked_url(install_id, "tabs.create", &props["url"], now)?;
+        let active = props["active"].as_bool().unwrap_or(true);
+        Ok((json!({"url": url.as_str(), "active": active}), vec![Out::OpenTab { url, active }]))
+    }
+
+    /// Web pages only, through `nav_policy`, never a private-network address (S10); it counts
+    /// toward `MAX_OPENED` like every navigation an extension starts.
+    fn checked_url(&mut self, install_id: &str, call: &str, url: &Value, now: Instant) -> Result<Url, String> {
+        let url = url.as_str().and_then(|u| Url::parse(u).ok()).ok_or_else(|| format!("{call}: \"url\" must be an absolute web address."))?;
+        if !engine::tarn_ext::opens_as_tab(&url) {
+            return Err(format!("{call}: this address cannot be opened."));
+        }
+        self.may_navigate(install_id, call, now)?;
+        Ok(url)
+    }
+
+    /// At most `MAX_OPENED` tabs opened, navigated or reloaded per `OPENED_WINDOW` per install.
+    fn may_navigate(&mut self, install_id: &str, call: &str, now: Instant) -> Result<(), String> {
         let opened = self.opened.entry(install_id.to_owned()).or_default();
         while opened.front().is_some_and(|t| now.duration_since(*t) >= OPENED_WINDOW) {
             opened.pop_front();
         }
         if opened.len() >= MAX_OPENED {
-            return Err("tabs.create: too many tabs opened.".to_owned());
+            return Err(format!("{call}: too many tabs opened or navigated."));
         }
         opened.push_back(now);
-        let active = props.get("active").and_then(Value::as_bool).unwrap_or(true);
-        Ok((url, active))
+        Ok(())
+    }
+
+    fn action_tab(details: &Value, env: &Env) -> Result<Option<TabId>, String> {
+        match details.get("tabId") {
+            None | Some(Value::Null) => Ok(None),
+            Some(t) => Ok(Some(t.as_u64().filter(|t| env.listed().any(|i| i.id == *t)).ok_or("action: no tab with this \"tabId\".")?)),
+        }
+    }
+
+    fn get_action(&self, install_id: &str, call: &str, details: &Value, env: &Env) -> Result<Value, String> {
+        let state = self.action(install_id, Self::action_tab(details, env)?);
+        Ok(match call {
+            "action.getBadgeText" => state.badge_text.into(),
+            "action.getTitle" => state.title.into(),
+            "action.isEnabled" => (!state.disabled).into(),
+            "action.getBadgeTextColor" => state.badge_text_color.unwrap_or_default().to_vec().into(),
+            "action.getPopup" => {
+                let installed = self.installs.get(install_id);
+                installed.and_then(|i| Some(format!("{}{}", super::resources::base_url(&i.origin_id), i.popup.as_ref()?))).unwrap_or_default().into()
+            }
+            _ => state.badge_color.unwrap_or_default().to_vec().into(),
+        })
     }
 
     fn set_action(&mut self, install_id: &str, call: &str, details: &Value, env: &Env) -> Result<Value, String> {
-        let tab = match details.get("tabId") {
-            None | Some(Value::Null) => None,
-            Some(t) => Some(t.as_u64().filter(|t| env.tabs.iter().any(|i| i.id == *t)).ok_or("action: no tab with this \"tabId\".")?),
-        };
-        let base = self.action(install_id, tab);
-        let state = self.actions.entry((install_id.to_owned(), tab)).or_insert(ActionState { title: String::new(), ..base });
+        let tab = Self::action_tab(details, env)?;
+        if call == "action.setPopup" {
+            let popup = details.get("popup").and_then(Value::as_str).ok_or("action.setPopup: \"popup\" is missing.")?;
+            if tab.is_some() {
+                return Err("action.setPopup: a popup is set for the whole extension.".to_owned());
+            }
+            let installed = self.installs.get_mut(install_id).ok_or("action.setPopup: the extension is gone.")?;
+            let (file, tail) = popup.split_at(popup.find(['?', '#']).unwrap_or(popup.len()));
+            let named = super::manifest::package_path(file).filter(|f| tail.len() <= MAX_POPUP_TAIL && super::resources::is_file_inside(&installed.dir, f));
+            installed.popup = match (popup.is_empty(), named) {
+                (true, _) => None,
+                (false, Some(file)) => Some(format!("{file}{tail}")),
+                (false, None) => return Err("action.setPopup: \"popup\" must name a file of the package.".to_owned()),
+            };
+            return Ok(Value::Null);
+        }
+        let key = (install_id.to_owned(), tab);
+        let mut state = self.actions.get(&key).cloned().unwrap_or_else(|| ActionState { title: String::new(), ..self.action(install_id, tab) });
         match call {
             "action.setBadgeText" => {
                 let text = details.get("text").and_then(Value::as_str).ok_or("action.setBadgeText: \"text\" is missing.")?;
@@ -585,24 +1344,39 @@ impl Router {
                 state.badge_text = text;
             }
             "action.setBadgeBackgroundColor" => state.badge_color = Some(color(details.get("color")).ok_or("action.setBadgeBackgroundColor: invalid color.")?),
+            "action.setBadgeTextColor" => state.badge_text_color = Some(color(details.get("color")).ok_or("action.setBadgeTextColor: invalid color.")?),
+            "action.enable" | "action.disable" => state.disabled = call == "action.disable",
+            "action.setIcon" => {
+                state.icon =
+                    icon_paths(details.get("path")).ok_or("action.setIcon: \"path\" must name an icon file of the package; imageData is not supported.")?
+            }
             _ => {
                 let title = details.get("title").and_then(Value::as_str).ok_or("action.setTitle: \"title\" is missing.")?;
                 state.title = crate::theme_fetch::shown(&title.chars().take(MAX_TITLE_CHARS).collect::<String>());
             }
         }
+        self.actions.insert(key, state);
         Ok(Value::Null)
     }
 
-    fn items(&mut self, install_id: &str, env: &Env) -> &mut BTreeMap<String, String> {
-        let profile = self.profile;
-        self.storage
-            .entry(install_id.to_owned())
-            .or_insert_with(|| env.store.and_then(|s| s.extension_storage(profile, install_id).ok()).unwrap_or_default().into_iter().collect())
+    fn load(&mut self, install_id: &str, area: Area, env: &Env) -> Result<(), String> {
+        let key = area.key(install_id);
+        if !self.storage.contains_key(&key) {
+            let kept = match env.store.filter(|_| area.on_disk()) {
+                Some(store) => store.extension_storage(self.profile, &key).map_err(|e| e.to_string())?,
+                None => Vec::new(),
+            };
+            self.storage.insert(key, kept.into_iter().collect());
+        }
+        Ok(())
     }
 
     fn storage_call(&mut self, sender: &Sender, id: Option<u64>, call: &str, arg: &Value, env: &Env) -> Vec<Out> {
         let install_id = sender.install_id.clone();
         let profile = self.profile;
+        let rest = call.strip_prefix("storage.").unwrap_or(call);
+        let (area_name, op) = rest.split_once('.').unwrap_or(("local", rest));
+        let call = format!("storage.{area_name}.{op}");
         let wanted = |k: &str| match arg {
             Value::Null => true,
             Value::String(s) => s == k,
@@ -611,42 +1385,52 @@ impl Router {
             _ => false,
         };
         let parse = |s: &str| serde_json::from_str::<Value>(s).unwrap_or(Value::Null);
-        let items = self.items(&install_id, env);
+        let area = Area::parse(area_name).filter(|a| *a != Area::Session || matches!(sender.from, From::Page(_)));
         let mut changes: Vec<(String, Option<String>)> = Vec::new();
-        let result: Result<Value, String> = match (call, arg) {
-            ("storage.get", _) => {
-                let mut out: Map<String, Value> = arg.as_object().cloned().unwrap_or_default();
-                out.extend(items.iter().filter(|(k, _)| wanted(k)).map(|(k, v)| (k.clone(), parse(v))));
-                Ok(Value::Object(out))
-            }
-            ("storage.getBytesInUse", _) => Ok(items.iter().filter(|(k, _)| wanted(k)).map(|(k, v)| k.len() + v.len()).sum::<usize>().into()),
-            ("storage.set", Value::Object(new)) if new.keys().any(|k| k.len() > MAX_KEY_BYTES) => {
-                Err("storage.local.set: a key is longer than 1 KiB.".to_owned())
-            }
-            ("storage.set", Value::Object(new)) => {
-                let total: usize = items.iter().map(|(k, v)| k.len() + v.len()).sum();
-                changes = new.iter().map(|(k, v)| (k.clone(), Some(v.to_string()))).collect();
-                let after = changes.iter().fold(total, |sum, (k, v)| {
-                    let old = items.get(k).map_or(0, |o| k.len() + o.len());
-                    sum - old + k.len() + v.as_ref().map_or(0, String::len)
-                });
-                if after > QUOTA_BYTES {
-                    changes.clear();
-                    Err("QUOTA_BYTES quota exceeded".to_owned())
-                } else {
-                    Ok(Value::Null)
+        let loaded = if area.is_some_and(|a| a != Area::Managed) { Area::KEPT.into_iter().try_for_each(|a| self.load(&install_id, a, env)) } else { Ok(()) };
+        let result: Result<Value, String> = match (area, op) {
+            (None, _) => Err(format!("{call} is not available here.")),
+            (Some(Area::Managed), "get") => Ok(Value::Object(arg.as_object().cloned().unwrap_or_default())),
+            (Some(Area::Managed), _) => Err(format!("{call}: this area is read-only.")),
+            (Some(_), _) if loaded.is_err() => Err(format!("{call}: the stored items could not be read.")),
+            (Some(area), _) => {
+                let total: usize = Area::KEPT.iter().filter_map(|a| self.storage.get(&a.key(&install_id))).flatten().map(|(k, v)| k.len() + v.len()).sum();
+                let items = self.storage.entry(area.key(&install_id)).or_default();
+                match (op, arg) {
+                    ("get", _) => {
+                        let mut out: Map<String, Value> = arg.as_object().cloned().unwrap_or_default();
+                        out.extend(items.iter().filter(|(k, _)| wanted(k)).map(|(k, v)| (k.clone(), parse(v))));
+                        Ok(Value::Object(out))
+                    }
+                    ("getBytesInUse", _) => Ok(items.iter().filter(|(k, _)| wanted(k)).map(|(k, v)| k.len() + v.len()).sum::<usize>().into()),
+                    ("set", Value::Object(new)) if new.keys().any(|k| k.len() > MAX_KEY_BYTES) => Err(format!("{call}: a key is longer than 1 KiB.")),
+                    ("set", Value::Object(new)) => {
+                        changes = new.iter().map(|(k, v)| (k.clone(), Some(v.to_string()))).collect();
+                        let after = changes.iter().fold(total, |sum, (k, v)| {
+                            let old = items.get(k).map_or(0, |o| k.len() + o.len());
+                            sum - old + k.len() + v.as_ref().map_or(0, String::len)
+                        });
+                        if after > QUOTA_BYTES {
+                            changes.clear();
+                            Err("QUOTA_BYTES quota exceeded".to_owned())
+                        } else {
+                            Ok(Value::Null)
+                        }
+                    }
+                    ("set", _) => Err(format!("{call}: items must be an object.")),
+                    ("remove", Value::String(_) | Value::Array(_)) | ("clear", _) => {
+                        changes = items.keys().filter(|k| op == "clear" || wanted(k)).map(|k| (k.clone(), None)).collect();
+                        Ok(Value::Null)
+                    }
+                    _ => Err(format!("{call} is not available here.")),
                 }
             }
-            ("storage.set", _) => Err("storage.local.set: items must be an object.".to_owned()),
-            ("storage.remove", Value::String(_) | Value::Array(_)) | ("storage.clear", _) => {
-                changes = items.keys().filter(|k| call == "storage.clear" || wanted(k)).map(|k| (k.clone(), None)).collect();
-                Ok(Value::Null)
-            }
-            _ => Err(format!("{call} is not available here.")),
         };
-        let saved = changes.is_empty() || env.store.is_none_or(|s| s.change_extension_storage(profile, &install_id, &changes).is_ok());
+        let key = area.map(|a| a.key(&install_id)).unwrap_or_default();
+        let saved =
+            changes.is_empty() || area.is_some_and(|a| !a.on_disk()) || env.store.is_none_or(|s| s.change_extension_storage(profile, &key, &changes).is_ok());
         let mut diff = Map::new();
-        if saved {
+        if let (true, Some(items)) = (saved, self.storage.get_mut(&key)) {
             for (k, v) in &changes {
                 let old = match v {
                     Some(v) => items.insert(k.clone(), v.clone()),
@@ -661,19 +1445,48 @@ impl Router {
                 diff.insert(k.clone(), Value::Object(change));
             }
         }
-        let result = if saved { result } else { Err("storage.local: the change could not be saved.".to_owned()) };
+        let result = if saved { result } else { Err(format!("storage.{area_name}: the change could not be saved.")) };
         let mut out = Vec::new();
         if !diff.is_empty() {
-            let body = json!({"event": "storage.onChanged", "changes": diff}).to_string();
-            out.push(Out::Post { install_id: install_id.clone(), target: Target::AllTabs, json: body.clone() });
-            for kind in [PageKind::Background, PageKind::Popup] {
-                if self.pages.get(&(install_id.clone(), kind)).is_some_and(|p| p.ready) {
-                    out.push(Out::Post { install_id: install_id.clone(), target: Target::Page(kind), json: body.clone() });
-                }
+            let body = json!({"event": "storage.onChanged", "changes": diff, "area": area_name}).to_string();
+            if area != Some(Area::Session) {
+                out.push(Out::Post { install_id: install_id.clone(), target: Target::AllTabs, json: body.clone() });
             }
+            out.extend(self.to_ready_pages(&install_id, &body));
         }
         out.extend(id.map(|id| self.reply(sender, id, result)));
         out
+    }
+}
+
+fn alarm_json(name: &str, alarm: &Alarm) -> Value {
+    let mut out = json!({"name": name, "scheduledTime": alarm.scheduled});
+    if let Some(period) = alarm.period {
+        out["periodInMinutes"] = (period.as_secs_f64() / 60.).into();
+    }
+    out
+}
+
+fn platform_info() -> Value {
+    let os = match std::env::consts::OS {
+        "macos" | "ios" => "mac",
+        "windows" => "win",
+        os => os,
+    };
+    let arch = match std::env::consts::ARCH {
+        "x86_64" => "x86-64",
+        "x86" => "x86-32",
+        "aarch64" => "arm64",
+        arch => arch,
+    };
+    json!({"os": os, "arch": arch, "nacl_arch": arch})
+}
+
+fn icon_paths(value: Option<&Value>) -> Option<Vec<(u32, String)>> {
+    let path = |v: &Value| v.as_str().and_then(super::manifest::package_path);
+    match value? {
+        Value::Object(sizes) if sizes.len() <= MAX_ICONS => sizes.iter().map(|(size, p)| Some((size.parse().ok()?, path(p)?))).collect(),
+        one => Some(vec![(0, path(one)?)]),
     }
 }
 

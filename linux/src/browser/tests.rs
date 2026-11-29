@@ -28,6 +28,10 @@ fn typed_addresses_load_with_a_new_sequence_and_the_site_level() {
     let first = b.pages[&key].load.clone().unwrap();
     assert_eq!(first.0, "https://example.com/");
     assert!(b.pages[&key].loading, "a load the shell starts shows as loading before it commits");
+    assert!(crate::extensions::is_loading(key.id as u64), "and extensions hear it before the engine starts it");
+    b.on_event(key, "started", &json!({}));
+    b.stop();
+    assert!(!crate::extensions::is_loading(key.id as u64), "a load the user stops ends for extensions too");
     b.navigate_in("example.com", false);
     assert!(b.pages[&key].load.as_ref().unwrap().1 > first.1, "the same URL loads again");
     b.on_event(key, "committed", &json!({ "url": "https://example.com/", "title": "", "canGoBack": false }));
@@ -339,6 +343,42 @@ fn an_extension_opens_tabs_only_in_its_own_profiles_persistent_space() {
     let tabs = b.model.tabs.len();
     assert!(!b.on_extension_note(&open(second)), "never in the private space");
     assert_eq!(b.model.tabs.len(), tabs);
+}
+
+#[test]
+fn an_extension_changes_only_tabs_the_space_shows_for_its_own_profile() {
+    let (_dir, mut b) = browser();
+    let profile = b.model.profile().unwrap().1;
+    let first = active(&b);
+    let second = b.new_tab("https://a.test/").unwrap();
+    let update = |profile, key: TabKey, url: Option<&str>, active| crate::extensions::Note::UpdateTab {
+        profile,
+        tab: key.id as u64,
+        url: url.map(|u| Url::parse(u).unwrap()),
+        active,
+    };
+    assert!(!b.on_extension_note(&update(profile + 1, first, None, true)), "not another profile's tab");
+    assert_eq!(b.model.active, Some(second));
+    assert!(b.on_extension_note(&update(profile, first, Some("https://b.test/"), true)));
+    assert_eq!(b.model.active, Some(first));
+    assert_eq!(b.pages[&first].load.as_ref().map(|l| l.0.as_str()), Some("https://b.test/"));
+    assert!(b.pages[&first].link, "an extension's navigation loads as a link, not as typed");
+    b.pages.get_mut(&first).unwrap().url = "https://b.test/".into();
+    b.pages.get_mut(&first).unwrap().load = None;
+    assert!(b.on_extension_note(&crate::extensions::Note::ReloadTab { profile, tab: first.id as u64 }));
+    assert_eq!(b.pages[&first].load.as_ref().map(|l| l.0.as_str()), Some("https://b.test/"), "a reload is a link to the same page");
+    assert!(b.pages[&first].link);
+    b.pages.remove(&first);
+    let stored = b.model.tab(first).unwrap().url.clone();
+    assert!(b.on_extension_note(&crate::extensions::Note::ReloadTab { profile, tab: first.id as u64 }));
+    assert_eq!(b.pages[&first].load.as_ref().map(|l| l.0.clone()), Some(stored), "a tab without a page loads its stored address");
+    assert!(b.pages[&first].link);
+    assert!(b.on_extension_note(&crate::extensions::Note::CloseTab { profile, tab: second.id as u64 }));
+    assert!(b.model.tab(second).is_none());
+    b.private_space();
+    let private = active(&b);
+    assert!(!b.on_extension_note(&crate::extensions::Note::CloseTab { profile, tab: private.id as u64 }), "never in the private space");
+    assert!(b.model.tab(private).is_some());
 }
 
 #[test]

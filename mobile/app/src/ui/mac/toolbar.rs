@@ -433,16 +433,19 @@ fn close_actions(ui: Ui) -> bool {
 enum Pick {
     Copy(String),
     Run(Command),
+    Extension(Option<(store::Id, String)>),
 }
 
 /// The answer rows of `query`, then the commands it names.
 fn commands(ui: Ui, query: &str) -> Vec<(String, Pick)> {
     let state = state(ui);
+    let extensions = if browser_core::command::names_commands(query) { super::super::extensions::command_rows(ui) } else { Vec::new() };
+    let extra: Vec<(String, &str)> = extensions.iter().map(|(l, _)| (l.clone(), tarn_nsh_shared::extensions::COMMAND_KEYWORDS)).collect();
     let answers = palette::answers(query).into_iter().map(|a| (a.label, Pick::Copy(a.copy)));
     answers
-        .chain(palette::rows(query, state, |c| offered(ui, c), &[]).into_iter().filter_map(|(name, row)| match row {
-            Row::Command(c) => Some((name, Pick::Run(c))),
-            Row::Extra(_) => None,
+        .chain(palette::rows(query, state, |c| offered(ui, c), &extra).into_iter().map(|(name, row)| match row {
+            Row::Command(c) => (name, Pick::Run(c)),
+            Row::Extra(ix) => (name, Pick::Extension(extensions[ix].1.clone())),
         }))
         .collect()
 }
@@ -524,6 +527,7 @@ fn pick(ui: Ui, pick: Pick) {
     close_palette(ui);
     match pick {
         Pick::Copy(text) => ui.copy_answer(text),
+        Pick::Extension(row) => super::super::extensions::run_row(ui, row),
         Pick::Run(command) => {
             run(ui, command);
             let action = shortcuts::for_command(command).filter(|a| super::input::offered(*a));
@@ -661,17 +665,19 @@ fn command_rows(ui: Ui) -> impl IntoElement {
     let listed = computed(move || commands(ui, &ui.address.get()));
     dynamic(move || {
         let found = listed.get();
-        let shown = found.iter().any(|(_, p)| matches!(p, Pick::Run(_)));
+        let shown = found.iter().any(|(_, p)| !matches!(p, Pick::Copy(_)));
         let items = found.into_iter().enumerate().map(move |(ix, (name, pick_row))| {
+            let answer = matches!(pick_row, Pick::Copy(_));
             let (glyph, command) = match &pick_row {
                 Pick::Copy(_) => (glyphs::COPY, None),
                 Pick::Run(c) => (glyphs::glyph(browser_core::command::glyph(&name)), Some(*c)),
+                Pick::Extension(_) => (glyphs::glyph(browser_core::command::glyph(&name)), None),
             };
             row(name.clone(), move || pick(ui, pick_row.clone()))
                 .bg(move || picked_fill(picked(ui, ix + 1)))
                 .child(row_glyph(glyph, move || picked(ui, ix + 1)))
                 .child(row_name(name, Theme::text()))
-                .children(command.is_none().then(|| row_detail(palette::ANSWER_DETAIL.to_owned())))
+                .children(answer.then(|| row_detail(palette::ANSWER_DETAIL.to_owned())))
                 .children(
                     command
                         .and_then(shortcuts::for_command)

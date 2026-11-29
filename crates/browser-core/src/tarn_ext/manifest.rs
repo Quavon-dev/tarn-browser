@@ -14,6 +14,8 @@ const TOP_KEYS: &[&str] = &[
     "optional_permissions",
     "declarative_net_request",
     "action",
+    "options_ui",
+    "options_page",
     "background",
     "description",
     "author",
@@ -21,19 +23,30 @@ const TOP_KEYS: &[&str] = &[
     "short_name",
     "icons",
     "default_locale",
+    "optional_host_permissions",
+    "update_url",
+    "key",
+    "minimum_chrome_version",
+    "offline_enabled",
+    "version_name",
+    "incognito",
+    "$schema",
 ];
-const SCRIPT_KEYS: &[&str] = &["matches", "exclude_matches", "js", "css", "run_at", "all_frames"];
+const INERT_TEXT: &[&str] = &["update_url", "key", "minimum_chrome_version", "version_name", "$schema"];
+const SCRIPT_KEYS: &[&str] = &["matches", "exclude_matches", "js", "css", "run_at", "all_frames", "world", "match_about_blank", "match_origin_as_fallback"];
 const ACTION_KEYS: &[&str] = &["default_popup", "default_icon", "default_title"];
-const BACKGROUND_KEYS: &[&str] = &["service_worker", "type"];
-const PERMISSIONS: &[&str] = &["storage", "activeTab", "declarativeNetRequest"];
+const BACKGROUND_KEYS: &[&str] = &["service_worker", "type", "scripts"];
 const MAX_CONTENT_SCRIPTS: usize = 64;
 const MAX_LIST: usize = 256;
 
-/// Whether `manifest` asks for Tarn's runtime: `manifest_version` 3 and
+/// Whether `manifest` asks for Tarn's runtime by name: `manifest_version` 3 and
 /// `browser_specific_settings.tarn.runtime` 1.
 pub fn is_tarn(manifest: &Value) -> bool {
+    is_mv3(manifest) && manifest.pointer("/browser_specific_settings/tarn/runtime").and_then(Value::as_u64) == Some(1)
+}
+
+pub fn is_mv3(manifest: &Value) -> bool {
     manifest.get("manifest_version").and_then(Value::as_u64) == Some(3)
-        && manifest.pointer("/browser_specific_settings/tarn/runtime").and_then(Value::as_u64) == Some(1)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -68,15 +81,23 @@ pub struct Manifest {
     pub content_scripts: Vec<ContentScript>,
     pub host_permissions: Vec<Pattern>,
     pub storage: bool,
+    pub unlimited_storage: bool,
+    pub tabs: bool,
     pub active_tab: bool,
+    pub alarms: bool,
+    /// Site patterns it lists as optional; nothing in Tarn grants them.
+    pub optional_hosts: Vec<String>,
     pub rule_files: Vec<String>,
+    /// The network-rule permission as the manifest names it, which consent and catalog vetting keep.
+    pub dnr: Option<&'static str>,
     pub action: Option<Action>,
+    pub options: Option<String>,
     pub background: Option<Background>,
     pub icons: Vec<(u32, String)>,
 }
 
 fn refuse<T>(why: impl std::fmt::Display) -> Result<T, String> {
-    Err(format!("This Tarn extension cannot be installed: {why}."))
+    Err(format!("This extension cannot be installed: {why}."))
 }
 
 fn unknown<T>(place: &str, key: &str) -> Result<T, String> {
@@ -108,12 +129,12 @@ fn paths(v: &Value, what: &str) -> Result<Vec<String>, String> {
 }
 
 fn patterns(v: &Value, what: &str) -> Result<Vec<Pattern>, String> {
-    strings(v, what)?.iter().map(|p| Pattern::parse(p).map_err(|e| format!("This Tarn extension cannot be installed: {e}."))).collect()
+    strings(v, what)?.iter().map(|p| Pattern::parse(p).map_err(|e| format!("This extension cannot be installed: {e}."))).collect()
 }
 
 fn icons(v: &Value, what: &str) -> Result<Vec<(u32, String)>, String> {
     match v {
-        Value::String(s) => Ok(vec![(0, package_path(s).ok_or_else(|| format!("This Tarn extension cannot be installed: \"{what}\" names an unsafe path."))?)]),
+        Value::String(s) => Ok(vec![(0, package_path(s).ok_or_else(|| format!("This extension cannot be installed: \"{what}\" names an unsafe path."))?)]),
         Value::Object(map) => {
             let mut out = Vec::new();
             for (size, path) in map.iter().take(MAX_LIST) {
@@ -145,35 +166,67 @@ pub fn select_icon(icons: &[(u32, String)], size: u32) -> Option<&str> {
 }
 
 /// Reads the subset Tarn runs; any other key, permission or value refuses the package and is named.
+/// The `tarn` runtime key is optional: a plain Manifest V3 package parses as strictly as an opted-in one.
 pub fn parse(manifest: &Value) -> Result<Manifest, String> {
-    if !is_tarn(manifest) {
-        return refuse("it does not ask for Tarn's runtime");
+    if !is_mv3(manifest) {
+        return refuse("only Manifest V3 extensions are supported");
     }
     let Some(top) = manifest.as_object() else { return refuse("manifest.json is not an object") };
     if let Some(key) = top.keys().find(|k| !TOP_KEYS.contains(&k.as_str())) {
         return unknown("", key);
     }
-    object(&manifest["browser_specific_settings"]["tarn"], "browser_specific_settings.tarn", &["runtime"])?;
-    let field = |key: &str| top.get(key);
-    let text = |key: &str| field(key).map(|v| string(v, key)).transpose();
-    let name = text("name")?.filter(|n| !n.trim().is_empty()).ok_or("This Tarn extension cannot be installed: it has no \"name\".")?;
-    let version = text("version")?
-        .filter(|v| !v.is_empty() && v.len() <= 64 && v.split('.').all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())))
-        .ok_or("This Tarn extension cannot be installed: \"version\" must be dotted numbers.")?;
-    let mut storage = false;
-    let mut active_tab = false;
-    let mut dnr = false;
-    for key in ["permissions", "optional_permissions"] {
-        for p in field(key).map(|v| strings(v, key)).transpose()?.unwrap_or_default() {
-            match p.as_str() {
-                "storage" => storage = true,
-                "activeTab" => active_tab = true,
-                "declarativeNetRequest" => dnr = true,
-                other if !PERMISSIONS.contains(&other) => return refuse(format!("the permission \"{other}\" is not supported")),
-                _ => {}
+    if let Some(settings) = top.get("browser_specific_settings") {
+        let Some(settings) = settings.as_object() else { return refuse("\"browser_specific_settings\" must be an object") };
+        if let Some(tarn) = settings.get("tarn") {
+            let tarn = object(tarn, "browser_specific_settings.tarn", &["runtime"])?;
+            if tarn.get("runtime").is_some_and(|r| r.as_u64() != Some(1)) {
+                return refuse("\"browser_specific_settings.tarn.runtime\" must be 1");
             }
         }
+        if settings.values().any(|v| !v.is_object()) {
+            return refuse("every entry of \"browser_specific_settings\" must be an object");
+        }
     }
+    for key in INERT_TEXT {
+        if let Some(v) = top.get(*key) {
+            string(v, key)?;
+        }
+    }
+    if top.get("offline_enabled").is_some_and(|v| !v.is_boolean()) {
+        return refuse("\"offline_enabled\" must be true or false");
+    }
+    if top.get("incognito").is_some_and(|v| !matches!(v.as_str(), Some("not_allowed" | "spanning" | "split"))) {
+        return refuse("\"incognito\" must be not_allowed, spanning or split");
+    }
+    let field = |key: &str| top.get(key);
+    let text = |key: &str| field(key).map(|v| string(v, key)).transpose();
+    let name = text("name")?.filter(|n| !n.trim().is_empty()).ok_or("This extension cannot be installed: it has no \"name\".")?;
+    let version = text("version")?
+        .filter(|v| !v.is_empty() && v.len() <= 64 && v.split('.').all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())))
+        .ok_or("This extension cannot be installed: \"version\" must be dotted numbers.")?;
+    let (mut storage, mut unlimited_storage, mut tabs, mut active_tab, mut alarms) = (false, false, false, false, false);
+    let mut dnr: Option<&'static str> = None;
+    let optional_apis = field("optional_permissions").map(|v| strings(v, "optional_permissions")).transpose()?.unwrap_or_default();
+    let required = field("permissions").map(|v| strings(v, "permissions")).transpose()?.unwrap_or_default();
+    for p in required.iter().chain(&optional_apis) {
+        match p.as_str() {
+            "storage" => storage = true,
+            "unlimitedStorage" => unlimited_storage = true,
+            "tabs" => tabs = true,
+            "activeTab" => active_tab = true,
+            "alarms" => alarms = true,
+            "declarativeNetRequest" => dnr = Some("declarativeNetRequest"),
+            "declarativeNetRequestWithHostAccess" => dnr = dnr.or(Some("declarativeNetRequestWithHostAccess")),
+            other => return refuse(format!("the permission \"{other}\" is not supported")),
+        }
+    }
+    let optional_hosts: Vec<String> = field("optional_host_permissions")
+        .map(|v| patterns(v, "optional_host_permissions"))
+        .transpose()?
+        .unwrap_or_default()
+        .iter()
+        .map(|p| p.as_str().to_owned())
+        .collect();
     let mut content_scripts = Vec::new();
     if let Some(list) = field("content_scripts") {
         let Some(list) = list.as_array().filter(|l| l.len() <= MAX_CONTENT_SCRIPTS) else { return refuse("\"content_scripts\" must be a short list") };
@@ -185,7 +238,7 @@ pub fn parse(manifest: &Value) -> Result<Manifest, String> {
                     .map(|v| patterns(v, "matches"))
                     .transpose()?
                     .filter(|m| !m.is_empty())
-                    .ok_or("This Tarn extension cannot be installed: every content script needs \"matches\".")?,
+                    .ok_or("This extension cannot be installed: every content script needs \"matches\".")?,
                 exclude: get("exclude_matches").map(|v| patterns(v, "exclude_matches")).transpose()?.unwrap_or_default(),
                 js: get("js").map(|v| paths(v, "js")).transpose()?.unwrap_or_default(),
                 css: get("css").map(|v| paths(v, "css")).transpose()?.unwrap_or_default(),
@@ -201,6 +254,12 @@ pub fn parse(manifest: &Value) -> Result<Manifest, String> {
                     Some(_) => return refuse("\"all_frames\" must be true or false"),
                 },
             };
+            if get("world").is_some_and(|w| w.as_str() != Some("ISOLATED")) {
+                return refuse("a content script's \"world\" must be ISOLATED");
+            }
+            if ["match_about_blank", "match_origin_as_fallback"].iter().any(|k| get(k).is_some_and(|v| !v.is_boolean())) {
+                return refuse("\"match_about_blank\" and \"match_origin_as_fallback\" must be true or false");
+            }
             if script.js.is_empty() && script.css.is_empty() {
                 return refuse("a content script names no \"js\" or \"css\"");
             }
@@ -210,7 +269,7 @@ pub fn parse(manifest: &Value) -> Result<Manifest, String> {
     let mut rule_files = Vec::new();
     if let Some(v) = field("declarative_net_request") {
         let dnr_object = object(v, "declarative_net_request", &["rule_resources"])?;
-        if !dnr {
+        if dnr.is_none() {
             return refuse("\"declarative_net_request\" needs the \"declarativeNetRequest\" permission");
         }
         let Some(resources) = dnr_object.get("rule_resources").and_then(Value::as_array) else {
@@ -238,19 +297,36 @@ pub fn parse(manifest: &Value) -> Result<Manifest, String> {
             Ok(Action {
                 popup: a
                     .get("default_popup")
-                    .map(|p| p.as_str().and_then(package_path).ok_or("This Tarn extension cannot be installed: \"default_popup\" names an unsafe path."))
+                    .map(|p| p.as_str().and_then(package_path).ok_or("This extension cannot be installed: \"default_popup\" names an unsafe path."))
                     .transpose()?,
                 title: a.get("default_title").map(|t| string(t, "default_title")).transpose()?,
                 icons: a.get("default_icon").map(|i| icons(i, "default_icon")).transpose()?.unwrap_or_default(),
             })
         })
         .transpose()?;
+    let unsafe_options = "This extension cannot be installed: the options page names an unsafe path.";
+    let options = match (field("options_ui"), field("options_page")) {
+        (Some(v), _) => {
+            let o = object(v, "options_ui", &["page", "open_in_tab"])?;
+            if o.get("open_in_tab").is_some_and(|b| !b.is_boolean()) {
+                return refuse("\"open_in_tab\" must be true or false");
+            }
+            Some(o.get("page").and_then(Value::as_str).and_then(package_path).ok_or(unsafe_options)?)
+        }
+        (None, Some(v)) => Some(v.as_str().and_then(package_path).ok_or(unsafe_options)?),
+        (None, None) => None,
+    };
     let background = field("background")
         .map(|v| -> Result<Background, String> {
             let b = object(v, "background", BACKGROUND_KEYS)?;
             let script = b.get("service_worker").and_then(Value::as_str).and_then(package_path);
             let script = script.filter(|s| s.bytes().all(|c| c.is_ascii_alphanumeric() || b"._/-".contains(&c)));
-            let Some(script) = script else { return refuse("\"background.service_worker\" must name a script by a plain path") };
+            let Some(script) = script else {
+                return refuse("\"background.service_worker\" must name a script by a plain path; \"scripts\" alone is not supported");
+            };
+            if let Some(list) = b.get("scripts") {
+                strings(list, "background.scripts")?;
+            }
             let module = match b.get("type").map(Value::as_str) {
                 None | Some(Some("classic")) => false,
                 Some(Some("module")) => true,
@@ -267,9 +343,15 @@ pub fn parse(manifest: &Value) -> Result<Manifest, String> {
         content_scripts,
         host_permissions: field("host_permissions").map(|v| patterns(v, "host_permissions")).transpose()?.unwrap_or_default(),
         storage,
+        unlimited_storage,
+        tabs,
         active_tab,
+        alarms,
+        optional_hosts,
         rule_files,
+        dnr,
         action,
+        options,
         background,
         icons: field("icons").map(|v| icons(v, "icons")).transpose()?.unwrap_or_default(),
     })
@@ -289,8 +371,17 @@ impl Manifest {
     }
 
     /// What the consent prompt lists and the install row confirms: API permissions, then site patterns.
+    /// An optional API permission is granted like the others; optional sites are listed apart in
+    /// `optional_hosts` and never granted.
     pub fn consent(&self) -> (Vec<String>, Vec<String>) {
-        let apis = [(self.storage, "storage"), (self.active_tab, "activeTab"), (!self.rule_files.is_empty(), "declarativeNetRequest")];
+        let apis = [
+            (self.storage, "storage"),
+            (self.unlimited_storage, "unlimitedStorage"),
+            (self.tabs, "tabs"),
+            (self.active_tab, "activeTab"),
+            (self.alarms, "alarms"),
+            (!self.rule_files.is_empty(), self.dnr.unwrap_or("declarativeNetRequest")),
+        ];
         let apis = apis.into_iter().filter(|(on, _)| *on).map(|(_, name)| name.to_owned()).collect();
         (apis, self.wanted().iter().map(|p| p.as_str().to_owned()).collect())
     }
@@ -317,24 +408,35 @@ mod tests {
         assert!(!is_tarn(&json!({"manifest_version": 3, "name": "X"})));
         assert!(!is_tarn(&json!({"manifest_version": 2, "browser_specific_settings": {"tarn": {"runtime": 1}}})));
         assert!(!is_tarn(&json!({"manifest_version": 3, "browser_specific_settings": {"tarn": {"runtime": 2}}})));
+        assert!(parse(&json!({"manifest_version": 3, "name": "X", "version": "1"})).is_ok());
+        let mv2 = parse(&json!({"manifest_version": 2, "name": "X", "version": "1", "browser_specific_settings": {"tarn": {"runtime": 1}}}));
+        assert!(mv2.unwrap_err().contains("Manifest V3"));
+        let mut v2 = base();
+        v2["browser_specific_settings"]["tarn"]["runtime"] = json!(2);
+        assert!(parse(&v2).unwrap_err().contains("runtime"));
     }
 
     #[test]
     fn refusals_name_the_offending_key() {
         let cases = [
             (with("web_accessible_resources", json!([])), "\"web_accessible_resources\""),
-            (with("permissions", json!(["storage", "tabs"])), "\"tabs\""),
+            (with("permissions", json!(["storage", "scripting"])), "\"scripting\""),
             (with("optional_permissions", json!(["scripting"])), "\"scripting\""),
             (with("content_scripts", json!([{"matches": ["<all_urls>"], "js": ["a.js"], "world": "MAIN"}])), "\"world\""),
             (with("content_scripts", json!([{"matches": ["file:///*"], "js": ["a.js"]}])), "file:///*"),
             (with("content_scripts", json!([{"matches": ["<all_urls>"], "js": ["../a.js"]}])), "\"js\""),
             (with("action", json!({"default_popup": "p.html", "browser_style": true})), "\"browser_style\""),
             (with("background", json!({"scripts": ["bg.js"]})), "\"scripts\""),
+            (with("options_ui", json!({"page": "o.html", "chrome_style": true})), "\"chrome_style\""),
+            (with("options_ui", json!({"page": "../o.html"})), "options page"),
+            (with("options_page", json!(7)), "options page"),
             (with("declarative_net_request", json!({"rule_resources": []})), "\"declarativeNetRequest\""),
+            (with("incognito", json!("sometimes")), "\"incognito\""),
+            (with("optional_host_permissions", json!(["file:///*"])), "file:///*"),
         ];
         for (manifest, named) in cases {
             let why = parse(&manifest).unwrap_err();
-            assert!(why.contains(named), "{named}: {why}");
+            assert!(why.starts_with("This extension cannot be installed: ") && why.contains(named), "{named}: {why}");
         }
         let mut odd = base();
         odd["browser_specific_settings"]["tarn"]["extra"] = json!(1);
@@ -342,25 +444,105 @@ mod tests {
     }
 
     #[test]
+    fn a_chrome_manifest_without_the_tarn_key_parses() {
+        let m = json!({
+            "$schema": "https://json.schemastore.org/chrome-manifest.json",
+            "manifest_version": 3, "name": "C", "version": "2.0.1", "version_name": "2.0.1 beta", "key": "abc", "update_url": "https://clients2.google.com/service/update2/crx",
+            "minimum_chrome_version": "110", "offline_enabled": true, "incognito": "split",
+            "browser_specific_settings": {"gecko": {"id": "c@d"}, "safari": {"strict_min_version": "15"}},
+            "permissions": ["storage", "unlimitedStorage", "tabs", "activeTab", "alarms", "declarativeNetRequestWithHostAccess"],
+            "optional_permissions": ["tabs"], "optional_host_permissions": ["https://*/*"], "host_permissions": ["https://a.test/*"],
+            "background": {"service_worker": "bg.js", "scripts": ["bg.js"]},
+            "declarative_net_request": {"rule_resources": [{"id": "r", "enabled": true, "path": "r.json"}]},
+            "content_scripts": [{"matches": ["https://a.test/*"], "js": ["c.js"], "world": "ISOLATED", "match_about_blank": true, "match_origin_as_fallback": false}]
+        });
+        let parsed = parse(&m).unwrap();
+        assert!(parsed.tabs && parsed.unlimited_storage && parsed.active_tab && parsed.storage && parsed.alarms);
+        assert_eq!(parsed.rule_files, ["r.json"]);
+        assert!(parsed.consent().0.contains(&"declarativeNetRequestWithHostAccess".to_owned()), "consent keeps the name the manifest used");
+        assert_eq!(parsed.optional_hosts, ["https://*/*".to_owned()]);
+        assert!(!parsed.wants_host("b.test"), "an optional host is never wanted");
+    }
+
+    #[test]
+    fn an_optional_api_permission_is_granted_and_an_optional_site_never_is() {
+        let m = json!({"manifest_version": 3, "name": "O", "version": "1", "optional_permissions": ["storage", "alarms"], "optional_host_permissions": ["https://a.test/*"]});
+        let parsed = parse(&m).unwrap();
+        assert!(parsed.storage && parsed.alarms);
+        assert_eq!(parsed.consent(), (vec!["storage".to_owned(), "alarms".to_owned()], Vec::<String>::new()));
+        assert_eq!(parsed.optional_hosts, ["https://a.test/*".to_owned()]);
+        assert!(!parsed.wants_host("a.test"));
+    }
+
+    #[test]
+    fn world_main_and_web_accessible_resources_still_refuse() {
+        let main = with("content_scripts", json!([{"matches": ["<all_urls>"], "js": ["a.js"], "world": "MAIN"}]));
+        assert!(parse(&main).unwrap_err().contains("ISOLATED"));
+        let war = with("web_accessible_resources", json!([{"resources": ["a.png"], "matches": ["<all_urls>"]}]));
+        assert!(parse(&war).unwrap_err().contains("\"web_accessible_resources\""));
+    }
+
+    #[test]
+    fn popular_manifest_shapes_refuse_by_the_named_key() {
+        let shapes = [
+            (
+                json!({"manifest_version": 3, "name": "Dark Reader", "version": "4.9.1", "permissions": ["alarms", "storage", "tabs", "contextMenus", "commands", "offscreen"],
+                       "host_permissions": ["<all_urls>"], "background": {"service_worker": "background.js"}, "commands": {"toggle": {}}}),
+                "\"commands\"",
+            ),
+            (
+                json!({"manifest_version": 3, "name": "Vimium", "version": "2.1", "permissions": ["tabs", "bookmarks", "history", "storage", "sessions", "notifications", "scripting", "webNavigation"],
+                       "background": {"service_worker": "bg.js"}, "web_accessible_resources": [{"resources": ["x"], "matches": ["<all_urls>"]}]}),
+                "\"web_accessible_resources\"",
+            ),
+            (
+                json!({"manifest_version": 3, "name": "Refined GitHub", "version": "24.1.1", "permissions": ["storage", "scripting", "alarms"], "host_permissions": ["https://github.com/*"],
+                       "content_scripts": [{"matches": ["https://github.com/*"], "js": ["a.js"], "run_at": "document_end"}], "options_ui": {"page": "o.html", "open_in_tab": true}}),
+                "\"scripting\"",
+            ),
+            (
+                json!({"manifest_version": 3, "name": "Video Speed Controller", "version": "1.0", "permissions": ["storage"], "commands": {"slower": {}},
+                       "content_scripts": [{"matches": ["<all_urls>"], "js": ["inject.js"], "all_frames": true, "match_about_blank": true}]}),
+                "\"commands\"",
+            ),
+            (
+                json!({"manifest_version": 3, "name": "uBlock Origin Lite", "version": "2024.1", "permissions": ["activeTab", "declarativeNetRequest", "scripting", "storage"],
+                       "host_permissions": ["<all_urls>"], "declarative_net_request": {"rule_resources": [{"id": "d", "enabled": true, "path": "d.json"}]},
+                       "content_security_policy": {"extension_pages": "script-src 'self'"}}),
+                "\"content_security_policy\"",
+            ),
+        ];
+        for (manifest, named) in shapes {
+            let why = parse(&manifest).unwrap_err();
+            assert!(why.contains(named), "{named}: {why}");
+        }
+    }
+
+    #[test]
     fn the_subset_parses_with_defaults() {
         let mut m = with("content_scripts", json!([{"matches": ["*://*.a.test/*"], "js": ["/c.js"], "css": ["./c.css"]}]));
-        m["permissions"] = json!(["storage", "declarativeNetRequest"]);
+        m["permissions"] = json!(["storage", "declarativeNetRequest", "alarms"]);
         m["host_permissions"] = json!(["https://b.test/*"]);
         m["declarative_net_request"] =
             json!({"rule_resources": [{"id": "r", "enabled": true, "path": "rules.json"}, {"id": "s", "enabled": false, "path": "off.json"}]});
         m["background"] = json!({"service_worker": "bg.js", "type": "module"});
         m["action"] = json!({"default_popup": "popup.html", "default_icon": {"16": "i16.png", "48": "i48.png"}});
         m["description"] = json!("about");
+        m["options_ui"] = json!({"page": "/ui/options.html", "open_in_tab": true});
         let parsed = parse(&m).unwrap();
         let script = &parsed.content_scripts[0];
         assert_eq!((script.run_at, script.all_frames), (RunAt::DocumentIdle, false));
         assert_eq!(script.js, ["c.js"]);
         assert_eq!(parsed.rule_files, ["rules.json"]);
-        assert!(parsed.background.as_ref().unwrap().module && parsed.storage && !parsed.active_tab);
+        assert_eq!(parsed.options.as_deref(), Some("ui/options.html"));
+        assert!(parsed.background.as_ref().unwrap().module && parsed.storage && parsed.alarms && !parsed.active_tab);
         assert!(parsed.wants_host("x.a.test") && parsed.wants_host("b.test") && !parsed.wants_host("c.test"));
         assert_eq!(
             parsed.consent(),
-            (vec!["storage".to_owned(), "declarativeNetRequest".to_owned()], vec!["*://*.a.test/*".to_owned(), "https://b.test/*".to_owned()])
+            (
+                vec!["storage".to_owned(), "alarms".to_owned(), "declarativeNetRequest".to_owned()],
+                vec!["*://*.a.test/*".to_owned(), "https://b.test/*".to_owned()]
+            )
         );
         let icons = &parsed.action.as_ref().unwrap().icons;
         assert_eq!(select_icon(icons, 32), Some("i48.png"));

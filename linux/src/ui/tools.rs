@@ -59,6 +59,7 @@ pub enum Command {
     Key(Action),
     CloseSplit,
     Space(SpaceCommand),
+    Extension(Option<(store::Id, String)>),
     DuplicateTab,
     ToggleMute,
     RenameTab,
@@ -167,12 +168,18 @@ pub fn commands(ui: Ui, query: &str) -> Vec<(String, Command)> {
         return Vec::new();
     }
     let Some((state, spaces)) = state(ui) else { return Vec::new() };
-    let extra: Vec<(String, &str)> = spaces.iter().map(|(l, _)| (l.clone(), "space workspace")).collect();
+    let extensions = if browser_core::command::names_commands(query) { super::extensions::command_rows(ui) } else { Vec::new() };
+    let extra: Vec<(String, &str)> = spaces
+        .iter()
+        .map(|(l, _)| (l.clone(), "space workspace"))
+        .chain(extensions.iter().map(|(l, _)| (l.clone(), tarn_nsh_shared::extensions::COMMAND_KEYWORDS)))
+        .collect();
     let answers = palette::answers(query).into_iter().map(|a| (a.label, Command::Copy(a.copy)));
     answers
         .chain(palette::rows(query, state, offered, &extra).into_iter().filter_map(|(label, row)| match row {
             palette::Row::Command(c) => Some((label, command_for(c)?)),
-            palette::Row::Extra(ix) => Some((label, Command::Space(spaces[ix].1))),
+            palette::Row::Extra(ix) if ix < spaces.len() => Some((label, Command::Space(spaces[ix].1))),
+            palette::Row::Extra(ix) => Some((label, Command::Extension(extensions[ix - spaces.len()].1.clone()))),
         }))
         .collect()
 }
@@ -305,6 +312,7 @@ pub fn run(ui: Ui, command: Command) {
         Command::Key(action) => super::run_action(ui, action),
         Command::CloseSplit => act(ui, |b| b.model.active.into_iter().for_each(|k| b.close_split(k))),
         Command::Space(c) => act(ui, |b| b.run_space_command(c)),
+        Command::Extension(row) => super::extensions::run_row(ui, row),
         Command::DuplicateTab => act(ui, |b| b.model.active.into_iter().for_each(|k| b.duplicate_tab(k))),
         Command::ToggleMute => act(ui, |b| b.model.active.into_iter().for_each(|k| b.toggle_site_muted(k))),
         Command::RenameTab => {

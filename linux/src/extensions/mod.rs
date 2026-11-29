@@ -1,7 +1,7 @@
 pub mod popup;
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
@@ -9,6 +9,7 @@ use std::time::Instant;
 use browser_core::Core;
 use browser_core::extensions::{EVERY_SITE_SETTING, every_site_setting};
 use browser_core::tarn_ext::grants::Answer;
+use browser_core::tarn_ext::load_hold;
 use browser_core::tarn_ext::router::{From, Sender, TabInfo, Target};
 use browser_core::tarn_ext::runtime::{self, Action, Call, Effect, Policy};
 use browser_core::tarn_ext::{LoadError, Package};
@@ -26,6 +27,10 @@ use crate::webview::ext::{self as view, Event, PageSpec};
 pub enum Note {
     Ask { profile: Id, tab: u64, install: String, host: String },
     OpenTab { profile: Id, url: Url, active: bool },
+    UpdateTab { profile: Id, tab: u64, url: Option<Url>, active: bool },
+    OpenOptions { profile: Id, install: String },
+    CloseTab { profile: Id, tab: u64 },
+    ReloadTab { profile: Id, tab: u64 },
     Changed,
     PageClosed(u64),
 }
@@ -52,6 +57,8 @@ struct State {
     rt: Runtime,
     uuids: HashMap<Id, String>,
     active: Option<u64>,
+    shown: HashMap<Id, Id>,
+    loading: HashSet<u64>,
     notes: Option<UnboundedSender<Note>>,
     #[cfg(test)]
     sent: Vec<Note>,
@@ -154,18 +161,15 @@ impl State {
 
     fn tabs(&self, profile: Id) -> Vec<TabInfo> {
         let Some(core) = self.core() else { return Vec::new() };
-        let spaces = core.disk.every_space(profile).unwrap_or_default();
-        let tabs: Vec<store::Tab> = spaces.iter().flat_map(|s| core.disk.tabs(s.id).unwrap_or_default()).collect();
-        let active_space = tabs.iter().find(|t| Some(t.id as u64) == self.active).map(|t| t.space_id);
-        tabs.into_iter()
-            .map(|t| TabInfo {
-                id: t.id as u64,
-                url: Url::parse(&t.url).ok(),
-                title: t.title,
-                active: Some(t.id as u64) == self.active,
-                current_window: Some(t.space_id) == active_space,
-            })
-            .collect()
+        let mut tabs = TabInfo::listed(&core.disk, profile);
+        let active_space = tabs.iter().find(|t| Some(t.id) == self.active).map(|t| t.window_id);
+        for t in &mut tabs {
+            t.active = Some(t.id) == self.active;
+            t.current_window = Some(t.window_id) == active_space;
+            t.shown = self.shown.values().any(|space| *space as u64 == t.window_id);
+            t.loading = self.loading.contains(&t.id);
+        }
+        tabs
     }
 
     fn call(&mut self, profile: Id, f: impl FnOnce(&mut Runtime, &Call) -> Effects) -> Effects {
@@ -173,6 +177,11 @@ impl State {
         let tabs = self.tabs(profile);
         let policy = policy(&core, profile);
         f(&mut self.rt, &Call { tabs: &tabs, store: Some(&core.disk), policy: &policy, now: Instant::now() })
+    }
+
+    fn tabs_changed(&mut self) -> Effects {
+        let listening: Vec<Id> = self.rt.profiles().into_iter().filter(|p| self.rt.wants_tab_events(*p)).collect();
+        listening.into_iter().flat_map(|profile| self.call(profile, |rt, call| rt.tabs_changed(profile, call))).collect()
     }
 
     fn lists(&self) -> Vec<String> {
@@ -221,6 +230,10 @@ fn carry_out(effects: Effects) {
                 with(|rt| note(rt, Note::PageClosed(id)));
             }
             Effect::OpenTab { profile, url, active } => with(|rt| note(rt, Note::OpenTab { profile, url, active })),
+            Effect::UpdateTab { profile, tab, url, active } => with(|rt| note(rt, Note::UpdateTab { profile, tab, url, active })),
+            Effect::OpenOptions { profile, install_id } => with(|rt| note(rt, Note::OpenOptions { profile, install: install_id })),
+            Effect::CloseTab { profile, tab } => with(|rt| note(rt, Note::CloseTab { profile, tab })),
+            Effect::ReloadTab { profile, tab } => with(|rt| note(rt, Note::ReloadTab { profile, tab })),
             Effect::ActionChanged(_) => with(|rt| note(rt, Note::Changed)),
         }
     }
@@ -303,8 +316,22 @@ pub fn init(core: Rc<Core<Data>>) -> UnboundedReceiver<Note> {
             on_event(event);
         }
     });
-    profiles.into_iter().for_each(reload);
+    for profile in profiles {
+        hold_loads(profile);
+        reload(profile);
+    }
     rx
+}
+
+/// At startup a profile's tab loads wait for its installs' network rules, as in Chrome.
+fn hold_loads(profile: Id) {
+    let Some(core) = with(|rt| rt.core()) else { return };
+    let Ok(row) = core.disk.profile(profile) else { return };
+    let rows = core.disk.extensions(profile).unwrap_or_default();
+    let installs = load_hold::held_installs(rows, runtime::row_dir, false, policy(&core, profile).level);
+    if !row.is_private && !installs.is_empty() {
+        view::hold_loads(row.data_store_uuid, installs);
+    }
 }
 
 type Results = Vec<(InstalledExtension, Result<Package, LoadError>)>;
@@ -323,7 +350,7 @@ pub fn reload(profile: Id) {
     let locales = ui_locales();
     detached(async move {
         let worker = seed.clone();
-        let results = nsh_core::prelude::blocking(move || runtime::load_rows(rows, runtime::row_dir, &worker, &locales)).await.unwrap_or_default();
+        let results = nsh_core::prelude::blocking(move || runtime::load_rows(rows, runtime::row_dir, false, &worker, &locales)).await.unwrap_or_default();
         apply(profile, &seed, results);
     });
 }
@@ -351,8 +378,10 @@ fn apply(profile: Id, seed: &str, results: Results) {
     let Some(core) = with(|rt| rt.core()) else { return };
     let (effects, failed) = with(|rt| {
         rt.uuids.insert(profile, seed.to_owned());
-        let done = rt.rt.replace(profile, results, &core.disk, icon_file);
+        let call = Call { tabs: &[], store: Some(&core.disk), policy: &policy(&core, profile), now: Instant::now() };
+        let done = rt.rt.replace(profile, results, &core.disk, icon_file, &call);
         rt.push(profile);
+        view::release_loads(seed.to_owned());
         note(rt, Note::Changed);
         done
     });
@@ -371,14 +400,45 @@ pub fn message(profile: Id, tab: u64, world: &str, json: &str) {
     carry_out(with(|rt| rt.call(profile, |rt, call| rt.handle(profile, &sender, json, call))));
 }
 
-pub fn activated(tab: Option<u64>) {
-    with(|rt| rt.active = tab);
+/// A window activated `tab` while showing `space`; `None` for both in a private space or burner tab.
+pub fn activated(window: Id, tab: Option<u64>, space: Option<Id>) {
+    carry_out(with(|rt| {
+        rt.active = tab;
+        match space {
+            Some(space) => rt.shown.insert(window, space),
+            None => rt.shown.remove(&window),
+        };
+        rt.tabs_changed()
+    }));
+}
+
+pub fn window_closed(window: Id) {
+    with(|rt| rt.shown.remove(&window));
+}
+
+/// A persistent tab's page started or stopped loading.
+pub fn loading(tab: u64, on: bool) {
+    carry_out(with(|rt| {
+        if on {
+            rt.loading.insert(tab)
+        } else {
+            rt.loading.remove(&tab)
+        };
+        rt.tabs_changed()
+    }));
+}
+
+#[cfg(test)]
+pub fn is_loading(tab: u64) -> bool {
+    with(|rt| rt.loading.contains(&tab))
 }
 
 pub fn tab_closed(tab: u64) {
     carry_out(with(|rt| {
-        let effects = rt.rt.tab_gone(tab, true);
+        rt.loading.remove(&tab);
+        let mut effects = rt.rt.tab_gone(tab, true);
         rt.push_all_rules();
+        effects.extend(rt.tabs_changed());
         effects
     }));
 }
@@ -387,8 +447,16 @@ pub fn prompt_dropped(profile: Id, install_id: &str, host: &str) {
     with(|rt| rt.rt.prompt_dropped(profile, install_id, host));
 }
 
-pub fn navigated(profile: Id, tab: u64) {
-    with(|rt| rt.rt.navigated(profile, tab));
+pub fn navigated(profile: Id, tab: u64, held_title: &str, held_url: Option<&str>) {
+    carry_out(with(|rt| {
+        let mut effects = rt.rt.navigated(profile, tab, held_title, held_url);
+        effects.extend(rt.tabs_changed());
+        effects
+    }));
+}
+
+pub fn expect(profile: Id, install_id: &str, update: bool) {
+    with(|rt| rt.rt.expect(profile, install_id, if update { runtime::Reason::Update } else { runtime::Reason::Install }));
 }
 
 pub fn tick() {
@@ -396,10 +464,11 @@ pub fn tick() {
         if !rt.rt.has_installs() {
             return Vec::new();
         }
-        let (effects, expired) = rt.rt.tick(Instant::now());
+        let (mut effects, expired) = rt.rt.tick(Instant::now());
         if expired {
             rt.push_all_rules();
         }
+        effects.extend(rt.tabs_changed());
         effects
     });
     carry_out(effects);
@@ -411,7 +480,7 @@ pub fn buttons(profile: Id, tab: Option<u64>) -> Vec<Button> {
 
 pub fn clicked(profile: Id, install_id: &str, tab: u64) -> bool {
     let (popup, effects) = with(|rt| {
-        let popup = rt.rt.loaded(profile, install_id).is_some_and(|l| l.package.popup_url().is_some());
+        let popup = rt.rt.has_popup(profile, install_id);
         let Some(info) = rt.tabs(profile).into_iter().find(|t| t.id == tab) else { return (false, Vec::new()) };
         (popup, rt.call(profile, |rt, call| rt.clicked(profile, install_id, &info, call)))
     });
@@ -419,17 +488,19 @@ pub fn clicked(profile: Id, install_id: &str, tab: u64) -> bool {
     popup
 }
 
-/// Opens the install's popup; the GTK thread shows the returned page with `show_page`.
-pub fn open_popup(profile: Id, install_id: &str) -> Option<u64> {
-    start_page(profile, install_id, PageKind::Popup)
+/// Opens the install's popup or options page; the GTK thread shows the returned page with `show_page`.
+pub fn open_page(profile: Id, install_id: &str, kind: PageKind) -> Option<u64> {
+    start_page(profile, install_id, kind)
+}
+
+pub fn has_options(profile: Id, install_id: &str) -> bool {
+    with(|rt| rt.rt.has_options(profile, install_id))
 }
 
 pub fn popup_closed(profile: Id, install_id: &str, page: u64) {
     carry_out(with(|rt| {
-        if rt.rt.page(profile, install_id, PageKind::Popup).is_none_or(|p| p.0 != page) {
-            return Vec::new();
-        }
-        rt.rt.page_closed(profile, install_id, PageKind::Popup)
+        let shown = [PageKind::Popup, PageKind::Options].into_iter().find(|kind| rt.rt.page(profile, install_id, *kind).is_some_and(|p| p.0 == page));
+        shown.map(|kind| rt.rt.page_closed(profile, install_id, kind)).unwrap_or_default()
     }));
 }
 

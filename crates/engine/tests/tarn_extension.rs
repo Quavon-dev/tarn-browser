@@ -117,7 +117,7 @@ mod window {
             "messages name the world, frame and origin they came from: {got:?}"
         );
         assert!(got.iter().any(|(_, _, _, m)| m["call"] == "runtime.sendMessage" && m["args"][0]["ping"] == 1), "{got:?}");
-        assert!(got.iter().any(|(_, _, _, m)| m["call"] == "storage.set" && m["args"][0]["seen"] == true), "{got:?}");
+        assert!(got.iter().any(|(_, _, _, m)| m["call"] == "storage.local.set" && m["args"][0]["seen"] == true), "{got:?}");
         let requested = |entry: &str| seen.lock().unwrap().iter().filter(|s| *s == entry).count();
         assert_eq!(requested(&format!("127.0.0.1:{port} /blocked.js")), 0, "the rule blocks the granted page's script");
         assert_eq!(requested(&format!("localhost:{port} /blocked.js")), 1, "and not the other's");

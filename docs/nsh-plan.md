@@ -75,12 +75,15 @@ All three backends call the same `nav_policy::decide` and `level_action`.
 | **Dialogs and permissions** | `WKUIDelegate` | `WebChromeClient` (`onJsAlert`, `onPermissionRequest`, …) | `script-dialog` and `permission-request` signals |
 | **HTTP sign-in and TLS** | delegate challenge, default trust | `onReceivedHttpAuthRequest`; `onReceivedSslError` always cancels | `authenticate` signal; TLS errors always fail; the certificate error page shows the certificate |
 | **Downloads** | `WKDownload` into the app container, shared through the Files app | `DownloadManager` or a stream to app storage | `download-started`; name sanitising and quarantine attribute (`user.xdg.origin.url`) |
-| **Extensions** | `WKWebExtensionController` if available on iOS (to verify); otherwise none | None | Tarn extensions (`browser_core::tarn_ext`, see below); classic WebExtensions are not supported |
+| **Extensions** | `WKWebExtensionController` if available on iOS (to verify); otherwise none | None | Tarn's extension runtime (`browser_core::tarn_ext`, see below), which runs Chrome Manifest V3 packages within its supported subset |
 
 ### Tarn extensions on Linux
 
-Linux runs Tarn extensions (manifest `browser_specific_settings.tarn.runtime: 1`) on the shared
-runtime in `browser_core::tarn_ext`; the shell only carries out its decisions.
+Linux runs Chrome Manifest V3 extensions within the subset `tarn_ext::manifest` accepts (the
+`browser_specific_settings.tarn.runtime: 1` key is optional) on the shared runtime in
+`browser_core::tarn_ext`; the shell only carries out its decisions. WebKitGTK has no extension
+system of its own, so every package goes to the runtime and one outside the subset is refused when
+added, with the key named.
 
 - **Install, consent, enable, every-site, remove:** Settings › Extensions, the shared pane
   `tarn_nsh_shared::extensions` (file, GitHub repository, official catalog). A changed install

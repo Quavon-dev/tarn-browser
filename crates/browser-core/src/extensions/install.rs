@@ -30,8 +30,6 @@ pub const STORE_CHANGED: &str = "The official catalog changed since you opened t
 pub const STORE_FETCH_NOTE: &str = "Tarn downloads it from GitHub only when you press Install.";
 pub const STORE_UNKNOWN: &str = "This extension is not in Tarn's official catalog.";
 pub const STORE_WITHDRAWN: &str = "This extension was withdrawn from the official catalog.";
-pub const NOT_TARN: &str =
-    "This is not a Tarn extension. Only extensions whose manifest sets browser_specific_settings.tarn.runtime to 1 run in this version of Tarn.";
 
 /// Where one install or update unpacks.
 #[derive(Clone, Debug)]
@@ -99,6 +97,8 @@ pub struct Offer {
     pub version: String,
     pub description: String,
     pub apis: Vec<String>,
+    /// Site patterns it lists as optional, which Tarn never grants.
+    pub optional: Vec<String>,
     pub sites: Vec<String>,
 }
 
@@ -132,10 +132,6 @@ pub fn fetch(net: &dyn Fetch, what: Install, slot: &Slot, revoked: &BTreeSet<(St
         slot.discard();
         Err(shown(&why))
     };
-    if !tarn_ext::is_tarn_dir(&unpacked.dir) {
-        slot.discard();
-        return Err(NOT_TARN.to_owned());
-    }
     let package = match tarn_ext::load(&unpacked.dir, Some(&unpacked.tree), &slot.install_id, seed, locales) {
         Ok(p) => p,
         Err(LoadError::Changed) => return refuse("The extension changed while it was unpacked.".to_owned()),
@@ -148,6 +144,7 @@ pub fn fetch(net: &dyn Fetch, what: Install, slot: &Slot, revoked: &BTreeSet<(St
         version: shown(&package.manifest.version),
         description: shown(&package.description),
         apis,
+        optional: package.manifest.optional_hosts.clone(),
         sites,
     }))
 }
@@ -159,6 +156,7 @@ pub struct Pending {
     pub row: InstalledExtension,
     pub description: String,
     pub apis: Vec<String>,
+    pub optional: Vec<String>,
     pub sites: Vec<String>,
 }
 
@@ -185,6 +183,9 @@ impl Pending {
         out.push(format!("Source: {}", self.badge()));
         if !self.apis.is_empty() {
             out.push(format!("Uses: {}", self.apis.join(", ")));
+        }
+        if !self.optional.is_empty() {
+            out.push(format!("Lists as optional, which Tarn never grants: {}", self.optional.join(", ")));
         }
         out.push(if self.sites.is_empty() { "Asks for no sites.".to_owned() } else { format!("Wants to read and change: {}", self.sites.join(", ")) });
         out.push(if self.unverified() {
@@ -226,7 +227,7 @@ pub fn vet(
 
 impl Unpacked {
     /// The row stored once the user agrees, turned on and asking on every site.
-    pub fn row(&self, profile_id: Id, install_id: &str, name: String, version: String, permissions: String) -> InstalledExtension {
+    pub fn row(&self, profile_id: Id, install_id: &str, name: String, version: String, permissions: String, tarn_runtime: bool) -> InstalledExtension {
         InstalledExtension {
             profile_id,
             install_id: install_id.to_owned(),
@@ -242,6 +243,7 @@ impl Unpacked {
             owner_id: self.owner_id,
             asset: self.asset.clone(),
             release_tag: self.release_tag.clone(),
+            tarn_runtime,
         }
     }
 }
@@ -257,18 +259,20 @@ pub fn carry_over(store: &Store, row: InstalledExtension, prev: &InstalledExtens
 
 /// Checks an offer against its catalog entry and the installed version.
 pub fn pending(slot: Slot, offer: Offer) -> Result<Pending, String> {
-    if let Err(why) = vet(&offer.unpacked, slot.previous.as_ref(), &offer.version, &offer.apis, &[], &offer.sites) {
+    let hosts: Vec<String> = offer.sites.iter().chain(&offer.optional).cloned().collect();
+    if let Err(why) = vet(&offer.unpacked, slot.previous.as_ref(), &offer.version, &offer.apis, &[], &hosts) {
         slot.discard();
         return Err(why);
     }
     let permissions = offer.apis.iter().chain(&offer.sites).cloned().collect::<Vec<_>>().join("\n");
-    let row = offer.unpacked.row(slot.profile_id, &slot.install_id, offer.name, offer.version, permissions);
-    Ok(Pending { slot, row, description: offer.description, apis: offer.apis, sites: offer.sites })
+    let row = offer.unpacked.row(slot.profile_id, &slot.install_id, offer.name, offer.version, permissions, true);
+    Ok(Pending { slot, row, description: offer.description, apis: offer.apis, optional: offer.optional, sites: offer.sites })
 }
 
 /// The tree must still hash as it did when it was offered; then the row is stored, an update keeps
-/// the switches and the site answers still covered, and the old version's files go.
-pub fn confirm(store: &Store, p: &Pending) -> Result<(), String> {
+/// the switches and the site answers still covered, and the old version's files go. Returns whether
+/// the stored install is on.
+pub fn confirm(store: &Store, p: &Pending) -> Result<bool, String> {
     if ext_package::tree_sha256(&p.slot.dir).ok().as_deref() != Some(p.row.sha256.as_str()) {
         p.slot.discard();
         return Err("The extension changed while you were deciding and was not installed.".to_owned());
@@ -286,7 +290,7 @@ pub fn confirm(store: &Store, p: &Pending) -> Result<(), String> {
     {
         ext_package::remove_tree(&installed_dir(root, prev)).ok();
     }
-    Ok(())
+    Ok(row.enabled)
 }
 
 /// Removes the install, its site answers, its storage and its files.
@@ -459,11 +463,9 @@ pub fn store_sheet(entry: &Entry) -> (String, Vec<String>) {
         lines.push(shown(&entry.description));
     }
     lines.push(format!("Source: {}", badge(&format!("official:{}", entry.id))));
-    if !entry.permissions.is_empty() {
-        lines.push(format!("Uses: {}", list(&entry.permissions)));
-    }
-    if !entry.optional_permissions.is_empty() {
-        lines.push(format!("May ask for: {}", list(&entry.optional_permissions)));
+    let apis: Vec<String> = entry.permissions.iter().chain(&entry.optional_permissions).cloned().collect();
+    if !apis.is_empty() {
+        lines.push(format!("Uses: {}", list(&apis)));
     }
     lines.push(if entry.hosts.is_empty() { "Asks for no sites.".to_owned() } else { format!("Wants to read and change: {}", list(&entry.hosts)) });
     lines.push("It asks you on every site before it runs there, unless you let it use every site it lists.".to_owned());
@@ -550,7 +552,7 @@ mod tests {
         assert!(p.unverified() && p.lines().iter().any(|l| l == UNREVIEWED));
         assert_eq!(p.badge(), "Unverified · file");
         assert!(store.extensions(profile).unwrap().is_empty(), "nothing is stored before consent");
-        confirm(&store, &p).unwrap();
+        assert!(confirm(&store, &p).unwrap());
         let rows = store.extensions(profile).unwrap();
         assert_eq!(rows.len(), 1);
         assert!(rows[0].enabled && !rows[0].all_sites && rows[0].source == "file");
@@ -561,16 +563,56 @@ mod tests {
     }
 
     #[test]
-    fn a_classic_extension_is_refused_and_leaves_nothing() {
+    fn an_update_of_a_disabled_install_stays_off() {
+        let root = tempfile::tempdir().unwrap();
+        let (store, dir) = (Store::open(root.path()).unwrap(), root.path().join("Extensions"));
+        let profile = store.create_profile("P", "2fda0aba-1c3e-4e0b-9c51-4f7f1b2d3e4a", false).unwrap().id;
+        let id = || "0123456789abcdef0123456789abcdef".to_owned();
+        let install = |manifest: &str, update_of: Option<&str>| {
+            let file = root.path().join("helper.zip");
+            std::fs::write(&file, zip(manifest)).unwrap();
+            let slot = slot(&store, profile, &dir, update_of, id).unwrap();
+            let Fetched::Offer(offer) = fetch(&NoNet, Install::File(file), &slot, &BTreeSet::new(), "seed", &[]).unwrap() else { panic!("no offer") };
+            confirm(&store, &pending(slot, offer).unwrap()).unwrap()
+        };
+        assert!(install(TARN, None));
+        let row = store.extensions(profile).unwrap().remove(0);
+        set_enabled(&store, &row, false).unwrap();
+        assert!(!install(&TARN.replace("\"1.0\"", "\"1.1\""), Some(&row.install_id)));
+    }
+
+    #[test]
+    fn an_unmodified_mv3_package_installs_and_an_unsupported_one_leaves_nothing() {
         let root = tempfile::tempdir().unwrap();
         let store = Store::open(root.path()).unwrap();
         let profile = store.create_profile("P", "2fda0aba-1c3e-4e0b-9c51-4f7f1b2d3e4a", false).unwrap().id;
-        let file = root.path().join("classic.zip");
-        std::fs::write(&file, zip(r#"{"manifest_version":3,"name":"Classic","version":"1"}"#)).unwrap();
-        let slot = slot(&store, profile, &root.path().join("Extensions"), None, || "0123456789abcdef0123456789abcdef".to_owned()).unwrap();
-        let err = fetch(&NoNet, Install::File(file), &slot, &BTreeSet::new(), "seed", &[]).unwrap_err();
-        assert_eq!(err, NOT_TARN);
+        let id = || "0123456789abcdef0123456789abcdef".to_owned();
+        let fetch_zip = |manifest: &str| {
+            let file = root.path().join("chrome.zip");
+            std::fs::write(&file, zip(manifest)).unwrap();
+            let slot = slot(&store, profile, &root.path().join("Extensions"), None, id).unwrap();
+            (fetch(&NoNet, Install::File(file), &slot, &BTreeSet::new(), "seed", &[]), slot)
+        };
+        let plain = r#"{"manifest_version":3,"name":"Chrome","version":"1","update_url":"https://clients2.google.com/service/update2/crx",
+            "permissions":["storage","tabs"],"optional_host_permissions":["https://*/*"],"host_permissions":["https://a.test/*"],
+            "content_scripts":[{"matches":["https://a.test/*"],"js":["c.js"]}]}"#;
+        let (offer, slot) = fetch_zip(plain);
+        let Fetched::Offer(offer) = offer.unwrap() else { panic!("no offer") };
+        assert_eq!(
+            (offer.apis.as_slice(), offer.optional.as_slice()),
+            (["storage".to_owned(), "tabs".to_owned()].as_slice(), ["https://*/*".to_owned()].as_slice())
+        );
+        let p = pending(slot, offer).unwrap();
+        assert!(p.unverified() && p.lines().iter().any(|l| l.contains("never grants")));
+        assert!(confirm(&store, &p).unwrap());
+        assert!(!store.extensions(profile).unwrap()[0].all_sites);
+        remove(&store, &root.path().join("Extensions"), &store.extensions(profile).unwrap()[0]).unwrap();
+
+        let (err, slot) = fetch_zip(r#"{"manifest_version":3,"name":"Chrome","version":"1","permissions":["scripting"]}"#);
+        assert!(err.unwrap_err().contains("\"scripting\""));
         assert!(!slot.new_install.unwrap().exists());
+        let (err, _) = fetch_zip(r#"{"manifest_version":2,"name":"Old","version":"1"}"#);
+        assert!(err.unwrap_err().contains("Manifest V3"));
     }
 
     #[test]
@@ -714,9 +756,7 @@ mod tests {
         };
         let (title, lines) = store_sheet(&entry);
         assert_eq!(title, "Install \u{201C}Helper\u{201D} 1.0?");
-        assert!(
-            lines.contains(&"Source: Official".to_owned()) && lines.contains(&"Uses: storage".to_owned()) && lines.contains(&"May ask for: tabs".to_owned())
-        );
+        assert!(lines.contains(&"Source: Official".to_owned()) && lines.contains(&"Uses: storage, tabs".to_owned()), "optional APIs are listed as granted");
         assert!(lines.contains(&"Wants to read and change: *://*.shop.test/*".to_owned()) && lines.last().map(String::as_str) == Some(STORE_FETCH_NOTE));
         assert!(store_confirmed("helper", "official:helper") && !store_confirmed("helper", "official:other") && !store_confirmed("helper", "github:1"));
     }

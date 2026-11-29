@@ -203,6 +203,19 @@ adds:
   main world, with the profile's Shield, private-network and HTTPS rules. Their messages arrive as
   `ExtensionMessage` with the install's world and `FrameId::MAIN`.
 
+An install or update is placed by `tarn_ext::place(dir, previous, classic_available, …)`, and a
+stored install reaches the runtime through `runtime::load_rows`: an install placed on the runtime
+always, so its tree hash is checked whatever its manifest now says, and otherwise, through
+`tarn_ext::uses_tarn_runtime`, a package with `browser_specific_settings.tarn.runtime` or a plain
+Manifest V3 package where no engine runs it natively. macOS
+passes `classic_available = true`: a new plain package goes to the runtime when the parser accepts
+it, so it runs in WebKit and Chromium tabs, and to WebKit's own extensions otherwise. The choice is
+stored per install (`InstalledExtension::tarn_runtime`) and kept by its updates, so storage never
+moves between runtimes: plain Manifest V3 installs from before the column stay on WebKit, and an update of a runtime
+install that the parser refuses is refused. Windows and the NSH clients pass `false`. The parser
+(`tarn_ext::manifest::parse`) is the same strict subset for both and names the key that refuses a
+package.
+
 Engines that can only register scripts ahead of a document (WebKit's user scripts, Chromium's
 new-document scripts) carry the gate's answers in the scripts themselves: `tarn_ext::Decisions`
 records the answer per frame key (`frame_key`: main frame and URL without fragment, or sub frame with the top page's origin and its URL without fragment) when the
@@ -254,7 +267,7 @@ after the sheet appeared (on macOS and Windows also only while `Browser::layout_
 The shim (`tarn_ext_shim.js`) defines `chrome.*` and `browser.*` and talks only through these two
 functions: it sends `{"id": <n or null>, "call": "<api>", "args": [...]}` and receives
 `{"id": <n>, "result": ...}`, `{"id": <n>, "error": "..."}` or an event
-(`{"event": "runtime.onMessage" | "storage.onChanged" | "action.onClicked", ...}`). Every decision
+(`{"event": "runtime.onMessage" | "runtime.onConnect" | "runtime.onInstalled" | "runtime.onStartup" | "storage.onChanged" | "port.onMessage" | "port.onDisconnect" | "action.onClicked" | "tabs.onCreated" | "tabs.onUpdated" | "tabs.onActivated" | "tabs.onRemoved" | "alarms.onAlarm", ...}`). Every decision
 on a message (who may receive it, grants, quotas, rate, `tabs.*` filtering) is made by
 `tarn_ext::router::Router`; the shell carries out the runtime's `Effect`s. Network rules compile per
 install with `tarn_ext::rule_list` into one content rule list that WebKit engines load and other
@@ -263,6 +276,27 @@ frame, `Subdocument` for a sub frame, so `load-context` holds); neither is attac
 Lockdown-level view. Shells build the runtime's `Policy` with `Core::extension_policy` and call
 `Runtime::level_changed` after a profile's Shield level changes, which closes its extension pages
 when it moved into Lockdown.
+
+Tab events are not reported by the engine: a shell passes the full list of the profile's persistent
+tabs, from every space of the profile (`Call::tabs`), to `Runtime::tabs_changed` on its tick and where it already learns of a
+navigation, activation or closing, only while `Runtime::wants_tab_events` says an extension page is open, and the router diffs it against the previous list (the first
+call only records). Only the install's running pages hear the result, and a tab event never
+starts the background page.
+`tabs.update`, `tabs.remove` and `tabs.reload` come back as `Effect::UpdateTab`, `CloseTab` and
+`ReloadTab`, which a shell carries out for a persistent tab its current space shows and for no other: the router
+refuses a tab the shell reports as not `TabInfo::shown`, so the call fails instead of reporting a success that did not
+happen. `CloseTab` of a pinned tab or tile unloads it, as the user's own close does.
+Alarms live only in the router's memory (they end with the app) and fire from the shell's tick: `Runtime::tick`
+wakes the background page (if the install has one) for a due alarm, and the open popup and options pages hear it too, up to one tick (5 s) late and not while the app is suspended,
+and never at Lockdown, where a due alarm waits.
+
+The options page (`manifest.options`, `PageKind::Options`) opens in the place the popup uses on each
+client: a popover or overlay at the top right of the window on macOS and Windows, the popup panel on Linux
+and the popup screen on mobile, from the Options control of Settings › Extensions or
+`runtime.openOptionsPage` (`Effect::OpenOptions`, counted like a navigation and shown only over a window whose current space is that profile's persistent one). No engine matches on `PageKind`: the page is the same
+`PageSpec` view as the popup everywhere. `action.setPopup` changes the popup path for the whole extension
+(a file of the package, with an optional query or fragment; empty for none) and `action.setIcon` only records and checks the package paths it
+names (`ActionState::icon`); the toolbar keeps drawing the manifest icon.
 
 ## 2. Where new logic goes
 

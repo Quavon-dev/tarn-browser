@@ -132,6 +132,40 @@ pub(crate) fn install_scripts(built: &Built, mtm: MainThreadMarker) {
     }
 }
 
+fn list_ids(rules: &[(String, String)]) -> Vec<(String, String)> {
+    rules.iter().map(|(install, json)| (format!("tarn.ext.{install}.{:016x}", crate::scripts::fnv(json)), json.clone())).collect()
+}
+
+/// Compiles the rule lists of `store_id` WebKit does not have yet, counted in its load hold; its
+/// views attach each once it is compiled, or go without it when it failed.
+pub(crate) fn compile(store_id: &str, rules: &[(String, String)], mtm: MainThreadMarker) {
+    // SAFETY: main thread (marker); the default store exists in an app container.
+    let Some(store) = (unsafe { WKContentRuleListStore::defaultStore(mtm) }) else { return };
+    for (id, json) in list_ids(rules) {
+        if LISTS.with(|l| l.borrow().contains_key(&id)) || !COMPILING.with(|c| c.borrow_mut().insert(id.clone())) {
+            continue;
+        }
+        let token = tarn_ext::compiling(store_id);
+        let (key, owner) = (id.clone(), store_id.to_owned());
+        let done = RcBlock::new(move |list: *mut WKContentRuleList, _error: *mut NSError| {
+            // SAFETY: WebKit passes a valid rule list or null, retained for the duration of the call.
+            let list = unsafe { Retained::retain(list) };
+            COMPILING.with(|c| c.borrow_mut().remove(&key));
+            LISTS.with(|l| l.borrow_mut().insert(key.clone(), list));
+            tarn_ext::lists_compiled(&owner);
+            tarn_ext::compiled(&owner, token);
+        });
+        // SAFETY: main thread; the arguments are valid and WebKit copies the block.
+        unsafe {
+            store.compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler(
+                Some(&NSString::from_str(&id)),
+                Some(&NSString::from_str(&json)),
+                Some(&done),
+            )
+        };
+    }
+}
+
 impl Inner {
     fn extensions_allowed(&self, built: &Built) -> bool {
         matches!(store_kind(&self.profile()), StoreKind::Persistent(_)) && built.level != ShieldLevel::Lockdown
@@ -181,49 +215,30 @@ impl Inner {
     }
 
     fn apply_rules(self: &Rc<Self>, rules: Vec<(String, String)>) {
-        let ids: Vec<(String, String)> =
-            rules.iter().map(|(install, json)| (format!("tarn.ext.{install}.{:016x}", crate::scripts::fnv(json)), json.clone())).collect();
-        let missing: Vec<(String, String)> = ids.iter().filter(|(id, _)| !LISTS.with(|l| l.borrow().contains_key(id))).cloned().collect();
-        if missing.is_empty() {
-            let lists: Vec<Retained<WKContentRuleList>> = ids.iter().filter_map(|(id, _)| LISTS.with(|l| l.borrow().get(id).cloned().flatten())).collect();
-            let mut built = self.built.borrow_mut();
-            let Some(built) = built.as_mut().filter(|b| b.ext.rules == rules) else { return };
-            // SAFETY: main thread; the lists belong to this view's controller and apply from the next load.
-            unsafe {
-                for old in built.ext.lists.drain(..) {
-                    built.controller.removeContentRuleList(&old);
-                }
-                for list in &lists {
-                    built.controller.addContentRuleList(list);
-                }
-            }
-            built.ext.lists = lists;
-            return;
+        let ids = list_ids(&rules);
+        if ids.iter().any(|(id, _)| !LISTS.with(|l| l.borrow().contains_key(id))) {
+            return compile(&self.profile(), &rules, self.mtm);
         }
-        // SAFETY: main thread (marker); the default store exists in an app container.
-        let Some(store) = (unsafe { WKContentRuleListStore::defaultStore(self.mtm) }) else { return };
-        for (id, json) in missing {
-            if !COMPILING.with(|c| c.borrow_mut().insert(id.clone())) {
-                continue;
+        let lists: Vec<Retained<WKContentRuleList>> = ids.iter().filter_map(|(id, _)| LISTS.with(|l| l.borrow().get(id).cloned().flatten())).collect();
+        let mut built = self.built.borrow_mut();
+        let Some(built) = built.as_mut().filter(|b| b.ext.rules == rules) else { return };
+        // SAFETY: main thread; the lists belong to this view's controller and apply from the next load.
+        unsafe {
+            for old in built.ext.lists.drain(..) {
+                built.controller.removeContentRuleList(&old);
             }
-            let (this, key, wanted) = (Rc::downgrade(self), id.clone(), rules.clone());
-            let done = RcBlock::new(move |list: *mut WKContentRuleList, _error: *mut NSError| {
-                // SAFETY: WebKit passes a valid rule list or null, retained for the duration of the call.
-                let list = unsafe { Retained::retain(list) };
-                COMPILING.with(|c| c.borrow_mut().remove(&key));
-                LISTS.with(|l| l.borrow_mut().insert(key.clone(), list));
-                if let Some(inner) = this.upgrade() {
-                    inner.apply_rules(wanted.clone());
-                }
-            });
-            // SAFETY: main thread; the arguments are valid and WebKit copies the block.
-            unsafe {
-                store.compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler(
-                    Some(&NSString::from_str(&id)),
-                    Some(&NSString::from_str(&json)),
-                    Some(&done),
-                )
-            };
+            for list in &lists {
+                built.controller.addContentRuleList(list);
+            }
+        }
+        built.ext.lists = lists;
+    }
+
+    /// Attaches the view's rule lists again, those compiled meanwhile included.
+    pub(crate) fn reapply_rules(self: &Rc<Self>) {
+        let rules = self.built.borrow().as_ref().map(|b| b.ext.rules.clone());
+        if let Some(rules) = rules.filter(|r| !r.is_empty()) {
+            self.apply_rules(rules);
         }
     }
 

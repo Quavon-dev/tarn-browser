@@ -11,5 +11,6 @@
   ],
   "declarative_net_request": { "rule_resources": [{ "id": "block", "enabled": true, "path": "rules.json" }] },
   "background": { "service_worker": "background.js" },
-  "action": { "default_title": "Fixture", "default_popup": "popup.html" }
+  "action": { "default_title": "Fixture", "default_popup": "popup.html" },
+  "options_ui": { "page": "options.html" }
 }
