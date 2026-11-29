@@ -24,6 +24,8 @@ All notable changes to Tarn are documented in this file. The format is based on
   folder (on Windows, Choose Folder…) as well as a .zip or .crx file; a folder holding a link or a
   hard-linked file is refused. In a Chromium tab the toolbar
   says such an extension runs in WebKit tabs.
+- The command bar on iPad and Android tablets lists Install Extension… and Extension Options, as
+  on Linux.
 - A space can take a colour of its own: the space card's Custom swatch takes a hex value such as `#3a7bd5` on macOS and Windows; every client shows it.
 - The toolbar can sit in the sidebar, and does by default: Back, Forward, Reload and the address
   field move above the tabs, and the page gets the window's full height. Under the tiles, Chats
@@ -118,6 +120,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- On iPhone, iPad and Android, Settings › Extensions no longer lets you manage or install
+  extensions in a profile at Lockdown, as on macOS and Linux; its notice says why.
 - Tarn no longer quits on start on macOS and Windows when a sidebar tab group was left closed.
 - On macOS the toolbar's buttons line up with the window's traffic lights, and in full screen the toolbar and sidebar no longer keep an empty gap where the hidden traffic lights would be.
 - The space card's colour picker shows which colour is chosen again; "no colour" no longer turns into a dark disc that hides its check.
