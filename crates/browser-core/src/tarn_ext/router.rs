@@ -154,6 +154,9 @@ pub struct ActionState {
     pub title: String,
     pub badge_text: String,
     pub badge_color: Option<[u8; 4]>,
+    pub badge_text_color: Option<[u8; 4]>,
+    /// Set by `action.disable`; reported by `action.isEnabled`, the button still answers clicks.
+    pub disabled: bool,
     /// The icon `action.setIcon` named, as sizes and package paths; checked, never drawn.
     pub icon: Vec<(u32, String)>,
 }
@@ -589,8 +592,19 @@ impl Router {
                 }
                 _ => Err("runtime.openOptionsPage: this extension has no options page.".to_owned()),
             },
-            "action.getBadgeText" | "action.getTitle" | "action.getBadgeBackgroundColor" if page => self.get_action(&sender.install_id, call, &arg(0), env),
-            "action.setBadgeText" | "action.setBadgeBackgroundColor" | "action.setTitle" | "action.setIcon" | "action.setPopup" if page => {
+            "action.getBadgeText" | "action.getTitle" | "action.getBadgeBackgroundColor" | "action.getBadgeTextColor" | "action.getPopup" if page => {
+                self.get_action(&sender.install_id, call, &arg(0), env)
+            }
+            "action.isEnabled" if page => self.get_action(&sender.install_id, call, &json!({"tabId": arg(0)}), env),
+            "action.enable" | "action.disable" if page => self.set_action(&sender.install_id, call, &json!({"tabId": arg(0)}), env),
+            "action.setBadgeText"
+            | "action.setBadgeBackgroundColor"
+            | "action.setBadgeTextColor"
+            | "action.setTitle"
+            | "action.setIcon"
+            | "action.setPopup"
+                if page =>
+            {
                 self.set_action(&sender.install_id, call, &arg(0), env)
             }
             c if c.starts_with("alarms.") && page && alarms_allowed => self.alarm_call(&sender.install_id, c, &arg(0), &arg(1), env.now),
@@ -598,7 +612,7 @@ impl Router {
             _ => Err(format!("{call} is not available here.")),
         };
         let mut out = Vec::new();
-        if result.is_ok() && call.starts_with("action.set") {
+        if result.is_ok() && (call.starts_with("action.set") || matches!(call, "action.enable" | "action.disable")) {
             out.push(Out::ActionChanged(sender.install_id.clone()));
         }
         if let Some(id) = id {
@@ -1282,6 +1296,12 @@ impl Router {
         Ok(match call {
             "action.getBadgeText" => state.badge_text.into(),
             "action.getTitle" => state.title.into(),
+            "action.isEnabled" => (!state.disabled).into(),
+            "action.getBadgeTextColor" => state.badge_text_color.unwrap_or_default().to_vec().into(),
+            "action.getPopup" => {
+                let installed = self.installs.get(install_id);
+                installed.and_then(|i| Some(format!("{}{}", super::resources::base_url(&i.origin_id), i.popup.as_ref()?))).unwrap_or_default().into()
+            }
             _ => state.badge_color.unwrap_or_default().to_vec().into(),
         })
     }
@@ -1315,6 +1335,8 @@ impl Router {
                 state.badge_text = text;
             }
             "action.setBadgeBackgroundColor" => state.badge_color = Some(color(details.get("color")).ok_or("action.setBadgeBackgroundColor: invalid color.")?),
+            "action.setBadgeTextColor" => state.badge_text_color = Some(color(details.get("color")).ok_or("action.setBadgeTextColor: invalid color.")?),
+            "action.enable" | "action.disable" => state.disabled = call == "action.disable",
             "action.setIcon" => {
                 state.icon =
                     icon_paths(details.get("path")).ok_or("action.setIcon: \"path\" must name an icon file of the package; imageData is not supported.")?

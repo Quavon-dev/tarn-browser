@@ -1485,3 +1485,24 @@ fn tabs_query_honours_window_status_title_pinned_and_highlighted() {
     assert!(ids(&mut w, json!({"title": "B*"})).is_empty(), "an ungranted tab is not found by its title");
     assert_eq!(ids(&mut w, json!({"unknownKey": 1})), [1, 2], "unknown keys are ignored");
 }
+
+#[test]
+fn the_action_can_be_turned_off_and_asked_for_its_popup_and_text_colour() {
+    let mut w = world(json!({"action": {"default_popup": "popup.html"}}));
+    let now = Instant::now();
+    let call = |w: &mut World, name: &str, args: Value| {
+        let out = w.send(BACKGROUND, json!({"id": 1, "call": name, "args": args}), now);
+        (out.contains(&Out::ActionChanged(ID.into())), posts(&out).last().unwrap().1["result"].clone())
+    };
+    assert_eq!(call(&mut w, "action.isEnabled", json!([])).1, true);
+    assert!(call(&mut w, "action.disable", json!([1])).0);
+    assert_eq!(call(&mut w, "action.isEnabled", json!([1])).1, false);
+    assert_eq!(call(&mut w, "action.isEnabled", json!([])).1, true, "per tab, as set");
+    call(&mut w, "action.enable", json!([1]));
+    assert_eq!(call(&mut w, "action.isEnabled", json!([1])).1, true);
+    assert_eq!(call(&mut w, "action.getPopup", json!([{}])).1, format!("{}popup.html", resources::base_url(&w.package.origin_id)));
+    call(&mut w, "action.setPopup", json!([{"popup": ""}]));
+    assert_eq!(call(&mut w, "action.getPopup", json!([{}])).1, "");
+    assert!(call(&mut w, "action.setBadgeTextColor", json!([{"color": [1, 2, 3, 255]}])).0);
+    assert_eq!(call(&mut w, "action.getBadgeTextColor", json!([{}])).1, json!([1, 2, 3, 255]));
+}

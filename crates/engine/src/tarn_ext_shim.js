@@ -8,6 +8,7 @@
     const ports = new Map();
     const tabEvents = new Map(['onCreated', 'onUpdated', 'onActivated', 'onRemoved'].map(name => ['tabs.' + name, new Set()]));
     const alarmEvents = new Map([['alarms.onAlarm', new Set()]]);
+    const areaChanged = new Map(['local', 'sync', 'session', 'managed'].map(area => [area, new Set()]));
     const NO_RECEIVER = 'Could not establish connection. Receiving end does not exist.';
     let next = 1, lastError;
 
@@ -111,7 +112,10 @@
         try { m = JSON.parse(json); } catch (e) { return; }
         if (!m || typeof m !== 'object') return;
         if (m.event === 'runtime.onMessage') return deliver(m);
-        if (m.event === 'storage.onChanged') return fire(listeners.changed, m.changes, m.area);
+        if (m.event === 'storage.onChanged') {
+            fire(listeners.changed, m.changes, m.area);
+            return fire(areaChanged.get(m.area) || new Set(), m.changes);
+        }
         if (m.event === 'action.onClicked') return fire(listeners.clicked, m.tab);
         if (m.event === 'runtime.onInstalled') return fire(listeners.installed, m.details);
         if (m.event === 'runtime.onStartup') return fire(listeners.startup);
@@ -163,14 +167,19 @@
         onConnect: event(listeners.connect),
         get lastError() { return lastError; },
     };
-    const chrome = { runtime, i18n: { getMessage, getUILanguage: () => config.locale } };
+    const resolved = value => (...args) => answer(Promise.resolve(value), typeof args[args.length - 1] === 'function' ? args.pop() : null);
+    const chrome = { runtime, i18n: { getMessage, getUILanguage: () => config.locale, getAcceptLanguages: resolved([config.locale]) } };
     if (config.storage) {
-        const area = name => Object.fromEntries(['get', 'set', 'remove', 'clear', 'getBytesInUse'].map(op => [op, api('storage.' + name + '.' + op)]));
-        chrome.storage = { local: area('local'), sync: area('sync'), managed: { get: api('storage.managed.get') }, onChanged: event(listeners.changed) };
+        const area = name => ({
+            ...Object.fromEntries(['get', 'set', 'remove', 'clear', 'getBytesInUse'].map(op => [op, api('storage.' + name + '.' + op)])),
+            onChanged: event(areaChanged.get(name)),
+        });
+        const managed = { get: api('storage.managed.get'), onChanged: event(areaChanged.get('managed')) };
+        chrome.storage = { local: area('local'), sync: area('sync'), managed, onChanged: event(listeners.changed) };
         if (config.page) chrome.storage.session = area('session');
     }
     if (config.page) {
-        Object.assign(runtime, { getPlatformInfo: api('runtime.getPlatformInfo'), openOptionsPage: api('runtime.openOptionsPage'), onInstalled: event(listeners.installed), onStartup: event(listeners.startup) });
+        Object.assign(runtime, { getPlatformInfo: api('runtime.getPlatformInfo'), openOptionsPage: api('runtime.openOptionsPage'), setUninstallURL: resolved(undefined), onInstalled: event(listeners.installed), onStartup: event(listeners.startup) });
         chrome.tabs = {
             query: api('tabs.query'),
             get: api('tabs.get'),
@@ -191,7 +200,13 @@
             setIcon: api('action.setIcon'),
             getBadgeText: api('action.getBadgeText'),
             getBadgeBackgroundColor: api('action.getBadgeBackgroundColor'),
+            setBadgeTextColor: api('action.setBadgeTextColor'),
+            getBadgeTextColor: api('action.getBadgeTextColor'),
             getTitle: api('action.getTitle'),
+            getPopup: api('action.getPopup'),
+            enable: api('action.enable'),
+            disable: api('action.disable'),
+            isEnabled: api('action.isEnabled'),
             onClicked: event(listeners.clicked),
         };
         if (config.alarms) {

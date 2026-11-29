@@ -106,5 +106,22 @@ check(posted.slice(-6).map(p => p.call).join() === 'runtime.openOptionsPage,acti
 run('chrome.tabs.get(3)');
 check(last().call === 'tabs.get' && last().args[0] === 3, 'tabs.get posts');
 
+run('var areaSeen = []; chrome.storage.local.onChanged.addListener(c => areaSeen.push("local" + Object.keys(c))); chrome.storage.sync.onChanged.addListener(c => areaSeen.push("sync" + Object.keys(c)))');
+receive({ event: 'storage.onChanged', changes: { k: { newValue: 1 } }, area: 'local' });
+check(run('areaSeen.join()') === 'localk' && run('changes')[1] === 'local', 'an area\'s onChanged fires with storage.onChanged, only for its area');
+
+const quiet = posted.length;
+const uninstall = run('chrome.runtime.setUninstallURL("https://example.com/bye")');
+check(await uninstall === undefined && posted.length === quiet, 'setUninstallURL resolves and sends nothing');
+const languages = run('chrome.i18n.getAcceptLanguages()');
+check((await languages).join() === 'en' && posted.length === quiet, 'getAcceptLanguages answers the UI locale without a call');
+run('var langs; chrome.i18n.getAcceptLanguages(l => { langs = l })');
+await new Promise(r => setImmediate(r));
+check(run('langs.join()') === 'en', 'getAcceptLanguages takes a callback');
+
+run('chrome.action.disable(3); chrome.action.enable(); chrome.action.isEnabled(3); chrome.action.getPopup({}); chrome.action.setBadgeTextColor({ color: "#fff" }); chrome.action.getBadgeTextColor({})');
+check(posted.slice(-6).map(p => p.call).join() === 'action.disable,action.enable,action.isEnabled,action.getPopup,action.setBadgeTextColor,action.getBadgeTextColor', 'the other action calls post');
+check(posted.slice(-6)[0].args[0] === 3, 'action.disable names its tab');
+
 console.log(ok ? 'ALL OK' : 'FAILED');
 process.exit(ok ? 0 : 1);

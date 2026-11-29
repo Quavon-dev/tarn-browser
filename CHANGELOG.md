@@ -58,7 +58,11 @@ All notable changes to Tarn are documented in this file. The format is based on
   runs, until the extension is updated or turned off; the new `alarms` permission is listed when installing), an options page
   (`options_ui` or `options_page`, an Options button in Settings › Extensions and
   `runtime.openOptionsPage`) and `action.setPopup`, `action.setIcon` (checked, not drawn),
-  `action.getTitle`, `action.getBadgeText` and `action.getBadgeBackgroundColor`, on macOS, Windows,
+  `action.getTitle`, `action.getBadgeText`, `action.getBadgeBackgroundColor`, `action.getPopup`,
+  `action.setBadgeTextColor`, `action.enable`, `action.disable` and `action.isEnabled` (reported,
+  the button stays clickable), `storage.local.onChanged` and the other areas' `onChanged`,
+  `i18n.getAcceptLanguages` and `runtime.setUninstallURL` (accepted; Tarn never opens that
+  address), on macOS, Windows,
   Linux, iOS and Android.
 - Nightly builds for iPhone, iPad and Android go to TestFlight external testing (the `Nightly`
   group) and to Google Play's open testing track after each night's build.
