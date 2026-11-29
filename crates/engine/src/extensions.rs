@@ -52,6 +52,10 @@ const ONCE_SECONDS: f64 = 3600.0;
 /// How long a "sleep" message waits before replying; the Safari build of Bitwarden loops on it to
 /// check its vault timeout, so an immediate reply would spin.
 const SLEEP_SECONDS: f64 = 5.0;
+/// WebKit takes a context loaded within 5 s of its controller's creation for a launch: it fires
+/// `runtime.onStartup` and never `onInstalled` with reason "install" (`freshlyCreatedTimeout`),
+/// so a context WebKit keeps no state for is loaded once that window has passed.
+const FRESH_CONTROLLER_SECONDS: f64 = 5.25;
 
 /// A Safari web extension bundled with an app the user installed, or one unpacked from a
 /// package into a directory the shell owns.
@@ -322,6 +326,7 @@ pub(crate) struct Profile {
     _delegate: Retained<ControllerDelegate>,
     contexts: HashMap<String, Retained<WKWebExtensionContext>>,
     pub(crate) seed: String,
+    created: std::time::Instant,
 }
 
 impl Drop for Profile {
@@ -355,7 +360,7 @@ impl Profile {
             let delegate: Retained<ControllerDelegate> = msg_send![ControllerDelegate::alloc(mtm), init];
             controller.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
             let seed = id.map_or_else(|| NSUUID::new().UUIDString().to_string(), |id| id.UUIDString().to_string());
-            Profile { controller, _delegate: delegate, contexts: HashMap::new(), seed }
+            Profile { controller, _delegate: delegate, contexts: HashMap::new(), seed, created: std::time::Instant::now() }
         }
     }
 
@@ -382,7 +387,10 @@ impl Profile {
             if self.contexts.contains_key(&extension.key) {
                 continue;
             }
-            let id = NSString::from_str(&context_id(&self.seed, &extension.key));
+            let id = context_id(&self.seed, &extension.key);
+            let known = crate::data_store::extension_folders(&self.seed).iter().any(|f| f.join(&id).join("State.plist").exists());
+            let wait = if known { 0.0 } else { FRESH_CONTROLLER_SECONDS - self.created.elapsed().as_secs_f64() };
+            let id = NSString::from_str(&id);
             // SAFETY: main-thread setup of a fresh context before it is loaded.
             unsafe {
                 let context = WKWebExtensionContext::contextForExtension(&extension.web);
@@ -398,10 +406,19 @@ impl Profile {
                     }
                     context.setPermissionStatus_forPermission(WKWebExtensionContextPermissionStatus::GrantedExplicitly, &permission);
                 }
-                if self.controller.loadExtensionContext_error(&context).is_err() {
-                    continue;
+                if wait <= 0.0 {
+                    if !start(&self.controller, &context) {
+                        continue;
+                    }
+                } else {
+                    let (controller, pending) = (self.controller.clone(), context.clone());
+                    let fire = RcBlock::new(move |_: NonNull<NSTimer>| {
+                        if LOADED.with_borrow(|loaded| loaded.iter().any(|l| std::ptr::eq(&*l.context, &*pending))) {
+                            start(&controller, &pending);
+                        }
+                    });
+                    NSTimer::scheduledTimerWithTimeInterval_repeats_block(wait, false, &fire);
                 }
-                context.loadBackgroundContentWithCompletionHandler(&RcBlock::new(|_: *mut NSError| {}));
                 if enabled.privileged() {
                     NATIVE.with_borrow_mut(|native| native.push((context.clone(), extension.path.clone())));
                 }
@@ -1409,6 +1426,17 @@ fn ask_host(context: &WKWebExtensionContext, tab: Option<&ProtocolObject<dyn WKW
 thread_local! {
     static PORTS: RefCell<Vec<OpenPort>> = const { RefCell::new(Vec::new()) };
     static NATIVE: RefCell<Vec<(Retained<WKWebExtensionContext>, std::path::PathBuf)>> = const { RefCell::new(Vec::new()) };
+}
+
+fn start(controller: &WKWebExtensionController, context: &WKWebExtensionContext) -> bool {
+    // SAFETY: main thread; the context was set up for this controller and is not loaded yet.
+    unsafe {
+        if controller.loadExtensionContext_error(context).is_err() {
+            return false;
+        }
+        context.loadBackgroundContentWithCompletionHandler(&RcBlock::new(|_: *mut NSError| {}));
+    }
+    true
 }
 
 fn release(context: &WKWebExtensionContext) {

@@ -129,8 +129,8 @@ chrome.storage.onChanged.addListener((changes, area) => {
 
     const BACKGROUND: &str = r#"
 let recorded = Promise.resolve();
-chrome.runtime.onStartup.addListener(() => chrome.storage.local.set({started: 1}));
-chrome.runtime.onInstalled.addListener((d) => chrome.storage.local.set({installed: d.reason}));
+chrome.runtime.onStartup.addListener(async () => chrome.storage.local.set({started: ((await chrome.storage.local.get("started")).started || 0) + 1}));
+chrome.runtime.onInstalled.addListener(async (d) => chrome.storage.local.set({installed: [...((await chrome.storage.local.get("installed")).installed || []), d.reason]}));
 chrome.storage.onChanged.addListener((c, area) => {
   if (area === "session") return;
   recorded = recorded.then(async () => {
@@ -195,14 +195,14 @@ chrome.runtime.onConnect.addListener((port) => port.onMessage.addListener((m) =>
         REPORT.replace("WHO", &format!("{who:?}")).replace("AFTER", after)
     }
 
-    fn fixture(port: u16) -> tempfile::TempDir {
+    fn fixture(port: u16, version: &str) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
         let write = |name: &str, text: &str| {
             let path = dir.path().join(name);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, text).unwrap();
         };
-        write("manifest.json", MANIFEST);
+        write("manifest.json", &MANIFEST.replace("\"1.0\"", &format!("{version:?}")));
         write("rules.json", RULES);
         write("_locales/en/messages.json", MESSAGES);
         write("bg.js", &BACKGROUND.replace("__PORT__", &port.to_string()));
@@ -237,13 +237,8 @@ chrome.runtime.onConnect.addListener((port) => port.onMessage.addListener((m) =>
         app.finishLaunching();
         let seen = Arc::new(Mutex::new(Vec::new()));
         let port = serve(seen.clone());
-        let dir = fixture(port);
-
-        let loaded: Rc<RefCell<Option<Extension>>> = Rc::default();
-        let slot = loaded.clone();
-        Extension::unpacked(dir.path(), "chrome-1", move |e| *slot.borrow_mut() = Some(e.expect("the plain package loads")));
-        spin(10.0, &|| loaded.borrow().is_some());
-        let extension = loaded.borrow_mut().take().expect("package loaded");
+        let dir = fixture(port, "1.0");
+        let extension = unpacked(&dir);
         assert_eq!(extension.name(), "Chrome fixture", "the manifest name comes from _locales");
         let (apis, _) = extension.api_permissions();
 
@@ -252,7 +247,7 @@ chrome.runtime.onConnect.addListener((port) => port.onMessage.addListener((m) =>
         DataStore::wipe_persistent(uuid);
         spin(3.0, &|| false);
         let data = DataStore::persistent(uuid, uuid, Rc::new(|_| {})).unwrap();
-        let enable = |allowed: &[&str], blocked: &[&str]| {
+        let enable_at = |extension: &Extension, allowed: &[&str], blocked: &[&str]| {
             let enabled = Enabled {
                 extension: extension.clone(),
                 all_sites: false,
@@ -263,6 +258,7 @@ chrome.runtime.onConnect.addListener((port) => port.onMessage.addListener((m) =>
             };
             data.set_extensions(&[enabled], &blocked.iter().map(|h| h.to_string()).collect::<Vec<_>>(), ShieldLevel::Standard);
         };
+        let enable = |allowed: &[&str], blocked: &[&str]| enable_at(&extension, allowed, blocked);
         enable(&[], &[]);
         assert_eq!(data.running_extensions(), ["chrome-1"]);
         spin(2.0, &|| false);
@@ -335,11 +331,8 @@ chrome.runtime.onConnect.addListener((port) => port.onMessage.addListener((m) =>
         ok("windows.getAll", &w["windows"], 1.into());
         ok("contextMenus.create", &w["menu"], "created".into());
         ok("tabs.create of a web page from an unpacked extension is refused", &w["created"], false.into());
-        ok("runtime.onStartup fires on load", &w["lifecycle"]["started"], 1.into());
-        assert!(
-            w["lifecycle"]["installed"].is_null(),
-            "WebKit does not deliver runtime.onInstalled to a controller-loaded extension (docs/architecture.md): {r:#}"
-        );
+        ok("runtime.onInstalled fires once on install", &w["lifecycle"]["installed"], serde_json::json!(["install"]));
+        ok("runtime.onStartup does not fire on install", &w["lifecycle"]["started"], Value::Null);
         ok("scripting.executeScript", &w["scripting"], 42.into());
         ok("action badge", &w["badge"], "7".into());
         ok("alarms.create and getAll", &w["alarms"], serde_json::json!(["tick"]));
@@ -364,10 +357,29 @@ chrome.runtime.onConnect.addListener((port) => port.onMessage.addListener((m) =>
         spin(3.0, &|| false);
         assert_eq!(other.title(), "OTHER", "a Lockdown host stays denied even when allowed");
 
+        let newer = fixture(port, "1.1");
+        let updated = unpacked(&newer);
+        enable_at(&updated, &["127.0.0.1"], &[]);
+        let again = Page { view: open(&address), origin: url::Url::parse(&address).unwrap(), last: Rc::default() };
+        again.view.set_visible(true);
+        spin(20.0, &|| again.results().is_some_and(|r| r["done"] == true));
+        let r = again.results().unwrap_or_else(|| panic!("nothing reported after the update; title {:?}", again.view.title()));
+        let lifecycle = &r["worker"]["lifecycle"];
+        assert_eq!(lifecycle["installed"], serde_json::json!(["install", "update"]), "runtime.onInstalled fires on update: {r:#}");
+        assert_eq!(lifecycle["started"], Value::Null, "runtime.onStartup does not fire on update: {r:#}");
+
         DataStore::wipe_extensions(uuid);
         DataStore::wipe_persistent(uuid);
         window.close();
         println!("chrome_extension_webkit: ok");
+    }
+
+    fn unpacked(dir: &tempfile::TempDir) -> Extension {
+        let loaded: Rc<RefCell<Option<Extension>>> = Rc::default();
+        let slot = loaded.clone();
+        Extension::unpacked(dir.path(), "chrome-1", move |e| *slot.borrow_mut() = Some(e.expect("the plain package loads")));
+        spin(10.0, &|| loaded.borrow().is_some());
+        loaded.borrow_mut().take().expect("package loaded")
     }
 
     fn extension_popup(data: &DataStore, extension: &Extension, granted: &Page) {

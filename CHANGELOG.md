@@ -17,7 +17,7 @@ All notable changes to Tarn are documented in this file. The format is based on
   policy or a side panel are refused when you add them, with the offending key named.
 - On macOS an unmodified Chrome Manifest V3 extension that needs more than that subset runs in
   WebKit tabs with the common `chrome.*` APIs (messages, storage, tabs, ports, alarms,
-  `declarativeNetRequest`, popups), still asking per site; an update keeps an extension on the
+  `declarativeNetRequest`, popups, `runtime.onInstalled`), still asking per site; an update keeps an extension on the
   engine it was installed on, so its data stays. Settings › Extensions has an Options button for
   each (also in the command bar, with Install Extension…), and Choose File… takes an extension
   folder (on Windows, Choose Folder…) as well as a .zip or .crx file; a folder holding a link or a
