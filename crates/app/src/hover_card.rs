@@ -97,7 +97,7 @@ impl Browser {
             }
             return;
         }
-        if self.menu_open || self.renaming.is_some() || cx.has_active_drag() || !self.pref(Pref::HoverCards) {
+        if self.menu_open > 0 || self.renaming.is_some() || cx.has_active_drag() || !self.pref(Pref::HoverCards) {
             return;
         }
         let origin = window.bounds().origin;
@@ -138,7 +138,7 @@ impl Browser {
                 handle.update(cx, |_, window, _| window.remove_window()).ok();
             });
         }
-        if !wait.is_zero() && !held || self.menu_open {
+        if !wait.is_zero() && !held || self.menu_open > 0 {
             return;
         }
         if live {

@@ -98,6 +98,16 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
+- The sidebar toggle, Back, Forward and Reload stay at the top of the sidebar whichever Design is
+  picked: Classic and Compact move only the address field into the bar above the page. With tabs
+  on top, or the sidebar hidden, they sit in that bar as before. On macOS, Windows and Linux.
+- A Split View pane's header gives its title and host the whole width; while the pointer is on it,
+  they slide aside and Remove from Split View and Close Tab fade in, and slide back when it leaves.
+  On macOS, Windows and Linux; touch clients keep the buttons shown.
+- Windows: the tab, sidebar, page, Library and settings menus, the space and profile menus and the
+  app menu are drawn in Tarn's theme, with rounded corners, the same icons as the rest of the
+  window, keyboard navigation and submenus, instead of the system's plain menus. Text fields keep
+  the system's Cut, Copy and Paste menu.
 - Split View moves smoothly: when a split opens, closes, gains or loses a pane, swaps panes or
   turns between side by side and stacked, the panes glide to their new places and a new pane grows
   in instead of appearing at once. Dragging a tab from the sidebar onto a page shows which half it
@@ -145,6 +155,11 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- Windows: with the address palette open (Ctrl+T or Ctrl+L), a click on its search field or on a
+  suggestion no longer closes it; the click picks the suggestion as on macOS.
+- Importing a large history from another browser no longer freezes the window until it is
+  written: the visits are added in the background, so Tarn stays usable while the import runs.
+  On macOS, Windows and Linux.
 - Windows: Settings › Developer calls the inspector DevTools and its page-menu item Inspect, as
   Chromium does, instead of Safari's Web Inspector and Inspect Element.
 - On macOS and Windows, the address field's Share and Bookmark buttons no longer vanish when

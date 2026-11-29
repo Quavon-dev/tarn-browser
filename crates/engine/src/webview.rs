@@ -163,6 +163,9 @@ impl Host {
         }
     }
 
+    /// A GPUI pop-up opened without focus is a panel that a click does not make key on macOS.
+    pub fn never_activate(&self) {}
+
     /// macOS draws a pop-up's transparent margin as it is; Windows clips it (see there).
     pub fn round_corners(&self, _top: f64, _left: f64, _right: f64, _bottom: f64, _radius: f64) {}
 

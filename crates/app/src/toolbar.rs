@@ -71,9 +71,15 @@ pub fn render(b: &Browser, cx: &mut Context<Browser>) -> AnyElement {
 const CAPTION: f32 = 32.;
 
 impl Browser {
-    /// Whether the sidebar holds the navigation buttons and the address field.
+    /// Whether the sidebar holds the address field (Design: Sidebar).
     pub(crate) fn sidebar_chrome(&self) -> bool {
         self.pref(Pref::SidebarToolbar) && self.tab_placement == browser_core::layout::TabPlacement::Side
+    }
+
+    /// Whether the docked sidebar's top row holds the sidebar toggle, Back, Forward and Reload, in
+    /// every design: they stay put when the address field moves above the page.
+    pub(crate) fn nav_in_sidebar(&self) -> bool {
+        self.tab_placement == browser_core::layout::TabPlacement::Side && self.sidebar_shown() > 0.
     }
 
     /// Whether macOS draws its traffic lights over the window's top left: not in full screen.
@@ -131,8 +137,17 @@ fn private_mark(b: &Browser) -> Option<impl IntoElement> {
     })
 }
 
+/// The sidebar toggle and history buttons, unless the docked sidebar's top row holds them.
 fn navigation(b: &Browser, page: &PageState, cx: &mut Context<Browser>) -> Div {
-    div().occlude().flex().flex_none().items_center().gap(px(2.)).child(sidebar_toggle(b, cx)).child(history(b, page, cx)).children(private_mark(b))
+    let here = !b.nav_in_sidebar();
+    div()
+        .occlude()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(2.))
+        .when(here, |d| d.child(sidebar_toggle(b, cx)).child(history(b, page, cx)))
+        .children(private_mark(b))
 }
 
 pub(crate) fn sidebar_toggle(b: &Browser, cx: &mut Context<Browser>) -> Stateful<Div> {

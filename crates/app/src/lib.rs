@@ -29,6 +29,7 @@ mod menubar;
 mod mini_player;
 mod onboarding;
 mod peek;
+mod popup_menu;
 mod prefs;
 mod profiles;
 mod qr;

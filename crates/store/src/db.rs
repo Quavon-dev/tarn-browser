@@ -4,7 +4,7 @@ use std::fs::{self, Permissions};
 use std::fs::{DirBuilder, OpenOptions};
 #[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use shield::ShieldLevel;
@@ -394,6 +394,11 @@ impl Store {
         // and writes stop paying an fsync each.
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         Self::init(conn)
+    }
+
+    /// The folder `open` was given; `None` for a store in memory.
+    pub fn dir(&self) -> Option<PathBuf> {
+        Some(Path::new(self.conn.path().filter(|p| !p.is_empty())?).parent()?.to_owned())
     }
 
     pub fn open_in_memory() -> Result<Self> {

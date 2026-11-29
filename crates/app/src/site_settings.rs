@@ -2,9 +2,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Instant;
 
-use engine::menu::{self, Item};
+use engine::menu::Item;
 use engine::nav_policy::PopupRule;
-use futures::channel::oneshot;
 use gpui::{
     AppContext, Bounds, Context, Entity, FocusHandle, Focusable, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Pixels, Render,
     SharedString, StatefulInteractiveElement, Styled, Subscription, WeakEntity, Window, WindowHandle, actions, div, point, prelude::FluentBuilder, px, size,
@@ -563,11 +562,7 @@ impl SiteSettingsWindow {
                 let chosen = chosen.clone();
                 this.holding = true;
                 cx.spawn_in(window, async move |this, cx| {
-                    let (tx, rx) = oneshot::channel();
-                    menu::show(&menu_host, items, at, move |value| {
-                        tx.send(value).ok();
-                    });
-                    let value = rx.await.ok();
+                    let value = crate::popup_menu::show(&menu_host, items, at, false, cx).await;
                     this.update_in(cx, |this, window, cx| {
                         this.holding = false;
                         if let Some(value) = value {

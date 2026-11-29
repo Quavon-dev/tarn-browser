@@ -92,7 +92,7 @@ fn layout(ui: Ui) -> Layout {
         lead: vec![
             choice(
                 "Design",
-                "Where Back, Forward and the address field sit: at the top of the sidebar, in a bar above the page, or in a slimmer bar. The sidebar below looks the same in all three; with tabs on top, or the sidebar hidden, Sidebar shows as Compact.",
+                "Where the address field sits: in the sidebar, in a bar above the page, or in a slimmer bar. Back, Forward and Reload stay at the top of the sidebar in all three; with tabs on top, or the sidebar hidden, they join the bar and Sidebar shows as Compact.",
                 segmented(options(&["Sidebar", "Classic", "Compact"]), toolbar, move |ix| {
                     super::set_pref(SIDEBAR_TOOLBAR, ix == 0);
                     if ix > 0 {

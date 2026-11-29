@@ -218,7 +218,17 @@ impl LibraryWindow {
             }
             let kinds = Kinds { cookies, history: true, bookmarks: true };
             let browser_kind = source.browser;
-            let read = cx.background_executor().spawn(async move { data::read(&source, kinds) }).await;
+            let dir = core.disk.dir();
+            let read = cx
+                .background_executor()
+                .spawn(async move {
+                    let mut read = data::read(&source, kinds);
+                    if let Some(dir) = dir {
+                        data::write_history(&dir, profile_id, &mut read);
+                    }
+                    read
+                })
+                .await;
             let (tx, rx) = oneshot::channel();
             let summary = match core.import(profile_id, browser_kind, read, move |r| drop(tx.send(r))) {
                 // The engine answers each cookie write; a store closed meanwhile may never answer.
@@ -349,11 +359,7 @@ impl LibraryWindow {
         }
         self.holding = true;
         cx.spawn_in(window, async move |this, cx| {
-            let (tx, rx) = oneshot::channel();
-            menu::show(&host, crate::menu_glyphs::with_glyphs(items), None, move |cmd| {
-                tx.send(cmd).ok();
-            });
-            let cmd = rx.await.ok();
+            let cmd = crate::popup_menu::show(&host, crate::menu_glyphs::with_glyphs(items), None, false, cx).await;
             this.update_in(cx, |this, window, cx| {
                 this.holding = false;
                 match cmd {

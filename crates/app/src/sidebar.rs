@@ -482,7 +482,8 @@ fn content(b: &mut Browser, inset: f32, window: Option<&Window>, cx: &mut Contex
         .children(other_title);
     // The floating card shows while the toolbar is back above the page, so it leaves out its buttons.
     let docked = b.sidebar_shown() > 0.;
-    let nav = b.sidebar_chrome() && docked;
+    let nav = b.nav_in_sidebar();
+    let address = b.sidebar_chrome() && docked;
     let header = div().h(px(HEADER_HEIGHT)).flex_none().pl(px(inset)).pr(px(TILE_GAP)).flex().items_center().gap_1();
     let header = if nav {
         let page = b.model.active.map(|k| b.page(k)).unwrap_or_default();
@@ -490,9 +491,6 @@ fn content(b: &mut Browser, inset: f32, window: Option<&Window>, cx: &mut Contex
             .child(crate::toolbar::sidebar_toggle(b, cx))
             .child(div().flex_1().h_full().window_control_area(gpui::WindowControlArea::Drag))
             .child(crate::toolbar::history(b, &page, cx))
-    } else if docked && b.traffic_lights() {
-        // With the toolbar above the page this row only keeps the traffic lights clear.
-        header.child(div().flex_1().h_full().window_control_area(gpui::WindowControlArea::Drag))
     } else {
         div().h(px(TILE_GAP)).flex_none()
     };
@@ -503,7 +501,7 @@ fn content(b: &mut Browser, inset: f32, window: Option<&Window>, cx: &mut Contex
         .text_color(Theme::text())
         .text_size(px(TEXT))
         .child(header)
-        .when(nav, |d| d.child(div().flex_none().px(px(TILE_GAP)).pb(px(TILE_GAP)).child(crate::toolbar::sidebar_address(b, cx))))
+        .when(address, |d| d.child(div().flex_none().px(px(TILE_GAP)).pb(px(TILE_GAP)).child(crate::toolbar::sidebar_address(b, cx))))
         .child(
             div()
                 .flex_1()

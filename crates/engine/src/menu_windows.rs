@@ -90,7 +90,7 @@ unsafe fn build<T>(items: Vec<Item<T>>, values: &mut Vec<T>, bitmaps: &mut Vec<H
 
 /// `cmd-shift-t` as Windows writes it, Ctrl+Shift+T, with the shell's Windows keys: ⌘ is Ctrl,
 /// ⌃ with a digit is Alt, ⌘⌃ is Alt+Shift and ⌘⌃F is F11.
-fn shortcut(keys: &str) -> String {
+pub fn shortcut(keys: &str) -> String {
     let (mods, key) = match keys.strip_suffix("--") {
         Some(mods) => (mods, "-"),
         None => keys.rsplit_once('-').unwrap_or(("", keys)),

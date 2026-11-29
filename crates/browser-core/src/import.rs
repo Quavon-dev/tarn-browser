@@ -6,6 +6,8 @@
 use engine::cookies::{Cookie, SameSite};
 pub use import::{Bookmark, Browser, Error, Outcome, Parsed, Source, Visit, available, sources};
 use shield::ShieldLevel;
+use std::path::Path;
+
 use store::{Id, Store};
 
 use crate::shield_card::thousands;
@@ -25,6 +27,52 @@ pub struct Read {
     pub cookies: Option<import::Result<Parsed<import::Cookie>>>,
     pub history: Option<import::Result<Parsed<Visit>>>,
     pub bookmarks: Option<import::Result<Parsed<Bookmark>>>,
+    /// The history `write_history` already added, which `Core::import` then only reports.
+    pub history_added: Option<Result<Outcome, Error>>,
+}
+
+/// Visits per transaction in `write_history`, so the shell's own writes never wait long.
+const HISTORY_BATCH: usize = 5000;
+
+/// Adds `read`'s history to the store in `dir` on a connection of its own, in batches. A large
+/// history takes seconds to write, which would stall the window on its connection. A profile that
+/// may no longer take imported data (`persistent_target`) is left to `Core::import` to refuse,
+/// with nothing written. A batch that fails leaves the earlier ones and counts the rest as failed.
+/// Blocks: run it off the main thread.
+pub fn write_history(dir: &Path, profile_id: Id, read: &mut Read) {
+    let Ok(store) = Store::open(dir) else { return };
+    let allowed = store.profile(profile_id).is_ok_and(|profile| persistent_target(&store, profile).is_ok());
+    let Some(Ok(parsed)) = read.history.take_if(|h| allowed && h.is_ok()) else { return };
+    let mut out = Outcome { skipped: parsed.skipped, ..Outcome::default() };
+    for (ix, batch) in parsed.items.chunks(HISTORY_BATCH).enumerate() {
+        match store.add_history_bulk(profile_id, batch.iter().map(|v| (v.url.as_str(), v.title.as_str(), v.visited_at))) {
+            Ok(added) => {
+                out.imported += added;
+                out.skipped += batch.len() - added;
+            }
+            Err(_) if ix > 0 => {
+                out.failed = parsed.items.len() - ix * HISTORY_BATCH;
+                break;
+            }
+            Err(e) => return read.history_added = Some(Err(store_error(e))),
+        }
+    }
+    read.history_added = Some(Ok(out));
+}
+
+/// Whether `profile` of the normal store `disk` may receive imported data: not private, not
+/// Lockdown, and not using the store of a Lockdown profile, which empties it whenever it opens.
+fn persistent_target(disk: &Store, mut profile: store::Profile) -> Result<(), Refused> {
+    if profile.is_private || profile.shield_level == ShieldLevel::Lockdown {
+        return Err(Refused::NotPersistent);
+    }
+    crate::share_store(disk, &mut profile);
+    let lockdown_owns =
+        disk.profiles().unwrap_or_default().into_iter().any(|p| p.data_store_uuid == profile.data_store_uuid && p.shield_level == ShieldLevel::Lockdown);
+    if lockdown_owns {
+        return Err(Refused::NotPersistent);
+    }
+    Ok(())
 }
 
 /// Reads `kinds` from `source`. Blocks on disk and on the keychain prompt, so it runs off the
@@ -34,6 +82,7 @@ pub fn read(source: &Source, kinds: Kinds) -> Read {
         cookies: kinds.cookies.then(|| source.cookies()),
         history: kinds.history.then(|| source.history()),
         bookmarks: kinds.bookmarks.then(|| source.bookmarks()),
+        history_added: None,
     }
 }
 
@@ -188,21 +237,11 @@ impl<D: WebsiteData> Core<D> {
     /// Whether `profile_id` may receive imported data: a normal profile, not private, not
     /// Lockdown, and not using the store of a Lockdown profile, which empties it whenever it opens.
     pub fn import_target(&self, private: bool, profile_id: Id) -> Result<(), Refused> {
-        let mut profile = self.store(private).profile(profile_id).map_err(|_| Refused::NotOpen)?;
-        if private || profile.is_private || profile.shield_level == ShieldLevel::Lockdown {
+        let profile = self.store(private).profile(profile_id).map_err(|_| Refused::NotOpen)?;
+        if private {
             return Err(Refused::NotPersistent);
         }
-        crate::share_store(&self.disk, &mut profile);
-        let lockdown_owns = self
-            .disk
-            .profiles()
-            .unwrap_or_default()
-            .into_iter()
-            .any(|p| p.data_store_uuid == profile.data_store_uuid && p.shield_level == ShieldLevel::Lockdown);
-        if lockdown_owns {
-            return Err(Refused::NotPersistent);
-        }
-        Ok(())
+        persistent_target(&self.disk, profile)
     }
 
     /// Writes what `read` holds into the persistent profile `profile_id`; `done` gets the report
@@ -213,7 +252,7 @@ impl<D: WebsiteData> Core<D> {
             return Err(Refused::NotOpen);
         }
         let mut report = Report {
-            history: read.history.map(|r| r.and_then(|p| import_history(&self.disk, profile_id, &p))),
+            history: read.history_added.or_else(|| read.history.map(|r| r.and_then(|p| import_history(&self.disk, profile_id, &p)))),
             bookmarks: read.bookmarks.map(|r| r.and_then(|p| import_bookmarks(&self.disk, profile_id, browser.name(), &p))),
             cookies: None,
         };
@@ -358,6 +397,37 @@ mod tests {
     }
 
     #[test]
+    fn history_written_off_the_main_connection_is_reported_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = crate::TestCore::open(dir.path(), false);
+        let p = core.disk.profiles().unwrap()[0].id;
+        let visits = (0..HISTORY_BATCH + 3).map(|i| Visit { url: format!("https://a.test/{i}"), title: String::new(), visited_at: i as i64 }).collect();
+        let mut read = Read { history: Some(Ok(Parsed { items: visits, skipped: 2 })), ..Read::default() };
+        write_history(&core.disk.dir().unwrap(), p, &mut read);
+        assert!(read.history.is_none());
+        let report = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let slot = report.clone();
+        core.import(p, import::Browser::Chrome, read, move |r| *slot.borrow_mut() = Some(r)).unwrap();
+        assert_eq!(report.take().unwrap().history, Some(Ok(Outcome { imported: HISTORY_BATCH + 3, skipped: 2, failed: 0 })));
+        assert_eq!(core.disk.history(p, HISTORY_BATCH + 10).unwrap().len(), HISTORY_BATCH + 3, "the window's own connection sees it");
+        let mut again = Read {
+            history: Some(Ok(Parsed { items: vec![Visit { url: "https://a.test/0".into(), title: String::new(), visited_at: 0 }], skipped: 0 })),
+            ..Read::default()
+        };
+        write_history(&core.disk.dir().unwrap(), p, &mut again);
+        assert_eq!(again.history_added, Some(Ok(Outcome { imported: 0, skipped: 1, failed: 0 })), "a visit already there is skipped");
+        core.disk.set_profile_shield_level(p, ShieldLevel::Lockdown).unwrap();
+        let mut refused = Read {
+            history: Some(Ok(Parsed { items: vec![Visit { url: "https://b.test/".into(), title: String::new(), visited_at: 9 }], skipped: 0 })),
+            ..Read::default()
+        };
+        write_history(&core.disk.dir().unwrap(), p, &mut refused);
+        assert!(refused.history_added.is_none() && refused.history.is_some(), "a profile turned Lockdown meanwhile gets nothing written");
+        assert_eq!(core.import(p, import::Browser::Chrome, refused, |_| panic!("nothing is written")), Err(Refused::NotPersistent));
+        assert!(core.disk.history(p, 10).unwrap().iter().all(|h| h.url != "https://b.test/"));
+    }
+
+    #[test]
     fn history_and_bookmarks_import_without_a_runtime() {
         let dir = tempfile::tempdir().unwrap();
         let core = crate::TestCore::open(dir.path(), false);
@@ -366,6 +436,7 @@ mod tests {
             history: Some(Ok(Parsed { items: vec![Visit { url: "https://a.test/".into(), title: String::new(), visited_at: 1 }], skipped: 0 })),
             bookmarks: Some(Ok(Parsed { items: vec![url("A", "https://a.test/")], skipped: 0 })),
             cookies: Some(Err(Error::KeychainDenied)),
+            history_added: None,
         };
         let report = std::rc::Rc::new(std::cell::RefCell::new(None));
         let slot = report.clone();
