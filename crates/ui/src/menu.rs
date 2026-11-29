@@ -195,11 +195,20 @@ mod windows {
         OPEN.set(Some(state.downgrade()));
         let keys = state.downgrade();
         let (tx, mut rx) = mpsc::unbounded();
-        let clicks = owner.on_mouse_down(move |_, _| drop(tx.unbounded_send(())));
+        // The close a click queues may run after a key typed right after it; the key then closes
+        // the menu itself and goes on to the window that was clicked.
+        let clicked = Rc::new(std::cell::Cell::new(false));
+        let flag = clicked.clone();
+        let clicks = owner.on_mouse_down(move |_, _| {
+            flag.set(true);
+            drop(tx.unbounded_send(()));
+        });
         state.update(cx, |menu, cx| {
             menu.watching = vec![
                 cx.intercept_keystrokes(move |e, _, cx| {
-                    if keys.update(cx, |m, cx| m.key(&e.keystroke, cx)).is_ok() {
+                    if clicked.get() {
+                        drop(keys.update(cx, |m, cx| m.close(cx)));
+                    } else if keys.update(cx, |m, cx| m.key(&e.keystroke, cx)).is_ok() {
                         cx.stop_propagation();
                     }
                 }),
