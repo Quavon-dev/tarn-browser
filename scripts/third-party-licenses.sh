@@ -19,7 +19,7 @@ generate() {
       | ([$roots, {}] | until(.[0] | length == 0;
           .[0][0] as $id | if .[1][$id] then [.[0][1:], .[1]] else [.[0][1:] + $graph[$id], .[1] + {($id): true}] end)
         | .[1]) as $used
-      | .packages[] | select($used[.id] and .source != null and (.id as $id | $members | index($id) | not))
+      | .packages[] | select($used[.id] and (.source != null or (.manifest_path | test("/vendor/[^/]+/Cargo.toml$"))) and (.id as $id | $members | index($id) | not))
       | [.name, .version, (.license // "see licence files"), (.repository // "https://crates.io/crates/\(.name)/\(.version)"), ((.authors | join(", ")) | if . == "" then "-" else . end), (.manifest_path | sub("/Cargo.toml$"; ""))] | @tsv' \
     | LC_ALL=C sort -t$'\t' -k1,1 -k2,2V \
     | while IFS=$'\t' read -r name version license repository authors dir; do
