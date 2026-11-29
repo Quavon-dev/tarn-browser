@@ -112,6 +112,8 @@ struct Profile<P, I> {
     pages: HashMap<(String, PageKind), P>,
     rules: Option<BTreeMap<String, String>>,
     last: Option<Policy>,
+    /// The tab last listed as active, and its window.
+    last_active: Option<(u64, u64)>,
 }
 
 pub struct Runtime<P, I = ()> {
@@ -152,6 +154,19 @@ pub fn row_dir(row: &InstalledExtension) -> PathBuf {
     Path::new(&row.path).to_owned()
 }
 
+/// A listing with no active tab (the user is in a private space, a burner tab or another
+/// profile's space) keeps the tab last listed as active, and its window as the current one, so
+/// an extension cannot tell when or how long the user is away.
+fn keep_active(tabs: &[TabInfo], last: &mut Option<(u64, u64)>) -> Option<Vec<TabInfo>> {
+    if let Some(t) = tabs.iter().find(|t| t.active) {
+        *last = Some((t.id, t.window_id));
+        return None;
+    }
+    let (id, window) = last.filter(|(id, _)| tabs.iter().any(|t| t.id == *id))?;
+    let away = !tabs.iter().any(|t| t.current_window);
+    Some(tabs.iter().map(|t| TabInfo { active: t.id == id, current_window: t.current_window || (away && t.window_id == window), ..t.clone() }).collect())
+}
+
 impl<P, I: Clone> Runtime<P, I> {
     fn profile(&mut self, profile: Id) -> &mut Profile<P, I> {
         self.profiles.entry(profile).or_insert_with(|| Profile {
@@ -161,6 +176,7 @@ impl<P, I: Clone> Runtime<P, I> {
             pages: HashMap::new(),
             rules: None,
             last: None,
+            last_active: None,
         })
     }
 
@@ -415,13 +431,15 @@ impl<P, I: Clone> Runtime<P, I> {
     fn route(&mut self, profile: Id, call: &Call, f: impl FnOnce(&mut Router, &Env) -> Vec<Out>) -> Vec<Effect<P>> {
         let Some(p) = self.profiles.get_mut(&profile) else { return Vec::new() };
         p.last = Some(call.policy.clone());
+        let kept = keep_active(call.tabs, &mut p.last_active);
+        let tabs = kept.as_deref().unwrap_or(call.tabs);
         let mut router = std::mem::take(&mut p.router);
         let outs = {
             let access = |install: &str, host: &str| self.access(profile, install, host, call.policy, call.now);
             f(
                 &mut router,
                 &Env {
-                    tabs: call.tabs,
+                    tabs,
                     access: &access,
                     locked: &|u| call.policy.level == ShieldLevel::Lockdown || call.policy.locks(u),
                     store: call.store,
@@ -977,6 +995,22 @@ mod tests {
             shown: true,
             ..TabInfo::default()
         }
+    }
+
+    #[test]
+    fn a_private_space_changes_nothing_extensions_see_of_the_tabs() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = TabInfo { id: 5, index: 1, active: false, ..shop_tab() };
+        let mut rt = with_port(dir.path(), &[shop_tab(), other.clone()]);
+        assert!(rt.tabs_changed(1, &Call { tabs: &[shop_tab(), other.clone()], ..call() }).is_empty(), "the first listing is recorded");
+        let away = [TabInfo { active: false, current_window: false, shown: false, ..shop_tab() }, TabInfo { current_window: false, shown: false, ..other }];
+        assert!(rt.tabs_changed(1, &Call { tabs: &away, ..call() }).is_empty(), "no tab loses its activity");
+        let page = Sender { install_id: "aa".into(), from: From::Page(PageKind::Background), origin: None };
+        let query = r#"{"id":1,"call":"tabs.query","args":[{"active":true,"currentWindow":true}]}"#;
+        let Some(Effect::Post { json, .. }) = rt.handle(1, &page, query, &Call { tabs: &away, ..call() }).pop() else { panic!("no answer") };
+        let answer: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(answer["result"][0]["id"], 4, "{answer}");
+        assert_eq!(answer["result"].as_array().map(Vec::len), Some(1));
     }
 
     #[test]
