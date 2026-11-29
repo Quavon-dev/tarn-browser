@@ -142,7 +142,7 @@ pub fn load_rows(
         .filter(|r| r.enabled)
         .filter_map(|row| {
             let dir = dir(&row);
-            super::uses_tarn_runtime(&dir, classic_available, row.tarn_runtime).then(|| {
+            (row.tarn_runtime || super::uses_tarn_runtime(&dir, classic_available, false)).then(|| {
                 let loaded = super::load(&dir, Some(&row.sha256), &row.install_id, seed, locales);
                 (row, loaded)
             })
@@ -1081,6 +1081,22 @@ mod tests {
         assert!(!stored.enabled && !stored.all_sites);
         assert!(store.extension_hosts(profile, "aa").unwrap().is_empty());
         assert!(rt.loaded(profile, "aa").is_none());
+    }
+
+    #[test]
+    fn a_recorded_runtime_install_is_checked_even_when_its_manifest_no_longer_asks_for_the_runtime() {
+        let dir = tempfile::tempdir().unwrap();
+        package(dir.path(), "aa", false);
+        let mut manifest: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.path().join("manifest.json")).unwrap()).unwrap();
+        manifest.as_object_mut().unwrap().remove("browser_specific_settings");
+        std::fs::write(dir.path().join("manifest.json"), manifest.to_string()).unwrap();
+        let row = InstalledExtension { sha256: crate::ext_package::tree_sha256(dir.path()).unwrap(), tarn_runtime: true, ..row("aa", dir.path()) };
+        assert!(load_rows(vec![row.clone()], row_dir, true, "SEED", &[])[0].1.is_ok());
+        manifest["manifest_version"] = json!(2);
+        std::fs::write(dir.path().join("manifest.json"), manifest.to_string()).unwrap();
+        let loaded = load_rows(vec![row], row_dir, true, "SEED", &[]);
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].1.as_ref().err(), Some(&LoadError::Changed));
     }
 
     #[test]
