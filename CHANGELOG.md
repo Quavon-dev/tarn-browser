@@ -55,7 +55,7 @@ All notable changes to Tarn are documented in this file. The format is based on
   reading with `tabs.get`, `tabs.getCurrent` and the `tabs.onCreated`, `onUpdated`, `onActivated`
   and `onRemoved` events, tab changes with `tabs.update`, `tabs.remove` and `tabs.reload` (only on
   tabs the extension may see), `alarms` (at most 64, none sooner than 30 seconds, kept while Tarn
-  runs; the new `alarms` permission is listed when installing), an options page
+  runs, until the extension is updated or turned off; the new `alarms` permission is listed when installing), an options page
   (`options_ui` or `options_page`, an Options button in Settings › Extensions and
   `runtime.openOptionsPage`) and `action.setPopup`, `action.setIcon` (checked, not drawn),
   `action.getTitle`, `action.getBadgeText` and `action.getBadgeBackgroundColor`, on macOS, Windows,
