@@ -43,6 +43,7 @@ impl Browser {
         Theme::set_search_effect(library::search_effect(store, &active));
         tarn_nsh_shared::motion::set_reduced(prefs::REDUCE_MOTION.on(store));
         Theme::set_compact(prefs::COMPACT.on(store));
+        Theme::set_frame(browser_core::frame::margin(store));
         self.themes.active = active;
         self.themes.window = look.window;
     }

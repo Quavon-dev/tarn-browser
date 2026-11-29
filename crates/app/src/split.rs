@@ -420,7 +420,7 @@ fn pane(b: &Browser, splits: &Rc<split::Splits<TabKey>>, ix: usize, key: TabKey,
         .flex()
         .items_center()
         .gap_2()
-        .rounded_t(px(Theme::radius_page() - 1.))
+        .rounded_t(px((Theme::radius_page() - 1.).max(0.)))
         .border_b_1()
         .border_color(Theme::hairline())
         .text_color(if focused { Theme::text() } else { Theme::muted() })

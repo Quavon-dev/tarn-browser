@@ -434,6 +434,18 @@ impl Store {
         self.profile(self.conn.last_insert_rowid())
     }
 
+    /// Creates the first profile with its first space and `settings`, all or nothing.
+    pub fn create_first_profile(&self, name: &str, data_store_uuid: &str, space: &str, settings: &[(&str, &str)]) -> Result<Profile> {
+        self.batch(|s| {
+            let profile = s.create_profile(name, data_store_uuid, false)?;
+            s.create_space(profile.id, space, "")?;
+            for (key, value) in settings {
+                s.set_setting(key, value)?;
+            }
+            Ok(profile)
+        })
+    }
+
     pub fn profile(&self, id: Id) -> Result<Profile> {
         Ok(self.conn.query_row(
             "SELECT id, name, data_store_uuid, shield_level, ai_enabled, is_private, is_dev, color FROM profiles WHERE id = ?1",
@@ -1558,6 +1570,13 @@ impl Store {
              ON CONFLICT (profile_id, host) DO UPDATE SET png = excluded.png, updated_at = excluded.updated_at",
             params![profile_id, host, png, now_ms()],
         )?;
+        Ok(())
+    }
+
+    /// Stores `png` for `host` unless the profile has an icon for it already, dated as stale so the
+    /// first visit fetches the site's own icon in its place.
+    pub fn seed_favicon(&self, profile_id: Id, host: &str, png: &[u8]) -> Result<()> {
+        self.conn.execute("INSERT OR IGNORE INTO favicons (profile_id, host, png, updated_at) VALUES (?1, ?2, ?3, 0)", params![profile_id, host, png])?;
         Ok(())
     }
 
@@ -2772,6 +2791,22 @@ mod tests {
         store.set_favicon(1, "new.test", b"png").unwrap();
         assert_eq!(store.stale_favicons(1, before).unwrap(), ["old.test"]);
         assert!(store.stale_favicons(2, later).unwrap().is_empty());
+        store.seed_favicon(1, "new.test", b"seed").unwrap();
+        store.seed_favicon(1, "seeded.test", b"seed").unwrap();
+        assert!(store.favicons(1).unwrap().contains(&("new.test".into(), b"png".to_vec())), "a stored icon is kept");
+        assert!(store.stale_favicons(1, before).unwrap().contains(&"seeded.test".to_owned()), "a seed is replaced on the first visit");
+    }
+
+    #[test]
+    fn the_first_profile_comes_with_its_space_and_settings_or_not_at_all() {
+        let store = Store::open_in_memory().unwrap();
+        let p = store.create_first_profile("P", "u1", "Home", &[("a", "1")]).unwrap();
+        assert_eq!(store.spaces(p.id).unwrap().len(), 1);
+        assert_eq!(store.setting("a").unwrap().as_deref(), Some("1"));
+        let store = Store::open_in_memory().unwrap();
+        store.conn.execute_batch("CREATE TRIGGER fail BEFORE INSERT ON settings WHEN NEW.key = 'fail' BEGIN SELECT RAISE(ABORT, 'x'); END;").unwrap();
+        assert!(store.create_first_profile("P", "u1", "Home", &[("ok", "1"), ("fail", "1")]).is_err());
+        assert!(store.profiles().unwrap().is_empty() && store.setting("ok").unwrap().is_none(), "a failed step leaves nothing behind");
     }
 
     #[test]

@@ -2163,3 +2163,44 @@ fn a_certificate_error_shows_the_certificate_and_go_back_keeps_the_page() {
     b.navigate_in("https://other.test/", false);
     assert!(b.pages[&key].cert.is_none(), "a new load leaves the error page");
 }
+
+#[test]
+fn onboarding_applies_choices_and_finishes() {
+    use browser_core::onboarding::{self as setup, Client, Flow, Source, Step, Target};
+    let (_dir, mut b) = browser();
+    assert!(setup::needed(&b.core.disk), "a fresh install shows setup");
+    let space = b.model.current_space().map(|s| (s.space.profile_id, s.space.id)).unwrap();
+    fn target(b: &Browser, (profile, space): (store::Id, store::Id)) -> Target<'_, crate::shortcuts::Linux> {
+        Target { store: &b.core.disk, keys: &crate::shortcuts::Linux, profile, space, now: 1 }
+    }
+    let mut flow = Flow::new(&target(&b, space), Client::Desktop, Vec::new(), false);
+    assert_eq!(flow.step(), Step::Welcome);
+    drop(flow.next(&target(&b, space)));
+    let follow = flow.choose(&target(&b, space), |c| c.pick_source(Source::Chrome));
+    assert!(follow.tabs && follow.theme && follow.keys, "a source writes its preset at once");
+    let mut shield = None;
+    while !flow.last() {
+        let t = target(&b, space);
+        match flow.step() {
+            Step::Frame => drop(flow.choose(&t, |c| c.margin = 4)),
+            Step::Search => drop(flow.choose(&t, |c| c.engine = 2)),
+            Step::Shield => shield = flow.choose(&t, |c| c.shield = ShieldLevel::Strict).shield,
+            Step::Apps => drop(flow.choose(&t, |c| c.apps = vec![0, 5])),
+            _ => {}
+        }
+        let follow = flow.next(&t);
+        assert_eq!(follow.error, None);
+        assert_eq!(follow.shield, None, "Continue sets no level again");
+    }
+    assert_eq!(shield, Some(ShieldLevel::Strict), "the shell sets the level through its own path");
+    b.set_default_level(ShieldLevel::Strict);
+    b.sync_shared();
+    assert_eq!(browser_core::layout::TabPlacement::load(&b.core.disk), browser_core::layout::TabPlacement::Top);
+    assert_eq!(crate::shortcuts::ctrl_tab(&b.core.disk), browser_core::shortcuts::CtrlTab::Step);
+    assert_eq!((browser_core::frame::margin(&b.core.disk), b.search_engine(), b.default_level()), (4, 2, ShieldLevel::Strict));
+    let tiles: Vec<_> = b.model.tabs.iter().filter(|t| t.kind == store::TabKind::Tile).map(|t| t.url.clone()).collect();
+    assert_eq!(tiles, ["https://mail.google.com/", "https://github.com/"]);
+    assert!(tiles.iter().all(|url| b.pages.values().all(|p| p.url != *url)), "pinned apps stay asleep");
+    assert!(flow.next(&target(&b, space)).finished);
+    assert!(!setup::needed(&b.core.disk));
+}

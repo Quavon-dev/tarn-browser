@@ -128,7 +128,8 @@ link peek. Unused tabs sleep, and the heaviest background tabs sleep once they u
 
 ### 🎨 Yours to restyle
 Built-in themes, a colour editor and themes from a file, the clipboard, GitHub or the official
-catalog. Reader view, per-site zoom, dark mode and CSS, Picture in Picture and extensions.
+catalog. A first-run setup picks tabs, colours, Glass or Classic, frame, ⌃Tab, search, Shield and
+pinned apps, all on this device. Reader view, per-site zoom, dark mode and CSS, Picture in Picture and extensions.
 
 </td>
 </tr>
@@ -329,7 +330,7 @@ Linux, Reader is <kbd>Ctrl+Alt+E</kbd>, since <kbd>Ctrl+Alt+R</kbd> rotates the 
 | ⇧⌘T | Reopen closed tab |
 | ⇧⌘K | Close all tabs |
 | ⌘1 … ⌘8 / ⌘9 | Select tab 1–8 / the last tab (in sidebar order) |
-| ⌃⇥ / ⌃⇧⇥ | Recent-tab switcher: hold ⌃, press ⇥ to step through tabs, most recently used first |
+| ⌃⇥ / ⌃⇧⇥ | Recent-tab switcher: hold ⌃, press ⇥ to step through tabs, most recently used first; Settings › Shortcuts › ⌃Tab can make it step down the tab list instead |
 | ⌃⇟ / ⌃⇞ | Next / previous tab (wraps around) |
 | ⇧⌘C | Copy link of the current tab |
 | ⌥⇧⌘C | Copy link as Markdown, `[title](url)` (Copy Title is in the Tabs menu) |

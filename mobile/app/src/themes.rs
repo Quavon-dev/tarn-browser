@@ -30,6 +30,7 @@ impl<D: Platform> Shell<D> {
         Theme::set_tokens(library::look(store, &active, false, Backing::Opaque).tokens, p.meta.scheme, p.font.clone());
         Theme::set_search_effect(library::search_effect(store, &active));
         Theme::set_compact(browser_core::prefs::COMPACT.on(store));
+        Theme::set_frame(browser_core::frame::margin(store));
         self.themes.active = active;
     }
 

@@ -21,7 +21,7 @@ use url::Url;
 use super::super::{Screen, Ui, bars};
 use crate::theme::{TEXT_TITLE, TOOLBAR_HEIGHT, Theme, themed};
 
-const OFFERED: [Command; 31] = [
+const OFFERED: [Command; 32] = [
     Command::OpenFile,
     Command::ReopenClosedTab,
     Command::TogglePin,
@@ -53,6 +53,7 @@ const OFFERED: [Command; 31] = [
     Command::ShowHistory,
     Command::ShowDownloads,
     Command::Settings,
+    Command::SetUpTarn,
 ];
 
 fn level_name(level: ShieldLevel) -> &'static str {
@@ -496,6 +497,7 @@ fn run(ui: Ui, command: Command) {
         Command::ShowHistory => ui.show(Screen::History),
         Command::ShowDownloads => ui.show(Screen::Downloads),
         Command::Settings => ui.show(Screen::Settings),
+        Command::SetUpTarn => super::super::onboarding::open(ui),
         Command::ToggleSplitView => toggle_split(ui),
         Command::RotateSplitLayout => on_active(ui, |s, k| {
             s.splits.rotate(k);

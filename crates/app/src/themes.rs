@@ -35,6 +35,7 @@ pub(crate) fn apply(core: &AppCore, system_light: bool) {
     let can = if cfg!(target_os = "macos") { browser_core::theme::Backing::Blurred } else { browser_core::theme::Backing::Opaque };
     let look = browser_core::theme_library::look(&core.disk, &active, state.safe, can);
     Theme::set_tokens(look.tokens, p.meta.scheme, p.font.clone());
+    Theme::set_frame(browser_core::frame::margin(&core.disk));
     let backing = match look.window {
         browser_core::theme::Backing::Opaque => OPAQUE,
         browser_core::theme::Backing::Clear => CLEAR,

@@ -8,6 +8,30 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- First-run setup: a new install opens a setup card in the page area, and the window around it
+  changes as you pick. It starts with a choice of Quick start (where you come from, search,
+  Shield and apps, with layout and keys taken from that browser) or Every detail. It asks where
+  you are coming from (Arc, Dia, Chrome, Safari, Firefox, Zen, Brave or Edge, or starting fresh)
+  and sets itself up that way, and offers that browser's import where Tarn found it. Every
+  detail then asks where tabs go, where the address field sits, what a new tab shows, what ⌃Tab
+  does, whether unused tabs move to Archived Tabs, a few small habits, a colour (swatches, or
+  one or two colours with shade, intensity and direction, saved as the theme Your Colours),
+  Glass or Classic, how much frame the page has, the search engine, the Shield level and which
+  apps to pin. Pinned apps stay asleep until opened; setup sends nothing. Browser, search engine
+  and app tiles show the app installed on this device, the site icon Tarn already has, or the
+  brand's logo (from Simple Icons; the marks belong to their owners). Lockdown asks before it applies. The last step sums up
+  what was set. Back, Skip (which leaves a step as it was) and Close Setup on every step; Set Up
+  Tarn Again in Settings and the command bar. On macOS, Windows, Linux, iOS and Android; phones
+  leave out tabs and frame, touch clients ⌃Tab, the address field, archiving and import.
+- The first launch opens with a short intro. On macOS and Windows the view falls into the Tarn
+  mark: the mountains part, it dives through the lake and sinks into dark water. On Linux, iOS
+  and Android, the mark rises over a night lake and the name is spelled out. A key, a click or a
+  tap skips it, and Reduce Motion leaves it out.
+- On macOS and Windows, apps pinned in setup show their icon before their first visit, drawn on
+  the device.
+- Settings › Appearance › Frame: Framed, Thin or Edge to edge, and its thickness. On iPad the
+  page now sits in the same 8 pt frame as on the desktop clients by default. Settings ›
+  Shortcuts › ⌃Tab: step through tabs as in Chrome, or the recent-tabs switcher.
 - Unmodified Chrome Manifest V3 extensions within the subset Tarn supports now install from a
   .zip or .crx file or GitHub (and from a folder on Windows) on Windows, Linux, iPhone, iPad and
   Android, with per-site approval and no store, account or update service; on macOS they run in

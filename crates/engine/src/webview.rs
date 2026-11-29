@@ -1204,6 +1204,21 @@ pub fn is_default_browser() -> bool {
     handler.as_deref().and_then(path).is_some_and(|h| Some(h) == path(&bundle.bundleURL()))
 }
 
+/// The icon macOS shows for the first installed app among `bundles`, as PNG, from the image size
+/// nearest above `pixels`. Reads local files only.
+pub fn app_icon_png(bundles: &[&str], pixels: isize) -> Option<Vec<u8>> {
+    let workspace = NSWorkspace::sharedWorkspace();
+    let app = bundles.iter().find_map(|id| workspace.URLForApplicationWithBundleIdentifier(&NSString::from_str(id)))?;
+    let reps = NSBitmapImageRep::imageRepsWithData(&*workspace.iconForFile(&*app.path()?).TIFFRepresentation()?);
+    let rep = reps.iter().filter_map(|r| r.downcast::<NSBitmapImageRep>().ok()).min_by_key(|r| {
+        let w = r.pixelsWide();
+        if w >= pixels { w - pixels } else { isize::MAX / 2 - w }
+    })?;
+    // SAFETY: an empty dictionary is a valid property list for PNG.
+    let data = unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) }?;
+    Some(data.to_vec())
+}
+
 /// Asks macOS to make this app bundle the handler for `http` and `https`; macOS confirms with
 /// the user first, so the result shows later in `is_default_browser`.
 pub fn make_default_browser() {

@@ -11,6 +11,7 @@ mod groups;
 mod import;
 mod library;
 mod link_peek;
+mod onboarding;
 mod panels;
 mod peek;
 mod profiles;
@@ -127,6 +128,7 @@ pub enum Panel {
     Address,
     Shortcuts,
     Import,
+    Setup,
     Folder(store::Id),
     Bookmarks(Option<store::Id>),
     Group(store::Id),
@@ -235,6 +237,7 @@ pub struct Ui {
     card_name: Signal<String>,
     card_space: Signal<String>,
     import: Signal<import::State>,
+    setup: Signal<Option<onboarding::Setup>>,
     /// The sidebar's Chats section is unfolded.
     chats_open: Signal<bool>,
     root: Owner,
@@ -498,11 +501,12 @@ pub(super) fn lockdown_confirm(ui: Ui) -> AnyElement {
                 ui.confirm.set(None);
                 act(ui, |b| b.set_default_level(shield::ShieldLevel::Lockdown));
             };
-            view()
-                .flex_col()
-                .gap_2()
-                .child(small(browser_core::profiles::LOCKDOWN_WIPE))
-                .child(view().flex_row().gap_2().child(controls::accent_pill("Use Lockdown", apply)).child(pill("Cancel", move || ui.confirm.set(None))))
+            view().flex_col().gap_2().child(small(browser_core::profiles::LOCKDOWN_WIPE)).child(
+                view().flex_row().gap_2().child(controls::accent_pill("Use Lockdown", apply)).child(pill("Cancel", move || {
+                    ui.confirm.set(None);
+                    onboarding::sync_shield(ui);
+                })),
+            )
         })
     })
 }
@@ -2563,6 +2567,7 @@ fn run_action(ui: Ui, action: Action) {
         Action::BurnerTab => tools::run(ui, tools::Command::BurnerTab),
         Action::NewGroup => groups::new_group(ui, None),
         Action::Reload => reload(ui),
+        Action::Back if ui.panel.get_untracked() == Panel::Setup => onboarding::back(ui),
         Action::Back => act(ui, |b| b.back()),
         Action::Forward => act(ui, |b| b.forward()),
         Action::Find => {
@@ -2659,6 +2664,8 @@ fn escape(ui: Ui) {
         close_find(ui);
     } else if ui.ext_popup.get_untracked().is_some() {
         extensions::show_popup(ui, None);
+    } else if ui.panel.get_untracked() == Panel::Setup {
+        onboarding::close(ui);
     } else if ui.panel.get_untracked() != Panel::None {
         show(ui, Panel::None);
     } else if ui.snap.with_untracked(|s| s.reader.is_some()) {
@@ -3036,6 +3043,7 @@ fn ui_for(window: u64, mut browser: Browser) -> Ui {
         card_name: signal(String::new()),
         card_space: signal(String::new()),
         import: signal(import::State::default()),
+        setup: signal(None),
         chats_open: signal(true),
         root: Owner::current(),
     };
@@ -3150,6 +3158,16 @@ fn browser_window(ui: Ui) -> AnyElement {
     if !launch.is_empty() {
         open_app_links(launch);
     }
+    if browser_core::onboarding::needed(&core().disk)
+        && read(ui, |b| b.model.agent_profile.is_none()) == Some(true)
+        && WINDOWS.with_borrow(|w| w.iter().all(|o| o.window == ui.window || o.setup.with_untracked(Option::is_none)))
+    {
+        onboarding::open(ui);
+        if ui.panel.get_untracked() == Panel::Setup && browser_core::onboarding::take_intro(&core().disk) {
+            onboarding::play_intro(ui);
+        }
+    }
+    onboarding::follow(ui);
     effect(move || {
         let light = !dark();
         untracked(|| {
@@ -3168,8 +3186,8 @@ fn browser_window(ui: Ui) -> AnyElement {
         .flex_row()
         .size_full()
         .relative()
-        .p(move || px(if full.get() { 0. } else { 8. }))
-        .gap(move || px(if full.get() { 0. } else { 8. }))
+        .p(move || px(if full.get() { 0. } else { Theme::frame() }))
+        .gap(move || px(if full.get() { 0. } else { Theme::frame() }))
         .text_color(Theme::text)
         .font_family(Theme::font_family)
         .child(themed(|| view().absolute().inset_0().paint(Theme::backdrop())))

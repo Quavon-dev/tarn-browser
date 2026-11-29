@@ -376,6 +376,70 @@ pub fn reset(k: &impl Keystrokes, disk: &store::Store, action: Option<Action>) -
     Ok(())
 }
 
+/// What ⌃Tab does: the recent-tabs switcher, or a step down the tab list as in Chrome. Step
+/// swaps the keys of the recent-tab and next/previous-tab actions, so the keymap stays one list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CtrlTab {
+    Step,
+    Recent,
+}
+
+const CTRL_TAB_PAIRS: [(Action, Action); 2] = [(Action::RecentTab, Action::NextTab), (Action::RecentTabBack, Action::PreviousTab)];
+
+impl CtrlTab {
+    pub const ALL: [CtrlTab; 2] = [CtrlTab::Step, CtrlTab::Recent];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            CtrlTab::Step => "Step through tabs",
+            CtrlTab::Recent => "Recent tabs switcher",
+        }
+    }
+
+    pub fn note(self) -> &'static str {
+        match self {
+            CtrlTab::Step => "Goes one tab down the list, like Chrome.",
+            CtrlTab::Recent => "Shows recent tabs; let go to switch, like Arc.",
+        }
+    }
+}
+
+pub fn ctrl_tab(k: &impl Keystrokes, disk: &store::Store) -> CtrlTab {
+    let map = keymap(k, &stored(disk));
+    let next = map.iter().find(|(_, a)| *a == Action::NextTab).map(|(keys, _)| keys.as_str());
+    if next == Some(default(k, Action::RecentTab).as_str()) { CtrlTab::Step } else { CtrlTab::Recent }
+}
+
+/// Swaps the tab-switching keys to `mode`. Picking the mode already in use keeps custom keys, a
+/// swap that would take keys another action uses is refused, and the four keys are saved together.
+pub fn set_ctrl_tab(k: &impl Keystrokes, disk: &store::Store, mode: CtrlTab) -> Result<(), String> {
+    let map = keymap(k, &stored(disk));
+    let swapped: Vec<&str> = CTRL_TAB_PAIRS.iter().flat_map(|(a, b)| [label(*a), label(*b)]).collect();
+    for (recent, step) in CTRL_TAB_PAIRS {
+        for action in [recent, step] {
+            if let Some(other) = conflict(k, &default(k, action), action, &map).filter(|other| !swapped.contains(other)) {
+                return Err(format!("{} is already used by {other}.", k.display(&default(k, action))));
+            }
+        }
+    }
+    if ctrl_tab(k, disk) == mode {
+        return Ok(());
+    }
+    disk.batch(|disk| {
+        for (recent, step) in CTRL_TAB_PAIRS {
+            let (recent_keys, step_keys) = match mode {
+                CtrlTab::Recent => (default(k, recent), default(k, step)),
+                CtrlTab::Step => (default(k, step), default(k, recent)),
+            };
+            for (action, keys) in [(recent, recent_keys), (step, step_keys)] {
+                if keys == default(k, action) { disk.delete_setting(&action.setting_key()) } else { disk.set_setting(&action.setting_key(), &keys) }?;
+            }
+        }
+        Ok(())
+    })
+    .map_err(|e| format!("The shortcut could not be saved ({e})."))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -608,5 +672,39 @@ mod tests {
         save(&k, &disk, Action::Find, "ctrl+r").unwrap();
         reset(&k, &disk, None).unwrap();
         assert!(stored(&disk).is_empty(), "resetting all cannot collide");
+    }
+
+    #[test]
+    fn ctrl_tab_keeps_custom_keys_and_refuses_taken_ones() {
+        let k = Plain(Keyboard::Linux);
+        let disk = store::Store::open_in_memory().unwrap();
+        save(&k, &disk, Action::RecentTab, "ctrl+shift+u").unwrap();
+        set_ctrl_tab(&k, &disk, CtrlTab::Recent).unwrap();
+        assert_eq!(disk.setting(&Action::RecentTab.setting_key()).unwrap().as_deref(), Some("ctrl+shift+u"), "the mode in use keeps custom keys");
+        let disk = store::Store::open_in_memory().unwrap();
+        save(&k, &disk, Action::NextTab, "ctrl+shift+y").unwrap();
+        save(&k, &disk, Action::NewTab, &default(&k, Action::NextTab)).unwrap();
+        assert!(set_ctrl_tab(&k, &disk, CtrlTab::Step).is_err(), "keys another action holds are not taken");
+        assert!(set_ctrl_tab(&k, &disk, CtrlTab::Recent).is_err(), "the mode in use reports keys another action holds too");
+        assert_eq!(ctrl_tab(&k, &disk), CtrlTab::Recent);
+    }
+
+    #[test]
+    fn step_mode_swaps_ctrl_tab_and_keeps_other_keys() {
+        let k = Plain(Keyboard::Linux);
+        let disk = store::Store::open_in_memory().unwrap();
+        assert_eq!(ctrl_tab(&k, &disk), CtrlTab::Recent);
+        save(&k, &disk, Action::NewTab, "ctrl+shift+y").unwrap();
+        set_ctrl_tab(&k, &disk, CtrlTab::Step).unwrap();
+        assert_eq!(ctrl_tab(&k, &disk), CtrlTab::Step);
+        let map = keymap(&k, &stored(&disk));
+        let of = |a: Action| map.iter().find(|(_, x)| *x == a).unwrap().0.clone();
+        assert_eq!((of(Action::NextTab), of(Action::PreviousTab)), ("ctrl+tab".into(), "ctrl+shift+tab".into()));
+        assert_eq!((of(Action::RecentTab), of(Action::RecentTabBack)), ("ctrl+pagedown".into(), "ctrl+pageup".into()));
+        assert_eq!(of(Action::NewTab), "ctrl+shift+y");
+        assert!(map.iter().all(|(keys, a)| conflict(&k, keys, *a, &map).is_none()));
+        set_ctrl_tab(&k, &disk, CtrlTab::Recent).unwrap();
+        assert_eq!(ctrl_tab(&k, &disk), CtrlTab::Recent);
+        assert_eq!(stored(&disk).len(), 1, "back to the defaults forgets the swap");
     }
 }

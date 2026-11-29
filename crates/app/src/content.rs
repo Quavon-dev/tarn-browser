@@ -58,7 +58,7 @@ impl Browser {
     /// While the sidebar slides: how far it is shown and its whole share of the page's width.
     pub(crate) fn sidebar_slide(&self) -> Option<(f32, f32)> {
         self.sidebar_toggled.filter(|at| at.elapsed() < SLIDE && !self.pref(Pref::ReduceMotion))?;
-        Some((self.sidebar_shown(), self.sidebar_width + crate::sidebar::SIDEBAR_MARGIN - GUTTER_SHIFT))
+        Some((self.sidebar_shown(), self.sidebar_width + crate::sidebar::SIDEBAR_MARGIN - gutter_shift()))
     }
 
     pub fn dismiss_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -122,6 +122,10 @@ pub(crate) fn held_width(held: &RefCell<HeldWidths>, view: &Rc<WebView>, width: 
 /// How much the page area's left gutter narrows as the sidebar shows; the sidebar's share of the
 /// page's width is its own width less this.
 const GUTTER_SHIFT: f32 = 2.;
+
+fn gutter_shift() -> f32 {
+    GUTTER_SHIFT.min(Theme::frame())
+}
 
 pub(crate) fn banner(text: impl Into<SharedString>) -> gpui::Div {
     floating()
@@ -310,9 +314,10 @@ fn floating_panel(b: &mut Browser, items: Vec<(Ghost, gpui::Div)>, reduce: bool,
         let ghost = banner(text.clone()).text_color(*color).min_h(px(0.)).h(px(BANNER_HEIGHT * (1. - t))).mb(px(8. * (1. - t))).opacity(1. - t);
         cards.insert((*ix).min(cards.len()), ghost.into_any_element());
     }
-    let left = 8. - GUTTER_SHIFT * b.sidebar_shown();
-    let area = div().absolute().top_0().bottom(px(8.)).left(px(left)).right(px(8.)).child(crate::address::measure(b.address.content.clone()));
-    div().flex_1().min_h_0().relative().flex().flex_col().p(px(8.)).pt_0().pl(px(left)).text_color(Theme::text()).child(area).children(cards)
+    let frame = Theme::frame();
+    let left = frame - gutter_shift() * b.sidebar_shown();
+    let area = div().absolute().top_0().bottom(px(frame)).left(px(left)).right(px(frame)).child(crate::address::measure(b.address.content.clone()));
+    div().flex_1().min_h_0().relative().flex().flex_col().p(px(frame)).pt_0().pl(px(left)).text_color(Theme::text()).child(area).children(cards)
 }
 
 fn page_body(b: &mut Browser, window: &mut Window, blocked: Option<&crate::blocking::BlockedPage>, reduce: bool, cx: &mut Context<Browser>) -> AnyElement {
@@ -324,6 +329,8 @@ fn page_body(b: &mut Browser, window: &mut Window, blocked: Option<&crate::block
 
     if let Some(editor) = crate::profiles::render_editor(b, window, cx) {
         leaving(editor)
+    } else if let Some(setup) = crate::onboarding::render(b, cx) {
+        setup
     } else if b.shortcuts_open {
         leaving(pop_in(div().flex_1().min_h_0().flex().flex_col().child(crate::shortcuts::render(&b.shortcuts_scroll, cx)), "shortcuts", reduce))
     } else if let Some(reader) = crate::reader::render(b, cx) {
@@ -425,7 +432,7 @@ fn drop_zone(before: bool, reduce: bool) -> AnyElement {
     let label = browser_core::split::side_label(before);
     let zone = div()
         .size_full()
-        .rounded(px(Theme::radius_page() - 2.))
+        .rounded(px((Theme::radius_page() - 2.).max(0.)))
         .bg(Theme::accent_soft())
         .border_1()
         .border_color(Theme::accent())
@@ -687,7 +694,11 @@ pub fn suggestion_rows(b: &Browser, more: impl Fn(usize, Stateful<gpui::Div>) ->
 
 pub(crate) static MARK_IMAGE: LazyLock<Option<Arc<RenderImage>>> = LazyLock::new(|| {
     let svg = ui::icon::Assets.load(MARK).ok()??;
-    let pixmap = crate::shield_card::rasterize(std::str::from_utf8(&svg).ok()?, 192, false)?;
+    pixmap_image(crate::shield_card::rasterize(std::str::from_utf8(&svg).ok()?, 192, false)?)
+});
+
+/// A rendered pixmap as an image GPUI can draw: straight alpha, in BGRA order.
+pub(crate) fn pixmap_image(pixmap: resvg::tiny_skia::Pixmap) -> Option<Arc<RenderImage>> {
     let (width, height) = (pixmap.width(), pixmap.height());
     let mut bgra = pixmap.take();
     for p in bgra.as_chunks_mut::<4>().0 {
@@ -699,7 +710,7 @@ pub(crate) static MARK_IMAGE: LazyLock<Option<Arc<RenderImage>>> = LazyLock::new
         p.swap(0, 2);
     }
     Some(Arc::new(RenderImage::new([image::Frame::new(image::RgbaImage::from_raw(width, height, bgra)?)])))
-});
+}
 
 fn start(b: &Browser, reduce: bool, cx: &mut Context<Browser>) -> AnyElement {
     let typing = b.command_mode.is_some() && !b.inline_editing();
