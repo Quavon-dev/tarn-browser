@@ -170,7 +170,7 @@ fn read_plain_file(path: &Path, before: &fs::Metadata, limit: u64, root: &Path) 
 /// over the limits is refused.
 pub fn zip_folder(root: &Path) -> Result<Vec<u8>> {
     let canonical = fs::canonicalize(root).map_err(|e| e.to_string())?;
-    fn add(zip: &mut ZipWriter<Cursor<Vec<u8>>>, root: &Path, canonical: &Path, dir: &Path, depth: usize, count: &mut usize, bytes: &mut u64) -> Result<()> {
+    fn add(zip: &mut ZipWriter<Cursor<Vec<u8>>>, root: &Path, dir: &Path, depth: usize, count: &mut usize, bytes: &mut u64) -> Result<()> {
         if depth > MAX_DEPTH {
             return refuse("the folder is nested too deeply");
         }
@@ -186,9 +186,9 @@ pub fn zip_folder(root: &Path) -> Result<Vec<u8>> {
                 return refuse("the folder has too many files");
             }
             if kind.is_dir() {
-                add(zip, root, canonical, &path, depth + 1, count, bytes)?;
+                add(zip, root, &path, depth + 1, count, bytes)?;
             } else if kind.is_file() {
-                let data = read_plain_file(&path, &kind, MAX_WRITTEN - *bytes, canonical)?;
+                let data = read_plain_file(&path, &kind, MAX_WRITTEN - *bytes, root)?;
                 *bytes += data.len() as u64;
                 let relative = path.strip_prefix(root).map_err(|e| e.to_string())?.to_string_lossy().replace('\\', "/");
                 zip.start_file(relative, SimpleFileOptions::default().compression_method(CompressionMethod::Stored)).map_err(|e| e.to_string())?;
@@ -200,7 +200,7 @@ pub fn zip_folder(root: &Path) -> Result<Vec<u8>> {
         Ok(())
     }
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
-    add(&mut zip, &canonical, &canonical, &canonical, 0, &mut 0, &mut 0)?;
+    add(&mut zip, &canonical, &canonical, 0, &mut 0, &mut 0)?;
     Ok(zip.finish().map_err(|e| e.to_string())?.into_inner())
 }
 
@@ -468,12 +468,13 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_folder_with_a_link_to_a_directory_outside_is_refused() {
+    fn a_file_reached_through_a_directory_linked_outside_is_refused() {
         let (folder, outside) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        fs::write(folder.path().join("manifest.json"), MANIFEST.1).unwrap();
+        let root = fs::canonicalize(folder.path()).unwrap();
         fs::write(outside.path().join("secret"), b"x").unwrap();
-        std::os::unix::fs::symlink(outside.path(), folder.path().join("sub")).unwrap();
-        assert!(zip_folder(folder.path()).is_err());
+        std::os::unix::fs::symlink(outside.path(), root.join("sub")).unwrap();
+        let real = fs::symlink_metadata(outside.path().join("secret")).unwrap();
+        assert!(read_plain_file(&root.join("sub/secret"), &real, 10, &root).is_err());
     }
 
     #[test]
