@@ -1070,6 +1070,10 @@ impl Delegate {
         shown_url(state.provisional.get().is_some() && !state.user_navigation.get(), &state.committed_url.borrow(), live)
     }
 
+    pub(crate) fn committed_url(&self) -> Option<Url> {
+        self.ivars().committed_url.borrow().clone()
+    }
+
     pub(crate) fn mark_shell_load(&self, url: &Url) {
         *self.ivars().shell_load.borrow_mut() = Some((url.clone(), false));
     }

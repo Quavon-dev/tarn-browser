@@ -273,7 +273,7 @@ impl<D: Platform> Shell<D> {
                     let key = TabKey { private: false, id: tab as Id };
                     if self.extension_profile() == Some(profile) && self.model.tab(key).is_some() {
                         if let Some(url) = url {
-                            let opener = self.pages.get(&key).map(|p| p.url.clone()).filter(|u| !u.is_empty()).unwrap_or_else(|| "about:blank".to_owned());
+                            let opener = self.committed_opener(key);
                             self.load_in(key, url.as_str(), Some(opener));
                         }
                         if active {
@@ -297,15 +297,28 @@ impl<D: Platform> Shell<D> {
                     let key = TabKey { private: false, id: tab as Id };
                     if self.extension_profile() == Some(profile)
                         && self.model.tab(key).is_some()
-                        && let Some(url) = self.pages.get(&key).map(|p| p.url.clone()).filter(|u| !u.is_empty())
+                        && let Some(url) = self.reload_target(key)
                     {
-                        self.load_in(key, &url, Some(url.clone()));
+                        let opener = self.committed_opener(key);
+                        self.load_in(key, &url, Some(opener));
                     }
                 }
                 runtime::Effect::Close(_) | runtime::Effect::ActionChanged(_) => {}
             }
         }
         effects
+    }
+
+    /// What an extension's navigation of `key` is judged from (S10): the page the tab committed,
+    /// never an address it was only asked to load; opaque without one.
+    fn committed_opener(&self, key: TabKey) -> String {
+        self.pages.get(&key).and_then(|p| p.committed.clone()).filter(|u| !u.is_empty()).unwrap_or_else(|| "about:blank".to_owned())
+    }
+
+    /// The page `tabs.reload` loads again: the tab's page, else the address it sleeps on.
+    fn reload_target(&self, key: TabKey) -> Option<String> {
+        let page = self.pages.get(&key).and_then(|p| p.committed.clone().or_else(|| Some(p.url.clone())));
+        page.filter(|u| !u.is_empty()).or_else(|| self.model.tab(key).map(|t| t.url.clone()).filter(|u| !u.is_empty()))
     }
 
     /// The profile's Shield level changed: at Lockdown its extension pages close.

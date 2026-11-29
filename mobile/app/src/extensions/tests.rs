@@ -384,16 +384,26 @@ fn an_extension_changes_only_tabs_of_the_profile_on_screen() {
     assert_eq!(s.shell.model.active, Some(second), "not another profile's tab");
     s.shell.carry(vec![update(s.profile, first, Some("https://shop.test/three"))], now);
     assert_eq!((s.shell.model.active, s.shell.pages[&first].url.as_str()), (Some(first), "https://shop.test/three"));
-    assert!(s.shell.loads[&first].opener.is_some(), "an extension's navigation loads as a link, not as typed");
+    assert_eq!(s.shell.loads[&first].opener.as_deref(), Some("https://shop.test/cart"), "an extension's navigation loads as the committed page's link");
+    s.shell.carry(vec![update(s.profile, first, Some("http://192.168.1.1/"))], now);
+    s.shell.carry(vec![update(s.profile, first, Some("http://192.168.1.2/"))], now);
+    assert_eq!(s.shell.loads[&first].opener.as_deref(), Some("https://shop.test/cart"), "an address only asked for never becomes the opener (S10)");
     s.shell.loads.remove(&first);
-    let reload = s.shell.carry(vec![runtime::Effect::ReloadTab { profile: s.profile, tab: first.id as u64 }], now);
-    assert!(reload.is_empty());
+    let reload = |s: &mut Setup| s.shell.carry(vec![runtime::Effect::ReloadTab { profile: s.profile, tab: first.id as u64 }], now);
+    assert!(reload(&mut s).is_empty());
     let load = &s.shell.loads[&first];
     assert_eq!(
         (load.url.as_str(), load.opener.as_deref()),
-        ("https://shop.test/three", Some("https://shop.test/three")),
-        "a reload is a link to the same page"
+        ("https://shop.test/cart", Some("https://shop.test/cart")),
+        "a reload is a link to the committed page"
     );
+    s.shell.loads.remove(&first);
+    s.shell.pages.remove(&first);
+    reload(&mut s);
+    let stored = s.shell.model.tab(first).unwrap().url.clone();
+    let load = &s.shell.loads[&first];
+    assert_eq!((load.url.as_str(), load.opener.as_deref()), (stored.as_str(), Some("about:blank")), "a tab without a page loads its stored address");
+    assert!(!stored.is_empty());
     s.shell.carry(vec![runtime::Effect::CloseTab { profile: s.profile, tab: second.id as u64 }], now);
     assert!(s.shell.model.tab(second).is_none());
 }

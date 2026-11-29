@@ -159,6 +159,16 @@ impl WebView {
         both!(self, v => v.url())
     }
 
+    /// The page the view last committed, never one still loading or refused: Chromium's main frame
+    /// reports its last committed address.
+    pub fn committed_url(&self) -> Option<Url> {
+        match self {
+            WebView::WebKit(v) => v.committed_url(),
+            #[cfg(feature = "chromium")]
+            WebView::Chromium(v) => v.url(),
+        }
+    }
+
     pub fn find(&self, text: &str, backwards: bool, found: impl Fn(usize, Option<usize>) + 'static) {
         both!(self, v => v.find(text, backwards, found))
     }

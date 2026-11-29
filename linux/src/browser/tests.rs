@@ -364,6 +364,11 @@ fn an_extension_changes_only_tabs_the_space_shows_for_its_own_profile() {
     assert!(b.on_extension_note(&crate::extensions::Note::ReloadTab { profile, tab: first.id as u64 }));
     assert_eq!(b.pages[&first].load.as_ref().map(|l| l.0.as_str()), Some("https://b.test/"), "a reload is a link to the same page");
     assert!(b.pages[&first].link);
+    b.pages.remove(&first);
+    let stored = b.model.tab(first).unwrap().url.clone();
+    assert!(b.on_extension_note(&crate::extensions::Note::ReloadTab { profile, tab: first.id as u64 }));
+    assert_eq!(b.pages[&first].load.as_ref().map(|l| l.0.clone()), Some(stored), "a tab without a page loads its stored address");
+    assert!(b.pages[&first].link);
     assert!(b.on_extension_note(&crate::extensions::Note::CloseTab { profile, tab: second.id as u64 }));
     assert!(b.model.tab(second).is_none());
     b.private_space();

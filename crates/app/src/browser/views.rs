@@ -527,7 +527,7 @@ impl Browser {
     /// Loads `url` in `key` as a link from the tab's page, for a navigation the user did not start
     /// (an extension's), so nothing that trusts the user's own loads applies to it.
     pub(crate) fn link_tab(&mut self, key: TabKey, url: &Url, window: &mut Window, cx: &mut Context<Self>) {
-        let opener = self.views.get(&key).and_then(|v| v.url());
+        let opener = self.views.get(&key).and_then(|v| v.committed_url()).or_else(|| Url::parse("about:blank").ok());
         let page = self.pages.entry(key).or_default();
         page.retry = Some(url.clone());
         page.loads += 1;
@@ -546,9 +546,11 @@ impl Browser {
         }
     }
 
-    /// Reloads `key` as a link to its own page rather than as the user's Reload.
+    /// Reloads `key` as a link to its own page rather than as the user's Reload; a tab without a
+    /// page loads its stored address.
     pub(crate) fn reload_as_link(&mut self, key: TabKey, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(url) = self.views.get(&key).and_then(|v| v.url()) {
+        let stored = || self.model.tab(key).and_then(|t| Url::parse(&t.url).ok());
+        if let Some(url) = self.views.get(&key).and_then(|v| v.url()).or_else(stored) {
             self.link_tab(key, &url, window, cx);
         }
     }

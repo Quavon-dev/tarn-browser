@@ -132,7 +132,8 @@ impl Browser {
                 true
             }),
             Note::ReloadTab { profile, tab } => self.own_tab(*profile, *tab).is_some_and(|key| {
-                if let Some(url) = self.pages.get(&key).map(|p| p.url.clone()).filter(|u| !u.is_empty()) {
+                let page = self.pages.get(&key).map(|p| p.url.clone()).filter(|u| !u.is_empty());
+                if let Some(url) = page.or_else(|| self.model.tab(key).map(|t| t.url.clone()).filter(|u| !u.is_empty())) {
                     self.load(key, &url);
                     self.pages.entry(key).or_default().link = true;
                 }

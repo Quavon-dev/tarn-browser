@@ -523,6 +523,11 @@ impl WebView {
         self._delegate.shown_url(to_url(unsafe { self.view.URL() }))
     }
 
+    /// The page the view last committed, never one still loading or refused.
+    pub fn committed_url(&self) -> Option<Url> {
+        self._delegate.committed_url()
+    }
+
     /// Marks every match and moves to the next (or previous) one; `found` receives how many
     /// matches the page has and which one is current. WebKit draws the marks itself, out of the
     /// page's reach, through its private find API (Safari's); without it, the public one marks only
