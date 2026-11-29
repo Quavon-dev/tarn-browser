@@ -12,7 +12,7 @@ use ui::text::bounded_title;
 use ui::theme::{SYSTEM_FONT, Secure, TEXT, TEXT_SMALL, TOOLBAR_HEIGHT, TRAFFIC_LIGHT_INSET, Theme};
 use url::Url;
 
-use crate::address::measure;
+use crate::address::{hover_key, hover_watch, measure};
 use crate::browser::{Browser, CommandMode, PageState};
 use crate::prefs::Pref;
 use crate::sidebar::SIDEBAR_MARGIN;
@@ -170,7 +170,7 @@ pub(crate) fn sidebar_address(b: &Browser, cx: &mut Context<Browser>) -> Div {
     let site = site(b);
     forget_share_anchor(b, &site);
     let (text, color) = if site.host.is_some() { address_text(&site) } else { ("Search or type a URL".to_owned(), Secure::faint()) };
-    let field = track_hover(tab_stop(div().id("address")), cx)
+    let field = tab_stop(div().id("address"))
         .occlude()
         .flex_1()
         .min_w_0()
@@ -192,6 +192,7 @@ pub(crate) fn sidebar_address(b: &Browser, cx: &mut Context<Browser>) -> Div {
         .on_click(cx.listener(|b, _, window, cx| open_address(b, window, cx)))
         .on_mouse_down(MouseButton::Right, cx.listener(|b, _, w, cx| b.address_menu(w, cx)))
         .child(measure(b.address.field.clone()))
+        .child(address_hover(b, "sidebar", cx))
         // Round, to sit inside the round field.
         .map(|d| if site.controls { d.child(shield_button(b, &site, 999., cx)) } else { d.child(icon(Icon::Search, 16., Secure::muted())) })
         // Row-reversed, so a host too wide for the pill loses its start, not its registrable domain.
@@ -201,7 +202,7 @@ pub(crate) fn sidebar_address(b: &Browser, cx: &mut Context<Browser>) -> Div {
         .children(reader_button(b, cx))
         .children(mute_button(b, cx))
         .children(engine_badge(b, cx))
-        .when(site.controls, |d| d.child(share_button(b, cx)).child(bookmark_button(b, &site, cx)));
+        .when(site.controls, |d| d.child(share_button(b, "sidebar", cx)).child(bookmark_button(b, &site, "sidebar", cx)));
     div()
         .flex()
         .items_center()
@@ -343,24 +344,16 @@ fn chip_button(id: &'static str, glyph: Icon, enabled: bool) -> Stateful<Div> {
 
 /// Shown while the pointer is over the address field or the button has keyboard focus, or always when `pinned`.
 /// Hidden, it takes no width, so a narrow field keeps its room for the host.
-fn on_hover(b: &Browser, button: Stateful<Div>, pinned: bool) -> Stateful<Div> {
-    if pinned || b.address_hovered {
+fn on_hover(b: &Browser, field: &'static str, button: Stateful<Div>, pinned: bool) -> Stateful<Div> {
+    if pinned || b.address_hovered == Some(field) {
         return button;
     }
-    button.w(px(0.)).px_0().overflow_hidden().opacity(0.).focus(|s| s.w(px(CHIP_BUTTON)).px_1p5().opacity(1.).shadow(focus_ring()))
+    button.w(px(0.)).px_0().overflow_hidden().opacity(0.).focus(|s| s.w_auto().px_1p5().opacity(1.).shadow(focus_ring()))
 }
 
-/// Keeps `address_hovered` in step with the pointer over `field`.
-fn track_hover(field: Stateful<Div>, cx: &mut Context<Browser>) -> Stateful<Div> {
-    field.on_hover(cx.listener(|b, hovered: &bool, _, cx| {
-        if b.address_hovered != *hovered {
-            b.address_hovered = *hovered;
-            cx.notify();
-        }
-    }))
+fn address_hover(b: &Browser, field: &'static str, cx: &Context<Browser>) -> impl IntoElement {
+    hover_watch(b, b.address_hovered == Some(field), move |b, on| hover_key(&mut b.address_hovered, field, on), cx)
 }
-
-const CHIP_BUTTON: f32 = 26.;
 
 /// Share sits in the address field only for a page with a host; elsewhere its menu opens under the field, not where the button last was.
 fn forget_share_anchor(b: &Browser, site: &Site) {
@@ -369,9 +362,9 @@ fn forget_share_anchor(b: &Browser, site: &Site) {
     }
 }
 
-fn share_button(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
+fn share_button(b: &Browser, field: &'static str, cx: &mut Context<Browser>) -> impl IntoElement {
     let open = b.share_menu.is_open();
-    on_hover(b, chip_button("share", Icon::Share, true), open)
+    on_hover(b, field, chip_button("share", Icon::Share, true), open)
         .when(open, |d| d.bg(Secure::pressed()))
         .relative()
         .child(measure(b.share_menu.anchor.clone()))
@@ -382,11 +375,11 @@ fn share_button(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
         }))
 }
 
-fn bookmark_button(b: &Browser, site: &Site, cx: &mut Context<Browser>) -> impl IntoElement {
+fn bookmark_button(b: &Browser, site: &Site, field: &'static str, cx: &mut Context<Browser>) -> impl IntoElement {
     let url = site.url.as_ref().map(Url::to_string);
     let marked = url.as_deref().is_some_and(|u| b.is_bookmarked(u));
     let (glyph, tip) = if marked { (Icon::StarFill, "Remove Bookmark") } else { (Icon::Star, "Bookmark This Tab") };
-    on_hover(b, chip_button("bookmark", glyph, url.is_some()), marked)
+    on_hover(b, field, chip_button("bookmark", glyph, url.is_some()), marked)
         .tooltip(tooltip(tip, (!marked).then(|| crate::shortcuts::shown(&crate::BookmarkTab, cx).into())))
         .on_click(cx.listener(move |b, _, _, cx| {
             cx.stop_propagation();
@@ -450,7 +443,7 @@ fn origin_chip(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
     let site = site(b);
     forget_share_anchor(b, &site);
     let (text, color) = address_text(&site);
-    track_hover(tab_stop(div().id("origin")), cx)
+    tab_stop(div().id("origin"))
         .occlude()
         .w_full()
         .max_w(px(560.))
@@ -472,6 +465,7 @@ fn origin_chip(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
         .on_mouse_down(MouseButton::Right, cx.listener(|b, _, w, cx| b.address_menu(w, cx)))
         .on_scroll_wheel(cx.listener(|b, e, w, cx| b.toolbar_swipe(e, true, w, cx)))
         .child(measure(b.address.field.clone()))
+        .child(address_hover(b, "origin", cx))
         // Both sides share the spare room equally, so the host stays centred in the chip.
         .child(div().flex_1().flex().items_center().map(|d| match site.controls {
             true => d.child(shield_button(b, &site, chip_radius(), cx)),
@@ -488,7 +482,7 @@ fn origin_chip(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
                 .children(reader_button(b, cx))
                 .children(mute_button(b, cx))
                 .children(engine_badge(b, cx))
-                .when(site.controls, |d| d.child(share_button(b, cx)).child(bookmark_button(b, &site, cx))),
+                .when(site.controls, |d| d.child(share_button(b, "origin", cx)).child(bookmark_button(b, &site, "origin", cx))),
         )
 }
 
@@ -503,7 +497,7 @@ fn render_compact(b: &Browser, cx: &mut Context<Browser>) -> Div {
         .child(navigation(b, &page, cx))
         .child(
             div().flex_1().min_w_0().relative().flex().child(measure(b.address.slot.clone())).child(
-                track_hover(tab_stop(div().id("address")), cx)
+                tab_stop(div().id("address"))
                     .occlude()
                     .flex_1()
                     .min_w_0()
@@ -524,6 +518,7 @@ fn render_compact(b: &Browser, cx: &mut Context<Browser>) -> Div {
                     .on_scroll_wheel(cx.listener(|b, e, w, cx| b.toolbar_swipe(e, true, w, cx)))
                     .relative()
                     .child(measure(b.address.field.clone()))
+                    .child(address_hover(b, "compact", cx))
                     .when(site.controls, |d| d.child(shield_button(b, &site, chip_radius(), cx)))
                     .child(tail_first(div(), text, color))
                     .when_some(title, |d, title| {
@@ -540,7 +535,7 @@ fn render_compact(b: &Browser, cx: &mut Context<Browser>) -> Div {
                             .children(reader_button(b, cx))
                             .children(mute_button(b, cx))
                             .children(engine_badge(b, cx))
-                            .when(site.controls, |d| d.child(share_button(b, cx)).child(bookmark_button(b, &site, cx))),
+                            .when(site.controls, |d| d.child(share_button(b, "compact", cx)).child(bookmark_button(b, &site, "compact", cx))),
                     ),
             ),
         )

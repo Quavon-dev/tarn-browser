@@ -5,8 +5,9 @@ use std::time::Instant;
 use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui::{
-    AnyElement, App, AppContext, Bounds, Context, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Point, Render,
-    StatefulInteractiveElement, Styled, Subscription, WeakEntity, Window, WindowHandle, canvas, div, point, prelude::FluentBuilder, px, size,
+    AnyElement, App, AppContext, Bounds, Context, DispatchPhase, FontWeight, InteractiveElement, IntoElement, MouseButton, MouseExitEvent, MouseMoveEvent,
+    ParentElement, Pixels, Point, Render, StatefulInteractiveElement, Styled, Subscription, WeakEntity, Window, WindowHandle, canvas, div, point,
+    prelude::FluentBuilder, px, size,
 };
 use ui::controls::{key_cap, surface};
 use ui::icon::{ICON_MEDIUM, ICON_SMALL, Icon, icon};
@@ -65,6 +66,51 @@ impl Address {
 /// Records where an element was painted.
 pub fn measure(cell: Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement {
     canvas(move |bounds, _, _| cell.set(bounds), |_, _, _, _| {}).absolute().inset_0()
+}
+
+/// Tells `set` whether the pointer is over its parent, by position: unlike `on_hover`, a press on
+/// a button inside does not read as leaving, and leaving the window does. `set` returns whether
+/// anything changed.
+pub(crate) fn hover_watch(b: &Browser, hovered: bool, set: impl Fn(&mut Browser, bool) -> bool + 'static, cx: &Context<Browser>) -> impl IntoElement {
+    let view = cx.entity().downgrade();
+    let set = Rc::new(set);
+    let away = b.pointer_away;
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, cx| {
+            let bounds = bounds.intersect(&window.content_mask().bounds);
+            let update = move |inside: bool, away: Option<bool>, cx: &mut App| {
+                view.update(cx, |b, cx| {
+                    let moved = away.is_some_and(|a| std::mem::replace(&mut b.pointer_away, a) != a);
+                    if (inside != hovered && set(b, inside)) || moved {
+                        cx.notify();
+                    }
+                })
+                .ok();
+            };
+            // Layout may have moved the element under a resting pointer.
+            let inside = !away && bounds.contains(&window.mouse_position());
+            if inside != hovered {
+                let update = update.clone();
+                cx.defer(move |cx| update(inside, None, cx));
+            }
+            let moved = update.clone();
+            window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture && (away || bounds.contains(&e.position) != hovered) {
+                    moved(bounds.contains(&e.position), Some(false), cx);
+                }
+            });
+            window.on_mouse_event(move |_: &MouseExitEvent, _, _, cx| update(false, Some(true), cx));
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
+/// Sets `slot` to `key` when `on`, and clears it when it holds `key` and not `on`; returns whether it changed.
+pub(crate) fn hover_key<K: PartialEq + Copy>(slot: &mut Option<K>, key: K, on: bool) -> bool {
+    let next = if on { Some(key) } else { slot.filter(|k| *k != key) };
+    std::mem::replace(slot, next) != next
 }
 
 fn palette_frame(content: Bounds<Pixels>, list: f32) -> Bounds<Pixels> {
