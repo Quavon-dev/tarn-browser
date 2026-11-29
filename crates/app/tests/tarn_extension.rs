@@ -134,8 +134,7 @@ fn profile_with_extension(chromium: bool) -> tempfile::TempDir {
         std::fs::write(package.path().join(name), text).unwrap();
     }
     let archive = package.path().join("package.zip");
-    let names: Vec<&str> = FILES.iter().map(|(n, _)| *n).collect();
-    assert!(Command::new("zip").arg("-qX").arg(&archive).args(&names).current_dir(package.path()).status().unwrap().success());
+    std::fs::write(&archive, browser_core::ext_package::zip_folder(package.path()).unwrap()).unwrap();
 
     let root = data.path().join("Extensions");
     let slot = install::slot(&store, profile.id, &root, None, || INSTALL_ID.to_owned()).unwrap();
@@ -250,9 +249,9 @@ fn plain_archive(kind: Archive, dir: &Path) -> PathBuf {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
     }
+    let bytes = browser_core::ext_package::zip_folder(dir).unwrap();
     let zip = dir.join("package.zip");
-    let names: Vec<&str> = PLAIN_FILES.iter().map(|(n, _)| *n).collect();
-    assert!(Command::new("zip").arg("-qX").arg(&zip).args(&names).current_dir(dir).status().unwrap().success());
+    std::fs::write(&zip, bytes).unwrap();
     match kind {
         Archive::Zip => zip,
         Archive::Crx => {
