@@ -49,7 +49,9 @@ impl Host for Exts {
     }
     fn profile(self) -> Option<(Id, String)> {
         self.0.read(|s| {
-            let id = s.extension_profile()?;
+            let (private, id) = s.model.profile()?;
+            let level = s.core.disk.profile(id).ok()?.shield_level;
+            browser_core::extensions::may_use(private, s.model.burner_shown(), level).then_some(())?;
             Some((id, s.core.profiles.borrow().get(&(false, id))?.own_store.clone()))
         })
     }

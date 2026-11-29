@@ -19,7 +19,7 @@ pub trait Host: Copy + 'static {
     type Transport: Hop;
     fn transport() -> Self::Transport;
     fn with_store<R>(self, f: impl FnOnce(&Store) -> R) -> R;
-    /// The persistent profile shown and its data-store seed; `None` in a private space or burner tab.
+    /// The persistent profile shown and its data-store seed; `None` in a private space, a burner tab or a profile at Lockdown.
     fn profile(self) -> Option<(Id, String)>;
     /// Where installs unpack: `<root>/<profile id>/<install id>/<n>`.
     fn root(self) -> PathBuf;
@@ -449,7 +449,7 @@ fn body<H: Host>(pane: Pane<H>) -> View {
     let mut page = view().flex_col();
     if host.profile().is_none() {
         return page
-            .child(view().px_1().pt_2().child(small("Extensions never run in a private space or a burner tab. Switch to a profile's space to manage them.")));
+            .child(view().px_1().pt_2().child(small("Extensions never run in a private space, a burner tab or a profile at Lockdown. Switch to the space of a profile that is not at Lockdown to manage them.")));
     }
     if let Some(notice) = host.notice() {
         page = page.child(view().px_1().pt_2().child(note(notice, true)));
