@@ -155,10 +155,7 @@ impl<D: Platform> Shell<D> {
     /// Every persistent tab of the profile, in all its spaces, as the router lists them; the
     /// tabs of the space on screen show their live address and title.
     fn tab_infos(&self, profile: Id) -> Vec<TabInfo> {
-        if self.model.private() {
-            return Vec::new();
-        }
-        let shown: std::collections::HashSet<Id> = self.model.tabs.iter().map(|t| t.id).collect();
+        let shown: std::collections::HashSet<Id> = if self.model.private() { Default::default() } else { self.model.tabs.iter().map(|t| t.id).collect() };
         let mut tabs = TabInfo::listed(&self.core.disk, profile);
         for t in &mut tabs {
             let key = TabKey { private: false, id: t.id as Id };
@@ -176,7 +173,7 @@ impl<D: Platform> Shell<D> {
     }
 
     fn route(&mut self, profile: Id, now: Instant, f: impl FnOnce(&mut runtime::Runtime<PageView>, &Call) -> Effects) -> Vec<Effect> {
-        let tabs = if self.extension_profile() == Some(profile) { self.tab_infos(profile) } else { Vec::new() };
+        let tabs = self.tab_infos(profile);
         let policy = self.policy(profile);
         let outs = f(&mut self.ext.rt, &Call { tabs: &tabs, store: Some(&self.core.disk), policy: &policy, now });
         self.carry(outs, now)

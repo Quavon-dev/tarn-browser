@@ -347,6 +347,11 @@ fn private_tabs_raise_no_events() {
     s.shell.enter_private();
     s.shell.new_tab(Some("https://shop.test/secret"));
     assert!(background_events(&s.shell.extensions_tick(now)).is_empty());
+    let query = json!({"world": world().name(), "json": json!({"id": 9, "call": "tabs.query", "args": [{}]}).to_string()});
+    let answer = background_events(&s.shell.page_message(s.profile, ID, PageKind::Background, &query, now));
+    let tabs = answer[0]["result"].as_array().expect("a tab list");
+    assert!(!tabs.is_empty(), "entering a private space does not empty the list: {answer:?}");
+    assert!(tabs.iter().all(|t| t["url"] != "https://shop.test/secret"), "and never lists a private tab: {answer:?}");
 }
 
 #[test]
