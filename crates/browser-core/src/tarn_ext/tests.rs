@@ -1253,6 +1253,10 @@ fn a_port_message_that_meets_a_full_queue_disconnects_its_sender() {
     let to_content = (Target::Frame { tab: 1, frame: FrameId::MAIN }, disconnect(-1, Some("Too many messages are waiting for the extension's page.")));
     assert_eq!(out, [to_content], "the sender hears of the dropped message");
     assert!(w.send(CONTENT, json!({"id": null, "call": "port.post", "args": [-1, "again"]}), now).is_empty(), "the port is gone");
+    let delivered = posts(&w.send(BACKGROUND, json!({"id": null, "call": "ready", "args": []}), now));
+    let events: Vec<_> = delivered.iter().map(|(_, v)| v["event"].as_str().unwrap_or_default().to_owned()).collect();
+    assert!(!events.iter().any(|e| e.starts_with("runtime.onConnect") || e.starts_with("port.")), "the background never sees the cancelled port: {events:?}");
+    assert_eq!(events.len(), MAX_QUEUED - 1, "the other queued messages still arrive");
 }
 
 #[test]

@@ -691,8 +691,11 @@ impl Router {
             && self.pages.get(&(sender.install_id.clone(), kind)).is_some_and(|p| !p.ready && p.queue.len() >= MAX_QUEUED)
         {
             self.ports.remove(&id);
-            let ends = [PortEnd { from: sender.from, reference }, to];
-            return ends.into_iter().flat_map(|e| self.disconnected(&sender.install_id, e, Some(QUEUE_FULL))).collect();
+            if let Some(page) = self.pages.get_mut(&(sender.install_id.clone(), kind)) {
+                let ours = |json: &String| serde_json::from_str::<Value>(json).is_ok_and(|v| v["port"].as_i64() == Some(to.reference));
+                page.queue.retain(|json| !ours(json));
+            }
+            return self.disconnected(&sender.install_id, PortEnd { from: sender.from, reference }, Some(QUEUE_FULL));
         }
         let body = json!({"event": "port.onMessage", "port": to.reference, "message": args.get(1).cloned().unwrap_or(Value::Null)}).to_string();
         match to.from {
