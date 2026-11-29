@@ -529,7 +529,7 @@ fn run(core: &Rc<AppCore>, effects: Effects, cx: &mut App) {
             }
             Effect::UpdateTab { tab, url, active, .. } => in_tab_window(cx, tab, |b, key, window, cx| {
                 if let Some(url) = url {
-                    b.navigate_tab(key, &url, window, cx);
+                    b.link_tab(key, &url, window, cx);
                 }
                 if active {
                     b.activate(key, window, cx);
@@ -537,9 +537,7 @@ fn run(core: &Rc<AppCore>, effects: Effects, cx: &mut App) {
             }),
             Effect::OpenOptions { profile, install_id } => open_options(core, profile, &install_id, false, cx),
             Effect::CloseTab { tab, .. } => in_tab_window(cx, tab, |b, key, window, cx| b.close_tab(key, window, cx)),
-            Effect::ReloadTab { tab, .. } => in_tab_window(cx, tab, |b, key, _, _| {
-                b.reload_view(key, false);
-            }),
+            Effect::ReloadTab { tab, .. } => in_tab_window(cx, tab, |b, key, window, cx| b.reload_as_link(key, window, cx)),
             Effect::ActionChanged(_) => cx.refresh_windows(),
         }
     }

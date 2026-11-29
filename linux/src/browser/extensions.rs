@@ -114,6 +114,7 @@ impl Browser {
             Note::UpdateTab { profile, tab, url, active } => self.own_tab(*profile, *tab).is_some_and(|key| {
                 if let Some(url) = url {
                     self.load(key, url.as_str());
+                    self.pages.entry(key).or_default().link = true;
                 }
                 if *active {
                     self.activate(key);
@@ -125,7 +126,10 @@ impl Browser {
                 true
             }),
             Note::ReloadTab { profile, tab } => self.own_tab(*profile, *tab).is_some_and(|key| {
-                self.outbox.push((key, "reload", Value::Null));
+                if let Some(url) = self.pages.get(&key).map(|p| p.url.clone()).filter(|u| !u.is_empty()) {
+                    self.load(key, &url);
+                    self.pages.entry(key).or_default().link = true;
+                }
                 true
             }),
             Note::Changed | Note::PageClosed(_) | Note::OpenOptions { .. } => false,

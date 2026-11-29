@@ -257,7 +257,8 @@ impl<D: Platform> Shell<D> {
                     let key = TabKey { private: false, id: tab as Id };
                     if self.extension_profile() == Some(profile) && self.model.tab(key).is_some() {
                         if let Some(url) = url {
-                            self.load_in(key, url.as_str(), None);
+                            let opener = self.pages.get(&key).map(|p| p.url.clone()).filter(|u| !u.is_empty()).unwrap_or_else(|| "about:blank".to_owned());
+                            self.load_in(key, url.as_str(), Some(opener));
                         }
                         if active {
                             self.activate(key);
@@ -278,8 +279,11 @@ impl<D: Platform> Shell<D> {
                 }
                 runtime::Effect::ReloadTab { profile, tab } => {
                     let key = TabKey { private: false, id: tab as Id };
-                    if self.extension_profile() == Some(profile) && self.model.tab(key).is_some() {
-                        effects.push(Effect::Command(key, "reload", Value::Null));
+                    if self.extension_profile() == Some(profile)
+                        && self.model.tab(key).is_some()
+                        && let Some(url) = self.pages.get(&key).map(|p| p.url.clone()).filter(|u| !u.is_empty())
+                    {
+                        self.load_in(key, &url, Some(url.clone()));
                     }
                 }
                 runtime::Effect::Close(_) | runtime::Effect::ActionChanged(_) => {}

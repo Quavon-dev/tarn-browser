@@ -524,6 +524,35 @@ impl Browser {
         }
     }
 
+    /// Loads `url` in `key` as a link from the tab's page, for a navigation the user did not start
+    /// (an extension's), so nothing that trusts the user's own loads applies to it.
+    pub(crate) fn link_tab(&mut self, key: TabKey, url: &Url, window: &mut Window, cx: &mut Context<Self>) {
+        let opener = self.views.get(&key).and_then(|v| v.url());
+        let page = self.pages.entry(key).or_default();
+        page.retry = Some(url.clone());
+        page.loads += 1;
+        self.link_loads.insert(key, opener.clone());
+        match self.views.get(&key).cloned() {
+            Some(view) if view.is_chromium() && self.level_for(url.as_str()) == ShieldLevel::Lockdown => self.rebuild_view_for_link(key, url, cx),
+            Some(view) => view.load_link(url, opener.as_ref()),
+            None => {
+                self.store(key.private).update_tab_page(key.id, url.as_str(), "").ok();
+                self.store(key.private).set_interaction_state(key.id, None).ok();
+                self.reload_space();
+                if self.model.active == Some(key) {
+                    self.activate(key, window, cx);
+                }
+            }
+        }
+    }
+
+    /// Reloads `key` as a link to its own page rather than as the user's Reload.
+    pub(crate) fn reload_as_link(&mut self, key: TabKey, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(url) = self.views.get(&key).and_then(|v| v.url()) {
+            self.link_tab(key, &url, window, cx);
+        }
+    }
+
     pub fn close_tab(&mut self, key: TabKey, window: &mut Window, cx: &mut Context<Self>) {
         self.close_tabs(vec![key], window, cx);
     }
