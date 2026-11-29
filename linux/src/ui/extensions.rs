@@ -182,8 +182,10 @@ impl tarn_nsh_shared::extensions::Host for Installs {
     }
     fn profile(self) -> Option<(Id, String)> {
         read(self.0, |b| {
-            let space = b.model.current_space().filter(|s| !s.private && !b.model.burner_shown())?;
+            let space = b.model.current_space()?;
             let id = space.space.profile_id;
+            let level = b.core.disk.profile(id).ok()?.shield_level;
+            browser_core::extensions::may_use(space.private, b.model.burner_shown(), level).then_some(())?;
             Some((id, b.core.profiles.borrow().get(&(false, id))?.own_store.clone()))
         })
         .flatten()

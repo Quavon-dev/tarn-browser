@@ -160,6 +160,11 @@ pub fn download(fetch: &dyn Fetch, url: &str) -> Result<Vec<u8>, String> {
     fetch.get(url, MAX_ARCHIVE_BYTES).map_err(|e| e.describe())
 }
 
+/// Whether extensions may run in a space: never in a private space or a burner tab, nor at Lockdown.
+pub fn may_use(private: bool, burner: bool, level: shield::ShieldLevel) -> bool {
+    !private && !burner && level != shield::ShieldLevel::Lockdown
+}
+
 enum Fetched {
     Github(Resolved),
     File,
@@ -240,6 +245,13 @@ pub fn fetch_and_unpack(fetch: &dyn Fetch, what: Install, dir: PathBuf, revoked:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extensions_run_only_in_a_persistent_space_below_lockdown() {
+        use shield::ShieldLevel::{Lockdown, Standard};
+        assert!(may_use(false, false, Standard));
+        assert!(!may_use(true, false, Standard) && !may_use(false, true, Standard) && !may_use(false, false, Lockdown));
+    }
 
     #[test]
     fn badges_follow_the_source() {

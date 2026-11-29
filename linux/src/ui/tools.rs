@@ -168,8 +168,7 @@ pub fn commands(ui: Ui, query: &str) -> Vec<(String, Command)> {
         return Vec::new();
     }
     let Some((state, spaces)) = state(ui) else { return Vec::new() };
-    let wide = query.trim().starts_with('>') || query.trim().chars().count() >= 3;
-    let extensions = if wide { super::extensions::command_rows(ui) } else { Vec::new() };
+    let extensions = if browser_core::command::names_commands(query) { super::extensions::command_rows(ui) } else { Vec::new() };
     let extra: Vec<(String, &str)> =
         spaces.iter().map(|(l, _)| (l.clone(), "space workspace")).chain(extensions.iter().map(|(l, _)| (l.clone(), "extension add-on install options settings"))).collect();
     let answers = palette::answers(query).into_iter().map(|a| (a.label, Command::Copy(a.copy)));

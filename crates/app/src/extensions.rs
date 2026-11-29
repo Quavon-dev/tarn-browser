@@ -513,7 +513,8 @@ fn release_install(core: &crate::shared::AppCore, generation: u64, leftover: Opt
 
 impl Browser {
     pub fn extensions_allowed(&self) -> bool {
-        self.model.current_space().is_some_and(|s| !s.private) && self.current_profile().is_some_and(|p| p.shield_level != ShieldLevel::Lockdown)
+        let private = self.model.current_space().is_none_or(|s| s.private);
+        self.current_profile().is_some_and(|p| browser_core::extensions::may_use(private, false, p.shield_level))
     }
 
     pub fn extension_downloads(&self) -> bool {
@@ -1148,8 +1149,7 @@ impl Browser {
 
     /// Palette rows: install an extension, and the options page of each extension that has one.
     pub(crate) fn extension_commands(&self, query: &str) -> Vec<(String, Box<dyn gpui::Action>)> {
-        let query = query.trim();
-        if !(query.starts_with('>') || query.chars().count() >= 3) || !self.extensions_allowed() {
+        if !browser_core::command::names_commands(query) || !self.extensions_allowed() {
             return Vec::new();
         }
         let mut rows: Vec<(String, Box<dyn gpui::Action>)> = vec![("Install Extension\u{2026}".to_owned(), Box::new(crate::menubar::InstallExtension))];
@@ -1166,8 +1166,7 @@ impl Browser {
 
     /// The Options control in Settings: the options page of a Tarn install or of a WebKit one.
     pub fn open_extension_options(&mut self, install_id: String) {
-        let Some(space) = self.model.current_space().filter(|s| !s.private && self.extensions_allowed()) else { return };
-        let profile = space.space.profile_id;
+        let Some(profile) = self.current_profile_id().filter(|_| self.extensions_allowed()) else { return };
         if self.core.tarn.borrow().has_options(profile, &install_id) {
             return self.tarn_options(install_id);
         }
