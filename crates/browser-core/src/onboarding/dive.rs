@@ -100,8 +100,8 @@ pub fn water(t: f32) -> [u32; 2] {
     [mix(SHALLOW[0], DEEP[0]), mix(SHALLOW[1], DEEP[1])]
 }
 
-fn hash(ix: usize, salt: u32) -> f32 {
-    let mut x = (ix as u32).wrapping_mul(0x9e37_79b9) ^ salt;
+fn hash(ix: usize, seed: u32) -> f32 {
+    let mut x = (ix as u32).wrapping_mul(0x9e37_79b9) ^ seed;
     x ^= x >> 16;
     x = x.wrapping_mul(0x85eb_ca6b);
     x ^= x >> 13;

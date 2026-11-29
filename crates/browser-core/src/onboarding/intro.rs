@@ -94,8 +94,8 @@ pub fn pose(layer: Layer, t: f32) -> Pose {
 /// Where star `ix` sits as fractions of the width and the height above the horizon, its size in
 /// points and how bright it is; scattered the same way every time.
 pub fn star(ix: usize) -> (f32, f32, f32, f32) {
-    let hash = |salt: u32| {
-        let mut x = (ix as u32).wrapping_mul(0x9e37_79b9) ^ salt;
+    let hash = |seed: u32| {
+        let mut x = (ix as u32).wrapping_mul(0x9e37_79b9) ^ seed;
         x ^= x >> 16;
         x = x.wrapping_mul(0x85eb_ca6b);
         x ^= x >> 13;
