@@ -185,15 +185,15 @@ impl Inner {
             return self.emit("failed", json!({ "url": raw, "message": "This is not a web address." }));
         };
         let level = props.site(&url);
+        if level != ShieldLevel::Lockdown && crate::tarn_ext::loads_held(&props.profile) {
+            return;
+        }
         let same = self.built.borrow().as_ref().is_some_and(|b| b.profile == props.profile && b.level == level);
         if !same {
             let Some(list) = stores::rule_list(level) else { return self.compile(level, load.map(|(_, seq)| seq)) };
             self.build(&props.profile, level, &list);
         } else if load.is_none() {
             self.level_dirty.set(false);
-            return;
-        }
-        if level != ShieldLevel::Lockdown && crate::tarn_ext::loads_held(&props.profile) {
             return;
         }
         self.level_dirty.set(false);
@@ -511,7 +511,8 @@ impl Inner {
                         let wanted = {
                             let props = self.props.borrow();
                             let url = props.load.as_ref().and_then(|(u, _)| Url::parse(u).ok());
-                            url.map(|u| (u, props.opener.as_deref().and_then(|o| Url::parse(o).ok()), props.file))
+                            let held = |u: &Url| props.site(u) != ShieldLevel::Lockdown && crate::tarn_ext::loads_held(&props.profile);
+                            url.filter(|u| !held(u)).map(|u| (u, props.opener.as_deref().and_then(|o| Url::parse(o).ok()), props.file))
                         };
                         if let Some((url, opener, file)) = wanted.filter(|_| web.current_url().is_none()) {
                             self.load(&url, opener, file);
