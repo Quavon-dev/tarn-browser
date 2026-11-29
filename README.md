@@ -484,7 +484,7 @@ stderr when each startup step first finishes: `main`, `store open`, `first windo
 commit`. Without the variable nothing is printed; the output never names a URL.
 `scripts/bench.sh [runs]` builds the release binary and prints the median of `runs` runs (default
 5) of each measure on this Mac: cold launch to window, to a page and to a restored tab committed;
-new window, new tab and tab switch to the next presented frame; idle CPU and idle wakeups of Tarn
+new window, new tab and tab switch to the next frame drawn; idle CPU and idle wakeups of Tarn
 and the web processes it started, with 1 and 20 tabs just loaded and a minute later; memory
 footprint with 1, 10 and 20 tabs and after closing back to one; and Energy Impact with 11 tabs
 hidden, in view, scrolling, playing a video and switching tabs. Every launch starts a new throwaway
@@ -509,7 +509,8 @@ or only position; Windows sets the frame on every call, so there every call prin
 building the element tree; GPUI's layout and paint show in `interval`. Every client also prints
 `tab-switch`, `space-switch` and `palette-query` for each switch and each query typed into the
 address or command field; macOS and Windows also print `new-window`, `new-tab` and `tab-shown`, each
-from the command to the next presented frame. The output carries section names and numbers only.
+from the command until the shell has drawn its next frame (the display shows it at its next
+refresh). The output carries section names and numbers only.
 `cargo run --release -p engine --example frame-summary < log` prints each section's count, median
 and 95th percentile.
 

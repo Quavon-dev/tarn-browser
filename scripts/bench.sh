@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Benchmarks Tarn on this Mac and prints the median of RUNS runs of each measure: cold launch to
 # window and to a committed page (a new one and a restored tab), new window, new tab and tab switch
-# to the next presented frame, idle CPU and idle wakeups of Tarn and its web processes with 1 and
+# to the next frame drawn, idle CPU and idle wakeups of Tarn and its web processes with 1 and
 # 20 tabs (just loaded, and settled a minute later), memory footprint with 1, 10 and 20 tabs and
 # after closing back to one, and Energy Impact with 11 tabs hidden, in view, scrolling, playing a
 # video and switching tabs. Each launch starts a new throwaway profile holding the filter lists a
@@ -173,17 +173,23 @@ ui_runs() {
     sleep 1
     front
   done
+  # The first round opens each tab's view; the next two switch between loaded tabs, as people do.
   for _ in 1 2 3; do
     for n in 1 2 3 4 5 6 7 8; do
       cmd_key "$n"
-      sleep 0.4
+      sleep 1.5
     done
   done
-  sleep 0.5
-  for pair in "new-window:new window → first frame (ms)" "new-tab:new tab → first frame (ms)" "tab-shown:tab switch → shown (ms)"; do
+  for pair in "new-window:new window → frame drawn (ms)" "new-tab:new tab → frame drawn (ms)"; do
     ms="$(frames "${pair%%:*}" | median)"
     record "${pair#*:}" "${ms:-none}"
   done
+  local switches
+  switches="$(frames tab-shown | wc -l)"
+  ms="$( ((switches > 16)) && frames tab-shown | head -n "$((switches - 16))" | median || true)"
+  record "tab switch, first visit → frame drawn (ms)" "${ms:-none}"
+  ms="$(frames tab-shown | tail -n 16 | median)"
+  record "tab switch → frame drawn (ms)" "${ms:-none}"
   stop
 }
 
@@ -223,7 +229,8 @@ power_runs() {
   wait_for ' first page commit$'
   sleep 20
   front
-  cmd_key 1
+  # The sidebar lists the newest tab first: ⌘1 is the video, ⌘2 the last page opened.
+  cmd_key 2
   sleep 5
   record "energy impact, 11 tabs (idle, window in view)" "$(energy 20)"
   osascript -e "tell application \"System Events\" to set visible of (first process whose unix id is $pid) to false" >/dev/null
@@ -235,7 +242,7 @@ power_runs() {
   record "energy impact, 11 tabs (scrolling)" "$(energy 20)"
   wait $!
   if [[ -n "$video" ]]; then
-    cmd_key 9
+    cmd_key 1
     sleep 3
     record "energy impact, 11 tabs (playing a video)" "$(energy 20)"
   else

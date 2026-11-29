@@ -71,7 +71,8 @@ pub const TAB_SHOWN: &str = "tab-shown";
 
 static PENDING: Mutex<Option<(&'static str, Instant)>> = Mutex::new(None);
 
-/// While `TARN_FRAME_TRACE` is on, starts timing `section` until the shell next presents a frame;
+/// While `TARN_FRAME_TRACE` is on, starts timing `section` until the shell has drawn its next frame
+/// and handed it to the GPU (the display shows it at its next refresh);
 /// one section is timed at a time, ended by whichever window renders next.
 pub fn begin(section: &'static str) {
     if *FRAMES {

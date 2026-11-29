@@ -213,7 +213,7 @@ impl Render for Browser {
         }
         let started = std::time::Instant::now();
         if let Some((section, began)) = engine::startup::take_pending(self.drawn_at.is_none()) {
-            window.on_next_frame(move |_, _| engine::startup::frame(section, began.elapsed()));
+            window.defer(cx, move |_, _| engine::startup::frame(section, began.elapsed()));
         }
         if let Some(drawn) = self.drawn_at.replace(started) {
             engine::startup::frame("interval", started - drawn);
