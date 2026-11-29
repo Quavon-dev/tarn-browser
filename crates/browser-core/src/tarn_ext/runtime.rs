@@ -498,6 +498,10 @@ impl<P, I: Clone> Runtime<P, I> {
     /// The user's answer to the site prompt; a remembered one is stored. The shell then applies
     /// the rule lists again.
     pub fn answer(&mut self, answer: &Answer, store: &Store, now: Instant) {
+        let wanted = self.loaded(answer.profile, &answer.install_id).is_some_and(|l| l.package.manifest.wants_host(&answer.host));
+        if answer.allow && !wanted {
+            return;
+        }
         if let Some((host, allow)) = self.session.answer(answer, now) {
             store.set_extension_host(answer.profile, &answer.install_id, &host, allow).ok();
             let stored = store.extension_hosts(answer.profile, &answer.install_id).unwrap_or_default();
@@ -699,6 +703,23 @@ mod tests {
         let update = InstalledExtension { sha256: "other".into(), ..row("aa", dir.path()) };
         rt.insert(update, package(dir.path(), "aa", false), Vec::new(), None, Reason::Update, &call());
         assert_ne!(rt.access(1, "aa", "shop.test", &policy(), now), Access::Granted);
+    }
+
+    #[test]
+    fn an_allow_for_a_site_the_loaded_version_does_not_request_is_dropped() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_in_memory().unwrap();
+        let profile = store.create_profile("P", "2fda0aba-1c3e-4e0b-9c51-4f7f1b2d3e4a", false).unwrap().id;
+        let mut rt = Rt::default();
+        rt.insert(row("aa", dir.path()), package(dir.path(), "aa", false), Vec::new(), None, Reason::Load, &call());
+        let now = Instant::now();
+        for remember in [false, true] {
+            rt.answer(&Answer { profile, install_id: "aa".into(), host: "elsewhere.test".into(), allow: true, remember, tab: Some(3) }, &store, now);
+        }
+        assert_eq!(rt.access(profile, "aa", "elsewhere.test", &policy(), now), Access::Denied);
+        assert!(store.extension_hosts(profile, "aa").unwrap().is_empty());
+        rt.answer(&Answer { profile, install_id: "zz".into(), host: "shop.test".into(), allow: true, remember: true, tab: None }, &store, now);
+        assert!(store.extension_hosts(profile, "zz").unwrap().is_empty(), "no answer is stored for an install that is not loaded");
     }
 
     #[test]
