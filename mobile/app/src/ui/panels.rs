@@ -488,6 +488,7 @@ pub(super) fn set_default_level(ui: Ui, level: ShieldLevel, cancelled: impl FnOn
         })
     };
     let Some(profile) = ui.read(|s| s.shield_wipes_data(level)) else { return set() };
+    let asked = ui.read(|s| s.model.profile());
     let answer = alert_dialog()
         .title(browser_core::profiles::lockdown_question(&profile))
         .description(browser_core::profiles::LOCKDOWN_WIPE)
@@ -497,7 +498,9 @@ pub(super) fn set_default_level(ui: Ui, level: ShieldLevel, cancelled: impl FnOn
         .show();
     Owner::detached().run(|| {
         drop(spawn(async move {
-            if answer.await.is_ok_and(|a| a.action.as_deref() == Some("confirm")) {
+            let confirmed = answer.await.is_ok_and(|a| a.action.as_deref() == Some("confirm"));
+            // The answer is about the profile it named; a space switch while it was up voids it.
+            if confirmed && ui.read(|s| s.model.profile()) == asked {
                 set();
             } else {
                 cancelled();
