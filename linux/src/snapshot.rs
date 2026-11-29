@@ -190,7 +190,7 @@ pub struct Snapshot {
     /// The mini-player: its tab, title and whether it plays.
     pub media: Option<(TabKey, String, bool)>,
     pub media_polls: bool,
-    /// The sidebar holds the toolbar (`Browser::sidebar_chrome`).
+    /// The sidebar holds the address field (`Browser::sidebar_chrome`).
     pub chrome: bool,
     /// Groups and folders as cards.
     pub cards: bool,

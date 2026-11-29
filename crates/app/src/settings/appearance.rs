@@ -644,7 +644,7 @@ impl SettingsWindow {
                                 .collect();
                             let menu = menu.clone();
                             cx.spawn_in(window, async move |this, cx| {
-                                let Some(ix) = crate::popup_menu::show(&host, items, None, false, cx).await else { return };
+                                let Some(ix) = ui::menu::show(&host, items, None, false, cx).await else { return };
                                 let Some((id, _, scheme)) = menu.get(ix).cloned() else { return };
                                 this.update(cx, |this, cx| this.select_theme(id, scheme, cx)).ok();
                             })

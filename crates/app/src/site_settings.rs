@@ -562,7 +562,7 @@ impl SiteSettingsWindow {
                 let chosen = chosen.clone();
                 this.holding = true;
                 cx.spawn_in(window, async move |this, cx| {
-                    let value = crate::popup_menu::show(&menu_host, items, at, false, cx).await;
+                    let value = ui::menu::show(&menu_host, items, at, false, cx).await;
                     this.update_in(cx, |this, window, cx| {
                         this.holding = false;
                         if let Some(value) = value {

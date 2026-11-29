@@ -1,8 +1,6 @@
 // Adapted from GPUI's `examples/input.rs` (Zed Industries, Apache-2.0).
 
-use std::cell::Cell;
 use std::ops::Range;
-use std::rc::Rc;
 
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable,
@@ -140,7 +138,8 @@ pub struct TextInput {
     masked: bool,
     inserted: bool,
     paste_and_go: bool,
-    menu_open: bool,
+    /// Context menus open; a second can open before the first has closed.
+    menu_open: usize,
     scroll: Pixels,
     mirror_scroll: Pixels,
     undo: Vec<Snapshot>,
@@ -186,7 +185,7 @@ impl TextInput {
             masked: false,
             inserted: false,
             paste_and_go: false,
-            menu_open: false,
+            menu_open: 0,
             scroll: Pixels::ZERO,
             mirror_scroll: Pixels::ZERO,
             undo: Vec::new(),
@@ -482,15 +481,15 @@ impl TextInput {
             items.push(Item::action("Paste and Go", Edit::PasteAndGo).enabled(clipboard));
         }
         items.extend([Item::Separator, Item::action("Select All", Edit::SelectAll).enabled(!self.content.is_empty())]);
-        self.menu_open = true;
+        self.menu_open += 1;
         cx.spawn_in(window, async move |this, cx| {
-            let chosen = Rc::new(Cell::new(None));
-            let pick = chosen.clone();
-            engine::menu::show(&host, items, None, move |edit| pick.set(Some(edit)));
+            let chosen = crate::menu::show(&host, items, None, false, cx).await;
             this.update_in(cx, |this, window, cx| {
-                this.menu_open = false;
-                cx.emit(TextInputEvent::MenuClosed);
-                match chosen.get() {
+                this.menu_open = this.menu_open.saturating_sub(1);
+                if this.menu_open == 0 {
+                    cx.emit(TextInputEvent::MenuClosed);
+                }
+                match chosen {
                     Some(Edit::Cut) => this.cut(&Cut, window, cx),
                     Some(Edit::Copy) => this.copy(&Copy, window, cx),
                     Some(Edit::Paste) => this.paste(&Paste, window, cx),
@@ -504,10 +503,10 @@ impl TextInput {
         .detach();
     }
 
-    /// Whether the field's context menu is open: the native menu takes the window's activation,
+    /// Whether the field's context menu is open: macOS's menu takes the window's activation,
     /// so a pop-up that closes when it loses activation must stay open meanwhile.
     pub fn menu_open(&self) -> bool {
-        self.menu_open
+        self.menu_open > 0
     }
 
     fn on_mouse_up(&mut self, _: &MouseUpEvent, _window: &mut Window, _: &mut Context<Self>) {

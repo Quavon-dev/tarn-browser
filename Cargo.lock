@@ -6928,6 +6928,7 @@ version = "0.1.8"
 dependencies = [
  "browser-core",
  "engine",
+ "futures",
  "gpui",
  "unicode-segmentation",
  "url",

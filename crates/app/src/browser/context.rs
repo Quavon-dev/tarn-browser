@@ -339,11 +339,13 @@ impl Browser {
         let anchor = self.menu_at.take().filter(|b| b.size.width > px(0.));
         let above = anchor.is_some_and(|b| b.center().y > window.viewport_size().height / 2.);
         let at = anchor.and_then(|b| if above { Some((f32::from(b.origin.x).into(), f32::from(b.top()).into())) } else { below(b) });
-        let Some(host) = self.host.clone() else { return };
         let main = self.peek.main.filter(|_| self.peek.is_window(window));
+        // Windows' menu belongs to the window it opened from, so a click in the floating sidebar closes it.
+        let own = main.is_some() && cfg!(windows);
+        let Some(host) = (if own { engine::Host::from_window(window) } else { self.host.clone() }) else { return };
         self.menu_open += 1;
         cx.spawn_in(window, async move |this, cx| {
-            let cmd = crate::popup_menu::show(&host, crate::menu_glyphs::with_glyphs(items), at, above, cx).await;
+            let cmd = ui::menu::show(&host, crate::menu_glyphs::with_glyphs(items), at, above, cx).await;
             this.update(cx, |b, _| b.menu_open = b.menu_open.saturating_sub(1)).ok();
             if let Some(cmd) = cmd {
                 match main {
@@ -387,7 +389,7 @@ impl Browser {
         let at = below(button);
         self.menu_open += 1;
         cx.spawn_in(window, async move |this, cx| {
-            let action: Option<Box<dyn gpui::Action>> = crate::popup_menu::show(&host, items, at, false, cx).await;
+            let action: Option<Box<dyn gpui::Action>> = ui::menu::show(&host, items, at, false, cx).await;
             this.update(cx, |b, _| b.menu_open = b.menu_open.saturating_sub(1)).ok();
             if let Some(action) = action {
                 this.update_in(cx, |_, window, cx| window.dispatch_action(action, cx)).ok();

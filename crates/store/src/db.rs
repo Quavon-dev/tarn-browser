@@ -4,7 +4,7 @@ use std::fs::{self, Permissions};
 use std::fs::{DirBuilder, OpenOptions};
 #[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use shield::ShieldLevel;
@@ -368,6 +368,7 @@ pub struct Store {
     conn: Connection,
     settings_rev: std::sync::atomic::AtomicU64,
     chats_rev: std::sync::atomic::AtomicU64,
+    history_rev: std::sync::atomic::AtomicU64,
 }
 
 impl Store {
@@ -396,11 +397,6 @@ impl Store {
         Self::init(conn)
     }
 
-    /// The folder `open` was given; `None` for a store in memory.
-    pub fn dir(&self) -> Option<PathBuf> {
-        Some(Path::new(self.conn.path().filter(|p| !p.is_empty())?).parent()?.to_owned())
-    }
-
     pub fn open_in_memory() -> Result<Self> {
         Self::init(Connection::open_in_memory()?)
     }
@@ -414,7 +410,7 @@ impl Store {
         conn.pragma_update(None, "foreign_keys", true)?;
         conn.pragma_update(None, "temp_store", "MEMORY")?;
         conn.pragma_update(None, "secure_delete", true)?;
-        let mut store = Store { conn, settings_rev: Default::default(), chats_rev: Default::default() };
+        let mut store = Store { conn, settings_rev: Default::default(), chats_rev: Default::default(), history_rev: Default::default() };
         store.migrate()?;
         Ok(store)
     }
@@ -1506,11 +1502,13 @@ impl Store {
             tx.execute(&format!("DELETE FROM {table} WHERE profile_id = ?1"), [profile_id])?;
         }
         tx.commit()?;
+        self.history_changed();
         self.checkpoint()
     }
 
     pub fn delete_history_since(&self, profile_id: Id, since: i64) -> Result<()> {
         self.conn.execute("DELETE FROM history WHERE profile_id = ?1 AND visited_at >= ?2", params![profile_id, since])?;
+        self.history_changed();
         self.checkpoint()
     }
 
@@ -1542,6 +1540,16 @@ impl Store {
 
     fn settings_changed(&self) {
         self.settings_rev.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Moves on whenever a profile's history is cleared or its data reset, so an import running in
+    /// batches does not fill it again. Removing one address leaves it, as the import may bring it back anyway.
+    pub fn history_changes(&self) -> u64 {
+        self.history_rev.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn history_changed(&self) {
+        self.history_rev.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Moves on with every write to the chats, for the sidebar's list of them.
@@ -1908,6 +1916,7 @@ impl Store {
         }
         tx.commit()?;
         self.chats_changed();
+        self.history_changed();
         self.checkpoint().ok();
         Ok(())
     }
@@ -1931,6 +1940,7 @@ impl Store {
         };
         tx.commit()?;
         self.chats_changed();
+        self.history_changed();
         self.checkpoint().ok();
         Ok(space)
     }
@@ -2354,7 +2364,7 @@ mod tests {
             conn.execute_batch(sql).unwrap();
         }
         conn.pragma_update(None, "user_version", at as i64).unwrap();
-        Store { conn, settings_rev: Default::default(), chats_rev: Default::default() }
+        Store { conn, settings_rev: Default::default(), chats_rev: Default::default(), history_rev: Default::default() }
     }
 
     #[test]

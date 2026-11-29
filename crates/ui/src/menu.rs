@@ -5,7 +5,7 @@ use gpui::AsyncWindowContext;
 /// left corner), or at the pointer, with the menu's bottom at `at` when `above`; the value of the
 /// chosen entry, or `None` once the menu closes without one.
 #[cfg(target_os = "macos")]
-pub(crate) async fn show<T: 'static>(host: &engine::Host, items: Vec<Item<T>>, at: Option<(f64, f64)>, above: bool, _: &mut AsyncWindowContext) -> Option<T> {
+pub async fn show<T: 'static>(host: &engine::Host, items: Vec<Item<T>>, at: Option<(f64, f64)>, above: bool, _: &mut AsyncWindowContext) -> Option<T> {
     let (tx, rx) = futures::channel::oneshot::channel();
     engine::menu::show_at(host, items, at, above, move |value| drop(tx.send(value)));
     rx.await.ok()
@@ -15,7 +15,7 @@ pub(crate) async fn show<T: 'static>(host: &engine::Host, items: Vec<Item<T>>, a
 /// rest of the shell. As with a system menu, the window it opened from stays active: the menu
 /// takes the keys while it is open and closes on a click elsewhere or when that window goes.
 #[cfg(windows)]
-pub(crate) async fn show<T: 'static>(host: &engine::Host, items: Vec<Item<T>>, at: Option<(f64, f64)>, above: bool, cx: &mut AsyncWindowContext) -> Option<T> {
+pub async fn show<T: 'static>(host: &engine::Host, items: Vec<Item<T>>, at: Option<(f64, f64)>, above: bool, cx: &mut AsyncWindowContext) -> Option<T> {
     let mut values = Vec::new();
     let rows = windows::rows(items, &mut values);
     let (tx, rx) = futures::channel::oneshot::channel();
@@ -29,16 +29,16 @@ mod windows {
     use std::rc::Rc;
     use std::sync::Arc;
 
+    use crate::controls::{popup_options, surface};
+    use crate::icon::{Icon, icon};
+    use crate::text::OneLine;
+    use crate::theme::{Elevation, TEXT, TEXT_SMALL, Theme};
     use futures::StreamExt;
     use futures::channel::{mpsc, oneshot};
     use gpui::{
         AnyWindowHandle, App, AppContext, Bounds, Context, Entity, InteractiveElement, IntoElement, Keystroke, MouseButton, ParentElement, Render,
-        SharedString, Styled, Subscription, Window, div, img, point, prelude::FluentBuilder, px, size,
+        ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div, img, point, prelude::FluentBuilder, px, size,
     };
-    use ui::controls::{popup_options, surface};
-    use ui::icon::{Icon, icon};
-    use ui::text::OneLine;
-    use ui::theme::{Elevation, TEXT, TEXT_SMALL, Theme};
 
     use super::Item;
 
@@ -47,6 +47,7 @@ mod windows {
     }
 
     const ROW: f32 = 28.;
+    const SUBMENU_GRACE: std::time::Duration = std::time::Duration::from_millis(250);
     const RULE: f32 = 9.;
     const PAD: f32 = 4.;
     const SLOT: f32 = 16.;
@@ -109,6 +110,7 @@ mod windows {
         window: Option<AnyWindowHandle>,
         /// Tells this level from one opened at the same depth after it closed.
         id: usize,
+        scroll: ScrollHandle,
     }
 
     pub(super) struct Menu {
@@ -120,6 +122,10 @@ mod windows {
         area: Bounds<f32>,
         levels: Vec<Level>,
         opened: usize,
+        /// Counts changes of the row under the pointer and keyboard moves, so a delayed hover knows
+        /// whether it is still the latest; `hovered` is that row.
+        hovering: usize,
+        hovered: Option<(usize, usize)>,
         done: Option<oneshot::Sender<usize>>,
         /// The keys and the owner window's activation, while the menu is open.
         watching: Vec<Subscription>,
@@ -168,7 +174,19 @@ mod windows {
         );
         let frame = fit(Bounds::new(point(x, y), size(w, h)), area);
         let display = display.map(|d| d.id());
-        let menu = Menu { owner: owner.clone(), origin, display, area, levels: Vec::new(), opened: 0, done: Some(done), watching: Vec::new(), clicks: None };
+        let menu = Menu {
+            owner: owner.clone(),
+            origin,
+            display,
+            area,
+            levels: Vec::new(),
+            opened: 0,
+            hovering: 0,
+            hovered: None,
+            done: Some(done),
+            watching: Vec::new(),
+            clicks: None,
+        };
         // One menu at a time, as with the system's: a right click while one is open opens the next.
         if let Some(open) = OPEN.take().and_then(|m| m.upgrade()) {
             open.update(cx, |m, cx| m.close(cx));
@@ -211,9 +229,10 @@ mod windows {
     fn fit(frame: Bounds<f32>, area: Bounds<f32>) -> Bounds<f32> {
         let (left, top) = (area.origin.x + 4., area.origin.y + 4.);
         let (right, bottom) = (area.origin.x + area.size.width - 4., area.origin.y + area.size.height - 4.);
-        let x = frame.origin.x.min(right - frame.size.width).max(left);
-        let y = if frame.origin.y + frame.size.height > bottom { (bottom - frame.size.height).max(top) } else { frame.origin.y.max(top) };
-        Bounds::new(point(x, y), frame.size)
+        let size = size(frame.size.width, frame.size.height.min(bottom - top));
+        let x = frame.origin.x.min(right - size.width).max(left);
+        let y = if frame.origin.y + size.height > bottom { (bottom - size.height).max(top) } else { frame.origin.y.max(top) };
+        Bounds::new(point(x, y), size)
     }
 
     impl Menu {
@@ -222,7 +241,7 @@ mod windows {
             let depth = self.levels.len();
             self.opened += 1;
             let id = self.opened;
-            self.levels.push(Level { rows, selected: None, frame, window: None, id });
+            self.levels.push(Level { rows, selected: None, frame, window: None, id, scroll: ScrollHandle::new() });
             let screen = Bounds::new(point(px(origin.0 + frame.origin.x), px(origin.1 + frame.origin.y)), size(px(frame.size.width), px(frame.size.height)));
             let state = cx.entity();
             let owner = self.owner.clone();
@@ -248,6 +267,7 @@ mod windows {
 
         /// Closes the levels deeper than `depth`.
         fn truncate(&mut self, depth: usize, cx: &mut App) {
+            self.hovered = None;
             for level in self.levels.drain(depth + 1..) {
                 if let Some(window) = level.window {
                     cx.defer(move |cx| drop(window.update(cx, |_, window, _| window.remove_window())));
@@ -267,6 +287,30 @@ mod windows {
             }
         }
 
+        /// The pointer over row `ix` of `depth`. While a deeper level is open from another row, the
+        /// change waits `SUBMENU_GRACE`, so a pointer on its way into that submenu may cross rows.
+        fn hover(&mut self, depth: usize, ix: usize, open: bool, cx: &mut Context<Self>) {
+            if self.hovered.replace((depth, ix)) == Some((depth, ix)) {
+                return;
+            }
+            self.hovering += 1;
+            let leaving = self.levels.len() > depth + 1 && self.levels.get(depth).is_some_and(|l| l.selected != Some(ix));
+            if !leaving {
+                return self.select(depth, Some(ix), open, cx);
+            }
+            let ticket = self.hovering;
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(SUBMENU_GRACE).await;
+                this.update(cx, |m, cx| {
+                    if m.hovering == ticket {
+                        m.select(depth, Some(ix), open, cx);
+                    }
+                })
+                .ok();
+            })
+            .detach();
+        }
+
         fn select(&mut self, depth: usize, ix: Option<usize>, open: bool, cx: &mut Context<Self>) {
             let deeper = self.levels.len() > depth + 1;
             let Some(level) = self.levels.get_mut(depth) else { return };
@@ -274,13 +318,16 @@ mod windows {
                 return;
             }
             level.selected = ix;
-            let (frame, rows) = (level.frame, level.rows.clone());
+            if let Some(ix) = ix {
+                level.scroll.scroll_to_item(ix);
+            }
+            let (frame, rows, scrolled) = (level.frame, level.rows.clone(), f32::from(level.scroll.offset().y));
             self.truncate(depth, cx);
             if let (true, Some(ix)) = (open, ix)
                 && let Some(Row::Submenu(_, children)) = rows.get(ix).filter(|r| r.enabled())
             {
                 // The submenu's first row level with the row that opened it.
-                let top = frame.origin.y + rows[..ix].iter().map(Row::height).sum::<f32>();
+                let top = frame.origin.y + scrolled + rows[..ix].iter().map(Row::height).sum::<f32>();
                 let (w, h) = (width(children), height(children));
                 let right = frame.origin.x + frame.size.width - 2.;
                 let x = if right + w > self.area.origin.x + self.area.size.width - 4. { frame.origin.x - w + 2. } else { right };
@@ -310,6 +357,8 @@ mod windows {
 
         /// Every key goes to the menu while it is open, as with a system menu.
         fn key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) {
+            self.hovering += 1;
+            self.hovered = None;
             let Some(depth) = self.levels.len().checked_sub(1) else { return };
             let depth = if self.levels[depth].selected.is_none() && depth > 0 { depth - 1 } else { depth };
             let level = &self.levels[depth];
@@ -362,7 +411,9 @@ mod windows {
                 let selected = level.selected == Some(ix);
                 let state = state.clone();
                 match row {
-                    Row::Separator => div().h(px(RULE)).flex().items_center().px_2().child(div().h(px(1.)).flex_1().bg(Theme::separator())).into_any_element(),
+                    Row::Separator => {
+                        div().h(px(RULE)).flex_none().flex().items_center().px_2().child(div().h(px(1.)).flex_1().bg(Theme::separator())).into_any_element()
+                    }
                     Row::Action { title, keys, checked, enabled, image, dot, .. } => {
                         let glyph = Some(browser_core::command::glyph(title)).filter(|g| *g != "command").and_then(Icon::named);
                         let lead = if *checked {
@@ -376,7 +427,7 @@ mod windows {
                         };
                         line(("menu-row", ix), selected, *enabled, lead, title.clone())
                             .children(keys.clone().map(|k| div().flex_none().text_size(px(TEXT_SMALL)).text_color(Theme::faint()).child(k)))
-                            .on_mouse_move(move |_, _, cx| state.update(cx, |m, cx| m.select(depth, Some(ix), false, cx)))
+                            .on_mouse_move(move |_, _, cx| state.update(cx, |m, cx| m.hover(depth, ix, false, cx)))
                             .when(*enabled, |d| {
                                 let state = self.state.clone();
                                 d.on_mouse_up(MouseButton::Left, move |_, _, cx| state.update(cx, |m, cx| m.activate(depth, ix, cx)))
@@ -387,7 +438,7 @@ mod windows {
                         let enabled = row.enabled();
                         line(("menu-row", ix), selected, enabled, None, title.clone())
                             .child(icon(Icon::ChevronRight, 12., Theme::faint()))
-                            .on_mouse_move(move |_, _, cx| state.update(cx, |m, cx| m.select(depth, Some(ix), true, cx)))
+                            .on_mouse_move(move |_, _, cx| state.update(cx, |m, cx| m.hover(depth, ix, true, cx)))
                             .into_any_element()
                     }
                 }
@@ -398,6 +449,8 @@ mod windows {
                 .p(px(PAD))
                 .flex()
                 .flex_col()
+                .overflow_y_scroll()
+                .track_scroll(&level.scroll)
                 .shadow(Elevation::Floating.shadow())
                 .text_size(px(TEXT))
                 .text_color(Theme::text())
@@ -449,6 +502,7 @@ mod tests {
         let screen = Bounds::new(point(0., 0.), size(800., 600.));
         assert_eq!(fit_for_test(Bounds::new(point(100., 100.), size(200., 100.)), screen).origin, point(100., 100.));
         assert_eq!(fit_for_test(Bounds::new(point(700., 550.), size(200., 100.)), screen).origin, point(596., 496.), "past the right and bottom edges");
-        assert_eq!(fit_for_test(Bounds::new(point(-50., 10.), size(200., 900.)), screen).origin, point(4., 4.), "taller than the screen");
+        let tall = fit_for_test(Bounds::new(point(-50., 10.), size(200., 900.)), screen);
+        assert_eq!((tall.origin, tall.size.height), (point(4., 4.), 592.), "taller than the screen, it scrolls");
     }
 }

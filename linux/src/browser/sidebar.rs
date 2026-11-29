@@ -4,7 +4,7 @@ use browser_core::sidebar::ChatRow;
 use super::Browser;
 
 impl Browser {
-    /// Whether the sidebar holds the navigation buttons and the address field.
+    /// Whether the sidebar holds the address field; its top row keeps the navigation in every design.
     pub fn sidebar_chrome(&self) -> bool {
         self.pref(prefs::SIDEBAR_TOOLBAR) && !self.tabs_on_top()
     }
