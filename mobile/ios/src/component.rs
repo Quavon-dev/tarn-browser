@@ -519,7 +519,12 @@ impl Inner {
                     }
                 }
             },
-            "stop" => web.stop_loading(),
+            "stop" => {
+                if let Some((_, seq)) = self.props.borrow().load.clone() {
+                    self.loaded_seq.set(seq);
+                }
+                web.stop_loading();
+            }
             "zoom" => {
                 self.zoom.set(zoom::clamp(args.get("factor").and_then(Value::as_f64).unwrap_or(1.0)));
                 self.apply_zoom(&web);

@@ -414,6 +414,15 @@ fn apply_zaps(state: &Rc<State>) {
     });
 }
 
+/// Stops the page, and the shell's load still held for the extensions' rules with it.
+fn stop(state: &State, web: &webkit6::WebView) {
+    state.ext.waiting_load.take();
+    if let Some((_, seq)) = state.load.borrow().clone() {
+        state.loaded_seq.set(Some(seq));
+    }
+    web.stop_loading();
+}
+
 fn load(state: &Rc<State>, current: Option<String>) {
     let Some(web) = state.web() else { return };
     if ext::waits(state) {
@@ -1465,7 +1474,7 @@ impl NativeComponent for TarnWebView {
             }
             "back" | "forward" => {}
             "clearCache" => session::clear_cache(&web),
-            "stop" => web.stop_loading(),
+            "stop" => stop(state, &web),
             "focus" => {
                 web.grab_focus();
             }

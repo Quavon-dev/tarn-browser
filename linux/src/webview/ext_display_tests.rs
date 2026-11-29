@@ -419,6 +419,16 @@ fn a_first_load_waits_for_the_installs_rules_at_most_the_limit_in_a_view() {
     let web = state.web().unwrap();
     assert_eq!(eval(&web, "return String(window.okRan) + ',' + String(window.blockedRan);", None), "1,undefined", "the rule acts on that first page");
 
+    ext::hold_loads(uuid.clone(), ["fixture01".to_owned()].into());
+    spin_until(|| false, 1);
+    first_load("stopped", 3);
+    assert!(state.ext.waiting_load.borrow().is_some(), "the load waits for the hold");
+    super::stop(&state, &web);
+    assert!(state.ext.waiting_load.borrow().is_none());
+    crate::extensions::tests::reload_now(&f);
+    spin_until(|| false, 2);
+    assert!(!s.hit("/stopped"), "a held load the user stopped does not start when the hold ends");
+
     ext::hold_loads(uuid, ["fixture01".to_owned()].into());
     spin_until(|| false, 1);
     let held = Instant::now();

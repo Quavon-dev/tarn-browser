@@ -3162,7 +3162,9 @@ impl WebView {
         }
     }
 
+    /// Also drops a load still waiting for the browser or its gates, so it does not start later.
     pub fn stop(&self) {
+        self.0.first_load.borrow_mut().take();
         if let Some(b) = self.browser() {
             b.stop_load();
         }

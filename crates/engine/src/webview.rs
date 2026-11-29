@@ -971,7 +971,9 @@ impl WebView {
         }
     }
 
+    /// Also drops a load still waiting in `when_protected`, so the gate opening cannot start it.
     pub fn stop(&self) {
+        self.queued.latest.set(self.queued.latest.get() + 1);
         // SAFETY: main-thread call on a live web view.
         unsafe { self.view.stopLoading() };
     }
