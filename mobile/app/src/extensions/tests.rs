@@ -250,6 +250,20 @@ fn a_changed_install_is_turned_off_with_its_grants() {
 }
 
 #[test]
+fn an_opened_store_holds_its_loads_until_its_installs_rules_are_handed_over() {
+    let mut s = setup();
+    let log = || ext::LOADS.with(|l| l.take());
+    log();
+    s.shell.open_extensions(s.profile);
+    let store = &s.store_id;
+    assert_eq!(log(), [format!("hold {store} 1"), format!("rules {store}"), format!("release {store}")], "the hold ends after the rules went to the engine");
+    s.shell.load_extensions(s.profile);
+    assert_eq!(log(), [format!("rules {store}"), format!("release {store}")], "reloading the installs of an open store holds nothing");
+    assert!(s.shell.set_default_level(ShieldLevel::Lockdown));
+    assert!(!log().iter().any(|l| l.starts_with("hold")), "no extension runs at Lockdown, so nothing waits");
+}
+
+#[test]
 fn closing_the_tab_ends_its_once_grant() {
     let mut s = setup();
     let now = Instant::now();

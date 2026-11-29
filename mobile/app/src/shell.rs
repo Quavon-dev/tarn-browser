@@ -892,7 +892,7 @@ impl<D: Platform> Shell<D> {
         self.core.profiles.borrow_mut().remove(&(private, id));
         self.open_current_profile();
         if !private {
-            self.load_extensions(id);
+            self.open_extensions(id);
             self.extension_level_changed(id);
         }
         true
@@ -939,7 +939,7 @@ impl<D: Platform> Shell<D> {
         }
         self.open_current_profile();
         if !private {
-            self.load_extensions(id);
+            self.open_extensions(id);
         }
         if before.is_some() && before == self.store_id(private, id) && before.as_deref().is_some_and(|s| s.starts_with("private:")) {
             self.notice = Some("History cleared. Website data goes when the private space closes.".into());

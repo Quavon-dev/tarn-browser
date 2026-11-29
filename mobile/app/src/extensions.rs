@@ -5,6 +5,7 @@ use browser_core::extensions::{EVERY_SITE_SETTING, badge, every_site_setting};
 use browser_core::tabs::TabKey;
 use browser_core::tarn_ext::LoadError;
 use browser_core::tarn_ext::grants::Answer;
+use browser_core::tarn_ext::load_hold;
 use browser_core::tarn_ext::router::{From, Sender, TabInfo, Target};
 use browser_core::tarn_ext::runtime::{self, Action, Call, Policy};
 use browser_core::theme_fetch::shown;
@@ -90,6 +91,21 @@ impl<D: Platform> Shell<D> {
         self.core.extension_policy(profile, every_site_setting(self.core.disk.setting(EVERY_SITE_SETTING).ok().flatten().as_deref()))
     }
 
+    /// A persistent profile's store opened (or opened again): its tab loads wait until its
+    /// installs on Tarn's runtime are loaded and their rule lists compiled, at most
+    /// `load_hold::LIMIT`, so a first page is not loaded without their network rules.
+    pub(crate) fn open_extensions(&mut self, profile: Id) {
+        if let Some(store_id) = self.persistent_store(profile) {
+            let root = self.ext.root.clone();
+            let rows = self.core.disk.extensions(profile).unwrap_or_default();
+            let installs = load_hold::held_installs(rows, |row| installed_dir(&root, row), false, self.policy(profile).level);
+            if !installs.is_empty() {
+                ext::hold_loads(&store_id, installs);
+            }
+        }
+        self.load_extensions(profile);
+    }
+
     /// Loads the enabled installs of an opened persistent profile, each only if its files still
     /// hash as recorded, and hands their scripts, rules and pages to the engine.
     pub fn load_extensions(&mut self, profile: Id) {
@@ -119,6 +135,7 @@ impl<D: Platform> Shell<D> {
         }
         self.ext.rt.reset_rules(profile);
         self.push_rules(profile, Instant::now());
+        ext::release_loads(&store_id);
     }
 
     /// The installs' network rules where they hold grants now; sent again only when they change.
@@ -440,7 +457,7 @@ impl<D: Platform> Shell<D> {
         if let Some(profile) = self.extension_profile()
             && !self.ext.rt.has_profile(profile)
         {
-            self.load_extensions(profile);
+            self.open_extensions(profile);
         }
     }
 

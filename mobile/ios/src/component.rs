@@ -146,7 +146,7 @@ impl Inner {
         self.built.borrow().as_ref().map(|b| b.web.clone())
     }
 
-    fn schedule(self: &Rc<Self>) {
+    pub(crate) fn schedule(self: &Rc<Self>) {
         if self.scheduled.replace(true) {
             return;
         }
@@ -191,6 +191,9 @@ impl Inner {
             self.build(&props.profile, level, &list);
         } else if load.is_none() {
             self.level_dirty.set(false);
+            return;
+        }
+        if level != ShieldLevel::Lockdown && crate::tarn_ext::loads_held(&props.profile) {
             return;
         }
         self.level_dirty.set(false);

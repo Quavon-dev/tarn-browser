@@ -83,6 +83,12 @@ pub fn set_rule_lists(store_id: &str, lists: Vec<(String, String)>) {
     }
 }
 
+/// No hold: a request checks the store's rule lists as it goes out, and they are set before the
+/// profile's first load.
+pub fn hold_loads(_store_id: &str, _installs: std::collections::HashSet<String>) {}
+
+pub fn release_loads(_store_id: &str) {}
+
 pub fn serve(store_id: &str, resources: Resources) {
     RESOURCES.write().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(store_id.to_owned(), resources);
 }
