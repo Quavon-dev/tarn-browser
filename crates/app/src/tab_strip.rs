@@ -8,8 +8,9 @@ use ui::motion::{TAB_IN, TAB_OUT, animate_linear, hover_fill, phase, spring};
 use ui::text::{OneLine, bounded_title};
 use ui::theme::{TEXT, Theme};
 
+use crate::address::{hover_key, hover_watch};
 use crate::browser::{Browser, TabKey};
-use crate::sidebar::{CLOSE_WIDTH, SIDEBAR_MARGIN, keyboard_row, tab_icon};
+use crate::sidebar::{SIDEBAR_MARGIN, keyboard_row, tab_icon};
 use crate::tabs::display_title;
 
 const TAB_WIDTH: f32 = 200.;
@@ -74,8 +75,8 @@ fn chip(b: &Browser, key: TabKey, pinned: bool, cx: &mut Context<Browser>) -> Op
     let active = b.model.active == Some(key);
     let title: SharedString = display_title(t).into();
     let asleep = b.sleeping(key) && !active;
+    let hovered = b.strip_hovered == Some(key);
     let row = keyboard_row(div().id(("strip-tab", key.id as u64)), move |b, w, cx| b.tab_menu(key, w, cx), cx)
-        .group("strip-tab")
         .h(px(Theme::tab_row()))
         .flex()
         .items_center()
@@ -87,6 +88,7 @@ fn chip(b: &Browser, key: TabKey, pinned: bool, cx: &mut Context<Browser>) -> Op
         .border_color(if active { Theme::surface_edge() } else { gpui::transparent_black().into() })
         .child(ui::motion::state_fill(active, Theme::selected(), Theme::radius_row()))
         .when(!active, |d| d.child(hover_fill(Theme::radius_row())))
+        .when(!pinned, |d| d.child(hover_watch(b, hovered, move |b, on| hover_key(&mut b.strip_hovered, key, on), cx)))
         .child(tab_icon(b, &t.url, ui::icon::ICON_MEDIUM, asleep))
         .on_click(cx.listener(move |b, _, window, cx| b.switch_to(key, window, cx)))
         .on_mouse_down(MouseButton::Right, cx.listener(move |b, _, window, cx| b.tab_menu(key, window, cx)));
@@ -110,7 +112,7 @@ fn chip(b: &Browser, key: TabKey, pinned: bool, cx: &mut Context<Browser>) -> Op
                     .tab_stop(false)
                     .overflow_hidden()
                     // Hidden, the button and its gap give the title the whole tab.
-                    .when(!active, |d| d.w(px(0.)).ml(px(-GAP)).opacity(0.).group_hover("strip-tab", |s| s.w(px(CLOSE_WIDTH)).ml(px(0.)).opacity(1.)))
+                    .when(!active && !hovered, |d| d.w(px(0.)).ml(px(-GAP)).opacity(0.))
                     .tooltip(crate::shortcuts::tip("Close Tab", &crate::CloseTab))
                     .on_click(cx.listener(move |b, _, window, cx| {
                         cx.stop_propagation();

@@ -1402,14 +1402,18 @@ fn close_palette(ui: Ui) {
 }
 
 /// Share inside the address field, shown while the pointer is over the field or the button has focus.
+/// Hidden, it takes no width, so a narrow field keeps its room for the host.
 fn share_chip(ui: Ui, hovered: Signal<bool>) -> AnyElement {
     themed(move || {
         (!ui.snap.with(|s| s.host.is_empty())).then(|| {
+            let width = tarn_nsh_shared::controls::target_size();
             icon_button(icons::SHARE, "Share", move || show(ui, Panel::Share))
                 .h(px(CHIP))
+                .w(move || px(if hovered.get() { width } else { 0. }))
+                .overflow_hidden()
                 .rounded(px(Theme::radius_row() - 1. - CHIP_INSET))
                 .opacity(move || if hovered.get() { 1_f32 } else { 0. })
-                .focus(|s| s.opacity(1_f32))
+                .focus(move |s| s.w(px(width)).opacity(1_f32))
         })
     })
     .into_element()

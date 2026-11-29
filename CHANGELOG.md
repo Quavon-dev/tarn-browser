@@ -145,6 +145,11 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- On macOS and Windows, the address field's Share and Bookmark buttons no longer vanish when
+  the pointer moves onto them or onto the Shield chip, and while hidden they take no room, so a
+  narrow field in the sidebar still shows the site's name; on Linux, the hidden Share button
+  takes no room either. A tab in the tab strip shows its Close button again while the pointer
+  is over it.
 - On Windows, Tarn no longer crashes seconds after it opens a web page, such as the tabs it
   restores at launch: Chromium's answer when Tarn closes its connections, which it does whenever
   Shield's filter lists load or change, no longer reaches a missing callback.

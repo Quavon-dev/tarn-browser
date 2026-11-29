@@ -342,6 +342,12 @@ pub struct Browser {
     pub space_switched_at: Option<i64>,
     /// When Reload was last asked for, so its arrow spins at least `SPIN` even for a cached page.
     pub(crate) reload_spin: Option<(TabKey, Instant)>,
+    /// The address field under the pointer, which then shows its Share and Bookmark buttons.
+    pub(crate) address_hovered: Option<&'static str>,
+    /// The tab in the tab strip under the pointer, which shows its Close button.
+    pub(crate) strip_hovered: Option<TabKey>,
+    /// Whether the pointer has left the window since it last moved in it.
+    pub(crate) pointer_away: bool,
     pub(crate) hang: engine::lifecycle::Hang<TabKey>,
     /// Set in an AI agent's window: holds its tabs' navigations to sites the agent may not use.
     pub(crate) agent_gate: Option<engine::agent_scripts::Gate>,
@@ -586,6 +592,9 @@ impl Browser {
             refocus: false,
             space_switched_at: None,
             reload_spin: None,
+            address_hovered: None,
+            strip_hovered: None,
+            pointer_away: false,
             hang: Default::default(),
             agent_gate: None,
             spinning: false,
