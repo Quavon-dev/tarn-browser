@@ -1567,6 +1567,9 @@ fn tabs_query_honours_window_status_title_pinned_and_highlighted() {
     assert!(ids(&mut w, json!({"title": "Ca"})).is_empty(), "a title pattern matches the whole title");
     assert!(ids(&mut w, json!({"title": "B*"})).is_empty(), "an ungranted tab is not found by its title");
     assert_eq!(ids(&mut w, json!({"unknownKey": 1})), [1, 2], "unknown keys are ignored");
+    w.tabs[0].title = "*Cart".into();
+    assert_eq!(ids(&mut w, json!({"title": "*"})), [1], "a star in the pattern is a wildcard even where the title has one");
+    assert_eq!(ids(&mut w, json!({"title": "*Cart"})), [1]);
 }
 
 #[test]

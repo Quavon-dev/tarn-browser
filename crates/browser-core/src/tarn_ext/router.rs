@@ -325,10 +325,10 @@ fn glob(pattern: &str, text: &str) -> bool {
     let (p, t): (Vec<char>, Vec<char>) = (pattern.chars().collect(), text.chars().collect());
     let (mut i, mut j, mut star, mut mark) = (0, 0, None, 0);
     while j < t.len() {
-        if i < p.len() && (p[i] == '?' || p[i] == t[j]) {
-            (i, j) = (i + 1, j + 1);
-        } else if i < p.len() && p[i] == '*' {
+        if i < p.len() && p[i] == '*' {
             (star, mark, i) = (Some(i), j, i + 1);
+        } else if i < p.len() && (p[i] == '?' || p[i] == t[j]) {
+            (i, j) = (i + 1, j + 1);
         } else if let Some(s) = star {
             (i, mark) = (s + 1, mark + 1);
             j = mark;
