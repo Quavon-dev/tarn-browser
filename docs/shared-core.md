@@ -204,13 +204,14 @@ adds:
   `ExtensionMessage` with the install's world and `FrameId::MAIN`.
 
 An install or update is placed by `tarn_ext::place(dir, previous, classic_available, …)`, and a
-stored install reaches the runtime through `tarn_ext::uses_tarn_runtime(dir, classic_available,
-row.tarn_runtime)`: a package with `browser_specific_settings.tarn.runtime` always, a plain Manifest
-V3 package where no engine runs it natively or where its install was placed on the runtime. macOS
+stored install reaches the runtime through `runtime::load_rows`: an install placed on the runtime
+always, so its tree hash is checked whatever its manifest now says, and otherwise, through
+`tarn_ext::uses_tarn_runtime`, a package with `browser_specific_settings.tarn.runtime` or a plain
+Manifest V3 package where no engine runs it natively. macOS
 passes `classic_available = true`: a new plain package goes to the runtime when the parser accepts
 it, so it runs in WebKit and Chromium tabs, and to WebKit's own extensions otherwise. The choice is
 stored per install (`InstalledExtension::tarn_runtime`) and kept by its updates, so storage never
-moves between runtimes: installs from before the column stay on WebKit, and an update of a runtime
+moves between runtimes: plain Manifest V3 installs from before the column stay on WebKit, and an update of a runtime
 install that the parser refuses is refused. Windows and the NSH clients pass `false`. The parser
 (`tarn_ext::manifest::parse`) is the same strict subset for both and names the key that refuses a
 package.

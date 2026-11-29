@@ -12,7 +12,8 @@ All notable changes to Tarn are documented in this file. The format is based on
   .zip or .crx file or GitHub (and from a folder on Windows) on Windows, Linux, iPhone, iPad and
   Android, with per-site approval and no store, account or update service; on macOS they run in
   WebKit and Chromium tabs alike, except one added with an earlier version of Tarn, which keeps
-  running in WebKit tabs only until you remove it and add it again (its data does not move).
+  running in WebKit tabs only until you remove it and add it again (its data does not move); one
+  that needs more than the subset stays in WebKit tabs.
   Elsewhere, extensions that need `scripting`, `contextMenus`, `commands`, `notifications`, `webNavigation`, `cookies`, `webRequest`, `history`, `bookmarks`,
   `downloads`, `web_accessible_resources`, a page-world content script, a custom content security
   policy or a side panel are refused when you add them, with the offending key named.
