@@ -119,6 +119,12 @@ fn percent_decode(raw: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
+/// Whether `rel` is a file inside `dir`, after links are followed.
+pub(super) fn is_file_inside(dir: &Path, rel: &str) -> bool {
+    let Ok(real) = dir.join(rel).canonicalize() else { return false };
+    dir.canonicalize().is_ok_and(|d| real.starts_with(d)) && std::fs::symlink_metadata(&real).is_ok_and(|m| m.is_file())
+}
+
 pub(super) fn read_inside(dir: &Path, rel: &str, max: u64) -> Option<Vec<u8>> {
     let real = dir.join(rel).canonicalize().ok()?;
     let meta = std::fs::symlink_metadata(&real).ok()?;

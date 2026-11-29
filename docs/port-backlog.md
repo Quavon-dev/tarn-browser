@@ -26,8 +26,8 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 What it does: the first-launch intro falls into the Tarn mark. Its four parts (mountains, ridge,
 foreground, lake) zoom and part around the lake, the view dives through the surface into water
 that darkens, and one line appears before setup.
-Shared API: `browser_core::onboarding::dive` (`pose`, `zoom`, `push`, `water`, `spot`, `FOCUS`,
-`PEAK`, `DURATION`, `LINE`). Remove `onboarding::intro` once every client draws the dive.
+Shared API: `browser_core::onboarding::dive` (`pose`, `place`, `zoom`, `water`, `spot`, `FOCUS`,
+`DURATION`, `LINE`). Remove `onboarding::intro` once every client draws the dive.
 Reference: `crates/app/src/onboarding.rs` (`intro`, `mark_parts`, `render_layers`).
 
 - [x] Windows: the same code in `crates/app`
@@ -56,6 +56,35 @@ Reference: `crates/app/src/onboarding.rs` (`installed_icons`), `engine::app_icon
 
 - [ ] Windows — `engine::app_icon_png` in `crates/engine/src/host_windows.rs` returns `None`; it
   needs the browsers' registered executables (`StartMenuInternet`) and their icons
+### Install an extension from a folder (2026-11-29)
+
+What it does: Settings › Extensions installs an unpacked extension folder through the same consent as a
+.zip or .crx file.
+Shared API: `browser_core::extensions::Install::File` with a directory, packed by
+`browser_core::ext_package::zip_folder`.
+Reference: `crates/app/src/settings/extensions.rs` (macOS and Windows).
+
+- [ ] Linux — a folder choice beside the file choice in `nsh-shared/src/extensions.rs`; the dialog returns bytes today
+- [ ] iOS — as Linux, through the platform's folder picker
+- [ ] Android — as Linux, through the platform's folder picker
+
+### What popular Chrome extensions still need from Tarn's runtime (2026-11-28)
+
+What it does: extensions such as Dark Reader, Vimium, Refined GitHub and Video Speed Controller
+install once they use only the supported subset; today each of them is refused by the key it needs.
+Shared API: `browser_core::tarn_ext::manifest` (the subset) and `browser_core::tarn_ext::router` (the
+`chrome.*` calls), `engine::tarn_ext` for engine hooks.
+Reference: `crates/browser-core/src/tarn_ext`, `crates/engine/src/tarn_ext_shim.js`.
+
+Missing: `scripting`, `contextMenus`, `commands`, `webNavigation`, `notifications`, `offscreen`,
+`sidePanel` and a background that runs as a worker rather than a page. Each is a new surface and goes
+through `docs/threat-model.md` S18 first, on every client.
+
+- [ ] macOS — all of the above
+- [ ] Windows — all of the above
+- [ ] Linux — all of the above
+- [ ] iOS — all of the above
+- [ ] Android — all of the above
 
 ### A new pane grows from its outer edge with its page held back (2026-11-28)
 

@@ -519,6 +519,7 @@ dependencies = [
  "unicode-normalization",
  "url",
  "uuid",
+ "winapi-util",
  "x509-cert",
  "zip",
 ]

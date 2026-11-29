@@ -10,7 +10,7 @@ const MAX_MESSAGE: usize = 8192;
 pub type Messages = BTreeMap<String, String>;
 
 fn refuse<T>(why: impl std::fmt::Display) -> Result<T, String> {
-    Err(format!("This Tarn extension cannot be installed: {why}."))
+    Err(format!("This extension cannot be installed: {why}."))
 }
 
 /// One `messages.json`, keyed by lowercase name, with named placeholders replaced by their
@@ -77,7 +77,7 @@ fn read(dir: &Path, locale: &str) -> Result<Option<Messages>, String> {
     }
     let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
     let json: Value =
-        serde_json::from_slice(&bytes).map_err(|_| format!("This Tarn extension cannot be installed: _locales/{locale}/messages.json is not JSON."))?;
+        serde_json::from_slice(&bytes).map_err(|_| format!("This extension cannot be installed: _locales/{locale}/messages.json is not JSON."))?;
     parse_messages(&json).map(Some)
 }
 

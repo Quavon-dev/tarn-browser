@@ -488,17 +488,23 @@ pub fn fuzzy_chars(query: &[char], text: &str) -> Option<i64> {
     (qi == query.len()).then(|| score * 100 - len as i64)
 }
 
+/// Whether `query` is long enough to name a command: after a leading `>` anything, else three characters.
+pub fn names_commands(query: &str) -> bool {
+    let query = query.trim();
+    query.starts_with('>') || query.chars().count() >= 3
+}
+
 /// Indices of the `(label, keywords)` commands that `query` names, best first. Plain text must
 /// start words of the label or keywords; after a leading `>` any fuzzy match counts.
 pub fn rank_commands<'a>(query: &str, commands: impl IntoIterator<Item = (&'a str, &'a str)>) -> Vec<usize> {
+    if !names_commands(query) {
+        return Vec::new();
+    }
     let query = query.trim();
     let (forced, query) = match query.strip_prefix('>') {
         Some(rest) => (true, rest.trim().to_lowercase()),
         None => (false, query.to_lowercase()),
     };
-    if !forced && query.chars().count() < 3 {
-        return Vec::new();
-    }
     let mut ranked: Vec<_> = commands
         .into_iter()
         .enumerate()
@@ -527,6 +533,11 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_query_names_commands_from_three_characters_or_a_leading_arrow() {
+        assert!(!names_commands("") && !names_commands(" ab ") && names_commands("abc") && names_commands(">") && names_commands(" >a"));
+    }
 
     fn kind(s: &str) -> Option<Input> {
         classify_input(s, &ENGINES[0], false)

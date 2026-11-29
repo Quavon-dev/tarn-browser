@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use super::*;
 use crate::extensions::Note;
-use crate::extensions::tests::{Fixture, fixture};
+use crate::extensions::tests::{Fixture, fixture, fixture_with};
 use store::Id;
 
 const PAGE: &str = "<!doctype html><html><body><div id=\"marker\">m</div><script src=\"/blocked.js\"></script><script src=\"/ok.js\"></script></body></html>";
@@ -230,7 +230,7 @@ fn a_tarn_extension_runs_isolated_messages_stores_and_blocks_in_a_view() {
     assert!(spin_until(|| status.get() != 0, 20));
     assert_eq!(status.get(), 403, "the scheme handler refuses a view that is not the extension's own page");
 
-    let page = crate::extensions::open_popup(f.profile, "fixture01").expect("the popup opens");
+    let page = crate::extensions::open_page(f.profile, "fixture01", engine::tarn_ext::PageKind::Popup).expect("the popup opens");
     let shown = gtk::Box::new(gtk::Orientation::Vertical, 0);
     ext::show_page(page, &shown);
     assert!(spin_until(|| shown.first_child().is_some(), 20), "the popup opened");
@@ -300,6 +300,66 @@ fn nothing_runs_in_a_private_or_lockdown_view_or_before_a_grant_in_a_view() {
 
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
+fn an_unmodified_extension_connects_a_port_and_fires_an_alarm() {
+    settled(an_unmodified_extension_connects_a_port_and_fires_an_alarm_in_a_view);
+}
+
+fn an_unmodified_extension_connects_a_port_and_fires_an_alarm_in_a_view() {
+    let f = fixture_with("file", |dir| {
+        let manifest_path = dir.join("manifest.json");
+        let mut manifest: JsonValue = serde_json::from_slice(&std::fs::read(&manifest_path).unwrap()).unwrap();
+        manifest.as_object_mut().unwrap().remove("browser_specific_settings");
+        manifest["permissions"] = json!(["storage", "alarms", "declarativeNetRequest"]);
+        std::fs::write(&manifest_path, manifest.to_string()).unwrap();
+        std::fs::write(
+            dir.join("background.js"),
+            "chrome.runtime.onConnect.addListener(p => p.onMessage.addListener(m => { chrome.alarms.create('soon', { delayInMinutes: 0.5 }); p.postMessage({ echo: m.hi }); }));\n\
+             chrome.alarms.onAlarm.addListener(a => chrome.action.setBadgeText({ text: a.name }));",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("content.js"),
+            "const p = chrome.runtime.connect({ name: 'p' });\n\
+             p.onMessage.addListener(m => { document.documentElement.dataset.tarnPort = m.echo; });\n\
+             p.postMessage({ hi: 'port' });\n\
+             chrome.storage.sync.set({ s: 1 }).then(() => chrome.storage.sync.get('s')).then(v => { document.documentElement.dataset.tarnSync = v.s; });",
+        )
+        .unwrap();
+    });
+    bridge();
+    grant(&f, "127.0.0.1", true, true);
+    let state = persistent_view(&f);
+    spin_until(|| false, 3);
+    let web = open(&state, &server().url);
+    let wait = |name: &str, want: &str, secs: u64| {
+        spin_until(
+            || {
+                crate::extensions::tick();
+                forward(&state, &f);
+                data(&web, name) == want
+            },
+            secs,
+        )
+    };
+    assert!(wait("tarnPort", "port", 40), "a port from the content script reaches the background and answers: {}", data(&web, "tarnPort"));
+    assert!(wait("tarnSync", "1", 20), "storage.sync answers the content script: {}", data(&web, "tarnSync"));
+    let badge = || crate::extensions::buttons(f.profile, Some(f.tab)).first().map(|b| b.state.badge_text.clone());
+    assert!(
+        spin_until(
+            || {
+                crate::extensions::tick();
+                forward(&state, &f);
+                badge().as_deref() == Some("soon")
+            },
+            60
+        ),
+        "the alarm fires and wakes the background page: {:?}",
+        badge()
+    );
+}
+
+#[test]
+#[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn a_cross_site_frame_runs_all_frames_scripts_only_with_a_grant_for_its_own_host() {
     settled(a_cross_site_frame_runs_all_frames_scripts_only_with_a_grant_for_its_own_host_in_a_view);
 }
@@ -329,6 +389,52 @@ fn a_cross_site_frame_runs_all_frames_scripts_only_with_a_grant_for_its_own_host
     assert!(spin_until(|| report(&web) != "none", 10));
     spin_until(|| false, 2);
     assert_eq!(report(&web), "|", "a frame host set to Lockdown runs nothing even when granted");
+}
+
+#[test]
+#[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
+fn a_first_load_waits_for_the_installs_rules_at_most_the_limit() {
+    settled(a_first_load_waits_for_the_installs_rules_at_most_the_limit_in_a_view);
+}
+
+fn a_first_load_waits_for_the_installs_rules_at_most_the_limit_in_a_view() {
+    let f = fixture("file");
+    bridge();
+    grant(&f, "127.0.0.1", true, true);
+    let uuid = f.core.disk.profile(f.profile).unwrap().data_store_uuid;
+    let state = persistent_view(&f);
+    let s = server();
+    let first_load = |path: &str, seq: u64| {
+        state.events.borrow_mut().clear();
+        *state.load.borrow_mut() = Some((format!("{}{path}", s.url), seq));
+        super::load(&state, None);
+    };
+    ext::hold_loads(uuid.clone(), ["fixture01".to_owned()].into());
+    spin_until(|| false, 1);
+    first_load("", 1);
+    spin_until(|| false, 2);
+    assert!(!s.hit("/"), "the first load waits while the installs load");
+    crate::extensions::tests::reload_now(&f);
+    assert!(spin_until(|| state.events.borrow().iter().any(|(n, _)| n == "finished"), 30), "it goes ahead once their rules attached");
+    let web = state.web().unwrap();
+    assert_eq!(eval(&web, "return String(window.okRan) + ',' + String(window.blockedRan);", None), "1,undefined", "the rule acts on that first page");
+
+    ext::hold_loads(uuid.clone(), ["fixture01".to_owned()].into());
+    spin_until(|| false, 1);
+    first_load("stopped", 3);
+    assert!(state.ext.waiting_load.borrow().is_some(), "the load waits for the hold");
+    super::stop(&state, &web);
+    assert!(state.ext.waiting_load.borrow().is_none());
+    crate::extensions::tests::reload_now(&f);
+    spin_until(|| false, 2);
+    assert!(!s.hit("/stopped"), "a held load the user stopped does not start when the hold ends");
+
+    ext::hold_loads(uuid, ["fixture01".to_owned()].into());
+    spin_until(|| false, 1);
+    let held = Instant::now();
+    first_load("late", 2);
+    assert!(spin_until(|| s.hit("/late"), 15), "a hold the shell never releases ends at the limit");
+    assert!(held.elapsed() >= browser_core::tarn_ext::load_hold::LIMIT - Duration::from_millis(1500), "it held until the limit: {:?}", held.elapsed());
 }
 
 #[test]
@@ -474,7 +580,8 @@ fn the_runtime_on_the_shell_thread_drives_views_on_the_gtk_thread_in_a_view() {
     let asked = ask(Box::new(move || json!(crate::extensions::tests::asks().contains(&localhost))));
     assert_eq!(asked, json!(true), "the site prompt is raised for the ungranted host");
 
-    let page = ask(Box::new(move || json!(crate::extensions::open_popup(profile, "fixture01")))).as_u64().expect("the popup opens");
+    let page =
+        ask(Box::new(move || json!(crate::extensions::open_page(profile, "fixture01", engine::tarn_ext::PageKind::Popup)))).as_u64().expect("the popup opens");
     let shown = gtk::Box::new(gtk::Orientation::Vertical, 0);
     ext::show_page(page, &shown);
     assert!(spin_until(|| shown.first_child().is_some(), 20), "the popup is made on the GTK thread");

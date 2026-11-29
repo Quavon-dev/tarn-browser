@@ -11,8 +11,8 @@ use objc2::rc::{Retained, Weak};
 use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
 use objc2_app_kit::{
-    NSAutoresizingMaskOptions, NSBackingStoreType, NSBitmapImageFileType, NSBitmapImageRep, NSPasteboard, NSPasteboardTypeString, NSPopoverBehavior, NSWindow,
-    NSWindowDelegate, NSWindowStyleMask,
+    NSAutoresizingMaskOptions, NSBackingStoreType, NSBitmapImageFileType, NSBitmapImageRep, NSPasteboard, NSPasteboardTypeString, NSPopover, NSPopoverBehavior,
+    NSWindow, NSWindowDelegate, NSWindowStyleMask,
 };
 use objc2_foundation::{
     NSArray, NSBundle, NSDate, NSDictionary, NSError, NSNotification, NSNumber, NSObject, NSPoint, NSRect, NSRectEdge, NSSet, NSSize, NSString, NSTimer, NSURL,
@@ -52,6 +52,10 @@ const ONCE_SECONDS: f64 = 3600.0;
 /// How long a "sleep" message waits before replying; the Safari build of Bitwarden loops on it to
 /// check its vault timeout, so an immediate reply would spin.
 const SLEEP_SECONDS: f64 = 5.0;
+/// WebKit takes a context loaded within 5 s of its controller's creation for a launch: it fires
+/// `runtime.onStartup` and never `onInstalled` with reason "install" (`freshlyCreatedTimeout`),
+/// so a context WebKit keeps no state for is loaded once that window has passed.
+const FRESH_CONTROLLER_SECONDS: f64 = 5.25;
 
 /// A Safari web extension bundled with an app the user installed, or one unpacked from a
 /// package into a directory the shell owns.
@@ -136,6 +140,11 @@ impl Extension {
         required.sort();
         optional.sort();
         (required, optional)
+    }
+
+    pub fn has_options(&self) -> bool {
+        // SAFETY: main-thread read of a loaded extension.
+        unsafe { self.web.hasOptionsPage() }
     }
 
     pub fn has_active_tab(&self) -> bool {
@@ -317,6 +326,7 @@ pub(crate) struct Profile {
     _delegate: Retained<ControllerDelegate>,
     contexts: HashMap<String, Retained<WKWebExtensionContext>>,
     pub(crate) seed: String,
+    created: std::time::Instant,
 }
 
 impl Drop for Profile {
@@ -350,7 +360,7 @@ impl Profile {
             let delegate: Retained<ControllerDelegate> = msg_send![ControllerDelegate::alloc(mtm), init];
             controller.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
             let seed = id.map_or_else(|| NSUUID::new().UUIDString().to_string(), |id| id.UUIDString().to_string());
-            Profile { controller, _delegate: delegate, contexts: HashMap::new(), seed }
+            Profile { controller, _delegate: delegate, contexts: HashMap::new(), seed, created: std::time::Instant::now() }
         }
     }
 
@@ -363,8 +373,10 @@ impl Profile {
             // An update loads the new version under the same key, so its storage stays.
             // SAFETY: main-thread read of a loaded context.
             let web = unsafe { context.webExtension() };
-            let stays =
-                enabled.iter().any(|e| e.extension.key == *key && std::ptr::eq(&*e.extension.web, &*web) && e.privileged() == speaks_native(context).is_some());
+            let stays = loaded_key(context).is_some()
+                && enabled
+                    .iter()
+                    .any(|e| e.extension.key == *key && std::ptr::eq(&*e.extension.web, &*web) && e.privileged() == speaks_native(context).is_some());
             if !stays {
                 release(context);
                 // SAFETY: main thread; the context belongs to this controller.
@@ -377,7 +389,10 @@ impl Profile {
             if self.contexts.contains_key(&extension.key) {
                 continue;
             }
-            let id = NSString::from_str(&context_id(&self.seed, &extension.key));
+            let id = context_id(&self.seed, &extension.key);
+            let known = crate::data_store::extension_folders(&self.seed).iter().any(|f| f.join(&id).join("State.plist").exists());
+            let wait = if known { 0.0 } else { FRESH_CONTROLLER_SECONDS - self.created.elapsed().as_secs_f64() };
+            let id = NSString::from_str(&id);
             // SAFETY: main-thread setup of a fresh context before it is loaded.
             unsafe {
                 let context = WKWebExtensionContext::contextForExtension(&extension.web);
@@ -393,10 +408,19 @@ impl Profile {
                     }
                     context.setPermissionStatus_forPermission(WKWebExtensionContextPermissionStatus::GrantedExplicitly, &permission);
                 }
-                if self.controller.loadExtensionContext_error(&context).is_err() {
-                    continue;
+                if wait <= 0.0 {
+                    if !start(&self.controller, &context) {
+                        continue;
+                    }
+                } else {
+                    let (controller, pending) = (self.controller.clone(), context.clone());
+                    let fire = RcBlock::new(move |_: NonNull<NSTimer>| {
+                        if loaded_key(&pending).is_some() && !start(&controller, &pending) {
+                            release(&pending);
+                        }
+                    });
+                    NSTimer::scheduledTimerWithTimeInterval_repeats_block(wait, false, &fire);
                 }
-                context.loadBackgroundContentWithCompletionHandler(&RcBlock::new(|_: *mut NSError| {}));
                 if enabled.privileged() {
                     NATIVE.with_borrow_mut(|native| native.push((context.clone(), extension.path.clone())));
                 }
@@ -470,9 +494,25 @@ impl Profile {
         unsafe { context.performActionForTab(tab.as_deref().map(ProtocolObject::from_ref)) };
     }
 
-    /// Keys of the extensions that loaded into this profile's controller.
+    /// Opens the extension's own options page in a pop-out window, for a click of the user's.
+    pub(crate) fn open_options(&self, extension: &Extension) {
+        let Some(context) = self.contexts.get(&extension.key) else { return };
+        // SAFETY: main-thread read of a loaded context.
+        let Some(url) = (unsafe { context.optionsPageURL() }) else { return };
+        let centred = NSRect::new(NSPoint::new(f64::NAN, f64::NAN), NSSize::new(0.0, 0.0));
+        if let Some((window, tab)) = open_popout(&self.controller, &url, centred, context, true) {
+            // SAFETY: main thread; `POPOUTS` keeps the window and its tab alive until it closes.
+            unsafe {
+                context.didOpenWindow(ProtocolObject::from_ref(&*window));
+                context.didOpenTab(ProtocolObject::from_ref(&*tab));
+            }
+        }
+    }
+
+    /// Keys of the extensions that loaded into this profile's controller; a delayed start that
+    /// failed has released its context.
     pub(crate) fn running(&self) -> Vec<String> {
-        self.contexts.keys().cloned().collect()
+        self.contexts.iter().filter(|(_, context)| loaded_key(context).is_some()).map(|(key, _)| key.clone()).collect()
     }
 
     /// Removes what the extension `key` stored, unloads it and deletes WebKit's folder for its
@@ -763,7 +803,8 @@ define_class!(
             let (main, url) = unsafe { (action.targetFrame().is_none_or(|f| f.isMainFrame()), action.request().URL().and_then(|u| u.absoluteString())) };
             // SAFETY: main-thread read of a loaded context.
             let host = self.ivars().popout.borrow().as_ref().and_then(|p| unsafe { p.context.baseURL() }.host());
-            let allow = !main || url.zip(host).is_some_and(|(url, host)| own_page(&url.to_string(), &host.to_string()));
+            let framed = !main && self.ivars().popout.borrow().as_ref().is_some_and(|p| trusted(&p.context));
+            let allow = framed || url.zip(host).is_some_and(|(url, host)| own_page(&url.to_string(), &host.to_string()));
             handler.call((if allow { WKNavigationActionPolicy::Allow } else { WKNavigationActionPolicy::Cancel },));
         }
     }
@@ -861,7 +902,7 @@ define_class!(
         ) {
             // SAFETY: main-thread reads of a live configuration.
             let (url, frame) = unsafe { (configuration.tabURLs().firstObject(), configuration.frame()) };
-            let Some((window, tab)) = url.and_then(|url| open_popout(controller, &url, frame, context)) else {
+            let Some((window, tab)) = url.and_then(|url| open_popout(controller, &url, frame, context, false)) else {
                 let error = NSError::new(1, &NSString::from_str("TarnExtensionWindow"));
                 done.call((std::ptr::null_mut(), Retained::as_ptr(&error).cast_mut()));
                 return;
@@ -889,7 +930,7 @@ define_class!(
             // SAFETY: main-thread reads of a live configuration.
             let (url, active) = unsafe { (configuration.url(), configuration.shouldBeActive()) };
             let centred = NSRect::new(NSPoint::new(f64::NAN, f64::NAN), NSSize::new(0.0, 0.0));
-            if let Some((window, tab)) = url.as_deref().and_then(|url| open_popout(controller, url, centred, context)) {
+            if let Some((window, tab)) = url.as_deref().and_then(|url| open_popout(controller, url, centred, context, false)) {
                 let opened = ProtocolObject::<dyn WKWebExtensionTab>::from_ref(&*tab);
                 done.call((opened as *const _ as *mut _, std::ptr::null_mut()));
                 // SAFETY: main thread; `POPOUTS` keeps the window and its tab alive until it closes.
@@ -943,7 +984,8 @@ define_class!(
         ) {
             let clicked =
                 CLICKED.with_borrow_mut(Option::take).is_some_and(|(c, at)| std::ptr::eq(&*c, context) && at.elapsed() < std::time::Duration::from_secs(2));
-            let error = (!((clicked || trusted(context)) && present(controller, action))).then(|| NSError::new(1, &NSString::from_str("TarnExtensionPopup")));
+            let error =
+                (!((clicked || trusted(context)) && present(controller, action, context))).then(|| NSError::new(1, &NSString::from_str("TarnExtensionPopup")));
             done.call((error.as_ref().map_or(std::ptr::null_mut(), |e| Retained::as_ptr(e).cast_mut()),));
         }
 
@@ -1064,6 +1106,7 @@ fn open_popout(
     url: &NSURL,
     frame: NSRect,
     context: &WKWebExtensionContext,
+    clicked: bool,
 ) -> Option<(Retained<Window>, Retained<Tab>)> {
     let mtm = MainThreadMarker::new()?;
     // SAFETY: main-thread reads of a loaded context.
@@ -1071,9 +1114,17 @@ fn open_popout(
     let own = url.absoluteString().zip(base.host()).is_some_and(|(url, host)| own_page(&url.to_string(), &host.to_string()));
     let open =
         POPOUTS.with_borrow(|list| list.iter().filter(|w| w.ivars().popout.borrow().as_ref().is_some_and(|p| std::ptr::eq(&*p.context, context))).count());
-    if !own || open >= MAX_POPOUTS || !trusted(context) {
+    if !own || open >= MAX_POPOUTS {
         return None;
     }
+    let app = trusted(context);
+    let may_open = app
+        || is_options(context, url)
+            && (clicked || popup_shown(context) && OPTIONS_OPENED.with(|recent| crate::delegates::within_burst(recent, crate::delegates::POPUP_BURST)));
+    if !may_open {
+        return None;
+    }
+    let frame = if app { frame } else { NSRect::new(NSPoint::new(f64::NAN, f64::NAN), NSSize::new(0.0, 0.0)) };
     let length = |value: f64, fallback: f64| if value.is_finite() && value > 0.0 { value.clamp(POPOUT_MIN_SIDE, POPOUT_MAX_SIDE) } else { fallback };
     let rect = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(length(frame.size.width, POPOUT_SIZE.0), length(frame.size.height, POPOUT_SIZE.1)));
     // SAFETY: main-thread creation and configuration of fresh AppKit and WebKit objects. The panel is
@@ -1111,12 +1162,13 @@ fn open_popout(
 }
 
 /// Shows the popup under the toolbar, at the top right of the active page; false without one on screen.
-fn present(controller: &WKWebExtensionController, action: &WKWebExtensionAction) -> bool {
+fn present(controller: &WKWebExtensionController, action: &WKWebExtensionAction, context: &WKWebExtensionContext) -> bool {
     let Some(view) = active_tab(controller).and_then(|t| t.ivars().view.load()) else { return false };
     // SAFETY: main thread; the anchor view is on screen (checked by `active_tab`), as AppKit requires.
     unsafe {
         let Some(popover) = action.popupPopover() else { return false };
         popover.setBehavior(NSPopoverBehavior::Transient);
+        SHOWN.with_borrow_mut(|shown| *shown = Some((context.retain(), popover.clone())));
         let bounds = view.bounds();
         let flipped = view.isFlipped();
         let x = (bounds.size.width - 40.0).max(0.0);
@@ -1198,10 +1250,13 @@ thread_local! {
     static MARKED: RefCell<std::collections::HashSet<(String, String)>> = RefCell::new(std::collections::HashSet::new());
     /// One prompt per extension and site in a session: (seed, key, host).
     static PROMPTED: RefCell<std::collections::HashSet<(String, String, String)>> = RefCell::new(std::collections::HashSet::new());
+    /// The popup an extension shows now, whose page may open the extension's options page.
+    static SHOWN: RefCell<Option<(Retained<WKWebExtensionContext>, Retained<NSPopover>)>> = const { RefCell::new(None) };
     /// The context of the last toolbar click, honoured for a popup for a moment only.
     static CLICKED: RefCell<Option<(Retained<WKWebExtensionContext>, std::time::Instant)>> = const { RefCell::new(None) };
     static DECISIONS: RefCell<Option<DecisionHandler>> = const { RefCell::new(None) };
     static OPEN_TAB: RefCell<Option<OpenTabHandler>> = const { RefCell::new(None) };
+    static OPTIONS_OPENED: RefCell<std::collections::VecDeque<std::time::Instant>> = const { RefCell::new(std::collections::VecDeque::new()) };
     static TABS_OPENED: RefCell<std::collections::VecDeque<std::time::Instant>> = const { RefCell::new(std::collections::VecDeque::new()) };
 }
 
@@ -1258,6 +1313,17 @@ pub fn on_host_decision(handler: impl Fn(HostDecision) + 'static) {
 /// store, the page and whether its window should come to the front.
 pub fn on_open_tab(handler: impl Fn(String, url::Url, bool) + 'static) {
     OPEN_TAB.with_borrow_mut(|h| *h = Some(Rc::new(handler)));
+}
+
+fn is_options(context: &WKWebExtensionContext, url: &NSURL) -> bool {
+    // SAFETY: main-thread read of a loaded context.
+    unsafe { context.optionsPageURL() }.is_some_and(|o| o.absoluteString() == url.absoluteString())
+}
+
+/// An unpacked extension's popup, which the user opened with a toolbar click, may open the
+/// extension's own options page.
+fn popup_shown(context: &WKWebExtensionContext) -> bool {
+    SHOWN.with_borrow(|shown| shown.as_ref().is_some_and(|(c, popover)| std::ptr::eq(&**c, context) && popover.isShown()))
 }
 
 /// App extensions; unpacked ones get no pop-out windows and no popup they open themselves.
@@ -1365,8 +1431,20 @@ thread_local! {
     static NATIVE: RefCell<Vec<(Retained<WKWebExtensionContext>, std::path::PathBuf)>> = const { RefCell::new(Vec::new()) };
 }
 
+fn start(controller: &WKWebExtensionController, context: &WKWebExtensionContext) -> bool {
+    // SAFETY: main thread; the context was set up for this controller and is not loaded yet.
+    unsafe {
+        if controller.loadExtensionContext_error(context).is_err() {
+            return false;
+        }
+        context.loadBackgroundContentWithCompletionHandler(&RcBlock::new(|_: *mut NSError| {}));
+    }
+    true
+}
+
 fn release(context: &WKWebExtensionContext) {
     LOADED.with_borrow_mut(|loaded| loaded.retain(|l| !std::ptr::eq(&*l.context, context)));
+    SHOWN.with_borrow_mut(|shown| *shown = shown.take().filter(|(c, _)| !std::ptr::eq(&**c, context)));
     close_popouts(context);
     close_ports(context);
     NATIVE.with_borrow_mut(|native| native.retain(|(c, _)| !std::ptr::eq(&**c, context)));

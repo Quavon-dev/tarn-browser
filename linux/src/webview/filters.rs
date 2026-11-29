@@ -254,12 +254,14 @@ pub fn with_filters(level: ShieldLevel, groups: Vec<String>, then: impl FnOnce(R
     }));
 }
 
-pub fn compile_one(identifier: String, source: String, then: impl FnOnce(UserContentFilter) + 'static) {
+/// Compiles one rule list; `then` gets `None` when it failed.
+pub fn compile_one(identifier: String, source: String, then: impl FnOnce(Option<UserContentFilter>) + 'static) {
     glib::MainContext::default().spawn_local(async move {
-        match compile(identifier, source).await {
-            Ok(filter) => then(filter),
-            Err(e) => eprintln!("tarn: content rules did not compile: {e}"),
+        let filter = compile(identifier, source).await;
+        if let Err(e) = &filter {
+            eprintln!("tarn: content rules did not compile: {e}");
         }
+        then(filter.ok());
     });
 }
 

@@ -130,6 +130,10 @@ impl WebView {
         self.view.url()
     }
 
+    pub fn committed_url(&self) -> Option<Url> {
+        self.view.url()
+    }
+
     pub fn find(&self, text: &str, backwards: bool, found: impl Fn(usize, Option<usize>) + 'static) {
         self.view.find(text, backwards, found);
     }

@@ -387,6 +387,9 @@ pub struct InstalledExtension {
     pub asset: String,
     /// The GitHub release tag installed; an update check with the same tag downloads nothing.
     pub release_tag: String,
+    /// Runs on Tarn's extension runtime, decided at install and kept by its updates, so a plain
+    /// package placed there where WebKit could also run it stays with its storage.
+    pub tarn_runtime: bool,
 }
 
 #[cfg(test)]

@@ -571,7 +571,7 @@ thread_local! {
 pub struct ExtensionPage {
     view: Retained<WKWebView>,
     delegate: Retained<PageDelegate>,
-    builtin: crate::data_store::Builtin,
+    builtin: crate::load_gate::LoadGate,
 }
 
 impl ExtensionPage {

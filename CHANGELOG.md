@@ -32,7 +32,25 @@ All notable changes to Tarn are documented in this file. The format is based on
 - Settings › Appearance › Frame: Framed, Thin or Edge to edge, and its thickness. On iPad the
   page now sits in the same 8 pt frame as on the desktop clients by default. Settings ›
   Shortcuts › ⌃Tab: step through tabs as in Chrome, or the recent-tabs switcher.
-
+- Unmodified Chrome Manifest V3 extensions within the subset Tarn supports now install from a
+  .zip or .crx file or GitHub (and from a folder on Windows) on Windows, Linux, iPhone, iPad and
+  Android, with per-site approval and no store, account or update service; on macOS they run in
+  WebKit and Chromium tabs alike, except one added with an earlier version of Tarn, which keeps
+  running in WebKit tabs only until you remove it and add it again (its data does not move); one
+  that needs more than the subset stays in WebKit tabs.
+  Elsewhere, extensions that need `scripting`, `contextMenus`, `commands`, `notifications`, `webNavigation`, `cookies`, `webRequest`, `history`, `bookmarks`,
+  `downloads`, `web_accessible_resources`, a page-world content script, a custom content security
+  policy or a side panel are refused when you add them, with the offending key named.
+- On macOS an unmodified Chrome Manifest V3 extension that needs more than that subset runs in
+  WebKit tabs with the common `chrome.*` APIs (messages, storage, tabs, ports, alarms,
+  `declarativeNetRequest`, popups, `runtime.onInstalled`), still asking per site; an update keeps an extension on the
+  engine it was installed on, so its data stays. Settings › Extensions has an Options button for
+  each (also in the command bar, with Install Extension…), and Choose File… takes an extension
+  folder (on Windows, Choose Folder…) as well as a .zip or .crx file; a folder holding a link or a
+  hard-linked file is refused. In a Chromium tab the toolbar
+  says such an extension runs in WebKit tabs.
+- The command bar on iPad and Android tablets lists Install Extension… and Extension Options, as
+  on Linux.
 - A space can take a colour of its own: the space card's Custom swatch takes a hex value such as `#3a7bd5` on macOS and Windows; every client shows it.
 - The toolbar can sit in the sidebar, and does by default: Back, Forward, Reload and the address
   field move above the tabs, and the page gets the window's full height. Under the tiles, Chats
@@ -60,6 +78,21 @@ All notable changes to Tarn are documented in this file. The format is based on
   temporary tab off screen waits before it sleeps, and Settings › Search can turn suggestions off,
   as on the desktop. Phones and tablets now sleep background tabs after 30 minutes by default;
   they did not sleep them on a timer before.
+- Tarn extensions gain `storage.sync` (kept on this device, never uploaded), `storage.session`
+  and `storage.managed`, `runtime.onInstalled`, `runtime.onStartup` and `runtime.getPlatformInfo`,
+  long-lived connections through `runtime.connect`, `runtime.onConnect` and `tabs.connect`, tab
+  reading with `tabs.get`, `tabs.getCurrent` and the `tabs.onCreated`, `onUpdated`, `onActivated`
+  and `onRemoved` events, tab changes with `tabs.update`, `tabs.remove` and `tabs.reload` (only on
+  tabs the extension may see), `alarms` (at most 64, none sooner than 30 seconds, kept while Tarn
+  runs, until the extension is updated or turned off; the new `alarms` permission is listed when installing), an options page
+  (`options_ui` or `options_page`, an Options button in Settings › Extensions and
+  `runtime.openOptionsPage`) and `action.setPopup`, `action.setIcon` (checked, not drawn),
+  `action.getTitle`, `action.getBadgeText`, `action.getBadgeBackgroundColor`, `action.getPopup`,
+  `action.setBadgeTextColor`, `action.enable`, `action.disable` and `action.isEnabled` (reported,
+  the button stays clickable), `storage.local.onChanged` and the other areas' `onChanged`,
+  `i18n.getAcceptLanguages` and `runtime.setUninstallURL` (accepted; Tarn never opens that
+  address), on macOS, Windows,
+  Linux, iOS and Android.
 - Nightly builds for iPhone, iPad and Android go to TestFlight external testing (the `Nightly`
   group) and to Google Play's open testing track after each night's build.
 
@@ -112,6 +145,11 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- On macOS, Windows, Linux, iPhone and iPad the network rules of an extension on Tarn's runtime also
+  apply to the first pages a profile opens after Tarn starts: those pages wait for the rules, at
+  most five seconds, instead of loading without them.
+- On iPhone, iPad and Android, Settings › Extensions no longer lets you manage or install
+  extensions in a profile at Lockdown, as on macOS and Linux; its notice says why.
 - Tarn no longer quits on start on macOS and Windows when a sidebar tab group was left closed.
 - On macOS the toolbar's buttons line up with the window's traffic lights, and in full screen the toolbar and sidebar no longer keep an empty gap where the hidden traffic lights would be.
 - The space card's colour picker shows which colour is chosen again; "no colour" no longer turns into a dark disc that hides its check.

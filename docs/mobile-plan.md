@@ -408,7 +408,7 @@ decisions come from `browser_core::tarn_ext`.
   (shared with Linux): install from a file (the system document picker), a GitHub repository or the official
   catalog (shown only in builds with a catalog key), the consent sheet from `manifest.consent()` with the
   source's trust label, on/off per profile, "every site it lists" for App and Official installs, forget site
-  answers, check for update, remove. Only Tarn extensions install here; a classic package is refused by name.
+  answers, check for update, remove. A Chrome Manifest V3 package within the supported subset installs here, with or without the `tarn` key; one outside it is refused by the key it uses.
   Install folders are found from the extensions folder, not the stored absolute path, because iOS moves the
   app's data container on every update. "Forget Site Answers" drops the stored answers and this session's
   (Allow Once and Deny), so it asks again on every site at once. Nothing runs in a private space, a burner tab
@@ -445,7 +445,7 @@ badge in the menu, the popup reading storage, a new prompt after relaunch for a 
 in the private space for a site allowed with Always Allow in the profile. Evidence:
 `mobile/ios/evidence/extensions/`. Unit tests: `app/src/extensions/tests.rs` (grants, prompt, storage,
 messaging, background start and idle stop, popup and badge, private space, changed files),
-`crates/browser-core/src/extensions/install.rs` (install, consent, classic refusal, a tree changed before consent) and
+`crates/browser-core/src/extensions/install.rs` (install, consent, an unsupported package refused, a tree changed before consent) and
 `ios/src/ext_scripts.rs` (guards).
 
 Checked again on the same simulator with a fresh install and the local test servers used for Android (HTTPS

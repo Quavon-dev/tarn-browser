@@ -3,11 +3,13 @@
 //! and a frame's question to the gate travels as the `extensionFrame` event and comes back here.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
 
 use block2::RcBlock;
+use browser_core::tarn_ext::load_hold::{self, LoadHolds};
 use engine::tarn_ext::{FrameNav, Resources, World, WorldScripts};
+use objc2::MainThreadMarker;
 use objc2_foundation::NSOperationQueue;
 use serde_json::Value;
 use url::Url;
@@ -24,6 +26,7 @@ thread_local! {
     static RULES: RefCell<HashMap<String, Vec<(String, String)>>> = RefCell::new(HashMap::new());
     static SERVED: RefCell<HashMap<String, Resources>> = RefCell::new(HashMap::new());
     static VIEWS: RefCell<Vec<Weak<Inner>>> = const { RefCell::new(Vec::new()) };
+    static HOLDS: RefCell<LoadHolds<String>> = RefCell::default();
 }
 
 fn on_main(work: impl FnOnce() + Send + 'static) {
@@ -54,9 +57,77 @@ pub fn set_scripts(store_id: &str, worlds: Vec<Rc<WorldScripts>>) {
 pub fn set_rule_lists(store_id: &str, lists: Vec<(String, String)>) {
     let store = store_id.to_owned();
     on_main(move || {
+        if let Some(mtm) = MainThreadMarker::new() {
+            crate::ext_view::compile(&store, &lists, mtm);
+        }
         RULES.with(|r| r.borrow_mut().insert(store.clone(), lists));
         refresh(&store);
     });
+}
+
+/// The loads of the views of `store_id` wait for `installs` and their rule lists, at most
+/// `load_hold::LIMIT` from now.
+pub fn hold_loads(store_id: &str, installs: HashSet<String>) {
+    let store = store_id.to_owned();
+    on_main(move || {
+        let Some(hold) = HOLDS.with(|h| h.borrow_mut().open(store.clone(), installs)) else { return };
+        std::thread::spawn(move || {
+            std::thread::sleep(load_hold::LIMIT);
+            on_main(move || {
+                if HOLDS.with(|h| h.borrow_mut().expire(&store, hold)) {
+                    resume(&store);
+                }
+            });
+        });
+    });
+}
+
+/// The shell loaded the installs of `store_id` and handed over their rules.
+pub fn release_loads(store_id: &str) {
+    let store = store_id.to_owned();
+    on_main(move || {
+        HOLDS.with(|h| h.borrow_mut().loaded(&store, |_| true));
+        settle(&store);
+    });
+}
+
+pub(crate) fn loads_held(store_id: &str) -> bool {
+    HOLDS.with(|h| h.borrow().held(&store_id.to_owned()))
+}
+
+pub(crate) fn compiling(store_id: &str) -> Option<u64> {
+    HOLDS.with(|h| h.borrow_mut().compiling(&store_id.to_owned()))
+}
+
+pub(crate) fn compiled(store_id: &str, token: Option<u64>) {
+    HOLDS.with(|h| h.borrow_mut().compiled(&store_id.to_owned(), token));
+    settle(store_id);
+}
+
+fn settle(store_id: &str) {
+    if HOLDS.with(|h| h.borrow_mut().ready(&store_id.to_owned(), |_| true)) {
+        resume(store_id);
+    }
+}
+
+/// The views of `store_id` attach the lists compiled meanwhile and load what waited.
+fn resume(store_id: &str) {
+    for inner in views_of(store_id) {
+        inner.reapply_rules();
+        inner.schedule();
+    }
+}
+
+/// The views of `store_id` attach the lists compiled since they last asked.
+pub(crate) fn lists_compiled(store_id: &str) {
+    for inner in views_of(store_id) {
+        inner.reapply_rules();
+    }
+}
+
+fn views_of(store_id: &str) -> Vec<Rc<Inner>> {
+    let views: Vec<Rc<Inner>> = VIEWS.with(|v| v.borrow().iter().filter_map(Weak::upgrade).collect());
+    views.into_iter().filter(|i| i.profile() == store_id).collect()
 }
 
 pub fn serve(store_id: &str, resources: Resources) {
@@ -120,8 +191,7 @@ pub(crate) fn register(inner: &Rc<Inner>) {
 }
 
 fn refresh(store_id: &str) {
-    let views: Vec<Rc<Inner>> = VIEWS.with(|v| v.borrow().iter().filter_map(Weak::upgrade).collect());
-    for inner in views.into_iter().filter(|i| i.profile() == store_id) {
+    for inner in views_of(store_id) {
         inner.apply_extensions();
     }
 }

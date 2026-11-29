@@ -6,6 +6,7 @@ use std::time::Instant;
 
 use browser_core::extensions::install::access_title;
 use browser_core::tabs::TabKey;
+use browser_core::tarn_ext::runtime::Reason;
 use engine::tarn_ext::PageKind;
 use nsh_base::button;
 use nsh_core::prelude::*;
@@ -48,7 +49,9 @@ impl Host for Exts {
     }
     fn profile(self) -> Option<(Id, String)> {
         self.0.read(|s| {
-            let id = s.extension_profile()?;
+            let (private, id) = s.model.profile()?;
+            let level = s.core.disk.profile(id).ok()?.shield_level;
+            browser_core::extensions::may_use(private, s.model.burner_shown(), level).then_some(())?;
             Some((id, s.core.profiles.borrow().get(&(false, id))?.own_store.clone()))
         })
     }
@@ -64,9 +67,15 @@ impl Host for Exts {
     fn ui_locales(self) -> Vec<String> {
         vec![locale().to_string()]
     }
-    fn changed(self) {
+    fn installed(self, profile: Id, install_id: &str, update: bool) {
         self.0.act(|s| {
-            if let Some(profile) = s.extension_profile() {
+            s.ext.rt.expect(profile, install_id, if update { Reason::Update } else { Reason::Install });
+            Vec::new()
+        });
+    }
+    fn changed(self, profile: Option<Id>) {
+        self.0.act(|s| {
+            if let Some(profile) = profile {
                 s.load_extensions(profile);
             }
             Vec::new()
@@ -79,6 +88,15 @@ impl Host for Exts {
             Vec::new()
         });
         result
+    }
+    fn has_options(self, profile: Id, install_id: &str) -> bool {
+        self.0.read(|s| s.ext.rt.has_options(profile, install_id))
+    }
+    fn open_options(self, profile: Id, install_id: &str) {
+        self.0.act(|s| s.open_options(profile, install_id, Instant::now()));
+        if self.0.read(|s| s.popup().is_some()) {
+            self.0.show(Screen::ExtensionPopup);
+        }
     }
     fn notice(self) -> Option<String> {
         (!ext::worlds_supported()).then(|| NO_WORLDS.to_owned())
@@ -105,6 +123,22 @@ pub(super) fn store_link(ui: Ui, key: TabKey, id: &str) {
             s.notice = Some(why);
             Vec::new()
         }),
+    }
+}
+
+pub(super) fn command_rows(ui: Ui) -> Vec<(String, Option<(Id, String)>)> {
+    tarn_nsh_shared::extensions::command_rows(Exts(ui))
+}
+
+/// Runs a command bar extension row: an install's options page, or the package picker beside
+/// the Extensions pane for `None`.
+pub(super) fn run_row(ui: Ui, row: Option<(Id, String)>) {
+    match row {
+        Some((profile, install)) => Exts(ui).open_options(profile, &install),
+        None => {
+            ui.show(Screen::Extensions);
+            tarn_nsh_shared::extensions::choose_file(Exts(ui));
+        }
     }
 }
 
@@ -150,7 +184,14 @@ fn page_view(ui: Ui, page: PageView, hidden: bool) -> impl IntoElement {
     native("tarn.extpage")
         .element_ref(&handle)
         .prop("profile", json!(page.store_id))
-        .prop("kind", json!(if page.kind == PageKind::Background { "background" } else { "popup" }))
+        .prop(
+            "kind",
+            json!(match page.kind {
+                PageKind::Background => "background",
+                PageKind::Popup => "popup",
+                PageKind::Options => "options",
+            }),
+        )
         .prop("world", json!(page.world))
         .prop("bootstrap", json!(page.bootstrap))
         .prop("level", json!(page.level))

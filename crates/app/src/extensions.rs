@@ -25,6 +25,7 @@ pub use browser_core::extensions::Install;
 use browser_core::extensions::install::{self, CATALOG_SEEN_SETTING, Slot, StoreCatalog, StoreContext};
 pub use browser_core::extensions::install::{StoreToken, UNREVIEWED};
 use browser_core::extensions::{Step, Unpacked, badge, every_site, fetch_and_unpack, grew, may_use_all_sites, png_icon};
+use browser_core::tarn_ext::runtime::Reason;
 
 pub use browser_core::theme_fetch::DOWNLOADS_SETTING;
 const NOTICE_SETTING: &str = "extension_all_sites_notice";
@@ -71,6 +72,8 @@ pub struct Consent {
     pub optional_apis: Vec<String>,
     pub hosts: Vec<String>,
     pub optional_hosts: Vec<String>,
+    /// Sites a Tarn package lists as optional, which Tarn never grants.
+    pub ungranted: Vec<String>,
     pub active_tab: bool,
     pub unreviewed: bool,
     /// For an update: what changed since the confirmed version.
@@ -108,7 +111,22 @@ impl Candidate {
     fn host_patterns(&self) -> (Vec<String>, Vec<String>) {
         match self {
             Candidate::Classic(e) => e.host_patterns(),
-            Candidate::Tarn(p) => (p.manifest.consent().1, Vec::new()),
+            Candidate::Tarn(p) => (p.manifest.consent().1, p.manifest.optional_hosts.clone()),
+        }
+    }
+
+    /// The patterns an update keeps site answers for: a Tarn package's optional sites are never granted, so none are kept.
+    fn carried_patterns(&self) -> (Vec<String>, Vec<String>) {
+        let (hosts, optional) = self.host_patterns();
+        (hosts, if matches!(self, Candidate::Tarn(_)) { Vec::new() } else { optional })
+    }
+
+    /// What the row records as confirmed: a Tarn package's optional sites are never granted, so
+    /// they are not part of it.
+    fn confirmed_lines(&self) -> String {
+        match self {
+            Candidate::Classic(e) => confirmed(e),
+            Candidate::Tarn(p) => permission_lines((p.manifest.consent().0, Vec::new()), (p.manifest.consent().1, Vec::new())),
         }
     }
 
@@ -161,6 +179,7 @@ pub struct Row {
     pub permissions: String,
     pub enabled: bool,
     pub all_sites: Option<bool>,
+    pub options: bool,
 }
 
 pub struct CatalogRow {
@@ -185,13 +204,13 @@ impl Extensions {
         let ((apis, optional_apis), (hosts, optional_hosts)) = (p.extension.api_permissions(), p.extension.host_patterns());
         let mut changes = Vec::new();
         if let Some(prev) = &p.slot.previous {
-            let before: HashSet<&str> = prev.permissions.lines().collect();
+            let before: HashSet<&str> = prev.permissions.lines().map(same_permission).collect();
             changes.extend(
                 apis.iter()
                     .chain(&optional_apis)
                     .chain(&hosts)
                     .chain(&optional_hosts)
-                    .filter(|x| !before.contains(x.as_str()))
+                    .filter(|x| !before.contains(same_permission(x)))
                     .map(|x| format!("New: {}", shown(x))),
             );
             changes.extend(ext_sources::provenance(
@@ -203,6 +222,8 @@ impl Extensions {
                 changes.push("Its \"Allow on every site\" switch turns off, since it asks for more sites.".to_owned());
             }
         }
+        let tarn = matches!(p.extension, Candidate::Tarn(_));
+        let (optional_hosts, ungranted) = if tarn { (Vec::new(), optional_hosts) } else { (optional_hosts, Vec::new()) };
         Some(Consent {
             name: shown(&p.extension.name()),
             version: shown(&p.extension.version()),
@@ -213,6 +234,7 @@ impl Extensions {
             optional_apis,
             hosts,
             optional_hosts,
+            ungranted,
             changes,
         })
     }
@@ -365,7 +387,7 @@ fn checked(profile_id: Id, row: InstalledExtension, hash: Option<String>, cx: &m
                 core.extensions.borrow_mut().verified.insert(row.path.clone());
                 return refresh(profile_id, cx);
             }
-            if browser_core::tarn_ext::is_tarn_dir(Path::new(&row.path)) {
+            if browser_core::tarn_ext::uses_tarn_runtime(Path::new(&row.path), cfg!(target_os = "macos"), row.tarn_runtime) {
                 return crate::tarn_ext::load(profile_id, row, cx);
             }
             let path = row.path.clone();
@@ -491,7 +513,8 @@ fn release_install(core: &crate::shared::AppCore, generation: u64, leftover: Opt
 
 impl Browser {
     pub fn extensions_allowed(&self) -> bool {
-        self.model.current_space().is_some_and(|s| !s.private) && self.current_profile().is_some_and(|p| p.shield_level != ShieldLevel::Lockdown)
+        let private = self.model.current_space().is_none_or(|s| s.private);
+        self.current_profile().is_some_and(|p| browser_core::extensions::may_use(private, false, p.shield_level))
     }
 
     pub fn extension_downloads(&self) -> bool {
@@ -511,6 +534,7 @@ impl Browser {
         let Some(id) = self.current_profile_id() else { return Vec::new() };
         let rows = self.core.disk.extensions(id).unwrap_or_default();
         let ext = self.core.extensions.borrow();
+        let running = ext.running.get(&(false, id)).cloned().unwrap_or_default();
         let tarn = self.core.tarn.borrow();
         let mut out: Vec<Row> = rows
             .iter()
@@ -529,6 +553,8 @@ impl Browser {
                     permissions: shown(&r.permissions.lines().collect::<Vec<_>>().join(", ")),
                     enabled: r.enabled,
                     all_sites: (may_use_all_sites(&r.source) && !self.pref(Pref::ExtensionsEverySite)).then_some(r.all_sites),
+                    options: tarn.has_options(id, &r.install_id)
+                        || (r.source != "appex" && loaded.is_some_and(|e| e.has_options() && running.contains(&e.key))),
                 }
             })
             .collect();
@@ -541,6 +567,7 @@ impl Browser {
                 permissions: shown(&app.permissions().join(", ")),
                 enabled: false,
                 all_sites: None,
+                options: false,
             });
         }
         out
@@ -611,8 +638,9 @@ impl Browser {
     /// Forgets the install's site answers, stored and of this session: it asks again on every site.
     pub fn forget_extension_answers(&mut self, install_id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(row) = self.row_of(install_id) else { return };
+        let tarn = row.source != "appex" && browser_core::tarn_ext::uses_tarn_runtime(Path::new(&row.path), cfg!(target_os = "macos"), row.tarn_runtime);
         match crate::tarn_ext::forget_answers(&self.core, row.profile_id, install_id) {
-            Ok(()) if row.source != "appex" && browser_core::tarn_ext::is_tarn_dir(Path::new(&row.path)) => {}
+            Ok(()) if tarn => {}
             Ok(()) => self.after_extension_change(row.profile_id, window, cx),
             Err(e) => eprintln!("tarn: the site answers of extension {install_id} were not forgotten: {e}"),
         }
@@ -630,7 +658,7 @@ impl Browser {
     pub fn remove_extension(&mut self, install_id: &str, cx: &mut Context<Self>) {
         let Some(row) = self.row_of(install_id) else { return };
         let key = if row.source == "appex" { row.path.clone() } else { row.install_id.clone() };
-        let tarn = row.source != "appex" && browser_core::tarn_ext::is_tarn_dir(Path::new(&row.path));
+        let tarn = row.source != "appex" && browser_core::tarn_ext::uses_tarn_runtime(Path::new(&row.path), cfg!(target_os = "macos"), row.tarn_runtime);
         let core = self.core.clone();
         let async_cx = cx.to_async();
         let done = move || {
@@ -752,29 +780,33 @@ impl Browser {
                 return;
             }
         };
+        let dir = unpacked.dir.clone();
+        let (core, leftover) = (self.core.clone(), slot.new_install.clone().unwrap_or_else(|| dir.clone()));
+        let seed = self.core.disk.profile(slot.profile_id).map(|p| p.data_store_uuid).unwrap_or_default();
+        let (id, locales, previous) = (slot.install_id.clone(), crate::tarn_ext::ui_locales(), slot.previous.clone());
+        let work = cx
+            .background_executor()
+            .spawn(async move { browser_core::tarn_ext::place(&dir, previous.as_ref(), cfg!(target_os = "macos"), &id, &seed, &locales) });
+        cx.spawn(async move |this, cx| {
+            let consent = match work.await.transpose() {
+                None => this.update(cx, |b, cx| b.load_classic(slot, generation, unpacked, cx)),
+                Some(loaded) => {
+                    let loaded = loaded.map(|p| Candidate::Tarn(Box::new(p)));
+                    this.update(cx, |b, cx| b.loaded_for_consent(slot, generation, unpacked, loaded, cx))
+                }
+            };
+            if consent.is_err() {
+                release_install(&core, generation, Some(leftover), cx);
+            }
+        })
+        .detach();
+    }
+
+    fn load_classic(&mut self, slot: Slot, generation: u64, unpacked: Unpacked, cx: &mut Context<Self>) {
         let this = cx.entity().downgrade();
         let mut async_cx = cx.to_async();
         let dir = unpacked.dir.clone();
         let (core, leftover) = (self.core.clone(), slot.new_install.clone().unwrap_or_else(|| dir.clone()));
-        if browser_core::tarn_ext::is_tarn_dir(&dir) {
-            let seed = self.core.disk.profile(slot.profile_id).map(|p| p.data_store_uuid).unwrap_or_default();
-            let (id, locales) = (slot.install_id.clone(), crate::tarn_ext::ui_locales());
-            let work = cx.background_executor().spawn(async move {
-                browser_core::tarn_ext::load(&dir, None, &id, &seed, &locales).map(Box::new).map_err(|e| match e {
-                    browser_core::tarn_ext::LoadError::Refused(why) => why,
-                    browser_core::tarn_ext::LoadError::Changed => "The extension changed while it was read.".to_owned(),
-                })
-            });
-            cx.spawn(async move |this, cx| {
-                let loaded = work.await.map(Candidate::Tarn);
-                let consent = this.update(cx, |b, cx| b.loaded_for_consent(slot, generation, unpacked, loaded, cx));
-                if consent.is_err() {
-                    release_install(&core, generation, Some(leftover), cx);
-                }
-            })
-            .detach();
-            return;
-        }
         Extension::unpacked(&dir, &slot.install_id.clone(), move |loaded| {
             let loaded = loaded.map(Candidate::Classic);
             let consent = this.update(&mut async_cx, |b, cx| b.loaded_for_consent(slot, generation, unpacked, loaded, cx));
@@ -810,8 +842,8 @@ impl Browser {
             discard(Some(why), self, cx);
             return cx.notify();
         }
-        let permissions = permission_lines(extension.api_permissions(), extension.host_patterns());
-        let row = u.row(slot.profile_id, &slot.install_id, extension.name(), extension.version(), permissions);
+        let permissions = extension.confirmed_lines();
+        let row = u.row(slot.profile_id, &slot.install_id, extension.name(), extension.version(), permissions, matches!(extension, Candidate::Tarn(_)));
         let mut ext = self.core.extensions.borrow_mut();
         ext.busy = None;
         let confirmed = ext.store_confirmed.take().is_some_and(|(g, id)| g == generation && install::store_confirmed(&id, &row.source));
@@ -855,7 +887,7 @@ impl Browser {
         let hosts_before = self.core.disk.extension_hosts(profile_id, &p.row.install_id).unwrap_or_default();
         let row = match &p.slot.previous {
             Some(prev) => {
-                let (hosts, optional) = p.extension.host_patterns();
+                let (hosts, optional) = p.extension.carried_patterns();
                 install::carry_over(&self.core.disk, p.row.clone(), prev, &hosts, &optional)
             }
             None => p.row.clone(),
@@ -875,7 +907,8 @@ impl Browser {
             }
             Candidate::Tarn(package) => {
                 if row.enabled {
-                    crate::tarn_ext::add(&self.core, row.clone(), *package);
+                    let reason = if p.slot.previous.is_some() { Reason::Update } else { Reason::Install };
+                    crate::tarn_ext::add(&self.core, row.clone(), *package, reason, cx);
                 }
                 self.core.extensions.borrow_mut().verified.insert(row.path.clone());
                 true
@@ -1098,6 +1131,60 @@ impl Browser {
         cx.notify();
     }
 
+    /// Asks for an extension package and installs it: a folder, .zip or .crx file where the dialog
+    /// mixes them, only folders with `folders_only`.
+    pub fn choose_extension_package(&mut self, folders_only: bool, cx: &mut Context<Self>) {
+        let directories = folders_only || cx.can_select_mixed_files_and_dirs();
+        let paths = cx.prompt_for_paths(gpui::PathPromptOptions { files: !folders_only, directories, multiple: false, prompt: None });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else { return };
+            let Some(path) = paths.into_iter().next() else { return };
+            this.update(cx, |b, cx| {
+                if path.is_dir() || path.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip") || e.eq_ignore_ascii_case("crx")) {
+                    b.install_extension(Install::File(path), None, cx);
+                } else {
+                    b.core.extensions.borrow_mut().notices.push("Choose a folder, or a .zip or .crx extension file.".to_owned());
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Palette rows: install an extension, and the options page of each extension that has one.
+    pub(crate) fn extension_commands(&self, query: &str) -> Vec<(String, Box<dyn gpui::Action>)> {
+        if !browser_core::command::names_commands(query) || !self.extensions_allowed() {
+            return Vec::new();
+        }
+        let mut rows: Vec<(String, Box<dyn gpui::Action>)> = vec![("Install Extension\u{2026}".to_owned(), Box::new(crate::menubar::InstallExtension))];
+        for row in self.extension_rows().into_iter().filter(|r| r.options) {
+            if let Some(install_id) = row.install_id {
+                rows.push((format!("Extension Options: {}", ui::text::bounded_title(&row.name)), Box::new(crate::menubar::ExtensionOptions { install_id })));
+            }
+        }
+        browser_core::command::rank_commands(query, rows.iter().map(|(label, _)| (label.as_str(), "extension add-on install options settings")))
+            .into_iter()
+            .map(|ix| (rows[ix].0.clone(), rows[ix].1.boxed_clone()))
+            .collect()
+    }
+
+    /// The Options control in Settings: the options page of a Tarn install or of a WebKit one.
+    pub fn open_extension_options(&mut self, install_id: String) {
+        let Some(profile) = self.current_profile_id().filter(|_| self.extensions_allowed()) else { return };
+        if self.core.tarn.borrow().has_options(profile, &install_id) {
+            return self.tarn_options(install_id);
+        }
+        let Some(row) = self.core.disk.extensions(profile).ok().and_then(|rows| rows.into_iter().find(|r| r.install_id == install_id && r.source != "appex"))
+        else {
+            return;
+        };
+        let ext = self.core.extensions.borrow();
+        if let (Some(extension), Some(rt)) = (ext.unpacked.get(&row.path), self.core.profiles.borrow().get(&(false, profile))) {
+            rt.data.open_extension_options(extension);
+        }
+    }
+
     fn open_extension(&mut self, key: &str) {
         let Some(space) = self.model.current_space() else { return };
         let ext = self.core.extensions.borrow();
@@ -1131,11 +1218,18 @@ pub fn buttons(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
         })
         .collect();
     drop(extensions);
+    let in_chromium = b.model.active.and_then(|k| b.views.get(&k)).is_some_and(|v| v.is_chromium());
     let tarn = crate::tarn_ext::buttons(b, cx);
     div().flex().items_center().gap(px(2.)).children(tarn).children(shown_buttons.into_iter().map(|(ix, key, name, icon)| {
         let denied = engine::extensions::denied_request(&seed, &key);
         let seed = seed.clone();
-        let name = if denied { format!("{name} \u{2014} a request was denied") } else { name };
+        let name = if in_chromium {
+            format!("{name} \u{2014} runs in WebKit tabs")
+        } else if denied {
+            format!("{name} \u{2014} a request was denied")
+        } else {
+            name
+        };
         let button = match icon {
             Some(icon) => div()
                 .id(("extension", ix))
@@ -1163,12 +1257,19 @@ pub fn buttons(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
                 }
             }))
             .on_click(cx.listener(move |b, _, _, cx| {
+                if in_chromium {
+                    return;
+                }
                 b.extension_clicked = Some(ix);
                 engine::extensions::clear_denied_request(&seed, &key);
                 b.open_extension(&key);
                 cx.notify();
             }))
     }))
+}
+
+fn same_permission(permission: &str) -> &str {
+    if permission == "declarativeNetRequestWithHostAccess" { "declarativeNetRequest" } else { permission }
 }
 
 #[cfg(test)]
@@ -1183,13 +1284,39 @@ mod tests {
             "browser_specific_settings": {"tarn": {"runtime": 1}},
             "permissions": ["storage", "activeTab"],
             "host_permissions": ["*://*.example.com/*"],
+            "optional_permissions": ["alarms"], "optional_host_permissions": ["https://*/*"],
         });
         std::fs::write(dir.path().join("manifest.json"), manifest.to_string()).unwrap();
-        assert!(browser_core::tarn_ext::is_tarn_dir(dir.path()));
+        assert!(browser_core::tarn_ext::uses_tarn_runtime(dir.path(), true, false));
         let candidate = Candidate::Tarn(Box::new(browser_core::tarn_ext::load(dir.path(), None, "aa", "SEED", &[]).unwrap()));
         assert_eq!((candidate.name(), candidate.version(), candidate.has_active_tab()), ("Helper".to_owned(), "1.2".to_owned(), true));
-        assert_eq!(candidate.api_permissions(), (vec!["storage".to_owned(), "activeTab".to_owned()], Vec::new()));
-        assert_eq!(permission_lines(candidate.api_permissions(), candidate.host_patterns()), "storage\nactiveTab\n*://*.example.com/*");
+        assert_eq!(candidate.api_permissions(), (vec!["storage".to_owned(), "activeTab".to_owned(), "alarms".to_owned()], Vec::new()));
+        assert_eq!(candidate.host_patterns().1, ["https://*/*"], "listed, so the consent can say it is never granted");
+        assert_eq!(candidate.confirmed_lines(), "storage\nactiveTab\nalarms\n*://*.example.com/*", "an optional site is not recorded as confirmed");
+    }
+
+    #[test]
+    fn an_update_keeps_no_answer_for_a_site_that_became_optional() {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest = serde_json::json!({
+            "manifest_version": 3, "name": "Helper", "version": "2", "browser_specific_settings": {"tarn": {"runtime": 1}},
+            "optional_host_permissions": ["https://b.test/*"],
+        });
+        std::fs::write(dir.path().join("manifest.json"), manifest.to_string()).unwrap();
+        let candidate = Candidate::Tarn(Box::new(browser_core::tarn_ext::load(dir.path(), None, "aa", "SEED", &[]).unwrap()));
+        let store = store::Store::open_in_memory().unwrap();
+        let profile = store.create_profile("P", "SEED", false).unwrap().id;
+        let row = store::InstalledExtension { profile_id: profile, install_id: "aa".into(), ..Default::default() };
+        store.set_extension_host(profile, "aa", "b.test", true).unwrap();
+        let (hosts, optional) = candidate.carried_patterns();
+        install::carry_over(&store, row.clone(), &row, &hosts, &optional);
+        assert!(store.extension_hosts(profile, "aa").unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_two_network_rule_permissions_count_as_one_when_comparing_an_update() {
+        assert_eq!(same_permission("declarativeNetRequestWithHostAccess"), same_permission("declarativeNetRequest"));
+        assert_eq!(same_permission("storage"), "storage");
     }
 
     #[test]

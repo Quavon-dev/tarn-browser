@@ -101,6 +101,7 @@ pub type Gate = Rc<dyn Fn(&World, &FrameNav) -> Vec<usize>>;
 pub enum PageKind {
     Background,
     Popup,
+    Options,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -141,7 +142,7 @@ pub fn page_loads(url: &Url, origin: &str, main_frame: bool) -> bool {
     (url.scheme() == SCHEME && url.host_str() == Some(origin)) || (!main_frame && url.scheme() == "about")
 }
 
-/// Whether a link or `tabs.create` of an extension opens as a tab: a web page `nav_policy` allows,
+/// Whether a link, `tabs.create` or `tabs.update` of an extension opens as a tab: a web page `nav_policy` allows,
 /// never a private-network address (S10).
 pub fn opens_as_tab(url: &Url) -> bool {
     matches!(url.scheme(), "http" | "https")

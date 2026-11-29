@@ -812,6 +812,7 @@ impl Browser {
             Some(view) => view.load_link(url, None),
             None => {
                 self.store(key.private).update_tab_page(key.id, url.as_str(), "").ok();
+                self.store(key.private).set_interaction_state(key.id, None).ok();
                 self.link_loads.insert(key, None);
                 self.reload_space();
                 self.activate(key, window, cx);

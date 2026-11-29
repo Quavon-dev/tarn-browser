@@ -37,6 +37,10 @@ impl Extension {
         (Vec::new(), Vec::new())
     }
 
+    pub fn has_options(&self) -> bool {
+        false
+    }
+
     pub fn has_active_tab(&self) -> bool {
         false
     }

@@ -16,6 +16,9 @@ impl Browser {
                 if !on {
                     self.find_loaded(key, cx);
                 }
+                if let Some(profile) = self.profile_of(key).filter(|_| !key.private) {
+                    self.core.tarn.borrow().send(crate::tarn_ext::Msg::TabsChanged(profile));
+                }
             }
             Event::LinkHovered(link) => return self.link_hovered(key, link.as_deref(), cx),
             Event::AssistantSelection(command) => return self.ask_selection(key, command, cx),

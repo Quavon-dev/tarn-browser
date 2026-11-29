@@ -4,7 +4,12 @@
     try { delete globalThis.__tarnExtPost; } catch (e) {}
     if (typeof post !== 'function' || Object.prototype.hasOwnProperty.call(globalThis, '__tarnExtReceive')) return;
     const pending = new Map();
-    const listeners = { message: new Set(), changed: new Set(), clicked: new Set() };
+    const listeners = { message: new Set(), changed: new Set(), clicked: new Set(), installed: new Set(), startup: new Set(), connect: new Set() };
+    const ports = new Map();
+    const tabEvents = new Map(['onCreated', 'onUpdated', 'onActivated', 'onRemoved'].map(name => ['tabs.' + name, new Set()]));
+    const alarmEvents = new Map([['alarms.onAlarm', new Set()]]);
+    const areaChanged = new Map(['local', 'sync', 'session', 'managed'].map(area => [area, new Set()]));
+    const NO_RECEIVER = 'Could not establish connection. Receiving end does not exist.';
     let next = 1, lastError;
 
     const send = (call, args) => new Promise((resolve, reject) => {
@@ -18,14 +23,17 @@
         }
     });
 
-    const api = call => (...args) => {
-        const callback = typeof args[args.length - 1] === 'function' ? args.pop() : null;
-        const promise = send(call, args);
+    const answer = (promise, callback) => {
         if (!callback) return promise;
         promise.then(value => callback(value), error => {
             lastError = { message: String((error && error.message) || error) };
             try { callback(); } finally { lastError = undefined; }
         });
+    };
+
+    const api = call => (...args) => {
+        const callback = typeof args[args.length - 1] === 'function' ? args.pop() : null;
+        return answer(send(call, args), callback);
     };
 
     const event = set => ({
@@ -59,13 +67,71 @@
         }
     };
 
+    const notify = (type, ...args) => post(JSON.stringify({ id: null, call: type, args }));
+
+    const makePort = (reference, name, sender) => {
+        const message = new Set(), disconnect = new Set();
+        const port = {
+            name,
+            sender,
+            postMessage: m => {
+                if (!ports.has(reference)) throw new Error('Attempting to use a disconnected port object');
+                try { notify('port.post', reference, m); } catch (e) {}
+            },
+            disconnect: () => { if (ports.delete(reference)) notify('port.disconnect', reference); },
+            onMessage: event(message),
+            onDisconnect: event(disconnect),
+        };
+        ports.set(reference, { port, message, disconnect });
+        return port;
+    };
+
+    const closed = (open, error) => {
+        lastError = typeof error === 'string' ? { message: error } : undefined;
+        try { fire(open.disconnect, open.port); } finally { lastError = undefined; }
+    };
+
+    const refuse = reference => {
+        const open = ports.get(reference);
+        ports.delete(reference);
+        Promise.resolve().then(() => closed(open, NO_RECEIVER));
+    };
+
+    const openPort = (kind, name, ...target) => {
+        const reference = -(next++);
+        const port = makePort(reference, String(name || ''), undefined);
+        try {
+            if (kind === null) throw new Error(NO_RECEIVER);
+            notify('port.open', reference, kind, port.name, ...target);
+        } catch (e) { refuse(reference); }
+        return port;
+    };
+
     const receive = json => {
         let m;
         try { m = JSON.parse(json); } catch (e) { return; }
         if (!m || typeof m !== 'object') return;
         if (m.event === 'runtime.onMessage') return deliver(m);
-        if (m.event === 'storage.onChanged') return fire(listeners.changed, m.changes, 'local');
+        if (m.event === 'storage.onChanged') {
+            fire(listeners.changed, m.changes, m.area);
+            return fire(areaChanged.get(m.area) || new Set(), m.changes);
+        }
         if (m.event === 'action.onClicked') return fire(listeners.clicked, m.tab);
+        if (m.event === 'runtime.onInstalled') return fire(listeners.installed, m.details);
+        if (m.event === 'runtime.onStartup') return fire(listeners.startup);
+        const eventSet = tabEvents.get(m.event) || alarmEvents.get(m.event);
+        if (eventSet) return fire(eventSet, ...(Array.isArray(m.args) ? m.args : []));
+        if (m.event === 'runtime.onConnect') {
+            if (!listeners.connect.size) return notify('port.disconnect', m.port, true);
+            return fire(listeners.connect, makePort(m.port, String(m.name || ''), m.sender));
+        }
+        const open = ports.get(m.port);
+        if (m.event === 'port.onMessage') return open && fire(open.message, m.message, open.port);
+        if (m.event === 'port.onDisconnect') {
+            if (!open) return;
+            ports.delete(m.port);
+            return closed(open, m.error);
+        }
         const p = pending.get(m.id);
         if (!p) return;
         pending.delete(m.id);
@@ -81,28 +147,72 @@
         return text.replace(/\$(\$|[1-9])/g, (_, n) => n === '$' ? '$' : (list[n - 1] ?? ''));
     };
 
+    const sendToPages = api('runtime.sendMessage');
     const runtime = {
         id: config.id,
         getURL: path => config.base + String(path).replace(/^\/+/, ''),
         getManifest: () => JSON.parse(config.manifest),
-        sendMessage: api('runtime.sendMessage'),
+        sendMessage: (...args) => {
+            if (typeof args[0] !== 'string' || args.length < 2 || typeof args[1] === 'function') return sendToPages(...args);
+            const [id, ...rest] = args;
+            if (id === config.id) return sendToPages(...rest);
+            const callback = typeof rest[rest.length - 1] === 'function' ? rest.pop() : null;
+            return answer(Promise.reject(new Error(NO_RECEIVER)), callback);
+        },
+        connect: (...args) => {
+            const name = (args.find(a => a && typeof a === 'object') || {}).name;
+            return typeof args[0] === 'string' && args[0] !== config.id ? openPort(null, name) : openPort('runtime', name);
+        },
         onMessage: event(listeners.message),
+        onConnect: event(listeners.connect),
         get lastError() { return lastError; },
     };
-    const chrome = { runtime, i18n: { getMessage, getUILanguage: () => config.locale } };
+    const resolved = value => (...args) => answer(Promise.resolve(value), typeof args[args.length - 1] === 'function' ? args.pop() : null);
+    const chrome = { runtime, i18n: { getMessage, getUILanguage: () => config.locale, getAcceptLanguages: resolved([config.locale]) } };
     if (config.storage) {
-        const local = {};
-        for (const name of ['get', 'set', 'remove', 'clear', 'getBytesInUse']) local[name] = api('storage.' + name);
-        chrome.storage = { local, onChanged: event(listeners.changed) };
+        const area = name => ({
+            ...Object.fromEntries(['get', 'set', 'remove', 'clear', 'getBytesInUse'].map(op => [op, api('storage.' + name + '.' + op)])),
+            onChanged: event(areaChanged.get(name)),
+        });
+        const managed = { get: api('storage.managed.get'), onChanged: event(areaChanged.get('managed')) };
+        chrome.storage = { local: area('local'), sync: area('sync'), managed, onChanged: event(listeners.changed) };
+        if (config.page) chrome.storage.session = area('session');
     }
     if (config.page) {
-        chrome.tabs = { query: api('tabs.query'), create: api('tabs.create'), sendMessage: api('tabs.sendMessage') };
+        Object.assign(runtime, { getPlatformInfo: api('runtime.getPlatformInfo'), openOptionsPage: api('runtime.openOptionsPage'), setUninstallURL: resolved(undefined), onInstalled: event(listeners.installed), onStartup: event(listeners.startup) });
+        chrome.tabs = {
+            query: api('tabs.query'),
+            get: api('tabs.get'),
+            getCurrent: api('tabs.getCurrent'),
+            create: api('tabs.create'),
+            update: api('tabs.update'),
+            remove: api('tabs.remove'),
+            reload: api('tabs.reload'),
+            sendMessage: api('tabs.sendMessage'),
+            connect: (tab, info) => openPort('tabs', (info || {}).name, tab, info && info.frameId),
+        };
+        for (const [name, set] of tabEvents) chrome.tabs[name.slice(5)] = event(set);
         chrome.action = {
             setBadgeText: api('action.setBadgeText'),
             setBadgeBackgroundColor: api('action.setBadgeBackgroundColor'),
             setTitle: api('action.setTitle'),
+            setPopup: api('action.setPopup'),
+            setIcon: api('action.setIcon'),
+            getBadgeText: api('action.getBadgeText'),
+            getBadgeBackgroundColor: api('action.getBadgeBackgroundColor'),
+            setBadgeTextColor: api('action.setBadgeTextColor'),
+            getBadgeTextColor: api('action.getBadgeTextColor'),
+            getTitle: api('action.getTitle'),
+            getPopup: api('action.getPopup'),
+            enable: api('action.enable'),
+            disable: api('action.disable'),
+            isEnabled: api('action.isEnabled'),
             onClicked: event(listeners.clicked),
         };
+        if (config.alarms) {
+            chrome.alarms = Object.fromEntries(['create', 'get', 'getAll', 'clear', 'clearAll'].map(op => [op, api('alarms.' + op)]));
+            chrome.alarms.onAlarm = event(alarmEvents.get('alarms.onAlarm'));
+        }
         globalThis.addEventListener('load', () => post(JSON.stringify({ id: null, call: 'ready', args: [] })), { once: true });
     }
     globalThis.chrome = chrome;

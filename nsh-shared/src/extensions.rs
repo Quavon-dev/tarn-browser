@@ -19,7 +19,7 @@ pub trait Host: Copy + 'static {
     type Transport: Hop;
     fn transport() -> Self::Transport;
     fn with_store<R>(self, f: impl FnOnce(&Store) -> R) -> R;
-    /// The persistent profile shown and its data-store seed; `None` in a private space or burner tab.
+    /// The persistent profile shown and its data-store seed; `None` in a private space, a burner tab or a profile at Lockdown.
     fn profile(self) -> Option<(Id, String)>;
     /// Where installs unpack: `<root>/<profile id>/<install id>/<n>`.
     fn root(self) -> PathBuf;
@@ -29,8 +29,15 @@ pub trait Host: Copy + 'static {
     fn ui_locales(self) -> Vec<String>;
     /// Forgets the install's site answers, stored and of this session (`Runtime::forget_answers`).
     fn forget_answers(self, profile: Id, install_id: &str) -> Result<(), String>;
-    /// The installs of the profile changed: the client reloads its extension runtime.
-    fn changed(self);
+    /// The installs of `profile` changed (`None`: no persistent profile is shown): the client
+    /// reloads that profile's extension runtime and redraws.
+    fn changed(self, profile: Option<Id>);
+    /// The user just added the install of `profile` (`update` false) or replaced it with a new version.
+    fn installed(self, profile: Id, install_id: &str, update: bool);
+    /// Whether the install has an options page the client can show.
+    fn has_options(self, profile: Id, install_id: &str) -> bool;
+    /// Shows the install's options page.
+    fn open_options(self, profile: Id, install_id: &str);
     /// A line the client wants shown above the list, such as a missing engine feature.
     fn notice(self) -> Option<String>;
     fn open_link(self, url: &'static str);
@@ -80,12 +87,13 @@ impl<H: Host> Pane<H> {
         self.set(|s| s.message = Some((error, message)));
     }
 
-    fn report(self, result: Result<(), String>, done: &str) {
+    /// `profile` is the one whose installs the action changed; `None` for the profile shown.
+    fn report(self, profile: Option<Id>, result: Result<(), String>, done: &str) {
         match result {
             Ok(()) => self.say(false, done),
             Err(e) => self.say(true, e),
         }
-        self.host.changed();
+        self.host.changed(profile.or_else(|| self.host.profile().map(|(id, _)| id)));
     }
 
     fn rows(self) -> Vec<InstalledExtension> {
@@ -165,7 +173,11 @@ impl<H: Host> Pane<H> {
         let Some(pending) = self.state.with_untracked(|s| s.pending.clone()) else { return };
         self.set(|s| s.pending = None);
         let done = if pending.slot.previous.is_some() { "Updated." } else { "Installed. It asks on each site before it runs there." };
-        self.report(self.host.with_store(|s| install::confirm(s, &pending)), done);
+        let result = self.host.with_store(|s| install::confirm(s, &pending));
+        if result == Ok(true) {
+            self.host.installed(pending.slot.profile_id, &pending.row.install_id, pending.slot.previous.is_some());
+        }
+        self.report(Some(pending.slot.profile_id), result.map(drop), done);
     }
 
     fn cancel(self) {
@@ -258,7 +270,7 @@ impl<H: Host> Pane<H> {
 
     fn remove(self, row: &InstalledExtension) {
         let root = self.host.root();
-        self.report(self.host.with_store(|s| install::remove(s, &root, row)), "Removed.");
+        self.report(Some(row.profile_id), self.host.with_store(|s| install::remove(s, &root, row)), "Removed.");
     }
 }
 
@@ -284,16 +296,25 @@ fn installed<H: Host>(pane: Pane<H>, r: InstalledExtension) -> View {
     let (on, every) = (r.enabled, r.all_sites);
     let mut out = group().child(row().child(view().flex_col().flex_1().child(label(shown(&r.name)).truncate()).child(small(detail)))).child({
         let r = r.clone();
-        switch_row("On in this profile", move || on, move || pane.report(host.with_store(|s| install::set_enabled(s, &r, !on)), ""))
+        switch_row("On in this profile", move || on, move || pane.report(Some(r.profile_id), host.with_store(|s| install::set_enabled(s, &r, !on)), ""))
     });
     if may_use_all_sites(&r.source) {
         let r = r.clone();
-        out = out.child(switch_row("Every site it lists", move || every, move || pane.report(host.with_store(|s| install::set_all_sites(s, &r, !every)), "")));
+        out = out.child(switch_row(
+            "Every site it lists",
+            move || every,
+            move || pane.report(Some(r.profile_id), host.with_store(|s| install::set_all_sites(s, &r, !every)), ""),
+        ));
     }
     let (forget, update, remove) = (r.clone(), r.clone(), r.clone());
-    let mut buttons = row().child(pill("Forget Site Answers", move || {
+    let mut buttons = row();
+    if host.has_options(r.profile_id, &r.install_id) {
+        let options = r.clone();
+        buttons = buttons.child(pill("Options", move || host.open_options(options.profile_id, &options.install_id)));
+    }
+    buttons = buttons.child(pill("Forget Site Answers", move || {
         let cleared = host.forget_answers(forget.profile_id, &forget.install_id);
-        pane.report(cleared, "It asks again on every site.");
+        pane.report(Some(forget.profile_id), cleared, "It asks again on every site.");
     }));
     if r.source != "file" {
         buttons = buttons.child(pill("Check for Update", move || pane.update(&update)));
@@ -387,7 +408,7 @@ fn github_row<H: Host>(pane: Pane<H>) -> View {
                 .flex_col()
                 .w_full()
                 .child(label("From GitHub"))
-                .child(small("A Tarn extension from a repository's release. Tarn asks GitHub only when you press Install.")),
+                .child(small("An extension from a repository's release. Tarn asks GitHub only when you press Install.")),
         )
         .child(field)
         .child(pill(if busy { "Working\u{2026}" } else { "Install" }, install))
@@ -434,7 +455,7 @@ fn body<H: Host>(pane: Pane<H>) -> View {
     let mut page = view().flex_col();
     if host.profile().is_none() {
         return page
-            .child(view().px_1().pt_2().child(small("Extensions never run in a private space or a burner tab. Switch to a profile's space to manage them.")));
+            .child(view().px_1().pt_2().child(small("Extensions never run in a private space, a burner tab or a profile at Lockdown. Switch to the space of a profile that is not at Lockdown to manage them.")));
     }
     if let Some(notice) = host.notice() {
         page = page.child(view().px_1().pt_2().child(note(notice, true)));
@@ -463,7 +484,7 @@ fn body<H: Host>(pane: Pane<H>) -> View {
         move || every,
         move || {
             let saved = host.with_store(|s| s.set_setting(EVERY_SITE_SETTING, if every { "off" } else { "on" }).map_err(|e| e.to_string()));
-            pane.report(saved, "");
+            pane.report(None, saved, "");
         },
     ))))
     .child(view().px_1().pt_1().child(small("Unverified extensions always ask on each site.")))
@@ -472,7 +493,7 @@ fn body<H: Host>(pane: Pane<H>) -> View {
     .child(
         group().child(github_row(pane)).child(
             row()
-                .child(view().flex_col().flex_1().child(label("A package file")).child(small("A .zip or .crx Tarn extension. Nobody reviewed it.")))
+                .child(view().flex_col().flex_1().child(label("A package file")).child(small("A .zip or .crx extension package. Nobody reviewed it.")))
                 .child(accent_pill("Choose File\u{2026}", move || pane.pick_file())),
         ),
     )
@@ -492,6 +513,24 @@ fn opened<H: Host>(host: H) -> Pane<H> {
 pub fn extensions<H: Host>(host: H) -> AnyElement {
     let pane = opened(host);
     dynamic(move || body(pane)).into_element()
+}
+
+/// What a command bar searches an extension row by, besides its label.
+pub const COMMAND_KEYWORDS: &str = "extension add-on install options settings";
+
+/// The command bar's extension rows: install one, and the options page of each install that has
+/// one; `None` installs. None where extensions may not be managed.
+pub fn command_rows<H: Host>(host: H) -> Vec<(String, Option<(Id, String)>)> {
+    let Some((profile, _)) = host.profile() else { return Vec::new() };
+    let installed = host.with_store(|s| s.extensions(profile).unwrap_or_default());
+    let options = installed.into_iter().filter(|r| host.has_options(profile, &r.install_id));
+    let rows = options.map(|r| (format!("Extension Options: {}", browser_core::text::bounded_title(&r.name)), Some((profile, r.install_id))));
+    std::iter::once(("Install Extension\u{2026}".to_owned(), None)).chain(rows).collect()
+}
+
+/// Asks for a package file and starts its install, as the Choose File button does.
+pub fn choose_file<H: Host>(host: H) {
+    opened(host).pick_file();
 }
 
 pub fn store_link<H: Host>(host: H, tab: TabKey, id: &str) -> Result<(), String> {

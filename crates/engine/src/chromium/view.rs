@@ -2000,6 +2000,8 @@ struct Inner {
     /// The profile's site style sheets when the view was created (`DataStore::set_site_styles`).
     site_styles: Option<String>,
     gated: Cell<bool>,
+    /// The profile's hold while its extensions' network rules load (`DataStore::hold_loads`).
+    extension_rules: crate::load_gate::LoadGate,
     /// CEF could not start; loads fail at once.
     dead: Cell<bool>,
 }
@@ -2013,7 +2015,7 @@ impl WebView {
             return None;
         }
         super::cookies::attach(data);
-        let inner = Self::inner(host, String::new(), String::new(), data.site_styles(), sink);
+        let inner = Self::inner(host, String::new(), String::new(), data.site_styles(), data.extension_rules_gate(), sink);
         inner.tab.inspectable.set(inspectable);
         let weak = Rc::downgrade(&inner);
         super::runtime::with_context(move |mut context| {
@@ -2036,7 +2038,9 @@ impl WebView {
         }
         let pending: Rc<RefCell<Vec<Event>>> = Rc::default();
         let held = pending.clone();
-        let mut inner = Self::inner(&Host { hwnd: root }, opener.profile.clone(), opener.store.clone(), None, Rc::new(move |e| held.borrow_mut().push(e)));
+        let ready = crate::load_gate::LoadGate::ready();
+        let mut inner =
+            Self::inner(&Host { hwnd: root }, opener.profile.clone(), opener.store.clone(), None, ready, Rc::new(move |e| held.borrow_mut().push(e)));
         if let Some(tab) = Rc::get_mut(&mut inner).and_then(|i| Rc::get_mut(&mut i.tab)) {
             tab.recent_popups = opener.recent_popups.clone();
         }
@@ -2088,7 +2092,8 @@ impl WebView {
     #[cfg(windows)]
     pub(crate) fn for_store(host: &Host, data: &crate::DataStore, lockdown: bool, filtered: bool, inspectable: bool, sink: Rc<dyn Fn(Event)>) -> Self {
         let (key, shield, cache) = (data.context_key().to_owned(), data.shield_key().to_owned(), data.cache_dir());
-        let inner = Self::inner(host, shield.clone(), key.clone(), None, sink);
+        let extension_rules = if lockdown { crate::load_gate::LoadGate::ready() } else { data.extension_rules_gate() };
+        let inner = Self::inner(host, shield.clone(), key.clone(), None, extension_rules, sink);
         inner.tab.inspectable.set(inspectable);
         inner.tab.lockdown_view.set(lockdown);
         inner.tab.filtered.set(filtered);
@@ -2106,7 +2111,14 @@ impl WebView {
         WebView(inner)
     }
 
-    fn inner(host: &Host, profile: String, store: String, site_styles: Option<String>, sink: Rc<dyn Fn(Event)>) -> Rc<Inner> {
+    fn inner(
+        host: &Host,
+        profile: String,
+        store: String,
+        site_styles: Option<String>,
+        extension_rules: crate::load_gate::LoadGate,
+        sink: Rc<dyn Fn(Event)>,
+    ) -> Rc<Inner> {
         let id = NEXT_ID.get();
         NEXT_ID.set(id + 1);
         let tab = Rc::new(Tab {
@@ -2200,6 +2212,7 @@ impl WebView {
             handover: RefCell::new(None),
             site_styles,
             gated: Cell::new(false),
+            extension_rules,
             dead: Cell::new(false),
         });
         #[cfg(target_os = "macos")]
@@ -2354,7 +2367,8 @@ impl WebView {
                 let url = self.0.first_load.borrow_mut().take();
                 return emit(&self.0.tab, Event::Failed { url, code: 0, message: "Tarn could not open this Lockdown page.".into() });
             }
-            if let Some(url) = self.0.first_load.borrow_mut().take() {
+            let url = self.0.first_load.borrow_mut().take();
+            if let Some(url) = url {
                 self.start(&url, self.0.first_link.get());
             }
             return;
@@ -2738,9 +2752,20 @@ impl WebView {
             emit(&self.0.tab, Event::Failed { url: Some(url.clone()), code: 0, message: "Chromium could not start.".into() });
             return;
         }
-        let Some(frame) = self.browser().and_then(|b| b.main_frame()).filter(|_| !self.0.gated.get()) else {
+        let held = self.0.extension_rules.waiting() && self.0.tab.tarn.borrow().page.is_none();
+        let Some(frame) = self.browser().and_then(|b| b.main_frame()).filter(|_| !self.0.gated.get() && !held) else {
             *self.0.first_load.borrow_mut() = Some(url.clone());
             self.0.first_link.set(link);
+            if held {
+                let weak = Rc::downgrade(&self.0);
+                self.0.extension_rules.then(move |_| {
+                    let Some(inner) = weak.upgrade() else { return };
+                    let (url, link) = (inner.first_load.borrow_mut().take(), inner.first_link.get());
+                    if let Some(url) = url {
+                        WebView(inner).start(&url, link);
+                    }
+                });
+            }
             return;
         };
         *self.0.tab.shell_load.borrow_mut() = (!link).then(|| url.clone());
@@ -3138,7 +3163,9 @@ impl WebView {
         }
     }
 
+    /// Also drops a load still waiting for the browser or its gates, so it does not start later.
     pub fn stop(&self) {
+        self.0.first_load.borrow_mut().take();
         if let Some(b) = self.browser() {
             b.stop_load();
         }
@@ -3263,7 +3290,7 @@ mod tests {
     #[test]
     fn page_scripts_skip_lockdown_and_paused_views() {
         let host = crate::Host { hwnd: std::ptr::null_mut() };
-        let inner = super::WebView::inner(&host, "s:ps".into(), "e:ps".into(), None, std::rc::Rc::new(|_| {}));
+        let inner = super::WebView::inner(&host, "s:ps".into(), "e:ps".into(), None, crate::load_gate::LoadGate::ready(), std::rc::Rc::new(|_| {}));
         let tab = &inner.tab;
         crate::data_store_windows::set_page_script_for_test("s:ps", Some("yt"));
         tab.filtered.set(true);
@@ -3279,7 +3306,7 @@ mod tests {
     #[test]
     fn late_page_script_replies_never_leave_two_registered() {
         let host = crate::Host { hwnd: std::ptr::null_mut() };
-        let inner = super::WebView::inner(&host, "s:t".into(), "e:t".into(), None, std::rc::Rc::new(|_| {}));
+        let inner = super::WebView::inner(&host, "s:t".into(), "e:t".into(), None, crate::load_gate::LoadGate::ready(), std::rc::Rc::new(|_| {}));
         let tab = &inner.tab;
         tab.page_hash.set(2);
         super::keep_page_script(tab, 1, Some("a".into()));
