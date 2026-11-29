@@ -550,7 +550,7 @@ impl Browser {
     /// page loads its stored address.
     pub(crate) fn reload_as_link(&mut self, key: TabKey, window: &mut Window, cx: &mut Context<Self>) {
         let stored = || self.model.tab(key).and_then(|t| Url::parse(&t.url).ok());
-        if let Some(url) = self.views.get(&key).and_then(|v| v.url()).or_else(stored) {
+        if let Some(url) = self.views.get(&key).and_then(|v| v.committed_url().or_else(|| v.url())).or_else(stored) {
             self.link_tab(key, &url, window, cx);
         }
     }

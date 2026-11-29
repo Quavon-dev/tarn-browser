@@ -155,8 +155,9 @@ pub fn row_dir(row: &InstalledExtension) -> PathBuf {
 }
 
 /// A listing with no active tab (the user is in a private space, a burner tab or another
-/// profile's space) keeps the tab last listed as active, and its window as the current one, so
-/// an extension cannot tell when or how long the user is away. When that tab closed meanwhile, its
+/// profile's space) keeps the tab last listed as active, and its window as the current one, so the
+/// listing does not show when or how long the user is away; the state after a change `route`
+/// drops (a removed tab still listed) and other windows' tabs still can. When that tab closed meanwhile, its
 /// neighbour in the same window takes its place, as Chrome activates it, or else the first tab.
 /// That window's tabs stay shown too, so a call on them answers as before; `route` drops what it
 /// would do to a tab no window shows.
