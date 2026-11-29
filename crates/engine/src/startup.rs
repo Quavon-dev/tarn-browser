@@ -65,6 +65,26 @@ pub const TAB_SWITCH: &str = "tab-switch";
 pub const PALETTE_QUERY: &str = "palette-query";
 pub const SIDEBAR_FRAME: &str = "sidebar";
 pub const SPACE_SWITCH: &str = "space-switch";
+pub const NEW_WINDOW: &str = "new-window";
+pub const NEW_TAB: &str = "new-tab";
+pub const TAB_SHOWN: &str = "tab-shown";
+
+static PENDING: Mutex<Option<(&'static str, Instant)>> = Mutex::new(None);
+
+/// While `TARN_FRAME_TRACE` is on, starts timing `section` until the shell next presents a frame;
+/// one section is timed at a time, ended by whichever window renders next.
+pub fn begin(section: &'static str) {
+    if *FRAMES {
+        *PENDING.lock().unwrap_or_else(PoisonError::into_inner) = Some((section, Instant::now()));
+    }
+}
+
+/// The section `begin` started and when, taken by the next render that ends it: a new window's
+/// only by that window's first render, so another window redrawing first does not end it.
+pub fn take_pending(first_render: bool) -> Option<(&'static str, Instant)> {
+    let mut pending = PENDING.lock().unwrap_or_else(PoisonError::into_inner);
+    pending.filter(|(section, _)| first_render || *section != NEW_WINDOW).and_then(|_| pending.take())
+}
 
 pub struct Span {
     section: &'static str,
@@ -128,6 +148,16 @@ mod tests {
         log.push_str("tarn-frame sidebar 7\ntarn-frame move\ntarn-startup 1 2 main\ntarn-frame sidebar x\n");
         assert_eq!(summarise(&log), [("tab-switch", 100, 50, 95), ("sidebar", 1, 7, 7)]);
         assert!(summarise("").is_empty());
+    }
+
+    #[test]
+    fn a_new_window_ends_only_on_a_first_render() {
+        *PENDING.lock().unwrap() = Some((NEW_WINDOW, Instant::now()));
+        assert!(take_pending(false).is_none());
+        assert_eq!(take_pending(true).map(|(s, _)| s), Some(NEW_WINDOW));
+        *PENDING.lock().unwrap() = Some((NEW_TAB, Instant::now()));
+        assert_eq!(take_pending(false).map(|(s, _)| s), Some(NEW_TAB));
+        assert!(take_pending(true).is_none());
     }
 
     #[test]

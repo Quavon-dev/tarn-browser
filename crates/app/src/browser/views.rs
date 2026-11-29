@@ -629,6 +629,9 @@ impl Browser {
         if self.in_main(window, cx, move |b, window, cx| b.switch_to(key, window, cx)) {
             return;
         }
+        if self.model.active != Some(key) && self.model.tab(key).is_some() {
+            engine::startup::begin(engine::startup::TAB_SHOWN);
+        }
         if self.command_mode.is_some() {
             self.close_command(window, cx);
         }

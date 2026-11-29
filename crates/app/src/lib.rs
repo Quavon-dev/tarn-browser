@@ -212,6 +212,9 @@ impl Render for Browser {
             return self.render_root(window, cx);
         }
         let started = std::time::Instant::now();
+        if let Some((section, began)) = engine::startup::take_pending(self.drawn_at.is_none()) {
+            window.on_next_frame(move |_, _| engine::startup::frame(section, began.elapsed()));
+        }
         if let Some(drawn) = self.drawn_at.replace(started) {
             engine::startup::frame("interval", started - drawn);
         }
@@ -717,7 +720,10 @@ pub fn run() {
         }
         if shared::start(cx) {
             agent::init(cx);
-            cx.on_action(|_: &NewWindow, cx| shared::new_window(crate::browser::WindowStart::Saved, cx));
+            cx.on_action(|_: &NewWindow, cx| {
+                engine::startup::begin(engine::startup::NEW_WINDOW);
+                shared::new_window(crate::browser::WindowStart::Saved, cx)
+            });
             cx.on_action(|_: &NewPrivateWindow, cx| shared::new_window(crate::browser::WindowStart::Private, cx));
             cx.on_action(|_: &NewBurnerWindow, cx| shared::new_window(crate::browser::WindowStart::Burner, cx));
             shortcuts::rebind(cx);

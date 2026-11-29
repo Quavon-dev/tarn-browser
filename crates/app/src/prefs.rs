@@ -402,6 +402,7 @@ impl Browser {
 
     /// The floating sidebar steps aside and the field takes the keyboard, on the start page too.
     pub fn new_tab_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        engine::startup::begin(engine::startup::NEW_TAB);
         let replaced = self.model.active.filter(|_| self.pref(Pref::NewTabStartPage) && !self.overlay_open() && !self.inline_editing());
         if replaced.is_some() {
             if let Some(view) = self.active_view() {

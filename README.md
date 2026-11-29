@@ -482,21 +482,23 @@ macOS 14: `otool -l target/debug/tarn | grep -A2 LC_LOAD_WEAK_DYLIB` lists
 stderr when each startup step first finishes: `main`, `store open`, `first window render`,
 `built-in rules attached`, `youtube rules attached`, `filter lists attached` and `first page
 commit`. Without the variable nothing is printed; the output never names a URL.
-`scripts/startup-trace.sh [runs] [url]` builds the release binary, launches it `runs` times
-(default 5) against a temporary data folder, restoring one tab of `url` (default
-`https://example.com/`), and prints each step's median. It opens windows and loads a page over the
-network, so it runs on a Mac desktop session, not in CI; compare its output before and after a
-startup change on the same machine. WebKit keeps the temporary profile's website data store under
+`scripts/bench.sh [runs]` builds the release binary and prints the median of `runs` runs (default
+5) of each measure on this Mac: cold launch to window, to a page and to a restored tab committed;
+new window, new tab and tab switch to the next presented frame; idle CPU and idle wakeups of Tarn
+and the web processes it started, with 1 and 20 tabs just loaded and a minute later; memory
+footprint with 1, 10 and 20 tabs and after closing back to one; and Energy Impact with 11 tabs
+hidden, in view, scrolling, playing a video and switching tabs. Every launch starts a new throwaway
+profile holding the filter lists a first one fetched and compiled, as a user's profile has them, and
+loads pages served from `127.0.0.1`; the first run fetches the filter-list bundle as any new
+profile does. It drives the window with System Events, so the terminal needs Accessibility access,
+and it opens windows: run it on a Mac desktop session with other browsers quit, and compare its
+output before and after a change on the same machine. `TARN_BIN` measures a given binary instead
+of building one, `FEATURES=chromium` builds with Chromium, and `ONLY` picks parts of
+`launch ui idle power`. WebKit keeps the temporary profiles' website data stores under
 `~/Library/WebKit`.
-
-`scripts/mem-at-rest.sh [runs] [tabs]` measures Tarn at rest on a Mac: on a temporary data folder,
-with a blank window and then with `tabs` local pages, it prints the median footprint of Tarn and
-the WebKit or Chromium helpers it started, their number, and their CPU seconds over 60 s idle.
-`TARN_BIN` measures a given binary instead of building one, `FEATURES=chromium` builds with
-Chromium, and `SETTLE` sets the seconds waited before measuring (default 30).
 `linux/scripts/mem-at-rest.sh [runs] [binary]` measures Linux in its container under Xvfb (PSS instead
-of footprint): a blank window and then ten pages, 30 s after the last one opened. It builds nothing and
-takes no tab count, `SETTLE`, `TARN_BIN` or `FEATURES`: run `linux/scripts/cargo.sh build` first.
+of footprint): a blank window and then ten pages, 30 s after the last one opened. It builds nothing:
+run `linux/scripts/cargo.sh build` first.
 `binary` is the path inside the container (default the debug build, `/target/debug/tarn`, passed to the container as `BIN`)
 and `TARN_LINUX_IMAGE` picks the image.
 
@@ -506,7 +508,8 @@ parts, and `tarn-frame resize` or `tarn-frame move` each time a web view's nativ
 or only position; Windows sets the frame on every call, so there every call prints one of them. Render times cover
 building the element tree; GPUI's layout and paint show in `interval`. Every client also prints
 `tab-switch`, `space-switch` and `palette-query` for each switch and each query typed into the
-address or command field. The output carries section names and numbers only.
+address or command field; macOS and Windows also print `new-window`, `new-tab` and `tab-shown`, each
+from the command to the next presented frame. The output carries section names and numbers only.
 `cargo run --release -p engine --example frame-summary < log` prints each section's count, median
 and 95th percentile.
 
