@@ -130,9 +130,13 @@ impl Host {
         key.is_some_and(|key| key == window || key.parentWindow().is_some_and(|parent| parent == window))
     }
 
-    /// Gives keyboard focus back to the shell view, e.g. when the command bar opens.
+    /// Gives keyboard focus back to the shell view, e.g. when the command bar opens. A Chromium
+    /// page's own window that holds the keyboard hands it back to the shell's window first.
     pub fn focus(&self) {
         if let Some(window) = self.view.window() {
+            if !window.isKeyWindow() && self.holds_key() {
+                window.makeKeyWindow();
+            }
             window.makeFirstResponder(Some(&self.view));
         }
     }

@@ -2976,6 +2976,13 @@ impl WebView {
     }
 
     pub fn focus(&self) {
+        // The page's own window takes the keyboard back from the shell's, as a click on it would.
+        #[cfg(target_os = "macos")]
+        if let Some(child) = self.ns_window()
+            && child.parentWindow().is_some_and(|shell| shell.isKeyWindow())
+        {
+            child.makeKeyWindow();
+        }
         if let Some(host) = self.browser_host() {
             host.set_focus(1);
         }

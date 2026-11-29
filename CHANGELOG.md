@@ -189,6 +189,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- On macOS, typing after Command-T or Command-L while a Chromium tab is in front goes into the
+  command bar instead of the page, and back to the page once the command bar closes.
 - On macOS, opening a link from another app no longer stalls Tarn for up to a second while its
   window comes to the front; with Chromium the page waited with it.
 - Windows: with the address palette open (Ctrl+T or Ctrl+L), a click on its search field or on a
