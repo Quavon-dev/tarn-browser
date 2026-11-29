@@ -85,6 +85,13 @@ pub fn watch(ui: Ui) {
             untracked(|| ui.show(Screen::Setup));
         }
     });
+    effect(move || {
+        let away = ui.screen.get() == Screen::Setup
+            && ui.setup.with(|s| s.as_ref().map(|s| (s.flow.profile, s.flow.space))).is_some_and(|opened| ui.read_data(|s| s.setup_target()) != Some(opened));
+        if away {
+            untracked(|| ui.show(Screen::Browse));
+        }
+    });
     if untracked(|| ui.read_data(|s| setup::needed(&s.core.disk))) {
         untracked(|| open(ui));
         let first = untracked(|| ui.read_data(|s| setup::take_intro(&s.core.disk)));
@@ -331,6 +338,7 @@ fn track(count: usize, stop: impl Fn(usize) -> u32 + Copy + 'static) -> View {
 /// band tall enough to touch.
 fn slider(
     name: &'static str,
+    step: f32,
     value: impl Fn() -> f32 + Copy + 'static,
     knob: impl Fn() -> Rgba + 'static,
     track: View,
@@ -350,8 +358,8 @@ fn slider(
         .accessibility_value(move || Some(nsh_core::AccessibilityValue { min: Some(0.), max: Some(100.), now: Some((value() * 100.).round()), text: None }))
         .accessibility_actions(["increment", "decrement"].map(|n| nsh_core::AccessibilityActionDef { name: n.into(), label: None }).to_vec())
         .on_accessibility_action(move |action: &str| match action {
-            "increment" => set((value() + 0.05).min(1.)),
-            "decrement" => set((value() - 0.05).max(0.)),
+            "increment" => set((value() + step).min(1.)),
+            "decrement" => set((value() - step).max(0.)),
             _ => {}
         })
         .on_layout(move |b: &Bounds<Points>| measured.set(b.size.width.0))
@@ -436,12 +444,12 @@ fn colour_body(ui: Ui) -> View {
     };
     let at = move |bar: Bar| move || read(ui, |s| s.flow.bar(bar));
     let set = move |bar: Bar| move |v: f32| act(ui, |s, t| s.flow.set_bar(t, bar, v));
-    let hue = slider("Colour", at(Bar::Hue), picked_colour, track(13, move |ix| setup::colour(ix as f32 * 30., picker().1)), set(Bar::Hue));
-    let shade = slider("Shade", at(Bar::Shade), picked_colour, track(5, move |ix| setup::colour(picker().0, ix as f32 / 4.)), set(Bar::Shade));
+    let hue = slider("Colour", 0.05, at(Bar::Hue), picked_colour, track(13, move |ix| setup::colour(ix as f32 * 30., picker().1)), set(Bar::Hue));
+    let shade = slider("Shade", 0.05, at(Bar::Shade), picked_colour, track(5, move |ix| setup::colour(picker().0, ix as f32 / 4.)), set(Bar::Shade));
     let intensity = move || read(ui, |s| s.flow.choices.tint.as_ref().map_or(60, |t| t.intensity));
     let base = move || read(ui, |s| s.flow.choices.tint.as_ref().and_then(|t| t.colours.first().copied())).unwrap_or(0x8c8c8c);
     let strength =
-        slider("Intensity", at(Bar::Intensity), move || hex(base()), track(2, move |ix| if ix == 0 { 0x3a3a3c } else { base() }), set(Bar::Intensity));
+        slider("Intensity", 0.05, at(Bar::Intensity), move || hex(base()), track(2, move |ix| if ix == 0 { 0x3a3a3c } else { base() }), set(Bar::Intensity));
     let direction = segments(
         ui,
         ANGLES.iter().map(|(a, n)| (n.to_string(), *a)).collect(),
@@ -540,6 +548,7 @@ fn body(ui: Ui, step: Step) -> AnyElement {
                             move || format!("Thickness · {} pt", margin()),
                             slider(
                                 "Thickness",
+                                f32::from(browser_core::frame::STEPS[1] - browser_core::frame::STEPS[0]) / f32::from(browser_core::frame::MAX),
                                 move || read(ui, |s| s.flow.bar(Bar::Thickness)),
                                 Theme::accent,
                                 track(2, |_| 0),

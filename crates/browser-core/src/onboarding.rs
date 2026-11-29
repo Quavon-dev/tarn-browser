@@ -502,10 +502,10 @@ impl Choices {
                 follow.prefs = true;
             }
             Step::Habits => {
+                follow.prefs = true;
                 for (ix, habit) in habits(client) {
                     switch(habit.switch, self.habits[ix])?;
                 }
-                follow.prefs = true;
             }
             Step::Tabs => {
                 self.tabs.save(t.store).map_err(err)?;
@@ -872,8 +872,9 @@ impl Flow {
     pub fn skip<K: Keystrokes>(&mut self, t: &Target<K>) -> Follow {
         let step = self.step();
         let staged = self.choices.clone();
-        if step == Step::Shield && t.store.profile(t.profile).is_ok_and(|p| p.shield_level != staged.shield) {
-            // Another window changed the level since this step set it: Skip keeps the newer one.
+        if step == Step::Shield {
+            // Skip never sets a level: another window may have changed it since, and a level is
+            // only ever changed on purpose.
             self.sync_shield(t);
             self.entered.shield = self.choices.shield;
         }
@@ -1172,8 +1173,8 @@ mod tests {
         assert_eq!((f.step(), f.choices.shield), (Step::Shield, ShieldLevel::Lockdown), "Back shows the level the shell set");
         f.choose(&t, |c| c.shield = ShieldLevel::Strict);
         store.set_profile_shield_level(t.profile, ShieldLevel::Strict).unwrap();
-        assert_eq!(f.skip(&t).shield, Some(ShieldLevel::Lockdown), "Skip asks the shell for the level the step opened with");
-        assert_eq!(f.choices.shield, ShieldLevel::Lockdown, "and does not read back the level it is undoing");
+        assert_eq!(f.skip(&t).shield, None, "Skip leaves the level the profile has");
+        assert_eq!(f.choices.shield, ShieldLevel::Strict);
         f.back(&t);
         f.choose(&t, |c| c.shield = ShieldLevel::Strict);
         store.set_profile_shield_level(t.profile, ShieldLevel::Standard).unwrap();

@@ -1658,10 +1658,38 @@ fn preview(b: &Browser, s: &Setup, reduce: bool) -> AnyElement {
     }
 }
 
-fn progress_bar(s: &Setup) -> gpui::Div {
-    div().flex().gap_1().w_full().children(
-        (0..s.flow.steps.len()).map(|ix| div().flex_1().h(px(4.)).rounded_full().bg(if ix <= s.flow.at { Theme::accent() } else { Theme::control() })),
-    )
+/// One segment per step. When the number of steps changes (Quick start or Every detail) the
+/// segments ripple in afresh from the left, and the current step's segment fills as it opens.
+fn progress_bar(s: &Setup, reduce: bool) -> gpui::Div {
+    let count = s.flow.steps.len();
+    let at = s.flow.at;
+    div().flex().gap_1().w_full().children((0..count).map(move |ix| {
+        let lead = ix as f32 / count.max(1) as f32 * 0.55;
+        let track = div().relative().flex_1().h(px(4.)).rounded_full().overflow_hidden().bg(if ix < at { Theme::accent() } else { Theme::control() });
+        let track = if ix == at {
+            track.child(ui::motion::animate(
+                div().absolute().top_0().left_0().h_full().w_full().bg(Theme::accent()),
+                ("setup-progress-fill", at),
+                STEP_FADE,
+                reduce,
+                |e, t| e.w(relative(t)),
+            ))
+        } else {
+            track
+        };
+        ui::motion::animate_linear(track, ("setup-progress", count * 64 + ix), STEP_FADE * 2, reduce, move |e, t| {
+            let p = ui::motion::phase(t, lead, lead + 0.45);
+            e.opacity(p).mt(px((1. - p) * 3.))
+        })
+    }))
+}
+
+/// How long a step takes to fade in.
+const STEP_FADE: Duration = Duration::from_millis(360);
+
+/// The way a step and its preview come in: a slow fade with a short rise.
+fn step_in<E: Styled + IntoElement + 'static>(element: E, id: impl Into<ElementId>, reduce: bool) -> AnyElement {
+    ui::motion::animate(element, id, STEP_FADE, reduce, |e, t| e.opacity(t).relative().top(px((1. - t) * 10.)))
 }
 
 /// What the next step asks, readable below the current one, so the column is never empty.
@@ -1705,7 +1733,7 @@ pub(crate) fn render(b: &Browser, cx: &mut Context<Browser>) -> Option<AnyElemen
                         .on_click(cx.listener(|b, _, window, cx| b.finish_setup(window, cx))),
                 ),
         )
-        .child(progress_bar(s));
+        .child(progress_bar(s, reduce));
     let content = div()
         .flex()
         .flex_col()
@@ -1745,7 +1773,7 @@ pub(crate) fn render(b: &Browser, cx: &mut Context<Browser>) -> Option<AnyElemen
         .pt_8()
         .pb_6()
         .child(header)
-        .child(div().id("setup-scroll").flex_1().min_h_0().overflow_y_scroll().child(pop_in(content, ("setup-step", s.flow.at), reduce)))
+        .child(div().id("setup-scroll").flex_1().min_h_0().overflow_y_scroll().child(step_in(content, ("setup-step", s.flow.at), reduce)))
         .child(footer);
     let stage = div()
         .flex_1()
@@ -1759,7 +1787,7 @@ pub(crate) fn render(b: &Browser, cx: &mut Context<Browser>) -> Option<AnyElemen
         .items_center()
         .justify_center()
         .overflow_hidden()
-        .child(pop_in(div().child(preview(b, s, reduce)), ("setup-preview", s.flow.at), reduce));
+        .child(step_in(div().child(preview(b, s, reduce)), ("setup-preview", s.flow.at), reduce));
     Some(
         div()
             .id("setup")
