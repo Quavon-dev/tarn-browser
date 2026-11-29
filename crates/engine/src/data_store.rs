@@ -20,6 +20,7 @@ use crate::cookies::Cookie;
 use crate::cookies_webkit::WebKitCookies;
 use crate::delegates::DownloadDelegate;
 use crate::extensions::{self, Enabled};
+use crate::load_gate::LoadGate;
 
 /// One profile's WebKit storage plus two content controllers per Shield level: one with the ad
 /// and tracker rules, one without for sites where the user paused them.
@@ -44,67 +45,19 @@ pub struct DataStore {
     extension_rules: [Retained<WKUserContentController>; 3],
     extension_level: Cell<ShieldLevel>,
     passkeys: Cell<bool>,
-    /// Per level, whether `tarn.builtin.*` (private network, HTTPS upgrade) is attached.
-    builtin: [Builtin; 3],
+    /// Per level, whether `tarn.builtin.*` (private network, HTTPS upgrade) is attached; views
+    /// hold their first load until it is.
+    builtin: [LoadGate; 3],
     /// Per level, that list once compiled, for Tarn extension pages.
     builtin_lists: [BuiltinList; 3],
+    /// Held while the profile's extensions' network rules load (`hold_loads`).
+    rules_hold: LoadGate,
     /// Tarn extensions' content scripts, in the controllers of every level but Lockdown.
     tarn: Rc<crate::tarn_webkit::Worlds>,
     pub(crate) cert_exceptions: crate::cert::Exceptions,
 }
 
 pub(crate) type BuiltinList = Rc<RefCell<Option<Retained<WKContentRuleList>>>>;
-
-/// Whether a level's built-in rule list is attached; views hold their first load until it is.
-#[derive(Clone, Default)]
-pub(crate) struct Builtin(Rc<RefCell<BuiltinState>>);
-
-type BuiltinJob = Box<dyn FnOnce(Result<(), &str>)>;
-
-enum BuiltinState {
-    Waiting(Vec<BuiltinJob>),
-    Ready,
-    Failed(String),
-}
-
-impl Default for BuiltinState {
-    fn default() -> Self {
-        BuiltinState::Waiting(Vec::new())
-    }
-}
-
-impl Builtin {
-    /// For a popup, whose opener loaded only once the list was attached.
-    pub(crate) fn ready() -> Self {
-        Builtin(Rc::new(RefCell::new(BuiltinState::Ready)))
-    }
-
-    /// Runs `job` once the list is attached, at once if it already is; with the error if it failed.
-    pub(crate) fn then(&self, job: impl FnOnce(Result<(), &str>) + 'static) {
-        let failed = match &mut *self.0.borrow_mut() {
-            BuiltinState::Waiting(jobs) => {
-                jobs.push(Box::new(job));
-                return;
-            }
-            BuiltinState::Ready => None,
-            BuiltinState::Failed(error) => Some(error.clone()),
-        };
-        job(failed.as_deref().map_or(Ok(()), Err));
-    }
-
-    fn settle(&self, result: Result<(), String>) {
-        let state = match &result {
-            Ok(()) => BuiltinState::Ready,
-            Err(error) => BuiltinState::Failed(error.clone()),
-        };
-        let previous = std::mem::replace(&mut *self.0.borrow_mut(), state);
-        if let BuiltinState::Waiting(jobs) = previous {
-            for job in jobs {
-                job(result.as_ref().map(|_| ()).map_err(String::as_str));
-            }
-        }
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Attach {
@@ -171,6 +124,7 @@ impl DataStore {
             passkeys: Cell::new(false),
             builtin: Default::default(),
             builtin_lists: Default::default(),
+            rules_hold: LoadGate::ready(),
             tarn,
             cert_exceptions: crate::cert::Exceptions::default(),
         };
@@ -185,8 +139,22 @@ impl DataStore {
         unsafe { self.store.identifier() }.map(|id| id.UUIDString().to_string())
     }
 
-    pub(crate) fn builtin(&self, level: ShieldLevel) -> Builtin {
+    pub(crate) fn builtin(&self, level: ShieldLevel) -> LoadGate {
         self.builtin[level as usize].clone()
+    }
+
+    /// Holds the loads of this profile's tab views until `release_loads`, while its extensions'
+    /// network rules load, as Chrome defers navigations until its rulesets are loaded.
+    pub fn hold_loads(&self) {
+        self.rules_hold.hold();
+    }
+
+    pub fn release_loads(&self) {
+        self.rules_hold.settle(Ok(()));
+    }
+
+    pub(crate) fn extension_rules_gate(&self) -> LoadGate {
+        self.rules_hold.clone()
     }
 
     pub(crate) fn builtin_list(&self, level: ShieldLevel) -> BuiltinList {
@@ -778,7 +746,7 @@ fn remove_filter_lists_except(prefix: &str, keep: Option<&str>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{ALWAYS_VISIBLE, Attach, Builtin, ShieldLevel, site_matches};
+    use super::{ALWAYS_VISIBLE, Attach, ShieldLevel, site_matches};
 
     /// Runs the script in Node's `vm` against a minimal document per host:
     /// `cargo test -p engine always_visible -- --ignored`.
@@ -820,26 +788,6 @@ mod tests {
             assert_eq!(Attach::Unpaused.applies(level, filtered), filtered);
             assert_eq!(Attach::OutsideLockdown.applies(level, filtered), level != ShieldLevel::Lockdown);
         }
-    }
-
-    #[test]
-    fn loads_wait_for_the_builtin_list_and_fail_closed() {
-        let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-        let record = |builtin: &Builtin, name: &'static str| {
-            let seen = seen.clone();
-            builtin.then(move |r| seen.borrow_mut().push((name, r.map_err(str::to_owned))));
-        };
-        let ready = Builtin::default();
-        record(&ready, "early");
-        assert!(seen.borrow().is_empty());
-        ready.settle(Ok(()));
-        record(&ready, "late");
-        let failed = Builtin::default();
-        record(&failed, "held");
-        failed.settle(Err("bad".into()));
-        record(&failed, "after");
-        let err = Err("bad".to_owned());
-        assert_eq!(*seen.borrow(), [("early", Ok(())), ("late", Ok(())), ("held", err.clone()), ("after", err)]);
     }
 
     #[test]

@@ -46,6 +46,8 @@ mod data_store;
 mod delegates;
 #[cfg(target_os = "macos")]
 pub mod extensions;
+#[cfg(any(target_os = "macos", windows))]
+mod load_gate;
 #[cfg(target_os = "macos")]
 pub mod menu;
 #[cfg(any(target_os = "macos", windows))]

@@ -34,6 +34,8 @@ use crate::prefs::Pref;
 use crate::shared::AppCore;
 
 pub(crate) const TICK: Duration = Duration::from_secs(5);
+/// How long a profile's tab loads wait for its installs' network rules before they go ahead.
+const HOLD_LIMIT: Duration = Duration::from_secs(5);
 const OPTIONS_INSET: f64 = 16.;
 const OPTIONS_TOP: f64 = 48.;
 const OPTIONS_NEEDS_WINDOW: &str = "Open a window of this profile to see the extension's options.";
@@ -50,6 +52,7 @@ pub(crate) enum Msg {
     Options { profile: Id, install: String },
     TabsChanged(Id),
     TabClosed(u64),
+    Held(Id, u64),
 }
 
 type Effects = Vec<Effect<ExtensionPage>>;
@@ -64,6 +67,17 @@ pub(crate) struct Tarn {
     worlds: HashMap<Id, HashSet<World>>,
     /// Profiles whose rule lists Chromium's request filter holds.
     chromium_rules: HashSet<Id>,
+    /// Profiles whose tab loads wait for their installs' rules.
+    held: HashMap<Id, Held>,
+    holds: u64,
+}
+
+/// What a profile's held loads still wait for: installs not loaded yet, and rule lists compiling.
+#[derive(Default)]
+struct Held {
+    hold: u64,
+    installs: HashSet<String>,
+    compiling: usize,
 }
 
 impl Tarn {
@@ -183,7 +197,8 @@ pub(crate) fn reconcile(profile: Id, cx: &mut App) {
     let effects = {
         let mut tarn = core.tarn.borrow_mut();
         if !tarn.rt.has_profile(profile) {
-            return;
+            drop(tarn);
+            return release_if_ready(&core, profile);
         }
         tarn.rt.retain(profile, &rows, &core.disk)
     };
@@ -216,6 +231,11 @@ fn sync_views(core: &Rc<AppCore>, profile: Id, cx: &mut App) {
 /// The installs' network rules for the hosts they hold grants for now: a content rule list per
 /// install in WebKit, the same lists evaluated per request in Chromium.
 pub(crate) fn apply_rules(core: &Rc<AppCore>, profile: Id) {
+    attach_rules(core, profile);
+    release_if_ready(core, profile);
+}
+
+fn attach_rules(core: &Rc<AppCore>, profile: Id) {
     if !core.profiles.borrow().contains_key(&(false, profile)) {
         return;
     }
@@ -224,6 +244,10 @@ pub(crate) fn apply_rules(core: &Rc<AppCore>, profile: Id) {
         let mut tarn = core.tarn.borrow_mut();
         if !tarn.rt.has_profile(profile) {
             return;
+        }
+        let tarn = &mut *tarn;
+        if let Some(held) = tarn.held.get_mut(&profile) {
+            held.installs.retain(|id| tarn.rt.loaded(profile, id).is_none());
         }
         let before = tarn.rt.update_rules(profile, &policy, Instant::now());
         if before.is_some() {
@@ -257,14 +281,59 @@ fn chromium_applied(core: &AppCore, profile: Id) -> bool {
     !core.tarn.borrow_mut().chromium_rules.insert(profile)
 }
 
-/// A profile's data store opened (or opened again): it gets every rule list afresh.
+/// A profile's data store opened (or opened again): it gets every rule list afresh. While its
+/// installs on Tarn's runtime load and their rule lists attach, at most `HOLD_LIMIT`, its tabs'
+/// loads wait, so their first pages are not loaded without the installs' network rules.
 pub(crate) fn opened(core: &Rc<AppCore>, profile: Id) {
+    let installs: HashSet<String> = if policy(core, profile).level == ShieldLevel::Lockdown {
+        HashSet::new()
+    } else {
+        let rows = core.disk.extensions(profile).unwrap_or_default();
+        let tarn_runtime = |r: &InstalledExtension| core_ext::uses_tarn_runtime(Path::new(&r.path), cfg!(target_os = "macos"), r.tarn_runtime);
+        rows.into_iter().filter(|r| r.enabled && tarn_runtime(r)).map(|r| r.install_id).collect()
+    };
     {
         let mut tarn = core.tarn.borrow_mut();
         tarn.rt.reset_rules(profile);
         tarn.chromium_rules.remove(&profile);
+        tarn.held.remove(&profile);
+        if !installs.is_empty()
+            && let Some(rt) = core.profiles.borrow().get(&(false, profile))
+        {
+            rt.data.hold_loads();
+            tarn.holds += 1;
+            let hold = tarn.holds;
+            tarn.held.insert(profile, Held { hold, installs, compiling: 0 });
+            tarn.send(Msg::Held(profile, hold));
+        }
     }
     apply_rules(core, profile);
+}
+
+/// Lets the profile's held loads go once its installs loaded (or went) and their lists attached.
+fn release_if_ready(core: &Rc<AppCore>, profile: Id) {
+    let waiting = {
+        let tarn = core.tarn.borrow();
+        let Some(held) = tarn.held.get(&profile) else { return };
+        let enabled = || core.disk.extensions(profile).unwrap_or_default().into_iter().filter(|r| r.enabled).map(|r| r.install_id).collect::<HashSet<_>>();
+        held.compiling > 0 || (!held.installs.is_empty() && !held.installs.is_disjoint(&enabled()))
+    };
+    if !waiting {
+        release(core, profile, None);
+    }
+}
+
+/// Ends the profile's hold; with `Some`, only that hold, not one a later `opened` began.
+fn release(core: &AppCore, profile: Id, hold: Option<u64>) {
+    let mut tarn = core.tarn.borrow_mut();
+    if tarn.held.get(&profile).is_none_or(|h| hold.is_some_and(|n| n != h.hold)) {
+        return;
+    }
+    tarn.held.remove(&profile);
+    drop(tarn);
+    if let Some(rt) = core.profiles.borrow().get(&(false, profile)) {
+        rt.data.release_loads();
+    }
 }
 
 /// The profile whose choices Chromium reads changed (macOS): its lists go to Chromium.
@@ -292,6 +361,10 @@ fn webkit_rules(core: &Rc<AppCore>, profile: Id, lists: &BTreeMap<String, String
         let group = format!("{GROUP}.{id}");
         let key = shield::groups::hex(shield::lists::fingerprint(&[json]));
         let (weak, id, expected) = (Rc::downgrade(core), id.clone(), json.clone());
+        let hold = core.tarn.borrow_mut().held.get_mut(&profile).map(|held| {
+            held.compiling += 1;
+            held.hold
+        });
         FilterLists::compile(&group.clone(), &key, vec![json.clone()], move |result| {
             let Some(core) = weak.upgrade() else { return };
             let current = core.tarn.borrow().rt.rules(profile).and_then(|r| r.get(&id).cloned()) == Some(expected);
@@ -304,6 +377,10 @@ fn webkit_rules(core: &Rc<AppCore>, profile: Id, lists: &BTreeMap<String, String
                 Ok(_) => {}
                 Err(e) => eprintln!("tarn: an extension's rules failed to compile: {e}"),
             }
+            if let Some(held) = core.tarn.borrow_mut().held.get_mut(&profile).filter(|h| Some(h.hold) == hold) {
+                held.compiling -= 1;
+            }
+            release_if_ready(&core, profile);
         });
     }
 }
@@ -374,6 +451,12 @@ pub(crate) fn on_msg(msg: Msg, cx: &mut App) {
         Msg::Clicked { profile, install, tab, host, x, y } => clicked(&core, profile, &install, tab, (&host, x, y), cx),
         Msg::Options { profile, install } => open_options(&core, profile, &install, true, cx),
         Msg::TabsChanged(profile) => sync_tabs(&core, profile, cx),
+        Msg::Held(profile, hold) => cx
+            .spawn(async move |cx: &mut AsyncApp| {
+                cx.background_executor().timer(HOLD_LIMIT).await;
+                cx.update(|cx| release(&crate::shared::core(cx), profile, Some(hold))).ok();
+            })
+            .detach(),
         Msg::TabClosed(tab) => {
             let (effects, profiles) = {
                 let mut tarn = core.tarn.borrow_mut();

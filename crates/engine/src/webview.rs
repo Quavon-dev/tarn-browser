@@ -21,10 +21,10 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use shield::ShieldLevel;
 use url::Url;
 
-use crate::data_store::Builtin;
 use crate::delegates::{Delegate, DelegateState, Found, serialized_origin, to_url};
 use crate::extensions::Tab;
 use crate::handover::{self, Storage};
+use crate::load_gate::LoadGate;
 use crate::page_scripts::{
     PICKER, PipMode, fetch_icon_script, find_count, find_count_script, find_snippets, find_text_script, icon_links_script, json_text_script, page_text_script,
     picture_in_picture_script,
@@ -207,7 +207,8 @@ pub struct WebView {
     muted: Cell<bool>,
     _delegate: Retained<Delegate>,
     tab: Option<Retained<Tab>>,
-    builtin: Builtin,
+    builtin: LoadGate,
+    extension_rules: LoadGate,
     queued: Rc<Queued>,
 }
 
@@ -265,7 +266,16 @@ impl WebView {
             host.view.addSubview(&view);
             observe(&view, &delegate);
             let tab = Tab::track(&view);
-            WebView { view, host: host.clone(), muted: Cell::new(false), _delegate: delegate, tab, builtin: data.builtin(level), queued: Rc::default() }
+            WebView {
+                view,
+                host: host.clone(),
+                muted: Cell::new(false),
+                _delegate: delegate,
+                tab,
+                builtin: data.builtin(level),
+                extension_rules: data.extension_rules_gate(),
+                queued: Rc::default(),
+            }
         }
     }
 
@@ -283,7 +293,16 @@ impl WebView {
         host.view.addSubview(&view);
         observe(&view, &delegate);
         let tab = Tab::track(&view);
-        Some(WebView { view, host: host.clone(), muted: Cell::new(false), _delegate: delegate, tab, builtin: Builtin::ready(), queued: Rc::default() })
+        Some(WebView {
+            view,
+            host: host.clone(),
+            muted: Cell::new(false),
+            _delegate: delegate,
+            tab,
+            builtin: LoadGate::ready(),
+            extension_rules: LoadGate::ready(),
+            queued: Rc::default(),
+        })
     }
 
     /// Moves the view, with its page and history, into another shell window; its events go to `sink`.
@@ -337,25 +356,29 @@ impl WebView {
     }
 
     /// Runs `load` once the profile's built-in rule list for this view's level is attached; that
-    /// list carries the private-network and HTTPS rules, so if it failed nothing is loaded.
+    /// list carries the private-network and HTTPS rules, so if it failed nothing is loaded. It also
+    /// waits while the profile holds loads for its extensions' rules.
     fn when_protected(&self, url: Option<Url>, load: impl FnOnce(&WKWebView, &Delegate) + 'static) {
         let ticket = self.queued.latest.get() + 1;
         self.queued.latest.set(ticket);
         let (view, delegate, queued) = (Weak::from_retained(&self.view), Weak::from_retained(&self._delegate), Rc::downgrade(&self.queued));
+        let extension_rules = self.extension_rules.clone();
         self.builtin.then(move |result| {
-            let (Some(view), Some(delegate), Some(queued)) = (view.load(), delegate.load(), queued.upgrade()) else { return };
-            if queued.latest.get() != ticket {
-                return;
-            }
-            match result {
-                Ok(()) => {
-                    queued.restore.take();
-                    load(&view, &delegate);
+            let result = result.map_err(str::to_owned);
+            extension_rules.then(move |_| {
+                let (Some(view), Some(delegate), Some(queued)) = (view.load(), delegate.load(), queued.upgrade()) else { return };
+                if queued.latest.get() != ticket {
+                    return;
                 }
-                Err(error) => {
-                    delegate.refuse(url, format!("Tarn could not prepare its protections ({error}), so the page was not opened. Restart Tarn to try again."))
+                match result {
+                    Ok(()) => {
+                        queued.restore.take();
+                        load(&view, &delegate);
+                    }
+                    Err(error) => delegate
+                        .refuse(url, format!("Tarn could not prepare its protections ({error}), so the page was not opened. Restart Tarn to try again.")),
                 }
-            }
+            });
         });
     }
 

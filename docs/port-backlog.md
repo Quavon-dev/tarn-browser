@@ -21,6 +21,23 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### Tab loads wait for extension network rules at startup (2026-11-29)
+
+What it does: when a profile opens with extensions on Tarn's runtime, its tabs' first pages wait
+until those extensions are loaded and their network rules are attached, at most five seconds, so a
+rule that blocks a request also blocks it on the first page after a restart, as in Chrome.
+Shared API: `engine::DataStore::{hold_loads, release_loads}` on macOS and Windows; the hold
+follows `browser_core::tarn_ext::runtime::Runtime::loaded` and the rule lists' compilation.
+Reference: `crates/app/src/tarn_ext.rs` (`opened`, `release_if_ready`), `crates/engine/src/load_gate.rs`.
+Android needs nothing: it loads installs and sets its per-request rules before the profile's first
+load.
+
+- [ ] Linux — `linux/src/extensions/mod.rs` loads installs off the shell thread and each view
+  compiles their rules in `linux/src/webview/ext.rs` (`attach`); `linux/src/webview/mod.rs`
+  (`apply`) would hold `load` per store until both are done
+- [ ] iOS — `mobile/ios/src/ext_view.rs` (`apply_rules`) compiles the rule lists per view after the
+  view exists; its first load in `mobile/ios/src/component.rs` would wait for them
+
 ### Install an extension from a folder (2026-11-29)
 
 What it does: Settings › Extensions installs an unpacked extension folder through the same consent as a
