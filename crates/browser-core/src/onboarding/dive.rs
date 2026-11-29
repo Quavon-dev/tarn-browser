@@ -8,8 +8,7 @@ use crate::motion::spring;
 
 pub const DURATION: Duration = Duration::from_millis(8000);
 pub const LINE: &str = "Under the surface, nothing is watching.";
-pub const STREAKS: usize = 9;
-pub const CAUSTICS: usize = 7;
+pub const MOTES: usize = 28;
 /// The lake's centre in the mark, as fractions of its side; the view falls towards it.
 pub const FOCUS: (f32, f32) = (0.5, 0.6);
 /// The top of the mountains in the mark, as a fraction of its side; at rest it sits just below
@@ -31,8 +30,12 @@ pub enum Layer {
     Front,
     Lake,
     Water,
-    Streak(usize),
-    Caustic(usize),
+    /// The bright band of the surface, sweeping up as the view breaks through; `y` is its centre.
+    Surface,
+    /// The light from the surface above, fading on the way down.
+    Glow,
+    /// A speck drifting up through the water.
+    Mote(usize),
     Line,
     /// The light trail along the bottom; its `scale` is how far it has run.
     Trail,
@@ -105,12 +108,10 @@ fn hash(ix: usize, salt: u32) -> f32 {
     (x % 1000) as f32 / 1000.
 }
 
-/// Where streak or caustic `ix` sits, as fractions of the window, and its size as a fraction of the
-/// window's width.
+/// Where mote `ix` sits, as fractions of the window, and its diameter in points.
 pub fn spot(layer: Layer) -> (f32, f32, f32) {
     match layer {
-        Layer::Streak(ix) => (0.08 + 0.84 * hash(ix, 0x11), 0.1 + 0.8 * hash(ix, 0x23), 0.02 + 0.05 * hash(ix, 0x37)),
-        Layer::Caustic(ix) => (0.1 + 0.8 * hash(ix, 0x41), 0.12 + 0.76 * hash(ix, 0x53), 0.06 + 0.1 * hash(ix, 0x67)),
+        Layer::Mote(ix) => (hash(ix, 0x41), 0.15 + 0.85 * hash(ix, 0x53), 1.5 + 3. * hash(ix, 0x67)),
         _ => (0.5, 0.5, 0.),
     }
 }
@@ -120,33 +121,21 @@ pub fn pose(layer: Layer, t: f32) -> Pose {
     let mark =
         |spread: f32, lift: f32| Pose { opacity: phase(t, 0., 0.06) * (1. - phase(t, 0.4, 0.47)), x: 0., y: lift * p, scale: zoom(t) * (1. + spread * p) };
     match layer {
-        Layer::Veil => Pose { opacity: 1. - ease_in_out(phase(t, 0.9, 1.)), ..Pose::HIDDEN },
-        Layer::Mountains => mark(0.5, -0.22),
-        Layer::Ridge => mark(0.25, -0.1),
-        Layer::Front => mark(0.7, 0.3),
+        Layer::Veil => Pose { opacity: 1. - ease_in_out(phase(t, 0.93, 1.)), ..Pose::HIDDEN },
+        Layer::Mountains => mark(0.35, -0.05),
+        Layer::Ridge => mark(0.15, -0.02),
+        Layer::Front => mark(0.6, 0.06),
         Layer::Lake => mark(0., 0.),
-        Layer::Water => Pose { opacity: phase(t, 0.36, 0.46) * (1. - phase(t, 0.9, 1.)), ..Pose::HIDDEN },
-        Layer::Streak(ix) => {
-            let start = 0.42 + 0.02 * (ix % 4) as f32;
-            Pose {
-                opacity: 0.8 * swell(t, (start, start + 0.06), (start + 0.12, start + 0.2)),
-                x: 0.06 * phase(t, start, start + 0.2),
-                y: -0.04 * phase(t, start, start + 0.2),
-                scale: 1.,
-            }
-        }
-        Layer::Caustic(ix) => {
-            let start = 0.52 + 0.025 * (ix % 4) as f32;
-            Pose {
-                opacity: 0.35 * swell(t, (start, start + 0.08), (start + 0.16, start + 0.28)),
-                x: 0.,
-                y: -0.03 * phase(t, start, 0.9),
-                scale: 0.8 + 0.5 * phase(t, start, start + 0.28),
-            }
+        Layer::Water => Pose { opacity: phase(t, 0.36, 0.46), ..Pose::HIDDEN },
+        Layer::Surface => Pose { opacity: swell(t, (0.33, 0.37), (0.43, 0.48)), y: 1.3 - 1.8 * ease_in_out(phase(t, 0.33, 0.48)), ..Pose::HIDDEN },
+        Layer::Glow => Pose { opacity: swell(t, (0.42, 0.5), (0.62, 0.86)), y: -0.12 - 0.2 * phase(t, 0.46, 0.86), ..Pose::HIDDEN },
+        Layer::Mote(ix) => {
+            let start = 0.46 + 0.2 * hash(ix, 0x79);
+            Pose { opacity: (0.25 + 0.45 * hash(ix, 0x83)) * swell(t, (start, start + 0.08), (0.84, 0.93)), y: -0.18 * phase(t, start, 1.), ..Pose::HIDDEN }
         }
         Layer::Line => {
             let shown = spring(phase(t, 0.6, 0.7));
-            Pose { opacity: shown * (1. - phase(t, 0.88, 0.95)), x: 0., y: (1. - shown) * 0.03 - 0.04 * phase(t, 0.7, 0.95), scale: 1. }
+            Pose { opacity: shown * (1. - phase(t, 0.86, 0.92)), x: 0., y: (1. - shown) * 0.03 - 0.04 * phase(t, 0.7, 0.92), scale: 1. }
         }
         Layer::Trail => Pose { opacity: swell(t, (0.74, 0.78), (0.86, 0.92)), scale: ease_in_out(phase(t, 0.74, 0.88)).max(0.001), ..Pose::HIDDEN },
         Layer::Hint => Pose { opacity: 0.6 * phase(t, 0.08, 0.16) * (1. - phase(t, 0.86, 0.92)), ..Pose::HIDDEN },
@@ -162,8 +151,8 @@ mod tests {
     fn all() -> Vec<Layer> {
         let mut layers = MARK.to_vec();
         layers.extend([Layer::Water, Layer::Line, Layer::Trail, Layer::Hint]);
-        layers.extend((0..STREAKS).map(Layer::Streak));
-        layers.extend((0..CAUSTICS).map(Layer::Caustic));
+        layers.extend([Layer::Surface, Layer::Glow]);
+        layers.extend((0..MOTES).map(Layer::Mote));
         layers
     }
 
@@ -173,7 +162,7 @@ mod tests {
         assert_eq!(pose(Layer::Veil, 1.).opacity, 0.);
         for layer in all() {
             assert_eq!(pose(layer, 0.).opacity, 0., "{layer:?} hidden at the start");
-            assert!(pose(layer, 1.).opacity < 0.01, "{layer:?} gone at the end");
+            assert!(layer == Layer::Water || pose(layer, 1.).opacity < 0.01, "{layer:?} gone at the end, under the veil's fade");
         }
     }
 

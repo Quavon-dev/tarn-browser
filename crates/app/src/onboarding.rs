@@ -120,8 +120,17 @@ impl Browser {
     pub(crate) fn warm_intro_layers(&mut self, cx: &mut Context<Self>) {
         let Some(s) = self.setup.as_mut().filter(|s| s.intro && !s.intro_rendering) else { return };
         s.intro_rendering = true;
+        let started = PRERENDER.lock().ok().and_then(|mut p| p.take());
         cx.spawn(async move |this, cx| {
-            let layers = cx.background_executor().spawn(async { render_layers().map(Arc::new) }).await;
+            let layers = cx
+                .background_executor()
+                .spawn(async move {
+                    match started {
+                        Some(render) => render.join().ok().flatten(),
+                        None => render_layers().map(Arc::new),
+                    }
+                })
+                .await;
             this.update(cx, |b, cx| {
                 if let Some(s) = &mut b.setup {
                     s.intro_layers = Some(layers);
@@ -1313,7 +1322,20 @@ fn constellation(b: &Browser, s: &Setup, reduce: bool) -> AnyElement {
 /// The mark's parts as images, back to front: mountains, ridge, foreground and lake, each drawn
 /// where it sits in the mark; `None` when the mark could not be drawn.
 type IntroLayers = Option<Arc<[Arc<gpui::RenderImage>; 4]>>;
-const LAYER_SIDE: u32 = 2048;
+static PRERENDER: std::sync::Mutex<Option<std::thread::JoinHandle<IntroLayers>>> = std::sync::Mutex::new(None);
+
+/// Lets go of a launch render nobody took, when the intro did not play after all.
+pub(crate) fn drop_prerender() {
+    drop(PRERENDER.lock().ok().and_then(|mut p| p.take()));
+}
+
+/// Starts rendering the mark's parts at launch, before any window opens, when the intro is due.
+pub(crate) fn prerender_intro_layers() {
+    if let Ok(mut pending) = PRERENDER.lock() {
+        *pending = Some(std::thread::spawn(|| render_layers().map(Arc::new)));
+    }
+}
+const LAYER_SIDE: u32 = 1600;
 
 fn mark_parts(svg: &str) -> Option<Vec<resvg::usvg::Group>> {
     let tree = resvg::usvg::Tree::from_str(svg, &resvg::usvg::Options::default()).ok()?;
@@ -1334,18 +1356,19 @@ fn render_layers() -> Option<[Arc<gpui::RenderImage>; 4]> {
     let svg = ui::icon::Assets.load(ui::icon::MARK).ok()??;
     let parts = mark_parts(std::str::from_utf8(&svg).ok()?)?;
     let scale = LAYER_SIDE as f32 / 1024.;
-    let images: Vec<Arc<gpui::RenderImage>> = parts
-        .iter()
-        .filter_map(|part| {
-            let node = resvg::usvg::Node::Group(Box::new(part.clone()));
-            let bbox = node.abs_layer_bounding_box()?;
-            let mut pixmap = resvg::tiny_skia::Pixmap::new(LAYER_SIDE, LAYER_SIDE)?;
-            let transform = resvg::tiny_skia::Transform::from_scale(scale, scale).pre_translate(bbox.x(), bbox.y());
-            resvg::render_node(&node, transform, &mut pixmap.as_mut())?;
-            crate::content::pixmap_image(pixmap)
-        })
-        .collect();
-    images.try_into().ok()
+    let render = |part: &resvg::usvg::Group| {
+        let node = resvg::usvg::Node::Group(Box::new(part.clone()));
+        let bbox = node.abs_layer_bounding_box()?;
+        let mut pixmap = resvg::tiny_skia::Pixmap::new(LAYER_SIDE, LAYER_SIDE)?;
+        let transform = resvg::tiny_skia::Transform::from_scale(scale, scale).pre_translate(bbox.x(), bbox.y());
+        resvg::render_node(&node, transform, &mut pixmap.as_mut())?;
+        Some(pixmap)
+    };
+    let pixmaps: Vec<Option<resvg::tiny_skia::Pixmap>> = std::thread::scope(|scope| {
+        parts.iter().map(|part| scope.spawn(move || render(part))).collect::<Vec<_>>().into_iter().map(|h| h.join().ok().flatten()).collect()
+    });
+    let images: Option<Vec<Arc<gpui::RenderImage>>> = pixmaps.into_iter().map(|p| crate::content::pixmap_image(p?)).collect();
+    images?.try_into().ok()
 }
 
 /// The first-launch dive over the whole window, as `browser_core::onboarding::dive` choreographs it.
@@ -1365,35 +1388,49 @@ fn intro(size: gpui::Size<Pixels>, parts: IntroLayers) -> AnyElement {
         let [top, bottom] = dive::water(t);
         e.opacity(dive::pose(Layer::Water, t).opacity).bg(linear_gradient(180., linear_color_stop(rgb(top), 0.), linear_color_stop(rgb(bottom), 1.)))
     });
-    let streaks = (0..dive::STREAKS).map(move |ix| {
-        let (x, y, length) = dive::spot(Layer::Streak(ix));
-        animate_linear_once(div().absolute().h(px(1.5)).w(px(length * w)).rounded_full().bg(white(0.9)), ("setup-dive-streak", ix), move |e, t| {
-            let p = dive::pose(Layer::Streak(ix), t);
-            e.opacity(p.opacity).left(px((x + p.x) * w)).top(px((y + p.y) * h))
-        })
-    });
-    let caustics = (0..dive::CAUSTICS).map(move |ix| {
-        let (x, y, size) = dive::spot(Layer::Caustic(ix));
-        animate_linear_once(div().absolute().rounded_full().border_2().border_color(white(0.5)), ("setup-dive-caustic", ix), move |e, t| {
-            let p = dive::pose(Layer::Caustic(ix), t);
-            let d = size * w * p.scale;
-            e.opacity(p.opacity).size(px(d)).left(px(x * w - d / 2.)).top(px((y + p.y) * h - d / 2.))
+    let half = |angle: f32| div().flex_1().w_full().bg(linear_gradient(angle, linear_color_stop(white(0.), 0.), linear_color_stop(white(0.75), 1.)));
+    let surface = animate_linear_once(
+        div().absolute().left_0().right_0().h(px(h * 0.3)).flex().flex_col().child(half(180.)).child(half(0.)),
+        "setup-dive-surface",
+        move |e, t| {
+            let p = dive::pose(Layer::Surface, t);
+            e.opacity(p.opacity).top(px(h * p.y - h * 0.15))
+        },
+    );
+    let glow = animate_linear_once(
+        div().absolute().left_0().right_0().h(px(h * 0.7)).bg(linear_gradient(180., linear_color_stop(white(0.32), 0.), linear_color_stop(white(0.), 1.))),
+        "setup-dive-glow",
+        move |e, t| {
+            let p = dive::pose(Layer::Glow, t);
+            e.opacity(p.opacity).top(px(h * (p.y + 0.12)))
+        },
+    );
+    let motes = (0..dive::MOTES).map(move |ix| {
+        let (x, y, d) = dive::spot(Layer::Mote(ix));
+        animate_linear_once(div().absolute().size(px(d)).rounded_full().bg(white(1.)).left(px(x * w)), ("setup-dive-mote", ix), move |e, t| {
+            let p = dive::pose(Layer::Mote(ix), t);
+            e.opacity(p.opacity).top(px((y + p.y) * h))
         })
     });
     let line = animate_linear_once(
-        div().absolute().left_0().right_0().flex().justify_center().font_family("Georgia").text_size(px(28.)).text_color(white(0.92)).child(dive::LINE),
+        div().absolute().left_0().right_0().flex().justify_center().font_family("Georgia").text_size(px(34.)).text_color(white(0.94)).child(dive::LINE),
         "setup-dive-line",
         move |e, t| {
             let p = dive::pose(Layer::Line, t);
-            e.opacity(p.opacity).top(px(h * (0.47 + p.y)))
+            e.opacity(p.opacity).top(px(h * (0.46 + p.y)))
         },
     );
+    let fade_in = |a: f32| linear_gradient(90., linear_color_stop(white(0.), 0.), linear_color_stop(white(a), 1.));
     let trail = animate_linear_once(
-        div().absolute().left(px(w * 0.06)).bottom(px(h * 0.12)).h(px(1.5)).rounded_full().bg(linear_gradient(
-            90.,
-            linear_color_stop(white(0.), 0.),
-            linear_color_stop(white(0.85), 1.),
-        )),
+        div()
+            .absolute()
+            .left(px(w * 0.06))
+            .bottom(px(h * 0.12))
+            .h(px(8.))
+            .flex()
+            .items_center()
+            .child(div().absolute().left_0().right_0().h(px(8.)).rounded_full().bg(fade_in(0.12)))
+            .child(div().absolute().left_0().right_0().h(px(2.)).rounded_full().bg(fade_in(0.9))),
         "setup-dive-trail",
         move |e, t| {
             let p = dive::pose(Layer::Trail, t);
@@ -1416,8 +1453,9 @@ fn intro(size: gpui::Size<Pixels>, parts: IntroLayers) -> AnyElement {
         .bg(rgb(dive::SKY))
         .children(mark_layers)
         .child(water)
-        .children(streaks)
-        .children(caustics)
+        .child(glow)
+        .children(motes)
+        .child(surface)
         .child(line)
         .child(trail)
         .child(hint);

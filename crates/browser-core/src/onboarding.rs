@@ -27,6 +27,11 @@ const INTRO_DUE: &str = "due";
 /// The settings that mark a new install: setup is pending and the first-launch intro still to play.
 pub const FRESH: [(&str, &str); 2] = [(SETTING, PENDING), (INTRO, INTRO_DUE)];
 
+/// Whether a new install's intro is still to play, without using it up.
+pub fn intro_due(store: &Store) -> bool {
+    store.setting(INTRO).ok().flatten().as_deref() == Some(INTRO_DUE)
+}
+
 /// Whether the first-launch intro is still to play; true once, and only for a new install.
 pub fn take_intro(store: &Store) -> bool {
     store.setting(INTRO).ok().flatten().as_deref() == Some(INTRO_DUE) && store.set_setting(INTRO, "shown").is_ok()
@@ -1029,7 +1034,8 @@ mod tests {
         assert!(needed(&store), "Set Up Tarn Again");
         assert!(!take_intro(&store), "setting up again never replays the first-launch intro");
         FRESH.iter().for_each(|(key, value)| store.set_setting(key, value).unwrap());
-        assert!(take_intro(&store) && !take_intro(&store), "a new install plays it once");
+        assert!(intro_due(&store) && intro_due(&store), "asking does not use the intro up");
+        assert!(take_intro(&store) && !take_intro(&store) && !intro_due(&store), "a new install plays it once");
     }
 
     #[test]

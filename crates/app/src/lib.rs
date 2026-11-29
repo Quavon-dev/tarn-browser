@@ -737,6 +737,10 @@ pub fn run() {
                 cx.on_action(|_: &CheckForUpdates, cx| shared::check_for_updates(cx));
                 cx.on_action(|_: &RestartToUpdate, cx| shared::restart_to_update(cx));
             }
+            let disk = &shared::core(cx).disk;
+            if browser_core::onboarding::intro_due(disk) && !browser_core::prefs::REDUCE_MOTION.on(disk) {
+                onboarding::prerender_intro_layers();
+            }
             shared::open_windows(cx);
             if browser_core::onboarding::needed(&shared::core(cx).disk) {
                 let mut first = true;
@@ -756,6 +760,7 @@ pub fn run() {
                     }
                 });
             }
+            onboarding::drop_prerender();
             // A jump-list entry that started Tarn arrives as its arguments, not from a running instance.
             #[cfg(windows)]
             if let [flag, index] = std::env::args().skip(1).collect::<Vec<_>>().as_slice()
