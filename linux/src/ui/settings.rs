@@ -652,7 +652,7 @@ fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
             .child(
                 group().child(
                     list_row(0, "Set up Tarn again", "Walk through the first-run choices: tabs, colours, frame, search, Shield and apps")
-                        .child(pill("Set Up Tarn Again\u{2026}", move || super::onboarding::open(ui))),
+                        .child(pill("Set Up Tarn Again\u{2026}", move || super::onboarding::reopen(ui))),
                 ),
             )
             .child(section_with("About", ""))

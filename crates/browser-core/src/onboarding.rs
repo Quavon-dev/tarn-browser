@@ -31,11 +31,7 @@ pub fn begin_fresh(store: &Store) -> Result<(), String> {
 
 /// Whether the first-launch intro is still to play; true once, and only for a new install.
 pub fn take_intro(store: &Store) -> bool {
-    let due = store.setting(INTRO).ok().flatten().as_deref() == Some(INTRO_DUE);
-    if due {
-        store.set_setting(INTRO, "shown").ok();
-    }
-    due
+    store.setting(INTRO).ok().flatten().as_deref() == Some(INTRO_DUE) && store.set_setting(INTRO, "shown").is_ok()
 }
 
 pub fn begin(store: &Store) -> Result<(), String> {
@@ -656,6 +652,9 @@ pub struct Flow {
     picker: [(f32, f32); 2],
     /// The choices as the current step found them, for Skip and Back.
     entered: Choices,
+    /// The profile and space setup opened in; it writes nowhere else.
+    pub profile: Id,
+    pub space: Id,
     found: Vec<import::Source>,
     importable: bool,
     /// The theme and accent before setup, which Skip on the colour step puts back.
@@ -679,6 +678,8 @@ impl Flow {
             found,
             importable,
             colours_before: (crate::theme::Selection::load(t.store), crate::prefs::accent_choice(t.store)),
+            profile: t.profile,
+            space: t.space,
         }
     }
 
@@ -716,7 +717,7 @@ impl Flow {
     pub fn bar(&self, bar: Bar) -> f32 {
         let (hue, shade) = self.hue_shade();
         match bar {
-            Bar::Hue => hue.rem_euclid(360.) / 360.,
+            Bar::Hue => (if hue > 360. { hue.rem_euclid(360.) } else { hue }) / 360.,
             Bar::Shade => shade,
             Bar::Intensity => f32::from(self.choices.tint.as_ref().map_or(Tint::default().intensity, |t| t.intensity)) / 100.,
             Bar::Thickness => f32::from(self.choices.margin) / f32::from(crate::frame::MAX),
@@ -803,7 +804,23 @@ impl Flow {
         if matches!(step, Step::Welcome | Step::Source | Step::Tabs) {
             self.rebuild_steps();
         }
-        if live(step) { self.write_step(t, step) } else { Follow::default() }
+        if !live(step) {
+            return Follow::default();
+        }
+        let follow = self.write_step(t, step);
+        if follow.error.is_some() {
+            self.reload(t);
+            if matches!(step, Step::Welcome | Step::Source | Step::Tabs) {
+                self.rebuild_steps();
+            }
+        }
+        follow
+    }
+
+    /// After a write failed, shows what the store holds, so picking the same choice tries again.
+    fn reload<K: Keystrokes>(&mut self, t: &Target<K>) {
+        let kept = self.choices.clone();
+        self.choices = Choices { pace: kept.pace, source: kept.source, tint: kept.tint, apps: kept.apps, ..Choices::current(t) };
     }
 
     fn moved(&mut self, at: usize) {
@@ -851,6 +868,12 @@ impl Flow {
     /// Skip: the step goes back to how it was when it opened, then setup moves on.
     pub fn skip<K: Keystrokes>(&mut self, t: &Target<K>) -> Follow {
         let step = self.step();
+        let staged = self.choices.clone();
+        if step == Step::Shield && t.store.profile(t.profile).is_ok_and(|p| p.shield_level != staged.shield) {
+            // Another window changed the level since this step set it: Skip keeps the newer one.
+            self.sync_shield(t);
+            self.entered.shield = self.choices.shield;
+        }
         let changed = self.choices != self.entered;
         self.choices = self.entered.clone();
         let mut follow = Follow::default();
@@ -867,6 +890,9 @@ impl Flow {
                 }
                 _ => self.write_step(t, step),
             };
+        }
+        if follow.error.is_some() {
+            self.choices = staged;
         }
         if matches!(step, Step::Welcome | Step::Source | Step::Tabs) {
             self.rebuild_steps();
@@ -1058,6 +1084,7 @@ mod tests {
         save(&Keys, &store, Action::NewTab, &default(&Keys, Action::NextTab)).unwrap();
         let follow = flow.choose(&t, |c| c.pick_source(Source::Chrome));
         assert!(follow.error.is_some(), "the taken keys are reported");
+        assert_eq!(flow.choices.ctrl_tab, CtrlTab::Recent, "the flow shows what was saved, so picking again retries");
         assert_eq!(crate::frame::margin(&store), 0, "steps after ⌃Tab are still written");
     }
 
@@ -1070,6 +1097,8 @@ mod tests {
         assert_eq!(crate::prefs::DIM_SLEEPING.on(&store), flow.choices.habits[2]);
         flow.at = flow.steps.iter().position(|s| *s == Step::Colour).unwrap();
         assert!(flow.choices.tint.is_none(), "an unused Your Colours is not picked up");
+        flow.set_bar(&t, Bar::Hue, 1.);
+        assert_eq!(flow.bar(Bar::Hue), 1., "the knob stays at the end it was dragged to");
         flow.set_bar(&t, Bar::Hue, 0.5);
         assert_eq!(flow.choices.tint.as_ref().map(|t| t.colours.len()), Some(1), "the first drag makes a colour");
         flow.add_colour(&t);
@@ -1141,6 +1170,10 @@ mod tests {
         store.set_profile_shield_level(t.profile, ShieldLevel::Strict).unwrap();
         assert_eq!(f.skip(&t).shield, Some(ShieldLevel::Lockdown), "Skip asks the shell for the level the step opened with");
         assert_eq!(f.choices.shield, ShieldLevel::Lockdown, "and does not read back the level it is undoing");
+        f.back(&t);
+        f.choose(&t, |c| c.shield = ShieldLevel::Strict);
+        store.set_profile_shield_level(t.profile, ShieldLevel::Standard).unwrap();
+        assert_eq!(f.skip(&t).shield, None, "Skip keeps a level another window set since");
         f.choose(&t, |c| c.toggle_app(1));
         assert!(f.next(&t).space);
         assert_eq!(store.tabs(t.space).unwrap().iter().filter(|tab| tab.kind == TabKind::Tile).count(), 1);

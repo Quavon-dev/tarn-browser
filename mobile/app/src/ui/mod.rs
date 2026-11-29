@@ -615,6 +615,10 @@ fn back(ui: Ui) -> bool {
     if onboarding::end_intro(ui) {
         return true;
     }
+    if ui.screen.get_untracked() == Screen::Setup {
+        onboarding::close(ui);
+        return true;
+    }
     match ui.screen.get_untracked() {
         Screen::Browse => {
             let can = ui.read(|s| s.active_page().is_some_and(|p| p.back));
@@ -661,7 +665,6 @@ pub fn App() -> impl IntoElement {
         settings_pane: signal(tarn_nsh_shared::panes::Pane::Profile),
         setup: signal(None),
     };
-    onboarding::watch(ui);
     let extensions_open = std::cell::Cell::new(false);
     effect(move || {
         let open = ui.screen.get() == Screen::Extensions;
@@ -699,6 +702,7 @@ pub fn App() -> impl IntoElement {
             ui.mac.set(mac);
         }
     });
+    onboarding::watch(ui);
     effect(move || {
         let loose_first = ui.mac.get() && !ui.read_data(|s| s.tabs_on_top());
         if ui.read_data(|s| s.model.loose_first) != loose_first {

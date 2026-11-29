@@ -211,10 +211,11 @@ impl<D: WebsiteData> Core<D> {
         };
         disk.delete_orphan_temporary_spaces().ok();
         if disk.profiles().map(|p| p.is_empty()).unwrap_or(false) {
+            // Marked before the profile exists, so a launch cut short retries the whole fresh install.
+            onboarding::begin_fresh(&disk).ok();
             let uuid = uuid::Uuid::new_v4().to_string();
             if let Ok(p) = disk.create_profile("Personal", &uuid, false) {
                 disk.create_space(p.id, "Home", "").ok();
-                onboarding::begin_fresh(&disk).ok();
             }
         }
         #[cfg(any(target_os = "macos", windows))]

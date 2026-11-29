@@ -80,7 +80,7 @@ pub fn watch(ui: Ui) {
             && !ui.editing.get()
             && super::start_shown(ui)
             && ui.setup.with(Option::is_some)
-            && ui.read_data(|s| s.setup_target().is_some() && setup::needed(&s.core.disk))
+            && ui.read_data(|s| s.setup_target() == ui.setup.with(|s| s.as_ref().map(|s| (s.flow.profile, s.flow.space))) && setup::needed(&s.core.disk))
         {
             untracked(|| ui.show(Screen::Setup));
         }
@@ -105,7 +105,7 @@ pub fn end_intro(ui: Ui) -> bool {
 }
 
 /// Close ends setup without a target too, as in a private space.
-fn close(ui: Ui) {
+pub fn close(ui: Ui) {
     let mut result = Ok(());
     ui.act(|shell| {
         result = setup::finish(&shell.core.disk);
@@ -131,7 +131,7 @@ fn act(ui: Ui, f: impl FnOnce(&mut State, &Target<TouchKeys>) -> Follow) {
     let Some(mut state) = ui.setup.get_untracked() else { return };
     let mut follow = Follow::default();
     ui.act(|shell| {
-        if let Some((profile, space)) = shell.setup_target() {
+        if let Some((profile, space)) = shell.setup_target().filter(|t| *t == (state.flow.profile, state.flow.space)) {
             follow = f(&mut state, &Target { store: &shell.core.disk, keys: &TouchKeys::current(), profile, space, now: browser_core::now() });
             shell.follow_setup(state.flow.choices.tabs, &follow);
         }
@@ -1179,7 +1179,8 @@ fn up_next(step: Step) -> View {
 /// them with a compact preview and keeps the buttons at the bottom.
 pub fn page(ui: Ui) -> impl IntoElement {
     let shown = computed(move || {
-        if ui.read_data(|s| s.setup_target().is_none()) {
+        let opened_in = ui.setup.with(|s| s.as_ref().map(|s| (s.flow.profile, s.flow.space)));
+        if opened_in.is_none() || ui.read_data(|s| s.setup_target()) != opened_in {
             return None;
         }
         ui.setup.with(|s| {

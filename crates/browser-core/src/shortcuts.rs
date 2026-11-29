@@ -410,12 +410,9 @@ pub fn ctrl_tab(k: &impl Keystrokes, disk: &store::Store) -> CtrlTab {
     if next == Some(default(k, Action::RecentTab).as_str()) { CtrlTab::Step } else { CtrlTab::Recent }
 }
 
-/// Swaps the tab-switching keys to `mode`. Picking the mode already in use keeps custom keys, and a
-/// swap that would take keys another action uses is refused.
+/// Swaps the tab-switching keys to `mode`. Picking the mode already in use keeps custom keys, a
+/// swap that would take keys another action uses is refused, and a failed write puts back all four.
 pub fn set_ctrl_tab(k: &impl Keystrokes, disk: &store::Store, mode: CtrlTab) -> Result<(), String> {
-    if ctrl_tab(k, disk) == mode {
-        return Ok(());
-    }
     let map = keymap(k, &stored(disk));
     let swapped: Vec<&str> = CTRL_TAB_PAIRS.iter().flat_map(|(a, b)| [label(*a), label(*b)]).collect();
     for (recent, step) in CTRL_TAB_PAIRS {
@@ -425,17 +422,33 @@ pub fn set_ctrl_tab(k: &impl Keystrokes, disk: &store::Store, mode: CtrlTab) -> 
             }
         }
     }
-    for (recent, step) in CTRL_TAB_PAIRS {
-        let (recent_keys, step_keys) = match mode {
-            CtrlTab::Recent => (default(k, recent), default(k, step)),
-            CtrlTab::Step => (default(k, step), default(k, recent)),
-        };
-        for (action, keys) in [(recent, recent_keys), (step, step_keys)] {
-            let saved = if keys == default(k, action) { disk.delete_setting(&action.setting_key()) } else { disk.set_setting(&action.setting_key(), &keys) };
-            saved.map_err(|e| format!("The shortcut could not be saved ({e})."))?;
-        }
+    if ctrl_tab(k, disk) == mode {
+        return Ok(());
     }
-    Ok(())
+    let actions: Vec<Action> = CTRL_TAB_PAIRS.iter().flat_map(|(a, b)| [*a, *b]).collect();
+    let before =
+        actions.iter().map(|a| disk.setting(&a.setting_key())).collect::<Result<Vec<_>, _>>().map_err(|e| format!("The shortcuts could not be read ({e})."))?;
+    let write = |action: Action, keys: Option<&str>| match keys {
+        Some(keys) if keys != default(k, action) => disk.set_setting(&action.setting_key(), keys),
+        _ => disk.delete_setting(&action.setting_key()),
+    };
+    let swap = || -> Result<(), store::Error> {
+        for (recent, step) in CTRL_TAB_PAIRS {
+            let (recent_keys, step_keys) = match mode {
+                CtrlTab::Recent => (default(k, recent), default(k, step)),
+                CtrlTab::Step => (default(k, step), default(k, recent)),
+            };
+            write(recent, Some(&recent_keys))?;
+            write(step, Some(&step_keys))?;
+        }
+        Ok(())
+    };
+    swap().map_err(|e| {
+        for (action, keys) in actions.iter().zip(&before) {
+            write(*action, keys.as_deref()).ok();
+        }
+        format!("The shortcut could not be saved ({e}).")
+    })
 }
 
 #[cfg(test)]
@@ -683,6 +696,7 @@ mod tests {
         save(&k, &disk, Action::NextTab, "ctrl+shift+y").unwrap();
         save(&k, &disk, Action::NewTab, &default(&k, Action::NextTab)).unwrap();
         assert!(set_ctrl_tab(&k, &disk, CtrlTab::Step).is_err(), "keys another action holds are not taken");
+        assert!(set_ctrl_tab(&k, &disk, CtrlTab::Recent).is_err(), "the mode in use reports keys another action holds too");
         assert_eq!(ctrl_tab(&k, &disk), CtrlTab::Recent);
     }
 

@@ -334,9 +334,10 @@ decisions come from `browser_core::tarn_ext`.
 - **Gap: playing media on Android.** Android has no isolated world that runs as the user's gesture, so the
   `media` command's `play` is refused where the page's media needs one (`setMediaPlaybackRequiresUserGesture`);
   pause and seek work.
-- **Gap: other browsers' icons in setup.** iOS and Android keep an installed app's icon out of
+- **Gap: other browsers' icons in setup on iOS.** iOS keeps an installed app's icon out of
   another app's sandbox, so setup's browser and app tiles show the brand's glyph (or its letter)
-  in place of the installed icon.
+  in place of the installed icon. Android could read installed icons through `PackageManager`
+  for packages it may see; that is not built yet, so Android shows the glyphs too.
 - **Network rules.** `set_rule_lists` parses each list with `engine::content_rules`; the component applies
   them per request in `shouldInterceptRequest` and in the main-frame checks of `shellLoad`, link navigations
   and history steps, never at Lockdown (the view's or the site's level). As with Shield on Android, an

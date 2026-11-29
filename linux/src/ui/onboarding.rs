@@ -45,9 +45,14 @@ impl PartialEq for Setup {
     }
 }
 
+/// The current space, while it is the one setup opened in; elsewhere setup waits.
 fn target<R>(ui: Ui, f: impl FnOnce(&Target<crate::shortcuts::Linux>) -> R) -> Option<R> {
+    let opened_in = ui.setup.with_untracked(|s| s.as_ref().map(|s| (s.flow.profile, s.flow.space)));
     read(ui, |b| {
         let space = b.model.current_space().filter(|s| !s.private && b.model.agent_profile.is_none())?;
+        if opened_in.is_some_and(|o| o != (space.space.profile_id, space.space.id)) {
+            return None;
+        }
         let t =
             Target { store: &b.core.disk, keys: &crate::shortcuts::Linux, profile: space.space.profile_id, space: space.space.id, now: browser_core::now() };
         Some(f(&t))
@@ -68,19 +73,30 @@ fn installed_icon(names: &[&str]) -> Option<String> {
     found.file()?.path()?.to_str().map(str::to_owned)
 }
 
-/// Opens setup in this window; never in a private space.
+/// Opens setup in this window, shown at once on the start page; never in a private space.
 pub fn open(ui: Ui) {
+    let pending = ui.setup.get_untracked();
+    ui.setup.set(None);
     let found = std::env::home_dir().map(|home| browser_core::import::sources(&home)).unwrap_or_default();
     let Some(flow) = target(ui, |t| {
         setup::begin(t.store).ok();
         Flow::new(t, Client::Desktop, found, browser_core::import::available())
     }) else {
+        ui.setup.set(pending);
         return;
     };
     let icons = Source::ALL.iter().map(|s| installed_icon(s.desktop_icons())).chain((0..APPS.len()).map(|ix| installed_icon(setup::app_icons(ix).1))).collect();
     ui.setup.set(Some(Setup { flow, error: None, intro: false, icons }));
     let start = ui.snap.with_untracked(|s| !s.tab || s.blank);
     if start && ui.panel.get_untracked() != Panel::Setup {
+        show(ui, Panel::Setup);
+    }
+}
+
+/// Set Up Tarn Again: setup shows now, whatever tab or panel is open.
+pub fn reopen(ui: Ui) {
+    open(ui);
+    if ui.setup.with_untracked(Option::is_some) && ui.panel.get_untracked() != Panel::Setup {
         show(ui, Panel::Setup);
     }
 }
@@ -158,16 +174,17 @@ pub fn close(ui: Ui) {
     }
 }
 
-/// Setup left pending shows again whenever the start page does, and never in a private space.
+/// Setup left pending shows again on the start page of the space it opened in, never elsewhere.
 pub fn follow(ui: Ui) {
     effect(move || {
-        let pending = ui.setup.with(Option::is_some);
-        let (start, private) = ui.snap.with(|s| (!s.tab || s.blank, s.space.is_some_and(|(private, _)| private)));
+        let opened_in = ui.setup.with(|s| s.as_ref().map(|s| s.flow.space));
+        let pending = opened_in.is_some();
+        let (start, elsewhere) = ui.snap.with(|s| (!s.tab || s.blank, s.space.is_none_or(|(private, id)| private || opened_in.is_some_and(|o| o != id))));
         let (panel, editing) = (ui.panel.get(), ui.editing.get());
         untracked(|| {
-            if panel == Panel::Setup && private {
+            if panel == Panel::Setup && elsewhere {
                 show(ui, Panel::None);
-            } else if pending && panel == Panel::None && start && !private && !editing {
+            } else if pending && panel == Panel::None && start && !elsewhere && !editing {
                 ui.panel.set(Panel::Setup);
             }
         });
@@ -205,7 +222,7 @@ fn set_bar(ui: Ui, which: Bar, value: f32) {
 fn bar_step(which: Bar) -> f32 {
     match which {
         Bar::Thickness => f32::from(browser_core::frame::STEPS[1] - browser_core::frame::STEPS[0]) / f32::from(browser_core::frame::MAX),
-        _ => 0.05,
+        _ => 0.02,
     }
 }
 
@@ -1338,8 +1355,8 @@ pub fn panel(ui: Ui) -> AnyElement {
     let Some(s) = ui.setup.get() else { return view().into_element() };
     let not_editing = KeyOptions { when: nsh_core::keymap::When::NotEditing, ..KeyOptions::default() };
     on_key_with("enter", not_editing, move |_| if ui.setup.with_untracked(|s| s.as_ref().is_some_and(|s| s.intro)) { end_intro(ui) } else { next(ui) });
-    on_key_with("left", KeyOptions { pass_through: true, ..not_editing }, move |_| nudge(ui, -0.05));
-    on_key_with("right", KeyOptions { pass_through: true, ..not_editing }, move |_| nudge(ui, 0.05));
+    on_key_with("left", KeyOptions { pass_through: true, ..not_editing }, move |_| nudge(ui, -1.));
+    on_key_with("right", KeyOptions { pass_through: true, ..not_editing }, move |_| nudge(ui, 1.));
     let step = s.flow.step();
     let last = s.flow.last();
     let primary = match step {

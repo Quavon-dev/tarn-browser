@@ -265,7 +265,7 @@ impl State {
             TogglePin => tab && !self.pin_blocked,
             ToggleSplitView => tab && !self.split,
             CloseSplit | FocusNextPane | FocusPreviousPane | SwapPanes | RotateSplitLayout | RemoveFromSplitView => self.split,
-            SaveSnapshot | Snapshots => !self.private,
+            SaveSnapshot | Snapshots | SetUpTarn => !self.private,
             Ask => self.assistant,
             AskPage => tab && !self.no_page && self.assistant,
             ToggleMute => tab && self.muted.is_some(),

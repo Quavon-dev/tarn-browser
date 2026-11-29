@@ -47,14 +47,19 @@ fn installed_icons() -> Icons {
 }
 
 impl Browser {
-    fn setup_target(&self) -> Option<(Rc<crate::shared::AppCore>, store::Id, store::Id)> {
+    fn setup_space(&self) -> Option<(Rc<crate::shared::AppCore>, store::Id, store::Id)> {
         let space = self.model.current_space().filter(|s| !s.private && self.model.agent_profile.is_none())?;
         Some((self.core.clone(), space.space.profile_id, space.space.id))
     }
 
+    /// The space setup opened in, while it is the current one; elsewhere setup waits.
+    fn setup_target(&self) -> Option<(Rc<crate::shared::AppCore>, store::Id, store::Id)> {
+        self.setup_space().filter(|(_, profile, space)| self.setup.as_ref().is_none_or(|s| (s.flow.profile, s.flow.space) == (*profile, *space)))
+    }
+
     /// Opens setup on this window's start page; it never shows in a private one.
     pub(crate) fn open_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((core, profile, space)) = self.setup_target() else { return };
+        let Some((core, profile, space)) = self.setup_space() else { return };
         setup::begin(&core.disk).ok();
         let t = Target { store: &core.disk, keys: &crate::shortcuts::MAC, profile, space, now: browser_core::now() };
         let found = std::env::home_dir().map(|home| browser_core::import::sources(&home)).unwrap_or_default();
@@ -92,7 +97,7 @@ impl Browser {
 
     /// Setup takes the start page, so a tab or the command bar leaves it waiting.
     fn setup_shown(&self) -> bool {
-        self.model.active.is_none() && self.command_mode.is_none() && self.setup_target().is_some()
+        self.model.active.is_none() && self.command_mode.is_none() && !self.overlay_open() && self.setup_target().is_some()
     }
 
     /// The first launch opens setup behind a short intro: the lake rises and becomes the card.
@@ -211,10 +216,12 @@ impl Browser {
         }
     }
 
-    /// A tab picked while setup waits is where the user went, so setup does not return to the old one.
+    /// A tab picked while setup waits is where the user went: setup does not return to the old one,
+    /// and an intro still playing gives way to it.
     pub(crate) fn forget_setup_resume(&mut self) {
         if let Some(s) = &mut self.setup {
             s.resume = None;
+            s.intro = false;
         }
     }
 

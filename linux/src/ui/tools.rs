@@ -293,7 +293,7 @@ pub fn run(ui: Ui, command: Command) {
         Command::ReadingList => show(ui, Panel::ReadingList),
         Command::Archived => show(ui, Panel::Archived),
         Command::ImportBrowserData => super::import::open(ui),
-        Command::SetUpTarn => super::onboarding::open(ui),
+        Command::SetUpTarn => super::onboarding::reopen(ui),
         Command::NewWindow => super::new_window(ui),
         Command::FullScreen => act(ui, Browser::toggle_full_screen),
         Command::StopLoading => act(ui, Browser::stop),
