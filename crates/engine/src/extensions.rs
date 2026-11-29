@@ -373,8 +373,10 @@ impl Profile {
             // An update loads the new version under the same key, so its storage stays.
             // SAFETY: main-thread read of a loaded context.
             let web = unsafe { context.webExtension() };
-            let stays =
-                enabled.iter().any(|e| e.extension.key == *key && std::ptr::eq(&*e.extension.web, &*web) && e.privileged() == speaks_native(context).is_some());
+            let stays = loaded_key(context).is_some()
+                && enabled
+                    .iter()
+                    .any(|e| e.extension.key == *key && std::ptr::eq(&*e.extension.web, &*web) && e.privileged() == speaks_native(context).is_some());
             if !stays {
                 release(context);
                 // SAFETY: main thread; the context belongs to this controller.
@@ -413,8 +415,8 @@ impl Profile {
                 } else {
                     let (controller, pending) = (self.controller.clone(), context.clone());
                     let fire = RcBlock::new(move |_: NonNull<NSTimer>| {
-                        if LOADED.with_borrow(|loaded| loaded.iter().any(|l| std::ptr::eq(&*l.context, &*pending))) {
-                            start(&controller, &pending);
+                        if loaded_key(&pending).is_some() && !start(&controller, &pending) {
+                            release(&pending);
                         }
                     });
                     NSTimer::scheduledTimerWithTimeInterval_repeats_block(wait, false, &fire);
