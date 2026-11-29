@@ -3,6 +3,7 @@
 
 pub mod grants;
 pub mod i18n;
+pub mod load_hold;
 pub mod manifest;
 pub mod patterns;
 pub mod resources;
