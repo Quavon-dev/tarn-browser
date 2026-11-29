@@ -32,6 +32,7 @@ fn package(extra: Value) -> (tempfile::TempDir, Package) {
     });
     if let (Some(m), Some(e)) = (manifest.as_object_mut(), extra.as_object()) {
         m.extend(e.clone());
+        m.retain(|_, v| !v.is_null());
     }
     let files: [(&str, &str); 9] = [
         ("ui/other.html", "<p>other</p>"),
@@ -1403,6 +1404,18 @@ fn due_alarms_wait_for_room_in_the_background_queue() {
     assert_eq!(first[0].1["event"], "runtime.onStartup");
     let rest = posts(&w.router.fire_alarms(&env_of(&tabs, due)));
     assert_eq!(rest.len(), 1, "the alarm that did not fit fires on the next call");
+}
+
+#[test]
+fn a_connect_reaches_an_open_options_page_when_there_is_no_background() {
+    let mut w = world(json!({"background": null, "options_ui": {"page": "options.html"}}));
+    let now = Instant::now();
+    let open = json!({"id": null, "call": "port.open", "args": [-1, "runtime", "n"]});
+    assert_eq!(posts(&w.send(CONTENT, open.clone(), now)), [(Target::Frame { tab: 1, frame: FrameId::MAIN }, disconnect(-1, Some(NO_RECEIVER)))]);
+    w.router.page_opened(ID, PageKind::Options, now);
+    w.send(From::Page(PageKind::Options), json!({"id": null, "call": "ready", "args": []}), now);
+    let connected = posts(&w.send(CONTENT, open, now));
+    assert_eq!((connected[0].0, &connected[0].1["event"]), (Target::Page(PageKind::Options), &json!("runtime.onConnect")));
 }
 
 #[test]

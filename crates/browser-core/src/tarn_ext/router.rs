@@ -607,12 +607,14 @@ impl Router {
         out
     }
 
-    /// The page a `runtime.connect` from `from` reaches: the background, else an open popup.
+    /// The page a `runtime.connect` from `from` reaches: the background, else an open popup, else
+    /// an open options page.
     fn port_page(&self, install_id: &str, from: From) -> Option<From> {
         let room = |kind: PageKind| self.pages.get(&(install_id.to_owned(), kind)).is_none_or(|p| p.ready || p.queue.len() < MAX_QUEUED);
         let background = self.installs.get(install_id).is_some_and(|i| i.background) && from != From::Page(PageKind::Background) && room(PageKind::Background);
-        let popup = self.pages.contains_key(&(install_id.to_owned(), PageKind::Popup)) && from != From::Page(PageKind::Popup) && room(PageKind::Popup);
-        background.then_some(PageKind::Background).or(popup.then_some(PageKind::Popup)).map(From::Page)
+        let open = |kind: PageKind| self.pages.contains_key(&(install_id.to_owned(), kind)) && from != From::Page(kind) && room(kind);
+        let kind = if background { Some(PageKind::Background) } else { [PageKind::Popup, PageKind::Options].into_iter().find(|k| open(*k)) };
+        kind.map(From::Page)
     }
 
     fn peer(&self, install_id: &str, from: From, reference: i64) -> Option<(u64, PortEnd)> {
