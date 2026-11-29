@@ -2367,7 +2367,8 @@ impl WebView {
                 let url = self.0.first_load.borrow_mut().take();
                 return emit(&self.0.tab, Event::Failed { url, code: 0, message: "Tarn could not open this Lockdown page.".into() });
             }
-            if let Some(url) = self.0.first_load.borrow_mut().take() {
+            let url = self.0.first_load.borrow_mut().take();
+            if let Some(url) = url {
                 self.start(&url, self.0.first_link.get());
             }
             return;
