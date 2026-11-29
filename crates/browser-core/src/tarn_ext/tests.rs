@@ -127,6 +127,22 @@ fn an_update_never_switches_runtime() {
 }
 
 #[test]
+fn an_update_without_webkit_tabs_or_with_a_broken_manifest_reports_its_own_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |manifest: &str| std::fs::write(dir.path().join("manifest.json"), manifest).unwrap();
+    let installed = InstalledExtension { path: "/gone".into(), tarn_runtime: true, ..row("file", false) };
+    let place = |classic: bool| place(dir.path(), Some(&installed), classic, ID, "SEED", &[]).map(|p| p.is_some());
+    write(r#"{"manifest_version":2,"name":"C","version":"2"}"#);
+    let refused = place(false).unwrap_err();
+    assert!(!refused.contains("WebKit"), "Windows has no WebKit tabs to move to: {refused}");
+    write("{ not json");
+    for classic in [true, false] {
+        let refused = place(classic).unwrap_err();
+        assert!(refused.contains("not valid JSON") && !refused.contains("WebKit"), "{refused}");
+    }
+}
+
+#[test]
 fn a_missing_file_or_bad_rule_refuses_the_package() {
     let (dir, _) = package(json!({}));
     std::fs::write(dir.path().join("rules.json"), r#"[{"id":7,"action":{"type":"redirect"}}]"#).unwrap();

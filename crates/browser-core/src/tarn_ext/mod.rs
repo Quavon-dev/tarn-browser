@@ -49,8 +49,12 @@ pub fn place(
 ) -> Result<Option<Package>, String> {
     let was_tarn = previous.map(|p| p.tarn_runtime || is_tarn_dir(Path::new(&p.path)) || !classic_available);
     let tarn = uses_tarn_runtime(dir, classic_available, was_tarn.unwrap_or(true));
+    let classic_package = || classic_available && read_manifest(dir).is_ok_and(|m| !is_tarn(&m));
     match was_tarn {
-        Some(true) if !tarn => return Err("This update would move the extension to WebKit tabs without its data, so the installed version stays.".to_owned()),
+        Some(true) if !tarn && classic_package() => {
+            return Err("This update would move the extension to WebKit tabs without its data, so the installed version stays.".to_owned());
+        }
+        Some(true) => {}
         Some(false) if tarn => {
             return Err("This update would move the extension to Tarn's runtime without its data, so the installed version stays.".to_owned());
         }
@@ -60,7 +64,7 @@ pub fn place(
     match load(dir, None, install_id, seed, ui_locales) {
         Ok(package) => Ok(Some(package)),
         Err(LoadError::Changed) => Err("The extension changed while it was read.".to_owned()),
-        Err(LoadError::Refused(why)) if classic_available && !is_tarn_dir(dir) => match previous {
+        Err(LoadError::Refused(why)) if classic_package() => match previous {
             None => Ok(None),
             Some(_) => Err(format!("{why} Updating would move it to WebKit tabs without its data, so the installed version stays.")),
         },
