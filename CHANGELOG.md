@@ -74,6 +74,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
+- On macOS Tarn opens its window and restores your tabs about 50 ms sooner: it looks for Safari
+  web extensions in the Applications folder in the background instead of before opening the window.
 - Split View moves smoothly: when a split opens, closes, gains or loses a pane, swaps panes or
   turns between side by side and stacked, the panes glide to their new places and a new pane grows
   in instead of appearing at once. Dragging a tab from the sidebar onto a page shows which half it
