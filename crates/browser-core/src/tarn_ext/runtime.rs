@@ -158,6 +158,8 @@ pub fn row_dir(row: &InstalledExtension) -> PathBuf {
 /// profile's space) keeps the tab last listed as active, and its window as the current one, so
 /// an extension cannot tell when or how long the user is away. When that tab closed meanwhile, its
 /// neighbour in the same window takes its place, as Chrome activates it, or else the first tab.
+/// That window's tabs stay shown too, so a call on them answers as before; `route` drops what it
+/// would do to a tab no window shows.
 pub(super) fn keep_active(tabs: &[TabInfo], last: &mut Option<(u64, u64, usize)>) -> Option<Vec<TabInfo>> {
     if let Some(t) = tabs.iter().find(|t| t.active) {
         *last = Some((t.id, t.window_id, t.index));
@@ -169,7 +171,16 @@ pub(super) fn keep_active(tabs: &[TabInfo], last: &mut Option<(u64, u64, usize)>
     *last = Some((kept.id, kept.window_id, kept.index));
     let (id, window) = (kept.id, kept.window_id);
     let away = !tabs.iter().any(|t| t.current_window);
-    Some(tabs.iter().map(|t| TabInfo { active: t.id == id, current_window: t.current_window || (away && t.window_id == window), ..t.clone() }).collect())
+    Some(
+        tabs.iter()
+            .map(|t| TabInfo {
+                active: t.id == id,
+                current_window: t.current_window || (away && t.window_id == window),
+                shown: t.shown || t.window_id == window,
+                ..t.clone()
+            })
+            .collect(),
+    )
 }
 
 impl<P, I: Clone> Runtime<P, I> {
@@ -455,6 +466,8 @@ impl<P, I: Clone> Runtime<P, I> {
         if let Some(p) = self.profiles.get_mut(&profile) {
             p.router = router;
         }
+        let hidden = |tab: &u64| !call.tabs.iter().any(|t| t.id == *tab && t.shown);
+        let outs = outs.into_iter().filter(|o| !matches!(o, Out::UpdateTab { tab, .. } | Out::ReloadTab(tab) | Out::CloseTab(tab) if hidden(tab))).collect();
         self.effects(profile, outs)
     }
 
@@ -1016,6 +1029,17 @@ mod tests {
         let answer: serde_json::Value = serde_json::from_str(&json).unwrap();
         assert_eq!(answer["result"][0]["id"], 4, "{answer}");
         assert_eq!(answer["result"].as_array().map(Vec::len), Some(1));
+        for args in [r#"[4,{}]"#, r#"[null,{}]"#, r#"[4,{"url":"https://www.shop.test/pay"}]"#, r#"[4]"#] {
+            let call_name = if args == "[4]" { "tabs.reload" } else { "tabs.update" };
+            let message = format!(r#"{{"id":2,"call":"{call_name}","args":{args}}}"#);
+            let effects = rt.handle(1, &page, &message, &Call { tabs: &away, ..call() });
+            assert!(
+                !effects.iter().any(|e| matches!(e, Effect::UpdateTab { .. } | Effect::ReloadTab { .. })),
+                "{message}: nothing reaches a tab no window shows"
+            );
+            let Some(Effect::Post { json, .. }) = effects.last() else { panic!("{message}: no answer") };
+            assert!(serde_json::from_str::<serde_json::Value>(json).unwrap().get("error").is_none(), "{message} answers as it did before: {json}");
+        }
     }
 
     #[test]
