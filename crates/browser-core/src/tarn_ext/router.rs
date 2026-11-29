@@ -1237,6 +1237,9 @@ impl Router {
 
     fn reload_tab(&mut self, install_id: &str, tab: &Value, env: &Env) -> Result<(Value, Vec<Out>), String> {
         let tab = self.find_tab(install_id, if tab.is_object() { &Value::Null } else { tab }, env)?;
+        if tab.url.as_ref().is_some_and(|u| !engine::tarn_ext::opens_as_tab(u)) {
+            return Err("tabs.reload: this tab cannot be reloaded.".to_owned());
+        }
         self.may_navigate(install_id, "tabs.reload", env.now)?;
         Ok((Value::Null, vec![Out::ReloadTab(tab.id)]))
     }

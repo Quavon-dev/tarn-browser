@@ -1060,6 +1060,20 @@ fn tabs_update_remove_and_reload_change_only_tabs_the_install_may_see() {
 }
 
 #[test]
+fn tabs_reload_never_loads_a_private_network_page() {
+    let mut w = world(json!({}));
+    let now = Instant::now();
+    let mut tabs = w.tabs.clone();
+    tabs[0].url = Some(url("https://192.168.1.1/"));
+    let every = |_: &str, _: &str| Access::Granted;
+    let env = Env { locked: &|_| false, tabs: &tabs, access: &every, store: None, now };
+    let sender = Sender { install_id: ID.into(), from: BACKGROUND, origin: None };
+    let out = w.router.handle(&sender, &json!({"id": 1, "call": "tabs.reload", "args": [1]}).to_string(), &env);
+    assert!(!out.iter().any(|o| matches!(o, Out::ReloadTab(_))), "no reload of a router page: {out:?}");
+    assert_eq!(posts(&out).last().map(|(_, v)| v["error"].clone()), Some(json!("tabs.reload: this tab cannot be reloaded.")));
+}
+
+#[test]
 fn every_navigation_an_extension_starts_shares_one_rate() {
     let mut w = world(json!({"options_ui": {"page": "options.html"}}));
     let now = Instant::now();
