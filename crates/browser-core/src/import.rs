@@ -28,6 +28,9 @@ pub struct Read {
     /// The history `Core::import_history_batch` already added, which `Core::import` then only
     /// reports.
     pub history_added: Option<Result<Outcome, Error>>,
+    /// The profile's history was cleared or its data reset while the history went in, so
+    /// `Core::import` writes nothing more.
+    pub history_stopped: bool,
 }
 
 /// Visits per batch of `Core::import_history_batch`.
@@ -43,20 +46,22 @@ pub struct PendingHistory {
     written: usize,
     out: Outcome,
     error: Option<Error>,
-    /// The store's history revision when the import began; a clear since then ends it.
+    /// The profile's history revision when the import began; a clear or reset since then ends it.
     rev: u64,
+    stopped: bool,
 }
 
 impl PendingHistory {
     /// Takes `read`'s history, if it was read, to write in batches.
-    pub fn take(read: &mut Read, disk: &Store) -> Option<Self> {
+    pub fn take(read: &mut Read, disk: &Store, profile_id: Id) -> Option<Self> {
         let Some(Ok(parsed)) = read.history.take_if(|h| h.is_ok()) else { return None };
         let out = Outcome { skipped: parsed.skipped, ..Outcome::default() };
-        Some(PendingHistory { visits: parsed.items, written: 0, out, error: None, rev: disk.history_changes() })
+        Some(PendingHistory { visits: parsed.items, written: 0, out, error: None, rev: disk.history_changes(profile_id), stopped: false })
     }
 
     /// Puts the outcome into `read` for `Core::import`; visits left unwritten count as failed.
     pub fn finish(mut self, read: &mut Read) {
+        read.history_stopped = self.stopped;
         read.history_added = Some(match self.error.take() {
             Some(e) if self.written == 0 => Err(e),
             _ => {
@@ -75,6 +80,7 @@ pub fn read(source: &Source, kinds: Kinds) -> Read {
         history: kinds.history.then(|| source.history()),
         bookmarks: kinds.bookmarks.then(|| source.bookmarks()),
         history_added: None,
+        history_stopped: false,
     }
 }
 
@@ -250,8 +256,8 @@ impl<D: WebsiteData> Core<D> {
     /// now: all of it is in, a batch failed, the profile stopped taking imported data or its
     /// history was cleared since the import began. Between calls the window gets on with its work.
     pub fn import_history_batch(&self, profile_id: Id, pending: &mut PendingHistory) -> bool {
-        let stopped = self.import_target(false, profile_id).is_err() || self.disk.history_changes() != pending.rev;
-        if stopped || pending.error.is_some() || pending.written >= pending.visits.len() {
+        pending.stopped |= self.disk.history_changes(profile_id) != pending.rev;
+        if pending.stopped || self.import_target(false, profile_id).is_err() || pending.error.is_some() || pending.written >= pending.visits.len() {
             return false;
         }
         let batch = &pending.visits[pending.written..(pending.written + HISTORY_BATCH).min(pending.visits.len())];
@@ -274,11 +280,15 @@ impl<D: WebsiteData> Core<D> {
     /// History `import_history_batch` already added is reported even when the profile stopped
     /// taking imported data meanwhile; the other kinds are then reported as not imported.
     pub fn import(&self, profile_id: Id, browser: import::Browser, mut read: Read, done: impl FnOnce(Report) + 'static) -> Result<(), Refused> {
-        if let Err(refused) = self.import_target(false, profile_id) {
-            // Only once something went in; otherwise the import is refused as a whole.
-            let history = read.history_added.take().filter(|h| h.as_ref().is_ok_and(|o| o.imported > 0)).ok_or(refused)?;
+        let refused = self.import_target(false, profile_id).err();
+        if refused.is_some() || read.history_stopped {
+            // A refusal before anything went in refuses the import as a whole.
+            let wrote = read.history_added.as_ref().is_some_and(|h| h.as_ref().is_ok_and(|o| o.imported > 0));
+            if let (Some(refused), false) = (refused, wrote) {
+                return Err(refused);
+            }
             let closed = |kind: Option<_>| kind.map(|_| Err(Error::Closed));
-            done(Report { history: Some(history), bookmarks: closed(read.bookmarks.map(drop)), cookies: closed(read.cookies.map(drop)) });
+            done(Report { history: read.history_added.take(), bookmarks: closed(read.bookmarks.map(drop)), cookies: closed(read.cookies.map(drop)) });
             return Ok(());
         }
         if read.cookies.as_ref().is_some_and(Result::is_ok) && !self.profiles.borrow().contains_key(&(false, profile_id)) {
@@ -440,7 +450,7 @@ mod tests {
     }
 
     fn write_all(core: &crate::TestCore, p: Id, read: &mut Read) -> usize {
-        let mut pending = PendingHistory::take(read, &core.disk).unwrap();
+        let mut pending = PendingHistory::take(read, &core.disk, p).unwrap();
         let mut batches = 1;
         while core.import_history_batch(p, &mut pending) {
             batches += 1;
@@ -476,7 +486,7 @@ mod tests {
         let core = crate::TestCore::open(dir.path(), false);
         let p = core.disk.profiles().unwrap()[0].id;
         let mut read = Read { history: visits(HISTORY_BATCH * 2), ..Read::default() };
-        let mut pending = PendingHistory::take(&mut read, &core.disk).unwrap();
+        let mut pending = PendingHistory::take(&mut read, &core.disk, p).unwrap();
         assert!(core.import_history_batch(p, &mut pending));
         core.disk.clear_history(p).unwrap();
         assert!(!core.import_history_batch(p, &mut pending), "a cleared history is not filled again");
@@ -485,17 +495,34 @@ mod tests {
         assert!(core.disk.history(p, 10).unwrap().is_empty());
 
         let mut read = Read { history: visits(3), ..Read::default() };
-        let mut pending = PendingHistory::take(&mut read, &core.disk).unwrap();
+        let mut pending = PendingHistory::take(&mut read, &core.disk, p).unwrap();
         core.disk.reset_profile(p, "Space").unwrap();
         assert!(!core.import_history_batch(p, &mut pending), "a profile reset meanwhile is not filled again");
         pending.finish(&mut read);
+
+        let other = core.disk.create_profile("O", "uuid-o", false).unwrap().id;
+        let mut read = Read {
+            history: visits(HISTORY_BATCH * 2),
+            bookmarks: Some(Ok(Parsed { items: vec![url("A", "https://a.test/")], skipped: 0 })),
+            ..Read::default()
+        };
+        let mut pending = PendingHistory::take(&mut read, &core.disk, p).unwrap();
+        core.disk.clear_history(other).unwrap();
+        assert!(core.import_history_batch(p, &mut pending), "another profile's clear leaves this import going");
+        core.disk.clear_history(p).unwrap();
+        assert!(!core.import_history_batch(p, &mut pending));
+        pending.finish(&mut read);
+        let report = reported(&core, p, read);
+        assert_eq!(report.history, Some(Ok(Outcome { imported: HISTORY_BATCH, skipped: 2, failed: HISTORY_BATCH })));
+        assert_eq!(report.bookmarks, Some(Err(Error::Closed)), "nothing more goes into a profile cleared meanwhile");
+        assert!(core.disk.bookmarks(p).unwrap().is_empty());
 
         let mut read = Read {
             history: visits(HISTORY_BATCH * 2),
             bookmarks: Some(Ok(Parsed { items: vec![url("A", "https://a.test/")], skipped: 0 })),
             ..Read::default()
         };
-        let mut pending = PendingHistory::take(&mut read, &core.disk).unwrap();
+        let mut pending = PendingHistory::take(&mut read, &core.disk, p).unwrap();
         assert!(core.import_history_batch(p, &mut pending));
         core.disk.set_profile_shield_level(p, ShieldLevel::Lockdown).unwrap();
         assert!(!core.import_history_batch(p, &mut pending), "nothing more goes into a Lockdown profile");
@@ -506,7 +533,7 @@ mod tests {
         assert!(core.disk.bookmarks(p).unwrap().is_empty());
 
         let mut read = Read { history: visits(2), ..Read::default() };
-        let mut pending = PendingHistory::take(&mut read, &core.disk).unwrap();
+        let mut pending = PendingHistory::take(&mut read, &core.disk, p).unwrap();
         let lockdown = core.disk.create_profile("L", "uuid-l", false).unwrap().id;
         core.disk.set_profile_shield_level(lockdown, ShieldLevel::Lockdown).unwrap();
         assert!(!core.import_history_batch(lockdown, &mut pending), "a Lockdown profile takes nothing");
@@ -536,6 +563,7 @@ mod tests {
             bookmarks: Some(Ok(Parsed { items: vec![url("A", "https://a.test/")], skipped: 0 })),
             cookies: Some(Err(Error::KeychainDenied)),
             history_added: None,
+            history_stopped: false,
         };
         let report = std::rc::Rc::new(std::cell::RefCell::new(None));
         let slot = report.clone();

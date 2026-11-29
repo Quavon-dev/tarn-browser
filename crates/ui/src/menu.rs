@@ -359,8 +359,9 @@ mod windows {
         fn key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) {
             self.hovering += 1;
             self.hovered = None;
-            let Some(depth) = self.levels.len().checked_sub(1) else { return };
-            let depth = if self.levels[depth].selected.is_none() && depth > 0 { depth - 1 } else { depth };
+            let Some(deepest) = self.levels.len().checked_sub(1) else { return };
+            // A submenu the pointer opened has no row selected yet; arrows move in the row above it.
+            let depth = if self.levels[deepest].selected.is_none() && deepest > 0 { deepest - 1 } else { deepest };
             let level = &self.levels[depth];
             let enabled: Vec<usize> = level.rows.iter().enumerate().filter(|(_, r)| r.enabled()).map(|(ix, _)| ix).collect();
             let at = level.selected.and_then(|s| enabled.iter().position(|e| *e == s));
@@ -383,12 +384,12 @@ mod windows {
                         }
                     }
                 }
-                "left" if depth > 0 => {
-                    self.truncate(depth - 1, cx);
+                "left" if deepest > 0 => {
+                    self.truncate(deepest - 1, cx);
                     cx.notify();
                 }
-                "escape" if depth > 0 => {
-                    self.truncate(depth - 1, cx);
+                "escape" if deepest > 0 => {
+                    self.truncate(deepest - 1, cx);
                     cx.notify();
                 }
                 "escape" => self.close(cx),

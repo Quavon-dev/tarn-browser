@@ -248,8 +248,9 @@ fn card(ui: Ui, pane: Pane, (x, y, w, h): Rect) -> View {
         .ml(move || px(-BUTTONS_GAP * (1. - shown())))
         .opacity(shown)
         .transition_opacity()
-        .child(icon_button(icons::ARROW_UP_RIGHT, "Remove from Split View", move || act(ui, |b| b.leave_split(key))))
-        .child(icon_button(icons::CLOSE, "Close Tab", move || act(ui, |b| b.close_tab(key))));
+        // Out of the Tab order while hidden, so the keyboard never lands on a button it cannot see.
+        .child(icon_button(icons::ARROW_UP_RIGHT, "Remove from Split View", move || act(ui, |b| b.leave_split(key))).focusable(move || hovered.get()))
+        .child(icon_button(icons::CLOSE, "Close Tab", move || act(ui, |b| b.close_tab(key))).focusable(move || hovered.get()));
     let hover = move |on: bool| {
         if !tarn_nsh_shared::motion::reduced() {
             slot.animate_layout(LayoutTransition::new(LayoutCurve::EaseOut, tarn_nsh_shared::motion::FADE.as_secs_f32() * 1000.));

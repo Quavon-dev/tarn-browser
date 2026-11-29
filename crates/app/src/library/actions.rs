@@ -219,7 +219,7 @@ impl LibraryWindow {
             let kinds = Kinds { cookies, history: true, bookmarks: true };
             let browser_kind = source.browser;
             let mut read = cx.background_executor().spawn(async move { data::read(&source, kinds) }).await;
-            if let Some(mut pending) = data::PendingHistory::take(&mut read, &core.disk) {
+            if let Some(mut pending) = data::PendingHistory::take(&mut read, &core.disk, profile_id) {
                 while core.import_history_batch(profile_id, &mut pending) {
                     cx.background_executor().timer(data::BATCH_PAUSE).await;
                 }
@@ -299,7 +299,8 @@ impl LibraryWindow {
         cx.stop_propagation();
         let Some(browser) = self.browser.upgrade() else { return };
         let b = browser.read(cx);
-        let Some(host) = b.host.clone() else { return };
+        // Windows' menu belongs to the window it opened from, so a click in the Library closes it.
+        let Some(host) = (if cfg!(windows) { engine::Host::from_window(window) } else { b.host.clone() }) else { return };
         let url = match &item {
             Item::Url(url) => Some(url.clone()),
             Item::Tab(key) => b.tab_url(*key),

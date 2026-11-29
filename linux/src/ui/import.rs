@@ -72,7 +72,7 @@ fn start(ui: Ui, source: Source, cookies: bool) {
     ui.root.run(|| {
         drop(spawn(async move {
             let mut read = blocking(move || data::read(&source, kinds)).await.unwrap_or_default();
-            if let Some(mut pending) = data::PendingHistory::take(&mut read, &core().disk) {
+            if let Some(mut pending) = data::PendingHistory::take(&mut read, &core().disk, profile_id) {
                 while core().import_history_batch(profile_id, &mut pending) {
                     timer(data::BATCH_PAUSE).await;
                 }
