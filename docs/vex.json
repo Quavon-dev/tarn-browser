@@ -2,8 +2,8 @@
   "@context": "https://openvex.dev/ns/v0.2.0",
   "@id": "https://github.com/Quavon-dev/tarn-browser/blob/main/docs/vex.json",
   "author": "Tarn maintainers",
-  "timestamp": "2026-11-16T00:00:00Z",
-  "version": 1,
+  "timestamp": "2026-11-29T00:00:00Z",
+  "version": 2,
   "statements": [
     {
       "vulnerability": {
@@ -14,6 +14,13 @@
       "status": "not_affected",
       "justification": "vulnerable_code_not_present",
       "impact_statement": "rsa 0.10.0-rc.19 is reached only through the nsh-testing dev-dependency of the mobile workspace (quickjs-jit-stdlib); no released client links it (cargo tree -i rsa -e normal,build --target all is empty). Suppressed in mobile/deny.toml."
+    },
+    {
+      "vulnerability": { "name": "RUSTSEC-2026-0620" },
+      "products": [{ "@id": "pkg:github/Quavon-dev/tarn-browser" }],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The flaw is in curve25519-dalek's AVX-512 (IFMA) backend. The root and fuzz workspaces use the fixed 5.1.0. linux/, mobile/ and nsh-shared/ also link 4.1.3 through ed25519-dalek 2 in nsh-updater, with no fixed 4.x; 4.1.3 compiles its IFMA backend only under cfg(all(curve25519_dalek_backend = \"simd\", nightly)) (src/backend/mod.rs), and every client is built with stable Rust and no backend override, so the vulnerable code is not in any released client. Suppressed in linux/deny.toml, mobile/deny.toml and nsh-shared/deny.toml until nsh-updater moves to ed25519-dalek 3."
     }
   ]
 }
