@@ -35,6 +35,15 @@ pub struct Answer {
 
 impl<D: Platform> Shell<D> {
     pub fn event(&mut self, key: TabKey, name: &str, data: &Value, now: i64) -> Vec<Effect> {
+        let was_loading = self.pages.get(&key).is_some_and(|p| p.loading);
+        let effects = self.page_event_of(key, name, data, now);
+        if self.pages.get(&key).is_some_and(|p| p.loading) != was_loading {
+            self.extension_loading_changed(key);
+        }
+        effects
+    }
+
+    fn page_event_of(&mut self, key: TabKey, name: &str, data: &Value, now: i64) -> Vec<Effect> {
         if name == "download" {
             self.download(key, data, now);
             return Vec::new();

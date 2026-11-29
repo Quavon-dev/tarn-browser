@@ -39,6 +39,12 @@ impl Browser {
         }
     }
 
+    pub(super) fn ext_loading(&self, key: TabKey, on: bool) {
+        if self.ext_profile(key).is_some() {
+            extensions::loading(key.id as u64, on);
+        }
+    }
+
     pub(super) fn ext_tab_closed(&mut self, key: TabKey) {
         if !key.private {
             let ids: Vec<u64> = self.pages.get(&key).map(|p| p.prompts.iter().map(|p| p.id).collect()).unwrap_or_default();

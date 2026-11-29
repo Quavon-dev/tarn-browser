@@ -32,6 +32,7 @@ pub const MAX_DELIVERIES: usize = 256;
 pub const MAX_PORTS: usize = 64;
 const SETTLE: Duration = Duration::from_secs(1);
 const MAX_TITLE_CHARS: usize = 256;
+const WINDOW_ID_CURRENT: i64 = -2;
 const NO_RECEIVER: &str = "Could not establish connection. Receiving end does not exist.";
 const NO_ANSWER: &str = "The message port closed before a response was received.";
 const NOT_STARTED: &str = "The extension's background page did not start.";
@@ -68,7 +69,7 @@ pub struct Sender {
 }
 
 /// A tab of the profile's persistent spaces; burner and private tabs are never listed.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct TabInfo {
     pub id: TabId,
     pub url: Option<Url>,
@@ -77,6 +78,36 @@ pub struct TabInfo {
     pub current_window: bool,
     /// Whether a window of the shell shows the tab's space, so that an update, reload or removal can reach it.
     pub shown: bool,
+    /// The tab's space, which stands for Chrome's window, and the tab's place in it.
+    pub window_id: u64,
+    pub index: usize,
+    pub pinned: bool,
+    pub loading: bool,
+}
+
+impl TabInfo {
+    /// Every tab of the profile's persistent spaces as the store holds it; the shell fills in
+    /// what only it knows (live address and title, activity, windows, loading).
+    pub fn listed(store: &Store, profile: Id) -> Vec<TabInfo> {
+        let spaces = store.every_space(profile).unwrap_or_default();
+        spaces
+            .iter()
+            .flat_map(|s| store.tabs(s.id).unwrap_or_default().into_iter().enumerate())
+            .map(|(index, t)| TabInfo {
+                id: t.id as TabId,
+                url: Url::parse(&t.url).ok(),
+                title: t.title,
+                window_id: t.space_id as u64,
+                index,
+                pinned: t.kind == store::TabKind::Pinned,
+                ..TabInfo::default()
+            })
+            .collect()
+    }
+
+    fn status(&self) -> &'static str {
+        if self.loading { "loading" } else { "complete" }
+    }
 }
 
 /// What the shell knows at the moment of a call. `store` is `None` for a private profile, whose
@@ -277,6 +308,25 @@ fn site_of(url: &Url) -> Option<String> {
 
 fn web_host(url: &Url) -> Option<&str> {
     matches!(url.scheme(), "http" | "https").then(|| url.host_str()).flatten()
+}
+
+/// `tabs.query`'s title pattern: `*` stands for any run of characters, `?` for one.
+fn glob(pattern: &str, text: &str) -> bool {
+    let (p, t): (Vec<char>, Vec<char>) = (pattern.chars().collect(), text.chars().collect());
+    let (mut i, mut j, mut star, mut mark) = (0, 0, None, 0);
+    while j < t.len() {
+        if i < p.len() && (p[i] == '?' || p[i] == t[j]) {
+            (i, j) = (i + 1, j + 1);
+        } else if i < p.len() && p[i] == '*' {
+            (star, mark, i) = (Some(i), j, i + 1);
+        } else if let Some(s) = star {
+            (i, mark) = (s + 1, mark + 1);
+            j = mark;
+        } else {
+            return false;
+        }
+    }
+    p[i..].iter().all(|c| *c == '*')
 }
 
 /// The request id of a message too large to parse, read from the shim's `{"id":<n>,` prefix.
@@ -889,7 +939,10 @@ impl Router {
     }
 
     fn tab_json(&self, install_id: &str, tab: &TabInfo, env: &Env) -> Value {
-        let mut out = json!({"id": tab.id, "active": tab.active});
+        let mut out = json!({
+            "id": tab.id, "active": tab.active, "highlighted": tab.active, "windowId": tab.window_id, "index": tab.index,
+            "pinned": tab.pinned, "status": tab.status(), "incognito": false,
+        });
         if self.visible(install_id, tab, env) {
             out["url"] = tab.url.as_ref().map_or(Value::Null, |u| u.as_str().into());
             let stale = self.is_stale(tab);
@@ -942,7 +995,7 @@ impl Router {
                 let Some(old) = before.get(&tab.id) else {
                     events.push(json!({"event": "tabs.onCreated", "args": [self.tab_json(install_id, tab, env)]}));
                     if tab.active {
-                        events.push(json!({"event": "tabs.onActivated", "args": [{"tabId": tab.id}]}));
+                        events.push(json!({"event": "tabs.onActivated", "args": [{"tabId": tab.id, "windowId": tab.window_id}]}));
                     }
                     continue;
                 };
@@ -954,12 +1007,22 @@ impl Router {
                     if old.title != tab.title && !self.is_stale(tab) {
                         change.insert("title".to_owned(), tab.title.clone().into());
                     }
+                    // A load that started and finished between two listings still reports both.
+                    let missed = old.url != tab.url && !old.loading && !tab.loading;
+                    if missed {
+                        let mut started = Map::from_iter([("status".to_owned(), "loading".into())]);
+                        started.extend(change.remove("url").map(|u| ("url".to_owned(), u)));
+                        events.push(json!({"event": "tabs.onUpdated", "args": [tab.id, started, self.tab_json(install_id, tab, env)]}));
+                    }
+                    if missed || old.loading != tab.loading {
+                        change.insert("status".to_owned(), tab.status().into());
+                    }
                 }
                 if !change.is_empty() {
                     events.push(json!({"event": "tabs.onUpdated", "args": [tab.id, change, self.tab_json(install_id, tab, env)]}));
                 }
                 if tab.active && !old.active {
-                    events.push(json!({"event": "tabs.onActivated", "args": [{"tabId": tab.id}]}));
+                    events.push(json!({"event": "tabs.onActivated", "args": [{"tabId": tab.id, "windowId": tab.window_id}]}));
                 }
             }
             for gone in before.values().filter(|t| !now.contains_key(&t.id) && !quiet(t)) {
@@ -993,11 +1056,25 @@ impl Router {
             Some(Value::Array(list)) => Some(list.iter().map(|p| Pattern::parse(p.as_str().unwrap_or_default())).collect::<Result<_, _>>()?),
             Some(_) => return Err("tabs.query: \"url\" must be a match pattern.".to_owned()),
         };
+        let title = match info.get("title") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) => Some(s.as_str()),
+            Some(_) => return Err("tabs.query: \"title\" must be a string.".to_owned()),
+        };
+        let status = info.get("status").and_then(Value::as_str);
+        let index = info.get("index").and_then(Value::as_u64);
+        let window = info.get("windowId").and_then(Value::as_i64);
         let tabs = env
             .tabs
             .iter()
             .filter(|t| flag("active").is_none_or(|a| a == t.active))
-            .filter(|t| flag("currentWindow").is_none_or(|c| c == t.current_window))
+            .filter(|t| flag("highlighted").is_none_or(|a| a == t.active))
+            .filter(|t| flag("pinned").is_none_or(|p| p == t.pinned))
+            .filter(|t| [flag("currentWindow"), flag("lastFocusedWindow")].into_iter().flatten().all(|c| c == t.current_window))
+            .filter(|t| window.is_none_or(|w| if w == WINDOW_ID_CURRENT { t.current_window } else { u64::try_from(w) == Ok(t.window_id) }))
+            .filter(|t| index.is_none_or(|i| i == t.index as u64))
+            .filter(|t| status.is_none_or(|s| s == t.status()))
+            .filter(|t| title.is_none_or(|g| self.visible(install_id, t, env) && !self.is_stale(t) && glob(g, &t.title)))
             .filter(|t| patterns.as_ref().is_none_or(|ps| self.visible(install_id, t, env) && t.url.as_ref().is_some_and(|u| ps.iter().any(|p| p.matches(u)))))
             .map(|t| self.tab_json(install_id, t, env))
             .collect();
@@ -1115,7 +1192,10 @@ impl Router {
         }
         let mut reply = self.tab_json(install_id, tab, env);
         if active {
-            reply["active"] = true.into();
+            (reply["active"], reply["highlighted"]) = (true.into(), true.into());
+        }
+        if url.is_some() {
+            reply["status"] = "loading".into();
         }
         if let Some(url) = url.as_ref().filter(|_| reply.get("url").is_some()) {
             reply["url"] = url.as_str().into();

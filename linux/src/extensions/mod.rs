@@ -1,7 +1,7 @@
 pub mod popup;
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
@@ -57,6 +57,7 @@ struct State {
     uuids: HashMap<Id, String>,
     active: Option<u64>,
     shown: HashMap<Id, Id>,
+    loading: HashSet<u64>,
     notes: Option<UnboundedSender<Note>>,
     #[cfg(test)]
     sent: Vec<Note>,
@@ -159,19 +160,15 @@ impl State {
 
     fn tabs(&self, profile: Id) -> Vec<TabInfo> {
         let Some(core) = self.core() else { return Vec::new() };
-        let spaces = core.disk.every_space(profile).unwrap_or_default();
-        let tabs: Vec<store::Tab> = spaces.iter().flat_map(|s| core.disk.tabs(s.id).unwrap_or_default()).collect();
-        let active_space = tabs.iter().find(|t| Some(t.id as u64) == self.active).map(|t| t.space_id);
-        tabs.into_iter()
-            .map(|t| TabInfo {
-                id: t.id as u64,
-                url: Url::parse(&t.url).ok(),
-                title: t.title,
-                active: Some(t.id as u64) == self.active,
-                current_window: Some(t.space_id) == active_space,
-                shown: self.shown.values().any(|space| *space == t.space_id),
-            })
-            .collect()
+        let mut tabs = TabInfo::listed(&core.disk, profile);
+        let active_space = tabs.iter().find(|t| Some(t.id) == self.active).map(|t| t.window_id);
+        for t in &mut tabs {
+            t.active = Some(t.id) == self.active;
+            t.current_window = Some(t.window_id) == active_space;
+            t.shown = self.shown.values().any(|space| *space as u64 == t.window_id);
+            t.loading = self.loading.contains(&t.id);
+        }
+        tabs
     }
 
     fn call(&mut self, profile: Id, f: impl FnOnce(&mut Runtime, &Call) -> Effects) -> Effects {
@@ -403,8 +400,21 @@ pub fn window_closed(window: Id) {
     with(|rt| rt.shown.remove(&window));
 }
 
+/// A persistent tab's page started or stopped loading.
+pub fn loading(tab: u64, on: bool) {
+    carry_out(with(|rt| {
+        if on {
+            rt.loading.insert(tab)
+        } else {
+            rt.loading.remove(&tab)
+        };
+        rt.tabs_changed()
+    }));
+}
+
 pub fn tab_closed(tab: u64) {
     carry_out(with(|rt| {
+        rt.loading.remove(&tab);
         let mut effects = rt.rt.tab_gone(tab, true);
         rt.push_all_rules();
         effects.extend(rt.tabs_changed());

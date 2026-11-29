@@ -159,18 +159,20 @@ impl<D: Platform> Shell<D> {
             return Vec::new();
         }
         let shown: std::collections::HashSet<Id> = self.model.tabs.iter().map(|t| t.id).collect();
-        let spaces = self.core.disk.every_space(profile).unwrap_or_default();
-        spaces
-            .iter()
-            .flat_map(|s| self.core.disk.tabs(s.id).unwrap_or_default())
-            .map(|t| {
-                let key = TabKey { private: false, id: t.id };
-                let live = shown.contains(&t.id);
-                let url = Url::parse(&if live { self.tab_url(key) } else { t.url.clone() }).ok();
-                let title = self.pages.get(&key).filter(|_| live).map_or_else(|| t.title.clone(), |p| p.title.clone());
-                TabInfo { id: key.id as u64, url, title, active: self.model.active == Some(key), current_window: live, shown: live }
-            })
-            .collect()
+        let mut tabs = TabInfo::listed(&self.core.disk, profile);
+        for t in &mut tabs {
+            let key = TabKey { private: false, id: t.id as Id };
+            let live = shown.contains(&key.id);
+            let page = self.pages.get(&key).filter(|_| live);
+            if live {
+                t.url = Url::parse(&self.tab_url(key)).ok();
+            }
+            if let Some(page) = page {
+                t.title.clone_from(&page.title);
+            }
+            (t.active, t.current_window, t.shown, t.loading) = (self.model.active == Some(key), live, live, page.is_some_and(|p| p.loading));
+        }
+        tabs
     }
 
     fn route(&mut self, profile: Id, now: Instant, f: impl FnOnce(&mut runtime::Runtime<PageView>, &Call) -> Effects) -> Vec<Effect> {
@@ -415,6 +417,14 @@ impl<D: Platform> Shell<D> {
         let mut effects = self.carry(outs, Instant::now());
         effects.extend(self.extension_tabs_changed(Instant::now()));
         self.ext.queued.extend(effects);
+    }
+
+    /// A persistent tab's page started or stopped loading.
+    pub(crate) fn extension_loading_changed(&mut self, key: TabKey) {
+        if !key.private {
+            let effects = self.extension_tabs_changed(Instant::now());
+            self.ext.queued.extend(effects);
+        }
     }
 
     /// The tab's main frame committed a new document.

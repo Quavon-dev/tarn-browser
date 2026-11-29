@@ -1055,6 +1055,15 @@ impl Browser {
     }
 
     pub fn on_event(&mut self, key: TabKey, name: &str, data: &Value) {
+        let was_loading = self.pages.get(&key).is_some_and(|p| p.loading);
+        self.on_page_event(key, name, data);
+        let loading = self.pages.get(&key).is_some_and(|p| p.loading);
+        if loading != was_loading {
+            self.ext_loading(key, loading);
+        }
+    }
+
+    fn on_page_event(&mut self, key: TabKey, name: &str, data: &Value) {
         let text = |k: &str| data[k].as_str().unwrap_or_default().to_owned();
         match name {
             "committed" | "finished" => {

@@ -774,7 +774,7 @@ mod tests {
         let nav = FrameNav { url: &frame, top: &top, main_frame: false };
         assert_eq!(rt.gate(1, &world, &nav, &open, ShieldLevel::Standard, now).run, [0]);
         assert!(rt.gate(1, &world, &nav, &locked, ShieldLevel::Standard, now).run.is_empty());
-        let tabs = [TabInfo { id: 4, url: Some(top.clone()), title: String::new(), active: true, current_window: true, shown: true }];
+        let tabs = [TabInfo { id: 4, url: Some(top.clone()), title: String::new(), active: true, current_window: true, shown: true, ..TabInfo::default() }];
         let sender = Sender { install_id: "aa".into(), from: From::Tab { tab: 4, frame: engine::tarn_ext::FrameId(9) }, origin: Some(frame.clone()) };
         let json = r#"{"id":1,"call":"storage.get","args":[null]}"#;
         assert_eq!(rt.handle(1, &sender, json, &Call { tabs: &tabs, store: None, policy: &open, now }).len(), 1);
@@ -808,7 +808,15 @@ mod tests {
         let locked = Policy { level: ShieldLevel::Lockdown, ..policy() };
         assert!(rt.handle(1, &sender, json, &Call { tabs: &[], store: None, policy: &locked, now }).is_empty());
         assert_eq!(rt.handle(1, &sender, json, &Call { tabs: &[], store: None, policy: &policy(), now }).len(), 1);
-        let tab = TabInfo { id: 4, url: Url::parse("https://shop.test/").ok(), title: String::new(), active: true, current_window: true, shown: true };
+        let tab = TabInfo {
+            id: 4,
+            url: Url::parse("https://shop.test/").ok(),
+            title: String::new(),
+            active: true,
+            current_window: true,
+            shown: true,
+            ..TabInfo::default()
+        };
         assert!(rt.clicked(1, "aa", &tab, &Call { tabs: &[], store: None, policy: &locked, now }).is_empty());
         assert!(rt.level_changed(1, &policy()).is_empty());
         let mut closed: Vec<&str> = rt.level_changed(1, &locked).into_iter().filter_map(|e| if let Effect::Close(p) = e { Some(p) } else { None }).collect();
@@ -834,7 +842,15 @@ mod tests {
                 .map(|v| v["event"].to_string() + &v["details"]["reason"].to_string())
                 .collect::<Vec<_>>()
         };
-        let tab = TabInfo { id: 4, url: Url::parse("https://shop.test/").ok(), title: String::new(), active: true, current_window: true, shown: true };
+        let tab = TabInfo {
+            id: 4,
+            url: Url::parse("https://shop.test/").ok(),
+            title: String::new(),
+            active: true,
+            current_window: true,
+            shown: true,
+            ..TabInfo::default()
+        };
 
         let mut rt = Rt::default();
         let load = rt.insert(r.clone(), package(dir.path(), "aa", true), Vec::new(), None, Reason::Load, &call());
@@ -952,7 +968,15 @@ mod tests {
     }
 
     fn shop_tab() -> TabInfo {
-        TabInfo { id: 4, url: Url::parse("https://www.shop.test/cart").ok(), title: String::new(), active: true, current_window: true, shown: true }
+        TabInfo {
+            id: 4,
+            url: Url::parse("https://www.shop.test/cart").ok(),
+            title: String::new(),
+            active: true,
+            current_window: true,
+            shown: true,
+            ..TabInfo::default()
+        }
     }
 
     #[test]

@@ -215,10 +215,36 @@ fn world(extra: Value) -> World {
     let mut router = Router::new(profile);
     router.add(&package);
     let tabs = vec![
-        TabInfo { id: 1, url: Some(url("https://www.shop.test/cart")), title: "Cart".into(), active: true, current_window: true, shown: true },
-        TabInfo { id: 2, url: Some(url("https://bank.test/")), title: "Bank".into(), active: false, current_window: true, shown: true },
+        TabInfo {
+            id: 1,
+            url: Some(url("https://www.shop.test/cart")),
+            title: "Cart".into(),
+            active: true,
+            current_window: true,
+            shown: true,
+            ..TabInfo::default()
+        },
+        TabInfo {
+            id: 2,
+            url: Some(url("https://bank.test/")),
+            title: "Bank".into(),
+            active: false,
+            current_window: true,
+            shown: true,
+            index: 1,
+            ..TabInfo::default()
+        },
     ];
     World { router, tabs, store, _dir: dir, package }
+}
+
+/// A tab object as the router lists a tab of the test's one window, with `seen` added.
+fn listed(id: u64, index: usize, active: bool, seen: Value) -> Value {
+    let mut tab = json!({
+        "id": id, "active": active, "highlighted": active, "windowId": 0, "index": index, "pinned": false, "status": "complete", "incognito": false,
+    });
+    tab.as_object_mut().unwrap().extend(seen.as_object().unwrap().clone());
+    tab
 }
 
 fn granted(_: &str, host: &str) -> Access {
@@ -447,7 +473,7 @@ fn tabs_query_shows_urls_only_of_granted_or_clicked_tabs() {
     let mut w = world(json!({"permissions": ["storage", "activeTab", "declarativeNetRequest"]}));
     let now = Instant::now();
     let all = posts(&w.send(BACKGROUND, json!({"id": 1, "call": "tabs.query", "args": [{}]}), now));
-    assert_eq!(all[0].1["result"], json!([{"id": 1, "active": true, "url": "https://www.shop.test/cart", "title": "Cart"}, {"id": 2, "active": false}]));
+    assert_eq!(all[0].1["result"], json!([listed(1, 0, true, json!({"url": "https://www.shop.test/cart", "title": "Cart"})), listed(2, 1, false, json!({}))]));
     let by_url = posts(&w.send(BACKGROUND, json!({"id": 2, "call": "tabs.query", "args": [{"url": "*://bank.test/*"}]}), now));
     assert_eq!(by_url[0].1["result"], json!([]), "an ungranted tab is not found by its address");
     let bank = w.tabs[1].clone();
@@ -852,8 +878,26 @@ fn tab_events_show_urls_only_of_granted_tabs() {
     after[1].title = "Login".into();
     after[1].active = true;
     after[0].active = false;
-    after.push(TabInfo { id: 3, url: Some(url("https://www.shop.test/new")), title: "New".into(), active: false, current_window: true, shown: true });
-    after.push(TabInfo { id: 4, url: Some(url("https://bank.test/new")), title: "Secret".into(), active: false, current_window: true, shown: true });
+    after.push(TabInfo {
+        id: 3,
+        url: Some(url("https://www.shop.test/new")),
+        title: "New".into(),
+        active: false,
+        current_window: true,
+        shown: true,
+        index: 2,
+        ..TabInfo::default()
+    });
+    after.push(TabInfo {
+        id: 4,
+        url: Some(url("https://bank.test/new")),
+        title: "Secret".into(),
+        active: false,
+        current_window: true,
+        shown: true,
+        index: 3,
+        ..TabInfo::default()
+    });
     let events: Vec<Value> = posts(&w.router.tabs_changed(&env_of(&after, now)))
         .into_iter()
         .map(|(to, v)| {
@@ -862,14 +906,13 @@ fn tab_events_show_urls_only_of_granted_tabs() {
         })
         .collect();
     let names: Vec<&str> = events.iter().map(|e| e["event"].as_str().unwrap()).collect();
-    assert_eq!(names, ["tabs.onUpdated", "tabs.onActivated", "tabs.onCreated", "tabs.onCreated"]);
-    assert_eq!(
-        events[0]["args"],
-        json!([1, {"url": "https://www.shop.test/pay", "title": "Pay"}, {"id": 1, "active": false, "url": "https://www.shop.test/pay", "title": "Pay"}])
-    );
-    assert_eq!(events[1]["args"], json!([{"tabId": 2}]), "the bank's address change raised nothing but its activation");
-    assert_eq!(events[2]["args"], json!([{"id": 3, "active": false, "url": "https://www.shop.test/new", "title": "New"}]));
-    assert_eq!(events[3]["args"], json!([{"id": 4, "active": false}]), "an ungranted tab shows no address or title");
+    assert_eq!(names, ["tabs.onUpdated", "tabs.onUpdated", "tabs.onActivated", "tabs.onCreated", "tabs.onCreated"]);
+    let pay = listed(1, 0, false, json!({"url": "https://www.shop.test/pay", "title": "Pay"}));
+    assert_eq!(events[0]["args"], json!([1, {"status": "loading", "url": "https://www.shop.test/pay"}, pay]), "a load between two listings is reported");
+    assert_eq!(events[1]["args"], json!([1, {"title": "Pay", "status": "complete"}, pay]));
+    assert_eq!(events[2]["args"], json!([{"tabId": 2, "windowId": 0}]), "the bank's address change raised nothing but its activation");
+    assert_eq!(events[3]["args"], json!([listed(3, 2, false, json!({"url": "https://www.shop.test/new", "title": "New"}))]));
+    assert_eq!(events[4]["args"], json!([listed(4, 3, false, json!({}))]), "an ungranted tab shows no address or title");
     let removed = posts(&w.router.tabs_changed(&env_of(&after[..1], now)));
     assert_eq!(removed.iter().map(|(_, v)| v["args"][0].clone()).collect::<Vec<_>>(), [json!(2), json!(3), json!(4)]);
 }
@@ -915,7 +958,7 @@ fn tabs_get_answers_one_tab_as_tabs_query_shows_it() {
     let mut w = world(json!({}));
     let now = Instant::now();
     let got = posts(&w.send(BACKGROUND, json!({"id": 1, "call": "tabs.get", "args": [2]}), now));
-    assert_eq!(got[0].1["result"], json!({"id": 2, "active": false}));
+    assert_eq!(got[0].1["result"], listed(2, 1, false, json!({})));
     let missing = posts(&w.send(BACKGROUND, json!({"id": 2, "call": "tabs.get", "args": [9]}), now));
     assert_eq!(missing[0].1["error"], "No tab with id: 9.");
     let current = posts(&w.send(BACKGROUND, json!({"id": 3, "call": "tabs.getCurrent", "args": []}), now));
@@ -1164,7 +1207,7 @@ fn an_active_tab_grant_needs_a_web_page_at_both_ends() {
     w.router.clicked(ID, &blank, &env_of(&tabs, now));
     w.tabs[1].url = Some(url("file:///etc/hosts"));
     let get = posts(&w.send(BACKGROUND, json!({"id": 1, "call": "tabs.get", "args": [2]}), now));
-    assert_eq!(get[0].1["result"], json!({"id": 2, "active": false}), "a click on a blank page grants nothing for a later page");
+    assert_eq!(get[0].1["result"], listed(2, 1, false, json!({})), "a click on a blank page grants nothing for a later page");
 }
 
 fn title_of(w: &mut World, tab: u64, now: Instant) -> Value {
@@ -1268,10 +1311,26 @@ fn a_tab_that_appears_active_raises_on_activated() {
     w.router.tabs_changed(&env_of(&before, now));
     let mut after = before.clone();
     after[0].active = false;
-    after.push(TabInfo { id: 3, url: Some(url("https://www.shop.test/new")), title: "New".into(), active: true, current_window: true, shown: true });
+    after.push(TabInfo {
+        id: 3,
+        url: Some(url("https://www.shop.test/new")),
+        title: "New".into(),
+        active: true,
+        current_window: true,
+        shown: true,
+        ..TabInfo::default()
+    });
     let names = |out: Vec<Out>| posts(&out).into_iter().map(|(_, v)| v["event"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
     assert_eq!(names(w.router.tabs_changed(&env_of(&after, now))), ["tabs.onCreated", "tabs.onActivated"]);
-    after.push(TabInfo { id: 4, url: Some(url("https://www.shop.test/bg")), title: "Bg".into(), active: false, current_window: true, shown: true });
+    after.push(TabInfo {
+        id: 4,
+        url: Some(url("https://www.shop.test/bg")),
+        title: "Bg".into(),
+        active: false,
+        current_window: true,
+        shown: true,
+        ..TabInfo::default()
+    });
     assert_eq!(names(w.router.tabs_changed(&env_of(&after, now))), ["tabs.onCreated"], "an inactive new tab is not activated");
 }
 
@@ -1290,7 +1349,7 @@ fn tabs_calls_answer_what_they_did_and_refuse_what_no_window_shows() {
     let out = call(&mut w, "tabs.update", json!([1, {"url": "https://www.shop.test/pay", "active": true}]));
     assert_eq!(
         reply(&out)["result"],
-        json!({"id": 1, "active": true, "url": "https://www.shop.test/pay", "title": "Cart"}),
+        listed(1, 0, true, json!({"url": "https://www.shop.test/pay", "title": "Cart", "status": "loading"})),
         "the reply shows the state asked for"
     );
     let out = call(&mut w, "tabs.update", json!([1, {"url": "https://example.com/"}]));
@@ -1344,4 +1403,49 @@ fn due_alarms_wait_for_room_in_the_background_queue() {
     assert_eq!(first[0].1["event"], "runtime.onStartup");
     let rest = posts(&w.router.fire_alarms(&env_of(&tabs, due)));
     assert_eq!(rest.len(), 1, "the alarm that did not fit fires on the next call");
+}
+
+#[test]
+fn tab_status_is_reported_when_a_load_starts_and_completes() {
+    let mut w = world(json!({}));
+    let now = Instant::now();
+    ready_background(&mut w, now);
+    let mut tabs = w.tabs.clone();
+    w.router.tabs_changed(&env_of(&tabs, now));
+    let updates = |w: &mut World, tabs: &[TabInfo]| -> Vec<Value> {
+        posts(&w.router.tabs_changed(&env_of(tabs, now))).into_iter().map(|(_, v)| v["args"].clone()).collect()
+    };
+    tabs[0].loading = true;
+    tabs[1].loading = true;
+    let started = updates(&mut w, &tabs);
+    assert_eq!(started.len(), 1, "an ungranted tab's load raises nothing");
+    assert_eq!((&started[0][1], &started[0][2]["status"]), (&json!({"status": "loading"}), &json!("loading")));
+    tabs[0].loading = false;
+    let done = updates(&mut w, &tabs);
+    assert_eq!(done[0][1], json!({"status": "complete"}));
+}
+
+#[test]
+fn tabs_query_honours_window_status_title_pinned_and_highlighted() {
+    let mut w = world(json!({}));
+    let now = Instant::now();
+    w.tabs[1].window_id = 7;
+    w.tabs[1].current_window = false;
+    w.tabs[1].pinned = true;
+    w.tabs[0].loading = true;
+    let ids = |w: &mut World, info: Value| -> Vec<u64> {
+        let out = posts(&w.send(BACKGROUND, json!({"id": 1, "call": "tabs.query", "args": [info]}), now));
+        out[0].1["result"].as_array().unwrap().iter().map(|t| t["id"].as_u64().unwrap()).collect()
+    };
+    assert_eq!(ids(&mut w, json!({"lastFocusedWindow": true})), [1]);
+    assert_eq!(ids(&mut w, json!({"windowId": 7})), [2]);
+    assert_eq!(ids(&mut w, json!({"windowId": -2})), [1], "WINDOW_ID_CURRENT");
+    assert_eq!(ids(&mut w, json!({"status": "complete"})), [2]);
+    assert_eq!(ids(&mut w, json!({"pinned": true})), [2]);
+    assert_eq!(ids(&mut w, json!({"highlighted": true})), [1]);
+    assert_eq!(ids(&mut w, json!({"title": "C*t"})), [1]);
+    assert_eq!(ids(&mut w, json!({"title": "C?rt"})), [1]);
+    assert!(ids(&mut w, json!({"title": "Ca"})).is_empty(), "a title pattern matches the whole title");
+    assert!(ids(&mut w, json!({"title": "B*"})).is_empty(), "an ungranted tab is not found by its title");
+    assert_eq!(ids(&mut w, json!({"unknownKey": 1})), [1, 2], "unknown keys are ignored");
 }
