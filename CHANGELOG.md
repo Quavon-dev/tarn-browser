@@ -23,9 +23,10 @@ All notable changes to Tarn are documented in this file. The format is based on
   what was set. Back, Skip (which leaves a step as it was) and Close Setup on every step; Set Up
   Tarn Again in Settings and the command bar. On macOS, Windows, Linux, iOS and Android; phones
   leave out tabs and frame, touch clients ⌃Tab, the address field, archiving and import.
-- The first launch opens with a short intro: a night sky over the Tarn lake, the mark rising from
-  the horizon and the name spelled out. A key, a click or a tap skips it, and Reduce Motion
-  leaves it out.
+- The first launch opens with a short intro. On macOS and Windows the view falls into the Tarn
+  mark: the mountains part, it dives through the lake and sinks into dark water. On Linux, iOS
+  and Android, the mark rises over a night lake and the name is spelled out. A key, a click or a
+  tap skips it, and Reduce Motion leaves it out.
 - On macOS and Windows, apps pinned in setup show their icon before their first visit, drawn on
   the device.
 - Settings › Appearance › Frame: Framed, Thin or Edge to edge, and its thickness. On iPad the

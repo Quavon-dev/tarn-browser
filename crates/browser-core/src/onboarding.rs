@@ -2,6 +2,7 @@
 //! and writing each choice through the setting that already holds it. Nothing here makes a
 //! request: pinned apps are sleeping tiles until opened, and import reads local files only.
 
+pub mod dive;
 pub mod intro;
 
 use shield::ShieldLevel;

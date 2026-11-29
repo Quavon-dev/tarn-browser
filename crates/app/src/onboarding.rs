@@ -5,7 +5,8 @@ use std::time::Duration;
 
 use browser_core::command::ENGINES;
 use browser_core::layout::TabPlacement;
-use browser_core::onboarding::intro::{self, DUSK, LAKE, Layer, NIGHT};
+use browser_core::onboarding::dive::{self, Layer};
+use browser_core::onboarding::intro::LAKE;
 use browser_core::onboarding::{self as setup, ANGLES, APPS, Bar, Client, Flow, Follow, Pace, SAMPLE_TABS, Source, Step, Target};
 use browser_core::shortcuts::CtrlTab;
 use browser_core::theme_library::Tint;
@@ -34,9 +35,12 @@ pub(crate) struct Setup {
     dragging: Option<Bar>,
     /// Installed app icons: `Source::ALL`, then `APPS`.
     icons: Icons,
-    /// The first-launch intro plays over the card; its timer starts with the first frame it shows.
+    /// The first-launch intro plays over the window; its timer starts with its first frame, once
+    /// the mark's parts are rendered (`intro_layers`, kept only while setup lasts).
     intro: bool,
     intro_timed: Cell<bool>,
+    intro_layers: Option<IntroLayers>,
+    intro_rendering: bool,
     /// The tab that was showing when setup opened over it, shown again when setup ends.
     resume: Option<browser_core::tabs::TabKey>,
 }
@@ -79,6 +83,8 @@ impl Browser {
             icons: Vec::new(),
             intro: false,
             intro_timed: Cell::new(false),
+            intro_layers: None,
+            intro_rendering: false,
             resume,
         });
         cx.spawn(async move |this, cx| {
@@ -100,7 +106,7 @@ impl Browser {
         self.model.active.is_none() && self.command_mode.is_none() && !self.overlay_open() && self.setup_target().is_some()
     }
 
-    /// The first launch opens setup behind a short intro: the lake rises and becomes the card.
+    /// The first launch opens setup behind a short intro: the view falls into the mark's lake.
     pub(crate) fn play_setup_intro(&mut self) {
         if self.pref(crate::prefs::Pref::ReduceMotion) {
             return;
@@ -110,9 +116,26 @@ impl Browser {
         }
     }
 
+    /// Renders the mark's parts off the main thread, so they are ready when the dive begins.
+    pub(crate) fn warm_intro_layers(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = self.setup.as_mut().filter(|s| s.intro && !s.intro_rendering) else { return };
+        s.intro_rendering = true;
+        cx.spawn(async move |this, cx| {
+            let layers = cx.background_executor().spawn(async { render_layers().map(Arc::new) }).await;
+            this.update(cx, |b, cx| {
+                if let Some(s) = &mut b.setup {
+                    s.intro_layers = Some(layers);
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn end_intro_later(cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(intro::DURATION).await;
+            cx.background_executor().timer(dive::DURATION).await;
             this.update(cx, |b, cx| {
                 if let Some(s) = &mut b.setup {
                     s.intro = false;
@@ -1287,128 +1310,122 @@ fn constellation(b: &Browser, s: &Setup, reduce: bool) -> AnyElement {
         .into_any_element()
 }
 
-/// The first-launch intro over the card, as `browser_core::onboarding::intro` choreographs it.
-fn intro(reduce: bool) -> AnyElement {
-    if reduce {
-        return div().into_any_element();
+/// The mark's parts as images, back to front: mountains, ridge, foreground and lake, each drawn
+/// where it sits in the mark; `None` when the mark could not be drawn.
+type IntroLayers = Option<Arc<[Arc<gpui::RenderImage>; 4]>>;
+const LAYER_SIDE: u32 = 2048;
+
+fn mark_parts(svg: &str) -> Option<Vec<resvg::usvg::Group>> {
+    let tree = resvg::usvg::Tree::from_str(svg, &resvg::usvg::Options::default()).ok()?;
+    // The parts are the groups beside the mark's background, inside its app-icon clip.
+    fn find(group: &resvg::usvg::Group) -> Option<Vec<resvg::usvg::Group>> {
+        let parts: Vec<resvg::usvg::Group> =
+            group.children().iter().filter_map(|n| if let resvg::usvg::Node::Group(g) = n { Some((**g).clone()) } else { None }).collect();
+        if parts.len() == 4 && matches!(group.children().first(), Some(resvg::usvg::Node::Path(_))) {
+            return Some(parts);
+        }
+        group.children().iter().find_map(|n| if let resvg::usvg::Node::Group(g) = n { find(g) } else { None })
     }
-    const W: f32 = 640.;
-    const H: f32 = 470.;
-    const HORIZON: f32 = 228.;
-    const C: f32 = W / 2.;
+    find(tree.root())
+}
+
+fn render_layers() -> Option<[Arc<gpui::RenderImage>; 4]> {
+    use gpui::AssetSource;
+    let svg = ui::icon::Assets.load(ui::icon::MARK).ok()??;
+    let parts = mark_parts(std::str::from_utf8(&svg).ok()?)?;
+    let scale = LAYER_SIDE as f32 / 1024.;
+    let images: Vec<Arc<gpui::RenderImage>> = parts
+        .iter()
+        .filter_map(|part| {
+            let node = resvg::usvg::Node::Group(Box::new(part.clone()));
+            let bbox = node.abs_layer_bounding_box()?;
+            let mut pixmap = resvg::tiny_skia::Pixmap::new(LAYER_SIDE, LAYER_SIDE)?;
+            let transform = resvg::tiny_skia::Transform::from_scale(scale, scale).pre_translate(bbox.x(), bbox.y());
+            resvg::render_node(&node, transform, &mut pixmap.as_mut())?;
+            crate::content::pixmap_image(pixmap)
+        })
+        .collect();
+    images.try_into().ok()
+}
+
+/// The first-launch dive over the whole window, as `browser_core::onboarding::dive` choreographs it.
+fn intro(size: gpui::Size<Pixels>, parts: IntroLayers) -> AnyElement {
+    let (w, h) = (f32::from(size.width), f32::from(size.height));
     let white = |a: f32| alpha(rgb(0xffffff), a);
-    let posed = |layer: Layer, id: ElementId, element: gpui::Div, place: fn(gpui::Div, intro::Pose) -> gpui::Div| {
-        animate_linear_once(element, id, move |e, t| {
-            let p = intro::pose(layer, t);
-            place(e, p).opacity(p.opacity)
-        })
-    };
-    let stars = (0..intro::STARS).map(|ix| {
-        let (x, y, size, bright) = intro::star(ix);
-        div().absolute().left(relative(x)).top(relative(y * 0.46)).size(px(size)).rounded_full().bg(white(bright))
+    let mark_layers = [Layer::Mountains, Layer::Ridge, Layer::Front, Layer::Lake].into_iter().enumerate().filter_map(|(ix, layer)| {
+        let image = parts.as_ref()?[ix].clone();
+        Some(animate_linear_once(div().absolute().child(gpui::img(image).size_full()), ("setup-dive-mark", ix), move |e, t| {
+            let p = dive::pose(layer, t);
+            let (side, lake_x, lake_y) = dive::place(w, h, t);
+            let shown = side * p.scale;
+            e.opacity(p.opacity).left(px(lake_x - dive::FOCUS.0 * shown + p.x * side)).top(px(lake_y - dive::FOCUS.1 * shown + p.y * side)).size(px(shown))
+        }))
     });
-    let stars = posed(Layer::Stars, "setup-intro-stars".into(), div().absolute().inset_0().children(stars), |e, p| e.top(px(p.rise)));
-    let half = |angle: f32, a: f32| {
-        div().flex_1().h_full().bg(linear_gradient(angle, linear_color_stop(alpha(rgb(LAKE), 0.), 0.), linear_color_stop(alpha(rgb(LAKE), a), 1.)))
-    };
-    let beam = |height: f32, a: f32| div().absolute().left_0().right_0().flex().h(px(height)).child(half(90., a)).child(half(270., a));
-    let horizon = posed(Layer::Horizon, "setup-intro-horizon".into(), div().absolute().size_full().child(beam(26., 0.08)).child(beam(2., 1.)), |e, p| {
-        let w = W * 1.1 * p.scale;
-        e.left(px(C - w / 2.)).top(px(HORIZON - 13.)).w(px(w)).h(px(26.)).flex().items_center().justify_center()
+    let water = animate_linear_once(div().absolute().inset_0(), "setup-dive-water", |e, t| {
+        let [top, bottom] = dive::water(t);
+        e.opacity(dive::pose(Layer::Water, t).opacity).bg(linear_gradient(180., linear_color_stop(rgb(top), 0.), linear_color_stop(rgb(bottom), 1.)))
     });
-    let glow = (1..=12usize).map(|ix| {
-        animate_linear_once(div().absolute().rounded_full(), ("setup-intro-glow", ix), move |e, t| {
-            let p = intro::pose(Layer::Glow, t);
-            let size = 44. * ix as f32 * p.scale;
-            e.left(px(C - size / 2.)).top(px(-size / 2.)).size(px(size)).bg(alpha(rgb(LAKE), 0.035 * p.opacity))
+    let streaks = (0..dive::STREAKS).map(move |ix| {
+        let (x, y, length) = dive::spot(Layer::Streak(ix));
+        animate_linear_once(div().absolute().h(px(1.5)).w(px(length * w)).rounded_full().bg(white(0.9)), ("setup-dive-streak", ix), move |e, t| {
+            let p = dive::pose(Layer::Streak(ix), t);
+            e.opacity(p.opacity).left(px((x + p.x) * w)).top(px((y + p.y) * h))
         })
     });
-    let ripples = (0..intro::RIPPLES).map(|ix| {
-        animate_linear_once(div().absolute().rounded_full().border_1(), ("setup-intro-ripple", ix), move |e, t| {
-            let p = intro::pose(Layer::Ripple(ix), t);
-            let size = 620. * p.scale;
-            e.left(px(C - size / 2.)).top(px(-size / 2.)).size(px(size)).border_color(alpha(rgb(LAKE), p.opacity))
+    let caustics = (0..dive::CAUSTICS).map(move |ix| {
+        let (x, y, size) = dive::spot(Layer::Caustic(ix));
+        animate_linear_once(div().absolute().rounded_full().border_2().border_color(white(0.5)), ("setup-dive-caustic", ix), move |e, t| {
+            let p = dive::pose(Layer::Caustic(ix), t);
+            let d = size * w * p.scale;
+            e.opacity(p.opacity).size(px(d)).left(px(x * w - d / 2.)).top(px((y + p.y) * h - d / 2.))
         })
     });
-    let water = div().absolute().left_0().top(px(HORIZON + 1.)).w(px(W)).h(px(330.)).overflow_hidden().children(glow).children(ripples);
-    let mark = animate_linear_once(div().absolute().child(mark(120.).rounded(px(28.))), "setup-intro-mark", move |e, t| {
-        let p = intro::pose(Layer::Mark, t);
-        let size = 120. * p.scale;
-        e.opacity(p.opacity)
-            .left(px(C - size / 2.))
-            .top(px(HORIZON - 30. - size + p.rise))
-            .size(px(size))
-            .rounded(px(size * 0.24))
-            .shadow(Elevation::Page.shadow())
-    });
-    let letters = intro::NAME.chars().enumerate().map(|(ix, letter)| {
-        posed(
-            Layer::Letter(ix),
-            ("setup-intro-letter", ix).into(),
-            div().relative().text_size(px(58.)).font_weight(FontWeight::SEMIBOLD).text_color(white(1.)).child(letter.to_string()),
-            |e, p| e.top(px(p.rise)),
-        )
-    });
-    let name = div().absolute().left_0().w(px(W)).top(px(HORIZON + 44.)).flex().justify_center().gap(px(3.)).children(letters);
-    let tagline =
-        posed(Layer::Tagline, "setup-intro-tagline".into(), div().relative().text_size(px(17.)).text_color(white(0.82)).child(intro::TAGLINE), |e, p| {
-            e.top(px(p.rise))
-        });
-    let promises = intro::PROMISES.iter().enumerate().map(|(ix, promise)| {
-        posed(
-            Layer::Promise(ix),
-            ("setup-intro-promise", ix).into(),
-            div()
-                .relative()
-                .flex()
-                .items_center()
-                .gap_1p5()
-                .px_3()
-                .py_1()
-                .rounded_full()
-                .bg(white(0.06))
-                .border_1()
-                .border_color(white(0.1))
-                .text_size(px(TEXT_SMALL))
-                .text_color(white(0.75))
-                .child(icon(Icon::Check, 12., alpha(rgb(LAKE), 1.)))
-                .child(*promise),
-            |e, p| e.top(px(p.rise)),
-        )
-    });
-    let words = div()
-        .absolute()
-        .left_0()
-        .w(px(W))
-        .top(px(HORIZON + 126.))
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap_4()
-        .child(tagline)
-        .child(div().flex().gap_2().children(promises));
-    let scene = div().relative().w(px(W)).h(px(H)).child(water).child(horizon).child(mark).child(name).child(words);
-    let hint = posed(
-        Layer::Hint,
-        "setup-intro-hint".into(),
-        div().absolute().bottom_6().left_0().right_0().flex().justify_center().text_size(px(TEXT_SMALL)).text_color(white(0.6)).child("Press any key to skip"),
-        |e, _| e,
+    let line = animate_linear_once(
+        div().absolute().left_0().right_0().flex().justify_center().font_family("Georgia").text_size(px(28.)).text_color(white(0.92)).child(dive::LINE),
+        "setup-dive-line",
+        move |e, t| {
+            let p = dive::pose(Layer::Line, t);
+            e.opacity(p.opacity).top(px(h * (0.47 + p.y)))
+        },
+    );
+    let trail = animate_linear_once(
+        div().absolute().left(px(w * 0.06)).bottom(px(h * 0.12)).h(px(1.5)).rounded_full().bg(linear_gradient(
+            90.,
+            linear_color_stop(white(0.), 0.),
+            linear_color_stop(white(0.85), 1.),
+        )),
+        "setup-dive-trail",
+        move |e, t| {
+            let p = dive::pose(Layer::Trail, t);
+            e.opacity(p.opacity).w(px(w * 0.6 * p.scale))
+        },
+    );
+    let hint = animate_linear_once(
+        div().absolute().bottom_6().left_0().right_0().flex().justify_center().text_size(px(TEXT_SMALL)).child("Press any key to skip"),
+        "setup-dive-hint",
+        move |e, t| {
+            let p = dive::pose(Layer::Hint, t);
+            let deep = dive::pose(Layer::Water, t).opacity > 0.5;
+            e.opacity(p.opacity).text_color(if deep { white(0.7) } else { alpha(rgb(0x5b6478), 1.) })
+        },
     );
     let veil = div()
         .absolute()
         .inset_0()
-        .bg(linear_gradient(180., linear_color_stop(rgb(NIGHT), 0.), linear_color_stop(rgb(DUSK), 1.)))
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(stars)
-        .child(scene)
+        .overflow_hidden()
+        .bg(rgb(dive::SKY))
+        .children(mark_layers)
+        .child(water)
+        .children(streaks)
+        .children(caustics)
+        .child(line)
+        .child(trail)
         .child(hint);
-    posed(Layer::Veil, "setup-intro".into(), veil, |e, _| e)
+    animate_linear_once(veil, "setup-dive", |e, t| e.opacity(dive::pose(Layer::Veil, t).opacity))
 }
 
 fn animate_linear_once<E: IntoElement + 'static>(element: E, id: impl Into<ElementId>, step: impl Fn(E, f32) -> E + 'static) -> AnyElement {
-    element.with_animation(id, Animation::new(intro::DURATION), step).into_any_element()
+    element.with_animation(id, Animation::new(dive::DURATION), step).into_any_element()
 }
 
 /// Rings that keep spreading out from the shield, as if it pushed trackers away.
@@ -1753,25 +1770,26 @@ pub(crate) fn render(b: &Browser, cx: &mut Context<Browser>) -> Option<AnyElemen
 }
 
 /// The first-launch intro over the whole window while setup waits under it.
-pub(crate) fn intro_overlay(b: &Browser, cx: &mut Context<Browser>) -> Option<AnyElement> {
-    let s = b.setup.as_ref().filter(|s| s.intro)?;
-    if !s.intro_timed.replace(true) {
-        Browser::end_intro_later(cx);
-    }
+pub(crate) fn intro_overlay(b: &Browser, size: gpui::Size<Pixels>, cx: &mut Context<Browser>) -> Option<AnyElement> {
+    let s = b.setup.as_ref().filter(|s| s.intro && !b.pref(crate::prefs::Pref::ReduceMotion))?;
     let skip = cx.listener(|b, _: &MouseDownEvent, _, cx| {
         if let Some(s) = &mut b.setup {
             s.intro = false;
         }
         cx.notify();
     });
-    Some(
-        div()
-            .id("setup-intro")
-            .absolute()
-            .inset_0()
-            .occlude()
-            .child(intro(b.pref(crate::prefs::Pref::ReduceMotion)))
-            .on_mouse_down(MouseButton::Left, skip)
-            .into_any_element(),
-    )
+    let overlay = div().id("setup-intro").absolute().inset_0().occlude().on_mouse_down(MouseButton::Left, skip);
+    let Some(layers) = s.intro_layers.clone() else { return Some(overlay.bg(rgb(dive::SKY)).into_any_element()) };
+    if !s.intro_timed.replace(true) {
+        Browser::end_intro_later(cx);
+    }
+    Some(overlay.child(intro(size, layers)).into_any_element())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn intro_layers_come_from_the_four_parts_of_the_mark() {
+        assert!(super::render_layers().is_some(), "mountains, ridge, foreground and lake");
+    }
 }

@@ -21,6 +21,20 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### Dive intro on first launch (2026-11-29)
+
+What it does: the first-launch intro falls into the Tarn mark. Its four parts (mountains, ridge,
+foreground, lake) zoom and part around the lake, the view dives through the surface into water
+that darkens, and one line appears before setup.
+Shared API: `browser_core::onboarding::dive` (`pose`, `zoom`, `push`, `water`, `spot`, `FOCUS`,
+`PEAK`, `DURATION`, `LINE`). Remove `onboarding::intro` once every client draws the dive.
+Reference: `crates/app/src/onboarding.rs` (`intro`, `mark_parts`, `render_layers`).
+
+- [x] Windows: the same code in `crates/app`
+- [ ] Linux: `linux/src/ui/onboarding.rs` needs the mark's parts as images and the `dive` poses
+- [ ] iOS: `mobile/app/src/ui/onboarding.rs`, the same
+- [ ] Android: the same
+
 ### Icons for apps pinned in first-run setup (2026-11-29)
 
 What it does: apps pinned in setup show the installed app's icon or the brand logo before their

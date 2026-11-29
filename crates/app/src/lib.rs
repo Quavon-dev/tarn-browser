@@ -297,7 +297,7 @@ impl Browser {
             )
             .children(assistant::render(self, window, cx))
             .child(watch)
-            .children(onboarding::intro_overlay(self, cx))
+            .children(onboarding::intro_overlay(self, window.viewport_size(), cx))
             .into_any_element()
     }
 
@@ -751,6 +751,7 @@ pub fn run() {
                         first = b.setup.is_none();
                         if !first && !over_link && browser_core::onboarding::take_intro(&b.core.disk) {
                             b.play_setup_intro();
+                            b.warm_intro_layers(cx);
                         }
                     }
                 });

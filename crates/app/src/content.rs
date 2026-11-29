@@ -694,7 +694,11 @@ pub fn suggestion_rows(b: &Browser, more: impl Fn(usize, Stateful<gpui::Div>) ->
 
 pub(crate) static MARK_IMAGE: LazyLock<Option<Arc<RenderImage>>> = LazyLock::new(|| {
     let svg = ui::icon::Assets.load(MARK).ok()??;
-    let pixmap = crate::shield_card::rasterize(std::str::from_utf8(&svg).ok()?, 192, false)?;
+    pixmap_image(crate::shield_card::rasterize(std::str::from_utf8(&svg).ok()?, 192, false)?)
+});
+
+/// A rendered pixmap as an image GPUI can draw: straight alpha, in BGRA order.
+pub(crate) fn pixmap_image(pixmap: resvg::tiny_skia::Pixmap) -> Option<Arc<RenderImage>> {
     let (width, height) = (pixmap.width(), pixmap.height());
     let mut bgra = pixmap.take();
     for p in bgra.as_chunks_mut::<4>().0 {
@@ -706,7 +710,7 @@ pub(crate) static MARK_IMAGE: LazyLock<Option<Arc<RenderImage>>> = LazyLock::new
         p.swap(0, 2);
     }
     Some(Arc::new(RenderImage::new([image::Frame::new(image::RgbaImage::from_raw(width, height, bgra)?)])))
-});
+}
 
 fn start(b: &Browser, reduce: bool, cx: &mut Context<Browser>) -> AnyElement {
     let typing = b.command_mode.is_some() && !b.inline_editing();
