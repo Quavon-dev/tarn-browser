@@ -220,26 +220,26 @@ impl DataStore {
 
     /// New downloads go into a Downloads subfolder by file type.
     pub fn set_sort_downloads(&self, on: bool) {
-        crate::chromium::downloads_windows::set_sort(&self.key, on);
+        crate::chromium::downloads::set_sort(&self.key, on);
     }
 
     /// `id` is from `Event::DownloadProgress`; Chromium keeps what it needs to continue.
     pub fn pause_download(&self, id: u64) {
-        crate::chromium::downloads_windows::pause(&self.key, id);
+        crate::chromium::downloads::pause(&self.key, id);
     }
 
     pub fn resume_download(&self, id: u64) {
-        crate::chromium::downloads_windows::resume(&self.key, id);
+        crate::chromium::downloads::resume(&self.key, id);
     }
 
     /// Stops download `id`, saving or paused; Chromium removes its part and `Event::DownloadCancelled` follows.
     pub fn cancel_download(&self, id: u64) {
-        crate::chromium::downloads_windows::cancel(&self.key, id);
+        crate::chromium::downloads::cancel(&self.key, id);
     }
 
     /// For quit: cancels this store's downloads, which Chromium cannot continue after relaunch.
     pub fn quit_downloads(&self) {
-        crate::chromium::downloads_windows::quit(&self.key);
+        crate::chromium::downloads::quit(&self.key);
     }
 
     /// Applies the Tarn extensions' rules (`browser_core::tarn_ext::rule_list`, one content rule

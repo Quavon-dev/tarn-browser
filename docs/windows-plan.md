@@ -120,7 +120,8 @@ WebView2 plan and are kept for the security mapping; where they disagree, this s
   A download whose URL, first URL or page is on the malware list gets no path until the user keeps
   it at the same prompt as on macOS ("may harm your PC"); declined or quit, Chromium cancels it
   and removes its part. It waits paused. A host the user has not let through with "Visit Anyway"
-  is still refused by the request filter before any request, as macOS's gate does.
+  is still refused by the request filter before any request, as macOS's gate does. Chromium tabs
+  on macOS use the same code, with the quarantine attribute in place of the stream.
   Chromium's PDF viewer is the only extension frame allowed.
 - **Import:** profiles of Chrome, Edge, Brave and Firefox under `%LOCALAPPDATA%`/`%APPDATA%`, and
   Arc's in its app package's folder (`Packages\TheBrowserCompany.Arc_*`);

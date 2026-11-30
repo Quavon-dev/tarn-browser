@@ -1,17 +1,18 @@
-//! Downloads of Chromium tabs on Windows: saved to the user's Downloads folder under a cleaned,
-//! unused name, marked as coming from the internet, never opened. Chromium pauses and resumes
+//! Downloads of Chromium tabs: saved to the user's Downloads folder under a cleaned, unused
+//! name, marked as coming from the internet, never opened. Chromium pauses and resumes
 //! them itself. One from a host on the malware list gets no path until the user keeps it.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use cef::*;
 use url::Url;
 
-use crate::downloads::{flagged_source, folder_for, free_path, malware_warning, sanitize_filename, sorted_dir};
+use crate::downloads::{flagged_source, folder_for, malware_warning, release, reserve, sanitize_filename, sorted_dir};
 use crate::page::serialized_origin;
 use crate::prompts::Answer;
 use crate::{Event, Prompt, PromptKind};
@@ -55,13 +56,63 @@ pub(crate) struct Asker {
     pub page: Option<Url>,
 }
 
+/// The URLs frames inside each tab's pages navigated to or asked to download: CEF does not say
+/// which frame a download came from, and only the main frame may start one (S11). Nothing is
+/// evicted, so a page cannot push its own record out; a tab past `FRAME_LOADS_KEPT` URLs refuses
+/// every download until it closes.
+static FRAME_LOADS: Mutex<Option<HashMap<u64, FrameLoads>>> = Mutex::new(None);
+const FRAME_LOADS_KEPT: usize = 4096;
+
+#[derive(Default)]
+struct FrameLoads {
+    urls: HashSet<String>,
+    flooded: bool,
+}
+
+fn without_fragment(url: &str) -> &str {
+    url.split_once('#').map_or(url, |(u, _)| u)
+}
+
+/// Notes a navigation or download request of tab `tab`'s frame, from any thread: one in a frame
+/// inside the page is remembered, one in the main frame forgets the URL again.
+pub(crate) fn frame_request(tab: u64, url: &str, main: bool) {
+    let url = without_fragment(url);
+    let mut all = FRAME_LOADS.lock().unwrap_or_else(PoisonError::into_inner);
+    let loads = all.get_or_insert_with(HashMap::new).entry(tab).or_default();
+    if main {
+        loads.urls.remove(url);
+    } else if loads.urls.len() < FRAME_LOADS_KEPT {
+        loads.urls.insert(url.to_owned());
+    } else {
+        loads.flooded = true;
+    }
+}
+
+/// For a closing tab.
+pub(crate) fn forget_frames(tab: u64) {
+    if let Some(all) = FRAME_LOADS.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
+        all.remove(&tab);
+    }
+}
+
+/// Whether a download of tab `tab` whose first URL is `url` may have come from a frame inside
+/// the page showing `page`. `blob:` and `filesystem:` downloads never reach CEF's request
+/// handler, so they count as the main frame's only when they belong to the page's own origin.
+pub(crate) fn from_inner_frame(tab: u64, url: &str, page: Option<&Url>) -> bool {
+    let url = without_fragment(url);
+    if let Some(inner) = url.strip_prefix("blob:").or_else(|| url.strip_prefix("filesystem:")) {
+        return Url::parse(inner).ok().map(|u| u.origin()) != page.map(Url::origin);
+    }
+    let all = FRAME_LOADS.lock().unwrap_or_else(PoisonError::into_inner);
+    all.as_ref().and_then(|all| all.get(&tab)).is_some_and(|loads| loads.flooded || loads.urls.contains(url))
+}
+
 /// Chromium numbers downloads per profile, so a download is its store and its id.
 type Key = (String, u32);
 
 thread_local! {
     static DOWNLOADS: RefCell<HashMap<Key, Download>> = RefCell::new(HashMap::new());
     static HELD: RefCell<HashMap<Key, Held>> = RefCell::new(HashMap::new());
-    static NEXT_ID: Cell<u64> = const { Cell::new(1) };
     static SORTED: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
 }
 
@@ -122,10 +173,8 @@ fn start(sink: Rc<dyn Fn(Event)>, key: Key, url: Option<Url>, name: &str, callba
     };
     let sort = SORTED.with_borrow(|s| s.contains(&key.0));
     let dir = sort.then(|| folder_for(name)).flatten().and_then(|f| sorted_dir(&downloads, f)).unwrap_or(downloads);
-    let reserved: HashSet<PathBuf> = DOWNLOADS.with_borrow(|d| d.values().map(|d| d.path.clone()).collect());
-    let path = free_path(&dir, name, |p| reserved.contains(p));
-    let id = NEXT_ID.get();
-    NEXT_ID.set(id + 1);
+    let path = reserve(&dir, name);
+    let id = crate::downloads::next_id();
     let download = Download {
         id,
         sink: sink.clone(),
@@ -204,9 +253,12 @@ pub(crate) fn update(store: &str, item: &DownloadItem, callback: Option<&mut Dow
     }
     let Some(download) = DOWNLOADS.with_borrow_mut(|d| d.remove(&key)) else { return };
     let Download { id, sink, url, started, .. } = download;
+    release(&download.path);
     if complete {
         let path = Some(PathBuf::from(CefString::from(&item.full_path()).to_string())).filter(|p| !p.as_os_str().is_empty()).unwrap_or(download.path);
-        let quarantined = mark_of_the_web(&path, url.as_ref().filter(|_| store.starts_with("p:")));
+        // macOS runs Chromium only for a persistent profile; Windows names private stores "p:…".
+        let persistent = cfg!(target_os = "macos") || store.starts_with("p:");
+        let quarantined = mark_of_the_web(&path, url.as_ref().filter(|_| persistent));
         sink(Event::DownloadFinished { id, url, path, started, quarantined });
     } else if item.is_canceled() == 1 && !interrupted {
         sink(Event::DownloadCancelled(id));
@@ -247,9 +299,28 @@ pub(crate) fn quit(store: &str) {
     }
 }
 
+/// Quarantines the file as WebKit tabs do, and drops the `kMDItemWhereFroms` record Chromium
+/// adds, which keeps the full page address and which WebKit tabs do not write.
+#[cfg(target_os = "macos")]
+fn mark_of_the_web(path: &Path, from: Option<&Url>) -> bool {
+    unsafe extern "C" {
+        fn removexattr(path: *const std::ffi::c_char, name: *const std::ffi::c_char, options: std::ffi::c_int) -> std::ffi::c_int;
+    }
+    if !path.is_file() {
+        return false;
+    }
+    if let Ok(file) = std::ffi::CString::new(std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str())) {
+        // SAFETY: both arguments are NUL-terminated strings that outlive the call; a missing
+        // attribute only makes it return an error.
+        unsafe { removexattr(file.as_ptr(), c"com.apple.metadata:kMDItemWhereFroms".as_ptr(), 0) };
+    }
+    crate::delegates::quarantine(path, from.filter(|u| matches!(u.scheme(), "http" | "https")))
+}
+
 /// Writes the `Zone.Identifier` stream that makes Windows and SmartScreen treat the file as
 /// downloaded from the internet. Only a web source is named; private stores and other sources
 /// say `about:internet`, as Chromium does.
+#[cfg(windows)]
 fn mark_of_the_web(path: &Path, from: Option<&Url>) -> bool {
     if !path.is_file() {
         return false;
@@ -260,6 +331,74 @@ fn mark_of_the_web(path: &Path, from: Option<&Url>) -> bool {
 }
 
 #[cfg(test)]
+mod frame_tests {
+    use super::{FRAME_LOADS_KEPT, forget_frames, frame_request, from_inner_frame};
+    use url::Url;
+
+    #[test]
+    fn only_main_frame_downloads_are_let_through() {
+        let (tab, other) = (u64::MAX - 1, u64::MAX - 2);
+        frame_request(tab, "https://ads.test/a.zip#x", false);
+        assert!(from_inner_frame(tab, "https://ads.test/a.zip", None));
+        assert!(!from_inner_frame(other, "https://ads.test/a.zip", None));
+        assert!(!from_inner_frame(tab, "https://site.test/b.zip", None));
+        frame_request(tab, "https://ads.test/a.zip", true);
+        assert!(!from_inner_frame(tab, "https://ads.test/a.zip", None));
+        forget_frames(tab);
+    }
+
+    #[test]
+    fn a_page_cannot_flood_its_record_away() {
+        let tab = u64::MAX - 3;
+        frame_request(tab, "https://ads.test/held.zip", false);
+        for ix in 0..FRAME_LOADS_KEPT + 1 {
+            frame_request(tab, &format!("https://ads.test/{ix}"), false);
+        }
+        assert!(from_inner_frame(tab, "https://ads.test/held.zip", None));
+        assert!(from_inner_frame(tab, "https://site.test/main.zip", None), "a flooded tab refuses every download");
+        forget_frames(tab);
+        assert!(!from_inner_frame(tab, "https://site.test/main.zip", None));
+    }
+
+    #[test]
+    fn blob_downloads_must_belong_to_the_page() {
+        let page = Url::parse("https://site.test/app").unwrap();
+        assert!(!from_inner_frame(1, "blob:https://site.test/0b1c", Some(&page)));
+        assert!(from_inner_frame(1, "blob:https://ads.test/0b1c", Some(&page)));
+        assert!(from_inner_frame(1, "blob:null/0b1c", Some(&page)));
+        assert!(!from_inner_frame(1, "filesystem:https://site.test/temporary/a.zip", Some(&page)));
+        assert!(from_inner_frame(1, "filesystem:https://ads.test/temporary/a.zip", Some(&page)));
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    #[test]
+    fn finished_downloads_are_quarantined() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.zip");
+        std::fs::write(&file, b"x").unwrap();
+        let attribute = || std::process::Command::new("xattr").arg("-p").arg("com.apple.quarantine").arg(&file).output().unwrap();
+        let from = url::Url::parse("https://example.com/a.zip").unwrap();
+        assert!(super::mark_of_the_web(&file, Some(&from)));
+        let set = attribute();
+        assert!(set.status.success() && !set.stdout.is_empty(), "{set:?}");
+        assert!(
+            std::process::Command::new("xattr")
+                .args(["-w", "com.apple.metadata:kMDItemWhereFroms", "https://example.com/page"])
+                .arg(&file)
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(super::mark_of_the_web(&file, Some(&from)));
+        let listed = std::process::Command::new("xattr").arg(&file).output().unwrap();
+        assert!(!String::from_utf8_lossy(&listed.stdout).contains("kMDItemWhereFroms"), "{listed:?}");
+        assert!(!super::mark_of_the_web(&dir.path().join("missing.zip"), Some(&from)));
+    }
+}
+
+#[cfg(all(test, windows))]
 mod tests {
     #[test]
     fn downloads_are_marked_with_web_sources_only() {

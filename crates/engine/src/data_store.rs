@@ -177,25 +177,43 @@ impl DataStore {
     /// New downloads go into a Downloads subfolder by file type.
     pub fn set_sort_downloads(&self, on: bool) {
         self.downloads.ivars().sort.set(on);
+        #[cfg(feature = "chromium")]
+        crate::chromium::downloads::set_sort("", on);
     }
 
-    /// `id` is from `Event::DownloadProgress`; the data to continue from stays in memory.
+    /// The sink for the profile's Chromium download events, which outlive the tab that started a download.
+    #[cfg(feature = "chromium")]
+    pub(crate) fn downloads(&self) -> Rc<dyn Fn(Event)> {
+        DownloadDelegate::chromium_sink(&self.downloads)
+    }
+
+    /// `id` is from `Event::DownloadProgress`, unique across WebKit and Chromium; the data to
+    /// continue a WebKit download from stays in memory, Chromium keeps its own.
     pub fn pause_download(&self, id: u64) {
         self.downloads.pause(id);
+        #[cfg(feature = "chromium")]
+        crate::chromium::downloads::pause("", id);
     }
 
     pub fn resume_download(&self, id: u64) {
         self.downloads.resume(id, &self.store);
+        #[cfg(feature = "chromium")]
+        crate::chromium::downloads::resume("", id);
     }
 
     /// Stops download `id`, saving or paused, and removes its part; `Event::DownloadCancelled` follows.
     pub fn cancel_download(&self, id: u64) {
         self.downloads.cancel(id);
+        #[cfg(feature = "chromium")]
+        crate::chromium::downloads::cancel("", id);
     }
 
-    /// For quit: quarantines the parts of saving downloads and removes the others with theirs.
+    /// For quit: quarantines the parts of saving WebKit downloads and removes the others with
+    /// theirs; Chromium's are cancelled, as Chromium cannot continue them after relaunch.
     pub fn quit_downloads(&self) {
         self.downloads.quit();
+        #[cfg(feature = "chromium")]
+        crate::chromium::downloads::quit("");
     }
 
     pub(crate) fn safe_browsing(&self) -> bool {

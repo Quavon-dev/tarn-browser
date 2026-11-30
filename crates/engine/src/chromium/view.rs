@@ -64,12 +64,9 @@ struct Tab {
     assistant_menu: RefCell<Option<Vec<String>>>,
     /// The commands the open menu shows, as the list may change while it shows.
     shown_commands: RefCell<Vec<String>>,
-    #[cfg(target_os = "macos")]
-    download_notice: Cell<Option<std::time::Instant>>,
     /// Shared with the pop-ups the tab opens (S23), as WebKit's are.
     recent_popups: Rc<RefCell<std::collections::VecDeque<std::time::Instant>>>,
     /// Downloads this tab started lately; a popup is a tab of its own, and pages open few of them.
-    #[cfg(windows)]
     recent_downloads: RefCell<std::collections::VecDeque<std::time::Instant>>,
     recent_prompts: RefCell<std::collections::VecDeque<std::time::Instant>>,
     silenced: Rc<Cell<bool>>,
@@ -87,7 +84,6 @@ struct Tab {
     /// user's, whatever URL Chromium reports for it.
     link_load: Cell<bool>,
     /// The profile's download events, which outlive the tab.
-    #[cfg(windows)]
     downloads: std::cell::OnceCell<Rc<dyn Fn(Event)>>,
     /// A Lockdown view: no JavaScript and no site styles; only Lockdown sites load in it.
     #[cfg(windows)]
@@ -975,7 +971,12 @@ wrap_request_handler! {
 
         // CEF's IO thread: every request is filtered; a main-frame navigation of a site being
         // bridged also waits for its cookies.
-        fn resource_request_handler(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, request: Option<&mut Request>, is_navigation: i32, _is_download: i32, _request_initiator: Option<&CefString>, _disable_default_handling: Option<&mut i32>) -> Option<ResourceRequestHandler> {
+        fn resource_request_handler(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, request: Option<&mut Request>, is_navigation: i32, is_download: i32, _request_initiator: Option<&CefString>, _disable_default_handling: Option<&mut i32>) -> Option<ResourceRequestHandler> {
+            if let (Some(frame), Some(request)) = (frame.as_deref(), request.as_deref())
+                && (is_navigation == 1 || is_download == 1)
+            {
+                super::downloads::frame_request(self.id, &CefString::from(&request.url()).to_string(), frame.is_main() == 1);
+            }
             let hold = match (frame, request) {
                 (Some(frame), Some(request)) if is_navigation == 1 && frame.is_main() == 1 => super::cookies::hold_for(&CefString::from(&request.url()).to_string()),
                 _ => None,
@@ -1292,19 +1293,6 @@ wrap_permission_handler! {
     }
 }
 
-#[cfg(target_os = "macos")]
-const DOWNLOAD_NOTICE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
-
-#[cfg(target_os = "macos")]
-fn refuse_download(id: u64) {
-    if let Some(tab) = tab(id)
-        && tab.download_notice.get().is_none_or(|at| at.elapsed() > DOWNLOAD_NOTICE_INTERVAL)
-    {
-        tab.download_notice.set(Some(std::time::Instant::now()));
-        emit(&tab, Event::DownloadFailed { id: None, message: "Downloads in Chromium tabs are not supported yet.".into() });
-    }
-}
-
 wrap_download_handler! {
     struct TarnDownload {
         id: u64,
@@ -1313,50 +1301,32 @@ wrap_download_handler! {
 
     impl DownloadHandler {
         fn can_download(&self, _browser: Option<&mut Browser>, _url: Option<&CefString>, _request_method: Option<&CefString>) -> i32 {
-            #[cfg(windows)]
-            return 1;
-            #[cfg(target_os = "macos")]
-            {
-                refuse_download(self.id);
-                0
-            }
+            1
         }
 
         // Returning 1 without running the callback cancels; 0 would hand the download to Chrome.
         fn on_before_download(&self, browser: Option<&mut Browser>, download_item: Option<&mut DownloadItem>, suggested_name: Option<&CefString>, callback: Option<&mut BeforeDownloadCallback>) -> i32 {
-            #[cfg(windows)]
             if let (Some(tab), Some(item), Some(callback)) = (tab(self.id), download_item, callback) {
+                let page = browser.and_then(|b| b.main_frame()).and_then(|f| Url::parse(&CefString::from(&f.url()).to_string()).ok());
+                if super::downloads::from_inner_frame(self.id, &CefString::from(&item.original_url()).to_string(), page.as_ref()) {
+                    return 1;
+                }
                 let sink = tab.downloads.get().cloned().unwrap_or_else(|| tab.sink.borrow().clone());
                 if !crate::page::within_burst(&tab.recent_downloads, crate::page::DOWNLOAD_BURST) {
                     sink(Event::DownloadFailed { id: None, message: "Too many downloads from this page; blocked.".into() });
                     return 1;
                 }
-                let page = browser.and_then(|b| b.main_frame()).and_then(|f| Url::parse(&CefString::from(&f.url()).to_string()).ok());
-                let asker = super::downloads_windows::Asker { sink: tab.sink.borrow().clone(), silenced: tab.silenced.clone(), profile: tab.profile.clone(), page: with_opener(&tab, page) };
-                super::downloads_windows::begin(sink, &self.store, item, &string(suggested_name), callback, asker);
-            }
-            #[cfg(target_os = "macos")]
-            {
-                let _ = (browser, download_item, suggested_name, callback, &self.store);
-                refuse_download(self.id);
+                #[cfg(windows)]
+                let page = with_opener(&tab, page);
+                let asker = super::downloads::Asker { sink: tab.sink.borrow().clone(), silenced: tab.silenced.clone(), profile: tab.profile.clone(), page };
+                super::downloads::begin(sink, &self.store, item, &string(suggested_name), callback, asker);
             }
             1
         }
 
         fn on_download_updated(&self, _browser: Option<&mut Browser>, download_item: Option<&mut DownloadItem>, callback: Option<&mut DownloadItemCallback>) {
-            #[cfg(windows)]
-            {
-                if let Some(item) = download_item {
-                    super::downloads_windows::update(&self.store, item, callback);
-                }
-            }
-            #[cfg(target_os = "macos")]
-            {
-                let _ = download_item;
-                refuse_download(self.id);
-                if let Some(callback) = callback {
-                    callback.cancel();
-                }
+            if let Some(item) = download_item {
+                super::downloads::update(&self.store, item, callback);
             }
         }
     }
@@ -2018,6 +1988,7 @@ impl WebView {
         super::cookies::attach(data);
         let inner = Self::inner(host, String::new(), String::new(), data.site_styles(), data.extension_rules_gate(), sink);
         inner.tab.inspectable.set(inspectable);
+        let _ = inner.tab.downloads.set(data.downloads());
         let weak = Rc::downgrade(&inner);
         super::runtime::with_context(move |mut context| {
             if let Some(inner) = weak.upgrade() {
@@ -2144,10 +2115,7 @@ impl WebView {
             inspectable: Cell::new(false),
             assistant_menu: RefCell::default(),
             shown_commands: RefCell::default(),
-            #[cfg(target_os = "macos")]
-            download_notice: Cell::new(None),
             recent_popups: Rc::default(),
-            #[cfg(windows)]
             recent_downloads: RefCell::default(),
             recent_prompts: RefCell::default(),
             silenced: Rc::default(),
@@ -2157,7 +2125,6 @@ impl WebView {
             navigating: RefCell::new(None),
             auth_attempts: Cell::new(0),
             link_load: Cell::new(false),
-            #[cfg(windows)]
             downloads: std::cell::OnceCell::new(),
             #[cfg(windows)]
             lockdown_view: Cell::new(false),
@@ -3218,6 +3185,7 @@ impl Drop for WebView {
         if Rc::strong_count(&self.0) > 1 {
             return;
         }
+        super::downloads::forget_frames(self.0.tab.id);
         if self.0.visible.get() {
             VISIBLE.set(VISIBLE.get().saturating_sub(1));
         }
