@@ -32,6 +32,9 @@ const SWITCHES: &[&str] = &[
     "no-default-browser-check",
     "no-pings",
     "metrics-recording-only",
+    // CEF is no official Chrome build, so Chromium would run its stack-sampling profiler after each
+    // start; it only feeds metrics, which Tarn never uploads.
+    "disable-stack-profiler",
 ];
 /// Switches on Tarn's own argv that would turn off a sandbox, site isolation or web security, run
 /// another program in front of a child, or open a debugging channel; Chromium passes some of the

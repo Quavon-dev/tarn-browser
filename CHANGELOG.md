@@ -98,6 +98,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
+- With Chromium on macOS, Chromium no longer samples its own processes for diagnostics, so in the
+  first half minute after a page opens it wakes the Mac about a sixth as often.
 - Tarn wakes the Mac far less while it waits and switches tabs faster: on macOS its window stops
   redrawing while nothing changes, and on macOS and Windows the page on screen is no longer pinged
   for hangs while you have not typed, clicked, dragged or scrolled for 30 seconds: one tab at rest
