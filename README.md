@@ -7,7 +7,7 @@
 **An open-source, keyboard-first browser with built-in tracker and ad blocking.**<br>
 Switch tabs by typing, browse with separate profiles, and set privacy controls per site. Built in Rust, with no telemetry or accounts.
 
-**[Download Tarn](https://tarnbrowser.com/download)** · **[Get the Nightly](https://github.com/Quavon-dev/tarn-browser/releases/tag/nightly)** · [See the demo](#demo) · [Contribute](CONTRIBUTING.md)
+**[Download Tarn](https://tarnbrowser.com/download)** · **[Get the Nightly](https://github.com/Quavon-dev/tarn-browser/releases/tag/nightly)** · **[Nightly on TestFlight](https://testflight.apple.com/join/UgTccKWV)** · [See the demo](#demo) · [Contribute](CONTRIBUTING.md)
 
 [![Nightly build](https://img.shields.io/badge/nightly-download-7b3fe4.svg)](https://github.com/Quavon-dev/tarn-browser/releases/tag/nightly)
 [![CI](https://github.com/Quavon-dev/tarn-browser/actions/workflows/ci.yml/badge.svg)](https://github.com/Quavon-dev/tarn-browser/actions/workflows/ci.yml)
@@ -41,8 +41,8 @@ Switch tabs by typing, browse with separate profiles, and set privacy controls p
 | **macOS** | DMG from the [latest release](https://github.com/Quavon-dev/tarn-browser/releases/latest), or Homebrew (below) |
 | **Linux** | `.deb`, `.rpm` or Arch `.pkg.tar.zst` from the [newest release that lists them](https://github.com/Quavon-dev/tarn-browser/releases); also in the AUR and Tarn's apt and dnf repositories |
 | **Windows** | Unsigned preview: setup `.exe` from the [newest release that lists them](https://github.com/Quavon-dev/tarn-browser/releases), PowerShell installer or portable zip (below) |
-| **iOS / Android** | Still in testing |
-| **Nightly** | Built from `main` each night it changes, newer than the latest release and less tested: `Tarn-nightly.dmg` (macOS), the Windows setup `.exe` or portable zip, and the Android APK from the [nightly release](https://github.com/Quavon-dev/tarn-browser/releases/tag/nightly). On macOS and Windows, Settings › General › Nightly builds keeps updating to the next nightly |
+| **iOS / Android** | Still in testing; iPhone and iPad nightlies through [TestFlight](https://testflight.apple.com/join/UgTccKWV) |
+| **Nightly** | Built from `main` each night it changes, newer than the latest release and less tested: `Tarn-nightly.dmg` (macOS), the Windows setup `.exe` or portable zip, and the Android APK from the [nightly release](https://github.com/Quavon-dev/tarn-browser/releases/tag/nightly); on iPhone and iPad, join the [TestFlight beta](https://testflight.apple.com/join/UgTccKWV). On macOS and Windows, Settings › General › Nightly builds keeps updating to the next nightly |
 
 Requirements are under [Platforms](#platforms); more installation options on [tarnbrowser.com/download](https://tarnbrowser.com/download).
 
