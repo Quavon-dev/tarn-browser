@@ -225,10 +225,11 @@ impl Browser {
     /// moved to a tab; the keyboard returns to the main window at once.
     pub fn close_link_peek(&mut self, cx: &mut Context<Self>) {
         let peek = std::mem::take(&mut self.link_peek);
+        self.link_peek.leaving = peek.leaving;
         let instant = self.pref(Pref::ReduceMotion) || peek.profile.is_some_and(|(private, _)| private);
         if let Some(handle) = peek.window {
             let leaving = peek.view.filter(|_| !instant).zip(peek.host.clone()).map(|(view, host)| (view, host, peek.page));
-            let older = std::mem::replace(&mut self.link_peek.leaving, leaving.is_some().then_some(handle));
+            let older = if leaving.is_some() { self.link_peek.leaving.replace(handle) } else { None };
             cx.defer(move |cx| {
                 if let Some(older) = older {
                     older.update(cx, |_, window, _| window.remove_window()).ok();
