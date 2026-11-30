@@ -185,8 +185,9 @@ pub fn saving_power() -> bool {
     objc2_foundation::NSProcessInfo::processInfo().isLowPowerModeEnabled()
 }
 
-/// Hands memory freed inside the process back to the system, after a burst such as compiling the
-/// filter lists or closing a window.
+/// Asks every malloc zone to hand its free pages back to the system, after a burst such as compiling
+/// the filter lists or closing a window. Freed large blocks go back without it: `packaging/Info.plist`
+/// turns libmalloc's large-block cache off.
 #[cfg(target_os = "macos")]
 pub fn release_free() {
     // SAFETY: a null zone means every malloc zone, and a goal of 0 asks for all free pages.

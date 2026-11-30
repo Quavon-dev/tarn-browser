@@ -98,6 +98,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
+- On macOS, Tarn gives memory it no longer needs back to the system at once: just after it starts
+  with one page open in WebKit it uses about 190 MB instead of about 770 MB.
 - With Chromium on macOS and Windows, Chromium no longer checks the time with Google or asks Google
   whether Search's AI Mode is available to you, which sent your language and country, each time it
   starts. Settings › General turns either back on.
