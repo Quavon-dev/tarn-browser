@@ -21,20 +21,6 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
-### The link address fades in and out (2026-11-30)
-
-What it does: the address of the link under the pointer, at the foot of the page, fades in and
-out instead of snapping; it stays instant under Reduce Motion and in a private space, where
-nothing of the page is kept on screen after it is gone.
-Shared API: none; GPUI has `ui::motion::{fade_in, EXIT}`, NSH has
-`tarn_nsh_shared::motion::presence`.
-Reference: `crates/app/src/link_status.rs` (`remove_after_exit` in `crates/app/src/peek.rs`).
-
-- [x] Windows — same code in `crates/app`
-- [x] Linux
-- [ ] iOS — the tablet layout shows no link address; fade it once it does
-- [ ] Android — same as iOS
-
 ### Dive intro on first launch (2026-11-29)
 
 What it does: the first-launch intro falls into the Tarn mark. Its four parts (mountains, ridge,
