@@ -34,6 +34,8 @@ type Frame = (f64, f64, f64, f64);
 #[derive(Default)]
 pub struct LinkPeek {
     pub(crate) window: Option<WindowHandle<LinkPeekWindow>>,
+    /// The closed card while it fades out, so it still goes with its browser.
+    pub(crate) leaving: Option<WindowHandle<LinkPeekWindow>>,
     pub(crate) view: Option<Rc<WebView>>,
     host: Option<Host>,
     page: (f64, f64, f64, f64),
@@ -226,7 +228,13 @@ impl Browser {
         let instant = self.pref(Pref::ReduceMotion) || peek.profile.is_some_and(|(private, _)| private);
         if let Some(handle) = peek.window {
             let leaving = peek.view.filter(|_| !instant).zip(peek.host.clone()).map(|(view, host)| (view, host, peek.page));
-            cx.defer(move |cx| drop(handle.update(cx, |card, window, cx| card.leave(leaving, window, cx))));
+            let older = std::mem::replace(&mut self.link_peek.leaving, leaving.is_some().then_some(handle));
+            cx.defer(move |cx| {
+                if let Some(older) = older {
+                    older.update(cx, |_, window, _| window.remove_window()).ok();
+                }
+                drop(handle.update(cx, |card, window, cx| card.leave(leaving, window, cx)))
+            });
         }
         if let Some(main) = self.peek.main.filter(|_| peek.host.as_ref().is_some_and(Host::holds_key)) {
             cx.defer(move |cx| drop(main.update(cx, |_, window, _| window.activate_window())));

@@ -151,8 +151,11 @@ impl LinkStatusWindow {
 
 impl Render for LinkStatusWindow {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if let Some(text) = self.browser.upgrade().filter(|_| !self.closing).and_then(|b| b.read(cx).link_status.link.get().map(|(_, text)| text.to_owned())) {
+        let shown =
+            self.browser.upgrade().filter(|_| !self.closing).and_then(|b| b.read(cx).link_status.link.get().map(|(key, text)| (key.private, text.to_owned())));
+        if let Some((private, text)) = shown {
             self.text = text;
+            self.reduce |= private;
         }
         let (origin, rest) = browser_core::link_status::split(&self.text);
         let mut rest_el = div().one_line(rest.to_owned());

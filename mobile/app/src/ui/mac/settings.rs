@@ -281,8 +281,12 @@ pub(super) fn window(ui: Ui) -> impl IntoElement {
         |_| false,
         move |_| {
             let always = KeyOptions { when: When::Always, ..KeyOptions::default() };
-            on_key_with("escape", always, move |_| ui.show(Screen::Browse));
             let live = move || owns(ui.screen.get());
+            on_key_with("escape", always, move |_| {
+                if live() {
+                    ui.show(Screen::Browse);
+                }
+            });
             view()
                 .absolute()
                 .inset_0()

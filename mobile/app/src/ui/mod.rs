@@ -428,7 +428,7 @@ fn web_view(ui: Ui, item: ReadSignal<ViewProps>) -> impl IntoElement {
         .flex_1();
     let focused = move || ui.read(|s| s.model.active == Some(key)) || ui.dragging.get().is_some_and(|(_, over)| over == Some(key));
     view()
-        .style_with(move |s| match ui.panes.share(key).or_else(|| ui.pane(key)) {
+        .style_with(move |s| match ui.panes.share(key).filter(|_| ui.wide()).or_else(|| ui.pane(key)) {
             Some((x, y, w, h)) => {
                 s.absolute().left(relative(x)).top(relative(y)).w(relative(w)).h(relative(h)).p(px(PANE_GAP)).border_1().border_color(if focused() {
                     Theme::accent()

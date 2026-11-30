@@ -125,16 +125,17 @@ pub(super) fn popovers(ui: Ui) -> impl IntoElement {
     let sidebar = computed(move || ui.read_data(|s| s.sidebar_open));
     let shown = computed(move || {
         let screen = ui.screen.get();
-        owns(screen).then(|| (screen, matches!(screen, Screen::Downloads | Screen::SpaceNew | Screen::SpaceEdit(_)) && sidebar.get()))
+        let private = ui.read(|s| s.model.private());
+        owns(screen).then(|| (screen, matches!(screen, Screen::Downloads | Screen::SpaceNew | Screen::SpaceEdit(_)) && sidebar.get(), private))
     });
     motion::presence_with(
         move || shown.get(),
-        move |_| ui.read(|s| s.model.private()),
+        |&(_, _, private)| private,
         move |current, fade| {
             let built = Cell::new(false);
             let live = move || shown.get().is_some();
             dynamic(move || {
-                let (screen, sidebar_shown) = current.get();
+                let (screen, sidebar_shown, _) = current.get();
                 untracked(|| {
                     if built.replace(true) && !motion::reduced() && !ui.read(|s| s.model.private()) {
                         drop(fade.play(

@@ -10,7 +10,7 @@ use gpui::{
     WindowHandle, div, img, point, px, size,
 };
 use ui::controls::{POPOVER_INSET, open_popup, popover};
-use ui::motion::{EXIT, animate, pop_out, rise_in};
+use ui::motion::{EXIT, POPUP_TRAVEL, SETTLE, animate, arrive, rise_in};
 use ui::text::OneLine;
 use ui::theme::{TEXT, TEXT_SMALL, Theme};
 
@@ -175,7 +175,8 @@ impl Browser {
                 reduce,
                 live,
                 shot,
-                closing: false,
+                closing: None,
+                opened: Instant::now(),
             });
             if let Some(host) = host {
                 host.ignore_mouse();
@@ -259,7 +260,7 @@ impl Browser {
         self.hover_card.leaving = Some(handle);
         cx.defer(move |cx| {
             drop(handle.update(cx, |card, window, cx| {
-                card.closing = true;
+                card.closing = Some(arrive((card.opened.elapsed().as_secs_f32() / SETTLE.as_secs_f32()).min(1.)));
                 cx.notify();
                 crate::peek::remove_after_exit(false, window, cx);
             }))
@@ -274,12 +275,16 @@ impl Browser {
     }
 }
 
+const RISE: f32 = 4.;
+
 pub struct CardWindow {
     lines: (String, String, String),
     reduce: bool,
     live: bool,
     shot: Option<Arc<RenderImage>>,
-    closing: bool,
+    /// Where the entrance stood when the card closed: its opacity and how far it was still ahead.
+    closing: Option<(f32, f32)>,
+    opened: Instant,
 }
 
 impl CardWindow {
@@ -317,6 +322,9 @@ impl Render for CardWindow {
                 d.child(div().line_height(px(SMALL_LINE)).text_size(px(TEXT_SMALL)).text_color(Theme::faint()).one_line(SharedString::from(state)))
             });
         let card = div().size_full().child(card);
-        if self.closing { animate(card, "hover-card-exit", EXIT, self.reduce, pop_out) } else { rise_in(card, "hover-card", 4., self.reduce) }
+        let Some((shown, ahead)) = self.closing else { return rise_in(card, "hover-card", RISE, self.reduce) };
+        animate(card, "hover-card-exit", EXIT, self.reduce, move |e, t| {
+            e.opacity(shown * (1. - t)).relative().top(px(ahead * RISE * (1. - t) + t * POPUP_TRAVEL))
+        })
     }
 }
