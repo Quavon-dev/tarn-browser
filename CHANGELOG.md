@@ -98,6 +98,9 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
+- With Chromium on macOS and Windows, Chromium no longer checks the time with Google or asks Google
+  whether Search's AI Mode is available to you, which sent your language and country, each time it
+  starts. Settings › General turns either back on.
 - With Chromium on macOS, Chromium no longer samples its own processes for diagnostics, so in the
   first half minute after a page opens it wakes the Mac about a sixth as often.
 - Tarn wakes the Mac far less while it waits and switches tabs faster: on macOS its window stops

@@ -23,6 +23,11 @@ pub const COMPACT: Switch = Switch { key: "compact_density", default: false };
 pub const HOVER_CARDS: Switch = Switch { key: "tab_hover_cards", default: true };
 /// The card also shows a snapshot of an awake tab's page, kept in memory while the pointer rests.
 pub const PAGE_PREVIEWS: Switch = Switch { key: "tab_page_previews", default: true };
+/// Chromium may check the time with Google (`clients2.google.com`) when it starts; off by default.
+pub const CHROMIUM_NETWORK_TIME: Switch = Switch { key: "chromium_network_time", default: false };
+/// Chromium may ask Google (`www.google.com`), with the user's language and country, whether Google
+/// Search's AI Mode is available when it starts; off by default.
+pub const CHROMIUM_AI_MODE_CHECK: Switch = Switch { key: "chromium_ai_mode_check", default: false };
 pub const COMPACT_NOTE: &str = "Shorter rows and gaps in the sidebar and the tab strip.";
 
 /// The address field in a slimmer bar, for the Classic and Compact toolbar choice.

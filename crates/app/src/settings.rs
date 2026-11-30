@@ -908,6 +908,7 @@ impl SettingsWindow {
                 group().child(row(true).child(label("Check for updates automatically")).child(value("Not set up in this build")))
             })
             .when(cfg!(feature = "chromium"), |d| d.child(section("Web engine")).child(group().child(self.web_engine_row(s, cx))))
+            .when(cfg!(windows) || (cfg!(feature = "chromium") && s.chromium_allowed), |d| d.child(section("Chromium and Google")).child(self.google_requests(s, cx)))
             .child(section("Downloads"))
             .child(group().child(self.pref_row(
                 true,
@@ -982,6 +983,19 @@ impl SettingsWindow {
                 }
             },
         )))
+    }
+
+    fn google_requests(&self, s: &Snapshot, cx: &mut Context<Self>) -> Div {
+        const LATER: &str = "Applies the next time Tarn starts.";
+        let time = format!(
+            "When Chromium starts, it asks Google's time server (clients2.google.com) for the current time; Google sees the request and your IP address. {LATER}"
+        );
+        let ai_mode = format!(
+            "When Chromium starts, it asks Google (www.google.com) whether Google Search's AI Mode is available to you, sending your language and country along with your IP address. Tarn does not use the answer. {LATER}"
+        );
+        group()
+            .child(self.pref_row(true, Pref::ChromiumNetworkTime, "Check the time with Google", time, s.prefs.get(Pref::ChromiumNetworkTime), cx))
+            .child(self.pref_row(false, Pref::ChromiumAiModeCheck, "Ask Google about AI Mode", ai_mode, s.prefs.get(Pref::ChromiumAiModeCheck), cx))
     }
 
     fn web_engine_row(&self, s: &Snapshot, cx: &mut Context<Self>) -> Div {
