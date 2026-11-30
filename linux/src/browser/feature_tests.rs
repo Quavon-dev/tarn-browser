@@ -2024,7 +2024,7 @@ fn browser_data_imports_into_the_current_profile_and_never_into_a_private_space(
     let confirm = imports::confirm(&source, "Personal", "this computer");
     assert!(confirm.cookies && confirm.detail.contains("keyring"), "{}", confirm.detail);
     assert_eq!(b.core.import_target(false, profile), Ok(()));
-    let read = imports::read(&source, Kinds { cookies: false, history: true, bookmarks: true });
+    let read = imports::read(&source, Kinds { cookies: false, history: true, bookmarks: true, sidebar: true });
     let report = Rc::new(std::cell::RefCell::new(None));
     let slot = report.clone();
     b.core.import(profile, source.browser, read, move |r| *slot.borrow_mut() = Some(r)).unwrap();
@@ -2039,6 +2039,35 @@ fn browser_data_imports_into_the_current_profile_and_never_into_a_private_space(
     let space = b.model.current_space().unwrap();
     assert!(space.private);
     assert!(b.core.import_target(true, space.space.profile_id).is_err(), "a private space keeps nothing, so it takes no import");
+}
+
+#[test]
+fn arc_spaces_import_with_their_pinned_tabs_and_folders() {
+    use browser_core::import::{self as imports, Kinds};
+    let (_dir, mut b) = browser();
+    let profile = b.model.profile().unwrap().1;
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join("Arc/User Data/Default");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        home.path().join("Arc/StorableSidebar.json"),
+        r#"{"sidebar":{"containers":[{"spaces":[{"title":"Research","newContainerIDs":[{"pinned":{}},"p"]}],"items":[
+            {"id":"p","childrenIds":["f"]},
+            {"id":"f","title":"Papers","childrenIds":["t"],"data":{"list":{}}},
+            {"id":"t","title":"A","data":{"tab":{"savedURL":"https://a.test/"}}}]}]}}"#,
+    )
+    .unwrap();
+    let source = imports::Source { browser: imports::Browser::Arc, label: "Default".into(), dir };
+    let read = imports::read(&source, Kinds { cookies: false, history: false, bookmarks: false, sidebar: true });
+    let report = Rc::new(std::cell::RefCell::new(None));
+    let slot = report.clone();
+    b.core.import(profile, source.browser, read, move |r| *slot.borrow_mut() = Some(r)).unwrap();
+    assert_eq!(imports::summary("Arc", report.take().as_ref()), "Pinned tabs: 1 imported.");
+    b.sync_shared();
+    let space = b.model.spaces.iter().find(|s| !s.private && s.space.name == "Research").expect("the imported space is shown");
+    let folder = b.core.disk.folders(space.space.id).unwrap().into_iter().find(|f| f.name == "Papers").unwrap();
+    let tabs = b.core.disk.tabs(space.space.id).unwrap();
+    assert!(tabs.iter().any(|t| t.url == "https://a.test/" && t.folder_id == Some(folder.id) && t.kind == store::TabKind::Pinned));
 }
 
 #[test]

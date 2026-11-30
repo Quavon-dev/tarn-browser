@@ -124,7 +124,7 @@ WebView2 plan and are kept for the security mapping; where they disagree, this s
   Chromium's PDF viewer is the only extension frame allowed.
 - **Import:** profiles of Chrome, Edge, Brave and Firefox under `%LOCALAPPDATA%`/`%APPDATA%`, and
   Arc's in its app package's folder (`Packages\TheBrowserCompany.Arc_*`);
-  history and bookmarks from all, cookies from Firefox. Firefox's cookies go into the profile's
+  history and bookmarks from all, Arc's spaces with their pinned tabs and folders, cookies from Firefox. Firefox's cookies go into the profile's
   Chromium jar (`CookieManager::set_cookie`) under the macOS import's rules, shared as
   `engine::cookies::admit_imported`: nothing that overlaps a cookie the jar holds, the bridge's
   per-site caps, script-readable cookies capped at the bridge's lifetime and others at 400 days.

@@ -6,6 +6,13 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- Importing from Arc brings its sidebar too: each space of the chosen Arc profile arrives with
+  its pinned tabs and folders, nested as in Arc, and Arc's Favorites join the bookmarks
+  under Imported from Arc › Favorites. A space or folder of the same name is reused, so importing
+  again adds nothing twice. On macOS and Windows.
+
 ## [0.1.9] - 2026-11-30
 
 ### Added
