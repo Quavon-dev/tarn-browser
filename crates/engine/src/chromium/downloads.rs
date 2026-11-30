@@ -73,15 +73,14 @@ fn without_fragment(url: &str) -> &str {
     url.split_once('#').map_or(url, |(u, _)| u)
 }
 
-/// Notes a navigation or download request of tab `tab`'s frame, from any thread: one in a frame
-/// inside the page is remembered, one in the main frame forgets the URL again.
-pub(crate) fn frame_request(tab: u64, url: &str, main: bool) {
+/// Notes a navigation or download request of a frame inside tab `tab`'s page, from any thread.
+/// A later main-frame request for the URL does not clear it: the inner frame's own download may
+/// still be waiting for its response, so the URL stays refused in that tab until it closes.
+pub(crate) fn inner_frame_request(tab: u64, url: &str) {
     let url = without_fragment(url);
     let mut all = FRAME_LOADS.lock().unwrap_or_else(PoisonError::into_inner);
     let loads = all.get_or_insert_with(HashMap::new).entry(tab).or_default();
-    if main {
-        loads.urls.remove(url);
-    } else if loads.urls.len() < FRAME_LOADS_KEPT {
+    if loads.urls.len() < FRAME_LOADS_KEPT {
         loads.urls.insert(url.to_owned());
     } else {
         loads.flooded = true;
@@ -100,11 +99,15 @@ pub(crate) fn forget_frames(tab: u64) {
 /// handler, so they count as the main frame's only when they belong to the page's own origin.
 pub(crate) fn from_inner_frame(tab: u64, url: &str, page: Option<&Url>) -> bool {
     let url = without_fragment(url);
+    let all = FRAME_LOADS.lock().unwrap_or_else(PoisonError::into_inner);
+    let loads = all.as_ref().and_then(|all| all.get(&tab));
+    if loads.is_some_and(|loads| loads.flooded) {
+        return true;
+    }
     if let Some(inner) = url.strip_prefix("blob:").or_else(|| url.strip_prefix("filesystem:")) {
         return Url::parse(inner).ok().map(|u| u.origin()) != page.map(Url::origin);
     }
-    let all = FRAME_LOADS.lock().unwrap_or_else(PoisonError::into_inner);
-    all.as_ref().and_then(|all| all.get(&tab)).is_some_and(|loads| loads.flooded || loads.urls.contains(url))
+    loads.is_some_and(|loads| loads.urls.contains(url))
 }
 
 /// Chromium numbers downloads per profile, so a download is its store and its id.
@@ -332,30 +335,31 @@ fn mark_of_the_web(path: &Path, from: Option<&Url>) -> bool {
 
 #[cfg(test)]
 mod frame_tests {
-    use super::{FRAME_LOADS_KEPT, forget_frames, frame_request, from_inner_frame};
+    use super::{FRAME_LOADS_KEPT, forget_frames, from_inner_frame, inner_frame_request};
     use url::Url;
 
     #[test]
     fn only_main_frame_downloads_are_let_through() {
         let (tab, other) = (u64::MAX - 1, u64::MAX - 2);
-        frame_request(tab, "https://ads.test/a.zip#x", false);
+        inner_frame_request(tab, "https://ads.test/a.zip#x");
         assert!(from_inner_frame(tab, "https://ads.test/a.zip", None));
         assert!(!from_inner_frame(other, "https://ads.test/a.zip", None));
         assert!(!from_inner_frame(tab, "https://site.test/b.zip", None));
-        frame_request(tab, "https://ads.test/a.zip", true);
-        assert!(!from_inner_frame(tab, "https://ads.test/a.zip", None));
         forget_frames(tab);
+        assert!(!from_inner_frame(tab, "https://ads.test/a.zip", None));
     }
 
     #[test]
     fn a_page_cannot_flood_its_record_away() {
         let tab = u64::MAX - 3;
-        frame_request(tab, "https://ads.test/held.zip", false);
+        inner_frame_request(tab, "https://ads.test/held.zip");
         for ix in 0..FRAME_LOADS_KEPT + 1 {
-            frame_request(tab, &format!("https://ads.test/{ix}"), false);
+            inner_frame_request(tab, &format!("https://ads.test/{ix}"));
         }
+        let page = url::Url::parse("https://site.test/").unwrap();
         assert!(from_inner_frame(tab, "https://ads.test/held.zip", None));
         assert!(from_inner_frame(tab, "https://site.test/main.zip", None), "a flooded tab refuses every download");
+        assert!(from_inner_frame(tab, "blob:https://site.test/0b1c", Some(&page)), "also its own blobs");
         forget_frames(tab);
         assert!(!from_inner_frame(tab, "https://site.test/main.zip", None));
     }

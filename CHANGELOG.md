@@ -13,7 +13,9 @@ All notable changes to Tarn are documented in this file. The format is based on
   checks them, and can be paused, resumed and cancelled from the Downloads list; a file from a
   host on the malware list waits for Keep Anyway, as in WebKit tabs.
 - Chromium tabs on macOS and Windows no longer save a download started by a frame inside the
-  page, such as an ad, as WebKit tabs already refused.
+  page, such as an ad, as WebKit tabs already refused. Because Chromium does not say which frame
+  started a download, a file a frame inside the page loaded stays blocked in that tab until it
+  closes, with a notice.
 
 ## [0.1.9] - 2026-11-30
 

@@ -974,8 +974,9 @@ wrap_request_handler! {
         fn resource_request_handler(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, request: Option<&mut Request>, is_navigation: i32, is_download: i32, _request_initiator: Option<&CefString>, _disable_default_handling: Option<&mut i32>) -> Option<ResourceRequestHandler> {
             if let (Some(frame), Some(request)) = (frame.as_deref(), request.as_deref())
                 && (is_navigation == 1 || is_download == 1)
+                && frame.is_main() != 1
             {
-                super::downloads::frame_request(self.id, &CefString::from(&request.url()).to_string(), frame.is_main() == 1);
+                super::downloads::inner_frame_request(self.id, &CefString::from(&request.url()).to_string());
             }
             let hold = match (frame, request) {
                 (Some(frame), Some(request)) if is_navigation == 1 && frame.is_main() == 1 => super::cookies::hold_for(&CefString::from(&request.url()).to_string()),
@@ -1308,12 +1309,13 @@ wrap_download_handler! {
         fn on_before_download(&self, browser: Option<&mut Browser>, download_item: Option<&mut DownloadItem>, suggested_name: Option<&CefString>, callback: Option<&mut BeforeDownloadCallback>) -> i32 {
             if let (Some(tab), Some(item), Some(callback)) = (tab(self.id), download_item, callback) {
                 let page = browser.and_then(|b| b.main_frame()).and_then(|f| Url::parse(&CefString::from(&f.url()).to_string()).ok());
-                if super::downloads::from_inner_frame(self.id, &CefString::from(&item.original_url()).to_string(), page.as_ref()) {
-                    return 1;
-                }
                 let sink = tab.downloads.get().cloned().unwrap_or_else(|| tab.sink.borrow().clone());
                 if !crate::page::within_burst(&tab.recent_downloads, crate::page::DOWNLOAD_BURST) {
                     sink(Event::DownloadFailed { id: None, message: "Too many downloads from this page; blocked.".into() });
+                    return 1;
+                }
+                if super::downloads::from_inner_frame(self.id, &CefString::from(&item.original_url()).to_string(), page.as_ref()) {
+                    sink(Event::DownloadFailed { id: None, message: "A frame inside this page loaded this file, so its download was blocked.".into() });
                     return 1;
                 }
                 #[cfg(windows)]
