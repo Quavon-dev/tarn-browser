@@ -130,9 +130,13 @@ impl Host {
         key.is_some_and(|key| key == window || key.parentWindow().is_some_and(|parent| parent == window))
     }
 
-    /// Gives keyboard focus back to the shell view, e.g. when the command bar opens.
+    /// Gives keyboard focus back to the shell view, e.g. when the command bar opens. A Chromium
+    /// page's own window that holds the keyboard hands it back to the shell's window first.
     pub fn focus(&self) {
         if let Some(window) = self.view.window() {
+            if !window.isKeyWindow() && self.holds_key() {
+                window.makeKeyWindow();
+            }
             window.makeFirstResponder(Some(&self.view));
         }
     }
@@ -256,6 +260,7 @@ impl WebView {
             config.preferences().setFraudulentWebsiteWarningEnabled(data.safe_browsing());
             allow_picture_in_picture(&config.preferences());
 
+            share_process_pool(&config);
             let view = WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), NSRect::ZERO, &config);
             let delegate = Delegate::new(
                 mtm,
@@ -1042,6 +1047,35 @@ pub(crate) fn round_corners(view: &WKWebView, radius: f64) {
     }
 }
 
+/// Gives `config` the process pool every web view shares, one that keeps a page process started
+/// ahead, as Safari's does, so a new tab does not wait for one. WebKit only offers that through its
+/// private process pool configuration; without it the view keeps WebKit's default pool.
+pub(crate) fn share_process_pool(config: &WKWebViewConfiguration) {
+    thread_local! {
+        static POOL: std::cell::OnceCell<Option<Retained<objc2::runtime::AnyObject>>> = const { std::cell::OnceCell::new() };
+    }
+    let Some(pool) = POOL.with(|pool| pool.get_or_init(prewarming_pool).clone()) else { return };
+    // SAFETY: `setProcessPool:` takes a WKProcessPool, which `pool` is.
+    let () = unsafe { msg_send![config, setProcessPool: &*pool] };
+}
+
+fn prewarming_pool() -> Option<Retained<objc2::runtime::AnyObject>> {
+    let settings = objc2::runtime::AnyClass::get(c"_WKProcessPoolConfiguration")?;
+    let pool = objc2::runtime::AnyClass::get(c"WKProcessPool")?;
+    if settings.instance_method(sel!(setPrewarmsProcessesAutomatically:)).is_none() || pool.instance_method(sel!(_initWithConfiguration:)).is_none() {
+        return None;
+    }
+    // SAFETY: both selectors were checked above; `new` returns a retained configuration, and
+    // `_initWithConfiguration:` consumes the allocated pool and returns it initialised or null.
+    unsafe {
+        let settings: Retained<objc2::runtime::AnyObject> = msg_send![settings, new];
+        let () = msg_send![&*settings, setPrewarmsProcessesAutomatically: true];
+        let allocated: *mut objc2::runtime::AnyObject = msg_send![pool, alloc];
+        let pool: *mut objc2::runtime::AnyObject = msg_send![allocated, _initWithConfiguration: &*settings];
+        Retained::from_raw(pool)
+    }
+}
+
 /// `canGoBack`/`canGoForward` too, since `pushState` to the current URL changes only those;
 /// `fullscreenState` tells the shell when WebKit takes the view into its own window.
 const OBSERVED: [&str; 5] = ["title", "URL", "canGoBack", "canGoForward", "fullscreenState"];
@@ -1172,6 +1206,25 @@ pub fn screen_insets(display: u32) -> [f64; 4] {
         (f.origin.x + w - v.origin.x - v.size.width) / w,
         (v.origin.y - f.origin.y) / h,
     ]
+}
+
+/// How long ago the user last pressed a key, clicked, dragged or scrolled, in any app; moving the
+/// pointer alone does not count.
+pub fn input_idle() -> std::time::Duration {
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGEventSourceSecondsSinceLastEventType(state: i32, event_type: u32) -> f64;
+    }
+    // kCGEventLeftMouseDown, kCGEventRightMouseDown, kCGEventLeftMouseDragged, kCGEventRightMouseDragged,
+    // kCGEventKeyDown, kCGEventScrollWheel, kCGEventOtherMouseDown, kCGEventOtherMouseDragged.
+    const USED: [u32; 8] = [1, 3, 6, 7, 10, 22, 25, 27];
+    let seconds = USED
+        .iter()
+        // SAFETY: both arguments are plain values, no pointer is passed: 0 is
+        // kCGEventSourceStateCombinedSessionState and `kind` a CGEventType.
+        .map(|&kind| unsafe { CGEventSourceSecondsSinceLastEventType(0, kind) })
+        .fold(f64::INFINITY, f64::min);
+    std::time::Duration::try_from_secs_f64(seconds).unwrap_or_default()
 }
 
 /// Whether Tarn is the frontmost app.

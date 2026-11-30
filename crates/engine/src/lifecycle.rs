@@ -206,11 +206,23 @@ pub const HANG_AFTER: Duration = Duration::from_secs(8);
 /// How often the shell pings the shown page with `page_scripts::PING`, which the page's own busy
 /// main thread holds back.
 pub const PING_EVERY: Duration = Duration::from_secs(2);
+/// A new ping goes out only while the user used the computer within this time, so an idle Tarn
+/// leaves the shown page alone; a ping already sent still counts towards `HANG_AFTER`.
+pub const PING_WHILE_USED: Duration = Duration::from_secs(30);
+/// How often the shell looks again while no ping is wanted, so an idle Tarn wakes rarely.
+pub const PING_CHECK_WHILE_IDLE: Duration = Duration::from_secs(10);
+
+/// When to look again: `PING_EVERY` while a ping awaits its answer, or while the user uses the
+/// computer and Tarn is in front.
+pub fn next_ping_check(input_idle: Duration, active: bool, awaiting: bool) -> Duration {
+    if awaiting || active && input_idle < PING_WHILE_USED { PING_EVERY } else { PING_CHECK_WHILE_IDLE }
+}
+
 /// The hung-page card's words, beside its Wait and Reload buttons.
 pub const HANG_NOTE: &str = "This page is not responding. Wait for it, or reload it in a new view.";
 
-/// Whether the page a window shows has stopped answering. The shell pings the shown tab every
-/// `PING_EVERY`, reports each answer, and shows the hung-page card while `hung` names a tab.
+/// Whether the page a window shows has stopped answering. The shell offers a ping to the shown tab
+/// every `PING_EVERY`, reports each answer, and shows the hung-page card while `hung` names a tab.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Hang<T> {
     tab: Option<T>,
@@ -235,11 +247,23 @@ impl<T: Copy + Eq> Hang<T> {
         send
     }
 
+    /// As `ping`, but no new ping while the user has not used the computer for `PING_WHILE_USED`
+    /// (`input_idle` since the last input the platform counts: on macOS a key press, click, drag or scroll,
+    /// on Windows any input including pointer motion); one already sent still counts.
+    pub fn ping_while_used(&mut self, tab: T, now: Instant, input_idle: Duration) -> bool {
+        input_idle < PING_WHILE_USED && self.ping(tab, now)
+    }
+
     /// Any answer from `tab` shows it is alive.
     pub fn answered(&mut self, tab: T) {
         if self.tab == Some(tab) {
             *self = Hang { tab: Some(tab), ..Hang::default() };
         }
+    }
+
+    /// Whether a ping is sent and not answered yet.
+    pub fn awaiting(&self) -> bool {
+        self.since.is_some()
     }
 
     /// The tab whose page has not answered for `HANG_AFTER`, counted from the last Wait.
@@ -275,6 +299,28 @@ mod tests {
         assert!(!stuck(ns(5.), ns(5. + 7.9), STUCK_WAIT));
         assert!(!stuck(ns(5.), ns(5.), STUCK_WAIT), "an idle process winds down");
         assert!(!stuck(ns(5.), ns(1.), STUCK_WAIT), "a count that went back belongs to another process");
+    }
+
+    #[test]
+    fn an_idle_tarn_checks_for_hangs_rarely() {
+        use super::{PING_CHECK_WHILE_IDLE, PING_EVERY, PING_WHILE_USED, next_ping_check};
+        assert_eq!(next_ping_check(std::time::Duration::ZERO, true, false), PING_EVERY);
+        assert_eq!(next_ping_check(std::time::Duration::ZERO, false, false), PING_CHECK_WHILE_IDLE);
+        assert_eq!(next_ping_check(PING_WHILE_USED, true, false), PING_CHECK_WHILE_IDLE);
+        assert_eq!(next_ping_check(PING_WHILE_USED, false, true), PING_EVERY, "an unanswered ping is followed up on time");
+    }
+
+    #[test]
+    fn pings_go_out_only_while_the_computer_is_in_use() {
+        use super::{HANG_AFTER, Hang, PING_WHILE_USED};
+        use std::time::{Duration, Instant};
+        let t0 = Instant::now();
+        let mut hang = Hang::default();
+        assert!(!hang.ping_while_used(1, t0, PING_WHILE_USED), "an idle computer sends none");
+        assert_eq!(hang.hung(t0 + HANG_AFTER), None, "and starts no countdown");
+        assert!(hang.ping_while_used(1, t0, PING_WHILE_USED - Duration::from_millis(1)));
+        assert!(!hang.ping_while_used(1, t0, PING_WHILE_USED), "the user leaving does not cancel the ping sent");
+        assert_eq!(hang.hung(t0 + HANG_AFTER), Some(1));
     }
 
     #[test]

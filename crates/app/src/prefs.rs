@@ -46,10 +46,12 @@ pub enum Pref {
     AgentProfile,
     AgentTabs,
     AutoPictureInPicture,
+    ChromiumNetworkTime,
+    ChromiumAiModeCheck,
 }
 
 impl Pref {
-    pub const ALL: [Pref; 38] = [
+    pub const ALL: [Pref; 40] = [
         Pref::CompactToolbar,
         Pref::SidebarToolbar,
         Pref::SidebarChats,
@@ -88,6 +90,8 @@ impl Pref {
         Pref::AgentProfile,
         Pref::AgentTabs,
         Pref::AutoPictureInPicture,
+        Pref::ChromiumNetworkTime,
+        Pref::ChromiumAiModeCheck,
     ];
 
     pub(crate) fn key(self) -> &'static str {
@@ -130,6 +134,8 @@ impl Pref {
             Pref::AgentProfile => browser_core::agent::SETTING_PROFILE,
             Pref::AgentTabs => browser_core::agent::SETTING_TABS,
             Pref::AutoPictureInPicture => browser_core::prefs::AUTO_PICTURE_IN_PICTURE.key,
+            Pref::ChromiumNetworkTime => browser_core::prefs::CHROMIUM_NETWORK_TIME.key,
+            Pref::ChromiumAiModeCheck => browser_core::prefs::CHROMIUM_AI_MODE_CHECK.key,
         }
     }
 
@@ -300,6 +306,10 @@ impl Browser {
             }
             if pref == Pref::AgentControl {
                 crate::agent::set_enabled(on, cx);
+            }
+            #[cfg(any(feature = "chromium", windows))]
+            if matches!(pref, Pref::ChromiumNetworkTime | Pref::ChromiumAiModeCheck) {
+                crate::shared::allow_google_requests(self.core.prefs.get());
             }
             if matches!(pref, Pref::AgentProfile | Pref::AgentTabs) {
                 crate::agent::recheck(cx);
@@ -568,6 +578,8 @@ mod tests {
             (Pref::DimSleeping, prefs::DIM_SLEEPING),
             (Pref::UnreadDots, prefs::UNREAD_DOTS),
             (Pref::PagePreviews, prefs::PAGE_PREVIEWS),
+            (Pref::ChromiumNetworkTime, prefs::CHROMIUM_NETWORK_TIME),
+            (Pref::ChromiumAiModeCheck, prefs::CHROMIUM_AI_MODE_CHECK),
         ] {
             assert_eq!((pref.key(), pref.default()), (switch.key, switch.default), "{pref:?}");
         }

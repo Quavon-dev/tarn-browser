@@ -98,6 +98,25 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
+- On macOS a new tab, such as a link from another app, shows its page about 50 ms sooner: WebKit
+  keeps one page process started ahead, as Safari does, for about 5 to 10 MB.
+- On macOS Tarn opens its window and restores your tabs about 50 ms sooner: it looks for Safari
+  web extensions in the Applications folder in the background instead of before opening the window.
+- On macOS the first page after starting Tarn appears sooner: the built-in protections (local-network block, HTTPS upgrade) are prepared as Tarn starts and reused from the last run while they are unchanged, instead of being compiled again for every profile.
+- On macOS, Tarn gives memory it no longer needs back to the system at once: just after it starts
+  with one page open in WebKit it uses about 190 MB instead of about 770 MB.
+- With Chromium on macOS and Windows, Chromium no longer checks the time with Google or asks Google
+  whether Search's AI Mode is available to you, which sent your language and country, each time it
+  starts. Settings › General turns either back on.
+- With Chromium on macOS, Chromium no longer samples its own processes for diagnostics, so in the
+  first half minute after a page opens it wakes the Mac about a sixth as often.
+- Tarn wakes the Mac far less while it waits and switches tabs faster: on macOS its window stops
+  redrawing while nothing changes, and on macOS and Windows the page on screen is no longer pinged
+  for hangs while you have not typed, clicked, dragged or scrolled for 30 seconds: one tab at rest
+  wakes the Mac about once a second instead of about 135 times. On macOS and Windows a single key
+  press no longer keeps the window redrawing for a second, so on macOS a tab switch shows the page
+  sooner and costs about a quarter of the graphics power. With Chromium on macOS, a page on screen
+  wakes the Mac about a third as often once you have not used it for two seconds.
 - Motion in more places, on every client; Reduce Motion keeps all of it instant, and what
   belongs to a private tab still goes at once.
   - Sidebar tabs on Linux and tablets: a new tab sweeps in and lands with a small spring, a
@@ -175,6 +194,10 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- On macOS, typing after Command-T or Command-L while a Chromium tab is in front goes into the
+  command bar instead of the page, and back to the page once the command bar closes.
+- On macOS, opening a link from another app no longer stalls Tarn for up to a second while its
+  window comes to the front; with Chromium the page waited with it.
 - Windows: with the address palette open (Ctrl+T or Ctrl+L), a click on its search field or on a
   suggestion no longer closes it; the click picks the suggestion as on macOS.
 - Importing a large history from another browser no longer freezes the window until it is

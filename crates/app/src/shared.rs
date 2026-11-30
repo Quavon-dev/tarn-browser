@@ -150,6 +150,8 @@ pub(crate) fn start(cx: &mut App) -> bool {
     let mut filters = crate::filters::Status::default();
     filters.updates = core.disk.setting(crate::filters::SETTING).ok().flatten().as_deref() != Some("off");
     let prefs = Cell::new(Prefs::load(&core.disk));
+    #[cfg(any(feature = "chromium", windows))]
+    allow_google_requests(prefs.get());
     let (reports, mut update_reports) = mpsc::unbounded();
     let (checks, nightly) = (prefs.get().get(crate::prefs::Pref::UpdateChecks), prefs.get().get(crate::prefs::Pref::NightlyUpdates));
     let updater = platform::updater::Updater::start(checks, nightly, browser_core::portable_dir().is_some(), &data_dir().join("updates"), move |report| {
@@ -201,11 +203,11 @@ pub(crate) fn start(cx: &mut App) -> bool {
     })
     .detach();
     cx.spawn(async move |cx| {
+        let mut wait = crate::tarn_ext::TICK;
         loop {
-            cx.background_executor().timer(crate::tarn_ext::TICK).await;
-            if cx.update(crate::tarn_ext::tick).is_err() {
-                break;
-            }
+            cx.background_executor().timer(wait).await;
+            let Ok(next) = cx.update(crate::tarn_ext::tick) else { break };
+            wait = next;
         }
     })
     .detach();
@@ -699,4 +701,14 @@ pub(crate) fn window_closed(core: &AppCore, id: Id, cx: &mut App) {
         }
     }
     platform::memory::release_free();
+}
+
+/// Hands Chromium the requests to Google the user allowed; they take effect when Chromium starts.
+#[cfg(any(feature = "chromium", windows))]
+pub(crate) fn allow_google_requests(prefs: Prefs) {
+    use crate::prefs::Pref;
+    engine::chromium::set_google_requests(engine::chromium::GoogleRequests {
+        network_time: prefs.get(Pref::ChromiumNetworkTime),
+        ai_mode: prefs.get(Pref::ChromiumAiModeCheck),
+    });
 }

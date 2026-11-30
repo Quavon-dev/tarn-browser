@@ -32,6 +32,9 @@ const SWITCHES: &[&str] = &[
     "no-default-browser-check",
     "no-pings",
     "metrics-recording-only",
+    // CEF is no official Chrome build, so Chromium would run its stack-sampling profiler after each
+    // start; it only feeds metrics, which Tarn never uploads.
+    "disable-stack-profiler",
 ];
 /// Switches on Tarn's own argv that would turn off a sandbox, site isolation or web security, run
 /// another program in front of a child, or open a debugging channel; Chromium passes some of the
@@ -136,7 +139,7 @@ thread_local! {
     #[cfg(target_os = "macos")]
     static RETIRED: Cell<bool> = const { Cell::new(false) };
     static ROOT: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
-    static BEATS: Cell<u64> = const { Cell::new(0) };
+    static LAST_COOKIE_SYNC: Cell<Option<Instant>> = const { Cell::new(None) };
     static WAITING: RefCell<Vec<Box<dyn FnOnce()>>> = const { RefCell::new(Vec::new()) };
     #[cfg(target_os = "macos")]
     static WORKER_FILTER: RefCell<Option<RequestContext>> = const { RefCell::new(None) };
@@ -146,12 +149,18 @@ thread_local! {
     /// The swipe navigation last given to Chromium (`set_swipe_navigation`).
     #[cfg(windows)]
     static SWIPE: Cell<Option<bool>> = const { Cell::new(None) };
+    /// Chromium's own requests to Google the user allowed (`set_google_requests`).
+    static GOOGLE: Cell<GoogleRequests> = const { Cell::new(GoogleRequests { network_time: false, ai_mode: false }) };
 }
 
 #[cfg(target_os = "macos")]
 static NSAPP_SEND_EVENT: OnceLock<Imp> = OnceLock::new();
 const HEARTBEAT_HZ: u64 = 30;
 const IDLE_HEARTBEAT_HZ: u64 = 2;
+/// Input within this time keeps a shown page at `HEARTBEAT_HZ` and every pump CEF asks for within a
+/// frame; at rest the beat slows to `IDLE_HEARTBEAT_HZ` and CEF's own delays count, up to a second.
+const IN_USE: Duration = Duration::from_secs(2);
+const RESTING_PUMP_MS: i64 = 1000;
 /// How often a shown Chromium page's cookies are passed to WebKit between loads and tab switches,
 /// which pass them at once.
 const COOKIE_SYNC_SECS: u64 = 10;
@@ -188,14 +197,11 @@ wrap_app! {
             // `~/Library/Caches`, outside the folder a wipe deletes. With it, each profile's
             // cache is `<root>/<profile folder name>`, which on Windows is the profile folder.
             line.append_switch_with_value(Some(&CefString::from("disk-cache-dir")), Some(&CefString::from(self.root.as_str())));
-            // With the back-forward cache a navigation moves the page into a new view, which Chrome
-            // paints in its theme's new-tab colour: dark grey behind every page without a background
-            // of its own. Without it a navigation keeps its view, and a page left is not kept in memory.
-            #[cfg(windows)]
-            {
-                let name = CefString::from("disable-features");
-                let old = CefString::from(&line.switch_value(Some(&name))).to_string();
-                let value = if old.is_empty() { "BackForwardCache".to_owned() } else { format!("{old},BackForwardCache") };
+            // CEF disables features of its own here, which Chromium's children need.
+            let name = CefString::from("disable-features");
+            let old = CefString::from(&line.switch_value(Some(&name))).to_string();
+            let value = disabled_features(&old, GOOGLE.get());
+            if value != old {
                 line.append_switch_with_value(Some(&name), Some(&CefString::from(value.as_str())));
             }
         }
@@ -279,6 +285,34 @@ pub(crate) fn ensure_started(root: &Path) -> bool {
 
 pub(crate) fn running() -> bool {
     STATE.get() == State::Running
+}
+
+/// Chromium's own requests to Google: a time check with `clients2.google.com`, and an AI Mode check
+/// with `www.google.com` that carries the user's language and country.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GoogleRequests {
+    pub network_time: bool,
+    pub ai_mode: bool,
+}
+
+/// Sets which of Chromium's own requests to Google it may make; read when Chromium starts.
+pub fn set_google_requests(allowed: GoogleRequests) {
+    GOOGLE.set(allowed);
+}
+
+/// CEF's `disable-features` list `old` with Tarn's: the requests to Google not `allowed` and, on
+/// Windows, the back-forward cache.
+fn disabled_features(old: &str, allowed: GoogleRequests) -> String {
+    // With the back-forward cache a navigation moves the page into a new view, which Chrome
+    // paints in its theme's new-tab colour: dark grey behind every page without a background
+    // of its own. Without it a navigation keeps its view, and a page left is not kept in memory.
+    let ours = [
+        (cfg!(windows), "BackForwardCache"),
+        (!allowed.network_time, "NetworkTimeServiceQuerying"),
+        (!allowed.ai_mode, "AimServerRequestOnStartupEnabled,AimServerRequestOnIdentityChangeEnabled,AimUrlNavigationFetchEnabled"),
+    ];
+    let ours = ours.into_iter().filter_map(|(on, features)| on.then_some(features));
+    std::iter::once(old).filter(|old| !old.is_empty()).chain(ours).collect::<Vec<_>>().join(",")
 }
 
 /// Chooses Chrome's two-finger swipe back and forward for every browser at once. Chrome keeps it
@@ -798,23 +832,39 @@ extern "C" fn heartbeat(context: *mut c_void) {
     pump(context);
     // With no page on screen CEF's own pump requests carry the work; the beat only backs them up.
     let visible = super::view::any_visible();
-    let beat = BEATS.get().wrapping_add(1);
-    BEATS.set(beat);
-    if visible && beat.is_multiple_of(COOKIE_SYNC_SECS * HEARTBEAT_HZ) {
-        super::cookies::changed_in_chromium();
+    let now = Instant::now();
+    let sync_due = visible && LAST_COOKIE_SYNC.get().is_none_or(|at| now - at >= Duration::from_secs(COOKIE_SYNC_SECS));
+    if sync_due {
+        let first = LAST_COOKIE_SYNC.replace(Some(now)).is_none();
+        if !first {
+            super::cookies::changed_in_chromium();
+        }
     }
-    schedule(1_000_000_000 / if visible { HEARTBEAT_HZ } else { IDLE_HEARTBEAT_HZ } as i64, heartbeat);
+    schedule(1_000_000_000 / heartbeat_hz(visible, crate::input_idle()) as i64, heartbeat);
+}
+
+fn heartbeat_hz(visible: bool, input_idle: Duration) -> u64 {
+    if visible && input_idle < IN_USE { HEARTBEAT_HZ } else { IDLE_HEARTBEAT_HZ }
+}
+
+/// The wait before a pump CEF asked for in `delay_ms`, capped at a frame while in use.
+///
+/// CEF's header recommends pumping about every 33 ms even without a request. At rest the page's
+/// timers, fetches, animation and video run in its own processes and measured the same with the
+/// slower pace on macOS, so the beat drops to `IDLE_HEARTBEAT_HZ` to save the wakeups.
+fn pump_delay_ms(delay_ms: i64, input_idle: Duration) -> i64 {
+    delay_ms.clamp(0, if input_idle < IN_USE { 1000 / HEARTBEAT_HZ as i64 } else { RESTING_PUMP_MS })
 }
 
 /// CEF asks for this from any of its threads.
 #[cfg(target_os = "macos")]
 fn schedule_pump(delay_ms: i64) {
-    schedule(delay_ms.clamp(0, 1000 / 30) * 1_000_000, pump);
+    schedule(pump_delay_ms(delay_ms, crate::input_idle()) * 1_000_000, pump);
 }
 
 #[cfg(windows)]
 fn schedule_pump(delay_ms: i64) {
-    super::pump_windows::wake(delay_ms.clamp(0, 1000 / 30));
+    super::pump_windows::wake(pump_delay_ms(delay_ms, crate::input_idle()));
 }
 
 /// Calls `work` with a null context on the main thread in `delay_ns`.
@@ -832,7 +882,37 @@ fn schedule(delay_ns: i64, work: extern "C" fn(*mut c_void)) {
 
 #[cfg(test)]
 mod tests {
-    use super::{LOCKED, REFUSED, SWITCHES, lock_preferences, write_preferences};
+    use super::{
+        GoogleRequests, HEARTBEAT_HZ, IDLE_HEARTBEAT_HZ, IN_USE, LOCKED, REFUSED, RESTING_PUMP_MS, SWITCHES, disabled_features, heartbeat_hz, lock_preferences,
+        pump_delay_ms, write_preferences,
+    };
+    use std::time::Duration;
+
+    #[test]
+    fn requests_to_google_stay_off_unless_allowed_and_cef_keeps_its_own_features() {
+        let none = GoogleRequests { network_time: false, ai_mode: false };
+        let off = disabled_features("CefOwn", none);
+        assert!(off.starts_with("CefOwn,"), "{off}");
+        assert!(off.split(',').any(|f| f == "NetworkTimeServiceQuerying"));
+        assert!(off.split(',').any(|f| f == "AimServerRequestOnStartupEnabled"));
+        let all = disabled_features("CefOwn", GoogleRequests { network_time: true, ai_mode: true });
+        assert_eq!(all, if cfg!(windows) { "CefOwn,BackForwardCache" } else { "CefOwn" });
+        let time_only = disabled_features("", GoogleRequests { network_time: true, ai_mode: false });
+        assert!(!time_only.contains("NetworkTime") && time_only.contains("AimServerRequestOnStartupEnabled") && !time_only.starts_with(','));
+    }
+
+    #[test]
+    fn a_page_keeps_the_full_pace_only_while_the_computer_is_in_use() {
+        let busy = Duration::ZERO;
+        assert_eq!(heartbeat_hz(true, busy), HEARTBEAT_HZ);
+        assert_eq!(heartbeat_hz(true, IN_USE), IDLE_HEARTBEAT_HZ);
+        assert_eq!(heartbeat_hz(false, busy), IDLE_HEARTBEAT_HZ);
+        assert_eq!(pump_delay_ms(500, busy), 1000 / HEARTBEAT_HZ as i64, "in use, a pump waits a frame at most");
+        assert_eq!(pump_delay_ms(500, IN_USE), 500, "at rest, CEF's own delay counts");
+        assert_eq!(pump_delay_ms(60_000, IN_USE), RESTING_PUMP_MS);
+        assert_eq!(pump_delay_ms(0, IN_USE), 0, "work CEF wants now runs now");
+        assert_eq!(pump_delay_ms(-5, busy), 0);
+    }
 
     #[cfg(windows)]
     #[test]

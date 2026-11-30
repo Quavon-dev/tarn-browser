@@ -145,6 +145,13 @@ pub fn builtin_rules(policy: &Policy) -> String {
     Value::Array(rules).to_string()
 }
 
+/// The store identifier for `level`'s built-in list, `<prefix><level>.<key>`: the key follows the
+/// rules, so a list compiled in an earlier run is reused only while its rules are unchanged.
+pub fn builtin_id(prefix: &str, level: crate::ShieldLevel) -> String {
+    let key = crate::groups::hex(crate::lists::fingerprint(&[&builtin_rules(&level.policy())]));
+    format!("{prefix}{}.{}", level.as_str(), &key[..16])
+}
+
 /// Every resource type except `document`: a listed host cannot load into a page, while top-level
 /// navigations to it reach the navigation gate and its warning page instead of a WebKit error.
 const SUBRESOURCES: &[&str] = &["image", "style-sheet", "script", "font", "raw", "svg-document", "media", "popup", "ping", "fetch", "websocket", "other"];
@@ -220,6 +227,15 @@ mod tests {
         let rules: Vec<Value> = serde_json::from_str(&youtube_rules()).unwrap();
         assert_eq!(rules.len(), YOUTUBE_SELECTORS.len());
         assert!(rules.iter().all(|r| r["trigger"]["if-domain"][0] == "*youtube.com" && r["action"]["type"] == "css-display-none"));
+    }
+
+    #[test]
+    fn builtin_ids_change_with_the_rules() {
+        let [standard, strict] = [ShieldLevel::Standard, ShieldLevel::Strict].map(|l| builtin_id("tarn.builtin.", l));
+        assert!(standard.starts_with("tarn.builtin.standard.") && strict.starts_with("tarn.builtin.strict."), "{standard} {strict}");
+        assert_eq!(standard, builtin_id("tarn.builtin.", ShieldLevel::Standard), "the same rules keep their id");
+        let key = |l: ShieldLevel| builtin_id("", l).rsplit('.').next().unwrap().to_owned();
+        assert_ne!(key(ShieldLevel::Standard), key(ShieldLevel::Strict), "different rules get a different key");
     }
 
     #[test]

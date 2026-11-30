@@ -21,6 +21,48 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### A WebKit page process started ahead (2026-11-30)
+
+What it does: a new tab, for example a link from another app, does not wait for WebKit to start a
+page process: one is kept started ahead, as Safari does, for about 5 to 10 MB.
+Shared API: none; each WebKit client sets it where it creates its web views.
+Reference: `crates/engine/src/webview.rs` (`share_process_pool`), used by every macOS web view
+configuration.
+
+- [x] Windows — Chromium starts its renderers itself
+- [ ] Linux — check whether WebKitGTK can prewarm a web process for `linux/src/webview/session.rs`
+- [ ] iOS — give the configurations in `mobile/ios/src/component.rs`, `extpage.rs` and
+  `transfers.rs` the same prewarming `WKProcessPool`
+- [ ] Android — check whether Android WebView can keep a renderer started ahead
+
+### Built-in rules prepared at start and reused across runs (2026-11-29)
+
+What it does: the first page after a start appears sooner, because the built-in rule list
+(local-network block, HTTPS upgrade) is prepared as the app starts and a list compiled in an earlier
+run is reused while its rules are unchanged, instead of being compiled for every launch.
+Shared API: `shield::rules::builtin_id` (the store identifier, with a hash of the rules).
+Reference: `crates/engine/src/data_store.rs` (`prepare_builtin_rules`, `start_builtin_list`),
+called from `main` in `crates/app/src/lib.rs`.
+
+- [x] Windows — Chromium compiles no built-in list
+- [ ] Linux — `linux/src/webview/filters.rs` already shares one list per process (`BUILTIN`), but
+  compiles `tarn-builtin-<level>` with `save_future` at each start; look it up with `load_future`
+  under `builtin_id` first
+- [ ] iOS — `mobile/ios/src/component.rs` and `mobile/ios/src/extpage.rs` compile `tarn.builtin.<level>`
+  each time; look it up under `builtin_id` first and start it at launch
+- [x] Android — its rules are parsed in memory (`mobile/android/rust/src/policy.rs`), nothing is compiled
+### Hung-page pings only while the computer is in use (2026-11-29)
+
+What it does: the shell sends its every-two-seconds ping to the shown page only while the user used
+keyboard, pointer or touch within the last 30 seconds, so an idle Tarn stops waking the page's
+process; a page that stops answering while in use still gets the hung-page card.
+Shared API: `engine::lifecycle::Hang::ping_while_used`, given the time since the last input.
+Reference: `crates/app/src/tabs.rs` (`ping_page`), `engine::input_idle` (macOS and Windows).
+
+- [ ] Linux — call `ping_while_used` in `linux/src/browser/tab_actions.rs` with the session's idle time
+- [ ] iOS — gate the ping in `mobile/app/src/shell.rs` on the time since the last touch
+- [ ] Android — as iOS
+
 ### Dive intro on first launch (2026-11-29)
 
 What it does: the first-launch intro falls into the Tarn mark. Its four parts (mountains, ridge,

@@ -115,6 +115,9 @@ Tarn tells you that Chromium connects to Google. When a profile uses Chromium:
   profile; nothing is written anywhere else, and cross-site (`SameSite=None`) cookies, which
   include partitioned ones, never move from Chromium to WebKit.
 - Chromium sends its own unmodified Chrome user agent, so sites see Chrome rather than Safari.
+- Chromium's time check with Google (`clients2.google.com`) and its check whether Google Search's AI
+  Mode is available to you (`www.google.com`, with your language and country), both made when it
+  starts, are off; Settings › General turns either on.
 - Chromium's background networking, component updater and search-engine choice screen are off,
   third-party cookies are blocked, and every permission that would ask (location, camera, microphone, notifications, devices and others) defaults to "block". The list of hosts
   Chromium may contact on its own is not enforced.

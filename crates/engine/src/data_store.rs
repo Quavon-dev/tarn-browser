@@ -128,7 +128,7 @@ impl DataStore {
             tarn,
             cert_exceptions: crate::cert::Exceptions::default(),
         };
-        this.compile_builtin_rules(mtm);
+        this.attach_builtin_rules();
         this
     }
 
@@ -476,48 +476,127 @@ impl DataStore {
         }
     }
 
-    fn compile_builtin_rules(&self, mtm: MainThreadMarker) {
-        // SAFETY: main thread; the default store exists for apps with a container or home dir.
-        let Some(rule_store) = (unsafe { WKContentRuleListStore::defaultStore(mtm) }) else {
-            for builtin in &self.builtin {
-                builtin.settle(Err("WebKit has no content rule list store".into()));
-            }
-            return;
-        };
+    fn attach_builtin_rules(&self) {
         for level in ShieldLevel::ALL {
-            let json = NSString::from_str(&rules::builtin_rules(&level.policy()));
-            let id = NSString::from_str(&format!("tarn.builtin.{}", level.as_str()));
             let controllers: Vec<_> = self.controllers[level as usize].iter().chain([&self.extension_rules[level as usize]]).cloned().collect();
-            let builtin = self.builtin(level);
-            let kept = self.builtin_list(level);
-            let done = RcBlock::new(move |list: *mut WKContentRuleList, error: *mut NSError| {
-                // SAFETY: WebKit passes either a valid rule list or null, retained for the call.
-                match unsafe { list.as_ref() } {
-                    Some(list) => {
-                        *kept.borrow_mut() = Some(list.retain());
-                        for controller in &controllers {
-                            // SAFETY: completion runs on the main thread, where the controllers live.
-                            unsafe { controller.addContentRuleList(list) };
-                        }
-                        builtin.settle(Ok(()));
-                        crate::startup::mark("built-in rules attached");
+            let (builtin, kept) = (self.builtin(level), self.builtin_list(level));
+            with_builtin_list(level, move |result| match result {
+                Ok(list) => {
+                    *kept.borrow_mut() = Some(list.retain());
+                    for controller in &controllers {
+                        // SAFETY: main thread, where the controllers were created.
+                        unsafe { controller.addContentRuleList(list) };
                     }
-                    None => {
-                        // SAFETY: WebKit passes either a valid error or null.
-                        let message = unsafe { error.as_ref() }.map(|e| e.localizedDescription().to_string()).unwrap_or_default();
-                        eprintln!("tarn: rule list {} failed to compile: {message}", level.as_str());
-                        builtin.settle(Err(message));
-                        BUILTIN_RULES_FAILED.store(true, std::sync::atomic::Ordering::Relaxed);
-                    }
+                    builtin.settle(Ok(()));
+                    crate::startup::mark("built-in rules attached");
+                }
+                Err(message) => {
+                    eprintln!("tarn: rule list {} failed to compile: {message}", level.as_str());
+                    builtin.settle(Err(message.to_owned()));
+                    BUILTIN_RULES_FAILED.store(true, std::sync::atomic::Ordering::Relaxed);
                 }
             });
-            // SAFETY: all arguments are non-null and valid; the block is copied by WebKit.
-            unsafe {
-                rule_store.compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler(Some(&id), Some(&json), Some(&done));
-            }
         }
     }
 }
+
+type ListJob = Box<dyn FnOnce(Result<&WKContentRuleList, &str>)>;
+
+/// A level's built-in list, looked up or compiled once per process: every profile attaches the same one.
+#[derive(Default)]
+enum Prepared {
+    #[default]
+    Idle,
+    Waiting(Vec<ListJob>),
+    Ready(Retained<WKContentRuleList>),
+}
+
+thread_local! {
+    static PREPARED: RefCell<[Prepared; 3]> = RefCell::default();
+}
+
+/// Starts finding or compiling the built-in rule lists, so that the first page need not wait for
+/// them once its profile opens. Call it on the main thread as early as possible; later calls do nothing.
+pub fn prepare_builtin_rules() {
+    for level in ShieldLevel::ALL {
+        with_builtin_list(level, |_| {});
+    }
+}
+
+fn with_builtin_list(level: ShieldLevel, job: impl FnOnce(Result<&WKContentRuleList, &str>) + 'static) {
+    let mut job = Some(job);
+    let (ready, start) = PREPARED.with_borrow_mut(|prepared| {
+        let slot = &mut prepared[level as usize];
+        match slot {
+            Prepared::Ready(list) => (Some(list.clone()), false),
+            Prepared::Waiting(jobs) => {
+                jobs.extend(job.take().map(|j| Box::new(j) as ListJob));
+                (None, false)
+            }
+            Prepared::Idle => {
+                *slot = Prepared::Waiting(job.take().map(|j| Box::new(j) as ListJob).into_iter().collect());
+                (None, true)
+            }
+        }
+    });
+    if let (Some(list), Some(job)) = (ready, job) {
+        job(Ok(&list));
+    }
+    if start {
+        start_builtin_list(level);
+    }
+}
+
+/// A failure answers the waiting profiles and leaves the level to be tried again by the next one.
+fn finish_builtin_list(level: ShieldLevel, result: Result<Retained<WKContentRuleList>, String>) {
+    let next = match &result {
+        Ok(list) => Prepared::Ready(list.clone()),
+        Err(_) => Prepared::Idle,
+    };
+    let previous = PREPARED.with_borrow_mut(|prepared| std::mem::replace(&mut prepared[level as usize], next));
+    if let Prepared::Waiting(jobs) = previous {
+        for job in jobs {
+            job(result.as_deref().map_err(String::as_str));
+        }
+    }
+}
+
+/// Reuses the list a previous run compiled from the same rules (`rules::builtin_id`), or compiles
+/// it and removes the level's older lists.
+fn start_builtin_list(level: ShieldLevel) {
+    // SAFETY: main thread (checked); the default store exists for apps with a container or home dir.
+    let Some(store) = MainThreadMarker::new().and_then(|mtm| unsafe { WKContentRuleListStore::defaultStore(mtm) }) else {
+        return finish_builtin_list(level, Err("WebKit has no content rule list store".into()));
+    };
+    let id = NSString::from_str(&rules::builtin_id(BUILTIN_PREFIX, level));
+    let (compiler, wanted) = (store.clone(), id.clone());
+    let found = RcBlock::new(move |list: *mut WKContentRuleList, _: *mut NSError| {
+        // SAFETY: WebKit passes a valid rule list or null, retained for the call.
+        if let Some(list) = unsafe { Retained::retain(list) } {
+            return finish_builtin_list(level, Ok(list));
+        }
+        let json = NSString::from_str(&rules::builtin_rules(&level.policy()));
+        let keep = wanted.to_string();
+        let compiled = RcBlock::new(move |list: *mut WKContentRuleList, error: *mut NSError| {
+            // SAFETY: WebKit passes a valid rule list or null, retained for the call.
+            let result = match unsafe { Retained::retain(list) } {
+                Some(list) => {
+                    remove_filter_lists_except(&format!("{BUILTIN_PREFIX}{}", level.as_str()), Some(&keep));
+                    Ok(list)
+                }
+                // SAFETY: WebKit passes a valid error or null.
+                None => Err(unsafe { error.as_ref() }.map(|e| e.localizedDescription().to_string()).unwrap_or_default()),
+            };
+            finish_builtin_list(level, result);
+        });
+        // SAFETY: main thread (WebKit calls back there); the arguments are valid and WebKit copies the block.
+        unsafe { compiler.compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler(Some(&wanted), Some(&json), Some(&compiled)) };
+    });
+    // SAFETY: main thread; the arguments are valid and WebKit copies the block.
+    unsafe { store.lookUpContentRuleListForIdentifier_completionHandler(Some(&id), Some(&found)) };
+}
+
+const BUILTIN_PREFIX: &str = "tarn.builtin.";
 
 static BUILTIN_RULES_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -746,7 +825,7 @@ fn remove_filter_lists_except(prefix: &str, keep: Option<&str>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{ALWAYS_VISIBLE, Attach, ShieldLevel, site_matches};
+    use super::{ALWAYS_VISIBLE, Attach, PREPARED, Prepared, ShieldLevel, finish_builtin_list, site_matches, with_builtin_list};
 
     /// Runs the script in Node's `vm` against a minimal document per host:
     /// `cargo test -p engine always_visible -- --ignored`.
@@ -788,6 +867,24 @@ mod tests {
             assert_eq!(Attach::Unpaused.applies(level, filtered), filtered);
             assert_eq!(Attach::OutsideLockdown.applies(level, filtered), level != ShieldLevel::Lockdown);
         }
+    }
+
+    #[test]
+    fn a_failed_builtin_list_answers_waiting_profiles_and_is_tried_again() {
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let record = || {
+            let seen = seen.clone();
+            move |r: Result<&objc2_web_kit::WKContentRuleList, &str>| seen.borrow_mut().push(r.err().map(str::to_owned))
+        };
+        PREPARED.with_borrow_mut(|p| p[ShieldLevel::Strict as usize] = Prepared::Waiting(Vec::new()));
+        with_builtin_list(ShieldLevel::Strict, record());
+        assert!(seen.borrow().is_empty(), "a pending list holds the profile");
+        finish_builtin_list(ShieldLevel::Strict, Err("bad".into()));
+        assert_eq!(*seen.borrow(), [Some("bad".to_owned())]);
+        // Off the main thread there is no store, so the next profile starts again and fails at once.
+        with_builtin_list(ShieldLevel::Strict, record());
+        assert_eq!(seen.borrow()[1].as_deref(), Some("WebKit has no content rule list store"));
+        assert!(PREPARED.with_borrow(|p| matches!(p[ShieldLevel::Strict as usize], Prepared::Idle)));
     }
 
     #[test]

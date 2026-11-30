@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-exclude = ["mobile", "linux", "nsh-shared"]
+exclude = ["mobile", "linux", "nsh-shared", "vendor"]
 
 [workspace.package]
 version = "0.1.8"
@@ -26,6 +26,10 @@ block2 = "=0.6.2"
 rusqlite = { version = "=0.42.0", features = ["bundled"] }
 url = "=2.5.9"
 tempfile = "3"
+
+# GPUI 0.2.2 with its macOS frame loop paused while a window has nothing to draw; vendor/README.md.
+[patch.crates-io]
+gpui = { path = "vendor/gpui" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

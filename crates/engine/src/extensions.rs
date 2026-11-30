@@ -219,17 +219,38 @@ fn reads_clipboard(web: &WKWebExtension) -> bool {
 type Pending = Rc<RefCell<(usize, Vec<Extension>, Option<Box<dyn FnOnce(Vec<Extension>)>>)>>;
 
 /// Loads the Safari web extensions of the apps in /Applications; `done` runs on the main thread.
+/// The folders are read and the Bitwarden signature checked off the main thread, so startup does
+/// not wait on them.
 pub fn discover(done: impl FnOnce(Vec<Extension>) + 'static) {
     let Some(mtm) = MainThreadMarker::new() else { return };
-    let bundles: Vec<(PathBuf, Retained<NSBundle>)> = std::fs::read_dir(APPLICATIONS)
+    let done = MainThreadBound::new(done, mtm);
+    let queue = dispatch2::DispatchQueue::global_queue(dispatch2::GlobalQueueIdentifier::QualityOfService(dispatch2::DispatchQoS::UserInitiated));
+    queue.exec_async(move || {
+        let found: Vec<(PathBuf, bool)> = std::fs::read_dir(APPLICATIONS)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|app| app.path().join("Contents/PlugIns"))
+            .flat_map(|plugins| std::fs::read_dir(plugins).into_iter().flatten().flatten())
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|e| e == "appex"))
+            .filter_map(|path| {
+                let bundle = safari_extension(&path)?;
+                let bitwarden = bundle.bundleIdentifier().is_some_and(|id| id.to_string() == BITWARDEN_EXTENSION) && signed_by_bitwarden(&path);
+                Some((path, bitwarden))
+            })
+            .collect();
+        dispatch2::DispatchQueue::main().exec_async(move || {
+            let Some(mtm) = MainThreadMarker::new() else { return };
+            load_app_extensions(found, done.into_inner(mtm), mtm);
+        });
+    });
+}
+
+fn load_app_extensions(found: Vec<(PathBuf, bool)>, done: impl FnOnce(Vec<Extension>) + 'static, mtm: MainThreadMarker) {
+    let bundles: Vec<(PathBuf, Retained<NSBundle>, bool)> = found
         .into_iter()
-        .flatten()
-        .flatten()
-        .map(|app| app.path().join("Contents/PlugIns"))
-        .flat_map(|plugins| std::fs::read_dir(plugins).into_iter().flatten().flatten())
-        .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|e| e == "appex"))
-        .filter_map(|path| safari_extension(&path).map(|bundle| (path, bundle)))
+        .filter_map(|(path, bitwarden)| Some((path.clone(), NSBundle::bundleWithPath(&NSString::from_str(&path.to_string_lossy()))?, bitwarden)))
         .collect();
     let pending: Pending = Rc::new(RefCell::new((bundles.len(), Vec::new(), Some(Box::new(done)))));
     let finish = |pending: &Pending| {
@@ -243,9 +264,8 @@ pub fn discover(done: impl FnOnce(Vec<Extension>) + 'static) {
         }
     };
     finish(&pending);
-    for (path, bundle) in bundles {
+    for (path, bundle, bitwarden) in bundles {
         let pending = pending.clone();
-        let bitwarden = bundle.bundleIdentifier().is_some_and(|id| id.to_string() == BITWARDEN_EXTENSION) && signed_by_bitwarden(&path);
         let handler = RcBlock::new(move |web: *mut WKWebExtension, _: *mut NSError| {
             // SAFETY: WebKit passes a valid extension or null.
             let web = unsafe { Retained::retain(web) };
@@ -354,6 +374,7 @@ impl Profile {
             if let Some(name) = crate::webview::safari_application_name() {
                 web.setApplicationNameForUserAgent(Some(&name));
             }
+            crate::webview::share_process_pool(&web);
             config.setWebViewConfiguration(Some(&web));
             config.setDefaultWebsiteDataStore(Some(store));
             let controller = WKWebExtensionController::initWithConfiguration(WKWebExtensionController::alloc(mtm), &config);
