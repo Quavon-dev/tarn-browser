@@ -896,6 +896,8 @@ jobs:
           GH_REPO: ${{ github.repository }}
           COMMIT: ${{ inputs.commit }}
           EVENT: ${{ github.event_name }}
+          TESTFLIGHT_URL: ${{ vars.TESTFLIGHT_NIGHTLY_URL }}
+          PLAY_URL: ${{ vars.PLAY_TESTING_URL }}
         run: |
           set -euo pipefail
           # The published nightly, which the Nightly feed reads, is never deleted, and no file it
@@ -905,7 +907,18 @@ jobs:
           # nightly whole. Only when there is none is a release created. When the tag has to be
           # created again, the release is a draft for those seconds.
           title="Nightly $(date -u +%F) (${COMMIT:0:7})"
-          notes="Nightly build of $COMMIT: the latest changes, before they are tested in a release. Settings › General › Nightly builds updates to it on macOS and Windows."
+          [[ -z "$TESTFLIGHT_URL" || "$TESTFLIGHT_URL" =~ ^https://testflight\.apple\.com/join/[A-Za-z0-9]+$ ]] || { echo "TESTFLIGHT_NIGHTLY_URL is not a TestFlight join link" >&2; exit 1; }
+          [[ -z "$PLAY_URL" || "$PLAY_URL" =~ ^https://play\.google\.com/(apps/testing/de\.quavon\.tarn|store/apps/details\?id=de\.quavon\.tarn)$ ]] || { echo "PLAY_TESTING_URL is not Tarn's Google Play link" >&2; exit 1; }
+          install="**Install this nightly:** macOS \`Tarn-nightly.dmg\` · Windows \`Tarn-nightly-windows-x64-setup-unsigned.exe\` or the portable zip · Linux the \`.deb\`, \`.rpm\` or \`.pkg.tar.zst\` below"
+          if [[ -n "$ANDROID_SIDELOAD_CERT_SHA256" && -n "$PLAY_URL" ]]; then
+            install+=" · Android \`Tarn-nightly-android.apk\` or [Google Play open testing]($PLAY_URL)"
+          elif [[ -n "$ANDROID_SIDELOAD_CERT_SHA256" ]]; then
+            install+=" · Android \`Tarn-nightly-android.apk\`"
+          elif [[ -n "$PLAY_URL" ]]; then
+            install+=" · Android: [Google Play open testing]($PLAY_URL)"
+          fi
+          [[ -z "$TESTFLIGHT_URL" ]] || install+=" · iPhone and iPad: [TestFlight]($TESTFLIGHT_URL)"
+          notes="$install"$'\n\n'"Nightly build of $COMMIT: the latest changes, before they are tested in a release. Settings › General › Nightly builds updates to it on macOS and Windows."
           # The workflow token may not point a tag at a commit whose workflows differ from main's
           # (HTTP 403), so a nightly that main's workflows have moved past is left to the next night.
           workflows() { gh api "repos/$GH_REPO/contents/.github?ref=$1" --jq '.[] | select(.name == "workflows") | .sha'; }
