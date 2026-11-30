@@ -3,6 +3,8 @@
 //! Chromium on each site's next load; on Windows straight into its Chromium jar. Only a normal
 //! persistent profile is a target.
 
+use std::collections::{HashMap, HashSet};
+
 use engine::cookies::{Cookie, SameSite};
 use engine::nav_policy::{self, Decision};
 pub use import::{Bookmark, Browser, Error, Outcome, Parsed, Sidebar, Source, Space, Visit, available, sources};
@@ -274,10 +276,13 @@ pub fn import_sidebar(store: &Store, profile_id: Id, browser: &str, sidebar: &Si
                         id
                     }
                 };
-                let mut folders = s.folders(id)?;
-                let pinned: Vec<_> =
+                let mut folders: HashMap<(Option<Id>, String), Vec<Id>> = HashMap::new();
+                for f in s.folders(id)?.into_iter().rev() {
+                    folders.entry((f.parent_id, folder_key(&f.name))).or_default().push(f.id);
+                }
+                let mut pinned: HashSet<_> =
                     s.tabs(id)?.into_iter().filter(|t| t.kind == TabKind::Pinned).map(|t| (t.folder_id, t.pinned_url.unwrap_or(t.url))).collect();
-                pin(s, id, &mut folders, &pinned, None, &space.pinned, &mut out)?;
+                pin(s, id, &mut folders, &mut pinned, None, &space.pinned, &mut out)?;
             }
             Ok(())
         })
@@ -291,11 +296,17 @@ pub fn import_sidebar(store: &Store, profile_id: Id, browser: &str, sidebar: &Si
     Ok(out)
 }
 
+fn folder_key(name: &str) -> String {
+    name.trim().to_ascii_lowercase()
+}
+
+/// `folders` holds each existing folder once, reused at most once; `pinned` every pinned page by
+/// folder, including those this import adds.
 fn pin(
     s: &Store,
     space: Id,
-    folders: &mut Vec<store::Folder>,
-    pinned: &[(Option<Id>, String)],
+    folders: &mut HashMap<(Option<Id>, String), Vec<Id>>,
+    pinned: &mut HashSet<(Option<Id>, String)>,
     parent: Option<Id>,
     nodes: &[Bookmark],
     out: &mut Outcome,
@@ -303,7 +314,7 @@ fn pin(
     for node in nodes {
         match node {
             Bookmark::Url { title, url } => match Url::parse(url).ok().filter(|u| nav_policy::decide(u, nav_policy::Source::Sync) == Decision::Allow) {
-                Some(u) if !pinned.iter().any(|(f, p)| *f == parent && *p == u.as_str()) => {
+                Some(u) if pinned.insert((parent, u.as_str().to_owned())) => {
                     s.create_tab(space, TabKind::Pinned, parent, u.as_str(), &clean_title(title))?;
                     out.imported += 1;
                 }
@@ -311,8 +322,8 @@ fn pin(
             },
             Bookmark::Folder { title, children } => {
                 let name = clean_title(title);
-                let id = match folders.iter().position(|f| f.parent_id == parent && f.name.trim().eq_ignore_ascii_case(&name)) {
-                    Some(ix) => folders.remove(ix).id,
+                let id = match folders.get_mut(&(parent, folder_key(&name))).and_then(Vec::pop) {
+                    Some(id) => id,
                     None => s.create_folder(space, parent, &name)?.id,
                 };
                 pin(s, space, folders, pinned, Some(id), children, out)?;
@@ -528,9 +539,13 @@ mod tests {
                     space(
                         "Work\u{202e}",
                         "💼",
-                        vec![url("A", "https://a.test/"), folder("F", vec![url("B", "https://b.test/"), folder("G", vec![url("C", "https://c.test/")])])],
+                        vec![
+                            url("A", "https://a.test/"),
+                            folder("F", vec![url("B", "https://b.test/"), folder("G", vec![url("C", "https://c.test/")])]),
+                            folder("F", vec![url("E", "https://e.test/")]),
+                        ],
                     ),
-                    space("home", "not an icon", vec![url("D", "https://d.test/"), url("Local", "file:///etc/passwd")]),
+                    space("home", "not an icon", vec![url("D", "https://d.test/"), url("D again", "https://d.test/"), url("Local", "file:///etc/passwd")]),
                     space("Empty", "", vec![]),
                 ],
                 skipped: 1,
@@ -547,7 +562,11 @@ mod tests {
         let home = core.disk.spaces(p).unwrap()[0].clone();
         core.disk.rename_space(home.id, "Home").unwrap();
         let before = core.disk.spaces(p).unwrap().len();
-        assert_eq!(import_sidebar(&core.disk, p, "Arc", &sidebar()).unwrap(), Outcome { imported: 5, skipped: 2, failed: 0 });
+        assert_eq!(
+            import_sidebar(&core.disk, p, "Arc", &sidebar()).unwrap(),
+            Outcome { imported: 6, skipped: 3, failed: 0 },
+            "the second D in one space is pinned once"
+        );
         let spaces = core.disk.spaces(p).unwrap();
         assert_eq!(spaces.len(), before + 1, "“home” joins the existing Home; an empty space adds nothing");
         let work = spaces.iter().find(|s| s.name == "Work").expect("the name loses its bidi control");
@@ -559,6 +578,8 @@ mod tests {
         assert_eq!(g.parent_id, Some(f.id));
         let at = |url: &str| tabs.iter().find(|t| t.url == url).map(|t| t.folder_id).unwrap();
         assert_eq!((at("https://a.test/"), at("https://b.test/"), at("https://c.test/")), (None, Some(f.id), Some(g.id)));
+        let second = at("https://e.test/").unwrap();
+        assert!(second != f.id && folders.iter().any(|x| x.id == second && x.name == "F" && x.parent_id.is_none()), "same-named folders keep their own");
         let home_tabs = core.disk.tabs(home.id).unwrap();
         assert!(home_tabs.iter().any(|t| t.url == "https://d.test/") && !home_tabs.iter().any(|t| t.url.starts_with("file:")));
         assert!(core.disk.bookmarks(p).unwrap().iter().any(|b| b.url.as_deref() == Some("https://f.test/")), "Favorites join the bookmarks");
@@ -568,12 +589,12 @@ mod tests {
         core.disk.rename_folder(f.id, "f").unwrap();
         assert_eq!(
             import_sidebar(&core.disk, p, "Arc", &sidebar()).unwrap(),
-            Outcome { imported: 0, skipped: 7, failed: 0 },
+            Outcome { imported: 0, skipped: 9, failed: 0 },
             "a tab browsed away still counts as pinned"
         );
         assert_eq!(core.disk.spaces(p).unwrap().len(), before + 1);
-        assert_eq!(core.disk.folders(work.id).unwrap().len(), 2);
-        assert_eq!(core.disk.tabs(work.id).unwrap().len(), 3);
+        assert_eq!(core.disk.folders(work.id).unwrap().len(), 3);
+        assert_eq!(core.disk.tabs(work.id).unwrap().len(), 4);
     }
 
     #[test]

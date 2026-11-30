@@ -368,11 +368,12 @@ fn web_url(url: &str) -> bool {
 /// Reads a JSON file of at most `cap` bytes; `what` names it in a format error, `too_large`
 /// in a size error.
 fn read_json(path: &Path, cap: u64, what: &'static str, too_large: &'static str) -> Result<serde_json::Value> {
-    std::fs::File::open(path)?;
-    if std::fs::metadata(path)?.len() > cap {
+    let mut data = Vec::new();
+    std::io::Read::read_to_end(&mut std::io::Read::take(std::fs::File::open(path)?, cap + 1), &mut data)?;
+    if data.len() as u64 > cap {
         return Err(Error::Format(too_large));
     }
-    serde_json::from_slice(&std::fs::read(path)?).map_err(|_| Error::Format(what))
+    serde_json::from_slice(&data).map_err(|_| Error::Format(what))
 }
 
 /// Opens a source database read-only and immutable, so no journal or copy is written and a
