@@ -987,14 +987,15 @@ pub(crate) fn render(b: &mut Browser, window: &mut Window, cx: &mut Context<Brow
 }
 
 /// The provider and model in use, opening the picker above the question field.
-fn model_chip(b: &Browser, cx: &mut Context<Browser>) -> gpui::Stateful<gpui::Div> {
+fn model_chip(b: &Browser, cx: &mut Context<Browser>) -> ui::motion::Hover<gpui::Stateful<gpui::Div>> {
     let (provider, model) = b.chosen_model();
     let name = match provider {
         Choice::ClaudeApi => CLAUDE_MODELS[model].1,
         Choice::Ollama => "Ollama",
     };
     let open = b.assistant.models;
-    tab_stop(
+    tab_stop(ui::motion::hover_text(
+        "assistant-model",
         div()
             .id("assistant-model")
             .flex_none()
@@ -1007,14 +1008,14 @@ fn model_chip(b: &Browser, cx: &mut Context<Browser>) -> gpui::Stateful<gpui::Di
             .rounded_full()
             .when(open, |d| d.bg(Theme::selected()))
             .text_size(px(TEXT_SMALL))
-            .text_color(Theme::muted())
             .cursor_pointer()
             .relative()
-            .hover(|s| s.text_color(Theme::text()))
             .child(hover_fill(999.))
             .child(name)
             .child(icon(if open { Icon::ChevronDown } else { Icon::ChevronUp }, 10., Theme::faint())),
-    )
+        Theme::muted(),
+        Theme::text(),
+    ))
     .tooltip(tooltip("Choose the provider and model", None))
     .on_click(cx.listener(|b, _, _, cx| {
         b.assistant.models = !b.assistant.models;
@@ -1321,19 +1322,18 @@ fn chat(view: &ChatView, b: &Browser, window: &mut Window, cx: &mut Context<Brow
     let ready = view.can_cancel || (view.can_send && !b.assistant.connect && !typed.trim().is_empty());
     let round = |id: &'static str, glyph: Icon, size: f32| {
         let fill = if ready { Theme::accent() } else { Theme::control() };
-        tab_stop(
-            div()
-                .id(id)
-                .size(px(28.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .bg(fill)
-                .when(ready, |d| d.cursor_pointer().hover(|s| s.opacity(0.88)).active(|s| s.opacity(0.76)))
-                .child(icon(glyph, size, if ready { Theme::on_fill(fill) } else { Theme::faint() })),
-        )
+        let button = div()
+            .id(id)
+            .size(px(28.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .bg(fill)
+            .when(ready, |d| d.cursor_pointer())
+            .child(icon(glyph, size, if ready { Theme::on_fill(fill) } else { Theme::faint() }));
+        tab_stop(ui::motion::on_pointer(id, button, move |d, hovered, held| if ready { d.opacity(1. - 0.12 * hovered - 0.12 * held) } else { d }))
     };
     let send = if view.can_cancel {
         round("assistant-cancel", Icon::Square, 11.).tooltip(tooltip("Stop", None)).on_click(cx.listener(|b, _, _, cx| b.cancel_answer(cx)))

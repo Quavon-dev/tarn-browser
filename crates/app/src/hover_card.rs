@@ -10,7 +10,7 @@ use gpui::{
     WindowHandle, div, img, point, px, size,
 };
 use ui::controls::{POPOVER_INSET, open_popup, popover};
-use ui::motion::rise_in;
+use ui::motion::{EXIT, POPUP_TRAVEL, SETTLE, animate, arrive, rise_in};
 use ui::text::OneLine;
 use ui::theme::{TEXT, TEXT_SMALL, Theme};
 
@@ -48,6 +48,8 @@ pub struct HoverCard {
     /// Where the card opens, its display, and the window it stays within.
     anchor: Option<(Bounds<gpui::Pixels>, Option<gpui::DisplayId>, Bounds<gpui::Pixels>)>,
     pub(crate) window: Option<WindowHandle<CardWindow>>,
+    /// The card still fading out after a dismiss, removed at once when another opens.
+    pub(crate) leaving: Option<WindowHandle<CardWindow>>,
     timer: Option<Task<()>>,
     /// Whether the open card shows the page's snapshot.
     live: bool,
@@ -93,7 +95,7 @@ impl Browser {
         }
         if !hovered {
             if self.hover_card.rest.leave(key) {
-                self.hide_hover_card(cx);
+                self.dismiss_hover_card(key, cx);
             }
             return;
         }
@@ -120,7 +122,10 @@ impl Browser {
     /// globally, so the card closes when another app is in front.
     fn schedule_hover_card(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.shell_active(window) {
-            self.hide_hover_card(cx);
+            match self.hover_card.rest.due(Instant::now()) {
+                Some((key, _)) => self.dismiss_hover_card(key, cx),
+                None => self.hide_hover_card(cx),
+            }
             return;
         }
         let Some((key, wait)) = self.hover_card.rest.due(Instant::now()) else { return };
@@ -160,9 +165,19 @@ impl Browser {
         self.hover_card.live = live;
         let reduce = self.pref(Pref::ReduceMotion);
         let browser = cx.entity().downgrade();
+        let leaving = self.hover_card.leaving.take();
         cx.defer(move |cx| {
-            let (handle, host) =
-                open_popup(cx, bounds, display, false, [POPOVER_INSET; 4], Theme::radius_panel(), |_, _| CardWindow { lines, reduce, live, shot });
+            if let Some(old) = leaving {
+                old.update(cx, |_, window, _| window.remove_window()).ok();
+            }
+            let (handle, host) = open_popup(cx, bounds, display, false, [POPOVER_INSET; 4], Theme::radius_panel(), |_, _| CardWindow {
+                lines,
+                reduce,
+                live,
+                shot,
+                closing: None,
+                opened: Instant::now(),
+            });
             if let Some(host) = host {
                 host.ignore_mouse();
             }
@@ -228,26 +243,48 @@ impl Browser {
         let waiting = self.hover_card.waiting;
         let card = std::mem::take(&mut self.hover_card);
         self.hover_card.waiting = waiting;
-        if let Some(handle) = card.window {
-            cx.defer(move |cx| {
+        let windows = [card.window, card.leaving];
+        cx.defer(move |cx| {
+            for handle in windows.into_iter().flatten() {
                 handle.update(cx, |_, window, _| window.remove_window()).ok();
-            });
-        }
+            }
+        });
+    }
+
+    /// The pointer left `key`'s card: it fades out, unless motion is reduced or the tab is
+    /// private, whose card and snapshot go at once.
+    fn dismiss_hover_card(&mut self, key: TabKey, cx: &mut Context<Self>) {
+        let fading = !key.private && !self.pref(Pref::ReduceMotion);
+        let Some(handle) = self.hover_card.window.take_if(|_| fading) else { return self.hide_hover_card(cx) };
+        self.hide_hover_card(cx);
+        self.hover_card.leaving = Some(handle);
+        cx.defer(move |cx| {
+            drop(handle.update(cx, |card, window, cx| {
+                card.closing = Some(arrive((card.opened.elapsed().as_secs_f32() / SETTLE.as_secs_f32()).min(1.)));
+                cx.notify();
+                crate::peek::remove_after_exit(false, window, cx);
+            }))
+        });
     }
 
     /// A row that disappears under the pointer never reports leaving, so a pointer past the sidebar closes the card too.
     pub(crate) fn hover_card_pointer(&mut self, x: f32, cx: &mut Context<Self>) {
-        if self.hover_card.rest.due(Instant::now()).is_some() && x > SIDEBAR_MARGIN + self.sidebar_width {
-            self.hide_hover_card(cx);
+        if let Some((key, _)) = self.hover_card.rest.due(Instant::now()).filter(|_| x > SIDEBAR_MARGIN + self.sidebar_width) {
+            self.dismiss_hover_card(key, cx);
         }
     }
 }
+
+const RISE: f32 = 4.;
 
 pub struct CardWindow {
     lines: (String, String, String),
     reduce: bool,
     live: bool,
     shot: Option<Arc<RenderImage>>,
+    /// Where the entrance stood when the card closed: its opacity and how far it was still ahead.
+    closing: Option<(f32, f32)>,
+    opened: Instant,
 }
 
 impl CardWindow {
@@ -284,6 +321,10 @@ impl Render for CardWindow {
             .when(!state.is_empty(), |d| {
                 d.child(div().line_height(px(SMALL_LINE)).text_size(px(TEXT_SMALL)).text_color(Theme::faint()).one_line(SharedString::from(state)))
             });
-        rise_in(div().size_full().child(card), "hover-card", 4., self.reduce)
+        let card = div().size_full().child(card);
+        let Some((shown, ahead)) = self.closing else { return rise_in(card, "hover-card", RISE, self.reduce) };
+        animate(card, "hover-card-exit", EXIT, self.reduce, move |e, t| {
+            e.opacity(shown * (1. - t)).relative().top(px(ahead * RISE * (1. - t) + t * POPUP_TRAVEL))
+        })
     }
 }

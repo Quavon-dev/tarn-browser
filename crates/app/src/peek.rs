@@ -186,12 +186,14 @@ impl Browser {
     pub(crate) fn close_popups(&mut self, cx: &mut App) {
         self.toast.popup = None;
         self.link_status.popup = None;
-        let popups: [Option<AnyWindowHandle>; 12] = [
+        let popups: [Option<AnyWindowHandle>; 15] = [
             self.tab_switcher.take().and_then(|o| o.strip).map(Into::into),
             self.space_popover.take().map(|(p, _)| p.into()),
             self.hover_card.window.take().map(Into::into),
+            self.hover_card.leaving.take().map(Into::into),
             self.site_popover.window.take().map(Into::into),
             self.link_peek.window.take().map(Into::into),
+            self.link_peek.leaving.take().map(Into::into),
             self.peek.window.take().map(Into::into),
             self.library.take().map(Into::into),
             self.downloads_popover.window.take().map(Into::into),
@@ -199,6 +201,7 @@ impl Browser {
             self.qr.take().map(Into::into),
             self.toast.window.take().map(Into::into),
             self.link_status.window.take().map(Into::into),
+            self.link_status.leaving.take().map(Into::into),
         ];
         for handle in popups.into_iter().flatten() {
             handle.update(cx, |_, window, _| window.remove_window()).ok();

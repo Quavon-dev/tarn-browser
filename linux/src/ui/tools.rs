@@ -454,11 +454,12 @@ fn take_toast_action(ui: Ui) {
 }
 
 pub fn toast_bar(ui: Ui) -> AnyElement {
+    let shown = computed(move || ui.snap.with(|s| s.toast.clone()));
     dynamic(move || {
-        let toast = ui.snap.with(|s| s.toast.clone())?;
+        let toast = shown.get()?;
         let action = toast.action.map(|action| tarn_nsh_shared::controls::toast_action(action.label(), move || take_toast_action(ui)));
         Some(
-            view().flex_row().justify_center().child(
+            view().flex_row().justify_center().child(tarn_nsh_shared::motion::popping(
                 tarn_nsh_shared::controls::toast(toast.tone)
                     .mt_2()
                     .max_w(px(560.))
@@ -467,7 +468,7 @@ pub fn toast_bar(ui: Ui) -> AnyElement {
                     .child(label(toast.text).flex_shrink(1.).number_of_lines(2))
                     .children(action)
                     .child(crate::controls::icon_button_at(icons::CLOSE, "Dismiss", Placement::Left, move || act(ui, |b| b.expire_toast(toast.serial)))),
-            ),
+            )),
         )
     })
 }
@@ -488,7 +489,7 @@ fn action(command: &Command) -> Option<Action> {
     }
 }
 
-pub fn command_rows(ui: Ui, query: Signal<String>) -> AnyElement {
+pub fn command_rows(ui: Ui, query: Signal<String>, opening: tarn_nsh_shared::motion::Opening) -> AnyElement {
     dynamic(move || {
         let rows = commands(ui, &query.get());
         let shown = rows.iter().any(|(_, c)| !matches!(c, Command::Copy(_)));
@@ -508,6 +509,7 @@ pub fn command_rows(ui: Ui, query: Signal<String>) -> AnyElement {
                     _ => (icons::glyph(browser_core::command::glyph(&name)), None),
                 };
                 super::suggestion_row(name.clone(), move || pick(ui, command.clone()))
+                    .bind_motion(&opening.row(ix + 1))
                     .element_ref(&at)
                     .bg(move || super::picked_fill(ui, ix + 1))
                     .child(super::row_glyph(ui, glyph, move || ix + 1))

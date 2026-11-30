@@ -98,6 +98,26 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
+- Motion in more places, on every client; Reduce Motion keeps all of it instant, and what
+  belongs to a private tab still goes at once.
+  - Sidebar tabs on Linux and tablets: a new tab sweeps in and lands with a small spring, a
+    closed one sweeps off (the tab itself closes at once), the selected tab's highlight swells
+    in while the last one fades, new tiles rise in, and a tab's icon springs only when loading
+    starts or ends. In the tabs-on-top strip a new tab rises in, a closed one leaves the same
+    way and the selected tab's fill eases. On phones the tab cards rise in one after another.
+  - The sidebar on Linux and tablets slides without laying the page out on every frame, and a
+    toggle midway turns back from where it stands; a new Split View pane grows from its outer
+    edge with its page held back until it is nearly full size.
+  - Address suggestions and command rows on Linux, iOS and Android rise in one after another
+    when the list opens, not while you type.
+  - Pop-ups leave as softly as they arrive: the link address at the foot of the page, a tab's
+    hover card and a link peek (together with its page) on macOS, Windows and Linux; sheets,
+    pop-ups, notices and the Settings window on iOS and Android. The sidebar mini player closes
+    up when media ends, and on Linux the floating sidebar and notices fade in.
+  - On macOS and Windows, text and controls that changed colour or opacity under the pointer
+    now blend, as do the choice tiles in setup; menus on Windows fade in.
+- On Windows, the page's native frame is set only when it changes, so a turning spinner or a
+  fade no longer lays the page out again.
 - The sidebar toggle, Back, Forward and Reload stay at the top of the sidebar whichever Design is
   picked: Classic and Compact move only the address field into the bar above the page. With tabs
   on top, or the sidebar hidden, they sit in that bar as before. On macOS, Windows and Linux.

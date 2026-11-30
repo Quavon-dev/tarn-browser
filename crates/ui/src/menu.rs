@@ -453,7 +453,7 @@ mod windows {
                     }
                 }
             });
-            surface(Theme::radius_card())
+            let panel = surface(Theme::radius_card())
                 .id("menu")
                 .size_full()
                 .p(px(PAD))
@@ -464,8 +464,8 @@ mod windows {
                 .shadow(Elevation::Floating.shadow())
                 .text_size(px(TEXT))
                 .text_color(Theme::text())
-                .children(rows)
-                .into_any_element()
+                .children(rows);
+            crate::motion::fade_in(panel, "menu-open", crate::motion::reduced())
         }
     }
 

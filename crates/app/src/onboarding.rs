@@ -18,7 +18,7 @@ use gpui::{
 use shield::ShieldLevel;
 use ui::controls::{button, group, segment, segmented, swatch, tab_stop};
 use ui::icon::{Icon, icon};
-use ui::motion::{animate, pop_in, stagger_in};
+use ui::motion::{animate, hover_fill, pop_in, stagger_in};
 use ui::theme::{Elevation, TEXT, TEXT_SMALL, Theme};
 
 use crate::browser::Browser;
@@ -424,7 +424,7 @@ fn tile(id: (&'static str, usize), label: &str, mark: AnyElement, on: bool) -> S
         .border_1()
         .border_color(if on { Theme::accent() } else { Theme::control() })
         .cursor_pointer()
-        .when(!on, |d| d.hover(|s| s.bg(Theme::hover())))
+        .when(!on, |d| d.child(hover_fill(Theme::radius_tile() - 1.)))
         .text_size(px(TEXT_SMALL))
         .font_weight(FontWeight::MEDIUM)
         .text_color(if on { Theme::text() } else { Theme::muted() })
@@ -456,7 +456,10 @@ fn option(id: (&'static str, usize), lead: Option<AnyElement>, title: &str, note
         .when(last, |d| d.rounded_b(corner))
         .when(!first, |d| d.border_t_1().border_color(Theme::separator()))
         .when(on, |d| d.bg(Theme::accent_soft()))
-        .when(!on, |d| d.hover(|s| s.bg(Theme::hover())))
+        .when(!on, |d| {
+            let fill = div().when(first, |d| d.rounded_t(corner)).when(last, |d| d.rounded_b(corner));
+            d.relative().child(ui::motion::hover_fill_in(fill, Theme::hover(), Theme::hover()))
+        })
         .cursor_pointer()
         .text_size(px(TEXT))
         .children(lead)

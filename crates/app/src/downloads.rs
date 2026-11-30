@@ -442,13 +442,11 @@ impl Render for DownloadsWindow {
             .justify_between()
             .child(div().font_weight(FontWeight::BOLD).child("Downloads"))
             .when(!self.rows.is_empty(), |d| {
-                d.child(
-                    tab_stop(
-                        div().id("downloads-clear").px_1().rounded(px(Theme::radius_small())).cursor_pointer().text_color(Theme::accent_text()).child("Clear"),
-                    )
-                    .hover(|s| s.opacity(0.8))
-                    .on_click(cx.listener(|this, _, window, cx| this.clear(window, cx))),
+                let clear = tab_stop(
+                    div().id("downloads-clear").px_1().rounded(px(Theme::radius_small())).cursor_pointer().text_color(Theme::accent_text()).child("Clear"),
                 )
+                .on_click(cx.listener(|this, _, window, cx| this.clear(window, cx)));
+                d.child(ui::motion::on_pointer("downloads-clear", clear, |d, hovered, _| d.opacity(1. - 0.2 * hovered)))
             });
         let saving: Vec<_> = transfers.iter().take(fit).map(|(id, t)| self.transfer_row(*id, t, cx).into_any_element()).collect();
         let empty = (self.rows.is_empty() && transfers.is_empty()).then(|| empty("No downloads yet"));

@@ -10,10 +10,11 @@ use objc2::rc::Retained;
 use objc2_app_kit::{NSApplication, NSEvent, NSEventType, NSView, NSWindow, NSWindowOrderingMode};
 use url::Url;
 #[cfg(windows)]
-use windows_sys::Win32::Graphics::Gdi::{CreateRoundRectRgn, DeleteObject, SetWindowRgn};
+use windows_sys::Win32::Graphics::Gdi::{CreateRoundRectRgn, DeleteObject, MapWindowPoints, SetWindowRgn};
 #[cfg(windows)]
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GA_ROOT, GetAncestor, HWND_TOP, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetParent, SetWindowPos, ShowWindow,
+    GA_ROOT, GetAncestor, GetParent, GetWindowRect, HWND_TOP, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW,
+    SetParent, SetWindowPos, ShowWindow,
 };
 
 use crate::handover::{self, Storage, js_string};
@@ -2773,7 +2774,7 @@ impl WebView {
         frame.load_url(Some(&CefString::from(url.as_str())));
     }
 
-    /// On macOS a frame that is already in place is not set again: the page would be laid out anew.
+    /// A frame that is already in place is not set again: the page would be laid out anew.
     pub fn set_frame(&self, x: f64, y: f64, width: f64, height: f64) {
         self.0.frame.set(Some((x, y, width, height)));
         self.relayout();
@@ -2787,12 +2788,22 @@ impl WebView {
         if let Some(child) = self.hwnd() {
             let (x, y, width, height) = host.pixels(x, y, width, height);
             let diameter = (self.0.radius.get() * 2. * host.scale()).round() as i32;
-            let resized = self.0.clip.get().is_none_or(|(c, w, h, _)| (c, w, h) != (child as isize, width, height));
-            crate::startup::frame_set(resized);
+            let mut rect = windows_sys::Win32::Foundation::RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            // SAFETY: a child window of this thread and a valid out-pointer; a RECT is the two
+            // POINTs MapWindowPoints converts from the screen to the parent's client area.
+            let current = unsafe {
+                (GetWindowRect(child, &mut rect) != 0).then(|| {
+                    MapWindowPoints(std::ptr::null_mut(), GetParent(child), (&raw mut rect).cast(), 2);
+                    (rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top)
+                })
+            };
             // SAFETY: a child window of this thread; the window owns the region once it is set,
             // and no region removes the clip.
             unsafe {
-                SetWindowPos(child, std::ptr::null_mut(), x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
+                if current != Some((x, y, width, height)) {
+                    crate::startup::frame_set(current.is_none_or(|(.., w, h)| (w, h) != (width, height)));
+                    SetWindowPos(child, std::ptr::null_mut(), x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
+                }
                 let clip = (child as isize, width, height, diameter);
                 if self.0.clip.replace(Some(clip)) != Some(clip) {
                     let region = if diameter > 0 { CreateRoundRectRgn(0, 0, width + 1, height + 1, diameter, diameter) } else { std::ptr::null_mut() };
