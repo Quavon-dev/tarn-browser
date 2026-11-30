@@ -1533,7 +1533,7 @@ fn preview(b: &Browser, s: &Setup, reduce: bool) -> AnyElement {
             centre.child(mini_window(b, s, Some(1), None)).child(pill(format!("{on} of {} on", habits.len()))).into_any_element()
         }
         Step::Source => {
-            let title = c.source.map_or_else(|| "Welcome to Tarn".to_owned(), |source| format!("From {} to Tarn", source.label()));
+            let title = Source::heading(c.source);
             let words = div()
                 .flex()
                 .flex_col()
@@ -1542,11 +1542,10 @@ fn preview(b: &Browser, s: &Setup, reduce: bool) -> AnyElement {
                 .child(heading(&title, 30.).font_weight(FontWeight::SEMIBOLD))
                 .child(pill(c.source.map_or_else(|| "Private by default".to_owned(), Source::style)));
             stage(
-                centre.gap_8().child(if c.source.is_some() { from_to(s, c.source, reduce) } else { constellation(b, s, reduce) }).child(pop_in(
-                    words,
-                    ("setup-from-title", c.source.map_or(9, |x| x as usize)),
-                    reduce,
-                )),
+                centre
+                    .gap_8()
+                    .child(if Source::browser(c.source).is_some() { from_to(s, c.source, reduce) } else { constellation(b, s, reduce) })
+                    .child(pop_in(words, ("setup-from-title", c.source.map_or(9, |x| x as usize)), reduce)),
                 520.,
             )
             .into_any_element()

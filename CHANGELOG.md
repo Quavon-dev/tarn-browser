@@ -6,6 +6,11 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- First-run setup no longer reads "From Starting fresh to Tarn" when you pick Starting fresh:
+  the card welcomes you to Tarn instead of showing Tarn moving into itself.
+
 ## [0.1.9] - 2026-11-30
 
 ### Added

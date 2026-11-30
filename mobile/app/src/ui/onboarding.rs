@@ -1101,13 +1101,13 @@ fn preview(ui: Ui, step: Step, big: bool) -> AnyElement {
     let centre = view().items_center().gap_4();
     match step {
         Step::Source | Step::Import => {
-            let heading = c.source.map_or_else(|| "Welcome to Tarn".to_owned(), |source| format!("From {} to Tarn", source.label()));
+            let heading = Source::heading(c.source);
             let words = view()
                 .items_center()
                 .gap_3()
                 .child(title(heading, if big { 30. } else { 22. }))
                 .child(preview_pill(c.source.map_or_else(|| "Private by default".to_owned(), Source::style)));
-            let subject = if c.source.is_some() { from_to(c.source, big) } else { constellation(ui, big) };
+            let subject = if Source::browser(c.source).is_some() { from_to(c.source, big) } else { constellation(ui, big) };
             stage(centre.gap_6().child(subject).child(words), if big { 520. } else { 340. }).into_element()
         }
         Step::Search => {
