@@ -2069,8 +2069,8 @@ extern "C" fn window_did_change_key_status(this: &Object, selector: Sel, _: id) 
     let executor = lock.executor.clone();
     drop(lock);
 
-    // When a window becomes active, trigger an immediate synchronous frame request to prevent
-    // tab flicker when switching between windows in native tabs mode.
+    // When a window in a native tab group becomes active, trigger an immediate synchronous frame
+    // request to prevent tab flicker when switching between windows in native tabs mode.
     //
     // This is only done on subsequent activations (not the first) to ensure the initial focus
     // path is properly established. Without this guard, the focus state would remain unset until
@@ -2080,7 +2080,10 @@ extern "C" fn window_did_change_key_status(this: &Object, selector: Sel, _: id) 
         let mut lock = window_state.lock();
 
         if lock.activated_least_once {
-            if let Some(mut callback) = lock.request_frame_callback.take() {
+            let tabbed: id = unsafe { msg_send![lock.native_window, tabbedWindows] };
+            if tabbed != nil
+                && let Some(mut callback) = lock.request_frame_callback.take()
+            {
                 #[cfg(not(feature = "macos-blade"))]
                 lock.renderer.set_presents_with_transaction(true);
                 lock.stop_display_link();

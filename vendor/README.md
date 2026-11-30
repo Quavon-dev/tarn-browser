@@ -29,6 +29,13 @@ second over 100 ms such as scrolling or dragging, with `InputRateTracker` taken 
 GPUI (Apache-2.0); this applies on every platform. A frame the window could not draw, as while a
 modal run loop holds the app, keeps the paused frame loop stepping until it can.
 
+When a window becomes key, upstream draws a frame at once, before the window is ordered front, to
+keep native window tabs from flickering. Tarn has no native window tabs (it sets no tabbing
+identifier, so GPUI turns automatic window tabbing off), and that early frame could wait up to a
+second for a drawable, holding the main thread and with it Chromium's work, as when a link from
+another app brings the window forward. `window_did_change_key_status` in
+`src/platform/mac/window.rs` now draws it only for a window in a native tab group.
+
 Renovate leaves gpui alone (`renovate.json`): a new pin would no longer match the patched version,
 and Cargo would fall back to the published crate with only a warning.
 

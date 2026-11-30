@@ -182,6 +182,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- On macOS, opening a link from another app no longer stalls Tarn for up to a second while its
+  window comes to the front; with Chromium the page waited with it.
 - Windows: with the address palette open (Ctrl+T or Ctrl+L), a click on its search field or on a
   suggestion no longer closes it; the click picks the suggestion as on macOS.
 - Importing a large history from another browser no longer freezes the window until it is
