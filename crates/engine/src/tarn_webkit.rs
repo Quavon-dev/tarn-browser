@@ -604,6 +604,7 @@ impl ExtensionPage {
             config.setUserContentController(&controller);
             config.setURLSchemeHandler_forURLScheme(Some(ProtocolObject::from_ref(&*delegate)), &NSString::from_str(SCHEME));
             config.preferences().setJavaScriptCanOpenWindowsAutomatically(false);
+            crate::webview::share_process_pool(&config);
             let view =
                 WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), NSRect::new(NSPoint::ZERO, NSSize::new(POPUP_SIZE.0, POPUP_SIZE.1)), &config);
             view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate)));

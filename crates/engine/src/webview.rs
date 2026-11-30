@@ -260,6 +260,7 @@ impl WebView {
             config.preferences().setFraudulentWebsiteWarningEnabled(data.safe_browsing());
             allow_picture_in_picture(&config.preferences());
 
+            share_process_pool(&config);
             let view = WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), NSRect::ZERO, &config);
             let delegate = Delegate::new(
                 mtm,
@@ -1043,6 +1044,35 @@ pub(crate) fn round_corners(view: &WKWebView, radius: f64) {
         layer.setMasksToBounds(radius > 0.);
         // SAFETY: a constant string static exported by Core Animation.
         layer.setCornerCurve(unsafe { objc2_quartz_core::kCACornerCurveContinuous });
+    }
+}
+
+/// Gives `config` the process pool every web view shares, one that keeps a page process started
+/// ahead, as Safari's does, so a new tab does not wait for one. WebKit only offers that through its
+/// private process pool configuration; without it the view keeps WebKit's default pool.
+pub(crate) fn share_process_pool(config: &WKWebViewConfiguration) {
+    thread_local! {
+        static POOL: std::cell::OnceCell<Option<Retained<objc2::runtime::AnyObject>>> = const { std::cell::OnceCell::new() };
+    }
+    let Some(pool) = POOL.with(|pool| pool.get_or_init(prewarming_pool).clone()) else { return };
+    // SAFETY: `setProcessPool:` takes a WKProcessPool, which `pool` is.
+    let () = unsafe { msg_send![config, setProcessPool: &*pool] };
+}
+
+fn prewarming_pool() -> Option<Retained<objc2::runtime::AnyObject>> {
+    let settings = objc2::runtime::AnyClass::get(c"_WKProcessPoolConfiguration")?;
+    let pool = objc2::runtime::AnyClass::get(c"WKProcessPool")?;
+    if settings.instance_method(sel!(setPrewarmsProcessesAutomatically:)).is_none() || pool.instance_method(sel!(_initWithConfiguration:)).is_none() {
+        return None;
+    }
+    // SAFETY: both selectors were checked above; `new` returns a retained configuration, and
+    // `_initWithConfiguration:` consumes the allocated pool and returns it initialised or null.
+    unsafe {
+        let settings: Retained<objc2::runtime::AnyObject> = msg_send![settings, new];
+        let () = msg_send![&*settings, setPrewarmsProcessesAutomatically: true];
+        let allocated: *mut objc2::runtime::AnyObject = msg_send![pool, alloc];
+        let pool: *mut objc2::runtime::AnyObject = msg_send![allocated, _initWithConfiguration: &*settings];
+        Retained::from_raw(pool)
     }
 }
 

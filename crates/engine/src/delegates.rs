@@ -1623,6 +1623,7 @@ impl DownloadDelegate {
         let view = unsafe {
             let config = WKWebViewConfiguration::new(mtm);
             config.setWebsiteDataStore(store);
+            crate::webview::share_process_pool(&config);
             WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), NSRect::ZERO, &config)
         };
         let (this, kept) = (self.retain(), view.clone());

@@ -374,6 +374,7 @@ impl Profile {
             if let Some(name) = crate::webview::safari_application_name() {
                 web.setApplicationNameForUserAgent(Some(&name));
             }
+            crate::webview::share_process_pool(&web);
             config.setWebViewConfiguration(Some(&web));
             config.setDefaultWebsiteDataStore(Some(store));
             let controller = WKWebExtensionController::initWithConfiguration(WKWebExtensionController::alloc(mtm), &config);

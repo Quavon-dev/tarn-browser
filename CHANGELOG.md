@@ -98,6 +98,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
+- On macOS a new tab, such as a link from another app, shows its page about 50 ms sooner: WebKit
+  keeps one page process started ahead, as Safari does, for about 5 to 10 MB.
 - On macOS Tarn opens its window and restores your tabs about 50 ms sooner: it looks for Safari
   web extensions in the Applications folder in the background instead of before opening the window.
 - On macOS the first page after starting Tarn appears sooner: the built-in protections (local-network block, HTTPS upgrade) are prepared as Tarn starts and reused from the last run while they are unchanged, instead of being compiled again for every profile.

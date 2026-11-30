@@ -21,6 +21,20 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### A WebKit page process started ahead (2026-11-30)
+
+What it does: a new tab, for example a link from another app, does not wait for WebKit to start a
+page process: one is kept started ahead, as Safari does, for about 5 to 10 MB.
+Shared API: none; each WebKit client sets it where it creates its web views.
+Reference: `crates/engine/src/webview.rs` (`share_process_pool`), used by every macOS web view
+configuration.
+
+- [x] Windows — Chromium starts its renderers itself
+- [ ] Linux — check whether WebKitGTK can prewarm a web process for `linux/src/webview/session.rs`
+- [ ] iOS — give the configurations in `mobile/ios/src/component.rs`, `extpage.rs` and
+  `transfers.rs` the same prewarming `WKProcessPool`
+- [ ] Android — check whether Android WebView can keep a renderer started ahead
+
 ### Built-in rules prepared at start and reused across runs (2026-11-29)
 
 What it does: the first page after a start appears sooner, because the built-in rule list
