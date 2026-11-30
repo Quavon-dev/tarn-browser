@@ -116,9 +116,6 @@ fn tab_icon(ui: Ui, key: TabKey, size: f32, spin: f32) -> AnyElement {
         });
         (icon, host, asleep)
     });
-    cleanup(move || {
-        ui.on_screen.try_with(|o| o.faces.remove(&key));
-    });
     let built = Cell::new(false);
     dynamic(move || {
         let glyph = if loading.get() && !untracked(reduce_motion) {
@@ -1114,7 +1111,10 @@ fn ephemeral(bar: Bar) -> View {
     let loose = each(
         move || {
             let rows = bar.layout.with(|l| l.loose.clone());
-            ui.on_screen.with(|o| o.loose.clone_from(&rows));
+            ui.on_screen.with(|o| {
+                o.loose.clone_from(&rows);
+                o.prune();
+            });
             ui.leaving.around(&rows.into_iter().map(Ghost::bare).collect::<Vec<_>>())
         },
         |(gone, g): &(bool, Ghost<Row>)| (*gone, g.row.clone()),
@@ -1153,6 +1153,15 @@ pub(in crate::ui) struct OnScreen {
     loose: Vec<Row>,
     strip: Vec<(TabKey, bool)>,
     faces: HashMap<TabKey, Face>,
+}
+
+impl OnScreen {
+    /// Keeps the face of every tab still drawn as a loose row or a chip, and no other. A tab can
+    /// show in both while tabs on top is switched, so one of them going must not drop its face.
+    fn prune(&mut self) {
+        let (loose, strip) = (&self.loose, &self.strip);
+        self.faces.retain(|key, _| strip.iter().any(|(k, _)| k == key) || loose.iter().any(|r| matches!(r.kind, RowKind::Tab(k) if k == *key)));
+    }
 }
 
 /// The rows of `rows` whose tabs `gone` lists, with what they showed, where they stood.
@@ -1341,7 +1350,10 @@ pub(super) fn sidebar(ui: Ui) -> impl IntoElement {
         spots: stored(HashMap::new()),
     };
     cleanup(move || {
-        ui.on_screen.try_with(|o| o.loose.clear());
+        ui.on_screen.try_with(|o| {
+            o.loose.clear();
+            o.prune();
+        });
     });
     let swipe = Rc::new(Cell::new(Swipe::default()));
     // A change of a sidebar option builds the list again.
@@ -1409,11 +1421,17 @@ fn over_tabs(ui: Ui, area: View) -> View {
 pub(super) fn strip(ui: Ui) -> impl IntoElement {
     let strip = computed(move || ui.read(|s| bar::strip(&s.model)));
     cleanup(move || {
-        ui.on_screen.try_with(|o| o.strip.clear());
+        ui.on_screen.try_with(|o| {
+            o.strip.clear();
+            o.prune();
+        });
     });
     let chips = move || {
         let chips: Vec<(TabKey, bool)> = strip.with(|t| t.pinned.iter().map(|k| (*k, true)).chain(t.tabs.iter().map(|k| (*k, false))).collect());
-        ui.on_screen.with(|o| o.strip.clone_from(&chips));
+        ui.on_screen.with(|o| {
+            o.strip.clone_from(&chips);
+            o.prune();
+        });
         ui.strip_leaving.around(&chips.into_iter().map(Ghost::bare).collect::<Vec<_>>())
     };
     over_tabs(ui, view())
@@ -1482,4 +1500,26 @@ fn strip_chip(ui: Ui, (key, pinned): (TabKey, bool)) -> AnyElement {
             act(ui, |s| s.close_or_unload(key))
         }))
         .into_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tab_drawn_as_a_row_or_a_chip_keeps_its_face_when_the_other_goes() {
+        let key = |id| TabKey { private: false, id };
+        let mut on = OnScreen {
+            loose: vec![Row { kind: RowKind::Tab(key(1)), depth: 0 }],
+            strip: vec![(key(1), false), (key(2), false)],
+            faces: [1, 2, 3].into_iter().map(|id| (key(id), Face::default())).collect(),
+        };
+        on.prune();
+        assert!(on.faces.contains_key(&key(1)) && on.faces.contains_key(&key(2)));
+        assert!(!on.faces.contains_key(&key(3)), "a tab drawn nowhere keeps no face");
+        on.strip.clear();
+        on.prune();
+        assert!(on.faces.contains_key(&key(1)), "the strip going leaves the row's face");
+        assert!(!on.faces.contains_key(&key(2)));
+    }
 }
