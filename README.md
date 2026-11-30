@@ -157,6 +157,25 @@ browsers, and cookies from Firefox everywhere and from Chromium browsers on macO
 Native on every platform: GPUI draws the macOS and Windows interface, and the same Rust core runs
 the Linux, iOS and Android apps. Pages render in each platform's own engine.
 
+## Benchmarks
+
+On a MacBook Pro with an M2 Max, Tarn opens its window faster than Safari, Chrome, Brave, Arc, Dia,
+Helium, Firefox and Ardia, switches tabs fastest of those that could be measured (Tarn with Reduce
+Motion), and with WebKit uses the least CPU power with pages at rest in view and while playing
+video. Every test, including the ones Tarn does not win, and why:
+[docs/benchmarks.md](docs/benchmarks.md).
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/media/benchmarks/benchmark-launch.png" alt="Launch to window, lower is better: Tarn with WebKit 447 ms, Tarn with Chromium 449 ms, Ardia 485 ms, Helium 566 ms, Brave 577 ms, Chrome 600 ms, Safari 700 ms, Firefox 1,058 ms, Dia 1,772 ms, Arc 2,566 ms" /></td>
+    <td width="50%"><img src="docs/media/benchmarks/benchmark-tab-switch.png" alt="Tab switch, Tarn with Reduce Motion, lower is better: Tarn with Chromium 86.0 ms, Tarn with WebKit 93.3 ms, Chrome 95.5 ms, Ardia 95.9 ms, Helium 97.5 ms, Brave 97.7 ms, Firefox 110 ms, Dia 130 ms, Safari 137 ms" /></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/media/benchmarks/benchmark-idle-power.png" alt="CPU power with 11 tabs at rest in view, lower is better: Tarn with WebKit 0.8 mW, Safari 1.2 mW, Tarn with Chromium 4.0 mW, Ardia 4.0 mW, Firefox 4.2 mW, Helium 4.9 mW, Dia 15.8 mW, Brave 17.3 mW, Chrome 20.6 mW, Arc 37.8 mW" /></td>
+    <td width="50%"><img src="docs/media/benchmarks/benchmark-video-power.png" alt="CPU power playing a 720p video, lower is better: Tarn with WebKit 18.3 mW, Safari 30.0 mW, Tarn with Chromium 35.1 mW, Chrome 40.2 mW, Arc 58.6 mW, Firefox 62.1 mW, Brave 68.1 mW, Helium 74.1 mW, Dia 76.2 mW, Ardia 127 mW" /></td>
+  </tr>
+</table>
+
 ## Screenshots
 
 <table>
