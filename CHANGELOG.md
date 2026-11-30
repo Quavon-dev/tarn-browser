@@ -6,6 +6,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ## [Unreleased]
 
+## [0.1.9] - 2026-11-30
+
 ### Added
 
 - First-run setup: a new install opens a setup card in the page area, and the window around it
@@ -1205,7 +1207,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 - One address field for URLs, search, open tabs and app actions, with configurable shortcuts.
 - Split View, link peek, tab groups, pinned tabs that remember their page and sleeping tabs.
 
-[Unreleased]: https://github.com/Quavon-dev/tarn-browser/compare/v0.1.8...HEAD
+[Unreleased]: https://github.com/Quavon-dev/tarn-browser/compare/v0.1.9...HEAD
+[0.1.9]: https://github.com/Quavon-dev/tarn-browser/compare/v0.1.8...v0.1.9
 [0.1.8]: https://github.com/Quavon-dev/tarn-browser/compare/v0.1.7...v0.1.8
 [0.1.7]: https://github.com/Quavon-dev/tarn-browser/compare/v0.1.6...v0.1.7
 [0.1.6]: https://github.com/Quavon-dev/tarn-browser/compare/v0.1.5...v0.1.6
