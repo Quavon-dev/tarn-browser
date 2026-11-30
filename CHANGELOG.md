@@ -100,10 +100,11 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 - Tarn wakes the Mac far less while it waits and switches tabs faster: on macOS its window stops
   redrawing while nothing changes, and on macOS and Windows the page on screen is no longer pinged
-  for hangs while you have not typed, clicked or scrolled for 30 seconds: one tab at rest wakes the
-  Mac about once a second instead of about 135 times. On macOS and Windows a single key press no
-  longer keeps the window redrawing for a second, so on macOS a tab switch shows the page sooner and
-  costs about a quarter of the graphics power.
+  for hangs while you have not typed, clicked, dragged or scrolled for 30 seconds: one tab at rest
+  wakes the Mac about once a second instead of about 135 times. On macOS and Windows a single key
+  press no longer keeps the window redrawing for a second, so on macOS a tab switch shows the page
+  sooner and costs about a quarter of the graphics power. With Chromium on macOS, a page on screen
+  wakes the Mac about a third as often once you have not used it for two seconds.
 - Motion in more places, on every client; Reduce Motion keeps all of it instant, and what
   belongs to a private tab still goes at once.
   - Sidebar tabs on Linux and tablets: a new tab sweeps in and lands with a small spring, a

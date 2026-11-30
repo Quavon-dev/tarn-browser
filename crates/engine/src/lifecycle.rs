@@ -248,7 +248,7 @@ impl<T: Copy + Eq> Hang<T> {
     }
 
     /// As `ping`, but no new ping while the user has not used the computer for `PING_WHILE_USED`
-    /// (`input_idle` since the last input the platform counts: on macOS a key press, click or scroll,
+    /// (`input_idle` since the last input the platform counts: on macOS a key press, click, drag or scroll,
     /// on Windows any input including pointer motion); one already sent still counts.
     pub fn ping_while_used(&mut self, tab: T, now: Instant, input_idle: Duration) -> bool {
         input_idle < PING_WHILE_USED && self.ping(tab, now)

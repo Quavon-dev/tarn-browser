@@ -1174,15 +1174,16 @@ pub fn screen_insets(display: u32) -> [f64; 4] {
     ]
 }
 
-/// How long ago the user last pressed a key, clicked or scrolled, in any app; moving the pointer
-/// alone does not count.
+/// How long ago the user last pressed a key, clicked, dragged or scrolled, in any app; moving the
+/// pointer alone does not count.
 pub fn input_idle() -> std::time::Duration {
     #[link(name = "CoreGraphics", kind = "framework")]
     unsafe extern "C" {
         fn CGEventSourceSecondsSinceLastEventType(state: i32, event_type: u32) -> f64;
     }
-    // kCGEventLeftMouseDown, kCGEventRightMouseDown, kCGEventKeyDown, kCGEventScrollWheel, kCGEventOtherMouseDown.
-    const USED: [u32; 5] = [1, 3, 10, 22, 25];
+    // kCGEventLeftMouseDown, kCGEventRightMouseDown, kCGEventLeftMouseDragged, kCGEventRightMouseDragged,
+    // kCGEventKeyDown, kCGEventScrollWheel, kCGEventOtherMouseDown, kCGEventOtherMouseDragged.
+    const USED: [u32; 8] = [1, 3, 6, 7, 10, 22, 25, 27];
     let seconds = USED
         .iter()
         // SAFETY: both arguments are plain values, no pointer is passed: 0 is
