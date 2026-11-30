@@ -198,16 +198,16 @@ the Linux, iOS and Android apps. Pages render in each platform's own engine.
 
 <table>
   <tr>
-    <td width="25%"><img src="docs/media/store/ios-phone/02-browse.png" alt="Tarn on iPhone showing a Wikipedia article with the address bar at the bottom" /></td>
-    <td width="25%"><img src="docs/media/store/ios-phone/03-shield-card.png" alt="The Shield card on iPhone counting tracking parameters removed on this device" /></td>
-    <td width="25%"><img src="docs/media/store/android-phone/05-tabs.png" alt="The tab grid on Android" /></td>
-    <td width="25%"><img src="docs/media/store/android-phone/06-themes.png" alt="Tarn on Android in the Ember theme with the theme picker open" /></td>
+    <td width="25%"><img src="docs/media/store/ios-phone/02-browse.jpg" alt="Tarn on iPhone showing a Wikipedia article with the address bar at the bottom" /></td>
+    <td width="25%"><img src="docs/media/store/ios-phone/03-shield-card.jpg" alt="The Shield card on iPhone counting tracking parameters removed on this device" /></td>
+    <td width="25%"><img src="docs/media/store/android-phone/05-tabs.jpg" alt="The tab grid on Android" /></td>
+    <td width="25%"><img src="docs/media/store/android-phone/06-themes.jpg" alt="Tarn on Android in the Ember theme with the theme picker open" /></td>
   </tr>
 </table>
 <table>
   <tr>
-    <td width="50%"><img src="docs/media/store/ios-tablet/01-split.png" alt="Split View on iPad with the WebKit blog and a Wikipedia article side by side" /></td>
-    <td width="50%"><img src="docs/media/store/android-tablet/01-split.png" alt="Split View on an Android tablet with the WebKit blog and a Wikipedia article side by side" /></td>
+    <td width="50%"><img src="docs/media/store/ios-tablet/01-split.jpg" alt="Split View on iPad with the WebKit blog and a Wikipedia article side by side" /></td>
+    <td width="50%"><img src="docs/media/store/android-tablet/01-split.jpg" alt="Split View on an Android tablet with the WebKit blog and a Wikipedia article side by side" /></td>
   </tr>
 </table>
 
