@@ -43,39 +43,76 @@ fn title(screen: Screen) -> &'static str {
     }
 }
 
-pub fn panel(ui: Ui) -> impl IntoElement {
-    dynamic(move || {
+/// The screen the panels show, outside the Mac layout's own windows and pop-ups.
+fn shown_screen(ui: Ui) -> Memo<Option<Screen>> {
+    computed(move || {
         let screen = ui.screen.get();
-        if ui.mac.get() && super::mac::owns(screen) {
-            return None;
-        }
-        let body = match screen {
-            Screen::Browse | Screen::Share => return None,
-            Screen::Find => return Some(find(ui).into_element()),
-            Screen::Setup => return Some(super::onboarding::page(ui).into_element()),
-            Screen::Tabs => tabs(ui).into_element(),
-            Screen::Menu => menu(ui).into_element(),
-            Screen::Shield => site_shield(ui).into_element(),
-            Screen::Settings => settings(ui).into_element(),
-            Screen::History => history(ui).into_element(),
-            Screen::Downloads => downloads(ui).into_element(),
-            Screen::Spaces => spaces(ui).into_element(),
-            Screen::Reader => sheets::reader(ui).into_element(),
-            Screen::FindTabs => sheets::find_tabs(ui).into_element(),
-            Screen::Qr => sheets::qr(ui).into_element(),
-            Screen::Snippets => sheets::insert_snippet(ui).into_element(),
-            Screen::Assistant => tarn_nsh_shared::assistant::body(super::assistant::Host(ui), ui.chat),
-            Screen::ReadingList => sheets::reading_list(ui).into_element(),
-            Screen::Move(key) => sheets::move_tab(ui, key).into_element(),
-            Screen::SpaceNew => sheets::space_card(ui, None).into_element(),
-            Screen::SpaceEdit(ix) => sheets::space_card(ui, Some(ix)).into_element(),
-            Screen::Licences => sheets::licences(ui).into_element(),
-            Screen::Licence(ix) => sheets::licence(ix).into_element(),
-            Screen::Extensions => super::extensions::pane(ui),
-            Screen::ExtensionPopup => return Some(super::extensions::popup(ui).into_element()),
-        };
-        Some(sheet(ui, screen, body).into_element())
+        (!(ui.mac.get() && super::mac::owns(screen))).then_some(screen)
     })
+}
+
+/// Find in page, setup and an extension's pop-up, which are not sheets.
+pub fn panel(ui: Ui) -> impl IntoElement {
+    let screen = shown_screen(ui);
+    dynamic(move || match screen.get()? {
+        Screen::Find => Some(find(ui).into_element()),
+        Screen::Setup => Some(super::onboarding::page(ui).into_element()),
+        Screen::ExtensionPopup => Some(super::extensions::popup(ui).into_element()),
+        _ => None,
+    })
+}
+
+fn sheet_body(ui: Ui, screen: Screen) -> Option<AnyElement> {
+    Some(match screen {
+        Screen::Tabs => tabs(ui).into_element(),
+        Screen::Menu => menu(ui).into_element(),
+        Screen::Shield => site_shield(ui).into_element(),
+        Screen::Settings => settings(ui).into_element(),
+        Screen::History => history(ui).into_element(),
+        Screen::Downloads => downloads(ui).into_element(),
+        Screen::Spaces => spaces(ui).into_element(),
+        Screen::Reader => sheets::reader(ui).into_element(),
+        Screen::FindTabs => sheets::find_tabs(ui).into_element(),
+        Screen::Qr => sheets::qr(ui).into_element(),
+        Screen::Snippets => sheets::insert_snippet(ui).into_element(),
+        Screen::Assistant => tarn_nsh_shared::assistant::body(super::assistant::Host(ui), ui.chat),
+        Screen::ReadingList => sheets::reading_list(ui).into_element(),
+        Screen::Move(key) => sheets::move_tab(ui, key).into_element(),
+        Screen::SpaceNew => sheets::space_card(ui, None).into_element(),
+        Screen::SpaceEdit(ix) => sheets::space_card(ui, Some(ix)).into_element(),
+        Screen::Licences => sheets::licences(ui).into_element(),
+        Screen::Licence(ix) => sheets::licence(ix).into_element(),
+        Screen::Extensions => super::extensions::pane(ui),
+        Screen::Browse | Screen::Share | Screen::Find | Screen::Setup | Screen::ExtensionPopup => return None,
+    })
+}
+
+fn has_sheet(screen: Screen) -> bool {
+    !matches!(screen, Screen::Browse | Screen::Share | Screen::Find | Screen::Setup | Screen::ExtensionPopup)
+}
+
+/// The sheet on screen: it pops in, the next sheet pops in in its place, and the last fades out
+/// over the page once closed, which lays out at once beneath it. In a private space it goes at once.
+pub fn sheets(ui: Ui) -> impl IntoElement {
+    let screen = shown_screen(ui);
+    let sheet_screen = computed(move || screen.get().filter(|s| has_sheet(*s)));
+    tarn_nsh_shared::motion::presence(
+        move || sheet_screen.get(),
+        move |_| ui.read(|s| s.model.private()),
+        move |shown| {
+            let leaving = move || sheet_screen.get().is_none();
+            // Fading out it takes no taps, so nothing in it acts once the screen is the page again.
+            view()
+                .flex_1()
+                .flex_col()
+                .style_when(leaving, |s| s.absolute().inset_0())
+                .pointer_events(move || if leaving() { PointerEvents::None } else { PointerEvents::Auto })
+                .child(dynamic(move || {
+                    let screen = shown.get();
+                    sheet_body(ui, screen).map(|body| sheet(ui, screen, body).into_element())
+                }))
+        },
+    )
 }
 
 pub(super) fn parent(screen: Screen) -> Option<Screen> {

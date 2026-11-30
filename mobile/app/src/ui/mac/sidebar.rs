@@ -14,7 +14,7 @@ use nsh_core::prelude::*;
 use store::{Id, TabKind};
 use tarn_nsh_shared::controls::{site_tile, tip};
 use tarn_nsh_shared::icons as glyphs;
-use tarn_nsh_shared::motion::{SWEEP, popping, spinner, spring_in};
+use tarn_nsh_shared::motion::{self, SWEEP, popping, spinner, spring_in};
 use tarn_nsh_shared::panes::Pane;
 use tarn_nsh_shared::popover::{self as pop, Anchor};
 use tarn_nsh_shared::sidebar::{
@@ -24,8 +24,6 @@ use tarn_nsh_shared::sidebar::{
 
 use super::super::{AppShell, Screen, Ui, bars, panels};
 use crate::theme::{Paint, TEXT, TEXT_SMALL, Theme, themed};
-
-const TILE_RISE: f32 = 8.;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Target {
@@ -108,10 +106,18 @@ fn asleep(s: &AppShell, key: TabKey) -> bool {
 fn tab_icon(ui: Ui, key: TabKey, size: f32, spin: f32) -> AnyElement {
     let loading = computed(move || ui.read(|s| s.pages.get(&key).is_some_and(|p| p.loading)));
     let state = computed(move || {
-        ui.read(|s| {
+        let (icon, host, asleep) = ui.read(|s| {
             let url = s.tab_url(key);
             (s.site_icon(&url), host(&url), asleep(s, key))
-        })
+        });
+        ui.on_screen.with(|o| {
+            let face = o.faces.entry(key).or_default();
+            (face.icon, face.host) = (icon.clone(), host.clone());
+        });
+        (icon, host, asleep)
+    });
+    cleanup(move || {
+        ui.on_screen.try_with(|o| o.faces.remove(&key));
     });
     let built = Cell::new(false);
     dynamic(move || {
@@ -539,7 +545,7 @@ fn tab_row(bar: Bar, key: TabKey, depth: usize) -> View {
     let closable = move || ui.read(|s| s.model.tab(key).is_some_and(|t| t.kind == TabKind::Ephemeral));
     let under = move || hovered.get() || bar.slid.get() == Some(key);
     let shown = move || closable() && (under() || active());
-    let title = move || SharedString::from(ui.read(|s| s.tab_title(key)));
+    let title = move || noted_title(ui, key);
     let split = move || ui.read(|s| (s.splits.contains(key) && s.model.active != Some(key)).then(|| s.shown_split().is_some_and(|p| p.panes().contains(&key))));
     let close = view()
         .flex_none()
@@ -556,6 +562,7 @@ fn tab_row(bar: Bar, key: TabKey, depth: usize) -> View {
             tarn_nsh_shared::motion::animate_next(tarn_nsh_shared::motion::POP);
             act(ui, |s| s.close_or_unload(key))
         }));
+    let sweep = if ui.arrived.take(key.id) { spring_in(MotionChannel::TranslateX, -SWEEP) } else { motion() };
     let row = pressable_view()
         .test_id("tab")
         .label(title)
@@ -574,25 +581,13 @@ fn tab_row(bar: Bar, key: TabKey, depth: usize) -> View {
         .gap(px(CLOSE_GAP))
         .rounded(px(Theme::radius_row()))
         .bg(move || if under() && !active() { Theme::hover() } else { Theme::clear() })
-        .active(|s| s.bg(Theme::pressed()))
+        .group()
         .border_1()
         .border_color(Theme::clear)
-        .bind_motion(&if arrived(ui, key) { spring_in(MotionChannel::TranslateX, -SWEEP) } else { motion() })
-        .child(
-            view()
-                .absolute()
-                .inset_0()
-                .rounded(px(Theme::radius_row()))
-                .bg(Theme::selected)
-                .border_1()
-                .border_color(Theme::surface_edge)
-                .opacity(move || f32::from(u8::from(active())))
-                .scale_x(move || if active() { 1. } else { 0.9_f32 })
-                .scale_y(move || if active() { 1. } else { 0.25_f32 })
-                .transition()
-                .duration(|| tarn_nsh_shared::motion::transition_ms(browser_core::motion::SLIDE_TO))
-                .ease_out(),
-        )
+        .bind_motion(&sweep)
+        .child(motion::highlight(active, Theme::selected, Theme::surface_edge, Theme::radius_row()))
+        // Over the highlight, so a press shows on the selected tab too.
+        .child(view().absolute().inset_0().rounded(px(Theme::radius_row())).group_active(|s| s.bg(Theme::pressed())))
         .child(dynamic(move || {
             split().map(|on| {
                 view().absolute().left(px(0.)).top(px(9.)).bottom(px(9.)).w(px(3.)).rounded_full().bg(if on { Theme::accent() } else { Theme::faint() })
@@ -639,8 +634,11 @@ fn tab_row(bar: Bar, key: TabKey, depth: usize) -> View {
         })
 }
 
-fn arrived(ui: Ui, key: TabKey) -> bool {
-    ui.arrived.with_untracked(|a| a.contains(&key.id))
+/// `key`'s title, noted for the ghost its row leaves when the tab closes.
+fn noted_title(ui: Ui, key: TabKey) -> SharedString {
+    let title = ui.read(|s| s.tab_title(key));
+    ui.on_screen.with(|o| o.faces.entry(key).or_default().title.clone_from(&title));
+    SharedString::from(title)
 }
 
 fn renamable(ui: Ui, key: TabKey) -> bool {
@@ -903,7 +901,7 @@ fn tiles(bar: Bar) -> View {
                     (false, (true, false)) => Theme::faint(),
                     (false, (false, false)) => Theme::hairline(),
                 })
-                .bind_motion(&if arrived(ui, key) { spring_in(MotionChannel::TranslateY, TILE_RISE) } else { motion() })
+                .bind_motion(&if ui.arrived.take(key.id) { spring_in(MotionChannel::TranslateY, motion::TILE_RISE) } else { motion() })
                 .child(tab_icon(ui, key, glyph, 18.));
             draggable(bar, key, with_menu(bar, Target::Tab(key), crate::ui::split::swipe_to_page(ui, key, || false, tile)))
         },
@@ -1113,8 +1111,93 @@ fn ephemeral(bar: Bar) -> View {
     let area = view().flex_col().gap(move || px(Theme::row_gap())).min_h(px(120.)).pb(move || px(Theme::tab_row() * 2.)).child(new_tab_row(bar));
     let groups =
         each(move || ui.read(|s| s.model.groups.iter().map(|g| g.id).collect::<Vec<_>>()), |id: &Id| *id, move |id, _| group_card(bar, id.get_untracked()));
-    let loose = rows(bar, move || bar.layout.with(|l| l.loose.clone()));
+    let loose = each(
+        move || {
+            let rows = bar.layout.with(|l| l.loose.clone());
+            ui.on_screen.with(|o| o.loose.clone_from(&rows));
+            ui.leaving.around(&rows.into_iter().map(Ghost::bare).collect::<Vec<_>>())
+        },
+        |(gone, g): &(bool, Ghost<Row>)| (*gone, g.row.clone()),
+        move |item, _| match item.get_untracked() {
+            (true, ghost) => leaving_row(&ghost.face, ghost.row.depth, MotionChannel::TranslateX, -SWEEP * 1.5),
+            (false, g) => row(bar, &g.row).into_element(),
+        },
+    );
     spot(bar, Spot::Loose, area.child(loose).child(groups))
+}
+
+/// What a tab's row shows, noted while it is on screen for the ghost it leaves when the tab closes.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(in crate::ui) struct Face {
+    title: String,
+    icon: Option<String>,
+    host: String,
+}
+
+/// A row of the sidebar's loose tabs or of the strip, and what its tab showed.
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::ui) struct Ghost<R> {
+    row: R,
+    face: Face,
+}
+
+impl<R> Ghost<R> {
+    fn bare(row: R) -> Self {
+        Self { row, face: Face::default() }
+    }
+}
+
+/// The tab rows of the Mac layout as last drawn: the loose rows, the strip's chips and their faces.
+#[derive(Default)]
+pub(in crate::ui) struct OnScreen {
+    loose: Vec<Row>,
+    strip: Vec<(TabKey, bool)>,
+    faces: HashMap<TabKey, Face>,
+}
+
+/// The rows of `rows` whose tabs `gone` lists, with what they showed, where they stood.
+fn left<R: Clone>(rows: &[R], tab: impl Fn(&R) -> Option<TabKey>, gone: &[Id], faces: &HashMap<TabKey, Face>) -> Vec<(usize, Ghost<R>)> {
+    motion::leaving(rows, gone, |r| tab(r).map(|k| k.id))
+        .into_iter()
+        .filter_map(|(ix, row)| Some((ix, Ghost { face: faces.get(&tab(&row)?)?.clone(), row })))
+        .collect()
+}
+
+/// Keeps the rows of tabs that just closed on screen while they sweep off, whatever closed them; the
+/// model let them go already. Under the pointer the rows close up at once instead, so the next
+/// close button comes to where the last one was; a space switch (`None`) drops them, and a private
+/// space keeps none, so nothing of a private tab stays on screen once it is gone.
+pub(in crate::ui) fn note_leaving(ui: Ui, gone: Option<Vec<Id>>, private: bool) {
+    let Some(gone) = gone else {
+        ui.leaving.clear();
+        ui.strip_leaving.clear();
+        return;
+    };
+    if gone.is_empty() || private || ui.over_tabs.get() || motion::reduced() {
+        return;
+    }
+    let tab = |r: &Row| match r.kind {
+        RowKind::Tab(key) => Some(key),
+        _ => None,
+    };
+    let (rows, strip) = ui.on_screen.with(|o| (left(&o.loose, tab, &gone, &o.faces), left(&o.strip, |(k, _)| Some(*k), &gone, &o.faces)));
+    ui.leaving.keep(rows);
+    ui.strip_leaving.keep(strip);
+}
+
+/// A closed tab's row sweeping off where it stood.
+fn leaving_row(face: &Face, depth: usize, channel: MotionChannel, distance: f32) -> AnyElement {
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(CLOSE_GAP))
+        .h(move || px(Theme::tab_row()))
+        .pl(px(ROW_INSET + depth as f32 * INDENT))
+        .pointer_events(PointerEvents::None)
+        .bind_motion(&motion::sweep_out(channel, distance))
+        .child(view().w(px(GLYPH)).h(px(GLYPH)).flex_none().items_center().justify_center().child(site_tile(face.icon.clone(), &face.host, GLYPH)))
+        .child(text(face.title.clone()).text_size(px(TEXT)).text_color(Theme::muted).flex_1().truncate())
+        .into_element()
 }
 
 fn space_tint(color: &str, private: bool) -> Option<Rgba> {
@@ -1257,6 +1340,9 @@ pub(super) fn sidebar(ui: Ui) -> impl IntoElement {
         slid: signal(None),
         spots: stored(HashMap::new()),
     };
+    cleanup(move || {
+        ui.on_screen.try_with(|o| o.loose.clear());
+    });
     let swipe = Rc::new(Cell::new(Swipe::default()));
     // A change of a sidebar option builds the list again.
     let list = dynamic(move || {
@@ -1287,7 +1373,7 @@ pub(super) fn sidebar(ui: Ui) -> impl IntoElement {
         .child(background(ui))
         .child(view().h(px(TILE_GAP)).flex_none())
         .child(
-            view()
+            over_tabs(ui, view())
                 .flex_1()
                 .min_h(px(0.))
                 .on_wheel(move |e: &WheelEvent| {
@@ -1310,11 +1396,27 @@ pub(super) fn sidebar(ui: Ui) -> impl IntoElement {
         .child(footer(bar))
 }
 
-/// Tabs on top: the pinned tabs as icons, then the others, in a strip under the toolbar.
+/// Notes while a pointer is over the tab list, where a close closes the rows up at once.
+fn over_tabs(ui: Ui, area: View) -> View {
+    cleanup(move || {
+        ui.over_tabs.try_with(|o| *o = false);
+    });
+    area.on_mouse_enter(move |_: &MouseEvent| ui.over_tabs.with(|o| *o = true)).on_mouse_leave(move |_: &MouseEvent| ui.over_tabs.with(|o| *o = false))
+}
+
+/// Tabs on top: the pinned tabs as icons, then the others, in a strip under the toolbar. A new
+/// tab rises in, a closed one leaves its ghost to sweep off, and the selected chip's fill eases.
 pub(super) fn strip(ui: Ui) -> impl IntoElement {
     let strip = computed(move || ui.read(|s| bar::strip(&s.model)));
-    let chips = move || strip.with(|t| t.pinned.iter().map(|k| (*k, true)).chain(t.tabs.iter().map(|k| (*k, false))).collect::<Vec<_>>());
-    view()
+    cleanup(move || {
+        ui.on_screen.try_with(|o| o.strip.clear());
+    });
+    let chips = move || {
+        let chips: Vec<(TabKey, bool)> = strip.with(|t| t.pinned.iter().map(|k| (*k, true)).chain(t.tabs.iter().map(|k| (*k, false))).collect());
+        ui.on_screen.with(|o| o.strip.clone_from(&chips));
+        ui.strip_leaving.around(&chips.into_iter().map(Ghost::bare).collect::<Vec<_>>())
+    };
+    over_tabs(ui, view())
         .flex_row()
         .items_center()
         .gap(px(4.))
@@ -1322,7 +1424,17 @@ pub(super) fn strip(ui: Ui) -> impl IntoElement {
         .pb(px(MARGIN))
         .accessible(true)
         .label("Tabs")
-        .child(each(chips, |(k, _)| *k, move |item, _| strip_chip(ui, item.get_untracked())))
+        .child(each(
+            chips,
+            |(gone, g): &(bool, Ghost<(TabKey, bool)>)| (*gone, g.row.0),
+            move |item, _| match item.get_untracked() {
+                (true, ghost) => view()
+                    .style_when(move || !ghost.row.1, |s| s.flex_1().min_w(px(0.)).max_w(px(200.)))
+                    .child(leaving_row(&ghost.face, 0, MotionChannel::TranslateY, motion::TILE_RISE))
+                    .into_element(),
+                (false, g) => strip_chip(ui, g.row),
+            },
+        ))
         .child(glyph_button(glyphs::PLUS, "New Tab", Placement::Bottom, move || {
             tarn_nsh_shared::motion::animate_next(tarn_nsh_shared::motion::POP);
             bars::open_new_tab(ui)
@@ -1331,7 +1443,8 @@ pub(super) fn strip(ui: Ui) -> impl IntoElement {
 
 fn strip_chip(ui: Ui, (key, pinned): (TabKey, bool)) -> AnyElement {
     let active = move || ui.read(|s| s.model.active == Some(key));
-    let title = move || SharedString::from(ui.read(|s| s.tab_title(key)));
+    let title = move || noted_title(ui, key);
+    let rise = if ui.arrived.take(key.id) { spring_in(MotionChannel::TranslateY, motion::TILE_RISE) } else { motion() };
     let chip = pressable_view()
         .test_id("strip-tab")
         .label(title)
@@ -1345,6 +1458,8 @@ fn strip_chip(ui: Ui, (key, pinned): (TabKey, bool)) -> AnyElement {
         .active(|s| s.bg(Theme::pressed()))
         .border_1()
         .border_color(move || if active() { Theme::surface_edge() } else { Theme::clear() })
+        .smooth()
+        .bind_motion(&rise)
         .child(view().w(px(GLYPH)).h(px(GLYPH)).flex_none().items_center().justify_center().child(tab_icon(ui, key, GLYPH, 14.)));
     if pinned {
         return chip.w(move || px(Theme::tab_row() + 6.)).justify_center().into_element();

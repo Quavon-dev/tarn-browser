@@ -98,17 +98,9 @@ pub fn while_active(period: Duration, running: impl Fn() -> bool + 'static, tick
     });
 }
 
-pub const POP: Duration = Duration::from_millis(160);
-pub const FADE: Duration = Duration::from_millis(130);
-pub const EXIT: Duration = Duration::from_millis(110);
-pub const SLIDE: Duration = Duration::from_millis(280);
-pub const TAB_IN: Duration = Duration::from_millis(340);
-pub const SWEEP: f32 = 14.;
-pub const STAGGER: Duration = Duration::from_millis(22);
+pub use browser_core::motion::{EXIT, FADE, GROW, POP, RELOAD_SPIN, SLIDE, SPIN_TURN, STAGGER, SWEEP, TAB_IN, TAB_OUT, TILE_RISE};
 pub const RISE: f32 = 5.;
 pub const SCRIM: f32 = 0.45;
-pub const SPIN_TURN: Duration = Duration::from_millis(900);
-pub const RELOAD_SPIN: Duration = Duration::from_millis(600);
 pub const SPRING_DAMPING: f32 = 1.;
 pub const SHAKE: Duration = browser_core::palette::SHAKE;
 
@@ -226,6 +218,456 @@ pub fn arrived<P: PartialEq, T: PartialEq + Copy>(before: (P, &[T]), now: (P, &[
     now.1.iter().filter(|t| !before.1.contains(t)).copied().collect()
 }
 
+/// The ids that changes brought to the place on screen (`arrived`), each to come in moving once:
+/// when its row is first built. They add up, so a page event landing before the rows are built
+/// keeps them, and what no row took by the next frame is dropped, so a later rebuild (a theme, a
+/// layout) plays nothing again.
+#[derive(Clone, Copy)]
+pub struct Arrivals<T: 'static> {
+    pending: Stored<Vec<T>>,
+    owner: Owner,
+}
+
+impl<T: 'static> Default for Arrivals<T> {
+    fn default() -> Self {
+        Self { pending: stored(Vec::new()), owner: Owner::current() }
+    }
+}
+
+impl<T: PartialEq + Copy + 'static> Arrivals<T> {
+    pub fn note<P: PartialEq>(&self, before: (P, &[T]), now: (P, &[T])) {
+        if self.pending.with(|p| pend(p, before, now)) {
+            let pending = self.pending;
+            self.owner.run(|| {
+                drop(request_animation_frame(move |_| {
+                    pending.try_with(Vec::clear);
+                }))
+            });
+        }
+    }
+
+    /// Whether `id`'s row comes in moving, which is true once.
+    pub fn take(&self, id: T) -> bool {
+        self.pending.with(|p| take(p, id))
+    }
+}
+
+fn pend<P: PartialEq, T: PartialEq + Copy>(pending: &mut Vec<T>, before: (P, &[T]), now: (P, &[T])) -> bool {
+    pending.retain(|t| now.1.contains(t));
+    let came = arrived(before, now);
+    pending.extend(&came);
+    !came.is_empty()
+}
+
+fn take<T: PartialEq>(pending: &mut Vec<T>, id: T) -> bool {
+    let at = pending.iter().position(|t| *t == id);
+    at.map(|ix| pending.swap_remove(ix)).is_some()
+}
+
+/// Each row of `before` whose id `gone` lists, with the place it stood: a closed row kept on
+/// screen while it sweeps off, after the model already let it go.
+pub fn leaving<T: Clone, K: PartialEq>(before: &[T], gone: &[K], id: impl Fn(&T) -> Option<K>) -> Vec<(usize, T)> {
+    before.iter().enumerate().filter(|(_, row)| id(row).is_some_and(|k| gone.contains(&k))).map(|(ix, row)| (ix, row.clone())).collect()
+}
+
+/// `rows` with the `leaving` rows back at the places they stood, marked `true`.
+pub fn with_leaving<T: Clone>(rows: &[T], leaving: &[(usize, T)]) -> Vec<(bool, T)> {
+    let mut out: Vec<(bool, T)> = rows.iter().map(|row| (false, row.clone())).collect();
+    let mut leaving: Vec<&(usize, T)> = leaving.iter().collect();
+    leaving.sort_by_key(|(ix, _)| *ix);
+    for (ix, row) in leaving {
+        out.insert((*ix).min(out.len()), (true, row.clone()));
+    }
+    out
+}
+
+/// A leaving row sweeping `distance` along `channel` as it fades, over `TAB_OUT`.
+pub fn sweep_out(channel: MotionChannel, distance: f32) -> Motion {
+    entering(MotionSpec::new(KeyframeTiming::new(ms(TAB_OUT)).easing(Easing::EaseIn)).values(channel, [0., distance]).values(MotionChannel::Opacity, [1., 0.]))
+}
+
+/// Closed tabs' rows kept on screen where they stood while they sweep off (`sweep_out`), after the
+/// model already let the tabs go.
+pub struct Ghosts<T: 'static> {
+    rows: Signal<Vec<(usize, T)>>,
+    owner: Owner,
+}
+
+impl<T> Clone for Ghosts<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for Ghosts<T> {}
+
+impl<T: Clone + PartialEq + 'static> Default for Ghosts<T> {
+    fn default() -> Self {
+        Self { rows: signal(Vec::new()), owner: Owner::current() }
+    }
+}
+
+impl<T: Clone + PartialEq + 'static> Ghosts<T> {
+    /// `rows` with the ghosts back at their places, marked `true`.
+    pub fn around(&self, rows: &[T]) -> Vec<(bool, T)> {
+        self.rows.with(|ghosts| with_leaving(rows, ghosts))
+    }
+
+    pub fn clear(&self) {
+        if self.rows.with_untracked(|r| !r.is_empty()) {
+            self.rows.set(Vec::new());
+        }
+    }
+
+    /// Keeps `left` on screen for `TAB_OUT`, then closes its gap over `EXIT`.
+    pub fn keep(&self, left: Vec<(usize, T)>) {
+        if left.is_empty() {
+            return;
+        }
+        // The ghost takes its tab's place, so nothing in this commit moves or pops in.
+        animate_layout(LayoutAnimation { create: None, update: None, delete: None });
+        self.rows.update(|r| r.extend(left.iter().cloned()));
+        let rows = self.rows;
+        self.owner.run(|| {
+            drop(set_timeout(TAB_OUT, move || {
+                animate_next(EXIT);
+                rows.update(|r| r.retain(|g| !left.contains(g)));
+            }))
+        });
+    }
+}
+
+/// One opening of a list: the rows built as it opens, until the next frame, rise in one after
+/// another, each once; a row built again (a keystroke, suggestions arriving) shows at once.
+#[derive(Clone, Copy)]
+pub struct Opening {
+    state: Stored<(bool, Vec<usize>)>,
+    owner: Owner,
+}
+
+impl Default for Opening {
+    fn default() -> Self {
+        Self { state: stored((false, Vec::new())), owner: Owner::current() }
+    }
+}
+
+impl Opening {
+    /// The list opens now.
+    pub fn open(&self) {
+        self.state.with(|s| *s = (true, Vec::new()));
+        let state = self.state;
+        self.owner.run(|| {
+            drop(request_animation_frame(move |_| {
+                state.try_with(|s| s.0 = false);
+            }))
+        });
+    }
+
+    /// The motion of row `ix`, built now.
+    pub fn row(&self, ix: usize) -> Motion {
+        if self.state.with(|s| rises(s, ix)) { stagger_in(ix) } else { motion() }
+    }
+}
+
+fn rises((open, risen): &mut (bool, Vec<usize>), ix: usize) -> bool {
+    let first = *open && !risen.contains(&ix);
+    if first {
+        risen.push(ix);
+    }
+    first
+}
+
+/// A value from 0 to 1 that eases to a new end frame by frame, with the page laid out by the
+/// caller only where it reads it. A new end mid-way turns back from where it stands, in the share
+/// of the time the distance left needs; Reduce Motion sets it at once.
+#[derive(Clone, Copy)]
+pub struct Tween {
+    value: Signal<f32>,
+    run: Stored<(u64, bool)>,
+    owner: Owner,
+}
+
+impl Tween {
+    pub fn new(at: f32) -> Self {
+        Self { value: signal(at), run: stored((0, false)), owner: Owner::current() }
+    }
+
+    pub fn get(&self) -> f32 {
+        self.value.get()
+    }
+
+    pub fn get_untracked(&self) -> f32 {
+        self.value.get_untracked()
+    }
+
+    /// Whether it is on its way to an end.
+    pub fn moving(&self) -> bool {
+        self.run.with(|r| r.1)
+    }
+
+    pub fn to(&self, end: f32, duration: Duration) {
+        let from = self.get_untracked();
+        self.from_to(from, end, duration.mul_f32((end - from).abs().min(1.)));
+    }
+
+    pub fn from_to(&self, from: f32, end: f32, duration: Duration) {
+        let id = self.run.with(|r| {
+            r.0 += 1;
+            r.0
+        });
+        if reduced() || duration.is_zero() {
+            self.run.with(|r| r.1 = false);
+            return self.value.set(end);
+        }
+        self.run.with(|r| r.1 = true);
+        self.value.set(from);
+        let leg = Leg { from, to: end, start: Instant::now(), duration };
+        self.owner.run(|| self.step(leg, id));
+    }
+
+    fn step(self, leg: Leg, id: u64) {
+        drop(request_animation_frame(move |now| {
+            if self.run.try_with(|r| r.0) != Some(id) {
+                return;
+            }
+            let (at, done) = leg.at(now);
+            if done {
+                self.run.with(|r| r.1 = false);
+            }
+            self.value.set(at);
+            if !done {
+                self.step(leg, id);
+            }
+        }));
+    }
+}
+
+/// The sidebar's slide: how far it is shown, and the width the page area keeps while it moves, so
+/// the page is laid out once (`browser_core::layout::sliding_width`) and takes its new width when
+/// the slide ends. A toggle mid-way turns back from where the sidebar stands.
+#[derive(Clone, Copy)]
+pub struct Slide {
+    at: Tween,
+    held: Signal<Option<f32>>,
+}
+
+impl Slide {
+    pub fn new(shown: bool) -> Self {
+        let slide = Self { at: Tween::new(f32::from(u8::from(shown))), held: signal(None) };
+        effect(move || {
+            let at = slide.at.get();
+            if (at == 0. || at == 1.) && !slide.at.moving() && slide.held.get_untracked().is_some() {
+                slide.held.set(None);
+            }
+        });
+        slide
+    }
+
+    /// How far the sidebar is shown, from 0 to 1.
+    pub fn shown(&self) -> f32 {
+        self.at.get()
+    }
+
+    pub fn held(&self) -> Option<f32> {
+        self.held.get()
+    }
+
+    /// Slides to `shown`; `width` is the page area's width now, `full` what the sidebar takes of it.
+    pub fn to(&self, shown: bool, width: f32, full: f32) {
+        let (at, end) = (self.at.get_untracked(), f32::from(u8::from(shown)));
+        if !self.at.moving() && at != end && !reduced() {
+            self.held.set(Some(browser_core::layout::sliding_width(width, at, full, true)));
+        }
+        self.at.to(end, SLIDE);
+    }
+
+    /// Puts the sidebar at `shown` at once.
+    pub fn set(&self, shown: bool) {
+        if self.held.get_untracked().is_some() {
+            self.held.set(None);
+        }
+        let end = f32::from(u8::from(shown));
+        self.at.from_to(end, end, Duration::ZERO);
+    }
+}
+
+pub type Shares<K> = Vec<(K, browser_core::split::Share)>;
+
+/// The panes on screen moving from where they were drawn to their places, frame by frame
+/// (`browser_core::split::tween`): a pane new to the screen grows out of its outer edge with its
+/// page held back. The drawn layout is worked out once per frame.
+#[derive(Clone, Copy)]
+pub struct PaneMotion<K: 'static> {
+    moves: Signal<Option<(Shares<K>, Shares<K>)>>,
+    t: Tween,
+    drawn: Memo<Option<Shares<K>>>,
+}
+
+impl<K: PartialEq + Copy + 'static> Default for PaneMotion<K> {
+    fn default() -> Self {
+        let (moves, t) = (signal(None::<(Shares<K>, Shares<K>)>), Tween::new(1.));
+        let drawn = computed(move || {
+            let t = t.get();
+            (t < 1.).then(|| moves.with(|m| m.as_ref().map(|(from, to)| browser_core::split::tween(from, to, t)))).flatten()
+        });
+        Self { moves, t, drawn }
+    }
+}
+
+impl<K: PartialEq + Copy + 'static> PaneMotion<K> {
+    /// Moves the panes to `to` from where they are drawn, or from `from` when they rest.
+    pub fn start(&self, from: Shares<K>, to: Shares<K>) {
+        let from = self.drawn.get_untracked().unwrap_or(from);
+        self.moves.set(Some((from, to)));
+        self.t.from_to(0., 1., SLIDE);
+    }
+
+    /// Where `key`'s pane is drawn while the panes move.
+    pub fn share(&self, key: K) -> Option<browser_core::split::Share> {
+        self.drawn.with(|d| d.as_ref()?.iter().find(|(k, _)| *k == key).map(|(_, share)| *share))
+    }
+
+    /// How far `key`'s page shows.
+    pub fn alpha(&self, key: K) -> f32 {
+        let t = self.t.get();
+        let new = t < 1. && self.moves.with(|m| m.as_ref().is_some_and(|(from, _)| !from.iter().any(|(k, _)| *k == key)));
+        if new { held_back(t) } else { 1. }
+    }
+}
+
+/// How far the page of a pane new to the screen shows at progress `t` of its move: held back until
+/// the pane is nearly its full size, so the page does not reflow in sight through every width.
+pub fn held_back(t: f32) -> f32 {
+    const LATE: f32 = 0.6;
+    ((t - LATE) / (1. - LATE)).clamp(0., 1.)
+}
+
+#[derive(Clone, Copy)]
+struct Leg {
+    from: f32,
+    to: f32,
+    start: Instant,
+    duration: Duration,
+}
+
+impl Leg {
+    fn at(&self, now: Instant) -> (f32, bool) {
+        let t = now.saturating_duration_since(self.start).as_secs_f32() / self.duration.as_secs_f32();
+        if t >= 1. {
+            return (self.to, true);
+        }
+        (browser_core::layout::slide_at(self.from, self.to, browser_core::motion::spring(t)), false)
+    }
+}
+
+/// What `value` holds while it is `Some`, built by `content` once each time it comes: it fades
+/// in, and when `value` turns `None` it fades out, still showing what it last held, before it
+/// goes. What `instant` names (a private space's) and anything under Reduce Motion comes and
+/// goes at once, so nothing of it stays on screen after it is gone.
+pub fn presence<T, V>(
+    value: impl Fn() -> Option<T> + 'static,
+    instant: impl Fn(&T) -> bool + 'static,
+    content: impl Fn(ReadSignal<T>) -> V + 'static,
+) -> AnyElement
+where
+    T: Clone + PartialEq + 'static,
+    V: Element + IntoElements + 'static,
+{
+    presence_with(value, instant, move |current, fade| content(current).bind_motion(&fade))
+}
+
+/// `presence` that hands `content` its fade to bind where it shows, for content drawn elsewhere
+/// than where it is built (an overlay).
+pub fn presence_with<T, V>(
+    value: impl Fn() -> Option<T> + 'static,
+    instant: impl Fn(&T) -> bool + 'static,
+    content: impl Fn(ReadSignal<T>, Motion) -> V + 'static,
+) -> AnyElement
+where
+    T: Clone + PartialEq + 'static,
+    V: IntoElements + 'static,
+{
+    let shown = computed(value);
+    let kept = signal(shown.get_untracked());
+    let fade = motion();
+    let going: Stored<Option<Spawned<()>>> = stored(None);
+    effect(move || {
+        let now = shown.get();
+        untracked(|| {
+            let returning = going.replace(None).map(Spawned::cancel).is_some();
+            let last = kept.get_untracked();
+            let quick = now.as_ref().or(last.as_ref()).is_some_and(|t| reduced() || instant(t));
+            match fade_for(last.is_some(), returning, now.is_some(), quick) {
+                Fade::In => drop(fade.play(eased(FADE).values(MotionChannel::Opacity, [0., 1.]))),
+                Fade::Shown => {
+                    fade.stop();
+                    fade.value(MotionChannel::Opacity).set(1.);
+                }
+                Fade::Out => {
+                    drop(fade.play(eased(EXIT).values(MotionChannel::Opacity, [1., 0.])));
+                    going.replace(Some(set_timeout(EXIT, move || kept.set(None))));
+                    return;
+                }
+                Fade::Still => {}
+            }
+            if now.is_some() || quick {
+                kept.set(now);
+            }
+        })
+    });
+    let on = computed(move || kept.with(Option::is_some));
+    when(
+        move || on.get(),
+        move || {
+            let Some(first) = kept.get_untracked() else { unreachable!("shown while kept") };
+            let current = signal(first);
+            effect(move || {
+                if let Some(t) = kept.get() {
+                    current.set(t);
+                }
+            });
+            content(current.read_only(), fade)
+        },
+    )
+    .into_element()
+}
+
+#[derive(Debug, PartialEq)]
+enum Fade {
+    In,
+    /// Shown at once at full opacity, whatever an exit left.
+    Shown,
+    Out,
+    Still,
+}
+
+fn fade_for(kept: bool, returning: bool, shown: bool, quick: bool) -> Fade {
+    match (shown, quick) {
+        (true, true) => Fade::Shown,
+        (true, false) if returning || !kept => Fade::In,
+        (false, false) if kept => Fade::Out,
+        _ => Fade::Still,
+    }
+}
+
+/// The selected row's fill as a layer of its own: it swells from the row's middle as `lit` turns
+/// on and fades as it turns off.
+pub fn highlight(lit: impl Fn() -> bool + Copy + 'static, fill: impl IntoReactive<AdaptiveColor>, edge: impl IntoReactive<AdaptiveColor>, radius: f32) -> View {
+    view()
+        .absolute()
+        .inset_0()
+        .rounded(px(radius))
+        .bg(fill)
+        .border_1()
+        .border_color(edge)
+        .opacity(move || f32::from(u8::from(lit())))
+        .scale_x(move || if lit() { 1. } else { 0.9_f32 })
+        .scale_y(move || if lit() { 1. } else { 0.25_f32 })
+        .transition()
+        .duration(|| transition_ms(browser_core::motion::SLIDE_TO))
+        .ease_out()
+}
+
 pub fn pop_out(shown: Motion, from: f32, then: impl FnOnce() + 'static) {
     if reduced() {
         then();
@@ -271,11 +713,9 @@ mod tests {
 
     #[test]
     fn the_durations_match_the_gpui_motion() {
-        for (name, duration) in [("POP", POP), ("FADE", FADE), ("EXIT", EXIT), ("SLIDE", SLIDE), ("TAB_IN", TAB_IN), ("STAGGER", STAGGER)] {
-            let line = format!("pub const {name}: Duration = Duration::from_millis({});", duration.as_millis());
-            assert!(include_str!("../../crates/ui/src/motion.rs").contains(&line), "{line}");
+        for name in ["POP", "FADE", "EXIT", "SLIDE", "TAB_IN", "STAGGER", "SWEEP"] {
+            assert!(!include_str!("../../crates/ui/src/motion.rs").contains(&format!("pub const {name}:")), "{name} has one definition, in browser-core");
         }
-        assert!(include_str!("../../crates/ui/src/motion.rs").contains(&format!("pub const SWEEP: f32 = {SWEEP}.;")));
         assert_eq!((ms(POP), layout(SLIDE).duration_ms), (160., 280.));
     }
 
@@ -291,6 +731,64 @@ mod tests {
     fn only_what_joins_the_same_place_has_arrived() {
         assert_eq!(arrived((1, &[1, 2]), (1, &[2, 3, 1])), [3]);
         assert!(arrived((1, &[1]), (2, &[2, 3])).is_empty());
+    }
+
+    #[test]
+    fn an_arrival_adds_up_until_its_row_takes_it_once() {
+        let mut pending = Vec::new();
+        assert!(pend(&mut pending, (1, &[1][..]), (1, &[1, 2][..])));
+        assert!(!pend(&mut pending, (1, &[1, 2][..]), (1, &[1, 2][..])), "a page event brings nothing new");
+        assert_eq!(pending, [2], "and keeps what came before the rows were built");
+        assert!(take(&mut pending, 2) && !take(&mut pending, 2), "a rebuild of the row does not play it again");
+        pend(&mut pending, (1, &[1][..]), (1, &[1, 3][..]));
+        assert!(!pend(&mut pending, (1, &[1, 3][..]), (2, &[4][..])) && pending.is_empty(), "a switch drops what the old place brought");
+    }
+
+    #[test]
+    fn a_leaving_row_stays_where_it_stood() {
+        let gone = leaving(&["a", "b", "c"], &["b"], |r| Some(*r));
+        assert_eq!(gone, [(1, "b")]);
+        assert_eq!(with_leaving(&["a", "c"], &gone), [(false, "a"), (true, "b"), (false, "c")]);
+        assert_eq!(with_leaving(&["a"], &[(5, "z")]), [(false, "a"), (true, "z")], "past the end it goes last");
+    }
+
+    #[test]
+    fn a_row_rises_once_per_opening() {
+        let mut state = (true, Vec::new());
+        assert!(rises(&mut state, 0) && rises(&mut state, 1));
+        assert!(!rises(&mut state, 0), "a keystroke right after opening rebuilds the row without motion");
+        state.0 = false;
+        assert!(!rises(&mut state, 2), "rows that come after the opening frame show at once");
+        assert!(!rises(&mut (false, Vec::new()), 0), "a list not opened plays nothing");
+    }
+
+    #[test]
+    fn a_quick_show_after_an_exit_is_fully_visible() {
+        assert_eq!(fade_for(true, true, true, true), Fade::Shown, "a private or reduced show after an exit sets opacity back to 1");
+        assert_eq!(fade_for(false, false, true, true), Fade::Shown);
+        assert_eq!(fade_for(true, true, true, false), Fade::In, "a show during the exit fades back in");
+        assert_eq!(fade_for(false, false, true, false), Fade::In);
+        assert_eq!(fade_for(true, false, true, false), Fade::Still, "new content in place does not fade again");
+        assert_eq!(fade_for(true, false, false, false), Fade::Out);
+        assert_eq!(fade_for(true, false, false, true), Fade::Still, "a private one goes at once");
+    }
+
+    #[test]
+    fn a_new_pane_holds_its_page_back_until_late() {
+        assert_eq!((held_back(0.), held_back(0.6), held_back(1.)), (0., 0., 1.));
+        assert!((held_back(0.8) - 0.5).abs() < 1e-6, "it shows over the last part of the move");
+    }
+
+    #[test]
+    fn a_tween_eases_to_its_end_and_lands_there() {
+        let start = Instant::now();
+        let leg = Leg { from: 0.2, to: 1., start, duration: SLIDE };
+        assert_eq!(leg.at(start), (0.2, false));
+        let (mid, done) = leg.at(start + SLIDE / 2);
+        assert!(mid > 0.6 && mid < 1. && !done, "{mid}");
+        assert_eq!(leg.at(start + SLIDE * 2), (1., true));
+        let back = Leg { from: 0.3, to: 0., start, duration: SLIDE.mul_f32(0.3) };
+        assert_eq!(back.at(start + SLIDE), (0., true), "it lands exactly on its end, which callers compare with");
     }
 
     #[test]

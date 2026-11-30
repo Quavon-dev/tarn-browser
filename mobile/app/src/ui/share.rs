@@ -35,7 +35,10 @@ fn round_target(name: &'static str, source: impl Fn() -> &'static str + 'static,
                 .bg(move || if primary { Theme::accent() } else { Theme::control() })
                 .text_color(move || if primary { Theme::on_fill(Theme::accent()) } else { Theme::text() })
                 .active(|s| s.opacity(0.75))
-                .child(dynamic(move || glyph(source(), ICON).bind_motion(&tarn_nsh_shared::motion::fade_in()))),
+                .child({
+                    let source = computed(source);
+                    dynamic(move || glyph(source.get(), ICON).bind_motion(&tarn_nsh_shared::motion::fade_in()))
+                }),
         )
         .child(text(name).text_size(px(TEXT_SMALL)).text_color(Theme::muted).number_of_lines(1))
 }

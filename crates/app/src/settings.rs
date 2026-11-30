@@ -739,14 +739,14 @@ impl Render for SettingsWindow {
                     .relative()
                     .child(ui::motion::state_fill(selected, Theme::selected(), Theme::radius_small()))
                     .when(selected, |d| d.font_weight(FontWeight::MEDIUM))
-                    .when(!selected, |d| d.text_color(Theme::muted()).hover(|s| s.text_color(Theme::text())).child(hover_fill(Theme::radius_small())))
+                    .when(!selected, |d| d.child(hover_fill(Theme::radius_small())))
                     .child(icon(glyph, 15., if selected { Theme::text() } else { Theme::muted() }))
                     .child(label(text))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         window.focus(&this.focus);
                         this.set_pane(pane, cx);
-                    }))
-                    .into_any_element();
+                    }));
+                let item = ui::motion::hover_text(text, item, if selected { Theme::text() } else { Theme::muted() }, Theme::text()).into_any_element();
                 caption.into_iter().chain([item])
             }));
 
@@ -999,10 +999,11 @@ impl SettingsWindow {
             let available = engine == WebEngine::WebKit || (s.chromium_allowed && closed.is_none());
             let (name, selected) = (crate::tabs::web_engine_name(engine), engine == s.web_engine);
             if !available && !selected {
-                return disabled_segment(("web-engine", ix), name);
+                return disabled_segment(("web-engine", ix), name).into_any_element();
             }
             tab_stop(segment(("web-engine", ix), name, selected))
                 .when(available, |d| d.on_click(cx.listener(move |this, _, _, cx| this.with_browser(cx, |b, w, cx| b.set_default_web_engine(engine, w, cx)))))
+                .into_any_element()
         });
         wide_row(true, text_block("Default web engine", detail), segmented().children(options))
     }

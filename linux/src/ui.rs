@@ -60,7 +60,6 @@ const COMPACT_TITLE: f32 = 360.;
 const CLOSE_WIDTH: f32 = 28.;
 const CLOSE_GAP: f32 = 10.;
 const TILE_GAP: f32 = 6.;
-const TILE_RISE: f32 = 8.;
 const FIELD: f32 = 30.;
 const CHIP_INSET: f32 = 3.;
 const CHIP: f32 = FIELD - 2. - 2. * CHIP_INSET;
@@ -148,8 +147,17 @@ pub struct Ui {
     chat: tarn_nsh_shared::assistant::Chat,
     assistant: Signal<bool>,
     snap: Signal<Snapshot>,
-    /// The tabs and tiles the latest snapshot added to the space it showed before, which come in moving.
-    arrived: Signal<Vec<store::Id>>,
+    /// The tabs and tiles changes added to the space on screen, which come in moving once.
+    arrived: motion::Arrivals<store::Id>,
+    /// Closed tabs' rows sweeping off where they stood, in the sidebar's loose list and in the strip.
+    leaving: motion::Ghosts<snapshot::Row>,
+    strip_leaving: motion::Ghosts<snapshot::Row>,
+    /// The pointer is over the tab list or the strip, where rows close up at once so the next close
+    /// button is where the last one was; `rested` is the row now under it, which shows its button.
+    over_tabs: Stored<bool>,
+    rested: Signal<Option<TabKey>>,
+    slide: motion::Slide,
+    panes: motion::PaneMotion<TabKey>,
     icons: Signal<crate::browser::icons::SiteIcons>,
     panel: Signal<Panel>,
     rev: Signal<u64>,
@@ -269,7 +277,8 @@ fn act_dyn(ui: Ui, f: &mut dyn FnMut(&mut Browser), rebuild: bool) {
         let tabs = |b: &Browser| (b.model.current_space().map(|s| (s.private, s.space.id)), b.model.tabs.iter().map(|t| t.id).collect::<Vec<_>>());
         let known = tabs(b);
         f(b);
-        let panes_move = browser_core::split::follows(&on_screen, &browser_core::split::on_screen(b.shown_split(), b.model.active));
+        let to_screen = browser_core::split::on_screen(b.shown_split(), b.model.active);
+        let panes_move = browser_core::split::follows(&on_screen, &to_screen).then_some((on_screen, to_screen));
         b.model.seen();
         b.model.loose_first = !b.tabs_on_top();
         b.settle_media(before);
@@ -285,7 +294,8 @@ fn act_dyn(ui: Ui, f: &mut dyn FnMut(&mut Browser), rebuild: bool) {
         b.heavy_shown = b.heavy_tabs();
         let snap = snapshot::snapshot_with(b, shown, &b.heavy_shown);
         let now = tabs(b);
-        let arrived = tarn_nsh_shared::motion::arrived((known.0, &known.1), (now.0, &now.1));
+        ui.arrived.note((known.0, &known.1), (now.0, &now.1));
+        let gone = (known.0 == now.0).then(|| motion::arrived((now.0, &now.1), (known.0, &known.1)));
         if ui.snap.with_untracked(|s| s.notice != snap.notice || s.prompt != snap.prompt || s.error != snap.error) {
             b.settle_downloads();
         }
@@ -305,9 +315,9 @@ fn act_dyn(ui: Ui, f: &mut dyn FnMut(&mut Browser), rebuild: bool) {
         for (_, other) in windows.iter_mut().filter(|(w, _)| **w != ui.window) {
             groups.iter().for_each(|(private, id)| other.model.closed_tabs.forget_group(*private, *id));
         }
-        Some((done, regrouped, pages, panes_move, arrived))
+        Some((done, regrouped, pages, panes_move, gone))
     });
-    let Some(((icons, commands, released, retired, cancelled, kept, snap, moved, forgotten, mode), regrouped, pages, panes_move, arrived)) = done else {
+    let Some(((icons, commands, released, retired, cancelled, kept, snap, moved, forgotten, mode), regrouped, pages, panes_move, gone)) = done else {
         return;
     };
     if let Some(mode) = mode
@@ -322,10 +332,12 @@ fn act_dyn(ui: Ui, f: &mut dyn FnMut(&mut Browser), rebuild: bool) {
             Panel::Settings => ui.settings_pane.get_untracked() == tarn_nsh_shared::panes::Pane::Profile,
             _ => false,
         };
-    if panes_move && ui.resizing.with_untracked(Option::is_none) {
-        animate_next(SLIDE);
+    if let Some((from, to)) = panes_move
+        && ui.resizing.with_untracked(Option::is_none)
+    {
+        ui.panes.start(from, to);
     }
-    ui.arrived.set(arrived);
+    note_leaving(ui, gone);
     ui.snap.set(snap);
     ui.chat.sync(assistant::Host(ui));
     if !pages.is_empty() {
@@ -596,7 +608,7 @@ fn web_views(ui: Ui) -> View {
                         }
                     });
                 });
-                let rect = move || item.with(|v| split::view_rect(ui, v.active, v.pane));
+                let rect = move || item.with(|v| split::view_rect(ui, key, v.active, v.pane));
                 native(webview::NAME)
                     .prop("tab", JsonValue::from(format!("{}-{}", key.private, key.id)))
                     .prop("profile", move || JsonValue::from(item.with(|v| v.profile.clone())))
@@ -653,6 +665,7 @@ fn web_views(ui: Ui) -> View {
                     })
                     .element_ref(&web)
                     .absolute()
+                    .opacity(move || ui.panes.alpha(key))
                     .left(move || px(rect().0))
                     .top(move || px(rect().1))
                     .w(move || px(rect().2))
@@ -664,32 +677,46 @@ fn web_views(ui: Ui) -> View {
         .child(capture::layer(ui))
 }
 
+/// Where `key`'s page is drawn, while it is.
+fn page_rect_of(ui: Ui, key: TabKey) -> Option<browser_core::split::Rect> {
+    let rect = ui.snap.with(|s| s.views.iter().find(|v| v.key == key).map(|v| split::view_rect(ui, key, v.active, v.pane)))?;
+    (rect.2 > 0. && rect.3 > 0.).then_some(rect)
+}
+
+/// The address of the link under the pointer at the foot of its page, fading in and out; in a
+/// private space it comes and goes at once.
 fn link_bubble(ui: Ui) -> AnyElement {
-    dynamic(move || {
-        let (key, link) = ui.snap.with(|s| s.link.clone())?;
-        let (active, pane) = ui.snap.with(|s| s.views.iter().find(|v| v.key == key).map(|v| (v.active, v.pane)))?;
-        let (x, y, w, h) = split::view_rect(ui, active, pane);
-        let (origin, rest) = browser_core::link_status::split(&link);
-        let (origin, rest) = (origin.to_owned(), rest.to_owned());
-        (w > 0. && h > 0.).then(|| {
+    motion::presence(
+        move || ui.snap.with(|s| s.link.clone()).filter(|(key, _)| page_rect_of(ui, *key).is_some()),
+        |(key, _)| key.private,
+        move |link| {
+            let rect = move || page_rect_of(ui, link.with(|l| l.0)).unwrap_or_default();
+            let part = move |first: bool| {
+                move || {
+                    link.with(|(_, link)| {
+                        let (origin, rest) = browser_core::link_status::split(link);
+                        SharedString::from(if first { origin } else { rest }.to_owned())
+                    })
+                }
+            };
             view()
                 .absolute()
-                .left(px(x + 4.))
-                .top(px(y + h - 28.))
+                .left(move || px(rect().0 + 4.))
+                .top(move || px(rect().1 + rect().3 - 28.))
                 .h(px(24.))
-                .max_w(px((w - 8.).max(0.)))
+                .max_w(move || px((rect().2 - 8.).max(0.)))
                 .px(px(8.))
                 .flex_row()
                 .items_center()
-                .rounded(px(Theme::radius_row()))
-                .bg(Theme::surface())
+                .rounded(move || px(Theme::radius_row()))
+                .bg(Theme::surface)
                 .border_1()
-                .border_color(Theme::surface_edge())
+                .border_color(Theme::surface_edge)
                 .pointer_events(nsh_core::PointerEvents::None)
-                .child(view().flex_row().justify_end().overflow_hidden().min_w(px(0.)).flex_shrink(1.).child(small(origin).flex_shrink(0.)))
-                .child(small(rest).flex_shrink(1000.).truncate())
-        })
-    })
+                .child(view().flex_row().justify_end().overflow_hidden().min_w(px(0.)).flex_shrink(1.).child(small(part(true)).flex_shrink(0.)))
+                .child(small(part(false)).flex_shrink(1000.).truncate())
+        },
+    )
 }
 
 pub fn site_tile(ui: Ui, host: &str, size: f32) -> View {
@@ -732,7 +759,7 @@ fn tiles(ui: Ui) -> View {
                     site_tile(ui, &host, glyph).opacity(move || if item.with(|r| r.asleep) && look.get().2 { 0.4_f32 } else { 1. }).into_element()
                 }));
             let tile = keyboard_row(ui, item.with_untracked(snapshot::Row::id), tile);
-            let rise = if ui.arrived.with_untracked(|a| a.contains(&key.id)) { motion::spring_in(MotionChannel::TranslateY, TILE_RISE) } else { motion() };
+            let rise = if ui.arrived.take(key.id) { motion::spring_in(MotionChannel::TranslateY, motion::TILE_RISE) } else { motion() };
             view()
                 .bind_motion(&rise)
                 .w(width)
@@ -807,12 +834,88 @@ fn move_row_focus(ui: Ui, down: bool) {
     }
 }
 
+fn loose_rows(s: &Snapshot) -> Vec<snapshot::Row> {
+    s.rows.iter().filter(|r| !in_pinned_section(r)).cloned().collect()
+}
+
+type Left = Vec<(usize, snapshot::Row)>;
+
+/// The rows of `s` that closed tabs leave, in the sidebar's loose list and in the strip; none in a
+/// private space, so nothing of a private tab stays on screen once it is gone.
+fn left_rows(s: &Snapshot, gone: &[store::Id]) -> (Left, Left) {
+    if s.private {
+        return Default::default();
+    }
+    let id = |r: &snapshot::Row| match r.kind {
+        RowKind::Tab(key) => Some(key.id),
+        _ => None,
+    };
+    (motion::leaving(&loose_rows(s), gone, id), motion::leaving(&s.strip, gone, id))
+}
+
+/// Keeps the rows of tabs that just closed on screen while they sweep off, whatever closed them; the
+/// model let them go already. Under the pointer the rows close up at once instead, and a space
+/// switch drops them.
+fn note_leaving(ui: Ui, gone: Option<Vec<store::Id>>) {
+    let Some(gone) = gone else {
+        ui.leaving.clear();
+        ui.strip_leaving.clear();
+        return;
+    };
+    if gone.is_empty() || ui.over_tabs.get() || motion::reduced() {
+        return;
+    }
+    let (rows, strip) = ui.snap.with_untracked(|s| left_rows(s, &gone));
+    ui.leaving.keep(rows);
+    ui.strip_leaving.keep(strip);
+}
+
+/// A closed tab's row sweeping off where it stood.
+fn leaving_row(ui: Ui, row: &snapshot::Row, channel: MotionChannel, distance: f32) -> AnyElement {
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(CLOSE_GAP))
+        .h(move || px(Theme::tab_row()))
+        .pl(px(10.))
+        .pointer_events(nsh_core::PointerEvents::None)
+        .bind_motion(&motion::sweep_out(channel, distance))
+        .child(site_tile(ui, &row.host, 16.))
+        .child(body(row.label.clone()).text_color(Theme::muted()).flex_1().truncate())
+        .into_element()
+}
+
+/// The row of an `each` item that may be leaving, as the signal the row builders take.
+fn shown_row(item: ReadSignal<(bool, snapshot::Row)>) -> ReadSignal<snapshot::Row> {
+    let row = signal(item.with_untracked(|(_, r)| r.clone()));
+    effect(move || row.set(item.with(|(_, r)| r.clone())));
+    row.read_only()
+}
+
 fn sidebar_rows(ui: Ui, pinned: bool) -> AnyElement {
     each(
-        move || ui.snap.with(|s| s.rows.iter().filter(|r| in_pinned_section(r) == pinned).cloned().collect::<Vec<_>>()),
-        |r| r.id(),
-        move |item, _| list_row(ui, pinned, item),
+        move || {
+            let rows: Vec<snapshot::Row> = ui.snap.with(|s| s.rows.iter().filter(|r| in_pinned_section(r) == pinned).cloned().collect());
+            if pinned { rows.into_iter().map(|r| (false, r)).collect() } else { ui.leaving.around(&rows) }
+        },
+        |(gone, r)| (*gone, r.id()),
+        move |item, _| match item.get_untracked() {
+            (true, row) => leaving_row(ui, &row, MotionChannel::TranslateX, -motion::SWEEP * 1.5),
+            (false, _) => list_row(ui, pinned, shown_row(item)),
+        },
     )
+}
+
+/// The loose tab row after `key`'s, which a close under the pointer brings to where `key`'s was.
+fn next_loose_tab(s: &Snapshot, key: TabKey) -> Option<TabKey> {
+    let tabs: Vec<TabKey> = loose_rows(s)
+        .iter()
+        .filter_map(|r| match r.kind {
+            RowKind::Tab(k) => Some(k),
+            _ => None,
+        })
+        .collect();
+    tabs.iter().position(|k| *k == key).and_then(|ix| tabs.get(ix + 1).copied())
 }
 
 fn list_row(ui: Ui, pinned: bool, item: ReadSignal<snapshot::Row>) -> AnyElement {
@@ -871,10 +974,11 @@ fn tab_row(ui: Ui, pinned: bool, key: TabKey, item: ReadSignal<snapshot::Row>) -
     let name = move || item.with(|r| r.label.clone());
     let active = move || item.with(|r| r.active);
     let hovered = signal(false);
+    let under = move || hovered.get() || ui.rested.get() == Some(key);
     let slot = element_ref();
-    let sweep = if ui.arrived.with_untracked(|a| a.contains(&key.id)) { motion::spring_in(MotionChannel::TranslateX, -motion::SWEEP) } else { motion() };
+    let sweep = if ui.arrived.take(key.id) { motion::spring_in(MotionChannel::TranslateX, -motion::SWEEP) } else { motion() };
     let close = (!pinned).then(|| {
-        let shown = move || (hovered.get() || active()) as u8 as f32;
+        let shown = move || (under() || active()) as u8 as f32;
         view()
             .element_ref(&slot)
             .flex_shrink_0()
@@ -884,13 +988,17 @@ fn tab_row(ui: Ui, pinned: bool, key: TabKey, item: ReadSignal<snapshot::Row>) -
             .opacity(shown)
             .transition_opacity()
             .child(icon_button(icons::CLOSE, "Close tab", move || {
-                animate_next(POP);
+                let next = ui.snap.with_untracked(|s| next_loose_tab(s, key));
                 act(ui, |b| b.close_tab(key));
+                ui.rested.set(next);
             }))
     });
     let hover = move |on: bool| {
         if !pinned && !tarn_nsh_shared::motion::reduced() {
             slot.animate_layout(LayoutTransition::new(LayoutCurve::EaseOut, tarn_nsh_shared::motion::FADE.as_secs_f32() * 1000.));
+        }
+        if ui.rested.with_untracked(Option::is_some) {
+            ui.rested.set(None);
         }
         hovered.set(on);
     };
@@ -900,7 +1008,7 @@ fn tab_row(ui: Ui, pinned: bool, key: TabKey, item: ReadSignal<snapshot::Row>) -
         Some(false) => Some(Theme::faint()),
         None => None,
     };
-    let closing = move || !pinned && (hovered.get() || active());
+    let closing = move || !pinned && (under() || active());
     let tab = keyboard_row(ui, item.with_untracked(snapshot::Row::id), row(move || Some(SharedString::from(name())), move || act(ui, |b| b.activate(key))))
         .on_press_down(move || ui.dragging.set(Some(key)))
         .h(move || px(Theme::tab_row()))
@@ -911,22 +1019,7 @@ fn tab_row(ui: Ui, pinned: bool, key: TabKey, item: ReadSignal<snapshot::Row>) -
         .bg(move || if dropping().is_some() { Theme::accent_soft() } else { rgba(0) })
         .border_1()
         .border_color(Theme::clear())
-        .child({
-            let lit = move || active() && dropping().is_none();
-            view()
-                .absolute()
-                .inset_0()
-                .rounded(px(Theme::radius_row()))
-                .bg(Theme::selected())
-                .border_1()
-                .border_color(Theme::surface_edge())
-                .opacity(move || lit() as u8 as f32)
-                .scale_x(move || if lit() { 1. } else { 0.9_f32 })
-                .scale_y(move || if lit() { 1. } else { 0.25_f32 })
-                .transition()
-                .duration(|| motion::transition_ms(browser_core::motion::SLIDE_TO))
-                .ease_out()
-        })
+        .child(motion::highlight(move || active() && dropping().is_none(), Theme::selected, Theme::surface_edge, Theme::radius_row()))
         .child(dynamic(move || edge().map(|color| view().absolute().left(px(0.)).top(px(7.)).bottom(px(7.)).w(px(3.)).rounded_full().bg(color))))
         .child(when(move || dropping().is_some(), || view().absolute().inset_0().rounded(px(Theme::radius_row())).border_1().border_color(Theme::accent())))
         .child({
@@ -1094,7 +1187,7 @@ fn sidebar(ui: Ui, card: bool) -> View {
         .on_context_menu(move |_: &ContextMenuEvent| show(ui, Panel::Sidebar))
         .child(header)
         .child(
-            view()
+            over_tabs(ui, view())
                 .flex_1()
                 .min_h(px(0.))
                 .on_wheel(move |e: &WheelEvent| {
@@ -1113,8 +1206,20 @@ fn sidebar(ui: Ui, card: bool) -> View {
         .child(chrome::footer(ui))
 }
 
+/// Notes while the pointer is over the tab list or strip `area`.
+fn over_tabs(ui: Ui, area: View) -> View {
+    let leave = move || {
+        ui.over_tabs.try_with(|o| *o = false);
+        if ui.rested.try_get().flatten().is_some() {
+            ui.rested.set(None);
+        }
+    };
+    cleanup(leave);
+    area.on_mouse_enter(move |_: &MouseEvent| ui.over_tabs.with(|o| *o = true)).on_mouse_leave(move |_: &MouseEvent| leave())
+}
+
 fn mini_player(ui: Ui) -> View {
-    let media = move || ui.snap.with(|s| s.media.as_ref().map(|(_, title, playing)| (title.clone(), *playing)));
+    let media = move || ui.snap.with(|s| s.media.as_ref().map(|(key, title, playing)| (title.clone(), *playing, key.private)));
     let open = move || {
         if let Some(key) = ui.snap.with_untracked(|s| s.media.as_ref().map(|m| m.0)) {
             act(ui, |b| b.activate(key));
@@ -1122,7 +1227,7 @@ fn mini_player(ui: Ui) -> View {
     };
     let polls = computed(move || ui.snap.with(|s| s.media_polls));
     tarn_nsh_shared::mini_player::every(browser_core::media::POLL, move || polls.get(), move || act_quietly(ui, Browser::poll_media));
-    view().px_2().pb_1().child(tarn_nsh_shared::mini_player::mini_player(media, open, move |control| act(ui, |b| b.press_media(control))))
+    view().px_2().pb_1().child(tarn_nsh_shared::mini_player::mini_player(media, || true, open, move |control| act(ui, |b| b.press_media(control))))
 }
 
 /// Whether a space is private, and its profile.
@@ -1626,9 +1731,9 @@ pub(super) fn set_tabs_on_top(top: bool) {
 
 /// Tabs on top hide this window's sidebar; back at the side it shows unless it hides automatically.
 fn toggle_tabs_on_top(ui: Ui) {
-    animate_next(SLIDE);
     act(ui, Browser::toggle_tabs_on_top);
     let (top, auto_hide) = read(ui, |b| (b.tabs_on_top(), b.auto_hide_sidebar())).unwrap_or_default();
+    ui.slide.set(!top && !auto_hide);
     ui.sidebar.set(!top && !auto_hide);
     act(ui, |b| b.sidebar_moved(slide_time()));
     peek::close(ui);
@@ -1636,16 +1741,21 @@ fn toggle_tabs_on_top(ui: Ui) {
 }
 
 fn tab_strip(ui: Ui) -> View {
-    view()
-        .flex_row()
-        .items_center()
-        .gap(px(4.))
-        .pb(px(8.))
-        .min_w(px(0.))
-        .accessible(true)
-        .label("Tabs")
-        .child(each(move || ui.snap.with(|s| s.strip.clone()), snapshot::Row::id, move |item, _| strip_tab(ui, item)))
-        .child(icon_button(icons::PLUS, "New tab", move || new_tab(ui)))
+    let tabs = each(
+        move || ui.snap.with(|s| ui.strip_leaving.around(&s.strip)),
+        |(gone, r)| (*gone, r.id()),
+        move |item, _| match item.get_untracked() {
+            (true, row) => {
+                view().flex_1().min_w(px(0.)).max_w(px(200.)).child(leaving_row(ui, &row, MotionChannel::TranslateY, motion::TILE_RISE)).into_element()
+            }
+            (false, _) => strip_tab(ui, shown_row(item)),
+        },
+    );
+    over_tabs(ui, view()).flex_row().items_center().gap(px(4.)).pb(px(8.)).min_w(px(0.)).accessible(true).label("Tabs").child(tabs).child(icon_button(
+        icons::PLUS,
+        "New tab",
+        move || new_tab(ui),
+    ))
 }
 
 fn strip_tab(ui: Ui, item: ReadSignal<snapshot::Row>) -> AnyElement {
@@ -1653,12 +1763,14 @@ fn strip_tab(ui: Ui, item: ReadSignal<snapshot::Row>) -> AnyElement {
     let pinned = item.with_untracked(|r| r.pinned);
     let name = move || item.with(|r| r.label.clone());
     let active = move || item.with(|r| r.active);
+    let rise = if ui.arrived.take(key.id) { motion::spring_in(MotionChannel::TranslateY, motion::TILE_RISE) } else { motion() };
     let chip = row(move || Some(SharedString::from(name())), move || act(ui, |b| b.activate(key)))
         .h(move || px(Theme::tab_row()))
         .gap_2()
         .bg(move || if active() { Theme::selected() } else { rgba(0) })
         .border_1()
         .border_color(move || if active() { Theme::surface_edge() } else { Theme::clear() })
+        .smooth()
         .child(dynamic(move || {
             let (host, asleep) = item.with(|r| (r.host.clone(), r.asleep));
             site_tile(ui, &host, 16.).opacity(if asleep { 0.4_f32 } else { 1. })
@@ -1678,12 +1790,10 @@ fn strip_tab(ui: Ui, item: ReadSignal<snapshot::Row>) -> AnyElement {
                     .flex_1()
                     .truncate(),
             )
-            .child(icon_button(icons::CLOSE, "Close tab", move || {
-                animate_next(POP);
-                act(ui, |b| b.close_tab(key));
-            }))
+            .child(icon_button(icons::CLOSE, "Close tab", move || act(ui, |b| b.close_tab(key))))
     };
     view()
+        .bind_motion(&rise)
         .on_context_menu(move |_: &ContextMenuEvent| tab_menu(ui, key))
         .style_when(move || !pinned, |s| s.flex_1().min_w(px(0.)).max_w(px(200.)))
         .child(chip)
@@ -1694,11 +1804,28 @@ fn toggle_sidebar(ui: Ui) {
     if read(ui, Browser::tabs_on_top) == Some(true) {
         return toggle_tabs_on_top(ui);
     }
-    animate_next(SLIDE);
     ui.sidebar.update(|o| *o = !*o);
     act(ui, |b| b.sidebar_moved(slide_time()));
     peek::close(ui);
     peek::hide(ui);
+}
+
+/// Slides the sidebar to `shown` from wherever it stands; the page area keeps one width meanwhile.
+fn slide_sidebar(ui: Ui, shown: bool) {
+    ui.slide.to(shown, ui.area.get_untracked().0, SIDEBAR_WIDTH + Theme::frame());
+}
+
+/// The sidebar at the window's side, sliding in and out as `ui.slide` says.
+fn sliding_sidebar(ui: Ui) -> View {
+    let gone = move || 1. - ui.slide.shown();
+    view()
+        .flex_row()
+        .justify_end()
+        .flex_none()
+        .overflow_hidden()
+        .w(move || px(SIDEBAR_WIDTH * (1. - gone())))
+        .mr(move || px(-Theme::frame() * gone()))
+        .child(view().flex_row().flex_none().w(px(SIDEBAR_WIDTH)).child(themed(move || sidebar(ui, false))))
 }
 
 /// How long a sidebar toggle moves the page area: nothing moves gradually with Reduce Motion.
@@ -1807,7 +1934,7 @@ pub(super) fn detail(content: impl IntoReactive<SharedString>) -> Text {
     small(content).max_w(px(260.)).truncate()
 }
 
-fn input_row(ui: Ui, query: Signal<String>) -> AnyElement {
+fn input_row(ui: Ui, query: Signal<String>, opening: motion::Opening) -> AnyElement {
     dynamic(move || {
         let text = query.get();
         if tools::listing(&text) {
@@ -1822,6 +1949,7 @@ fn input_row(ui: Ui, query: Signal<String>) -> AnyElement {
         };
         Some(
             suggestion_row(name.clone(), move || go(ui, query.get_untracked()))
+                .bind_motion(&opening.row(0))
                 .bg(move || picked_fill(ui, 0))
                 .text_color(Theme::muted())
                 .child(row_glyph(ui, glyph, || 0))
@@ -1866,7 +1994,7 @@ fn with_actions(ui: Ui, query: Signal<String>, row: impl Fn() -> usize + 'static
 }
 
 /// The empty field's sections; row `n` of them is picked row `n + 1`.
-fn section_rows(ui: Ui, query: Signal<String>, address: bool) -> View {
+fn section_rows(ui: Ui, query: Signal<String>, address: bool, opening: motion::Opening) -> View {
     pick_keys(ui, query, address);
     let rows = dynamic(move || {
         let items: Vec<AnyElement> = ui
@@ -1892,6 +2020,7 @@ fn section_rows(ui: Ui, query: Signal<String>, address: bool) -> View {
                 let item = entry.item.clone();
                 view()
                     .flex_col()
+                    .bind_motion(&opening.row(ix))
                     .children(section.map(|s| row_section(s.title())))
                     .child(with_actions(
                         ui,
@@ -1914,7 +2043,7 @@ fn section_rows(ui: Ui, query: Signal<String>, address: bool) -> View {
     view().flex_col().py(px(6.)).child(scroll().max_h(px(SECTION_ROWS_SHOWN * (PALETTE_ROW + 2.))).child(rows))
 }
 
-fn suggestion_rows(ui: Ui, query: Signal<String>, address: bool) -> View {
+fn suggestion_rows(ui: Ui, query: Signal<String>, address: bool, opening: motion::Opening) -> View {
     let first = computed(move || 1 + tools::commands(ui, &query.get()).len());
     pick_keys(ui, query, address);
     let listed = move || if query.with(|q| tools::listing(q)) { Vec::new() } else { ui.suggest.get() };
@@ -1924,8 +2053,8 @@ fn suggestion_rows(ui: Ui, query: Signal<String>, address: bool) -> View {
         .flex_col()
         .gap(px(2.))
         .py(px(6.))
-        .child(input_row(ui, query))
-        .child(tools::command_rows(ui, query))
+        .child(input_row(ui, query, opening))
+        .child(tools::command_rows(ui, query, opening))
         .child(when(move || !tabs().is_empty(), || row_section(Section::Tabs.title())))
         .child(each(
             tabs,
@@ -1934,12 +2063,13 @@ fn suggestion_rows(ui: Ui, query: Signal<String>, address: bool) -> View {
                 let row = item.get_untracked();
                 let (key, detail_text) = (row.key, row.detail());
                 let row_ix = move || first.get_untracked() + ix.get_untracked();
+                let rise = opening.row(row_ix());
                 let content = suggestion_row(row.title.clone(), move || switch_to_tab(ui, key))
                     .bg(move || picked_fill(ui, first.get() + ix.get()))
                     .child(view().w(px(28.)).items_center().child(site_tile(ui, &host_of(&row.url), 20.)))
                     .child(label(row.title.clone()).flex_1().truncate())
                     .child(detail(detail_text));
-                with_actions(ui, query, row_ix, &row.title, content)
+                with_actions(ui, query, row_ix, &row.title, content).bind_motion(&rise)
             },
         ))
         .child(when(move || !listed().is_empty(), || row_section(Section::History.title())))
@@ -1952,12 +2082,13 @@ fn suggestion_rows(ui: Ui, query: Signal<String>, address: bool) -> View {
                 let target = url.clone();
                 let name = if title.is_empty() { url.clone() } else { title };
                 let row_ix = move || after_tabs.get_untracked() + ix.get_untracked();
+                let rise = opening.row(row_ix());
                 let content = suggestion_row(url.clone(), move || go(ui, target.clone()))
                     .bg(move || picked_fill(ui, after_tabs.get() + ix.get()))
                     .child(view().w(px(28.)).items_center().child(site_tile(ui, &host, 20.)))
                     .child(label(name.clone()).flex_1().truncate())
                     .child(detail(url.trim_start_matches("https://").trim_end_matches('/').to_owned()));
-                with_actions(ui, query, row_ix, &name, content)
+                with_actions(ui, query, row_ix, &name, content).bind_motion(&rise)
             },
         ))
 }
@@ -1966,6 +2097,8 @@ fn palette(ui: Ui) -> AnyElement {
     when(
         move || ui.editing.get(),
         move || {
+            let opening = motion::Opening::default();
+            opening.open();
             let field = input()
                 .value(move || ui.address.get())
                 .on_focus(move |_: &()| {
@@ -2049,9 +2182,9 @@ fn palette(ui: Ui) -> AnyElement {
                 }
                 let typed = ui.address.with(|a| !a.trim().is_empty() && ui.snap.with(|s| *a != s.url));
                 if typed {
-                    suggestion_rows(ui, ui.address, true).into_element()
+                    suggestion_rows(ui, ui.address, true, opening).into_element()
                 } else if ui.address.with(|a| browser_core::palette::sectioned(a)) {
-                    section_rows(ui, ui.address, true).into_element()
+                    section_rows(ui, ui.address, true, opening).into_element()
                 } else {
                     view().into_element()
                 }
@@ -2108,6 +2241,8 @@ fn start_card(ui: Ui) -> AnyElement {
     when(
         move || ui.snap.with(|s| s.blank) && ui.panel.get() == Panel::None && !ui.editing.get(),
         move || {
+            let opening = motion::Opening::default();
+            opening.open();
             if ui.snap.with_untracked(|s| s.devtools) {
                 devtools::refresh_servers(ui);
             }
@@ -2195,10 +2330,10 @@ fn start_card(ui: Ui) -> AnyElement {
                 .shadow(Theme::elevation(18., 48.))
                 .child(input_row)
                 .child(invalid_note(ui))
-                .child(when(typing, move || suggestion_rows(ui, ui.command, false).mb_1().border_t_1().border_color(Theme::hairline())))
+                .child(when(typing, move || suggestion_rows(ui, ui.command, false, opening).mb_1().border_t_1().border_color(Theme::hairline())))
                 .child(when(
                     move || !typing() && ui.actions.with(Option::is_none) && ui.sections.with(|s| !s.is_empty()),
-                    move || section_rows(ui, ui.command, false).mb_1().border_t_1().border_color(Theme::hairline()),
+                    move || section_rows(ui, ui.command, false, opening).mb_1().border_t_1().border_color(Theme::hairline()),
                 ))
                 .child(when(
                     move || ui.actions.with(Option::is_some),
@@ -2550,7 +2685,12 @@ fn content(ui: Ui) -> View {
         .child(themed(move || blocking::page(ui)))
         .child(themed(move || blocking::cert_page(ui)))
         .child(switcher::layer(ui))
-        .child(web_views(ui).flex_grow(move || if covered() { 0.0_f32 } else { 1.0 }).h(px(0.0)))
+        .child(
+            web_views(ui)
+                .flex_grow(move || if covered() { 0.0_f32 } else { 1.0 })
+                .h(px(0.0))
+                .w(move || ui.slide.held().map_or(Length::Auto, |w| Length::Definite(px(w).into()))),
+        )
 }
 
 /// Actions on the active tab's page, which do nothing while no tab is open.
@@ -3001,7 +3141,13 @@ fn ui_for(window: u64, mut browser: Browser) -> Ui {
         assistant: signal(false),
         open: signal(true),
         snap: signal(Snapshot::default()),
-        arrived: signal(Vec::new()),
+        arrived: Default::default(),
+        leaving: Default::default(),
+        strip_leaving: Default::default(),
+        over_tabs: stored(false),
+        rested: signal(None),
+        slide: motion::Slide::new(!auto_hide),
+        panes: Default::default(),
         icons: signal(Default::default()),
         panel: signal(Panel::None),
         rev: signal(0),
@@ -3213,6 +3359,11 @@ fn browser_window(ui: Ui) -> AnyElement {
         untracked(|| apply_color_scheme(ui, light));
     });
     let full = computed(move || ui.snap.with(|s| s.fullscreen));
+    effect(move || {
+        let shown = ui.sidebar.get();
+        untracked(|| slide_sidebar(ui, shown));
+    });
+    let sidebar_out = computed(move || ui.slide.shown() > 0.);
     let folded = computed(move || ui.sidebar.get() && ui.snap.with(|s| s.chrome));
     let folded = move || folded.get();
     tarn_nsh_shared::motion::watching(view())
@@ -3230,7 +3381,7 @@ fn browser_window(ui: Ui) -> AnyElement {
             }
             peek::window_height(ui, b.size.height.0);
         })
-        .child(when(move || ui.sidebar.get() && !full.get(), move || themed(move || sidebar(ui, false))))
+        .child(when(move || sidebar_out.get() && !full.get(), move || sliding_sidebar(ui)))
         .child(
             view()
                 .flex_col()
@@ -3380,5 +3531,28 @@ mod tests {
         assert_eq!(order, [id(super::RowKind::Tab(pinned)), id(super::RowKind::Folder(folder)), "tidy".to_owned(), id(super::RowKind::Tab(first))]);
         b.set_pref(browser_core::prefs::SIDEBAR_TOOLBAR, false);
         assert_eq!(super::keyboard_order(&crate::snapshot::snapshot(&b, true)), order, "the Classic toolbar keeps the same sidebar, Tidy included");
+    }
+
+    #[test]
+    fn a_closed_loose_tab_leaves_its_row_where_it_stood() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut b = crate::browser::Browser::open(dir.path());
+        b.new_tab("https://second.test/").unwrap();
+        let pinned = b.new_tab("https://pinned.test/").unwrap();
+        b.pin_toggle(pinned);
+        let snap = crate::snapshot::snapshot(&b, true);
+        let loose: Vec<_> = super::loose_rows(&snap).iter().map(|r| r.kind.clone()).collect();
+        let [super::RowKind::Tab(top), super::RowKind::Tab(below)] = loose[..] else { panic!("{loose:?}") };
+        assert_eq!(super::next_loose_tab(&snap, top), Some(below), "a close under the pointer brings the next row there");
+        assert_eq!(super::next_loose_tab(&snap, below), None);
+        let (rows, strip) = super::left_rows(&snap, &[top.id, pinned.id]);
+        let ids: Vec<_> = rows.iter().map(|(ix, r)| (*ix, r.kind.clone())).collect();
+        assert_eq!(ids, [(0, super::RowKind::Tab(top))], "a pinned tab unloads in place, so only the loose row leaves");
+        assert!(strip.is_empty(), "the strip is empty at the side");
+        let private = crate::snapshot::Snapshot { private: true, ..snap.clone() };
+        assert_eq!(super::left_rows(&private, &[top.id]), (Vec::new(), Vec::new()), "a closed private tab leaves no row behind");
+        let shown = tarn_nsh_shared::motion::with_leaving(&super::loose_rows(&snap)[1..], &rows);
+        let shown: Vec<_> = shown.iter().map(|(gone, r)| (*gone, r.kind.clone())).collect();
+        assert_eq!(shown, [(true, super::RowKind::Tab(top)), (false, super::RowKind::Tab(below))]);
     }
 }

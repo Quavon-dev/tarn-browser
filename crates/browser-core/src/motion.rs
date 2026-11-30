@@ -10,6 +10,25 @@ pub const HOVER_OUT: Duration = Duration::from_millis(160);
 pub const SLIDE_TO: Duration = Duration::from_millis(200);
 /// Something opening or closing in place: a folder, a group, a panel.
 pub const GROW: Duration = Duration::from_millis(240);
+/// A pop-up, a row or a card coming in, a fade, and anything leaving.
+pub const POP: Duration = Duration::from_millis(160);
+pub const FADE: Duration = Duration::from_millis(130);
+pub const EXIT: Duration = Duration::from_millis(110);
+/// A panel, the sidebar or a pane sliding to its place.
+pub const SLIDE: Duration = Duration::from_millis(280);
+/// A tab row coming in from `SWEEP` points to the side, and going.
+pub const TAB_IN: Duration = Duration::from_millis(340);
+pub const TAB_OUT: Duration = Duration::from_millis(220);
+pub const SWEEP: f32 = 14.;
+/// How far a new tile rises.
+pub const TILE_RISE: f32 = 8.;
+/// The wait between rows of a list that come in one after another.
+pub const STAGGER: Duration = Duration::from_millis(22);
+/// A press deepening under the pointer.
+pub const PRESS: Duration = Duration::from_millis(40);
+/// One turn of a spinner, and how long Reload's arrow turns at least.
+pub const SPIN_TURN: Duration = Duration::from_millis(900);
+pub const RELOAD_SPIN: Duration = Duration::from_millis(600);
 
 /// A critically damped spring, rescaled so it ends exactly at 1.
 pub fn spring(t: f32) -> f32 {

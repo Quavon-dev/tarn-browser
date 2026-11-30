@@ -1,9 +1,11 @@
+use std::cell::Cell;
+
 use browser_core::shield_card::{motto, thousands};
 use nsh_core::prelude::*;
 use shield::ShieldLevel;
 use tarn_nsh_shared::controls::{caps_label, empty_state, glyph_row, glyph_switch, group, icon_button, icon_pill, label, segmented, site_tile};
 use tarn_nsh_shared::icons as glyphs;
-use tarn_nsh_shared::motion::Smooth;
+use tarn_nsh_shared::motion::{self, Smooth};
 use tarn_nsh_shared::popover::{self as pop, Anchor};
 use tarn_nsh_shared::sidebar::{MENU_WIDTH, menu_check, menu_item};
 use tarn_nsh_shared::toolbar::small;
@@ -38,8 +40,11 @@ pub(super) fn owns(screen: Screen) -> bool {
 pub(in crate::ui) fn start_pills(ui: Ui) -> impl IntoElement {
     let open = signal(None::<bool>);
     let menu = move |space: bool| {
-        dynamic(move || {
-            (open.get() == Some(space)).then(|| {
+        motion::presence_with(
+            move || (open.get() == Some(space)).then_some(()),
+            move |_| ui.read(|s| s.model.private()),
+            move |_, fade| {
+                let live = move || open.get() == Some(space);
                 let items: Vec<AnyElement> = untracked(|| {
                     if space {
                         let private = ui.read(|s| s.model.current_space().is_none_or(|c| c.private));
@@ -73,14 +78,17 @@ pub(in crate::ui) fn start_pills(ui: Ui) -> impl IntoElement {
                     }
                 });
                 let point = element_ref();
-                view().absolute().right(px(0.)).bottom(px(0.)).w(px(0.)).h(px(0.)).element_ref(&point).child(pop::popover(
+                view().absolute().right(px(0.)).bottom(px(0.)).w(px(0.)).h(px(0.)).element_ref(&point).child(pop::fitted_live(
                     Anchor::Below(point, Align::End),
                     MENU_WIDTH,
                     move || open.set(None),
                     view().flex_col().p_1().children(items),
+                    None,
+                    fade,
+                    live,
                 ))
-            })
-        })
+            },
+        )
     };
     let space = computed(move || {
         ui.read(|s| s.model.current_space().map(|c| (c.space.name.clone(), if c.private { glyphs::HAND } else { glyphs::space_icon(&c.space.icon) })))
@@ -111,33 +119,53 @@ pub(in crate::ui) fn start_pills(ui: Ui) -> impl IntoElement {
         )
 }
 
+/// The pop-up of the screen on screen: it fades in, the next fades in in its place, and the last
+/// fades out once closed; in a private space it goes at once.
 pub(super) fn popovers(ui: Ui) -> impl IntoElement {
     let sidebar = computed(move || ui.read_data(|s| s.sidebar_open));
-    dynamic(move || {
+    let shown = computed(move || {
         let screen = ui.screen.get();
-        let open = matches!(screen, Screen::Downloads | Screen::SpaceNew | Screen::SpaceEdit(_)).then(|| sidebar.get());
-        let sidebar_shown = open == Some(true);
-        untracked(|| {
-            let mut footer = None;
-            let (anchor, width, body) = match screen {
-                Screen::Shield => (Anchor::Below(ui.popovers.shield, Align::Center), pop::SITE_WIDTH, site_popover(ui).into_element()),
-                Screen::Share => (Anchor::Below(ui.popovers.share, Align::End), pop::SHARE_WIDTH, share_menu(ui).into_element()),
-                Screen::Qr => (Anchor::Below(ui.popovers.share, Align::End), pop::QR_WIDTH, qr(ui).into_element()),
-                Screen::Downloads => (downloads_anchor(ui, open == Some(true)), pop::DOWNLOADS_WIDTH, downloads(ui).into_element()),
-                Screen::SpaceNew | Screen::SpaceEdit(_) => {
-                    let editing = if let Screen::SpaceEdit(ix) = screen { Some(ix) } else { None };
-                    let (body, foot) = sheets::space_card_parts(ui, editing);
-                    footer = Some(foot.px_3().pb_3().into_element());
-                    let card = view().p_3().child(body);
-                    let anchor =
-                        if sidebar_shown { Anchor::Above(ui.popovers.new_space, Align::Start) } else { Anchor::Below(ui.popovers.toggle, Align::Start) };
-                    (anchor, pop::SPACE_WIDTH, card.into_element())
-                }
-                _ => return None,
-            };
-            Some(pop::fitted(anchor, width, move || ui.show(Screen::Browse), body, footer))
-        })
-    })
+        owns(screen).then(|| (screen, matches!(screen, Screen::Downloads | Screen::SpaceNew | Screen::SpaceEdit(_)) && sidebar.get()))
+    });
+    motion::presence_with(
+        move || shown.get(),
+        move |_| ui.read(|s| s.model.private()),
+        move |current, fade| {
+            let built = Cell::new(false);
+            let live = move || shown.get().is_some();
+            dynamic(move || {
+                let (screen, sidebar_shown) = current.get();
+                untracked(|| {
+                    if built.replace(true) && !motion::reduced() && !ui.read(|s| s.model.private()) {
+                        drop(fade.play(
+                            MotionSpec::new(KeyframeTiming::new(motion::ms(motion::FADE)).easing(Easing::EaseOut)).values(MotionChannel::Opacity, [0., 1.]),
+                        ));
+                    }
+                    let mut footer = None;
+                    let (anchor, width, body) = match screen {
+                        Screen::Shield => (Anchor::Below(ui.popovers.shield, Align::Center), pop::SITE_WIDTH, site_popover(ui).into_element()),
+                        Screen::Share => (Anchor::Below(ui.popovers.share, Align::End), pop::SHARE_WIDTH, share_menu(ui).into_element()),
+                        Screen::Qr => (Anchor::Below(ui.popovers.share, Align::End), pop::QR_WIDTH, qr(ui).into_element()),
+                        Screen::Downloads => (downloads_anchor(ui, sidebar_shown), pop::DOWNLOADS_WIDTH, downloads(ui).into_element()),
+                        Screen::SpaceNew | Screen::SpaceEdit(_) => {
+                            let editing = if let Screen::SpaceEdit(ix) = screen { Some(ix) } else { None };
+                            let (body, foot) = sheets::space_card_parts(ui, editing);
+                            footer = Some(foot.px_3().pb_3().into_element());
+                            let card = view().p_3().child(body);
+                            let anchor = if sidebar_shown {
+                                Anchor::Above(ui.popovers.new_space, Align::Start)
+                            } else {
+                                Anchor::Below(ui.popovers.toggle, Align::Start)
+                            };
+                            (anchor, pop::SPACE_WIDTH, card.into_element())
+                        }
+                        _ => return None,
+                    };
+                    Some(pop::fitted_live(anchor, width, move || ui.show(Screen::Browse), body, footer, fade, live))
+                })
+            })
+        },
+    )
 }
 
 fn downloads_anchor(ui: Ui, sidebar: bool) -> Anchor {

@@ -489,7 +489,7 @@ fn action(command: &Command) -> Option<Action> {
     }
 }
 
-pub fn command_rows(ui: Ui, query: Signal<String>) -> AnyElement {
+pub fn command_rows(ui: Ui, query: Signal<String>, opening: tarn_nsh_shared::motion::Opening) -> AnyElement {
     dynamic(move || {
         let rows = commands(ui, &query.get());
         let shown = rows.iter().any(|(_, c)| !matches!(c, Command::Copy(_)));
@@ -509,6 +509,7 @@ pub fn command_rows(ui: Ui, query: Signal<String>) -> AnyElement {
                     _ => (icons::glyph(browser_core::command::glyph(&name)), None),
                 };
                 super::suggestion_row(name.clone(), move || pick(ui, command.clone()))
+                    .bind_motion(&opening.row(ix + 1))
                     .element_ref(&at)
                     .bg(move || super::picked_fill(ui, ix + 1))
                     .child(super::row_glyph(ui, glyph, move || ix + 1))

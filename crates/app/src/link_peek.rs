@@ -1,4 +1,5 @@
 use std::rc::Rc;
+use std::time::Instant;
 
 use engine::{Event, Host, WebView};
 use futures::StreamExt;
@@ -10,7 +11,7 @@ use gpui::{
 use store::{Id, TabKind};
 use ui::controls::{button, icon_button, open_popup, surface, tooltip};
 use ui::icon::Icon;
-use ui::motion::pop_in;
+use ui::motion::{EXIT, POPUP_TRAVEL, pop_in, pop_out, progress};
 use ui::text::OneLine;
 use ui::text::bounded_title;
 use ui::theme::{Secure, TEXT, TEXT_SMALL, TOOLBAR_HEIGHT, Theme};
@@ -25,6 +26,9 @@ const HEADER: f32 = 44.;
 const PAD: f32 = 8.;
 /// Room around the card for its own shadow; the window has none.
 const SHADOW: f32 = 24.;
+
+/// Where the page sits in the peek window: x, y, width and height.
+type Frame = (f64, f64, f64, f64);
 
 /// A link opened over the page in its own web view, in the opener's profile and data store.
 #[derive(Default)]
@@ -215,10 +219,17 @@ impl Browser {
         self.link_peek.profile
     }
 
+    /// The card fades out with its page, unless motion is reduced, the peek is private or its page
+    /// moved to a tab; the keyboard returns to the main window at once.
     pub fn close_link_peek(&mut self, cx: &mut Context<Self>) {
         let peek = std::mem::take(&mut self.link_peek);
+        let instant = self.pref(Pref::ReduceMotion) || peek.profile.is_some_and(|(private, _)| private);
         if let Some(handle) = peek.window {
-            cx.defer(move |cx| drop(handle.update(cx, |_, window, _| window.remove_window())));
+            let leaving = peek.view.filter(|_| !instant).zip(peek.host.clone()).map(|(view, host)| (view, host, peek.page));
+            cx.defer(move |cx| drop(handle.update(cx, |card, window, cx| card.leave(leaving, window, cx))));
+        }
+        if let Some(main) = self.peek.main.filter(|_| peek.host.as_ref().is_some_and(Host::holds_key)) {
+            cx.defer(move |cx| drop(main.update(cx, |_, window, _| window.activate_window())));
         }
         if let Some(view) = self.active_view() {
             view.focus();
@@ -230,18 +241,48 @@ impl Browser {
 pub struct LinkPeekWindow {
     browser: WeakEntity<Browser>,
     reduce: bool,
+    /// What the header showed, kept while the card fades out.
+    header: (Option<String>, bool, String),
+    /// The page, its frame and since when, while the card fades out with it.
+    leaving: Option<(Rc<WebView>, Frame, Instant)>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl LinkPeekWindow {
     fn new(browser: WeakEntity<Browser>, reduce: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut subscriptions = vec![cx.observe_window_activation(window, |this, window, cx| {
+            let peek = window.window_handle().window_id();
             if !window.is_window_active() {
-                this.browser.update(cx, |b, cx| b.close_link_peek(cx)).ok();
+                // A peek already closing, or replaced by a newer one, leaves the open one alone.
+                this.browser
+                    .update(cx, |b, cx| {
+                        if b.link_peek.window.is_some_and(|w| w.window_id() == peek) {
+                            b.close_link_peek(cx);
+                        }
+                    })
+                    .ok();
             }
         })];
         subscriptions.extend(browser.upgrade().map(|b| cx.observe(&b, |_, _, cx| cx.notify())));
-        LinkPeekWindow { browser, reduce, _subscriptions: subscriptions }
+        LinkPeekWindow { browser, reduce, header: Default::default(), leaving: None, _subscriptions: subscriptions }
+    }
+
+    /// Fades the card out over its page, which stays until the window goes; without a page the
+    /// window goes at once, so no empty card shows.
+    fn leave(&mut self, leaving: Option<(Rc<WebView>, Host, Frame)>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((view, host, page)) = leaving else { return window.remove_window() };
+        host.ignore_mouse();
+        self.leaving = Some((view, page, Instant::now()));
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(EXIT).await;
+            this.update_in(cx, |card, window, _| {
+                card.leaving = None;
+                window.remove_window();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn with_main(&self, cx: &mut Context<Self>, run: impl FnOnce(&mut Browser, &mut Window, &mut Context<Browser>) + 'static) {
@@ -251,12 +292,24 @@ impl LinkPeekWindow {
 }
 
 impl Render for LinkPeekWindow {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(browser) = self.browser.upgrade() else { return div().into_any_element() };
-        let b = browser.read(cx);
-        let crate::toolbar::Site { host, insecure, .. } = crate::toolbar::site_of(b.link_peek.url.clone());
-        let insecure = insecure || b.model.active.zip(b.link_peek.url.as_ref()).is_some_and(|(key, url)| b.cert_excepted(key, url));
-        let title = bounded_title(&b.link_peek.title);
+        let exit = self.leaving.as_ref().map(|(view, (x, y, w, h), since)| {
+            let t = progress(*since, EXIT);
+            view.set_alpha(f64::from(1. - t));
+            view.set_frame(*x, y + f64::from(t * POPUP_TRAVEL), *w, *h);
+            if t < 1. {
+                window.request_animation_frame();
+            }
+            t
+        });
+        if exit.is_none() {
+            let b = browser.read(cx);
+            let crate::toolbar::Site { host, insecure, .. } = crate::toolbar::site_of(b.link_peek.url.clone());
+            let insecure = insecure || b.model.active.zip(b.link_peek.url.as_ref()).is_some_and(|(key, url)| b.cert_excepted(key, url));
+            self.header = (host, insecure, bounded_title(&b.link_peek.title));
+        }
+        let (host, insecure, title) = self.header.clone();
         let header = div()
             .h(px(HEADER))
             .flex_none()
@@ -284,7 +337,11 @@ impl Render for LinkPeekWindow {
             .shadow(Theme::elevation(2., SHADOW / 3.))
             .child(header)
             .child(div().flex_1().mx(px(PAD)).mb(px(PAD)).rounded(px(page_corner() as f32)).bg(Theme::page()));
-        pop_in(div().size_full().child(card), "link-peek", self.reduce).into_any_element()
+        let card = div().size_full().child(card);
+        match exit {
+            Some(t) => pop_out(card, t).into_any_element(),
+            None => pop_in(card, "link-peek", self.reduce),
+        }
     }
 }
 

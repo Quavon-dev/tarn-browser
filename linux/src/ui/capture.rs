@@ -8,7 +8,7 @@ use super::{Ui, act, read, split};
 
 /// The active tab and the size of its visible page in CSS pixels.
 fn active_page(ui: Ui) -> Option<(TabKey, (f64, f64))> {
-    let (key, (_, _, w, h)) = ui.snap.with_untracked(|s| s.views.iter().find(|v| v.active).map(|v| (v.key, split::view_rect(ui, v.active, v.pane))))?;
+    let (key, (_, _, w, h)) = ui.snap.with_untracked(|s| s.views.iter().find(|v| v.active).map(|v| (v.key, split::view_rect(ui, v.key, v.active, v.pane))))?;
     let zoom = read(ui, |b| b.pages.get(&key).map(|p| p.zoom)).flatten().filter(|z| *z > 0.).unwrap_or(1.);
     (w > 0. && h > 0.).then(|| (key, (f64::from(w) / zoom, f64::from(h) / zoom)))
 }
@@ -52,7 +52,7 @@ pub(super) fn cancel(ui: Ui) -> bool {
 pub(super) fn layer(ui: Ui) -> AnyElement {
     let rect = move || {
         let key = ui.page_overlay.with(|o| o.as_ref().map(|o| o.key))?;
-        ui.snap.with(|s| s.views.iter().find(|v| v.key == key && v.active).map(|v| split::view_rect(ui, v.active, v.pane)))
+        ui.snap.with(|s| s.views.iter().find(|v| v.key == key && v.active).map(|v| split::view_rect(ui, v.key, v.active, v.pane)))
     };
     effect(move || {
         if ui.page_overlay.with(Option::is_some) && rect().is_none() {

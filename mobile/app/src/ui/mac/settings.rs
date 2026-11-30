@@ -276,30 +276,39 @@ pub(super) fn window(ui: Ui) -> impl IntoElement {
     if ui.screen.get_untracked() == Screen::Settings {
         pane.set(Pane::Appearance);
     }
-    when(
-        move || owns(ui.screen.get()),
-        move || {
+    tarn_nsh_shared::motion::presence(
+        move || owns(ui.screen.get()).then_some(()),
+        |_| false,
+        move |_| {
             let always = KeyOptions { when: When::Always, ..KeyOptions::default() };
             on_key_with("escape", always, move |_| ui.show(Screen::Browse));
-            view().absolute().inset_0().items_center().justify_center().bg(rgba(DIM)).child(
-                view()
-                    .bind_motion(&tarn_nsh_shared::motion::pop_in())
-                    .relative()
-                    .w(px(WIDTH))
-                    .max_w(relative(WINDOW_SHARE))
-                    .h(px(HEIGHT))
-                    .max_h(relative(0.9))
-                    .flex_row()
-                    .rounded(px(Theme::radius_card()))
-                    .overflow_hidden()
-                    .bg(Theme::panel)
-                    .border_1()
-                    .border_color(Theme::hairline)
-                    .shadow(Theme::elevation(16., 40.))
-                    .child(nav(ui, pane))
-                    .child(content(ui, pane))
-                    .child(traffic_lights(ui)),
-            )
+            let live = move || owns(ui.screen.get());
+            view()
+                .absolute()
+                .inset_0()
+                .items_center()
+                .justify_center()
+                .bg(rgba(DIM))
+                .pointer_events(move || if live() { PointerEvents::Auto } else { PointerEvents::None })
+                .child(
+                    view()
+                        .bind_motion(&tarn_nsh_shared::motion::pop_in())
+                        .relative()
+                        .w(px(WIDTH))
+                        .max_w(relative(WINDOW_SHARE))
+                        .h(px(HEIGHT))
+                        .max_h(relative(0.9))
+                        .flex_row()
+                        .rounded(px(Theme::radius_card()))
+                        .overflow_hidden()
+                        .bg(Theme::panel)
+                        .border_1()
+                        .border_color(Theme::hairline)
+                        .shadow(Theme::elevation(16., 40.))
+                        .child(nav(ui, pane))
+                        .child(content(ui, pane))
+                        .child(traffic_lights(ui)),
+                )
         },
     )
 }

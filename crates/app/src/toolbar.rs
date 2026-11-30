@@ -3,7 +3,6 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 use shield::ShieldLevel;
-use std::time::Duration;
 use store::WebEngine;
 use ui::controls::{focus_ring, icon_button, icon_frame, spinner, tab_stop, tooltip};
 use ui::icon::{ICON, Icon, icon};
@@ -94,7 +93,7 @@ impl Browser {
 }
 
 /// The shortest time the reload arrow spins after Reload, so a page served from cache still shows it.
-pub(crate) const SPIN: Duration = Duration::from_millis(600);
+pub(crate) use ui::motion::RELOAD_SPIN as SPIN;
 
 /// Reload, whose arrow spins while the page loads; a click then stops loading. With Reduce Motion,
 /// or while Tarn is in the background, a stop button stands in for the spin.

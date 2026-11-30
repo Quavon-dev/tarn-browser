@@ -4,7 +4,7 @@ use std::rc::Rc;
 use browser_core::split::Rect;
 use gpui::{Bounds, Context, IntoElement, ParentElement, Render, SharedString, Styled, Subscription, WeakEntity, Window, WindowHandle, div, point, px, size};
 use ui::controls::{open_popup, surface};
-use ui::motion::{EXIT, animate, fade_in};
+use ui::motion::{EXIT, animate, fade_in, start_exit};
 use ui::text::OneLine;
 use ui::theme::{TEXT_SMALL, Theme};
 
@@ -22,6 +22,8 @@ pub struct LinkStatus {
     link: browser_core::link_status::Hovered,
     pub(crate) page: Rc<Cell<Rect>>,
     pub(crate) window: Option<WindowHandle<LinkStatusWindow>>,
+    /// The pill still fading out, removed at once when a new one opens.
+    pub(crate) leaving: Option<WindowHandle<LinkStatusWindow>>,
     pub(crate) popup: Option<engine::Host>,
     placed: Rect,
     opening: bool,
@@ -86,7 +88,11 @@ impl Browser {
         let browser = cx.entity().downgrade();
         let reduce = self.pref(Pref::ReduceMotion) || self.model.active.is_some_and(|k| k.private);
         self.link_status.opening = true;
+        let leaving = self.link_status.leaving.take();
         cx.defer(move |cx| {
+            if let Some(old) = leaving {
+                old.update(cx, |_, window, _| window.remove_window()).ok();
+            }
             let (handle, popup) =
                 open_popup(cx, bounds, display, false, [0.; 4], Theme::radius_row(), |_, cx| LinkStatusWindow::new(browser.clone(), reduce, cx));
             if let Some(popup) = &popup {
@@ -112,8 +118,12 @@ impl Browser {
 
     fn close_link_status(&mut self, cx: &mut Context<Self>) {
         self.link_status.popup = None;
-        if let Some(popup) = self.link_status.window.take() {
+        let status = &mut self.link_status;
+        if let Some((popup, older)) = start_exit(&mut status.window, &mut status.leaving) {
             cx.defer(move |cx| {
+                if let Some(older) = older {
+                    older.update(cx, |_, window, _| window.remove_window()).ok();
+                }
                 drop(popup.update(cx, |status, window, cx| {
                     status.closing = true;
                     cx.notify();

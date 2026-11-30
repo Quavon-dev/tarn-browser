@@ -45,15 +45,30 @@ pub fn fit(placed: Option<OverlayPosition>, window: Size<Points>, keyboard: Poin
 }
 
 pub fn fitted(anchor: Anchor, width: f32, close: impl Fn() + Copy + 'static, body: impl IntoElement, footer: Option<AnyElement>) -> View {
+    fitted_live(anchor, width, close, body, footer, crate::motion::fade_in(), || true)
+}
+
+/// `fitted` whose card shows by `shown` and takes no taps while `live` does not hold: a pop-up
+/// fading out after it closed (`motion::presence_with`).
+pub fn fitted_live(
+    anchor: Anchor,
+    width: f32,
+    close: impl Fn() + Copy + 'static,
+    body: impl IntoElement,
+    footer: Option<AnyElement>,
+    shown: Motion,
+    live: impl Fn() -> bool + Copy + 'static,
+) -> View {
+    let pointer = move || if live() { PointerEvents::Auto } else { PointerEvents::None };
     let placed = signal(None::<OverlayPosition>);
     let fitting = move || fit(placed.get(), window(), keyboard_height());
-    let backdrop = overlay().inset_0().focusable(false).on_press(close);
+    let backdrop = overlay().inset_0().focusable(false).pointer_events(pointer).on_press(close);
     let popup = match anchor {
         Anchor::Below(at, align) => overlay().anchor(&at).align(align).offset(px(GAP)).placement(Placement::Bottom),
         Anchor::Box(at, align) => overlay().anchor_bounds(move || at).align(align).offset(px(GAP)).placement(Placement::Bottom),
         Anchor::Above(at, align) => overlay().anchor(&at).align(align).offset(px(GAP)).placement(Placement::Top),
     };
-    let popup = popup.margin(px(MARGIN)).on_cancel(close).on_position(move |p: &OverlayPosition| placed.set(Some(*p))).child(
+    let popup = popup.margin(px(MARGIN)).pointer_events(pointer).on_cancel(close).on_position(move |p: &OverlayPosition| placed.set(Some(*p))).child(
         card()
             .test_id("popover")
             .flex_col()
@@ -64,7 +79,7 @@ pub fn fitted(anchor: Anchor, width: f32, close: impl Fn() + Copy + 'static, bod
             .overflow_hidden()
             .text_size(px(TEXT))
             .text_color(Theme::text)
-            .bind_motion(&crate::motion::fade_in())
+            .bind_motion(&shown)
             .child(scroll().flex_shrink(1.).min_h(px(0.)).keyboard_taps(KeyboardTaps::Handled).child(body))
             .children(footer.map(|f| view().flex_none().child(f))),
     );

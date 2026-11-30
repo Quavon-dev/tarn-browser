@@ -25,6 +25,7 @@ use nsh_core::prelude::*;
 use nsh_core::{LayoutAnimation, LayoutCurve, LayoutTransition};
 use serde_json::{Value, json};
 use tarn_nsh_shared::controls::Density;
+use tarn_nsh_shared::motion::Shares;
 
 use crate::data::{Data, Platform};
 use crate::shell::{Effect, Shell, ViewProps};
@@ -35,6 +36,8 @@ pub use controls::{
 };
 
 pub type AppShell = Shell<Data>;
+/// Where the panes on screen stood before an action, and where it puts them.
+type PaneMove = (Shares<TabKey>, Shares<TabKey>);
 
 const DEVICE_POLL: Duration = Duration::from_secs(5);
 const SEARCH_ROW: f32 = 48.;
@@ -92,8 +95,17 @@ pub struct Ui {
     pub address: Signal<String>,
     pub editing: Signal<bool>,
     pub suggest: Signal<Vec<store::HistoryEntry>>,
-    /// The tabs the latest action added to the space it showed before, which come in moving.
-    pub arrived: Signal<Vec<store::Id>>,
+    /// The tabs changes added to the space on screen, which come in moving once.
+    pub arrived: tarn_nsh_shared::motion::Arrivals<store::Id>,
+    /// Closed tabs' rows sweeping off where they stood in the Mac layout's sidebar and strip.
+    leaving: tarn_nsh_shared::motion::Ghosts<mac::Ghost<browser_core::sidebar::Row>>,
+    strip_leaving: tarn_nsh_shared::motion::Ghosts<mac::Ghost<(TabKey, bool)>>,
+    /// The Mac layout's tab rows as last drawn, which a close leaves as ghosts.
+    on_screen: Stored<mac::OnScreen>,
+    /// A pointer is over the sidebar's tab list or the strip, where rows close up at once instead.
+    over_tabs: Stored<bool>,
+    panes: tarn_nsh_shared::motion::PaneMotion<TabKey>,
+    slide: tarn_nsh_shared::motion::Slide,
     /// The command bar's actions page: the row it is for, its name and the row picked before it.
     pub actions: Signal<Option<(browser_core::palette::Item, String, Option<usize>)>>,
     pub field: ElementRef,
@@ -167,10 +179,15 @@ impl Ui {
 
     fn run(self, f: impl FnOnce(&mut AppShell) -> Vec<Effect>, changed: bool) {
         let known = SHELL.with(|s| s.borrow().as_ref().map(tab_ids));
-        let effects = apply(f);
+        let (effects, panes) = apply(f);
         let now = SHELL.with(|s| s.borrow().as_ref().map(tab_ids));
         if let (Some(known), Some(now)) = (known, now) {
-            self.arrived.set(tarn_nsh_shared::motion::arrived((known.0, &known.1), (now.0, &now.1)));
+            self.arrived.note((known.0, &known.1), (now.0, &now.1));
+            let gone = (known.0 == now.0).then(|| tarn_nsh_shared::motion::arrived((now.0, &now.1), (known.0, &known.1)));
+            mac::note_leaving(self, gone, known.0.is_some_and(|(private, _)| private));
+        }
+        if let Some((from, to)) = panes {
+            self.panes.start(from, to);
         }
         let pages = SHELL.with(|s| s.borrow_mut().as_mut().map(|s| std::mem::take(&mut s.assistant_pages)).unwrap_or_default());
         self.chat.sync(assistant::Host(self));
@@ -190,7 +207,7 @@ impl Ui {
     /// Redraws only when the hung-page card appears or goes, so a ping or its answer never rebuilds an open form.
     fn run_quietly(self, f: impl FnOnce(&mut AppShell) -> Vec<Effect>) {
         thread_local!(static DRAWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
-        let effects = apply(f);
+        let (effects, _) = apply(f);
         let hung = SHELL.with(|s| s.borrow().as_ref().is_some_and(AppShell::hung));
         dispatch(effects);
         if DRAWN.with(|d| d.replace(hung)) != hung {
@@ -342,20 +359,20 @@ fn tab_ids(s: &AppShell) -> (Option<(bool, store::Id)>, Vec<store::Id>) {
     (s.model.current_space().map(|c| (c.private, c.space.id)), s.model.tabs.iter().map(|t| t.id).collect())
 }
 
-fn apply(f: impl FnOnce(&mut AppShell) -> Vec<Effect>) -> Vec<Effect> {
+/// Runs `f` on the shell, with the panes' move when the eye can follow it from one split to the next.
+fn apply(f: impl FnOnce(&mut AppShell) -> Vec<Effect>) -> (Vec<Effect>, Option<PaneMove>) {
     SHELL.with(|s| {
         let mut shell = s.borrow_mut();
         let shell = shell.as_mut().expect("the shell opens with the app");
         let on_screen = |s: &AppShell| browser_core::split::on_screen(s.shown_split(), s.model.active);
         let (before, shares) = (shell.model.active, on_screen(shell));
         let mut effects = f(shell);
-        if window().width.0 >= WIDE_LAYOUT && !split::resizing() && browser_core::split::follows(&shares, &on_screen(shell)) {
-            tarn_nsh_shared::motion::animate_next(tarn_nsh_shared::motion::SLIDE);
-        }
+        let to = on_screen(shell);
+        let panes = (window().width.0 >= WIDE_LAYOUT && !split::resizing() && browser_core::split::follows(&shares, &to)).then_some((shares, to));
         shell.model.seen();
         effects.extend(shell.settle_media(before));
         effects.extend(shell.take_effects());
-        effects
+        (effects, panes)
     })
 }
 
@@ -407,10 +424,11 @@ fn web_view(ui: Ui, item: ReadSignal<ViewProps>) -> impl IntoElement {
             }
             ui.event(key, e)
         })
+        .opacity(move || ui.panes.alpha(key))
         .flex_1();
     let focused = move || ui.read(|s| s.model.active == Some(key)) || ui.dragging.get().is_some_and(|(_, over)| over == Some(key));
     view()
-        .style_with(move |s| match ui.pane(key) {
+        .style_with(move |s| match ui.panes.share(key).or_else(|| ui.pane(key)) {
             Some((x, y, w, h)) => {
                 s.absolute().left(relative(x)).top(relative(y)).w(relative(w)).h(relative(h)).p(px(PANE_GAP)).border_1().border_color(if focused() {
                     Theme::accent()
@@ -477,8 +495,10 @@ fn pane_header(ui: Ui, key: TabKey) -> impl IntoElement {
         }))
 }
 
+/// The notice: it pops in, a new one pops in in its place, and the last fades out once dismissed;
+/// in a private space, or as the offer to open a local file, it goes at once.
 fn notice(ui: Ui) -> impl IntoElement {
-    let message = move || ui.read(|s| s.notice.clone());
+    let message = computed(move || ui.read(|s| s.notice.clone().map(|m| (m, s.can_open_anyway(), s.notice_tone()))));
     let shown = computed(move || ui.read(|s| (s.notice.clone(), s.undo.clone())));
     let timer: Rc<RefCell<Option<Spawned<()>>>> = Rc::default();
     effect(move || {
@@ -498,76 +518,84 @@ fn notice(ui: Ui) -> impl IntoElement {
             }));
         }
     });
-    dynamic(move || {
-        message().map(|m| {
-            let local = ui.read(|s| s.can_open_anyway());
-            let base = if local {
-                tarn_nsh_shared::controls::secure_surface(Theme::radius_panel()).flex_row().items_center().gap_2().pl_4().pr_1().py_1()
-            } else {
-                tarn_nsh_shared::controls::toast(ui.read(|s| s.notice_tone())).self_center()
-            };
-            base.bind_motion(&tarn_nsh_shared::motion::pop_in())
-                .mx_3()
-                .my_1()
-                .shadow(Theme::elevation(4., 14.))
-                .child(
-                    label(m)
-                        .number_of_lines(2)
-                        .flex_shrink(1.)
-                        .flex_grow(if local { 1. } else { 0. })
-                        .test_id("notice")
-                        .text_color(move || if local { Secure::text() } else { Theme::text() }),
-                )
-                .child(local.then(|| {
-                    tarn_nsh_shared::controls::secure_button(
-                        "Open Anyway",
-                        move || {
+    tarn_nsh_shared::motion::presence(
+        move || message.get(),
+        // The offer to open a local file is a security surface, which comes and goes at once.
+        move |(_, local, _)| *local || ui.read(|s| s.model.private()),
+        move |shown| {
+            let live = move || message.with(Option::is_some);
+            view().flex_col().pointer_events(move || if live() { PointerEvents::Auto } else { PointerEvents::None }).child(dynamic(move || {
+                let (m, local, tone) = shown.get();
+                Some({
+                    let base = if local {
+                        tarn_nsh_shared::controls::secure_surface(Theme::radius_panel()).flex_row().items_center().gap_2().pl_4().pr_1().py_1()
+                    } else {
+                        tarn_nsh_shared::controls::toast(tone).self_center()
+                    };
+                    base.bind_motion(&tarn_nsh_shared::motion::pop_in())
+                        .mx_3()
+                        .my_1()
+                        .shadow(Theme::elevation(4., 14.))
+                        .child(
+                            label(m)
+                                .number_of_lines(2)
+                                .flex_shrink(1.)
+                                .flex_grow(if local { 1. } else { 0. })
+                                .test_id("notice")
+                                .text_color(move || if local { Secure::text() } else { Theme::text() }),
+                        )
+                        .child(local.then(|| {
+                            tarn_nsh_shared::controls::secure_button(
+                                "Open Anyway",
+                                move || {
+                                    ui.act(|s| {
+                                        s.open_anyway();
+                                        Vec::new()
+                                    })
+                                },
+                                true,
+                            )
+                        }))
+                        .child(dynamic(move || {
+                            ui.read(|s| s.can_undo_sort()).then(|| {
+                                tarn_nsh_shared::controls::toast_action("Undo Sort", move || {
+                                    ui.act(|s| {
+                                        s.undo_sort();
+                                        Vec::new()
+                                    })
+                                })
+                            })
+                        }))
+                        .child(dynamic(move || {
+                            ui.read(|s| s.can_undo()).then(|| {
+                                tarn_nsh_shared::controls::toast_action("Undo", move || {
+                                    ui.act(|s| {
+                                        s.undo_close();
+                                        Vec::new()
+                                    })
+                                })
+                            })
+                        }))
+                        .child(dynamic(move || {
+                            ui.read(|s| s.can_restore_downloads()).then(|| {
+                                tarn_nsh_shared::controls::toast_action("Undo", move || {
+                                    ui.act(|s| {
+                                        s.restore_downloads();
+                                        Vec::new()
+                                    })
+                                })
+                            })
+                        }))
+                        .child(icon_button(icons::CLOSE, "Dismiss", move || {
                             ui.act(|s| {
-                                s.open_anyway();
+                                s.dismiss_notice();
                                 Vec::new()
                             })
-                        },
-                        true,
-                    )
-                }))
-                .child(dynamic(move || {
-                    ui.read(|s| s.can_undo_sort()).then(|| {
-                        tarn_nsh_shared::controls::toast_action("Undo Sort", move || {
-                            ui.act(|s| {
-                                s.undo_sort();
-                                Vec::new()
-                            })
-                        })
-                    })
-                }))
-                .child(dynamic(move || {
-                    ui.read(|s| s.can_undo()).then(|| {
-                        tarn_nsh_shared::controls::toast_action("Undo", move || {
-                            ui.act(|s| {
-                                s.undo_close();
-                                Vec::new()
-                            })
-                        })
-                    })
-                }))
-                .child(dynamic(move || {
-                    ui.read(|s| s.can_restore_downloads()).then(|| {
-                        tarn_nsh_shared::controls::toast_action("Undo", move || {
-                            ui.act(|s| {
-                                s.restore_downloads();
-                                Vec::new()
-                            })
-                        })
-                    })
-                }))
-                .child(icon_button(icons::CLOSE, "Dismiss", move || {
-                    ui.act(|s| {
-                        s.dismiss_notice();
-                        Vec::new()
-                    })
-                }))
-        })
-    })
+                        }))
+                })
+            }))
+        },
+    )
 }
 
 fn start_shown(ui: Ui) -> bool {
@@ -666,7 +694,13 @@ pub fn App() -> impl IntoElement {
         address: signal(String::new()),
         editing: signal(false),
         suggest: signal(Vec::new()),
-        arrived: signal(Vec::new()),
+        arrived: Default::default(),
+        leaving: Default::default(),
+        strip_leaving: Default::default(),
+        on_screen: stored(Default::default()),
+        over_tabs: stored(false),
+        panes: Default::default(),
+        slide: tarn_nsh_shared::motion::Slide::new(false),
         actions: signal(None),
         field: element_ref(),
         new_tab: signal(false),
@@ -817,7 +851,11 @@ pub fn App() -> impl IntoElement {
                         return s;
                     }
                     let margin = px(Theme::frame());
-                    s.mx(margin).mb(margin).rounded(px(Theme::radius_page())).overflow_hidden()
+                    let s = s.mx(margin).mb(margin).rounded(px(Theme::radius_page())).overflow_hidden();
+                    match ui.slide.held() {
+                        Some(w) => s.w(px(w)),
+                        None => s,
+                    }
                 })
                 .on_layout(move |bounds: &Bounds<Points>| ui.area.set(*bounds))
                 .child(
@@ -838,7 +876,8 @@ pub fn App() -> impl IntoElement {
                 .child(cert::page(ui))
                 .child(bars::suggestions(ui))
                 .child(prompt::prompt_panel(ui))
-                .child(panels::panel(ui)),
+                .child(panels::panel(ui))
+                .child(panels::sheets(ui)),
             move || bars::bottom_bar(ui),
         ))
         .child(share::share_sheet(ui))

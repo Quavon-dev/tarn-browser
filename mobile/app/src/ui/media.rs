@@ -12,7 +12,7 @@ pub fn poll(ui: Ui) {
 /// The mini-player; `in_sidebar` places it in the iPad sidebar, else above the bottom bar.
 pub fn bar(ui: Ui, in_sidebar: bool) -> impl IntoElement {
     let here = move || in_sidebar == (ui.mac.get() && ui.read_data(|s| s.sidebar_open)) && (in_sidebar || ui.browsing());
-    let media = move || here().then(|| ui.read(|s| s.mini_player().map(|(_, title, playing)| (title, playing)))).flatten();
+    let media = move || ui.read(|s| s.mini_player().map(|(key, title, playing)| (title, playing, key.private)));
     let open = move || {
         if let Some(key) = ui.read(|s| s.mini_player().map(|m| m.0)) {
             ui.show(Screen::Browse);
@@ -22,7 +22,7 @@ pub fn bar(ui: Ui, in_sidebar: bool) -> impl IntoElement {
             });
         }
     };
-    let player = mini_player(media, open, move |control| ui.act_on_screen(|s| s.press_media(control)));
+    let player = mini_player(media, here, open, move |control| ui.act_on_screen(|s| s.press_media(control)));
     if in_sidebar {
         view().px_2().pb_2().child(player)
     } else {

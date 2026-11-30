@@ -456,7 +456,10 @@ fn option(id: (&'static str, usize), lead: Option<AnyElement>, title: &str, note
         .when(last, |d| d.rounded_b(corner))
         .when(!first, |d| d.border_t_1().border_color(Theme::separator()))
         .when(on, |d| d.bg(Theme::accent_soft()))
-        .when(!on, |d| d.hover(|s| s.bg(Theme::hover())))
+        .when(!on, |d| {
+            let fill = div().when(first, |d| d.rounded_t(corner)).when(last, |d| d.rounded_b(corner));
+            d.relative().child(ui::motion::hover_fill_in(fill, Theme::hover(), Theme::hover()))
+        })
         .cursor_pointer()
         .text_size(px(TEXT))
         .children(lead)

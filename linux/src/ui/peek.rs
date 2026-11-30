@@ -109,9 +109,10 @@ pub(super) fn close(ui: Ui) {
 }
 
 pub(super) fn edge(ui: Ui) -> AnyElement {
-    dynamic(move || {
-        let shown = !ui.sidebar.get() && !ui.snap.with(|s| s.tabs_top) && !ui.floating.with(|f| f.hover.open);
-        shown.then(|| {
+    let shown = computed(move || !ui.sidebar.get() && !ui.snap.with(|s| s.tabs_top) && !ui.floating.with(|f| f.hover.open));
+    when(
+        move || shown.get(),
+        move || {
             view()
                 .absolute()
                 .left(px(0.))
@@ -120,15 +121,19 @@ pub(super) fn edge(ui: Ui) -> AnyElement {
                 .w(px(EDGE_WIDTH))
                 .on_mouse_move(move |e: &MouseEvent| moved(ui, e.page_position.x.0, e.page_position.y.0, e.pressed_button.is_some()))
                 .on_mouse_leave(move |e: &MouseEvent| moved(ui, EDGE_WIDTH, e.page_position.y.0, false))
-        })
-    })
+        },
+    )
+    .into_element()
 }
 
+/// The sidebar floating over the page while the pointer rests at the window's edge; it fades in
+/// once each time it opens.
 pub(super) fn floating(ui: Ui) -> AnyElement {
-    dynamic(move || {
-        let open = !ui.sidebar.get() && ui.floating.with(|f| f.hover.open);
-        open.then(|| {
-            view()
+    let open = computed(move || !ui.sidebar.get() && ui.floating.with(|f| f.hover.open));
+    when(
+        move || open.get(),
+        move || {
+            tarn_nsh_shared::motion::fading(view())
                 .absolute()
                 .left(px(INSET))
                 .top(px(CARD_TOP))
@@ -138,8 +143,9 @@ pub(super) fn floating(ui: Ui) -> AnyElement {
                 .on_mouse_enter(move |_: &MouseEvent| card_hovered(ui, true))
                 .on_mouse_leave(move |_: &MouseEvent| card_hovered(ui, false))
                 .child(themed(move || sidebar(ui, true).flex_1()))
-        })
-    })
+        },
+    )
+    .into_element()
 }
 
 pub(super) fn hover_row(ui: Ui, key: TabKey, hovered: bool, y: f32) {
@@ -234,42 +240,51 @@ pub(super) fn window_height(ui: Ui, height: f32) {
     }
 }
 
+/// The hover card beside a tab's row. It fades in when it comes and out when the pointer leaves,
+/// keeps its place while its picture arrives, and goes at once for a private tab, or when its tab
+/// is gone, so nothing of that tab stays on screen.
 pub(super) fn card(ui: Ui) -> AnyElement {
-    let shown = computed(move || ui.hover_card.with(|c| c.shown.clone().map(|s| (s, c.y, c.height))));
-    themed(move || {
-        let (shown, y, height) = shown.get()?;
-        let (width, mut tall) = if shown.live { (PEEK_WIDTH, HEIGHT + SHOT_HEIGHT + 8.) } else { (WIDTH, HEIGHT) };
-        if shown.state.is_empty() {
-            tall -= STATE_LINE;
-        }
-        let top = (y - LIFT).min(height - tall - GAP).max(0.);
-        let frame = shown.live.then(|| {
-            let frame = view().w(px(SHOT_WIDTH)).h(px(SHOT_HEIGHT)).mb_1().flex_none().rounded(px(Theme::radius_row())).overflow_hidden().bg(Theme::hover());
-            match shown.shot.clone() {
-                Some(png) => frame.child(image(png).w_full().h_full().object_fit(ResizeMode::Cover)),
-                None => frame,
-            }
-        });
-        Some(
+    tarn_nsh_shared::motion::presence(
+        move || {
+            let (shown, y, height) = ui.hover_card.with(|c| c.shown.clone().map(|s| (s, c.y, c.height)))?;
+            let open = ui.snap.with(|_| read(ui, |b| b.model.tab(shown.key).is_some())) == Some(true);
+            open.then_some((shown, y, height))
+        },
+        move |(shown, ..)| shown.key.private || read(ui, |b| b.model.tab(shown.key).is_none()) != Some(false),
+        move |card| {
+            let live = move || card.with(|(s, ..)| s.live);
+            let tall = move || card.with(|(s, ..)| if s.live { HEIGHT + SHOT_HEIGHT + 8. } else { HEIGHT } - if s.state.is_empty() { STATE_LINE } else { 0. });
+            let top = move || card.with(|(_, y, height)| (y - LIFT).min(height - tall() - GAP).max(0.));
+            let text = move |line: fn(&Shown) -> &String| move || card.with(|(s, ..)| SharedString::from(line(s).clone()));
+            let frame = dynamic(move || {
+                live().then(|| {
+                    let frame =
+                        view().w(px(SHOT_WIDTH)).h(px(SHOT_HEIGHT)).mb_1().flex_none().rounded(px(Theme::radius_row())).overflow_hidden().bg(Theme::hover);
+                    match card.with(|(s, ..)| s.shot.clone()) {
+                        Some(png) => frame.child(image(png).w_full().h_full().object_fit(ResizeMode::Cover)),
+                        None => frame,
+                    }
+                })
+            });
             view()
                 .absolute()
                 .left(px(INSET + SIDEBAR_WIDTH + GAP))
-                .top(px(top))
-                .w(px(width))
+                .top(move || px(top()))
+                .w(move || px(if live() { PEEK_WIDTH } else { WIDTH }))
                 .pointer_events(PointerEvents::None)
                 .px_3()
                 .py_2()
                 .flex_col()
                 .gap_1()
-                .rounded(px(Theme::radius_panel()))
-                .bg(Theme::panel())
+                .rounded(move || px(Theme::radius_panel()))
+                .bg(Theme::panel)
                 .border_1()
-                .border_color(Theme::surface_edge())
+                .border_color(Theme::surface_edge)
                 .shadow(Theme::elevation(10., 30.))
-                .children(frame)
-                .child(body(shown.title).font_weight(FontWeight::MEDIUM).truncate())
-                .child(small(shown.place).text_color(Theme::muted()).truncate())
-                .children((!shown.state.is_empty()).then(|| small(shown.state).text_color(Theme::faint()))),
-        )
-    })
+                .child(frame)
+                .child(body(text(|s| &s.title)).font_weight(FontWeight::MEDIUM).truncate())
+                .child(small(text(|s| &s.place)).text_color(Theme::muted).truncate())
+                .child(when(move || card.with(|(s, ..)| !s.state.is_empty()), move || small(text(|s| &s.state)).text_color(Theme::faint)))
+        },
+    )
 }
