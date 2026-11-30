@@ -19,7 +19,7 @@ Switch tabs by typing, browse with separate profiles, and set privacy controls p
 [Get Tarn](#get-tarn) · [Features](#features) · [Screenshots](#screenshots) · [Platforms](#platforms) · [Build](#build-and-run) · [Shortcuts](#shortcuts) · [Development](#development) · [Contributing](#contributing) · [Privacy](#privacy-and-security)
 
 <a name="demo"></a>
-<img src="docs/media/demo.gif" alt="Tarn demo: the address field switching to an open tab, a command opening Split View, link peek, Reader, the Shield site card, the shortcut sheet and the Ember theme" width="100%" />
+<img src="docs/media/demo.gif" alt="Tarn demo: the address field switching to an open tab, Split View opening, link peek, Reader, the Shield site card, the shortcut sheet and the Ember theme" width="100%" />
 
 <sub><a href="https://raw.githubusercontent.com/Quavon-dev/tarn-browser/main/docs/media/demo.mp4">Download the demo video (MP4)</a></sub>
 
@@ -161,11 +161,11 @@ the Linux, iOS and Android apps. Pages render in each platform's own engine.
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/media/hero.png" alt="Tarn on macOS with vertical tabs, pinned tabs and a tab group in the sidebar" /></td>
+    <td width="50%"><img src="docs/media/hero.png" alt="Tarn on macOS with vertical tabs, pinned apps and a tab group in the sidebar" /></td>
     <td width="50%"><img src="docs/media/address-bar.png" alt="The address field suggesting a search and open tabs to switch to" /></td>
   </tr>
   <tr>
-    <td align="center"><sub><b>Sidebar</b> · pinned tabs, groups and sleeping tabs</sub></td>
+    <td align="center"><sub><b>Sidebar</b> · pinned apps, tabs and groups</sub></td>
     <td align="center"><sub><b>One field</b> · addresses, search and Switch to Tab</sub></td>
   </tr>
   <tr>
@@ -207,7 +207,7 @@ the Linux, iOS and Android apps. Pages render in each platform's own engine.
 <table>
   <tr>
     <td width="50%"><img src="docs/media/store/ios-tablet/01-split.png" alt="Split View on iPad with the WebKit blog and a Wikipedia article side by side" /></td>
-    <td width="50%"><img src="docs/media/store/android-tablet/01-split.png" alt="Split View on an Android tablet with Hacker News and the WebKit blog side by side" /></td>
+    <td width="50%"><img src="docs/media/store/android-tablet/01-split.png" alt="Split View on an Android tablet with the WebKit blog and a Wikipedia article side by side" /></td>
   </tr>
 </table>
 
