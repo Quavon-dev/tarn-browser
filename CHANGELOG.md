@@ -98,6 +98,13 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
+- Motion in more places. On macOS and Windows the link address at the foot of the page fades in
+  and out (not in a private space), and the choice tiles in setup ease their highlight; menus on
+  Windows fade in. On Linux and on tablets a new tab sweeps into the sidebar and lands with a
+  small spring, the selected tab's highlight swells in while the last one fades, new tiles rise
+  in, and a tab's icon springs only when loading starts or ends, not when the sidebar is first
+  drawn. On phones the tab cards rise in one after another, on tablets the Settings window pops
+  in, and on Linux notices pop in. Reduce Motion keeps all of it instant.
 - The sidebar toggle, Back, Forward and Reload stay at the top of the sidebar whichever Design is
   picked: Classic and Compact move only the address field into the bar above the page. With tabs
   on top, or the sidebar hidden, they sit in that bar as before. On macOS, Windows and Linux.

@@ -283,6 +283,7 @@ pub(super) fn window(ui: Ui) -> impl IntoElement {
             on_key_with("escape", always, move |_| ui.show(Screen::Browse));
             view().absolute().inset_0().items_center().justify_center().bg(rgba(DIM)).child(
                 view()
+                    .bind_motion(&tarn_nsh_shared::motion::pop_in())
                     .relative()
                     .w(px(WIDTH))
                     .max_w(relative(WINDOW_SHARE))

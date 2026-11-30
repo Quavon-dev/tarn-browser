@@ -21,6 +21,20 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### The link address fades in and out (2026-11-30)
+
+What it does: the address of the link under the pointer, at the foot of the page, fades in and
+out instead of snapping; it stays instant under Reduce Motion and in a private space, where
+nothing of the page is kept on screen after it is gone.
+Shared API: none; GPUI has `ui::motion::{fade_in, EXIT}`, NSH has
+`tarn_nsh_shared::motion::{fading, pop_out}`.
+Reference: `crates/app/src/link_status.rs` (`remove_after_exit` in `crates/app/src/peek.rs`).
+
+- [x] Windows — same code in `crates/app`
+- [ ] Linux — the link address in `linux/src/ui.rs` shows and hides at once
+- [ ] iOS — the tablet layout shows no link address; fade it once it does
+- [ ] Android — same as iOS
+
 ### Dive intro on first launch (2026-11-29)
 
 What it does: the first-launch intro falls into the Tarn mark. Its four parts (mountains, ridge,
@@ -474,16 +488,15 @@ Reference: `crates/app/src/sidebar.rs` (`note_motion`, `tab_row`, `leaving_row`,
 `crates/app/src/content.rs` (`suggestion_rows`).
 
 - [x] Windows — same code in `crates/app`
-- [ ] Linux — the icon springs up when loading starts or ends (`linux/src/ui.rs` `tab_row`), but
-  also when the row is first built; still needs the sweep in and out of tab rows (an
-  entering/exiting `MotionSpec` on `TranslateX`), the highlight swell and fade on a child view (a
-  colour transition on the whole row would also slow the drop-target colour), rising tiles and
-  staggered palette rows (`Animation::stagger_from`)
-- [ ] iOS — the same icon spring in the tablet sidebar and its tiles
-  (`mobile/app/src/ui/mac/sidebar.rs` `tab_icon`), also when the row is first built; still needs
-  the row sweep, the highlight swell and fade (on a child view, so press feedback stays instant),
-  rising tiles, the staggered address suggestions and the phone tab cards
-  (`mobile/app/src/ui/panels.rs`)
+- [ ] Linux — has the sweep in, the highlight swell and fade, the icon spring and rising tiles
+  (`linux/src/ui.rs` `tab_row`, `tiles`). Still needs a closed row sweeping off (NSH has no exit
+  transition for a row `each` removes, and the close itself must not wait for the sweep), the
+  palette and start-page rows rising one after another only when the list opens (they are built
+  again on every keystroke), and motion in the tabs-on-top strip
+- [ ] iOS — the tablet sidebar has the sweep in, the highlight swell and fade, the icon spring and
+  rising tiles (`mobile/app/src/ui/mac/sidebar.rs`), and the phone tab cards rise one after
+  another (`mobile/app/src/ui/panels.rs`). Still needs the closed row sweeping off and the
+  staggered address suggestions, as on Linux
 - [ ] Android — same as iOS
 
 ### Native page frame set only when it changes (2026-11-21)

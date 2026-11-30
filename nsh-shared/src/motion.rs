@@ -102,6 +102,9 @@ pub const POP: Duration = Duration::from_millis(160);
 pub const FADE: Duration = Duration::from_millis(130);
 pub const EXIT: Duration = Duration::from_millis(110);
 pub const SLIDE: Duration = Duration::from_millis(280);
+pub const TAB_IN: Duration = Duration::from_millis(340);
+pub const SWEEP: f32 = 14.;
+pub const STAGGER: Duration = Duration::from_millis(22);
 pub const RISE: f32 = 5.;
 pub const SCRIM: f32 = 0.45;
 pub const SPIN_TURN: Duration = Duration::from_millis(900);
@@ -188,7 +191,39 @@ fn entering(spec: MotionSpec) -> Motion {
 }
 
 pub fn pop_in() -> Motion {
-    entering(eased(POP).values(MotionChannel::Opacity, [0., 1.]).values(MotionChannel::TranslateY, [RISE, 0.]))
+    stagger_in(0)
+}
+
+/// `pop_in` for row `ix` of a list that rises in one row after another.
+pub fn stagger_in(ix: usize) -> Motion {
+    entering(staggered(ix).values(MotionChannel::Opacity, [0., 1.]).values(MotionChannel::TranslateY, [RISE, 0.]))
+}
+
+fn staggered(ix: usize) -> MotionSpec {
+    MotionSpec::new(KeyframeTiming::new(ms(POP)).easing(Easing::EaseOut).delay(ms(STAGGER) * ix.min(8) as f32))
+}
+
+/// Comes in from `distance` along `channel` and lands with a small spring over `TAB_IN`: a new tab
+/// row sweeping in, a tile rising.
+pub fn spring_in(channel: MotionChannel, distance: f32) -> Motion {
+    entering(springing(channel, distance))
+}
+
+fn springing(channel: MotionChannel, distance: f32) -> MotionSpec {
+    const STEPS: u16 = 24;
+    let at = |i: u16| f32::from(i) / f32::from(STEPS);
+    MotionSpec::new(KeyframeTiming::new(ms(TAB_IN)).easing(Easing::Linear))
+        .values(channel, (0..=STEPS).map(|i| distance * (1. - browser_core::motion::bounce(at(i)))))
+        .values(MotionChannel::Opacity, (0..=STEPS).map(|i| browser_core::motion::spring(at(i))))
+}
+
+/// What `now` lists that `before` did not, when both belong to the same place (a space): after a
+/// switch nothing is new, so a whole list does not sweep in.
+pub fn arrived<P: PartialEq, T: PartialEq + Copy>(before: (P, &[T]), now: (P, &[T])) -> Vec<T> {
+    if before.0 != now.0 {
+        return Vec::new();
+    }
+    now.1.iter().filter(|t| !before.1.contains(t)).copied().collect()
 }
 
 pub fn pop_out(shown: Motion, from: f32, then: impl FnOnce() + 'static) {
@@ -236,11 +271,26 @@ mod tests {
 
     #[test]
     fn the_durations_match_the_gpui_motion() {
-        for (name, duration) in [("POP", POP), ("FADE", FADE), ("EXIT", EXIT), ("SLIDE", SLIDE)] {
+        for (name, duration) in [("POP", POP), ("FADE", FADE), ("EXIT", EXIT), ("SLIDE", SLIDE), ("TAB_IN", TAB_IN), ("STAGGER", STAGGER)] {
             let line = format!("pub const {name}: Duration = Duration::from_millis({});", duration.as_millis());
             assert!(include_str!("../../crates/ui/src/motion.rs").contains(&line), "{line}");
         }
+        assert!(include_str!("../../crates/ui/src/motion.rs").contains(&format!("pub const SWEEP: f32 = {SWEEP}.;")));
         assert_eq!((ms(POP), layout(SLIDE).duration_ms), (160., 280.));
+    }
+
+    #[test]
+    fn a_spring_in_starts_away_and_lands_in_place() {
+        let spec = springing(MotionChannel::TranslateX, -SWEEP);
+        let ends: Vec<_> = spec.tracks.iter().map(|(channel, frames)| (*channel, nsh_core::animation::keyframe_ends(frames, &spec.timing))).collect();
+        assert_eq!(ends, [(MotionChannel::TranslateX, Some((-SWEEP, 0.))), (MotionChannel::Opacity, Some((0., 1.)))]);
+        assert_eq!((staggered(2).timing.delay_ms, staggered(20).timing.delay_ms), (ms(STAGGER) * 2., ms(STAGGER) * 8.));
+    }
+
+    #[test]
+    fn only_what_joins_the_same_place_has_arrived() {
+        assert_eq!(arrived((1, &[1, 2]), (1, &[2, 3, 1])), [3]);
+        assert!(arrived((1, &[1]), (2, &[2, 3])).is_empty());
     }
 
     #[test]

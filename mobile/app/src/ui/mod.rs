@@ -92,6 +92,8 @@ pub struct Ui {
     pub address: Signal<String>,
     pub editing: Signal<bool>,
     pub suggest: Signal<Vec<store::HistoryEntry>>,
+    /// The tabs the latest action added to the space it showed before, which come in moving.
+    pub arrived: Signal<Vec<store::Id>>,
     /// The command bar's actions page: the row it is for, its name and the row picked before it.
     pub actions: Signal<Option<(browser_core::palette::Item, String, Option<usize>)>>,
     pub field: ElementRef,
@@ -164,7 +166,12 @@ impl Ui {
     }
 
     fn run(self, f: impl FnOnce(&mut AppShell) -> Vec<Effect>, changed: bool) {
+        let known = SHELL.with(|s| s.borrow().as_ref().map(tab_ids));
         let effects = apply(f);
+        let now = SHELL.with(|s| s.borrow().as_ref().map(tab_ids));
+        if let (Some(known), Some(now)) = (known, now) {
+            self.arrived.set(tarn_nsh_shared::motion::arrived((known.0, &known.1), (now.0, &now.1)));
+        }
         let pages = SHELL.with(|s| s.borrow_mut().as_mut().map(|s| std::mem::take(&mut s.assistant_pages)).unwrap_or_default());
         self.chat.sync(assistant::Host(self));
         if !pages.is_empty() {
@@ -329,6 +336,10 @@ fn open_shell() {
             *s.borrow_mut() = Some(AppShell::open(&dir));
         }
     });
+}
+
+fn tab_ids(s: &AppShell) -> (Option<(bool, store::Id)>, Vec<store::Id>) {
+    (s.model.current_space().map(|c| (c.private, c.space.id)), s.model.tabs.iter().map(|t| t.id).collect())
 }
 
 fn apply(f: impl FnOnce(&mut AppShell) -> Vec<Effect>) -> Vec<Effect> {
@@ -655,6 +666,7 @@ pub fn App() -> impl IntoElement {
         address: signal(String::new()),
         editing: signal(false),
         suggest: signal(Vec::new()),
+        arrived: signal(Vec::new()),
         actions: signal(None),
         field: element_ref(),
         new_tab: signal(false),

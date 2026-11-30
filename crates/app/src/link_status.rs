@@ -4,10 +4,13 @@ use std::rc::Rc;
 use browser_core::split::Rect;
 use gpui::{Bounds, Context, IntoElement, ParentElement, Render, SharedString, Styled, Subscription, WeakEntity, Window, WindowHandle, div, point, px, size};
 use ui::controls::{open_popup, surface};
+use ui::motion::{EXIT, animate, fade_in};
 use ui::text::OneLine;
 use ui::theme::{TEXT_SMALL, Theme};
 
 use crate::browser::{Browser, TabKey};
+use crate::peek::remove_after_exit;
+use crate::prefs::Pref;
 
 const HEIGHT: f32 = 24.;
 const PAD: f32 = 8.;
@@ -81,9 +84,11 @@ impl Browser {
         let bounds = Bounds::new(point(frame.origin.x + px(x), frame.origin.y + px(y)), size(px(width), px(HEIGHT)));
         let display = window.display(cx).map(|d| d.id());
         let browser = cx.entity().downgrade();
+        let reduce = self.pref(Pref::ReduceMotion) || self.model.active.is_some_and(|k| k.private);
         self.link_status.opening = true;
         cx.defer(move |cx| {
-            let (handle, popup) = open_popup(cx, bounds, display, false, [0.; 4], Theme::radius_row(), |_, cx| LinkStatusWindow::new(browser.clone(), cx));
+            let (handle, popup) =
+                open_popup(cx, bounds, display, false, [0.; 4], Theme::radius_row(), |_, cx| LinkStatusWindow::new(browser.clone(), reduce, cx));
             if let Some(popup) = &popup {
                 popup.ignore_mouse();
             }
@@ -108,30 +113,41 @@ impl Browser {
     fn close_link_status(&mut self, cx: &mut Context<Self>) {
         self.link_status.popup = None;
         if let Some(popup) = self.link_status.window.take() {
-            cx.defer(move |cx| drop(popup.update(cx, |_, window, _| window.remove_window())));
+            cx.defer(move |cx| {
+                drop(popup.update(cx, |status, window, cx| {
+                    status.closing = true;
+                    cx.notify();
+                    remove_after_exit(status.reduce, window, cx);
+                }))
+            });
         }
     }
 }
 
 pub struct LinkStatusWindow {
     browser: WeakEntity<Browser>,
+    text: String,
+    reduce: bool,
+    closing: bool,
     _observe: Option<Subscription>,
 }
 
 impl LinkStatusWindow {
-    fn new(browser: WeakEntity<Browser>, cx: &mut Context<Self>) -> Self {
+    fn new(browser: WeakEntity<Browser>, reduce: bool, cx: &mut Context<Self>) -> Self {
         let observe = browser.upgrade().map(|b| cx.observe(&b, |_, _, cx| cx.notify()));
-        LinkStatusWindow { browser, _observe: observe }
+        LinkStatusWindow { browser, text: String::new(), reduce, closing: false, _observe: observe }
     }
 }
 
 impl Render for LinkStatusWindow {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let text = self.browser.upgrade().and_then(|b| b.read(cx).link_status.link.get().map(|(_, text)| text.to_owned())).unwrap_or_default();
-        let (origin, rest) = browser_core::link_status::split(&text);
+        if let Some(text) = self.browser.upgrade().filter(|_| !self.closing).and_then(|b| b.read(cx).link_status.link.get().map(|(_, text)| text.to_owned())) {
+            self.text = text;
+        }
+        let (origin, rest) = browser_core::link_status::split(&self.text);
         let mut rest_el = div().one_line(rest.to_owned());
         rest_el.style().flex_shrink = Some(REST_GIVES_WAY);
-        surface(Theme::radius_row())
+        let pill = surface(Theme::radius_row())
             .size_full()
             .px(px(PAD))
             .flex()
@@ -139,6 +155,7 @@ impl Render for LinkStatusWindow {
             .text_size(px(TEXT_SMALL))
             .text_color(Theme::muted())
             .child(div().min_w_0().overflow_hidden().flex().justify_end().child(div().flex_none().child(SharedString::from(origin.to_owned()))))
-            .child(rest_el)
+            .child(rest_el);
+        if self.closing { animate(pill, "link-status-exit", EXIT, self.reduce, |e, t| e.opacity(1. - t)) } else { fade_in(pill, "link-status", self.reduce) }
     }
 }

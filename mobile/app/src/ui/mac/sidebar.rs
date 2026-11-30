@@ -14,7 +14,7 @@ use nsh_core::prelude::*;
 use store::{Id, TabKind};
 use tarn_nsh_shared::controls::{site_tile, tip};
 use tarn_nsh_shared::icons as glyphs;
-use tarn_nsh_shared::motion::{popping, spinner};
+use tarn_nsh_shared::motion::{SWEEP, popping, spinner, spring_in};
 use tarn_nsh_shared::panes::Pane;
 use tarn_nsh_shared::popover::{self as pop, Anchor};
 use tarn_nsh_shared::sidebar::{
@@ -24,6 +24,8 @@ use tarn_nsh_shared::sidebar::{
 
 use super::super::{AppShell, Screen, Ui, bars, panels};
 use crate::theme::{Paint, TEXT, TEXT_SMALL, Theme, themed};
+
+const TILE_RISE: f32 = 8.;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Target {
@@ -111,15 +113,17 @@ fn tab_icon(ui: Ui, key: TabKey, size: f32, spin: f32) -> AnyElement {
             (s.site_icon(&url), host(&url), asleep(s, key))
         })
     });
+    let built = Cell::new(false);
     dynamic(move || {
-        if loading.get() && !untracked(reduce_motion) {
-            return popping(view().text_color(Theme::space_label).child(spinner(spin, glyphs::icon(glyphs::RELOAD, spin)))).into_element();
-        }
-        popping(view().child(dynamic(move || {
-            let (icon, host, asleep) = state.get();
-            site_tile(icon, &host, size).opacity(if asleep && ui.read_data(|s| s.switch_on(DIM_SLEEPING)) { 0.4_f32 } else { 1. })
-        })))
-        .into_element()
+        let glyph = if loading.get() && !untracked(reduce_motion) {
+            view().text_color(Theme::space_label).child(spinner(spin, glyphs::icon(glyphs::RELOAD, spin)))
+        } else {
+            view().child(dynamic(move || {
+                let (icon, host, asleep) = state.get();
+                site_tile(icon, &host, size).opacity(if asleep && ui.read_data(|s| s.switch_on(DIM_SLEEPING)) { 0.4_f32 } else { 1. })
+            }))
+        };
+        if built.replace(true) { popping(glyph) } else { glyph }.into_element()
     })
 }
 
@@ -569,14 +573,26 @@ fn tab_row(bar: Bar, key: TabKey, depth: usize) -> View {
         .pr(px(2.))
         .gap(px(CLOSE_GAP))
         .rounded(px(Theme::radius_row()))
-        .bg(move || match (active(), under()) {
-            (true, _) => Theme::selected(),
-            (false, true) => Theme::hover(),
-            (false, false) => Theme::clear(),
-        })
+        .bg(move || if under() && !active() { Theme::hover() } else { Theme::clear() })
         .active(|s| s.bg(Theme::pressed()))
         .border_1()
-        .border_color(move || if active() { Theme::surface_edge() } else { Theme::clear() })
+        .border_color(Theme::clear)
+        .bind_motion(&if arrived(ui, key) { spring_in(MotionChannel::TranslateX, -SWEEP) } else { motion() })
+        .child(
+            view()
+                .absolute()
+                .inset_0()
+                .rounded(px(Theme::radius_row()))
+                .bg(Theme::selected)
+                .border_1()
+                .border_color(Theme::surface_edge)
+                .opacity(move || f32::from(u8::from(active())))
+                .scale_x(move || if active() { 1. } else { 0.9_f32 })
+                .scale_y(move || if active() { 1. } else { 0.25_f32 })
+                .transition()
+                .duration(|| tarn_nsh_shared::motion::transition_ms(browser_core::motion::SLIDE_TO))
+                .ease_out(),
+        )
         .child(dynamic(move || {
             split().map(|on| {
                 view().absolute().left(px(0.)).top(px(9.)).bottom(px(9.)).w(px(3.)).rounded_full().bg(if on { Theme::accent() } else { Theme::faint() })
@@ -621,6 +637,10 @@ fn tab_row(bar: Bar, key: TabKey, depth: usize) -> View {
             }
             hovered.set(false);
         })
+}
+
+fn arrived(ui: Ui, key: TabKey) -> bool {
+    ui.arrived.with_untracked(|a| a.contains(&key.id))
 }
 
 fn renamable(ui: Ui, key: TabKey) -> bool {
@@ -883,6 +903,7 @@ fn tiles(bar: Bar) -> View {
                     (false, (true, false)) => Theme::faint(),
                     (false, (false, false)) => Theme::hairline(),
                 })
+                .bind_motion(&if arrived(ui, key) { spring_in(MotionChannel::TranslateY, TILE_RISE) } else { motion() })
                 .child(tab_icon(ui, key, glyph, 18.));
             draggable(bar, key, with_menu(bar, Target::Tab(key), crate::ui::split::swipe_to_page(ui, key, || false, tile)))
         },

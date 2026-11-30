@@ -178,12 +178,13 @@ fn tabs(ui: Ui) -> impl IntoElement {
         .child(view().flex_row().flex_wrap().gap_3().child(each(
             cards,
             |c: &Vec<(TabKey, String, String)>| c.iter().map(|p| p.0).collect::<Vec<_>>(),
-            move |card, _| {
+            move |card, ix| {
                 let panes = card.get_untracked();
                 let keys: Vec<TabKey> = panes.iter().map(|p| p.0).collect();
                 let count = panes.len();
                 let current = move || ui.read(|s| s.model.active.is_some_and(|a| keys.contains(&a)));
                 view()
+                    .bind_motion(&tarn_nsh_shared::motion::stagger_in(ix.get_untracked()))
                     .w(move || card_span(ui, count))
                     .rounded(px(Theme::radius_tile()))
                     .bg(Theme::surface)

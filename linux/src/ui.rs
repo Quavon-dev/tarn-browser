@@ -37,7 +37,7 @@ use nsh_core::prelude::*;
 use nsh_core::{LayoutCurve, LayoutTransition};
 use nsh_core::{Points, Size};
 use serde_json::json;
-use tarn_nsh_shared::motion::{POP, SLIDE, animate_next, space_switch};
+use tarn_nsh_shared::motion::{self, POP, SLIDE, animate_next, space_switch};
 
 use crate::browser::{Browser, Notice, START_URL};
 use crate::controls::{self, body, icon_button, label, pill, row, small};
@@ -60,6 +60,7 @@ const COMPACT_TITLE: f32 = 360.;
 const CLOSE_WIDTH: f32 = 28.;
 const CLOSE_GAP: f32 = 10.;
 const TILE_GAP: f32 = 6.;
+const TILE_RISE: f32 = 8.;
 const FIELD: f32 = 30.;
 const CHIP_INSET: f32 = 3.;
 const CHIP: f32 = FIELD - 2. - 2. * CHIP_INSET;
@@ -147,6 +148,8 @@ pub struct Ui {
     chat: tarn_nsh_shared::assistant::Chat,
     assistant: Signal<bool>,
     snap: Signal<Snapshot>,
+    /// The tabs and tiles the latest snapshot added to the space it showed before, which come in moving.
+    arrived: Signal<Vec<store::Id>>,
     icons: Signal<crate::browser::icons::SiteIcons>,
     panel: Signal<Panel>,
     rev: Signal<u64>,
@@ -263,6 +266,8 @@ fn act_dyn(ui: Ui, f: &mut dyn FnMut(&mut Browser), rebuild: bool) {
         let b = windows.get_mut(&ui.window)?;
         b.elsewhere = elsewhere;
         let (before, on_screen) = (b.model.active, browser_core::split::on_screen(b.shown_split(), b.model.active));
+        let tabs = |b: &Browser| (b.model.current_space().map(|s| (s.private, s.space.id)), b.model.tabs.iter().map(|t| t.id).collect::<Vec<_>>());
+        let known = tabs(b);
         f(b);
         let panes_move = browser_core::split::follows(&on_screen, &browser_core::split::on_screen(b.shown_split(), b.model.active));
         b.model.seen();
@@ -279,6 +284,8 @@ fn act_dyn(ui: Ui, f: &mut dyn FnMut(&mut Browser), rebuild: bool) {
             && b.active_json().is_none();
         b.heavy_shown = b.heavy_tabs();
         let snap = snapshot::snapshot_with(b, shown, &b.heavy_shown);
+        let now = tabs(b);
+        let arrived = tarn_nsh_shared::motion::arrived((known.0, &known.1), (now.0, &now.1));
         if ui.snap.with_untracked(|s| s.notice != snap.notice || s.prompt != snap.prompt || s.error != snap.error) {
             b.settle_downloads();
         }
@@ -298,9 +305,11 @@ fn act_dyn(ui: Ui, f: &mut dyn FnMut(&mut Browser), rebuild: bool) {
         for (_, other) in windows.iter_mut().filter(|(w, _)| **w != ui.window) {
             groups.iter().for_each(|(private, id)| other.model.closed_tabs.forget_group(*private, *id));
         }
-        Some((done, regrouped, pages, panes_move))
+        Some((done, regrouped, pages, panes_move, arrived))
     });
-    let Some(((icons, commands, released, retired, cancelled, kept, snap, moved, forgotten, mode), regrouped, pages, panes_move)) = done else { return };
+    let Some(((icons, commands, released, retired, cancelled, kept, snap, moved, forgotten, mode), regrouped, pages, panes_move, arrived)) = done else {
+        return;
+    };
     if let Some(mode) = mode
         && let Some(here) = WINDOW_REFS.with_borrow(|refs| refs.get(&ui.window).cloned())
     {
@@ -316,6 +325,7 @@ fn act_dyn(ui: Ui, f: &mut dyn FnMut(&mut Browser), rebuild: bool) {
     if panes_move && ui.resizing.with_untracked(Option::is_none) {
         animate_next(SLIDE);
     }
+    ui.arrived.set(arrived);
     ui.snap.set(snap);
     ui.chat.sync(assistant::Host(ui));
     if !pages.is_empty() {
@@ -722,7 +732,9 @@ fn tiles(ui: Ui) -> View {
                     site_tile(ui, &host, glyph).opacity(move || if item.with(|r| r.asleep) && look.get().2 { 0.4_f32 } else { 1. }).into_element()
                 }));
             let tile = keyboard_row(ui, item.with_untracked(snapshot::Row::id), tile);
+            let rise = if ui.arrived.with_untracked(|a| a.contains(&key.id)) { motion::spring_in(MotionChannel::TranslateY, TILE_RISE) } else { motion() };
             view()
+                .bind_motion(&rise)
                 .w(width)
                 .rounded(px(Theme::radius_tile()))
                 .border_1()
@@ -860,6 +872,7 @@ fn tab_row(ui: Ui, pinned: bool, key: TabKey, item: ReadSignal<snapshot::Row>) -
     let active = move || item.with(|r| r.active);
     let hovered = signal(false);
     let slot = element_ref();
+    let sweep = if ui.arrived.with_untracked(|a| a.contains(&key.id)) { motion::spring_in(MotionChannel::TranslateX, -motion::SWEEP) } else { motion() };
     let close = (!pinned).then(|| {
         let shown = move || (hovered.get() || active()) as u8 as f32;
         view()
@@ -895,34 +908,44 @@ fn tab_row(ui: Ui, pinned: bool, key: TabKey, item: ReadSignal<snapshot::Row>) -
         .pl(move || px(10. + depth() * 16.))
         .pr_1()
         .gap(px(CLOSE_GAP))
-        .bg(move || match (dropping().is_some(), active()) {
-            (true, _) => Theme::accent_soft(),
-            (false, true) => Theme::selected(),
-            (false, false) => rgba(0),
-        })
+        .bg(move || if dropping().is_some() { Theme::accent_soft() } else { rgba(0) })
         .border_1()
-        .border_color(move || if active() && dropping().is_none() { Theme::surface_edge() } else { Theme::clear() })
+        .border_color(Theme::clear())
+        .child({
+            let lit = move || active() && dropping().is_none();
+            view()
+                .absolute()
+                .inset_0()
+                .rounded(px(Theme::radius_row()))
+                .bg(Theme::selected())
+                .border_1()
+                .border_color(Theme::surface_edge())
+                .opacity(move || lit() as u8 as f32)
+                .scale_x(move || if lit() { 1. } else { 0.9_f32 })
+                .scale_y(move || if lit() { 1. } else { 0.25_f32 })
+                .transition()
+                .duration(|| motion::transition_ms(browser_core::motion::SLIDE_TO))
+                .ease_out()
+        })
         .child(dynamic(move || edge().map(|color| view().absolute().left(px(0.)).top(px(7.)).bottom(px(7.)).w(px(3.)).rounded_full().bg(color))))
         .child(when(move || dropping().is_some(), || view().absolute().inset_0().rounded(px(Theme::radius_row())).border_1().border_color(Theme::accent())))
         .child({
             let mark = computed(move || {
                 item.with(|r| {
-                    let loading = r.loading && !tarn_nsh_shared::motion::reduced();
+                    let loading = r.loading && !motion::reduced();
                     (loading, (!loading).then(|| r.host.clone()))
                 })
             });
-            dynamic(move || match mark.get() {
-                (true, _) => tarn_nsh_shared::motion::popping(
-                    view().text_color(Theme::space_label()).child(tarn_nsh_shared::motion::spinner(14., icons::icon(icons::RELOAD, 14.))),
-                )
-                .into_element(),
-                (false, host) => {
-                    let host = host.unwrap_or_default();
-                    tarn_nsh_shared::motion::popping(
-                        view().child(site_tile(ui, &host, 16.).opacity(move || if item.with(|r| r.asleep) && ui.snap.with(|s| s.dim) { 0.4_f32 } else { 1. })),
-                    )
-                    .into_element()
-                }
+            let built = Cell::new(false);
+            dynamic(move || {
+                let glyph = match mark.get() {
+                    (true, _) => view().text_color(Theme::space_label()).child(motion::spinner(14., icons::icon(icons::RELOAD, 14.))),
+                    (false, host) => view().child(
+                        site_tile(ui, &host.unwrap_or_default(), 16.)
+                            .opacity(move || if item.with(|r| r.asleep) && ui.snap.with(|s| s.dim) { 0.4_f32 } else { 1. }),
+                    ),
+                };
+                if built.replace(true) { motion::popping(glyph) } else { glyph }
             })
         })
         .child(
@@ -1001,6 +1024,7 @@ fn tab_row(ui: Ui, pinned: bool, key: TabKey, item: ReadSignal<snapshot::Row>) -
             split::drop_over(ui, key, browser_core::split::drops_into(share));
         })
         .on_context_menu(move |_: &ContextMenuEvent| tab_menu(ui, key))
+        .bind_motion(&sweep)
         .child(tab)
         .child(dynamic(move || {
             let line = view().absolute().left(px(6.)).right(px(6.)).h(px(2.)).rounded_full().bg(Theme::accent());
@@ -2977,6 +3001,7 @@ fn ui_for(window: u64, mut browser: Browser) -> Ui {
         assistant: signal(false),
         open: signal(true),
         snap: signal(Snapshot::default()),
+        arrived: signal(Vec::new()),
         icons: signal(Default::default()),
         panel: signal(Panel::None),
         rev: signal(0),

@@ -454,11 +454,12 @@ fn take_toast_action(ui: Ui) {
 }
 
 pub fn toast_bar(ui: Ui) -> AnyElement {
+    let shown = computed(move || ui.snap.with(|s| s.toast.clone()));
     dynamic(move || {
-        let toast = ui.snap.with(|s| s.toast.clone())?;
+        let toast = shown.get()?;
         let action = toast.action.map(|action| tarn_nsh_shared::controls::toast_action(action.label(), move || take_toast_action(ui)));
         Some(
-            view().flex_row().justify_center().child(
+            view().flex_row().justify_center().child(tarn_nsh_shared::motion::popping(
                 tarn_nsh_shared::controls::toast(toast.tone)
                     .mt_2()
                     .max_w(px(560.))
@@ -467,7 +468,7 @@ pub fn toast_bar(ui: Ui) -> AnyElement {
                     .child(label(toast.text).flex_shrink(1.).number_of_lines(2))
                     .children(action)
                     .child(crate::controls::icon_button_at(icons::CLOSE, "Dismiss", Placement::Left, move || act(ui, |b| b.expire_toast(toast.serial)))),
-            ),
+            )),
         )
     })
 }
