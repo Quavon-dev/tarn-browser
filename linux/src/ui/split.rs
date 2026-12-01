@@ -1,6 +1,7 @@
 use browser_core::split::{self, Divider, Rect, Share};
 use browser_core::tabs::TabKey;
 use nsh_core::prelude::*;
+use nsh_core::{LayoutCurve, LayoutTransition};
 
 use super::{Ui, act, read, site_tile, tab_menu};
 use crate::browser::Browser;
@@ -11,6 +12,9 @@ use crate::theme::Theme;
 
 const GAP: f32 = 8.;
 const HEADER: f32 = 30.;
+/// Remove from Split View and Close Tab, side by side, and the header's gap before them.
+const BUTTONS: f32 = 56.;
+const BUTTONS_GAP: f32 = 8.;
 /// The narrowest pane whose header names the host beside the title.
 const HOST_ROOM: f32 = 380.;
 
@@ -27,13 +31,16 @@ fn page_rect((x, y, w, h): Rect) -> Rect {
     (x + 1., y + HEADER, (w - 2.).max(0.), (h - HEADER - 1.).max(0.))
 }
 
-/// Where the web view at `pane` of the split on screen goes; the active tab's alone fills the area.
-pub(super) fn view_rect(ui: Ui, active: bool, pane: Option<usize>) -> Rect {
+/// Where the web view of `key` at `pane` of the split on screen goes; the active tab's alone fills the area.
+pub(super) fn view_rect(ui: Ui, key: TabKey, active: bool, pane: Option<usize>) -> Rect {
     let area = ui.area.get();
     match pane {
-        Some(ix) => {
-            ui.snap.with(|s| s.split.as_ref().and_then(|v| v.layout.get(ix).copied())).map(|share| page_rect(card_rect(share, area))).unwrap_or_default()
-        }
+        Some(ix) => ui
+            .panes
+            .share(key)
+            .or_else(|| ui.snap.with(|s| s.split.as_ref().and_then(|v| v.layout.get(ix).copied())))
+            .map(|share| page_rect(card_rect(share, area)))
+            .unwrap_or_default(),
         // The drop zone is drawn below the page's native view, so the page steps into the half the drop leaves it.
         None if active && let Some(before) = ui.page_drop.get() => (if before { area.0 / 2. } else { 0. }, 0., area.0 / 2., area.1),
         None if active => match ui.snap.with(|s| s.responsive) {
@@ -41,7 +48,7 @@ pub(super) fn view_rect(ui: Ui, active: bool, pane: Option<usize>) -> Rect {
                 let fit = devkit::responsive::fit(&preset, area.0, area.1);
                 (fit.x, fit.y, fit.width, fit.height)
             }
-            None => (0., 0., area.0, area.1),
+            None => ui.panes.share(key).map_or((0., 0., area.0, area.1), |(x, y, w, h)| (x * area.0, y * area.1, w * area.0, h * area.1)),
         },
         None => Rect::default(),
     }
@@ -183,7 +190,7 @@ pub(super) fn layer(ui: Ui) -> AnyElement {
     dynamic(move || {
         let Some(split) = shown.get() else { return ui.page_drop.get().map(tarn_nsh_shared::page_overlay::split_drop_zone) };
         let area = ui.area.get();
-        let cards: Vec<View> = split.panes.into_iter().zip(&split.layout).map(|(pane, share)| card(ui, pane, card_rect(*share, area))).collect();
+        let cards: Vec<View> = split.panes.into_iter().zip(&split.layout).map(|(pane, share)| card(ui, pane, *share, area)).collect();
         let grips: Vec<View> = split.dividers.iter().map(|(divider, line)| grip(ui, *divider, *line, area)).collect();
         Some(view().absolute().inset_0().children(cards).children(grips))
     })
@@ -226,10 +233,36 @@ pub(super) fn pointer_moved(ui: Ui, e: &MouseEvent) {
     });
 }
 
-fn card(ui: Ui, pane: Pane, (x, y, w, h): Rect) -> View {
+fn card(ui: Ui, pane: Pane, share: Share, area: (f32, f32)) -> View {
     let Pane { key, title, host, focused } = pane;
+    let rect = move || card_rect(ui.panes.share(key).unwrap_or(share), area);
+    let w = card_rect(share, area).2;
     let dropping = move || ui.split_drop.with(|d| d.is_some_and(|(k, _)| k == key));
     let roomy = w >= HOST_ROOM && !host.is_empty();
+    // Hidden at rest so the title and host keep the width; on hover they slide aside for the buttons.
+    let hovered = signal(false);
+    let slot = element_ref();
+    let shown = move || hovered.get() as u8 as f32;
+    let buttons = view()
+        .element_ref(&slot)
+        .flex_row()
+        .flex_shrink_0()
+        .justify_end()
+        .overflow_hidden()
+        .w(move || px(BUTTONS * shown()))
+        .ml(move || px(-BUTTONS_GAP * (1. - shown())))
+        .opacity(shown)
+        .transition_opacity()
+        // Shown while one of them has the keyboard, so Tab never lands on a button it cannot see.
+        .focus_within(|s| s.w(px(BUTTONS)).ml(px(0.)).opacity(1.))
+        .child(icon_button(icons::ARROW_UP_RIGHT, "Remove from Split View", move || act(ui, |b| b.leave_split(key))))
+        .child(icon_button(icons::CLOSE, "Close Tab", move || act(ui, |b| b.close_tab(key))));
+    let hover = move |on: bool| {
+        if !tarn_nsh_shared::motion::reduced() {
+            slot.animate_layout(LayoutTransition::new(LayoutCurve::EaseOut, tarn_nsh_shared::motion::FADE.as_secs_f32() * 1000.));
+        }
+        hovered.set(on);
+    };
     let header = view()
         .flex_row()
         .items_center()
@@ -254,19 +287,22 @@ fn card(ui: Ui, pane: Pane, (x, y, w, h): Rect) -> View {
         .on_mouse_up(move |_: &MouseEvent| drop_on(ui, key))
         .on_context_menu(move |_: &ContextMenuEvent| tab_menu(ui, key))
         .on_mouse_move(move |_: &MouseEvent| drop_over(ui, key, true))
-        .on_mouse_leave(move |_: &MouseEvent| drop_leave(ui, key))
+        .on_mouse_enter(move |_: &MouseEvent| hover(true))
+        .on_mouse_leave(move |_: &MouseEvent| {
+            hover(false);
+            drop_leave(ui, key);
+        })
         .child(site_tile(ui, &host, 14.))
         .child(body(title).text_color(if focused { Theme::text() } else { Theme::muted() }).flex_1().truncate())
         .children(roomy.then(|| small(host.clone()).text_color(Theme::faint()).max_w(px(w * 0.4)).truncate()))
         .child(dynamic(move || ui.split_drop.with(|d| d.filter(|(k, _)| *k == key).map(|(_, does)| small(does).text_color(Theme::accent_text())))))
-        .child(icon_button(icons::ARROW_UP_RIGHT, "Remove from Split View", move || act(ui, |b| b.leave_split(key))))
-        .child(icon_button(icons::CLOSE, "Close Tab", move || act(ui, |b| b.close_tab(key))));
+        .child(buttons);
     view()
         .absolute()
-        .left(px(x))
-        .top(px(y))
-        .w(px(w))
-        .h(px(h))
+        .left(move || px(rect().0))
+        .top(move || px(rect().1))
+        .w(move || px(rect().2))
+        .h(move || px(rect().3))
         .flex_col()
         .rounded(px(Theme::radius_page()))
         .overflow_hidden()

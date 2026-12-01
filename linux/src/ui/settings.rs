@@ -230,6 +230,20 @@ fn shortcut_rows(ui: Ui) -> View {
     if let Some(error) = ui.shortcut_error.get_untracked() {
         out = out.child(note(error).text_color(Theme::warning()));
     }
+    let mode = read(ui, |b| shortcuts::ctrl_tab(&b.core.disk)).unwrap_or(browser_core::shortcuts::CtrlTab::Recent);
+    let modes = browser_core::shortcuts::CtrlTab::ALL.map(|m| (m, m.label().to_owned())).to_vec();
+    out = out.child(group().child(described(
+        setting_row(
+            browser_core::onboarding::CTRL_TAB,
+            segmented(modes, mode, move |m| {
+                let result = read(ui, |b| shortcuts::set_ctrl_tab(&b.core.disk, m)).unwrap_or(Ok(()));
+                ui.shortcut_error.set(result.err());
+                ui.keys_rev.update(|r| *r += 1);
+                act(ui, |_| {});
+            }),
+        ),
+        mode.note(),
+    )));
     for (name, rows) in shortcuts::sections() {
         let mut grp = group();
         for (row_label, action) in rows {
@@ -634,6 +648,13 @@ fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                         .child(pill("Import\u{2026}", move || super::import::open(ui))),
                 )
             }))
+            .child(section_with("Setup", ""))
+            .child(
+                group().child(
+                    list_row(0, "Set up Tarn again", "Walk through the first-run choices: tabs, colours, frame, search, Shield and apps")
+                        .child(pill("Set Up Tarn Again\u{2026}", move || super::onboarding::reopen(ui))),
+                ),
+            )
             .child(section_with("About", ""))
             .child(group().child(list_row(0, "Tarn version", browser_core::VERSION)))
             .child(

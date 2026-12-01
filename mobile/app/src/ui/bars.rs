@@ -384,13 +384,17 @@ pub fn page_hang(ui: Ui) -> impl IntoElement {
     })
 }
 
-pub(super) fn shield_look(ui: Ui) -> (&'static str, fn() -> Rgba, SharedString) {
-    let (level, n, private, burner) = ui.read(|s| (s.site_level(), s.site_shield_total(), s.model.private(), s.in_burner()));
-    let (glyph, tint): (&'static str, fn() -> Rgba) = match (burner, level) {
+fn shield_glyph(burner: bool, level: Option<ShieldLevel>, private: bool) -> (&'static str, fn() -> Rgba) {
+    match (burner, level) {
         (true, _) => (glyphs::FLAME, Secure::warning),
         (false, Some(ShieldLevel::Strict | ShieldLevel::Lockdown)) => (glyphs::SHIELD_CHECK, if private { Secure::warning } else { Secure::accent }),
         (false, _) => (glyphs::SHIELD, if private { Secure::warning } else { Secure::muted }),
-    };
+    }
+}
+
+pub(super) fn shield_look(ui: Ui) -> (&'static str, fn() -> Rgba, SharedString) {
+    let (level, n, private, burner) = ui.read(|s| (s.site_level(), s.site_shield_total(), s.model.private(), s.in_burner()));
+    let (glyph, tint) = shield_glyph(burner, level, private);
     let kind = if burner {
         "Burner, "
     } else if private {
@@ -405,6 +409,10 @@ pub(super) fn shield_look(ui: Ui) -> (&'static str, fn() -> Rgba, SharedString) 
 fn shield_chip(ui: Ui) -> impl IntoElement {
     let level = computed(move || ui.read(|s| s.site_level()));
     let count = move || ui.read(|s| s.site_shield_total());
+    let private = move || ui.read(|s| s.model.private());
+    let burner = move || ui.read(|s| s.in_burner());
+    // Memoised, so the glyph fades in when it changes and not on every page event.
+    let look = computed(move || (burner(), level.get(), private()));
     button()
         .accessibility_label(move || shield_look(ui).2)
         .h(px(CHIP_HEIGHT))
@@ -420,7 +428,8 @@ fn shield_chip(ui: Ui) -> impl IntoElement {
         .element_ref(&ui.popovers.shield)
         .on_press(move || ui.show(Screen::Shield))
         .child(dynamic(move || {
-            let (glyph, tint, _) = shield_look(ui);
+            let (burner, level, private) = look.get();
+            let (glyph, tint) = shield_glyph(burner, level, private);
             view().text_color(tint).bind_motion(&tarn_nsh_shared::motion::fade_in()).child(glyphs::icon(glyph, CHIP_GLYPH))
         }))
         .child(dynamic(move || {
@@ -578,7 +587,7 @@ fn action_rows(ui: Ui, item: browser_core::palette::Item, name: String) -> View 
 }
 
 /// The empty field's sections on a phone: a caps header per section and a touch-sized row per entry.
-fn section_rows(ui: Ui, sectioned: &super::mac::Sectioned) -> View {
+fn section_rows(ui: Ui, sectioned: &super::mac::Sectioned, rise: impl Fn(usize) -> Motion) -> View {
     let mut list = view().flex_col();
     for (ix, (section, entry)) in sectioned.iter().enumerate() {
         if ix == 0 || sectioned[ix - 1].0 != *section {
@@ -608,19 +617,25 @@ fn section_rows(ui: Ui, sectioned: &super::mac::Sectioned) -> View {
                     .child(label(entry.label.clone()).number_of_lines(1))
                     .children((!entry.detail.is_empty()).then(|| small(entry.detail.clone()).number_of_lines(1))),
             );
-        list = list.child(with_more(ui, row_, entry.item.clone(), entry.label.clone()));
+        list = list.child(with_more(ui, row_, entry.item.clone(), entry.label.clone()).bind_motion(&rise(ix)));
     }
     list
 }
 
 pub fn suggestions(ui: Ui) -> impl IntoElement {
+    let opening = tarn_nsh_shared::motion::Opening::default();
+    let rise = move |ix: usize| opening.row(ix);
+    let open = computed(move || ui.editing.get() && !ui.mac.get());
     let paged = move || ui.editing.get() && ui.actions.with(Option::is_some);
     let sectioned = move || ui.editing.get() && !paged() && ui.address.with(|a| browser_core::palette::sectioned(a));
     let action_list = dynamic(move || ui.actions.get().filter(|_| ui.editing.get()).map(|(item, name, _)| action_rows(ui, item, name)));
+    // Built before the rows below, once per opening, so the rows built as the field opens rise in
+    // and rows a keystroke brings show at once.
     let section_list = dynamic(move || {
-        (ui.editing.get() && !ui.mac.get()).then(|| {
+        open.get().then(|| {
+            untracked(|| opening.open());
             let listed = super::mac::sections(ui);
-            dynamic(move || sectioned().then(|| section_rows(ui, &listed)))
+            dynamic(move || sectioned().then(|| section_rows(ui, &listed, rise)))
         })
     });
     let found = move || if ui.editing.get() && !paged() { ui.suggest.get() } else { Vec::new() };
@@ -628,7 +643,7 @@ pub fn suggestions(ui: Ui) -> impl IntoElement {
     let answer_rows = each(
         answers,
         |a: &browser_core::palette::Answer| a.label.clone(),
-        move |a, _| {
+        move |a, ix| {
             let answer = a.get_untracked();
             let copy = answer.copy.clone();
             detail_row(None, answer.label, Some(small(browser_core::palette::ANSWER_DETAIL).into_element()), move || {
@@ -638,6 +653,7 @@ pub fn suggestions(ui: Ui) -> impl IntoElement {
             })
             .border_b(px(0.))
             .rounded(px(Theme::radius_row()))
+            .bind_motion(&rise(ix.get_untracked()))
         },
     );
     let list = scroll().flex_shrink(1.).style_when(move || ui.wide(), |s| s.flex_1()).child(suggestion_keys(ui)).child(ui.invalid_note()).child(
@@ -664,6 +680,7 @@ pub fn suggestions(ui: Ui) -> impl IntoElement {
                     .border_b(px(0.))
                     .rounded(px(Theme::radius_row()));
                     with_more(ui, row_, item, name)
+                        .bind_motion(&rise(ix.get_untracked()))
                         .rounded(px(Theme::radius_row()))
                         .bg(move || if ui.picked.get() == Some(ix.get()) { Theme::selected() } else { Theme::clear() })
                 },

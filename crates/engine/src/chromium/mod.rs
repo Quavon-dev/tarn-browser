@@ -15,8 +15,7 @@ mod data {
         Vec::new()
     }
 }
-#[cfg(windows)]
-pub(crate) mod downloads_windows;
+pub(crate) mod downloads;
 mod filter;
 pub(crate) mod jar;
 #[cfg(windows)]
@@ -40,7 +39,7 @@ pub(crate) use filter::{set_cert_exceptions_for, set_extension_rules_for};
 pub use pump_windows::open_next_window_inactive;
 #[cfg(windows)]
 pub(crate) use pump_windows::{Watch, unwatch, watch};
-pub use runtime::shutdown;
+pub use runtime::{GoogleRequests, set_google_requests, shutdown};
 #[cfg(windows)]
 pub use runtime::{prepare_browser_process, set_sandbox_info, subprocess};
 #[cfg(target_os = "macos")]

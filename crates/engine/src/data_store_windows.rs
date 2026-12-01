@@ -89,6 +89,8 @@ pub struct DataStore {
     uuid: Option<String>,
     downloads: Rc<dyn Fn(Event)>,
     cert_exceptions: crate::cert::Exceptions,
+    /// Held while the profile's extensions' network rules load (`hold_loads`).
+    rules_hold: crate::load_gate::LoadGate,
 }
 
 /// Removes the profile's Shield choices with its last store handle; its views then fail closed.
@@ -131,7 +133,21 @@ impl DataStore {
         let shield = next_shield();
         let cert_exceptions = crate::cert::Exceptions::default();
         crate::chromium::set_cert_exceptions_for(&shield.0, Some(cert_exceptions.clone()));
-        DataStore { key, shield, uuid, downloads, cert_exceptions }
+        DataStore { key, shield, uuid, downloads, cert_exceptions, rules_hold: crate::load_gate::LoadGate::ready() }
+    }
+
+    /// Holds the loads of this profile's tab views until `release_loads`, while its extensions'
+    /// network rules load, as Chrome defers navigations until its rulesets are loaded.
+    pub fn hold_loads(&self) {
+        self.rules_hold.hold();
+    }
+
+    pub fn release_loads(&self) {
+        self.rules_hold.settle(Ok(()));
+    }
+
+    pub(crate) fn extension_rules_gate(&self) -> crate::load_gate::LoadGate {
+        self.rules_hold.clone()
     }
 
     /// The profile's certificate exceptions; views read them on each certificate error.
@@ -204,26 +220,26 @@ impl DataStore {
 
     /// New downloads go into a Downloads subfolder by file type.
     pub fn set_sort_downloads(&self, on: bool) {
-        crate::chromium::downloads_windows::set_sort(&self.key, on);
+        crate::chromium::downloads::set_sort(&self.key, on);
     }
 
     /// `id` is from `Event::DownloadProgress`; Chromium keeps what it needs to continue.
     pub fn pause_download(&self, id: u64) {
-        crate::chromium::downloads_windows::pause(&self.key, id);
+        crate::chromium::downloads::pause(&self.key, id);
     }
 
     pub fn resume_download(&self, id: u64) {
-        crate::chromium::downloads_windows::resume(&self.key, id);
+        crate::chromium::downloads::resume(&self.key, id);
     }
 
     /// Stops download `id`, saving or paused; Chromium removes its part and `Event::DownloadCancelled` follows.
     pub fn cancel_download(&self, id: u64) {
-        crate::chromium::downloads_windows::cancel(&self.key, id);
+        crate::chromium::downloads::cancel(&self.key, id);
     }
 
     /// For quit: cancels this store's downloads, which Chromium cannot continue after relaunch.
     pub fn quit_downloads(&self) {
-        crate::chromium::downloads_windows::quit(&self.key);
+        crate::chromium::downloads::quit(&self.key);
     }
 
     /// Applies the Tarn extensions' rules (`browser_core::tarn_ext::rule_list`, one content rule
@@ -243,6 +259,8 @@ impl DataStore {
     }
 
     pub fn open_extension_popup(&self, _extension: &Extension) {}
+
+    pub fn open_extension_options(&self, _extension: &Extension) {}
 
     pub fn remove_extension_data(&self, done: impl FnOnce() + 'static) {
         done();
@@ -299,14 +317,14 @@ impl DataStore {
     }
 
     pub fn clear_cache(&self) {
-        with_live(&self.key, |context| context.clear_http_cache(None));
+        with_live(&self.key, |context| context.clear_http_cache(Some(&mut runtime::ignored())));
     }
 
     /// Forgets the certificates Chromium was told to continue past, so a removed exception asks again.
     pub fn clear_cert_decisions(&self) {
         with_live(&self.key, |context| {
             context.clear_certificate_exceptions(None);
-            context.close_all_connections(None);
+            context.close_all_connections(Some(&mut runtime::ignored()));
             crate::chromium::view::forget_continued(&self.key);
         });
     }
@@ -322,7 +340,7 @@ impl DataStore {
             if let Some(cookies) = context.cookie_manager(None) {
                 cookies.visit_all_cookies(Some(&mut SiteCookies::new(host, counted)));
             }
-            context.clear_http_cache(None);
+            context.clear_http_cache(Some(&mut runtime::ignored()));
         });
         // shortcut: the visit has no completion callback, so the count is read once it has had
         // time to run; upgrade when the shell needs an exact number.
@@ -373,10 +391,10 @@ fn empty(context: RequestContext) {
     if let Some(cookies) = context.cookie_manager(None) {
         cookies.delete_cookies(None, None, None);
     }
-    context.clear_http_cache(None);
-    context.clear_http_auth_credentials(None);
+    context.clear_http_cache(Some(&mut runtime::ignored()));
+    context.clear_http_auth_credentials(Some(&mut runtime::ignored()));
     context.clear_certificate_exceptions(None);
-    context.close_all_connections(None);
+    context.close_all_connections(Some(&mut runtime::ignored()));
 }
 
 /// Reports an import once Chromium has released every write's callback; an unanswered write
@@ -448,6 +466,9 @@ impl FilterLists {
 pub fn builtin_rules_failed() -> bool {
     false
 }
+
+/// Chromium's built-in rules need no compiling.
+pub fn prepare_builtin_rules() {}
 
 #[cfg(test)]
 mod tests {

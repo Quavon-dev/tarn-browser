@@ -37,6 +37,7 @@ impl<D: Platform> Shell<D> {
             Scheme::Light => Appearance::Light,
             Scheme::Dark => Appearance::Dark,
         };
+        Theme::set_frame(browser_core::frame::margin(store));
         self.themes.active = active;
     }
 

@@ -163,7 +163,7 @@ impl Browser {
         }
     }
 
-    /// "Switch to" and "Move Tab to" rows for the other spaces, ranked like the command table.
+    /// "Switch to" and "Move Tab to" rows for the other spaces, then the extension rows, ranked like the command table.
     pub(super) fn space_commands(&self, query: &str) -> Vec<Suggestion> {
         let mut rows: Vec<(String, Box<dyn gpui::Action>)> = Vec::new();
         for (ix, s) in self.model.spaces.iter().enumerate().filter(|(ix, _)| *ix != self.model.space_ix) {
@@ -175,10 +175,19 @@ impl Browser {
                 rows.push((format!("Move Tab to {name}"), Box::new(crate::menubar::MoveToSpace { ix })));
             }
         }
-        command::rank_commands(query, rows.iter().map(|(label, _)| (label.as_str(), "space workspace")))
-            .into_iter()
-            .map(|ix| Suggestion { section: None, label: rows[ix].0.clone(), detail: String::new(), target: Target::Action(rows[ix].1.boxed_clone()) })
-            .collect()
+        let ranked = command::rank_commands(query, rows.iter().map(|(label, _)| (label.as_str(), "space workspace"))).into_iter().map(|ix| Suggestion {
+            section: None,
+            label: rows[ix].0.clone(),
+            detail: String::new(),
+            target: Target::Action(rows[ix].1.boxed_clone()),
+        });
+        let extensions = self.extension_commands(query).into_iter().map(|(label, action)| Suggestion {
+            section: None,
+            label,
+            detail: String::new(),
+            target: Target::Action(action),
+        });
+        ranked.chain(extensions).collect()
     }
 
     pub(super) fn update_suggestions(&mut self, cx: &mut Context<Self>) {

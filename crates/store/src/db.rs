@@ -245,6 +245,7 @@ const MIGRATIONS: &[&str] = &[
          PRIMARY KEY (profile_id, host, port)
      );",
     "ALTER TABLE spaces ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;",
+    "ALTER TABLE extensions ADD COLUMN tarn_runtime INTEGER NOT NULL DEFAULT 0;",
 ];
 /// Tables that belong to no profile: never exported, reset or synced with one.
 #[cfg(test)]
@@ -326,7 +327,7 @@ const THEME_COLUMNS: &str = "id, source, repo_id, owner_id, tag, name, version, 
 /// Kept by "Delete everything": the data goes, the installs stay.
 const KEPT_ON_RESET: [&str; 1] = ["extensions"];
 const EXTENSION_COLUMNS: &str =
-    "profile_id, install_id, source, path, name, version, sha256, archive_sha256, permissions, enabled, all_sites, owner_id, asset, release_tag";
+    "profile_id, install_id, source, path, name, version, sha256, archive_sha256, permissions, enabled, all_sites, owner_id, asset, release_tag, tarn_runtime";
 /// Leaves out the saved page state, which can be large; `interaction_state` reads it for one tab.
 const TAB_COLUMNS: &str = "id, space_id, folder_id, kind, url, title, position, last_active, group_id, pinned_url, custom_title, web_engine";
 
@@ -367,6 +368,7 @@ pub struct Store {
     conn: Connection,
     settings_rev: std::sync::atomic::AtomicU64,
     chats_rev: std::sync::atomic::AtomicU64,
+    history_revs: std::sync::Mutex<std::collections::HashMap<Id, u64>>,
 }
 
 impl Store {
@@ -408,7 +410,7 @@ impl Store {
         conn.pragma_update(None, "foreign_keys", true)?;
         conn.pragma_update(None, "temp_store", "MEMORY")?;
         conn.pragma_update(None, "secure_delete", true)?;
-        let mut store = Store { conn, settings_rev: Default::default(), chats_rev: Default::default() };
+        let mut store = Store { conn, settings_rev: Default::default(), chats_rev: Default::default(), history_revs: Default::default() };
         store.migrate()?;
         Ok(store)
     }
@@ -431,6 +433,18 @@ impl Store {
         )?;
         self.settings_changed();
         self.profile(self.conn.last_insert_rowid())
+    }
+
+    /// Creates the first profile with its first space and `settings`, all or nothing.
+    pub fn create_first_profile(&self, name: &str, data_store_uuid: &str, space: &str, settings: &[(&str, &str)]) -> Result<Profile> {
+        self.batch(|s| {
+            let profile = s.create_profile(name, data_store_uuid, false)?;
+            s.create_space(profile.id, space, "")?;
+            for (key, value) in settings {
+                s.set_setting(key, value)?;
+            }
+            Ok(profile)
+        })
     }
 
     pub fn profile(&self, id: Id) -> Result<Profile> {
@@ -1488,11 +1502,13 @@ impl Store {
             tx.execute(&format!("DELETE FROM {table} WHERE profile_id = ?1"), [profile_id])?;
         }
         tx.commit()?;
+        self.history_changed(profile_id);
         self.checkpoint()
     }
 
     pub fn delete_history_since(&self, profile_id: Id, since: i64) -> Result<()> {
         self.conn.execute("DELETE FROM history WHERE profile_id = ?1 AND visited_at >= ?2", params![profile_id, since])?;
+        self.history_changed(profile_id);
         self.checkpoint()
     }
 
@@ -1526,6 +1542,16 @@ impl Store {
         self.settings_rev.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 
+    /// Moves on whenever `profile_id`'s history is cleared or its data reset, so an import running in
+    /// batches does not fill it again. Removing one address leaves it, as the import may bring it back anyway.
+    pub fn history_changes(&self, profile_id: Id) -> u64 {
+        self.history_revs.lock().unwrap_or_else(|e| e.into_inner()).get(&profile_id).copied().unwrap_or(0)
+    }
+
+    fn history_changed(&self, profile_id: Id) {
+        *self.history_revs.lock().unwrap_or_else(|e| e.into_inner()).entry(profile_id).or_default() += 1;
+    }
+
     /// Moves on with every write to the chats, for the sidebar's list of them.
     pub fn chat_changes(&self) -> u64 {
         self.chats_rev.load(std::sync::atomic::Ordering::Relaxed)
@@ -1557,6 +1583,13 @@ impl Store {
              ON CONFLICT (profile_id, host) DO UPDATE SET png = excluded.png, updated_at = excluded.updated_at",
             params![profile_id, host, png, now_ms()],
         )?;
+        Ok(())
+    }
+
+    /// Stores `png` for `host` unless the profile has an icon for it already, dated as stale so the
+    /// first visit fetches the site's own icon in its place.
+    pub fn seed_favicon(&self, profile_id: Id, host: &str, png: &[u8]) -> Result<()> {
+        self.conn.execute("INSERT OR IGNORE INTO favicons (profile_id, host, png, updated_at) VALUES (?1, ?2, ?3, 0)", params![profile_id, host, png])?;
         Ok(())
     }
 
@@ -1883,6 +1916,7 @@ impl Store {
         }
         tx.commit()?;
         self.chats_changed();
+        self.history_changed(profile_id);
         self.checkpoint().ok();
         Ok(())
     }
@@ -1906,6 +1940,7 @@ impl Store {
         };
         tx.commit()?;
         self.chats_changed();
+        self.history_changed(profile_id);
         self.checkpoint().ok();
         Ok(space)
     }
@@ -1927,9 +1962,9 @@ impl Store {
     pub fn put_extension(&self, e: &InstalledExtension) -> Result<()> {
         self.conn.execute(
             &format!(
-                "INSERT INTO extensions ({EXTENSION_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+                "INSERT INTO extensions ({EXTENSION_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
              ON CONFLICT (profile_id, install_id) DO UPDATE SET source = ?3, path = ?4, name = ?5, version = ?6, sha256 = ?7,
-             archive_sha256 = ?8, permissions = ?9, enabled = ?10, all_sites = ?11, owner_id = ?12, asset = ?13, release_tag = ?14"
+             archive_sha256 = ?8, permissions = ?9, enabled = ?10, all_sites = ?11, owner_id = ?12, asset = ?13, release_tag = ?14, tarn_runtime = ?15"
             ),
             params![
                 e.profile_id,
@@ -1945,17 +1980,26 @@ impl Store {
                 e.all_sites,
                 e.owner_id,
                 e.asset,
-                e.release_tag
+                e.release_tag,
+                e.tarn_runtime
             ],
         )?;
         Ok(())
+    }
+
+    /// The key `storage.sync` of an install is kept under in `extension_storage`.
+    pub fn sync_key(install_id: &str) -> String {
+        format!("{install_id}#sync")
     }
 
     /// Deletes the install and every host decision and stored item kept for it.
     pub fn delete_extension(&self, profile_id: Id, install_id: &str) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
         tx.execute("DELETE FROM extension_permissions WHERE profile_id = ?1 AND install_id = ?2", params![profile_id, install_id])?;
-        tx.execute("DELETE FROM extension_storage WHERE profile_id = ?1 AND install_id = ?2", params![profile_id, install_id])?;
+        tx.execute(
+            "DELETE FROM extension_storage WHERE profile_id = ?1 AND (install_id = ?2 OR install_id = ?3)",
+            params![profile_id, install_id, Self::sync_key(install_id)],
+        )?;
         tx.execute("DELETE FROM extensions WHERE profile_id = ?1 AND install_id = ?2", params![profile_id, install_id])?;
         tx.commit()?;
         Ok(())
@@ -1990,7 +2034,7 @@ impl Store {
         Ok(())
     }
 
-    /// `storage.local` of one install: (key, JSON value).
+    /// One storage area of an install: (key, JSON value). `storage.local` is kept under the install id, `storage.sync` under `<install id>#sync`.
     pub fn extension_storage(&self, profile_id: Id, install_id: &str) -> Result<Vec<(String, String)>> {
         let mut stmt = self.conn.prepare("SELECT key, value FROM extension_storage WHERE profile_id = ?1 AND install_id = ?2 ORDER BY key")?;
         let rows = stmt.query_map(params![profile_id, install_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
@@ -2171,6 +2215,7 @@ fn extension_row(r: &Row) -> rusqlite::Result<InstalledExtension> {
         owner_id: r.get(11)?,
         asset: r.get(12)?,
         release_tag: r.get(13)?,
+        tarn_runtime: r.get(14)?,
     })
 }
 
@@ -2319,7 +2364,7 @@ mod tests {
             conn.execute_batch(sql).unwrap();
         }
         conn.pragma_update(None, "user_version", at as i64).unwrap();
-        Store { conn, settings_rev: Default::default(), chats_rev: Default::default() }
+        Store { conn, settings_rev: Default::default(), chats_rev: Default::default(), history_revs: Default::default() }
     }
 
     #[test]
@@ -2531,6 +2576,20 @@ mod tests {
     }
 
     #[test]
+    fn extensions_installed_before_the_runtime_column_keep_their_engine() {
+        let mut store = store_before("ADD COLUMN tarn_runtime");
+        store
+            .conn
+            .execute_batch(
+                "INSERT INTO profiles (id, name, data_store_uuid) VALUES (1, 'P', 'u1');
+             INSERT INTO extensions (profile_id, name, version, sha256, enabled, install_id, source, path) VALUES (1, 'E', '1', '', 1, 'i1', 'file', '/x');",
+            )
+            .unwrap();
+        store.migrate().unwrap();
+        assert!(!store.extensions(1).unwrap()[0].tarn_runtime);
+    }
+
+    #[test]
     fn extension_rows_and_host_decisions_go_with_remove_and_hosts_alone_with_reset() {
         let store = Store::open_in_memory().unwrap();
         let p = store.create_profile("P", "uuid", false).unwrap();
@@ -2538,6 +2597,7 @@ mod tests {
             InstalledExtension { profile_id: p.id, install_id: "i1".into(), source: "file".into(), path: "/x/1".into(), enabled: true, ..Default::default() };
         store.put_extension(&e).unwrap();
         e.path = "/x/2".into();
+        e.tarn_runtime = true;
         store.put_extension(&e).unwrap();
         assert_eq!(store.extensions(p.id).unwrap(), [e.clone()]);
         store.set_extension_host(p.id, "i1", "a.test", true).unwrap();
@@ -2555,6 +2615,22 @@ mod tests {
         assert!(store.extension_storage(p.id, "i1").unwrap().is_empty());
         assert!(store.extensions(p.id).unwrap().is_empty());
         assert!(store.extension_hosts(p.id, "i1").unwrap().is_empty());
+    }
+
+    #[test]
+    fn removing_an_install_removes_its_sync_area() {
+        let store = Store::open_in_memory().unwrap();
+        let p = store.create_profile("P", "uuid", false).unwrap();
+        let e = InstalledExtension { profile_id: p.id, install_id: "i1".into(), source: "file".into(), path: "/x".into(), enabled: true, ..Default::default() };
+        store.put_extension(&e).unwrap();
+        let item = [("k".to_owned(), Some("1".to_owned()))];
+        for key in ["i1", "i1#sync", "i2#sync"] {
+            store.change_extension_storage(p.id, key, &item).unwrap();
+        }
+        store.delete_extension(p.id, "i1").unwrap();
+        assert!(store.extension_storage(p.id, "i1").unwrap().is_empty());
+        assert!(store.extension_storage(p.id, "i1#sync").unwrap().is_empty());
+        assert_eq!(store.extension_storage(p.id, "i2#sync").unwrap().len(), 1);
     }
 
     #[test]
@@ -2730,6 +2806,22 @@ mod tests {
         store.set_favicon(1, "new.test", b"png").unwrap();
         assert_eq!(store.stale_favicons(1, before).unwrap(), ["old.test"]);
         assert!(store.stale_favicons(2, later).unwrap().is_empty());
+        store.seed_favicon(1, "new.test", b"seed").unwrap();
+        store.seed_favicon(1, "seeded.test", b"seed").unwrap();
+        assert!(store.favicons(1).unwrap().contains(&("new.test".into(), b"png".to_vec())), "a stored icon is kept");
+        assert!(store.stale_favicons(1, before).unwrap().contains(&"seeded.test".to_owned()), "a seed is replaced on the first visit");
+    }
+
+    #[test]
+    fn the_first_profile_comes_with_its_space_and_settings_or_not_at_all() {
+        let store = Store::open_in_memory().unwrap();
+        let p = store.create_first_profile("P", "u1", "Home", &[("a", "1")]).unwrap();
+        assert_eq!(store.spaces(p.id).unwrap().len(), 1);
+        assert_eq!(store.setting("a").unwrap().as_deref(), Some("1"));
+        let store = Store::open_in_memory().unwrap();
+        store.conn.execute_batch("CREATE TRIGGER fail BEFORE INSERT ON settings WHEN NEW.key = 'fail' BEGIN SELECT RAISE(ABORT, 'x'); END;").unwrap();
+        assert!(store.create_first_profile("P", "u1", "Home", &[("ok", "1"), ("fail", "1")]).is_err());
+        assert!(store.profiles().unwrap().is_empty() && store.setting("ok").unwrap().is_none(), "a failed step leaves nothing behind");
     }
 
     #[test]

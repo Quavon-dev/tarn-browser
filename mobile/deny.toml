@@ -6,6 +6,7 @@ all-features = false
 yanked = "deny"
 unmaintained = "workspace"
 ignore = [
+    { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4.1.3 via ed25519-dalek 2 in nsh-updater; the flaw is in the AVX-512 backend, which 4.x builds only on nightly, and release builds use stable; no fixed 4.x; drop once nsh-updater moves to ed25519-dalek 3" },
     { id = "RUSTSEC-2023-0071", reason = "rsa reaches only the nsh-testing dev-dependency, never the shipped app; no fixed release" },
 ]
 

@@ -26,6 +26,11 @@
       "pinDigests": true
     },
     {
+      "description": "vendor/gpui patches gpui 0.2.2 (vendor/README.md); a new release replaces it by hand",
+      "matchPackageNames": ["gpui"],
+      "enabled": false
+    },
+    {
       "description": "chromium-update.yml moves cef with packaging/cef.lock",
       "matchPackageNames": ["cef", "cef-dll-sys"],
       "enabled": false

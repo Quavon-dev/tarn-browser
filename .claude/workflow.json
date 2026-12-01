@@ -1,0 +1,13 @@
+{
+  "changelog": {
+    "files": ["CHANGELOG.md"]
+  },
+  "envDocs": ["README.md"],
+  "autoChecks": false,
+  "checks": [
+    { "when": "^(crates/|Cargo\\.(toml|lock)$)", "run": "cargo fmt --all --check && cargo clippy --all-targets --locked -- -D warnings && cargo test --locked" },
+    { "when": "^(nsh-shared/|crates/)", "run": "cd nsh-shared && cargo fmt --all --check && cargo clippy --all-targets --locked -- -D warnings && cargo test --locked" },
+    { "when": "^(mobile/|nsh-shared/|crates/)", "run": "cd mobile && cargo fmt --all --check && cargo clippy --all-targets --locked -- -D warnings && cargo test --locked" },
+    { "when": "^(linux/|nsh-shared/|crates/)", "run": "linux/scripts/cargo.sh fmt --all --check && linux/scripts/cargo.sh clippy --all-targets --locked -- -D warnings && linux/scripts/cargo.sh test --locked" }
+  ]
+}

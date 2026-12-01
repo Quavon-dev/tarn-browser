@@ -9,7 +9,7 @@ use gpui::{
 };
 
 use crate::icon::{Icon, icon};
-use crate::motion::{hover_fill, hover_fill_with, state_fill};
+use crate::motion::{Hover, hover_fill, hover_fill_with, hover_text, on_pointer, state_fill};
 use crate::text::OneLine;
 use crate::theme::{Elevation, ROW_HEIGHT, SYSTEM_FONT, Secure, TEXT, TEXT_SMALL, Theme};
 
@@ -277,8 +277,9 @@ pub fn segmented() -> Div {
     div().flex().flex_none().p(px(2.)).gap(px(2.)).rounded_full().bg(Theme::control())
 }
 
-pub fn segment(id: impl Into<ElementId>, text: impl Into<SharedString>, selected: bool) -> Stateful<Div> {
-    tab_stop(div().id(id))
+pub fn segment(id: impl Into<ElementId>, text: impl Into<SharedString>, selected: bool) -> Hover<Stateful<Div>> {
+    let id = id.into();
+    let segment = tab_stop(div().id(id.clone()))
         .h(px(22.))
         .px_2p5()
         .flex()
@@ -288,9 +289,10 @@ pub fn segment(id: impl Into<ElementId>, text: impl Into<SharedString>, selected
         .text_size(px(TEXT_SMALL))
         .relative()
         .child(state_fill(selected, Theme::selected(), 999.))
-        .when(selected, |d| d.text_color(Theme::text()).font_weight(FontWeight::MEDIUM))
-        .when(!selected, |d| d.text_color(Theme::muted()).hover(|s| s.text_color(Theme::text())).child(hover_fill(999.)))
-        .child(text.into())
+        .when(selected, |d| d.font_weight(FontWeight::MEDIUM))
+        .when(!selected, |d| d.child(hover_fill(999.)))
+        .child(text.into());
+    hover_text(id, segment, if selected { Theme::text() } else { Theme::muted() }, Theme::text())
 }
 
 /// A segment that cannot be picked: dimmed, with no hover or pressed state.
@@ -299,8 +301,9 @@ pub fn disabled_segment(id: impl Into<ElementId>, text: impl Into<SharedString>)
 }
 
 /// A colour circle; the selected one gets a ring like the macOS accent picker.
-pub fn swatch(id: impl Into<ElementId>, color: Rgba, selected: bool, size: f32) -> Stateful<Div> {
-    tab_stop(div().id(id))
+pub fn swatch(id: impl Into<ElementId>, color: Rgba, selected: bool, size: f32) -> Hover<Stateful<Div>> {
+    let id = id.into();
+    let swatch = tab_stop(div().id(id.clone()))
         .w(px(size))
         .h(px(size))
         .flex()
@@ -312,9 +315,8 @@ pub fn swatch(id: impl Into<ElementId>, color: Rgba, selected: bool, size: f32) 
         .bg(color)
         .border_1()
         .border_color(Theme::surface_edge())
-        .when(selected, |d| d.shadow(vec![ring(Theme::text(), 2., 0.)]))
-        .hover(|s| s.opacity(0.85))
-        .active(|s| s.opacity(0.7))
+        .when(selected, |d| d.shadow(vec![ring(Theme::text(), 2., 0.)]));
+    on_pointer(id, swatch, |d, hovered, held| d.opacity(1. - 0.15 * hovered - 0.15 * held))
 }
 
 /// What the platform calls showing a file in its folder.
@@ -362,14 +364,12 @@ pub fn icon_button(id: impl Into<ElementId>, glyph: Icon, enabled: bool) -> Stat
 /// redraws the whole window, so the display's full rate would cost several times the CPU.
 pub const SPIN_STEP: Duration = Duration::from_millis(30);
 
-const TURN: Duration = Duration::from_millis(900);
-
 static SPIN_EPOCH: std::sync::LazyLock<std::time::Instant> = std::sync::LazyLock::new(std::time::Instant::now);
 
 /// How far through its turn the spinner is now. Not rounded to whole frames: a redraw that comes
 /// late would then skip a step.
 fn spin_turn(elapsed: Duration) -> f32 {
-    (elapsed.as_secs_f32() / TURN.as_secs_f32()).fract()
+    (elapsed.as_secs_f32() / crate::motion::SPIN_TURN.as_secs_f32()).fract()
 }
 
 /// The reload arrow where its turn is now, for a page that is loading; the caller redraws it
@@ -641,7 +641,7 @@ pub fn empty(text: impl Into<SharedString>) -> Div {
 /// click it. A mouse press takes the focus off the field or control that had it without giving
 /// it to `control`, so the ring shows only for the keyboard. Buttons, segments and swatches are
 /// tab stops already; windows that move the focus on Tab are pop-ups and Settings.
-pub fn tab_stop(control: Stateful<Div>) -> Stateful<Div> {
+pub fn tab_stop<E: InteractiveElement>(control: E) -> E {
     // A click moves no ring onto the control and clears one a Tab left elsewhere, but leaves a
     // text field focused so a button beside it (find's Next, a field's Clear) keeps its keys.
     control.tab_index(0).focus(|s| s.shadow(focus_ring())).on_mouse_down(MouseButton::Left, |_, window, _| {

@@ -75,12 +75,15 @@ All three backends call the same `nav_policy::decide` and `level_action`.
 | **Dialogs and permissions** | `WKUIDelegate` | `WebChromeClient` (`onJsAlert`, `onPermissionRequest`, …) | `script-dialog` and `permission-request` signals |
 | **HTTP sign-in and TLS** | delegate challenge, default trust | `onReceivedHttpAuthRequest`; `onReceivedSslError` always cancels | `authenticate` signal; TLS errors always fail; the certificate error page shows the certificate |
 | **Downloads** | `WKDownload` into the app container, shared through the Files app | `DownloadManager` or a stream to app storage | `download-started`; name sanitising and quarantine attribute (`user.xdg.origin.url`) |
-| **Extensions** | `WKWebExtensionController` if available on iOS (to verify); otherwise none | None | Tarn extensions (`browser_core::tarn_ext`, see below); classic WebExtensions are not supported |
+| **Extensions** | `WKWebExtensionController` if available on iOS (to verify); otherwise none | None | Tarn's extension runtime (`browser_core::tarn_ext`, see below), which runs Chrome Manifest V3 packages within its supported subset |
 
 ### Tarn extensions on Linux
 
-Linux runs Tarn extensions (manifest `browser_specific_settings.tarn.runtime: 1`) on the shared
-runtime in `browser_core::tarn_ext`; the shell only carries out its decisions.
+Linux runs Chrome Manifest V3 extensions within the subset `tarn_ext::manifest` accepts (the
+`browser_specific_settings.tarn.runtime: 1` key is optional) on the shared runtime in
+`browser_core::tarn_ext`; the shell only carries out its decisions. WebKitGTK has no extension
+system of its own, so every package goes to the runtime and one outside the subset is refused when
+added, with the key named.
 
 - **Install, consent, enable, every-site, remove:** Settings › Extensions, the shared pane
   `tarn_nsh_shared::extensions` (file, GitHub repository, official catalog). A changed install
@@ -354,9 +357,9 @@ icons and brand mark are `crates/ui`'s own files. Deviations:
   claims no schemes, since NSH would make itself the default browser with `xdg-mime`. Launches
   after the window opens arrive.
 - Ctrl+Tab and Ctrl+Shift+Tab show the recent-tab switcher strip with site icons and titles in
-  place of snapshots. NSH 0.5 reports no key release, so the shell asks GDK whether Ctrl is still
-  held and switches once it is not (`linux/src/ui/switcher.rs`); Return or a click switches, Esc
-  cancels.
+  place of snapshots, or step down the tab list when Settings › Shortcuts › Ctrl+Tab says so.
+  NSH 0.5 reports no key release, so the shell asks GDK whether Ctrl is still held and switches
+  once it is not (`linux/src/ui/switcher.rs`); Return or a click switches, Esc cancels.
 - A two-finger horizontal swipe over the sidebar switches to the previous or next space, never
   towards one that does not exist (`linux/src/browser/swipe.rs`, through NSH `on_wheel` point
   deltas; mouse wheel lines are ignored). Gap: NSH 0.5's `WheelEvent` has no touch phase

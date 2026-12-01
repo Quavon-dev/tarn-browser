@@ -21,10 +21,10 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use shield::ShieldLevel;
 use url::Url;
 
-use crate::data_store::Builtin;
 use crate::delegates::{Delegate, DelegateState, Found, serialized_origin, to_url};
 use crate::extensions::Tab;
 use crate::handover::{self, Storage};
+use crate::load_gate::LoadGate;
 use crate::page_scripts::{
     PICKER, PipMode, fetch_icon_script, find_count, find_count_script, find_snippets, find_text_script, icon_links_script, json_text_script, page_text_script,
     picture_in_picture_script,
@@ -130,9 +130,13 @@ impl Host {
         key.is_some_and(|key| key == window || key.parentWindow().is_some_and(|parent| parent == window))
     }
 
-    /// Gives keyboard focus back to the shell view, e.g. when the command bar opens.
+    /// Gives keyboard focus back to the shell view, e.g. when the command bar opens. A Chromium
+    /// page's own window that holds the keyboard hands it back to the shell's window first.
     pub fn focus(&self) {
         if let Some(window) = self.view.window() {
+            if !window.isKeyWindow() && self.holds_key() {
+                window.makeKeyWindow();
+            }
             window.makeFirstResponder(Some(&self.view));
         }
     }
@@ -162,6 +166,9 @@ impl Host {
             window.setIgnoresMouseEvents(true);
         }
     }
+
+    /// A GPUI pop-up opened without focus is a panel that a click does not make key on macOS.
+    pub fn never_activate(&self) {}
 
     /// macOS draws a pop-up's transparent margin as it is; Windows clips it (see there).
     pub fn round_corners(&self, _top: f64, _left: f64, _right: f64, _bottom: f64, _radius: f64) {}
@@ -207,7 +214,8 @@ pub struct WebView {
     muted: Cell<bool>,
     _delegate: Retained<Delegate>,
     tab: Option<Retained<Tab>>,
-    builtin: Builtin,
+    builtin: LoadGate,
+    extension_rules: LoadGate,
     queued: Rc<Queued>,
 }
 
@@ -252,6 +260,7 @@ impl WebView {
             config.preferences().setFraudulentWebsiteWarningEnabled(data.safe_browsing());
             allow_picture_in_picture(&config.preferences());
 
+            share_process_pool(&config);
             let view = WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), NSRect::ZERO, &config);
             let delegate = Delegate::new(
                 mtm,
@@ -265,7 +274,16 @@ impl WebView {
             host.view.addSubview(&view);
             observe(&view, &delegate);
             let tab = Tab::track(&view);
-            WebView { view, host: host.clone(), muted: Cell::new(false), _delegate: delegate, tab, builtin: data.builtin(level), queued: Rc::default() }
+            WebView {
+                view,
+                host: host.clone(),
+                muted: Cell::new(false),
+                _delegate: delegate,
+                tab,
+                builtin: data.builtin(level),
+                extension_rules: if level == ShieldLevel::Lockdown { LoadGate::ready() } else { data.extension_rules_gate() },
+                queued: Rc::default(),
+            }
         }
     }
 
@@ -283,7 +301,16 @@ impl WebView {
         host.view.addSubview(&view);
         observe(&view, &delegate);
         let tab = Tab::track(&view);
-        Some(WebView { view, host: host.clone(), muted: Cell::new(false), _delegate: delegate, tab, builtin: Builtin::ready(), queued: Rc::default() })
+        Some(WebView {
+            view,
+            host: host.clone(),
+            muted: Cell::new(false),
+            _delegate: delegate,
+            tab,
+            builtin: LoadGate::ready(),
+            extension_rules: LoadGate::ready(),
+            queued: Rc::default(),
+        })
     }
 
     /// Moves the view, with its page and history, into another shell window; its events go to `sink`.
@@ -337,25 +364,29 @@ impl WebView {
     }
 
     /// Runs `load` once the profile's built-in rule list for this view's level is attached; that
-    /// list carries the private-network and HTTPS rules, so if it failed nothing is loaded.
+    /// list carries the private-network and HTTPS rules, so if it failed nothing is loaded. It also
+    /// waits while the profile holds loads for its extensions' rules.
     fn when_protected(&self, url: Option<Url>, load: impl FnOnce(&WKWebView, &Delegate) + 'static) {
         let ticket = self.queued.latest.get() + 1;
         self.queued.latest.set(ticket);
         let (view, delegate, queued) = (Weak::from_retained(&self.view), Weak::from_retained(&self._delegate), Rc::downgrade(&self.queued));
+        let extension_rules = self.extension_rules.clone();
         self.builtin.then(move |result| {
-            let (Some(view), Some(delegate), Some(queued)) = (view.load(), delegate.load(), queued.upgrade()) else { return };
-            if queued.latest.get() != ticket {
-                return;
-            }
-            match result {
-                Ok(()) => {
-                    queued.restore.take();
-                    load(&view, &delegate);
+            let result = result.map_err(str::to_owned);
+            extension_rules.then(move |_| {
+                let (Some(view), Some(delegate), Some(queued)) = (view.load(), delegate.load(), queued.upgrade()) else { return };
+                if queued.latest.get() != ticket {
+                    return;
                 }
-                Err(error) => {
-                    delegate.refuse(url, format!("Tarn could not prepare its protections ({error}), so the page was not opened. Restart Tarn to try again."))
+                match result {
+                    Ok(()) => {
+                        queued.restore.take();
+                        load(&view, &delegate);
+                    }
+                    Err(error) => delegate
+                        .refuse(url, format!("Tarn could not prepare its protections ({error}), so the page was not opened. Restart Tarn to try again.")),
                 }
-            }
+            });
         });
     }
 
@@ -498,6 +529,11 @@ impl WebView {
     pub fn url(&self) -> Option<Url> {
         // SAFETY: main-thread read of a live web view.
         self._delegate.shown_url(to_url(unsafe { self.view.URL() }))
+    }
+
+    /// The page the view last committed, never one still loading or refused.
+    pub fn committed_url(&self) -> Option<Url> {
+        self._delegate.committed_url()
     }
 
     /// Marks every match and moves to the next (or previous) one; `found` receives how many
@@ -943,7 +979,9 @@ impl WebView {
         }
     }
 
+    /// Also drops a load still waiting in `when_protected`, so the gate opening cannot start it.
     pub fn stop(&self) {
+        self.queued.latest.set(self.queued.latest.get() + 1);
         // SAFETY: main-thread call on a live web view.
         unsafe { self.view.stopLoading() };
     }
@@ -1006,6 +1044,35 @@ pub(crate) fn round_corners(view: &WKWebView, radius: f64) {
         layer.setMasksToBounds(radius > 0.);
         // SAFETY: a constant string static exported by Core Animation.
         layer.setCornerCurve(unsafe { objc2_quartz_core::kCACornerCurveContinuous });
+    }
+}
+
+/// Gives `config` the process pool every web view shares, one that keeps a page process started
+/// ahead, as Safari's does, so a new tab does not wait for one. WebKit only offers that through its
+/// private process pool configuration; without it the view keeps WebKit's default pool.
+pub(crate) fn share_process_pool(config: &WKWebViewConfiguration) {
+    thread_local! {
+        static POOL: std::cell::OnceCell<Option<Retained<objc2::runtime::AnyObject>>> = const { std::cell::OnceCell::new() };
+    }
+    let Some(pool) = POOL.with(|pool| pool.get_or_init(prewarming_pool).clone()) else { return };
+    // SAFETY: `setProcessPool:` takes a WKProcessPool, which `pool` is.
+    let () = unsafe { msg_send![config, setProcessPool: &*pool] };
+}
+
+fn prewarming_pool() -> Option<Retained<objc2::runtime::AnyObject>> {
+    let settings = objc2::runtime::AnyClass::get(c"_WKProcessPoolConfiguration")?;
+    let pool = objc2::runtime::AnyClass::get(c"WKProcessPool")?;
+    if settings.instance_method(sel!(setPrewarmsProcessesAutomatically:)).is_none() || pool.instance_method(sel!(_initWithConfiguration:)).is_none() {
+        return None;
+    }
+    // SAFETY: both selectors were checked above; `new` returns a retained configuration, and
+    // `_initWithConfiguration:` consumes the allocated pool and returns it initialised or null.
+    unsafe {
+        let settings: Retained<objc2::runtime::AnyObject> = msg_send![settings, new];
+        let () = msg_send![&*settings, setPrewarmsProcessesAutomatically: true];
+        let allocated: *mut objc2::runtime::AnyObject = msg_send![pool, alloc];
+        let pool: *mut objc2::runtime::AnyObject = msg_send![allocated, _initWithConfiguration: &*settings];
+        Retained::from_raw(pool)
     }
 }
 
@@ -1141,6 +1208,25 @@ pub fn screen_insets(display: u32) -> [f64; 4] {
     ]
 }
 
+/// How long ago the user last pressed a key, clicked, dragged or scrolled, in any app; moving the
+/// pointer alone does not count.
+pub fn input_idle() -> std::time::Duration {
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGEventSourceSecondsSinceLastEventType(state: i32, event_type: u32) -> f64;
+    }
+    // kCGEventLeftMouseDown, kCGEventRightMouseDown, kCGEventLeftMouseDragged, kCGEventRightMouseDragged,
+    // kCGEventKeyDown, kCGEventScrollWheel, kCGEventOtherMouseDown, kCGEventOtherMouseDragged.
+    const USED: [u32; 8] = [1, 3, 6, 7, 10, 22, 25, 27];
+    let seconds = USED
+        .iter()
+        // SAFETY: both arguments are plain values, no pointer is passed: 0 is
+        // kCGEventSourceStateCombinedSessionState and `kind` a CGEventType.
+        .map(|&kind| unsafe { CGEventSourceSecondsSinceLastEventType(0, kind) })
+        .fold(f64::INFINITY, f64::min);
+    std::time::Duration::try_from_secs_f64(seconds).unwrap_or_default()
+}
+
 /// Whether Tarn is the frontmost app.
 pub fn app_active() -> bool {
     objc2::MainThreadMarker::new().is_some_and(|mtm| objc2_app_kit::NSApplication::sharedApplication(mtm).isActive())
@@ -1172,6 +1258,21 @@ pub fn is_default_browser() -> bool {
     let handler = NSWorkspace::sharedWorkspace().URLForApplicationToOpenURL(&probe);
     let path = |url: &NSURL| url.URLByStandardizingPath().and_then(|u| u.path()).map(|p| p.to_string());
     handler.as_deref().and_then(path).is_some_and(|h| Some(h) == path(&bundle.bundleURL()))
+}
+
+/// The icon macOS shows for the first installed app among `bundles`, as PNG, from the image size
+/// nearest above `pixels`. Reads local files only.
+pub fn app_icon_png(bundles: &[&str], pixels: isize) -> Option<Vec<u8>> {
+    let workspace = NSWorkspace::sharedWorkspace();
+    let app = bundles.iter().find_map(|id| workspace.URLForApplicationWithBundleIdentifier(&NSString::from_str(id)))?;
+    let reps = NSBitmapImageRep::imageRepsWithData(&*workspace.iconForFile(&*app.path()?).TIFFRepresentation()?);
+    let rep = reps.iter().filter_map(|r| r.downcast::<NSBitmapImageRep>().ok()).min_by_key(|r| {
+        let w = r.pixelsWide();
+        if w >= pixels { w - pixels } else { isize::MAX / 2 - w }
+    })?;
+    // SAFETY: an empty dictionary is a valid property list for PNG.
+    let data = unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) }?;
+    Some(data.to_vec())
 }
 
 /// Asks macOS to make this app bundle the handler for `http` and `https`; macOS confirms with

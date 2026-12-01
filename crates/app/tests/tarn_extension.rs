@@ -15,8 +15,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use browser_core::extensions::Install;
 use browser_core::extensions::install::{self, Fetched};
+use browser_core::extensions::{Install, Step, fetch_and_unpack};
 use browser_core::github::{Fetch, FetchError};
 use shield::ShieldLevel;
 use store::Store;
@@ -28,7 +28,7 @@ const FILES: &[(&str, &str)] = &[
         "manifest.json",
         r#"{"manifest_version": 3, "name": "Tarn Runtime Test", "version": "1.0",
             "browser_specific_settings": {"tarn": {"runtime": 1}},
-            "permissions": ["storage", "declarativeNetRequest"],
+            "permissions": ["storage", "alarms", "declarativeNetRequest"],
             "host_permissions": ["http://127.0.0.1/*", "http://localhost/*"],
             "content_scripts": [
                 {"matches": ["http://127.0.0.1/*"], "js": ["content.js"], "run_at": "document_end"},
@@ -42,11 +42,39 @@ const FILES: &[(&str, &str)] = &[
         "const beacon = s => { new Image().src = '/beacon?' + encodeURIComponent(s); };\n\
          beacon('content ' + location.pathname);\n\
          chrome.runtime.sendMessage({ ping: 1 }).then(r => beacon('reply ' + JSON.stringify(r)), e => beacon('error ' + e.message));\n\
-         chrome.storage.local.set({ n: 7 }).then(() => chrome.storage.local.get('n')).then(v => beacon('storage ' + v.n));",
+         chrome.storage.local.set({ n: 7 }).then(() => chrome.storage.local.get('n')).then(v => beacon('storage ' + v.n));\n\
+         chrome.storage.sync.set({ s: 3 }).then(() => chrome.storage.sync.get('s')).then(v => beacon('sync ' + v.s));\n\
+         const port = chrome.runtime.connect({ name: 'p' });\n\
+         port.onMessage.addListener(m => { beacon('port ' + m.echo); beacon('alarm ' + m.alarms); });\n\
+         port.postMessage({ hi: 5 });",
     ),
     ("frame.js", "new Image().src = '/beacon?' + encodeURIComponent('frame ' + location.host);"),
-    ("background.js", "chrome.runtime.onMessage.addListener((m, sender, reply) => { reply({ pong: m.ping, frame: sender.frameId, url: sender.url }); });"),
+    (
+        "background.js",
+        "chrome.runtime.onMessage.addListener((m, sender, reply) => { reply({ pong: m.ping, frame: sender.frameId, url: sender.url }); });\n\
+         chrome.runtime.onConnect.addListener(p => p.onMessage.addListener(m => chrome.alarms.create('later', { delayInMinutes: 5 }).then(() => chrome.alarms.getAll()).then(a => p.postMessage({ echo: m.hi, alarms: a.map(x => x.name).join() }))));",
+    ),
     ("rules.json", r#"[{"id": 1, "action": {"type": "block"}, "condition": {"urlFilter": "blocked.js"}}]"#),
+];
+
+const PLAIN_FILES: &[(&str, &str)] = &[
+    (
+        "manifest.json",
+        r#"{"manifest_version": 3, "name": "Plain Chrome Test", "version": "1.0", "default_locale": "en",
+            "permissions": ["storage"], "host_permissions": ["http://127.0.0.1/*"],
+            "content_scripts": [{"matches": ["http://127.0.0.1/*"], "js": ["content.js"]}],
+            "background": {"service_worker": "background.js"}}"#,
+    ),
+    ("_locales/en/messages.json", r#"{"greet": {"message": "hello"}}"#),
+    (
+        "content.js",
+        "const beacon = s => { new Image().src = '/beacon?' + encodeURIComponent(s); };\n\
+         beacon('content ' + location.pathname);\n\
+         chrome.runtime.sendMessage({ ping: 1 }, r => beacon('reply ' + JSON.stringify(r)));\n\
+         chrome.storage.local.set({ n: 7 }, () => chrome.storage.local.get('n', v => beacon('storage ' + v.n)));\n\
+         beacon('i18n ' + chrome.i18n.getMessage('greet'));",
+    ),
+    ("background.js", "chrome.runtime.onMessage.addListener((m, sender, reply) => { reply({ pong: m.ping, url: sender.url }); });"),
 ];
 
 const PAGE: &str = "<title>granted</title><script src=\"/blocked.js\"></script><script>\
@@ -106,8 +134,7 @@ fn profile_with_extension(chromium: bool) -> tempfile::TempDir {
         std::fs::write(package.path().join(name), text).unwrap();
     }
     let archive = package.path().join("package.zip");
-    let names: Vec<&str> = FILES.iter().map(|(n, _)| *n).collect();
-    assert!(Command::new("zip").arg("-qX").arg(&archive).args(&names).current_dir(package.path()).status().unwrap().success());
+    std::fs::write(&archive, browser_core::ext_package::zip_folder(package.path()).unwrap()).unwrap();
 
     let root = data.path().join("Extensions");
     let slot = install::slot(&store, profile.id, &root, None, || INSTALL_ID.to_owned()).unwrap();
@@ -182,7 +209,7 @@ fn runs_in(app: &Path, chromium: bool) {
 
     let got = visit(app, data.path(), port, &seen, |s| {
         let b = beacons(s, port);
-        ["main ", "reply ", "storage "].iter().all(|w| b.iter().any(|x| x.starts_with(w)))
+        ["main ", "reply ", "storage ", "sync ", "alarm ", "port "].iter().all(|w| b.iter().any(|x| x.starts_with(w)))
     });
     assert_eq!(got.contains(&format!("127.0.0.1:{port} /granted from Chrome")), chromium, "{engine} shows the page: {got:?}");
     let b = beacons(&got, port);
@@ -195,6 +222,10 @@ fn runs_in(app: &Path, chromium: bool) {
         "{engine}: the background page answers, naming the sender's frame and page: {b:?}"
     );
     assert!(b.contains(&"storage 7".to_owned()), "{engine}: storage keeps what the script set: {b:?}");
+    assert!(
+        b.contains(&"sync 3".to_owned()) && b.contains(&"alarm later".to_owned()) && b.contains(&"port 5".to_owned()),
+        "{engine}: sync storage, an alarm and a port work: {b:?}"
+    );
     assert!(b.contains(&"main undefined,undefined,".to_owned()), "{engine}: the page's main world sees no bridge: {b:?}");
     assert!(!got.iter().any(|s| s.ends_with(" /blocked.js")), "{engine}: the rule blocks on the granted site: {got:?}");
     assert!(got.contains(&format!("localhost:{port} /inner")), "{engine}: the frame of the host without a grant loads: {got:?}");
@@ -204,6 +235,133 @@ fn runs_in(app: &Path, chromium: bool) {
     let got = visit(app, data.path(), port, &seen, |s| s.iter().any(|x| x.contains(" /granted")));
     assert!(got.contains(&format!("127.0.0.1:{port} /granted")), "{engine}: the Lockdown profile shows the page in WebKit: {got:?}");
     assert!(!got.iter().any(|s| s.contains("/beacon?")), "{engine}: and runs no extension: {got:?}");
+}
+
+#[derive(Clone, Copy)]
+enum Archive {
+    Zip,
+    Crx,
+}
+
+fn plain_archive(kind: Archive, dir: &Path) -> PathBuf {
+    for (name, text) in PLAIN_FILES {
+        let path = dir.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let bytes = browser_core::ext_package::zip_folder(dir).unwrap();
+    let zip = dir.join("package.zip");
+    std::fs::write(&zip, bytes).unwrap();
+    match kind {
+        Archive::Zip => zip,
+        Archive::Crx => {
+            let crx = dir.join("package.crx");
+            std::fs::write(&crx, [b"Cr24".as_slice(), &3u32.to_le_bytes(), &4u32.to_le_bytes(), &[0; 4], &std::fs::read(&zip).unwrap()].concat()).unwrap();
+            crx
+        }
+    }
+}
+
+/// A profile with a plain package unpacked and placed as the app's install path does on macOS, and
+/// 127.0.0.1 granted. `before` writes the row as an install from before Tarn's runtime took plain
+/// packages there: it stays a WebKit extension.
+fn profile_with_plain_package(kind: Archive, before: bool, chromium: bool) -> tempfile::TempDir {
+    let data = tempfile::tempdir().unwrap();
+    let store = Store::open(data.path()).unwrap();
+    store.set_setting("filter_updates", "off").unwrap();
+    if chromium {
+        store.set_setting("default_web_engine", "chromium").unwrap();
+        store.set_setting("chromium_notice_seen", "1").unwrap();
+    }
+    let profile = store.create_profile("Personal", &uuid_for(data.path()), false).unwrap();
+    store.create_space(profile.id, "Home", "").unwrap();
+    let package = tempfile::tempdir().unwrap();
+    let archive = plain_archive(kind, package.path());
+    let slot = install::slot(&store, profile.id, &data.path().join("Extensions"), None, || INSTALL_ID.to_owned()).unwrap();
+    let Ok(Step::Unpacked(unpacked)) = fetch_and_unpack(&NoNetwork, Install::File(archive), slot.dir.clone(), &BTreeSet::new()) else {
+        panic!("a plain package unpacks");
+    };
+    let placed = browser_core::tarn_ext::place(&unpacked.dir, None, true, INSTALL_ID, &profile.data_store_uuid, &["en".to_owned()]);
+    assert!(placed.is_ok_and(|p| p.is_some()), "a new install that fits the subset runs on Tarn's runtime on macOS");
+    assert!(!browser_core::tarn_ext::uses_tarn_runtime(&unpacked.dir, true, false), "an install from before stays on WebKit");
+    let permissions = "storage\nhttp://127.0.0.1/*".to_owned();
+    let row = unpacked.row(profile.id, INSTALL_ID, "Plain Chrome Test".to_owned(), "1.0".to_owned(), permissions, !before);
+    store.put_extension(&row).unwrap();
+    store.set_extension_host(profile.id, INSTALL_ID, "127.0.0.1", true).unwrap();
+    data
+}
+
+fn plain_package_runs(app: &Path, kind: Archive, before: bool, chromium: bool) {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let port = serve(seen.clone());
+    let data = profile_with_plain_package(kind, before, chromium);
+    let got = visit(app, data.path(), port, &seen, |s| {
+        let b = beacons(s, port);
+        ["main ", "reply ", "storage ", "i18n "].iter().all(|w| b.iter().any(|x| x.starts_with(w)))
+    });
+    assert_eq!(got.contains(&format!("127.0.0.1:{port} /granted from Chrome")), chromium, "the page shows in the expected engine: {got:?}");
+    let b = beacons(&got, port);
+    assert!(b.contains(&"content /granted".to_owned()), "the content script runs on the granted host: {got:?}");
+    assert!(b.iter().any(|x| x.starts_with("reply ") && x.contains("\"pong\":1")), "chrome.runtime.sendMessage reaches the worker: {b:?}");
+    assert!(b.contains(&"storage 7".to_owned()), "chrome.storage.local keeps what the script set: {b:?}");
+    assert!(b.contains(&"i18n hello".to_owned()), "chrome.i18n reads _locales: {b:?}");
+    let main = if before { "main undefined,object," } else { "main undefined,undefined," };
+    assert!(b.contains(&main.to_owned()), "WebKit's extensions give the main world a browser object, Tarn's runtime nothing: {b:?}");
+}
+
+#[test]
+fn a_plain_zip_and_crx_unpack_to_the_same_tree_and_run_on_tarns_runtime() {
+    let tree = |kind| {
+        let (package, dest) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let archive = plain_archive(kind, package.path());
+        let Ok(Step::Unpacked(u)) = fetch_and_unpack(&NoNetwork, Install::File(archive), dest.path().join("x"), &BTreeSet::new()) else { panic!("unpacks") };
+        assert!(u.dir.join("_locales/en/messages.json").is_file());
+        assert!(browser_core::tarn_ext::place(&u.dir, None, true, INSTALL_ID, "seed", &[]).is_ok_and(|p| p.is_some()));
+        u.tree.clone()
+    };
+    assert_eq!(tree(Archive::Zip), tree(Archive::Crx));
+}
+
+#[test]
+#[ignore = "opens windows"]
+fn a_plain_zip_runs_in_webkit_tabs() {
+    plain_package_runs(Path::new(env!("CARGO_BIN_EXE_tarn")), Archive::Zip, false, false);
+}
+
+#[test]
+#[ignore = "opens windows"]
+fn a_plain_crx_runs_in_webkit_tabs() {
+    plain_package_runs(Path::new(env!("CARGO_BIN_EXE_tarn")), Archive::Crx, false, false);
+}
+
+#[test]
+#[ignore = "opens windows"]
+fn a_plain_install_from_before_stays_a_webkit_extension() {
+    plain_package_runs(Path::new(env!("CARGO_BIN_EXE_tarn")), Archive::Zip, true, false);
+}
+
+#[test]
+#[ignore = "opens windows and needs a signed bundle (TARN_CHROMIUM_BUNDLE)"]
+fn a_plain_zip_runs_in_chromium_tabs() {
+    let Some(bundle) = std::env::var_os("TARN_CHROMIUM_BUNDLE").map(PathBuf::from) else {
+        eprintln!("a_plain_zip_runs_in_chromium_tabs: skipped (set TARN_CHROMIUM_BUNDLE)");
+        return;
+    };
+    plain_package_runs(&bundle.join("Contents/MacOS/tarn"), Archive::Zip, false, true);
+}
+
+/// The opted-in package of the app tests without the `tarn` key still loads on Tarn's runtime.
+#[test]
+fn the_same_package_without_the_tarn_key_loads_on_tarns_runtime() {
+    let package = tempfile::tempdir().unwrap();
+    for (name, text) in FILES {
+        let text = if *name == "manifest.json" { text.replace(r#""browser_specific_settings": {"tarn": {"runtime": 1}},"#, "") } else { (*text).to_owned() };
+        std::fs::write(package.path().join(name), text).unwrap();
+    }
+    assert!(!browser_core::tarn_ext::uses_tarn_runtime(package.path(), true, false));
+    assert!(browser_core::tarn_ext::uses_tarn_runtime(package.path(), true, true) && browser_core::tarn_ext::uses_tarn_runtime(package.path(), false, false));
+    let loaded = browser_core::tarn_ext::load(package.path(), None, INSTALL_ID, "seed", &["en".to_owned()]);
+    assert!(loaded.is_ok_and(|p| p.manifest.alarms && p.manifest.storage));
 }
 
 #[test]

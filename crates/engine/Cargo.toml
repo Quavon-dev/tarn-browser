@@ -55,6 +55,7 @@ windows-sys = { version = "=0.61.2", features = [
     "Win32_System_LibraryLoader",
     "Win32_System_Pipes",
     "Win32_System_Registry",
+    "Win32_System_SystemInformation",
     "Win32_Security",
     "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",
@@ -76,6 +77,10 @@ required-features = ["chromium"]
 
 [lints]
 workspace = true
+
+[[test]]
+name = "chrome_extension_webkit"
+harness = false
 
 [[test]]
 name = "extension_access"

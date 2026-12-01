@@ -45,8 +45,7 @@ pub struct State {
 }
 
 pub fn open(ui: Ui) {
-    let sources = std::env::home_dir().map(|home| data::sources(&home)).unwrap_or_default();
-    ui.import.set(State { sources, step: Step::Sources });
+    load(ui);
     if ui.panel.get_untracked() != Panel::Import {
         show(ui, Panel::Import);
     }
@@ -61,7 +60,7 @@ fn choose(ui: Ui, ix: usize) {
     ui.import.update(|s| s.step = if refused { Step::Refused } else { Step::Confirm(ix) });
 }
 
-fn start(ui: Ui, source: Source, cookies: bool) {
+fn start(ui: Ui, source: Source, everything: bool) {
     let Some((false, profile_id)) = target(ui) else { return ui.import.update(|s| s.step = Step::Refused) };
     if IMPORTING.with(|i| i.replace(true)) {
         return ui.import.update(|s| s.step = Step::Done(source.browser.name(), "An import is already running.".into()));
@@ -69,10 +68,16 @@ fn start(ui: Ui, source: Source, cookies: bool) {
     let running = Importing;
     let browser = source.browser;
     ui.import.update(|s| s.step = Step::Running(browser.name()));
-    let kinds = Kinds { cookies, history: true, bookmarks: true };
+    let kinds = Kinds::chosen(&source, everything);
     ui.root.run(|| {
         drop(spawn(async move {
-            let read = blocking(move || data::read(&source, kinds)).await.unwrap_or_default();
+            let mut read = blocking(move || data::read(&source, kinds)).await.unwrap_or_default();
+            if let Some(mut pending) = data::PendingHistory::take(&mut read, &core().disk, profile_id) {
+                while core().import_history_batch(profile_id, &mut pending) {
+                    timer(data::BATCH_PAUSE).await;
+                }
+                pending.finish(&mut read);
+            }
             let (tx, rx) = oneshot::channel::<Report>();
             let summary = match core().import(profile_id, browser, read, move |r| drop(tx.send(r))) {
                 Ok(()) => match select(rx, Box::pin(timer(IMPORT_TIMEOUT))).await {
@@ -84,7 +89,7 @@ fn start(ui: Ui, source: Source, cookies: bool) {
             drop(running);
             ui.history.set(Default::default());
             ui.import.update(|s| s.step = Step::Done(browser.name(), summary));
-            act(ui, |_| {});
+            act(ui, |b| b.sync_shared());
         }))
     });
 }
@@ -99,7 +104,7 @@ fn confirm_rows(ui: Ui, source: &Source) -> View {
             .child(accent_pill("Import All", move || start(ui, all.clone(), true)))
             .child(pill("History and Bookmarks Only", move || start(ui, some.clone(), false)))
     } else {
-        buttons.child(accent_pill("Import", move || start(ui, all.clone(), false)))
+        buttons.child(accent_pill("Import", move || start(ui, all.clone(), true)))
     };
     view()
         .flex_col()
@@ -121,9 +126,19 @@ fn source_rows(ui: Ui, sources: &[Source]) -> View {
     }))
 }
 
+/// Loads the browsers found on this computer, for the import rows.
+pub fn load(ui: Ui) {
+    let sources = std::env::home_dir().map(|home| data::sources(&home)).unwrap_or_default();
+    ui.import.set(State { sources, step: Step::Sources });
+}
+
 pub fn panel(ui: Ui) -> AnyElement {
+    popover().child(heading(ui, title("Import Browser Data"))).child(body(ui)).into_element()
+}
+
+pub fn body(ui: Ui) -> View {
     let State { sources, step } = ui.import.get();
-    let content = match &step {
+    match &step {
         Step::Sources => source_rows(ui, &sources),
         Step::Confirm(ix) => match sources.get(*ix) {
             Some(source) => confirm_rows(ui, source),
@@ -142,6 +157,5 @@ pub fn panel(ui: Ui) -> AnyElement {
             .child(label(format!("Import from {name}")))
             .children(summary.lines().map(|l| small(l.to_owned()).text_color(Theme::text()).into_element()))
             .child(view().flex_row().child(pill("Done", move || ui.import.update(|s| s.step = Step::Sources)))),
-    };
-    popover().child(heading(ui, title("Import Browser Data"))).child(content).into_element()
+    }
 }

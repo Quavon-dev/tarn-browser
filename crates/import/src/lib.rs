@@ -1,4 +1,4 @@
-//! Reads another browser's cookies, history and bookmarks into plain structs (browser-import
+//! Reads another browser's cookies, history, bookmarks and sidebar into plain structs (browser-import
 //! plan). Source databases are untrusted: they are opened read-only and immutable, without a
 //! copy, and decrypted values stay in memory.
 
@@ -12,6 +12,7 @@ use rusqlite::limits::Limit;
 use rusqlite::{Connection, OpenFlags};
 use zeroize::Zeroize;
 
+mod arc;
 mod chromium;
 mod crypto;
 pub mod detect;
@@ -173,6 +174,22 @@ pub enum Bookmark {
     Folder { title: String, children: Vec<Bookmark> },
 }
 
+/// A sidebar space: its pinned tabs and their folders, in sidebar order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Space {
+    pub title: String,
+    /// The source's icon for the space, unchecked; empty for none.
+    pub icon: String,
+    pub pinned: Vec<Bookmark>,
+}
+
+/// A source's sidebar: its spaces, and the Favorites shared by every space of the profile.
+#[derive(Debug, Default)]
+pub struct Sidebar {
+    pub spaces: Parsed<Space>,
+    pub favorites: Vec<Bookmark>,
+}
+
 /// What a parser read, and how many rows it left out as unreadable or unsupported.
 #[derive(Debug)]
 pub struct Parsed<T> {
@@ -206,6 +223,8 @@ pub enum Error {
     Unsupported,
     Database(String),
     Format(&'static str),
+    /// The profile stopped taking imported data before this part could be written.
+    Closed,
 }
 
 impl fmt::Display for Error {
@@ -224,6 +243,7 @@ impl fmt::Display for Error {
             Error::Unsupported => f.write_str("not readable on this system"),
             Error::Database(e) => write!(f, "database: {e}"),
             Error::Format(what) => write!(f, "unexpected format: {what}"),
+            Error::Closed => f.write_str("the profile closed before they were written"),
         }
     }
 }
@@ -274,6 +294,16 @@ impl Source {
         match self.browser {
             Browser::Firefox => firefox::bookmarks(&self.dir.join("places.sqlite")),
             _ => chromium::bookmarks(&self.dir.join("Bookmarks")),
+        }
+    }
+
+    /// The source's spaces with their pinned tabs and folders; `None` for a browser without them.
+    /// Arc keeps every profile's sidebar in one file two folders above the profiles.
+    pub fn sidebar(&self) -> Option<Result<Sidebar>> {
+        let profile = self.dir.file_name()?.to_str()?;
+        match self.browser {
+            Browser::Arc => Some(arc::sidebar(&self.dir.parent()?.parent()?.join("StorableSidebar.json"), profile)),
+            _ => None,
         }
     }
 }
@@ -335,6 +365,17 @@ fn web_url(url: &str) -> bool {
     matches!(scheme.as_deref(), Some("http" | "https"))
 }
 
+/// Reads a JSON file of at most `cap` bytes; `what` names it in a format error, `too_large`
+/// in a size error.
+fn read_json(path: &Path, cap: u64, what: &'static str, too_large: &'static str) -> Result<serde_json::Value> {
+    let mut data = Vec::new();
+    std::io::Read::read_to_end(&mut std::io::Read::take(std::fs::File::open(path)?, cap + 1), &mut data)?;
+    if data.len() as u64 > cap {
+        return Err(Error::Format(too_large));
+    }
+    serde_json::from_slice(&data).map_err(|_| Error::Format(what))
+}
+
 /// Opens a source database read-only and immutable, so no journal or copy is written and a
 /// running browser's lock is not taken, with attaching, views and schema-defined functions off,
 /// so a crafted schema cannot turn a queried table into an endless recursive view.
@@ -371,6 +412,15 @@ mod tests {
     #[test]
     fn uri_paths_escape_what_sqlite_would_parse() {
         assert_eq!(encode(Path::new("/a b/c?d#e%f")), "/a%20b/c%3Fd%23e%25f");
+    }
+
+    #[test]
+    fn a_json_file_over_its_cap_names_the_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("f.json");
+        std::fs::write(&path, "{}").unwrap();
+        assert_eq!(read_json(&path, 1, "f", "f too large").unwrap_err(), Error::Format("f too large"));
+        assert_eq!(read_json(&path, 2, "f", "f too large").unwrap(), serde_json::json!({}));
     }
 
     #[test]

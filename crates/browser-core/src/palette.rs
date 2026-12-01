@@ -126,9 +126,10 @@ pub enum Command {
     KeyboardShortcuts,
     Ask,
     AskPage,
+    SetUpTarn,
 }
 
-pub const COMMANDS: [(&str, &str, Command); 78] = [
+pub const COMMANDS: [(&str, &str, Command); 79] = [
     ("Settings", "preferences options", Command::Settings),
     ("Open File\u{2026}", "local disk html pdf image text document view", Command::OpenFile),
     ("New Tab Group", "group", Command::NewGroup),
@@ -207,6 +208,7 @@ pub const COMMANDS: [(&str, &str, Command); 78] = [
     ("Keyboard Shortcuts", "help keys cheat sheet", Command::KeyboardShortcuts),
     ("Ask Assistant", "ai chat question help", Command::Ask),
     ("Ask About This Page", "ai chat summarize explain page", Command::AskPage),
+    ("Set Up Tarn Again\u{2026}", "onboarding welcome first run setup tour", Command::SetUpTarn),
 ];
 
 impl Command {
@@ -263,7 +265,7 @@ impl State {
             TogglePin => tab && !self.pin_blocked,
             ToggleSplitView => tab && !self.split,
             CloseSplit | FocusNextPane | FocusPreviousPane | SwapPanes | RotateSplitLayout | RemoveFromSplitView => self.split,
-            SaveSnapshot | Snapshots => !self.private,
+            SaveSnapshot | Snapshots | SetUpTarn => !self.private,
             Ask => self.assistant,
             AskPage => tab && !self.no_page && self.assistant,
             ToggleMute => tab && self.muted.is_some(),

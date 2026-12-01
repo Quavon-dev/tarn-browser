@@ -7,6 +7,7 @@
 /.cargo/ @Quavon-dev/maintainers
 /Cargo.toml @Quavon-dev/maintainers
 /Cargo.lock @Quavon-dev/maintainers
+/vendor/ @Quavon-dev/maintainers
 /renovate.json @Quavon-dev/maintainers
 /**/build.rs @Quavon-dev/maintainers
 /crates/platform/src/updater.rs @Quavon-dev/maintainers

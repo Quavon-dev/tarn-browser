@@ -11,8 +11,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use browser_core::tarn_ext::grants::Answer;
+use browser_core::tarn_ext::load_hold::{self, LoadHolds};
 use browser_core::tarn_ext::router::{From, Sender, TabInfo, Target};
-use browser_core::tarn_ext::runtime::{Action, Call, Effect, Policy, Runtime};
+use browser_core::tarn_ext::runtime::{self, Action, Call, Effect, Policy, Reason, Runtime};
 use browser_core::tarn_ext::{self as core_ext, LoadError, Package};
 use engine::tarn_ext::{ExtensionView, FrameId, FrameNav, Gate, PageKind, PageSpec, World};
 use engine::{Event, ExtensionPage, Host, Prompt};
@@ -34,6 +35,12 @@ use crate::prefs::Pref;
 use crate::shared::AppCore;
 
 pub(crate) const TICK: Duration = Duration::from_secs(5);
+/// How often an idle runtime is looked at again: the first tick after the first extension loads may
+/// come this late, within the 30 s Chrome allows an alarm.
+const IDLE_TICK: Duration = Duration::from_secs(30);
+const OPTIONS_INSET: f64 = 16.;
+const OPTIONS_TOP: f64 = 48.;
+const OPTIONS_NEEDS_WINDOW: &str = "Open a window of this profile to see the extension's options.";
 #[cfg(target_os = "macos")]
 const GROUP: &str = "tarn-ext";
 
@@ -44,8 +51,10 @@ pub(crate) enum Msg {
     PageClosed { profile: Id, install: String, kind: PageKind },
     Answered(Answer),
     Clicked { profile: Id, install: String, tab: Option<u64>, host: Host, x: f64, y: f64 },
+    Options { profile: Id, install: String },
+    TabsChanged(Id),
     TabClosed(u64),
-    Navigated { profile: Id, tab: u64 },
+    Held(Id, u64),
 }
 
 type Effects = Vec<Effect<ExtensionPage>>;
@@ -60,6 +69,8 @@ pub(crate) struct Tarn {
     worlds: HashMap<Id, HashSet<World>>,
     /// Profiles whose rule lists Chromium's request filter holds.
     chromium_rules: HashSet<Id>,
+    /// Profiles whose tab loads wait for their installs' rules.
+    holds: LoadHolds<Id>,
 }
 
 impl Tarn {
@@ -71,6 +82,10 @@ impl Tarn {
         if let Some(sender) = &self.sender {
             sender.unbounded_send(msg).ok();
         }
+    }
+
+    pub(crate) fn has_options(&self, profile: Id, install: &str) -> bool {
+        self.rt.has_options(profile, install)
     }
 
     pub(crate) fn loaded(&self, profile: Id, install: &str) -> Option<(String, String)> {
@@ -136,7 +151,7 @@ pub(crate) fn load(profile: Id, row: InstalledExtension, cx: &mut App) {
             let core = crate::shared::core(cx);
             match result {
                 Ok(package) => {
-                    add(&core, row.clone(), *package);
+                    add(&core, row.clone(), *package, Reason::Load, cx);
                     core.extensions.borrow_mut().mark_verified(&row.path);
                 }
                 Err(LoadError::Changed) => {
@@ -157,11 +172,14 @@ pub(crate) fn load(profile: Id, row: InstalledExtension, cx: &mut App) {
 }
 
 /// Runs a confirmed or checked package in its profile.
-pub(crate) fn add(core: &AppCore, row: InstalledExtension, package: Package) {
+pub(crate) fn add(core: &Rc<AppCore>, row: InstalledExtension, package: Package, reason: Reason, cx: &mut App) {
     let stored = core.disk.extension_hosts(row.profile_id, &row.install_id).unwrap_or_default();
     let icon = package.icon_png(32).map(|png| Arc::new(Image::from_bytes(ImageFormat::Png, png)));
-    let replaced = core.tarn.borrow_mut().rt.insert(row, package, stored, icon);
-    drop(replaced);
+    let policy = policy(core, row.profile_id);
+    let call = Call { tabs: &[], store: Some(&core.disk), policy: &policy, now: Instant::now() };
+    let effects = core.tarn.borrow_mut().rt.insert(row, package, stored, icon, reason, &call);
+    let core = core.clone();
+    cx.defer(move |cx| run(&core, effects, cx));
 }
 
 /// Brings the profile's views, pages and rules in line with its rows: an install turned off or
@@ -172,7 +190,8 @@ pub(crate) fn reconcile(profile: Id, cx: &mut App) {
     let effects = {
         let mut tarn = core.tarn.borrow_mut();
         if !tarn.rt.has_profile(profile) {
-            return;
+            drop(tarn);
+            return release_if_ready(&core, profile);
         }
         tarn.rt.retain(profile, &rows, &core.disk)
     };
@@ -205,6 +224,11 @@ fn sync_views(core: &Rc<AppCore>, profile: Id, cx: &mut App) {
 /// The installs' network rules for the hosts they hold grants for now: a content rule list per
 /// install in WebKit, the same lists evaluated per request in Chromium.
 pub(crate) fn apply_rules(core: &Rc<AppCore>, profile: Id) {
+    attach_rules(core, profile);
+    release_if_ready(core, profile);
+}
+
+fn attach_rules(core: &Rc<AppCore>, profile: Id) {
     if !core.profiles.borrow().contains_key(&(false, profile)) {
         return;
     }
@@ -214,6 +238,8 @@ pub(crate) fn apply_rules(core: &Rc<AppCore>, profile: Id) {
         if !tarn.rt.has_profile(profile) {
             return;
         }
+        let tarn = &mut *tarn;
+        tarn.holds.loaded(&profile, |id| tarn.rt.loaded(profile, id).is_some());
         let before = tarn.rt.update_rules(profile, &policy, Instant::now());
         if before.is_some() {
             tarn.chromium_rules.remove(&profile);
@@ -246,14 +272,41 @@ fn chromium_applied(core: &AppCore, profile: Id) -> bool {
     !core.tarn.borrow_mut().chromium_rules.insert(profile)
 }
 
-/// A profile's data store opened (or opened again): it gets every rule list afresh.
+/// A profile's data store opened (or opened again): it gets every rule list afresh. While its
+/// installs on Tarn's runtime load and their rule lists attach, at most `load_hold::LIMIT`, its tabs'
+/// loads wait, so their first pages are not loaded without the installs' network rules.
 pub(crate) fn opened(core: &Rc<AppCore>, profile: Id) {
+    let rows = core.disk.extensions(profile).unwrap_or_default();
+    let installs = load_hold::held_installs(rows, runtime::row_dir, cfg!(target_os = "macos"), policy(core, profile).level);
     {
         let mut tarn = core.tarn.borrow_mut();
         tarn.rt.reset_rules(profile);
         tarn.chromium_rules.remove(&profile);
+        let profiles = core.profiles.borrow();
+        let store = profiles.get(&(false, profile)).map(|rt| &rt.data);
+        let hold = tarn.holds.open(profile, if store.is_some() { installs } else { HashSet::new() });
+        if let (Some(store), Some(hold)) = (store, hold) {
+            store.hold_loads();
+            tarn.send(Msg::Held(profile, hold));
+        }
     }
     apply_rules(core, profile);
+}
+
+/// Lets the profile's held loads go once its installs loaded (or went) and their lists attached.
+fn release_if_ready(core: &Rc<AppCore>, profile: Id) {
+    let enabled = std::cell::LazyCell::new(|| {
+        core.disk.extensions(profile).unwrap_or_default().into_iter().filter(|r| r.enabled).map(|r| r.install_id).collect::<HashSet<_>>()
+    });
+    if core.tarn.borrow_mut().holds.ready(&profile, |id| enabled.contains(id)) {
+        release(core, profile);
+    }
+}
+
+fn release(core: &AppCore, profile: Id) {
+    if let Some(rt) = core.profiles.borrow().get(&(false, profile)) {
+        rt.data.release_loads();
+    }
 }
 
 /// The profile whose choices Chromium reads changed (macOS): its lists go to Chromium.
@@ -281,6 +334,7 @@ fn webkit_rules(core: &Rc<AppCore>, profile: Id, lists: &BTreeMap<String, String
         let group = format!("{GROUP}.{id}");
         let key = shield::groups::hex(shield::lists::fingerprint(&[json]));
         let (weak, id, expected) = (Rc::downgrade(core), id.clone(), json.clone());
+        let hold = core.tarn.borrow_mut().holds.compiling(&profile);
         FilterLists::compile(&group.clone(), &key, vec![json.clone()], move |result| {
             let Some(core) = weak.upgrade() else { return };
             let current = core.tarn.borrow().rt.rules(profile).and_then(|r| r.get(&id).cloned()) == Some(expected);
@@ -293,33 +347,45 @@ fn webkit_rules(core: &Rc<AppCore>, profile: Id, lists: &BTreeMap<String, String
                 Ok(_) => {}
                 Err(e) => eprintln!("tarn: an extension's rules failed to compile: {e}"),
             }
+            core.tarn.borrow_mut().holds.compiled(&profile, hold);
+            release_if_ready(&core, profile);
         });
     }
 }
 
 /// What the router needs to know now: the profile's tabs.
 fn tab_infos(core: &AppCore, profile: Id, cx: &mut App) -> Vec<TabInfo> {
-    let (mut active, mut current) = (HashSet::new(), HashSet::new());
+    let (mut active, mut current, mut shown, mut loading) = (HashSet::new(), HashSet::new(), HashSet::new(), HashSet::new());
     crate::shared::each(cx, |b, window, _| {
         if let Some(key) = b.model.active.filter(|k| !k.private && b.profile_of(*k) == Some(profile)) {
             active.insert(key.id);
         }
-        if crate::shared::window_in_use(window) && b.model.current_space().is_some_and(|s| !s.private && s.space.profile_id == profile) {
-            current.extend(b.model.tabs.iter().map(|t| t.id));
+        if b.model.current_space().is_some_and(|s| !s.private && s.space.profile_id == profile) {
+            shown.extend(b.model.tabs.iter().map(|t| t.id));
+            loading.extend(b.model.tabs.iter().filter(|t| b.loading(TabKey { private: false, id: t.id })).map(|t| t.id));
+            if crate::shared::window_in_use(window) {
+                current.extend(b.model.tabs.iter().map(|t| t.id));
+            }
         }
     });
-    let spaces = core.disk.every_space(profile).unwrap_or_default();
-    spaces
-        .iter()
-        .flat_map(|s| core.disk.tabs(s.id).unwrap_or_default())
-        .map(|t| TabInfo {
-            id: t.id as u64,
-            url: Url::parse(&t.url).ok(),
-            title: t.title,
-            active: active.contains(&t.id),
-            current_window: current.contains(&t.id),
-        })
-        .collect()
+    let mut tabs = TabInfo::listed(&core.disk, profile);
+    for t in &mut tabs {
+        let id = t.id as Id;
+        (t.active, t.current_window, t.shown, t.loading) = (active.contains(&id), current.contains(&id), shown.contains(&id), loading.contains(&id));
+    }
+    tabs
+}
+
+/// The installs' pages hear the profile's tab changes since the last call.
+fn sync_tabs(core: &Rc<AppCore>, profile: Id, cx: &mut App) {
+    if !core.tarn.borrow_mut().rt.wants_tab_events(profile) {
+        return;
+    }
+    let tabs = tab_infos(core, profile, cx);
+    let policy = policy(core, profile);
+    let call = Call { tabs: &tabs, store: Some(&core.disk), policy: &policy, now: Instant::now() };
+    let effects = core.tarn.borrow_mut().rt.tabs_changed(profile, &call);
+    run(core, effects, cx);
 }
 
 fn handle(core: &Rc<AppCore>, profile: Id, sender: Sender, json: &str, cx: &mut App) {
@@ -351,6 +417,20 @@ pub(crate) fn on_msg(msg: Msg, cx: &mut App) {
         }
         Msg::Answered(answer) => answered(&core, answer, cx),
         Msg::Clicked { profile, install, tab, host, x, y } => clicked(&core, profile, &install, tab, (&host, x, y), cx),
+        Msg::Options { profile, install } => open_options(&core, profile, &install, true, cx),
+        Msg::TabsChanged(profile) => sync_tabs(&core, profile, cx),
+        Msg::Held(profile, hold) => cx
+            .spawn(async move |cx: &mut AsyncApp| {
+                cx.background_executor().timer(load_hold::LIMIT).await;
+                cx.update(|cx| {
+                    let core = crate::shared::core(cx);
+                    if core.tarn.borrow_mut().holds.expire(&profile, hold) {
+                        release(&core, profile);
+                    }
+                })
+                .ok();
+            })
+            .detach(),
         Msg::TabClosed(tab) => {
             let (effects, profiles) = {
                 let mut tarn = core.tarn.borrow_mut();
@@ -362,9 +442,9 @@ pub(crate) fn on_msg(msg: Msg, cx: &mut App) {
             run(&core, effects, cx);
             for profile in profiles {
                 apply_rules(&core, profile);
+                sync_tabs(&core, profile, cx);
             }
         }
-        Msg::Navigated { profile, tab } => core.tarn.borrow_mut().rt.navigated(profile, tab),
     }
 }
 
@@ -408,14 +488,47 @@ fn clicked(core: &Rc<AppCore>, profile: Id, install: &str, tab: Option<u64>, (ho
     let call = Call { tabs: &tabs, store: Some(&core.disk), policy: &policy, now: Instant::now() };
     let effects = core.tarn.borrow_mut().rt.clicked(profile, install, &info, &call);
     run(core, effects, cx);
-    let popup = core.tarn.borrow().rt.page_url(profile, install, PageKind::Popup, &policy);
-    if let Some(url) = popup
-        && let Some(page) = open_page(core, profile, install, PageKind::Popup, host)
+    show_page(core, profile, install, PageKind::Popup, (host, x, y));
+}
+
+/// Opens the install's page of `kind` as a popover or overlay at `x, y` of `host`.
+fn show_page(core: &Rc<AppCore>, profile: Id, install: &str, kind: PageKind, (host, x, y): (&Host, f64, f64)) {
+    let url = core.tarn.borrow().rt.page_url(profile, install, kind, &policy(core, profile));
+    if let Some(url) = url
+        && let Some(page) = open_page(core, profile, install, kind, host)
     {
         page.load(&url);
         page.show_popup(host, x, y);
-        let replaced = core.tarn.borrow_mut().rt.page_opened(profile, install, PageKind::Popup, page, Instant::now());
+        let replaced = core.tarn.borrow_mut().rt.page_opened(profile, install, kind, page, Instant::now());
         drop(replaced);
+    }
+}
+
+/// Opens the install's options page at the top right of a window showing the profile's persistent
+/// space, and nowhere else; with `toggle` an open one closes.
+fn open_options(core: &Rc<AppCore>, profile: Id, install: &str, toggle: bool, cx: &mut App) {
+    if core.tarn.borrow().rt.page(profile, install, PageKind::Options).is_some() {
+        if toggle && let Some(page) = core.tarn.borrow_mut().rt.take_page(profile, install, PageKind::Options) {
+            page.close_popup();
+        }
+        return;
+    }
+    let mut anchor = None;
+    crate::shared::each(cx, |b, window, _| {
+        let shows = b.model.current_space().is_some_and(|s| !s.private && s.space.profile_id == profile);
+        if anchor.is_none()
+            && shows
+            && let Some(host) = b.host.clone()
+        {
+            anchor = Some((host, f64::from(f32::from(window.viewport_size().width)) - OPTIONS_INSET, OPTIONS_TOP));
+        }
+    });
+    match anchor {
+        Some((host, x, y)) => show_page(core, profile, install, PageKind::Options, (&host, x, y)),
+        None => {
+            core.extensions.borrow_mut().notices.push(OPTIONS_NEEDS_WINDOW.to_owned());
+            cx.refresh_windows();
+        }
     }
 }
 
@@ -465,8 +578,36 @@ fn run(core: &Rc<AppCore>, effects: Effects, cx: &mut App) {
                     crate::extensions::open_tab(&seed, &url, active, cx);
                 }
             }
+            Effect::UpdateTab { tab, url, active, .. } => in_tab_window(cx, tab, |b, key, window, cx| {
+                if let Some(url) = url {
+                    b.link_tab(key, &url, window, cx);
+                }
+                if active {
+                    b.activate(key, window, cx);
+                }
+            }),
+            Effect::OpenOptions { profile, install_id } => open_options(core, profile, &install_id, false, cx),
+            Effect::CloseTab { tab, .. } => in_tab_window(cx, tab, |b, key, window, cx| b.close_tab(key, window, cx)),
+            Effect::ReloadTab { tab, .. } => in_tab_window(cx, tab, |b, key, window, cx| b.reload_as_link(key, window, cx)),
             Effect::ActionChanged(_) => cx.refresh_windows(),
         }
+    }
+}
+
+/// Runs `f` in the window that holds the persistent tab `tab`'s live view, else in the first one
+/// whose current space shows it; a private space never does.
+fn in_tab_window(cx: &mut App, tab: u64, f: impl FnOnce(&mut Browser, TabKey, &mut gpui::Window, &mut gpui::Context<Browser>)) {
+    let key = TabKey { private: false, id: tab as Id };
+    let mut f = Some(f);
+    for live in [true, false] {
+        crate::shared::each(cx, |b, window, cx| {
+            if b.model.tab(key).is_some()
+                && (!live || b.views.contains_key(&key))
+                && let Some(f) = f.take()
+            {
+                f(b, key, window, cx);
+            }
+        });
     }
 }
 
@@ -500,18 +641,23 @@ fn post(core: &AppCore, profile: Id, install: &str, target: Target, json: &str, 
     });
 }
 
-/// Every `TICK`: stops idle background pages and, once a Once grant ran out, applies the rule
-/// lists again.
-pub(crate) fn tick(cx: &mut App) {
+/// Stops idle background pages, tells them of tab changes and, once a Once grant ran out, applies
+/// the rule lists again; returns when to tick next: `TICK`, or `IDLE_TICK` with no extension loaded.
+pub(crate) fn tick(cx: &mut App) -> Duration {
     let core = crate::shared::core(cx);
+    if core.tarn.borrow().rt.idle() {
+        return IDLE_TICK;
+    }
     let (effects, expired) = core.tarn.borrow_mut().rt.tick(Instant::now());
     run(&core, effects, cx);
-    if expired {
-        let profiles = core.tarn.borrow().rt.profiles();
-        for profile in profiles {
+    let profiles = core.tarn.borrow().rt.profiles();
+    for profile in profiles {
+        if expired {
             apply_rules(&core, profile);
         }
+        sync_tabs(&core, profile, cx);
     }
+    TICK
 }
 
 impl Browser {
@@ -522,9 +668,11 @@ impl Browser {
         }
         let Some(profile) = self.profile_of(key) else { return };
         let host = url.host_str().map(|h| h.trim_end_matches('.').to_ascii_lowercase());
+        let navigated;
         let (asks, sender) = {
             let mut tarn = self.core.tarn.borrow_mut();
-            tarn.send(Msg::Navigated { profile, tab: key.id as u64 });
+            let held = self.store(false).tab(key.id).ok();
+            navigated = tarn.rt.navigated(profile, key.id as u64, held.as_ref().map_or("", |t| &t.title), held.as_ref().map(|t| t.url.as_str()));
             let (asks, dropped): (Vec<_>, Vec<_>) =
                 tarn.asks.remove(&(key.id as u64)).unwrap_or_default().into_iter().partition(|(_, _, h)| Some(h) == host.as_ref());
             for (profile, install, asked) in dropped {
@@ -532,6 +680,11 @@ impl Browser {
             }
             (asks, tarn.sender.clone())
         };
+        let core = self.core.clone();
+        cx.defer(move |cx| {
+            run(&core, navigated, cx);
+            sync_tabs(&core, profile, cx);
+        });
         let Some(sender) = sender else { return };
         for (profile, install, asked) in asks {
             let Some((name, _)) = self.core.tarn.borrow().loaded(profile, &install) else { continue };
@@ -543,6 +696,13 @@ impl Browser {
                 }
             });
             self.queue_prompt(key, prompt, window, cx);
+        }
+    }
+
+    /// The Options control of an install in Settings: its options page opens, or closes when open.
+    pub(crate) fn tarn_options(&self, install: String) {
+        if let Some(profile) = self.model.current_space().filter(|s| !s.private).map(|s| s.space.profile_id) {
+            self.core.tarn.borrow().send(Msg::Options { profile, install });
         }
     }
 

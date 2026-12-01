@@ -1,5 +1,5 @@
-//! The sidebar's own parts: navigation and the address pill at its top while it holds the toolbar
-//! (`Browser::sidebar_chrome`), chats and Tidy in the list, downloads, the space switcher and the
+//! The sidebar's own parts: navigation at its top, with the address pill below while it holds the
+//! toolbar (`Browser::sidebar_chrome`), chats and Tidy in the list, downloads, the space switcher and the
 //! profile at its bottom edge.
 
 use nsh_core::prelude::*;
@@ -43,7 +43,8 @@ pub(super) fn header(ui: Ui) -> View {
         .child(icon_button_at(icons::SIDEBAR, "Hide Sidebar", Placement::Right, move || super::toggle_sidebar(ui)))
         .child(view().flex_1())
         .child(history(ui, Placement::Bottom));
-    view().flex_col().pb(px(6.)).child(themed(move || top.clone())).child(address(ui))
+    let chrome = computed(move || ui.snap.with(|s| s.chrome));
+    view().flex_col().pb(px(6.)).child(themed(move || top.clone())).child(when(move || chrome.get(), move || address(ui)))
 }
 
 /// The address field as a round pill, with the extension buttons beside it.

@@ -5,6 +5,7 @@ use browser_core::extensions::{EVERY_SITE_SETTING, badge, every_site_setting};
 use browser_core::tabs::TabKey;
 use browser_core::tarn_ext::LoadError;
 use browser_core::tarn_ext::grants::Answer;
+use browser_core::tarn_ext::load_hold;
 use browser_core::tarn_ext::router::{From, Sender, TabInfo, Target};
 use browser_core::tarn_ext::runtime::{self, Action, Call, Policy};
 use browser_core::theme_fetch::shown;
@@ -56,6 +57,8 @@ pub struct Runtime {
     pub rt: runtime::Runtime<PageView>,
     pub asks: Vec<Ask>,
     pub queued: Vec<Effect>,
+    /// A page asked for its options: the UI shows the popup screen.
+    pub show_popup: bool,
     pub locales: Vec<String>,
     pub root: std::path::PathBuf,
 }
@@ -88,6 +91,21 @@ impl<D: Platform> Shell<D> {
         self.core.extension_policy(profile, every_site_setting(self.core.disk.setting(EVERY_SITE_SETTING).ok().flatten().as_deref()))
     }
 
+    /// A persistent profile's store opened (or opened again): its tab loads wait until its
+    /// installs on Tarn's runtime are loaded and their rule lists compiled, at most
+    /// `load_hold::LIMIT`, so a first page is not loaded without their network rules.
+    pub(crate) fn open_extensions(&mut self, profile: Id) {
+        if let Some(store_id) = self.persistent_store(profile) {
+            let root = self.ext.root.clone();
+            let rows = self.core.disk.extensions(profile).unwrap_or_default();
+            let installs = load_hold::held_installs(rows, |row| installed_dir(&root, row), false, self.policy(profile).level);
+            if !installs.is_empty() {
+                ext::hold_loads(&store_id, installs);
+            }
+        }
+        self.load_extensions(profile);
+    }
+
     /// Loads the enabled installs of an opened persistent profile, each only if its files still
     /// hash as recorded, and hands their scripts, rules and pages to the engine.
     pub fn load_extensions(&mut self, profile: Id) {
@@ -95,8 +113,10 @@ impl<D: Platform> Shell<D> {
         let Some(seed) = self.core.profiles.borrow().get(&(false, profile)).map(|rt| rt.own_store.clone()) else { return };
         let rows = self.core.disk.extensions(profile).unwrap_or_default();
         let root = self.ext.root.clone();
-        let results = runtime::load_rows(rows, |row| installed_dir(&root, row), &seed, &self.ext.locales);
-        let (outs, failed) = self.ext.rt.replace(profile, results, &self.core.disk, |_| None);
+        let results = runtime::load_rows(rows, |row| installed_dir(&root, row), false, &seed, &self.ext.locales);
+        let policy = self.policy(profile);
+        let call = Call { tabs: &[], store: Some(&self.core.disk), policy: &policy, now: Instant::now() };
+        let (outs, failed) = self.ext.rt.replace(profile, results, &self.core.disk, |_| None, &call);
         for (row, error) in failed {
             self.notice = Some(match error {
                 LoadError::Changed => format!("{} changed on disk and was turned off.", shown(&row.name)),
@@ -115,6 +135,7 @@ impl<D: Platform> Shell<D> {
         }
         self.ext.rt.reset_rules(profile);
         self.push_rules(profile, Instant::now());
+        ext::release_loads(&store_id);
     }
 
     /// The installs' network rules where they hold grants now; sent again only when they change.
@@ -148,24 +169,28 @@ impl<D: Platform> Shell<D> {
         decision.run
     }
 
-    fn tab_infos(&self) -> Vec<TabInfo> {
-        if self.model.private() {
-            return Vec::new();
+    /// Every persistent tab of the profile, in all its spaces, as the router lists them; the
+    /// tabs of the space on screen show their live address and title.
+    fn tab_infos(&self, profile: Id) -> Vec<TabInfo> {
+        let shown: std::collections::HashSet<Id> = if self.model.private() { Default::default() } else { self.model.tabs.iter().map(|t| t.id).collect() };
+        let mut tabs = TabInfo::listed(&self.core.disk, profile);
+        for t in &mut tabs {
+            let key = TabKey { private: false, id: t.id as Id };
+            let live = shown.contains(&key.id);
+            let page = self.pages.get(&key).filter(|_| live);
+            if live {
+                t.url = Url::parse(&self.tab_url(key)).ok();
+            }
+            if let Some(page) = page {
+                t.title.clone_from(&page.title);
+            }
+            (t.active, t.current_window, t.shown, t.loading) = (self.model.active == Some(key), live, live, page.is_some_and(|p| p.loading));
         }
-        self.model
-            .tabs
-            .iter()
-            .map(|t| {
-                let key = self.model.key(t);
-                let url = Url::parse(&self.tab_url(key)).ok();
-                let title = self.pages.get(&key).map_or_else(|| t.title.clone(), |p| p.title.clone());
-                TabInfo { id: key.id as u64, url, title, active: self.model.active == Some(key), current_window: true }
-            })
-            .collect()
+        tabs
     }
 
     fn route(&mut self, profile: Id, now: Instant, f: impl FnOnce(&mut runtime::Runtime<PageView>, &Call) -> Effects) -> Vec<Effect> {
-        let tabs = if self.extension_profile() == Some(profile) { self.tab_infos() } else { Vec::new() };
+        let tabs = self.tab_infos(profile);
         let policy = self.policy(profile);
         let outs = f(&mut self.ext.rt, &Call { tabs: &tabs, store: Some(&self.core.disk), policy: &policy, now });
         self.carry(outs, now)
@@ -244,10 +269,56 @@ impl<D: Platform> Shell<D> {
                         }
                     }
                 }
+                runtime::Effect::UpdateTab { profile, tab, url, active } => {
+                    let key = TabKey { private: false, id: tab as Id };
+                    if self.extension_profile() == Some(profile) && self.model.tab(key).is_some() {
+                        if let Some(url) = url {
+                            let opener = self.committed_opener(key);
+                            self.load_in(key, url.as_str(), Some(opener));
+                        }
+                        if active {
+                            self.activate(key);
+                        }
+                    }
+                }
+                runtime::Effect::OpenOptions { profile, install_id } => {
+                    if self.extension_profile() == Some(profile) {
+                        effects.extend(self.open_options(profile, &install_id, now));
+                        self.ext.show_popup = self.popup().is_some();
+                    }
+                }
+                runtime::Effect::CloseTab { profile, tab } => {
+                    let key = TabKey { private: false, id: tab as Id };
+                    if self.extension_profile() == Some(profile) && self.model.tab(key).is_some() {
+                        self.close_or_unload(key);
+                    }
+                }
+                runtime::Effect::ReloadTab { profile, tab } => {
+                    let key = TabKey { private: false, id: tab as Id };
+                    if self.extension_profile() == Some(profile)
+                        && self.model.tab(key).is_some()
+                        && let Some(url) = self.reload_target(key)
+                    {
+                        let opener = self.committed_opener(key);
+                        self.load_in(key, &url, Some(opener));
+                    }
+                }
                 runtime::Effect::Close(_) | runtime::Effect::ActionChanged(_) => {}
             }
         }
         effects
+    }
+
+    /// What an extension's navigation of `key` is judged from (S10): the page the tab committed,
+    /// never an address it was only asked to load; opaque without one.
+    fn committed_opener(&self, key: TabKey) -> String {
+        self.pages.get(&key).and_then(|p| p.committed.clone()).filter(|u| !u.is_empty()).unwrap_or_else(|| "about:blank".to_owned())
+    }
+
+    /// The page `tabs.reload` loads again: the tab's page, else the address it sleeps on.
+    fn reload_target(&self, key: TabKey) -> Option<String> {
+        let page = self.pages.get(&key).and_then(|p| p.committed.clone().or_else(|| Some(p.url.clone())));
+        page.filter(|u| !u.is_empty()).or_else(|| self.model.tab(key).map(|t| t.url.clone()).filter(|u| !u.is_empty()))
     }
 
     /// The profile's Shield level changed: at Lockdown its extension pages close.
@@ -274,7 +345,7 @@ impl<D: Platform> Shell<D> {
     /// The user chose an action entry: its popup opens, or its background hears `onClicked`.
     pub fn click_action(&mut self, install_id: &str, now: Instant) -> Vec<Effect> {
         let Some(profile) = self.extension_profile() else { return Vec::new() };
-        let Some(tab) = self.model.active.and_then(|k| self.tab_infos().into_iter().find(|t| t.id == k.id as u64)) else { return Vec::new() };
+        let Some(tab) = self.model.active.and_then(|k| self.tab_infos(profile).into_iter().find(|t| t.id == k.id as u64)) else { return Vec::new() };
         let mut effects = self.route(profile, now, |rt, call| rt.clicked(profile, install_id, &tab, call));
         if self.popup().is_none()
             && let Some(page) = self.page(profile, install_id, PageKind::Popup)
@@ -285,14 +356,28 @@ impl<D: Platform> Shell<D> {
         effects
     }
 
-    /// The action popup on screen.
+    /// Opens the install's options page in the popup's place; an open popup closes first, and an
+    /// options page already open stays.
+    pub fn open_options(&mut self, profile: Id, install_id: &str, now: Instant) -> Vec<Effect> {
+        if self.ext.rt.page(profile, install_id, PageKind::Options).is_some() {
+            return std::mem::take(&mut self.ext.queued);
+        }
+        let mut effects = self.close_popup();
+        if let Some(page) = self.page(profile, install_id, PageKind::Options) {
+            self.ext.rt.page_opened(profile, install_id, PageKind::Options, page, now);
+        }
+        effects.extend(std::mem::take(&mut self.ext.queued));
+        effects
+    }
+
+    /// The action popup or options page on screen.
     pub fn popup(&self) -> Option<PageView> {
-        self.ext.rt.pages().find(|(_, _, kind, _)| *kind == PageKind::Popup).map(|(_, _, _, page)| page.clone())
+        self.ext.rt.pages().find(|(_, _, kind, _)| *kind != PageKind::Background).map(|(_, _, _, page)| page.clone())
     }
 
     pub fn close_popup(&mut self) -> Vec<Effect> {
         let Some(page) = self.popup() else { return Vec::new() };
-        let outs = self.ext.rt.page_closed(page.profile, &page.install_id, PageKind::Popup);
+        let outs = self.ext.rt.page_closed(page.profile, &page.install_id, page.kind);
         self.carry(outs, Instant::now())
     }
 
@@ -317,7 +402,8 @@ impl<D: Platform> Shell<D> {
     /// Stops idle background pages and renews the network rules when a Once answer ends.
     pub fn extensions_tick(&mut self, now: Instant) -> Vec<Effect> {
         let (outs, expired) = self.ext.rt.tick(now);
-        let effects = self.carry(outs, now);
+        let mut effects = self.carry(outs, now);
+        effects.extend(self.extension_tabs_changed(now));
         if expired {
             for profile in self.ext.rt.profiles() {
                 self.push_rules(profile, now);
@@ -337,6 +423,12 @@ impl<D: Platform> Shell<D> {
         }
     }
 
+    /// The pages of the installs on screen hear the tab changes since the last call.
+    fn extension_tabs_changed(&mut self, now: Instant) -> Vec<Effect> {
+        let Some(profile) = self.extension_profile().filter(|p| self.ext.rt.wants_tab_events(*p)) else { return Vec::new() };
+        self.route(profile, now, |rt, call| rt.tabs_changed(profile, call))
+    }
+
     /// A tab's view went away (closed or put to sleep): its pending replies end.
     pub(crate) fn extension_tab_gone(&mut self, key: TabKey, closed: bool) {
         if key.private {
@@ -349,14 +441,27 @@ impl<D: Platform> Shell<D> {
                 self.push_rules(profile, Instant::now());
             }
         }
-        let effects = self.carry(outs, Instant::now());
+        let mut effects = self.carry(outs, Instant::now());
+        effects.extend(self.extension_tabs_changed(Instant::now()));
         self.ext.queued.extend(effects);
+    }
+
+    /// A persistent tab's page started or stopped loading.
+    pub(crate) fn extension_loading_changed(&mut self, key: TabKey) {
+        if !key.private {
+            let effects = self.extension_tabs_changed(Instant::now());
+            self.ext.queued.extend(effects);
+        }
     }
 
     /// The tab's main frame committed a new document.
     pub(crate) fn extension_navigated(&mut self, key: TabKey) {
         if let Some(profile) = self.extension_profile().filter(|_| !key.private) {
-            self.ext.rt.navigated(profile, key.id as u64);
+            let held = self.pages.get(&key).map(|p| p.title.clone()).unwrap_or_default();
+            let outs = self.ext.rt.navigated(profile, key.id as u64, &held, Some(&self.tab_url(key)));
+            let mut effects = self.carry(outs, Instant::now());
+            effects.extend(self.extension_tabs_changed(Instant::now()));
+            self.ext.queued.extend(effects);
         }
     }
 
@@ -365,7 +470,7 @@ impl<D: Platform> Shell<D> {
         if let Some(profile) = self.extension_profile()
             && !self.ext.rt.has_profile(profile)
         {
-            self.load_extensions(profile);
+            self.open_extensions(profile);
         }
     }
 

@@ -96,7 +96,12 @@ Each build replaces the pre-release `nightly` and its tag with the files of a re
 tag `nightly`. Its macOS and Windows apps carry the version `<latest release>.<run number>`
 (`TARN_BUILD_VERSION`, `0.0.0.<run>` before the first release); the Linux packages keep the
 manifests' version. Users get nightlies through
-the Nightly channel ("Update channels" below). The latest-release feeds never name a pre-release and
+the Nightly channel ("Update channels" below). The release notes open with an install line naming
+the macOS, Windows and Linux files and, while a sideload certificate is pinned, the Android APK;
+the repository variables `TESTFLIGHT_NIGHTLY_URL` (a `testflight.apple.com/join/…` link) and
+`PLAY_TESTING_URL` (Tarn's `play.google.com/apps/testing/de.quavon.tarn` or store page link) add
+the TestFlight and Play open testing links when set, and an unset one is left out; any other value
+fails the publish. The latest-release feeds never name a pre-release and
 `linux-repo.yml` takes only published releases that are not pre-releases. A release the workflow
 token creates starts no other workflow. The `nightly` tag is outside the `v*` ruleset, since the
 workflow token moves it; anyone with write access can move it too, so the attestation, not the tag,

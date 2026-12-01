@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 browser-core.workspace = true
 engine.workspace = true
+futures = "0.3"
 gpui = { version = "=0.2.2", default-features = false, features = ["font-kit", "wayland", "x11", "runtime_shaders"] }
 unicode-segmentation = "1"
 url.workspace = true

@@ -3,16 +3,15 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 use shield::ShieldLevel;
-use std::time::Duration;
 use store::WebEngine;
-use ui::controls::{icon_button, icon_frame, shown_on_hover, spinner, tab_stop, tooltip};
+use ui::controls::{focus_ring, icon_button, icon_frame, spinner, tab_stop, tooltip};
 use ui::icon::{ICON, Icon, icon};
 use ui::motion::{hover_fill, hover_fill_with};
 use ui::text::bounded_title;
 use ui::theme::{SYSTEM_FONT, Secure, TEXT, TEXT_SMALL, TOOLBAR_HEIGHT, TRAFFIC_LIGHT_INSET, Theme};
 use url::Url;
 
-use crate::address::measure;
+use crate::address::{hover_key, hover_watch, measure};
 use crate::browser::{Browser, CommandMode, PageState};
 use crate::prefs::Pref;
 use crate::sidebar::SIDEBAR_MARGIN;
@@ -71,9 +70,15 @@ pub fn render(b: &Browser, cx: &mut Context<Browser>) -> AnyElement {
 const CAPTION: f32 = 32.;
 
 impl Browser {
-    /// Whether the sidebar holds the navigation buttons and the address field.
+    /// Whether the sidebar holds the address field (Design: Sidebar).
     pub(crate) fn sidebar_chrome(&self) -> bool {
         self.pref(Pref::SidebarToolbar) && self.tab_placement == browser_core::layout::TabPlacement::Side
+    }
+
+    /// Whether the docked sidebar's top row holds the sidebar toggle, Back, Forward and Reload, in
+    /// every design: they stay put when the address field moves above the page.
+    pub(crate) fn nav_in_sidebar(&self) -> bool {
+        self.tab_placement == browser_core::layout::TabPlacement::Side && self.sidebar_shown() > 0.
     }
 
     /// Whether macOS draws its traffic lights over the window's top left: not in full screen.
@@ -88,7 +93,7 @@ impl Browser {
 }
 
 /// The shortest time the reload arrow spins after Reload, so a page served from cache still shows it.
-pub(crate) const SPIN: Duration = Duration::from_millis(600);
+pub(crate) use ui::motion::RELOAD_SPIN as SPIN;
 
 /// Reload, whose arrow spins while the page loads; a click then stops loading. With Reduce Motion,
 /// or while Tarn is in the background, a stop button stands in for the spin.
@@ -131,8 +136,17 @@ fn private_mark(b: &Browser) -> Option<impl IntoElement> {
     })
 }
 
+/// The sidebar toggle and history buttons, unless the docked sidebar's top row holds them.
 fn navigation(b: &Browser, page: &PageState, cx: &mut Context<Browser>) -> Div {
-    div().occlude().flex().flex_none().items_center().gap(px(2.)).child(sidebar_toggle(b, cx)).child(history(b, page, cx)).children(private_mark(b))
+    let here = !b.nav_in_sidebar();
+    div()
+        .occlude()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(2.))
+        .when(here, |d| d.child(sidebar_toggle(b, cx)).child(history(b, page, cx)))
+        .children(private_mark(b))
 }
 
 pub(crate) fn sidebar_toggle(b: &Browser, cx: &mut Context<Browser>) -> Stateful<Div> {
@@ -170,9 +184,14 @@ pub(crate) fn sidebar_address(b: &Browser, cx: &mut Context<Browser>) -> Div {
     let site = site(b);
     forget_share_anchor(b, &site);
     let (text, color) = if site.host.is_some() { address_text(&site) } else { ("Search or type a URL".to_owned(), Secure::faint()) };
+    let reader = reader_button(b, cx).map(IntoElement::into_any_element);
+    let mute = mute_button(b, cx).map(IntoElement::into_any_element);
+    let engine = engine_badge(b, cx);
+    let marked = site.url.as_ref().is_some_and(|u| b.is_bookmarked(u.as_str()));
+    let trailing_shown =
+        reader.is_some() || mute.is_some() || engine.is_some() || site.controls && (b.address_hovered == Some("sidebar") || b.share_menu.is_open() || marked);
     let field = tab_stop(div().id("address"))
         .occlude()
-        .group("address")
         .flex_1()
         .min_w_0()
         .h(px(PILL))
@@ -180,7 +199,7 @@ pub(crate) fn sidebar_address(b: &Browser, cx: &mut Context<Browser>) -> Div {
         .pr(px(CHIP_INSET + 2.))
         .flex()
         .items_center()
-        .gap_2()
+        .gap(px(FIELD_GAP))
         .rounded(px(PILL / 2.))
         .font_family(SYSTEM_FONT)
         .bg(Secure::chip())
@@ -193,16 +212,25 @@ pub(crate) fn sidebar_address(b: &Browser, cx: &mut Context<Browser>) -> Div {
         .on_click(cx.listener(|b, _, window, cx| open_address(b, window, cx)))
         .on_mouse_down(MouseButton::Right, cx.listener(|b, _, w, cx| b.address_menu(w, cx)))
         .child(measure(b.address.field.clone()))
+        .child(address_hover(b, "sidebar", cx))
         // Round, to sit inside the round field.
         .map(|d| if site.controls { d.child(shield_button(b, &site, 999., cx)) } else { d.child(icon(Icon::Search, 16., Secure::muted())) })
         // Row-reversed, so a host too wide for the pill loses its start, not its registrable domain.
         .child(
             div().flex_1().min_w_0().overflow_hidden().flex().flex_row_reverse().child(div().flex_1()).child(div().flex_none().text_color(color).child(text)),
         )
-        .children(reader_button(b, cx))
-        .children(mute_button(b, cx))
-        .children(engine_badge(b, cx))
-        .when(site.controls, |d| d.child(share_button(b, "address", cx)).child(bookmark_button(b, &site, "address", cx)));
+        // One row without gaps, which gives back the field's gap before it while none of its chips shows.
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .when(!trailing_shown, |d| d.ml(px(-FIELD_GAP)))
+                .children(reader)
+                .children(mute)
+                .children(engine)
+                .when(site.controls, |d| d.child(share_button(b, "sidebar", cx)).child(bookmark_button(b, &site, "sidebar", cx))),
+        );
     div()
         .flex()
         .items_center()
@@ -212,6 +240,7 @@ pub(crate) fn sidebar_address(b: &Browser, cx: &mut Context<Browser>) -> Div {
 }
 
 const PILL: f32 = 36.;
+const FIELD_GAP: f32 = 8.;
 
 fn page_actions(b: &Browser) -> Div {
     let page = b.model.active.is_some();
@@ -297,7 +326,6 @@ fn shield_button(b: &Browser, site: &Site, radius: f32, cx: &mut Context<Browser
     let open = b.site_popover.window.is_some();
     let count = site_count(b, site);
     tab_stop(div().id("shield"))
-        .occlude()
         .h(px(CHIP))
         .px_1p5()
         .flex()
@@ -343,9 +371,17 @@ fn chip_button(id: &'static str, glyph: Icon, enabled: bool) -> Stateful<Div> {
     chip_frame(id, enabled).child(icon(glyph, 14., if enabled { Secure::muted() } else { Secure::faint() }))
 }
 
-/// Shown while the pointer is over the address field `group` or the button has keyboard focus, or always when `pinned`.
-fn on_hover(button: Stateful<Div>, group: &'static str, pinned: bool) -> Stateful<Div> {
-    if pinned { button } else { shown_on_hover(button, group) }
+/// Shown while the pointer is over the address field or the button has keyboard focus, or always when `pinned`.
+/// Hidden, it takes no width, so a narrow field keeps its room for the host.
+fn on_hover(b: &Browser, field: &'static str, button: Stateful<Div>, pinned: bool) -> Stateful<Div> {
+    if pinned || b.address_hovered == Some(field) {
+        return button;
+    }
+    button.w(px(0.)).px_0().overflow_hidden().opacity(0.).focus(|s| s.w_auto().px_1p5().opacity(1.).shadow(focus_ring()))
+}
+
+fn address_hover(b: &Browser, field: &'static str, cx: &Context<Browser>) -> impl IntoElement {
+    hover_watch(b, b.address_hovered == Some(field), move |b, on| hover_key(&mut b.address_hovered, field, on), cx)
 }
 
 /// Share sits in the address field only for a page with a host; elsewhere its menu opens under the field, not where the button last was.
@@ -355,10 +391,9 @@ fn forget_share_anchor(b: &Browser, site: &Site) {
     }
 }
 
-fn share_button(b: &Browser, group: &'static str, cx: &mut Context<Browser>) -> impl IntoElement {
+fn share_button(b: &Browser, field: &'static str, cx: &mut Context<Browser>) -> impl IntoElement {
     let open = b.share_menu.is_open();
-    on_hover(chip_button("share", Icon::Share, true), group, open)
-        .occlude()
+    on_hover(b, field, chip_button("share", Icon::Share, true), open)
         .when(open, |d| d.bg(Secure::pressed()))
         .relative()
         .child(measure(b.share_menu.anchor.clone()))
@@ -369,12 +404,11 @@ fn share_button(b: &Browser, group: &'static str, cx: &mut Context<Browser>) -> 
         }))
 }
 
-fn bookmark_button(b: &Browser, site: &Site, group: &'static str, cx: &mut Context<Browser>) -> impl IntoElement {
+fn bookmark_button(b: &Browser, site: &Site, field: &'static str, cx: &mut Context<Browser>) -> impl IntoElement {
     let url = site.url.as_ref().map(Url::to_string);
     let marked = url.as_deref().is_some_and(|u| b.is_bookmarked(u));
     let (glyph, tip) = if marked { (Icon::StarFill, "Remove Bookmark") } else { (Icon::Star, "Bookmark This Tab") };
-    on_hover(chip_button("bookmark", glyph, url.is_some()), group, marked)
-        .occlude()
+    on_hover(b, field, chip_button("bookmark", glyph, url.is_some()), marked)
         .tooltip(tooltip(tip, (!marked).then(|| crate::shortcuts::shown(&crate::BookmarkTab, cx).into())))
         .on_click(cx.listener(move |b, _, _, cx| {
             cx.stop_propagation();
@@ -398,7 +432,7 @@ fn reader_button(b: &Browser, cx: &mut Context<Browser>) -> Option<impl IntoElem
 
 fn mute_button(b: &Browser, cx: &mut Context<Browser>) -> Option<impl IntoElement> {
     let key = b.model.active.filter(|k| b.tab_muted(*k))?;
-    Some(chip_button("unmute", Icon::VolumeX, true).occlude().tooltip(tooltip("Unmute Site", None)).on_click(cx.listener(move |b, _, _, cx| {
+    Some(chip_button("unmute", Icon::VolumeX, true).tooltip(tooltip("Unmute Site", None)).on_click(cx.listener(move |b, _, _, cx| {
         cx.stop_propagation();
         b.toggle_site_muted(key, cx);
     })))
@@ -420,7 +454,7 @@ fn engine_badge(b: &Browser, cx: &mut Context<Browser>) -> Option<Stateful<Div>>
         WebEngine::Chromium => crate::shortcuts::tip("Reload in Chromium", &crate::tabs::ReloadInChromium),
         WebEngine::WebKit => crate::shortcuts::tip("Reload in WebKit", &crate::tabs::ReloadInWebKit),
     };
-    Some(badge.tooltip(tip).occlude().on_click(cx.listener(move |b, _, window, cx| {
+    Some(badge.tooltip(tip).on_click(cx.listener(move |b, _, window, cx| {
         cx.stop_propagation();
         b.switch_web_engine(key, to, window, cx);
     })))
@@ -440,7 +474,6 @@ fn origin_chip(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
     let (text, color) = address_text(&site);
     tab_stop(div().id("origin"))
         .occlude()
-        .group("origin")
         .w_full()
         .max_w(px(560.))
         .h(px(FIELD))
@@ -461,6 +494,7 @@ fn origin_chip(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
         .on_mouse_down(MouseButton::Right, cx.listener(|b, _, w, cx| b.address_menu(w, cx)))
         .on_scroll_wheel(cx.listener(|b, e, w, cx| b.toolbar_swipe(e, true, w, cx)))
         .child(measure(b.address.field.clone()))
+        .child(address_hover(b, "origin", cx))
         // Both sides share the spare room equally, so the host stays centred in the chip.
         .child(div().flex_1().flex().items_center().map(|d| match site.controls {
             true => d.child(shield_button(b, &site, chip_radius(), cx)),
@@ -494,7 +528,6 @@ fn render_compact(b: &Browser, cx: &mut Context<Browser>) -> Div {
             div().flex_1().min_w_0().relative().flex().child(measure(b.address.slot.clone())).child(
                 tab_stop(div().id("address"))
                     .occlude()
-                    .group("address")
                     .flex_1()
                     .min_w_0()
                     .h(px(CHIP + 2. * CHIP_INSET))
@@ -514,6 +547,7 @@ fn render_compact(b: &Browser, cx: &mut Context<Browser>) -> Div {
                     .on_scroll_wheel(cx.listener(|b, e, w, cx| b.toolbar_swipe(e, true, w, cx)))
                     .relative()
                     .child(measure(b.address.field.clone()))
+                    .child(address_hover(b, "compact", cx))
                     .when(site.controls, |d| d.child(shield_button(b, &site, chip_radius(), cx)))
                     .child(tail_first(div(), text, color))
                     .when_some(title, |d, title| {
@@ -530,7 +564,7 @@ fn render_compact(b: &Browser, cx: &mut Context<Browser>) -> Div {
                             .children(reader_button(b, cx))
                             .children(mute_button(b, cx))
                             .children(engine_badge(b, cx))
-                            .when(site.controls, |d| d.child(share_button(b, "address", cx)).child(bookmark_button(b, &site, "address", cx))),
+                            .when(site.controls, |d| d.child(share_button(b, "compact", cx)).child(bookmark_button(b, &site, "compact", cx))),
                     ),
             ),
         )

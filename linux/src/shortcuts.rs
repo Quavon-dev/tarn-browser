@@ -43,7 +43,7 @@ const RESERVED: [&str; 18] = [
     FIND_PREVIOUS,
 ];
 
-struct Linux;
+pub struct Linux;
 
 impl Keystrokes for Linux {
     fn keyboard(&self) -> Keyboard {
@@ -139,6 +139,14 @@ pub fn save(disk: &store::Store, action: Action, raw: &str) -> Result<(), String
 
 pub fn reset(disk: &store::Store, action: Option<Action>) -> Result<(), String> {
     core::reset(&Linux, disk, action)
+}
+
+pub fn ctrl_tab(disk: &store::Store) -> core::CtrlTab {
+    core::ctrl_tab(&Linux, disk)
+}
+
+pub fn set_ctrl_tab(disk: &store::Store, mode: core::CtrlTab) -> Result<(), String> {
+    core::set_ctrl_tab(&Linux, disk, mode)
 }
 
 #[cfg(test)]

@@ -27,6 +27,10 @@ pub struct Fixture {
 }
 
 pub fn fixture(source: &str) -> Fixture {
+    fixture_with(source, |_| {})
+}
+
+pub fn fixture_with(source: &str, prepare: impl FnOnce(&Path)) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let core = crate::browser::Browser::open_core(dir.path());
     let profile = core.disk.profiles().unwrap()[0].id;
@@ -35,6 +39,7 @@ pub fn fixture(source: &str) -> Fixture {
     let tab = core.disk.create_tab(space, store::TabKind::Ephemeral, None, "http://127.0.0.1/page", "Page").unwrap().id as u64;
     let path = dir.path().join("extensions").join(INSTALL).join("1");
     copy(&fixture_dir(), &path);
+    prepare(&path);
     let row = InstalledExtension {
         profile_id: profile,
         install_id: INSTALL.to_owned(),
@@ -50,6 +55,7 @@ pub fn fixture(source: &str) -> Fixture {
         owner_id: 0,
         asset: String::new(),
         release_tag: String::new(),
+        tarn_runtime: true,
     };
     core.disk.put_extension(&row).unwrap();
     with(|rt| {
@@ -71,7 +77,7 @@ pub fn reload_now(f: &Fixture) {
 fn load_now(core: &Core<Data>, profile: Id) {
     let seed = core.disk.profile(profile).unwrap().data_store_uuid;
     let rows = core.disk.extensions(profile).unwrap().into_iter().filter(|r| r.enabled).collect();
-    apply(profile, &seed, runtime::load_rows(rows, runtime::row_dir, &seed, &["en".to_owned()]));
+    apply(profile, &seed, runtime::load_rows(rows, runtime::row_dir, false, &seed, &["en".to_owned()]));
 }
 
 pub struct Attached {
@@ -226,7 +232,7 @@ fn sent() -> Vec<Note> {
 fn no_extension_page_opens_at_a_lockdown_profile() {
     let f = fixture("official:fixture");
     set_profile_level(&f, ShieldLevel::Lockdown);
-    assert_eq!(open_popup(f.profile, INSTALL), None, "no popup opens");
+    assert_eq!(open_page(f.profile, INSTALL, PageKind::Popup), None, "no popup opens");
     carry_out(vec![Effect::StartBackground { profile: f.profile, install_id: INSTALL.into() }]);
     assert_eq!(with(|rt| rt.rt.pages().count()), 0, "no background page starts");
     set_profile_level(&f, ShieldLevel::Standard);
@@ -287,4 +293,59 @@ fn a_page_the_runtime_closes_or_that_fails_leaves_the_ui() {
     f.core.disk.put_extension(&row).unwrap();
     reload_now(&f);
     assert!(sent().contains(&Note::PageClosed(77)), "a popup the runtime closes leaves the panel");
+}
+
+fn background_events(effects: Effects) -> Vec<Value> {
+    effects
+        .into_iter()
+        .filter_map(|e| match e {
+            Effect::Post { target: Target::Page(PageKind::Background), json, .. } => serde_json::from_str(&json).ok(),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_tab_event_reaches_the_background() {
+    let f = fixture("file");
+    assert!(with(|rt| rt.rt.page_opened(f.profile, INSTALL, PageKind::Background, Page(90), Instant::now())).is_none());
+    on_event(Event::PageMessage { page: 90, json: r#"{"id":null,"call":"ready","args":[]}"#.into() });
+    assert!(background_events(with(|rt| rt.tabs_changed())).is_empty(), "the first look only records the tabs");
+    let space = f.core.disk.spaces(f.profile).unwrap()[0].id;
+    let created = f.core.disk.create_tab(space, store::TabKind::Ephemeral, None, "http://127.0.0.1/new", "New").unwrap().id;
+    let events = background_events(with(|rt| rt.tabs_changed()));
+    assert_eq!(events.len(), 1);
+    assert_eq!((events[0]["event"].as_str(), events[0]["args"][0]["id"].as_i64()), (Some("tabs.onCreated"), Some(created)));
+    assert!(events[0]["args"][0].get("url").is_none(), "an ungranted tab shows no address");
+}
+
+#[test]
+fn the_options_page_has_a_spec_and_closes_like_the_popup() {
+    let f = fixture("official:fixture");
+    assert!(has_options(f.profile, INSTALL));
+    let spec = with(|rt| rt.page_spec(f.profile, INSTALL, PageKind::Options)).expect("an options page opens at a profile that is not at Lockdown");
+    assert!(spec.url.path().ends_with("/options.html"));
+    assert!(with(|rt| rt.rt.page_opened(f.profile, INSTALL, PageKind::Options, Page(83), Instant::now())).is_none());
+    popup_closed(f.profile, INSTALL, 83);
+    assert!(with(|rt| rt.rt.page(f.profile, INSTALL, PageKind::Options).is_none()));
+    sent();
+    carry_out(vec![Effect::OpenOptions { profile: f.profile, install_id: INSTALL.into() }]);
+    assert_eq!(sent(), [Note::OpenOptions { profile: f.profile, install: INSTALL.into() }]);
+}
+
+#[test]
+fn every_window_reports_the_space_it_shows() {
+    let f = fixture("official:fixture");
+    let first = f.core.disk.tabs(f.core.disk.spaces(f.profile).unwrap()[0].id).unwrap()[0].space_id;
+    let other = f.core.disk.create_space(f.profile, "Other", "").unwrap().id;
+    let tab = f.core.disk.create_tab(other, store::TabKind::Ephemeral, None, "http://127.0.0.1/other", "Other").unwrap().id as u64;
+    let shown = |tab| with(|rt| rt.tabs(f.profile).into_iter().find(|t| t.id == tab).map(|t| t.shown));
+    activated(1, Some(f.tab), Some(first));
+    assert_eq!((shown(f.tab), shown(tab)), (Some(true), Some(false)));
+    activated(2, Some(tab), Some(other));
+    assert_eq!((shown(f.tab), shown(tab)), (Some(true), Some(true)), "a second window's space counts too");
+    activated(1, None, None);
+    assert_eq!((shown(f.tab), shown(tab)), (Some(false), Some(true)), "a private space shows no persistent tab");
+    window_closed(2);
+    assert_eq!(shown(tab), Some(false));
 }

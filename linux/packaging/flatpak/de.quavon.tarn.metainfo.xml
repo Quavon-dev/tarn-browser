@@ -57,6 +57,11 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.1.9" date="2026-11-30" type="development">
+      <description>
+        <p>A first-run setup that sets Tarn up like the browser you come from, the toolbar in the sidebar with recent chats and tab groups as cards, frame and design settings in one place, motion on every client, Chrome extensions on more clients, and lower memory and power use.</p>
+      </description>
+    </release>
     <release version="0.1.8" date="2026-11-27" type="development">
       <description>
         <p>Ctrl+Tab to the most recent tab with a switcher strip, an error page for invalid certificates that shows the certificate, hidden spaces, tabs in the sidebar or on top, Measure that closes with a second click or a click on the page, and file uploads for agents.</p>

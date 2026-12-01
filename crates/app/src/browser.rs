@@ -42,7 +42,7 @@ const DEVELOPER_SETTING: &str = devkit::SETTING;
 const FILTER_SETTING_WARNING: &str = "The filter-list setting could not be saved";
 /// The page sits 1pt inside its frame, so its corners are 1pt tighter than the frame's.
 pub(crate) fn page_corner() -> f64 {
-    ui::theme::Theme::radius_page() as f64 - 1.
+    (ui::theme::Theme::radius_page() as f64 - 1.).max(0.)
 }
 
 /// Redraws the windows that draw spinners on the first display frame `SPIN_STEP` after `drawn`, so
@@ -342,6 +342,13 @@ pub struct Browser {
     pub space_switched_at: Option<i64>,
     /// When Reload was last asked for, so its arrow spins at least `SPIN` even for a cached page.
     pub(crate) reload_spin: Option<(TabKey, Instant)>,
+    /// The address field under the pointer, which then shows its Share and Bookmark buttons.
+    pub(crate) address_hovered: Option<&'static str>,
+    pub(crate) pane_hovered: Option<TabKey>,
+    /// The tab in the tab strip under the pointer, which shows its Close button.
+    pub(crate) strip_hovered: Option<TabKey>,
+    /// Whether the pointer has left the window since it last moved in it.
+    pub(crate) pointer_away: bool,
     pub(crate) hang: engine::lifecycle::Hang<TabKey>,
     /// Set in an AI agent's window: holds its tabs' navigations to sites the agent may not use.
     pub(crate) agent_gate: Option<engine::agent_scripts::Gate>,
@@ -363,7 +370,7 @@ pub struct Browser {
     pub local_servers: Option<Vec<u16>>,
     pub json_pages: HashMap<TabKey, JsonPage>,
     pub(crate) events: mpsc::UnboundedSender<Msg>,
-    focus: FocusHandle,
+    pub(crate) focus: FocusHandle,
     _tasks: Vec<Task<()>>,
     _subscriptions: Vec<Subscription>,
     pub swipe: crate::gestures::Swipe,
@@ -384,7 +391,8 @@ pub struct Browser {
     pub(crate) samples: crate::memory::Samples,
     pub(crate) new_tab_group: Option<Id>,
     pub(crate) launcher_from: Option<TabKey>,
-    pub(crate) menu_open: bool,
+    /// Menus open from this window; a second can open before the first has closed.
+    pub(crate) menu_open: usize,
     pub(crate) seen: HashMap<TabKey, Instant>,
     pub(crate) back_forward: engine::lifecycle::BackForwardTrim<TabKey>,
     /// Awake tabs whose page last said it was playing, and the background tabs marked heavy.
@@ -434,6 +442,7 @@ pub struct Browser {
     pub(crate) abandoned: bool,
     pub(crate) ghost: crate::tear_off::Ghosting,
     pub shortcuts_open: bool,
+    pub(crate) setup: Option<crate::onboarding::Setup>,
     pub(crate) tab_switcher: Option<crate::switcher::Open>,
     pub(crate) shortcuts_scroll: gpui::ScrollHandle,
     /// The sidebar's chats, read again once the store or the profile changes.
@@ -585,6 +594,10 @@ impl Browser {
             refocus: false,
             space_switched_at: None,
             reload_spin: None,
+            address_hovered: None,
+            pane_hovered: None,
+            strip_hovered: None,
+            pointer_away: false,
             hang: Default::default(),
             agent_gate: None,
             spinning: false,
@@ -621,7 +634,7 @@ impl Browser {
             samples: Default::default(),
             new_tab_group: None,
             launcher_from: None,
-            menu_open: false,
+            menu_open: 0,
             seen: HashMap::new(),
             back_forward: Default::default(),
             playing: HashSet::new(),
@@ -659,6 +672,7 @@ impl Browser {
             abandoned: false,
             ghost: Default::default(),
             shortcuts_open: false,
+            setup: None,
             tab_switcher: None,
             shortcuts_scroll: gpui::ScrollHandle::new(),
             chat_rows: Default::default(),
@@ -810,6 +824,7 @@ impl Browser {
             Some(view) => view.load_link(url, None),
             None => {
                 self.store(key.private).update_tab_page(key.id, url.as_str(), "").ok();
+                self.store(key.private).set_interaction_state(key.id, None).ok();
                 self.link_loads.insert(key, None);
                 self.reload_space();
                 self.activate(key, window, cx);

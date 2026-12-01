@@ -482,7 +482,8 @@ fn content(b: &mut Browser, inset: f32, window: Option<&Window>, cx: &mut Contex
         .children(other_title);
     // The floating card shows while the toolbar is back above the page, so it leaves out its buttons.
     let docked = b.sidebar_shown() > 0.;
-    let nav = b.sidebar_chrome() && docked;
+    let nav = b.nav_in_sidebar();
+    let address = b.sidebar_chrome() && docked;
     let header = div().h(px(HEADER_HEIGHT)).flex_none().pl(px(inset)).pr(px(TILE_GAP)).flex().items_center().gap_1();
     let header = if nav {
         let page = b.model.active.map(|k| b.page(k)).unwrap_or_default();
@@ -490,9 +491,6 @@ fn content(b: &mut Browser, inset: f32, window: Option<&Window>, cx: &mut Contex
             .child(crate::toolbar::sidebar_toggle(b, cx))
             .child(div().flex_1().h_full().window_control_area(gpui::WindowControlArea::Drag))
             .child(crate::toolbar::history(b, &page, cx))
-    } else if docked && b.traffic_lights() {
-        // With the toolbar above the page this row only keeps the traffic lights clear.
-        header.child(div().flex_1().h_full().window_control_area(gpui::WindowControlArea::Drag))
     } else {
         div().h(px(TILE_GAP)).flex_none()
     };
@@ -503,7 +501,7 @@ fn content(b: &mut Browser, inset: f32, window: Option<&Window>, cx: &mut Contex
         .text_color(Theme::text())
         .text_size(px(TEXT))
         .child(header)
-        .when(nav, |d| d.child(div().flex_none().px(px(TILE_GAP)).pb(px(TILE_GAP)).child(crate::toolbar::sidebar_address(b, cx))))
+        .when(address, |d| d.child(div().flex_none().px(px(TILE_GAP)).pb(px(TILE_GAP)).child(crate::toolbar::sidebar_address(b, cx))))
         .child(
             div()
                 .flex_1()
@@ -651,7 +649,6 @@ fn chats(b: &Browser, cx: &mut Context<Browser>) -> Option<Div> {
         .rounded(px(Theme::radius_row()))
         .cursor_pointer()
         .relative()
-        .hover(|s| s.text_color(Theme::text()))
         .child(hover_fill(Theme::radius_row()))
         .on_click(cx.listener(|b, _, _, cx| {
             b.chats_open = !b.chats_open;
@@ -662,7 +659,6 @@ fn chats(b: &Browser, cx: &mut Context<Browser>) -> Option<Div> {
         .flex()
         .items_center()
         .gap_1()
-        .text_color(Theme::muted())
         .on_mouse_down(MouseButton::Right, cx.listener(|b, _, w, cx| b.chats_menu(w, cx)))
         .child(div().flex().items_center().gap_1().child("Chats").child(icon(
             if b.chats_open { Icon::ChevronDown } else { Icon::ChevronRight },
@@ -698,33 +694,34 @@ fn chats(b: &Browser, cx: &mut Context<Browser>) -> Option<Div> {
                 b.open_chat(id, window, cx);
             }))
     });
+    let header = ui::motion::hover_text("chats-header", header, Theme::muted(), Theme::text());
     Some(div().flex().flex_col().gap(px(Theme::row_gap())).mt_1().child(header).children(rows.collect::<Vec<_>>()))
 }
 
 /// A rule across the list, with Tidy, which sorts the loose tabs into groups.
 fn tidy(b: &Browser, cx: &mut Context<Browser>) -> Div {
     let enabled = browser_core::sidebar::cleanable(&b.model);
-    div().mx_2().my_1().h(px(24.)).flex().items_center().gap_2().child(div().flex_1().h(px(1.)).bg(Theme::hairline())).child(
-        keyboard_row(div().id("tidy"), |b, w, cx| b.organize_menu(w, cx), cx)
-            .h(px(22.))
-            .px_1p5()
-            .flex()
-            .items_center()
-            .gap_1()
-            .rounded(px(Theme::radius_row()))
-            .text_size(px(TEXT_SMALL))
-            .text_color(if enabled { Theme::muted() } else { Theme::faint() })
-            .when(enabled, |d| d.cursor_pointer().relative().hover(|s| s.text_color(Theme::text())).child(hover_fill(Theme::radius_row())))
-            .child(icon(Icon::BroomSparkles, 13., if enabled { Theme::muted() } else { Theme::faint() }))
-            .child("Tidy")
-            .tooltip(tooltip("Tidy: sort loose tabs into groups — right-click or ⇧F10 for more", None))
-            .on_click(cx.listener(move |b, _, _, cx| {
-                if enabled {
-                    b.clean_up_tabs(cx);
-                }
-            }))
-            .on_mouse_down(MouseButton::Right, cx.listener(|b, _, w, cx| b.organize_menu(w, cx))),
-    )
+    let rest = if enabled { Theme::muted() } else { Theme::faint() };
+    let button = keyboard_row(div().id("tidy"), |b, w, cx| b.organize_menu(w, cx), cx)
+        .h(px(22.))
+        .px_1p5()
+        .flex()
+        .items_center()
+        .gap_1()
+        .rounded(px(Theme::radius_row()))
+        .text_size(px(TEXT_SMALL))
+        .when(enabled, |d| d.cursor_pointer().relative().child(hover_fill(Theme::radius_row())))
+        .child(icon(Icon::BroomSparkles, 13., rest))
+        .child("Tidy")
+        .tooltip(tooltip("Tidy: sort loose tabs into groups — right-click or ⇧F10 for more", None))
+        .on_click(cx.listener(move |b, _, _, cx| {
+            if enabled {
+                b.clean_up_tabs(cx);
+            }
+        }))
+        .on_mouse_down(MouseButton::Right, cx.listener(|b, _, w, cx| b.organize_menu(w, cx)));
+    let button = ui::motion::hover_text("tidy", button, rest, if enabled { Theme::text() } else { rest });
+    div().mx_2().my_1().h(px(24.)).flex().items_center().gap_2().child(div().flex_1().h(px(1.)).bg(Theme::hairline())).child(button)
 }
 
 fn title(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
@@ -893,7 +890,9 @@ fn tiles(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
                 .on_drag(DraggedTab { key, title }, |d, _, _, cx| cx.new(|_| d.clone()))
                 .drag_over::<DraggedTab>(|s, _, _, _| s.border_color(Theme::accent()))
                 .on_drop(cx.listener(tab_drop(TabKind::Tile, None, None, Some((key, false)))));
-            animate_linear(tile, ("tile-in", t.id as u64), TAB_IN, reduce, |el, p| el.opacity(spring(p)).relative().top(px(8. * (1. - bounce(p)))))
+            animate_linear(tile, ("tile-in", t.id as u64), TAB_IN, reduce, |el, p| {
+                el.opacity(spring(p)).relative().top(px(ui::motion::TILE_RISE * (1. - bounce(p))))
+            })
         }))
 }
 
@@ -1385,7 +1384,8 @@ fn ephemeral(b: &Browser, scroll: &ScrollHandle, cx: &mut Context<Browser>) -> i
         .rounded(px(Theme::radius_row()))
         .drag_over::<DraggedTab>(|s, _, _, _| s.bg(Theme::accent_soft()))
         .on_drop(cx.listener(tab_drop(TabKind::Ephemeral, None, None, None)))
-        .child(
+        .child(ui::motion::hover_text(
+            "new-tab",
             div()
                 .id("new-tab")
                 .h(px(Theme::tab_row()))
@@ -1396,15 +1396,15 @@ fn ephemeral(b: &Browser, scroll: &ScrollHandle, cx: &mut Context<Browser>) -> i
                 .items_center()
                 .gap_2p5()
                 .rounded(px(Theme::radius_row()))
-                .text_color(Theme::muted())
                 .cursor_pointer()
                 .relative()
-                .hover(|s| s.text_color(Theme::text()))
                 .child(hover_fill(Theme::radius_row()))
                 .child(div().size(px(16.)).flex().flex_none().items_center().justify_center().child(icon(Icon::Plus, ICON, Theme::muted())))
                 .child(div().flex_1().child("New tab"))
                 .on_click(cx.listener(|b, _, window, cx| b.new_tab_page(window, cx))),
-        )
+            Theme::muted(),
+            Theme::text(),
+        ))
         .when(browser_core::sidebar::space_empty(&b.model), |d| {
             d.child(div().pl(px(36.)).pr_2().text_size(px(TEXT_SMALL)).text_color(Theme::faint()).child(browser_core::sidebar::EMPTY_SPACE_HINT))
         })

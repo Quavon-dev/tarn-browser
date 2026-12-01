@@ -12,6 +12,7 @@ use serde_json::Value;
 use shield::ShieldLevel;
 use tarn_nsh_shared::controls::key_caps;
 use tarn_nsh_shared::icons as glyphs;
+use tarn_nsh_shared::motion::Opening;
 use tarn_nsh_shared::toolbar::{
     address_text, badge_color, capsule, chip_button, extension_button, picked_fill, row, row_address, row_detail, row_glyph, row_name, row_section, row_site,
     rows, search_slot, shield_chip, tool_button, tools,
@@ -21,7 +22,7 @@ use url::Url;
 use super::super::{Screen, Ui, bars};
 use crate::theme::{TEXT_TITLE, TOOLBAR_HEIGHT, Theme, themed};
 
-const OFFERED: [Command; 31] = [
+const OFFERED: [Command; 32] = [
     Command::OpenFile,
     Command::ReopenClosedTab,
     Command::TogglePin,
@@ -53,6 +54,7 @@ const OFFERED: [Command; 31] = [
     Command::ShowHistory,
     Command::ShowDownloads,
     Command::Settings,
+    Command::SetUpTarn,
 ];
 
 fn level_name(level: ShieldLevel) -> &'static str {
@@ -433,16 +435,19 @@ fn close_actions(ui: Ui) -> bool {
 enum Pick {
     Copy(String),
     Run(Command),
+    Extension(Option<(store::Id, String)>),
 }
 
 /// The answer rows of `query`, then the commands it names.
 fn commands(ui: Ui, query: &str) -> Vec<(String, Pick)> {
     let state = state(ui);
+    let extensions = if browser_core::command::names_commands(query) { super::super::extensions::command_rows(ui) } else { Vec::new() };
+    let extra: Vec<(String, &str)> = extensions.iter().map(|(l, _)| (l.clone(), tarn_nsh_shared::extensions::COMMAND_KEYWORDS)).collect();
     let answers = palette::answers(query).into_iter().map(|a| (a.label, Pick::Copy(a.copy)));
     answers
-        .chain(palette::rows(query, state, |c| offered(ui, c), &[]).into_iter().filter_map(|(name, row)| match row {
-            Row::Command(c) => Some((name, Pick::Run(c))),
-            Row::Extra(_) => None,
+        .chain(palette::rows(query, state, |c| offered(ui, c), &extra).into_iter().map(|(name, row)| match row {
+            Row::Command(c) => (name, Pick::Run(c)),
+            Row::Extra(ix) => (name, Pick::Extension(extensions[ix].1.clone())),
         }))
         .collect()
 }
@@ -493,6 +498,7 @@ fn run(ui: Ui, command: Command) {
         Command::ShowHistory => ui.show(Screen::History),
         Command::ShowDownloads => ui.show(Screen::Downloads),
         Command::Settings => ui.show(Screen::Settings),
+        Command::SetUpTarn => super::super::onboarding::open(ui),
         Command::ToggleSplitView => toggle_split(ui),
         Command::RotateSplitLayout => on_active(ui, |s, k| {
             s.splits.rotate(k);
@@ -524,6 +530,7 @@ fn pick(ui: Ui, pick: Pick) {
     close_palette(ui);
     match pick {
         Pick::Copy(text) => ui.copy_answer(text),
+        Pick::Extension(row) => super::super::extensions::run_row(ui, row),
         Pick::Run(command) => {
             run(ui, command);
             let action = shortcuts::for_command(command).filter(|a| super::input::offered(*a));
@@ -634,7 +641,7 @@ fn picked(ui: Ui, row: usize) -> bool {
     ui.picked.get().unwrap_or(0) == row
 }
 
-fn input_row(ui: Ui, completed: Signal<Option<(String, String)>>) -> impl IntoElement {
+fn input_row(ui: Ui, completed: Signal<Option<(String, String)>>, opening: Opening) -> impl IntoElement {
     dynamic(move || {
         if ui.address.with(|a| listing(a)) {
             return None;
@@ -649,6 +656,7 @@ fn input_row(ui: Ui, completed: Signal<Option<(String, String)>>) -> impl IntoEl
         };
         Some(
             row(name.clone(), move || go(ui, typed_target(ui.address.get_untracked(), completed.get_untracked())))
+                .bind_motion(&opening.row(0))
                 .bg(move || picked_fill(picked(ui, 0)))
                 .child(row_glyph(glyph, move || picked(ui, 0)))
                 .child(row_name(name, if rejected { Theme::danger() } else { Theme::text() }))
@@ -657,21 +665,24 @@ fn input_row(ui: Ui, completed: Signal<Option<(String, String)>>) -> impl IntoEl
     })
 }
 
-fn command_rows(ui: Ui) -> impl IntoElement {
+fn command_rows(ui: Ui, opening: Opening) -> impl IntoElement {
     let listed = computed(move || commands(ui, &ui.address.get()));
     dynamic(move || {
         let found = listed.get();
-        let shown = found.iter().any(|(_, p)| matches!(p, Pick::Run(_)));
+        let shown = found.iter().any(|(_, p)| !matches!(p, Pick::Copy(_)));
         let items = found.into_iter().enumerate().map(move |(ix, (name, pick_row))| {
+            let answer = matches!(pick_row, Pick::Copy(_));
             let (glyph, command) = match &pick_row {
                 Pick::Copy(_) => (glyphs::COPY, None),
                 Pick::Run(c) => (glyphs::glyph(browser_core::command::glyph(&name)), Some(*c)),
+                Pick::Extension(_) => (glyphs::glyph(browser_core::command::glyph(&name)), None),
             };
             row(name.clone(), move || pick(ui, pick_row.clone()))
+                .bind_motion(&opening.row(ix + 1))
                 .bg(move || picked_fill(picked(ui, ix + 1)))
                 .child(row_glyph(glyph, move || picked(ui, ix + 1)))
                 .child(row_name(name, Theme::text()))
-                .children(command.is_none().then(|| row_detail(palette::ANSWER_DETAIL.to_owned())))
+                .children(answer.then(|| row_detail(palette::ANSWER_DETAIL.to_owned())))
                 .children(
                     command
                         .and_then(shortcuts::for_command)
@@ -684,7 +695,7 @@ fn command_rows(ui: Ui) -> impl IntoElement {
     })
 }
 
-fn suggestion_rows(ui: Ui) -> impl IntoElement {
+fn suggestion_rows(ui: Ui, opening: Opening) -> impl IntoElement {
     let first = computed(move || 1 + commands(ui, &ui.address.get()).len());
     let listed = move || if ui.address.with(|a| listing(a)) { Vec::new() } else { ui.suggest.get() };
     view().flex_col().gap(px(tarn_nsh_shared::toolbar::TOOL_GAP)).child(when(move || !listed().is_empty(), || row_section("Suggestions"))).child(each(
@@ -697,6 +708,7 @@ fn suggestion_rows(ui: Ui) -> impl IntoElement {
             let target = url.clone();
             let name = browser_core::command::display_title("", &entry.title, &url);
             row(name.clone(), move || go(ui, target.clone()))
+                .bind_motion(&opening.row(first.get_untracked() + ix.get_untracked()))
                 .bg(move || picked_fill(picked(ui, first.get() + ix.get())))
                 .child(row_site(None, &site))
                 .child(row_name(name, Theme::text()))
@@ -727,14 +739,15 @@ fn action_rows(ui: Ui, item: Item, name: String) -> impl IntoElement {
 }
 
 /// The empty bar's sections; Enter opens nothing until a row is picked.
-fn section_rows(ui: Ui, sectioned: &Sectioned) -> impl IntoElement {
+fn section_rows(ui: Ui, sectioned: &Sectioned, opening: Opening) -> impl IntoElement {
     let mut list = view().flex_col().gap(px(tarn_nsh_shared::toolbar::TOOL_GAP));
     for (ix, (section, entry)) in sectioned.iter().enumerate() {
         if ix == 0 || sectioned[ix - 1].0 != *section {
             list = list.child(row_section(section.title()));
         }
         let item = entry.item.clone();
-        let row_ = row(entry.label.clone(), move || open_entry(ui, item.clone())).bg(move || picked_fill(ui.picked.get() == Some(ix)));
+        let row_ =
+            row(entry.label.clone(), move || open_entry(ui, item.clone())).bind_motion(&opening.row(ix)).bg(move || picked_fill(ui.picked.get() == Some(ix)));
         list = list.child(match &entry.item {
             Item::Command(c) => row_
                 .child(row_glyph(glyphs::glyph(browser_core::command::glyph(&entry.label)), move || ui.picked.get() == Some(ix)))
@@ -810,6 +823,8 @@ pub(super) fn palette(ui: Ui) -> impl IntoElement {
     when(
         move || ui.editing.get(),
         move || {
+            let opening = Opening::default();
+            opening.open();
             let sectioned = sections(ui);
             let caret = signal((0u32, 0u32));
             bind_keys(ui, &sectioned, caret);
@@ -822,10 +837,15 @@ pub(super) fn palette(ui: Ui) -> impl IntoElement {
                         return Some(rows().child(action_rows(ui, item, name)).into_element());
                     }
                     if ui.address.with(|a| palette::sectioned(a)) {
-                        return (!shown.is_empty()).then(|| rows().child(section_rows(ui, &shown)).into_element());
+                        return (!shown.is_empty()).then(|| rows().child(section_rows(ui, &shown, opening)).into_element());
                     }
                     typed().then(|| {
-                        rows().child(ui.invalid_note()).child(input_row(ui, completed)).child(command_rows(ui)).child(suggestion_rows(ui)).into_element()
+                        rows()
+                            .child(ui.invalid_note())
+                            .child(input_row(ui, completed, opening))
+                            .child(command_rows(ui, opening))
+                            .child(suggestion_rows(ui, opening))
+                            .into_element()
                     })
                 });
                 tarn_nsh_shared::toolbar::palette(

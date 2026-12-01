@@ -130,7 +130,11 @@ pub(super) fn drop_zone(ui: Ui) -> impl IntoElement {
 
 /// The handles on the dividers of the split on screen.
 pub(super) fn dividers(ui: Ui) -> impl IntoElement {
-    let lines = move || if ui.wide() && ui.browsing() { ui.read(|s| s.shown_split().map(|s| s.dividers()).unwrap_or_default()) } else { Vec::new() };
+    // Hidden while the panes move, so a handle never stands where no edge is yet.
+    let moving = computed(move || ui.read(|s| s.model.active).is_some_and(|key| ui.panes.share(key).is_some()));
+    let lines = move || {
+        if ui.wide() && ui.browsing() && !moving.get() { ui.read(|s| s.shown_split().map(|s| s.dividers()).unwrap_or_default()) } else { Vec::new() }
+    };
     each(lines, |(divider, _): &(Divider, Share)| *divider == Divider::Column, move |line, _| grip(ui, line))
 }
 

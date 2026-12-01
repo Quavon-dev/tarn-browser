@@ -8,7 +8,7 @@ use browser_core::bookmarks::{self, title_or_host};
 use browser_core::import::{self as data, Kinds, Source};
 use browser_core::library::{self, HISTORY_LOAD, LIST_ROWS as MAX_LIST, SECTION_ROWS as MAX_ROWS, ago};
 use browser_core::snapshot::{self, LoadError, SpaceSnapshot};
-use engine::menu::{self, Item as MenuItem};
+use engine::menu::Item as MenuItem;
 use futures::channel::oneshot;
 use gpui::{
     AnyElement, App, AppContext, Bounds, ClipboardItem, Context, Entity, Focusable, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement,

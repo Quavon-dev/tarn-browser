@@ -64,7 +64,7 @@ fn the_fixtures_pages_are_served_from_its_own_origin_only() {
     let resolver = Resolver::default();
     package.serve(&resolver);
     android::serve("pages-store", resolver.handler());
-    let (popup, csp) = android::resource("pages-store", package.popup_url().unwrap().as_str());
+    let (popup, csp) = android::resource("pages-store", package.target_url("popup.html").unwrap().as_str());
     assert_eq!((popup.status, popup.mime, popup.csp), (200, "text/html", Some(PAGE_CSP)));
     assert_eq!(csp.unwrap(), "script-src tarn-extension:; frame-src tarn-extension:; object-src 'none'", "the core's policy, with the scheme for 'self'");
     let (background, _) = android::resource("pages-store", package.background_url().unwrap().as_str());
@@ -72,5 +72,5 @@ fn the_fixtures_pages_are_served_from_its_own_origin_only() {
     let base = format!("tarn-extension://{}/", package.origin_id);
     assert_ne!(android::resource("pages-store", &format!("{base}..%2f..%2fCargo.toml")).0.status, 200);
     assert_eq!(android::resource("pages-store", "tarn-extension://0123/popup.html").0.status, 404);
-    assert_eq!(android::resource("other-store", package.popup_url().unwrap().as_str()).0.status, 404);
+    assert_eq!(android::resource("other-store", package.target_url("popup.html").unwrap().as_str()).0.status, 404);
 }

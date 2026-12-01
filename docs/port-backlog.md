@@ -37,23 +37,112 @@ Reference: `mobile/app/src/ui/gesture/`.
 - [ ] macOS — no touchscreen; decide whether trackpad swipes on a compact bar are wanted
 - [ ] Windows — as macOS, for touchscreen PCs
 
-### A new pane grows from its outer edge with its page held back (2026-11-28)
+### A WebKit page process started ahead (2026-11-30)
 
-What it does: a pane new to the screen in Split View grows out of the outer edge it lies against,
-and its page stays hidden until the pane is nearly its full size, so the page does not visibly
-reflow through every width.
-Shared API: `browser_core::split::{tween, follows}`; the pane is new when it is missing from the
-move's starting layout.
-Reference: `crates/app/src/split.rs` (`Shown::arriving`, `came`, the alpha in `pane`).
+What it does: a new tab, for example a link from another app, does not wait for WebKit to start a
+page process: one is kept started ahead, as Safari does, for about 5 to 10 MB.
+Shared API: none; each WebKit client sets it where it creates its web views.
+Reference: `crates/engine/src/webview.rs` (`share_process_pool`), used by every macOS web view
+configuration.
 
-- [x] Windows — same code in `crates/app`
-- [ ] Linux — NSH's layout animation moves the web view frame without a per-frame hook: a view out
-  of sight waits at an empty rect in the corner, so a joining pane grows from there, and the view
-  needs an opacity that rises late in the move (`linux/src/ui.rs` `web_views`,
-  `linux/src/ui/split.rs` `view_rect`)
-- [ ] iOS — a view out of sight sits in the flex flow (`mobile/app/src/ui/mod.rs`, the `None` arm of
-  the pane style), so where a joining pane starts is unchecked; the late fade is missing too
+- [x] Windows — Chromium starts its renderers itself
+- [ ] Linux — check whether WebKitGTK can prewarm a web process for `linux/src/webview/session.rs`
+- [ ] iOS — give the configurations in `mobile/ios/src/component.rs`, `extpage.rs` and
+  `transfers.rs` the same prewarming `WKProcessPool`
+- [ ] Android — check whether Android WebView can keep a renderer started ahead
+
+### Built-in rules prepared at start and reused across runs (2026-11-29)
+
+What it does: the first page after a start appears sooner, because the built-in rule list
+(local-network block, HTTPS upgrade) is prepared as the app starts and a list compiled in an earlier
+run is reused while its rules are unchanged, instead of being compiled for every launch.
+Shared API: `shield::rules::builtin_id` (the store identifier, with a hash of the rules).
+Reference: `crates/engine/src/data_store.rs` (`prepare_builtin_rules`, `start_builtin_list`),
+called from `main` in `crates/app/src/lib.rs`.
+
+- [x] Windows — Chromium compiles no built-in list
+- [ ] Linux — `linux/src/webview/filters.rs` already shares one list per process (`BUILTIN`), but
+  compiles `tarn-builtin-<level>` with `save_future` at each start; look it up with `load_future`
+  under `builtin_id` first
+- [ ] iOS — `mobile/ios/src/component.rs` and `mobile/ios/src/extpage.rs` compile `tarn.builtin.<level>`
+  each time; look it up under `builtin_id` first and start it at launch
+- [x] Android — its rules are parsed in memory (`mobile/android/rust/src/policy.rs`), nothing is compiled
+### Hung-page pings only while the computer is in use (2026-11-29)
+
+What it does: the shell sends its every-two-seconds ping to the shown page only while the user used
+keyboard, pointer or touch within the last 30 seconds, so an idle Tarn stops waking the page's
+process; a page that stops answering while in use still gets the hung-page card.
+Shared API: `engine::lifecycle::Hang::ping_while_used`, given the time since the last input.
+Reference: `crates/app/src/tabs.rs` (`ping_page`), `engine::input_idle` (macOS and Windows).
+
+- [ ] Linux — call `ping_while_used` in `linux/src/browser/tab_actions.rs` with the session's idle time
+- [ ] iOS — gate the ping in `mobile/app/src/shell.rs` on the time since the last touch
+- [ ] Android — as iOS
+
+### Dive intro on first launch (2026-11-29)
+
+What it does: the first-launch intro falls into the Tarn mark. Its four parts (mountains, ridge,
+foreground, lake) zoom and part around the lake, the view dives through the surface into water
+that darkens, and one line appears before setup.
+Shared API: `browser_core::onboarding::dive` (`pose`, `place`, `zoom`, `water`, `spot`, `FOCUS`,
+`DURATION`, `LINE`). Remove `onboarding::intro` once every client draws the dive.
+Reference: `crates/app/src/onboarding.rs` (`intro`, `mark_parts`, `render_layers`).
+
+- [x] Windows: the same code in `crates/app`
+- [ ] Linux: `linux/src/ui/onboarding.rs` needs the mark's parts as images and the `dive` poses
+- [ ] iOS: `mobile/app/src/ui/onboarding.rs`, the same
+- [ ] Android: the same
+
+### Icons for apps pinned in first-run setup (2026-11-29)
+
+What it does: apps pinned in setup show the installed app's icon or the brand logo before their
+first visit, without fetching anything; the site's own icon replaces it on the first visit.
+Shared API: `store::Store::seed_favicon`, `browser_core::onboarding::{app_brand, app_icons}`.
+Reference: `crates/app/src/onboarding.rs` (`seed_pin_icons`, `brand_png`).
+
+- [x] Windows — same code in `crates/app` (brand logos; no installed icons yet)
+- [ ] Linux — `linux/src/ui/onboarding.rs` needs to render the brand glyph to PNG and call `seed_favicon`
+- [ ] iOS — `mobile/app/src/ui/onboarding.rs`, the same
 - [ ] Android — the same
+
+### Installed browser icons in first-run setup on Windows (2026-11-29)
+
+What it does: the "Where are you coming from?" tiles show the icon of each browser installed on
+the device instead of a letter.
+Shared API: `browser_core::onboarding::Source::mac_bundles`; Windows needs its own app ids.
+Reference: `crates/app/src/onboarding.rs` (`installed_icons`), `engine::app_icon_png` (macOS).
+
+- [ ] Windows — `engine::app_icon_png` in `crates/engine/src/host_windows.rs` returns `None`; it
+  needs the browsers' registered executables (`StartMenuInternet`) and their icons
+### Install an extension from a folder (2026-11-29)
+
+What it does: Settings › Extensions installs an unpacked extension folder through the same consent as a
+.zip or .crx file.
+Shared API: `browser_core::extensions::Install::File` with a directory, packed by
+`browser_core::ext_package::zip_folder`.
+Reference: `crates/app/src/settings/extensions.rs` (macOS and Windows).
+
+- [ ] Linux — a folder choice beside the file choice in `nsh-shared/src/extensions.rs`; the dialog returns bytes today
+- [ ] iOS — as Linux, through the platform's folder picker
+- [ ] Android — as Linux, through the platform's folder picker
+
+### What popular Chrome extensions still need from Tarn's runtime (2026-11-28)
+
+What it does: extensions such as Dark Reader, Vimium, Refined GitHub and Video Speed Controller
+install once they use only the supported subset; today each of them is refused by the key it needs.
+Shared API: `browser_core::tarn_ext::manifest` (the subset) and `browser_core::tarn_ext::router` (the
+`chrome.*` calls), `engine::tarn_ext` for engine hooks.
+Reference: `crates/browser-core/src/tarn_ext`, `crates/engine/src/tarn_ext_shim.js`.
+
+Missing: `scripting`, `contextMenus`, `commands`, `webNavigation`, `notifications`, `offscreen`,
+`sidePanel` and a background that runs as a worker rather than a page. Each is a new surface and goes
+through `docs/threat-model.md` S18 first, on every client.
+
+- [ ] macOS — all of the above
+- [ ] Windows — all of the above
+- [ ] Linux — all of the above
+- [ ] iOS — all of the above
+- [ ] Android — all of the above
 
 ### Custom space colour (2026-11-28)
 
@@ -70,9 +159,10 @@ Reference: `crates/app/src/spaces.rs` (`SpaceCard::color`, `CUSTOM`, `Field::Cus
 
 ### Toolbar in the sidebar and auto-hide on tablets (2026-11-28)
 
-What it does: Settings › Appearance › Design › Design puts Back, Forward, Reload and the address
-field at the top of the sidebar (Sidebar), in a bar above the page (Classic) or in a slimmer bar
-(Compact), and Hide sidebar automatically slides the hidden sidebar in at the window's edge.
+What it does: Settings › Appearance › Design › Design puts the address field at the top of the
+sidebar (Sidebar), in a bar above the page (Classic) or in a slimmer bar (Compact); the sidebar
+toggle, Back, Forward and Reload stay at the top of the shown sidebar in all three. Hide sidebar
+automatically slides the hidden sidebar in at the window's edge.
 Shared API: `browser_core::prefs::{SIDEBAR_TOOLBAR, COMPACT_TOOLBAR}`.
 Reference: `crates/app/src/sidebar.rs` (`content`), `crates/app/src/toolbar.rs` (`sidebar_address`,
 `history`), `linux/src/ui/chrome.rs`.
@@ -411,61 +501,6 @@ Reference: `crates/ui/src/motion.rs`, `crates/ui/src/controls.rs` (`sliding_swit
   `nsh-shared/src/controls.rs`
 - [ ] iOS — the same shared NSH change reaches `mobile/app`
 - [ ] Android — same as iOS
-
-### Livelier tab motion (2026-11-21)
-
-What it does: a new tab opens its gap, then sweeps in from the side and lands with a small spring;
-a closed tab sweeps off before its gap closes; the active tab's highlight swells from the row's
-middle while the previous one fades; a tab's icon springs up when loading starts or ends; tiles rise
-in; the rows of the address palette and of the start page's suggestions rise in one after another.
-Shared API: `ui::motion::{TAB_IN, TAB_OUT, SWEEP, STAGGER, bounce, phase, animate_linear,
-stagger_in}` (GPUI); NSH has `tarn_nsh_shared::motion::popping`.
-Reference: `crates/app/src/sidebar.rs` (`note_motion`, `tab_row`, `leaving_row`, `tiles`),
-`crates/app/src/content.rs` (`suggestion_rows`).
-
-- [x] Windows — same code in `crates/app`
-- [ ] Linux — the icon springs up when loading starts or ends (`linux/src/ui.rs` `tab_row`), but
-  also when the row is first built; still needs the sweep in and out of tab rows (an
-  entering/exiting `MotionSpec` on `TranslateX`), the highlight swell and fade on a child view (a
-  colour transition on the whole row would also slow the drop-target colour), rising tiles and
-  staggered palette rows (`Animation::stagger_from`)
-- [ ] iOS — the same icon spring in the tablet sidebar and its tiles
-  (`mobile/app/src/ui/mac/sidebar.rs` `tab_icon`), also when the row is first built; still needs
-  the row sweep, the highlight swell and fade (on a child view, so press feedback stays instant),
-  rising tiles, the staggered address suggestions and the phone tab cards
-  (`mobile/app/src/ui/panels.rs`)
-- [ ] Android — same as iOS
-
-### Native page frame set only when it changes (2026-11-21)
-
-What it does: the shell no longer sets the page's native frame and opacity again on every repaint
-(a turning spinner, a fade) when they have not changed, so the page is not laid out anew.
-Shared API: none; each engine compares with the native view's current frame in `set_frame`.
-Reference: `crates/engine/src/webview.rs`, `crates/engine/src/chromium/view.rs` (macOS branch).
-
-- [ ] Windows — `crates/engine/src/chromium/view.rs` `set_frame` still calls `SetWindowPos` every
-  time; compare with the child window's current rect (`GetWindowRect` mapped to the parent), not a
-  cached request, since Chromium may move its own window
-- [ ] Linux — check `linux/src/webview` for the same repeated allocation
-- [ ] iOS — check the WKWebView frame updates in `mobile/ios`
-- [ ] Android — check `TarnWebView` layout updates
-
-### Smooth sidebar slide (2026-11-21)
-
-What it does: showing or hiding the sidebar moves the page without laying it out on every frame (it
-keeps one size and takes its final size when the slide ends), and a toggle mid-slide turns back from
-where the sidebar stands instead of jumping to the far edge.
-Shared API: `browser_core::layout::sliding_width`, `browser_core::layout::slide_at`.
-Reference: `crates/app/src/content.rs` (`sidebar_shown`, `sidebar_slide`, the page canvas),
-`crates/app/src/split.rs` (`pane`), `crates/engine/src/view.rs` (`clipped_by_window`).
-
-- [x] Windows — same code in `crates/app`
-- [ ] Linux — `linux/src/ui.rs` `toggle_sidebar` slides with NSH's layout animation
-  (`animate_next(SLIDE)`); measure whether the WebKitGTK view is laid out on every frame and whether
-  a second toggle mid-slide jumps, and hold the width with `sliding_width` where it is
-- [ ] iOS — the same for the WKWebView beside the sidebar in `mobile/app` (`features.rs`
-  `toggle_sidebar`)
-- [ ] Android — the same for `TarnWebView`
 
 ### Download notices float over the page (2026-11-20)
 

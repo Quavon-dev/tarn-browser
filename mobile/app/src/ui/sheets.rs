@@ -860,10 +860,13 @@ pub fn shield_card(ui: Ui) -> impl IntoElement {
             browser_core::shield_card::read(store, id, private, name, browser_core::now()).map(|c| (c, private))
         })
     });
+    // The face fades in when it shows and when it turns, not when its counts or the room change.
+    let shown_side = stored(None::<bool>);
     themed(move || {
         dynamic(move || {
             let (card, private) = card.get()?;
             let turned = flipped.get();
+            let fade = if shown_side.with(|s| s.replace(turned)) == Some(turned) { motion() } else { tarn_nsh_shared::motion::fade_in() };
             let dark = !Theme::is_light();
             let room = card_room(ui);
             let wide = room >= W as f32 + HERO_GAP + HERO_COLUMN;
@@ -890,7 +893,7 @@ pub fn shield_card(ui: Ui) -> impl IntoElement {
                 .overflow_hidden()
                 .shadow(Theme::elevation(6., 18.))
                 .active(|s| s.opacity(0.85))
-                .bind_motion(&tarn_nsh_shared::motion::fade_in())
+                .bind_motion(&fade)
                 .child(picture(&face(sky, &shapes), W as f32, H as f32, &shield_words(&labels), scale));
             let design = move || {
                 ui.act(|s| {

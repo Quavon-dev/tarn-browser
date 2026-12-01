@@ -41,6 +41,16 @@ pub struct MoveToSpace {
 
 #[derive(Clone, PartialEq, Debug, Action)]
 #[action(namespace = tarn, no_json)]
+pub struct InstallExtension;
+
+#[derive(Clone, PartialEq, Debug, Action)]
+#[action(namespace = tarn, no_json)]
+pub struct ExtensionOptions {
+    pub install_id: String,
+}
+
+#[derive(Clone, PartialEq, Debug, Action)]
+#[action(namespace = tarn, no_json)]
 pub struct SwitchToSpace {
     pub ix: usize,
 }
@@ -175,6 +185,11 @@ pub fn listen(root: Div, b: &Browser, cx: &mut Context<Browser>) -> Div {
             }
         }))
         .on_action(cx.listener(|b, a: &SwitchToSpace, w, cx| b.switch_space(a.ix, w, cx)))
+        .on_action(cx.listener(|b, _: &InstallExtension, w, cx| {
+            b.open_settings_pane(SettingsPane::Extensions, w, cx);
+            b.choose_extension_package(false, cx);
+        }))
+        .on_action(cx.listener(|b, a: &ExtensionOptions, _, _| b.open_extension_options(a.install_id.clone())))
         .on_action(cx.listener(|b, a: &MoveToSpace, w, cx| {
             if let Some(key) = b.model.active {
                 b.move_to_space(key, a.ix, w, cx);

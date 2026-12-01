@@ -97,6 +97,36 @@ pub(super) fn keyboard() -> Keyboard {
     if apple_keys() { Keyboard::Apple } else { Keyboard::Other }
 }
 
+/// The keymap of a hardware keyboard on a tablet: the defaults, which the touch clients never rebind.
+pub struct TouchKeys(pub Keyboard);
+
+impl TouchKeys {
+    pub fn current() -> TouchKeys {
+        TouchKeys(keyboard())
+    }
+}
+
+impl shortcuts::Keystrokes for TouchKeys {
+    fn keyboard(&self) -> Keyboard {
+        self.0
+    }
+    fn offered(&self, action: Action) -> bool {
+        offered(action)
+    }
+    fn written(&self, keys: &str) -> String {
+        keys.to_owned()
+    }
+    fn parse(&self, _: &str) -> Result<String, &'static str> {
+        Err("Shortcuts are not changed on this device.")
+    }
+    fn fixed(&self, _: &str) -> bool {
+        true
+    }
+    fn display(&self, keys: &str) -> String {
+        shortcuts::shown(keys, self.0)
+    }
+}
+
 pub(super) fn offered(action: Action) -> bool {
     !matches!(
         action,

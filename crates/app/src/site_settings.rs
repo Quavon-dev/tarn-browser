@@ -2,9 +2,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Instant;
 
-use engine::menu::{self, Item};
+use engine::menu::Item;
 use engine::nav_policy::PopupRule;
-use futures::channel::oneshot;
 use gpui::{
     AppContext, Bounds, Context, Entity, FocusHandle, Focusable, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Pixels, Render,
     SharedString, StatefulInteractiveElement, Styled, Subscription, WeakEntity, Window, WindowHandle, actions, div, point, prelude::FluentBuilder, px, size,
@@ -563,11 +562,7 @@ impl SiteSettingsWindow {
                 let chosen = chosen.clone();
                 this.holding = true;
                 cx.spawn_in(window, async move |this, cx| {
-                    let (tx, rx) = oneshot::channel();
-                    menu::show(&menu_host, items, at, move |value| {
-                        tx.send(value).ok();
-                    });
-                    let value = rx.await.ok();
+                    let value = ui::menu::show(&menu_host, items, at, false, cx).await;
                     this.update_in(cx, |this, window, cx| {
                         this.holding = false;
                         if let Some(value) = value {
@@ -637,9 +632,9 @@ impl SiteSettingsWindow {
 
     fn footer(&self, more: bool, armed: bool, key: TabKey, host: String, cx: &mut Context<Self>) -> gpui::Div {
         let link = |id: &'static str, text: &'static str, color| {
-            tab_stop(div().id(id).flex().items_center().gap_1().px_1().rounded(px(Theme::radius_small())).cursor_pointer().text_color(color))
-                .hover(|s| s.opacity(0.8))
-                .child(text)
+            let link =
+                tab_stop(div().id(id).flex().items_center().gap_1().px_1().rounded(px(Theme::radius_small())).cursor_pointer().text_color(color)).child(text);
+            ui::motion::on_pointer(id, link, |d, hovered, _| d.opacity(1. - 0.2 * hovered))
         };
         div()
             .h(px(FOOTER))

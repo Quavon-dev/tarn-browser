@@ -2,7 +2,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::{Bookmark, Cookie, Error, MAX_DEPTH, Parsed, Result, SameSite, Visit, collect, crypto, open, title, web_url};
+use crate::{Bookmark, Cookie, Error, MAX_DEPTH, Parsed, Result, SameSite, Visit, collect, crypto, open, read_json, title, web_url};
 
 /// Seconds between 1601-01-01, Chromium's epoch, and the Unix epoch.
 const EPOCH_DELTA: i64 = 11_644_473_600;
@@ -67,11 +67,7 @@ pub(crate) fn history(path: &Path) -> Result<Parsed<Visit>> {
 }
 
 pub(crate) fn bookmarks(path: &Path) -> Result<Parsed<Bookmark>> {
-    std::fs::File::open(path)?;
-    if std::fs::metadata(path)?.len() > MAX_BOOKMARKS_FILE {
-        return Err(Error::Format("bookmarks file too large"));
-    }
-    let json: Value = serde_json::from_slice(&std::fs::read(path)?).map_err(|_| Error::Format("bookmarks"))?;
+    let json = read_json(path, MAX_BOOKMARKS_FILE, "bookmarks", "bookmarks file too large")?;
     let roots = json.get("roots").and_then(Value::as_object).ok_or(Error::Format("bookmarks"))?;
     let mut out = Parsed::default();
     for key in ["bookmark_bar", "other", "synced"] {

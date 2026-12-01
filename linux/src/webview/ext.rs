@@ -1,7 +1,8 @@
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
+use browser_core::tarn_ext::load_hold::{self, LoadHolds};
 use engine::tarn_ext::{FrameId, MAX_MESSAGE_BYTES, RECEIVE, Resources, RunAt, SCHEME, World, WorldScripts, page_loads};
 use futures_channel::mpsc::UnboundedSender;
 use nsh_platform_linux::gtk4 as gtk;
@@ -46,6 +47,7 @@ struct Store {
 thread_local! {
     static SINK: RefCell<Option<UnboundedSender<Event>>> = const { RefCell::new(None) };
     static STORES: RefCell<HashMap<String, Store>> = RefCell::default();
+    static HOLDS: RefCell<LoadHolds<String>> = RefCell::default();
     static PAGES: RefCell<HashMap<u64, Option<Rc<PageView>>>> = RefCell::default();
     static SHOWN: RefCell<HashMap<u64, glib::WeakRef<gtk::Box>>> = RefCell::default();
     static NEXT_REQUEST: Cell<u64> = const { Cell::new(0) };
@@ -72,6 +74,7 @@ pub(super) struct Ext {
     pub(super) added: RefCell<Vec<Added>>,
     held: RefCell<HashMap<u64, (PolicyDecision, Url, bool)>>,
     pub(super) filters: RefCell<Vec<String>>,
+    pub(super) waiting_load: RefCell<Option<Option<String>>>,
 }
 
 /// Runs `work` on the GTK thread, which owns every web view; the shell calls from its own thread.
@@ -101,6 +104,51 @@ pub fn set_rules(store: String, rules: Vec<(String, String)>) {
         STORES.with_borrow_mut(|s| s.entry(store.clone()).or_default().rules = rules);
         refresh(&store);
     });
+}
+
+/// The loads of the views of `store` wait for `installs` and their rule lists, at most
+/// `load_hold::LIMIT` from now.
+pub fn hold_loads(store: String, installs: HashSet<String>) {
+    on_gtk(move || {
+        let Some(hold) = HOLDS.with_borrow_mut(|h| h.open(store.clone(), installs)) else { return };
+        glib::timeout_add_local_once(load_hold::LIMIT, move || {
+            if HOLDS.with_borrow_mut(|h| h.expire(&store, hold)) {
+                resume(&store);
+            }
+        });
+    });
+}
+
+/// The shell loaded the installs of `store` and handed over their rules.
+pub fn release_loads(store: String) {
+    on_gtk(move || {
+        HOLDS.with_borrow_mut(|h| h.loaded(&store, |_| true));
+        settle(&store);
+    });
+}
+
+/// Lets the loads of the views of `store` go once nothing holds them.
+fn settle(store: &str) {
+    if HOLDS.with_borrow_mut(|h| h.ready(&store.to_owned(), |_| true)) {
+        resume(store);
+    }
+}
+
+fn view_store(state: &State) -> Option<String> {
+    StoreKey::parse(&state.profile.borrow()).and_then(|key| store_of(&key, &state.tab.borrow(), state.level.get()))
+}
+
+/// Whether the view's load waits for its store's hold.
+pub(super) fn waits(state: &State) -> bool {
+    view_store(state).is_some_and(|id| HOLDS.with_borrow(|h| h.held(&id)))
+}
+
+fn resume(store: &str) {
+    for state in live_views().into_iter().filter(|s| view_store(s).as_deref() == Some(store)) {
+        if let Some(current) = state.ext.waiting_load.take() {
+            super::load(&state, current);
+        }
+    }
 }
 
 /// The store whose extensions a view runs: a persistent store's tab below Lockdown.
@@ -352,7 +400,7 @@ fn remove_world(state: &State, content: &UserContentManager, world: &World) {
 
 pub(super) fn attach(state: &Rc<State>) {
     let Some(content) = state.content.borrow().clone() else { return };
-    let store = StoreKey::parse(&state.profile.borrow()).and_then(|key| store_of(&key, &state.tab.borrow(), state.level.get()));
+    let store = view_store(state);
     let (worlds, rules) = store
         .as_ref()
         .and_then(|id| STORES.with_borrow(|s| s.get(id).map(|s| (s.worlds.clone(), s.rules.clone()))))
@@ -377,12 +425,21 @@ pub(super) fn attach(state: &Rc<State>) {
         state.ext.filters.borrow_mut().push(id.clone());
         let weak = Rc::downgrade(state);
         let wanted = id.clone();
+        let held = view_store(state).map(|store| {
+            let token = HOLDS.with_borrow_mut(|h| h.compiling(&store));
+            (store, token)
+        });
         filters::compile_one(id, source, move |filter| {
-            let Some(state) = weak.upgrade() else { return };
-            if state.ext.filters.borrow().contains(&wanted)
+            if let Some(state) = weak.upgrade()
+                && let Some(filter) = filter
+                && state.ext.filters.borrow().contains(&wanted)
                 && let Some(content) = state.content.borrow().as_ref()
             {
                 content.add_filter(&filter);
+            }
+            if let Some((store, token)) = held {
+                HOLDS.with_borrow_mut(|h| h.compiled(&store, token));
+                settle(&store);
             }
         });
     }

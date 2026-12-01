@@ -21,6 +21,8 @@ fn a_pinned_tab_closed_from_its_split_pane_is_unloaded_in_the_mac_layout() {
     let mut config = EngineConfig::new(Root::of::<tarn_mobile::App>());
     config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::now());
     let mut app = Headless::start(config).unwrap();
+    app.wait_for("label:Close Setup").unwrap();
+    app.press("label:Close Setup").unwrap();
     app.set_viewport(Size::new(Points(1376.), Points(1032.))).unwrap();
     app.wait_for("label:Menu").unwrap();
     app.press("label:Menu").unwrap();

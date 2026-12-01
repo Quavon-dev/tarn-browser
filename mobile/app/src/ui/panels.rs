@@ -50,39 +50,81 @@ fn title(screen: Screen) -> &'static str {
     }
 }
 
-pub fn panel(ui: Ui) -> impl IntoElement {
-    dynamic(move || {
+/// The screen the panels show, outside the Mac layout's own windows and pop-ups.
+fn shown_screen(ui: Ui) -> Memo<Option<Screen>> {
+    computed(move || {
         let screen = ui.screen.get();
-        if ui.mac.get() && super::mac::owns(screen) {
-            return None;
-        }
-        let body = match screen {
-            Screen::Tabs if ui.gesture.get() && !ui.listing.get() => return Some(super::gesture::deck(ui).into_element()),
-            Screen::Browse | Screen::Share => return None,
-            Screen::Find => return Some(find(ui).into_element()),
-            Screen::Tabs => tabs(ui).into_element(),
-            Screen::Menu => menu(ui).into_element(),
-            Screen::Shield => site_shield(ui).into_element(),
-            Screen::Settings => settings(ui).into_element(),
-            Screen::History => history(ui).into_element(),
-            Screen::Downloads => downloads(ui).into_element(),
-            Screen::Spaces => spaces(ui).into_element(),
-            Screen::Reader => sheets::reader(ui).into_element(),
-            Screen::FindTabs => sheets::find_tabs(ui).into_element(),
-            Screen::Qr => sheets::qr(ui).into_element(),
-            Screen::Snippets => sheets::insert_snippet(ui).into_element(),
-            Screen::Assistant => tarn_nsh_shared::assistant::body(super::assistant::Host(ui), ui.chat),
-            Screen::ReadingList => sheets::reading_list(ui).into_element(),
-            Screen::Move(key) => sheets::move_tab(ui, key).into_element(),
-            Screen::SpaceNew => sheets::space_card(ui, None).into_element(),
-            Screen::SpaceEdit(ix) => sheets::space_card(ui, Some(ix)).into_element(),
-            Screen::Licences => sheets::licences(ui).into_element(),
-            Screen::Licence(ix) => sheets::licence(ix).into_element(),
-            Screen::Extensions => super::extensions::pane(ui),
-            Screen::ExtensionPopup => return Some(super::extensions::popup(ui).into_element()),
-        };
-        Some(sheet(ui, screen, body).into_element())
+        (!(ui.mac.get() && super::mac::owns(screen))).then_some(screen)
     })
+}
+
+/// Find in page, setup and an extension's pop-up, which are not sheets.
+pub fn panel(ui: Ui) -> impl IntoElement {
+    let screen = shown_screen(ui);
+    dynamic(move || match screen.get()? {
+        Screen::Find => Some(find(ui).into_element()),
+        Screen::Tabs if deck_shown(ui) => Some(super::gesture::deck(ui).into_element()),
+        Screen::Setup => Some(super::onboarding::page(ui).into_element()),
+        Screen::ExtensionPopup => Some(super::extensions::popup(ui).into_element()),
+        _ => None,
+    })
+}
+
+fn sheet_body(ui: Ui, screen: Screen) -> Option<AnyElement> {
+    Some(match screen {
+        Screen::Tabs => tabs(ui).into_element(),
+        Screen::Menu => menu(ui).into_element(),
+        Screen::Shield => site_shield(ui).into_element(),
+        Screen::Settings => settings(ui).into_element(),
+        Screen::History => history(ui).into_element(),
+        Screen::Downloads => downloads(ui).into_element(),
+        Screen::Spaces => spaces(ui).into_element(),
+        Screen::Reader => sheets::reader(ui).into_element(),
+        Screen::FindTabs => sheets::find_tabs(ui).into_element(),
+        Screen::Qr => sheets::qr(ui).into_element(),
+        Screen::Snippets => sheets::insert_snippet(ui).into_element(),
+        Screen::Assistant => tarn_nsh_shared::assistant::body(super::assistant::Host(ui), ui.chat),
+        Screen::ReadingList => sheets::reading_list(ui).into_element(),
+        Screen::Move(key) => sheets::move_tab(ui, key).into_element(),
+        Screen::SpaceNew => sheets::space_card(ui, None).into_element(),
+        Screen::SpaceEdit(ix) => sheets::space_card(ui, Some(ix)).into_element(),
+        Screen::Licences => sheets::licences(ui).into_element(),
+        Screen::Licence(ix) => sheets::licence(ix).into_element(),
+        Screen::Extensions => super::extensions::pane(ui),
+        Screen::Browse | Screen::Share | Screen::Find | Screen::Setup | Screen::ExtensionPopup => return None,
+    })
+}
+
+fn deck_shown(ui: Ui) -> bool {
+    ui.gesture.get() && !ui.listing.get()
+}
+
+fn has_sheet(screen: Screen) -> bool {
+    !matches!(screen, Screen::Browse | Screen::Share | Screen::Find | Screen::Setup | Screen::ExtensionPopup)
+}
+
+/// The sheet on screen: it pops in, the next sheet pops in in its place, and the last fades out
+/// over the page once closed, which lays out at once beneath it. In a private space it goes at once.
+pub fn sheets(ui: Ui) -> impl IntoElement {
+    let screen = shown_screen(ui);
+    let sheet_screen = computed(move || screen.get().filter(|s| has_sheet(*s) && !(*s == Screen::Tabs && deck_shown(ui))));
+    tarn_nsh_shared::motion::presence(
+        move || sheet_screen.get(),
+        move |_| ui.read(|s| s.model.private()) || (ui.screen.get_untracked() == Screen::Tabs && deck_shown(ui)),
+        move |shown| {
+            let leaving = move || sheet_screen.get().is_none();
+            // Fading out it takes no taps, so nothing in it acts once the screen is the page again.
+            view()
+                .flex_1()
+                .flex_col()
+                .style_when(leaving, |s| s.absolute().inset_0())
+                .pointer_events(move || if leaving() { PointerEvents::None } else { PointerEvents::Auto })
+                .child(dynamic(move || {
+                    let screen = shown.get();
+                    sheet_body(ui, screen).map(|body| sheet(ui, screen, body).into_element())
+                }))
+        },
+    )
 }
 
 pub(super) fn parent(ui: Ui, screen: Screen) -> Option<Screen> {
@@ -220,13 +262,14 @@ fn tabs(ui: Ui) -> impl IntoElement {
         .child(view().flex_row().flex_wrap().gap_3().child(each(
             cards,
             |c: &Vec<(TabKey, String, String)>| c.iter().map(|p| p.0).collect::<Vec<_>>(),
-            move |card, _| {
+            move |card, ix| {
                 let panes = card.get_untracked();
                 let keys: Vec<TabKey> = panes.iter().map(|p| p.0).collect();
                 let count = panes.len();
                 let current = computed(move || ui.read(|s| s.model.active.is_some_and(|a| keys.contains(&a))));
                 let current = move || current.get();
                 view()
+                    .bind_motion(&tarn_nsh_shared::motion::stagger_in(ix.get_untracked()))
                     .w(move || card_span(ui, count))
                     .rounded(px(Theme::radius_tile()))
                     .bg(move || if current() { Theme::selected() } else { Theme::surface() })
@@ -515,20 +558,42 @@ pub(super) fn default_levels(ui: Ui) -> View {
     levels(
         move || Some(ui.read_data(|s| s.default_level())),
         move |level| {
-            let Some(level) = level else { return };
-            let set = move || {
-                ui.act(|s| {
-                    s.set_default_level(level);
-                    Vec::new()
-                })
-            };
-            match ui.read(|s| s.shield_wipes_data(level)) {
-                Some(profile) => confirm(browser_core::profiles::lockdown_question(&profile), browser_core::profiles::LOCKDOWN_WIPE, "Use Lockdown", set),
-                None => set(),
+            if let Some(level) = level {
+                set_default_level(ui, level, || {});
             }
         },
         false,
     )
+}
+
+/// Sets the profile's level, asking first when Lockdown would delete its site data.
+pub(super) fn set_default_level(ui: Ui, level: ShieldLevel, cancelled: impl FnOnce() + 'static) {
+    let set = move || {
+        ui.act(|s| {
+            s.set_default_level(level);
+            Vec::new()
+        })
+    };
+    let Some(profile) = ui.read(|s| s.shield_wipes_data(level)) else { return set() };
+    let asked = ui.read(|s| s.model.profile());
+    let answer = alert_dialog()
+        .title(browser_core::profiles::lockdown_question(&profile))
+        .description(browser_core::profiles::LOCKDOWN_WIPE)
+        .cancel("cancel", "Cancel")
+        .destructive("confirm", "Use Lockdown")
+        .close_on_escape(true)
+        .show();
+    Owner::detached().run(|| {
+        drop(spawn(async move {
+            let confirmed = answer.await.is_ok_and(|a| a.action.as_deref() == Some("confirm"));
+            // The answer is about the profile it named; a space switch while it was up voids it.
+            if confirmed && ui.read(|s| s.model.profile()) == asked {
+                set();
+            } else {
+                cancelled();
+            }
+        }))
+    });
 }
 
 fn levels(current: impl Fn() -> Option<ShieldLevel> + Copy + 'static, set: impl Fn(Option<ShieldLevel>) + Copy + 'static, with_default: bool) -> View {
@@ -674,7 +739,49 @@ pub(super) fn layout_rows(ui: Ui) -> Vec<AnyElement> {
             ("Top".to_owned(), Box::new(move || ui.read_data(|s| s.tabs_on_top())) as Box<dyn Fn() -> bool>, Box::new(move || pick(true)) as Box<dyn Fn()>),
         ])
     };
-    vec![mac_only(ui, move || choice_row("Tabs", "In the sidebar, or in a strip across the top with the sidebar hidden.", tabs()))]
+    let set_margin = move |margin: u8| {
+        ui.act(|s| {
+            if let Err(e) = browser_core::frame::set_margin(&s.core.disk, margin) {
+                s.toast_as(browser_core::toast::Tone::Warning, e);
+            }
+            s.apply_theme();
+            Vec::new()
+        })
+    };
+    let margin = move || ui.read_data(|s| browser_core::frame::margin(&s.core.disk));
+    let presets = move || {
+        segmented(
+            browser_core::frame::Preset::ALL
+                .into_iter()
+                .map(|p| {
+                    (
+                        p.label().to_owned(),
+                        Box::new(move || browser_core::frame::Preset::of(margin()) == p) as Box<dyn Fn() -> bool>,
+                        Box::new(move || set_margin(p.margin())) as Box<dyn Fn()>,
+                    )
+                })
+                .collect(),
+        )
+    };
+    let thickness = move || {
+        segmented(
+            browser_core::frame::STEPS
+                .into_iter()
+                .map(|m| {
+                    (
+                        format!("{m} pt"),
+                        Box::new(move || browser_core::frame::snap(margin()) == m) as Box<dyn Fn() -> bool>,
+                        Box::new(move || set_margin(m)) as Box<dyn Fn()>,
+                    )
+                })
+                .collect(),
+        )
+    };
+    vec![
+        mac_only(ui, move || choice_row("Tabs", "In the sidebar, or in a strip across the top with the sidebar hidden.", tabs())),
+        mac_only(ui, move || choice_row("Frame", "The room between the page and the window.", presets())),
+        when(move || ui.mac.get() && margin() > 0, move || choice_row("Thickness", "How wide the frame is.", thickness())).into_element(),
+    ]
 }
 
 /// Settings › Appearance › Design, below Corners: the Mac layout's sidebar; the address stays in the toolbar on touch.
@@ -873,6 +980,8 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                 ),
                 "Images, Videos, Audio, Documents, Archives and Installers inside Downloads.",
             ))))
+            .child(section("Setup"))
+            .child(framed(group().child(row(icons::SPARKLES, "Set Up Tarn Again…", move || super::onboarding::open(ui)))))
             .child(section("About"))
             .child(
                 view()

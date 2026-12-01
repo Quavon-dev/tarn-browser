@@ -120,11 +120,12 @@ WebView2 plan and are kept for the security mapping; where they disagree, this s
   A download whose URL, first URL or page is on the malware list gets no path until the user keeps
   it at the same prompt as on macOS ("may harm your PC"); declined or quit, Chromium cancels it
   and removes its part. It waits paused. A host the user has not let through with "Visit Anyway"
-  is still refused by the request filter before any request, as macOS's gate does.
+  is still refused by the request filter before any request, as macOS's gate does. Chromium tabs
+  on macOS use the same code, with the quarantine attribute in place of the stream.
   Chromium's PDF viewer is the only extension frame allowed.
 - **Import:** profiles of Chrome, Edge, Brave and Firefox under `%LOCALAPPDATA%`/`%APPDATA%`, and
   Arc's in its app package's folder (`Packages\TheBrowserCompany.Arc_*`);
-  history and bookmarks from all, cookies from Firefox. Firefox's cookies go into the profile's
+  history and bookmarks from all, Arc's spaces with their pinned tabs and folders, cookies from Firefox. Firefox's cookies go into the profile's
   Chromium jar (`CookieManager::set_cookie`) under the macOS import's rules, shared as
   `engine::cookies::admit_imported`: nothing that overlaps a cookie the jar holds, the bridge's
   per-site caps, script-readable cookies capped at the bridge's lifetime and others at 400 days.
@@ -238,8 +239,9 @@ WebView2 plan and are kept for the security mapping; where they disagree, this s
   stream, library search by keyboard, importing history from Edge.
 
 **Open, in order:**
-1. Classic (Safari or Chrome) extensions: a gap until CEF can scope them (§8); Tarn extensions run
-   (`engine::tarn_ext` over the in-process DevTools channel, pages in `engine::ExtensionPage`).
+1. Chromium's own extension system: a gap until CEF can scope it (§8); Tarn's runtime runs Chrome
+   Manifest V3 packages within its subset (`engine::tarn_ext` over the in-process DevTools channel,
+   pages in `engine::ExtensionPage`).
    Translation stays macOS-only: Windows has no on-device
    translation. The memory panel and budget measure each tab's main-frame renderer, which reports its own
    process id at each main-frame load (`RENDERER_PID`); Tarn takes it only when that process runs Tarn's own
@@ -368,6 +370,11 @@ If item 1 fails, the fallback is a sidebar in its own WebView2 with the stricter
 
 ## 8. Open risks
 
+- **Hang pings and pointer motion:** macOS sends the hung-page ping only after a key press, click
+  or scroll within `engine::lifecycle::PING_WHILE_USED`; Windows' `GetLastInputInfo` reports the
+  last input of any kind and cannot leave out pointer motion, so there a moving pointer keeps the
+  pings going.
+
 - **No back/forward cache drop:** macOS ends the processes WebKit keeps for a background tab's
   earlier pages (`engine::lifecycle::BackForwardTrim`, `engine::WebView::drop_back_forward_cache`). CEF has no call to flush one
   browser's back/forward cache; Chromium evicts it itself under memory pressure and after a timeout.
@@ -391,8 +398,11 @@ If item 1 fails, the fallback is a sidebar in its own WebView2 with the stricter
   weaker on Windows than on macOS.
 - **Request filtering cost:** `WebResourceRequested` for every request is slower than compiled
   WebKit rules; a slow matcher would hurt page loads.
-- **Classic extensions (M8), a gap; Tarn extensions run.** Packages for Tarn's own runtime
-  (`browser_specific_settings.tarn.runtime`) work on Windows as on macOS: content scripts in an
+- **Chromium's extension system (M8), a gap; Tarn's runtime runs the supported subset.** Every
+  Manifest V3 package that stays within the subset (`tarn_ext::manifest`), with or without
+  `browser_specific_settings.tarn.runtime`, runs on Windows as on macOS (macOS sends a plain package
+  that asks for more to WebKit's own extensions instead, `tarn_ext::place`); one that asks for more is
+  refused when added, with the key named. It works through: content scripts in an
   isolated world per install through new-document scripts and a binding of that world only (cross-site
   frames attached as targets of their own), rules
   in the request filter, pages from `tarn-extension://` registered per request context, all through
@@ -405,8 +415,8 @@ If item 1 fails, the fallback is a sidebar in its own WebView2 with the stricter
   private spaces, or asked for per site (CEF has no host-permission callback; Chromium resets
   hand-written permission prefs), and `Extensions.loadUnpacked` needs a remote-debugging pipe,
   which S22 refuses. Shipping that would break S18 (per-profile installs, per-site prompts, none in
-  private or Lockdown), so Settings › Extensions says only Tarn extensions run on Windows until CEF
-  offers per-context loading and host permissions.
+  private or Lockdown), so Tarn's runtime is the only one on Windows until CEF offers per-context
+  loading and host permissions.
 - **On-device model, a gap.** Windows' on-device language model (`Microsoft.Windows.AI.Text`)
   belongs to the Windows App SDK, which the `windows` and `windows-sys` crates in `Cargo.lock` do not
   cover; reaching it needs the Windows App SDK runtime and its projection, a new dependency. The

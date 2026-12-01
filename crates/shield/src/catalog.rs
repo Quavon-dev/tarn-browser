@@ -220,9 +220,12 @@ pub fn parse_revoked(stored: &str) -> BTreeSet<(String, String)> {
 }
 
 /// Whether the loaded extension asks for nothing beyond what its entry lists.
+/// An API permission is granted whether the entry lists it as required or optional, so both lists
+/// cover both.
 pub fn covers(entry: &Entry, permissions: &[String], optional: &[String], hosts: &[String]) -> bool {
     let listed = |have: &[String], want: &[String]| want.iter().all(|w| have.contains(w));
-    listed(&entry.permissions, permissions) && listed(&entry.optional_permissions, optional) && listed(&entry.hosts, hosts)
+    let apis: Vec<String> = entry.permissions.iter().chain(&entry.optional_permissions).cloned().collect();
+    listed(&apis, permissions) && listed(&apis, optional) && listed(&entry.hosts, hosts)
 }
 
 #[cfg(test)]
@@ -256,6 +259,20 @@ mod tests {
 
     fn public() -> [u8; 32] {
         key().verifying_key().to_bytes()
+    }
+
+    #[test]
+    fn an_api_is_covered_by_the_required_or_the_optional_list_only() {
+        let bytes = index(1, NOW);
+        let mut entry = verify(&bytes, &signed(&bytes), &public()).unwrap().extensions.remove(0);
+        entry.permissions = vec!["storage".into()];
+        entry.optional_permissions = vec!["tabs".into()];
+        entry.hosts = vec!["<all_urls>".into()];
+        let (storage, tabs, alarms) = (vec!["storage".to_owned()], vec!["tabs".to_owned()], vec!["alarms".to_owned()]);
+        assert!(covers(&entry, &tabs, &[], &entry.hosts), "a required API listed only as optional passes");
+        assert!(covers(&entry, &[], &storage, &entry.hosts), "so does an optional one listed as required");
+        assert!(!covers(&entry, &alarms, &[], &entry.hosts), "an API in neither list fails");
+        assert!(!covers(&entry, &[], &alarms, &entry.hosts));
     }
 
     #[test]

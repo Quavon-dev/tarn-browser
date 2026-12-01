@@ -10,7 +10,7 @@ impl SettingsWindow {
         }
         let mut page = div();
         if cfg!(windows) {
-            page = page.child(note("Windows runs Tarn extensions only; Safari and Chrome extensions need their own engine and are not available here."));
+            page = page.child(note("Windows runs Chrome Manifest V3 extensions that stay within the subset Tarn supports; an extension that asks for more is refused when you add it, and Safari extensions are not available here."));
         }
         page = self.extension_notices(page, &s, cx);
         if let Some(sheet) = s.store_sheet {
@@ -31,7 +31,7 @@ impl SettingsWindow {
         if crate::extensions::catalog_configured() {
             page = self.official_extensions(page, s.catalog, downloads, cx);
         }
-        page.child(note("Extensions run in WebKit tabs of this profile only, never in the private space or in Lockdown profiles, and never on sites set to Lockdown. An extension that may not use every site asks for each site when it first meets it. Open pages reload when an extension is turned on or off."))
+        page.child(note("Extensions run in tabs of this profile only (on macOS, one that needs more than Tarn's own extension support, or was added with an earlier version of Tarn, runs in WebKit tabs only; removing and adding it again moves an earlier one that Tarn's support covers, without its data, and leaves one that needs more in WebKit tabs), never in the private space or in Lockdown profiles, and never on sites set to Lockdown. An extension that may not use every site asks for each site when it first meets it. Open pages reload when an extension is turned on or off."))
             .into_any_element()
     }
 
@@ -98,6 +98,7 @@ impl SettingsWindow {
             .children(list("Optional permissions", &c.optional_apis).map(|d| row(false).child(d)))
             .children(list("Sites it asks for (you are asked per site)", &c.hosts).map(|d| row(false).child(d)))
             .children(list("Optional sites", &c.optional_hosts).map(|d| row(false).child(d)))
+            .children(list("Lists as optional, which Tarn never grants", &c.ungranted).map(|d| row(false).child(d)))
             .children(list("Changes", &c.changes).map(|d| row(false).child(d)));
         if c.active_tab {
             card = card.child(row(false).child(note("Clicking its toolbar button gives it the page you are on, in that tab.")));
@@ -199,6 +200,12 @@ impl SettingsWindow {
                             })),
                     );
                 }
+                if let (true, Some(id)) = (e.options, e.install_id.clone()) {
+                    actions = actions.child(row_action(("extension-options", ix), Icon::Gear, "Options").on_click(cx.listener(move |this, _, _, cx| {
+                        let id = id.clone();
+                        this.with_browser(cx, move |b, _, _| b.open_extension_options(id))
+                    })));
+                }
                 if let Some(id) = e.install_id.clone() {
                     actions =
                         actions.child(row_action(("extension-forget", ix), Icon::Undo, "Forget Site Answers").on_click(cx.listener(move |this, _, _, cx| {
@@ -251,26 +258,11 @@ impl SettingsWindow {
                 downloads,
                 OFF,
             )))
-            .child(row(false).child(leading_icon(Icon::FileArchive)).child(label("A .zip or .crx file")).child(
-                button("install-file", "Choose File\u{2026}", false).on_click(cx.listener(|this, _, _, cx| {
-                    let paths = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: None });
-                    let main = this.main;
-                    cx.spawn(async move |_, cx| {
-                        let Ok(Ok(Some(paths))) = paths.await else { return };
-                        let Some(path) = paths.into_iter().next() else { return };
-                        main.update(cx, |b, _, cx| {
-                            if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip") || e.eq_ignore_ascii_case("crx")) {
-                                b.install_extension(crate::extensions::Install::File(path), None, cx);
-                            } else {
-                                b.core.extensions.borrow_mut().notices.push("Choose a .zip or .crx extension file.".to_owned());
-                                cx.notify();
-                            }
-                        })
-                        .ok();
-                    })
-                    .detach();
-                })),
-            ))
+            .child(row(false).child(leading_icon(Icon::FileArchive)).child(label("A folder, .zip or .crx file")).child({
+                let mixed = cx.can_select_mixed_files_and_dirs();
+                let buttons = div().flex().gap_2().child(choose_package("install-file", "Choose File\u{2026}", false, cx));
+                buttons.when(!mixed, |d| d.child(choose_package("install-folder", "Choose Folder\u{2026}", true, cx)))
+            }))
             .child(
                 row(false).child(leading_icon(Icon::Reload)).child(label("Installed from GitHub or the catalog")).child(available(
                     button("extension-updates", "Check for Updates", false)
@@ -381,4 +373,8 @@ impl SettingsWindow {
             .child(rules)
             .into_any_element()
     }
+}
+
+fn choose_package(id: &'static str, label: &'static str, folders_only: bool, cx: &mut Context<SettingsWindow>) -> impl IntoElement {
+    button(id, label, false).on_click(cx.listener(move |this, _, _, cx| this.with_browser(cx, move |b, _, cx| b.choose_extension_package(folders_only, cx))))
 }

@@ -81,7 +81,7 @@ const PANES: [(SettingsPane, Icon, &str, &str, &str); 14] = [
         Icon::Palette,
         "Appearance",
         "Theme, accent colour, motion and layout.",
-        "theme dark light match system accent colour color motion reduce toolbar compact density sidebar search bar effect tips design glass liquid transparency translucent blur corners round square pinned sites tiles favorites groups folders cards rows chats assistant changed unread dots sleeping dim hover preview snapshot window solid toolbar",
+        "theme dark light match system accent colour color motion reduce toolbar compact density sidebar search bar effect tips design glass liquid transparency translucent blur corners round square frame margin edge thickness colours tint pinned sites tiles favorites groups folders cards rows chats assistant changed unread dots sleeping dim hover preview snapshot window solid toolbar",
     ),
     (
         SettingsPane::Tabs,
@@ -116,8 +116,8 @@ const PANES: [(SettingsPane, Icon, &str, &str, &str); 14] = [
         SettingsPane::Developer,
         Icon::Code,
         "Developer",
-        "Web Inspector, the developer profile and local servers.",
-        "web inspector developer tools profile local servers localhost",
+        if cfg!(windows) { "DevTools, the developer profile and local servers." } else { "Web Inspector, the developer profile and local servers." },
+        "web inspector devtools inspect developer tools profile local servers localhost",
     ),
     (
         SettingsPane::Extensions,
@@ -739,14 +739,14 @@ impl Render for SettingsWindow {
                     .relative()
                     .child(ui::motion::state_fill(selected, Theme::selected(), Theme::radius_small()))
                     .when(selected, |d| d.font_weight(FontWeight::MEDIUM))
-                    .when(!selected, |d| d.text_color(Theme::muted()).hover(|s| s.text_color(Theme::text())).child(hover_fill(Theme::radius_small())))
+                    .when(!selected, |d| d.child(hover_fill(Theme::radius_small())))
                     .child(icon(glyph, 15., if selected { Theme::text() } else { Theme::muted() }))
                     .child(label(text))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         window.focus(&this.focus);
                         this.set_pane(pane, cx);
-                    }))
-                    .into_any_element();
+                    }));
+                let item = ui::motion::hover_text(text, item, if selected { Theme::text() } else { Theme::muted() }, Theme::text()).into_any_element();
                 caption.into_iter().chain([item])
             }));
 
@@ -908,6 +908,7 @@ impl SettingsWindow {
                 group().child(row(true).child(label("Check for updates automatically")).child(value("Not set up in this build")))
             })
             .when(cfg!(feature = "chromium"), |d| d.child(section("Web engine")).child(group().child(self.web_engine_row(s, cx))))
+            .when(cfg!(windows) || (cfg!(feature = "chromium") && s.chromium_allowed), |d| d.child(section("Chromium and Google")).child(self.google_requests(s, cx)))
             .child(section("Downloads"))
             .child(group().child(self.pref_row(
                 true,
@@ -924,9 +925,9 @@ impl SettingsWindow {
                             .child(text_block(
                                 "Import browser data",
                                 if cfg!(windows) {
-                                    "History and bookmarks from Chrome, Edge, Brave or Firefox, into this profile."
+                                    "History and bookmarks from Chrome, Edge, Brave, Arc or Firefox, and Arc's spaces, into this profile."
                                 } else {
-                                    "Sign-ins, history and bookmarks from Chrome, Edge, Brave, Arc, Dia or Firefox, into this profile."
+                                    "Sign-ins, history and bookmarks from Chrome, Edge, Brave, Arc, Dia or Firefox, and Arc's spaces, into this profile."
                                 },
                             ))
                             .child(button("import-browser-data", "Import…", false).on_click(
@@ -935,6 +936,14 @@ impl SettingsWindow {
                     ),
                 )
             })
+            .child(section("Setup"))
+            .child(
+                group().child(
+                    row(true)
+                        .child(text_block("Set up Tarn again", "Walk through the first-run choices: tabs, colours, frame, search, Shield and apps."))
+                        .child(button("setup-again", "Set Up Tarn Again…", false).on_click(cx.listener(|this, _, _, cx| this.with_browser(cx, |b, w, cx| b.open_setup(w, cx))))),
+                ),
+            )
             .child(section("About"))
             .child(
                 group()
@@ -976,6 +985,19 @@ impl SettingsWindow {
         )))
     }
 
+    fn google_requests(&self, s: &Snapshot, cx: &mut Context<Self>) -> Div {
+        const LATER: &str = "Applies the next time Tarn starts.";
+        let time = format!(
+            "When Chromium starts, it asks Google's time server (clients2.google.com) for the current time; Google sees the request and your IP address. {LATER}"
+        );
+        let ai_mode = format!(
+            "When Chromium starts, it asks Google (www.google.com) whether Google Search's AI Mode is available to you, sending your language and country along with your IP address. Tarn does not use the answer. {LATER}"
+        );
+        group()
+            .child(self.pref_row(true, Pref::ChromiumNetworkTime, "Check the time with Google", time, s.prefs.get(Pref::ChromiumNetworkTime), cx))
+            .child(self.pref_row(false, Pref::ChromiumAiModeCheck, "Ask Google about AI Mode", ai_mode, s.prefs.get(Pref::ChromiumAiModeCheck), cx))
+    }
+
     fn web_engine_row(&self, s: &Snapshot, cx: &mut Context<Self>) -> Div {
         let closed = s.chromium_closed.filter(|_| s.chromium_allowed);
         let detail = if let Some(closed) = closed {
@@ -991,10 +1013,11 @@ impl SettingsWindow {
             let available = engine == WebEngine::WebKit || (s.chromium_allowed && closed.is_none());
             let (name, selected) = (crate::tabs::web_engine_name(engine), engine == s.web_engine);
             if !available && !selected {
-                return disabled_segment(("web-engine", ix), name);
+                return disabled_segment(("web-engine", ix), name).into_any_element();
             }
             tab_stop(segment(("web-engine", ix), name, selected))
                 .when(available, |d| d.on_click(cx.listener(move |this, _, _, cx| this.with_browser(cx, |b, w, cx| b.set_default_web_engine(engine, w, cx)))))
+                .into_any_element()
         });
         wide_row(true, text_block("Default web engine", detail), segmented().children(options))
     }
@@ -1032,7 +1055,7 @@ impl SettingsWindow {
                     .child(self.choice_row(
                         true,
                         "Design",
-                        "Where Back, Forward and the address field sit: at the top of the sidebar, in a bar above the page, or in a slimmer bar. The sidebar below looks the same in all three; with tabs on top, or the sidebar hidden, Sidebar shows as Compact.",
+                        "Where the address field sits: in the sidebar, in a bar above the page, or in a slimmer bar. Back, Forward and Reload stay at the top of the sidebar in all three; with tabs on top, or the sidebar hidden, they join the bar and Sidebar shows as Compact.",
                         &["Sidebar", "Classic", "Compact"],
                         toolbar,
                         |b, ix, cx| {

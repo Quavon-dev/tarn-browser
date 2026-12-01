@@ -8,16 +8,19 @@ use windows_sys::Win32::Graphics::Gdi::{
 };
 use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree};
 use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegGetValueW, RegSetKeyValueW};
+use windows_sys::Win32::System::SystemInformation::GetTickCount;
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetKeyState, SetFocus, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, GetKeyState, GetLastInputInfo, LASTINPUTINFO, SetFocus, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+};
 use windows_sys::Win32::UI::Shell::{
     DefSubclassProc, FOLDERID_LocalAppData, ILCreateFromPathW, ILFree, RemoveWindowSubclass, SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify,
     SHGetKnownFolderPath, SHOpenFolderAndSelectItems, SetWindowSubclass, ShellExecuteW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GWLP_HWNDPARENT, GetClientRect, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId, HTTRANSPARENT, HWND_TOP, MB_ICONWARNING, MB_OK, MessageBoxW,
-    SPI_GETCLIENTAREAANIMATION, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, SystemParametersInfoW, WM_NCDESTROY,
-    WM_NCHITTEST, WM_SIZE,
+    GWLP_HWNDPARENT, GetClientRect, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId, HTTRANSPARENT, HWND_TOP, MA_NOACTIVATE, MB_ICONWARNING,
+    MB_OK, MessageBoxW, SPI_GETCLIENTAREAANIMATION, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, SystemParametersInfoW,
+    WM_MOUSEACTIVATE, WM_NCDESTROY, WM_NCHITTEST, WM_SIZE,
 };
 use windows_sys::core::BOOL;
 
@@ -91,6 +94,13 @@ impl Host {
     pub fn ignore_mouse(&self) {
         // SAFETY: a window of this thread; the subclass is removed when the window is destroyed.
         unsafe { SetWindowSubclass(self.hwnd, Some(see_through_window), 2, 0) };
+    }
+
+    /// Keeps this pop-up window from taking focus when clicked, so the window it belongs to keeps
+    /// the keyboard and stays active while the pop-up's rows take the click.
+    pub fn never_activate(&self) {
+        // SAFETY: a window of this thread; the subclass is removed when the window is destroyed.
+        unsafe { SetWindowSubclass(self.hwnd, Some(inactive_window), 3, 0) };
     }
 
     /// A pop-up that `follow`s its browser window goes behind other apps with it, so nothing
@@ -195,6 +205,19 @@ unsafe extern "system" fn see_through_window(hwnd: HWND, message: u32, wparam: W
     unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
 }
 
+unsafe extern "system" fn inactive_window(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM, _id: usize, _data: usize) -> LRESULT {
+    match message {
+        WM_MOUSEACTIVATE => return MA_NOACTIVATE as LRESULT,
+        // SAFETY: removes the subclass this module installed.
+        WM_NCDESTROY => unsafe {
+            RemoveWindowSubclass(hwnd, Some(inactive_window), 3);
+        },
+        _ => {}
+    }
+    // SAFETY: hands the message to the window's own procedure.
+    unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
+}
+
 pub const MIN_ZOOM: f64 = 0.3;
 
 pub fn reveal_in_finder(path: &std::path::Path) {
@@ -244,6 +267,18 @@ pub fn screen_insets(display: u32) -> [f64; 4] {
         return [0.; 4];
     }
     [0., 0., ((wl - ml) + (mr - wr)) / fw, ((wt - mt) + (mb - wb)) / fh]
+}
+
+/// How long ago the user last pressed a key, clicked or moved the pointer, in any app.
+pub fn input_idle() -> std::time::Duration {
+    let mut info = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    // SAFETY: `info` is a valid out-parameter whose size field is set.
+    if unsafe { GetLastInputInfo(&mut info) } == 0 {
+        return std::time::Duration::ZERO;
+    }
+    // SAFETY: reads the system tick count; both counts wrap together after 49.7 days.
+    let now = unsafe { GetTickCount() };
+    std::time::Duration::from_millis(u64::from(now.wrapping_sub(info.dwTime)))
 }
 
 /// Whether a window of this process is the foreground window.
@@ -303,6 +338,11 @@ fn value(key: &str, name: &str) -> Option<String> {
     let status =
         unsafe { RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), buffer.as_mut_ptr().cast(), &mut size) };
     (status == 0).then(|| String::from_utf16_lossy(&buffer[..(size as usize / 2).saturating_sub(1)]))
+}
+
+/// Bundle identifiers are macOS's; Windows shows the letter tile instead.
+pub fn app_icon_png(_bundles: &[&str], _pixels: isize) -> Option<Vec<u8>> {
+    None
 }
 
 /// Whether the user chose Tarn for https links.

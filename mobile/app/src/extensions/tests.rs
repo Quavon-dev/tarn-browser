@@ -17,11 +17,12 @@ fn fixture(dir: &Path) {
     let manifest = json!({
         "manifest_version": 3, "name": "Shop Helper", "version": "1.0",
         "browser_specific_settings": {"tarn": {"runtime": 1}},
-        "permissions": ["storage", "declarativeNetRequest"],
+        "permissions": ["storage", "alarms", "declarativeNetRequest"],
         "content_scripts": [{"matches": ["*://*.shop.test/*"], "js": ["c.js"], "css": ["c.css"]}],
         "declarative_net_request": {"rule_resources": [{"id": "r", "enabled": true, "path": "rules.json"}]},
         "background": {"service_worker": "bg.js"},
         "action": {"default_popup": "popup.html", "default_title": "Helper"},
+        "options_ui": {"page": "options.html"},
     });
     let files = [
         ("manifest.json", manifest.to_string()),
@@ -30,6 +31,7 @@ fn fixture(dir: &Path) {
         ("bg.js", "chrome.runtime.onMessage.addListener((m, s, r) => r('pong'));".to_owned()),
         ("popup.html", "<!doctype html><script src=\"popup.js\"></script>".to_owned()),
         ("popup.js", "chrome.action.setBadgeText({text: '1'});".to_owned()),
+        ("options.html", "<!doctype html><p>options</p>".to_owned()),
         ("rules.json", r#"[{"id":1,"action":{"type":"block"},"condition":{"urlFilter":"||ads.test^","resourceTypes":["script"]}}]"#.to_owned()),
     ];
     std::fs::create_dir_all(dir).unwrap();
@@ -67,6 +69,7 @@ fn setup() -> Setup {
         owner_id: 0,
         asset: String::new(),
         release_tag: String::new(),
+        tarn_runtime: true,
     };
     shell.core.disk.put_extension(&row).unwrap();
     shell.load_extensions(profile);
@@ -116,7 +119,7 @@ fn loading_hands_the_engine_scripts_pages_and_no_rules_without_a_grant() {
     assert!(rules.is_empty(), "no DNR rules before the user allows a site: {rules:?}");
     let package = s.shell.ext.rt.loaded(s.profile, ID).unwrap().package.clone();
     let served = ext::SERVED.with(|m| m.borrow().get(&s.store_id).cloned()).unwrap();
-    let popup = served(&package.popup_url().unwrap());
+    let popup = served(&package.target_url("popup.html").unwrap());
     assert_eq!((popup.status, popup.csp), (200, Some(browser_core::tarn_ext::resources::PAGE_CSP)));
     let outside = Url::parse(&format!("tarn-extension://{}/%2e%2e/%2e%2e/secret", package.origin_id)).unwrap();
     assert_ne!(served(&outside).status, 200);
@@ -172,8 +175,10 @@ fn storage_and_messages_go_through_the_router() {
     assert!(page.url.ends_with("/_tarn/background.html") && page.bootstrap.contains("\"page\":true"));
     let ready = json!({"world": world().name(), "json": json!({"id": null, "call": "ready", "args": []}).to_string()});
     let delivered = s.shell.page_message(s.profile, ID, PageKind::Background, &ready, now);
-    let Some(Effect::PagePost(_, PageKind::Background, json)) = delivered.first() else { panic!("{delivered:?}") };
-    let delivery: Value = serde_json::from_str(json).unwrap();
+    let events: Vec<Value> =
+        delivered.iter().filter_map(|e| if let Effect::PagePost(_, PageKind::Background, json) = e { serde_json::from_str(json).ok() } else { None }).collect();
+    assert_eq!(events[0]["event"], "runtime.onStartup", "a load queues the startup event for the background's first start");
+    let delivery = events[1].clone();
     assert_eq!(delivery["message"], "ping");
     let reply = json!({"world": world().name(), "json": json!({"id": null, "call": "reply", "args": [delivery["delivery"], "pong"]}).to_string()});
     let effects = s.shell.page_message(s.profile, ID, PageKind::Background, &reply, now);
@@ -245,6 +250,20 @@ fn a_changed_install_is_turned_off_with_its_grants() {
 }
 
 #[test]
+fn an_opened_store_holds_its_loads_until_its_installs_rules_are_handed_over() {
+    let mut s = setup();
+    let log = || ext::LOADS.with(|l| l.take());
+    log();
+    s.shell.open_extensions(s.profile);
+    let store = &s.store_id;
+    assert_eq!(log(), [format!("hold {store} 1"), format!("rules {store}"), format!("release {store}")], "the hold ends after the rules went to the engine");
+    s.shell.load_extensions(s.profile);
+    assert_eq!(log(), [format!("rules {store}"), format!("release {store}")], "reloading the installs of an open store holds nothing");
+    assert!(s.shell.set_default_level(ShieldLevel::Lockdown));
+    assert!(!log().iter().any(|l| l.starts_with("hold")), "no extension runs at Lockdown, so nothing waits");
+}
+
+#[test]
 fn closing_the_tab_ends_its_once_grant() {
     let mut s = setup();
     let now = Instant::now();
@@ -306,4 +325,140 @@ fn a_site_set_to_lockdown_drops_the_rules_there_until_it_is_lifted() {
     assert!(rules().is_empty(), "a host set to Lockdown takes no extension rules");
     assert!(s.shell.set_site_level(None));
     assert_eq!(rules().len(), 1, "lifting it brings them back");
+}
+
+fn background_events(effects: &[Effect]) -> Vec<Value> {
+    effects.iter().filter_map(|e| if let Effect::PagePost(_, PageKind::Background, json) = e { serde_json::from_str(json).ok() } else { None }).collect()
+}
+
+fn running_background(s: &mut Setup, now: Instant) {
+    gate(s, "https://shop.test/", now);
+    s.shell.answer_ask(true, true, now);
+    message(s, json!({"id": 2, "call": "runtime.sendMessage", "args": ["ping"]}));
+    let ready = json!({"world": world().name(), "json": json!({"id": null, "call": "ready", "args": []}).to_string()});
+    s.shell.page_message(s.profile, ID, PageKind::Background, &ready, now);
+}
+
+#[test]
+fn a_tab_event_reaches_the_background() {
+    let mut s = setup();
+    let now = Instant::now();
+    running_background(&mut s, now);
+    assert!(background_events(&s.shell.extensions_tick(now)).is_empty(), "the first look only records the tabs");
+    assert!(background_events(&s.shell.extensions_tick(now)).is_empty(), "nothing changed since");
+    s.shell.new_tab(Some("https://shop.test/new"));
+    let events = background_events(&s.shell.extensions_tick(now));
+    assert_eq!(events[0]["event"], "tabs.onCreated");
+    assert_eq!(events[0]["args"][0]["url"], "https://shop.test/new");
+}
+
+#[test]
+fn private_tabs_raise_no_events() {
+    let mut s = setup();
+    let now = Instant::now();
+    running_background(&mut s, now);
+    s.shell.extensions_tick(now);
+    s.shell.enter_private();
+    s.shell.new_tab(Some("https://shop.test/secret"));
+    assert!(background_events(&s.shell.extensions_tick(now)).is_empty());
+    let query = json!({"world": world().name(), "json": json!({"id": 9, "call": "tabs.query", "args": [{}]}).to_string()});
+    let answer = background_events(&s.shell.page_message(s.profile, ID, PageKind::Background, &query, now));
+    let tabs = answer[0]["result"].as_array().expect("a tab list");
+    assert!(!tabs.is_empty(), "entering a private space does not empty the list: {answer:?}");
+    assert!(tabs.iter().all(|t| t["url"] != "https://shop.test/secret"), "and never lists a private tab: {answer:?}");
+}
+
+#[test]
+fn an_extension_changes_only_tabs_of_the_profile_on_screen() {
+    let mut s = setup();
+    let now = Instant::now();
+    let first = s.tab;
+    let second = s.shell.new_tab(Some("https://shop.test/two")).unwrap();
+    let update = |profile, tab: TabKey, url: Option<&str>| runtime::Effect::UpdateTab {
+        profile,
+        tab: tab.id as u64,
+        url: url.map(|u| Url::parse(u).unwrap()),
+        active: true,
+    };
+    s.shell.carry(vec![update(s.profile + 1, first, None)], now);
+    assert_eq!(s.shell.model.active, Some(second), "not another profile's tab");
+    s.shell.carry(vec![update(s.profile, first, Some("https://shop.test/three"))], now);
+    assert_eq!((s.shell.model.active, s.shell.pages[&first].url.as_str()), (Some(first), "https://shop.test/three"));
+    assert_eq!(s.shell.loads[&first].opener.as_deref(), Some("https://shop.test/cart"), "an extension's navigation loads as the committed page's link");
+    s.shell.carry(vec![update(s.profile, first, Some("http://192.168.1.1/"))], now);
+    s.shell.carry(vec![update(s.profile, first, Some("http://192.168.1.2/"))], now);
+    assert_eq!(s.shell.loads[&first].opener.as_deref(), Some("https://shop.test/cart"), "an address only asked for never becomes the opener (S10)");
+    s.shell.loads.remove(&first);
+    let reload = |s: &mut Setup| s.shell.carry(vec![runtime::Effect::ReloadTab { profile: s.profile, tab: first.id as u64 }], now);
+    assert!(reload(&mut s).is_empty());
+    let load = &s.shell.loads[&first];
+    assert_eq!(
+        (load.url.as_str(), load.opener.as_deref()),
+        ("https://shop.test/cart", Some("https://shop.test/cart")),
+        "a reload is a link to the committed page"
+    );
+    s.shell.loads.remove(&first);
+    s.shell.pages.remove(&first);
+    reload(&mut s);
+    let stored = s.shell.model.tab(first).unwrap().url.clone();
+    let load = &s.shell.loads[&first];
+    assert_eq!((load.url.as_str(), load.opener.as_deref()), (stored.as_str(), Some("about:blank")), "a tab without a page loads its stored address");
+    assert!(!stored.is_empty());
+    s.shell.carry(vec![runtime::Effect::CloseTab { profile: s.profile, tab: second.id as u64 }], now);
+    assert!(s.shell.model.tab(second).is_none());
+}
+
+#[test]
+fn a_due_alarm_reaches_the_background_on_the_shell_tick() {
+    let mut s = setup();
+    let now = Instant::now();
+    running_background(&mut s, now);
+    let create = json!({"world": world().name(), "json": json!({"id": 3, "call": "alarms.create", "args": ["a", {"delayInMinutes": 0.5}]}).to_string()});
+    s.shell.page_message(s.profile, ID, PageKind::Background, &create, now);
+    let early = background_events(&s.shell.extensions_tick(now + Duration::from_secs(29)));
+    assert!(early.iter().all(|e| e["event"] != "alarms.onAlarm"));
+    let events = background_events(&s.shell.extensions_tick(now + Duration::from_secs(31)));
+    assert!(events.iter().any(|e| e["event"] == "alarms.onAlarm" && e["args"][0]["name"] == "a"), "{events:?}");
+}
+
+#[test]
+fn the_options_page_opens_in_the_popup_s_place_from_the_list_or_a_page() {
+    let mut s = setup();
+    let now = Instant::now();
+    assert!(s.shell.ext.rt.has_options(s.profile, ID));
+    s.shell.open_options(s.profile, ID, now);
+    let page = s.shell.popup().unwrap();
+    assert_eq!(page.kind, PageKind::Options);
+    assert!(page.url.ends_with("/options.html") && page.bootstrap.contains("\"page\":true"));
+    let before = s.shell.popup().unwrap();
+    assert!(s.shell.open_options(s.profile, ID, now).is_empty());
+    assert_eq!(s.shell.popup(), Some(before), "an options page already open is kept");
+    s.shell.close_popup();
+    assert!(s.shell.popup().is_none());
+    running_background(&mut s, now);
+    let open = json!({"world": world().name(), "json": json!({"id": 9, "call": "runtime.openOptionsPage", "args": []}).to_string()});
+    s.shell.page_message(s.profile, ID, PageKind::Background, &open, now);
+    assert!(s.shell.ext.show_popup && s.shell.popup().is_some_and(|p| p.kind == PageKind::Options));
+}
+
+#[test]
+fn switching_space_raises_no_tab_events_and_a_popup_makes_way_for_options() {
+    let mut s = setup();
+    let now = Instant::now();
+    running_background(&mut s, now);
+    s.shell.extensions_tick(now);
+    assert!(background_events(&s.shell.extensions_tick(now)).is_empty());
+    s.shell.core.disk.create_space(s.profile, "Two", "").unwrap();
+    s.shell.model.reload_spaces(&s.shell.core);
+    let other = s.shell.model.spaces.iter().position(|sp| sp.space.name == "Two").unwrap();
+    s.shell.switch_space(other);
+    let events = background_events(&s.shell.extensions_tick(now));
+    assert!(events.iter().all(|e| e["event"] != "tabs.onRemoved"), "tabs of the other space are still there: {events:?}");
+
+    s.shell.click_action(ID, now);
+    assert_eq!(s.shell.popup().unwrap().kind, PageKind::Popup);
+    let open = json!({"world": world().name(), "json": json!({"id": 9, "call": "runtime.openOptionsPage", "args": []}).to_string()});
+    s.shell.page_message(s.profile, ID, PageKind::Background, &open, now);
+    assert_eq!(s.shell.popup().map(|p| p.kind), Some(PageKind::Options), "the popup closed and the options page opened");
+    assert!(s.shell.ext.show_popup);
 }

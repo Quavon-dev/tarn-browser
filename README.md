@@ -7,7 +7,7 @@
 **An open-source, keyboard-first browser with built-in tracker and ad blocking.**<br>
 Switch tabs by typing, browse with separate profiles, and set privacy controls per site. Built in Rust, with no telemetry or accounts.
 
-**[Download Tarn](https://tarnbrowser.com/download)** · **[Get the Nightly](https://github.com/Quavon-dev/tarn-browser/releases/tag/nightly)** · [See the demo](#demo) · [Contribute](CONTRIBUTING.md)
+**[Download Tarn](https://tarnbrowser.com/download)** · **[Get the Nightly](https://github.com/Quavon-dev/tarn-browser/releases/tag/nightly)** · **[Nightly on TestFlight](https://testflight.apple.com/join/UgTccKWV)** · [See the demo](#demo) · [Contribute](CONTRIBUTING.md)
 
 [![Nightly build](https://img.shields.io/badge/nightly-download-7b3fe4.svg)](https://github.com/Quavon-dev/tarn-browser/releases/tag/nightly)
 [![CI](https://github.com/Quavon-dev/tarn-browser/actions/workflows/ci.yml/badge.svg)](https://github.com/Quavon-dev/tarn-browser/actions/workflows/ci.yml)
@@ -31,7 +31,7 @@ Switch tabs by typing, browse with separate profiles, and set privacy controls p
 
 > [!TIP]
 > **Coming from Arc?** Arc stops working on 22 December 2026. Tarn has a sidebar, spaces and Split
-> View with up to four tabs, and imports Arc's history and bookmarks on macOS and Windows:
+> View with up to four tabs, and imports Arc's history, bookmarks, spaces, pinned tabs and folders on macOS and Windows:
 > [move from Arc](https://tarnbrowser.com/guides/move-from-arc).
 
 ## Get Tarn
@@ -41,8 +41,8 @@ Switch tabs by typing, browse with separate profiles, and set privacy controls p
 | **macOS** | DMG from the [latest release](https://github.com/Quavon-dev/tarn-browser/releases/latest), or Homebrew (below) |
 | **Linux** | `.deb`, `.rpm` or Arch `.pkg.tar.zst` from the [newest release that lists them](https://github.com/Quavon-dev/tarn-browser/releases); also in the AUR and Tarn's apt and dnf repositories |
 | **Windows** | Unsigned preview: setup `.exe` from the [newest release that lists them](https://github.com/Quavon-dev/tarn-browser/releases), PowerShell installer or portable zip (below) |
-| **iOS / Android** | Still in testing |
-| **Nightly** | Built from `main` each night it changes, newer than the latest release and less tested: `Tarn-nightly.dmg` (macOS), the Windows setup `.exe` or portable zip, and the Android APK from the [nightly release](https://github.com/Quavon-dev/tarn-browser/releases/tag/nightly). On macOS and Windows, Settings › General › Nightly builds keeps updating to the next nightly |
+| **iOS / Android** | Still in testing; iPhone and iPad nightlies through [TestFlight](https://testflight.apple.com/join/UgTccKWV) |
+| **Nightly** | Built from `main` each night it changes, newer than the latest release and less tested: `Tarn-nightly.dmg` (macOS), the Windows setup `.exe` or portable zip, and the Android APK from the [nightly release](https://github.com/Quavon-dev/tarn-browser/releases/tag/nightly); on iPhone and iPad, join the [TestFlight beta](https://testflight.apple.com/join/UgTccKWV). On macOS and Windows, Settings › General › Nightly builds keeps updating to the next nightly |
 
 Requirements are under [Platforms](#platforms); more installation options on [tarnbrowser.com/download](https://tarnbrowser.com/download).
 
@@ -128,7 +128,8 @@ link peek. Unused tabs sleep, and the heaviest background tabs sleep once they u
 
 ### 🎨 Yours to restyle
 Built-in themes, a colour editor and themes from a file, the clipboard, GitHub or the official
-catalog. Reader view, per-site zoom, dark mode and CSS, Picture in Picture and extensions.
+catalog. A first-run setup picks tabs, colours, Glass or Classic, frame, ⌃Tab, search, Shield and
+pinned apps, all on this device. Reader view, per-site zoom, dark mode and CSS, Picture in Picture and extensions.
 
 </td>
 </tr>
@@ -155,6 +156,25 @@ browsers, and cookies from Firefox everywhere and from Chromium browsers on macO
 
 Native on every platform: GPUI draws the macOS and Windows interface, and the same Rust core runs
 the Linux, iOS and Android apps. Pages render in each platform's own engine.
+
+## Benchmarks
+
+On a MacBook Pro with an M2 Max, Tarn opens its window faster than Safari, Chrome, Brave, Arc, Dia,
+Helium, Firefox and Ardia, switches tabs fastest of those that could be measured (Tarn with Reduce
+Motion), and with WebKit uses the least CPU power with pages at rest in view and while playing
+video. Every test, including the ones Tarn does not win, and why:
+[docs/benchmarks.md](docs/benchmarks.md).
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/media/benchmarks/benchmark-launch.png" alt="Launch to window, lower is better: Tarn with WebKit 447 ms, Tarn with Chromium 449 ms, Ardia 485 ms, Helium 566 ms, Brave 577 ms, Chrome 600 ms, Safari 700 ms, Firefox 1,058 ms, Dia 1,772 ms, Arc 2,566 ms" /></td>
+    <td width="50%"><img src="docs/media/benchmarks/benchmark-tab-switch.png" alt="Tab switch, Tarn with Reduce Motion, lower is better: Tarn with Chromium 86.0 ms, Tarn with WebKit 93.3 ms, Chrome 95.5 ms, Ardia 95.9 ms, Helium 97.5 ms, Brave 97.7 ms, Firefox 110 ms, Dia 130 ms, Safari 137 ms" /></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/media/benchmarks/benchmark-idle-power.png" alt="CPU power with 11 tabs at rest in view, lower is better: Tarn with WebKit 0.8 mW, Safari 1.2 mW, Tarn with Chromium 4.0 mW, Ardia 4.0 mW, Firefox 4.2 mW, Helium 4.9 mW, Dia 15.8 mW, Brave 17.3 mW, Chrome 20.6 mW, Arc 37.8 mW" /></td>
+    <td width="50%"><img src="docs/media/benchmarks/benchmark-video-power.png" alt="CPU power playing a 720p video, lower is better: Tarn with WebKit 18.3 mW, Safari 30.0 mW, Tarn with Chromium 35.1 mW, Chrome 40.2 mW, Arc 58.6 mW, Firefox 62.1 mW, Brave 68.1 mW, Helium 74.1 mW, Dia 76.2 mW, Ardia 127 mW" /></td>
+  </tr>
+</table>
 
 ## Screenshots
 
@@ -329,7 +349,7 @@ Linux, Reader is <kbd>Ctrl+Alt+E</kbd>, since <kbd>Ctrl+Alt+R</kbd> rotates the 
 | ⇧⌘T | Reopen closed tab |
 | ⇧⌘K | Close all tabs |
 | ⌘1 … ⌘8 / ⌘9 | Select tab 1–8 / the last tab (in sidebar order) |
-| ⌃⇥ / ⌃⇧⇥ | Recent-tab switcher: hold ⌃, press ⇥ to step through tabs, most recently used first |
+| ⌃⇥ / ⌃⇧⇥ | Recent-tab switcher: hold ⌃, press ⇥ to step through tabs, most recently used first; Settings › Shortcuts › ⌃Tab can make it step down the tab list instead |
 | ⌃⇟ / ⌃⇞ | Next / previous tab (wraps around) |
 | ⇧⌘C | Copy link of the current tab |
 | ⌥⇧⌘C | Copy link as Markdown, `[title](url)` (Copy Title is in the Tabs menu) |
@@ -503,7 +523,7 @@ and `TARN_LINUX_IMAGE` picks the image.
 `TARN_FRAME_TRACE=1` prints `tarn-frame <section> <µs>` to stderr for every render: the time
 since the previous one (`interval`), the whole render and its `sidebar`, `toolbar` and `content`
 parts, and `tarn-frame resize` or `tarn-frame move` each time a web view's native frame changes size
-or only position; Windows sets the frame on every call, so there every call prints one of them. Render times cover
+or only position. Render times cover
 building the element tree; GPUI's layout and paint show in `interval`. Every client also prints
 `tab-switch`, `space-switch` and `palette-query` for each switch and each query typed into the
 address or command field. The output carries section names and numbers only.

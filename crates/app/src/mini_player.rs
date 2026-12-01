@@ -1,20 +1,51 @@
 //! The sidebar's mini-player for media playing in a tab that is not on screen.
 
+use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Instant;
 
 use browser_core::media::{Control, POLL};
 use browser_core::page_ops::MediaState;
 use engine::page_scripts::PipMode;
 use futures::StreamExt;
 use futures::channel::mpsc;
+use gpui::prelude::FluentBuilder;
 use gpui::{AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Task, Window, div, px};
 use ui::controls::{icon_button, surface, tab_stop, tooltip};
 use ui::icon::{ICON, Icon, icon};
-use ui::motion::pop_in;
+use ui::motion::{GROW, pop_in, transition};
 use ui::text::OneLine;
 use ui::theme::{TEXT_SMALL, Theme};
 
 use crate::browser::{Browser, TabKey};
+
+/// The card's height with its margin below.
+const HEIGHT: f32 = 40.;
+
+/// The media last shown, kept while the card eases out after it ends.
+#[derive(Default)]
+struct Ending {
+    last: Option<(TabKey, MediaState)>,
+    since: Option<Instant>,
+}
+
+impl Ending {
+    /// The media to draw now, and since when it has been easing out once `shown` is gone. A private
+    /// tab's, or any with `reduce`, goes at once.
+    fn next(&mut self, shown: Option<(TabKey, &MediaState)>, now: Instant, reduce: bool) -> Option<(TabKey, MediaState, Option<Instant>)> {
+        if let Some((key, state)) = shown {
+            *self = Ending { last: Some((key, state.clone())), since: None };
+            return Some((key, state.clone(), None));
+        }
+        let (key, state) = self.last.clone()?;
+        let since = *self.since.get_or_insert(now);
+        if reduce || key.private || now - since >= GROW {
+            *self = Ending::default();
+            return None;
+        }
+        Some((key, state, Some(since)))
+    }
+}
 
 #[derive(Default)]
 pub struct MiniPlayer {
@@ -23,6 +54,7 @@ pub struct MiniPlayer {
     poll: Option<Task<()>>,
     /// A tab whose video came back from Picture in Picture by its button, to show on the next frame.
     returned: Option<TabKey>,
+    ending: RefCell<Ending>,
 }
 
 impl Browser {
@@ -176,14 +208,24 @@ impl Browser {
 
 pub(crate) fn render(b: &Browser, cx: &mut Context<Browser>) -> Option<AnyElement> {
     let visible: Vec<TabKey> = b.model.active.into_iter().chain(b.mini_player.player.tab().filter(|k| b.in_split(*k))).collect();
-    let (key, state) = b.mini_player.player.shown(&visible)?;
+    let now = Instant::now();
+    let reduce = b.pref(crate::prefs::Pref::ReduceMotion);
+    let (key, state, ending) = b.mini_player.ending.borrow_mut().next(b.mini_player.player.shown(&visible), now, reduce)?;
+    if ending == Some(now) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(GROW).await;
+            this.update(cx, |_, cx| cx.notify()).ok();
+        })
+        .detach();
+    }
+    let live = ending.is_none();
     let playing = state.playing;
     let title = SharedString::from(ui::text::bounded_title(&state.title));
     let buttons = Control::ALL.into_iter().enumerate().map(|(ix, control)| {
         let glyph = Icon::named(control.glyph(playing)).unwrap_or(Icon::Info);
         tab_stop(icon_button(("media-control", ix), glyph, true))
             .tooltip(tooltip(control.label(playing), None))
-            .on_click(cx.listener(move |b, _, _, cx| b.press_media(control, cx)))
+            .when(live, |d| d.on_click(cx.listener(move |b, _, _, cx| b.press_media(control, cx))))
     });
     let open = tab_stop(div().id("media-title"))
         .flex_1()
@@ -198,7 +240,45 @@ pub(crate) fn render(b: &Browser, cx: &mut Context<Browser>) -> Option<AnyElemen
         })
         .child(div().flex_1().min_w_0().text_size(px(TEXT_SMALL)).one_line(title.clone()))
         .tooltip(tooltip(title, None))
-        .on_click(cx.listener(move |b, _, window, cx| b.open_media_tab(key, window, cx)));
+        .when(live, |d| d.on_click(cx.listener(move |b, _, window, cx| b.open_media_tab(key, window, cx))));
     let card = surface(Theme::radius_panel()).mx_2().mb_1p5().pl_2().pr_0p5().py_0p5().flex().items_center().gap_1().child(open).children(buttons);
-    Some(pop_in(card, ("mini-player", key.id as u64), b.pref(crate::prefs::Pref::ReduceMotion)))
+    let card = pop_in(card, ("mini-player", key.id as u64), reduce);
+    let card = transition("mini-player-height", live as u8 as f32, GROW, div().child(card), |d, t| {
+        if t < 1. { d.overflow_hidden().max_h(px(HEIGHT * t)).opacity(t) } else { d }
+    });
+    Some(card.into_any_element())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::*;
+
+    fn media(title: &str) -> MediaState {
+        MediaState { playing: true, title: title.to_owned(), duration: None, position: None, pip: false }
+    }
+
+    #[test]
+    fn ended_media_stays_while_the_card_eases_out() {
+        let (mut ending, key, start) = (Ending::default(), TabKey { private: false, id: 1 }, Instant::now());
+        assert_eq!(ending.next(None, start, false), None);
+        assert_eq!(ending.next(Some((key, &media("Song"))), start, false), Some((key, media("Song"), None)));
+        let gone = start + Duration::from_millis(5);
+        assert_eq!(ending.next(None, gone, false), Some((key, media("Song"), Some(gone))));
+        assert_eq!(ending.next(None, gone + GROW / 2, false), Some((key, media("Song"), Some(gone))));
+        assert_eq!(ending.next(None, gone + GROW, false), None);
+        assert_eq!(ending.next(None, gone + GROW * 2, false), None);
+    }
+
+    #[test]
+    fn private_or_reduced_media_goes_at_once() {
+        let now = Instant::now();
+        for (key, reduce) in [(TabKey { private: true, id: 1 }, false), (TabKey { private: false, id: 1 }, true)] {
+            let mut ending = Ending::default();
+            ending.next(Some((key, &media("Song"))), now, reduce);
+            assert_eq!(ending.next(None, now, reduce), None);
+            assert!(ending.last.is_none());
+        }
+    }
 }

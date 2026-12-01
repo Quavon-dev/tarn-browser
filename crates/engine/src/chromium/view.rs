@@ -10,10 +10,11 @@ use objc2::rc::Retained;
 use objc2_app_kit::{NSApplication, NSEvent, NSEventType, NSView, NSWindow, NSWindowOrderingMode};
 use url::Url;
 #[cfg(windows)]
-use windows_sys::Win32::Graphics::Gdi::{CreateRoundRectRgn, DeleteObject, SetWindowRgn};
+use windows_sys::Win32::Graphics::Gdi::{CreateRoundRectRgn, DeleteObject, MapWindowPoints, SetWindowRgn};
 #[cfg(windows)]
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GA_ROOT, GetAncestor, HWND_TOP, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetParent, SetWindowPos, ShowWindow,
+    GA_ROOT, GetAncestor, GetParent, GetWindowRect, HWND_TOP, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW,
+    SetParent, SetWindowPos, ShowWindow,
 };
 
 use crate::handover::{self, Storage, js_string};
@@ -63,12 +64,9 @@ struct Tab {
     assistant_menu: RefCell<Option<Vec<String>>>,
     /// The commands the open menu shows, as the list may change while it shows.
     shown_commands: RefCell<Vec<String>>,
-    #[cfg(target_os = "macos")]
-    download_notice: Cell<Option<std::time::Instant>>,
     /// Shared with the pop-ups the tab opens (S23), as WebKit's are.
     recent_popups: Rc<RefCell<std::collections::VecDeque<std::time::Instant>>>,
     /// Downloads this tab started lately; a popup is a tab of its own, and pages open few of them.
-    #[cfg(windows)]
     recent_downloads: RefCell<std::collections::VecDeque<std::time::Instant>>,
     recent_prompts: RefCell<std::collections::VecDeque<std::time::Instant>>,
     silenced: Rc<Cell<bool>>,
@@ -86,7 +84,6 @@ struct Tab {
     /// user's, whatever URL Chromium reports for it.
     link_load: Cell<bool>,
     /// The profile's download events, which outlive the tab.
-    #[cfg(windows)]
     downloads: std::cell::OnceCell<Rc<dyn Fn(Event)>>,
     /// A Lockdown view: no JavaScript and no site styles; only Lockdown sites load in it.
     #[cfg(windows)]
@@ -173,7 +170,7 @@ fn forget_other_ports(store: &str, profile: &str, url: &Url, browser: Option<&Br
     // Chromium forgets per store, not per host: every Continue of the store goes.
     if let Some(context) = browser.and_then(|b| b.host()).and_then(|h| h.request_context()) {
         context.clear_certificate_exceptions(None);
-        context.close_all_connections(None);
+        context.close_all_connections(Some(&mut super::runtime::ignored()));
         continued.retain(|(s, ..)| s != store);
     }
 }
@@ -974,7 +971,13 @@ wrap_request_handler! {
 
         // CEF's IO thread: every request is filtered; a main-frame navigation of a site being
         // bridged also waits for its cookies.
-        fn resource_request_handler(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, request: Option<&mut Request>, is_navigation: i32, _is_download: i32, _request_initiator: Option<&CefString>, _disable_default_handling: Option<&mut i32>) -> Option<ResourceRequestHandler> {
+        fn resource_request_handler(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, request: Option<&mut Request>, is_navigation: i32, is_download: i32, _request_initiator: Option<&CefString>, _disable_default_handling: Option<&mut i32>) -> Option<ResourceRequestHandler> {
+            if let (Some(frame), Some(request)) = (frame.as_deref(), request.as_deref())
+                && (is_navigation == 1 || is_download == 1)
+                && frame.is_main() != 1
+            {
+                super::downloads::inner_frame_request(self.id, &CefString::from(&request.url()).to_string());
+            }
             let hold = match (frame, request) {
                 (Some(frame), Some(request)) if is_navigation == 1 && frame.is_main() == 1 => super::cookies::hold_for(&CefString::from(&request.url()).to_string()),
                 _ => None,
@@ -1291,19 +1294,6 @@ wrap_permission_handler! {
     }
 }
 
-#[cfg(target_os = "macos")]
-const DOWNLOAD_NOTICE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
-
-#[cfg(target_os = "macos")]
-fn refuse_download(id: u64) {
-    if let Some(tab) = tab(id)
-        && tab.download_notice.get().is_none_or(|at| at.elapsed() > DOWNLOAD_NOTICE_INTERVAL)
-    {
-        tab.download_notice.set(Some(std::time::Instant::now()));
-        emit(&tab, Event::DownloadFailed { id: None, message: "Downloads in Chromium tabs are not supported yet.".into() });
-    }
-}
-
 wrap_download_handler! {
     struct TarnDownload {
         id: u64,
@@ -1312,50 +1302,33 @@ wrap_download_handler! {
 
     impl DownloadHandler {
         fn can_download(&self, _browser: Option<&mut Browser>, _url: Option<&CefString>, _request_method: Option<&CefString>) -> i32 {
-            #[cfg(windows)]
-            return 1;
-            #[cfg(target_os = "macos")]
-            {
-                refuse_download(self.id);
-                0
-            }
+            1
         }
 
         // Returning 1 without running the callback cancels; 0 would hand the download to Chrome.
         fn on_before_download(&self, browser: Option<&mut Browser>, download_item: Option<&mut DownloadItem>, suggested_name: Option<&CefString>, callback: Option<&mut BeforeDownloadCallback>) -> i32 {
-            #[cfg(windows)]
             if let (Some(tab), Some(item), Some(callback)) = (tab(self.id), download_item, callback) {
+                let page = browser.and_then(|b| b.main_frame()).and_then(|f| Url::parse(&CefString::from(&f.url()).to_string()).ok());
                 let sink = tab.downloads.get().cloned().unwrap_or_else(|| tab.sink.borrow().clone());
                 if !crate::page::within_burst(&tab.recent_downloads, crate::page::DOWNLOAD_BURST) {
                     sink(Event::DownloadFailed { id: None, message: "Too many downloads from this page; blocked.".into() });
                     return 1;
                 }
-                let page = browser.and_then(|b| b.main_frame()).and_then(|f| Url::parse(&CefString::from(&f.url()).to_string()).ok());
-                let asker = super::downloads_windows::Asker { sink: tab.sink.borrow().clone(), silenced: tab.silenced.clone(), profile: tab.profile.clone(), page: with_opener(&tab, page) };
-                super::downloads_windows::begin(sink, &self.store, item, &string(suggested_name), callback, asker);
-            }
-            #[cfg(target_os = "macos")]
-            {
-                let _ = (browser, download_item, suggested_name, callback, &self.store);
-                refuse_download(self.id);
+                if super::downloads::from_inner_frame(self.id, &CefString::from(&item.original_url()).to_string(), page.as_ref()) {
+                    sink(Event::DownloadFailed { id: None, message: "A frame inside this page loaded this file, so its download was blocked.".into() });
+                    return 1;
+                }
+                #[cfg(windows)]
+                let page = with_opener(&tab, page);
+                let asker = super::downloads::Asker { sink: tab.sink.borrow().clone(), silenced: tab.silenced.clone(), profile: tab.profile.clone(), page };
+                super::downloads::begin(sink, &self.store, item, &string(suggested_name), callback, asker);
             }
             1
         }
 
         fn on_download_updated(&self, _browser: Option<&mut Browser>, download_item: Option<&mut DownloadItem>, callback: Option<&mut DownloadItemCallback>) {
-            #[cfg(windows)]
-            {
-                if let Some(item) = download_item {
-                    super::downloads_windows::update(&self.store, item, callback);
-                }
-            }
-            #[cfg(target_os = "macos")]
-            {
-                let _ = download_item;
-                refuse_download(self.id);
-                if let Some(callback) = callback {
-                    callback.cancel();
-                }
+            if let Some(item) = download_item {
+                super::downloads::update(&self.store, item, callback);
             }
         }
     }
@@ -2000,6 +1973,8 @@ struct Inner {
     /// The profile's site style sheets when the view was created (`DataStore::set_site_styles`).
     site_styles: Option<String>,
     gated: Cell<bool>,
+    /// The profile's hold while its extensions' network rules load (`DataStore::hold_loads`).
+    extension_rules: crate::load_gate::LoadGate,
     /// CEF could not start; loads fail at once.
     dead: Cell<bool>,
 }
@@ -2013,8 +1988,9 @@ impl WebView {
             return None;
         }
         super::cookies::attach(data);
-        let inner = Self::inner(host, String::new(), String::new(), data.site_styles(), sink);
+        let inner = Self::inner(host, String::new(), String::new(), data.site_styles(), data.extension_rules_gate(), sink);
         inner.tab.inspectable.set(inspectable);
+        let _ = inner.tab.downloads.set(data.downloads());
         let weak = Rc::downgrade(&inner);
         super::runtime::with_context(move |mut context| {
             if let Some(inner) = weak.upgrade() {
@@ -2036,7 +2012,9 @@ impl WebView {
         }
         let pending: Rc<RefCell<Vec<Event>>> = Rc::default();
         let held = pending.clone();
-        let mut inner = Self::inner(&Host { hwnd: root }, opener.profile.clone(), opener.store.clone(), None, Rc::new(move |e| held.borrow_mut().push(e)));
+        let ready = crate::load_gate::LoadGate::ready();
+        let mut inner =
+            Self::inner(&Host { hwnd: root }, opener.profile.clone(), opener.store.clone(), None, ready, Rc::new(move |e| held.borrow_mut().push(e)));
         if let Some(tab) = Rc::get_mut(&mut inner).and_then(|i| Rc::get_mut(&mut i.tab)) {
             tab.recent_popups = opener.recent_popups.clone();
         }
@@ -2088,7 +2066,8 @@ impl WebView {
     #[cfg(windows)]
     pub(crate) fn for_store(host: &Host, data: &crate::DataStore, lockdown: bool, filtered: bool, inspectable: bool, sink: Rc<dyn Fn(Event)>) -> Self {
         let (key, shield, cache) = (data.context_key().to_owned(), data.shield_key().to_owned(), data.cache_dir());
-        let inner = Self::inner(host, shield.clone(), key.clone(), None, sink);
+        let extension_rules = if lockdown { crate::load_gate::LoadGate::ready() } else { data.extension_rules_gate() };
+        let inner = Self::inner(host, shield.clone(), key.clone(), None, extension_rules, sink);
         inner.tab.inspectable.set(inspectable);
         inner.tab.lockdown_view.set(lockdown);
         inner.tab.filtered.set(filtered);
@@ -2106,7 +2085,14 @@ impl WebView {
         WebView(inner)
     }
 
-    fn inner(host: &Host, profile: String, store: String, site_styles: Option<String>, sink: Rc<dyn Fn(Event)>) -> Rc<Inner> {
+    fn inner(
+        host: &Host,
+        profile: String,
+        store: String,
+        site_styles: Option<String>,
+        extension_rules: crate::load_gate::LoadGate,
+        sink: Rc<dyn Fn(Event)>,
+    ) -> Rc<Inner> {
         let id = NEXT_ID.get();
         NEXT_ID.set(id + 1);
         let tab = Rc::new(Tab {
@@ -2131,10 +2117,7 @@ impl WebView {
             inspectable: Cell::new(false),
             assistant_menu: RefCell::default(),
             shown_commands: RefCell::default(),
-            #[cfg(target_os = "macos")]
-            download_notice: Cell::new(None),
             recent_popups: Rc::default(),
-            #[cfg(windows)]
             recent_downloads: RefCell::default(),
             recent_prompts: RefCell::default(),
             silenced: Rc::default(),
@@ -2144,7 +2127,6 @@ impl WebView {
             navigating: RefCell::new(None),
             auth_attempts: Cell::new(0),
             link_load: Cell::new(false),
-            #[cfg(windows)]
             downloads: std::cell::OnceCell::new(),
             #[cfg(windows)]
             lockdown_view: Cell::new(false),
@@ -2200,6 +2182,7 @@ impl WebView {
             handover: RefCell::new(None),
             site_styles,
             gated: Cell::new(false),
+            extension_rules,
             dead: Cell::new(false),
         });
         #[cfg(target_os = "macos")]
@@ -2354,7 +2337,8 @@ impl WebView {
                 let url = self.0.first_load.borrow_mut().take();
                 return emit(&self.0.tab, Event::Failed { url, code: 0, message: "Tarn could not open this Lockdown page.".into() });
             }
-            if let Some(url) = self.0.first_load.borrow_mut().take() {
+            let url = self.0.first_load.borrow_mut().take();
+            if let Some(url) = url {
                 self.start(&url, self.0.first_link.get());
             }
             return;
@@ -2738,9 +2722,20 @@ impl WebView {
             emit(&self.0.tab, Event::Failed { url: Some(url.clone()), code: 0, message: "Chromium could not start.".into() });
             return;
         }
-        let Some(frame) = self.browser().and_then(|b| b.main_frame()).filter(|_| !self.0.gated.get()) else {
+        let held = self.0.extension_rules.waiting() && self.0.tab.tarn.borrow().page.is_none();
+        let Some(frame) = self.browser().and_then(|b| b.main_frame()).filter(|_| !self.0.gated.get() && !held) else {
             *self.0.first_load.borrow_mut() = Some(url.clone());
             self.0.first_link.set(link);
+            if held {
+                let weak = Rc::downgrade(&self.0);
+                self.0.extension_rules.then(move |_| {
+                    let Some(inner) = weak.upgrade() else { return };
+                    let (url, link) = (inner.first_load.borrow_mut().take(), inner.first_link.get());
+                    if let Some(url) = url {
+                        WebView(inner).start(&url, link);
+                    }
+                });
+            }
             return;
         };
         *self.0.tab.shell_load.borrow_mut() = (!link).then(|| url.clone());
@@ -2748,7 +2743,7 @@ impl WebView {
         frame.load_url(Some(&CefString::from(url.as_str())));
     }
 
-    /// On macOS a frame that is already in place is not set again: the page would be laid out anew.
+    /// A frame that is already in place is not set again: the page would be laid out anew.
     pub fn set_frame(&self, x: f64, y: f64, width: f64, height: f64) {
         self.0.frame.set(Some((x, y, width, height)));
         self.relayout();
@@ -2762,12 +2757,22 @@ impl WebView {
         if let Some(child) = self.hwnd() {
             let (x, y, width, height) = host.pixels(x, y, width, height);
             let diameter = (self.0.radius.get() * 2. * host.scale()).round() as i32;
-            let resized = self.0.clip.get().is_none_or(|(c, w, h, _)| (c, w, h) != (child as isize, width, height));
-            crate::startup::frame_set(resized);
+            let mut rect = windows_sys::Win32::Foundation::RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            // SAFETY: a child window of this thread and a valid out-pointer; a RECT is the two
+            // POINTs MapWindowPoints converts from the screen to the parent's client area.
+            let current = unsafe {
+                (GetWindowRect(child, &mut rect) != 0).then(|| {
+                    MapWindowPoints(std::ptr::null_mut(), GetParent(child), (&raw mut rect).cast(), 2);
+                    (rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top)
+                })
+            };
             // SAFETY: a child window of this thread; the window owns the region once it is set,
             // and no region removes the clip.
             unsafe {
-                SetWindowPos(child, std::ptr::null_mut(), x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
+                if current != Some((x, y, width, height)) {
+                    crate::startup::frame_set(current.is_none_or(|(.., w, h)| (w, h) != (width, height)));
+                    SetWindowPos(child, std::ptr::null_mut(), x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
+                }
                 let clip = (child as isize, width, height, diameter);
                 if self.0.clip.replace(Some(clip)) != Some(clip) {
                     let region = if diameter > 0 { CreateRoundRectRgn(0, 0, width + 1, height + 1, diameter, diameter) } else { std::ptr::null_mut() };
@@ -2940,6 +2945,13 @@ impl WebView {
     }
 
     pub fn focus(&self) {
+        // The page's own window takes the keyboard back from the shell's, as a click on it would.
+        #[cfg(target_os = "macos")]
+        if let Some(child) = self.ns_window()
+            && child.parentWindow().is_some_and(|shell| shell.isKeyWindow())
+        {
+            child.makeKeyWindow();
+        }
         if let Some(host) = self.browser_host() {
             host.set_focus(1);
         }
@@ -3138,7 +3150,9 @@ impl WebView {
         }
     }
 
+    /// Also drops a load still waiting for the browser or its gates, so it does not start later.
     pub fn stop(&self) {
+        self.0.first_load.borrow_mut().take();
         if let Some(b) = self.browser() {
             b.stop_load();
         }
@@ -3173,6 +3187,7 @@ impl Drop for WebView {
         if Rc::strong_count(&self.0) > 1 {
             return;
         }
+        super::downloads::forget_frames(self.0.tab.id);
         if self.0.visible.get() {
             VISIBLE.set(VISIBLE.get().saturating_sub(1));
         }
@@ -3263,7 +3278,7 @@ mod tests {
     #[test]
     fn page_scripts_skip_lockdown_and_paused_views() {
         let host = crate::Host { hwnd: std::ptr::null_mut() };
-        let inner = super::WebView::inner(&host, "s:ps".into(), "e:ps".into(), None, std::rc::Rc::new(|_| {}));
+        let inner = super::WebView::inner(&host, "s:ps".into(), "e:ps".into(), None, crate::load_gate::LoadGate::ready(), std::rc::Rc::new(|_| {}));
         let tab = &inner.tab;
         crate::data_store_windows::set_page_script_for_test("s:ps", Some("yt"));
         tab.filtered.set(true);
@@ -3279,7 +3294,7 @@ mod tests {
     #[test]
     fn late_page_script_replies_never_leave_two_registered() {
         let host = crate::Host { hwnd: std::ptr::null_mut() };
-        let inner = super::WebView::inner(&host, "s:t".into(), "e:t".into(), None, std::rc::Rc::new(|_| {}));
+        let inner = super::WebView::inner(&host, "s:t".into(), "e:t".into(), None, crate::load_gate::LoadGate::ready(), std::rc::Rc::new(|_| {}));
         let tab = &inner.tab;
         tab.page_hash.set(2);
         super::keep_page_script(tab, 1, Some("a".into()));

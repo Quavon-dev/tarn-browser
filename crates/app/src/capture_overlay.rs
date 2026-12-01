@@ -233,7 +233,7 @@ pub(crate) fn render(b: &Browser, key: TabKey, cx: &mut Context<Browser>) -> Opt
         .absolute()
         .inset_0()
         .overflow_hidden()
-        .rounded(px(Theme::radius_page() - 1.))
+        .rounded(px((Theme::radius_page() - 1.).max(0.)))
         .cursor(CursorStyle::Crosshair)
         .child(img(overlay.image.clone()).size_full().object_fit(ObjectFit::Fill))
         .child(canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {}).absolute().inset_0())

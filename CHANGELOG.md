@@ -16,6 +16,93 @@ All notable changes to Tarn are documented in this file. The format is based on
   it; Back to Page or a swipe down on the bar leaves the deck. Haptics accompany each step, and
   Reduce Motion turns the motion into fades. Tab previews in the deck are kept in memory only and
   dropped when a tab closes or the space changes.
+- Importing from Arc brings its sidebar too: each space of the chosen Arc profile that has pinned
+  tabs arrives with them and their folders, nested as in Arc, and Arc's Favorites join the bookmarks
+  under Imported from Arc › Favorites. A space or folder of the same name is reused, so importing
+  again adds nothing twice. On macOS and Windows.
+
+### Fixed
+
+- Chromium tabs on macOS download files instead of refusing with "Downloads in Chromium tabs are
+  not supported yet". Files land in Downloads under a cleaned name, quarantined so Gatekeeper
+  checks them, and can be paused, resumed and cancelled from the Downloads list; a file from a
+  host on the malware list waits for Keep Anyway, as in WebKit tabs.
+- Chromium tabs on macOS and Windows no longer save a download that a frame inside the page,
+  such as an ad, requests itself, as WebKit tabs already refused. Because Chromium does not say
+  which frame started a download, a file a frame inside the page loaded stays blocked in that tab
+  until it closes, with a notice. Two cases still get through in Chromium tabs, where WebKit
+  refuses them: a `data:` download, and a frame that sends the whole page to a download.
+- Imported bookmark and folder titles lose hidden text-direction and control characters, as
+  imported pinned tabs and page titles already did.
+- First-run setup no longer reads "From Starting fresh to Tarn" when you pick Starting fresh:
+  the card welcomes you to Tarn instead of showing Tarn moving into itself.
+- Reader opens articles on iOS 27 again, where folded sections of mobile Wikipedia and similar
+  sites left it with "no article to read"; on every client, text folded under a section heading
+  now counts towards the article.
+- On iOS and Android: the status bar follows a light theme, Match system appearance follows the
+  system again, closing a private space returns to the space you came from, and Return in New Space's name field only hides the keyboard. Compact
+  density and Shortcut tips show only where they apply, in the Mac layout.
+- On iOS, Find no longer leaves its last match selected on the page, at every Shield level; while
+  Find is open the page dims around the matches, as in Safari.
+- On iOS, Android and Linux: captions and headings in Settings line up and are no longer cut off,
+  the theme grid fills its row, and option rows with many choices scroll instead of wrapping.
+- Switches stand out in themes with a grey accent on every client.
+- On iPhone and Android phones: Reload and Stop are back in the bottom bar; sheets close with a
+  swipe down on their handle; the keyboard no longer covers a sheet's fields; the Tabs list shows
+  one readable column with each tab's site and host; a private space or burner tab says so in the
+  address bar and on the start page; Settings search keeps its results after a change; Extensions
+  and QR Code have a way back to where they were opened; Menu rows all have a fitting icon and one
+  height; the address bar's text is centred; the Shield sheet no longer says Standard blocks
+  trackers on mobile, where no filter lists are installed yet; and Android's Downloads describes
+  where files are kept.
+
+## [0.1.9] - 2026-11-30
+
+### Added
+
+- First-run setup: a new install opens a setup card in the page area, and the window around it
+  changes as you pick. It starts with a choice of Quick start (where you come from, search,
+  Shield and apps, with layout and keys taken from that browser) or Every detail. It asks where
+  you are coming from (Arc, Dia, Chrome, Safari, Firefox, Zen, Brave or Edge, or starting fresh)
+  and sets itself up that way, and offers that browser's import where Tarn found it. Every
+  detail then asks where tabs go, where the address field sits, what a new tab shows, what ⌃Tab
+  does, whether unused tabs move to Archived Tabs, a few small habits, a colour (swatches, or
+  one or two colours with shade, intensity and direction, saved as the theme Your Colours),
+  Glass or Classic, how much frame the page has, the search engine, the Shield level and which
+  apps to pin. Pinned apps stay asleep until opened; setup sends nothing. Browser, search engine
+  and app tiles show the app installed on this device, the site icon Tarn already has, or the
+  brand's logo (from Simple Icons; the marks belong to their owners). Lockdown asks before it applies. The last step sums up
+  what was set. Back, Skip (which leaves a step as it was) and Close Setup on every step; Set Up
+  Tarn Again in Settings and the command bar. On macOS, Windows, Linux, iOS and Android; phones
+  leave out tabs and frame, touch clients ⌃Tab, the address field, archiving and import.
+- The first launch opens with a short intro. On macOS and Windows the view falls into the Tarn
+  mark: the mountains part, it dives through the lake and sinks into dark water. On Linux, iOS
+  and Android, the mark rises over a night lake and the name is spelled out. A key, a click or a
+  tap skips it, and Reduce Motion leaves it out.
+- On macOS and Windows, apps pinned in setup show their icon before their first visit, drawn on
+  the device.
+- Settings › Appearance › Frame: Framed, Thin or Edge to edge, and its thickness. On iPad the
+  page now sits in the same 8 pt frame as on the desktop clients by default. Settings ›
+  Shortcuts › ⌃Tab: step through tabs as in Chrome, or the recent-tabs switcher.
+- Unmodified Chrome Manifest V3 extensions within the subset Tarn supports now install from a
+  .zip or .crx file or GitHub (and from a folder on Windows) on Windows, Linux, iPhone, iPad and
+  Android, with per-site approval and no store, account or update service; on macOS they run in
+  WebKit and Chromium tabs alike, except one added with an earlier version of Tarn, which keeps
+  running in WebKit tabs only until you remove it and add it again (its data does not move); one
+  that needs more than the subset stays in WebKit tabs.
+  Elsewhere, extensions that need `scripting`, `contextMenus`, `commands`, `notifications`, `webNavigation`, `cookies`, `webRequest`, `history`, `bookmarks`,
+  `downloads`, `web_accessible_resources`, a page-world content script, a custom content security
+  policy or a side panel are refused when you add them, with the offending key named.
+- On macOS an unmodified Chrome Manifest V3 extension that needs more than that subset runs in
+  WebKit tabs with the common `chrome.*` APIs (messages, storage, tabs, ports, alarms,
+  `declarativeNetRequest`, popups, `runtime.onInstalled`), still asking per site; an update keeps an extension on the
+  engine it was installed on, so its data stays. Settings › Extensions has an Options button for
+  each (also in the command bar, with Install Extension…), and Choose File… takes an extension
+  folder (on Windows, Choose Folder…) as well as a .zip or .crx file; a folder holding a link or a
+  hard-linked file is refused. In a Chromium tab the toolbar
+  says such an extension runs in WebKit tabs.
+- The command bar on iPad and Android tablets lists Install Extension… and Extension Options, as
+  on Linux.
 - A space can take a colour of its own: the space card's Custom swatch takes a hex value such as `#3a7bd5` on macOS and Windows; every client shows it.
 - The toolbar can sit in the sidebar, and does by default: Back, Forward, Reload and the address
   field move above the tabs, and the page gets the window's full height. Under the tiles, Chats
@@ -43,11 +130,75 @@ All notable changes to Tarn are documented in this file. The format is based on
   temporary tab off screen waits before it sleeps, and Settings › Search can turn suggestions off,
   as on the desktop. Phones and tablets now sleep background tabs after 30 minutes by default;
   they did not sleep them on a timer before.
+- Tarn extensions gain `storage.sync` (kept on this device, never uploaded), `storage.session`
+  and `storage.managed`, `runtime.onInstalled`, `runtime.onStartup` and `runtime.getPlatformInfo`,
+  long-lived connections through `runtime.connect`, `runtime.onConnect` and `tabs.connect`, tab
+  reading with `tabs.get`, `tabs.getCurrent` and the `tabs.onCreated`, `onUpdated`, `onActivated`
+  and `onRemoved` events, tab changes with `tabs.update`, `tabs.remove` and `tabs.reload` (only on
+  tabs the extension may see), `alarms` (at most 64, none sooner than 30 seconds, kept while Tarn
+  runs, until the extension is updated or turned off; the new `alarms` permission is listed when installing), an options page
+  (`options_ui` or `options_page`, an Options button in Settings › Extensions and
+  `runtime.openOptionsPage`) and `action.setPopup`, `action.setIcon` (checked, not drawn),
+  `action.getTitle`, `action.getBadgeText`, `action.getBadgeBackgroundColor`, `action.getPopup`,
+  `action.setBadgeTextColor`, `action.enable`, `action.disable` and `action.isEnabled` (reported,
+  the button stays clickable), `storage.local.onChanged` and the other areas' `onChanged`,
+  `i18n.getAcceptLanguages` and `runtime.setUninstallURL` (accepted; Tarn never opens that
+  address), on macOS, Windows,
+  Linux, iOS and Android.
 - Nightly builds for iPhone, iPad and Android go to TestFlight external testing (the `Nightly`
   group) and to Google Play's open testing track after each night's build.
 
 ### Changed
 
+- On macOS a new tab, such as a link from another app, shows its page about 50 ms sooner: WebKit
+  keeps one page process started ahead, as Safari does, for about 5 to 10 MB.
+- On macOS Tarn opens its window and restores your tabs about 50 ms sooner: it looks for Safari
+  web extensions in the Applications folder in the background instead of before opening the window.
+- On macOS the first page after starting Tarn appears sooner: the built-in protections (local-network block, HTTPS upgrade) are prepared as Tarn starts and reused from the last run while they are unchanged, instead of being compiled again for every profile.
+- On macOS, Tarn gives memory it no longer needs back to the system at once: just after it starts
+  with one page open in WebKit it uses about 190 MB instead of about 770 MB.
+- With Chromium on macOS and Windows, Chromium no longer checks the time with Google or asks Google
+  whether Search's AI Mode is available to you, which sent your language and country, each time it
+  starts. Settings › General turns either back on.
+- With Chromium on macOS, Chromium no longer samples its own processes for diagnostics, so in the
+  first half minute after a page opens it wakes the Mac about a sixth as often.
+- Tarn wakes the Mac far less while it waits and switches tabs faster: on macOS its window stops
+  redrawing while nothing changes, and on macOS and Windows the page on screen is no longer pinged
+  for hangs while you have not typed, clicked, dragged or scrolled for 30 seconds: one tab at rest
+  wakes the Mac about once a second instead of about 135 times. On macOS and Windows a single key
+  press no longer keeps the window redrawing for a second, so on macOS a tab switch shows the page
+  sooner and costs about a quarter of the graphics power. With Chromium on macOS, a page on screen
+  wakes the Mac about a third as often once you have not used it for two seconds.
+- Motion in more places, on every client; Reduce Motion keeps all of it instant, and what
+  belongs to a private tab still goes at once.
+  - Sidebar tabs on Linux and tablets: a new tab sweeps in and lands with a small spring, a
+    closed one sweeps off (the tab itself closes at once), the selected tab's highlight swells
+    in while the last one fades, new tiles rise in, and a tab's icon springs only when loading
+    starts or ends. In the tabs-on-top strip a new tab rises in, a closed one leaves the same
+    way and the selected tab's fill eases. On phones the tab cards rise in one after another.
+  - The sidebar on Linux and tablets slides without laying the page out on every frame, and a
+    toggle midway turns back from where it stands; a new Split View pane grows from its outer
+    edge with its page held back until it is nearly full size.
+  - Address suggestions and command rows on Linux, iOS and Android rise in one after another
+    when the list opens, not while you type.
+  - Pop-ups leave as softly as they arrive: the link address at the foot of the page, a tab's
+    hover card and a link peek (together with its page) on macOS, Windows and Linux; sheets,
+    pop-ups, notices and the Settings window on iOS and Android. The sidebar mini player closes
+    up when media ends, and on Linux the floating sidebar and notices fade in.
+  - On macOS and Windows, text and controls that changed colour or opacity under the pointer
+    now blend, as do the choice tiles in setup; menus on Windows fade in.
+- On Windows, the page's native frame is set only when it changes, so a turning spinner or a
+  fade no longer lays the page out again.
+- The sidebar toggle, Back, Forward and Reload stay at the top of the sidebar whichever Design is
+  picked: Classic and Compact move only the address field into the bar above the page. With tabs
+  on top, or the sidebar hidden, they sit in that bar as before. On macOS, Windows and Linux.
+- A Split View pane's header gives its title and host the whole width; while the pointer is on it,
+  they slide aside and Remove from Split View and Close Tab fade in, and slide back when it leaves.
+  On macOS, Windows and Linux; touch clients keep the buttons shown.
+- Windows: every menu the shell shows (tab, sidebar, page, Library, settings, space, profile and
+  text-field menus and the app menu) is drawn in Tarn's theme, with rounded corners, the same
+  icons as the rest of the window, keyboard navigation and submenus, instead of the system's
+  plain menus.
 - Split View moves smoothly: when a split opens, closes, gains or loses a pane, swaps panes or
   turns between side by side and stacked, the panes glide to their new places and a new pane grows
   in instead of appearing at once. Dragging a tab from the sidebar onto a page shows which half it
@@ -95,25 +246,33 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
-- Reader opens articles on iOS 27 again, where folded sections of mobile Wikipedia and similar
-  sites left it with "no article to read"; on every client, text folded under a section heading
-  now counts towards the article.
-- On iOS and Android: the status bar follows a light theme, Match system appearance follows the
-  system again, closing a private space returns to the space you came from, and Return in New Space's name field only hides the keyboard. Compact
-  density and Shortcut tips show only where they apply, in the Mac layout.
-- On iOS, Find no longer leaves its last match selected on the page, at every Shield level; while
-  Find is open the page dims around the matches, as in Safari.
-- On iOS, Android and Linux: captions and headings in Settings line up and are no longer cut off,
-  the theme grid fills its row, and option rows with many choices scroll instead of wrapping.
-- Switches stand out in themes with a grey accent on every client.
-- On iPhone and Android phones: Reload and Stop are back in the bottom bar; sheets close with a
-  swipe down on their handle; the keyboard no longer covers a sheet's fields; the Tabs list shows
-  one readable column with each tab's site and host; a private space or burner tab says so in the
-  address bar and on the start page; Settings search keeps its results after a change; Extensions
-  and QR Code have a way back to where they were opened; Menu rows all have a fitting icon and one
-  height; the address bar's text is centred; the Shield sheet no longer says Standard blocks
-  trackers on mobile, where no filter lists are installed yet; and Android's Downloads describes
-  where files are kept.
+- On macOS, typing after Command-T or Command-L while a Chromium tab is in front goes into the
+  command bar instead of the page, and back to the page once the command bar closes.
+- On macOS, opening a link from another app no longer stalls Tarn for up to a second while its
+  window comes to the front; with Chromium the page waited with it.
+- Windows: with the address palette open (Ctrl+T or Ctrl+L), a click on its search field or on a
+  suggestion no longer closes it; the click picks the suggestion as on macOS.
+- Importing a large history from another browser no longer freezes the window until it is
+  written: the visits go in a batch at a time, so Tarn stays usable while the import runs, and
+  clearing history or switching the profile to Lockdown meanwhile stops the rest. On macOS,
+  Windows and Linux.
+- Windows: Settings › Developer calls the inspector DevTools and its page-menu item Inspect, as
+  Chromium does, instead of Safari's Web Inspector and Inspect Element.
+- On macOS and Windows, the address field's Share and Bookmark buttons no longer vanish when
+  the pointer moves onto them or onto the Shield chip, and while hidden they take no room, so a
+  narrow field in the sidebar still shows the site's name; on Linux, the hidden Share button
+  takes no room either. A tab in the tab strip shows its Close button again while the pointer
+  is over it.
+- On Windows, Tarn no longer crashes seconds after it opens a web page, such as the tabs it
+  restores at launch: Chromium's answer when Tarn closes its connections, which it does whenever
+  Shield's filter lists load or change, no longer reaches a missing callback.
+- On Windows, quitting Tarn no longer ends in a crash report when the system's text input service
+  closes its windows after Tarn's own state is gone.
+- On macOS, Windows, Linux, iPhone and iPad the network rules of an extension on Tarn's runtime also
+  apply to the first pages a profile opens after Tarn starts: those pages wait for the rules, at
+  most five seconds, instead of loading without them.
+- On iPhone, iPad and Android, Settings › Extensions no longer lets you manage or install
+  extensions in a profile at Lockdown, as on macOS and Linux; its notice says why.
 - Tarn no longer quits on start on macOS and Windows when a sidebar tab group was left closed.
 - On macOS the toolbar's buttons line up with the window's traffic lights, and in full screen the toolbar and sidebar no longer keep an empty gap where the hidden traffic lights would be.
 - The space card's colour picker shows which colour is chosen again; "no colour" no longer turns into a dark disc that hides its check.
@@ -1098,7 +1257,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 - One address field for URLs, search, open tabs and app actions, with configurable shortcuts.
 - Split View, link peek, tab groups, pinned tabs that remember their page and sleeping tabs.
 
-[Unreleased]: https://github.com/Quavon-dev/tarn-browser/compare/v0.1.8...HEAD
+[Unreleased]: https://github.com/Quavon-dev/tarn-browser/compare/v0.1.9...HEAD
+[0.1.9]: https://github.com/Quavon-dev/tarn-browser/compare/v0.1.8...v0.1.9
 [0.1.8]: https://github.com/Quavon-dev/tarn-browser/compare/v0.1.7...v0.1.8
 [0.1.7]: https://github.com/Quavon-dev/tarn-browser/compare/v0.1.6...v0.1.7
 [0.1.6]: https://github.com/Quavon-dev/tarn-browser/compare/v0.1.5...v0.1.6
