@@ -223,9 +223,13 @@ impl<D: WebsiteData> Core<D> {
         );
         let default_web_engine =
             disk.setting(site::DEFAULT_WEB_ENGINE).ok().flatten().and_then(|v| WebEngine::parse(&v)).filter(|_| chromium).unwrap_or(WebEngine::WebKit);
+        let memory = Store::open_in_memory().expect("in-memory store");
+        if !prefs::SHIELD_SITES.on(&disk) {
+            prefs::set_shield_sites(&memory, false);
+        }
         Core {
             disk,
-            memory: Store::open_in_memory().expect("in-memory store"),
+            memory,
             storage_warning,
             profiles: RefCell::default(),
             retired_stores: RefCell::default(),
@@ -250,6 +254,18 @@ impl<D: WebsiteData> Core<D> {
 
     pub fn store(&self, private: bool) -> &Store {
         if private { &self.memory } else { &self.disk }
+    }
+
+    pub fn set_shield_sites(&self, on: bool) -> bool {
+        self.set_switch(prefs::SHIELD_SITES, on)
+    }
+
+    pub fn set_switch(&self, switch: prefs::Switch, on: bool) -> bool {
+        if switch != prefs::SHIELD_SITES {
+            return prefs::set_switch(&self.disk, switch, on);
+        }
+        let (first, then) = if on { (&self.disk, &self.memory) } else { (&self.memory, &self.disk) };
+        prefs::set_switch(first, switch, on) && prefs::set_switch(then, switch, on)
     }
 
     /// Whether the profile keeps history, site icons and downloads; a burner keeps nothing.
@@ -619,6 +635,21 @@ mod tests {
         assert!(!core.admit_store_link(start + interval + std::time::Duration::from_secs(9)), "an ignored link does not move the window");
         assert!(core.admit_store_link(start + interval * 2));
         assert!(!core.admit_store_link(start), "a clock that went back admits nothing");
+    }
+
+    #[test]
+    fn the_shield_site_switch_also_holds_in_the_private_space() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = TestCore::open(dir.path(), false);
+        let private = core.memory.create_profile("Private", "p", true).unwrap().id;
+        assert!(core.set_shield_sites(false));
+        core.store(true).count(private, store::Counter::HttpsUpgrades, 1, Some("a.test")).unwrap();
+        assert!(core.store(true).shield_sites(private, 5).unwrap().is_empty());
+        drop(core);
+        let core = TestCore::open(dir.path(), false);
+        let private = core.memory.create_profile("Private", "p", true).unwrap().id;
+        core.store(true).count(private, store::Counter::HttpsUpgrades, 1, Some("a.test")).unwrap();
+        assert!(core.store(true).shield_sites(private, 5).unwrap().is_empty(), "a new launch keeps the choice");
     }
 
     #[test]

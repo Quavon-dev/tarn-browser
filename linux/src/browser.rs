@@ -952,6 +952,22 @@ impl Browser {
         switch.set(&self.core.disk, on);
     }
 
+    pub fn set_choice(&mut self, switch: Switch, on: bool) {
+        if !self.core.set_switch(switch, on) {
+            let name = browser_core::onboarding::privacy::choice(switch).map_or(switch.key, |c| c.name);
+            self.show_toast(format!("Tarn could not save {name}."), None);
+        }
+        if switch.key == browser_core::extensions::EVERY_SITE_SETTING {
+            self.core.disk.profiles().unwrap_or_default().into_iter().for_each(|p| crate::extensions::reload(p.id));
+        }
+    }
+
+    pub fn apply_privacy(&mut self, changed: &[Switch]) {
+        for &switch in changed {
+            self.set_choice(switch, self.pref(switch));
+        }
+    }
+
     pub fn toggle_setting(&mut self, key: &str) {
         let on = self.setting_on(key);
         self.core.disk.set_setting(key, if on { "off" } else { "on" }).ok();

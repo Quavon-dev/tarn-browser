@@ -6,7 +6,7 @@ use browser_core::command::ENGINES;
 use browser_core::frame::Preset;
 use browser_core::layout::TabPlacement;
 use browser_core::onboarding::intro::{self, DUSK, LAKE, Layer, NIGHT};
-use browser_core::onboarding::{self as setup, ANGLES, APPS, Bar, Choices, Client, Flow, Follow, Pace, SAMPLE_TABS, Source, Step, Target};
+use browser_core::onboarding::{self as setup, ANGLES, APPS, Bar, Choices, Client, Flow, Follow, Pace, SAMPLE_TABS, Source, Step, Target, privacy};
 use browser_core::shortcuts::CtrlTab;
 use browser_core::theme_library::Tint;
 use nsh_core::prelude::*;
@@ -135,6 +135,10 @@ fn run(ui: Ui, action: impl FnOnce(&mut Setup, &Target<crate::shortcuts::Linux>)
     }
     if follow.space {
         act(ui, Browser::sync_shared);
+    }
+    if !follow.privacy.is_empty() {
+        let changed = follow.privacy.clone();
+        super::act_everywhere(move |b| b.apply_privacy(&changed));
     }
     if let Some(level) = follow.shield {
         super::pick_level(ui, level);
@@ -521,6 +525,10 @@ fn colour_body(ui: Ui, s: &Setup) -> View {
     )
 }
 
+fn privacy_shown(group: privacy::Group) -> Vec<(usize, &'static privacy::Choice)> {
+    privacy::choices(Client::Desktop, group).collect()
+}
+
 fn body(ui: Ui, s: &Setup) -> View {
     let c = &s.flow.choices;
     match s.flow.step() {
@@ -558,6 +566,20 @@ fn body(ui: Ui, s: &Setup) -> View {
                 })
             }))
         }
+        Step::Privacy => view().flex_col().gap_5().children(privacy::Group::ALL.into_iter().filter_map(|group| {
+            let shown = privacy_shown(group);
+            let n = shown.len();
+            (n > 0).then(|| {
+                titled(
+                    group.title(),
+                    list().children(shown.into_iter().enumerate().map(|(row, (ix, choice))| {
+                        option(choice.name.into(), choice.note.into(), None, c.privacy[ix], (row == 0, row + 1 == n), move || {
+                            choose(ui, |c| c.privacy[ix] = !c.privacy[ix])
+                        })
+                    })),
+                )
+            })
+        })),
         Step::Source => {
             let installed = |source: Source| source != Source::Fresh && s.icons.get(source as usize).is_some_and(Option::is_some);
             let mut order = Source::ALL;
@@ -611,7 +633,7 @@ fn body(ui: Ui, s: &Setup) -> View {
                 .enumerate()
                 .map(|(ix, (name, _, _))| tile(name, app_logo(ui, s, ix, 36.), c.apps.contains(&ix), move || choose(ui, |c| c.toggle_app(ix)))),
         ),
-        Step::Ready => list().children(c.summary(&s.flow.steps).into_iter().enumerate().map(|(ix, line)| {
+        Step::Ready => list().children(c.summary(&s.flow.steps, |p| p.offered(s.flow.client)).into_iter().enumerate().map(|(ix, line)| {
             let (what, value) = line.split_once(": ").unwrap_or((line.as_str(), ""));
             view()
                 .flex_row()
@@ -1253,6 +1275,16 @@ fn preview(ui: Ui, s: &Setup) -> View {
                 .p_3()
                 .gap_2()
                 .children(setup::habits(Client::Desktop).map(|(ix, habit)| check_row(habit.title, c.habits[ix]))),
+        ),
+        Step::Privacy => stage(
+            centre.child(
+                tarn_nsh_shared::controls::group()
+                    .w(px(380.))
+                    .p_3()
+                    .gap_2()
+                    .children(privacy::Group::ALL.into_iter().flat_map(privacy_shown).map(|(ix, choice)| check_row(choice.name, c.privacy[ix]))),
+            ),
+            460.,
         ),
         Step::Source => {
             let name = Source::heading(c.source);

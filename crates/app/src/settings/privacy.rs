@@ -268,11 +268,14 @@ impl SettingsWindow {
                     })),
                 ),
             );
+        let shield_sites = browser_core::onboarding::privacy::choice(browser_core::prefs::SHIELD_SITES)
+            .map(|c| group().child(self.pref_row(true, Pref::ShieldSites, c.name, c.note, on(Pref::ShieldSites), cx)));
 
         div()
             .child(section("Blocking"))
             .child(blocking)
             .child(note("Applies to every profile. Malware, phishing and adult lists stop whole sites with a warning page; ad, tracker and cookie-banner lists act inside pages."))
+            .when_some(shield_sites, |d, list| d.child(section("Shield card")).child(list))
             .child(section("Sites without ad, tracker and cookie-banner blocking"))
             .child(paused)
             .when(!cfg!(windows), |d| {

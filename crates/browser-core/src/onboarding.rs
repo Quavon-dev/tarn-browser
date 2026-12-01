@@ -4,6 +4,7 @@
 
 pub mod dive;
 pub mod intro;
+pub mod privacy;
 
 use shield::ShieldLevel;
 use store::{Id, Store, TabKind};
@@ -68,6 +69,7 @@ pub enum Step {
     Frame,
     Search,
     Shield,
+    Privacy,
     Apps,
     Ready,
 }
@@ -95,6 +97,7 @@ impl Step {
             Step::Frame => "How much frame?",
             Step::Search => "Search with",
             Step::Shield => "How strict?",
+            Step::Privacy => "What may Tarn do?",
             Step::Apps => "Keep your favourite apps handy",
             Step::Ready => "You're all set",
         }
@@ -116,6 +119,7 @@ impl Step {
             Step::Frame => "The room between the page and the window. Change it any time in Settings › Appearance.",
             Step::Search => "What the address field searches with. Tarn sends nothing until you search.",
             Step::Shield => "How much Tarn blocks. Each site can still have its own level.",
+            Step::Privacy => "Each switch starts as Tarn comes and stays a switch in Settings.",
             Step::Apps => "Pin the apps you use most. They stay asleep until you open them.",
             Step::Ready => "Tarn is set up the way you picked. Change any of it in Settings.",
         }
@@ -153,8 +157,8 @@ impl Pace {
 /// Address only with tabs in the sidebar, which is where it can move.
 pub fn steps(client: Client, pace: Pace, importable: bool, side_tabs: bool) -> Vec<Step> {
     use Step::*;
-    let quick = [Welcome, Source, Import, Search, Shield, Apps, Ready];
-    [Welcome, Source, Import, Tabs, Address, NewTab, CtrlTab, Archive, Habits, Colour, Design, Frame, Search, Shield, Apps, Ready]
+    let quick = [Welcome, Source, Import, Search, Shield, Privacy, Apps, Ready];
+    [Welcome, Source, Import, Tabs, Address, NewTab, CtrlTab, Archive, Habits, Colour, Design, Frame, Search, Shield, Privacy, Apps, Ready]
         .into_iter()
         .filter(|step| pace == Pace::Full || quick.contains(step))
         .filter(|step| applies(*step, client, importable, side_tabs))
@@ -423,6 +427,7 @@ pub struct Choices {
     /// Its place in `closed::ARCHIVE_AFTER`.
     pub archive: usize,
     pub habits: [bool; HABITS.len()],
+    pub privacy: [bool; privacy::CHOICES.len()],
     pub tint: Option<Tint>,
     pub glass: bool,
     pub ctrl_tab: CtrlTab,
@@ -453,6 +458,7 @@ impl Choices {
             start_page: crate::prefs::NEW_TAB_START_PAGE.on(t.store),
             archive: crate::closed::archive_after_index(t.store),
             habits: HABITS.each_ref().map(|h| h.switch.on(t.store)),
+            privacy: privacy::CHOICES.each_ref().map(|c| c.switch.on(t.store)),
             tint: theme_library::your_colours(t.store).filter(|_| theme_library::your_colours_active(t.store)),
             glass: theme_library::glass_on(t.store),
             ctrl_tab: ctrl_tab(t.keys, t.store),
@@ -543,6 +549,25 @@ impl Choices {
                 follow.theme = true;
             }
             Step::Search => t.store.set_setting(&engine_key(false, t.profile), ENGINES.get(self.engine).unwrap_or(&ENGINES[0]).name).map_err(err)?,
+            Step::Privacy => {
+                let mut written: Vec<(&privacy::Choice, bool)> = Vec::new();
+                for group in privacy::Group::ALL {
+                    for (ix, choice) in privacy::choices(client, group) {
+                        if choice.switch.on(t.store) == self.privacy[ix] {
+                            continue;
+                        }
+                        if !choice.set(t.store, self.privacy[ix]) {
+                            follow.privacy = written.iter().map(|(c, _)| c.switch).chain([choice.switch]).collect();
+                            for (earlier, on) in written {
+                                privacy::Choice::set(earlier, t.store, on);
+                            }
+                            return Err(format!("Couldn't save the {} setting", choice.switch.key));
+                        }
+                        written.push((choice, !self.privacy[ix]));
+                    }
+                }
+                follow.privacy = written.into_iter().map(|(c, _)| c.switch).collect();
+            }
             Step::Shield => follow.shield = t.store.profile(t.profile).map_or(true, |p| p.shield_level != self.shield).then_some(self.shield),
             Step::Apps => {
                 let pinned: Vec<String> = t.store.tabs(t.space).map_err(err)?.into_iter().filter(|tab| tab.kind == TabKind::Tile).map(|tab| tab.url).collect();
@@ -559,7 +584,7 @@ impl Choices {
     }
 
     /// One line per choice among `steps`, shown at the end.
-    pub fn summary(&self, steps: &[Step]) -> Vec<String> {
+    pub fn summary(&self, steps: &[Step], shown: impl Fn(&privacy::Choice) -> bool) -> Vec<String> {
         let has = |s: Step| steps.contains(&s);
         let mut lines = Vec::new();
         if has(Step::Tabs) {
@@ -589,6 +614,10 @@ impl Choices {
         }
         lines.push(format!("Search: {}", ENGINES.get(self.engine).unwrap_or(&ENGINES[0]).name));
         lines.push(format!("Shield: {}", shield_label(self.shield)));
+        let off: Vec<&str> = privacy::CHOICES.iter().zip(self.privacy).filter(|(c, on)| !on && shown(c)).map(|(c, _)| c.name).collect();
+        if has(Step::Privacy) && !off.is_empty() {
+            lines.push(format!("Switched off: {}", off.join(", ")));
+        }
         if !self.apps.is_empty() {
             lines.push(format!("Apps: {}", self.apps.iter().filter_map(|ix| APPS.get(*ix)).map(|a| a.0).collect::<Vec<_>>().join(", ")));
         }
@@ -617,6 +646,8 @@ pub struct Follow {
     pub keys: bool,
     /// Read the space's tabs again.
     pub space: bool,
+    /// The privacy switches setup changed, for the shell's own setters to apply what they drive.
+    pub privacy: Vec<crate::prefs::Switch>,
     /// Set the profile's level through the shell's own path, which asks before Lockdown.
     pub shield: Option<ShieldLevel>,
     /// Setup ended; the shell closes it.
@@ -631,6 +662,7 @@ impl Follow {
         self.theme |= other.theme;
         self.keys |= other.keys;
         self.space |= other.space;
+        self.privacy.extend(other.privacy);
         self.shield = other.shield.or(self.shield);
         self.finished |= other.finished;
         self.error = self.error.take().or(other.error);
@@ -640,7 +672,7 @@ impl Follow {
 /// Steps written when picked, so the window is the preview and Lockdown asks on its own step;
 /// the others wait for Continue.
 fn live(step: Step) -> bool {
-    !matches!(step, Step::Search | Step::Apps)
+    !matches!(step, Step::Search | Step::Privacy | Step::Apps)
 }
 
 /// A slider in setup: the colour being edited, its shade, the tint's intensity, the frame.
@@ -854,6 +886,14 @@ impl Flow {
         }
     }
 
+    /// Leaving the privacy step without Continue shows what the store holds, whatever a failed
+    /// write or its undo left there.
+    fn sync_privacy<K: Keystrokes>(&mut self, t: &Target<K>) {
+        if self.step() == Step::Privacy {
+            self.entered.privacy = privacy::CHOICES.each_ref().map(|c| c.switch.on(t.store));
+        }
+    }
+
     /// Continue: writes a waiting step, then moves on or ends setup after the last.
     pub fn next<K: Keystrokes>(&mut self, t: &Target<K>) -> Follow {
         let step = self.step();
@@ -871,6 +911,7 @@ impl Flow {
 
     /// Back: a waiting choice that was never written is dropped.
     pub fn back<K: Keystrokes>(&mut self, t: &Target<K>) {
+        self.sync_privacy(t);
         if !live(self.step()) {
             self.choices = self.entered.clone();
         }
@@ -882,6 +923,7 @@ impl Flow {
     pub fn skip<K: Keystrokes>(&mut self, t: &Target<K>) -> Follow {
         let step = self.step();
         let staged = self.choices.clone();
+        self.sync_privacy(t);
         if step == Step::Shield {
             // Skip never sets a level: another window may have changed it since, and a level is
             // only ever changed on purpose.
@@ -1052,7 +1094,7 @@ mod tests {
     #[test]
     fn each_client_gets_the_steps_it_can_use() {
         let desktop = steps(Client::Desktop, Pace::Full, true, true);
-        assert_eq!(desktop.len(), 16);
+        assert_eq!(desktop.len(), 17);
         assert!(!steps(Client::Desktop, Pace::Full, false, true).contains(&Step::Import));
         assert!(!steps(Client::Desktop, Pace::Full, true, false).contains(&Step::Address), "the address field moves only beside side tabs");
         let tablet = steps(Client::Tablet, Pace::Full, true, true);
@@ -1061,7 +1103,7 @@ mod tests {
         assert!(![Step::Import, Step::Tabs, Step::CtrlTab, Step::Frame].iter().any(|s| phone.contains(s)));
         assert_eq!((phone[0], phone[1], *phone.last().unwrap()), (Step::Welcome, Step::Source, Step::Ready));
         let quick = steps(Client::Desktop, Pace::Quick, true, true);
-        assert_eq!(quick, [Step::Welcome, Step::Source, Step::Import, Step::Search, Step::Shield, Step::Apps, Step::Ready]);
+        assert_eq!(quick, [Step::Welcome, Step::Source, Step::Import, Step::Search, Step::Shield, Step::Privacy, Step::Apps, Step::Ready]);
         assert_eq!((habits(Client::Tablet).count(), habits(Client::Phone).count()), (3, 1), "each client offers the habits it has");
     }
 
@@ -1189,6 +1231,28 @@ mod tests {
         f.choose(&t, |c| c.shield = ShieldLevel::Strict);
         store.set_profile_shield_level(t.profile, ShieldLevel::Standard).unwrap();
         assert_eq!(f.skip(&t).shield, None, "Skip keeps a level another window set since");
+        assert_eq!(f.step(), Step::Privacy);
+        let suggest = privacy::CHOICES.iter().position(|c| c.switch.key == crate::settings::SUGGESTIONS).unwrap();
+        f.choose(&t, |c| c.privacy[suggest] = false);
+        store.set_setting(crate::settings::SUGGESTIONS, "off").unwrap();
+        f.skip(&t);
+        assert!(!f.choices.privacy[suggest], "Skip shows what the store holds, even after a write the step could not undo");
+        f.back(&t);
+        assert_eq!(f.step(), Step::Privacy);
+        store.set_setting(crate::settings::SUGGESTIONS, "on").unwrap();
+        f.back(&t);
+        f.moved(f.at + 1);
+        assert!(f.choices.privacy[suggest], "Back shows the store too");
+        let dangerous = privacy::CHOICES.iter().position(|c| c.switch == privacy::BLOCK_DANGEROUS).unwrap();
+        f.choose(&t, |c| c.privacy[dangerous] = false);
+        assert!(privacy::BLOCK_DANGEROUS.on(&store), "nothing written before Continue");
+        assert_eq!(f.next(&t).privacy, [privacy::BLOCK_DANGEROUS], "the shell applies what changed through its own setters");
+        assert!(!privacy::BLOCK_DANGEROUS.on(&store));
+        assert!(f.choices.summary(&f.steps, |c| c.offered(f.client)).iter().any(|l| l == "Switched off: Block dangerous sites"));
+        assert!(
+            !f.choices.summary(&f.steps, |c| c.switch != privacy::BLOCK_DANGEROUS).iter().any(|l| l.starts_with("Switched off")),
+            "a switch the step did not show is not summed up"
+        );
         f.choose(&t, |c| c.toggle_app(1));
         assert!(f.next(&t).space);
         assert_eq!(store.tabs(t.space).unwrap().iter().filter(|tab| tab.kind == TabKind::Tile).count(), 1);
@@ -1223,10 +1287,15 @@ mod tests {
         begin(&store).unwrap();
         f.at = f.steps.len() - 1;
         assert_eq!(f.step(), Step::Ready);
-        assert!(f.choices.summary(&f.steps).iter().any(|l| l.starts_with(CTRL_TAB)));
+        assert!(f.choices.summary(&f.steps, |c| c.offered(f.client)).iter().any(|l| l.starts_with(CTRL_TAB)));
         assert!(f.next(&t).finished && !needed(&store));
         let phone = Flow::new(&t, Client::Phone, Vec::new(), false);
-        assert!(!f.choices.summary(&phone.steps).iter().any(|l| l.starts_with("Tabs") || l.starts_with("Frame") || l.starts_with(CTRL_TAB)));
+        assert!(
+            !f.choices
+                .summary(&phone.steps, |c| c.offered(phone.client))
+                .iter()
+                .any(|l| l.starts_with("Tabs") || l.starts_with("Frame") || l.starts_with(CTRL_TAB))
+        );
         assert_eq!(pin_label(5), "Pin 5 Tabs");
         assert!(shield_rows(ShieldLevel::Standard)[2..].iter().all(|(_, on)| !on));
         assert!(shield_rows(ShieldLevel::Lockdown).iter().all(|(_, on)| *on));

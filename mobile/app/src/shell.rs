@@ -77,6 +77,7 @@ pub struct ViewProps {
     pub theme_styles: Vec<(String, String)>,
     pub zaps: BTreeMap<String, Vec<String>>,
     pub sort_downloads: bool,
+    pub safe_browsing: bool,
     pub cert_exceptions: Vec<browser_core::cert_error::Exception>,
     pub load: Option<Load>,
     /// The selection menu's assistant commands; none where the assistant may not see the page.
@@ -93,6 +94,7 @@ pub struct ProfileProps {
     pub theme_styles: Vec<(String, String)>,
     pub zaps: BTreeMap<String, Vec<String>>,
     pub sort_downloads: bool,
+    pub safe_browsing: bool,
     pub cert_exceptions: Vec<browser_core::cert_error::Exception>,
     pub assistant: Option<Vec<String>>,
 }
@@ -343,6 +345,7 @@ impl<D: Platform> Shell<D> {
             theme_styles: self.theme_styles(private, profile_id),
             zaps,
             sort_downloads: self.setting_on(crate::scripts::SORT_DOWNLOADS),
+            safe_browsing: browser_core::onboarding::privacy::BLOCK_DANGEROUS.on(&self.core.disk),
             cert_exceptions: self.cert_exceptions(),
             assistant: self.model.assistant_commands(&self.core),
         })
@@ -371,6 +374,7 @@ impl<D: Platform> Shell<D> {
                 theme_styles: props.theme_styles.clone(),
                 zaps: props.zaps.clone(),
                 sort_downloads: props.sort_downloads,
+                safe_browsing: props.safe_browsing,
                 cert_exceptions: props.cert_exceptions.clone(),
                 load: self.loads.get(&key).cloned(),
                 assistant: self.model.assistant_menu_for(&self.core, props.assistant.as_ref(), &self.tab_url(key)),

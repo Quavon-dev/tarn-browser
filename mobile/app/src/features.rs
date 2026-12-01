@@ -565,6 +565,21 @@ impl<D: Platform> Shell<D> {
         switch.set(&self.core.disk, on);
     }
 
+    pub fn set_choice(&mut self, switch: browser_core::prefs::Switch, on: bool) {
+        if !self.core.set_switch(switch, on) {
+            let name = browser_core::onboarding::privacy::choice(switch).map_or(switch.key, |c| c.name);
+            self.notice = Some(format!("Tarn could not save {name}."));
+        }
+        if switch.key == browser_core::extensions::EVERY_SITE_SETTING {
+            let loaded: Vec<store::Id> = self.core.profiles.borrow().keys().filter(|(private, _)| !private).map(|(_, id)| *id).collect();
+            let now = std::time::Instant::now();
+            for profile in loaded {
+                self.extension_level_changed(profile);
+                self.push_rules(profile, now);
+            }
+        }
+    }
+
     /// The profile whose latest chats the sidebar lists: its AI is on and it is not private.
     pub fn chat_profile(&self) -> Option<store::Id> {
         browser_core::sidebar::chat_profile(&self.model, &self.core)

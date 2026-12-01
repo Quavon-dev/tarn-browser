@@ -48,10 +48,11 @@ pub enum Pref {
     AutoPictureInPicture,
     ChromiumNetworkTime,
     ChromiumAiModeCheck,
+    ShieldSites,
 }
 
 impl Pref {
-    pub const ALL: [Pref; 40] = [
+    pub const ALL: [Pref; 41] = [
         Pref::CompactToolbar,
         Pref::SidebarToolbar,
         Pref::SidebarChats,
@@ -92,6 +93,7 @@ impl Pref {
         Pref::AutoPictureInPicture,
         Pref::ChromiumNetworkTime,
         Pref::ChromiumAiModeCheck,
+        Pref::ShieldSites,
     ];
 
     pub(crate) fn key(self) -> &'static str {
@@ -120,7 +122,7 @@ impl Pref {
             Pref::BlockAdult => "block_adult",
             Pref::BlockPopups => "block_popups",
             Pref::YouTubeAds => shield::groups::YOUTUBE_SETTING,
-            Pref::UpdateChecks => "update_checks",
+            Pref::UpdateChecks => browser_core::onboarding::privacy::UPDATE_CHECKS.key,
             Pref::NightlyUpdates => "nightly_updates",
             Pref::ExtensionsEverySite => "extensions_every_site",
             Pref::ExtensionsBitwarden => "extensions_bitwarden",
@@ -136,6 +138,7 @@ impl Pref {
             Pref::AutoPictureInPicture => browser_core::prefs::AUTO_PICTURE_IN_PICTURE.key,
             Pref::ChromiumNetworkTime => browser_core::prefs::CHROMIUM_NETWORK_TIME.key,
             Pref::ChromiumAiModeCheck => browser_core::prefs::CHROMIUM_AI_MODE_CHECK.key,
+            Pref::ShieldSites => browser_core::prefs::SHIELD_SITES.key,
         }
     }
 
@@ -164,6 +167,7 @@ impl Pref {
                 | Pref::Passkeys
                 | Pref::FeatureHints
                 | Pref::AutoPictureInPicture
+                | Pref::ShieldSites
         )
     }
 
@@ -298,7 +302,14 @@ impl Browser {
     }
 
     pub fn set_pref(&mut self, pref: Pref, on: bool, cx: &mut Context<Self>) {
-        if self.core.disk.set_setting(pref.key(), if on { "on" } else { "off" }).is_ok() {
+        let saved = match pref {
+            Pref::ShieldSites => {
+                crate::shield_card::touch();
+                self.core.set_shield_sites(on)
+            }
+            _ => self.core.disk.set_setting(pref.key(), if on { "on" } else { "off" }).is_ok(),
+        };
+        if saved {
             self.core.prefs.set(self.core.prefs.get().with(pref, on));
             if pref == Pref::Gestures {
                 #[cfg(windows)]
@@ -580,6 +591,7 @@ mod tests {
             (Pref::PagePreviews, prefs::PAGE_PREVIEWS),
             (Pref::ChromiumNetworkTime, prefs::CHROMIUM_NETWORK_TIME),
             (Pref::ChromiumAiModeCheck, prefs::CHROMIUM_AI_MODE_CHECK),
+            (Pref::ShieldSites, prefs::SHIELD_SITES),
         ] {
             assert_eq!((pref.key(), pref.default()), (switch.key, switch.default), "{pref:?}");
         }
