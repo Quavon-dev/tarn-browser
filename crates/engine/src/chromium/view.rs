@@ -2722,13 +2722,14 @@ impl WebView {
             emit(&self.0.tab, Event::Failed { url: Some(url.clone()), code: 0, message: "Chromium could not start.".into() });
             return;
         }
-        let held = self.0.extension_rules.waiting() && self.0.tab.tarn.borrow().page.is_none();
-        let Some(frame) = self.browser().and_then(|b| b.main_frame()).filter(|_| !self.0.gated.get() && !held) else {
+        let matcher = crate::load_gate::filter_matcher();
+        let held = [&self.0.extension_rules, &matcher].into_iter().find(|gate| gate.waiting()).filter(|_| self.0.tab.tarn.borrow().page.is_none());
+        let Some(frame) = self.browser().and_then(|b| b.main_frame()).filter(|_| !self.0.gated.get() && held.is_none()) else {
             *self.0.first_load.borrow_mut() = Some(url.clone());
             self.0.first_link.set(link);
-            if held {
+            if let Some(gate) = held {
                 let weak = Rc::downgrade(&self.0);
-                self.0.extension_rules.then(move |_| {
+                gate.then(move |_| {
                     let Some(inner) = weak.upgrade() else { return };
                     let (url, link) = (inner.first_load.borrow_mut().take(), inner.first_link.get());
                     if let Some(url) = url {

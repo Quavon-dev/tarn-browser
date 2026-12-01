@@ -222,6 +222,10 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- On macOS and Windows pages loaded while Tarn starts, such as restored tabs, wait for the filter
+  lists, so they no longer load with ads and trackers unblocked; Linux already waited. A page
+  opened at start appears about 90 ms later, and after an update that has to prepare the lists
+  again, up to about 20 seconds later, once.
 - On macOS, typing after Command-T or Command-L while a Chromium tab is in front goes into the
   command bar instead of the page, and back to the page once the command bar closes.
 - On macOS, opening a link from another app no longer stalls Tarn for up to a second while its

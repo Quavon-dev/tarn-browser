@@ -365,7 +365,7 @@ impl WebView {
 
     /// Runs `load` once the profile's built-in rule list for this view's level is attached; that
     /// list carries the private-network and HTTPS rules, so if it failed nothing is loaded. It also
-    /// waits while the profile holds loads for its extensions' rules.
+    /// waits while the profile holds loads for its extensions' rules, and while the filter lists attach.
     fn when_protected(&self, url: Option<Url>, load: impl FnOnce(&WKWebView, &Delegate) + 'static) {
         let ticket = self.queued.latest.get() + 1;
         self.queued.latest.set(ticket);
@@ -373,19 +373,22 @@ impl WebView {
         let extension_rules = self.extension_rules.clone();
         self.builtin.then(move |result| {
             let result = result.map_err(str::to_owned);
+            let lists = crate::load_gate::filter_lists();
             extension_rules.then(move |_| {
-                let (Some(view), Some(delegate), Some(queued)) = (view.load(), delegate.load(), queued.upgrade()) else { return };
-                if queued.latest.get() != ticket {
-                    return;
-                }
-                match result {
-                    Ok(()) => {
-                        queued.restore.take();
-                        load(&view, &delegate);
+                lists.then(move |_| {
+                    let (Some(view), Some(delegate), Some(queued)) = (view.load(), delegate.load(), queued.upgrade()) else { return };
+                    if queued.latest.get() != ticket {
+                        return;
                     }
-                    Err(error) => delegate
-                        .refuse(url, format!("Tarn could not prepare its protections ({error}), so the page was not opened. Restart Tarn to try again.")),
-                }
+                    match result {
+                        Ok(()) => {
+                            queued.restore.take();
+                            load(&view, &delegate);
+                        }
+                        Err(error) => delegate
+                            .refuse(url, format!("Tarn could not prepare its protections ({error}), so the page was not opened. Restart Tarn to try again.")),
+                    }
+                })
             });
         });
     }
@@ -1071,8 +1074,11 @@ fn prewarming_pool() -> Option<Retained<objc2::runtime::AnyObject>> {
         let settings: Retained<objc2::runtime::AnyObject> = msg_send![settings, new];
         let () = msg_send![&*settings, setPrewarmsProcessesAutomatically: true];
         let allocated: *mut objc2::runtime::AnyObject = msg_send![pool, alloc];
-        let pool: *mut objc2::runtime::AnyObject = msg_send![allocated, _initWithConfiguration: &*settings];
-        Retained::from_raw(pool)
+        let pool: Retained<objc2::runtime::AnyObject> = Retained::from_raw(msg_send![allocated, _initWithConfiguration: &*settings])?;
+        if pool.class().instance_method(sel!(_warmInitialProcess)).is_some() {
+            let () = msg_send![&*pool, _warmInitialProcess];
+        }
+        Some(pool)
     }
 }
 

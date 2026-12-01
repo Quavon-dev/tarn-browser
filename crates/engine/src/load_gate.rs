@@ -65,6 +65,39 @@ impl LoadGate {
     }
 }
 
+thread_local! {
+    static FILTER_LISTS: LoadGate = LoadGate::ready();
+    static FILTER_MATCHER: LoadGate = LoadGate::ready();
+}
+
+/// What WebKit views also wait for: the filter lists while they attach at start.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn filter_lists() -> LoadGate {
+    FILTER_LISTS.with(LoadGate::clone)
+}
+
+/// What Chromium views also wait for: the matcher built from the same lists.
+#[cfg(any(windows, feature = "chromium"))]
+pub(crate) fn filter_matcher() -> LoadGate {
+    FILTER_MATCHER.with(LoadGate::clone)
+}
+
+/// Holds the loads of every web view until `release_filter_lists` (WebKit) and
+/// `release_filter_matcher` (Chromium), so the first pages of a start are not loaded without the
+/// filter lists the user has.
+pub fn hold_for_filter_lists() {
+    FILTER_LISTS.with(LoadGate::hold);
+    FILTER_MATCHER.with(LoadGate::hold);
+}
+
+pub fn release_filter_lists() {
+    FILTER_LISTS.with(|gate| gate.settle(Ok(())));
+}
+
+pub fn release_filter_matcher() {
+    FILTER_MATCHER.with(|gate| gate.settle(Ok(())));
+}
+
 #[cfg(test)]
 mod tests {
     use super::LoadGate;
@@ -88,6 +121,20 @@ mod tests {
         record(&failed, "after");
         let err = Err("bad".to_owned());
         assert_eq!(*seen.borrow(), [("early", Ok(())), ("late", Ok(())), ("held", err.clone()), ("after", err)]);
+    }
+
+    #[test]
+    fn loads_wait_while_the_filter_lists_are_held() {
+        let seen = std::rc::Rc::new(std::cell::Cell::new(0));
+        let count = seen.clone();
+        super::filter_lists().then(move |_| count.set(count.get() + 1));
+        assert_eq!(seen.get(), 1, "open until held");
+        super::hold_for_filter_lists();
+        let count = seen.clone();
+        super::filter_lists().then(move |_| count.set(count.get() + 1));
+        assert_eq!(seen.get(), 1);
+        super::release_filter_lists();
+        assert_eq!(seen.get(), 2);
     }
 
     #[test]
