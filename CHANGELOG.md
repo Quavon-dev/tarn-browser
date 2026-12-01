@@ -8,6 +8,13 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- A tab that left the site it opened on shows − in place of its close button, which takes it back
+  to that page; back on that site, × closes it as before. The sidebar, the tab strip, Return to
+  Original Page in the command bar and Return to <site> in the tab's menu all do this, and on iOS
+  and Android the tab menu now also returns a pinned tab to its pinned URL. On every client.
+- Settings › Appearance › Group pull requests, off by default: a tab opened on a pull or merge
+  request (GitHub, GitLab, Bitbucket, Gitea or Forgejo, on any host) joins a Pull Requests group,
+  shown under the pinned tabs and above Tidy; moved out of it, it stays out. On every client.
 - iOS and Android block ads, trackers, cookie banners and known malware and pop-up ad sites with
   the same signed filter lists as the desktop clients. Tarn downloads them from GitHub once a day
   while it is open, checks their signature and age on the device, and keeps the last good lists if

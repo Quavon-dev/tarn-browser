@@ -428,6 +428,10 @@ WebKit tabs and Windows).
 - A pinned tab or tile remembers the page it was pinned on; once it shows another page its row gets
   a ↩ button (Return to &lt;host&gt; in the tab's menu and the Tabs menu, next to Set Pinned URL to
   Current Page).
+- A tab that leaves the site it opened on shows − in place of × (Return to Original Page in the
+  command bar); − takes it back there, and × closes it once it is back.
+- Settings › Appearance › Group pull requests (off by default) gathers tabs opened on a pull or
+  merge request in a Pull Requests group under the pinned tabs, above Tidy.
 - Rename… (or a double-click on the row) gives a tab its own title until Reset Title.
 - Resting the pointer on a tab row shows its full title, address and state.
 - Right-click a space (its name or icon) and choose Edit Space… to change its name, colour and icon.

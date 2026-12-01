@@ -22,7 +22,8 @@ use url::Url;
 use super::super::{Screen, Ui, bars};
 use crate::theme::{TEXT_TITLE, TOOLBAR_HEIGHT, Theme, themed};
 
-const OFFERED: [Command; 32] = [
+const OFFERED: [Command; 33] = [
+    Command::ReturnToPinned,
     Command::OpenFile,
     Command::ReopenClosedTab,
     Command::TogglePin,
@@ -285,6 +286,7 @@ fn state(ui: Ui) -> State {
         duplicates: !s.duplicate_tabs().is_empty(),
         private: s.model.private(),
         assistant: s.model.assistant_offered(&s.core, Some(&s.active_url()).filter(|u| !u.is_empty()).map(String::as_str)),
+        drifted: s.model.active.and_then(|k| s.return_url(k)).is_some(),
         ..State::default()
     })
 }
@@ -508,6 +510,7 @@ fn run(ui: Ui, command: Command) {
             s.splits.close(k);
         }),
         Command::TogglePin => on_active(ui, |s, k| s.toggle_pin(k)),
+        Command::ReturnToPinned => ui.act(|s| s.model.active.map(|k| s.return_to_origin(k)).unwrap_or_default()),
         Command::TabsOnTop => ui.act(|s| {
             s.toggle_tabs_on_top();
             Vec::new()

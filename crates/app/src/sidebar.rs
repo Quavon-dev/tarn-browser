@@ -624,6 +624,7 @@ fn list(b: &Browser, cx: &mut Context<Browser>) -> Stateful<Div> {
         .child(tiles(b, cx))
         .when(b.pref(Pref::SidebarChats), |d| d.children(chats(b, cx)))
         .child(pinned(b, cx))
+        .children(b.model.top_group().and_then(|id| b.model.groups.iter().enumerate().find(|(_, g)| g.id == id)).map(|(ix, g)| group_card(b, ix, g, cx)))
         .when(!browser_core::sidebar::space_empty(&b.model), |d| d.child(tidy(b, cx)))
         .child(ephemeral(b, &scroll, cx))
 }
@@ -904,7 +905,7 @@ fn tab_row(b: &Browser, t: &Tab, indent: f32, cx: &mut Context<Browser>) -> AnyE
     let loading = b.loading(key);
     let asleep = b.sleeping(key);
     let dim = b.pref(Pref::DimSleeping);
-    let drift = b.pinned_drift(key).and_then(|u| u.host_str().map(str::to_owned));
+    let drift = b.return_url(key).and_then(|u| u.host_str().map(str::to_owned));
     let drifted = drift.is_some();
     let renaming = b.rename_input(RenameTarget::Tab(t.id)).is_some();
     let entering = b.motion.entering.iter().any(|(id, _)| *id == t.id);
@@ -1021,7 +1022,7 @@ fn tab_row(b: &Browser, t: &Tab, indent: f32, cx: &mut Context<Browser>) -> AnyE
                     .tooltip(tooltip("Awake in the background and using memory. Sleep Tab frees it.", None)),
             )
         })
-        .when_some(drift.filter(|_| !renaming), |d, host| {
+        .when_some(drift.clone().filter(|_| !renaming && !closable), |d, host| {
             d.child(icon_button(("return", t.id as u64), Icon::Undo, true).tooltip(tooltip(format!("Return to {}", bounded_title(&host)), None)).on_click(
                 cx.listener(move |b, _, window, cx| {
                     cx.stop_propagation();
@@ -1033,7 +1034,7 @@ fn tab_row(b: &Browser, t: &Tab, indent: f32, cx: &mut Context<Browser>) -> AnyE
             state_glyph(
                 t,
                 asleep && dim,
-                active && closable || drifted || renaming || closable && b.motion.grown(key) > 0.,
+                active && closable || drifted && !closable || renaming || closable && b.motion.grown(key) > 0.,
                 if asleep { None } else { b.sound(key) },
                 !b.pref(Pref::SidebarCards),
             )
@@ -1049,13 +1050,23 @@ fn tab_row(b: &Browser, t: &Tab, indent: f32, cx: &mut Context<Browser>) -> AnyE
             // The row's gap goes with the button, so a hidden button leaves the title the whole row.
             let shown = |el: Stateful<Div>, p: f32| el.w(px(CLOSE_WIDTH * p)).ml(px(-CLOSE_GAP * (1. - p))).opacity(p);
             // The row itself is the keyboard stop; ⌘W closes it from there.
-            let button = shown(icon_button(("close", t.id as u64), Icon::Close, true).overflow_hidden(), if hovered.is_some() || active { 1. } else { 0. })
-                .tab_stop(false)
-                .tooltip(crate::shortcuts::tip("Close Tab", &crate::CloseTab))
-                .on_click(cx.listener(move |b, _, window, cx| {
-                    cx.stop_propagation();
+            let button = shown(
+                icon_button(("close", t.id as u64), if drifted { Icon::Minus } else { Icon::Close }, true).overflow_hidden(),
+                if hovered.is_some() || active { 1. } else { 0. },
+            )
+            .tab_stop(false)
+            .map(|d| match &drift {
+                Some(host) => d.tooltip(tooltip(format!("Return to {}", bounded_title(host)), None)),
+                None => d.tooltip(crate::shortcuts::tip("Close Tab", &crate::CloseTab)),
+            })
+            .on_click(cx.listener(move |b, _, window, cx| {
+                cx.stop_propagation();
+                if drifted {
+                    b.return_to_pinned(key, window, cx);
+                } else {
                     b.close_tab(key, window, cx);
-                }));
+                }
+            }));
             let reduce = b.pref(Pref::ReduceMotion);
             d.child(match (hovered, leaving) {
                 _ if active => button.into_any_element(),
@@ -1409,7 +1420,9 @@ fn ephemeral(b: &Browser, scroll: &ScrollHandle, cx: &mut Context<Browser>) -> i
             d.child(div().pl(px(36.)).pr_2().text_size(px(TEXT_SMALL)).text_color(Theme::faint()).child(browser_core::sidebar::EMPTY_SPACE_HINT))
         })
         .children(rows(b, None, |_| true, Some(&near), cx))
-        .children(b.model.groups.iter().enumerate().map(|(ix, g)| group_card(b, ix, g, cx)).collect::<Vec<_>>())
+        .children(
+            b.model.groups.iter().enumerate().filter(|(_, g)| Some(g.id) != b.model.top_group()).map(|(ix, g)| group_card(b, ix, g, cx)).collect::<Vec<_>>(),
+        )
         .child({
             let (this, scroll) = (cx.entity().downgrade(), scroll.clone());
             canvas(

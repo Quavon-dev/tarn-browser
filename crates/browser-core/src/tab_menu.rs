@@ -94,7 +94,7 @@ pub fn items(tab: &Tab, offered: impl Fn(Command) -> bool) -> Vec<Item> {
     let drift = tab.drift.as_ref().map(|host| {
         [
             command(Command::ReturnToPinned, &format!("Return to {host}"), true, None),
-            command(Command::SetPinnedUrl, "Set Pinned URL to Current Page", true, None),
+            (tab.kind != TabKind::Ephemeral).then(|| command(Command::SetPinnedUrl, "Set Pinned URL to Current Page", true, None)).flatten(),
         ]
     });
     let spaces = (!tab.spaces.is_empty())
@@ -285,6 +285,8 @@ mod tests {
         assert!(pinned.windows(2).any(|w| w == ["# Move to Space", "  Work"]));
         assert!(pinned.contains(&"Unpin Tab".to_owned()));
         assert!(!pinned.iter().any(|l| l.contains("Close") && !l.contains("Split") || l.contains("Group")));
+        let loose = labels(&items(&Tab { drift: Some("docs.example".into()), ..tab(TabKind::Ephemeral) }, all));
+        assert!(loose.contains(&"Return to docs.example".to_owned()) && !loose.iter().any(|l| l.contains("Pinned URL")));
         let tile = labels(&items(&tab(TabKind::Tile), all));
         assert!(tile.contains(&"(Pin Tab)".to_owned()) && tile.contains(&"(Rename)".to_owned()) && tile.contains(&"Remove from Tiles".to_owned()));
     }

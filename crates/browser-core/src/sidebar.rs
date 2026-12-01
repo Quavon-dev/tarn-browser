@@ -28,6 +28,7 @@ pub struct Row {
 pub struct Sidebar {
     pub tiles: Vec<TabKey>,
     pub pinned: Vec<Vec<Row>>,
+    pub top: Option<(Id, Vec<Row>)>,
     pub groups: Vec<(Id, Vec<Row>)>,
     pub loose: Vec<Row>,
 }
@@ -86,7 +87,7 @@ fn rows(model: &Model, splits: &Splits<TabKey>, open_all: bool) -> Sidebar {
         folder_rows(model, splits, folder, 0, open_all, &mut block);
         pinned.push(block);
     }
-    let groups = model
+    let mut groups: Vec<(Id, Vec<Row>)> = model
         .groups
         .iter()
         .map(|g| {
@@ -95,8 +96,9 @@ fn rows(model: &Model, splits: &Splits<TabKey>, open_all: bool) -> Sidebar {
             (g.id, tab_rows(model, splits, &tabs, 0))
         })
         .collect();
+    let top = groups.iter().position(|(id, _)| Some(*id) == model.top_group()).map(|ix| groups.remove(ix));
     let loose = tab_rows(model, splits, &sorted(model, |t| t.kind == TabKind::Ephemeral && t.group_id.is_none()), 0);
-    Sidebar { tiles, pinned, groups, loose }
+    Sidebar { tiles, pinned, top, groups, loose }
 }
 
 /// The tab strip of a window with tabs on top (`layout::TabPlacement::Top`): the pinned tabs as
@@ -119,7 +121,7 @@ pub fn strip(model: &Model) -> Strip {
             .collect()
     };
     let pinned = bar.tiles.iter().copied().chain(bar.pinned.iter().flat_map(|block| keys(block))).collect();
-    let tabs = bar.groups.iter().flat_map(|(_, rows)| keys(rows)).chain(keys(&bar.loose)).collect();
+    let tabs = bar.top.iter().chain(&bar.groups).flat_map(|(_, rows)| keys(rows)).chain(keys(&bar.loose)).collect();
     Strip { pinned, tabs }
 }
 
@@ -292,7 +294,7 @@ fn place<D: WebsiteData>(model: &mut Model, core: &Core<D>, dragged: TabKey, at:
 }
 
 pub fn slides_under(sidebar: &Sidebar, closed: TabKey) -> Option<TabKey> {
-    let lists = sidebar.groups.iter().map(|(_, rows)| rows).chain([&sidebar.loose]);
+    let lists = sidebar.top.iter().chain(&sidebar.groups).map(|(_, rows)| rows).chain([&sidebar.loose]);
     lists.into_iter().find_map(|rows| {
         let at = rows.iter().position(|r| r.kind == RowKind::Tab(closed))?;
         match rows.get(at + 1).map(|r| &r.kind) {

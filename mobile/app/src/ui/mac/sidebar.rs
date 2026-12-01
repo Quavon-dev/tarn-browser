@@ -193,7 +193,7 @@ fn tab_items(bar: Bar, key: TabKey) -> Vec<AnyElement> {
             split_view: ui.wide(),
             burner: s.model.burner_shown(),
             custom_title: !t.custom_title.is_empty(),
-            drift: None,
+            drift: s.return_url(key).and_then(|u| u.host_str().map(browser_core::text::bounded_title)),
             grouped: t.group_id.is_some(),
             muted: None,
             sleepable: false,
@@ -211,10 +211,7 @@ fn tab_items(bar: Bar, key: TabKey) -> Vec<AnyElement> {
 
 fn offered(command: tab_menu::Command) -> bool {
     use tab_menu::Command as C;
-    !matches!(
-        command,
-        C::SwitchEngine | C::Bookmark | C::RotateSplit | C::CloseSplit | C::ReturnToPinned | C::SetPinnedUrl | C::ToggleMute | C::Sleep | C::SleepOthers
-    )
+    !matches!(command, C::SwitchEngine | C::Bookmark | C::RotateSplit | C::CloseSplit | C::ToggleMute | C::Sleep | C::SleepOthers)
 }
 
 fn tab_entries(bar: Bar, key: TabKey, items: Vec<tab_menu::Item>) -> Vec<AnyElement> {
@@ -272,7 +269,9 @@ fn run_tab(bar: Bar, ui: Ui, key: TabKey, command: tab_menu::Command) {
         C::Close => act(ui, |s| s.close_or_unload(key)),
         C::CloseOthers => act(ui, |s| s.close_many(&bar::other_unpinned(&s.model, key))),
         C::CloseBelow => act(ui, |s| s.close_many(&bar::tabs_below(&s.model, key))),
-        C::SwitchEngine | C::Bookmark | C::RotateSplit | C::CloseSplit | C::ReturnToPinned | C::SetPinnedUrl | C::ToggleMute | C::Sleep | C::SleepOthers => {}
+        C::ReturnToPinned => ui.act(|s| s.return_to_origin(key)),
+        C::SetPinnedUrl => act(ui, |s| s.set_pinned_url(key)),
+        C::SwitchEngine | C::Bookmark | C::RotateSplit | C::CloseSplit | C::ToggleMute | C::Sleep | C::SleepOthers => {}
     }
 }
 
@@ -550,14 +549,17 @@ fn tab_row(bar: Bar, key: TabKey, depth: usize) -> View {
         .w(move || px(CLOSE_WIDTH * f32::from(u8::from(shown()))))
         .ml(move || px(-CLOSE_GAP * f32::from(u8::from(!shown()))))
         .opacity(move || f32::from(u8::from(shown())))
-        .child(glyph_button(glyphs::CLOSE, "Close Tab", Placement::Top, move || {
-            bar.slid.set(if hovered.get_untracked() || bar.slid.get_untracked() == Some(key) {
-                bar.layout.with_untracked(|l| bar::slides_under(l, key))
-            } else {
-                None
-            });
-            tarn_nsh_shared::motion::animate_next(tarn_nsh_shared::motion::POP);
-            act(ui, |s| s.close_or_unload(key))
+        .child(dynamic(move || match ui.read(|s| s.return_url(key)).and_then(|u| u.host_str().map(browser_core::text::bounded_title)) {
+            Some(host) => glyph_button(glyphs::MINUS, &format!("Return to {host}"), Placement::Top, move || ui.act(|s| s.return_to_origin(key))),
+            None => glyph_button(glyphs::CLOSE, "Close Tab", Placement::Top, move || {
+                bar.slid.set(if hovered.get_untracked() || bar.slid.get_untracked() == Some(key) {
+                    bar.layout.with_untracked(|l| bar::slides_under(l, key))
+                } else {
+                    None
+                });
+                tarn_nsh_shared::motion::animate_next(tarn_nsh_shared::motion::POP);
+                act(ui, |s| s.close_or_unload(key))
+            }),
         }));
     let sweep = if ui.arrived.take(key.id) { spring_in(MotionChannel::TranslateX, -SWEEP) } else { motion() };
     let row = pressable_view()
@@ -1080,7 +1082,7 @@ fn group_card(bar: Bar, id: Id) -> View {
             }
             glyph_button(glyphs::CLOSE, "Close Group and Its Tabs", Placement::Top, move || close_group(ui, id)).into_element()
         }));
-    let tabs = move || bar.layout.with(|l| l.groups.iter().find(|(g, _)| *g == id).map(|(_, rows)| rows.clone()).unwrap_or_default());
+    let tabs = move || bar.layout.with(|l| l.top.iter().chain(&l.groups).find(|(g, _)| *g == id).map(|(_, rows)| rows.clone()).unwrap_or_default());
     let card = view()
         .flex_col()
         .gap(move || px(Theme::row_gap()))
@@ -1106,8 +1108,11 @@ fn group_card(bar: Bar, id: Id) -> View {
 fn ephemeral(bar: Bar) -> View {
     let ui = bar.ui;
     let area = view().flex_col().gap(move || px(Theme::row_gap())).min_h(px(120.)).pb(move || px(Theme::tab_row() * 2.)).child(new_tab_row(bar));
-    let groups =
-        each(move || ui.read(|s| s.model.groups.iter().map(|g| g.id).collect::<Vec<_>>()), |id: &Id| *id, move |id, _| group_card(bar, id.get_untracked()));
+    let groups = each(
+        move || ui.read(|s| s.model.groups.iter().map(|g| g.id).filter(|id| Some(*id) != s.model.top_group()).collect::<Vec<_>>()),
+        |id: &Id| *id,
+        move |id, _| group_card(bar, id.get_untracked()),
+    );
     let loose = each(
         move || {
             let rows = bar.layout.with(|l| l.loose.clone());
@@ -1368,6 +1373,7 @@ pub(super) fn sidebar(ui: Ui) -> impl IntoElement {
                 .child(when(move || ui.read(|s| s.model.tabs.iter().any(|t| t.kind == TabKind::Tile)), move || tiles(bar).pb_1()))
                 .child(look.chats.then(|| chats(bar)))
                 .child(pinned(bar))
+                .child(dynamic(move || ui.read(|s| s.model.top_group()).map(|id| group_card(bar, id))))
                 .child(when(move || !ui.read(|s| bar::space_empty(&s.model)), move || tidy(bar)))
                 .child(ephemeral(bar)),
         )
@@ -1495,9 +1501,12 @@ fn strip_chip(ui: Ui, (key, pinned): (TabKey, bool)) -> AnyElement {
                 .flex_1()
                 .truncate(),
         )
-        .child(glyph_button(glyphs::CLOSE, "Close Tab", Placement::Bottom, move || {
-            tarn_nsh_shared::motion::animate_next(tarn_nsh_shared::motion::POP);
-            act(ui, |s| s.close_or_unload(key))
+        .child(dynamic(move || match ui.read(|s| s.return_url(key)).and_then(|u| u.host_str().map(browser_core::text::bounded_title)) {
+            Some(host) => glyph_button(glyphs::MINUS, &format!("Return to {host}"), Placement::Bottom, move || ui.act(|s| s.return_to_origin(key))),
+            None => glyph_button(glyphs::CLOSE, "Close Tab", Placement::Bottom, move || {
+                tarn_nsh_shared::motion::animate_next(tarn_nsh_shared::motion::POP);
+                act(ui, |s| s.close_or_unload(key))
+            }),
         }))
         .into_element()
 }

@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 #[cfg(unix)]
 use std::fs::{self, Permissions};
 use std::fs::{DirBuilder, OpenOptions};
@@ -246,6 +246,7 @@ const MIGRATIONS: &[&str] = &[
      );",
     "ALTER TABLE spaces ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;",
     "ALTER TABLE extensions ADD COLUMN tarn_runtime INTEGER NOT NULL DEFAULT 0;",
+    "ALTER TABLE tabs ADD COLUMN origin_url TEXT;",
 ];
 /// Tables that belong to no profile: never exported, reset or synced with one.
 #[cfg(test)]
@@ -828,6 +829,16 @@ impl Store {
     pub fn set_tab_title(&self, id: Id, title: &str) -> Result<()> {
         self.conn.execute("UPDATE tabs SET title = ?2 WHERE id = ?1", params![id, title])?;
         Ok(())
+    }
+
+    pub fn set_tab_origin(&self, id: Id, url: &str) -> Result<bool> {
+        Ok(self.conn.execute("UPDATE tabs SET origin_url = ?2 WHERE id = ?1 AND origin_url IS NULL", params![id, url])? == 1)
+    }
+
+    pub fn tab_origins(&self, space_id: Id) -> Result<HashMap<Id, String>> {
+        let mut stmt = self.conn.prepare_cached("SELECT id, origin_url FROM tabs WHERE space_id = ?1 AND origin_url IS NOT NULL")?;
+        let rows = stmt.query_map([space_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// Only pinned tabs and tiles keep a pinned URL.

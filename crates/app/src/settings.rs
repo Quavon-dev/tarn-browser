@@ -1120,6 +1120,14 @@ impl SettingsWindow {
                     ))
                     .child(self.pref_row(
                         false,
+                        Pref::PullRequestGroup,
+                        "Group pull requests",
+                        "Tabs you open on a pull or merge request from now on gather in a Pull Requests group under the pinned tabs.",
+                        s.prefs.get(Pref::PullRequestGroup),
+                        cx,
+                    ))
+                    .child(self.pref_row(
+                        false,
                         Pref::DimSleeping,
                         "Dim sleeping tabs",
                         "Grey out the icons of tabs that sleep to save memory, with a moon beside them.",

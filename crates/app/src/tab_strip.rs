@@ -107,18 +107,27 @@ fn chip(b: &Browser, key: TabKey, pinned: bool, cx: &mut Context<Browser>) -> Op
                     .when(active, |d| d.font_weight(FontWeight::MEDIUM))
                     .one_line(SharedString::from(bounded_title(&title))),
             )
-            .child(
-                icon_button(("strip-close", key.id as u64), Icon::Close, true)
+            .child({
+                let drift = b.return_url(key).and_then(|u| u.host_str().map(str::to_owned));
+                let drifted = drift.is_some();
+                icon_button(("strip-close", key.id as u64), if drifted { Icon::Minus } else { Icon::Close }, true)
                     .tab_stop(false)
                     .overflow_hidden()
                     // Hidden, the button and its gap give the title the whole tab.
                     .when(!active && !hovered, |d| d.w(px(0.)).ml(px(-GAP)).opacity(0.))
-                    .tooltip(crate::shortcuts::tip("Close Tab", &crate::CloseTab))
+                    .map(|d| match drift {
+                        Some(host) => d.tooltip(tooltip(format!("Return to {}", bounded_title(&host)), None)),
+                        None => d.tooltip(crate::shortcuts::tip("Close Tab", &crate::CloseTab)),
+                    })
                     .on_click(cx.listener(move |b, _, window, cx| {
                         cx.stop_propagation();
-                        b.close_tab(key, window, cx);
-                    })),
-            )
+                        if drifted {
+                            b.return_to_pinned(key, window, cx);
+                        } else {
+                            b.close_tab(key, window, cx);
+                        }
+                    }))
+            })
             .on_mouse_down(
                 MouseButton::Middle,
                 cx.listener(move |b, _, window, cx| {

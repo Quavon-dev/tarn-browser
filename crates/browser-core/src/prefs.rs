@@ -44,6 +44,7 @@ pub const SIDEBAR_CARDS: Switch = Switch { key: "sidebar_cards", default: true }
 pub const DIM_SLEEPING: Switch = Switch { key: "sidebar_dim_sleeping", default: false };
 /// A dot on a tab that retitled itself in the background.
 pub const UNREAD_DOTS: Switch = Switch { key: "sidebar_unread_dots", default: true };
+pub const PULL_REQUEST_GROUP: Switch = Switch { key: "sidebar_pull_request_group", default: false };
 
 pub const SHIELD_SITES: Switch = Switch { key: store::SHIELD_SITES, default: true };
 

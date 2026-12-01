@@ -267,7 +267,7 @@ pub const GLYPHS: &[(&str, &str)] = &[
     ("Mute or Unmute Site", "volume-x"),
     ("Show History", "history"),
     ("Reset Tab Title", "undo-2"),
-    ("Return to Pinned URL", "undo-2"),
+    ("Return to Original Page", "undo-2"),
     ("Set Pinned URL", "pin"),
     ("Sleep Other Tabs", "moon"),
     ("Show Memory Use", "gauge"),

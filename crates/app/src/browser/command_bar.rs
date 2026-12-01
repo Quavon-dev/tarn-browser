@@ -403,7 +403,7 @@ impl Browser {
             muted: self.model.active.filter(|_| !idle(&crate::menubar::ToggleMute)).map(|k| self.tab_muted(k)),
             custom_title: tab.is_some_and(|t| !t.custom_title.is_empty()),
             renamable: tab.is_some(),
-            drifted: self.model.active.and_then(|k| self.pinned_drift(k)).is_some(),
+            drifted: self.model.active.and_then(|k| self.return_url(k)).is_some(),
             sleep_others: true,
             unpinned: !idle(&crate::CloseAllTabs),
             loading: !idle(&crate::StopLoading),

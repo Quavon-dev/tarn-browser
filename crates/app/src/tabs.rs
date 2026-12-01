@@ -89,16 +89,15 @@ impl Browser {
         self.forget_favicons((true, profile));
     }
 
-    /// The pinned URL of a pinned tab or tile that now shows another page.
-    pub fn pinned_drift(&self, key: TabKey) -> Option<Url> {
-        self.model.pinned_drift(key, &self.tab_url(key)?)
+    pub fn return_url(&self, key: TabKey) -> Option<Url> {
+        self.model.return_url(key, &self.tab_url(key)?)
     }
 
     pub fn return_to_pinned(&mut self, key: TabKey, window: &mut Window, cx: &mut Context<Self>) {
         if self.in_main(window, cx, move |b, window, cx| b.return_to_pinned(key, window, cx)) {
             return;
         }
-        let Some(url) = self.pinned_drift(key).filter(|u| nav_policy::decide(u, Source::Sync) == Decision::Allow) else { return };
+        let Some(url) = self.return_url(key).filter(|u| nav_policy::decide(u, Source::Sync) == Decision::Allow) else { return };
         self.activate(key, window, cx);
         if self.views.contains_key(&key) {
             self.navigate(&url, window, cx);

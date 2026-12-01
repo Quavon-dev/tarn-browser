@@ -73,7 +73,7 @@ fn toggle(switch: Switch, name: &str, about: &str) -> View {
 
 fn layout(ui: Ui) -> Layout {
     use browser_core::prefs::{
-        COMPACT_TOOLBAR, DIM_SLEEPING, HOVER_CARDS, PAGE_PREVIEWS, SIDEBAR_CARDS, SIDEBAR_CHATS, SIDEBAR_TOOLBAR, SMALL_TILES, UNREAD_DOTS,
+        COMPACT_TOOLBAR, DIM_SLEEPING, HOVER_CARDS, PAGE_PREVIEWS, PULL_REQUEST_GROUP, SIDEBAR_CARDS, SIDEBAR_CHATS, SIDEBAR_TOOLBAR, SMALL_TILES, UNREAD_DOTS,
     };
     let (auto_hide, top) = read(ui, |b| (b.auto_hide_sidebar(), b.tabs_on_top())).unwrap_or_default();
     let on = move |s: Switch| read(ui, |b| b.pref(s)).unwrap_or(s.default);
@@ -120,6 +120,11 @@ fn layout(ui: Ui) -> Layout {
             ),
             toggle(SIDEBAR_CHATS, "Chats", "Your latest assistant chats under the pinned sites, while the profile's AI is on."),
             toggle(UNREAD_DOTS, "Mark changed tabs", "A dot on a tab whose page changed its title while you looked elsewhere, such as a new message count."),
+            toggle(
+                PULL_REQUEST_GROUP,
+                "Group pull requests",
+                "Tabs you open on a pull or merge request from now on gather in a Pull Requests group under the pinned tabs.",
+            ),
             toggle(DIM_SLEEPING, "Dim sleeping tabs", "Grey out the icons of tabs that sleep to save memory, with a moon beside them."),
             choice(
                 "Tab previews",

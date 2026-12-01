@@ -607,7 +607,7 @@ fn tab_state(b: &Browser, key: browser_core::tabs::TabKey, spaces: &[(usize, Str
         split_view: true,
         burner: b.model.burner_shown(),
         custom_title: !tab.custom_title.is_empty(),
-        drift: b.pinned_drift(key).and_then(|u| u.host_str().map(browser_core::text::bounded_title)),
+        drift: b.return_url(key).and_then(|u| u.host_str().map(browser_core::text::bounded_title)),
         grouped: tab.group_id.is_some(),
         muted: b.can_mute(key).then(|| b.tab_muted(key)),
         sleepable: !active && !b.sleeping(key) && !b.in_split(key),

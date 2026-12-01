@@ -352,7 +352,7 @@ impl ActiveTab {
             renamable: tab.kind != TabKind::Tile,
             muted: b.can_mute(key).then(|| b.tab_muted(key)),
             custom: !tab.custom_title.is_empty(),
-            drifted: b.pinned_drift(key).is_some(),
+            drifted: b.return_url(key).is_some(),
             sleep_others: b.can_sleep_others(key),
             loading: b.pages.get(&key).is_some_and(|p| p.loading),
             reader: b.reader.as_ref().is_some_and(|r| r.key == key),

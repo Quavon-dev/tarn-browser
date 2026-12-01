@@ -142,6 +142,21 @@ impl<D: Platform> Shell<D> {
         }
     }
 
+    pub(crate) fn return_url(&self, key: TabKey) -> Option<Url> {
+        self.model.return_url(key, &self.tab_url(key))
+    }
+
+    pub(crate) fn return_to_origin(&mut self, key: TabKey) -> Vec<Effect> {
+        let Some(url) = self.return_url(key) else { return Vec::new() };
+        self.activate(key);
+        self.navigate(url.as_str())
+    }
+
+    pub(crate) fn set_pinned_url(&mut self, key: TabKey) {
+        self.core.store(key.private).set_pinned_url(key.id, &self.tab_url(key)).ok();
+        self.model.reload_space(&self.core);
+    }
+
     pub(crate) fn tab_url(&self, key: TabKey) -> String {
         let page = self.pages.get(&key).and_then(|p| p.committed.clone().or_else(|| Some(p.url.clone()))).filter(|u| !u.is_empty());
         page.or_else(|| self.model.tab(key).map(|t| t.url.clone())).unwrap_or_default()
@@ -572,6 +587,9 @@ impl<D: Platform> Shell<D> {
         }
         if switch.key == shield::update::SETTING {
             self.filters.updates = self.filter_updates();
+        }
+        if switch == browser_core::prefs::PULL_REQUEST_GROUP {
+            self.model.reload_space(&self.core);
         }
         if switch.key == browser_core::extensions::EVERY_SITE_SETTING {
             let loaded: Vec<store::Id> = self.core.profiles.borrow().keys().filter(|(private, _)| !private).map(|(_, id)| *id).collect();

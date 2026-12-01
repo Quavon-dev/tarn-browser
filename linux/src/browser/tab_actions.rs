@@ -29,12 +29,12 @@ impl Browser {
         }
     }
 
-    pub fn pinned_drift(&self, key: TabKey) -> Option<Url> {
-        self.model.pinned_drift(key, &self.tab_url(key)?)
+    pub fn return_url(&self, key: TabKey) -> Option<Url> {
+        self.model.return_url(key, &self.tab_url(key)?)
     }
 
     pub fn return_to_pinned(&mut self, key: TabKey) {
-        let Some(url) = self.pinned_drift(key).filter(|u| nav_policy::decide(u, Source::Sync) == Decision::Allow) else { return };
+        let Some(url) = self.return_url(key).filter(|u| nav_policy::decide(u, Source::Sync) == Decision::Allow) else { return };
         self.activate(key);
         self.load(key, url.as_str());
     }
@@ -327,9 +327,9 @@ mod tests {
         b.reset_tab_title(key);
         assert_eq!(b.model.tab(key).unwrap().custom_title, "");
         b.pin_toggle(key);
-        assert!(b.pinned_drift(key).is_none());
+        assert!(b.return_url(key).is_none());
         visit(&mut b, key, "https://mail.test/settings");
-        assert_eq!(b.pinned_drift(key).map(String::from).as_deref(), Some("https://mail.test/inbox"));
+        assert_eq!(b.return_url(key).map(String::from).as_deref(), Some("https://mail.test/inbox"));
         b.duplicate_tab(key);
         let copy = b.model.active.unwrap();
         assert_ne!(copy, key);
@@ -338,7 +338,34 @@ mod tests {
         assert_eq!(b.model.active, Some(key));
         assert_eq!(b.pages[&key].load.as_ref().map(|(u, _)| u.as_str()), Some("https://mail.test/inbox"));
         b.set_pinned_url(key);
-        assert!(b.pinned_drift(key).is_none());
+        assert!(b.return_url(key).is_none());
+    }
+
+    #[test]
+    fn a_loose_tab_returns_to_the_site_it_opened_on() {
+        let (_dir, mut b) = browser();
+        let key = b.model.active.unwrap();
+        visit(&mut b, key, "https://docs.test/a");
+        visit(&mut b, key, "https://docs.test/b");
+        assert!(b.return_url(key).is_none(), "the same site keeps the close button");
+        visit(&mut b, key, "https://other.test/");
+        assert_eq!(b.return_url(key).map(String::from).as_deref(), Some("https://docs.test/a"));
+        b.return_to_pinned(key);
+        assert_eq!(b.pages[&key].load.as_ref().map(|(u, _)| u.as_str()), Some("https://docs.test/a"));
+    }
+
+    #[test]
+    fn a_pull_request_tab_joins_its_group_above_tidy_while_the_switch_is_on() {
+        let (_dir, mut b) = browser();
+        let key = b.model.active.unwrap();
+        b.set_pref(browser_core::prefs::PULL_REQUEST_GROUP, true);
+        b.model.reload_space(&b.core);
+        visit(&mut b, key, "https://github.com/o/r/pull/1");
+        let rows = crate::snapshot::rows(&b);
+        let group = rows.iter().find(|r| matches!(r.kind, crate::snapshot::RowKind::Group(_))).unwrap();
+        assert!(group.pinned, "the group sits with the pinned tabs, above Tidy");
+        assert_eq!(group.label, browser_core::tabs::PULL_REQUESTS);
+        assert!(group.panes.iter().any(|p| p.kind == crate::snapshot::RowKind::Tab(key)));
     }
 
     #[test]

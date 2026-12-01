@@ -35,6 +35,9 @@ impl Browser {
                 self.json_pages.remove(&key);
                 let previous = self.store(key.private).tab(key.id).ok().and_then(|t| tab_host(&t.url));
                 self.page_changed(key, &url, &title, can_go_back, can_go_forward, true);
+                if self.model.note_page(&self.core, key, url.as_str()) {
+                    self.reload_space();
+                }
                 self.sync_assistant_menu(key);
                 // An Open Anyway offer belongs to the page that was refused, not to the next one; the
                 // blank document a new view starts with is no page.

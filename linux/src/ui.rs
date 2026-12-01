@@ -969,6 +969,21 @@ fn indent(ui: Ui, item: ReadSignal<snapshot::Row>) -> impl Fn() -> f32 + Copy {
     move || item.with(|r| r.depth).saturating_sub(ui.snap.with(|s| s.cards) as usize) as f32
 }
 
+fn close_or_return(ui: Ui, key: TabKey, item: ReadSignal<snapshot::Row>, rest: bool) -> nsh_base::ButtonElement {
+    match item.with(|r| r.drift.clone()) {
+        Some(host) => {
+            icon_button(icons::MINUS, &format!("Return to {}", browser_core::text::bounded_title(&host)), move || act(ui, |b| b.return_to_pinned(key)))
+        }
+        None => icon_button(icons::CLOSE, "Close tab", move || {
+            let next = rest.then(|| ui.snap.with_untracked(|s| next_loose_tab(s, key))).flatten();
+            act(ui, |b| b.close_tab(key));
+            if rest {
+                ui.rested.set(next);
+            }
+        }),
+    }
+}
+
 fn tab_row(ui: Ui, pinned: bool, key: TabKey, item: ReadSignal<snapshot::Row>) -> AnyElement {
     let depth = indent(ui, item);
     let name = move || item.with(|r| r.label.clone());
@@ -987,11 +1002,7 @@ fn tab_row(ui: Ui, pinned: bool, key: TabKey, item: ReadSignal<snapshot::Row>) -
             .ml(move || px(-CLOSE_GAP * (1. - shown())))
             .opacity(shown)
             .transition_opacity()
-            .child(icon_button(icons::CLOSE, "Close tab", move || {
-                let next = ui.snap.with_untracked(|s| next_loose_tab(s, key));
-                act(ui, |b| b.close_tab(key));
-                ui.rested.set(next);
-            }))
+            .child(dynamic(move || close_or_return(ui, key, item, true)))
     });
     let hover = move |on: bool| {
         if !pinned && !tarn_nsh_shared::motion::reduced() {
@@ -1710,6 +1721,11 @@ fn compact_address(ui: Ui) -> View {
 /// Sets an app-wide switch and redraws every window with it.
 pub(super) fn set_pref(switch: browser_core::prefs::Switch, on: bool) {
     act_everywhere(move |b| b.set_pref(switch, on));
+    if switch == browser_core::prefs::PULL_REQUEST_GROUP {
+        for ui in WINDOWS.with_borrow(Vec::clone) {
+            act(ui, |b| drop(b.model.reload_space(&b.core)));
+        }
+    }
 }
 
 /// Runs `f` once, on a window's browser, for a change every window shows, and redraws them all.
@@ -1790,7 +1806,7 @@ fn strip_tab(ui: Ui, item: ReadSignal<snapshot::Row>) -> AnyElement {
                     .flex_1()
                     .truncate(),
             )
-            .child(icon_button(icons::CLOSE, "Close tab", move || act(ui, |b| b.close_tab(key))))
+            .child(dynamic(move || close_or_return(ui, key, item, false)))
     };
     view()
         .bind_motion(&rise)
