@@ -97,8 +97,21 @@ pub extern "system" fn Java_dev_tarn_android_Native_listed(mut env: JNIEnv, _: J
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_tarn_android_Native_malware(mut env: JNIEnv, _: JClass, url: JString) -> jboolean {
-    u8::from(string(&mut env, &url).is_some_and(|url| policy::malware(&url)))
+pub extern "system" fn Java_dev_tarn_android_Native_malware(mut env: JNIEnv, _: JClass, url: JString) -> jstring {
+    let host = string(&mut env, &url).and_then(|url| policy::malware(&url));
+    java_string(&mut env, host)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_webUrl(mut env: JNIEnv, _: JClass, url: JString) -> jstring {
+    let url = string(&mut env, &url).and_then(|url| policy::web_url(&url));
+    java_string(&mut env, url)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_urlHost(mut env: JNIEnv, _: JClass, url: JString) -> jstring {
+    let host = string(&mut env, &url).and_then(|url| policy::url_host(&url));
+    java_string(&mut env, host)
 }
 
 #[unsafe(no_mangle)]

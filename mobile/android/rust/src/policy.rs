@@ -76,9 +76,21 @@ fn listed_category(url: &Url) -> Option<Category> {
     site(url).blocked
 }
 
-/// Whether a download from `url` waits for Keep (threat model S11).
-pub fn malware(url: &str) -> bool {
-    Url::parse(url).is_ok_and(|url| site(&url).malware)
+/// The listed host a download from `url` waits for Keep on (threat model S11).
+pub fn malware(url: &str) -> Option<String> {
+    let url = Url::parse(url).ok()?;
+    if !site(&url).malware {
+        return None;
+    }
+    browser_core::site::site_host(&url).map(str::to_owned)
+}
+
+pub fn web_url(url: &str) -> Option<String> {
+    Url::parse(url).ok().filter(|u| matches!(u.scheme(), "http" | "https")).map(String::from)
+}
+
+pub fn url_host(url: &str) -> Option<String> {
+    Url::parse(url).ok()?.host_str().map(str::to_owned)
 }
 
 /// The category whose switched-on domain set stops a page load of `url` (`nav_policy::gate`).
@@ -301,6 +313,20 @@ mod tests {
     }
 
     #[test]
+    fn a_download_hop_is_read_once_and_compared_by_host() {
+        assert_eq!(web_url("https://x.example\\@b.example/f").as_deref(), Some("https://x.example/@b.example/f"));
+        assert_eq!(url_host("https://x.example\\@b.example/f").as_deref(), Some("x.example"));
+        assert_eq!(web_url("https://a@b@c.example/f").as_deref(), Some("https://a%40b@c.example/f"));
+        assert_eq!(url_host("https://user:pw@b.example/f").as_deref(), Some("b.example"));
+        assert_eq!(web_url("https://B\u{fc}cher.example/").as_deref(), Some("https://xn--bcher-kva.example/"));
+        assert_eq!(url_host("https://B\u{fc}cher.example/").as_deref(), Some("xn--bcher-kva.example"));
+        assert_eq!(url_host("http://[::1]:8080/f").as_deref(), Some("[::1]"));
+        assert_eq!(web_url("ftp://b.example/f"), None);
+        assert_eq!(web_url("not a url"), None);
+        assert_eq!(url_host("not a url"), None);
+    }
+
+    #[test]
     fn switched_on_domain_sets_stop_pages_and_frames() {
         let set = |host: &str| shield::domains::DomainSet::from_bytes(&shield::domains::DomainSet::encode([host])).map(std::sync::Arc::new);
         let sets = Sets { malware: set("evil.test"), adult: set("adult.test"), popups: set("popup.test") };
@@ -311,7 +337,12 @@ mod tests {
         assert_eq!(listed("https://popup.test/", false), Some(Category::Popups));
         assert_eq!(listed("https://ok.test/", false), None);
         assert_eq!(listed("https://evil.test/frame", false), Some(Category::Malware), "a frame redirected onto the list is cancelled");
-        assert!(malware("https://evil.test/setup.exe") && !malware("https://popup.test/a.zip") && !malware("not a url"));
+        assert_eq!(malware("https://evil.test/setup.exe").as_deref(), Some("evil.test"));
+        assert_eq!(malware("https://EVIL.test./setup.exe").as_deref(), Some("evil.test"));
+        assert_eq!(malware("https://evil.test\\@ok.test/f").as_deref(), Some("evil.test"));
+        assert_eq!(malware("https://ok.test@evil.test/f").as_deref(), Some("evil.test"));
+        assert_eq!(malware("https://popup.test/a.zip"), None);
+        assert_eq!(malware("not a url"), None);
         assert_eq!(verdict("https://evil.test/frame", Some("https://ok.test/"), SUB_FRAME, 0), VERDICT_BLOCK);
         assert_eq!(verdict("https://evil.test/a.png", Some("https://ok.test/"), IMAGE, 0), VERDICT_ALLOW, "lists judge other requests");
         install_sets(sets, &[]);

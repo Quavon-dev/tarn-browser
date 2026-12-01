@@ -15,9 +15,10 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
-import java.util.Locale;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -57,6 +58,7 @@ final class Downloads {
         private volatile boolean pausing;
         private volatile boolean cancelled;
         private final Set<String> kept = ConcurrentHashMap.newKeySet();
+        private final List<String> hops = new ArrayList<>();
         private String flagged;
         private boolean running;
         private File part;
@@ -142,20 +144,17 @@ final class Downloads {
         }
 
         private File fetch() throws IOException {
+            if (resumeUrl == null) hops.clear();
+            for (String earlier : hops) {
+                if (admitted(earlier) == null) return null;
+            }
             String target = resumeUrl != null ? resumeUrl : request.url();
             String cookies = target.equals(request.url()) ? request.cookies() : null;
             for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
-                target = checked(target, request);
-                String source = flaggedHost(target, request.top());
-                if (source != null && !kept.contains(source)) {
-                    synchronized (this) {
-                        running = false;
-                        flagged = source;
-                    }
-                    post("state", "flagged", "host", source);
-                    return null;
-                }
-                HttpURLConnection connection = (HttpURLConnection) new URL(target).openConnection();
+                String web = admitted(target);
+                if (web == null) return null;
+                URL url = new URL(web);
+                HttpURLConnection connection = (HttpURLConnection) url.openConnection();
                 StrongKeys.apply(connection);
                 try {
                     connection.setInstanceFollowRedirects(false);
@@ -175,7 +174,8 @@ final class Downloads {
                     if (status >= 300 && status < 400) {
                         String location = connection.getHeaderField("Location");
                         if (location == null) throw new IOException("Redirect without a location");
-                        target = new URL(new URL(target), location).toString();
+                        hops.add(target);
+                        target = new URL(url, location).toString();
                         cookies = null;
                         continue;
                     }
@@ -196,6 +196,18 @@ final class Downloads {
                 }
             }
             throw new IOException("Too many redirects");
+        }
+
+        private String admitted(String target) throws IOException {
+            String web = checked(target, request);
+            String source = flaggedHost(web, request.top());
+            if (source == null || kept.contains(source)) return web;
+            synchronized (this) {
+                running = false;
+                flagged = source;
+            }
+            post("state", "flagged", "host", source);
+            return null;
         }
 
         private File save(HttpURLConnection connection, long total, boolean append) throws IOException {
@@ -311,20 +323,20 @@ final class Downloads {
     }
 
     private static String checked(String target, Request request) throws IOException {
-        if (Native.decide(target, Native.LINK) != Native.ALLOW) throw new IOException("Blocked by navigation policy");
-        int verdict = Native.verdict(target, request.top(), Native.OTHER, request.level());
+        String web = Native.webUrl(target);
+        if (web == null) throw new IOException("Only web downloads are supported");
+        if (Native.decide(web, Native.LINK) != Native.ALLOW) throw new IOException("Blocked by navigation policy");
+        int verdict = Native.verdict(web, request.top(), Native.OTHER, request.level());
         if (verdict == Native.VERDICT_BLOCK) throw new IOException("Blocked by Shield");
-        if (verdict == Native.VERDICT_MAKE_HTTPS) return "https" + target.substring("http".length());
-        return target;
+        if (verdict == Native.VERDICT_MAKE_HTTPS) web = "https" + web.substring("http".length());
+        String host = Native.urlHost(web);
+        if (host == null || !host.equalsIgnoreCase(new URL(web).getHost())) throw new IOException("Unsupported download address");
+        return web;
     }
 
     private static String flaggedHost(String target, String top) {
-        for (String url : new String[] {target, top}) {
-            if (url == null || !Native.malware(url)) continue;
-            String host = Uri.parse(url).getHost();
-            return host == null ? "" : host.toLowerCase(Locale.ROOT);
-        }
-        return null;
+        String host = Native.malware(target);
+        return host != null || top == null ? host : Native.malware(top);
     }
 
     private static File sorted(File dir, String name) {

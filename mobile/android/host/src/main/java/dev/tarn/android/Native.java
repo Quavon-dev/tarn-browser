@@ -67,7 +67,11 @@ final class Native {
 
     static native String listed(String url, boolean fromShell);
 
-    static native boolean malware(String url);
+    static native String malware(String url);
+
+    static native String webUrl(String url);
+
+    static native String urlHost(String url);
 
     static native String hidingScript(String url);
 
