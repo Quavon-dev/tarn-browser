@@ -532,11 +532,11 @@ The standard-library uploader creates an edit, uploads the AAB, compares Play's 
 with the signed file and the build number with the expected one, sets only the `internal` track
 for a release or the open testing track (`beta`) for the nightly, validates and commits the edit. The commit
 explicitly requests `changesInReviewBehavior=ERROR_IF_IN_REVIEW`, so an existing review causes failure instead of being
-cancelled. For a release it also requests `changesNotSentForReview=true`, which Google documents
-as deferring review after rejection. The nightly's commit leaves it out, so Google reviews the open
-testing release, which goes out as `completed` once approved; Play takes no `completed` release
+cancelled. Neither commit requests `changesNotSentForReview`, which Google rejects for an app
+without managed publishing, so Google reviews what each commit changes: the open testing release,
+which goes out as `completed` once approved, and a release's internal draft; Play takes no `completed` release
 from an app still being set up, so the nightly's Android upload fails until that setup and the first
-release are done. A nightly also fails while Google still reviews the previous one. That parameter is not a general guarantee that no review will be needed.
+release are done. A nightly or release upload also fails while Google still reviews an earlier change.
 Unsupported or rejected parameters fail the upload; the workflow never retries with those guards
 removed. Complete any required review in Play Console. A failed edit is discarded when possible;
 it otherwise expires. API errors name the failing call and report its HTTP status with Google's
