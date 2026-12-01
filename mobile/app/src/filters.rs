@@ -15,8 +15,7 @@ impl<D: Platform> Shell<D> {
     }
 
     pub fn set_filter_updates(&mut self, on: bool) {
-        self.core.disk.set_setting(SETTING, if on { "on" } else { "off" }).ok();
-        self.filters.updates = on;
+        self.set_choice(browser_core::onboarding::privacy::FILTER_UPDATES, on);
     }
 
     pub fn filter_status(&self) -> String {
@@ -63,7 +62,11 @@ impl<D: Platform> Shell<D> {
     pub fn toggle_set_switch(&self, key: &str) -> SetsChange {
         let on = !self.filter_switch(key);
         self.set_filter_switch(key, on);
-        SetsChange { keep: self.set_categories(), read: on }
+        self.sets_change()
+    }
+
+    pub fn sets_change(&self) -> SetsChange {
+        SetsChange { keep: self.set_categories(), read: browser_core::onboarding::privacy::BLOCK_DANGEROUS.on(&self.core.disk) }
     }
 
     /// The categories whose sets, read from cached bundle `version`, may go in: none once a newer

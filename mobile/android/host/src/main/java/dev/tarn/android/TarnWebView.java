@@ -116,6 +116,7 @@ final class TarnWebView implements NshComponent {
     private String themeStyles = "[]";
     private Map<String, List<String>> zaps = Map.of();
     private boolean sortDownloads;
+    private boolean safeBrowsing = true;
     private boolean dark;
     private boolean splitLinks;
     private List<String> assistantMenu;
@@ -177,6 +178,7 @@ final class TarnWebView implements NshComponent {
             case "themeStyles" -> themeStyles = value instanceof List<?> list ? new JSONArray(list).toString() : "[]";
             case "zaps" -> zaps = parseZaps(value);
             case "sortDownloads" -> sortDownloads = Boolean.TRUE.equals(value);
+            case "safeBrowsing" -> safeBrowsing = !Boolean.FALSE.equals(value);
             case "dark" -> dark = Boolean.TRUE.equals(value);
             case "splitLinks" -> {
                 splitLinks = Boolean.TRUE.equals(value);
@@ -629,6 +631,7 @@ final class TarnWebView implements NshComponent {
             sslStale = false;
             web.clearSslPreferences();
         }
+        web.getSettings().setSafeBrowsingEnabled(safeBrowsing);
         if (active) {
             web.onResume();
         } else {
@@ -712,6 +715,7 @@ final class TarnWebView implements NshComponent {
         settings.setUseWideViewPort(true);
         settings.setLoadWithOverviewMode(true);
         settings.setTextZoom(textZoom);
+        settings.setSafeBrowsingEnabled(safeBrowsing);
         CookieManager cookies = Stores.cookies(name);
         if (cookies != null) cookies.setAcceptThirdPartyCookies(view, false);
         view.setWebViewClient(new Client());
@@ -1605,6 +1609,7 @@ final class TarnWebView implements NshComponent {
             PageView catcher = new PageView(context.getContext(), noPersonalizedLearning);
             if (!profileName.isEmpty()) WebViewCompat.setProfile(catcher, profileName);
             catcher.getSettings().setJavaScriptEnabled(false);
+            catcher.getSettings().setSafeBrowsingEnabled(safeBrowsing);
             PopupCatcher popup = new PopupCatcher(catcher, link);
             catcher.setWebViewClient(popup);
             WebView.WebViewTransport transport = (WebView.WebViewTransport) resultMsg.obj;

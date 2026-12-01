@@ -435,6 +435,7 @@ fn web_view(ui: Ui, item: ReadSignal<ViewProps>) -> impl IntoElement {
         .prop("themeStyles", move || json!(item.get().theme_styles))
         .prop("zaps", move || json!(item.get().zaps))
         .prop("sortDownloads", move || json!(item.get().sort_downloads))
+        .prop("safeBrowsing", move || json!(item.get().safe_browsing))
         .prop("certExceptions", move || engine::cert::Exception::list_to_json(&item.get().cert_exceptions))
         .prop("dark", move || json!(!Theme::is_light()))
         .prop("splitLinks", move || json!(ui.wide()))

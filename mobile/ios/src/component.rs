@@ -59,6 +59,7 @@ pub(crate) struct Props {
     pub(crate) zaps: Vec<(String, String)>,
     pub(crate) sort_downloads: bool,
     pub(crate) lists: Vec<String>,
+    safe_browsing_off: bool,
     pub(crate) profile: String,
     pub(crate) tab: String,
     level: ShieldLevel,
@@ -97,6 +98,7 @@ pub(crate) struct Built {
     pub(crate) ext: crate::ext_view::ExtView,
     profile: String,
     pub(crate) level: ShieldLevel,
+    safe_browsing_off: bool,
 }
 
 pub struct Inner {
@@ -106,6 +108,7 @@ pub struct Inner {
     pub(crate) props: RefCell<Props>,
     pub(crate) built: RefCell<Option<Built>>,
     level_dirty: Cell<bool>,
+    safe_browsing_dirty: Cell<bool>,
     loaded_seq: Cell<u64>,
     scheduled: Cell<bool>,
     compiling: Cell<bool>,
@@ -178,11 +181,18 @@ impl Inner {
         let load = props.load.clone().filter(|(_, seq)| *seq != self.loaded_seq.get());
         let target = match &load {
             Some((url, _)) => Some(url.clone()),
-            None if self.level_dirty.get() => self.web().and_then(|w| w.current_url()).map(|u| u.to_string()),
+            None if self.level_dirty.get() || self.safe_browsing_dirty.get() => self.web().and_then(|w| w.current_url()).map(|u| u.to_string()),
             None => None,
         };
         let Some(raw) = target else {
             self.level_dirty.set(false);
+            self.safe_browsing_dirty.set(false);
+            let stale = self.built.borrow().as_ref().filter(|b| b.safe_browsing_off != props.safe_browsing_off).map(|b| (b.profile.clone(), b.level));
+            if let Some((profile, level)) = stale
+                && let Some(list) = stores::rule_list(level)
+            {
+                self.build(&profile, level, &list, props.safe_browsing_off);
+            }
             return;
         };
         let Ok(url) = Url::parse(&raw) else {
@@ -191,19 +201,23 @@ impl Inner {
             }
             return self.emit("failed", json!({ "url": raw, "message": "This is not a web address." }));
         };
-        let level = props.site(&url);
+        let kept = self.built.borrow().as_ref().filter(|b| load.is_none() && !self.level_dirty.get() && b.profile == props.profile).map(|b| b.level);
+        let level = kept.unwrap_or_else(|| props.site(&url));
         if level != ShieldLevel::Lockdown && crate::tarn_ext::loads_held(&props.profile) {
             return;
         }
-        let same = self.built.borrow().as_ref().is_some_and(|b| b.profile == props.profile && b.level == level);
+        let same =
+            self.built.borrow().as_ref().is_some_and(|b| b.profile == props.profile && b.level == level && b.safe_browsing_off == props.safe_browsing_off);
         if !same {
             let Some(list) = stores::rule_list(level) else { return self.compile(level, load.map(|(_, seq)| seq)) };
-            self.build(&props.profile, level, &list);
+            self.build(&props.profile, level, &list, props.safe_browsing_off);
         } else if load.is_none() {
             self.level_dirty.set(false);
+            self.safe_browsing_dirty.set(false);
             return;
         }
         self.level_dirty.set(false);
+        self.safe_browsing_dirty.set(false);
         let opener = load.as_ref().and(props.opener.as_deref()).and_then(|o| Url::parse(o).ok());
         let file = if load.is_none() { self.opened_files.borrow().contains(&url) } else { props.file };
         if let Some((_, seq)) = load {
@@ -251,10 +265,11 @@ impl Inner {
             self.loaded_seq.set(seq);
         }
         self.level_dirty.set(false);
+        self.safe_browsing_dirty.set(false);
         self.emit("failed", json!({ "url": null, "message": format!("Shield's rules could not be compiled: {message}") }));
     }
 
-    fn build(self: &Rc<Self>, profile: &str, level: ShieldLevel, list: &WKContentRuleList) {
+    fn build(self: &Rc<Self>, profile: &str, level: ShieldLevel, list: &WKContentRuleList, safe_browsing_off: bool) {
         self.teardown();
         let mtm = self.mtm;
         let store = stores::store_for(profile, mtm);
@@ -269,6 +284,7 @@ impl Inner {
             configuration.setUserContentController(&controller);
             configuration.setDefaultWebpagePreferences(Some(&preferences));
             configuration.preferences().setJavaScriptCanOpenWindowsAutomatically(false);
+            configuration.preferences().setFraudulentWebsiteWarningEnabled(!safe_browsing_off);
             configuration
         };
         // SAFETY: main thread (marker); the configuration copied the controller, and this getter returns that copy.
@@ -296,6 +312,7 @@ impl Inner {
             ext: crate::ext_view::ExtView::default(),
             profile: profile.to_owned(),
             level,
+            safe_browsing_off,
         });
         self.apply_content();
         self.apply_lists();
@@ -705,6 +722,11 @@ impl NativeComponent for TarnWebView {
                     return;
                 }
                 "sortDownloads" => props.sort_downloads = value.and_then(Value::as_bool).unwrap_or(false),
+                "safeBrowsing" => {
+                    let off = value.and_then(Value::as_bool) == Some(false);
+                    self.0.safe_browsing_dirty.set(self.0.safe_browsing_dirty.get() || props.safe_browsing_off != off);
+                    props.safe_browsing_off = off;
+                }
                 _ => return,
             }
         }
@@ -735,6 +757,7 @@ pub fn register(components: &Components) {
                 props: RefCell::new(Props::default()),
                 built: RefCell::new(None),
                 level_dirty: Cell::new(false),
+                safe_browsing_dirty: Cell::new(false),
                 loaded_seq: Cell::new(0),
                 scheduled: Cell::new(false),
                 compiling: Cell::new(false),

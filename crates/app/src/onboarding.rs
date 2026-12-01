@@ -7,6 +7,7 @@ use browser_core::command::ENGINES;
 use browser_core::layout::TabPlacement;
 use browser_core::onboarding::dive::{self, Layer};
 use browser_core::onboarding::intro::LAKE;
+use browser_core::onboarding::privacy;
 use browser_core::onboarding::{self as setup, ANGLES, APPS, Bar, Client, Flow, Follow, Pace, SAMPLE_TABS, Source, Step, Target};
 use browser_core::shortcuts::CtrlTab;
 use browser_core::theme_library::Tint;
@@ -173,6 +174,9 @@ impl Browser {
         if follow.keys {
             cx.defer(crate::shortcuts::rebind);
         }
+        if !follow.privacy.is_empty() {
+            self.apply_privacy(&follow.privacy, cx);
+        }
         if follow.prefs {
             self.core.prefs.set(crate::prefs::Prefs::load(&self.core.disk));
             self.archive_unused_tabs(cx);
@@ -215,6 +219,28 @@ impl Browser {
             s.flow.sync_shield(t);
             Follow::default()
         });
+    }
+
+    fn privacy_shown(&self, choice: &privacy::Choice) -> bool {
+        match choice.switch {
+            privacy::UPDATE_CHECKS => self.core.updater.is_some(),
+            _ => true,
+        }
+    }
+
+    fn privacy_rows(&self, client: Client, group: privacy::Group) -> Vec<(usize, &'static privacy::Choice)> {
+        privacy::choices(client, group).filter(|(_, c)| self.privacy_shown(c)).collect()
+    }
+
+    fn apply_privacy(&mut self, changed: &[browser_core::prefs::Switch], cx: &mut Context<Self>) {
+        for &switch in changed {
+            let on = switch.on(&self.core.disk);
+            match privacy_setter(switch) {
+                Some(PrivacySetter::FilterUpdates) => self.set_filter_updates(on, cx),
+                Some(PrivacySetter::Pref(pref)) => self.set_pref(pref, on, cx),
+                None => {}
+            }
+        }
     }
 
     fn setup_choose(&mut self, window: &mut Window, cx: &mut Context<Self>, change: impl FnOnce(&mut Setup)) {
@@ -581,6 +607,24 @@ fn body(b: &Browser, s: &Setup, step: Step, cx: &mut Context<Browser>) -> AnyEle
                 }))
                 .into_any_element()
         }
+        Step::Privacy => div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .children(privacy::Group::ALL.into_iter().filter_map(|group| {
+                let rows = b.privacy_rows(s.flow.client, group);
+                let count = rows.len();
+                (count > 0).then(|| {
+                    labelled(
+                        group.title(),
+                        list().children(rows.into_iter().enumerate().map(|(row, (ix, choice))| {
+                            option(("setup-privacy", ix), None, choice.name, choice.note, c.privacy[ix], (row == 0, row + 1 == count))
+                                .on_click(cx.listener(move |b, _, window, cx| b.setup_choose(window, cx, |s| s.flow.choices.privacy[ix] ^= true)))
+                        })),
+                    )
+                })
+            }))
+            .into_any_element(),
         Step::Source => {
             let installed = |source: Source| source != Source::Fresh && s.icons.get(source as usize).is_some_and(Option::is_some);
             let mut order = Source::ALL;
@@ -673,7 +717,7 @@ fn body(b: &Browser, s: &Setup, step: Step, cx: &mut Context<Browser>) -> AnyEle
             }))
             .into_any_element(),
         Step::Ready => {
-            let lines = c.summary(&s.flow.steps);
+            let lines = c.summary(&s.flow.steps, |p| p.offered(s.flow.client) && b.privacy_shown(p));
             list()
                 .children(lines.into_iter().enumerate().map(|(ix, line)| {
                     let (what, value) = line.split_once(": ").unwrap_or((line.as_str(), ""));
@@ -780,6 +824,19 @@ fn dots() -> gpui::Div {
 
 fn small(text: &str) -> gpui::Div {
     one_line(div().text_size(px(10.))).text_color(Theme::text()).child(text.to_owned())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PrivacySetter {
+    Pref(crate::prefs::Pref),
+    FilterUpdates,
+}
+
+fn privacy_setter(switch: browser_core::prefs::Switch) -> Option<PrivacySetter> {
+    if switch == privacy::FILTER_UPDATES {
+        return Some(PrivacySetter::FilterUpdates);
+    }
+    crate::prefs::Pref::ALL.into_iter().find(|p| p.key() == switch.key).map(PrivacySetter::Pref)
 }
 
 fn habit_on(c: &setup::Choices, switch: browser_core::prefs::Switch) -> bool {
@@ -1633,6 +1690,22 @@ fn preview(b: &Browser, s: &Setup, reduce: bool) -> AnyElement {
                 .child(rows)
                 .into_any_element()
         }
+        Step::Privacy => {
+            let shown: Vec<_> = privacy::Group::ALL.into_iter().flat_map(|group| b.privacy_rows(s.flow.client, group)).collect();
+            let on = shown.iter().filter(|(ix, _)| c.privacy[*ix]).count();
+            let rows = group().w(px(340.)).p_3().gap_2().children(shown.iter().map(|(ix, choice)| {
+                let on = c.privacy[*ix];
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_size(px(TEXT_SMALL))
+                    .text_color(if on { Theme::text() } else { Theme::faint() })
+                    .child(if on { icon(Icon::Check, 14., Theme::accent_text()).into_any_element() } else { div().w(px(14.)).child("–").into_any_element() })
+                    .child(choice.name)
+            }));
+            centre.gap_6().child(rows).child(pill(format!("{on} of {} on", shown.len()))).into_any_element()
+        }
         Step::Apps => centre
             .child(mini_window(b, s, Some(0), None))
             .child(pill(match c.apps.len() {
@@ -1859,5 +1932,22 @@ mod tests {
     #[test]
     fn intro_layers_come_from_the_four_parts_of_the_mark() {
         assert!(super::render_layers().is_some(), "mountains, ridge, foreground and lake");
+    }
+
+    #[test]
+    fn each_privacy_switch_on_desktop_has_a_setter_for_its_setting() {
+        use super::{PrivacySetter, privacy, privacy_setter};
+        use browser_core::onboarding::Client;
+        let store = store::Store::open_in_memory().unwrap();
+        let defaults = crate::prefs::Prefs::load(&store);
+        for choice in privacy::CHOICES.iter().filter(|c| c.offered(Client::Desktop)) {
+            match privacy_setter(choice.switch) {
+                Some(PrivacySetter::Pref(pref)) => assert_eq!(defaults.get(pref), choice.switch.default, "{} starts as the shell reads it", choice.name),
+                Some(PrivacySetter::FilterUpdates) => assert_eq!(crate::filters::SETTING, choice.switch.key),
+                None => panic!("{} has no setter", choice.name),
+            }
+        }
+        assert_eq!(privacy_setter(privacy::BLOCK_DANGEROUS), Some(PrivacySetter::Pref(crate::prefs::Pref::BlockMalware)));
+        assert_eq!(privacy_setter(privacy::UPDATE_CHECKS), Some(PrivacySetter::Pref(crate::prefs::Pref::UpdateChecks)));
     }
 }

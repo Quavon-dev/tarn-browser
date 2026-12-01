@@ -287,6 +287,7 @@ const PROFILE_TABLES: [(&str, &str); 32] = [
 ];
 /// Sites kept per profile for the privacy report's list.
 const MAX_SHIELD_SITES: i64 = 200;
+pub const SHIELD_SITES: &str = "shield_sites";
 /// Bytes of page text kept per URL for full-text history search.
 pub const MAX_HISTORY_TEXT: usize = 4096;
 
@@ -527,7 +528,8 @@ impl Store {
         )?;
         tx.execute("DELETE FROM shield_daily WHERE day < date('now', 'localtime', '-6 days')", [])?;
         let mut sites = false;
-        for (host, n) in items {
+        let keep_sites = self.setting(SHIELD_SITES)?.as_deref() != Some("off");
+        for (host, n) in if keep_sites { items } else { &[] } {
             let Some(host) = host.filter(|h| !h.is_empty() && h.len() <= 253) else { continue };
             tx.execute(
                 "INSERT INTO shield_sites (profile_id, host, n) SELECT id, ?2, ?3 FROM profiles WHERE id = ?1
@@ -553,6 +555,12 @@ impl Store {
         let mut stmt = self.conn.prepare("SELECT host, n FROM shield_sites WHERE profile_id = ?1 ORDER BY n DESC, host LIMIT ?2")?;
         let rows = stmt.query_map(params![profile_id, limit as i64], |r| Ok((r.get(0)?, r.get(1)?)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn clear_shield_sites(&self) -> Result<()> {
+        self.conn.execute("DELETE FROM shield_sites", [])?;
+        self.checkpoint().ok();
+        Ok(())
     }
 
     pub fn shield_site_total(&self, profile_id: Id, host: &str) -> Result<i64> {
@@ -3163,6 +3171,19 @@ mod tests {
         assert!(!store.groups(other).unwrap()[0].collapsed);
         assert_eq!(store.groups(other).unwrap().len(), 1);
         assert_eq!(store.tabs(space).unwrap().len(), 4, "no tab is lost");
+    }
+
+    #[test]
+    fn shield_sites_off_keeps_totals_without_hosts() {
+        let store = Store::open_in_memory().unwrap();
+        let p = store.create_profile("P", "u1", false).unwrap().id;
+        store.count(p, Counter::HttpsUpgrades, 1, Some("a.test")).unwrap();
+        store.set_setting(SHIELD_SITES, "off").unwrap();
+        store.count(p, Counter::HttpsUpgrades, 2, Some("b.test")).unwrap();
+        assert_eq!(store.shield_sites(p, 5).unwrap(), [("a.test".to_owned(), 1)], "no new host is kept");
+        assert_eq!(store.shield_stats(p).unwrap().https_upgrades, 3, "the totals still count");
+        store.clear_shield_sites().unwrap();
+        assert!(store.shield_sites(p, 5).unwrap().is_empty());
     }
 
     #[test]

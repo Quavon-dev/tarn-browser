@@ -215,3 +215,17 @@ fn the_switches_choose_the_domain_sets() {
     shell.set_filter_switch("block_malware", false);
     assert_eq!(shell.set_categories(), [shield::Category::Popups]);
 }
+
+#[test]
+fn the_malware_set_follows_the_setup_choice_as_it_follows_settings() {
+    use browser_core::onboarding::privacy::BLOCK_DANGEROUS;
+    let dir = tempfile::tempdir().unwrap();
+    let mut shell = open(&dir);
+    shell.set_choice(BLOCK_DANGEROUS, false);
+    let off = shell.sets_change();
+    assert!(!off.read && !off.keep.contains(&shield::Category::Malware), "setup turning it off drops the set");
+    shell.set_choice(BLOCK_DANGEROUS, true);
+    let on = shell.sets_change();
+    assert!(on.read && on.keep.contains(&shield::Category::Malware), "setup turning it on reads the set back");
+    assert_eq!(shell.toggle_set_switch("block_malware").keep, off.keep, "the Settings switch takes the same path");
+}

@@ -5,6 +5,7 @@ use browser_core::command::ENGINES;
 use browser_core::frame::Preset;
 use browser_core::layout::TabPlacement;
 use browser_core::onboarding::intro::{self, DUSK, LAKE, Layer, NIGHT};
+use browser_core::onboarding::privacy::{self, Choice, Group};
 use browser_core::onboarding::{self as setup, ANGLES, APPS, Bar, Client, Flow, Follow, Pace, SAMPLE_TABS, Source, Step, Target};
 use browser_core::theme_library::Tint;
 use nsh_core::prelude::*;
@@ -52,7 +53,14 @@ impl<D: Platform> Shell<D> {
         if follow.space {
             self.model.reload_space(&self.core);
         }
+        for &switch in &follow.privacy {
+            self.set_choice(switch, switch.on(&self.core.disk));
+        }
     }
+}
+
+fn privacy_groups(client: Client) -> impl Iterator<Item = (Group, Vec<(usize, &'static Choice)>)> {
+    Group::ALL.into_iter().map(move |g| (g, privacy::choices(client, g).collect::<Vec<_>>())).filter(|(_, rows)| !rows.is_empty())
 }
 
 /// Tabs and Frame show only in the Mac layout, so only it counts as a tablet.
@@ -137,13 +145,18 @@ fn set_intro(ui: Ui, on: bool) {
 fn act(ui: Ui, f: impl FnOnce(&mut State, &Target<TouchKeys>) -> Follow) {
     let Some(mut state) = ui.setup.get_untracked() else { return };
     let mut follow = Follow::default();
+    let mut malware = None;
     ui.act(|shell| {
         if let Some((profile, space)) = shell.setup_target().filter(|t| *t == (state.flow.profile, state.flow.space)) {
             follow = f(&mut state, &Target { store: &shell.core.disk, keys: &TouchKeys::current(), profile, space, now: browser_core::now() });
             shell.follow_setup(state.flow.choices.tabs, &follow);
+            malware = follow.privacy.contains(&privacy::BLOCK_DANGEROUS).then(|| shell.sets_change());
         }
         Vec::new()
     });
+    if let Some(change) = malware {
+        super::filters::sets_switched(ui, change);
+    }
     state.error = follow.error.clone();
     if follow.finished {
         ui.setup.set(None);
@@ -500,6 +513,23 @@ fn body(ui: Ui, step: Step) -> AnyElement {
                     .into_element()
             }))
             .into_element(),
+        Step::Privacy => view()
+            .gap_4()
+            .children(privacy_groups(client(ui)).map(|(g, rows)| {
+                view()
+                    .gap_2()
+                    .child(caption(g.title()))
+                    .child(group().children(rows.into_iter().map(|(ix, choice)| {
+                        let on = move || ui.setup.with(|s| s.as_ref().is_some_and(|s| s.flow.choices.privacy[ix]));
+                        described(
+                            super::switch_row(choice.name, on, move || choose(ui, |s| s.flow.choices.privacy[ix] = !s.flow.choices.privacy[ix])),
+                            choice.note,
+                        )
+                        .into_element()
+                    })))
+                    .into_element()
+            }))
+            .into_element(),
         Step::Source | Step::Import => {
             let tiles = view().flex_row().flex_wrap().gap_2().children(Source::ALL.into_iter().map(|source| {
                 tile(source.label().to_owned(), source_logo(source, 36.), picked(ui, |s| s.flow.choices.source, Some(source)), move || {
@@ -583,7 +613,8 @@ fn body(ui: Ui, step: Step) -> AnyElement {
             }))
             .into_element(),
         Step::Ready => {
-            let lines = ui.setup.with_untracked(|s| s.as_ref().map(|s| s.flow.choices.summary(&s.flow.steps))).unwrap_or_default();
+            let lines =
+                ui.setup.with_untracked(|s| s.as_ref().map(|s| s.flow.choices.summary(&s.flow.steps, |c| c.offered(s.flow.client)))).unwrap_or_default();
             view()
                 .rounded(px(Theme::radius_group()))
                 .bg(Theme::panel_row)
@@ -1137,6 +1168,11 @@ fn preview(ui: Ui, step: Step, big: bool) -> AnyElement {
             .child(title(Step::Habits.title(), if big { 26. } else { 20. }))
             .child(check_list(setup::habits(client(ui)).map(|(ix, h)| (h.title, c.habits[ix])), big))
             .into_element(),
+        Step::Privacy => centre
+            .gap_6()
+            .child(title(Step::Privacy.title(), if big { 26. } else { 20. }))
+            .child(check_list(privacy_groups(client(ui)).flat_map(|(_, rows)| rows).map(|(ix, choice)| (choice.name, c.privacy[ix])), big))
+            .into_element(),
         Step::Shield => centre
             .gap_6()
             .child(shield_rings(big))
@@ -1311,6 +1347,16 @@ mod tests {
                     assert!(picked.prefs && browser_core::prefs::COMPACT.on(t.store));
                     f.next(t)
                 }
+                Step::Privacy => {
+                    let at = |switch| privacy::CHOICES.iter().position(|c| c.switch == switch).unwrap();
+                    let (dangerous, sites) = (at(privacy::BLOCK_DANGEROUS), at(browser_core::prefs::SHIELD_SITES));
+                    f.choose(t, |c| (c.privacy[dangerous], c.privacy[sites]) = (false, false));
+                    assert!(privacy::BLOCK_DANGEROUS.on(t.store), "privacy waits for Continue");
+                    let follow = f.next(t);
+                    assert_eq!(follow.privacy, [privacy::BLOCK_DANGEROUS, browser_core::prefs::SHIELD_SITES]);
+                    assert!(!privacy::BLOCK_DANGEROUS.on(t.store));
+                    follow
+                }
                 Step::Apps => {
                     f.choose(t, |c| c.apps = vec![0, 5]);
                     f.next(t)
@@ -1330,5 +1376,18 @@ mod tests {
         assert_eq!(shield, Some(ShieldLevel::Lockdown), "the level goes through the shell's confirm path");
         assert_eq!(shell.model.tabs.iter().filter(|t| t.kind == store::TabKind::Tile).count(), 2, "the sidebar shows the pinned apps at once");
         assert!(!setup::needed(&shell.core.disk));
+        assert!(!shell.profile_props().unwrap().safe_browsing, "the views drop Safe Browsing");
+        assert!(!browser_core::prefs::SHIELD_SITES.on(shell.core.store(true)), "the shell's setter also clears the private store's site list");
+    }
+
+    #[test]
+    fn privacy_shows_what_the_device_honours() {
+        let switches = |client| privacy_groups(client).flat_map(|(_, rows)| rows).map(|(_, c)| c.switch).collect::<Vec<_>>();
+        let (phone, tablet) = (switches(Client::Phone), switches(Client::Tablet));
+        assert!(!phone.contains(&browser_core::prefs::SIDEBAR_CHATS), "a phone has no sidebar");
+        assert!(tablet.contains(&browser_core::prefs::SIDEBAR_CHATS));
+        assert!(!tablet.contains(&privacy::UPDATE_CHECKS), "the stores update the app");
+        assert_eq!(phone.contains(&privacy::FILTER_UPDATES), shield::update::configured(), "mobile downloads the filter lists too");
+        assert_eq!(privacy_groups(Client::Phone).count(), Group::ALL.len(), "no group is empty");
     }
 }

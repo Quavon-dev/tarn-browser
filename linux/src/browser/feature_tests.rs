@@ -2207,7 +2207,10 @@ fn onboarding_applies_choices_and_finishes() {
     drop(flow.next(&target(&b, space)));
     let follow = flow.choose(&target(&b, space), |c| c.pick_source(Source::Chrome));
     assert!(follow.tabs && follow.theme && follow.keys, "a source writes its preset at once");
+    let offered = setup::privacy::CHOICES.iter().enumerate().filter(|(_, c)| c.offered(Client::Desktop));
+    assert!(offered.clone().count() >= 6, "Linux offers the desktop choices");
     let mut shield = None;
+    let mut changed = Vec::new();
     while !flow.last() {
         let t = target(&b, space);
         match flow.step() {
@@ -2215,12 +2218,23 @@ fn onboarding_applies_choices_and_finishes() {
             Step::Search => drop(flow.choose(&t, |c| c.engine = 2)),
             Step::Shield => shield = flow.choose(&t, |c| c.shield = ShieldLevel::Strict).shield,
             Step::Apps => drop(flow.choose(&t, |c| c.apps = vec![0, 5])),
+            Step::Privacy => drop(flow.choose(&t, |c| offered.clone().for_each(|(ix, _)| c.privacy[ix] = false))),
             _ => {}
         }
+        let at = flow.step();
         let follow = flow.next(&t);
         assert_eq!(follow.error, None);
         assert_eq!(follow.shield, None, "Continue sets no level again");
+        assert_eq!(!follow.privacy.is_empty(), at == Step::Privacy, "the shell applies the privacy switches after their step");
+        changed.extend(follow.privacy);
     }
+    assert_eq!(changed.len(), offered.clone().count(), "each switch setup turned off reaches the shell once");
+    b.apply_privacy(&changed);
+    assert!(offered.clone().all(|(_, c)| !b.pref(c.switch)), "every offered privacy choice is stored off");
+    assert!(!b.set_on(shield::Category::Malware));
+    assert!(!b.setting_on(browser_core::incoming::LOCALHOST_FROM_APPS));
+    assert_eq!(b.filter_updates().0, shield::update::configured().then_some(false));
+    assert!(!browser_core::extensions::every_site_setting(b.core.disk.setting(browser_core::extensions::EVERY_SITE_SETTING).unwrap().as_deref()));
     assert_eq!(shield, Some(ShieldLevel::Strict), "the shell sets the level through its own path");
     b.set_default_level(ShieldLevel::Strict);
     b.sync_shared();
