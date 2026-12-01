@@ -238,7 +238,8 @@ v3 platform differences:
   have not moved for `browser_core::prompts::BYPASS_DELAY` (restarted when the downloads list
   opens). iOS holds a flagged download's destination until `downloadKeep`; Android checks the download's
   URL, each redirect and the page before every request and holds the transfer until `downloadKeep`, then
-  sends `resumed`;
+  sends `resumed`; each Keep covers only the host its flag named, so a hop to another listed host holds it
+  again;
 - `shielded`: iOS and Android report `https_upgrade` (a main-frame load upgraded at Strict) and
   `local_network` (a page refused by the private-network rule); both report `popup` with the opener's URL
   for a pop-up over the burst limit (`view_policy::POPUP_BURST`), and Android also for one without a

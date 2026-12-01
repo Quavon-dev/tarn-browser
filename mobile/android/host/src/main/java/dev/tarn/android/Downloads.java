@@ -17,7 +17,10 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
@@ -53,8 +56,8 @@ final class Downloads {
         private final Listener listener;
         private volatile boolean pausing;
         private volatile boolean cancelled;
-        private volatile boolean kept;
-        private boolean flagged;
+        private final Set<String> kept = ConcurrentHashMap.newKeySet();
+        private String flagged;
         private boolean running;
         private File part;
         private long done;
@@ -99,9 +102,9 @@ final class Downloads {
         }
 
         synchronized void keep() {
-            if (!flagged || running || cancelled) return;
-            flagged = false;
-            kept = true;
+            if (flagged == null || running || cancelled) return;
+            kept.add(flagged);
+            flagged = null;
             pausing = false;
             running = true;
             post("state", "resumed");
@@ -143,11 +146,11 @@ final class Downloads {
             String cookies = target.equals(request.url()) ? request.cookies() : null;
             for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
                 target = checked(target, request);
-                String source = kept ? null : flaggedHost(target, request.top());
-                if (source != null) {
+                String source = flaggedHost(target, request.top());
+                if (source != null && !kept.contains(source)) {
                     synchronized (this) {
                         running = false;
-                        flagged = true;
+                        flagged = source;
                     }
                     post("state", "flagged", "host", source);
                     return null;
@@ -319,7 +322,7 @@ final class Downloads {
         for (String url : new String[] {target, top}) {
             if (url == null || !Native.malware(url)) continue;
             String host = Uri.parse(url).getHost();
-            return host == null ? "" : host;
+            return host == null ? "" : host.toLowerCase(Locale.ROOT);
         }
         return null;
     }

@@ -7,6 +7,11 @@ use url::Url;
 use crate::data::Platform;
 use crate::shell::Shell;
 
+#[cfg(target_os = "android")]
+const LOCKDOWN_DATA: &str = "keeps website data in a throwaway store that Tarn deletes at the next launch";
+#[cfg(not(target_os = "android"))]
+const LOCKDOWN_DATA: &str = "keeps website data in memory";
+
 pub const UPDATES_NOTE: &str = "Downloads the signed filter lists from GitHub, which learns your IP address. Every list is downloaded whatever you switch on, so the download does not reveal your choices.";
 
 impl<D: Platform> Shell<D> {
@@ -50,12 +55,13 @@ impl<D: Platform> Shell<D> {
         }
     }
 
-    pub fn levels_note(&self) -> &'static str {
-        if self.filters.installed.is_some() {
-            "Standard blocks ads and trackers with the filter lists you switched on, removes tracking parameters from addresses you open and blocks requests to your private network. Strict adds HTTPS-only. Lockdown also turns JavaScript off and keeps website data in memory."
+    pub fn levels_note(&self) -> String {
+        let standard = if self.filters.installed.is_some() {
+            "Standard blocks ads and trackers with the filter lists you switched on, removes tracking parameters from addresses you open and blocks requests to your private network."
         } else {
-            "Standard removes tracking parameters from addresses you open and blocks requests to your private network. Strict adds HTTPS-only. Lockdown also turns JavaScript off and keeps website data in memory."
-        }
+            "Standard removes tracking parameters from addresses you open and blocks requests to your private network."
+        };
+        format!("{standard} Strict adds HTTPS-only. Lockdown also turns JavaScript off and {LOCKDOWN_DATA}.")
     }
 
     /// Flips a domain-set switch; the sets of what is now off go at once, without reading the cache.
@@ -73,6 +79,13 @@ impl<D: Platform> Shell<D> {
     /// bundle is installed.
     pub fn cached_sets_keep(&self, version: u64) -> Option<Vec<Category>> {
         self.filters.version.is_none_or(|installed| version >= installed).then(|| self.set_categories())
+    }
+
+    /// The categories to decode a bundle for again: all that are on, once one of them was switched
+    /// on after `decoded` was read.
+    pub fn sets_to_decode(&self, decoded: &[Category]) -> Option<Vec<Category>> {
+        let on = self.set_categories();
+        on.iter().any(|c| !decoded.contains(c)).then_some(on)
     }
 
     /// A load a switched-on domain set stopped. `popup` is a window the page asked for, refused in

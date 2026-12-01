@@ -854,6 +854,8 @@ impl<D: Platform> Shell<D> {
         }
         // Private tab ids start again in the next session, so no private pane may outlive this one.
         self.splits.retain(|k| !k.private);
+        let burner: HashSet<TabKey> = self.model.burner_tabs(&self.core).into_iter().collect();
+        self.by_page.retain(|k| !k.private || burner.contains(k));
         self.download_notices.clear();
         if self.sort_undo.as_ref().is_some_and(|(_, (private, _))| *private) {
             self.sort_undo = None;

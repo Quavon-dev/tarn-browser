@@ -229,3 +229,45 @@ fn the_malware_set_follows_the_setup_choice_as_it_follows_settings() {
     assert!(on.read && on.keep.contains(&shield::Category::Malware), "setup turning it on reads the set back");
     assert_eq!(shell.toggle_set_switch("block_malware").keep, off.keep, "the Settings switch takes the same path");
 }
+
+#[test]
+fn a_sleeping_private_window_a_page_opened_leaves_nothing_behind_when_the_space_closes() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut shell = open(&dir);
+    shell.enter_private();
+    let opener = shell.model.active.expect("a private tab");
+    shell.navigate("https://a.test/");
+    shell.event(opener, "committed", &json!({ "url": "https://a.test/", "title": "" }), 1);
+    shell.event(opener, "popup", &json!({ "url": "https://ok.test/r", "link": true, "page": true }), 2);
+    let window = shell.model.active.unwrap();
+    assert!(window.private && window != opener);
+    shell.activate(opener);
+    shell.set_tab_choice(browser_core::settings::SLEEP_AFTER_KEY, "10 minutes");
+    shell.sleep_idle_tabs(std::time::Instant::now(), browser_core::settings::Pressure::Critical);
+    assert!(!shell.model.lifecycle.live().any(|k| k == window), "the window sleeps");
+    shell.close_private();
+
+    shell.enter_private();
+    let mut reused = shell.model.active.expect("a private tab");
+    while reused != window {
+        reused = shell.new_tab(Some("https://next.test/")).expect("a new private tab");
+        assert!(reused.id <= window.id, "private tab ids start again");
+    }
+    shell.event(reused, "blocked", &json!({ "url": "https://popup.test/", "reason": "listed", "category": "popups" }), 3);
+    assert!(shell.open_offer.is_some(), "a tab the user opened in the next session is theirs: {:?}", shell.notice);
+}
+
+#[test]
+fn an_install_decodes_again_for_a_set_switched_on_while_it_decoded() {
+    use shield::Category;
+    let dir = tempfile::tempdir().unwrap();
+    let shell = open(&dir);
+    let decoded = shell.set_categories();
+    assert_eq!(shell.sets_to_decode(&decoded), None, "nothing changed, so the decoded sets go in");
+    shell.toggle_set_switch("block_adult");
+    let again = shell.sets_to_decode(&decoded).expect("adult was switched on during the decode");
+    assert!(again.contains(&Category::Adult) && again.contains(&Category::Malware), "{again:?}");
+    assert_eq!(shell.sets_to_decode(&again), None);
+    shell.toggle_set_switch("block_malware");
+    assert_eq!(shell.sets_to_decode(&again), None, "a set switched off needs no decode; the install drops it");
+}
