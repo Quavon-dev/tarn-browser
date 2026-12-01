@@ -329,7 +329,7 @@ mod tests {
     #[test]
     fn switched_on_domain_sets_stop_pages_and_frames() {
         let set = |host: &str| shield::domains::DomainSet::from_bytes(&shield::domains::DomainSet::encode([host])).map(std::sync::Arc::new);
-        let sets = Sets { malware: set("evil.test"), adult: set("adult.test"), popups: set("popup.test") };
+        let sets = Sets { malware: set("evil.test"), adult: set("adult.test"), popups: set("popup.test"), ..Sets::default() };
         install_sets(sets.clone(), &[Category::Malware, Category::Popups]);
         assert_eq!(listed("https://evil.test/x", true), Some(Category::Malware));
         assert_eq!(listed("https://adult.test/", true), None, "a switched-off category stays empty");

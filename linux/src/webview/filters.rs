@@ -289,7 +289,7 @@ mod tests {
     #[test]
     fn an_update_installs_the_sets_of_the_wanted_categories_and_the_youtube_script() {
         SET_CATEGORIES.set(Some(vec![Category::Malware]));
-        install_update(Sets { malware: set("bad.test"), adult: set("adult.test"), popups: None }, "updated youtube script".into(), || ());
+        install_update(Sets { malware: set("bad.test"), adult: set("adult.test"), popups: None, ..Sets::default() }, "updated youtube script".into(), || ());
         assert!(malware().is_some_and(|s| s.contains("bad.test")), "the malware set of the update is live");
         assert!(SETS.with_borrow(|s| s.adult.is_none()), "a category switched off stays empty");
         assert_eq!(youtube_script(), "updated youtube script");
