@@ -56,7 +56,7 @@ jobs:
         run: |
           curl -fsSL https://www.apple.com/certificateauthority/AppleWWDRCAG3.cer -o "$RUNNER_TEMP/verified/AppleWWDRCAG3.cer"
           echo "dcf21878c77f4198e4b4614f03d696d89c66c66008d4244e1b99161aac91601f  $RUNNER_TEMP/verified/AppleWWDRCAG3.cer" | shasum -a 256 -c -
-      - name: Sign and upload to TestFlight
+      - name: Sign and upload to App Store Connect
         id: upload
         env:
           IOS_DISTRIBUTION_P12: ${{ secrets.IOS_DISTRIBUTION_P12 }}
@@ -146,7 +146,7 @@ jobs:
           "${upload[@]}" 2>&1 | tee "$work/upload.log"
           grep -Eq "UPLOAD( '[^']*')? SUCCEEDED|No errors uploading" "$work/upload.log" || { echo "::error::altool reported no successful upload (it can exit 0 after a rejection)"; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "Uploaded $TAG $version to App Store Connect app 6835617312 for TestFlight processing." >> "$GITHUB_STEP_SUMMARY"
+          echo "Uploaded $TAG $version to App Store Connect app 6835617312 for processing." >> "$GITHUB_STEP_SUMMARY"
       - name: Remove temporary signing data
         if: always()
         run: |
@@ -186,11 +186,43 @@ jobs:
           printf '%s' "$ASC_API_KEY" > "$RUNNER_TEMP/asc/AuthKey.p8"
           python3 scripts/mobile-store.py distribute-nightly-ios "$VERSION" Nightly "$RUNNER_TEMP/asc/AuthKey.p8" | tee -a "$GITHUB_STEP_SUMMARY"
 
+  ios-app-review:
+    needs: ios
+    if: github.repository == 'Quavon-dev/tarn-browser' && github.ref == 'refs/heads/main' && inputs.tag != 'nightly'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: ios-store
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/mobile-store.py
+          sparse-checkout-cone-mode: false
+      - name: Submit the release for App Review, released once Apple approves it
+        env:
+          ASC_API_KEY: ${{ secrets.ASC_API_KEY }}
+          ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
+          TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ -n "$ASC_API_KEY" ]]
+          mkdir "$RUNNER_TEMP/asc"
+          trap 'rm -rf "$RUNNER_TEMP/asc"' EXIT
+          printf '%s' "$ASC_API_KEY" > "$RUNNER_TEMP/asc/AuthKey.p8"
+          python3 scripts/mobile-store.py submit-release-ios "$TAG" "$RUNNER_TEMP/asc/AuthKey.p8" | tee -a "$GITHUB_STEP_SUMMARY"
+
   android:
     if: github.repository == 'Quavon-dev/tarn-browser' && github.ref == 'refs/heads/main' && (inputs.platform == 'both' || inputs.platform == 'android')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    environment: android-store
+    environment: ${{ inputs.tag == 'nightly' && 'android-store' || 'android-release' }}
     permissions:
       contents: read
       attestations: read
@@ -211,7 +243,7 @@ jobs:
           GCP_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT }}
         run: |
           if [[ -z "$GCP_WORKLOAD_IDENTITY_PROVIDER" || -z "$GCP_SERVICE_ACCOUNT" ]]; then
-            echo "::error::Set GCP_WORKLOAD_IDENTITY_PROVIDER and GCP_SERVICE_ACCOUNT in the android-store environment (docs/release.md)"
+            echo "::error::Set GCP_WORKLOAD_IDENTITY_PROVIDER and GCP_SERVICE_ACCOUNT in this job's store environment (docs/release.md)"
             exit 1
           fi
       - name: Verify release before accessing store credentials
@@ -246,10 +278,9 @@ jobs:
           access_token_scopes: https://www.googleapis.com/auth/androidpublisher
           create_credentials_file: false
           export_environment_variables: false
-      - name: Upload to Play internal testing, or open testing for the nightly
+      - name: Upload to Play production, or open testing for the nightly, for Google's review
         env:
           PLAY_ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
-          PLAY_RELEASE_STATUS: ${{ vars.PLAY_RELEASE_STATUS || 'draft' }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
