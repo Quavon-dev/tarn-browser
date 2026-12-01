@@ -1,7 +1,7 @@
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use engine::nav_policy::{PopupRule, Site};
 use engine::request_filter::Shield;
@@ -55,6 +55,29 @@ pub fn warning_reason(category: Category, computer: &str) -> String {
 
 pub fn warning_source(category: Category) -> String {
     format!("Listed in Tarn's {} list. Lists are updated daily.", category.as_str())
+}
+
+/// Set installs waiting for the thread that owns the sets, applied in the order they were made
+/// however that thread's callbacks run.
+#[derive(Default)]
+pub struct SetQueue(Mutex<VecDeque<(Sets, Vec<Category>)>>);
+
+impl SetQueue {
+    pub const fn new() -> Self {
+        SetQueue(Mutex::new(VecDeque::new()))
+    }
+
+    pub fn push(&self, sets: Sets, keep: Vec<Category>) {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).push_back((sets, keep));
+    }
+
+    pub fn drain_into(&self, live: &mut Sets) {
+        loop {
+            let next = self.0.lock().unwrap_or_else(|e| e.into_inner()).pop_front();
+            let Some((sets, keep)) = next else { break };
+            live.install(sets, &keep);
+        }
+    }
 }
 
 /// Domain sets of the switched-on categories; `None` while off or not installed.
@@ -317,6 +340,23 @@ mod tests {
         assert_eq!(live.lookup("new.test", false), None, "a switch turned off still drops the set");
         live.install(from("newer.test", 3), &keep);
         assert_eq!(live.lookup("newer.test", false), Some(Category::Malware));
+    }
+
+    #[test]
+    fn queued_installs_apply_in_the_order_they_were_made_however_the_drains_run() {
+        let set = |host: &str| DomainSet::from_bytes(&DomainSet::encode([host])).map(Arc::new);
+        let from = |host: &str, version| Sets { malware: set(host), version: Some(version), ..Sets::default() };
+        let queue = SetQueue::new();
+        queue.push(Sets::default(), vec![]);
+        queue.push(from("old.test", 1), vec![]);
+        queue.push(Sets::default(), vec![Category::Malware]);
+        queue.push(from("new.test", 2), vec![Category::Malware]);
+        queue.push(from("old.test", 1), vec![Category::Malware]);
+        let mut live = Sets::default();
+        queue.drain_into(&mut live);
+        queue.drain_into(&mut live);
+        assert_eq!(live.lookup("new.test", false), Some(Category::Malware), "switched back on, the newer set stays");
+        assert_eq!(live.lookup("old.test", false), None, "a late older read neither drops nor replaces it");
     }
 
     #[test]
