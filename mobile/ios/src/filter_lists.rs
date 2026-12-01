@@ -188,5 +188,8 @@ pub fn sets_live() -> Result<(), String> {
 
 /// The gate's verdict for `url` at `level`; iOS keeps no paused sites, pop-up rules or exceptions.
 pub(crate) fn site(level: ShieldLevel, url: &Url) -> Site {
-    SETS.with(|sets| browser_core::site::site(level, &SiteRules::default(), sets, url))
+    SETS.with(|sets| {
+        PENDING_SETS.drain_into(&mut sets.borrow_mut());
+        browser_core::site::site(level, &SiteRules::default(), sets, url)
+    })
 }
