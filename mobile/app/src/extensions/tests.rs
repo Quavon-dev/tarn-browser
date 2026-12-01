@@ -49,6 +49,10 @@ struct Setup {
 }
 
 fn setup() -> Setup {
+    setup_from("file")
+}
+
+fn setup_from(source: &str) -> Setup {
     let dir = tempfile::tempdir().unwrap();
     let mut shell = TestShell::open(dir.path());
     let profile = shell.extension_profile().unwrap();
@@ -57,7 +61,7 @@ fn setup() -> Setup {
     let row = InstalledExtension {
         profile_id: profile,
         install_id: ID.into(),
-        source: "file".into(),
+        source: source.into(),
         path: path.to_string_lossy().into_owned(),
         name: "Shop Helper".into(),
         version: "1.0".into(),
@@ -106,6 +110,16 @@ fn posts_to_tab(effects: &[Effect], tab: TabKey) -> Vec<Value> {
             _ => None,
         })
         .collect()
+}
+
+#[test]
+fn turning_every_site_off_takes_back_an_app_extensions_rules() {
+    let mut s = setup_from("appex");
+    let rules = |s: &Setup| ext::RULES.with(|m| m.borrow().get(&s.store_id).cloned()).unwrap_or_default();
+    assert!(!rules(&s).is_empty(), "an App extension uses every site it lists while the setting is on");
+    let every_site = browser_core::onboarding::privacy::CHOICES.iter().find(|c| c.switch.key == browser_core::extensions::EVERY_SITE_SETTING).unwrap();
+    s.shell.set_choice(every_site.switch, false);
+    assert!(rules(&s).is_empty(), "its rules are taken back at once: {:?}", rules(&s));
 }
 
 #[test]
