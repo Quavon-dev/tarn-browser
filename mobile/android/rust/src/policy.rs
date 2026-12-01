@@ -1,10 +1,13 @@
+use std::cell::RefCell;
 use std::sync::{OnceLock, RwLock};
 
+use browser_core::site::{Sets, SiteRules};
+
 use engine::content_rules::{self, Request, ResourceKind, RuleList, Verdict};
-use engine::nav_policy::{self, Decision, LevelAction, Site, Source};
+use engine::nav_policy::{self, Decision, GateAction, LevelAction, Site, Source};
 use engine::view_policy;
-use shield::ShieldLevel;
 use shield::matcher::Matcher;
+use shield::{Category, ShieldLevel};
 use url::Url;
 
 pub const ALLOW: i32 = 0;
@@ -37,6 +40,7 @@ const KINDS: [(ResourceKind, &str); 11] = [
 ];
 
 static FILTERS: RwLock<Option<Matcher>> = RwLock::new(None);
+static SETS: RwLock<Option<Sets>> = RwLock::new(None);
 
 pub fn level(index: i32) -> ShieldLevel {
     usize::try_from(index).ok().and_then(|i| ShieldLevel::ALL.get(i).copied()).unwrap_or(ShieldLevel::Lockdown)
@@ -57,6 +61,42 @@ pub fn install_filters(matcher: Option<Matcher>) {
 
 fn filters() -> Option<Matcher> {
     FILTERS.read().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+pub fn install_sets(incoming: Sets, keep: &[Category]) {
+    SETS.write().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().install(incoming, keep);
+}
+
+fn site(url: &Url) -> Site {
+    let sets = SETS.read().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default();
+    browser_core::site::site(ShieldLevel::Standard, &SiteRules::default(), &RefCell::new(sets), url)
+}
+
+fn listed_category(url: &Url) -> Option<Category> {
+    site(url).blocked
+}
+
+/// Whether a download from `url` waits for Keep (threat model S11).
+pub fn malware(url: &str) -> bool {
+    Url::parse(url).is_ok_and(|url| site(&url).malware)
+}
+
+/// The category whose switched-on domain set stops a page load of `url` (`nav_policy::gate`).
+/// A window a page asks for is not `from_shell`: Android keeps no per-site pop-up choices, so
+/// this is `nav_policy::popup_allowed` at its default as well.
+pub fn listed(url: &str, from_shell: bool) -> Option<Category> {
+    let url = Url::parse(url).ok()?;
+    match nav_policy::gate(listed_category(&url), true, from_shell, false) {
+        GateAction::Warn(category) | GateAction::Notice(category) => Some(category),
+        GateAction::Allow | GateAction::Cancel => None,
+    }
+}
+
+pub fn hiding_script(url: &str) -> Option<String> {
+    let url = Url::parse(url).ok().filter(|u| matches!(u.scheme(), "http" | "https"))?;
+    let host = browser_core::site::site_host(&url)?;
+    let css = filters()?.hide_css(host);
+    (!css.is_empty()).then(|| engine::page_scripts::frame_hiding_script(host, &css))
 }
 
 pub fn decide(url: &str, source: i32) -> i32 {
@@ -127,6 +167,9 @@ pub fn verdict(url: &str, top: Option<&str>, kind: i32, level_index: i32) -> i32
     let request = Request { url: &parsed, top: top_url.as_ref(), kind };
     let verdict = content_rules::evaluate([builtin(level(level_index))], &request);
     if verdict == Verdict::Block {
+        return VERDICT_BLOCK;
+    }
+    if kind == ResourceKind::Subdocument && nav_policy::gate(listed_category(&parsed), false, false, false) == GateAction::Cancel {
         return VERDICT_BLOCK;
     }
     if adblock_kind != "main_frame" && filters().is_some_and(|m| m.blocks(url, top.unwrap_or_default(), adblock_kind)) {
@@ -245,7 +288,33 @@ mod tests {
             VERDICT_BLOCK,
             "a service worker's request has no top page and counts as third-party"
         );
+        install_filters(Some(Matcher::new(&["##.ad-slot\nexample.test##.promo\n"], &[], &[])));
+        let script = hiding_script("https://www.example.test/a").unwrap();
+        assert!(script.contains(".ad-slot") && script.contains(".promo") && script.contains("www.example.test"), "{script}");
+        assert!(!hiding_script("https://other.test/").unwrap().contains(".promo"));
+        assert_eq!(hiding_script("data:text/html,x"), None);
+        install_filters(Some(Matcher::new(&["##.ad-slot\n"], &[], &[]).only(false, true, true)));
+        assert_eq!(hiding_script("https://www.example.test/a"), None, "the ads switch turns element hiding off");
         install_filters(None);
         assert_eq!(verdict("http://ads.test/banner.js", page, SCRIPT, 0), VERDICT_ALLOW);
+        assert_eq!(hiding_script("https://www.example.test/a"), None);
+    }
+
+    #[test]
+    fn switched_on_domain_sets_stop_pages_and_frames() {
+        let set = |host: &str| shield::domains::DomainSet::from_bytes(&shield::domains::DomainSet::encode([host])).map(std::sync::Arc::new);
+        let sets = Sets { malware: set("evil.test"), adult: set("adult.test"), popups: set("popup.test") };
+        install_sets(sets.clone(), &[Category::Malware, Category::Popups]);
+        assert_eq!(listed("https://evil.test/x", true), Some(Category::Malware));
+        assert_eq!(listed("https://adult.test/", true), None, "a switched-off category stays empty");
+        assert_eq!(listed("https://popup.test/", true), None, "the user's own load skips the pop-up set");
+        assert_eq!(listed("https://popup.test/", false), Some(Category::Popups));
+        assert_eq!(listed("https://ok.test/", false), None);
+        assert_eq!(listed("https://evil.test/frame", false), Some(Category::Malware), "a frame redirected onto the list is cancelled");
+        assert!(malware("https://evil.test/setup.exe") && !malware("https://popup.test/a.zip") && !malware("not a url"));
+        assert_eq!(verdict("https://evil.test/frame", Some("https://ok.test/"), SUB_FRAME, 0), VERDICT_BLOCK);
+        assert_eq!(verdict("https://evil.test/a.png", Some("https://ok.test/"), IMAGE, 0), VERDICT_ALLOW, "lists judge other requests");
+        install_sets(sets, &[]);
+        assert_eq!(listed("https://evil.test/x", true), None);
     }
 }

@@ -66,7 +66,7 @@ pub fn words(pane: Pane) -> &'static str {
         Pane::Tabs => "awake sleep memory new tab start page close archive gestures swipe drag tear off temporary full window",
         Pane::Search => "search engine suggestions history text shortcuts bangs",
         Pane::Privacy => {
-            "block ads trackers cookie banners youtube pop-ups malware adult zoom muted hidden elements connections history clear export delete data"
+            "block ads trackers cookie banners youtube pop-ups malware adult filter lists updates github zoom muted hidden elements connections history clear export delete data"
         }
         Pane::Permissions => "camera microphone location pop-ups site answers allow block",
         Pane::Snippets => "text expand insert type template signature reply",
@@ -122,6 +122,7 @@ mod tests {
         let found = |q: &str| PANES.iter().filter(|(p, _)| matches(*p, q)).map(|(_, n)| *n).collect::<Vec<_>>();
         assert_eq!(found("lockd"), ["Protection"]);
         assert_eq!(found("COOKIE ban"), ["Privacy"]);
+        assert_eq!(found("filter list updates"), ["Privacy"]);
         assert_eq!(found("density"), ["Appearance"]);
         assert_eq!(found("layout"), ["Appearance"]);
         assert_eq!(found("").len(), PANES.len());

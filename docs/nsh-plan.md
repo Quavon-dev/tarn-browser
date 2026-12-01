@@ -532,7 +532,7 @@ run against an agent.
 ## 9. Risks and open decisions
 
 - **NSH maturity:** pre-1.0, one company (Longbridge). Pin exact versions; keep the shell thin over `browser-core`, so switching to Whisker or GPUI-mobile means rewriting views, not logic.
-- **Android Shield cost:** every request crosses into Rust on WebView's I/O thread. The literal prefilter and the benchmark come before filter lists are switched on.
+- **Android Shield cost:** every request crosses into Rust on WebView's I/O thread. The filter lists run in `shield::matcher` (adblock-rust's token-indexed engine, the one Chromium uses on the desktop), not in `content_rules`, so they need no literal prefilter; their cost per request has not been measured on a device.
 - **Android private space:** Android offers the private space with the separate-process
   design in §4. Data is on disk while the space is open, and after a crash, force-stop or WebView update until the next launch. This deviates from the "never touches disk" rule; `docs/threat-model.md` ("Android private space", S8)
   states the deviation. It rests on:

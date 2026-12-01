@@ -9,6 +9,8 @@ mod extpage;
 #[cfg(target_os = "ios")]
 mod fetch;
 #[cfg(target_os = "ios")]
+pub mod filter_lists;
+#[cfg(target_os = "ios")]
 mod find;
 #[cfg(target_os = "ios")]
 mod handler;

@@ -43,9 +43,9 @@ after the device owner's check, and there is no remote debugging.
 | prop | `profile` | string | Data store id from `Data::store_id()`: the canonical (lower-case) store UUID for a persistent store, `private:<32 hex digits>` for an ephemeral one (private space and Lockdown). Every ephemeral store gets a new id, so a new id means a new, empty store |
 | prop | `level` | `standard` / `strict` / `lockdown` | Shield level the view is built at (site overrides come as `levels`) |
 | prop | `levels` | object host→level | Per-site overrides, so the component can apply `level_action` itself; the key `"*"` is the profile's own level, used for hosts without an entry (`level` when it is absent). An unknown level counts as Lockdown |
-| prop | `lists` | array of `ads`, `trackers`, `cosmetic`, `malware` | The switched-on filter-list groups (`shield::groups`) |
+| prop | `lists` | array of `ads`, `trackers`, `cosmetic`, `malware`, `annoyances` | The switched-on filter-list groups (`shield::groups`) |
 | prop | `filtered` | bool | False when the user paused ad, tracker and cookie-banner blocking on the site of the shell's last load: the view is built without the groups `shield::groups::pausable` names, and a shell load whose site differs gets `blocked` `rebuild` (`nav_policy::level_action`). Linux only so far |
-| prop | `blocking` | `{paused, exceptions, popups, sets}` | The profile's per-site choices for `browser_core::site::site`: paused hosts, malware hosts let through with Visit Anyway (in memory), pop-up rules by origin (`allow` / `block`) and the switched-on domain-set categories (`malware`, `adult`, `popups`), whose sets the component reads from the installed bundle. Linux only so far; iOS and Android still judge every site as `Site::new` |
+| prop | `blocking` | `{paused, exceptions, popups, sets}` | The profile's per-site choices for `browser_core::site::site`: paused hosts, malware hosts let through with Visit Anyway (in memory), pop-up rules by origin (`allow` / `block`) and the switched-on domain-set categories (`malware`, `adult`, `popups`), whose sets the component reads from the installed bundle. Linux only so far; iOS and Android ignore the prop and judge each site with the domain sets of the switched-on categories the shell installs from the bundle, with no paused sites, pop-up rules or exceptions |
 | prop | `load` | `{url, seq, opener?}` | A shell load (typed, restored, new tab); a new `seq` loads again even for the same URL. `opener` is the committed URL of the tab that emitted `popup`: the load is then judged as a popup from that page (`nav_policy` source `Popup`, private network checked against the opener, redirects before commit too) |
 | prop | `active` | bool | Foreground tab; background views may be suspended |
 | prop | `burstsOf` | string | The `tab` of the opener a popup tab came from: the view shares that tab's prompt and popup limits (S23). Linux only so far; iOS and Android still need it |
@@ -60,9 +60,9 @@ after the device owner's check, and there is no remote debugging.
 | event | `finished` | `{url, title, canGoBack, canGoForward}` | Load finished |
 | event | `title` | `{title}` | Title changed (pages often set it after `finished`) |
 | event | `failed` | `{url, message}` | Load failed (not for cancellations) |
-| event | `blocked` | `{url, reason, popup?}` | `nav_policy`, `https_only`, `local_network` (S10 refused a main-frame navigation of this tab into the local network; the only reason that may offer Open Anyway), `shield` (any other Shield block: rules, filter lists, Android subresources), `rebuild` (the level needs a new view) or `listed` (Linux: `nav_policy::gate` stopped it before the request; adds `category`, `malware` and `adult` get the shell's warning page, `popups` a notice that offers to open it). `popup` is true when the page's pop-up was refused; the opener keeps loading and gets no Open Anyway |
+| event | `blocked` | `{url, reason, popup?}` | `nav_policy`, `https_only`, `local_network` (S10 refused a main-frame navigation of this tab into the local network; with `listed` `popups`, the only reasons that may offer Open Anyway), `shield` (any other Shield block: rules, filter lists, Android subresources), `rebuild` (the level needs a new view) or `listed` (`nav_policy::gate` stopped it before the request; adds `category`; on Linux `malware` and `adult` get the shell's warning page, on iOS and Android a notice that says why, and `popups` a notice that offers to open it). `popup` is true when the page's pop-up was refused, also when iOS and Android refuse a page's window onto a listed site (`nav_policy::popup_allowed`) before a tab opens; the opener keeps loading and gets no Open Anyway |
 | event | `external` | `{url, origin}` | Another app's scheme; the shell asks before handing it off. `origin` is the page that asked, empty for the shell's own loads |
-| event | `popup` | `{url, link?, split?}` | A user-gesture popup allowed by `nav_policy`; the shell opens it as a new tab. `split` is true for Open Link in Split View, which puts the tab beside its opener while the layout shows splits. `link` (v3) is true for a link that opens a new window (iOS: `WKNavigationTypeLinkActivated`; Android: the tap's hit test is an anchor). As on macOS, only a link pop-up goes to the space a rule names, as a fresh tab without an opener; a script's `window.open` opens in the opener's space with `load.opener` |
+| event | `popup` | `{url, link?, split?, page?}` | A user-gesture popup allowed by `nav_policy`; the shell opens it as a new tab, whose load counts as the user's for `nav_policy::gate`. `page` is true for a window the page asked for (not Open Link in New Tab): until the user loads something in that tab, a `listed` stop in it is a refused pop-up with no Open Anyway. `split` is true for Open Link in Split View, which puts the tab beside its opener while the layout shows splits. `link` (v3) is true for a link that opens a new window (iOS: `WKNavigationTypeLinkActivated`; Android: the tap's hit test is an anchor). As on macOS, only a link pop-up goes to the space a rule names, as a fresh tab without an opener; a script's `window.open` opens in the opener's space with `load.opener` |
 | event | `prompt` | `{id, kind, origin, topOrigin?, message?, default?, realm?, insecure?}` | `kind`: alert, confirm, text, camera, microphone, location, credentials |
 | event | `download` | `{state, name, path?, message?, url?, quarantined?}` | `state`: started, finished, failed; `finished` carries the download's `url` (without user name and password; empty for `blob:` and `data:` on iOS and Linux, which Android sends unchanged) and whether the file was marked with its origin (`quarantined`). Names are sanitised (`engine::downloads`); downloads are never opened automatically |
 | event | `found` | `{matched, current?}` | The number of matches, 0 for none; `current` (from 1) is the highlighted match, on iOS and Android (`browser_core::find::count_label` shows "1 of 2") |
@@ -94,9 +94,11 @@ Platform differences left in the contract, and why:
 - `found.matched` on iOS: WebKit says only whether anything matched; the count is the page's visible text
   searched case-insensitively in the shell's isolated world (frames are not counted, at least 1 when
   WebKit found a match); Android and Linux report the engine's count;
-- `lists`: Linux compiles the groups into `UserContentFilter`s per view; iOS has no filter lists until a
-  bundle is published and ignores the prop; Android applies the installed `shield::matcher` to every view
-  (no bundle yet either);
+- `lists`: Linux compiles the groups into `UserContentFilter`s per view; iOS attaches each listed group's
+  `WKContentRuleList`s, compiled once for every view (`mobile/ios/src/filter_lists.rs`); Android ignores the
+  prop and applies one `shield::matcher` to every view, which the shell builds from the bundle and limits
+  to the switched-on groups (`Matcher::only`), with its element hiding put into each page once it is
+  visible through `evaluateJavascript` (so none at Lockdown);
 - `prompt.topOrigin`: iOS sets it only for an embedded frame, Android always (the page's origin); Linux
   gets no frame origin from WebKitGTK, so it sets the page's origin only when the page has no frames
   (`window.length` is 0 in the `tarn` world when the request arrives) and an empty one otherwise; the
@@ -224,17 +226,17 @@ v3 platform differences:
   for downloads the component makes itself, `false` for anything handed to the system's download manager;
 - `flagged` needs the malware domain set. Linux reads it from the installed filter bundle
   (`browser_core::site::Sets::from_bundle`) and holds the download's destination until
-  `downloadKeep`, then sends `started` again with its `path`; iOS and Android do not download the
-  filter bundle yet, so they flag nothing. On every client the shell ignores Keep until its rows
+  `downloadKeep`, then sends `started` again with its `path`; iOS and Android flag with the malware set
+  the shell installs from the bundle. On every client the shell ignores Keep until its rows
   have not moved for `browser_core::prompts::BYPASS_DELAY` (restarted when the downloads list
-  opens). iOS holds a flagged download's destination until `downloadKeep`; Android
-  does not emit `flagged` (its transfers check Shield before each request instead);
+  opens). iOS holds a flagged download's destination until `downloadKeep`; Android checks the download's
+  URL, each redirect and the page before every request and holds the transfer until `downloadKeep`, then
+  sends `resumed`;
 - `shielded`: iOS and Android report `https_upgrade` (a main-frame load upgraded at Strict) and
   `local_network` (a page refused by the private-network rule); both report `popup` with the opener's URL
   for a pop-up over the burst limit (`view_policy::POPUP_BURST`), and Android also for one without a
-  gesture; iOS cannot see those, because WebKit refuses them before any delegate is asked; neither reports
-  `listed`: the components apply no domain set (`Site::new` names none) until a filter bundle with one is
-  published, so no page is stopped for being listed;
+  gesture; iOS cannot see those, because WebKit refuses them before any delegate is asked; both report
+  `listed` with `blocked` `listed`, for which the shell shows a notice (Open Anyway for pop-up sites only);
 - Android's `pausable` transfers resume with an HTTP `Range` request and start over when the server answers
   200; a file paused after its last byte finishes instead, and a resume answered 416 with the full length is
   finished too. A paused transfer keeps its `.part` file in the Downloads folder until it resumes or is
@@ -496,8 +498,8 @@ bar with history suggestions, bottom toolbar (Back, Forward, New Tab, Tabs, Menu
 same buttons sit in the top bar; Share sits at the right end of the address capsule), tab grid, menu, per-site Shield panel and badge, settings (default level,
 search engine, filter-list switches, clear data), history, downloads, spaces and profiles, private space, reopen
 closed tab, find bar and zoom. Share copies the link (NSH has no share sheet). Filter lists: the switches are
-stored with the desktop keys, but no bundle is published yet (`FILTER_BUNDLE_URL` is empty), so only Shield's
-built-in rules apply on mobile. Tests: `cargo test` in `mobile/` runs 14 shell tests on in-memory website data
+stored with the desktop keys, and the shell downloads, verifies and installs the signed bundle once a day as
+the desktop clients do (`ui/filters.rs`, Settings › Privacy › Filter-list updates). Tests: `cargo test` in `mobile/` runs 14 shell tests on in-memory website data
 (`data::Memory`) and one headless NSH UI test (`tests/ui.rs`).
 
 **macOS features on mobile:** the shell (`app/src/features.rs`,
@@ -639,7 +641,7 @@ integration build (see the integration status below). The store ids named above 
 | Shield: private network from a public HTTPS page (two images, link, script redirect, `_blank` popup) | Pass, no request reached the server | `03-public.png`, `04-*.png`, `server.log` |
 | Shield: HTTPS-only (`http://example.com` link) | Pass at Strict (upgraded to `https://example.com/`); at Standard ATS refuses the load | `07-http-strict.png`, `06-http-standard.png` |
 | Shield: per-site Lockdown (scripts off; the current page reloads, not the original load) | Pass | `08-*.png`, `server.log` 12:41:39 |
-| Shield: filter lists | Not tested: no filter bundle is published | |
+| Shield: filter lists | Not tested: the app did not download filter lists at the time of this run | |
 | Navigation policy (`data:` blocked, `mailto:` asks first, no-gesture popup blocked) | Pass | `05-mailto-asks.png`, `server.log` (no `auto-popup`) |
 | Prompts: alert, confirm, text, flood of 30 alerts, HTTP sign-in, camera | Pass | `09-*.png`, `10-flood-done.png`, `13-*.png`, `15-*.png` |
 | Downloads into Files (name `../tarn report.txt` saved as `_tarn report.txt`, listed in Files › On My iPhone › Tarn › Downloads) | Pass | `14-*.png`, `14-documents-listing.txt`, `22-files-app.png` |
@@ -780,10 +782,9 @@ Pro 13-inch iOS 26.2 with `mobile/ios/testserver/server.py`, request log `ios/se
 | Rotation, tablet layout | Pass: wide top bar in landscape and on iPad, no reload `28`, `30-*` | Pass: wide top bar in landscape and on the tablet, same process, sheets 640 dp wide `phone/22`, tablet `01`, `03` |
 | Accessibility tree of the address field | Partly: `TextField` inside the group "Address" `29-ax-tree.txt`; VoiceOver not run | Partly: `EditText` inside the group "Address" `phone/23-ax-tree.txt`; toolbar buttons are labelled now, but pill and segmented buttons (Open/Cancel, prompt buttons, Settings segments) have no accessible name; TalkBack not run |
 
-Not verified in this run: crash reload, filter lists (no bundle published), camera, microphone and location
+Not verified in this run: crash reload, filter lists (the apps did not download them yet), camera, microphone and location
 capture, TLS errors, the Android release build, Android sign-in, Clear Data and the default-level change on a
-device (host tests only), `install_filters` (not called: there are no filter lists to install until a bundle is
-published; the call belongs where lists are loaded), an Android download from a proxied host (the download
+device (host tests only), `install_filters` (not called by the apps at the time), an Android download from a proxied host (the download
 worker does not use the debug proxy, so it was checked on `localhost`).
 
 **Polish status:**
@@ -872,9 +873,7 @@ Gaps: no external text editor on iOS or Android, so "Edit in Text Editor" and "S
 (Reset Appearance gives the same result for good). Themes from GitHub (with the update check and the
 summary of renames, new owners, changed files, colours and sites) and the signed catalog use the Mac's code
 through a `NSURLSession` (iOS) or `HttpURLConnection` (Android host) transport; withdrawals arrive with the
-catalog, cached and merged at launch. Gap: withdrawals from the filter bundle, because neither app downloads
-the filter bundle at all (Shield's lists and the malware set are missing for the same reason, see above);
-they arrive once the bundle download is ported. Checked on the iPhone simulator with a fake GitHub on a
+catalog, cached and merged at launch, and with the filter bundle, merged whenever one is installed. Checked on the iPhone simulator with a fake GitHub on a
 loopback HTTPS server through a loopback proxy (an app built with `TARN_TEST_PROXY`) and a test CA in
 the simulator's keychain; evidence in
 `mobile/evidence/themes-github/`. Android carries theme sheets in the page world, as it does

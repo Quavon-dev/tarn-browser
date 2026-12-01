@@ -71,7 +71,7 @@ Settings › Privacy › Connections Tarn makes on macOS and Windows.
 | Connection | Receiver | What they see | Status |
 |---|---|---|---|
 | Update check | GitHub (Releases of this repository) | Your IP address and Tarn version (on Windows only your IP address: Tarn fetches the signed `windows-update.json` and, when it names a later version, downloads that installer; a portable Tarn downloads nothing and offers the release page); from the `nightly` release in place of the latest one while Settings › General › Nightly builds is on | Once a day while Settings › General › Check for updates automatically is on (the default; on Windows an hour after a check that failed), and when you choose Tarn › Check for Updates… or Settings › General › Check Now, on macOS and Windows |
-| Filter-list update | GitHub (Releases of this repository) | Your IP address. Every list is downloaded whatever you switched on, so the download does not reveal your blocking choices | Once a day, on macOS, Windows and Linux; switch off in Settings › Privacy |
+| Filter-list update | GitHub (Releases of this repository) | Your IP address. Every list is downloaded whatever you switched on, so the download does not reveal your blocking choices | Once a day, on macOS, Windows, Linux, iOS and Android (on iOS and Android while Tarn is open); switch off in Settings › Privacy (Download filter-list updates on Linux, iOS and Android) |
 | Fraudulent-website check | Apple, which relays Google Safe Browsing; done by WebKit itself, on macOS and iOS. On Android, Google directly, done by the system WebView's Safe Browsing | Shortened hashes of the addresses you visit, not the addresses | While "Block dangerous sites" is on (the default); off with that switch. On iOS and Android the web view's default, which Tarn leaves on and no switch turns off. Windows and Linux make no such check |
 | Extension catalog and downloads | GitHub (the repository you name, or the official catalog in `Quavon-dev/tarn-extensions`, not offered yet because its signing key is not set) | Your IP address and which repository or extension you install or check | Only when you click Install, Check for Updates or Show Official Extensions in Settings › Extensions; an Install in Tarn link from extensions.tarnbrowser.com makes no request until you click Install on the confirmation it opens there; switch off in Settings › Privacy (installing from a file keeps working) |
 | Theme catalog and downloads | GitHub (the repository you name, or the official catalog in `Quavon-dev/tarn-themes`, not offered yet because its signing key is not set) | Your IP address and which repository or theme you install or check | Only when you click Install, Check for Updates or Show Official Themes in Settings › Appearance, on every client; on macOS and Windows switch off with the same Settings › Privacy switch as extensions; Linux, iOS and Android have no such switch yet (themes from a file or the clipboard keep working) |
@@ -124,12 +124,12 @@ Tarn tells you that Chromium connects to Google. When a profile uses Chromium:
 
 ## Blocking
 
-On macOS and Windows, ad, tracker, cookie-banner, malware, phishing, adult-content and pop-up
+On every client, ad, tracker, cookie-banner, malware, phishing, adult-content and pop-up
 blocking runs on your device against lists in the signed bundle above: EasyList, EasyPrivacy,
 EasyList Cookie, AdGuard Base, uBlock Origin's filters, URLhaus, CERT Polska, the Scam Blocklist,
 the Global Anti-Scam Org list, the stalkerware indicators, HaGeZi's threat, adult and pop-up lists
-and OISD's adult list. `licenses.txt` in the bundle names each source and its licence. Linux, iOS
-and Android do not download these lists. Which sites you visit, which ones were blocked and which
+and OISD's adult list. `licenses.txt` in the bundle names each source and its licence. iOS and
+Android have no switch for adult content, which stays off there. Which sites you visit, which ones were blocked and which
 ones you let through are not sent anywhere; apart from the Shield counters above, which name the
 page a block happened on, they are not logged. Ad and tracker blocks in WebKit tabs are not counted,
 because WebKit does not report what its blocking rules stop. "Visit Anyway" is remembered only until

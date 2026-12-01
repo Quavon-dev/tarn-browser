@@ -23,6 +23,10 @@ pub fn install_filters(matcher: Option<shield::matcher::Matcher>) {
     policy::install_filters(matcher);
 }
 
+pub fn install_sets(sets: browser_core::site::Sets, keep: &[shield::Category]) {
+    policy::install_sets(sets, keep);
+}
+
 fn string(env: &mut JNIEnv, value: &JString) -> Option<String> {
     if value.is_null() {
         return None;
@@ -84,6 +88,23 @@ pub extern "system" fn Java_dev_tarn_android_Native_intoPrivateNetwork(
 pub extern "system" fn Java_dev_tarn_android_Native_verdict(mut env: JNIEnv, _: JClass, url: JString, top: JString, kind: jint, level: jint) -> jint {
     let top = string(&mut env, &top);
     string(&mut env, &url).map_or(policy::VERDICT_BLOCK, |url| policy::verdict(&url, top.as_deref(), kind, level))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_listed(mut env: JNIEnv, _: JClass, url: JString, from_shell: jboolean) -> jstring {
+    let category = string(&mut env, &url).and_then(|url| policy::listed(&url, from_shell != 0));
+    java_string(&mut env, category.map(|c| c.as_str().to_owned()))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_malware(mut env: JNIEnv, _: JClass, url: JString) -> jboolean {
+    u8::from(string(&mut env, &url).is_some_and(|url| policy::malware(&url)))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_hidingScript(mut env: JNIEnv, _: JClass, url: JString) -> jstring {
+    let script = string(&mut env, &url).and_then(|url| policy::hiding_script(&url));
+    java_string(&mut env, script)
 }
 
 #[unsafe(no_mangle)]

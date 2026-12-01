@@ -52,6 +52,9 @@ pub struct Page {
     /// The engine committed its own error page for the failed load (Android), so it is a history
     /// entry Go Back leaves; iOS commits none.
     pub engine_error_page: bool,
+    /// A page opened this tab and the user has not loaded anything in it since: a listed site it
+    /// reaches is a pop-up, with no Open Anyway.
+    pub by_page: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -184,6 +187,9 @@ pub struct Shell<D: Platform> {
     pub saving_power: bool,
     pub(crate) seq: u64,
     pub themes: crate::themes::Themes,
+    pub filters: shield::update::Status,
+    pub(crate) filters_dir: PathBuf,
+    pub filters_held: bool,
     pub ext: crate::extensions::Runtime,
     pub icons: engine::favicon::Tracker<(bool, Id), String>,
     pub(crate) opened: PathBuf,
@@ -260,6 +266,9 @@ impl<D: Platform> Shell<D> {
             saving_power: false,
             seq: 0,
             themes,
+            filters: shield::update::Status::default(),
+            filters_dir: dir.join("filters"),
+            filters_held: shield::update::configured() && shield::cache::load_state(&dir.join("filters")).version.is_some(),
             ext: crate::extensions::Runtime::default(),
             icons: engine::favicon::Tracker::default(),
             opened,
@@ -267,6 +276,7 @@ impl<D: Platform> Shell<D> {
             cert_seen: Default::default(),
         };
         shell.ext.root = dir.join("Extensions");
+        shell.filters.updates = shell.filter_updates();
         shell.switch_space(ix);
         shell.apply_theme();
         if shell.model.current_space().is_none() {
@@ -372,7 +382,7 @@ impl<D: Platform> Shell<D> {
                 zaps: props.zaps.clone(),
                 sort_downloads: props.sort_downloads,
                 cert_exceptions: props.cert_exceptions.clone(),
-                load: self.loads.get(&key).cloned(),
+                load: self.loads.get(&key).filter(|_| !self.filters_held).cloned(),
                 assistant: self.model.assistant_menu_for(&self.core, props.assistant.as_ref(), &self.tab_url(key)),
             })
             .collect()
@@ -447,6 +457,7 @@ impl<D: Platform> Shell<D> {
         page.error = None;
         page.cert = None;
         page.engine_error_page = false;
+        page.by_page = false;
         page.loading = true;
         page.awaiting_commit = true;
     }
@@ -1033,7 +1044,7 @@ impl<D: Platform> Shell<D> {
     }
 
     /// `split` (Open Link in Split View) puts the tab beside its opener while the layout shows splits.
-    pub(crate) fn new_popup_tab(&mut self, opener: TabKey, url: &str, link: bool, split: bool) {
+    pub(crate) fn new_popup_tab(&mut self, opener: TabKey, url: &str, link: bool, split: bool, by_page: bool) {
         let Some(from) = self.pages.get(&opener).and_then(|p| p.committed.clone()) else {
             self.notice = Some("Tarn did not open a popup from a page that is still loading.".into());
             return;
@@ -1045,13 +1056,20 @@ impl<D: Platform> Shell<D> {
         let fresh = Url::parse(url).ok().filter(|u| link && browser_core::extensions::store_install(u).is_none());
         if let Some(ix) = fresh.and_then(|u| self.routed_space(&u)) {
             self.switch_space(ix);
-            self.new_tab(Some(url));
+            if let Some(key) = self.new_tab(Some(url))
+                && let Some(page) = self.pages.get_mut(&key)
+            {
+                page.by_page = by_page;
+            }
             return;
         }
         let beside = split && self.wide && (self.model.active == Some(opener) || self.shown_split().is_some_and(|s| s.panes().contains(&opener)));
         let Some(key) = self.model.open_tab(&self.core, "", None, browser_core::tabs::Opened::Link(opener)) else { return };
         self.model.reload_space(&self.core);
         self.load_in(key, url, Some(from));
+        if let Some(page) = self.pages.get_mut(&key) {
+            page.by_page = by_page;
+        }
         if beside {
             self.splits.join(opener, key);
         }

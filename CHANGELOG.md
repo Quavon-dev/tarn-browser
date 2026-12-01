@@ -8,6 +8,14 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- iOS and Android block ads, trackers, cookie banners and known malware and pop-up ad sites with
+  the same signed filter lists as the desktop clients. Tarn downloads them from GitHub once a day
+  while it is open, checks their signature and age on the device, and keeps the last good lists if
+  an update fails. Pages wait for the installed lists when the app starts. Settings › Privacy shows
+  the date of the installed lists and the last update error, and Download filter-list updates (on by
+  default) turns the download off. A site on the malware list is stopped with a notice that says why,
+  and a download from one waits until you keep it; a redirect to a pop-up ad site offers to open it
+  anyway, and a page's window onto one is refused.
 - Gestures, a new layout for iOS and Android (Settings › Appearance › Layout, on phones and
   tablets; Touch stays the default): the page gets the whole screen over a calm gradient in the
   theme's colours, with a slim bar of the stacked tabs, a wide New Tab pill and the menu. Swipe the

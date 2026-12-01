@@ -53,6 +53,8 @@ final class Downloads {
         private final Listener listener;
         private volatile boolean pausing;
         private volatile boolean cancelled;
+        private volatile boolean kept;
+        private boolean flagged;
         private boolean running;
         private File part;
         private long done;
@@ -96,6 +98,15 @@ final class Downloads {
             WORKERS.execute(this::run);
         }
 
+        synchronized void keep() {
+            if (!flagged || running || cancelled) return;
+            flagged = false;
+            kept = true;
+            running = true;
+            post("state", "resumed");
+            WORKERS.execute(this::run);
+        }
+
         synchronized void cancel() {
             cancelled = true;
             ACTIVE.remove(id);
@@ -131,6 +142,15 @@ final class Downloads {
             String cookies = target.equals(request.url()) ? request.cookies() : null;
             for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
                 target = checked(target, request);
+                String source = kept ? null : flaggedHost(target, request.top());
+                if (source != null) {
+                    synchronized (this) {
+                        running = false;
+                        flagged = true;
+                    }
+                    post("state", "flagged", "host", source);
+                    return null;
+                }
                 HttpURLConnection connection = (HttpURLConnection) new URL(target).openConnection();
                 StrongKeys.apply(connection);
                 try {
@@ -292,6 +312,15 @@ final class Downloads {
         if (verdict == Native.VERDICT_BLOCK) throw new IOException("Blocked by Shield");
         if (verdict == Native.VERDICT_MAKE_HTTPS) return "https" + target.substring("http".length());
         return target;
+    }
+
+    private static String flaggedHost(String target, String top) {
+        for (String url : new String[] {target, top}) {
+            if (url == null || !Native.malware(url)) continue;
+            String host = Uri.parse(url).getHost();
+            return host == null ? "" : host;
+        }
+        return null;
     }
 
     private static File sorted(File dir, String name) {

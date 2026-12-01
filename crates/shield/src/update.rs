@@ -1,5 +1,7 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::bundle::{self, BundleError, FILTER_BUNDLE_URL, Kind, MANIFEST, MAX_MANIFEST_BYTES, Manifest, SIGNATURE, VerifiedBundle};
@@ -126,6 +128,74 @@ pub fn download(
     };
     cache::check_age(bundle.version, now).map_err(|e| describe(&e))?;
     Ok(Some(Update { manifest, signature, bundle }))
+}
+
+/// What a client does at each step of `load`, `check` and `keep_checking`. A client whose
+/// `prepare` can stage lists makes them take effect only in `commit`; one that applies them in
+/// `prepare` cannot take them back in `discard`.
+pub trait Steps {
+    type Staged;
+    fn updates(&self) -> bool;
+    fn installed(&self) -> bool;
+    fn blocking<T: Send + 'static>(&self, work: impl FnOnce() -> Result<T, String> + Send + 'static) -> impl Future<Output = Result<T, String>>;
+    fn download(&self, last: Option<u64>) -> impl Future<Output = Result<Option<Update>, String>>;
+    /// Stages every group of `bundle` that prepares, and the first error.
+    fn prepare(&self, bundle: Arc<VerifiedBundle>, state: &State) -> impl Future<Output = (Self::Staged, Result<(), String>)>;
+    fn commit(&self, staged: Self::Staged, state: &mut State);
+    fn discard(&self);
+    fn install(&self, bundle: Arc<VerifiedBundle>) -> impl Future<Output = Result<(), String>>;
+    fn checked(&self, result: Result<(), String>);
+    fn tick(&self) -> impl Future<Output = ()>;
+}
+
+/// Installs the cached bundle, verified again; groups that fail to prepare are left out.
+pub async fn load<S: Steps>(steps: &S, dir: &Path, state: &mut State) -> Result<(), String> {
+    let read = dir.to_owned();
+    let bundle = Arc::new(steps.blocking(move || cache::read(&read, &public_key()).map_err(|e| describe(&e))).await?);
+    state.version = state.version.max(Some(bundle.version));
+    let (staged, prepared) = steps.prepare(bundle.clone(), state).await;
+    steps.commit(staged, state);
+    state.created.clone_from(&bundle.created);
+    steps.install(bundle).await?;
+    prepared
+}
+
+/// Downloads a newer bundle; it takes effect only once every group prepared and the cache holds
+/// it. A failure keeps the installed lists and the version floor.
+pub async fn check<S: Steps>(steps: &S, dir: &Path, state: &mut State) -> Result<(), String> {
+    let Some(Update { manifest, signature, bundle }) = steps.download(floor(state, steps.installed())).await? else { return Ok(()) };
+    let bundle = Arc::new(bundle);
+    let (staged, prepared) = steps.prepare(bundle.clone(), state).await;
+    let written = match prepared {
+        Ok(()) => {
+            let (dir, written) = (dir.to_owned(), bundle.clone());
+            steps.blocking(move || cache::write(&dir, &manifest, &signature, &written).map_err(|e| e.to_string())).await
+        }
+        Err(e) => Err(e),
+    };
+    if let Err(e) = written {
+        drop(staged);
+        steps.discard();
+        return Err(e);
+    }
+    steps.commit(staged, state);
+    let (version, created) = (bundle.version, bundle.created.clone());
+    steps.install(bundle).await?;
+    state.version = Some(version);
+    state.created = created;
+    Ok(())
+}
+
+pub async fn keep_checking<S: Steps>(steps: &S, dir: &Path, state: &mut State) {
+    loop {
+        if due(steps.updates(), state, now()) {
+            state.checked = now();
+            let result = check(steps, dir, state).await;
+            steps.checked(result);
+            cache::save_state(dir, state).ok();
+        }
+        steps.tick().await;
+    }
 }
 
 #[cfg(test)]
@@ -304,5 +374,126 @@ mod tests {
             s.version = Some(now() - OUT_OF_DATE - 60);
             assert_eq!(s.summary(), "Lists from 2026-11-17 installed. Blocking lists are out of date. Last update failed: offline.");
         }
+    }
+
+    struct Client {
+        update: RefCell<Option<Update>>,
+        fail: Option<&'static str>,
+        log: RefCell<Vec<String>>,
+    }
+
+    impl Client {
+        fn new(version: u64, fail: Option<&'static str>) -> Client {
+            let lists = vec![list("ads", Kind::Filters)];
+            let bundle = VerifiedBundle { version, created: "2026-11-30T00:00:00Z".into(), lists };
+            Client { update: RefCell::new(Some(Update { manifest: b"{}".to_vec(), signature: vec![0; 64], bundle })), fail, log: RefCell::default() }
+        }
+
+        fn note(&self, step: &str) {
+            self.log.borrow_mut().push(step.to_owned());
+        }
+    }
+
+    impl Steps for Client {
+        type Staged = u64;
+
+        fn updates(&self) -> bool {
+            true
+        }
+
+        fn installed(&self) -> bool {
+            true
+        }
+
+        async fn blocking<T: Send + 'static>(&self, work: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+            work()
+        }
+
+        async fn download(&self, _: Option<u64>) -> Result<Option<Update>, String> {
+            Ok(self.update.take())
+        }
+
+        async fn prepare(&self, bundle: Arc<VerifiedBundle>, _: &State) -> (u64, Result<(), String>) {
+            self.note("prepare");
+            (bundle.version, if self.fail == Some("prepare") { Err("ads: did not compile".into()) } else { Ok(()) })
+        }
+
+        fn commit(&self, staged: u64, _: &mut State) {
+            self.note(&format!("commit {staged}"));
+        }
+
+        fn discard(&self) {
+            self.note("discard");
+        }
+
+        async fn install(&self, bundle: Arc<VerifiedBundle>) -> Result<(), String> {
+            self.note(&format!("install {}", bundle.version));
+            if self.fail == Some("install") { Err("the main loop is gone".into()) } else { Ok(()) }
+        }
+
+        fn checked(&self, _: Result<(), String>) {}
+
+        async fn tick(&self) {}
+    }
+
+    fn run<T>(future: impl Future<Output = T>) -> T {
+        let mut future = std::pin::pin!(future);
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        loop {
+            if let std::task::Poll::Ready(value) = future.as_mut().poll(&mut cx) {
+                return value;
+            }
+        }
+    }
+
+    #[test]
+    fn a_checked_bundle_takes_effect_only_after_it_is_cached() {
+        let dir = tempfile::tempdir().unwrap();
+        let client = Client::new(7, None);
+        let mut state = State { version: Some(5), ..State::default() };
+        run(check(&client, dir.path(), &mut state)).unwrap();
+        assert_eq!(*client.log.borrow(), ["prepare", "commit 7", "install 7"]);
+        assert_eq!((state.version, state.created.as_str()), (Some(7), "2026-11-30T00:00:00Z"));
+        assert!(dir.path().join("bundle").join("ads.x").exists());
+    }
+
+    #[test]
+    fn a_failed_prepare_or_cache_write_keeps_the_installed_lists_and_floor() {
+        let dir = tempfile::tempdir().unwrap();
+        let client = Client::new(7, Some("prepare"));
+        let mut state = State { version: Some(5), ..State::default() };
+        assert_eq!(run(check(&client, dir.path(), &mut state)).unwrap_err(), "ads: did not compile");
+        assert_eq!(*client.log.borrow(), ["prepare", "discard"]);
+        assert_eq!(state.version, Some(5));
+        assert!(!dir.path().join("bundle").exists(), "nothing is cached");
+
+        let blocked = dir.path().join("not a directory");
+        std::fs::write(&blocked, b"").unwrap();
+        let client = Client::new(7, None);
+        assert!(run(check(&client, &blocked, &mut state)).is_err());
+        assert_eq!(*client.log.borrow(), ["prepare", "discard"], "a bundle that was not cached never goes live");
+        assert_eq!(state.version, Some(5));
+    }
+
+    #[test]
+    fn a_failed_install_reports_the_error_and_keeps_the_floor() {
+        let dir = tempfile::tempdir().unwrap();
+        let client = Client::new(7, Some("install"));
+        let mut state = State { version: Some(5), ..State::default() };
+        assert_eq!(run(check(&client, dir.path(), &mut state)).unwrap_err(), "the main loop is gone");
+        assert_eq!(*client.log.borrow(), ["prepare", "commit 7", "install 7"]);
+        assert_eq!((state.version, state.created.as_str()), (Some(5), ""));
+    }
+
+    #[test]
+    fn the_installed_bundle_or_a_missing_cache_changes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let client = Client::new(7, None);
+        client.update.take();
+        let mut state = State { version: Some(5), ..State::default() };
+        run(check(&client, dir.path(), &mut state)).unwrap();
+        assert!(run(load(&client, dir.path(), &mut state)).is_err());
+        assert!(client.log.borrow().is_empty());
+        assert_eq!(state.version, Some(5));
     }
 }

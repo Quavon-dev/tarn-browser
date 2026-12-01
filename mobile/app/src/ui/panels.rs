@@ -633,19 +633,21 @@ fn site_shield(ui: Ui) -> impl IntoElement {
         }))
         .child(dynamic(move || {
             host().map(|_| {
-                levels(own, move |level| {
-                    ui.act(|s| {
-                        s.set_site_level(level);
-                        Vec::new()
-                    })
-                }, true)
+                levels(
+                    own,
+                    move |level| {
+                        ui.act(|s| {
+                            s.set_site_level(level);
+                            Vec::new()
+                        })
+                    },
+                    true,
+                )
             })
         }))
         .child(super::cert::trusted(ui))
         .child(caption(move || format!("Profile default: {}", super::bars::level_name(Some(ui.read_data(|s| s.default_level()))))))
-        .child(caption(
-            "Standard removes tracking parameters from addresses you open and blocks requests to your private network. Strict adds HTTPS-only. Lockdown also turns JavaScript off and keeps website data in memory.",
-        ))
+        .child(caption(move || ui.read_data(|s| s.levels_note())))
         .child(sheets::site(ui))
 }
 
@@ -1076,10 +1078,22 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                                 *name,
                                 move || ui.read_data(|s| s.filter_switch(key)),
                                 move || {
+                                    if *key == "block_malware" {
+                                        let mut change = None;
+                                        ui.act(|s| {
+                                            change = Some(s.toggle_set_switch(key));
+                                            Vec::new()
+                                        });
+                                        if let Some(change) = change {
+                                            super::filters::sets_switched(ui, change);
+                                        }
+                                        return;
+                                    }
                                     ui.act(|s| {
                                         s.set_filter_switch(key, !s.filter_switch(key));
                                         Vec::new()
-                                    })
+                                    });
+                                    super::filters::switched(ui);
                                 },
                             )
                             .border_b_1()
@@ -1088,11 +1102,24 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                         .collect::<Vec<_>>(),
                 ),
             ))
-            .child(
-                caption("No filter lists are installed on this device yet; these switches apply once they are. Cookie banners then uses EasyList Cookie and uBlock Cookie Notices.")
-                    .number_of_lines(0)
-                    .px_1(),
-            ),
+            .child(caption(move || ui.read_data(|s| s.lists_note())).number_of_lines(0).px_1())
+            .children(shield::update::configured().then(|| section("Filter-list updates")))
+            .children(shield::update::configured().then(|| caption(move || ui.read_data(|s| s.filter_status())).number_of_lines(0).px_1()))
+            .children(shield::update::configured().then(|| {
+                framed(group().child(described(
+                    switch_row(
+                        "Download filter-list updates",
+                        move || ui.read_data(|s| s.filters.updates),
+                        move || {
+                            ui.act(|s| {
+                                s.set_filter_updates(!s.filters.updates);
+                                Vec::new()
+                            })
+                        },
+                    ),
+                    crate::filters::UPDATES_NOTE,
+                )))
+            })),
         Pane::Permissions => body
             .child(section_with("Site answers", "A site you forget asks again next time; Lockdown sites never ask."))
             .child(permissions(ui))

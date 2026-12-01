@@ -1,6 +1,7 @@
 use std::cell::RefCell;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use browser_core::Core;
@@ -8,9 +9,9 @@ use browser_core::github::Fetch;
 use browser_core::site::Sets;
 use futures_channel::oneshot;
 use nsh_core::prelude::*;
-use shield::bundle::{FILTER_BUNDLE_URL, Kind, VerifiedBundle};
+use shield::bundle::{FILTER_BUNDLE_URL, VerifiedBundle};
 use shield::cache::{self, State};
-use shield::groups::{self, Group, public_key};
+use shield::groups::{self, public_key};
 use shield::update::{self, Status, Update, configured, now};
 use shield::youtube;
 
@@ -54,45 +55,74 @@ pub fn start(core: Rc<Core<Data>>) {
             }
             let dir = dir();
             let mut state = cache::load_state(&dir);
-            loop {
-                let updates = core.disk.setting(update::SETTING).ok().flatten().as_deref() != Some("off");
-                STATUS.with_borrow_mut(|s| s.updates = updates);
-                if update::due(updates, &state, now()) {
-                    state.checked = now();
-                    let installed = STATUS.with_borrow(|s| s.installed.is_some());
-                    let result = check(&core, &dir, &mut state, installed).await;
-                    STATUS.with_borrow_mut(|s| s.checked(result));
-                    cache::save_state(&dir, &state).ok();
-                    crate::ui::refresh_panels();
-                }
-                timer(Duration::from_secs(update::TICK_SECS)).await;
-            }
+            update::keep_checking(&Linux { core }, &dir, &mut state).await;
         }));
     });
 }
 
-async fn check(core: &Core<Data>, dir: &Path, state: &mut State, installed: bool) -> Result<(), String> {
-    let last = update::floor(state, installed);
-    let fetched = off_thread(move || {
-        let net = crate::fetch::Soup::new();
-        update::download(|url, max| net.get(url, max).map_err(|e| e.describe()), FILTER_BUNDLE_URL, &public_key(), last, now())
-    })
-    .await?;
-    let Some(Update { manifest, signature, bundle }) = fetched else { return Ok(()) };
-    let (converted, bundle): (Vec<Group>, VerifiedBundle) = off_thread(move || Ok((groups::of(&bundle), bundle))).await?;
-    on_main(move |tx| filters::replace(converted, move |result| drop(tx.send(result)))).await??;
-    let write_dir = dir.to_owned();
-    let bundle = off_thread(move || cache::write(&write_dir, &manifest, &signature, &bundle).map(|()| bundle).map_err(|e| e.to_string())).await?;
-    let categories = on_main(|tx| drop(tx.send(filters::wanted_categories()))).await?;
-    let (sets, script, bundle) = off_thread(move || Ok((Sets::from_bundle(&bundle, &categories), youtube::script(&youtube::config(&bundle)), bundle))).await?;
-    on_main(move |tx| filters::install_update(sets, script, move || tx.send(()).unwrap_or_default())).await?;
-    state.version = Some(bundle.version);
-    STATUS.with_borrow_mut(|s| s.installed(&bundle));
-    let revocations = bundle.of(shield::revocations::CATEGORY, Kind::Config).next().and_then(|l| shield::revocations::parse(&l.data));
-    if revocations.is_some_and(|list| browser_core::theme_library::merge_revocations(&core.disk, &list)) {
-        crate::ui::themes_changed();
+struct Linux {
+    core: Rc<Core<Data>>,
+}
+
+impl update::Steps for Linux {
+    type Staged = ();
+
+    fn updates(&self) -> bool {
+        let updates = self.core.disk.setting(update::SETTING).ok().flatten().as_deref() != Some("off");
+        STATUS.with_borrow_mut(|s| s.updates = updates);
+        updates
     }
-    Ok(())
+
+    fn installed(&self) -> bool {
+        STATUS.with_borrow(|s| s.installed.is_some())
+    }
+
+    async fn blocking<T: Send + 'static>(&self, work: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+        off_thread(work).await
+    }
+
+    async fn download(&self, last: Option<u64>) -> Result<Option<Update>, String> {
+        off_thread(move || {
+            let net = crate::fetch::Soup::new();
+            update::download(|url, max| net.get(url, max).map_err(|e| e.describe()), FILTER_BUNDLE_URL, &public_key(), last, now())
+        })
+        .await
+    }
+
+    async fn prepare(&self, bundle: Arc<VerifiedBundle>, _: &State) -> ((), Result<(), String>) {
+        let converted = off_thread(move || Ok(groups::of(&bundle))).await;
+        let result = match converted {
+            Ok(converted) => on_main(move |tx| filters::replace(converted, move |result| drop(tx.send(result)))).await.and_then(|r| r),
+            Err(e) => Err(e),
+        };
+        ((), result)
+    }
+
+    fn commit(&self, (): (), _: &mut State) {}
+
+    fn discard(&self) {}
+
+    async fn install(&self, bundle: Arc<VerifiedBundle>) -> Result<(), String> {
+        let categories = on_main(|tx| drop(tx.send(filters::wanted_categories()))).await?;
+        let (sets, script, bundle) =
+            off_thread(move || Ok((Sets::from_bundle(&bundle, &categories), youtube::script(&youtube::config(&bundle)), bundle))).await?;
+        on_main(move |tx| filters::install_update(sets, script, move || tx.send(()).unwrap_or_default())).await?;
+        STATUS.with_borrow_mut(|s| s.installed(&bundle));
+        let revocations = shield::revocations::of(&bundle);
+        if revocations.is_some_and(|list| browser_core::theme_library::merge_revocations(&self.core.disk, &list)) {
+            crate::ui::themes_changed();
+        }
+        Ok(())
+    }
+
+    fn checked(&self, result: Result<(), String>) {
+        STATUS.with_borrow_mut(|s| s.checked(result));
+        crate::ui::refresh_panels();
+    }
+
+    async fn tick(&self) {
+        timer(Duration::from_secs(update::TICK_SECS)).await;
+    }
 }
 
 #[cfg(test)]

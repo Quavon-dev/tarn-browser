@@ -255,7 +255,7 @@ define_class!(
             if let Some(inner) = self.inner() {
                 // SAFETY: WebKit passes a live navigation action on the main thread.
                 let (url, kind) = unsafe { (ns_url(action.request().URL()), action.navigationType()) };
-                inner.popup(web, url, kind == WKNavigationType::LinkActivated, false);
+                inner.popup(web, url, kind == WKNavigationType::LinkActivated, false, true);
             }
             std::ptr::null_mut()
         }
@@ -275,7 +275,7 @@ define_class!(
                     let (inner, web) = (inner.clone(), web.clone());
                     let open = RcBlock::new(move |_: NonNull<UIAction>| {
                         if let Some(inner) = inner.upgrade() {
-                            inner.popup(&web, Some(url.clone()), true, beside);
+                            inner.popup(&web, Some(url.clone()), true, beside, false);
                         }
                     });
                     // SAFETY: the handler is a valid block, which UIKit copies; no image or identifier.
