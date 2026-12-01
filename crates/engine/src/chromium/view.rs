@@ -668,16 +668,20 @@ wrap_load_handler! {
             if frame.is_main() == 1 {
                 tab.cert_failure.take();
             }
+            // A subframe, often in a renderer of its own, gets its host's list hiding through CEF, which reaches any frame.
+            // On macOS the top frame gets it the same way, beside the site styles of the view.
+            #[cfg(windows)]
+            let hides = frame.is_main() != 1 && !tab.lockdown_view.get();
+            #[cfg(target_os = "macos")]
+            let hides = true;
+            if hides
+                && let Some(top) = browser.as_deref().and_then(|b| b.main_frame()).and_then(|f| Url::parse(&CefString::from(&f.url()).to_string()).ok())
+                && let Ok(url) = Url::parse(&CefString::from(&frame.url()).to_string())
+                && let Some(script) = crate::chromium::frame_hiding_of(&tab.profile, &top, &url)
+            {
+                frame.execute_java_script(Some(&CefString::from(script.as_str())), None, 0);
+            }
             if frame.is_main() != 1 {
-                // A subframe, often in a renderer of its own, gets its host's list hiding through CEF, which reaches any frame.
-                #[cfg(windows)]
-                if !tab.lockdown_view.get()
-                    && let Some(top) = browser.and_then(|b| b.main_frame()).and_then(|f| Url::parse(&CefString::from(&f.url()).to_string()).ok())
-                    && let Ok(url) = Url::parse(&CefString::from(&frame.url()).to_string())
-                    && let Some(script) = crate::data_store_windows::frame_hiding_of(&tab.profile, &top, &url)
-                {
-                    frame.execute_java_script(Some(&CefString::from(script.as_str())), None, 0);
-                }
                 return;
             }
             tab.loading.set(true);

@@ -71,15 +71,6 @@ fn list_hiding(profile: &str, page: &url::Url) -> Option<(String, String)> {
     Some((host.trim_end_matches('.').to_owned(), shield.matcher.hide_css(host))).filter(|(_, css)| !css.is_empty())
 }
 
-/// The switched-on lists' element hiding for a subframe showing `frame`, by the frame's host, while
-/// the top document is on `top`; none where the profile's Shield pauses filtering for the top page.
-pub(crate) fn frame_hiding_of(profile: &str, top: &url::Url, frame: &url::Url) -> Option<String> {
-    let shield = crate::chromium::shield_for(profile)?;
-    let host = frame.host_str().filter(|_| matches!(frame.scheme(), "http" | "https") && (shield.site_for)(top).filtered)?;
-    let css = shield.matcher.hide_css(host);
-    (!css.is_empty()).then(|| crate::page_scripts::frame_hiding_script(host, &css))
-}
-
 #[derive(Clone)]
 pub struct DataStore {
     key: String,
@@ -564,10 +555,10 @@ ads.test##.promo
         );
         crate::chromium::set_shield_for("s:frames", crate::request_filter::Shield { site_for: Box::new(site_for), matcher });
         let page = |u: &str| url::Url::parse(u).unwrap();
-        let frame = super::frame_hiding_of("s:frames", &page("https://news.test/"), &page("https://ads.test/f")).unwrap();
+        let frame = crate::chromium::frame_hiding_of("s:frames", &page("https://news.test/"), &page("https://ads.test/f")).unwrap();
         assert!(frame.contains("\"ads.test\"") && frame.contains(".ad{") && frame.contains(".promo{"), "{frame}");
-        assert!(super::frame_hiding_of("s:frames", &page("https://paused.test/"), &page("https://ads.test/f")).is_none(), "the top page is paused");
-        assert!(super::frame_hiding_of("s:frames", &page("https://news.test/"), &page("about:blank")).is_none());
+        assert!(crate::chromium::frame_hiding_of("s:frames", &page("https://paused.test/"), &page("https://ads.test/f")).is_none(), "the top page is paused");
+        assert!(crate::chromium::frame_hiding_of("s:frames", &page("https://news.test/"), &page("about:blank")).is_none());
         crate::chromium::drop_shield("s:frames");
     }
 }

@@ -27,6 +27,7 @@ mod zone;
 
 #[cfg(target_os = "macos")]
 pub use data::{clear_cache, clear_cert_decisions, clear_site, wipe};
+pub(crate) use filter::frame_hiding_of;
 #[cfg(not(windows))]
 pub use filter::take_blocked;
 #[cfg(windows)]
