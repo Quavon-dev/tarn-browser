@@ -27,8 +27,6 @@ fn themed_button(id: impl Into<ElementId>, glyph: Option<Icon>, text: impl Into<
     pill(id, glyph, text, primary, enabled, colors, (Theme::hover(), Theme::pressed()))
 }
 
-/// A button that opens a menu of choices: the current one, then a filled chip with the up and
-/// down chevrons of a pop-up button.
 pub fn select_button(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Stateful<Div> {
     let chip = div().size(px(18.)).flex().flex_none().items_center().justify_center().rounded_full().bg(Theme::accent()).child(icon(
         Icon::ChevronsUpDown,
@@ -38,7 +36,6 @@ pub fn select_button(id: impl Into<ElementId>, text: impl Into<SharedString>) ->
     themed_button(id, None, text, false, true).pr(px(4.)).gap_2().child(chip)
 }
 
-/// `select_button` that shows `choices` in a menu under itself and passes the one picked to `pick`.
 pub fn select<T: Clone + PartialEq + 'static>(
     id: impl Into<ElementId>,
     choices: Vec<(T, SharedString)>,
@@ -663,7 +660,6 @@ pub fn text_block(title: impl Into<SharedString>, detail: impl Into<SharedString
     titled(title.into(), [detail.into()])
 }
 
-/// `text_block` with any element as its title and any number of detail paragraphs.
 pub fn titled(title: impl IntoElement, details: impl IntoIterator<Item = SharedString>) -> Div {
     text_column()
         .flex()

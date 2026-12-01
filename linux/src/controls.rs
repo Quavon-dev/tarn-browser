@@ -37,7 +37,6 @@ pub fn segmented<T: Copy + PartialEq + 'static>(options: Vec<(T, String)>, selec
     tarn_nsh_shared::controls::segmented(segments(options, selected, on))
 }
 
-/// `segmented` while the names fit side by side, otherwise a menu.
 pub fn choices<T: Copy + PartialEq + 'static>(name: &str, options: Vec<(T, String)>, selected: T, on: impl Fn(T) + Clone + 'static) -> View {
     tarn_nsh_shared::controls::choices(name, segments(options, selected, on))
 }

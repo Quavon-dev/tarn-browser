@@ -162,7 +162,6 @@ pub(crate) fn level_description(level: ShieldLevel) -> &'static str {
 /// `1234567` as `1,234,567`.
 pub(crate) use browser_core::shield_card::thousands;
 
-/// A setting's description: one short line, and finer print behind an info mark.
 struct Detail {
     line: SharedString,
     more: Option<SharedString>,
@@ -330,7 +329,6 @@ pub struct SettingsWindow {
     /// The action whose new keys the next keystroke sets, and the interceptor that catches it.
     recording: Option<(Shortcut, Subscription)>,
     shortcut_error: Option<String>,
-    /// The setting whose finer print is shown.
     more: Option<&'static str>,
     appearance: appearance::Pane,
     snippets: snippets::Pane,
@@ -565,7 +563,6 @@ impl SettingsWindow {
         wide_row(first, self.described(title, detail, cx), control)
     }
 
-    /// Side by side while the labels are short, otherwise in a menu.
     pub(super) fn choices<T: Copy + PartialEq + 'static>(
         key: &'static str,
         choices: Vec<(SharedString, T)>,
@@ -588,7 +585,6 @@ impl SettingsWindow {
             .into_any_element()
     }
 
-    /// A setting's title and line, with an info mark that shows or hides its finer print.
     fn described(&self, title: &'static str, detail: impl Into<Detail>, cx: &mut Context<Self>) -> Div {
         let Detail { line, more } = detail.into();
         let Some(more) = more else { return text_block(title, line) };

@@ -235,7 +235,6 @@ pub fn segmented(options: Vec<Segment>) -> View {
     if many { view().child(scroll().horizontal().scrollbar(false).child(group.min_w(relative(1.)))) } else { group }
 }
 
-/// `segmented` while the names fit side by side, otherwise `select`; `name` is the setting's.
 pub fn choices(name: impl Into<String>, options: Vec<Segment>) -> View {
     if in_menu(density(), options.iter().map(|(option, ..)| option.as_str())) { select(name, options) } else { segmented(options) }
 }
@@ -248,8 +247,6 @@ fn in_menu<'a>(density: Density, options: impl ExactSizeIterator<Item = &'a str>
     }
 }
 
-/// A button named for the setting `name` that shows the chosen option and opens the options in a
-/// menu under itself.
 pub fn select(name: impl Into<String>, options: Vec<Segment>) -> View {
     let m = metrics();
     let name: String = name.into();
@@ -464,12 +461,10 @@ pub fn described(control: impl IntoElement, note: impl IntoReactive<SharedString
     view().child(control).child(view().px_3().pb_2().child(hint(note)))
 }
 
-/// `described` with finer print behind an info mark that shows or hides it.
 pub fn described_more(control: impl IntoElement, note: impl Into<SharedString>, more: impl Into<SharedString>) -> View {
     view().child(control).child(view().px_3().pb_2().child(note_more(note, more)))
 }
 
-/// A short note with an info mark that shows or hides `more` under it.
 pub fn note_more(note: impl Into<SharedString>, more: impl Into<SharedString>) -> View {
     let open = signal(false);
     let more: SharedString = more.into();

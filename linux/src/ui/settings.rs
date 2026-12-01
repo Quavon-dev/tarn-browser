@@ -679,7 +679,7 @@ fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                 .border_b_1()
                 .border_color(Theme::separator())
             };
-            body.child(section_with("Memory", "Sleeping tabs reload when you return; pinned tabs and tabs playing media stay awake."))
+            body.child(captioned("Memory", "Sleeping tabs reload when you return; pinned tabs and tabs playing media stay awake."))
                 .child(
                     group()
                         .child(choice(
@@ -750,19 +750,14 @@ fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                 .child(
                     group().child(setting_row("Search engine", choices("Search engine", engines, engine, move |ix| act(ui, move |b| b.set_search_engine(ix))))),
                 )
-                .child(section_with("Suggestions", "Nothing you type leaves this computer before you press Enter."))
-                .child(
-                    group()
-                        .child(described(
-                            switch(suggestions, "Suggest open tabs and history", toggle(SUGGESTIONS)),
-                            "Shown under the address field while you type.",
-                        ))
-                        .child(described_more(
-                            switch(history_text, "Search the text of visited pages", toggle_off(HISTORY_TEXT)),
-                            "Keeps up to 4 KB of each page's text on this computer.",
-                            prefs::HISTORY_TEXT_MORE,
-                        )),
-                )
+                .child(section_with("Suggestions", ""))
+                .child(group().child(described(switch(suggestions, "Suggest open tabs and history", toggle(SUGGESTIONS)), prefs::SUGGESTIONS_NOTE)).child(
+                    described_more(
+                        switch(history_text, "Search the text of visited pages", toggle_off(HISTORY_TEXT)),
+                        "Keeps up to 4 KB of each page's text on this computer.",
+                        prefs::HISTORY_TEXT_MORE,
+                    ),
+                ))
                 .child(section_with("Shortcuts", ""))
                 .child(group().child(described(switch(shortcuts, "Search shortcuts", toggle_off(SEARCH_SHORTCUTS)), prefs::SEARCH_SHORTCUTS_NOTE)))
         }
@@ -778,7 +773,7 @@ fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
             };
             let (filter_updates, filter_status) = read(ui, Browser::filter_updates).unwrap_or_default();
             let filter = |on: bool, name: &str, note: &str, toggle: Box<dyn Fn()>| described(switch(on, name, toggle), note.to_owned());
-            body.child(section_with("Shield", "Filter lists apply to pages loaded after a change; they need the signed list bundle."))
+            body.child(captioned("Shield", "Filter lists apply to pages loaded after a change; they need the signed list bundle."))
                 .child(
                     group()
                         .child(switch(on("ads"), "Block ads", toggle("block_ads")))
@@ -814,19 +809,19 @@ fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                             Box::new(toggle_set(Category::Adult)),
                         )),
                 )
-                .child(section_with("Filter-list updates", format!("GitHub, once a day. {filter_status}")))
+                .child(section_with("Filter-list updates", format!("GitHub, once a day. {filter_status}")).when(filter_updates.is_some(), |v| v.pb_2()))
                 .children(filter_updates.map(|on| group().child(switch(on, "Download filter-list updates", toggle(shield::update::SETTING)))))
                 .child(section_with("Shield card", ""))
                 .children(browser_core::onboarding::privacy::choice(SHIELD_SITES).map(|c| {
                     group().child(described(switch(shield_sites, c.name, move || act(ui, |b| b.set_choice(SHIELD_SITES, !b.pref(SHIELD_SITES)))), c.note))
                 }))
-                .child(section_with("Links from other apps", "Applies to every profile."))
+                .child(captioned("Links from other apps", "Applies to every profile."))
                 .child(group().child(described_more(
                     switch(localhost, "Open localhost links from other apps", toggle(LOCALHOST_FROM_APPS)),
                     "A link to this computer opens like a typed address and may lead elsewhere on your network. Off: Tarn refuses it.",
                     prefs::LOCALHOST_MORE,
                 )))
-                .child(section_with("Site overrides", "Shield levels you set for single sites."))
+                .child(captioned("Site overrides", "Shield levels you set for single sites."))
                 .child(overrides(ui))
                 .child(section_with("Muted sites", ""))
                 .child(site_list(ui, muted, "No muted sites. Mute Site in a tab's panel or the command bar silences one.", icons::VOLUME_2, "Unmute", |b, host| b.unmute_site(host)))
@@ -849,7 +844,7 @@ fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                 .child(zooms(ui, zoom_rows))
                 .child(section_with("Hidden elements", ""))
                 .child(hidden(ui, private))
-                .child(section_with("Your data", "Files you downloaded stay in Downloads."))
+                .child(captioned("Your data", "Files you downloaded stay in Downloads."))
                 .child(
                     group()
                         .children((!private).then(|| data_row("Export this profile's data", "As JSON", pill("Export…", move || export_profile(ui)).into_element())))
@@ -876,11 +871,9 @@ fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                 },
             )))
             .child(super::profiles::profiles_pane(ui))
-            .child(section_with("Space Rules", "Sites whose new tabs open in a space you picked."))
+            .child(captioned("Space Rules", "Sites whose new tabs open in a space you picked."))
             .child(rules(ui)),
-        Pane::Permissions => {
-            body.child(section_with("Site answers", "A site you forget asks again next time; Lockdown sites never ask.")).child(permissions(ui))
-        }
+        Pane::Permissions => body.child(captioned("Site answers", "A site you forget asks again next time; Lockdown sites never ask.")).child(permissions(ui)),
         Pane::Shortcuts => body.child(view().pt_3().child(shortcut_rows(ui))),
         Pane::Snippets => body.child(view().pt_3().child(tarn_nsh_shared::snippets::pane(Notes(ui)))),
         Pane::Notes => body.child(view().pt_3().child(tarn_nsh_shared::notes::pane(Notes(ui)))),
@@ -889,6 +882,10 @@ fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
         }
         Pane::Developer => super::devtools::pane(ui, body),
     })
+}
+
+fn captioned(name: &str, caption: impl Into<String>) -> View {
+    section_with(name, caption).pb_2()
 }
 
 fn setting_row(name: &str, control: View) -> View {

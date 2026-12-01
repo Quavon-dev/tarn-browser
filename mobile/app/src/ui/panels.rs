@@ -1037,7 +1037,7 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                         })
                     },
                 ),
-                "Shown under the address field while you type. Nothing you type leaves this device before you open it.",
+                browser_core::settings::SUGGESTIONS_NOTE,
             ))))
             .child(section("History"))
             .child(framed(group().child(described(
