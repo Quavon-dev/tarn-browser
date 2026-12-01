@@ -553,30 +553,28 @@ impl SiteSettingsWindow {
     ) -> gpui::Stateful<gpui::Div> {
         let shown = choices.iter().find(|(c, _)| *c == current).map(|(_, text)| text.clone()).unwrap_or_default();
         let chosen = Rc::new(chosen);
-        tab_stop(button(id, shown, false)).child(icon(Icon::ChevronsUpDown, 12., Theme::muted())).child(measure(anchor.clone())).on_click(cx.listener(
-            move |this, _, window, cx| {
-                let Some(menu_host) = engine::Host::from_window(window) else { return };
-                let at = anchor.get();
-                let at = (at.size.width > px(0.)).then(|| (f32::from(at.origin.x).into(), f32::from(at.bottom()).into()));
-                let items = choices.iter().map(|(value, text)| Item::action(text.clone(), *value).checked(*value == current)).collect();
-                let chosen = chosen.clone();
-                this.holding = true;
-                cx.spawn_in(window, async move |this, cx| {
-                    let value = ui::menu::show(&menu_host, items, at, false, cx).await;
-                    this.update_in(cx, |this, window, cx| {
-                        this.holding = false;
-                        if let Some(value) = value {
-                            chosen(this, value, cx);
-                        }
-                        if !window.is_window_active() {
-                            this.close(false, window, cx);
-                        }
-                    })
-                    .ok();
+        ui::controls::select_button(id, shown).child(measure(anchor.clone())).on_click(cx.listener(move |this, _, window, cx| {
+            let Some(menu_host) = engine::Host::from_window(window) else { return };
+            let at = anchor.get();
+            let at = (at.size.width > px(0.)).then(|| (f32::from(at.origin.x).into(), f32::from(at.bottom()).into()));
+            let items = choices.iter().map(|(value, text)| Item::action(text.clone(), *value).checked(*value == current)).collect();
+            let chosen = chosen.clone();
+            this.holding = true;
+            cx.spawn_in(window, async move |this, cx| {
+                let value = ui::menu::show(&menu_host, items, at, false, cx).await;
+                this.update_in(cx, |this, window, cx| {
+                    this.holding = false;
+                    if let Some(value) = value {
+                        chosen(this, value, cx);
+                    }
+                    if !window.is_window_active() {
+                        this.close(false, window, cx);
+                    }
                 })
-                .detach();
-            },
-        ))
+                .ok();
+            })
+            .detach();
+        }))
     }
 
     fn popups(&self, origin: &str, rule: PopupRule, cx: &mut Context<Self>) -> gpui::Div {

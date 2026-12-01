@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 use store::{Id, Profile, WebEngine};
 use ui::command::ENGINES;
 use ui::controls::{
-    button, disabled_segment, field, group, icon_text_button, note, radio, row, section, segment, segmented, swatch, switch, switch_row, tab_stop, text_block,
-    wide_row,
+    button, disabled_segment, field, group, icon_text_button, note, radio, row, section, segment, segmented, select, swatch, switch, switch_row, tab_stop,
+    text_block, titled, wide_row,
 };
 use ui::icon::{Icon, icon};
 use ui::motion::fade_in;
@@ -74,21 +74,21 @@ const PANES: [(SettingsPane, Icon, &str, &str, &str); 14] = [
         Icon::Gear,
         "General",
         "Updates, web engine, downloads, import and this version.",
-        "updates nightly web engine chromium webkit downloads import about version licence source privacy imprint",
+        "updates nightly web engine chromium webkit downloads import setup first-run about version licence source privacy imprint",
     ),
     (
         SettingsPane::Appearance,
         Icon::Palette,
         "Appearance",
         "Theme, accent colour, motion and layout.",
-        "theme dark light match system accent colour color motion reduce toolbar compact density sidebar search bar effect tips design glass liquid transparency translucent blur corners round square frame margin edge thickness colours tint pinned sites tiles favorites groups folders cards rows chats assistant changed unread dots sleeping dim hover preview snapshot window solid toolbar",
+        "theme dark light match system accent colour color motion reduce style layout toolbar compact density sidebar search bar effect tips design glass liquid transparency translucent blur corners round square frame margin edge thickness colours tint pinned sites tiles favorites groups folders cards rows chats assistant changed unread dots sleeping dim hover preview snapshot window solid toolbar",
     ),
     (
         SettingsPane::Tabs,
         Icon::AppWindow,
         "Tabs",
         "When tabs sleep, close and open.",
-        "awake sleep memory new tab start page close archive gestures swipe trackpad touchpad drag tear off temporary full window",
+        "awake sleep sleeping memory new tab start page opening closing close archive gestures swipe trackpad touchpad media picture video drag tear off temporary full window",
     ),
     (SettingsPane::Search, Icon::Search, "Search", "Search engine and suggestions.", "search engine suggestions history text shortcuts bangs"),
     (
@@ -161,6 +161,35 @@ pub(crate) fn level_description(level: ShieldLevel) -> &'static str {
 
 /// `1234567` as `1,234,567`.
 pub(crate) use browser_core::shield_card::thousands;
+
+/// Whether choices go in a menu: when their labels and the room around each would not fit side by side.
+fn in_menu<'a>(labels: impl IntoIterator<Item = &'a str>) -> bool {
+    labels.into_iter().map(|label| label.chars().count() + 2).sum::<usize>() > 28
+}
+
+/// A setting's description: one short line, and finer print behind an info mark.
+struct Detail {
+    line: SharedString,
+    more: Option<SharedString>,
+}
+
+impl From<&'static str> for Detail {
+    fn from(line: &'static str) -> Self {
+        Detail { line: line.into(), more: None }
+    }
+}
+
+impl From<String> for Detail {
+    fn from(line: String) -> Self {
+        Detail { line: line.into(), more: None }
+    }
+}
+
+impl<L: Into<SharedString>, M: Into<SharedString>> From<(L, M)> for Detail {
+    fn from((line, more): (L, M)) -> Self {
+        Detail { line: line.into(), more: Some(more.into()) }
+    }
+}
 
 fn value(text: impl Into<SharedString>) -> gpui::Div {
     div().text_color(Theme::muted()).child(text.into())
@@ -306,6 +335,8 @@ pub struct SettingsWindow {
     /// The action whose new keys the next keystroke sets, and the interceptor that catches it.
     recording: Option<(Shortcut, Subscription)>,
     shortcut_error: Option<String>,
+    /// The setting whose finer print is shown.
+    more: Option<&'static str>,
     appearance: appearance::Pane,
     snippets: snippets::Pane,
     notes: notes::Pane,
@@ -383,6 +414,7 @@ impl SettingsWindow {
                     card_notice: None,
                     recording: None,
                     shortcut_error: None,
+                    more: None,
                     appearance: appearance::Pane::new(cx),
                     snippets: snippets::Pane::new(cx),
                     notes: notes::Pane::new(cx),
@@ -517,8 +549,8 @@ impl SettingsWindow {
         self.main.update(cx, |b, window, cx| f(b, window, cx)).ok();
     }
 
-    fn pref_row(&self, first: bool, pref: Pref, title: &'static str, detail: impl Into<SharedString>, on: bool, cx: &mut Context<Self>) -> Stateful<Div> {
-        switch_row(title, first, text_block(title, detail), on)
+    fn pref_row(&self, first: bool, pref: Pref, title: &'static str, detail: impl Into<Detail>, on: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        switch_row(title, first, self.described(title, detail, cx), on)
             .on_click(cx.listener(move |this, _, _, cx| this.with_browser(cx, |b, _, cx| b.set_pref(pref, !on, cx))))
     }
 
@@ -527,20 +559,63 @@ impl SettingsWindow {
         &self,
         first: bool,
         title: &'static str,
-        detail: impl Into<SharedString>,
+        detail: impl Into<Detail>,
         options: &[&'static str],
         selected: usize,
         pick: Pick,
         cx: &mut Context<Self>,
     ) -> Div {
-        wide_row(
-            first,
-            text_block(title, detail),
-            segmented().children(options.iter().enumerate().map(|(ix, option)| {
-                tab_stop(segment((title, ix), *option, ix == selected))
-                    .on_click(cx.listener(move |this, _, _, cx| this.with_browser(cx, |b, _, cx| pick(b, ix, cx))))
-            })),
-        )
+        let choices = options.iter().enumerate().map(|(ix, option)| (SharedString::from(*option), ix)).collect();
+        let control = Self::choices(title, choices, selected, move |this, ix, cx| this.with_browser(cx, |b, _, cx| pick(b, ix, cx)), cx);
+        wide_row(first, self.described(title, detail, cx), control)
+    }
+
+    /// Side by side while the labels are short, otherwise in a menu.
+    pub(super) fn choices<T: Copy + PartialEq + 'static>(
+        key: &'static str,
+        choices: Vec<(SharedString, T)>,
+        current: T,
+        pick: impl Fn(&mut Self, T, &mut Context<Self>) + Copy + 'static,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if in_menu(choices.iter().map(|(label, _)| label.as_ref())) {
+            let this = cx.entity().downgrade();
+            let choices = choices.into_iter().map(|(label, value)| (value, label)).collect();
+            return ui::controls::select(key, choices, &current, move |value, _, cx| {
+                this.update(cx, |this, cx| pick(this, value, cx)).ok();
+            })
+            .into_any_element();
+        }
+        segmented()
+            .children(choices.into_iter().enumerate().map(|(ix, (label, value))| {
+                tab_stop(segment((key, ix), label, value == current)).on_click(cx.listener(move |this, _, _, cx| pick(this, value, cx)))
+            }))
+            .into_any_element()
+    }
+
+    /// A setting's title and line, with an info mark that shows or hides its finer print.
+    fn described(&self, title: &'static str, detail: impl Into<Detail>, cx: &mut Context<Self>) -> Div {
+        let Detail { line, more } = detail.into();
+        let Some(more) = more else { return text_block(title, line) };
+        let open = self.more == Some(title);
+        let mark = tab_stop(div().id(SharedString::from(format!("more-{title}"))))
+            .size(px(16.))
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .bg(Theme::panel_row())
+            .cursor_pointer()
+            .child(icon(Icon::Info, 13., if open { Theme::accent_text() } else { Theme::faint() }))
+            .tooltip(ui::controls::tooltip(if open { "Show Less" } else { "Show More" }, None))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.more = if open { None } else { Some(title) };
+                cx.notify();
+            }));
+        let heading = div().flex().items_center().gap_1p5().child(title).child(mark);
+        titled(heading, std::iter::once(line).chain(open.then_some(more)))
     }
 
     pub(crate) fn set_pane(&mut self, pane: SettingsPane, cx: &mut Context<Self>) {
@@ -553,6 +628,7 @@ impl SettingsWindow {
         self.pane = pane;
         self.recording = None;
         self.shortcut_error = None;
+        self.more = None;
         self.card_notice = None;
         (self.motion.hover, self.motion.pressed) = (false, false);
         self.default_browser = None;
@@ -887,11 +963,14 @@ impl SettingsWindow {
                         true,
                         Pref::UpdateChecks,
                         "Check for updates automatically",
-                        if cfg!(windows) {
-                            "Once a day from GitHub. Updates are signed; Tarn offers to restart once one is downloaded."
-                        } else {
-                            "Once a day from GitHub. Updates are signed and install when you quit Tarn."
-                        },
+                        (
+                            "Once a day from GitHub.",
+                            if cfg!(windows) {
+                                "Updates are signed; Tarn offers to restart once one is downloaded."
+                            } else {
+                                "Updates are signed and install when you quit Tarn."
+                            },
+                        ),
                         s.prefs.get(Pref::UpdateChecks),
                         cx,
                     ))
@@ -899,7 +978,10 @@ impl SettingsWindow {
                         false,
                         Pref::NightlyUpdates,
                         "Nightly builds",
-                        "Signed builds of the latest changes, every day, before they are tested in a release. Switching back keeps this build until a newer release.",
+                        (
+                            "Daily builds of the latest changes, before release testing.",
+                            "They are signed too. Switching back keeps this build until a newer release.",
+                        ),
                         s.prefs.get(Pref::NightlyUpdates),
                         cx,
                     ))
@@ -908,46 +990,55 @@ impl SettingsWindow {
                 group().child(row(true).child(label("Check for updates automatically")).child(value("Not set up in this build")))
             })
             .when(cfg!(feature = "chromium"), |d| d.child(section("Web engine")).child(group().child(self.web_engine_row(s, cx))))
-            .when(cfg!(windows) || (cfg!(feature = "chromium") && s.chromium_allowed), |d| d.child(section("Chromium and Google")).child(self.google_requests(s, cx)))
-            .child(section("Downloads"))
-            .child(group().child(self.pref_row(
-                true,
-                Pref::SortDownloads,
-                "Sort downloads into folders",
-                "New files go into Images, Videos, Audio, Documents, Archives or Installers inside Downloads; other types stay at the top.",
-                s.prefs.get(Pref::SortDownloads),
-                cx,
-            )))
-            .when(browser_core::import::available(), |d| {
-                d.child(section("Import")).child(
-                    group().child(
-                        row(true)
-                            .child(text_block(
-                                "Import browser data",
-                                if cfg!(windows) {
-                                    "History and bookmarks from Chrome, Edge, Brave, Arc or Firefox, and Arc's spaces, into this profile."
-                                } else {
-                                    "Sign-ins, history and bookmarks from Chrome, Edge, Brave, Arc, Dia or Firefox, and Arc's spaces, into this profile."
-                                },
-                            ))
-                            .child(button("import-browser-data", "Import…", false).on_click(
-                                cx.listener(|this, _, _, cx| this.with_browser(cx, |b, w, cx| b.open_library(crate::library::Page::Import, None, w, cx))),
-                            )),
-                    ),
-                )
+            .when(cfg!(windows) || (cfg!(feature = "chromium") && s.chromium_allowed), |d| {
+                d.child(section("Chromium and Google")).child(self.google_requests(s, cx))
             })
-            .child(section("Setup"))
+            .child(section("Downloads and import"))
             .child(
-                group().child(
-                    row(true)
-                        .child(text_block("Set up Tarn again", "Walk through the first-run choices: tabs, colours, frame, search, Shield and apps."))
-                        .child(button("setup-again", "Set Up Tarn Again…", false).on_click(cx.listener(|this, _, _, cx| this.with_browser(cx, |b, w, cx| b.open_setup(w, cx))))),
-                ),
+                group()
+                    .child(self.pref_row(
+                        true,
+                        Pref::SortDownloads,
+                        "Sort downloads into folders",
+                        (
+                            "Images, Videos, Documents and more, inside Downloads.",
+                            "Audio, Archives and Installers get folders too; other types stay at the top.",
+                        ),
+                        s.prefs.get(Pref::SortDownloads),
+                        cx,
+                    ))
+                    .when(browser_core::import::available(), |d| {
+                        d.child(
+                            row(false)
+                                .child(self.described(
+                                    "Import browser data",
+                                    (
+                                        if cfg!(windows) {
+                                            "History and bookmarks from another browser."
+                                        } else {
+                                            "Sign-ins, history and bookmarks from another browser."
+                                        },
+                                        if cfg!(windows) {
+                                            "From Chrome, Edge, Brave, Arc or Firefox, and Arc's spaces, into this profile."
+                                        } else {
+                                            "From Chrome, Edge, Brave, Arc, Dia or Firefox, and Arc's spaces, into this profile."
+                                        },
+                                    ),
+                                    cx,
+                                ))
+                                .child(button("import-browser-data", "Import…", false).on_click(
+                                    cx.listener(|this, _, _, cx| this.with_browser(cx, |b, w, cx| b.open_library(crate::library::Page::Import, None, w, cx))),
+                                )),
+                        )
+                    }),
             )
             .child(section("About"))
             .child(
                 group()
                     .child(row(true).child(label("Tarn version")).child(value(platform::updater::VERSION)))
+                    .child(row(false).child(text_block("Set up Tarn again", "The first-run choices: tabs, colours, frame, search, Shield and apps.")).child(
+                        button("setup-again", "Start…", false).on_click(cx.listener(|this, _, _, cx| this.with_browser(cx, |b, w, cx| b.open_setup(w, cx)))),
+                    ))
                     .child(self.link_row("about-licence", browser_core::LICENCE, "Free software you may share and change.", browser_core::LICENCE_URL, cx))
                     .child(self.link_row("about-source", "Source code", "Tarn's full source is public on GitHub.", browser_core::SOURCE_URL, cx))
                     .child(self.link_row("about-privacy", "Privacy notice", "What Tarn stores and which connections it makes.", browser_core::PRIVACY_URL, cx))
@@ -1041,7 +1132,7 @@ impl SettingsWindow {
             } else {
                 "On while Reduce motion is on in macOS Accessibility settings."
             };
-            row(true).child(text_block("Reduce motion", format!("{motion} {system}"))).child(switch(true).opacity(0.5)).into_any_element()
+            row(true).child(self.described("Reduce motion", (system, motion), cx)).child(switch(true).opacity(0.5)).into_any_element()
         } else {
             self.pref_row(true, Pref::ReduceMotion, "Reduce motion", motion, s.prefs.get(Pref::ReduceMotion), cx).into_any_element()
         };
@@ -1049,13 +1140,16 @@ impl SettingsWindow {
             .child(section("Theme"))
             .child(group().children(self.theme_rows(cx)).child(row(false).child(text_block("Accent", "Buttons, selection and focus.")).child(accents)))
             .child(self.theme_sections(window, cx))
-            .child(section("Design"))
+            .child(section("Layout"))
             .child(
                 group()
                     .child(self.choice_row(
                         true,
                         "Design",
-                        "Where the address field sits: in the sidebar, in a bar above the page, or in a slimmer bar. Back, Forward and Reload stay at the top of the sidebar in all three; with tabs on top, or the sidebar hidden, they join the bar and Sidebar shows as Compact.",
+                        (
+                            "Where the address field sits.",
+                            "In the sidebar, in a bar above the page, or in a slimmer bar. Back, Forward and Reload stay at the top of the sidebar in all three; with tabs on top, or the sidebar hidden, they join the bar and Sidebar shows as Compact.",
+                        ),
                         &["Sidebar", "Classic", "Compact"],
                         toolbar,
                         |b, ix, cx| {
@@ -1069,9 +1163,9 @@ impl SettingsWindow {
                     .child(self.choice_row(
                         false,
                         "Tabs",
-                        format!(
-                            "In the sidebar, or in a strip across the top with the sidebar hidden ({}).",
-                            crate::shortcuts::shown(&crate::ToggleTabsOnTop, cx)
+                        (
+                            "In the sidebar, or in a strip across the top.",
+                            format!("With tabs on top the sidebar is hidden. {} switches between the two.", crate::shortcuts::shown(&crate::ToggleTabsOnTop, cx)),
                         ),
                         &["Sidebar", "Top"],
                         top,
@@ -1080,62 +1174,6 @@ impl SettingsWindow {
                             b.core.disk.set_setting(browser_core::layout::TABS_SETTING, placement.key()).ok();
                             b.set_tabs_on_top(ix == 1, cx);
                             crate::shared::others(cx, |b, _, cx| b.set_tabs_on_top(ix == 1, cx));
-                        },
-                        cx,
-                    ))
-                    .children(self.design_rows(cx))
-                    .child(self.choice_row(
-                        false,
-                        "Pinned sites",
-                        "The tiles at the top of the sidebar: large, or a compact row that fits more.",
-                        &["Large", "Compact"],
-                        s.prefs.get(Pref::SmallTiles) as usize,
-                        |b, ix, cx| b.set_pref(Pref::SmallTiles, ix == 1, cx),
-                        cx,
-                    ))
-                    .child(self.choice_row(
-                        false,
-                        "Groups and folders",
-                        "Cards show a folder icon and, when closed, the first sites and how many tabs; Classic keeps the coloured badges.",
-                        &["Cards", "Classic"],
-                        !s.prefs.get(Pref::SidebarCards) as usize,
-                        |b, ix, cx| b.set_pref(Pref::SidebarCards, ix == 0, cx),
-                        cx,
-                    ))
-                    .child(self.pref_row(
-                        false,
-                        Pref::SidebarChats,
-                        "Chats",
-                        "Your latest assistant chats under the pinned sites, while the profile's AI is on.",
-                        s.prefs.get(Pref::SidebarChats),
-                        cx,
-                    ))
-                    .child(self.pref_row(
-                        false,
-                        Pref::UnreadDots,
-                        "Mark changed tabs",
-                        "A dot on a tab whose page changed its title while you looked elsewhere, such as a new message count.",
-                        s.prefs.get(Pref::UnreadDots),
-                        cx,
-                    ))
-                    .child(self.pref_row(
-                        false,
-                        Pref::DimSleeping,
-                        "Dim sleeping tabs",
-                        "Grey out the icons of tabs that sleep to save memory, with a moon beside them.",
-                        s.prefs.get(Pref::DimSleeping),
-                        cx,
-                    ))
-                    .child(self.choice_row(
-                        false,
-                        "Tab previews",
-                        "While the pointer rests on a tab: a snapshot of its page with its title, the title alone, or nothing. Snapshots stay on this computer and are dropped when the pointer leaves.",
-                        &["Page", "Title", "Off"],
-                        if !s.prefs.get(Pref::HoverCards) { 2 } else if s.prefs.get(Pref::PagePreviews) { 0 } else { 1 },
-                        |b, ix, cx| {
-                            b.set_pref(Pref::HoverCards, ix < 2, cx);
-                            b.set_pref(Pref::PagePreviews, ix == 0, cx);
-                            b.hide_hover_card(cx);
                         },
                         cx,
                     ))
@@ -1151,30 +1189,108 @@ impl SettingsWindow {
                         false,
                         Pref::AutoHideSidebar,
                         "Hide sidebar automatically",
-                        format!(
-                            "With the sidebar hidden ({}), it slides in over the page while the pointer rests at the window's left edge.",
-                            crate::shortcuts::shown(&crate::ToggleSidebar, cx)
+                        (
+                            "It slides in at the window's left edge.",
+                            format!(
+                                "While the sidebar is hidden ({}), resting the pointer at the left edge slides it in over the page.",
+                                crate::shortcuts::shown(&crate::ToggleSidebar, cx)
+                            ),
                         ),
                         s.prefs.get(Pref::AutoHideSidebar),
                         cx,
                     )),
             )
-            .child(section("Motion"))
-            .child(group().child(reduce_motion).child(self.search_effect_row(false, cx)))
-            .child(section("Tips"))
-            .child(group().child(self.pref_row(true, Pref::FeatureHints, "Shortcut tips", browser_core::hints::NOTE, s.prefs.get(Pref::FeatureHints), cx)))
+            .child(section("Window"))
+            .child(group().children(self.design_rows(true, cx)))
+            .child(section("Sidebar"))
+            .child(
+                group()
+                    .child(self.choice_row(
+                        true,
+                        "Pinned sites",
+                        "The tiles at the top of the sidebar.",
+                        &["Large", "Compact"],
+                        s.prefs.get(Pref::SmallTiles) as usize,
+                        |b, ix, cx| b.set_pref(Pref::SmallTiles, ix == 1, cx),
+                        cx,
+                    ))
+                    .child(self.choice_row(
+                        false,
+                        "Groups and folders",
+                        (
+                            "Cards show a folder with its first sites.",
+                            "Closed, a card also shows how many tabs it holds; Classic keeps the coloured badges.",
+                        ),
+                        &["Cards", "Classic"],
+                        !s.prefs.get(Pref::SidebarCards) as usize,
+                        |b, ix, cx| b.set_pref(Pref::SidebarCards, ix == 0, cx),
+                        cx,
+                    ))
+                    .child(self.choice_row(
+                        false,
+                        "Tab previews",
+                        (
+                            "While the pointer rests on a tab.",
+                            "Page shows a snapshot of it with its title, Title the title alone. Snapshots stay on this computer and are dropped when the pointer leaves.",
+                        ),
+                        &["Page", "Title", "Off"],
+                        if !s.prefs.get(Pref::HoverCards) { 2 } else if s.prefs.get(Pref::PagePreviews) { 0 } else { 1 },
+                        |b, ix, cx| {
+                            b.set_pref(Pref::HoverCards, ix < 2, cx);
+                            b.set_pref(Pref::PagePreviews, ix == 0, cx);
+                            b.hide_hover_card(cx);
+                        },
+                        cx,
+                    ))
+                    .child(self.pref_row(
+                        false,
+                        Pref::SidebarChats,
+                        "Chats",
+                        "Your latest assistant chats, while the profile's AI is on.",
+                        s.prefs.get(Pref::SidebarChats),
+                        cx,
+                    ))
+                    .child(self.pref_row(
+                        false,
+                        Pref::UnreadDots,
+                        "Mark changed tabs",
+                        (
+                            "A dot when a tab's title changes in the background.",
+                            "Such as a new message count.",
+                        ),
+                        s.prefs.get(Pref::UnreadDots),
+                        cx,
+                    ))
+                    .child(self.pref_row(
+                        false,
+                        Pref::DimSleeping,
+                        "Dim sleeping tabs",
+                        "Greyed icons with a moon beside them.",
+                        s.prefs.get(Pref::DimSleeping),
+                        cx,
+                    )),
+            )
+            .child(section("Motion and tips"))
+            .child(group().child(reduce_motion).child(self.search_effect_row(false, cx)).child(self.pref_row(
+                false,
+                Pref::FeatureHints,
+                "Shortcut tips",
+                browser_core::hints::NOTE,
+                s.prefs.get(Pref::FeatureHints),
+                cx,
+            )))
             .into_any_element()
     }
 
     fn tabs(&self, s: &Snapshot, cx: &mut Context<Self>) -> AnyElement {
         div()
-            .child(section("Tabs"))
+            .child(section("Sleeping tabs"))
             .child(
                 group()
                     .child(self.choice_row(
                         true,
                         "Tabs kept awake",
-                        "Others sleep and reload when you return, unless they are playing video or audio; fewer saves memory.",
+                        ("The others sleep; fewer saves memory.", "A sleeping tab reloads when you return. Tabs playing video or audio stay awake."),
                         &LIVE_TABS,
                         s.live_tabs,
                         |b, ix, cx| b.set_choice(Choice::LiveTabs, ix, cx),
@@ -1183,7 +1299,10 @@ impl SettingsWindow {
                     .child(self.choice_row(
                         false,
                         "Sleep background tabs after",
-                        "A tab left for this long sleeps and reloads when you return; past 1 GB of background tabs, the heaviest sleep after ten minutes (pinned tabs after 30). Tabs playing video or audio stay awake.",
+                        (
+                            "Tabs playing video or audio stay awake.",
+                            "A tab left for this long sleeps and reloads when you return. Past 1 GB of background tabs, the heaviest sleep after ten minutes, pinned tabs after 30.",
+                        ),
                         &Choice::SleepAfter.options(),
                         s.sleep_after,
                         |b, ix, cx| b.set_choice(Choice::SleepAfter, ix, cx),
@@ -1191,8 +1310,21 @@ impl SettingsWindow {
                     ))
                     .child(self.choice_row(
                         false,
+                        "Close unused tabs after",
+                        "Unpinned tabs left unopened this long move to Library › Bookmarks › Archived Tabs.",
+                        &Choice::ArchiveAfter.options(),
+                        s.archive_after,
+                        |b, ix, cx| b.set_choice(Choice::ArchiveAfter, ix, cx),
+                        cx,
+                    )),
+            )
+            .child(section("Opening and closing"))
+            .child(
+                group()
+                    .child(self.choice_row(
+                        true,
                         "New tab opens",
-                        format!("{} shows the command card with the search field, or the start page.", crate::shortcuts::shown(&crate::NewTab, cx)),
+                        format!("What {} shows.", crate::shortcuts::shown(&crate::NewTab, cx)),
                         &["Command card", "Start page"],
                         s.prefs.get(Pref::NewTabStartPage) as usize,
                         |b, ix, cx| b.set_pref(Pref::NewTabStartPage, ix == 1, cx),
@@ -1201,7 +1333,7 @@ impl SettingsWindow {
                     .child(self.choice_row(
                         false,
                         "After closing a tab",
-                        "Which neighbour in the list becomes active.",
+                        "Which neighbour becomes active.",
                         &["Next", "Previous"],
                         s.prefs.get(Pref::ClosePrevious) as usize,
                         |b, ix, cx| b.set_pref(Pref::ClosePrevious, ix == 1, cx),
@@ -1210,29 +1342,27 @@ impl SettingsWindow {
                     .child(self.choice_row(
                         false,
                         "A tab dragged out of the window opens",
-                        "A temporary window lists only that tab's own temporary space, which goes with the window; a full window lists every space and profile. Pinned tabs and tiles open in a full window, except from a temporary one.",
+                        (
+                            "Its temporary space closes with the window.",
+                            "A temporary window lists only its own space; a full window lists every space and profile. Pinned tabs and tiles open in a full window, except from a temporary one.",
+                        ),
                         &["Temporary window", "Full window"],
                         usize::from(!s.prefs.get(Pref::TearOffTemporary)),
                         |b, ix, cx| b.set_pref(Pref::TearOffTemporary, ix == 0, cx),
                         cx,
-                    ))
-                    .child(self.choice_row(
-                        false,
-                        "Close unused tabs after",
-                        "Unpinned tabs you have not opened for this long move to Library › Bookmarks › Archived Tabs.",
-                        &Choice::ArchiveAfter.options(),
-                        s.archive_after,
-                        |b, ix, cx| b.set_choice(Choice::ArchiveAfter, ix, cx),
-                        cx,
-                    ))
+                    )),
+            )
+            .child(section("Gestures and media"))
+            .child(
+                group()
                     .child(self.pref_row(
-                        false,
+                        true,
                         Pref::Gestures,
                         if cfg!(windows) { "Touchpad gestures" } else { "Trackpad gestures" },
                         if cfg!(windows) {
-                            "Swipe between pages and tabs. Swiping between pages follows this after Tarn restarts."
+                            Detail::from(("Swipe between pages and tabs.", "Swiping between pages follows this after Tarn restarts."))
                         } else {
-                            "Swipe between pages and tabs."
+                            Detail::from("Swipe between pages and tabs.")
                         },
                         s.prefs.get(Pref::Gestures),
                         cx,
@@ -1241,7 +1371,10 @@ impl SettingsWindow {
                         false,
                         Pref::AutoPictureInPicture,
                         "Picture in Picture when switching tabs",
-                        "A playing video with sound keeps playing in a floating window while you are in another tab, and goes back into its page when you return.",
+                        (
+                            "A playing video floats while you are in another tab.",
+                            "Only a video playing with sound. It goes back into its page when you return.",
+                        ),
                         s.prefs.get(Pref::AutoPictureInPicture),
                         cx,
                     )),
@@ -1251,20 +1384,22 @@ impl SettingsWindow {
 
     fn search(&self, s: &Snapshot, cx: &mut Context<Self>) -> AnyElement {
         let name = s.profile.as_ref().map(|p| bounded_title(&p.name)).unwrap_or_default();
-        let engines = group().child(row(true).child(segmented().children(ENGINES.iter().enumerate().map(|(ix, engine)| {
-            tab_stop(segment(("engine", ix), engine.name, ix == s.engine))
-                .on_click(cx.listener(move |this, _, _, cx| this.with_browser(cx, |b, _, cx| b.set_search_engine(ix, cx))))
-        }))));
+        let this = cx.entity().downgrade();
+        let choices = ENGINES.iter().enumerate().map(|(ix, engine)| (ix, SharedString::from(engine.name))).collect();
+        let engine = select("engine", choices, &s.engine, move |ix, _, cx| {
+            this.update(cx, |this, cx| this.with_browser(cx, |b, _, cx| b.set_search_engine(ix, cx))).ok();
+        });
+        let engines = group()
+            .child(row(true).child(text_block("Search engine", format!("For words you type that are not an address, in the profile “{name}”."))).child(engine));
         div()
-            .child(section("Search engine"))
+            .child(section("Engine"))
             .child(engines)
-            .child(note(format!("Applies to the profile “{name}”. Typed words that are not an address go to this engine.")))
             .child(section("Suggestions"))
             .child(
                 group()
-                    .child(self.pref_row(true, Pref::Suggestions, "Suggest open tabs and history", format!("Shown under the command field while you type. Nothing you type leaves {} before you press {}.", ui::controls::THIS_DEVICE, if cfg!(windows) { "Enter" } else { "Return" }), s.prefs.get(Pref::Suggestions), cx))
+                    .child(self.pref_row(true, Pref::Suggestions, "Suggest open tabs and history", format!("Nothing you type leaves {} before you press {}.", ui::controls::THIS_DEVICE, if cfg!(windows) { "Enter" } else { "Return" }), s.prefs.get(Pref::Suggestions), cx))
                     .child(self.pref_row(false, Pref::SearchShortcuts, "Search shortcuts", browser_core::settings::SEARCH_SHORTCUTS_NOTE, s.prefs.get(Pref::SearchShortcuts), cx))
-                    .child(self.pref_row(false, Pref::HistoryText, "Search the text of visited pages", format!("Keeps up to 4 KB of each page's text on {} so history suggestions match what a page said. Never for the private space or Lockdown pages; cleared with history, and when you turn this off.", ui::controls::THIS_DEVICE), s.prefs.get(Pref::HistoryText), cx)),
+                    .child(self.pref_row(false, Pref::HistoryText, "Search the text of visited pages", (format!("Keeps up to 4 KB of each page's text on {}.", ui::controls::THIS_DEVICE), "So history suggestions match what a page said. Never for the private space or Lockdown pages; cleared with history, and when you turn this off."), s.prefs.get(Pref::HistoryText), cx)),
             )
             .into_any_element()
     }
@@ -1300,8 +1435,19 @@ mod tests {
         assert_eq!(found("lockd"), ["Protection"]);
         assert_eq!(found("COOKIE ban"), ["Privacy"]);
         assert_eq!(found("density"), ["Appearance"]);
+        assert_eq!(found("picture"), ["Tabs"]);
+        assert_eq!(found("setup"), ["General"]);
         assert_eq!(found("").len(), super::PANES.len());
         assert!(found("ock").is_empty(), "words match from their start");
+    }
+
+    #[test]
+    fn long_choices_go_in_a_menu() {
+        assert!(!super::in_menu(crate::prefs::LIVE_TABS));
+        assert!(!super::in_menu(["Sidebar", "Classic", "Compact"]));
+        assert!(super::in_menu(crate::prefs::Choice::SleepAfter.options()));
+        assert!(super::in_menu(["Temporary window", "Full window"]));
+        assert!(super::in_menu(ui::command::ENGINES.iter().map(|e| e.name)));
     }
 
     #[test]

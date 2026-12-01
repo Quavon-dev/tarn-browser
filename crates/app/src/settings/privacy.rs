@@ -172,13 +172,79 @@ impl SettingsWindow {
         };
         let on = |pref| s.prefs.get(pref);
         let blocking = group()
-            .child(self.pref_row(true, Pref::BlockAds, "Block ads", format!("EasyList, AdGuard Base and uBlock filters stop ad requests and hide ad placeholders.{}", count("ads", "rules")), on(Pref::BlockAds), cx))
-            .child(self.pref_row(false, Pref::BlockTrackers, "Block trackers", format!("EasyPrivacy and uBlock Privacy stop tracking requests.{}", count("trackers", "rules")), on(Pref::BlockTrackers), cx))
-            .child(self.pref_row(false, Pref::BlockAnnoyances, "Block cookie banners", format!("EasyList Cookie and uBlock Cookie Notices hide consent pop-ups and stop the scripts that show them. Nothing is accepted or refused for you.{}", count("annoyances", "rules")), on(Pref::BlockAnnoyances), cx))
-            .child(self.pref_row(false, Pref::YouTubeAds, "Block YouTube ads", "Removes ads from YouTube's player data before the player sees them and hides ad slots. YouTube changes often; if videos stop playing, turn this off.", on(Pref::YouTubeAds), cx))
-            .child(self.pref_row(false, Pref::BlockPopups, "Block pop-ups and ad redirects", format!("Pages open windows only when you click, never to known pop-up ad sites, and cannot send you to one.{}", count("popups", "domains")), on(Pref::BlockPopups), cx))
-            .child(self.pref_row(false, Pref::BlockMalware, "Block dangerous sites", format!("Malware, phishing and scam lists{}.{}", if cfg!(windows) { "" } else { ", plus WebKit's fraudulent-website check, which asks Apple's Safe Browsing service about hashed addresses" }, count("malware", "domains")), on(Pref::BlockMalware), cx))
-            .child(self.pref_row(false, Pref::BlockAdult, "Block adult content", format!("Pornographic and other adult websites, with no way past the warning page.{}", count("adult", "domains")), on(Pref::BlockAdult), cx));
+            .child(self.pref_row(
+                true,
+                Pref::BlockAds,
+                "Block ads",
+                (format!("Stops ad requests and hides ad placeholders.{}", count("ads", "rules")), "With the EasyList, AdGuard Base and uBlock filters."),
+                on(Pref::BlockAds),
+                cx,
+            ))
+            .child(self.pref_row(
+                false,
+                Pref::BlockTrackers,
+                "Block trackers",
+                (format!("Stops tracking requests.{}", count("trackers", "rules")), "With the EasyPrivacy and uBlock Privacy filters."),
+                on(Pref::BlockTrackers),
+                cx,
+            ))
+            .child(self.pref_row(
+                false,
+                Pref::BlockAnnoyances,
+                "Block cookie banners",
+                (
+                    format!("Hides consent pop-ups; nothing is accepted or refused for you.{}", count("annoyances", "rules")),
+                    "With the EasyList Cookie and uBlock Cookie Notices filters, which also stop the scripts that show them.",
+                ),
+                on(Pref::BlockAnnoyances),
+                cx,
+            ))
+            .child(self.pref_row(
+                false,
+                Pref::YouTubeAds,
+                "Block YouTube ads",
+                (
+                    "If videos stop playing, turn this off.",
+                    "Removes ads from YouTube's player data before the player sees them and hides ad slots. YouTube changes often.",
+                ),
+                on(Pref::YouTubeAds),
+                cx,
+            ))
+            .child(self.pref_row(
+                false,
+                Pref::BlockPopups,
+                "Block pop-ups and ad redirects",
+                (
+                    format!("Pages open windows only when you click.{}", count("popups", "domains")),
+                    "Never to known pop-up ad sites, and a page cannot send you to one.",
+                ),
+                on(Pref::BlockPopups),
+                cx,
+            ))
+            .child(self.pref_row(
+                false,
+                Pref::BlockMalware,
+                "Block dangerous sites",
+                format!(
+                    "Malware, phishing and scam lists{}.{}",
+                    if cfg!(windows) {
+                        ""
+                    } else {
+                        ", plus WebKit's fraudulent-website check, which asks Apple's Safe Browsing service about hashed addresses"
+                    },
+                    count("malware", "domains")
+                ),
+                on(Pref::BlockMalware),
+                cx,
+            ))
+            .child(self.pref_row(
+                false,
+                Pref::BlockAdult,
+                "Block adult content",
+                format!("Pornographic and other adult websites, with no way past the warning page.{}", count("adult", "domains")),
+                on(Pref::BlockAdult),
+                cx,
+            ));
         let paused = if s.paused.is_empty() {
             empty_state(Icon::ShieldCheck, "Blocking runs on every site. Turn it off for one site with the Shield button in the address bar.")
         } else {
@@ -243,9 +309,13 @@ impl SettingsWindow {
         data = data
             .child(
                 row(s.private)
-                    .child(text_block(
+                    .child(self.described(
                         "Clear browsing history",
-                        "The last hour or today removes visited pages; everything also removes site icons, zoom levels, muted sites, protected sites and hidden elements.",
+                        (
+                            "The last hour, today or everything.",
+                            "Everything also removes site icons, zoom levels, muted sites, protected sites and hidden elements.",
+                        ),
+                        cx,
                     ))
                     .child(button("clear-history", "Clear…", false).on_click(cx.listener(move |this, _, window, cx| {
                         let Some((private, id)) = target else { return };
@@ -256,18 +326,16 @@ impl SettingsWindow {
                         });
                     }))),
             )
-            .child(
-                row(false).child(label(format!("Delete everything in the profile \u{201C}{profile_name}\u{201D}"))).child(
-                    button("delete-profile", "Delete…", false).on_click(cx.listener(move |this, _, window, cx| {
-                        let Some((private, id)) = target else { return };
-                        let question = format!("Delete everything in the profile \u{201C}{delete_name}\u{201D}?");
-                        let detail = "Its spaces, tabs, history, cookies, site data and site settings are deleted. This cannot be undone.";
-                        this.ask(&question, Some(detail), &["Delete Everything"], window, cx, move |this, _, cx| {
-                            this.with_browser(cx, |b, w, cx| b.delete_profile_data(private, id, w, cx))
-                        });
-                    })),
-                ),
-            );
+            .child(row(false).child(label(format!("Delete everything in the profile \u{201C}{profile_name}\u{201D}"))).child(
+                button("delete-profile", "Delete…", false).on_click(cx.listener(move |this, _, window, cx| {
+                    let Some((private, id)) = target else { return };
+                    let question = format!("Delete everything in the profile \u{201C}{delete_name}\u{201D}?");
+                    let detail = "Its spaces, tabs, history, cookies, site data and site settings are deleted. This cannot be undone.";
+                    this.ask(&question, Some(detail), &["Delete Everything"], window, cx, move |this, _, cx| {
+                        this.with_browser(cx, |b, w, cx| b.delete_profile_data(private, id, w, cx))
+                    });
+                })),
+            ));
         let shield_sites = browser_core::onboarding::privacy::choice(browser_core::prefs::SHIELD_SITES)
             .map(|c| group().child(self.pref_row(true, Pref::ShieldSites, c.name, c.note, on(Pref::ShieldSites), cx)));
 
@@ -278,12 +346,14 @@ impl SettingsWindow {
             .when_some(shield_sites, |d, list| d.child(section("Shield card")).child(list))
             .child(section("Sites without ad, tracker and cookie-banner blocking"))
             .child(paused)
-            .when(!cfg!(windows), |d| {
-                d.child(section("Sign-in"))
-                    .child(group().child(self.pref_row(true, Pref::Passkeys, "Passkeys and security keys", browser_core::settings::PASSKEYS_NOTE, on(Pref::Passkeys), cx)))
-            })
-            .child(section("Links from other apps"))
-            .child(group().child(self.pref_row(true, Pref::LocalhostFromApps, "Open localhost links from other apps", format!("A link to {} (localhost, 127.0.0.1) from a terminal, editor or other app opens like a typed address, and the page it shows may lead elsewhere on your network as a typed one can. Off: Tarn refuses it, since a link in a mail could reach services running here; Open Anyway on the notice still opens it. Links to other addresses on your network are refused; Open Anyway on the notice opens them. Applies to every profile.", ui::controls::THIS_DEVICE), on(Pref::LocalhostFromApps), cx)))
+            .child(section(if cfg!(windows) { "Links from other apps" } else { "Sign-in and links" }))
+            .child(
+                group()
+                    .when(!cfg!(windows), |g| {
+                        g.child(self.pref_row(true, Pref::Passkeys, "Passkeys and security keys", browser_core::settings::PASSKEYS_NOTE, on(Pref::Passkeys), cx))
+                    })
+                    .child(self.pref_row(cfg!(windows), Pref::LocalhostFromApps, "Open localhost links from other apps", (format!("A link to {} opens like a typed address and may lead elsewhere on your network. Off: Tarn refuses it.", ui::controls::THIS_DEVICE), "Localhost and 127.0.0.1, from a terminal, editor or other app. Off guards against a link in a mail reaching services running here; Open Anyway on the notice still opens it. Links to other addresses on your network are refused; Open Anyway on the notice opens them. Applies to every profile."), on(Pref::LocalhostFromApps), cx)),
+            )
             .child(section("Site overrides"))
             .child(sites)
             .child(heading("Site zoom levels", div().children(reset_zooms)))
