@@ -73,7 +73,8 @@ fn toggle(switch: Switch, name: &str, about: &str) -> View {
 
 fn layout(ui: Ui) -> Layout {
     use browser_core::prefs::{
-        COMPACT_TOOLBAR, DIM_SLEEPING, HOVER_CARDS, PAGE_PREVIEWS, SIDEBAR_CARDS, SIDEBAR_CHATS, SIDEBAR_TOOLBAR, SMALL_TILES, UNREAD_DOTS,
+        COMPACT_TOOLBAR, DIM_SLEEPING, HOVER_CARDS, PAGE_PREVIEWS, SIDEBAR_CARDS, SIDEBAR_CHATS, SIDEBAR_TOOLBAR, SMALL_TILES, TileShape, UNREAD_DOTS,
+        WIDE_TILES,
     };
     let (auto_hide, top) = read(ui, |b| (b.auto_hide_sidebar(), b.tabs_on_top())).unwrap_or_default();
     let on = move |s: Switch| read(ui, |b| b.pref(s)).unwrap_or(s.default);
@@ -110,8 +111,10 @@ fn layout(ui: Ui) -> Layout {
         sidebar: vec![
             choice(
                 "Pinned sites",
-                "The tiles at the top of the sidebar: large, or a compact row that fits more.",
-                segmented([(false, "Large".to_owned()), (true, "Compact".to_owned())].to_vec(), on(SMALL_TILES), set(SMALL_TILES)),
+                TileShape::NOTE,
+                segmented(options(&TileShape::NAMES), TileShape::new(on(SMALL_TILES), on(WIDE_TILES)).index(), |ix| {
+                    TileShape::from_index(ix).switches().into_iter().for_each(|(switch, on)| super::set_pref(switch, on));
+                }),
             ),
             choice(
                 "Groups and folders",
