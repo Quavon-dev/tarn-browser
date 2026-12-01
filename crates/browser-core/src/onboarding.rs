@@ -886,6 +886,14 @@ impl Flow {
         }
     }
 
+    /// Leaving the privacy step without Continue shows what the store holds, whatever a failed
+    /// write or its undo left there.
+    fn sync_privacy<K: Keystrokes>(&mut self, t: &Target<K>) {
+        if self.step() == Step::Privacy {
+            self.entered.privacy = privacy::CHOICES.each_ref().map(|c| c.switch.on(t.store));
+        }
+    }
+
     /// Continue: writes a waiting step, then moves on or ends setup after the last.
     pub fn next<K: Keystrokes>(&mut self, t: &Target<K>) -> Follow {
         let step = self.step();
@@ -903,6 +911,7 @@ impl Flow {
 
     /// Back: a waiting choice that was never written is dropped.
     pub fn back<K: Keystrokes>(&mut self, t: &Target<K>) {
+        self.sync_privacy(t);
         if !live(self.step()) {
             self.choices = self.entered.clone();
         }
@@ -914,6 +923,7 @@ impl Flow {
     pub fn skip<K: Keystrokes>(&mut self, t: &Target<K>) -> Follow {
         let step = self.step();
         let staged = self.choices.clone();
+        self.sync_privacy(t);
         if step == Step::Shield {
             // Skip never sets a level: another window may have changed it since, and a level is
             // only ever changed on purpose.
@@ -1222,6 +1232,17 @@ mod tests {
         store.set_profile_shield_level(t.profile, ShieldLevel::Standard).unwrap();
         assert_eq!(f.skip(&t).shield, None, "Skip keeps a level another window set since");
         assert_eq!(f.step(), Step::Privacy);
+        let suggest = privacy::CHOICES.iter().position(|c| c.switch.key == crate::settings::SUGGESTIONS).unwrap();
+        f.choose(&t, |c| c.privacy[suggest] = false);
+        store.set_setting(crate::settings::SUGGESTIONS, "off").unwrap();
+        f.skip(&t);
+        assert!(!f.choices.privacy[suggest], "Skip shows what the store holds, even after a write the step could not undo");
+        f.back(&t);
+        assert_eq!(f.step(), Step::Privacy);
+        store.set_setting(crate::settings::SUGGESTIONS, "on").unwrap();
+        f.back(&t);
+        f.moved(f.at + 1);
+        assert!(f.choices.privacy[suggest], "Back shows the store too");
         let dangerous = privacy::CHOICES.iter().position(|c| c.switch == privacy::BLOCK_DANGEROUS).unwrap();
         f.choose(&t, |c| c.privacy[dangerous] = false);
         assert!(privacy::BLOCK_DANGEROUS.on(&store), "nothing written before Continue");
