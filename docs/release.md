@@ -454,6 +454,53 @@ the first nightly upload. The default-browser entitlement needs Apple's approval
 profile before signing. Temporary keychains, profiles, keys and bundles are deleted on exit and
 in an `always()` cleanup step; nothing signed is uploaded as a GitHub artifact.
 
+### iOS: App Review information
+
+App Review (Guideline 2.1, Information Needed) asks for the following in App Store Connect ›
+the version › App Review Information › Notes, and for a screen recording. A maintainer pastes the
+text and resubmits by hand. Before pasting, recheck items 2 and 4 against `PRIVACY.md` and
+`docs/mobile-plan.md`: the iOS build blocks no ad or tracker hosts until a signed filter bundle is
+published, and the text must say so while that holds.
+
+The recording is made on a physical iPhone or iPad running the latest iOS, starts by launching Tarn
+from the Home Screen, and shows: opening a site from the address field, a typed or pasted address
+whose tracking parameters are removed and Copy Clean Link, the Shield card and switching the Shield
+level, opening and switching tabs (in the Touch and the Gestures layout), a private space, Settings
+› Appearance with a theme change, and clearing browsing data.
+
+```text
+1. Screen recording: attached (physical device, latest iOS, starts at app launch). Tarn has no
+account registration, login or account deletion, no user-generated content and no paid content
+or purchases, so none of those flows exist to show.
+
+2. Purpose and audience: Tarn is an open-source web browser for people who want to browse
+privately. Its Shield removes tracking parameters from the addresses you open and from links you
+copy, and keeps web pages from reaching devices on your local network; at the Strict level it
+also upgrades connections to HTTPS, and at Lockdown it turns off JavaScript. Private spaces keep
+their data apart and delete it when they close. It also offers reader mode, tab spaces, themes
+and a gesture-driven layout. Blocking of ad and tracker servers through filter lists is not part
+of this iOS build. Tarn has no account, sign-in, telemetry or advertising.
+
+3. Setup and access: no login, account or sample files are needed. Launch the app, type an
+address or a search into the address field and browse. The shield button shows the Shield card
+and changes the level. Settings › Appearance › Layout switches between the Touch and the
+Gestures layout. The optional AI assistant is off until the user turns it on and then needs the
+user's own Anthropic API key; it is not needed to review the app.
+
+4. External services: the websites the user opens (site icons come from those sites too); the
+fraudulent-website check WebKit performs through Apple, which relays Google Safe Browsing and
+sees only shortened hashes of addresses; GitHub (Releases of github.com/Quavon-dev/tarn-browser
+or a repository the user names) only when the user installs, or checks for updates of, a theme
+or extension; Anthropic only if the user enables the AI assistant with their own key. There are
+no data providers, authentication services, payment processors or analytics.
+
+5. Regional differences: none. The app works the same in every region.
+
+6. Regulated industry or third-party material: not applicable. Tarn is open source (GPL-3.0
+or later, with the App Store permission in LICENSE-APP-STORE.md); Quavon UG
+(haftungsbeschränkt) publishes it.
+```
+
 ### Android: Play internal and open testing
 
 The `android-store` environment holds base64 `ANDROID_UPLOAD_KEYSTORE`,
