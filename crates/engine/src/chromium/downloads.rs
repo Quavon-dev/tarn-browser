@@ -4,6 +4,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::hash::{BuildHasher, RandomState};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Mutex, PoisonError};
@@ -59,14 +60,16 @@ pub(crate) struct Asker {
 /// The URLs frames inside each tab's pages navigated to or asked to download: CEF does not say
 /// which frame a download came from, and only the main frame may start one (S11). Nothing is
 /// evicted, so a page cannot push its own record out; a tab past `FRAME_LOADS_KEPT` URLs refuses
-/// every download until it closes.
+/// every download until it closes. URLs are kept as hashes so long ones cost no more memory; a
+/// collision only refuses a main-frame download.
 static FRAME_LOADS: Mutex<Option<HashMap<u64, FrameLoads>>> = Mutex::new(None);
 const FRAME_LOADS_KEPT: usize = 4096;
 
 #[derive(Default)]
 struct FrameLoads {
-    urls: HashSet<String>,
+    urls: HashSet<u64>,
     flooded: bool,
+    keys: RandomState,
 }
 
 fn without_fragment(url: &str) -> &str {
@@ -81,7 +84,8 @@ pub(crate) fn inner_frame_request(tab: u64, url: &str) {
     let mut all = FRAME_LOADS.lock().unwrap_or_else(PoisonError::into_inner);
     let loads = all.get_or_insert_with(HashMap::new).entry(tab).or_default();
     if loads.urls.len() < FRAME_LOADS_KEPT {
-        loads.urls.insert(url.to_owned());
+        let hash = loads.keys.hash_one(url);
+        loads.urls.insert(hash);
     } else {
         loads.flooded = true;
     }
@@ -105,9 +109,9 @@ pub(crate) fn from_inner_frame(tab: u64, url: &str, page: Option<&Url>) -> bool 
         return true;
     }
     if let Some(inner) = url.strip_prefix("blob:").or_else(|| url.strip_prefix("filesystem:")) {
-        return Url::parse(inner).ok().map(|u| u.origin()) != page.map(Url::origin);
+        return !Url::parse(inner).is_ok_and(|u| u.origin().is_tuple() && page.is_some_and(|p| p.origin() == u.origin()));
     }
-    loads.is_some_and(|loads| loads.urls.contains(url))
+    loads.is_some_and(|loads| loads.urls.contains(&loads.keys.hash_one(url)))
 }
 
 /// Chromium numbers downloads per profile, so a download is its store and its id.
@@ -370,6 +374,8 @@ mod frame_tests {
         assert!(!from_inner_frame(1, "blob:https://site.test/0b1c", Some(&page)));
         assert!(from_inner_frame(1, "blob:https://ads.test/0b1c", Some(&page)));
         assert!(from_inner_frame(1, "blob:null/0b1c", Some(&page)));
+        assert!(from_inner_frame(1, "blob:null/0b1c", None));
+        assert!(from_inner_frame(1, "blob:https://site.test/0b1c", None));
         assert!(!from_inner_frame(1, "filesystem:https://site.test/temporary/a.zip", Some(&page)));
         assert!(from_inner_frame(1, "filesystem:https://ads.test/temporary/a.zip", Some(&page)));
     }

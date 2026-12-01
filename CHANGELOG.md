@@ -19,10 +19,11 @@ All notable changes to Tarn are documented in this file. The format is based on
   not supported yet". Files land in Downloads under a cleaned name, quarantined so Gatekeeper
   checks them, and can be paused, resumed and cancelled from the Downloads list; a file from a
   host on the malware list waits for Keep Anyway, as in WebKit tabs.
-- Chromium tabs on macOS and Windows no longer save a download started by a frame inside the
-  page, such as an ad, as WebKit tabs already refused. Because Chromium does not say which frame
-  started a download, a file a frame inside the page loaded stays blocked in that tab until it
-  closes, with a notice.
+- Chromium tabs on macOS and Windows no longer save a download that a frame inside the page,
+  such as an ad, requests itself, as WebKit tabs already refused. Because Chromium does not say
+  which frame started a download, a file a frame inside the page loaded stays blocked in that tab
+  until it closes, with a notice. Two cases still get through in Chromium tabs, where WebKit
+  refuses them: a `data:` download, and a frame that sends the whole page to a download.
 - First-run setup no longer reads "From Starting fresh to Tarn" when you pick Starting fresh:
   the card welcomes you to Tarn instead of showing Tarn moving into itself.
 
