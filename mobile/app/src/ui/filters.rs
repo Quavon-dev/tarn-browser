@@ -128,16 +128,16 @@ impl update::Steps for Mobile {
 
     async fn install(&self, bundle: Arc<VerifiedBundle>) -> Result<(), String> {
         let mut wanted = self.ui.read(|s| s.set_categories());
-        let sets = loop {
+        loop {
             let (asked, shared) = (wanted.clone(), bundle.clone());
             let sets = self.blocking(move || Ok(Sets::from_bundle(&shared, &asked))).await?;
+            lists::install_sets(sets, &self.ui.read(|s| s.set_categories()));
+            self.blocking(lists::sets_live).await?;
             match self.ui.read(|s| s.sets_to_decode(&wanted)) {
                 Some(more) => wanted = more,
-                None => break sets,
+                None => break,
             }
-        };
-        lists::install_sets(sets, &self.ui.read(|s| s.set_categories()));
-        self.blocking(lists::sets_live).await?;
+        }
         switched(self.ui);
         self.ui.act(|s| {
             s.filters.installed(&bundle);
