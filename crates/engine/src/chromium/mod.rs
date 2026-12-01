@@ -15,8 +15,7 @@ mod data {
         Vec::new()
     }
 }
-#[cfg(windows)]
-pub(crate) mod downloads_windows;
+pub(crate) mod downloads;
 mod filter;
 pub(crate) mod jar;
 #[cfg(windows)]

@@ -120,11 +120,12 @@ WebView2 plan and are kept for the security mapping; where they disagree, this s
   A download whose URL, first URL or page is on the malware list gets no path until the user keeps
   it at the same prompt as on macOS ("may harm your PC"); declined or quit, Chromium cancels it
   and removes its part. It waits paused. A host the user has not let through with "Visit Anyway"
-  is still refused by the request filter before any request, as macOS's gate does.
+  is still refused by the request filter before any request, as macOS's gate does. Chromium tabs
+  on macOS use the same code, with the quarantine attribute in place of the stream.
   Chromium's PDF viewer is the only extension frame allowed.
 - **Import:** profiles of Chrome, Edge, Brave and Firefox under `%LOCALAPPDATA%`/`%APPDATA%`, and
   Arc's in its app package's folder (`Packages\TheBrowserCompany.Arc_*`);
-  history and bookmarks from all, cookies from Firefox. Firefox's cookies go into the profile's
+  history and bookmarks from all, Arc's spaces with their pinned tabs and folders, cookies from Firefox. Firefox's cookies go into the profile's
   Chromium jar (`CookieManager::set_cookie`) under the macOS import's rules, shared as
   `engine::cookies::admit_imported`: nothing that overlaps a cookie the jar holds, the bridge's
   per-site caps, script-readable cookies capped at the bridge's lifetime and others at 400 days.

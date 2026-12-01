@@ -1255,14 +1255,14 @@ fn preview(ui: Ui, s: &Setup) -> View {
                 .children(setup::habits(Client::Desktop).map(|(ix, habit)| check_row(habit.title, c.habits[ix]))),
         ),
         Step::Source => {
-            let name = c.source.map_or_else(|| "Welcome to Tarn".to_owned(), |source| format!("From {} to Tarn", source.label()));
+            let name = Source::heading(c.source);
             let words = view()
                 .flex_col()
                 .items_center()
                 .gap_3()
                 .child(heading(&name, 30.).font_weight(FontWeight::SEMIBOLD))
                 .child(pill_label(c.source.map_or_else(|| "Private by default".to_owned(), Source::style)));
-            let subject = if c.source.is_some() { from_to(s, c.source) } else { constellation(ui, s) };
+            let subject = if Source::browser(c.source).is_some() { from_to(s, c.source) } else { constellation(ui, s) };
             stage(centre.gap_8().child(subject).child(words), 520.)
         }
         Step::Import => stage(

@@ -925,9 +925,9 @@ impl SettingsWindow {
                             .child(text_block(
                                 "Import browser data",
                                 if cfg!(windows) {
-                                    "History and bookmarks from Chrome, Edge, Brave or Firefox, into this profile."
+                                    "History and bookmarks from Chrome, Edge, Brave, Arc or Firefox, and Arc's spaces, into this profile."
                                 } else {
-                                    "Sign-ins, history and bookmarks from Chrome, Edge, Brave, Arc, Dia or Firefox, into this profile."
+                                    "Sign-ins, history and bookmarks from Chrome, Edge, Brave, Arc, Dia or Firefox, and Arc's spaces, into this profile."
                                 },
                             ))
                             .child(button("import-browser-data", "Import…", false).on_click(

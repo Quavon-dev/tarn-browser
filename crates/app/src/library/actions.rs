@@ -203,8 +203,8 @@ impl LibraryWindow {
         let answer = self.ask(PromptLevel::Info, &message, Some(&detail), buttons, window, cx);
         let (weak_browser, main) = (self.browser.clone(), self.main);
         cx.spawn_in(window, async move |this, cx| {
-            let cookies = match answer.await {
-                Ok(0) => !sealed,
+            let everything = match answer.await {
+                Ok(0) => true,
                 Ok(1) if !sealed => false,
                 _ => return drop(this.update_in(cx, |this, window, cx| this.answered(window, cx))),
             };
@@ -216,7 +216,7 @@ impl LibraryWindow {
                 .ok();
                 return;
             }
-            let kinds = Kinds { cookies, history: true, bookmarks: true };
+            let kinds = Kinds::chosen(&source, everything);
             let browser_kind = source.browser;
             let mut read = cx.background_executor().spawn(async move { data::read(&source, kinds) }).await;
             if let Some(mut pending) = data::PendingHistory::take(&mut read, &core.disk, profile_id) {
@@ -237,7 +237,7 @@ impl LibraryWindow {
             core.importing.set(false);
             let same_profile = weak_browser
                 .update(cx, |b, cx| {
-                    b.reload_bookmarks(cx);
+                    cx.defer(|cx| crate::shared::each(cx, |b, window, cx| b.sync_shared(window, cx)));
                     b.model.current_space().is_some_and(|s| !s.private && s.space.profile_id == profile_id)
                 })
                 .unwrap_or(false);

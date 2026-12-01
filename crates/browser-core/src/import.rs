@@ -1,15 +1,20 @@
-//! Brings another browser's data into a profile (browser-import plan): history and bookmarks
-//! through the store, cookies into the profile's WebKit jar, which the cookie bridge carries to
+//! Brings another browser's data into a profile (browser-import plan): history, bookmarks and
+//! the sidebar's spaces through the store, cookies into the profile's WebKit jar, which the cookie bridge carries to
 //! Chromium on each site's next load; on Windows straight into its Chromium jar. Only a normal
 //! persistent profile is a target.
 
+use std::collections::{HashMap, HashSet};
+
 use engine::cookies::{Cookie, SameSite};
-pub use import::{Bookmark, Browser, Error, Outcome, Parsed, Source, Visit, available, sources};
+use engine::nav_policy::{self, Decision};
+pub use import::{Bookmark, Browser, Error, Outcome, Parsed, Sidebar, Source, Space, Visit, available, sources};
 use shield::ShieldLevel;
-use store::{Id, Store};
+use store::{Id, Store, TabKind};
+use url::Url;
 
 use crate::shield_card::thousands;
-use crate::text::bounded_title;
+use crate::space_card::valid_name;
+use crate::text::{bounded_title, clean_title};
 use crate::{Core, WebsiteData, now};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,6 +22,16 @@ pub struct Kinds {
     pub cookies: bool,
     pub history: bool,
     pub bookmarks: bool,
+    /// Spaces with their pinned tabs and folders, from a browser that has them.
+    pub sidebar: bool,
+}
+
+impl Kinds {
+    /// What the confirm step's choice imports: everything the source gives (`everything`), or
+    /// history and bookmarks only.
+    pub fn chosen(source: &Source, everything: bool) -> Self {
+        Kinds { cookies: everything && cookies_readable(source.browser), history: true, bookmarks: true, sidebar: everything }
+    }
 }
 
 /// What was read from a source; `None` for a kind that was not asked for.
@@ -25,6 +40,7 @@ pub struct Read {
     pub cookies: Option<import::Result<Parsed<import::Cookie>>>,
     pub history: Option<import::Result<Parsed<Visit>>>,
     pub bookmarks: Option<import::Result<Parsed<Bookmark>>>,
+    pub sidebar: Option<import::Result<Sidebar>>,
     /// The history `Core::import_history_batch` already added, which `Core::import` then only
     /// reports.
     pub history_added: Option<Result<Outcome, Error>>,
@@ -79,6 +95,7 @@ pub fn read(source: &Source, kinds: Kinds) -> Read {
         cookies: kinds.cookies.then(|| source.cookies()),
         history: kinds.history.then(|| source.history()),
         bookmarks: kinds.bookmarks.then(|| source.bookmarks()),
+        sidebar: kinds.sidebar.then(|| source.sidebar()).flatten(),
         history_added: None,
         history_stopped: false,
     }
@@ -90,6 +107,8 @@ pub struct Report {
     pub cookies: Option<Result<Outcome, Error>>,
     pub history: Option<Result<Outcome, Error>>,
     pub bookmarks: Option<Result<Outcome, Error>>,
+    /// Pinned tabs, counted with the Favorites that join the bookmarks.
+    pub spaces: Option<Result<Outcome, Error>>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -135,7 +154,7 @@ pub fn confirm(source: &Source, profile: &str, device: &str) -> Confirm {
     let name = source.browser.name();
     let cookies = cookies_readable(source.browser);
     let key = match source.browser {
-        _ if !cookies => format!(" Tarn cannot read {name}’s cookies on Windows, so only history and bookmarks are copied."),
+        _ if !cookies => format!(" Tarn cannot read {name}’s cookies on Windows, so they are left out."),
         Browser::Firefox => String::new(),
         _ if cfg!(target_os = "linux") => {
             format!(" To read the cookies, Tarn takes {name}’s Safe Storage key from your keyring, which may ask you to unlock it.")
@@ -144,7 +163,10 @@ pub fn confirm(source: &Source, profile: &str, device: &str) -> Confirm {
     };
     Confirm {
         message: format!("Import from {name} ({}) into “{}”?", bounded_title(&source.label), bounded_title(profile)),
-        detail: format!("Cookies keep you signed in to sites; history and bookmarks join the library. Everything is copied on {device} and sent nowhere.{key}"),
+        detail: format!(
+            "Cookies keep you signed in to sites; history and bookmarks join the library{}. Everything is copied on {device} and sent nowhere.{key}",
+            if source.browser == Browser::Arc { ", and spaces come with their pinned tabs and folders" } else { "" }
+        ),
         cookies,
     }
 }
@@ -166,8 +188,8 @@ fn summary_line(kind: &str, browser: &str, result: &Option<Result<Outcome, Error
 }
 
 pub fn summary(browser: &str, report: Option<&Report>) -> String {
-    let Some(r) = report else { return "The import did not finish. History and bookmarks may have been added; cookies may be incomplete.".into() };
-    [("Cookies", &r.cookies), ("History", &r.history), ("Bookmarks", &r.bookmarks)]
+    let Some(r) = report else { return "The import did not finish. History, bookmarks and spaces may have been added; cookies may be incomplete.".into() };
+    [("Cookies", &r.cookies), ("History", &r.history), ("Bookmarks", &r.bookmarks), ("Pinned tabs and Favorites", &r.spaces)]
         .into_iter()
         .filter_map(|(kind, result)| summary_line(kind, browser, result))
         .collect::<Vec<_>>()
@@ -208,9 +230,10 @@ pub fn import_bookmarks(store: &Store, profile_id: Id, browser: &str, parsed: &P
 
 /// Each existing folder is reused once, so same-named siblings keep matching their own folder.
 fn folder(s: &Store, profile_id: Id, existing: &mut Vec<store::Bookmark>, parent: Option<Id>, title: &str) -> Result<Id, store::Error> {
-    match existing.iter().position(|b| b.parent_id == parent && b.url.is_none() && b.title == title) {
+    let title = clean_title(title);
+    match existing.iter().position(|b| b.parent_id == parent && b.url.is_none() && clean_title(&b.title) == title) {
         Some(ix) => Ok(existing.remove(ix).id),
-        None => Ok(s.add_bookmark(profile_id, parent, None, title, now())?.id),
+        None => Ok(s.add_bookmark(profile_id, parent, None, &title, now())?.id),
     }
 }
 
@@ -219,12 +242,92 @@ fn add(s: &Store, profile_id: Id, existing: &mut Vec<store::Bookmark>, parent: I
         match node {
             Bookmark::Url { url, .. } if existing.iter().any(|b| b.parent_id == Some(parent) && b.url.as_deref() == Some(url)) => out.skipped += 1,
             Bookmark::Url { title, url } => {
-                s.add_bookmark(profile_id, Some(parent), Some(url), title, now())?;
+                s.add_bookmark(profile_id, Some(parent), Some(url), &clean_title(title), now())?;
                 out.imported += 1;
             }
             Bookmark::Folder { title, children } => {
                 let id = folder(s, profile_id, existing, Some(parent), title)?;
                 add(s, profile_id, existing, id, children, out)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Adds each space's pinned tabs and folders, and the Favorites as a bookmark folder. A space,
+/// or a folder at the same place, of the same name is reused and a page its folder already pins
+/// is skipped, so a second import adds nothing twice. Addresses pass the gate synced tabs pass.
+pub fn import_sidebar(store: &Store, profile_id: Id, browser: &str, sidebar: &Sidebar) -> Result<Outcome, Error> {
+    let mut out = Outcome { skipped: sidebar.spaces.skipped, ..Outcome::default() };
+    store
+        .batch(|s| {
+            let mut spaces = s.spaces(profile_id)?;
+            for space in &sidebar.spaces.items {
+                if space.pinned.is_empty() {
+                    continue;
+                }
+                let name = valid_name(&space.title, []).unwrap_or_else(|| browser.to_owned());
+                let id = match spaces.iter().find(|x| x.name.trim().eq_ignore_ascii_case(&name)) {
+                    Some(x) => x.id,
+                    None => {
+                        let icon = crate::icon::parse(&space.icon).map_or("", |i| i.as_str());
+                        let made = s.create_space(profile_id, &name, icon)?;
+                        let id = made.id;
+                        spaces.push(made);
+                        id
+                    }
+                };
+                let mut folders: HashMap<(Option<Id>, String), Vec<Id>> = HashMap::new();
+                for f in s.folders(id)?.into_iter().rev() {
+                    folders.entry((f.parent_id, folder_key(&f.name))).or_default().push(f.id);
+                }
+                let mut pinned: HashSet<_> =
+                    s.tabs(id)?.into_iter().filter(|t| t.kind == TabKind::Pinned).map(|t| (t.folder_id, t.pinned_url.unwrap_or(t.url))).collect();
+                pin(s, id, &mut folders, &mut pinned, None, &space.pinned, &mut out)?;
+            }
+            Ok(())
+        })
+        .map_err(store_error)?;
+    if !sidebar.favorites.is_empty() {
+        let favorites = Parsed { items: vec![Bookmark::Folder { title: "Favorites".into(), children: sidebar.favorites.clone() }], skipped: 0 };
+        let added = import_bookmarks(store, profile_id, browser, &favorites)?;
+        out.imported += added.imported;
+        out.skipped += added.skipped;
+    }
+    Ok(out)
+}
+
+fn folder_key(name: &str) -> String {
+    name.trim().to_ascii_lowercase()
+}
+
+/// `folders` holds each existing folder once, reused at most once; `pinned` every pinned page by
+/// folder, including those this import adds.
+fn pin(
+    s: &Store,
+    space: Id,
+    folders: &mut HashMap<(Option<Id>, String), Vec<Id>>,
+    pinned: &mut HashSet<(Option<Id>, String)>,
+    parent: Option<Id>,
+    nodes: &[Bookmark],
+    out: &mut Outcome,
+) -> Result<(), store::Error> {
+    for node in nodes {
+        match node {
+            Bookmark::Url { title, url } => match Url::parse(url).ok().filter(|u| nav_policy::decide(u, nav_policy::Source::Sync) == Decision::Allow) {
+                Some(u) if pinned.insert((parent, u.as_str().to_owned())) => {
+                    s.create_tab(space, TabKind::Pinned, parent, u.as_str(), &clean_title(title))?;
+                    out.imported += 1;
+                }
+                _ => out.skipped += 1,
+            },
+            Bookmark::Folder { title, children } => {
+                let name = clean_title(title);
+                let id = match folders.get_mut(&(parent, folder_key(&name))).and_then(Vec::pop) {
+                    Some(id) => id,
+                    None => s.create_folder(space, parent, &name)?.id,
+                };
+                pin(s, space, folders, pinned, Some(id), children, out)?;
             }
         }
     }
@@ -288,7 +391,12 @@ impl<D: WebsiteData> Core<D> {
                 return Err(refused);
             }
             let closed = |kind: Option<_>| kind.map(|_| Err(Error::Closed));
-            done(Report { history: read.history_added.take(), bookmarks: closed(read.bookmarks.map(drop)), cookies: closed(read.cookies.map(drop)) });
+            done(Report {
+                history: read.history_added.take(),
+                bookmarks: closed(read.bookmarks.map(drop)),
+                spaces: closed(read.sidebar.map(drop)),
+                cookies: closed(read.cookies.map(drop)),
+            });
             return Ok(());
         }
         if read.cookies.as_ref().is_some_and(Result::is_ok) && !self.profiles.borrow().contains_key(&(false, profile_id)) {
@@ -300,6 +408,7 @@ impl<D: WebsiteData> Core<D> {
         let mut report = Report {
             history: read.history_added.or_else(|| read.history.map(|r| r.and_then(|p| import_history(&self.disk, profile_id, &p)))),
             bookmarks: read.bookmarks.map(|r| r.and_then(|p| import_bookmarks(&self.disk, profile_id, browser.name(), &p))),
+            spaces: read.sidebar.map(|r| r.and_then(|p| import_sidebar(&self.disk, profile_id, browser.name(), &p))),
             cookies: None,
         };
         match read.cookies {
@@ -339,11 +448,14 @@ mod tests {
             cookies: Some(Err(Error::KeychainDenied)),
             history: Some(Ok(Outcome { imported: 1234, skipped: 0, failed: 0 })),
             bookmarks: Some(Ok(Outcome { imported: 5, skipped: 2, failed: 1 })),
+            spaces: Some(Ok(Outcome { imported: 7, skipped: 0, failed: 0 })),
         };
         let denied = if cfg!(target_os = "linux") { "the keyring stayed locked" } else { "macOS did not give Tarn Arc’s Safe Storage key" };
         assert_eq!(
             summary("Arc", Some(&report)),
-            format!("Cookies: {denied}, so none were imported.\nHistory: 1,234 imported.\nBookmarks: 5 imported, 3 skipped.")
+            format!(
+                "Cookies: {denied}, so none were imported.\nHistory: 1,234 imported.\nBookmarks: 5 imported, 3 skipped.\nPinned tabs and Favorites: 7 imported."
+            )
         );
         let disk = Report { history: Some(Err(Error::DiskAccess)), ..Report::default() };
         let why = if cfg!(windows) {
@@ -365,8 +477,13 @@ mod tests {
         assert!(c.detail.contains("copied on this computer and sent nowhere"));
         assert_eq!(c.cookies, !cfg!(windows));
         assert_eq!(c.detail.contains("keyring"), cfg!(target_os = "linux"));
-        let firefox = confirm(&Source { browser: Browser::Firefox, ..source }, "P", "this computer");
+        let firefox = confirm(&Source { browser: Browser::Firefox, ..source.clone() }, "P", "this computer");
         assert!(firefox.cookies && !firefox.detail.contains("Safe Storage"));
+        assert_eq!(Kinds::chosen(&source, false), Kinds { cookies: false, history: true, bookmarks: true, sidebar: false });
+        assert_eq!(Kinds::chosen(&source, true), Kinds { cookies: !cfg!(windows), history: true, bookmarks: true, sidebar: true });
+        let arc = confirm(&Source { browser: Browser::Arc, ..source }, "P", "this computer");
+        assert_eq!(arc.detail.contains("left out"), cfg!(windows), "{}", arc.detail);
+        assert!(!c.detail.contains("spaces") && arc.detail.contains("spaces"));
     }
 
     #[test]
@@ -400,7 +517,7 @@ mod tests {
         let folder = |t: &str, children| Bookmark::Folder { title: t.into(), children };
         let tree = Parsed {
             items: vec![folder(
-                "Bookmarks Bar",
+                "Bookmarks\u{202e} Bar",
                 vec![url("A", "https://a.test/"), folder("F", vec![url("B", "https://b.test/")]), folder("F", vec![url("C", "https://c.test/")])],
             )],
             skipped: 0,
@@ -409,11 +526,98 @@ mod tests {
         assert_eq!(import_bookmarks(&store, p, "Arc", &tree).unwrap(), Outcome { imported: 0, skipped: 3, failed: 0 }, "same-named folders keep their own");
         let marks = store.bookmarks(p).unwrap();
         assert_eq!(marks.len(), 7, "Imported from Arc, Bookmarks Bar, A, F, B, F and C, once each");
+        assert!(marks.iter().any(|b| b.title == "Bookmarks Bar"), "a folder title loses its bidi control");
         let root = marks.iter().find(|b| b.parent_id.is_none()).unwrap();
         assert_eq!(root.title, "Imported from Arc");
         assert_eq!(import_bookmarks(&store, p, "Firefox", &tree).unwrap().imported, 3, "another browser gets its own folder");
         assert_eq!(import_bookmarks(&store, p, "Dia", &Parsed::default()).unwrap(), Outcome::default());
         assert!(store.bookmarks(p).unwrap().iter().all(|b| b.title != "Imported from Dia"), "an empty source adds no folder");
+    }
+
+    fn sidebar() -> Sidebar {
+        let folder = |t: &str, children| Bookmark::Folder { title: t.into(), children };
+        let space = |title: &str, icon: &str, pinned| Space { title: title.into(), icon: icon.into(), pinned };
+        Sidebar {
+            spaces: Parsed {
+                items: vec![
+                    space(
+                        "Work\u{202e}",
+                        "💼",
+                        vec![
+                            url("A", "https://a.test/"),
+                            folder("F", vec![url("B", "https://b.test/"), folder("G", vec![url("C", "https://c.test/")])]),
+                            folder("F", vec![url("E", "https://e.test/")]),
+                        ],
+                    ),
+                    space("home", "not an icon", vec![url("D", "https://d.test/"), url("D again", "https://d.test/"), url("Local", "file:///etc/passwd")]),
+                    space("Empty", "", vec![]),
+                ],
+                skipped: 1,
+            },
+            favorites: vec![url("Fav\u{202e}", "https://f.test/")],
+        }
+    }
+
+    #[test]
+    fn spaces_arrive_with_their_pinned_tabs_and_folders_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = crate::TestCore::open(dir.path(), false);
+        let p = core.disk.profiles().unwrap()[0].id;
+        let home = core.disk.spaces(p).unwrap()[0].clone();
+        core.disk.rename_space(home.id, "Home").unwrap();
+        let before = core.disk.spaces(p).unwrap().len();
+        assert_eq!(
+            import_sidebar(&core.disk, p, "Arc", &sidebar()).unwrap(),
+            Outcome { imported: 6, skipped: 3, failed: 0 },
+            "the second D in one space is pinned once"
+        );
+        let spaces = core.disk.spaces(p).unwrap();
+        assert_eq!(spaces.len(), before + 1, "“home” joins the existing Home; an empty space adds nothing");
+        let work = spaces.iter().find(|s| s.name == "Work").expect("the name loses its bidi control");
+        assert_eq!(work.icon, "💼");
+        let tabs = core.disk.tabs(work.id).unwrap();
+        assert!(tabs.iter().all(|t| t.kind == TabKind::Pinned && t.pinned_url.as_deref() == Some(t.url.as_str())));
+        let folders = core.disk.folders(work.id).unwrap();
+        let (f, g) = (folders.iter().find(|x| x.name == "F").unwrap(), folders.iter().find(|x| x.name == "G").unwrap());
+        assert_eq!(g.parent_id, Some(f.id));
+        let at = |url: &str| tabs.iter().find(|t| t.url == url).map(|t| t.folder_id).unwrap();
+        assert_eq!((at("https://a.test/"), at("https://b.test/"), at("https://c.test/")), (None, Some(f.id), Some(g.id)));
+        let second = at("https://e.test/").unwrap();
+        assert!(second != f.id && folders.iter().any(|x| x.id == second && x.name == "F" && x.parent_id.is_none()), "same-named folders keep their own");
+        let home_tabs = core.disk.tabs(home.id).unwrap();
+        assert!(home_tabs.iter().any(|t| t.url == "https://d.test/") && !home_tabs.iter().any(|t| t.url.starts_with("file:")));
+        assert!(
+            core.disk.bookmarks(p).unwrap().iter().any(|b| b.url.as_deref() == Some("https://f.test/") && b.title == "Fav"),
+            "Favorites join the bookmarks without their bidi control"
+        );
+
+        let a = tabs.iter().find(|t| t.url == "https://a.test/").unwrap().id;
+        core.disk.update_tab_page(a, "https://a.test/elsewhere", "Elsewhere").unwrap();
+        core.disk.rename_folder(f.id, "f").unwrap();
+        assert_eq!(
+            import_sidebar(&core.disk, p, "Arc", &sidebar()).unwrap(),
+            Outcome { imported: 0, skipped: 9, failed: 0 },
+            "a tab browsed away still counts as pinned"
+        );
+        assert_eq!(core.disk.spaces(p).unwrap().len(), before + 1);
+        assert_eq!(core.disk.folders(work.id).unwrap().len(), 3);
+        assert_eq!(core.disk.tabs(work.id).unwrap().len(), 4);
+    }
+
+    #[test]
+    fn a_closed_profile_reports_its_spaces_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = crate::TestCore::open(dir.path(), false);
+        let p = core.disk.profiles().unwrap()[0].id;
+        let mut read = Read { history: visits(HISTORY_BATCH * 2), sidebar: Some(Ok(sidebar())), ..Read::default() };
+        let mut pending = PendingHistory::take(&mut read, &core.disk, p).unwrap();
+        assert!(core.import_history_batch(p, &mut pending));
+        core.disk.clear_history(p).unwrap();
+        assert!(!core.import_history_batch(p, &mut pending));
+        pending.finish(&mut read);
+        let spaces = core.disk.spaces(p).unwrap().len();
+        assert_eq!(reported(&core, p, read).spaces, Some(Err(Error::Closed)));
+        assert_eq!(core.disk.spaces(p).unwrap().len(), spaces, "no space goes into a profile cleared meanwhile");
     }
 
     #[test]
@@ -562,6 +766,7 @@ mod tests {
             history: Some(Ok(Parsed { items: vec![Visit { url: "https://a.test/".into(), title: String::new(), visited_at: 1 }], skipped: 0 })),
             bookmarks: Some(Ok(Parsed { items: vec![url("A", "https://a.test/")], skipped: 0 })),
             cookies: Some(Err(Error::KeychainDenied)),
+            sidebar: None,
             history_added: None,
             history_stopped: false,
         };

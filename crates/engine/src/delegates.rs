@@ -141,11 +141,6 @@ pub(crate) fn origin_of(frame: &WKFrameInfo) -> Option<String> {
     serialized_origin(&Url::parse(&raw).ok()?)
 }
 
-thread_local! {
-    /// Destinations handed to downloads that have not finished, across all profiles.
-    static RESERVED: RefCell<HashSet<PathBuf>> = RefCell::new(HashSet::new());
-}
-
 pub(crate) struct DelegateState {
     pub sink: RefCell<Rc<dyn Fn(Event)>>,
     /// Events from a popup that the shell has not adopted yet.
@@ -305,9 +300,10 @@ pub(crate) struct DownloadState {
     sources: RefCell<HashMap<usize, DownloadSource>>,
     /// Ids of downloads the user declined at the malware prompt, which fail without a notice.
     declined: RefCell<HashSet<u64>>,
-    next_id: Cell<u64>,
     /// New downloads go into a Downloads subfolder by type.
     pub sort: Cell<bool>,
+    #[cfg(feature = "chromium")]
+    chromium_active: Cell<usize>,
     timer: RefCell<Option<Retained<NSTimer>>>,
 }
 
@@ -1432,7 +1428,7 @@ define_class!(
         #[unsafe(method(downloadDidFinish:))]
         fn download_finished(&self, download: &WKDownload) {
             let Some(active) = self.take(download) else { return };
-            RESERVED.with_borrow_mut(|r| r.remove(&active.path));
+            downloads::release(&active.path);
             let quarantined = quarantine(&active.path, active.url.as_ref());
             let ActiveDownload { id, url, path, started, .. } = active;
             (self.ivars().sink)(Event::DownloadFinished { id, url, path, started, quarantined });
@@ -1458,7 +1454,7 @@ define_class!(
                 self.discard(&active);
                 (self.ivars().sink)(Event::DownloadCancelled(active.id));
             } else {
-                RESERVED.with_borrow_mut(|r| r.remove(&active.path));
+                downloads::release(&active.path);
                 let message = error.localizedDescription().to_string();
                 (self.ivars().sink)(Event::DownloadFailed { id: Some(active.id), message });
             }
@@ -1486,8 +1482,7 @@ impl DownloadDelegate {
             return;
         };
         let ns_url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
-        let id = self.ivars().next_id.get();
-        self.ivars().next_id.set(id + 1);
+        let id = crate::downloads::next_id();
         let active = ActiveDownload {
             id,
             url,
@@ -1516,11 +1511,7 @@ impl DownloadDelegate {
         let downloads_dir = home.join("Downloads");
         let sorted = self.ivars().sort.get().then(|| downloads::folder_for(name)).flatten().and_then(|f| downloads::sorted_dir(&downloads_dir, f));
         let dir = sorted.unwrap_or(downloads_dir);
-        Some(RESERVED.with_borrow_mut(|reserved| {
-            let path = downloads::free_path(&dir, name, |p| reserved.contains(p));
-            reserved.insert(path.clone());
-            path
-        }))
+        Some(downloads::reserve(&dir, name))
     }
 
     /// Writes a file the page already holds, quarantined as a download from `from`.
@@ -1528,11 +1519,10 @@ impl DownloadDelegate {
         let Some(path) = self.reserve(name) else { return };
         let started = SystemTime::now();
         let written = std::fs::OpenOptions::new().write(true).create_new(true).open(&path).and_then(|mut f| std::io::Write::write_all(&mut f, bytes));
-        RESERVED.with_borrow_mut(|r| r.remove(&path));
+        downloads::release(&path);
         let event = match written {
             Ok(()) => {
-                let id = self.ivars().next_id.get();
-                self.ivars().next_id.set(id + 1);
+                let id = crate::downloads::next_id();
                 let quarantined = quarantine(&path, from.as_ref());
                 Event::DownloadFinished { id, url: from, path, started, quarantined }
             }
@@ -1684,7 +1674,7 @@ impl DownloadDelegate {
 
     /// Removes the part a download that will not continue left behind.
     fn discard(&self, active: &ActiveDownload) {
-        RESERVED.with_borrow_mut(|r| r.remove(&active.path));
+        downloads::release(&active.path);
         std::fs::remove_file(&active.path).ok();
     }
 
@@ -1737,7 +1727,7 @@ impl DownloadDelegate {
             let active = self.ivars().active.borrow();
             (active.len(), active.iter().any(|a| a.transfer.is_saving()))
         };
-        (self.ivars().sink)(Event::DownloadsActive(count));
+        (self.ivars().sink)(Event::DownloadsActive(count + self.chromium_active()));
         let mut timer = self.ivars().timer.borrow_mut();
         if !saving {
             if let Some(timer) = timer.take() {
@@ -1755,14 +1745,39 @@ impl DownloadDelegate {
         }
     }
 
+    #[cfg(feature = "chromium")]
+    fn chromium_active(&self) -> usize {
+        self.ivars().chromium_active.get()
+    }
+
+    #[cfg(not(feature = "chromium"))]
+    fn chromium_active(&self) -> usize {
+        0
+    }
+
+    /// The sink for the Chromium downloads of this profile, which shares the running count with
+    /// WebKit's: each engine knows only its own downloads.
+    #[cfg(feature = "chromium")]
+    pub(crate) fn chromium_sink(this: &Retained<Self>) -> Rc<dyn Fn(Event)> {
+        let this = this.clone();
+        Rc::new(move |event| match event {
+            Event::DownloadsActive(count) => {
+                this.ivars().chromium_active.set(count);
+                (this.ivars().sink)(Event::DownloadsActive(count + this.ivars().active.borrow().len()));
+            }
+            event => (this.ivars().sink)(event),
+        })
+    }
+
     pub(crate) fn new(mtm: MainThreadMarker, sink: Rc<dyn Fn(Event)>) -> Retained<Self> {
         let state = DownloadState {
             sink,
             active: RefCell::default(),
             sources: RefCell::default(),
             declined: RefCell::default(),
-            next_id: Cell::new(1),
             sort: Cell::new(false),
+            #[cfg(feature = "chromium")]
+            chromium_active: Cell::new(0),
             timer: RefCell::default(),
         };
         let this = Self::alloc(mtm).set_ivars(state);
@@ -1773,7 +1788,7 @@ impl DownloadDelegate {
 
 /// Marks a downloaded file so Gatekeeper checks it before it is opened (S11).
 /// The record names where the file came from, without credentials, and when.
-fn quarantine(path: &Path, from: Option<&Url>) -> bool {
+pub(crate) fn quarantine(path: &Path, from: Option<&Url>) -> bool {
     let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
     let source = from.cloned().and_then(|mut u| {
         u.set_username("").ok()?;

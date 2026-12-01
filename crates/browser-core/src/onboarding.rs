@@ -327,6 +327,16 @@ impl Source {
             other => format!("Starts out {}-style", other.label()),
         }
     }
+
+    /// The browser the user comes from; none when nothing is picked or they start fresh.
+    pub fn browser(source: Option<Source>) -> Option<Source> {
+        source.filter(|s| *s != Source::Fresh)
+    }
+
+    /// The setup card's heading for the picked source.
+    pub fn heading(source: Option<Source>) -> String {
+        Self::browser(source).map_or_else(|| "Welcome to Tarn".to_owned(), |browser| format!("From {} to Tarn", browser.label()))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1221,6 +1231,15 @@ mod tests {
         assert!(shield_rows(ShieldLevel::Standard)[2..].iter().all(|(_, on)| !on));
         assert!(shield_rows(ShieldLevel::Lockdown).iter().all(|(_, on)| *on));
         assert!(Source::ALL.iter().all(|s| (*s == Source::Fresh) == s.mac_bundles().is_empty()));
+    }
+
+    #[test]
+    fn starting_fresh_is_welcomed_not_moved_from() {
+        assert_eq!(Source::heading(Some(Source::Arc)), "From Arc to Tarn");
+        assert_eq!(Source::heading(Some(Source::Fresh)), "Welcome to Tarn");
+        assert_eq!(Source::heading(None), "Welcome to Tarn");
+        assert_eq!(Source::browser(Some(Source::Fresh)), None);
+        assert_eq!(Source::browser(Some(Source::Zen)), Some(Source::Zen));
     }
 
     #[test]

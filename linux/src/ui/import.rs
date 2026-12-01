@@ -60,7 +60,7 @@ fn choose(ui: Ui, ix: usize) {
     ui.import.update(|s| s.step = if refused { Step::Refused } else { Step::Confirm(ix) });
 }
 
-fn start(ui: Ui, source: Source, cookies: bool) {
+fn start(ui: Ui, source: Source, everything: bool) {
     let Some((false, profile_id)) = target(ui) else { return ui.import.update(|s| s.step = Step::Refused) };
     if IMPORTING.with(|i| i.replace(true)) {
         return ui.import.update(|s| s.step = Step::Done(source.browser.name(), "An import is already running.".into()));
@@ -68,7 +68,7 @@ fn start(ui: Ui, source: Source, cookies: bool) {
     let running = Importing;
     let browser = source.browser;
     ui.import.update(|s| s.step = Step::Running(browser.name()));
-    let kinds = Kinds { cookies, history: true, bookmarks: true };
+    let kinds = Kinds::chosen(&source, everything);
     ui.root.run(|| {
         drop(spawn(async move {
             let mut read = blocking(move || data::read(&source, kinds)).await.unwrap_or_default();
@@ -89,7 +89,7 @@ fn start(ui: Ui, source: Source, cookies: bool) {
             drop(running);
             ui.history.set(Default::default());
             ui.import.update(|s| s.step = Step::Done(browser.name(), summary));
-            act(ui, |_| {});
+            act(ui, |b| b.sync_shared());
         }))
     });
 }
@@ -104,7 +104,7 @@ fn confirm_rows(ui: Ui, source: &Source) -> View {
             .child(accent_pill("Import All", move || start(ui, all.clone(), true)))
             .child(pill("History and Bookmarks Only", move || start(ui, some.clone(), false)))
     } else {
-        buttons.child(accent_pill("Import", move || start(ui, all.clone(), false)))
+        buttons.child(accent_pill("Import", move || start(ui, all.clone(), true)))
     };
     view()
         .flex_col()

@@ -28,8 +28,8 @@ burner tab (⌥⇧⌘N) goes further: it gets its own in-memory website data sto
 history, site icons or downloads list entries, is never restored, and everything it held is dropped
 when it closes.
 
-Importing from another browser (Library › Import) copies its history, bookmarks and, where Tarn can
-read them, cookies into the profile you choose, on this device only; nothing is sent. On Windows
+Importing from another browser (Library › Import) copies its history, bookmarks, Arc's spaces with
+their pinned tabs and, where Tarn can read them, cookies into the profile you choose, on this device only; nothing is sent. On Windows
 cookies come only from Firefox and go into that profile's Chromium cookie file.
 
 Elements you hide with Zap Element are kept per profile and host in the database, and WebKit keeps
