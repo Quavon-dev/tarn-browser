@@ -718,18 +718,20 @@ class AppStoreConnectTests(unittest.TestCase):
     def test_release_already_submitted_with_its_build_changes_nothing(self):
         for state in ('WAITING_FOR_REVIEW', 'IN_REVIEW', 'PENDING_DEVELOPER_RELEASE', 'READY_FOR_DISTRIBUTION'):
             with self.subTest(state=state):
-                self.submit([{'id': 'version-3', 'attributes': {'versionString': '1.2.3', 'appVersionState': state}}])
+                self.submit([{'id': 'version-3', 'attributes': {'versionString': '1.2.3', 'appVersionState': state, 'releaseType': 'AFTER_APPROVAL'}}])
                 self.assertEqual(self.writes(), [])
-        self.submit([{'id': 'version-3', 'attributes': {'versionString': '1.2.3', 'appStoreState': 'READY_FOR_SALE'}}])
+        self.submit([{'id': 'version-3', 'attributes': {'versionString': '1.2.3', 'appStoreState': 'READY_FOR_SALE', 'releaseType': 'AFTER_APPROVAL'}}])
         self.assertEqual(self.writes(), [])
 
     def test_release_refuses_unsafe_states_and_changes_nothing(self):
         version = {'id': 'version-3', 'attributes': {'versionString': '1.2.3', 'appVersionState': 'PREPARE_FOR_SUBMISSION'}}
-        waiting = dict(version, attributes={'versionString': '1.2.3', 'appVersionState': 'WAITING_FOR_REVIEW'})
+        waiting = dict(version, attributes={'versionString': '1.2.3', 'appVersionState': 'WAITING_FOR_REVIEW', 'releaseType': 'AFTER_APPROVAL'})
         cases = {'rejected': {'versions': [dict(version, attributes={'versionString': '1.2.3', 'appVersionState': 'REJECTED'})]},
                  'two versions': {'versions': [version, version]},
                  'other version string': {'versions': [dict(version, attributes={'versionString': '1.2.30', 'appVersionState': 'PREPARE_FOR_SUBMISSION'})]},
                  'submitted with another build': {'versions': [waiting], 'attached': 'build-other'},
+                 'in review with manual release': {'versions': [dict(version, attributes={
+                     'versionString': '1.2.3', 'appVersionState': 'IN_REVIEW', 'releaseType': 'MANUAL'})]},
                  'waiting for review with manual release': {'versions': [dict(version, attributes={
                      'versionString': '1.2.3', 'appVersionState': 'READY_FOR_REVIEW', 'releaseType': 'MANUAL'})],
                      'submissions': [{'id': 's-1'}], 'items': [self.item('version-3')]},

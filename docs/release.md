@@ -355,7 +355,9 @@ It runs only by `workflow_dispatch` on `main`, never on a release tag or pull re
 After a full release is published, `release.yml` dispatches it explicitly: GitHub suppresses release
 webhooks created with `GITHUB_TOKEN`. `release-published.yml` also dispatches for releases published
 outside that workflow, only when both mobile assets and `SHA256SUMS` exist; such a release goes to
-App Review and Play production the same way. After a nightly build,
+App Review and Play production the same way. A release published before those files are attached
+starts no store job, and attaching them later does not either: a maintainer then runs
+`gh workflow run mobile-store.yml --ref main -f tag=vX.Y.Z -f platform=both`. After a nightly build,
 `nightly.yml`'s `mobile-store` job, which holds only `actions: write` and `contents: read`,
 dispatches it with `tag=nightly` when the published nightly carries the version that run built and
 the run is in its first attempt; no store credential
@@ -451,7 +453,8 @@ leaf issuer matches G3 and requires a valid code-signing identity rather than re
 success; both certificate kinds must be issued by G3. Apple [identifies G3 as the Apple Distribution intermediate](https://developer.apple.com/help/account/certificates/wwdr-intermediate-certificates/);
 its availability is explicit rather than dependent on a runner image's Xcode initialization. `codesign` signs
 only the verified bundle with the profile's entitlements; `altool` validates and uploads the IPA.
-For a release, the separate `ios-app-review` job, which never sees the signing certificate, waits
+For a release, the separate `ios-app-review` job, which never sees the signing certificate,
+verifies the release again on its own runner, as `ios-testflight` does for the nightly, and then waits
 up to 40 minutes for the build to be processed, checks that the tag is still the highest published
 release, then reuses the version's App Store version while
 it is still being prepared or creates it, sets it to release once Apple approves it, attaches the

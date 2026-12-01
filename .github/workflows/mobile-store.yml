@@ -165,6 +165,8 @@ jobs:
     environment: ios-store
     permissions:
       contents: read
+      attestations: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -172,6 +174,15 @@ jobs:
           persist-credentials: false
           sparse-checkout: scripts/mobile-store.py
           sparse-checkout-cone-mode: false
+      - name: Verify release before accessing store credentials
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EXPECTED: ${{ needs.ios.outputs.version }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          python3 scripts/mobile-store.py verify "$TAG" ios "$RUNNER_TEMP/verified" --expected "$EXPECTED"
+          rm -rf "$RUNNER_TEMP/verified"
       - name: Give the nightly to the Nightly external TestFlight group
         env:
           ASC_API_KEY: ${{ secrets.ASC_API_KEY }}
@@ -194,6 +205,8 @@ jobs:
     environment: ios-store
     permissions:
       contents: read
+      attestations: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -201,6 +214,14 @@ jobs:
           persist-credentials: false
           sparse-checkout: scripts/mobile-store.py
           sparse-checkout-cone-mode: false
+      - name: Verify release before accessing store credentials
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          python3 scripts/mobile-store.py verify "$TAG" ios "$RUNNER_TEMP/verified"
+          rm -rf "$RUNNER_TEMP/verified"
       - name: Submit the release for App Review, released once Apple approves it
         env:
           ASC_API_KEY: ${{ secrets.ASC_API_KEY }}

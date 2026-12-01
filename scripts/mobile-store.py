@@ -493,8 +493,8 @@ def submit_release_ios(tag: str, key: Path) -> None:
     if versions:
         if state not in ('PREPARE_FOR_SUBMISSION', 'READY_FOR_REVIEW', *SUBMITTED):
             raise ValueError(f'App Store version {short} is {state}; resubmit it in App Store Connect')
-        if state == 'READY_FOR_REVIEW' and versions[0]['attributes'].get('releaseType') != 'AFTER_APPROVAL':
-            raise ValueError(f'App Store version {short} waits for review without release after approval; submit it in App Store Connect')
+        if state != 'PREPARE_FOR_SUBMISSION' and versions[0]['attributes'].get('releaseType') != 'AFTER_APPROVAL':
+            raise ValueError(f'App Store version {short} is {state} without release after approval; check its release option in App Store Connect')
         if state != 'PREPARE_FOR_SUBMISSION' and attached_build(version, key) != build:
             raise ValueError(f'App Store version {short} holds another build than {code}')
         if state in SUBMITTED:
