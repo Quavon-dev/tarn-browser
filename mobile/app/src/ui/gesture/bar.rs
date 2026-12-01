@@ -1,0 +1,375 @@
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::Duration;
+
+use browser_core::gesture::{self as moves, Axis, Swipe};
+use nsh_core::prelude::*;
+use tarn_nsh_shared::icons as glyphs;
+use tarn_nsh_shared::motion as m;
+
+use super::super::{Screen, Ui, bars, small};
+use super::{PressStyle, held, light, page_shown, remember, round, settle};
+use crate::theme::{ICON, Secure, TEXT_SMALL, TEXT_TITLE, TOUCH_TARGET, Theme, themed};
+
+const ROW: f32 = 58.;
+const PLUS_WIDTH: f32 = 112.;
+const PAGE_PILL_MAX: f32 = 440.;
+const INNER: f32 = 36.;
+const INNER_GLYPH: f32 = 16.;
+const HANDLE: f32 = 26.;
+const CARD: (f32, f32) = (22., 28.);
+const CARD_TILT: f32 = 0.16;
+const SWAP_OUT: Duration = Duration::from_millis(120);
+
+pub(in crate::ui) fn bottom(ui: Ui) -> impl IntoElement {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Mode {
+        Typing,
+        Handle,
+        Full,
+    }
+    let mode = computed(move || {
+        if ui.editing.get() {
+            Mode::Typing
+        } else if ui.collapsed.get() && page_shown(ui) {
+            Mode::Handle
+        } else {
+            Mode::Full
+        }
+    });
+    dynamic(move || match (m::reduced(), mode.get()).1 {
+        Mode::Typing => typing(ui).into_element(),
+        Mode::Handle => handle(ui).into_element(),
+        Mode::Full => full(ui).into_element(),
+    })
+}
+
+fn typing(ui: Ui) -> View {
+    view()
+        .px_2()
+        .pt_2()
+        .pb_keyboard_plus(px(8.))
+        .bg(Theme::surface)
+        .border_t_1()
+        .border_color(Theme::hairline)
+        .bind_motion(&m::fade_in())
+        .child(view().flex_row().items_center().gap_1().child(view().flex_1().child(bars::address_pill(ui))).child(bars::cancel_button(ui)))
+}
+
+fn sideways(ui: Ui, row: View, slide: AnimatedValue) -> View {
+    let width = Rc::new(Cell::new(0.));
+    let laid = width.clone();
+    row.on_layout(move |b: &Bounds<Points>| laid.set(b.size.width.0))
+        .claim_touches(TouchClaim::on_pan(PanActivation::horizontal(px(moves::SLOP), px(moves::SLOP))))
+        .pan_values(Some(&slide), None)
+        .on_pan_end(move |e: &PanEvent| {
+            let swipe = (!e.cancelled)
+                .then(|| moves::released(Axis::Sideways, (e.translation.x.0, e.translation.y.0), (e.velocity_x, e.velocity_y), width.get(), false));
+            match swipe.flatten() {
+                Some(swipe @ (Swipe::Previous | Swipe::Next)) => switch(ui, swipe, slide, width.get()),
+                _ => settle(slide),
+            }
+        })
+}
+
+fn upright(ui: Ui, bar: View, rise: AnimatedValue, collapsed: bool) -> View {
+    let top = -2. * moves::MAX_LIFT;
+    let bar = if m::reduced() { bar } else { bar.bind_translate_y(&rise.interpolate(&[top, 0.], &[moves::lift(top), 0.])) };
+    bar.claim_touches(TouchClaim::on_pan(PanActivation::vertical(px(moves::SLOP), px(moves::SLOP)))).pan_values(None, Some(&rise)).on_pan_end(
+        move |e: &PanEvent| {
+            settle(rise);
+            if e.cancelled {
+                return;
+            }
+            let overview = super::overview(ui);
+            match moves::released(Axis::Upright, (e.translation.x.0, e.translation.y.0), (e.velocity_x, e.velocity_y), 0., collapsed) {
+                Some(Swipe::Collapse) if overview => back_to_page(ui),
+                Some(_) if overview => {}
+                Some(Swipe::Overview) => {
+                    haptic(Haptic::Impact(HapticImpact::Medium));
+                    remember(ui);
+                    ui.show(Screen::Tabs);
+                }
+                Some(Swipe::Collapse) => fold(ui, true),
+                Some(Swipe::Restore) => fold(ui, false),
+                _ => {}
+            }
+        },
+    )
+}
+
+fn switch(ui: Ui, swipe: Swipe, slide: AnimatedValue, width: f32) {
+    let Some(key) = ui.read(|s| moves::neighbour(&s.model.visible_tab_order(), s.model.active, swipe)) else { return settle(slide) };
+    haptic(Haptic::Selection);
+    remember(ui);
+    let activate = move || {
+        ui.act(|s| {
+            s.activate(key);
+            Vec::new()
+        })
+    };
+    if m::reduced() {
+        slide.set(0.);
+        return activate();
+    }
+    let away = if swipe == Swipe::Next { -width } else { width };
+    spawn(async move {
+        slide.timing(away, m::ms(SWAP_OUT), Easing::EaseIn).await;
+        activate();
+        slide.set(-away * 0.6);
+        settle(slide);
+    });
+}
+
+fn back_to_page(ui: Ui) {
+    light();
+    ui.show(Screen::Browse);
+}
+
+fn fold(ui: Ui, collapse: bool) {
+    light();
+    m::animate_next(m::SLIDE);
+    ui.collapsed.set(collapse);
+}
+
+fn full(ui: Ui) -> View {
+    let (slide, rise) = (animated_value(0.), animated_value(0.));
+    let overview = computed(move || super::overview(ui));
+    let page = computed(move || page_shown(ui) && !overview.get());
+    let near = computed(move || {
+        ui.read(|s| {
+            let at = |swipe| moves::neighbour(&s.model.visible_tab_order(), s.model.active, swipe).is_some();
+            (at(Swipe::Previous), at(Swipe::Next))
+        })
+    });
+    let reach = 1000.;
+    let sliding = dynamic(move || {
+        let (previous, next) = near.get();
+        let pill = view().flex_1().items_center();
+        let pill = if m::reduced() {
+            pill
+        } else {
+            pill.bind_translate_x(&slide.interpolate(&[-reach, 0., reach], &[moves::follow(-reach, next), 0., moves::follow(reach, previous)]))
+                .bind_opacity(&slide.interpolate(&[-320., 0., 320.], &[0.35, 1., 0.35]))
+        };
+        pill.child(themed(move || centre(ui, page)))
+    });
+    let row = view()
+        .flex_row()
+        .items_center()
+        .h(px(ROW))
+        .px_4()
+        .gap_3()
+        .child(themed(move || if overview.get() { done(ui).into_element() } else { stack(ui).into_element() }))
+        .child(sliding)
+        .child(themed(move || menu_button(ui)));
+    let bar = view()
+        .test_id("gesture-bar")
+        .pb_safe_area()
+        .bg(move || match (page.get(), overview.get()) {
+            (true, _) => Theme::surface(),
+            (false, true) => Theme::surface().opacity(0.),
+            (false, false) => Theme::surface().opacity(0.55),
+        })
+        .border_t_1()
+        .border_color(move || if page.get() { Theme::hairline() } else { Theme::hairline().opacity(0.) })
+        .child(sideways(ui, row, slide).pan_enabled(move || !overview.get()));
+    upright(ui, bar, rise, false)
+}
+
+fn handle(ui: Ui) -> View {
+    let host = move || ui.read(|s| browser_core::command::display_host(&s.active_url()));
+    let bar = held("Show Toolbar")
+        .on_press(move || fold(ui, false))
+        .min_h(px(TOUCH_TARGET))
+        .justify_center()
+        .pb_safe_area()
+        .bg(Theme::surface)
+        .border_t_1()
+        .border_color(Theme::hairline)
+        .bind_motion(&m::fade_in())
+        .child(
+            view()
+                .h(px(HANDLE))
+                .items_center()
+                .justify_center()
+                .child(small(host).number_of_lines(1).text_color(Secure::muted).font_family(crate::theme::SYSTEM_FONT)),
+        );
+    upright(ui, bar, animated_value(0.), true)
+}
+
+fn stack(ui: Ui) -> impl IntoElement {
+    let count = computed(move || ui.read(|s| s.tab_count()));
+    round(move || SharedString::from(format!("Tabs {}", count.get())))
+        .on_press(move || {
+            haptic(Haptic::Impact(HapticImpact::Medium));
+            remember(ui);
+            ui.toggle(Screen::Tabs);
+        })
+        .child(dynamic(move || cards(count.get())))
+}
+
+fn done(ui: Ui) -> impl IntoElement {
+    round("Back to Page")
+        .bg(Theme::control())
+        .border_1()
+        .border_color(Theme::hairline())
+        .on_press(move || back_to_page(ui))
+        .child(view().text_color(Theme::text()).child(glyphs::icon(glyphs::CHEVRON_DOWN, ICON)))
+}
+
+fn cards(count: usize) -> View {
+    let (w, h) = CARD;
+    let behind = count.clamp(1, 3) - 1;
+    let card = || view().absolute().w(px(w)).h(px(h)).rounded(px(Theme::radius_small() + 1.));
+    let mut stack = view().w(px(TOUCH_TARGET)).h(px(TOUCH_TARGET)).relative();
+    for depth in (1..=behind).rev() {
+        let d = depth as f32;
+        stack = stack.child(
+            card()
+                .left(px((TOUCH_TARGET - w) / 2. - 3. * d))
+                .top(px((TOUCH_TARGET - h) / 2. + d))
+                .rotate(radians(-CARD_TILT * d))
+                .bg(Theme::surface())
+                .border_1()
+                .border_color(Theme::muted().opacity(0.6))
+                .shadow(Theme::elevation(1., 3.)),
+        );
+    }
+    stack.child(
+        card()
+            .left(px((TOUCH_TARGET - w) / 2. + 1.))
+            .top(px((TOUCH_TARGET - h) / 2.))
+            .bg(Theme::raised())
+            .border_2()
+            .border_color(Theme::text())
+            .shadow(Theme::elevation(1., 4.))
+            .items_center()
+            .justify_center()
+            .child(text(count.to_string()).text_size(px(TEXT_SMALL)).font_weight(FontWeight::BOLD).text_color(Theme::text())),
+    )
+}
+
+fn menu_button(ui: Ui) -> impl IntoElement {
+    round("Menu")
+        .bg(Theme::control())
+        .border_1()
+        .border_color(Theme::hairline())
+        .on_press(move || {
+            light();
+            ui.toggle(Screen::Menu);
+        })
+        .on_long_press(move || {
+            haptic(Haptic::Impact(HapticImpact::Medium));
+            ui.show(Screen::Settings);
+        })
+        .child(view().text_color(Theme::text()).child(glyphs::icon(glyphs::ELLIPSIS, ICON)))
+}
+
+fn centre(ui: Ui, page: Memo<bool>) -> AnyElement {
+    dynamic(move || if page.get() { page_pill(ui).into_element() } else { plus_pill(ui).into_element() })
+}
+
+fn new_tab(ui: Ui) {
+    light();
+    bars::open_new_tab(ui);
+}
+
+fn plus_pill(ui: Ui) -> impl IntoElement {
+    held("New Tab")
+        .w(px(PLUS_WIDTH))
+        .h(px(TOUCH_TARGET))
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(Theme::control())
+        .border_1()
+        .border_color(move || if bars::mode_name(ui).is_some() { Secure::warning() } else { Theme::hairline() })
+        .smooth_press()
+        .bind_motion(&m::pop_in())
+        .on_press(move || new_tab(ui))
+        .on_long_press(move || {
+            if ui.read(|s| s.in_burner() || <crate::data::Data as crate::data::Platform>::private_process()) {
+                return;
+            }
+            haptic(Haptic::Impact(HapticImpact::Medium));
+            ui.act(|s| {
+                s.open_burner();
+                Vec::new()
+            });
+        })
+        .child(view().text_color(Theme::text()).child(glyphs::icon(glyphs::PLUS, ICON)))
+}
+
+fn inner(name: impl IntoReactive<SharedString>, press: impl Fn() + 'static) -> View {
+    held(name)
+        .w(px(INNER))
+        .h(px(INNER))
+        .hit_slop(Edges::all(px((TOUCH_TARGET - INNER) / 2.)))
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .smooth_press()
+        .on_press(press)
+}
+
+fn page_pill(ui: Ui) -> impl IntoElement {
+    let excepted = super::super::cert::excepted(ui);
+    let host = bars::resting(ui);
+    let loading = move || ui.read(|s| s.active_page().is_some_and(|p| p.loading));
+    let address = held(move || SharedString::from(format!("Address: {}", host())))
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .justify_center()
+        .rounded_full()
+        .smooth_press()
+        .on_press(move || {
+            light();
+            ui.edit_address();
+        })
+        .on_long_press(move || {
+            haptic(Haptic::Impact(HapticImpact::Medium));
+            ui.copy_link(None, true);
+        })
+        .child(
+            view().flex_row().items_center().justify_center().gap_1().min_w_0().child(bars::private_label(ui)).child(
+                text(host)
+                    .min_w_0()
+                    .flex_shrink(1.)
+                    .text_center()
+                    .number_of_lines(1)
+                    .text_size(px(TEXT_TITLE))
+                    .text_color(move || if excepted() { Secure::warning() } else { Secure::text() })
+                    .opacity(move || if loading() { 0.6_f32 } else { 1. }),
+            ),
+        );
+    view()
+        .flex_row()
+        .items_center()
+        .w_full()
+        .max_w(px(PAGE_PILL_MAX))
+        .h(px(TOUCH_TARGET))
+        .px(px((TOUCH_TARGET - INNER) / 2.))
+        .rounded_full()
+        .bg(Secure::chip())
+        .border_1()
+        .border_color(move || if bars::mode_name(ui).is_some() { Secure::warning() } else { Secure::hairline() })
+        .font_family(crate::theme::SYSTEM_FONT)
+        .bind_motion(&m::pop_in())
+        .child(
+            inner(
+                move || bars::shield_look(ui).2,
+                move || {
+                    light();
+                    ui.show(Screen::Shield);
+                },
+            )
+            .child(dynamic(move || {
+                let (glyph, tint, _) = bars::shield_look(ui);
+                view().text_color(tint).child(glyphs::icon(glyph, INNER_GLYPH))
+            })),
+        )
+        .child(address)
+        .child(inner("New Tab", move || new_tab(ui)).child(view().text_color(Secure::text()).child(glyphs::icon(glyphs::PLUS, INNER_GLYPH))))
+}

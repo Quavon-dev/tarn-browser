@@ -17,8 +17,9 @@ const PILL_RADIUS: f32 = 15.;
 const CHIP_INSET: f32 = 6.;
 const CHIP_HEIGHT: f32 = PILL_HEIGHT - 2. - 2. * CHIP_INSET;
 const CHIP_GLYPH: f32 = 15.;
+const BURNER: &str = "Burner";
 
-fn level_name(level: Option<ShieldLevel>) -> &'static str {
+pub(super) fn level_name(level: Option<ShieldLevel>) -> &'static str {
     match level {
         Some(ShieldLevel::Standard) | None => "Standard",
         Some(ShieldLevel::Strict) => "Strict",
@@ -92,23 +93,9 @@ pub(super) fn cancel(ui: Ui) {
 
 fn shield_button(ui: Ui) -> impl IntoElement {
     let level = move || ui.read(|s| s.site_level());
-    let private = move || ui.read(|s| s.model.private());
-    let burner = move || ui.read(|s| s.in_burner());
     let named = move || level().is_some_and(|l| l != ShieldLevel::Standard);
     button()
-        .accessibility_label(move || {
-            SharedString::from(format!(
-                "Shield: {}{}",
-                if burner() {
-                    "Burner, "
-                } else if private() {
-                    "Private, "
-                } else {
-                    ""
-                },
-                level_name(level())
-            ))
-        })
+        .accessibility_label(move || shield_look(ui).2)
         .min_w(px(TOUCH_TARGET))
         .h(px(TOUCH_TARGET))
         .px_2()
@@ -120,13 +107,47 @@ fn shield_button(ui: Ui) -> impl IntoElement {
         .active(|s| s.bg(Theme::pressed))
         .on_press(move || ui.show(Screen::Shield))
         .child(dynamic(move || {
-            if burner() {
-                icon(icons::FLAME, Secure::warning).into_element()
-            } else {
-                icon(icons::SHIELD_CHECK, move || if private() { Secure::warning() } else { Secure::muted() }).into_element()
-            }
+            let (glyph, tint, _) = shield_look(ui);
+            view().text_color(tint).child(glyphs::icon(glyph, ICON))
         }))
-        .child(dynamic(move || named().then(|| small(level_name(level())).text_color(Secure::muted).font_family(SYSTEM_FONT))))
+        .child(dynamic(move || named().then(|| small(level_name(level())).text_color(Secure::accent).font_family(SYSTEM_FONT))))
+        .child(private_label(ui))
+}
+
+pub(super) fn mode_name(ui: Ui) -> Option<&'static str> {
+    ui.read(|s| if s.in_burner() { Some(BURNER) } else { s.model.private().then_some("Private") })
+}
+
+pub(super) fn private_badge(ui: Ui) -> impl IntoElement {
+    dynamic(move || {
+        mode_name(ui).filter(|_| !ui.mac.get()).map(|name| {
+            let (glyph, note) = if name == BURNER {
+                (glyphs::FLAME, "Burner tab: nothing is kept after it closes")
+            } else {
+                (glyphs::HAND, "Private space: kept in memory only")
+            };
+            view()
+                .accessible(true)
+                .role(AccessibilityRole::Text)
+                .label(note)
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .py_1()
+                .rounded_full()
+                .bg(Secure::chip)
+                .border_1()
+                .border_color(Secure::warning)
+                .text_color(Secure::warning)
+                .child(glyphs::icon(glyph, CHIP_GLYPH))
+                .child(text(note).text_size(px(TEXT_SMALL)).font_weight(FontWeight::MEDIUM).text_color(Secure::warning).font_family(SYSTEM_FONT))
+        })
+    })
+}
+
+pub(super) fn private_label(ui: Ui) -> impl IntoElement {
+    dynamic(move || mode_name(ui).map(|name| small(name).text_color(Secure::warning).font_family(SYSTEM_FONT).font_weight(FontWeight::SEMIBOLD)))
 }
 
 pub(super) fn reload(ui: Ui) -> impl IntoElement {
@@ -165,16 +186,20 @@ pub(super) fn reload(ui: Ui) -> impl IntoElement {
     })
 }
 
+pub(super) fn resting(ui: Ui) -> impl Fn() -> String + Copy + 'static {
+    let excepted = super::cert::excepted(ui);
+    move || {
+        let host = ui.read(|s| browser_core::command::display_host(&s.active_url()));
+        if excepted() { format!("Not Secure — {host}") } else { host }
+    }
+}
+
 fn address_input(ui: Ui) -> nsh_base::Input {
     let field = ui.field;
     let typed = signal(String::new());
     let completed = signal(None::<(String, String)>);
     let history = signal(std::rc::Rc::new(Vec::<store::HistoryEntry>::new()));
-    let excepted = super::cert::excepted(ui);
-    let resting = move || {
-        let host = ui.read(|s| browser_core::command::display_host(&s.active_url()));
-        if excepted() { format!("Not Secure — {host}") } else { host }
-    };
+    let resting = resting(ui);
 
     ui.shaking(input())
         .element_ref(&field)
@@ -230,10 +255,11 @@ fn address_input(ui: Ui) -> nsh_base::Input {
         .return_key_type(ReturnKeyType::Go)
         .auto_capitalize(AutoCapitalize::None)
         .auto_correct(false)
-        .placeholder("Search or enter address")
+        .placeholder("Search or enter an address")
         .placeholder_color(Theme::faint)
         .label("Address")
         .test_id("address")
+        .auto_focus(move || ui.gesture.get())
         .flex_1()
         .px_2()
         .text_size(px(TEXT_TITLE))
@@ -302,7 +328,7 @@ pub fn top_bar(ui: Ui) -> impl IntoElement {
                         .rounded(move || px(Theme::radius_group()))
                         .bg(move || if ui.editing.get() { Theme::raised() } else { Secure::chip() })
                         .border_1()
-                        .border_color(move || if ui.editing.get() { Theme::accent_text() } else { Secure::hairline() })
+                        .border_color(move || pill_edge(ui))
                         .font_family(SYSTEM_FONT)
                         .child(themed(move || dynamic(move || (!ui.editing.get()).then(|| shield_button(ui)))))
                         .child(address_input(ui))
@@ -310,11 +336,7 @@ pub fn top_bar(ui: Ui) -> impl IntoElement {
                 )
                 .child(cancel_button(ui))
                 .child(themed(move || {
-                    dynamic(move || {
-                        (!ui.editing.get()).then(|| {
-                            view().flex_row().child(new_tab(ui)).child(tabs(ui)).child(icon_button(icons::MENU, "Menu", move || ui.toggle(Screen::Menu)))
-                        })
-                    })
+                    dynamic(move || (!ui.editing.get()).then(|| view().flex_row().child(new_tab(ui)).child(tabs(ui)).child(menu_button(ui))))
                 }))
         },
     )
@@ -362,6 +384,28 @@ pub fn page_hang(ui: Ui) -> impl IntoElement {
     })
 }
 
+fn shield_glyph(burner: bool, level: Option<ShieldLevel>, private: bool) -> (&'static str, fn() -> Rgba) {
+    match (burner, level) {
+        (true, _) => (glyphs::FLAME, Secure::warning),
+        (false, Some(ShieldLevel::Strict | ShieldLevel::Lockdown)) => (glyphs::SHIELD_CHECK, if private { Secure::warning } else { Secure::accent }),
+        (false, _) => (glyphs::SHIELD, if private { Secure::warning } else { Secure::muted }),
+    }
+}
+
+pub(super) fn shield_look(ui: Ui) -> (&'static str, fn() -> Rgba, SharedString) {
+    let (level, n, private, burner) = ui.read(|s| (s.site_level(), s.site_shield_total(), s.model.private(), s.in_burner()));
+    let (glyph, tint) = shield_glyph(burner, level, private);
+    let kind = if burner {
+        "Burner, "
+    } else if private {
+        "Private, "
+    } else {
+        ""
+    };
+    let stopped = if n > 0 { format!(", {n} stopped on this site") } else { String::new() };
+    (glyph, tint, SharedString::from(format!("Shield: {kind}{}{stopped}", level_name(level))))
+}
+
 fn shield_chip(ui: Ui) -> impl IntoElement {
     let level = computed(move || ui.read(|s| s.site_level()));
     let count = move || ui.read(|s| s.site_shield_total());
@@ -370,18 +414,7 @@ fn shield_chip(ui: Ui) -> impl IntoElement {
     // Memoised, so the glyph fades in when it changes and not on every page event.
     let look = computed(move || (burner(), level.get(), private()));
     button()
-        .accessibility_label(move || {
-            let n = count();
-            let kind = if burner() {
-                "Burner, "
-            } else if private() {
-                "Private, "
-            } else {
-                ""
-            };
-            let stopped = if n > 0 { format!(", {n} stopped on this site") } else { String::new() };
-            SharedString::from(format!("Shield: {kind}{}{stopped}", level_name(level.get())))
-        })
+        .accessibility_label(move || shield_look(ui).2)
         .h(px(CHIP_HEIGHT))
         .min_w(px(CHIP_HEIGHT))
         .px_2()
@@ -396,11 +429,7 @@ fn shield_chip(ui: Ui) -> impl IntoElement {
         .on_press(move || ui.show(Screen::Shield))
         .child(dynamic(move || {
             let (burner, level, private) = look.get();
-            let (glyph, tint): (&'static str, fn() -> Rgba) = match (burner, level) {
-                (true, _) => (glyphs::FLAME, Secure::warning),
-                (false, Some(ShieldLevel::Strict | ShieldLevel::Lockdown)) => (glyphs::SHIELD_CHECK, if private { Secure::warning } else { Secure::accent }),
-                (false, _) => (glyphs::SHIELD, if private { Secure::warning } else { Secure::muted }),
-            };
+            let (glyph, tint) = shield_glyph(burner, level, private);
             view().text_color(tint).bind_motion(&tarn_nsh_shared::motion::fade_in()).child(glyphs::icon(glyph, CHIP_GLYPH))
         }))
         .child(dynamic(move || {
@@ -411,9 +440,15 @@ fn shield_chip(ui: Ui) -> impl IntoElement {
             let n = count();
             (n > 0).then(|| small(browser_core::shield_card::thousands(n as u64)).text_color(Secure::muted).font_family(SYSTEM_FONT))
         }))
+        .child(private_label(ui))
 }
 
 pub(super) fn address_pill(ui: Ui) -> impl IntoElement {
+    let (left, right) = (signal(0f32), signal(0f32));
+    let side = move || px(left.get().max(right.get()));
+    let measured = |width: Signal<f32>, inner: AnyElement| {
+        view().flex_row().justify_center().min_w(side).child(view().on_layout(move |b: &Bounds<Points>| width.set(b.size.width.0)).child(inner))
+    };
     view()
         .flex_row()
         .items_center()
@@ -423,11 +458,23 @@ pub(super) fn address_pill(ui: Ui) -> impl IntoElement {
         .rounded(px(PILL_RADIUS))
         .bg(move || if ui.editing.get() { Theme::raised() } else { Secure::chip() })
         .border_1()
-        .border_color(move || if ui.editing.get() { Theme::accent_text() } else { Secure::hairline() })
+        .border_color(move || pill_edge(ui))
         .font_family(SYSTEM_FONT)
-        .child(themed(move || dynamic(move || (!ui.editing.get()).then(|| shield_chip(ui)))))
+        .child(measured(left, themed(move || dynamic(move || (!ui.editing.get()).then(|| shield_chip(ui))))))
         .child(address_input(ui))
-        .child(page_actions(ui))
+        .child(measured(right, page_actions(ui).into_element()))
+}
+
+fn pill_edge(ui: Ui) -> Rgba {
+    match (ui.editing.get(), mode_name(ui).is_some()) {
+        (true, _) => Theme::accent_text(),
+        (false, true) => Secure::warning(),
+        (false, false) => Secure::hairline(),
+    }
+}
+
+fn menu_button(ui: Ui) -> impl IntoElement {
+    tarn_nsh_shared::controls::icon_button(view().text_color(Theme::text).child(glyphs::icon(glyphs::ELLIPSIS, ICON)), "Menu", move || ui.toggle(Screen::Menu))
 }
 
 pub fn bottom_bar(ui: Ui) -> impl IntoElement {
@@ -443,11 +490,16 @@ pub fn bottom_bar(ui: Ui) -> impl IntoElement {
                 .style_with(move |s| if ui.editing.get() { s.pb_keyboard_plus(px(8.)) } else { s.pb_safe_area() })
                 .child(view().flex_row().items_center().gap_1().child(view().flex_1().child(address_pill(ui))).child(cancel_button(ui)))
                 .child(themed(move || {
-                    view().flex_row().justify_around().items_center().child(back(ui)).child(forward(ui)).child(new_tab(ui)).child(tabs(ui)).child(
-                        tarn_nsh_shared::controls::icon_button(view().text_color(Theme::text).child(glyphs::icon(glyphs::ELLIPSIS, ICON)), "Menu", move || {
-                            ui.toggle(Screen::Menu)
-                        }),
-                    )
+                    view()
+                        .flex_row()
+                        .justify_around()
+                        .items_center()
+                        .child(back(ui))
+                        .child(forward(ui))
+                        .child(reload(ui))
+                        .child(new_tab(ui))
+                        .child(tabs(ui))
+                        .child(menu_button(ui))
                 }))
         },
     )
@@ -637,6 +689,6 @@ pub fn suggestions(ui: Ui) -> impl IntoElement {
     view()
         .flex_1()
         .style_when(move || !ui.editing.get() || ui.mac.get(), |s| s.hidden())
-        .style_when(move || !ui.wide(), |s| s.justify_end())
+        .style_when(move || !ui.wide() || ui.gesture.get(), |s| s.justify_end())
         .child(list.keyboard_taps(KeyboardTaps::Handled))
 }

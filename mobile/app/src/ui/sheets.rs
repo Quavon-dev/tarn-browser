@@ -50,7 +50,7 @@ pub fn insert_snippet(ui: Ui) -> impl IntoElement {
     let all = ui.read(|s| s.snippets());
     let rows = dynamic(move || {
         if all.is_empty() {
-            return Some(caption(browser_core::snippets::EMPTY).px_1().into_element());
+            return Some(caption(browser_core::snippets::EMPTY).into_element());
         }
         let rows: Vec<AnyElement> = query
             .with(|q| browser_core::snippets::matching(q, &all).into_iter().cloned().collect::<Vec<_>>())
@@ -220,7 +220,7 @@ pub fn qr(ui: Ui) -> impl IntoElement {
 
 pub fn reading_list(ui: Ui) -> impl IntoElement {
     let rows = move || ui.read_data(|s| s.reading_list());
-    view().gap_2().child(caption("Pages you saved for later, kept as bookmarks in the Reading List folder.").px_1()).child(framed(view().child(each(
+    view().gap_2().child(caption("Pages you saved for later, kept as bookmarks in the Reading List folder.")).child(framed(view().child(each(
         rows,
         |b: &store::Bookmark| b.id,
         move |b, _| {
@@ -279,7 +279,7 @@ pub fn site(ui: Ui) -> impl IntoElement {
                     })
                 },
             ))))
-            .child(caption("Inverts the page's colours for sites without a dark mode of their own. Off under Lockdown.").px_1())
+            .child(caption("Inverts the page's colours for sites without a dark mode of their own. Off under Lockdown."))
             .child(section("Site CSS"))
             .child(
                 text_field("Site CSS", "Site CSS")
@@ -357,7 +357,7 @@ pub fn move_tab(ui: Ui, key: TabKey) -> impl IntoElement {
     let targets = ui.read(|s| s.move_targets(key));
     view()
         .gap_2()
-        .child(caption(if targets.is_empty() { "No other space of this profile. Add one under Spaces and Profiles." } else { "Move this tab to:" }).px_1())
+        .child(caption(if targets.is_empty() { "No other space of this profile. Add one under Spaces and Profiles." } else { "Move this tab to:" }))
         .child(framed(
             view().children(
                 targets
@@ -445,7 +445,7 @@ pub fn space_card_parts(ui: Ui, editing: Option<usize>) -> (View, View) {
             .test_id(name)
             .value(move || value(&draft.get()))
             .on_change(move |v: &str| draft.update(|d| set(d, v.to_owned())))
-            .on_submit(move |_: &str| confirm())
+            .on_submit(move |_: &str| if ui.mac.get_untracked() { confirm() } else { dismiss_keyboard() })
     };
     let names: Vec<String> = profiles.iter().map(|p| p.name.clone()).collect();
     let profile_rows = profiles
@@ -506,27 +506,24 @@ pub fn space_card_parts(ui: Ui, editing: Option<usize>) -> (View, View) {
         .collect::<Vec<_>>();
     let body = view()
         .gap_2()
-        .child(
-            caption(if new {
-                "A space keeps its own tabs, pinned tabs and folders; spaces of one profile share its logins, cookies and history."
-            } else {
-                "Rename the space, give it another colour and icon, or schedule it."
-            })
-            .px_1(),
-        )
+        .child(caption(if new {
+            "A space keeps its own tabs, pinned tabs and folders; spaces of one profile share its logins, cookies and history."
+        } else {
+            "Rename the space, give it another colour and icon, or schedule it."
+        }))
         .child(new.then(|| view().gap_2().child(section("Profile")).child(framed(view().children(profile_rows)))))
         .child(dynamic(move || {
             (draft.get().profile.is_none()).then(|| {
                 view()
                     .gap_2()
-                    .child(caption("Starts empty, with its own logins, cookies, site data, history and bookmarks.").px_1())
+                    .child(caption("Starts empty, with its own logins, cookies, site data, history and bookmarks."))
                     .child(section("Profile Name"))
                     .child(field("Profile Name", |d| d.profile_name.clone(), |d, v| d.profile_name = v))
                     .child(dynamic({
                         let names = names.clone();
                         move || {
                             browser_core::space_card::profile_name_note(&draft.get().profile_name, names.iter().map(String::as_str))
-                                .map(|note| caption(note).text_color(Secure::warning).px_1())
+                                .map(|note| caption(note).text_color(Secure::warning))
                         }
                     }))
                     .child(section("Profile Color"))
@@ -625,7 +622,7 @@ fn schedule(draft: Signal<SpaceDraft>) -> View {
         .child(segmented(days))
         .child(stepper("From", true))
         .child(stepper("To", false))
-        .child(caption("On these days and hours each window switches to this space, unless you changed space in the last hour. No days, no schedule.").px_1())
+        .child(caption("On these days and hours each window switches to this space, unless you changed space in the last hour. No days, no schedule."))
 }
 
 pub fn snapshots(ui: Ui) -> impl IntoElement {
@@ -945,7 +942,7 @@ pub fn shield_card(ui: Ui) -> impl IntoElement {
                 view()
                     .gap_3()
                     .child(hero.test_id("profile-hero"))
-                    .child((!ui.mac.get()).then(|| caption(kept).number_of_lines(0).px_1()))
+                    .child((!ui.mac.get()).then(|| caption(kept).number_of_lines(0)))
                     .child(if ui.mac.get() {
                         view()
                             .flex_row()
@@ -1001,7 +998,7 @@ pub fn licences(ui: Ui) -> impl IntoElement {
     let rows = move || browser_core::licences::matching(licence_sections(), &query.get()).into_iter().map(|(ix, _)| ix).collect::<Vec<_>>();
     view()
         .gap_2()
-        .child(caption("The software Tarn is built from and its licences, as shipped with this version.").px_1())
+        .child(caption("The software Tarn is built from and its licences, as shipped with this version."))
         .child(
             text_field("Search licences", "Search licences")
                 .value(move || query.get())

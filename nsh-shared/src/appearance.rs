@@ -13,7 +13,9 @@ use nsh_core::picker::FilePickRequest;
 use nsh_core::prelude::*;
 use store::{Id, Store};
 
-use crate::controls::{Segment, accent_pill, caps_label, confirm, group, label, pill, section, secure_button, segmented, switch_row};
+use crate::controls::{
+    Density, Segment, accent_pill, caps_label, confirm, density, group, label, pill, section, secure_button, segmented, switch_row, target_size,
+};
 use crate::theme::{SYSTEM_FONT, Secure, TEXT_SMALL, Theme};
 
 pub trait Host: Copy + 'static {
@@ -360,7 +362,7 @@ fn card_view<H: Host>(pane: Pane<H>, card: &Card, selection: &Selection, focused
     .flex_col()
     .items_start()
     .gap_1()
-    .w(px(168.))
+    .min_w(px(0.))
     .p_2()
     .rounded(px(Theme::radius_group()))
     .bg(Theme::panel_row())
@@ -445,7 +447,7 @@ fn color_editor<H: Host>(pane: Pane<H>, id: Id) -> Option<View> {
             .flex_col()
             .child(section("Colours"))
             .child(group().py_1().children(rows))
-            .child(view().px_1().pt_1().child(small(format!("{hint} Text that would be hard to read is made readable.")))),
+            .child(view().pt_1().child(small(format!("{hint} Text that would be hard to read is made readable.")))),
     )
 }
 
@@ -607,8 +609,8 @@ fn github_row<H: Host>(pane: Pane<H>) -> View {
         .label("GitHub repository")
         .min_w(px(180.))
         .flex_1()
+        .h(px(target_size()))
         .px(px(8.))
-        .py(px(4.))
         .rounded(px(Theme::radius_row()))
         .bg(Theme::raised())
         .border_1()
@@ -641,9 +643,16 @@ fn body<H: Host>(pane: Pane<H>) -> View {
             move || match_system,
             move || pane.quietly(host.with_store(|s| library::set_match_system(s, !match_system))),
         )))
-        .child(view().px_1().pt_1().child(small(format!("Use one theme while {system} is light and another while it is dark."))))
-        .child(view().flex_row().flex_wrap().gap_2().pt_3().children(cards.iter().map(|c| card_view(pane, c, &selection, c.id == focused_id))))
-        .child(view().px_1().pt_2().child(small(if match_system {
+        .child(view().pt_1().child(small(format!("Use one theme while {system} is light and another while it is dark."))))
+        .child(
+            view()
+                .grid()
+                .grid_template_columns("repeat(auto-fill, minmax(168px, 1fr))")
+                .gap_2()
+                .pt_3()
+                .children(cards.iter().map(|c| card_view(pane, c, &selection, c.id == focused_id))),
+        )
+        .child(view().pt_2().child(small(if match_system {
             "Choose a light theme to use it in light mode, a dark one for dark mode."
         } else {
             "Choose a theme to use it."
@@ -656,13 +665,14 @@ fn body<H: Host>(pane: Pane<H>) -> View {
         }
         pane.quietly(saved(ok));
     };
-    let density = switch_row("Compact density", move || compact, set_compact);
+    let desktop = density() == Density::Desktop;
+    let density = desktop.then(|| switch_row("Compact density", move || compact, set_compact));
     let (design, density) = match host.layout() {
         Some(l) => {
-            let density = view().flex_col().pb_2().child(density).child(view().px_3().child(small(prefs::COMPACT_NOTE)));
-            (design_group(pane, l.lead).children(l.sidebar).child(density).children(l.tail), None)
+            let density = density.map(|d| view().flex_col().pb_2().child(d).child(view().px_3().child(small(prefs::COMPACT_NOTE))));
+            (design_group(pane, l.lead).children(l.sidebar).children(density).children(l.tail), None)
         }
-        None => (design_group(pane, Vec::new()), Some(density)),
+        None => (design_group(pane, Vec::new()), density),
     };
     page = page.child(view().pt_4().pb_2().child(caps_label("Design"))).child(design);
     if host.accent_and_motion() {
@@ -675,7 +685,7 @@ fn body<H: Host>(pane: Pane<H>) -> View {
             move || on,
             move || pane.quietly(host.with_store(|s| library::set_pages(s, profile, !on))),
         ))));
-        page = page.child(view().px_1().pt_1().child(small(format!(
+        page = page.child(view().pt_1().child(small(format!(
             "In the {} profile, for themes that bring them. Never in private spaces, burner tabs or Lockdown; pages pick up changes as they load.",
             library::shown(&name)
         ))));
@@ -683,16 +693,16 @@ fn body<H: Host>(pane: Pane<H>) -> View {
     let motion = if host.accent_and_motion() { group().child(reduce_motion_row(pane)) } else { group() };
     page = page.child(view().pt_4().pb_2().child(caps_label("Motion"))).child(motion.child(effect_row(pane)));
     if let Some(density) = density {
-        page = page
-            .child(view().pt_4().pb_2().child(caps_label("Density")))
-            .child(group().child(density))
-            .child(view().px_1().pt_1().child(small(prefs::COMPACT_NOTE)));
+        page =
+            page.child(view().pt_4().pb_2().child(caps_label("Density"))).child(group().child(density)).child(view().pt_1().child(small(prefs::COMPACT_NOTE)));
     }
-    let hints = host.with_store(|s| FEATURE_HINTS.on(s));
-    page = page
-        .child(view().pt_4().pb_2().child(caps_label("Tips")))
-        .child(group().child(switch_row("Shortcut tips", move || hints, move || pane.quietly(saved(host.with_store(|s| FEATURE_HINTS.set(s, !hints)))))))
-        .child(view().px_1().pt_1().child(small(browser_core::hints::NOTE)));
+    if desktop {
+        let hints = host.with_store(|s| FEATURE_HINTS.on(s));
+        page = page
+            .child(view().pt_4().pb_2().child(caps_label("Tips")))
+            .child(group().child(switch_row("Shortcut tips", move || hints, move || pane.quietly(saved(host.with_store(|s| FEATURE_HINTS.set(s, !hints)))))))
+            .child(view().pt_1().child(small(browser_core::hints::NOTE)));
+    }
     if host.safe() {
         let how = if host.desktop() { "Shift was held" } else { "safe mode was on" };
         page = page.child(view().pt_2().child(note(format!("Safe mode: Tarn started with its own theme because {how}. Quit and reopen to use yours."), true)));

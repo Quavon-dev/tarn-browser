@@ -8,6 +8,14 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- Gestures, a new layout for iOS and Android (Settings › Appearance › Layout, on phones and
+  tablets; Touch stays the default): the page gets the whole screen over a calm gradient in the
+  theme's colours, with a slim bar of the stacked tabs, a wide New Tab pill and the menu. Swipe the
+  bar sideways to change tabs, up for the tabs as a deck of cards, down to tuck it away. In the
+  deck, swipe through the cards, tap one to open it, or drag it up and out of the screen to close
+  it; Back to Page or a swipe down on the bar leaves the deck. Haptics accompany each step, and
+  Reduce Motion turns the motion into fades. Tab previews in the deck are kept in memory only and
+  dropped when a tab closes or the space changes.
 - Importing from Arc brings its sidebar too: each space of the chosen Arc profile that has pinned
   tabs arrives with them and their folders, nested as in Arc, and Arc's Favorites join the bookmarks
   under Imported from Arc › Favorites. A space or folder of the same name is reused, so importing
@@ -28,6 +36,25 @@ All notable changes to Tarn are documented in this file. The format is based on
   imported pinned tabs and page titles already did.
 - First-run setup no longer reads "From Starting fresh to Tarn" when you pick Starting fresh:
   the card welcomes you to Tarn instead of showing Tarn moving into itself.
+- Reader opens articles on iOS 27 again, where folded sections of mobile Wikipedia and similar
+  sites left it with "no article to read"; on every client, text folded under a section heading
+  now counts towards the article.
+- On iOS and Android: the status bar follows a light theme, Match system appearance follows the
+  system again, closing a private space returns to the space you came from, and Return in New Space's name field only hides the keyboard. Compact
+  density and Shortcut tips show only where they apply, in the Mac layout.
+- On iOS, Find no longer leaves its last match selected on the page, at every Shield level; while
+  Find is open the page dims around the matches, as in Safari.
+- On iOS, Android and Linux: captions and headings in Settings line up and are no longer cut off,
+  the theme grid fills its row, and option rows with many choices scroll instead of wrapping.
+- Switches stand out in themes with a grey accent on every client.
+- On iPhone and Android phones: Reload and Stop are back in the bottom bar; sheets close with a
+  swipe down on their handle; the keyboard no longer covers a sheet's fields; the Tabs list shows
+  one readable column with each tab's site and host; a private space or burner tab says so in the
+  address bar and on the start page; Settings search keeps its results after a change; Extensions
+  and QR Code have a way back to where they were opened; Menu rows all have a fitting icon and one
+  height; the address bar's text is centred; the Shield sheet no longer says Standard blocks
+  trackers on mobile, where no filter lists are installed yet; and Android's Downloads describes
+  where files are kept.
 
 ## [0.1.9] - 2026-11-30
 

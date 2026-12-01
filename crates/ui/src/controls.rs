@@ -247,9 +247,9 @@ pub fn switch(on: bool) -> Div {
         .items_center()
         .p(px(2.))
         .rounded_full()
-        .bg(if on { Theme::accent() } else { Theme::faint() })
+        .bg(if on { Theme::accent_text() } else { Theme::faint() })
         .when(on, |d| d.justify_end())
-        .child(knob())
+        .child(knob(if on { Theme::on_fill(Theme::accent_text()) } else { Theme::on_accent() }))
 }
 
 /// A switch whose knob slides and whose track blends to its new state, turning round from
@@ -257,13 +257,16 @@ pub fn switch(on: bool) -> Div {
 pub fn sliding_switch(id: impl Into<ElementId>, on: bool) -> gpui::AnyElement {
     let track = div().relative().w(px(34.)).h(px(20.)).flex_none().rounded_full();
     crate::motion::transition(id, on as u8 as f32, crate::motion::SLIDE_TO, track, |track, t| {
-        track.bg(crate::motion::mix(Theme::faint(), Theme::accent(), t)).child(knob().absolute().top(px(2.)).left(px(2. + 14. * t)))
+        let (off, on) = (Theme::on_accent(), Theme::on_fill(Theme::accent_text()));
+        track
+            .bg(crate::motion::mix(Theme::faint(), Theme::accent_text(), t))
+            .child(knob(crate::motion::mix(off, on, t)).absolute().top(px(2.)).left(px(2. + 14. * t)))
     })
     .into_any_element()
 }
 
-fn knob() -> Div {
-    div().w(px(16.)).h(px(16.)).rounded_full().bg(Theme::on_accent()).shadow(vec![ring(rgba_black(), 0., 2.)])
+fn knob(fill: Rgba) -> Div {
+    div().w(px(16.)).h(px(16.)).rounded_full().bg(fill).shadow(vec![ring(rgba_black(), 0., 2.)])
 }
 
 fn rgba_black() -> Rgba {
