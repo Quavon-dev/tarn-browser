@@ -266,10 +266,10 @@ def publish_android(bundle: Path, tag: str, version: str) -> None:
     _, code = store_build(tag, version)
     token = os.environ['PLAY_ACCESS_TOKEN']
     if tag == NIGHTLY:
-        track, name, status, review = 'beta', version, 'completed', ''
+        track, name, status = 'beta', version, 'completed'
         check_nightly(os.environ['GH_REPO'], version)
     else:
-        track, name, status, review = 'internal', tag, os.environ.get('PLAY_RELEASE_STATUS', 'draft'), '&changesNotSentForReview=true'
+        track, name, status = 'internal', tag, os.environ.get('PLAY_RELEASE_STATUS', 'draft')
         if status not in ('draft', 'completed'):
             raise ValueError('Play internal release status must be draft or completed')
         check_release(os.environ['GH_REPO'], tag, version)
@@ -287,7 +287,7 @@ def publish_android(bundle: Path, tag: str, version: str) -> None:
         play_request('PUT', f'{endpoint}/tracks/{track}', token, {
             'track': track, 'releases': [{'name': name, 'versionCodes': [str(code)], 'status': status}]})
         play_request('POST', f'{endpoint}:validate', token)
-        play_request('POST', f'{endpoint}:commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW{review}', token)
+        play_request('POST', f'{endpoint}:commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW', token)
     except Exception:
         try:
             play_request('DELETE', endpoint, token)

@@ -188,8 +188,8 @@ class VerificationTests(unittest.TestCase):
                         self.assertTrue(track.args[1].endswith('/tracks/internal'))
                         self.assertEqual(track.args[3]['releases'][0]['status'], status)
                         commit = api.call_args_list[-1]
-                        self.assertIn('changesInReviewBehavior=ERROR_IF_IN_REVIEW', commit.args[1])
-                        self.assertIn('changesNotSentForReview=true', commit.args[1])
+                        self.assertTrue(commit.args[1].endswith(':commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW'))
+                        self.assertNotIn('changesNotSentForReview', commit.args[1])
             with patch.dict(store.os.environ, {'PLAY_ACCESS_TOKEN': 'synthetic', 'GH_REPO': 'r', 'PLAY_RELEASE_STATUS': 'production'}):
                 with patch.object(store, 'play_request') as api, self.assertRaises(ValueError):
                     store.publish_android(bundle, 'v1.2.3', '1.2.3')

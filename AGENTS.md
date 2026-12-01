@@ -429,6 +429,10 @@ Security and privacy
      still accept deployments from `main` only, only `mobile-store.yml` enters them, and every
      condition of the store publishing and nightly store testing exceptions still holds. Release
      store uploads then run without approval too.
+   - **Release review on Play.** A release's upload to Play internal testing may be sent for
+     Google's review instead of requesting deferral, like the nightly's, because Play refuses
+     deferral for an app without managed publishing. Its commit still fails while a review is
+     pending, and the job never touches the production track.
    - **Local agent control** (threat model S22). Desktop Tarn may expose one local-only IPC
      listener per running data directory for agent control, under all of these conditions:
      - It is off by default, opens only after the user opts in, and accepts connections only from
