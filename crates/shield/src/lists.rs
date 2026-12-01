@@ -15,7 +15,7 @@ pub const MAX_RULES_PER_LIST: usize = 50_000;
 
 /// Bumped when the conversion changes, so stored lists are rebuilt.
 /// Includes the pinned `adblock` version, whose conversion output can change between releases.
-const COMPILER_VERSION: &[u8] = b"tarn-shield-lists-3/adblock-0.13.5";
+const COMPILER_VERSION: &[u8] = b"tarn-shield-lists-4/adblock-0.13.5";
 
 /// Element hiding applies to every page, so generic rules are capped harder than site rules.
 pub const MAX_GENERIC_HIDE: usize = 10_000;
@@ -327,6 +327,11 @@ fn rule_domains(list: &str) -> Option<(Vec<String>, Vec<String>)> {
     (include.is_empty() || exclude.is_empty()).then_some((include, exclude))
 }
 
+/// List hiding is matched on page and frame loads only: WebKit checks a rule list on every request,
+/// and a hiding rule that matched an image or script request would add nothing to its page's own.
+/// Zaps keep matching every request, so a zap reaches the open page with its next request.
+pub(crate) const HIDE_ON: &str = "document";
+
 fn hide_rule(selector: &str, if_domain: &[String], unless_domain: &[String]) -> Value {
     let mut trigger = json!({ "url-filter": ".*" });
     if !if_domain.is_empty() {
@@ -344,7 +349,13 @@ fn hide_rule(selector: &str, if_domain: &[String], unless_domain: &[String]) -> 
 pub fn compile_cosmetic(lists: &[&str]) -> Compiled {
     let (generic, site) = hide_rules(lists);
     let generic = generic.into_iter().map(|(selector, exclude)| hide_rule(selector, &[], &exclude));
-    let rules: Vec<Value> = generic.chain(site.into_iter().map(|(selector, include)| hide_rule(selector, &include, &[]))).collect();
+    let rules: Vec<Value> = generic
+        .chain(site.into_iter().map(|(selector, include)| hide_rule(selector, &include, &[])))
+        .map(|mut rule| {
+            rule["trigger"]["resource-type"] = json!([HIDE_ON]);
+            rule
+        })
+        .collect();
     Compiled { chunks: rules.chunks(MAX_RULES_PER_LIST).map(|c| Value::Array(c.to_vec()).to_string()).collect(), fingerprint: cosmetic_key(lists) }
 }
 
@@ -602,6 +613,7 @@ mod tests {
         let all: Vec<Value> = serde_json::from_str(&json).unwrap();
         assert_eq!(all.len(), 2, "{json}");
         assert_eq!(all[0]["trigger"]["if-domain"], json!(["a.example"]));
+        assert!(all[0]["trigger"].get("resource-type").is_none(), "a zap reaches the open page with its next request");
         assert_eq!(all[0]["action"], json!({ "type": "css-display-none", "selector": ".ad" }));
         assert_eq!(all[1]["trigger"]["if-domain"], json!(["c.example"]));
         assert!(compile_zaps([("a.example", "html")]).is_none());
@@ -691,6 +703,7 @@ mod tests {
         let text = Value::Array(all.clone()).to_string();
         assert_eq!(all.len(), 3, "{text}");
         assert!(all.iter().all(|r| r["action"]["type"] == "css-display-none"));
+        assert!(all.iter().all(|r| r["trigger"]["resource-type"] == json!(["document"])), "{text}");
         assert_eq!(all[0]["action"]["selector"], ".ad-banner");
         assert_eq!(all[0]["trigger"]["unless-domain"], json!(["*good.example"]));
         assert_eq!(all[1]["trigger"]["unless-domain"], json!(["*good.example"]));

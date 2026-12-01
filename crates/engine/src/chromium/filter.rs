@@ -135,6 +135,15 @@ pub(crate) fn shield_for(profile: &str) -> Option<Arc<Shield>> {
     SHIELDS.read().unwrap_or_else(PoisonError::into_inner).get(profile).cloned()
 }
 
+/// The switched-on lists' element hiding for a frame showing `frame`, by the frame's host, while
+/// the top document is on `top`; none where the profile's Shield pauses filtering for the top page.
+pub(crate) fn frame_hiding_of(profile: &str, top: &Url, frame: &Url) -> Option<String> {
+    let shield = shield_for(profile)?;
+    let host = frame.host_str().filter(|_| matches!(frame.scheme(), "http" | "https") && (shield.site_for)(top).filtered)?;
+    let css = shield.matcher.hide_css(host);
+    (!css.is_empty()).then(|| crate::page_scripts::frame_hiding_script(host, &css))
+}
+
 const KINDS: [(ResourceType, &str); 20] = [
     (ResourceType::MAIN_FRAME, "main_frame"),
     (ResourceType::NAVIGATION_PRELOAD_MAIN_FRAME, "main_frame"),
@@ -246,4 +255,31 @@ wrap_request_context_handler! {
 #[cfg(target_os = "macos")]
 pub(crate) fn worker_filter(global: &mut RequestContext) -> Option<RequestContext> {
     request_context_cef_create_context_shared(Some(global), Some(&mut TarnContextFilter::new(String::new(), String::new())))
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use crate::nav_policy::{PopupRule, Site};
+
+    #[test]
+    fn every_frame_gets_its_host_hiding_unless_the_top_page_is_paused() {
+        let site_for = |url: &url::Url| Site {
+            level: shield::ShieldLevel::Standard,
+            filtered: url.host_str() != Some("paused.test"),
+            blocked: None,
+            malware: false,
+            popups: PopupRule::Default,
+        };
+        let matcher = shield::matcher::Matcher::new(&["##.ad\nnews.test##.promo\n"], &[], &[]);
+        super::set_shield(crate::request_filter::Shield { site_for: Box::new(site_for), matcher });
+        let page = |u: &str| url::Url::parse(u).unwrap();
+        let news = page("https://news.test/a");
+        let top = super::frame_hiding_of("", &news, &news).unwrap();
+        assert!(top.contains("\"news.test\"") && top.contains(".ad{") && top.contains(".promo{"), "{top}");
+        let frame = super::frame_hiding_of("", &news, &page("https://ads.test/f")).unwrap();
+        assert!(frame.contains(".ad{") && !frame.contains(".promo"), "{frame}");
+        let paused = page("https://paused.test/");
+        assert!(super::frame_hiding_of("", &paused, &paused).is_none());
+        assert!(super::frame_hiding_of("", &news, &page("about:blank")).is_none());
+    }
 }

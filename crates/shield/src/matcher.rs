@@ -24,8 +24,7 @@ pub struct Matcher {
 impl Matcher {
     pub fn new(ads: &[&str], trackers: &[&str], annoyances: &[&str]) -> Self {
         let engine = |lists: &[&str], shared: &[&str]| Some(Arc::new(Engine::new_with_filter_set(network_set(lists, shared, false))));
-        // Only Windows Chromium reads element hiding from here, so other clients skip building it.
-        let hide = |lists: &[&str]| cfg!(windows).then(|| Arc::new(HideSheets::new(lists)));
+        let hide = |lists: &[&str]| Some(Arc::new(HideSheets::new(lists)));
         Matcher {
             ads: engine(ads, trackers),
             trackers: engine(trackers, ads),
@@ -77,7 +76,6 @@ mod tests {
     const ADS: &str = "||ads.example^\n@@||ok-ad.example^\n";
     const TRACKERS: &str = "||tracker.example^$third-party\n||pixel.example^\n@@||pixel.example/allowed^\n";
 
-    #[cfg(windows)]
     #[test]
     fn hiding_follows_the_ads_and_annoyances_switches() {
         let m = Matcher::new(&["##.ad\n"], &["##.tracker\n"], &["example.com##.cookies\n"]);

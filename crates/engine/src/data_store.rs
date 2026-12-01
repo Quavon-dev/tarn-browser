@@ -8,7 +8,7 @@ use objc2::rc::Retained;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message};
 use std::ptr::NonNull;
 
-use objc2_foundation::{NSArray, NSDate, NSError, NSProcessInfo, NSSet, NSString, NSUUID};
+use objc2_foundation::{NSArray, NSDate, NSError, NSProcessInfo, NSSet, NSString, NSURL, NSUUID};
 use objc2_web_kit::{
     WKContentRuleList, WKContentRuleListStore, WKContentWorld, WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebExtensionController,
     WKWebsiteDataRecord, WKWebsiteDataStore, WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeFetchCache, WKWebsiteDataTypeMemoryCache,
@@ -582,8 +582,7 @@ fn finish_builtin_list(level: ShieldLevel, result: Result<Retained<WKContentRule
 /// Reuses the list a previous run compiled from the same rules (`rules::builtin_id`), or compiles
 /// it and removes the level's older lists.
 fn start_builtin_list(level: ShieldLevel) {
-    // SAFETY: main thread (checked); the default store exists for apps with a container or home dir.
-    let Some(store) = MainThreadMarker::new().and_then(|mtm| unsafe { WKContentRuleListStore::defaultStore(mtm) }) else {
+    let Some(store) = MainThreadMarker::new().and_then(rule_store) else {
         return finish_builtin_list(level, Err("WebKit has no content rule list store".into()));
     };
     let id = NSString::from_str(&rules::builtin_id(BUILTIN_PREFIX, level));
@@ -781,8 +780,7 @@ fn gather(count: usize, done: impl FnOnce(Result<FilterLists, String>) + 'static
     let Some(mtm) = MainThreadMarker::new() else {
         return done(Err("not on the main thread".into()));
     };
-    // SAFETY: main thread; the default store exists for apps with a container or home dir.
-    let Some(store) = (unsafe { WKContentRuleListStore::defaultStore(mtm) }) else {
+    let Some(store) = rule_store(mtm) else {
         return done(Err("no rule list store".into()));
     };
     if count == 0 {
@@ -819,10 +817,23 @@ fn gather(count: usize, done: impl FnOnce(Result<FilterLists, String>) + 'static
     }
 }
 
+/// WebKit's rule list store, or one inside `TARN_DATA_DIR`: a run on throwaway data then neither
+/// replaces the lists the installed Tarn compiled nor finds them.
+fn rule_store(mtm: MainThreadMarker) -> Option<Retained<WKContentRuleListStore>> {
+    match std::env::var_os("TARN_DATA_DIR") {
+        Some(dir) => {
+            let url = NSURL::fileURLWithPath(&NSString::from_str(&std::path::Path::new(&dir).join("ContentRuleLists").to_string_lossy()));
+            // SAFETY: main thread (marker); WebKit creates the folder when it first stores a list.
+            unsafe { WKContentRuleListStore::storeWithURL(Some(&url), mtm) }
+        }
+        // SAFETY: main thread (marker); the default store exists for apps with a container or home dir.
+        None => unsafe { WKContentRuleListStore::defaultStore(mtm) },
+    }
+}
+
 fn remove_filter_lists_except(prefix: &str, keep: Option<&str>) {
     let Some(mtm) = MainThreadMarker::new() else { return };
-    // SAFETY: main thread.
-    let Some(store) = (unsafe { WKContentRuleListStore::defaultStore(mtm) }) else { return };
+    let Some(store) = rule_store(mtm) else { return };
     let (prefix, keep) = (prefix.to_owned(), keep.map(str::to_owned));
     let remover = store.clone();
     let handler = RcBlock::new(move |ids: *mut NSArray<NSString>| {

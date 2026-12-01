@@ -201,7 +201,7 @@ pub fn youtube_rules() -> String {
     let domains = ["*youtube.com", "*youtube-nocookie.com", "*youtubekids.com"];
     let rules: Vec<Value> = YOUTUBE_SELECTORS
         .iter()
-        .map(|s| json!({ "trigger": { "url-filter": ".*", "if-domain": domains }, "action": { "type": "css-display-none", "selector": s } }))
+        .map(|s| json!({ "trigger": { "url-filter": ".*", "resource-type": [crate::lists::HIDE_ON], "if-domain": domains }, "action": { "type": "css-display-none", "selector": s } }))
         .collect();
     Value::Array(rules).to_string()
 }
@@ -227,6 +227,7 @@ mod tests {
         let rules: Vec<Value> = serde_json::from_str(&youtube_rules()).unwrap();
         assert_eq!(rules.len(), YOUTUBE_SELECTORS.len());
         assert!(rules.iter().all(|r| r["trigger"]["if-domain"][0] == "*youtube.com" && r["action"]["type"] == "css-display-none"));
+        assert!(rules.iter().all(|r| r["trigger"]["resource-type"] == json!(["document"])));
     }
 
     #[test]

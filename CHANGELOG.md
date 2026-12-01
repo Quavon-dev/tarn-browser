@@ -123,6 +123,9 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
+- On macOS pages that change many images run faster: the filter lists' element hiding is checked
+  when a page or frame loads instead of on every image and script request, and hides the same
+  elements. Speedometer rose from 34 to 39.
 - On macOS a new tab, such as a link from another app, shows its page about 50 ms sooner: WebKit
   keeps one page process started ahead, as Safari does, for about 5 to 10 MB.
 - On macOS Tarn opens its window and restores your tabs about 50 ms sooner: it looks for Safari
@@ -219,6 +222,12 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- On macOS and Windows pages loaded while Tarn starts, such as restored tabs, wait for the filter
+  lists, so they no longer load with ads and trackers unblocked; Linux already waited. A page
+  opened at start appears about 90 ms later, and after an update that has to prepare the lists
+  again, up to about 20 seconds later, once.
+- With Chromium on macOS, the filter lists now hide ad placeholders and cookie notices on pages, as
+  they do with WebKit and on Windows; before, only their requests were blocked.
 - On macOS, typing after Command-T or Command-L while a Chromium tab is in front goes into the
   command bar instead of the page, and back to the page once the command bar closes.
 - On macOS, opening a link from another app no longer stalls Tarn for up to a second while its
