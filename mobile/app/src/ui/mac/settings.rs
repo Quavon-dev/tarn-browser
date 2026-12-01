@@ -86,7 +86,7 @@ fn nav(ui: Ui, pane: Signal<Pane>) -> impl IntoElement {
             )
             .child(when(
                 move || last_group(ix) && !private(ui),
-                move || nav_row(EXTENSIONS, glyphs::SPARKLES, move || ui.screen.get() == Screen::Extensions, move || ui.show(Screen::Extensions)),
+                move || nav_row(EXTENSIONS, glyphs::BRACES, move || ui.screen.get() == Screen::Extensions, move || ui.show(Screen::Extensions)),
             ))
     });
     view()

@@ -1,6 +1,7 @@
 use std::rc::Rc;
 
 use browser_core::command::ENGINES;
+use browser_core::gesture as moves;
 use browser_core::layout::Layout;
 use browser_core::settings::{
     LIVE_TABS, LIVE_TABS_KEY, SEARCH_SHORTCUTS, SEARCH_SHORTCUTS_NOTE, SLEEP_AFTER_DEFAULT, SLEEP_AFTER_KEY, SUGGESTIONS, choice, sleep_after_options,
@@ -15,7 +16,8 @@ use shield::ShieldLevel;
 use super::controls::icon;
 use super::sheets;
 use super::{
-    Screen, Ui, caption, detail_row, framed, heading, icon_button, icons, label, pill, row, section, segmented, small, surface, switch_row, text_field,
+    Screen, Ui, caption, command_row, detail_row, framed, glyph_icon, heading, icon_button, icons, label, pill, row, section, segmented, small, surface,
+    switch_row, text_field,
 };
 use crate::shell::{FILTER_SWITCHES, LIVE_TABS_DEFAULT, SpaceItem};
 use crate::theme::{GAP, SHEET_WIDTH, Secure, TAB_MIN_WIDTH, TAB_PREVIEW_HEIGHT, TEXT_TITLE, TOUCH_TARGET, Theme};
@@ -27,10 +29,15 @@ use tarn_nsh_shared::panes::{self, Pane};
 const FIND_RADIUS: f32 = 12.;
 const TAB_ICON: f32 = 20.;
 const FIND_WIDTH: f32 = 420.;
+#[cfg(target_os = "android")]
+const DOWNLOADS_SAVED: &str = "Downloads are kept in Tarn's own storage on this device and are never opened automatically.";
+#[cfg(not(target_os = "android"))]
+const DOWNLOADS_SAVED: &str = "Downloads are saved in the Files app under Tarn › Downloads and are never opened automatically.";
 
 fn title(screen: Screen) -> &'static str {
     match screen {
-        Screen::Browse | Screen::Find | Screen::Share => "",
+        Screen::Browse | Screen::Find => "",
+        Screen::Share => "Share",
         Screen::Tabs => "Tabs",
         Screen::Menu => "Menu",
         Screen::Shield => "Shield",
@@ -78,8 +85,11 @@ pub fn panel(ui: Ui) -> impl IntoElement {
     })
 }
 
-pub(super) fn parent(screen: Screen) -> Option<Screen> {
+pub(super) fn parent(ui: Ui, screen: Screen) -> Option<Screen> {
+    let opener = ui.opener.get_untracked();
     match screen {
+        Screen::Extensions if !ui.mac.get_untracked() => matches!(opener, Screen::Settings | Screen::Menu).then_some(opener),
+        Screen::Qr if opener == Screen::Share => Some(Screen::Share),
         Screen::Move(_) => Some(Screen::Tabs),
         Screen::SpaceNew | Screen::SpaceEdit(_) => Some(Screen::Spaces),
         Screen::Licences => Some(Screen::Settings),
@@ -97,36 +107,68 @@ pub(super) fn leave(ui: Ui, to: Screen) {
     ui.show(to);
 }
 
+pub(super) fn typing_in_sheet(ui: Ui) -> bool {
+    keyboard_height().0 > 0. && !ui.editing.get() && !ui.mac.get() && !matches!(ui.screen.get(), Screen::Browse | Screen::Find | Screen::Share)
+}
+
 fn sheet(ui: Ui, screen: Screen, body: AnyElement) -> impl IntoElement {
     let name = title(screen);
     let header = view().flex_row().items_center().pt_2();
-    let header = match parent(screen) {
+    let header = match parent(ui, screen) {
         Some(up) => {
             header.pl_1().child(tarn_nsh_shared::controls::icon_button(icon(icons::BACK, Theme::text), format!("Back to {}", title(up)), move || leave(ui, up)))
         }
         None => header.pl_3(),
     };
-    surface(Theme::radius_card())
+    let header = header.child(view().flex_1().child(heading(name))).child(
+        button()
+            .accessibility_label("Done")
+            .h(px(TOUCH_TARGET))
+            .px_3()
+            .justify_center()
+            .on_press(move || leave(ui, Screen::Browse))
+            .child(text("Done").text_size(px(TEXT_TITLE)).font_weight(FontWeight::SEMIBOLD).text_color(Theme::accent_text)),
+    );
+    let pulled = animated_value(0.);
+    let height = Rc::new(std::cell::Cell::new(0.));
+    let laid = height.clone();
+    let reduced = tarn_nsh_shared::motion::reduced();
+    let top = view()
+        .child(dynamic(move || (!ui.wide()).then(|| view().items_center().pt_2().child(view().w(px(36.)).h(px(5.)).rounded_full().bg(Theme::faint)))))
+        .child(header)
+        .claim_touches(TouchClaim::on_pan(PanActivation::vertical(px(moves::SLOP), px(moves::SLOP))))
+        .pan_enabled(move || !ui.wide());
+    let top = if reduced { top } else { top.pan_values(None, Some(&pulled)) };
+    let top = top.on_pan_end(move |e: &PanEvent| {
+        let far = height.get();
+        if e.cancelled || !moves::closes(-e.translation.y.0, -e.velocity_y, far) {
+            return super::gesture::settle(pulled);
+        }
+        if reduced {
+            return leave(ui, Screen::Browse);
+        }
+        spawn(async move {
+            pulled.timing(far, tarn_nsh_shared::motion::ms(tarn_nsh_shared::motion::EXIT), Easing::EaseIn).await;
+            if ui.screen.get_untracked() == screen {
+                leave(ui, Screen::Browse);
+            }
+        });
+    });
+    let card = surface(Theme::radius_card())
         .flex_1()
         .style_when(move || ui.wide(), |s| s.self_center().w(px(SHEET_WIDTH)))
         .mx_2()
         .mt_1()
         .mb_2()
+        .style_when(move || ui.mac.get() || !ui.editing.get() || (ui.wide() && !ui.gesture.get()), |s| s.mb_keyboard_plus(px(8.)))
         .overflow_hidden()
         .bind_motion(&tarn_nsh_shared::motion::pop_in())
-        .child(dynamic(move || (!ui.wide()).then(|| view().items_center().pt_2().child(view().w(px(36.)).h(px(5.)).rounded_full().bg(Theme::faint)))))
-        .child(
-            header.child(view().flex_1().child(heading(name))).child(
-                button()
-                    .accessibility_label("Done")
-                    .h(px(TOUCH_TARGET))
-                    .px_3()
-                    .justify_center()
-                    .on_press(move || leave(ui, Screen::Browse))
-                    .child(text("Done").text_size(px(TEXT_TITLE)).font_weight(FontWeight::SEMIBOLD).text_color(Theme::accent_text)),
-            ),
-        )
-        .child(scroll().key(name).flex_1().keyboard_taps(KeyboardTaps::Handled).child(view().gap_3().px_3().pt_2().pb_6().child(body)))
+        .on_layout(move |b: &Bounds<Points>| laid.set(b.size.height.0))
+        .child(top)
+        .child(scroll().key(name).flex_1().keyboard_taps(KeyboardTaps::Handled).child(view().gap_3().px_3().pt_2().pb_6().child(body)));
+    let holder = view().flex_1();
+    let holder = if reduced { holder } else { holder.bind_translate_y(&pulled.interpolate(&[0., 4000.], &[0., 4000.])) };
+    holder.child(card)
 }
 
 fn group() -> View {
@@ -134,7 +176,7 @@ fn group() -> View {
 }
 
 fn card_width(ui: Ui) -> Points {
-    let columns = if ui.wide() { 3.0 } else { 2.0 };
+    let columns = if ui.wide() { 3.0 } else { 1.0 };
     let sheet = window().width.0.min(SHEET_WIDTH);
     px(((sheet - GAP * 4.0 - (columns - 1.0) * GAP) / columns).max(TAB_MIN_WIDTH))
 }
@@ -182,13 +224,14 @@ fn tabs(ui: Ui) -> impl IntoElement {
                 let panes = card.get_untracked();
                 let keys: Vec<TabKey> = panes.iter().map(|p| p.0).collect();
                 let count = panes.len();
-                let current = move || ui.read(|s| s.model.active.is_some_and(|a| keys.contains(&a)));
+                let current = computed(move || ui.read(|s| s.model.active.is_some_and(|a| keys.contains(&a))));
+                let current = move || current.get();
                 view()
                     .w(move || card_span(ui, count))
                     .rounded(px(Theme::radius_tile()))
-                    .bg(Theme::surface)
+                    .bg(move || if current() { Theme::selected() } else { Theme::surface() })
                     .border_2()
-                    .border_color(move || if current() { Theme::accent() } else { Theme::surface_edge() })
+                    .border_color(move || if current() { Theme::accent_text() } else { Theme::surface_edge() })
                     .shadow(Theme::elevation(2., 6.))
                     .child(view().flex_row().children(panes.into_iter().map(|(key, title, url)| tab_card(ui, key, title, url).flex_1().min_w_0())))
             },
@@ -304,7 +347,7 @@ fn tab_card(ui: Ui, key: TabKey, title: String, url: String) -> View {
                 .h(px(TAB_PREVIEW_HEIGHT))
                 .mx_2()
                 .mb_2()
-                .p_2()
+                .overflow_hidden()
                 .rounded(px(Theme::radius_row()))
                 .bg(Theme::page)
                 .active(|s| s.bg(Theme::panel_row))
@@ -316,7 +359,7 @@ fn tab_card(ui: Ui, key: TabKey, title: String, url: String) -> View {
                     });
                     ui.show(Screen::Browse);
                 })
-                .child(caption(browser_core::command::display_host(&url)).number_of_lines(1)),
+                .child(super::gesture::top_of_face(ui, key)),
         )
 }
 
@@ -331,11 +374,11 @@ fn menu(ui: Ui) -> impl IntoElement {
         .child(when(move || ui.gesture.get(), move || super::gesture::menu_actions(ui)))
         .child(framed(
             group()
-                .child(row(icons::PLUS, "New Tab", move || super::bars::open_new_tab(ui)))
-                .child(row(icons::FOLDER_OPEN, "Open File…", move || open_file(ui)))
+                .child(command_row("New Tab", glyphs::PLUS, move || super::bars::open_new_tab(ui)))
+                .child(command_row("Open File…", glyphs::FOLDER_OPEN, move || open_file(ui)))
                 .child(
                     when(private, move || {
-                        row(icons::HAND, "Close Private Space", move || {
+                        command_row("Close Private Space", glyphs::HAND, move || {
                             ui.act(|s| {
                                 s.close_private();
                                 Vec::new()
@@ -344,7 +387,7 @@ fn menu(ui: Ui) -> impl IntoElement {
                         })
                     })
                     .otherwise(move || {
-                        row(icons::HAND, "Private Space", move || {
+                        command_row("Private Space", glyphs::HAND, move || {
                             ui.act(|s| {
                                 s.enter_private();
                                 Vec::new()
@@ -356,7 +399,7 @@ fn menu(ui: Ui) -> impl IntoElement {
                 .child(when(
                     move || !ui.read(|s| s.in_burner() || <crate::data::Data as crate::data::Platform>::private_process()),
                     move || {
-                        row(icons::FLAME, "New Burner Tab", move || {
+                        command_row("New Burner Tab", glyphs::FLAME, move || {
                             ui.act(|s| {
                                 s.open_burner();
                                 Vec::new()
@@ -367,12 +410,12 @@ fn menu(ui: Ui) -> impl IntoElement {
                 ))
                 .child(when(
                     move || ui.read(|s| s.model.assistant_offered(&s.core, Some(&s.active_url()).filter(|u| !u.is_empty()).map(String::as_str))),
-                    move || row(icons::SPARKLES, "Ask Assistant", move || super::assistant::open(ui, false)),
+                    move || command_row("Ask Assistant", glyphs::SPARKLES, move || super::assistant::open(ui, false)),
                 ))
                 .child(when(
                     move || ui.read(|s| !s.model.closed_tabs.is_empty()),
                     move || {
-                        row(icons::UNDO, "Reopen Closed Tab", move || {
+                        command_row("Reopen Closed Tab", glyphs::UNDO_2, move || {
                             ui.act(|s| {
                                 if !s.reopen_closed() {
                                     s.notice = Some("No closed tab to reopen.".into());
@@ -386,32 +429,32 @@ fn menu(ui: Ui) -> impl IntoElement {
         ))
         .child(framed(
             group()
-                .child(dynamic(move || tab.get().then(|| row(icons::SEARCH, "Find in Page", move || ui.show(Screen::Find)))))
-                .child(row(icons::APP_WINDOW, "Find in Tabs", move || ui.show(Screen::FindTabs)))
-                .child(when(move || ui.read(|s| s.offers_reader()), move || row(icons::BOOK_OPEN, "Reader", move || ui.act(|s| s.open_reader()))))
+                .child(dynamic(move || tab.get().then(|| command_row("Find in Page", glyphs::SEARCH, move || ui.show(Screen::Find)))))
+                .child(command_row("Find in Tabs", glyphs::SEARCH, move || ui.show(Screen::FindTabs)))
+                .child(when(move || ui.read(|s| s.offers_reader()), move || command_row("Reader", glyphs::BOOK_OPEN, move || ui.act(|s| s.open_reader()))))
                 .child(when(
                     move || tab.get(),
                     move || {
                         view()
                             .flex_row()
                             .items_center()
-                            .gap_2()
+                            .gap_3()
                             .px_3()
-                            .min_h(px(TOUCH_TARGET))
-                            .py_1()
+                            .h(px(TOUCH_TARGET))
                             .border_b_1()
                             .border_color(Theme::separator)
+                            .child(glyph_icon(glyphs::ZOOM_IN))
                             .child(label("Zoom").flex_1())
                             .child(pill("−", move || zoom(-0.1)).accessibility_label("Zoom Out"))
                             .child(dynamic(move || Some(pill(format!("{}%", level.get()), move || zoom(0.0)).accessibility_label("Actual Size"))))
                             .child(pill("+", move || zoom(0.1)).accessibility_label("Zoom In"))
                     },
                 ))
-                .child(row(icons::SHIELD, "Shield and Settings for This Site", move || ui.show(Screen::Shield)))
+                .child(command_row("Shield and Settings for This Site", glyphs::SHIELD, move || ui.show(Screen::Shield)))
                 .child(when(
                     move || ui.read(|s| s.zappable()),
                     move || {
-                        row(icons::CLOSE, "Zap Element", move || {
+                        command_row("Zap Element", glyphs::ZAP, move || {
                             ui.show(Screen::Browse);
                             ui.act(|s| s.pick());
                         })
@@ -421,27 +464,27 @@ fn menu(ui: Ui) -> impl IntoElement {
                     move || ui.read(|s| s.offers_capture()),
                     move || {
                         group()
-                            .child(row(icons::CAMERA, "Take Screenshot", move || {
+                            .child(command_row("Take Screenshot", glyphs::CAMERA, move || {
                                 ui.show(Screen::Browse);
                                 ui.act(|s| s.take_screenshot());
                             }))
-                            .child(row(icons::CAMERA, "Capture Area", move || super::capture::capture_area(ui)))
-                            .child(row(icons::CAMERA, "Capture Element", move || super::capture::capture_element(ui)))
-                            .child(row(icons::CAMERA, "Capture Full Page", move || {
+                            .child(command_row("Capture Area", glyphs::CAMERA, move || super::capture::capture_area(ui)))
+                            .child(command_row("Capture Element", glyphs::CAMERA, move || super::capture::capture_element(ui)))
+                            .child(command_row("Capture Full Page", glyphs::CAMERA, move || {
                                 ui.show(Screen::Browse);
                                 ui.act(|s| s.capture_full_page());
                             }))
-                            .child(row(icons::PENCIL, "Insert Snippet\u{2026}", move || sheets::open_insert_snippet(ui)))
+                            .child(command_row("Insert Snippet\u{2026}", glyphs::FILE_TEXT, move || sheets::open_insert_snippet(ui)))
                     },
                 )),
         ))
         .child(framed(
             group()
-                .child(row(icons::HISTORY, "History", move || ui.show(Screen::History)))
-                .child(row(icons::DOWNLOADS, "Downloads", move || ui.show(Screen::Downloads)))
-                .child(row(icons::PERSON, "Spaces and Profiles", move || ui.show(Screen::Spaces)))
-                .child(row(icons::GEAR, "Settings", move || ui.show(Screen::Settings)))
-                .child(when(move || !private(), move || row(icons::APP_WINDOW, "Extensions", move || ui.show(Screen::Extensions)))),
+                .child(command_row("History", glyphs::HISTORY, move || ui.show(Screen::History)))
+                .child(command_row("Downloads", glyphs::CIRCLE_ARROW_DOWN, move || ui.show(Screen::Downloads)))
+                .child(command_row("Spaces and Profiles", glyphs::PERSON, move || ui.show(Screen::Spaces)))
+                .child(command_row("Settings", glyphs::GEAR, move || ui.show(Screen::Settings)))
+                .child(when(move || !private(), move || command_row("Extensions", glyphs::BRACES, move || ui.show(Screen::Extensions)))),
         ))
         .child(super::extensions::actions(ui))
         .child(framed(
@@ -449,13 +492,13 @@ fn menu(ui: Ui) -> impl IntoElement {
                 .child(dynamic(move || {
                     shareable.get().then(|| {
                         view()
-                            .child(row(icons::SHARE, "Share…", move || ui.show(Screen::Share)))
-                            .child(row(icons::SMARTPHONE, "Show QR Code", move || ui.show(Screen::Qr)))
-                            .child(row(icons::CHECK, "Copy Clean Link", move || {
+                            .child(command_row("Share…", glyphs::SHARE, move || ui.show(Screen::Share)))
+                            .child(command_row("Show QR Code", glyphs::QR_CODE, move || ui.show(Screen::Qr)))
+                            .child(command_row("Copy Clean Link", glyphs::LINK, move || {
                                 ui.copy_link(None, true);
                                 ui.show(Screen::Browse);
                             }))
-                            .child(row(icons::BOOKMARK, "Save to Reading List", move || {
+                            .child(command_row("Save to Reading List", glyphs::BOOKMARK, move || {
                                 ui.act(|s| {
                                     s.save_for_later(browser_core::now());
                                     Vec::new()
@@ -464,7 +507,7 @@ fn menu(ui: Ui) -> impl IntoElement {
                             }))
                     })
                 }))
-                .child(row(icons::BOOK_OPEN, "Reading List", move || ui.show(Screen::ReadingList))),
+                .child(command_row("Reading List", glyphs::BOOKMARK, move || ui.show(Screen::ReadingList))),
         ))
 }
 
@@ -534,8 +577,10 @@ fn site_shield(ui: Ui) -> impl IntoElement {
             })
         }))
         .child(super::cert::trusted(ui))
-        .child(caption(move || format!("Profile default: {}", ui.read_data(|s| s.default_level().as_str()))))
-        .child(caption("Standard blocks trackers and private-network requests. Strict adds HTTPS-only. Lockdown also turns JavaScript off and keeps website data in memory."))
+        .child(caption(move || format!("Profile default: {}", super::bars::level_name(Some(ui.read_data(|s| s.default_level()))))))
+        .child(caption(
+            "Standard removes tracking parameters from addresses you open and blocks requests to your private network. Strict adds HTTPS-only. Lockdown also turns JavaScript off and keeps website data in memory.",
+        ))
         .child(sheets::site(ui))
 }
 
@@ -721,32 +766,27 @@ pub(super) fn settings(ui: Ui) -> impl IntoElement {
             view()
                 .gap_2()
                 .child(section("Extensions"))
-                .child(framed(group().child(row(icons::APP_WINDOW, "Extensions", move || ui.show(Screen::Extensions)))))
+                .child(framed(group().child(command_row("Extensions", glyphs::BRACES, move || ui.show(Screen::Extensions)))))
                 .into_element()
         }),
     ));
     parts.push((Box::new(|q: &str| panes::matches(Pane::Privacy, q)), Box::new(move || your_data(ui).into_element())));
-    let (matchers, builders): (Vec<_>, Vec<_>) = parts.into_iter().unzip();
-    let shown: Vec<Signal<bool>> = matchers.iter().map(|_| signal(true)).collect();
-    let marks = shown.clone();
-    let search = move |q: &str| {
-        for (matches, on) in matchers.iter().zip(&marks) {
-            if on.get_untracked() != matches(q) {
-                on.set(matches(q));
-            }
-        }
-    };
-    let blocks: Vec<AnyElement> = builders
+    let query = ui.settings_query;
+    let (shown, blocks): (Vec<Memo<bool>>, Vec<AnyElement>) = parts
         .into_iter()
-        .zip(&shown)
-        .map(|(build, on)| {
-            let on = *on;
-            dynamic(move || on.get().then(&build)).into_element()
+        .map(|(matches, build)| {
+            let on = computed(move || query.with(|q| matches(q)));
+            (on, dynamic(move || on.get().then(&build)).into_element())
         })
-        .collect();
+        .unzip();
     view()
         .gap_2()
-        .child(text_field("Search settings", "Search settings").on_change(search).auto_capitalize(AutoCapitalize::None))
+        .child(
+            text_field("Search settings", "Search settings")
+                .value(move || query.get())
+                .on_change(move |q: &str| query.set(q.to_owned()))
+                .auto_capitalize(AutoCapitalize::None),
+        )
         .child(dynamic(move || shown.iter().all(|on| !on.get()).then(|| empty_state("No settings match."))))
         .child(blocks)
 }
@@ -940,7 +980,7 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                 ),
             ))
             .child(
-                caption("No filter lists are installed yet. Cookie banners uses EasyList Cookie and uBlock Cookie Notices once installed.")
+                caption("No filter lists are installed on this device yet; these switches apply once they are. Cookie banners then uses EasyList Cookie and uBlock Cookie Notices.")
                     .number_of_lines(0)
                     .px_1(),
             ),
@@ -1099,14 +1139,17 @@ fn history(ui: Ui) -> impl IntoElement {
                     view()
                         .flex_row()
                         .items_center()
+                        .border_b_1()
+                        .border_color(Theme::separator)
                         .child(
                             detail_row(Some(icons::GLOBE), name, Some(caption(format!("{when} · {host}")).number_of_lines(1).into_element()), move || {
                                 ui.show(Screen::Browse);
                                 ui.act(|s| s.navigate(&open));
                             })
+                            .border_b(px(0.))
                             .flex_1(),
                         )
-                        .child(icon_button(icons::TRASH, "Remove from History", remove(url)))
+                        .child(tarn_nsh_shared::controls::icon_button(glyph_icon(glyphs::TRASH), "Remove from History", remove(url)))
                 }))))
             })))
         }))
@@ -1146,14 +1189,15 @@ fn clear_history(ui: Ui, then: impl FnOnce() + 'static) {
 }
 
 fn downloads(ui: Ui) -> impl IntoElement {
-    let rows = move || ui.read(|s| s.downloads());
+    let rows = computed(move || ui.read(|s| s.downloads()));
+    let idle = computed(move || ui.read(|s| s.transfers.is_empty()));
     view()
         .gap_2()
-        .child(caption("Downloads are saved in the Files app under Tarn › Downloads and are never opened automatically.").px_1())
-        .child(sheets::transfers(ui))
-        .child(dynamic(move || rows().is_empty().then(|| empty_state("No downloads yet"))))
+        .child(caption(DOWNLOADS_SAVED).px_1())
+        .child(view().style_when(move || idle.get(), |s| s.hidden()).child(sheets::transfers(ui)))
+        .child(dynamic(move || (rows.with(Vec::is_empty) && idle.get()).then(|| empty_state("No downloads yet"))))
         .child(dynamic(move || {
-            (!rows().is_empty()).then(|| {
+            (!rows.with(Vec::is_empty)).then(|| {
                 view().flex_row().items_center().px_1().child(section("Finished").flex_1()).child(
                     button()
                         .accessibility_label("Clear Downloads List")
@@ -1170,34 +1214,37 @@ fn downloads(ui: Ui) -> impl IntoElement {
                 )
             })
         }))
-        .child(framed(group().child(each(
-            rows,
-            |d: &store::Download| d.id,
-            move |d, _| {
-                let d = d.get_untracked();
-                let (status, failed) = match d.state.as_str() {
-                    "finished" => ("Saved", false),
-                    "cancelled" => ("Cancelled", false),
-                    _ => ("Failed", true),
-                };
-                view()
-                    .flex_row()
-                    .items_center()
-                    .gap_3()
-                    .min_h(px(TOUCH_TARGET))
-                    .px_3()
-                    .py_1()
-                    .border_b_1()
-                    .border_color(Theme::separator)
-                    .child(sheets::file_tile(&d.url, false))
-                    .child(
-                        view()
-                            .flex_1()
-                            .child(label(d.url.clone()).number_of_lines(1))
-                            .child(caption(status).text_color(move || if failed { Theme::danger() } else { Theme::muted() })),
-                    )
-            },
-        ))))
+        .child(
+            framed(group().child(each(
+                move || rows.get(),
+                |d: &store::Download| d.id,
+                move |d, _| {
+                    let d = d.get_untracked();
+                    let (status, failed) = match d.state.as_str() {
+                        "finished" => ("Saved", false),
+                        "cancelled" => ("Cancelled", false),
+                        _ => ("Failed", true),
+                    };
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap_3()
+                        .min_h(px(TOUCH_TARGET))
+                        .px_3()
+                        .py_1()
+                        .border_b_1()
+                        .border_color(Theme::separator)
+                        .child(sheets::file_tile(&d.url, false))
+                        .child(
+                            view()
+                                .flex_1()
+                                .child(label(d.url.clone()).number_of_lines(1))
+                                .child(caption(status).text_color(move || if failed { Theme::danger() } else { Theme::muted() })),
+                        )
+                },
+            )))
+            .style_when(move || rows.with(Vec::is_empty), |s| s.hidden()),
+        )
 }
 
 fn spaces(ui: Ui) -> impl IntoElement {

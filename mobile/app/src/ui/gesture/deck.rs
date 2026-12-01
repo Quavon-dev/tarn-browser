@@ -223,6 +223,18 @@ fn face(ui: Ui, key: TabKey) -> impl IntoElement {
     })
 }
 
+pub(in crate::ui) fn top_of_face(ui: Ui, key: TabKey) -> impl IntoElement {
+    let still = computed(move || super::still(ui, key));
+    dynamic(move || match still.get() {
+        Some(still) => {
+            let (width, height) =
+                super::super::capture::active_page(ui).map_or_else(|| (window().width.0, window().height.0), |(_, (w, h))| (w as f32, h as f32));
+            image(SharedString::from(still)).w_full().aspect_ratio(width / height).into_element()
+        }
+        None => placeholder(ui, key),
+    })
+}
+
 fn placeholder(ui: Ui, key: TabKey) -> AnyElement {
     let (url, icon) = ui.read(|s| {
         let url = s.tab_url(key);

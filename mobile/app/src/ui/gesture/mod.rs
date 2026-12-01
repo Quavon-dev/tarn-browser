@@ -17,7 +17,7 @@ use crate::shell::Effect;
 use crate::theme::{MARK_SIZE, Paint, TOUCH_TARGET, Theme, themed};
 
 pub(super) use bar::bottom;
-pub(super) use deck::deck;
+pub(super) use deck::{deck, top_of_face};
 
 const MARK: f32 = MARK_SIZE * 1.3;
 const BREATH: Duration = Duration::from_millis(3200);
@@ -38,7 +38,7 @@ pub(super) fn page_shown(ui: Ui) -> bool {
     ui.read(|s| !s.active_url().is_empty())
 }
 
-fn overview(ui: Ui) -> bool {
+pub(super) fn overview(ui: Ui) -> bool {
     ui.gesture.get() && ui.screen.get() == Screen::Tabs
 }
 
@@ -87,16 +87,28 @@ pub(super) fn start(ui: Ui) -> impl IntoElement {
             float.stop();
         }
     });
-    button()
-        .accessibility_label("Search or enter an address")
+    view()
         .flex_1()
-        .items_center()
-        .justify_center()
-        .on_press(move || {
+        .relative()
+        .child(button().accessibility_label("Search or enter an address").absolute().inset(px(0.)).on_press(move || {
             light();
             ui.edit_address();
-        })
-        .child(view().bind_motion(&arrive()).child(view().bind_motion(&float).child(image(icons::MARK).w(px(MARK)).h(px(MARK)))))
+        }))
+        .child(
+            view()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .gap_4()
+                .pointer_events(PointerEvents::BoxNone)
+                .child(
+                    view()
+                        .pointer_events(PointerEvents::None)
+                        .bind_motion(&arrive())
+                        .child(view().bind_motion(&float).child(image(icons::MARK).w(px(MARK)).h(px(MARK)))),
+                )
+                .child(themed(move || bars::private_badge(ui))),
+        )
 }
 
 pub(super) fn held(name: impl IntoReactive<SharedString>) -> View {

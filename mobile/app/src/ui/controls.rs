@@ -63,6 +63,29 @@ pub fn heading(text_: &'static str) -> impl IntoElement {
 }
 
 pub fn row(asset: ImageAsset, text_: impl Into<String>, press: impl Fn() + 'static) -> nsh_base::ButtonElement {
+    row_with(icon(asset, Theme::muted), text_, press)
+}
+
+pub fn glyph_row(glyph: &'static str, text_: impl Into<String>, press: impl Fn() + 'static) -> nsh_base::ButtonElement {
+    row_with(glyph_icon(glyph), text_, press)
+}
+
+pub fn command_row(text_: &'static str, fallback: &'static str, press: impl Fn() + 'static) -> nsh_base::ButtonElement {
+    row_with(glyph_icon(command_glyph(text_, fallback)), text_, press)
+}
+
+pub fn command_glyph(label: &str, fallback: &'static str) -> &'static str {
+    match browser_core::command::glyph(label) {
+        "command" => fallback,
+        name => tarn_nsh_shared::icons::glyph(name),
+    }
+}
+
+pub fn glyph_icon(glyph: &'static str) -> View {
+    view().text_color(Theme::muted).child(tarn_nsh_shared::icons::icon(glyph, ICON))
+}
+
+fn row_with(icon: impl IntoElement, text_: impl Into<String>, press: impl Fn() + 'static) -> nsh_base::ButtonElement {
     let text_ = text_.into();
     button()
         .accessibility_label(SharedString::from(text_.clone()))
@@ -75,7 +98,7 @@ pub fn row(asset: ImageAsset, text_: impl Into<String>, press: impl Fn() + 'stat
         .border_color(Theme::separator)
         .active(|s| s.bg(Theme::pressed))
         .on_press(press)
-        .child(icon(asset, Theme::muted))
+        .child(icon)
         .child(label(text_).flex_1())
 }
 

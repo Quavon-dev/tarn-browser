@@ -95,6 +95,14 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- On iPhone and Android phones: Reload and Stop are back in the bottom bar; sheets close with a
+  swipe down on their handle; the keyboard no longer covers a sheet's fields; the Tabs list shows
+  one readable column with each tab's site and host; a private space or burner tab says so in the
+  address bar and on the start page; Settings search keeps its results after a change; Extensions
+  and QR Code have a way back to where they were opened; Menu rows all have a fitting icon and one
+  height; the address bar's text is centred; the Shield sheet no longer says Standard blocks
+  trackers on mobile, where no filter lists are installed yet; and Android's Downloads describes
+  where files are kept.
 - Tarn no longer quits on start on macOS and Windows when a sidebar tab group was left closed.
 - On macOS the toolbar's buttons line up with the window's traffic lights, and in full screen the toolbar and sidebar no longer keep an empty gap where the hidden traffic lights would be.
 - The space card's colour picker shows which colour is chosen again; "no colour" no longer turns into a dark disc that hides its check.

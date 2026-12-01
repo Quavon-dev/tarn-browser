@@ -30,8 +30,8 @@ use crate::data::{Data, Platform};
 use crate::shell::{Effect, Shell, ViewProps};
 use crate::theme::{MARK_SIZE, Paint, Secure, Theme, WIDE_LAYOUT, themed};
 pub use controls::{
-    accent_pill, address_caption, caption, detail_row, framed, heading, icon_button, icons, label, pill, row, section, segmented, small, surface, switch_row,
-    text_field,
+    accent_pill, address_caption, caption, command_glyph, command_row, detail_row, framed, glyph_icon, glyph_row, heading, icon_button, icons, label, pill,
+    row, section, segmented, small, surface, switch_row, text_field,
 };
 
 pub type AppShell = Shell<Data>;
@@ -109,6 +109,8 @@ pub struct Ui {
     pub chat: tarn_nsh_shared::assistant::Chat,
     /// The pane the Mac layout's Settings window shows.
     pub settings_pane: Signal<tarn_nsh_shared::panes::Pane>,
+    pub opener: Signal<Screen>,
+    pub settings_query: Signal<String>,
     pub root: Owner,
 }
 
@@ -204,7 +206,14 @@ impl Ui {
         self.editing.set(false);
         self.new_tab.set(false);
         let current = self.screen.get_untracked();
-        let within = |up: Screen, down: Screen| up == Screen::Tabs && panels::parent(down) == Some(Screen::Tabs);
+        if matches!(screen, Screen::Extensions | Screen::Qr) && current != screen {
+            self.opener.set(current);
+        }
+        let in_settings = std::iter::successors(Some(screen), |&s| panels::parent(self, s)).any(|s| s == Screen::Settings);
+        if !in_settings && self.settings_query.with_untracked(|q| !q.is_empty()) {
+            self.settings_query.set(String::new());
+        }
+        let within = |up: Screen, down: Screen| up == Screen::Tabs && panels::parent(self, down) == Some(Screen::Tabs);
         if !within(current, screen) && !within(screen, current) {
             self.listing.set(false);
         }
@@ -590,6 +599,7 @@ fn start(ui: Ui) -> impl IntoElement {
                 .gap_3()
                 .child(fog)
                 .child(image(icons::MARK).w(px(MARK_SIZE)).h(px(MARK_SIZE)))
+                .child(themed(move || bars::private_badge(ui)))
                 .child(themed(move || search_card(ui)))
         },
     )
@@ -638,7 +648,7 @@ fn back(ui: Ui) -> bool {
             true
         }
         screen => {
-            panels::leave(ui, panels::parent(screen).unwrap_or(Screen::Browse));
+            panels::leave(ui, panels::parent(ui, screen).unwrap_or(Screen::Browse));
             true
         }
     }
@@ -673,6 +683,8 @@ pub fn App() -> impl IntoElement {
         switcher: signal(None),
         chat: tarn_nsh_shared::assistant::Chat::new(),
         settings_pane: signal(tarn_nsh_shared::panes::Pane::Profile),
+        opener: signal(Screen::Browse),
+        settings_query: signal(String::new()),
     };
     let extensions_open = std::cell::Cell::new(false);
     effect(move || {
@@ -816,7 +828,7 @@ pub fn App() -> impl IntoElement {
                 .child(
                     view()
                         .z_index(1)
-                        .style_when(move || ui.browsing(), |s| s.absolute().top(px(0.)).left(px(0.)).right(px(0.)))
+                        .style_when(move || ui.browsing() || gesture::overview(ui), |s| s.absolute().top(px(0.)).left(px(0.)).right(px(0.)))
                         .child(notice(ui))
                         .child(sheets::picking_banner(ui))
                         .child(bars::page_error(ui))
@@ -833,7 +845,11 @@ pub fn App() -> impl IntoElement {
                 .child(bars::suggestions(ui))
                 .child(prompt::prompt_panel(ui))
                 .child(panels::panel(ui)),
-            move || when(move || ui.gesture.get(), move || gesture::bottom(ui)).otherwise(move || bars::bottom_bar(ui)),
+            move || {
+                view()
+                    .style_when(move || panels::typing_in_sheet(ui), |s| s.hidden())
+                    .child(when(move || ui.gesture.get(), move || gesture::bottom(ui)).otherwise(move || bars::bottom_bar(ui)))
+            },
         ))
         .child(share::share_sheet(ui))
         .child(extensions::backgrounds(ui))

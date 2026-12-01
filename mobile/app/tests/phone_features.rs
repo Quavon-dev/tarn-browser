@@ -76,6 +76,19 @@ fn phone_snippets_assistant_tabs_capture_and_density() {
     app.wait_for("label:Compact density: Off").unwrap();
     app.press("label:Done").unwrap();
 
+    settings(&mut app, "licence");
+    app.wait_for("label:Open-source licences").unwrap();
+    app.press("label:Open-source licences").unwrap();
+    app.wait_for("label:Back to Settings").unwrap();
+    app.press("label:Done").unwrap();
+    app.wait_for_gone("label:Back to Settings", WAIT).unwrap();
+    app.press("label:Menu").unwrap();
+    app.wait_for("label:Settings").unwrap();
+    app.press("label:Settings").unwrap();
+    app.wait_for("label:Search settings").unwrap();
+    assert_eq!(app.screen().input_text("label:Search settings").unwrap(), Some(""), "closing a sheet opened from Settings clears its search");
+    app.press("label:Done").unwrap();
+
     open(&mut app, "example.com");
     open(&mut app, "example.org");
     app.press("label:Tabs 3").unwrap();

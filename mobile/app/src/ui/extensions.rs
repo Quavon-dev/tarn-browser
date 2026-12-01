@@ -15,7 +15,7 @@ use tarn_nsh_shared::controls::{secure_button, secure_surface};
 use tarn_nsh_shared::extensions::{Host, extensions};
 use tarn_nsh_shared::theme::Secure;
 
-use super::{SHELL, Screen, Ui, icons, label, row};
+use super::{SHELL, Screen, Ui, glyph_row, label};
 use crate::extensions::{MESSAGE, POST, PageView, TICK};
 use crate::platform::ext;
 use crate::theme::{TEXT_TITLE, TOUCH_TARGET, Theme};
@@ -216,7 +216,7 @@ pub(super) fn actions(ui: Ui) -> impl IntoElement {
             let rows = items.into_iter().map(|item| {
                 let id = item.install_id.clone();
                 let badge = item.state.badge_text.clone();
-                row(icons::APP_WINDOW, item.state.title.clone(), move || {
+                glyph_row(tarn_nsh_shared::icons::BRACES, item.state.title.clone(), move || {
                     ui.act(|s| s.click_action(&id, Instant::now()));
                     let opened = ui.read(|s| s.popup().is_some());
                     ui.show(if opened { Screen::ExtensionPopup } else { Screen::Browse });

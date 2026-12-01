@@ -284,7 +284,7 @@ fn plus_pill(ui: Ui) -> impl IntoElement {
         .rounded_full()
         .bg(Theme::control())
         .border_1()
-        .border_color(Theme::hairline())
+        .border_color(move || if bars::mode_name(ui).is_some() { Secure::warning() } else { Theme::hairline() })
         .smooth_press()
         .bind_motion(&m::pop_in())
         .on_press(move || new_tab(ui))
@@ -319,6 +319,7 @@ fn page_pill(ui: Ui) -> impl IntoElement {
     let loading = move || ui.read(|s| s.active_page().is_some_and(|p| p.loading));
     let address = held(move || SharedString::from(format!("Address: {}", host())))
         .flex_1()
+        .min_w_0()
         .h_full()
         .justify_center()
         .rounded_full()
@@ -332,12 +333,16 @@ fn page_pill(ui: Ui) -> impl IntoElement {
             ui.copy_link(None, true);
         })
         .child(
-            text(host)
-                .text_center()
-                .number_of_lines(1)
-                .text_size(px(TEXT_TITLE))
-                .text_color(move || if excepted() { Secure::warning() } else { Secure::text() })
-                .opacity(move || if loading() { 0.6_f32 } else { 1. }),
+            view().flex_row().items_center().justify_center().gap_1().min_w_0().child(bars::private_label(ui)).child(
+                text(host)
+                    .min_w_0()
+                    .flex_shrink(1.)
+                    .text_center()
+                    .number_of_lines(1)
+                    .text_size(px(TEXT_TITLE))
+                    .text_color(move || if excepted() { Secure::warning() } else { Secure::text() })
+                    .opacity(move || if loading() { 0.6_f32 } else { 1. }),
+            ),
         );
     view()
         .flex_row()
@@ -349,7 +354,7 @@ fn page_pill(ui: Ui) -> impl IntoElement {
         .rounded_full()
         .bg(Secure::chip())
         .border_1()
-        .border_color(Secure::hairline())
+        .border_color(move || if bars::mode_name(ui).is_some() { Secure::warning() } else { Secure::hairline() })
         .font_family(crate::theme::SYSTEM_FONT)
         .bind_motion(&m::pop_in())
         .child(
