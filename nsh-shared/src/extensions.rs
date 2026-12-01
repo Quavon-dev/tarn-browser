@@ -11,7 +11,7 @@ use nsh_core::prelude::*;
 use shield::catalog::Index;
 use store::{Id, InstalledExtension, Store};
 
-use crate::controls::{accent_pill, confirm, group, label, pill, secure_button, switch_row};
+use crate::controls::{accent_pill, confirm, group, label, pill, secure_button, switch_row, target_size};
 use crate::theme::{Secure, TEXT_SMALL, Theme};
 
 /// What a client gives the Extensions pane.
@@ -271,7 +271,7 @@ fn note(content: impl Into<SharedString>, error: bool) -> Text {
 }
 
 fn section(name: &str) -> Text {
-    label(name.to_owned()).font_weight(FontWeight::SEMIBOLD).pt_5().pb_2().px_1()
+    label(name.to_owned()).font_weight(FontWeight::SEMIBOLD).pt_5().pb_2()
 }
 
 fn row() -> View {
@@ -374,8 +374,8 @@ fn github_row<H: Host>(pane: Pane<H>) -> View {
         .label("GitHub repository")
         .min_w(px(180.))
         .flex_1()
+        .h(px(target_size()))
         .px(px(8.))
-        .py(px(4.))
         .rounded(px(Theme::radius_row()))
         .bg(Theme::raised())
         .border_1()
@@ -433,14 +433,13 @@ fn body<H: Host>(pane: Pane<H>) -> View {
     let host = pane.host;
     let mut page = view().flex_col();
     if host.profile().is_none() {
-        return page
-            .child(view().px_1().pt_2().child(small("Extensions never run in a private space or a burner tab. Switch to a profile's space to manage them.")));
+        return page.child(view().pt_2().child(small("Extensions never run in a private space or a burner tab. Switch to a profile's space to manage them.")));
     }
     if let Some(notice) = host.notice() {
-        page = page.child(view().px_1().pt_2().child(note(notice, true)));
+        page = page.child(view().pt_2().child(note(notice, true)));
     }
     if let Some((error, message)) = pane.get(|s| s.message.clone()) {
-        page = page.child(view().px_1().pt_2().child(note(message, error)));
+        page = page.child(view().pt_2().child(note(message, error)));
     }
     if let Some(card) = store_offer(pane) {
         page = page.child(card);
@@ -451,9 +450,7 @@ fn body<H: Host>(pane: Pane<H>) -> View {
     let rows = pane.rows();
     page = page.child(section("Installed"));
     page = if rows.is_empty() {
-        page.child(
-            view().px_1().child(small("No extensions yet. An extension runs only on the sites you allow, never in private spaces, burner tabs or Lockdown.")),
-        )
+        page.child(small("No extensions yet. An extension runs only on the sites you allow, never in private spaces, burner tabs or Lockdown."))
     } else {
         page.children(rows.iter().cloned().map(|r| view().pb_2().child(installed(pane, r)).into_element()))
     };
@@ -466,7 +463,7 @@ fn body<H: Host>(pane: Pane<H>) -> View {
             pane.report(saved, "");
         },
     ))))
-    .child(view().px_1().pt_1().child(small("Unverified extensions always ask on each site.")))
+    .child(view().pt_1().child(small("Unverified extensions always ask on each site.")))
     .child(section("Add Extensions"))
     .children(choice(pane))
     .child(

@@ -73,10 +73,7 @@ impl Browser {
 
     /// Goes back to the space the burner was opened from, which burns it.
     pub(crate) fn leave_burner(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let back = self.burner_return.take();
-        let burner = self.model.burner;
-        let ix = self.model.spaces.iter().position(|s| Some((s.private, s.space.id)) == back && Some(s.space.id) != burner);
-        let ix = ix.or_else(|| self.model.spaces.iter().position(|s| !s.private)).unwrap_or(0);
+        let ix = self.model.way_back(self.burner_return.take());
         self.switch_space(ix, window, cx);
     }
 

@@ -472,6 +472,17 @@ fn a_burner_tab_has_its_own_store_keeps_no_records_and_is_released_when_burned()
 }
 
 #[test]
+fn closing_the_private_space_returns_to_the_space_it_was_entered_from() {
+    let (_dir, mut shell) = open();
+    add_space(&mut shell, "Work");
+    let work = shell.model.current_space().unwrap().space.id;
+    shell.enter_private();
+    assert!(shell.model.private());
+    shell.close_private();
+    assert_eq!(shell.model.current_space().map(|s| (s.private, s.space.id)), Some((false, work)));
+}
+
+#[test]
 fn a_burner_keeps_one_tab_and_leaves_nothing_to_reopen() {
     let (_dir, mut shell) = open();
     shell.open_burner();

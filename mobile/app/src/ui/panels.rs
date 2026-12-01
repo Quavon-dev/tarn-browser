@@ -216,7 +216,7 @@ fn tabs(ui: Ui) -> impl IntoElement {
     };
     view()
         .gap_3()
-        .child(caption(move || ui.read(|s| s.model.current_space().map(|c| c.space.name.clone()).unwrap_or_default())).text_color(Theme::space_label).px_1())
+        .child(caption(move || ui.read(|s| s.model.current_space().map(|c| c.space.name.clone()).unwrap_or_default())).text_color(Theme::space_label))
         .child(view().flex_row().flex_wrap().gap_3().child(each(
             cards,
             |c: &Vec<(TabKey, String, String)>| c.iter().map(|p| p.0).collect::<Vec<_>>(),
@@ -890,10 +890,10 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
             .child(section_with("Memory", "Sleeping tabs reload when you return; pinned tabs, tiles and tabs playing media stay awake."))
             .child(section("Tabs kept awake"))
             .child(tab_choices(ui, LIVE_TABS_KEY, LIVE_TABS.to_vec(), LIVE_TABS_DEFAULT))
-            .child(caption("Fewer saves memory.").px_1())
+            .child(caption("Fewer saves memory."))
             .child(section("Sleep background tabs after"))
             .child(tab_choices(ui, SLEEP_AFTER_KEY, sleep_after_options(), SLEEP_AFTER_DEFAULT))
-            .child(caption("Sooner when memory is short or the device saves power.").number_of_lines(0).px_1()),
+            .child(caption("Sooner when memory is short or the device saves power.").number_of_lines(0)),
         Pane::Search => body
             .child(section("Search engine"))
             .child(segmented(
@@ -1104,7 +1104,7 @@ fn history(ui: Ui) -> impl IntoElement {
             Some(match (count, q.trim().is_empty()) {
                 (0, true) => empty_state("No history yet").into_element(),
                 (0, false) => empty_state(format!("No results for “{}”", q.trim())).into_element(),
-                (n, _) => small(if n == 1 { "1 page".to_owned() } else { format!("{n} pages") }).px_1().into_element(),
+                (n, _) => small(if n == 1 { "1 page".to_owned() } else { format!("{n} pages") }).into_element(),
             })
         }))
         .child(dynamic(move || {
@@ -1193,7 +1193,7 @@ fn downloads(ui: Ui) -> impl IntoElement {
     let idle = computed(move || ui.read(|s| s.transfers.is_empty()));
     view()
         .gap_2()
-        .child(caption(DOWNLOADS_SAVED).px_1())
+        .child(caption(DOWNLOADS_SAVED))
         .child(view().style_when(move || idle.get(), |s| s.hidden()).child(sheets::transfers(ui)))
         .child(dynamic(move || (rows.with(Vec::is_empty) && idle.get()).then(|| empty_state("No downloads yet"))))
         .child(dynamic(move || {
@@ -1294,7 +1294,7 @@ fn spaces(ui: Ui) -> impl IntoElement {
             },
         ))))
         .child(ui.read(|s| s.can_add_space()).then(|| framed(group().child(row(icons::PLUS, "New Space", move || ui.show(Screen::SpaceNew))))))
-        .child(caption("A profile keeps its own cookies and website data; its spaces share them.").px_1())
+        .child(caption("A profile keeps its own cookies and website data; its spaces share them."))
         .child(dynamic(move || (!ui.read(|s| s.model.private())).then(|| sheets::snapshots(ui))))
 }
 

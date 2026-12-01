@@ -694,6 +694,10 @@ pub fn App() -> impl IntoElement {
         }
     });
     effect(move || {
+        let appearance = ui.read_data(|s| s.themes.appearance);
+        untracked(|| set_color_scheme(appearance));
+    });
+    effect(move || {
         let light = !dark();
         untracked(|| {
             ui.act(|s| {

@@ -31,7 +31,7 @@ fn press_in_view(app: &mut Headless, selector: &str) {
         let (top, bottom) = (at.origin.y.0, at.origin.y.0 + at.size.height.0);
         let port = nodes
             .iter()
-            .filter(|n| n.scroll.is_some() && n.bounds.size.height.0 > 0. && n.bounds.origin.x.0 <= at.origin.x.0)
+            .filter(|n| n.scroll.as_ref().is_some_and(|s| !s.horizontal) && n.bounds.size.height.0 > 0. && n.bounds.origin.x.0 <= at.origin.x.0)
             .filter(|n| n.bounds.origin.x.0 + n.bounds.size.width.0 >= at.origin.x.0 + at.size.width.0)
             .map(|n| (n.bounds.origin.y.0, n.bounds.origin.y.0 + n.bounds.size.height.0))
             .next_back()

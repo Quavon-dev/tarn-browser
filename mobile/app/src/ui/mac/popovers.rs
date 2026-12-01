@@ -176,7 +176,7 @@ fn site_popover(ui: Ui) -> impl IntoElement {
 fn site_settings(ui: Ui, host: Option<String>, secure: bool) -> impl IntoElement {
     let card = view().flex_col().child(site_header(ui, host.clone(), secure));
     if host.is_none() {
-        return card.child(small("Open a site to choose its level.").px_3().pb_3());
+        return card.child(view().px_3().pb_3().child(small("Open a site to choose its level.")));
     }
     let more = signal(false);
     let own = move || {
@@ -265,7 +265,7 @@ fn site_settings(ui: Ui, host: Option<String>, secure: bool) -> impl IntoElement
                 .px_3()
                 .child(caps_label("Shield for this site"))
                 .child(segmented(choices).test_id("site-levels"))
-                .child(small(meaning).px_1()),
+                .child(small(meaning)),
         )
         .child(list)
         .child(when(move || more.get(), move || view().px_3().child(sheets::site(ui))))

@@ -95,6 +95,17 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- Reader opens articles on iOS 27 again, where folded sections of mobile Wikipedia and similar
+  sites left it with "no article to read"; on every client, text folded under a section heading
+  now counts towards the article.
+- On iOS and Android: the status bar follows a light theme, Match system appearance follows the
+  system again, closing a private space returns to the space you came from, and Return in New Space's name field only hides the keyboard. Compact
+  density and Shortcut tips show only where they apply, in the Mac layout.
+- On iOS, Find no longer leaves its last match selected on the page, at every Shield level; while
+  Find is open the page dims around the matches, as in Safari.
+- On iOS, Android and Linux: captions and headings in Settings line up and are no longer cut off,
+  the theme grid fills its row, and option rows with many choices scroll instead of wrapping.
+- Switches stand out in themes with a grey accent on every client.
 - On iPhone and Android phones: Reload and Stop are back in the bottom bar; sheets close with a
   swipe down on their handle; the keyboard no longer covers a sheet's fields; the Tabs list shows
   one readable column with each tab's site and host; a private space or burner tab says so in the

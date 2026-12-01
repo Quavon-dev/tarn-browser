@@ -752,7 +752,7 @@ pub fn settings_pane<H: Host>(host: H, chat: Chat) -> AnyElement {
                         .child(status)
                         .child(signal_field("API key", token).masked(true).auto_correct(false).on_submit(move |_: &str| connect()))
                         .child(view().flex_row().flex_wrap().justify_end().gap_2().child(pill("Disconnect", disconnect)).child(accent_pill("Connect", connect)))
-                        .child(hint(CLAUDE).px_0()),
+                        .child(hint(CLAUDE)),
                 )
                 .child(section_with("Model", ""))
                 .child(claude_models(host, bump))
@@ -768,7 +768,7 @@ pub fn settings_pane<H: Host>(host: H, chat: Chat) -> AnyElement {
                 .gap_2()
                 .child(signal_field("Model", model).auto_correct(false).on_submit(move |_: &str| save()))
                 .child(view().flex_row().justify_end().child(pill("Save Model", save)))
-                .child(hint(OLLAMA).px_0())
+                .child(hint(OLLAMA))
         };
         Some(
             view()
@@ -784,7 +784,7 @@ pub fn settings_pane<H: Host>(host: H, chat: Chat) -> AnyElement {
                         })
                         .child(dynamic(move || error.get().map(|e| hint(e).text_color(Theme::accent_text))))
                         .child(section_with("What is sent", ""))
-                        .child(group().p_3().child(hint(SENT).px_0()))
+                        .child(group().p_3().child(hint(SENT)))
                         .child(commands_section(host, profile))
                 })
                 .child(chats_section(host, profile)),
@@ -1140,7 +1140,7 @@ fn chat_body<H: Host, C: Fn() + Copy + 'static>(host: H, chat: Chat, close: Opti
                     let base = row.text.clone();
                     answer
                         .child(dynamic(move || Some(answer_view(host, chat, ai::markdown::parse(&format!("{base}{}", chat.tail.get()))))))
-                        .child(hint("Answering…").px_0())
+                        .child(hint("Answering…"))
                 } else {
                     {
                         let blocks = ai::markdown::parse(&row.text);
@@ -1151,8 +1151,8 @@ fn chat_body<H: Host, C: Fn() + Copy + 'static>(host: H, chat: Chat, close: Opti
                 let copy = (!row.streaming && !row.text.is_empty() && row.text != browser_core::assistant::FORGOTTEN).then(|| row.text.clone());
                 let latest = ix == last && asked && !can_cancel;
                 answer
-                    .children(row.by.clone().map(|by| hint(by).px_0()))
-                    .when(row.interrupted, |b| b.opacity(0.6).child(hint("Interrupted; not sent again.").px_0()))
+                    .children(row.by.clone().map(hint))
+                    .when(row.interrupted, |b| b.opacity(0.6).child(hint("Interrupted; not sent again.")))
                     .when(copy.is_some() || latest, |b| b.child(bubble_actions(host, chat, copy, latest).ml(px(-8.))))
                     .into_element()
             })
@@ -1179,8 +1179,8 @@ fn chat_body<H: Host, C: Fn() + Copy + 'static>(host: H, chat: Chat, close: Opti
         let chips: Vec<AnyElement> = chat_view.chips.iter().enumerate().map(|(ix, name)| chip(host, chat, ix, name.clone())).collect();
         let has_chips = !chips.is_empty();
         // Under the question field and quiet, as the desktop shows it.
-        let will_send =
-            (!chat_view.will_send.is_empty()).then(|| hint(will_send_line(&chat_view.will_send, chat_view.will_send_bytes)).text_color(Theme::faint).px_2());
+        let will_send = (!chat_view.will_send.is_empty())
+            .then(|| view().px_2().child(hint(will_send_line(&chat_view.will_send, chat_view.will_send_bytes)).text_color(Theme::faint)));
         let submit = move |_: &str| chat.submit(host);
         let slash = dynamic(move || {
             let typed = chat.question.get();
