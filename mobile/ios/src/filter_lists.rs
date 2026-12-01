@@ -170,9 +170,7 @@ pub(crate) fn attach(controller: &WKUserContentController, attached: &mut Vec<Re
 }
 
 pub fn install_sets(sets: Sets, keep: Vec<shield::Category>) {
-    let install = move || SETS.with(|s| s.borrow_mut().install(sets, &keep));
-    debug_assert!(MainThreadMarker::new().is_some(), "sets install on the main thread, in order");
-    if MainThreadMarker::new().is_some() { install() } else { on_main(install) }
+    on_main(move || SETS.with(|s| s.borrow_mut().install(sets, &keep)));
 }
 
 /// The gate's verdict for `url` at `level`; iOS keeps no paused sites, pop-up rules or exceptions.
