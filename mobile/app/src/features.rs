@@ -288,8 +288,7 @@ impl<D: Platform> Shell<D> {
     }
 
     pub fn burn(&mut self) {
-        let back = self.burner_from.and_then(|(private, id)| self.model.spaces.iter().position(|s| s.private == private && s.space.id == id));
-        let back = back.or_else(|| self.model.spaces.iter().position(|s| !s.private)).unwrap_or(0);
+        let back = self.model.way_back(self.burner_from);
         if self.in_burner() && back != self.model.space_ix {
             self.switch_space(back);
         } else {

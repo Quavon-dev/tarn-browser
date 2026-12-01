@@ -83,7 +83,8 @@ fn set_error(core: &AppCore, cx: &mut AsyncApp, error: Option<String>) {
 
 /// Installs every group of `bundle` and its sets. Groups that fail keep their previous lists; the
 /// first failure is returned after the others are installed.
-async fn install(core: &AppCore, state: &mut State, bundle: VerifiedBundle, cx: &mut AsyncApp) -> Result<(), String> {
+/// `attached` runs once every group's rule lists are attached, before the matcher is installed.
+async fn install(core: &AppCore, state: &mut State, bundle: VerifiedBundle, attached: impl FnOnce(), cx: &mut AsyncApp) -> Result<(), String> {
     let categories = core.set_categories();
     let version = bundle.version;
     let (inputs, keys, sets, config, counts, created, revocations) = cx
@@ -106,6 +107,12 @@ async fn install(core: &AppCore, state: &mut State, bundle: VerifiedBundle, cx: 
         filters.installed = Some(created.clone());
     }
     cx.update(|cx| crate::blocking::set_sets(sets, cx)).ok();
+    #[cfg(any(feature = "chromium", windows))]
+    let matcher = {
+        let inputs = inputs.clone();
+        cx.background_executor()
+            .spawn(async move { shield::matcher::Matcher::new(&Inputs::refs(&inputs.ads), &Inputs::refs(&inputs.trackers), &Inputs::refs(&inputs.annoyances)) })
+    };
     let mut first_error = None;
     for (group, key) in GROUPS.into_iter().zip(keys) {
         let inputs = inputs.clone();
@@ -120,14 +127,12 @@ async fn install(core: &AppCore, state: &mut State, bundle: VerifiedBundle, cx: 
             }
         }
     }
+    attached();
     #[cfg(any(feature = "chromium", windows))]
     {
-        let matcher = cx
-            .background_executor()
-            .spawn(async move { shield::matcher::Matcher::new(&Inputs::refs(&inputs.ads), &Inputs::refs(&inputs.trackers), &Inputs::refs(&inputs.annoyances)) })
-            .await;
-        *core.matcher.borrow_mut() = matcher;
+        *core.matcher.borrow_mut() = matcher.await;
         core.sync_shield();
+        engine::release_filter_matcher();
     }
     state.created = created;
     {
@@ -143,30 +148,61 @@ async fn install(core: &AppCore, state: &mut State, bundle: VerifiedBundle, cx: 
 }
 
 /// Compiles Tarn's own YouTube rules, which need no bundle.
-async fn install_builtin(core: &AppCore, state: &mut State, cx: &mut AsyncApp) {
+async fn install_builtin(core: &AppCore, stored: Option<Stored>, mut cx: AsyncApp) -> Option<Stored> {
     let json = rules::youtube_rules();
     let key = hex(lists::fingerprint(&[&json]));
-    if let Ok((lists, chunks)) = obtain(cx, YOUTUBE_GROUP, key.clone(), state.compiled.get(YOUTUBE_GROUP).cloned(), move || vec![json]).await {
-        state.compiled.insert(YOUTUBE_GROUP.into(), Stored { fingerprint: key, chunks });
-        core.set_rule_lists(YOUTUBE_GROUP, lists);
-        engine::startup::mark("youtube rules attached");
-    }
+    let (lists, chunks) = obtain(&mut cx, YOUTUBE_GROUP, key.clone(), stored, move || vec![json]).await.ok()?;
+    core.set_rule_lists(YOUTUBE_GROUP, lists);
+    engine::startup::mark("youtube rules attached");
+    Some(Stored { fingerprint: key, chunks })
 }
 
 /// Installs the cached bundle after verifying it again, then checks for updates once a day while
 /// updates are on. A failure keeps the installed lists and the version floor in `state.json`.
+/// Web views load nothing until the cached lists are attached, compiled again if they must be.
 pub fn spawn(dir: PathBuf, core: Rc<AppCore>, cx: &mut App) -> Task<()> {
+    engine::hold_for_filter_lists();
     cx.spawn(async move |cx| {
         let mut state = cache::load_state(&dir);
-        install_builtin(&core, &mut state, cx).await;
-        cache::save_state(&dir, &state).ok();
-        if !configured() {
-            return;
+        let cached = configured().then(|| read_cached(&dir, cx));
+        // WebKit views wait for the YouTube rules and the filter lists, not for Chromium's matcher.
+        let pending = Rc::new(std::cell::Cell::new(2));
+        let attached = {
+            let pending = pending.clone();
+            move || {
+                pending.set(pending.get() - 1);
+                if pending.get() == 0 {
+                    engine::release_filter_lists();
+                }
+            }
+        };
+        let youtube = {
+            let attached = attached.clone();
+            let youtube = install_builtin(&core, state.compiled.get(YOUTUBE_GROUP).cloned(), cx.clone());
+            async move {
+                let youtube = youtube.await;
+                attached();
+                youtube
+            }
+        };
+        let lists = async {
+            match cached {
+                Some(read) => Some(load_cached(&core, &dir, read, attached, &mut state, cx).await),
+                None => None,
+            }
+        };
+        let (youtube, loaded) = futures::join!(youtube, lists);
+        engine::release_filter_lists();
+        engine::release_filter_matcher();
+        if let Some(youtube) = youtube {
+            state.compiled.insert(YOUTUBE_GROUP.into(), youtube);
         }
-        match load_cached(&core, &dir, &mut state, cx).await {
-            Ok(()) => engine::startup::mark("filter lists attached"),
-            Err(e) if state.version.is_some() => set_error(&core, cx, Some(e)),
-            Err(_) => {}
+        cache::save_state(&dir, &state).ok();
+        match loaded {
+            None => return,
+            Some(Ok(())) => engine::startup::mark("filter lists attached"),
+            Some(Err(e)) if state.version.is_some() => set_error(&core, cx, Some(e)),
+            Some(Err(_)) => {}
         }
         loop {
             let (updates, installed) = {
@@ -185,15 +221,22 @@ pub fn spawn(dir: PathBuf, core: Rc<AppCore>, cx: &mut App) -> Task<()> {
     })
 }
 
-async fn read_cached(dir: &Path, cx: &AsyncApp) -> Result<VerifiedBundle, String> {
+fn read_cached(dir: &Path, cx: &AsyncApp) -> Task<Result<VerifiedBundle, String>> {
     let dir = dir.to_owned();
-    cx.background_executor().spawn(async move { cache::read(&dir, &public_key()).map_err(|e| describe(&e)) }).await
+    cx.background_executor().spawn(async move { cache::read(&dir, &public_key()).map_err(|e| describe(&e)) })
 }
 
-async fn load_cached(core: &AppCore, dir: &Path, state: &mut State, cx: &mut AsyncApp) -> Result<(), String> {
-    let bundle = read_cached(dir, cx).await?;
+async fn load_cached(
+    core: &AppCore,
+    dir: &Path,
+    read: Task<Result<VerifiedBundle, String>>,
+    attached: impl FnOnce(),
+    state: &mut State,
+    cx: &mut AsyncApp,
+) -> Result<(), String> {
+    let bundle = read.await?;
     state.version = state.version.max(Some(bundle.version));
-    let result = install(core, state, bundle, cx).await;
+    let result = install(core, state, bundle, attached, cx).await;
     cache::save_state(dir, state).ok();
     result
 }
@@ -222,7 +265,7 @@ async fn update(core: &AppCore, dir: &Path, state: &mut State, installed: bool, 
     let version = bundle.version;
     let lists = bundle.lists.clone();
     let created = bundle.created.clone();
-    install(core, state, bundle, cx).await?;
+    install(core, state, bundle, || {}, cx).await?;
     let write_dir = dir.to_owned();
     cx.background_executor()
         .spawn(async move { cache::write(&write_dir, &manifest, &signature, &VerifiedBundle { version, created, lists }) })

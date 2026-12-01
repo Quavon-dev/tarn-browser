@@ -102,11 +102,21 @@ Bold marks the best value in each row. Lower is better except where a row says â
 
 ### Tarn
 
-- **Speedometer with WebKit (34.7, Safari 45.1):** Tarn's ad and tracker blocking hides about 10,000
-  kinds of page elements on every page. In an earlier test, turning that element hiding off raised
-  Tarn's Speedometer score by about a quarter. Making it more selective is open.
+- **Speedometer with WebKit (34.7, Safari 45.1):** the difference is Tarn's blocking. Measured
+  afterwards, three runs each:
+  - A bare app that shows the test in a WebKit view scores 44.4, and Tarn with blocking paused for
+    the test's site 43.2.
+  - Most of the difference: WebKit checked Tarn's 41,000 element-hiding rules on every image and
+    script request, and the test changes images often. Since then the rules are checked only when a
+    page or frame loads, which hides the same elements; Tarn then scores 38.8.
+  - About 2 points: the 10,000 element-hiding rules that apply to every site, which WebKit sets up
+    for every page (37.2 without them).
+  - The rest: the network rules, which WebKit checks on every request.
+- **Speedometer with Chromium (43.9):** measured without the filter lists' element hiding, which
+  Tarn with Chromium on macOS did not apply then.
 - **Memory with 10 and 20 tabs on WebKit (573 and 575 MB, Safari 296 and 444):** each Tarn tab has
-  a page process of its own. Where the difference to Safari comes from is not measured yet.
+  a page process of its own. The 10,000 element-hiding rules for every site account for about
+  57 MB of it (516 MB without them, measured afterwards); the rest is not measured yet.
 - **Launch with a page on WebKit (810 ms):**
   - The window is up about 190 ms after Tarn's own code starts. AppKit's start-up (menu bar,
     Writing Tools) takes about 80 ms of that.

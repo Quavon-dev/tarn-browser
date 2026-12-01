@@ -27,6 +27,11 @@ fn the_mac_settings_window_shows_one_pane_at_a_time() {
     app.wait_for("label:Close Settings").unwrap();
     app.wait_for("label:Touch").unwrap();
     assert!(!app.screen().shows("Search the text of visited pages"), "only the Appearance pane shows");
+    app.wait_for("label:Compact density: Off").unwrap();
+    app.set_viewport(Size::new(Points(400.), Points(800.))).unwrap();
+    app.wait_for("label:Match system appearance: Off").unwrap();
+    assert_eq!(app.screen().count("label:Compact density: Off"), Ok(0), "the pane narrowed to touch drops the Mac-only switch");
+    app.set_viewport(Size::new(Points(1376.), Points(1032.))).unwrap();
 
     app.press("label:Search").unwrap();
     app.wait_for("Search the text of visited pages").unwrap();

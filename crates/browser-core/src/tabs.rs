@@ -99,6 +99,8 @@ pub struct Model {
     unread: HashSet<TabKey>,
     /// Loose tabs come before the groups, as the sidebar with the toolbar in it shows them.
     pub loose_first: bool,
+    /// The last space on disk this window left, which closing the private space goes back to; in memory only.
+    left_on_disk: Option<Id>,
 }
 
 /// A new profile of the private store at Strict with one space, which keeps nothing.
@@ -150,6 +152,7 @@ impl Model {
             openers: HashMap::new(),
             unread: HashSet::new(),
             loose_first: false,
+            left_on_disk: None,
         }
     }
 
@@ -323,6 +326,9 @@ impl Model {
         if ix >= self.spaces.len() {
             return None;
         }
+        if let Some(left) = self.current_space().filter(|s| !s.private) {
+            self.left_on_disk = Some(left.space.id);
+        }
         self.active = None;
         let from = std::mem::replace(&mut self.space_ix, ix);
         if self.private() != self.expanded_private {
@@ -402,6 +408,18 @@ impl Model {
         };
         self.restore_tab = Some(torn.key.id);
         Some(ix)
+    }
+
+    /// The space a window goes back to on leaving a burner or private space: `from` while it is still
+    /// listed and is not the burner, else the first space on disk.
+    pub fn way_back(&self, from: Option<(bool, Id)>) -> usize {
+        let ix = self.spaces.iter().position(|s| Some((s.private, s.space.id)) == from && !(s.private && Some(s.space.id) == self.burner));
+        ix.or_else(|| self.spaces.iter().position(|s| !s.private)).unwrap_or(0)
+    }
+
+    /// The space closing the private space goes back to: the last one on disk this window left.
+    pub fn way_back_from_private(&self) -> usize {
+        self.way_back(self.left_on_disk.map(|id| (false, id)))
     }
 
     /// The index of the private space, creating it and its profile when there is none.
@@ -1761,6 +1779,60 @@ mod tests {
         assert!(core.store(true).create_profile("Next", "u", true).unwrap().id != profile, "nor is its id reused");
         assert!(core.disk.history(core.disk.profiles().unwrap()[0].id, 10).unwrap().is_empty());
         assert_eq!(model.burn(&core), None);
+    }
+
+    #[test]
+    fn the_way_back_is_the_space_left_while_it_is_listed() {
+        let (_dir, core, mut model) = opened();
+        let profile = core.disk.profiles().unwrap()[0].id;
+        let second = core.disk.create_space(profile, "Second", "").unwrap().id;
+        model.reload_spaces(&core);
+        let first = model.way_back(None);
+        assert!(!model.spaces[first].private);
+        let private = model.private_space(&core).unwrap();
+        let ix = model.way_back(Some((false, second)));
+        assert_eq!(model.spaces[ix].space.id, second);
+        assert_eq!(model.way_back(Some((true, model.spaces[private].space.id))), private);
+        let burner = model.open_burner(&core).unwrap();
+        assert_eq!(model.way_back(Some((true, model.spaces[burner].space.id))), first, "never back into the burner");
+        core.disk.delete_space(second).unwrap();
+        model.reload_spaces(&core);
+        assert_eq!(model.way_back(Some((false, second))), first, "a space gone since falls back to the first");
+    }
+
+    #[test]
+    fn the_way_back_finds_a_space_on_disk_that_shares_the_burners_id() {
+        let (_dir, core, mut model) = opened();
+        let profile = core.disk.profiles().unwrap()[0].id;
+        model.private_space(&core).unwrap();
+        let burner = model.open_burner(&core).unwrap();
+        let id = model.spaces[burner].space.id;
+        assert_ne!(model.spaces[model.way_back(None)].space.id, id, "the fallback is another space");
+        while core.disk.spaces(profile).unwrap().iter().all(|s| s.id < id) {
+            core.disk.create_space(profile, "More", "").unwrap();
+        }
+        model.reload_spaces(&core);
+        let ix = model.way_back(Some((false, id)));
+        assert!(!model.spaces[ix].private);
+        assert_eq!(model.spaces[ix].space.id, id);
+    }
+
+    #[test]
+    fn closing_the_private_space_goes_back_to_the_space_on_disk_left_last() {
+        let (_dir, core, mut model) = opened();
+        let profile = core.disk.profiles().unwrap()[0].id;
+        let second = core.disk.create_space(profile, "Second", "").unwrap().id;
+        model.reload_spaces(&core);
+        let first = model.way_back(None);
+        assert_eq!(model.way_back_from_private(), first, "the space it opened on");
+        let ix = model.spaces.iter().position(|s| s.space.id == second).unwrap();
+        model.switch_space(&core, ix).unwrap();
+        let private = model.private_space(&core).unwrap();
+        model.switch_space(&core, private).unwrap();
+        assert_eq!(model.spaces[model.way_back_from_private()].space.id, second);
+        core.disk.delete_space(second).unwrap();
+        model.reload_spaces(&core);
+        assert_eq!(model.way_back_from_private(), first, "a space gone since falls back to the first");
     }
 
     #[test]

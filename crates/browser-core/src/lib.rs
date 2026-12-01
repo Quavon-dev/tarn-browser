@@ -32,6 +32,7 @@ pub mod focus;
 pub mod fog;
 pub mod frame;
 pub mod fullscreen;
+pub mod gesture;
 pub mod github;
 pub mod glyphs;
 pub mod hints;

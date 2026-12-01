@@ -41,6 +41,8 @@ const TOUCH: Metrics = Metrics {
     icon: 20.,
 };
 
+const MAX_SEGMENTS_IN_ROW: usize = 4;
+
 /// The group's padding around its segments and the gap between them, so their corners stay concentric.
 const SEGMENT_INSET: f32 = 4.;
 
@@ -227,8 +229,10 @@ pub fn segmented(options: Vec<Segment>) -> View {
         })
         .collect();
     let inset = if touch { SEGMENT_INSET } else { 2. };
-    let group = view().flex_row().flex_wrap().p(px(inset)).gap(px(inset)).children(segments);
-    if touch { group.rounded(px(Theme::radius_group())).bg(Theme::group) } else { group.rounded_full().bg(Theme::control) }
+    let many = segments.len() > MAX_SEGMENTS_IN_ROW;
+    let group = view().flex_row().when(!many, |v| v.flex_wrap()).p(px(inset)).gap(px(inset)).children(segments);
+    let group = if touch { group.rounded(px(Theme::radius_group())).bg(Theme::group) } else { group.rounded_full().bg(Theme::control) };
+    if many { view().child(scroll().horizontal().scrollbar(false).child(group.min_w(relative(1.)))) } else { group }
 }
 
 pub fn switch_row(name: impl Into<String>, on: impl Fn() -> bool + Copy + 'static, toggle: impl Fn() + 'static) -> ButtonElement {
@@ -269,7 +273,7 @@ fn switch_with(glyph: Option<&'static str>, name: String, on: impl Fn() -> bool 
                 .rounded_full()
                 .flex_row()
                 .bg(move || match (on(), Theme::is_light()) {
-                    (true, _) => Theme::accent(),
+                    (true, _) => Theme::accent_text(),
                     (false, true) => Theme::faint(),
                     (false, false) => Theme::control(),
                 })
@@ -280,7 +284,7 @@ fn switch_with(glyph: Option<&'static str>, name: String, on: impl Fn() -> bool 
                         .w(px(m.thumb))
                         .h(px(m.thumb))
                         .rounded_full()
-                        .bg(move || if on() { Theme::on_fill(Theme::accent()) } else { Theme::on_accent() })
+                        .bg(move || if on() { Theme::on_fill(Theme::accent_text()) } else { Theme::on_accent() })
                         .shadow(Theme::elevation(1., 2.))
                         .translate_x(move || px(if on() { width - height } else { 0. }))
                         .transition()
@@ -304,7 +308,7 @@ pub fn glyph_row(glyph: &'static str, name: impl Into<String>) -> View {
 }
 
 pub fn caps_label(name: &str) -> Text {
-    text(name.to_uppercase()).text_size(px(CAPS)).font_weight(FontWeight::BOLD).text_color(Theme::faint).px_1()
+    text(name.to_uppercase()).text_size(px(CAPS)).font_weight(FontWeight::BOLD).text_color(Theme::faint)
 }
 
 pub fn keys_of(shortcut: &str) -> Vec<String> {
@@ -370,7 +374,7 @@ pub fn site_tile(icon: Option<String>, host: &str, size: f32) -> View {
 }
 
 pub fn section(name: impl IntoReactive<SharedString>) -> Text {
-    let header = label(name).font_weight(FontWeight::SEMIBOLD).px_1();
+    let header = label(name).font_weight(FontWeight::SEMIBOLD);
     match density() {
         Density::Touch => header.pt_3(),
         Density::Desktop => header.pt_5().pb_2(),
@@ -385,7 +389,7 @@ pub fn section_with(name: impl Into<String>, description: impl Into<String>) -> 
 
 /// `control` inside a group with its short explanation right under it.
 pub fn described(control: impl IntoElement, note: impl IntoReactive<SharedString>) -> View {
-    view().child(control).child(hint(note).px_3().pb_2())
+    view().child(control).child(view().px_3().pb_2().child(hint(note)))
 }
 
 /// A compact icon button for a row's action; `name` is what assistive technology and the
@@ -445,7 +449,7 @@ pub fn empty_state(content: impl IntoReactive<SharedString>) -> Text {
 
 /// Small muted text under a control: what it does or why it cannot.
 pub fn hint(content: impl IntoReactive<SharedString>) -> Text {
-    text(content).text_size(px(TEXT_SMALL)).text_color(Theme::muted).px_1()
+    text(content).text_size(px(TEXT_SMALL)).text_color(Theme::muted)
 }
 
 pub fn field(name: &'static str, value: impl Fn() -> String + 'static, set: impl Fn(&str) + 'static) -> Input {
@@ -497,7 +501,7 @@ fn row_text(title: String, detail: String) -> View {
     view()
         .py_1()
         .child(label(title).font_weight(FontWeight::MEDIUM).number_of_lines(1_u32))
-        .when(!detail.is_empty(), |v| v.child(hint(detail).px_0().number_of_lines(1_u32)))
+        .when(!detail.is_empty(), |v| v.child(hint(detail).number_of_lines(1_u32)))
 }
 
 pub fn group() -> View {

@@ -851,7 +851,7 @@ impl<D: Platform> Shell<D> {
         let was_private = self.model.private();
         self.model.reload_spaces(&self.core);
         if was_private || self.model.current_space().is_none() {
-            let ix = self.model.spaces.iter().position(|s| !s.private).unwrap_or(0);
+            let ix = self.model.way_back_from_private();
             self.switch_space(ix);
         }
     }

@@ -6,6 +6,7 @@ pub const ARROW_UP_RIGHT: &str = include_str!("../../crates/ui/icons/arrow-up-ri
 pub const ARROW_DOWN: &str = include_str!("../../crates/ui/icons/arrow-down.svg");
 pub const BACK: &str = include_str!("../../crates/ui/icons/back.svg");
 pub const BOOK_OPEN: &str = include_str!("../../crates/ui/icons/book-open.svg");
+pub const BRACES: &str = include_str!("../../crates/ui/icons/braces.svg");
 pub const BRIEFCASE: &str = include_str!("../../crates/ui/icons/briefcase.svg");
 pub const CAMERA: &str = include_str!("../../crates/ui/icons/camera.svg");
 pub const CHEVRON_DOWN: &str = include_str!("../../crates/ui/icons/chevron-down.svg");
@@ -109,6 +110,7 @@ pub const NAMED: &[(&str, &str)] = &[
     ("arrow-down", ARROW_DOWN),
     ("back", BACK),
     ("book-open", BOOK_OPEN),
+    ("braces", BRACES),
     ("briefcase", BRIEFCASE),
     ("camera", CAMERA),
     ("chevron-down", CHEVRON_DOWN),

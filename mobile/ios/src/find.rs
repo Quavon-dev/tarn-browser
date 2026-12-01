@@ -38,7 +38,9 @@ impl Find {
             }
             return;
         }
-        self.clear(web);
+        if !self.reset(web) {
+            session(web, true);
+        }
         *self.text.borrow_mut() = text.to_owned();
         let (find, view, context, this) = (Rc::downgrade(self), Weak::from_retained(&web.retain()), context.clone(), self.searches.get());
         let aggregator = Aggregator::new(
@@ -69,6 +71,14 @@ impl Find {
 
     /// Removes every mark and ends a running search; answers whether a find was running.
     pub fn clear(&self, web: &WebView) -> bool {
+        let running = self.reset(web);
+        if running {
+            session(web, false);
+        }
+        running
+    }
+
+    fn reset(&self, web: &WebView) -> bool {
         self.searches.set(self.searches.get() + 1);
         let running = !std::mem::take(&mut *self.text.borrow_mut()).is_empty();
         self.ranges.borrow_mut().clear();
@@ -91,6 +101,18 @@ impl Find {
         }
         self.at.set(at);
         context.emit("found", json!({ "matched": ranges.len(), "current": at + 1 }));
+    }
+}
+
+/// Within a search session WebKit marks the current match with its find overlay instead of selecting it.
+fn session(web: &WebView, begin: bool) {
+    // SAFETY: main thread; WKWebView adopts `UITextSearching` (iOS 16), and each selector is checked first.
+    unsafe {
+        if begin && web.respondsToSelector(sel!(didBeginTextSearchOperation)) {
+            let _: () = msg_send![web, didBeginTextSearchOperation];
+        } else if !begin && web.respondsToSelector(sel!(didEndTextSearchOperation)) {
+            let _: () = msg_send![web, didEndTextSearchOperation];
+        }
     }
 }
 
