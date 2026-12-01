@@ -165,16 +165,20 @@ pub(super) fn reload(ui: Ui) -> impl IntoElement {
     })
 }
 
+pub(super) fn resting(ui: Ui) -> impl Fn() -> String + Copy + 'static {
+    let excepted = super::cert::excepted(ui);
+    move || {
+        let host = ui.read(|s| browser_core::command::display_host(&s.active_url()));
+        if excepted() { format!("Not Secure — {host}") } else { host }
+    }
+}
+
 fn address_input(ui: Ui) -> nsh_base::Input {
     let field = ui.field;
     let typed = signal(String::new());
     let completed = signal(None::<(String, String)>);
     let history = signal(std::rc::Rc::new(Vec::<store::HistoryEntry>::new()));
-    let excepted = super::cert::excepted(ui);
-    let resting = move || {
-        let host = ui.read(|s| browser_core::command::display_host(&s.active_url()));
-        if excepted() { format!("Not Secure — {host}") } else { host }
-    };
+    let resting = resting(ui);
 
     ui.shaking(input())
         .element_ref(&field)
@@ -234,6 +238,7 @@ fn address_input(ui: Ui) -> nsh_base::Input {
         .placeholder_color(Theme::faint)
         .label("Address")
         .test_id("address")
+        .auto_focus(move || ui.gesture.get())
         .flex_1()
         .px_2()
         .text_size(px(TEXT_TITLE))
@@ -362,24 +367,29 @@ pub fn page_hang(ui: Ui) -> impl IntoElement {
     })
 }
 
+pub(super) fn shield_look(ui: Ui) -> (&'static str, fn() -> Rgba, SharedString) {
+    let (level, n, private, burner) = ui.read(|s| (s.site_level(), s.site_shield_total(), s.model.private(), s.in_burner()));
+    let (glyph, tint): (&'static str, fn() -> Rgba) = match (burner, level) {
+        (true, _) => (glyphs::FLAME, Secure::warning),
+        (false, Some(ShieldLevel::Strict | ShieldLevel::Lockdown)) => (glyphs::SHIELD_CHECK, if private { Secure::warning } else { Secure::accent }),
+        (false, _) => (glyphs::SHIELD, if private { Secure::warning } else { Secure::muted }),
+    };
+    let kind = if burner {
+        "Burner, "
+    } else if private {
+        "Private, "
+    } else {
+        ""
+    };
+    let stopped = if n > 0 { format!(", {n} stopped on this site") } else { String::new() };
+    (glyph, tint, SharedString::from(format!("Shield: {kind}{}{stopped}", level_name(level))))
+}
+
 fn shield_chip(ui: Ui) -> impl IntoElement {
     let level = computed(move || ui.read(|s| s.site_level()));
     let count = move || ui.read(|s| s.site_shield_total());
-    let private = move || ui.read(|s| s.model.private());
-    let burner = move || ui.read(|s| s.in_burner());
     button()
-        .accessibility_label(move || {
-            let n = count();
-            let kind = if burner() {
-                "Burner, "
-            } else if private() {
-                "Private, "
-            } else {
-                ""
-            };
-            let stopped = if n > 0 { format!(", {n} stopped on this site") } else { String::new() };
-            SharedString::from(format!("Shield: {kind}{}{stopped}", level_name(level.get())))
-        })
+        .accessibility_label(move || shield_look(ui).2)
         .h(px(CHIP_HEIGHT))
         .min_w(px(CHIP_HEIGHT))
         .px_2()
@@ -393,11 +403,7 @@ fn shield_chip(ui: Ui) -> impl IntoElement {
         .element_ref(&ui.popovers.shield)
         .on_press(move || ui.show(Screen::Shield))
         .child(dynamic(move || {
-            let (glyph, tint): (&'static str, fn() -> Rgba) = match (burner(), level.get()) {
-                (true, _) => (glyphs::FLAME, Secure::warning),
-                (false, Some(ShieldLevel::Strict | ShieldLevel::Lockdown)) => (glyphs::SHIELD_CHECK, if private() { Secure::warning } else { Secure::accent }),
-                (false, _) => (glyphs::SHIELD, if private() { Secure::warning } else { Secure::muted }),
-            };
+            let (glyph, tint, _) = shield_look(ui);
             view().text_color(tint).bind_motion(&tarn_nsh_shared::motion::fade_in()).child(glyphs::icon(glyph, CHIP_GLYPH))
         }))
         .child(dynamic(move || {
@@ -626,6 +632,6 @@ pub fn suggestions(ui: Ui) -> impl IntoElement {
     view()
         .flex_1()
         .style_when(move || !ui.editing.get() || ui.mac.get(), |s| s.hidden())
-        .style_when(move || !ui.wide(), |s| s.justify_end())
+        .style_when(move || !ui.wide() || ui.gesture.get(), |s| s.justify_end())
         .child(list.keyboard_taps(KeyboardTaps::Handled))
 }

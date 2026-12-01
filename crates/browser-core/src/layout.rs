@@ -9,15 +9,17 @@ pub const MAC_WIDTH: f32 = 700.;
 pub enum Layout {
     #[default]
     Touch,
+    Gesture,
     Mac,
 }
 
 impl Layout {
-    pub const ALL: [Layout; 2] = [Layout::Touch, Layout::Mac];
+    pub const ALL: [Layout; 3] = [Layout::Touch, Layout::Gesture, Layout::Mac];
 
     pub fn key(self) -> &'static str {
         match self {
             Layout::Touch => "touch",
+            Layout::Gesture => "gesture",
             Layout::Mac => "mac",
         }
     }
@@ -25,8 +27,13 @@ impl Layout {
     pub fn label(self) -> &'static str {
         match self {
             Layout::Touch => "Touch",
+            Layout::Gesture => "Gestures",
             Layout::Mac => "Mac",
         }
+    }
+
+    pub fn offered(width: f32, height: f32) -> Vec<Layout> {
+        Layout::ALL.into_iter().filter(|l| *l != Layout::Mac || offered(width, height)).collect()
     }
 
     pub fn parse(value: &str) -> Option<Layout> {
@@ -99,7 +106,10 @@ pub fn offered(width: f32, height: f32) -> bool {
 }
 
 pub fn effective(setting: Layout, width: f32, height: f32) -> Layout {
-    if setting == Layout::Mac && offered(width, height) { Layout::Mac } else { Layout::Touch }
+    match setting {
+        Layout::Mac if !offered(width, height) => Layout::Touch,
+        layout => layout,
+    }
 }
 
 /// A page's width while the sidebar slides, held at one size so the page is laid out once, not on
@@ -237,6 +247,25 @@ mod tests {
         assert_eq!(effective(Layout::Mac, 430., 932.), Layout::Touch);
         assert_eq!(effective(Layout::Mac, 640., 1376.), Layout::Touch);
         assert_eq!(effective(Layout::Touch, 1032., 1376.), Layout::Touch);
+    }
+
+    #[test]
+    fn gestures_are_stored_parsed_and_shown_on_any_size() {
+        let store = Store::open_in_memory().unwrap();
+        Layout::Gesture.save(&store).unwrap();
+        assert_eq!(store.setting(SETTING).unwrap().as_deref(), Some("gesture"));
+        assert_eq!(Layout::load(&store), Layout::Gesture);
+        assert_eq!(Layout::parse("gesture"), Some(Layout::Gesture));
+        assert_eq!(Layout::Gesture.label(), "Gestures");
+        for (w, h) in [(430., 932.), (932., 430.), (1032., 1376.), (640., 1376.)] {
+            assert_eq!(effective(Layout::Gesture, w, h), Layout::Gesture);
+        }
+    }
+
+    #[test]
+    fn phones_offer_touch_and_gestures_and_wide_tablets_add_mac() {
+        assert_eq!(Layout::offered(430., 932.), [Layout::Touch, Layout::Gesture]);
+        assert_eq!(Layout::offered(1032., 1376.), [Layout::Touch, Layout::Gesture, Layout::Mac]);
     }
 
     #[test]

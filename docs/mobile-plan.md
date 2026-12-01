@@ -937,14 +937,22 @@ Settings › Search › Suggestions turns the history rows and the address field
 both are computed on the device from local history.
 Screenshots: `mobile/ios/evidence/design/` (phone and iPad).
 
-### Tablet layout: Touch or Mac
+### Layout: Touch, Gestures or Mac
 
-On a tablet (shorter side at least 600 pt) whose window is at least 700 pt wide, Settings › Appearance ›
-Layout chooses Touch (the default, the layout above) or Mac, stored as `layout.tablet` and decided by
-`browser_core::layout::effective`. Mac switches the shared controls to desktop density and arranges the
-app like the macOS client: sidebar, toolbar and a Settings window (`mobile/app/src/ui/mac/`); the page
-area and its web views stay mounted across a switch. Phones and narrow multitasking windows always use
-Touch.
+Settings › Appearance › Layout chooses Touch (the default, the layout above), Gestures or Mac, stored as
+`layout.tablet` and decided by `browser_core::layout::effective`. Mac is offered on a tablet (shorter side at
+least 600 pt) whose window is at least 700 pt wide. It switches the shared controls to desktop density and
+arranges the app like the macOS client: sidebar, toolbar and a Settings window (`mobile/app/src/ui/mac/`); the
+page area and its web views stay mounted across a switch. Phones and narrow multitasking windows offer Touch
+and Gestures; a stored Mac shows as Touch there, and Settings marks Touch, until the window is wide enough.
+
+Gestures, offered on every size, replaces the top and bottom bars with one bar at the bottom and gives the
+page the rest of the screen. Its deck of cards is the Tabs screen; a long press on a card opens the Tabs list,
+so every Tabs action stays reachable, and other long presses reach what the bar leaves out. Which swipe
+switches tabs, opens or leaves the deck, tucks the bar away or closes a card is decided in the shared core, so
+a client that adds the layout reuses those thresholds rather than tuning its own. Deck previews are page
+captures held in memory only, a few at a time, taken when the deck opens or a swipe leaves a tab, and dropped
+with their tab, on a space change or when the layout is left.
 
 The Mac layout mirrors the macOS surfaces: the sidebar (space switcher, Downloads, tiles that fill their row,
 pinned tabs, folders and groups with their icons and Change Icon…, Clean Up by category with Undo Sort, tab rows with one tab menu in the macOS order, footer); the toolbar

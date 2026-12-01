@@ -73,7 +73,7 @@ fn sheet(ui: Ui) -> impl IntoElement {
     let page = ui.read(|s| (s.share_url(), s.active_page().map(|p| browser_core::text::bounded_title(&p.title)).unwrap_or_default()));
     let (url, title) = page;
     let host = url.as_deref().map(browser_core::command::display_host).unwrap_or_default();
-    let site = url.as_deref().and_then(|u| url::Url::parse(u).ok()).and_then(|u| browser_core::command::page_host(&u)).unwrap_or_else(|| host.clone());
+    let site = url.as_deref().and_then(browser_core::command::host_of).unwrap_or_else(|| host.clone());
     let icon = url.as_deref().and_then(|u| ui.read(|s| s.site_icon(u)));
     let shown_title = if title.trim().is_empty() { host.clone() } else { title };
     let link = url.clone();

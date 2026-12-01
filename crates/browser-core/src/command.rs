@@ -389,6 +389,10 @@ pub fn page_host(url: &Url) -> Option<String> {
     inner.as_ref().unwrap_or(url).host_str().map(|h| h.to_ascii_lowercase())
 }
 
+pub fn host_of(url: &str) -> Option<String> {
+    Url::parse(url).ok().as_ref().and_then(page_host)
+}
+
 /// What names a page to the user: its host, or for a page without one, such as an `about:blank`
 /// its opener filled, its scheme alone, since the rest of such a URL is the page's own choice.
 pub fn page_label(url: &Url) -> String {
@@ -508,6 +512,16 @@ pub fn rank_commands<'a>(query: &str, commands: impl IntoIterator<Item = (&'a st
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_host_is_read_from_an_address_text() {
+        use super::host_of;
+        assert_eq!(host_of("https://Example.ORG/a?b").as_deref(), Some("example.org"));
+        assert_eq!(host_of("blob:https://tube.example/9f2c").as_deref(), Some("tube.example"));
+        assert_eq!(host_of("about:blank"), None);
+        assert_eq!(host_of(""), None);
+        assert_eq!(host_of("not a url"), None);
+    }
+
     #[test]
     fn a_header_starts_each_run_of_one_kind() {
         use super::{Section::*, section_headers};

@@ -50,6 +50,7 @@ pub fn panel(ui: Ui) -> impl IntoElement {
             return None;
         }
         let body = match screen {
+            Screen::Tabs if ui.gesture.get() && !ui.listing.get() => return Some(super::gesture::deck(ui).into_element()),
             Screen::Browse | Screen::Share => return None,
             Screen::Find => return Some(find(ui).into_element()),
             Screen::Tabs => tabs(ui).into_element(),
@@ -256,7 +257,7 @@ fn tab_card(ui: Ui, key: TabKey, title: String, url: String) -> View {
                 .child(dynamic({
                     let url = url.clone();
                     move || {
-                        let host = url::Url::parse(&url).ok().and_then(|u| browser_core::command::page_host(&u)).unwrap_or_default();
+                        let host = browser_core::command::host_of(&url).unwrap_or_default();
                         tarn_nsh_shared::controls::site_tile(ui.read(|s| s.site_icon(&url)), &host, TAB_ICON).mr_2()
                     }
                 }))
@@ -327,6 +328,7 @@ fn menu(ui: Ui) -> impl IntoElement {
     let tab = computed(move || ui.read(|s| s.model.active.is_some()));
     view()
         .gap_2()
+        .child(when(move || ui.gesture.get(), move || super::gesture::menu_actions(ui)))
         .child(framed(
             group()
                 .child(row(icons::PLUS, "New Tab", move || super::bars::open_new_tab(ui)))
@@ -567,34 +569,44 @@ pub fn share(ui: Ui, url: String) {
 }
 
 fn layout_choice(ui: Ui) -> impl IntoElement {
-    when(
-        move || {
-            let size = window();
-            browser_core::layout::offered(size.width.0, size.height.0)
-        },
-        move || {
-            view()
-                .gap_2()
-                .child(section("Layout"))
-                .child(segmented(
-                    Layout::ALL
-                        .into_iter()
-                        .map(|layout| {
-                            (
-                                layout.label().to_owned(),
-                                Box::new(move || ui.read_data(|s| s.layout) == layout) as Box<dyn Fn() -> bool>,
-                                Box::new(move || ui.act(|s| s.set_layout(layout))) as Box<dyn Fn()>,
-                            )
-                        })
-                        .collect(),
-                ))
-                .child(
-                    caption("Mac arranges Tarn like the Mac app, with a sidebar, a toolbar and desktop-sized controls for a pointer and keyboard.")
-                        .number_of_lines(0)
-                        .px_1(),
+    let offered = computed(move || {
+        let size = window();
+        Layout::offered(size.width.0, size.height.0)
+    });
+    dynamic(move || {
+        let layouts = offered.get();
+        let mac = layouts.contains(&Layout::Mac);
+        view()
+            .gap_2()
+            .child(section("Layout"))
+            .child(segmented(
+                layouts
+                    .into_iter()
+                    .map(|layout| {
+                        (
+                            layout.label().to_owned(),
+                            Box::new(move || {
+                                let size = window();
+                                browser_core::layout::effective(ui.read_data(|s| s.layout), size.width.0, size.height.0) == layout
+                            }) as Box<dyn Fn() -> bool>,
+                            Box::new(move || ui.act(|s| s.set_layout(layout))) as Box<dyn Fn()>,
+                        )
+                    })
+                    .collect(),
+            ))
+            .child(
+                caption(
+                    "Gestures keeps one slim bar at the bottom: swipe it sideways to switch tabs, up to see every tab, and down to give the page the room.",
                 )
-        },
-    )
+                .number_of_lines(0)
+                .px_1(),
+            )
+            .child(mac.then(|| {
+                caption("Mac arranges Tarn like the Mac app, with a sidebar, a toolbar and desktop-sized controls for a pointer and keyboard.")
+                    .number_of_lines(0)
+                    .px_1()
+            }))
+    })
 }
 
 /// Settings › Appearance › Design, above the window's rows: where the Mac layout lists tabs.

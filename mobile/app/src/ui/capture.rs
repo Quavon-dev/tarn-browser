@@ -25,7 +25,7 @@ fn shown_key(ui: Ui) -> Option<TabKey> {
 }
 
 /// The active tab and the size of its visible page in CSS pixels.
-fn active_page(ui: Ui) -> Option<(TabKey, (f64, f64))> {
+pub(super) fn active_page(ui: Ui) -> Option<(TabKey, (f64, f64))> {
     let key = untracked(|| ui.read(|s| s.model.active))?;
     let (_, _, w, h) = untracked(|| page_rect(ui, key));
     let zoom = untracked(|| ui.read(|s| s.pages.get(&key).map(|p| p.zoom))).filter(|z| *z > 0.).unwrap_or(1.);

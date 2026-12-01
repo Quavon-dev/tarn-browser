@@ -21,6 +21,22 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### Gestures layout (2026-12-01)
+
+What it does: a full-screen layout for touch: one bar with the stacked tabs, a New Tab pill and the
+menu; swipes on it change tabs, open a deck of tab cards or tuck the bar away, and a card dragged up
+out of the deck closes its tab, with haptics and Reduce Motion fades.
+Shared API: `browser_core::layout::Layout::Gesture`, `browser_core::gesture` (swipe and deck decisions,
+`Stills` for in-memory previews).
+Reference: `mobile/app/src/ui/gesture/`.
+
+- [x] iOS
+- [x] Android — same code in `mobile/app`; built, not yet run on an emulator
+- [ ] Linux — a touchscreen layout in `linux/src/ui.rs` behind the same setting, if Linux tablets are
+  to get it; NSH pans and haptics are the same calls
+- [ ] macOS — no touchscreen; decide whether trackpad swipes on a compact bar are wanted
+- [ ] Windows — as macOS, for touchscreen PCs
+
 ### A new pane grows from its outer edge with its page held back (2026-11-28)
 
 What it does: a pane new to the screen in Split View grows out of the outer edge it lies against,

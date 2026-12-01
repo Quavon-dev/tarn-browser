@@ -5,6 +5,7 @@ mod capture;
 mod cert;
 mod controls;
 mod extensions;
+mod gesture;
 mod mac;
 mod media;
 mod panels;
@@ -98,6 +99,10 @@ pub struct Ui {
     /// Submits of an address Tarn does not open since the field was last edited; each shakes it.
     pub rejected: Signal<u32>,
     pub mac: Signal<bool>,
+    pub gesture: Signal<bool>,
+    pub collapsed: Signal<bool>,
+    pub stills: Signal<u64>,
+    pub listing: Signal<bool>,
     pub page_overlay: Signal<Option<tarn_nsh_shared::page_overlay::Overlay>>,
     pub popovers: mac::popovers::Anchors,
     pub switcher: Signal<Option<browser_core::switcher::Switcher>>,
@@ -139,6 +144,9 @@ impl Ui {
             return self.run_quietly(|s| s.event(key, &e.name, &e.data, browser_core::now()));
         }
         if &*e.name == "snapshotRect" {
+            if gesture::answered(self, key, &e.data) {
+                return;
+            }
             return capture::shown(self, key, &e.data);
         }
         if &*e.name == "iconData" {
@@ -195,6 +203,11 @@ impl Ui {
         }
         self.editing.set(false);
         self.new_tab.set(false);
+        let current = self.screen.get_untracked();
+        let within = |up: Screen, down: Screen| up == Screen::Tabs && panels::parent(down) == Some(Screen::Tabs);
+        if !within(current, screen) && !within(screen, current) {
+            self.listing.set(false);
+        }
         if screen == Screen::Find {
             self.act(|s| {
                 s.found = None;
@@ -281,6 +294,9 @@ impl Ui {
     pub fn edit_address(self) {
         if self.mac.get_untracked() {
             mac::open_palette(self);
+        } else if self.gesture.get_untracked() && !self.editing.get_untracked() {
+            self.address.set(String::new());
+            self.editing.set(true);
         } else {
             self.field.focus();
         }
@@ -553,9 +569,13 @@ fn notice(ui: Ui) -> impl IntoElement {
     })
 }
 
+fn start_shown(ui: Ui) -> bool {
+    ui.read(|s| s.active_url().is_empty()) && ui.read(|s| s.model.active).and_then(|a| ui.pane(a)).is_none() && ui.browsing()
+}
+
 fn start(ui: Ui) -> impl IntoElement {
     when(
-        move || ui.read(|s| s.active_url().is_empty()) && ui.read(|s| s.model.active).and_then(|a| ui.pane(a)).is_none() && ui.browsing(),
+        move || start_shown(ui) && !ui.gesture.get(),
         move || {
             use browser_core::fog::{FRAME, frame, step};
             let fog = tarn_nsh_shared::fog::fog(
@@ -643,6 +663,10 @@ pub fn App() -> impl IntoElement {
         new_tab: signal(false),
         rejected: signal(0),
         mac: signal(false),
+        gesture: signal(false),
+        collapsed: signal(false),
+        stills: signal(0),
+        listing: signal(false),
         root: Owner::current(),
         page_overlay: signal(None),
         popovers: mac::popovers::Anchors::default(),
@@ -678,14 +702,23 @@ pub fn App() -> impl IntoElement {
     effect(move || {
         let size = window();
         let setting = ui.read_data(|s| s.layout);
-        let mac = browser_core::layout::effective(setting, size.width.0, size.height.0) == browser_core::layout::Layout::Mac;
+        let layout = browser_core::layout::effective(setting, size.width.0, size.height.0);
+        let (mac, gesture) = (layout == browser_core::layout::Layout::Mac, layout == browser_core::layout::Layout::Gesture);
+        if (mac, gesture) != (ui.mac.get_untracked(), ui.gesture.get_untracked()) && ui.editing.get_untracked() {
+            bars::cancel(ui);
+        }
         if mac != ui.mac.get_untracked() {
-            if ui.editing.get_untracked() {
-                bars::cancel(ui);
-            }
             tarn_nsh_shared::controls::set_density(if mac { Density::Desktop } else { Density::Touch });
             ui.mac.set(mac);
         }
+        if gesture != ui.gesture.get_untracked() {
+            ui.gesture.set(gesture);
+        }
+    });
+    let live = computed(move || if ui.gesture.get() { ui.read(|s| s.model.visible_tab_order()) } else { Vec::new() });
+    effect(move || {
+        let live = live.get();
+        untracked(|| gesture::keep_only(&live));
     });
     effect(move || {
         let loose_first = ui.mac.get() && !ui.read_data(|s| s.tabs_on_top());
@@ -772,9 +805,10 @@ pub fn App() -> impl IntoElement {
         .text_color(Theme::text)
         .font_family(Theme::font_family)
         .child(themed(|| view().absolute().inset_0().paint(Theme::backdrop())))
+        .child(gesture::backdrop(ui))
         .child(mac::frame(
             ui,
-            move || bars::top_bar(ui),
+            move || when(move || !ui.gesture.get(), move || bars::top_bar(ui)),
             view()
                 .flex_1()
                 .relative()
@@ -794,11 +828,12 @@ pub fn App() -> impl IntoElement {
                 .child(capture::layer(ui))
                 .child(media::bar(ui, false))
                 .child(start(ui))
+                .child(when(move || start_shown(ui) && ui.gesture.get(), move || gesture::start(ui)))
                 .child(cert::page(ui))
                 .child(bars::suggestions(ui))
                 .child(prompt::prompt_panel(ui))
                 .child(panels::panel(ui)),
-            move || bars::bottom_bar(ui),
+            move || when(move || ui.gesture.get(), move || gesture::bottom(ui)).otherwise(move || bars::bottom_bar(ui)),
         ))
         .child(share::share_sheet(ui))
         .child(extensions::backgrounds(ui))

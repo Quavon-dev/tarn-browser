@@ -8,6 +8,14 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- Gestures, a new layout for iOS and Android (Settings › Appearance › Layout, on phones and
+  tablets; Touch stays the default): the page gets the whole screen over a calm gradient in the
+  theme's colours, with a slim bar of the stacked tabs, a wide New Tab pill and the menu. Swipe the
+  bar sideways to change tabs, up for the tabs as a deck of cards, down to tuck it away. In the
+  deck, swipe through the cards, tap one to open it, or drag it up and out of the screen to close
+  it; Back to Page or a swipe down on the bar leaves the deck. Haptics accompany each step, and
+  Reduce Motion turns the motion into fades. Tab previews in the deck are kept in memory only and
+  dropped when a tab closes or the space changes.
 - A space can take a colour of its own: the space card's Custom swatch takes a hex value such as `#3a7bd5` on macOS and Windows; every client shows it.
 - The toolbar can sit in the sidebar, and does by default: Back, Forward, Reload and the address
   field move above the tabs, and the page gets the window's full height. Under the tiles, Chats
