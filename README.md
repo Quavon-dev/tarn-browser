@@ -31,7 +31,7 @@ Switch tabs by typing, browse with separate profiles, and set privacy controls p
 
 > [!TIP]
 > **Coming from Arc?** Arc stops working on 22 December 2026. Tarn has a sidebar, spaces and Split
-> View with up to four tabs, and imports Arc's history and bookmarks on macOS and Windows:
+> View with up to four tabs, and imports Arc's history, bookmarks, spaces, pinned tabs and folders on macOS and Windows:
 > [move from Arc](https://tarnbrowser.com/guides/move-from-arc).
 
 ## Get Tarn

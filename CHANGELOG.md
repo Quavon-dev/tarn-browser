@@ -6,6 +6,26 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- Importing from Arc brings its sidebar too: each space of the chosen Arc profile that has pinned
+  tabs arrives with them and their folders, nested as in Arc, and Arc's Favorites join the bookmarks
+  under Imported from Arc › Favorites. A space or folder of the same name is reused, so importing
+  again adds nothing twice. On macOS and Windows.
+
+### Fixed
+
+- Chromium tabs on macOS download files instead of refusing with "Downloads in Chromium tabs are
+  not supported yet". Files land in Downloads under a cleaned name, quarantined so Gatekeeper
+  checks them, and can be paused, resumed and cancelled from the Downloads list; a file from a
+  host on the malware list waits for Keep Anyway, as in WebKit tabs.
+- Chromium tabs on macOS and Windows no longer save a download started by a frame inside the
+  page, such as an ad, as WebKit tabs already refused. Because Chromium does not say which frame
+  started a download, a file a frame inside the page loaded stays blocked in that tab until it
+  closes, with a notice.
+- First-run setup no longer reads "From Starting fresh to Tarn" when you pick Starting fresh:
+  the card welcomes you to Tarn instead of showing Tarn moving into itself.
+
 ## [0.1.9] - 2026-11-30
 
 ### Added

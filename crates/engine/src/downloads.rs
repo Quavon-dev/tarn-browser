@@ -1,7 +1,44 @@
+#[cfg(any(target_os = "macos", windows))]
+use std::cell::RefCell;
+#[cfg(any(target_os = "macos", windows))]
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+#[cfg(any(target_os = "macos", windows))]
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Below NAME_MAX (255) so `unique_path` can still add a " (n)" suffix.
 const MAX_NAME_BYTES: usize = 240;
+
+#[cfg(any(target_os = "macos", windows))]
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+/// A download id unique in the process, so a WebKit and a Chromium download never share one.
+#[cfg(any(target_os = "macos", windows))]
+pub(crate) fn next_id() -> u64 {
+    NEXT_ID.fetch_add(1, Ordering::Relaxed)
+}
+
+#[cfg(any(target_os = "macos", windows))]
+thread_local! {
+    /// Destinations handed to downloads that have not finished, across all profiles and engines.
+    static RESERVED: RefCell<HashSet<PathBuf>> = RefCell::new(HashSet::new());
+}
+
+/// A free path for `name` in `dir`, held for one download until `release`, so two downloads
+/// that have not created their files yet never get the same one, whichever engine saves them.
+#[cfg(any(target_os = "macos", windows))]
+pub(crate) fn reserve(dir: &Path, name: &str) -> PathBuf {
+    RESERVED.with_borrow_mut(|reserved| {
+        let path = free_path(dir, name, |p| reserved.contains(p));
+        reserved.insert(path.clone());
+        path
+    })
+}
+
+#[cfg(any(target_os = "macos", windows))]
+pub(crate) fn release(path: &Path) {
+    RESERVED.with_borrow_mut(|r| r.remove(path));
+}
 
 /// Extensions macOS will execute or install on open.
 const DANGEROUS: &[&str] = &[
@@ -311,6 +348,27 @@ impl<D, R> Transfer<D, R> {
 mod tests {
 
     use super::*;
+
+    #[test]
+    #[cfg(any(target_os = "macos", windows))]
+    fn download_ids_are_never_reused() {
+        let first = next_id();
+        assert!(next_id() > first);
+    }
+
+    #[test]
+    #[cfg(any(target_os = "macos", windows))]
+    fn reserved_paths_are_not_handed_out_twice() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = reserve(dir.path(), "a.zip");
+        let second = reserve(dir.path(), "a.zip");
+        assert_eq!(first, dir.path().join("a.zip"));
+        assert_eq!(second, dir.path().join("a (2).zip"));
+        release(&first);
+        assert_eq!(reserve(dir.path(), "a.zip"), first);
+        release(&first);
+        release(&second);
+    }
 
     #[test]
     fn pdf_names_always_end_in_pdf() {

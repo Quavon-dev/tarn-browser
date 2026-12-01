@@ -17,26 +17,32 @@ fn dir() -> &'static PathBuf {
 
 fuzz_target!(|data: &[u8]| {
     let Some((&which, rest)) = data.split_first() else { return };
-    let (browser, file) = match which % 5 {
+    let (browser, file) = match which % 6 {
         0 => (Browser::Chrome, "Bookmarks"),
         1 => (Browser::Chrome, "History"),
         2 => (Browser::Firefox, "places.sqlite"),
         3 => (Browser::Firefox, "places.sqlite"),
-        _ => (Browser::Firefox, "cookies.sqlite"),
+        4 => (Browser::Firefox, "cookies.sqlite"),
+        _ => (Browser::Arc, "StorableSidebar.json"),
     };
     let dir = dir();
     let path = dir.join(file);
     std::fs::write(&path, rest).expect("the source file is written");
-    let source = Source { browser, label: String::new(), dir: dir.clone() };
-    match which % 5 {
+    // Arc keeps its sidebar two folders above the profile.
+    let profile = dir.join("User Data/Default");
+    let source = Source { browser, label: String::new(), dir: if browser == Browser::Arc { profile } else { dir.clone() } };
+    match which % 6 {
         0 | 3 => {
             let _ = source.bookmarks();
         }
         1 | 2 => {
             let _ = source.history();
         }
-        _ => {
+        4 => {
             let _ = source.cookies();
+        }
+        _ => {
+            let _ = source.sidebar();
         }
     }
     let _ = std::fs::remove_file(&path);
