@@ -200,8 +200,9 @@ final class Downloads {
 
         private String admitted(String target) throws IOException {
             String web = checked(target, request);
-            String source = flaggedHost(web, request.top());
-            if (source == null || kept.contains(source)) return web;
+            String top = request.top();
+            String source = flagged(kept, Native.malware(web), top == null ? null : Native.malware(top));
+            if (source == null) return web;
             synchronized (this) {
                 running = false;
                 flagged = source;
@@ -334,9 +335,9 @@ final class Downloads {
         return web;
     }
 
-    private static String flaggedHost(String target, String top) {
-        String host = Native.malware(target);
-        return host != null || top == null ? host : Native.malware(top);
+    static String flagged(Set<String> kept, String... listed) {
+        for (String host : listed) if (host != null && !kept.contains(host)) return host;
+        return null;
     }
 
     private static File sorted(File dir, String name) {

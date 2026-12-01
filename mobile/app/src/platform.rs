@@ -258,7 +258,7 @@ pub mod lists {
     pub const RULE_LISTS: bool = cfg!(target_os = "ios");
 
     #[cfg(target_os = "ios")]
-    pub use tarn_mobile_ios::filter_lists::{commit, compile, discard, look_up};
+    pub use tarn_mobile_ios::filter_lists::{commit, compile, discard, look_up, sets_live};
 
     #[cfg(not(target_os = "ios"))]
     pub fn look_up(_: &str, _: &str, _: usize) -> Result<(), String> {
@@ -275,6 +275,11 @@ pub mod lists {
 
     #[cfg(not(target_os = "ios"))]
     pub fn discard() {}
+
+    #[cfg(not(target_os = "ios"))]
+    pub fn sets_live() -> Result<(), String> {
+        Ok(())
+    }
 
     pub fn install_matcher(matcher: Option<Matcher>) {
         #[cfg(target_os = "android")]

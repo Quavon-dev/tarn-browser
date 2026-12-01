@@ -1,6 +1,7 @@
 package dev.tarn.android;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import java.io.File;
@@ -49,5 +50,17 @@ public class DownloadsTest {
         } finally {
             pool.shutdownNow();
         }
+    }
+
+    @Test
+    public void aKeptHostLeavesAnotherListedHostFlagged() {
+        Set<String> kept = new HashSet<>();
+        assertEquals("file.test", Downloads.flagged(kept, "file.test", "page.test"));
+        kept.add("file.test");
+        assertEquals("page.test", Downloads.flagged(kept, "file.test", "page.test"));
+        kept.add("page.test");
+        assertNull(Downloads.flagged(kept, "file.test", "page.test"));
+        assertNull(Downloads.flagged(new HashSet<>(), null, null));
+        assertEquals("page.test", Downloads.flagged(new HashSet<>(), null, "page.test"));
     }
 }

@@ -137,6 +137,7 @@ impl update::Steps for Mobile {
             }
         };
         lists::install_sets(sets, &self.ui.read(|s| s.set_categories()));
+        self.blocking(lists::sets_live).await?;
         switched(self.ui);
         self.ui.act(|s| {
             s.filters.installed(&bundle);

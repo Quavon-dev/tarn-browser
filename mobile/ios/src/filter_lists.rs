@@ -176,6 +176,16 @@ pub fn install_sets(sets: Sets, keep: Vec<shield::Category>) {
     on_main(|| SETS.with(|s| PENDING_SETS.drain_into(&mut s.borrow_mut())));
 }
 
+/// Returns once every domain set pushed before the call is live. Never on the main thread.
+pub fn sets_live() -> Result<(), String> {
+    let (done, live) = channel();
+    on_main(move || {
+        SETS.with(|s| PENDING_SETS.drain_into(&mut s.borrow_mut()));
+        let _ = done.send(());
+    });
+    live.recv_timeout(WAIT).map_err(|_| "WebKit did not answer".into())
+}
+
 /// The gate's verdict for `url` at `level`; iOS keeps no paused sites, pop-up rules or exceptions.
 pub(crate) fn site(level: ShieldLevel, url: &Url) -> Site {
     SETS.with(|sets| browser_core::site::site(level, &SiteRules::default(), sets, url))
