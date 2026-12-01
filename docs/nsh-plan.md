@@ -303,7 +303,7 @@ icons and brand mark are `crates/ui`'s own files. Deviations:
   the first window also keeps its placement (`linux.window_placement`). GTK 4 sets no window
   position, so a new window does not open offset from the front one as on macOS. Evidence:
   `linux/evidence/backlog2-new-window.png`.
-- Import Browser Data follows macOS (History panel › Import, Settings › General › Import, the
+- Import Browser Data follows macOS (History panel › Import, Settings › General › Downloads and import, the
   command bar's "Import Browser Data…" in place of the Bookmarks menu): history, bookmarks and
   cookies from Chrome, Edge, Brave, Chromium and Firefox profiles in the native, Flatpak and
   (Chromium, Firefox) Snap and XDG folders, plus Firefox profiles that `profiles.ini` names

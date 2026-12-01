@@ -45,7 +45,7 @@ pub fn select<T: Clone + PartialEq + 'static>(
     current: &T,
     pick: impl Fn(T, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    let shown = choices.iter().find(|(c, _)| c == current).map(|(_, text)| text.clone()).unwrap_or_default();
+    let shown = choices.iter().find(|(c, _)| c == current).map_or_else(|| SharedString::from("Custom"), |(_, text)| text.clone());
     let current = current.clone();
     let anchor = Rc::new(std::cell::Cell::new(Bounds::default()));
     let measured = anchor.clone();

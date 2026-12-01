@@ -13,9 +13,7 @@ use nsh_core::picker::FilePickRequest;
 use nsh_core::prelude::*;
 use store::{Id, Store};
 
-use crate::controls::{
-    Density, Segment, accent_pill, caps_label, confirm, density, group, label, pill, section, secure_button, segmented, switch_row, target_size,
-};
+use crate::controls::{Density, Segment, accent_pill, caps_label, confirm, density, group, label, pill, section, secure_button, switch_row, target_size};
 use crate::theme::{SYSTEM_FONT, Secure, TEXT_SMALL, Theme};
 
 pub trait Host: Copy + 'static {
@@ -493,15 +491,22 @@ const MOTION_NOTE: &str = "Pop-ups, cards, tabs and the sidebar appear without a
 fn effect_row<H: Host>(pane: Pane<H>) -> View {
     let stored = pane.host.with_store(library::chosen_effect);
     let choices: Vec<(&str, Option<Effect>)> = std::iter::once(("Theme", None)).chain(Effect::ALL.map(|e| (e.label(), Some(e)))).collect();
-    choice_row("Search bar effect", "Around the search field on the start page.", picks(pane, stored, &choices, library::set_effect))
+    choice_row("Search bar effect", "Around the search field on the start page.", picks(pane, "Search bar effect", stored, &choices, library::set_effect))
 }
 
 pub fn choice_row(title: &'static str, about: impl Into<SharedString>, choices: View) -> View {
     view().flex_col().gap_2().px_3().py_2().child(label(title)).child(small(about)).child(choices)
 }
 
-fn picks<H: Host, T: Copy + PartialEq + 'static>(pane: Pane<H>, current: T, choices: &[(&str, T)], set: fn(&Store, T) -> Result<(), String>) -> View {
-    segmented(
+fn picks<H: Host, T: Copy + PartialEq + 'static>(
+    pane: Pane<H>,
+    name: &str,
+    current: T,
+    choices: &[(&str, T)],
+    set: fn(&Store, T) -> Result<(), String>,
+) -> View {
+    crate::controls::choices(
+        name,
         choices
             .iter()
             .map(|&(name, value)| -> Segment {
@@ -523,23 +528,24 @@ fn design_group<H: Host>(pane: Pane<H>, lead: Vec<View>) -> View {
     } else {
         "Glass makes the window translucent over your desktop, with rounder, softer panels."
     };
-    let mut rows = group().children(lead).child(choice_row("Window", about, picks(pane, on, &[("Solid", false), ("Glass", true)], library::set_glass_on)));
+    let mut rows =
+        group().children(lead).child(choice_row("Window", about, picks(pane, "Window", on, &[("Solid", false), ("Glass", true)], library::set_glass_on)));
     let corners = Corners::ALL.map(|c| (c.label(), c));
     if !on {
         let picked = host.with_store(library::classic_corners);
-        return rows.child(choice_row("Corners", CORNERS_NOTE, picks(pane, picked, &corners, library::set_classic_corners)));
+        return rows.child(choice_row("Corners", CORNERS_NOTE, picks(pane, "Corners", picked, &corners, library::set_classic_corners)));
     }
     if backing != Backing::Opaque {
         let labels = library::TRANSPARENCY_STEPS.map(|v| format!("{v} %"));
         let steps: Vec<(&str, u8)> = labels.iter().map(String::as_str).zip(library::TRANSPARENCY_STEPS).collect();
         let note = library::transparency_note(glass.transparency, reached, host.safe());
-        rows = rows.child(choice_row("Transparency", note, picks(pane, glass.transparency, &steps, library::set_transparency)));
+        rows = rows.child(choice_row("Transparency", note, picks(pane, "Transparency", glass.transparency, &steps, library::set_transparency)));
     }
     if backing == Backing::Blurred {
         let blur = glass.blur;
         rows = rows.child(switch_row("Blur behind the window", move || blur, move || pane.quietly(host.with_store(|s| library::set_blur(s, !blur)))));
     }
-    rows.child(choice_row("Corners", CORNERS_NOTE, picks(pane, glass.corners, &corners, library::set_corners)))
+    rows.child(choice_row("Corners", CORNERS_NOTE, picks(pane, "Corners", glass.corners, &corners, library::set_corners)))
 }
 
 const CORNERS_NOTE: &str = "How round panels, cards and tiles are. Theme keeps the theme's own.";

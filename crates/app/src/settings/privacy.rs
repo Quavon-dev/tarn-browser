@@ -352,7 +352,7 @@ impl SettingsWindow {
                     .when(!cfg!(windows), |g| {
                         g.child(self.pref_row(true, Pref::Passkeys, "Passkeys and security keys", browser_core::settings::PASSKEYS_NOTE, on(Pref::Passkeys), cx))
                     })
-                    .child(self.pref_row(cfg!(windows), Pref::LocalhostFromApps, "Open localhost links from other apps", (format!("A link to {} opens like a typed address and may lead elsewhere on your network. Off: Tarn refuses it.", ui::controls::THIS_DEVICE), "Localhost and 127.0.0.1, from a terminal, editor or other app. Off guards against a link in a mail reaching services running here; Open Anyway on the notice still opens it. Links to other addresses on your network are refused; Open Anyway on the notice opens them. Applies to every profile."), on(Pref::LocalhostFromApps), cx)),
+                    .child(self.pref_row(cfg!(windows), Pref::LocalhostFromApps, "Open localhost links from other apps", (format!("A link to {} opens like a typed address and may lead elsewhere on your network. Off: Tarn refuses it.", ui::controls::THIS_DEVICE), format!("{} Applies to every profile.", browser_core::settings::LOCALHOST_MORE)), on(Pref::LocalhostFromApps), cx)),
             )
             .child(section("Site overrides"))
             .child(sites)

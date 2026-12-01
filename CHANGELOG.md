@@ -42,11 +42,13 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
-- Settings on macOS and Windows are easier to read: each setting has one short line, and the info
-  mark beside its name opens the finer print, by click or keyboard. Rows have more room, the long
-  Tabs and Appearance lists are split into smaller groups, and choices with long names, such as
-  when tabs sleep or the search engine, open in a menu with a clearer pop-up arrow. What a setting
-  sends off the device stays in its visible line.
+- Settings are easier to read. Choices with long names, such as when tabs sleep or the search
+  engine, open in a menu behind a button with a clearer pop-up arrow; on iOS and Android only a row
+  of more choices than fit the width does. On macOS, Windows and Linux a long description keeps one
+  short line, and the info mark beside it opens the finer print, by click or keyboard; General
+  holds fewer one-row sections. On macOS and Windows rows also have more room and the long Tabs and
+  Appearance lists are split into smaller groups. What a setting sends off the device stays in its
+  visible line.
 
 ### Fixed
 

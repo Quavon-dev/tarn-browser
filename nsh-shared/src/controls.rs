@@ -235,6 +235,78 @@ pub fn segmented(options: Vec<Segment>) -> View {
     if many { view().child(scroll().horizontal().scrollbar(false).child(group.min_w(relative(1.)))) } else { group }
 }
 
+/// `segmented` while the names fit side by side, otherwise `select`; `name` is the setting's.
+pub fn choices(name: impl Into<String>, options: Vec<Segment>) -> View {
+    if in_menu(density(), options.iter().map(|(option, ..)| option.as_str())) { select(name, options) } else { segmented(options) }
+}
+
+/// On touch, segments share the row's width, so only more of them than fit in one row go in a menu.
+fn in_menu<'a>(density: Density, options: impl ExactSizeIterator<Item = &'a str>) -> bool {
+    match density {
+        Density::Touch => options.len() > MAX_SEGMENTS_IN_ROW,
+        Density::Desktop => browser_core::settings::in_menu(options),
+    }
+}
+
+/// A button named for the setting `name` that shows the chosen option and opens the options in a
+/// menu under itself.
+pub fn select(name: impl Into<String>, options: Vec<Segment>) -> View {
+    let m = metrics();
+    let name: String = name.into();
+    let open = signal(false);
+    let anchor = element_ref();
+    let options = Rc::new(options);
+    let chosen: Rc<dyn Fn() -> String> = {
+        let options = options.clone();
+        Rc::new(move || options.iter().find(|(_, chosen, _)| chosen()).map_or_else(|| "Custom".to_owned(), |(option, ..)| option.clone()))
+    };
+    let (spoken, shown) = (chosen.clone(), chosen);
+    let chip = view()
+        .w(px(18.))
+        .h(px(18.))
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(Theme::accent)
+        .text_color(|| Theme::on_fill(Theme::accent()))
+        .child(icons::icon(icons::CHEVRONS_UP_DOWN, 11.));
+    let button = pressable(move || Some(SharedString::from(format!("{name}: {}", spoken()))), move || open.set(true))
+        .element_ref(&anchor)
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .h(px(m.pill_height))
+        .pl_3()
+        .pr_1()
+        .rounded_full()
+        .border_1()
+        .border_color(Theme::hairline)
+        .bg(Theme::control)
+        .child(label(move || SharedString::from(shown())).flex_1())
+        .child(chip);
+    let menu = move || {
+        open.get().then(|| {
+            let close = move || open.set(false);
+            let rows = options.iter().enumerate().map(|(ix, (option, chosen, _))| {
+                let options = options.clone();
+                crate::sidebar::menu_check(option.clone(), chosen(), move || {
+                    open.set(false);
+                    (options[ix].2)();
+                })
+                .when(density() == Density::Touch, |row| row.h(px(m.target)))
+            });
+            crate::popover::popover(
+                crate::popover::Anchor::Below(anchor, Align::End),
+                crate::popover::SELECT_WIDTH,
+                close,
+                view().p_1().children(rows.collect::<Vec<_>>()),
+            )
+        })
+    };
+    view().child(button).child(dynamic(menu))
+}
+
 pub fn switch_row(name: impl Into<String>, on: impl Fn() -> bool + Copy + 'static, toggle: impl Fn() + 'static) -> ButtonElement {
     switch_with(None, name.into(), on, toggle)
 }
@@ -390,6 +462,28 @@ pub fn section_with(name: impl Into<String>, description: impl Into<String>) -> 
 /// `control` inside a group with its short explanation right under it.
 pub fn described(control: impl IntoElement, note: impl IntoReactive<SharedString>) -> View {
     view().child(control).child(view().px_3().pb_2().child(hint(note)))
+}
+
+/// `described` with finer print behind an info mark that shows or hides it.
+pub fn described_more(control: impl IntoElement, note: impl Into<SharedString>, more: impl Into<SharedString>) -> View {
+    view().child(control).child(view().px_3().pb_2().child(note_more(note, more)))
+}
+
+/// A short note with an info mark that shows or hides `more` under it.
+pub fn note_more(note: impl Into<SharedString>, more: impl Into<SharedString>) -> View {
+    let open = signal(false);
+    let more: SharedString = more.into();
+    let mark = pressable(move || Some(SharedString::from(if open.get() { "Show Less" } else { "Show More" })), move || open.update(|o| *o = !*o))
+        .w(px(18.))
+        .h(px(18.))
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .text_color(move || if open.get() { Theme::accent_text() } else { Theme::faint() })
+        .child(icons::icon(icons::INFO, 13.));
+    let line = view().flex_row().items_center().gap_1().child(hint(note.into()).flex_shrink(1.)).child(mark);
+    view().gap_1().child(line).child(dynamic(move || open.get().then(|| hint(more.clone()))))
 }
 
 /// A compact icon button for a row's action; `name` is what assistive technology and the
@@ -565,6 +659,16 @@ pub fn toast_action(name: impl Into<String>, press: impl Fn() + 'static) -> Butt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_choices_that_do_not_fit_go_in_a_menu() {
+        let engines = || browser_core::command::ENGINES.iter().map(|e| e.name).collect::<Vec<_>>();
+        let sleep = browser_core::settings::sleep_after_options();
+        assert!(in_menu(Density::Touch, engines().into_iter()));
+        assert!(!in_menu(Density::Touch, sleep.clone().into_iter()));
+        assert!(in_menu(Density::Desktop, sleep.into_iter()));
+        assert!(!in_menu(Density::Desktop, ["Next", "Previous"].into_iter()));
+    }
 
     #[test]
     fn touch_controls_reach_the_minimum_target_and_desktop_keeps_the_macos_sizes() {

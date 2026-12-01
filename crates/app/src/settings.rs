@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 use store::{Id, Profile, WebEngine};
 use ui::command::ENGINES;
 use ui::controls::{
-    button, disabled_segment, field, group, icon_text_button, note, radio, row, section, segment, segmented, select, swatch, switch, switch_row, tab_stop,
-    text_block, titled, wide_row,
+    button, disabled_segment, field, group, icon_text_button, note, radio, row, section, segment, segmented, swatch, switch, switch_row, tab_stop, text_block,
+    titled, wide_row,
 };
 use ui::icon::{Icon, icon};
 use ui::motion::fade_in;
@@ -161,11 +161,6 @@ pub(crate) fn level_description(level: ShieldLevel) -> &'static str {
 
 /// `1234567` as `1,234,567`.
 pub(crate) use browser_core::shield_card::thousands;
-
-/// Whether choices go in a menu: when their labels and the room around each would not fit side by side.
-fn in_menu<'a>(labels: impl IntoIterator<Item = &'a str>) -> bool {
-    labels.into_iter().map(|label| label.chars().count() + 2).sum::<usize>() > 28
-}
 
 /// A setting's description: one short line, and finer print behind an info mark.
 struct Detail {
@@ -578,7 +573,7 @@ impl SettingsWindow {
         pick: impl Fn(&mut Self, T, &mut Context<Self>) + Copy + 'static,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if in_menu(choices.iter().map(|(label, _)| label.as_ref())) {
+        if browser_core::settings::in_menu(choices.iter().map(|(label, _)| label.as_ref())) {
             let this = cx.entity().downgrade();
             let choices = choices.into_iter().map(|(label, value)| (value, label)).collect();
             return ui::controls::select(key, choices, &current, move |value, _, cx| {
@@ -1146,10 +1141,7 @@ impl SettingsWindow {
                     .child(self.choice_row(
                         true,
                         "Design",
-                        (
-                            "Where the address field sits.",
-                            "In the sidebar, in a bar above the page, or in a slimmer bar. Back, Forward and Reload stay at the top of the sidebar in all three; with tabs on top, or the sidebar hidden, they join the bar and Sidebar shows as Compact.",
-                        ),
+                        browser_core::settings::DESIGN_NOTE,
                         &["Sidebar", "Classic", "Compact"],
                         toolbar,
                         |b, ix, cx| {
@@ -1165,7 +1157,7 @@ impl SettingsWindow {
                         "Tabs",
                         (
                             "In the sidebar, or in a strip across the top.",
-                            format!("With tabs on top the sidebar is hidden. {} switches between the two.", crate::shortcuts::shown(&crate::ToggleTabsOnTop, cx)),
+                            format!("With tabs on top the sidebar is hidden ({}).", crate::shortcuts::shown(&crate::ToggleTabsOnTop, cx)),
                         ),
                         &["Sidebar", "Top"],
                         top,
@@ -1217,10 +1209,7 @@ impl SettingsWindow {
                     .child(self.choice_row(
                         false,
                         "Groups and folders",
-                        (
-                            "Cards show a folder with its first sites.",
-                            "Closed, a card also shows how many tabs it holds; Classic keeps the coloured badges.",
-                        ),
+                        browser_core::settings::GROUPS_NOTE,
                         &["Cards", "Classic"],
                         !s.prefs.get(Pref::SidebarCards) as usize,
                         |b, ix, cx| b.set_pref(Pref::SidebarCards, ix == 0, cx),
@@ -1229,12 +1218,15 @@ impl SettingsWindow {
                     .child(self.choice_row(
                         false,
                         "Tab previews",
-                        (
-                            "While the pointer rests on a tab.",
-                            "Page shows a snapshot of it with its title, Title the title alone. Snapshots stay on this computer and are dropped when the pointer leaves.",
-                        ),
+                        browser_core::settings::PREVIEWS_NOTE,
                         &["Page", "Title", "Off"],
-                        if !s.prefs.get(Pref::HoverCards) { 2 } else if s.prefs.get(Pref::PagePreviews) { 0 } else { 1 },
+                        if !s.prefs.get(Pref::HoverCards) {
+                            2
+                        } else if s.prefs.get(Pref::PagePreviews) {
+                            0
+                        } else {
+                            1
+                        },
                         |b, ix, cx| {
                             b.set_pref(Pref::HoverCards, ix < 2, cx);
                             b.set_pref(Pref::PagePreviews, ix == 0, cx);
@@ -1250,17 +1242,7 @@ impl SettingsWindow {
                         s.prefs.get(Pref::SidebarChats),
                         cx,
                     ))
-                    .child(self.pref_row(
-                        false,
-                        Pref::UnreadDots,
-                        "Mark changed tabs",
-                        (
-                            "A dot when a tab's title changes in the background.",
-                            "Such as a new message count.",
-                        ),
-                        s.prefs.get(Pref::UnreadDots),
-                        cx,
-                    ))
+                    .child(self.pref_row(false, Pref::UnreadDots, "Mark changed tabs", browser_core::settings::UNREAD_NOTE, s.prefs.get(Pref::UnreadDots), cx))
                     .child(self.pref_row(
                         false,
                         Pref::DimSleeping,
@@ -1324,7 +1306,7 @@ impl SettingsWindow {
                     .child(self.choice_row(
                         true,
                         "New tab opens",
-                        format!("What {} shows.", crate::shortcuts::shown(&crate::NewTab, cx)),
+                        "The command card with the search field, or the start page.",
                         &["Command card", "Start page"],
                         s.prefs.get(Pref::NewTabStartPage) as usize,
                         |b, ix, cx| b.set_pref(Pref::NewTabStartPage, ix == 1, cx),
@@ -1342,10 +1324,7 @@ impl SettingsWindow {
                     .child(self.choice_row(
                         false,
                         "A tab dragged out of the window opens",
-                        (
-                            "Its temporary space closes with the window.",
-                            "A temporary window lists only its own space; a full window lists every space and profile. Pinned tabs and tiles open in a full window, except from a temporary one.",
-                        ),
+                        (browser_core::settings::TEAR_OFF_NOTE, browser_core::settings::TEAR_OFF_MORE),
                         &["Temporary window", "Full window"],
                         usize::from(!s.prefs.get(Pref::TearOffTemporary)),
                         |b, ix, cx| b.set_pref(Pref::TearOffTemporary, ix == 0, cx),
@@ -1384,11 +1363,8 @@ impl SettingsWindow {
 
     fn search(&self, s: &Snapshot, cx: &mut Context<Self>) -> AnyElement {
         let name = s.profile.as_ref().map(|p| bounded_title(&p.name)).unwrap_or_default();
-        let this = cx.entity().downgrade();
-        let choices = ENGINES.iter().enumerate().map(|(ix, engine)| (ix, SharedString::from(engine.name))).collect();
-        let engine = select("engine", choices, &s.engine, move |ix, _, cx| {
-            this.update(cx, |this, cx| this.with_browser(cx, |b, _, cx| b.set_search_engine(ix, cx))).ok();
-        });
+        let choices = ENGINES.iter().enumerate().map(|(ix, engine)| (SharedString::from(engine.name), ix)).collect();
+        let engine = Self::choices("engine", choices, s.engine, |this, ix, cx| this.with_browser(cx, |b, _, cx| b.set_search_engine(ix, cx)), cx);
         let engines = group()
             .child(row(true).child(text_block("Search engine", format!("For words you type that are not an address, in the profile “{name}”."))).child(engine));
         div()
@@ -1397,9 +1373,30 @@ impl SettingsWindow {
             .child(section("Suggestions"))
             .child(
                 group()
-                    .child(self.pref_row(true, Pref::Suggestions, "Suggest open tabs and history", format!("Nothing you type leaves {} before you press {}.", ui::controls::THIS_DEVICE, if cfg!(windows) { "Enter" } else { "Return" }), s.prefs.get(Pref::Suggestions), cx))
-                    .child(self.pref_row(false, Pref::SearchShortcuts, "Search shortcuts", browser_core::settings::SEARCH_SHORTCUTS_NOTE, s.prefs.get(Pref::SearchShortcuts), cx))
-                    .child(self.pref_row(false, Pref::HistoryText, "Search the text of visited pages", (format!("Keeps up to 4 KB of each page's text on {}.", ui::controls::THIS_DEVICE), "So history suggestions match what a page said. Never for the private space or Lockdown pages; cleared with history, and when you turn this off."), s.prefs.get(Pref::HistoryText), cx)),
+                    .child(self.pref_row(
+                        true,
+                        Pref::Suggestions,
+                        "Suggest open tabs and history",
+                        format!("Nothing you type leaves {} before you press {}.", ui::controls::THIS_DEVICE, if cfg!(windows) { "Enter" } else { "Return" }),
+                        s.prefs.get(Pref::Suggestions),
+                        cx,
+                    ))
+                    .child(self.pref_row(
+                        false,
+                        Pref::SearchShortcuts,
+                        "Search shortcuts",
+                        browser_core::settings::SEARCH_SHORTCUTS_NOTE,
+                        s.prefs.get(Pref::SearchShortcuts),
+                        cx,
+                    ))
+                    .child(self.pref_row(
+                        false,
+                        Pref::HistoryText,
+                        "Search the text of visited pages",
+                        (format!("Keeps up to 4 KB of each page's text on {}.", ui::controls::THIS_DEVICE), browser_core::settings::HISTORY_TEXT_MORE),
+                        s.prefs.get(Pref::HistoryText),
+                        cx,
+                    )),
             )
             .into_any_element()
     }
@@ -1439,15 +1436,6 @@ mod tests {
         assert_eq!(found("setup"), ["General"]);
         assert_eq!(found("").len(), super::PANES.len());
         assert!(found("ock").is_empty(), "words match from their start");
-    }
-
-    #[test]
-    fn long_choices_go_in_a_menu() {
-        assert!(!super::in_menu(crate::prefs::LIVE_TABS));
-        assert!(!super::in_menu(["Sidebar", "Classic", "Compact"]));
-        assert!(super::in_menu(crate::prefs::Choice::SleepAfter.options()));
-        assert!(super::in_menu(["Temporary window", "Full window"]));
-        assert!(super::in_menu(ui::command::ENGINES.iter().map(|e| e.name)));
     }
 
     #[test]

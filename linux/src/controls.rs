@@ -34,14 +34,22 @@ pub fn row<M>(name: impl IntoProp<Option<SharedString>, M>, on: impl Fn() + 'sta
 }
 
 pub fn segmented<T: Copy + PartialEq + 'static>(options: Vec<(T, String)>, selected: T, on: impl Fn(T) + Clone + 'static) -> View {
-    let segments: Vec<Segment> = options
+    tarn_nsh_shared::controls::segmented(segments(options, selected, on))
+}
+
+/// `segmented` while the names fit side by side, otherwise a menu.
+pub fn choices<T: Copy + PartialEq + 'static>(name: &str, options: Vec<(T, String)>, selected: T, on: impl Fn(T) + Clone + 'static) -> View {
+    tarn_nsh_shared::controls::choices(name, segments(options, selected, on))
+}
+
+fn segments<T: Copy + PartialEq + 'static>(options: Vec<(T, String)>, selected: T, on: impl Fn(T) + Clone + 'static) -> Vec<Segment> {
+    options
         .into_iter()
         .map(|(value, name)| {
             let on = on.clone();
             (name, Box::new(move || value == selected) as Box<dyn Fn() -> bool>, Box::new(move || on(value)) as Box<dyn Fn()>)
         })
-        .collect();
-    tarn_nsh_shared::controls::segmented(segments)
+        .collect()
 }
 
 pub fn switch(on: bool, name: &str, toggle: impl Fn() + 'static) -> nsh_base::ButtonElement {

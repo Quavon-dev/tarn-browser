@@ -21,20 +21,6 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
-### Settings layout: short descriptions, smaller groups, menus for long choices (2026-12-01)
-
-What it does: each setting shows one short line with the finer print behind an info mark, the Tabs
-and Appearance panes are split into smaller groups, and choices with long names open in a menu.
-Shared API: none; the copy and grouping live in each shell.
-Reference: `crates/app/src/settings.rs`, `crates/app/src/settings/appearance.rs`,
-`crates/ui/src/controls.rs` (`select`, `titled`).
-
-- [x] macOS
-- [x] Windows — same code in `crates/app`; not run on Windows
-- [ ] Linux — `linux/src/ui/settings.rs`: the same grouping, and a menu for long choices
-- [ ] iOS — `mobile/app/src/ui/panels.rs`: the same grouping; its copy is already short
-- [ ] Android — same code as iOS
-
 ### Warning page, Visit Anyway and the adult and pop-up switches for listed sites (2026-12-01)
 
 What it does: a site on the malware or adult list gets a full warning page in place of the tab's

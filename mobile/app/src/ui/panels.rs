@@ -22,7 +22,7 @@ use super::{
 use crate::shell::{FILTER_SWITCHES, LIVE_TABS_DEFAULT, SpaceItem};
 use crate::theme::{GAP, SHEET_WIDTH, Secure, TAB_MIN_WIDTH, TAB_PREVIEW_HEIGHT, TEXT_TITLE, TOUCH_TARGET, Theme};
 use tarn_nsh_shared::appearance::choice_row;
-use tarn_nsh_shared::controls::{Segment, described, empty, empty_state, list_row, row_action, section_with};
+use tarn_nsh_shared::controls::{Segment, choices, described, empty, empty_state, list_row, row_action, section_with};
 use tarn_nsh_shared::icons as glyphs;
 use tarn_nsh_shared::panes::{self, Pane};
 
@@ -794,6 +794,7 @@ pub(super) fn layout_rows(ui: Ui) -> Vec<AnyElement> {
 /// Settings › Appearance › Design, below Corners: the Mac layout's sidebar; the address stays in the toolbar on touch.
 pub(super) fn sidebar_rows(ui: Ui) -> Vec<AnyElement> {
     use browser_core::prefs::{DIM_SLEEPING, SIDEBAR_CARDS, SIDEBAR_CHATS, SMALL_TILES, UNREAD_DOTS};
+    use browser_core::settings::{GROUPS_NOTE, UNREAD_NOTE};
     vec![
         mac_only(ui, move || {
             choice_row(
@@ -805,19 +806,12 @@ pub(super) fn sidebar_rows(ui: Ui) -> Vec<AnyElement> {
         mac_only(ui, move || {
             choice_row(
                 "Groups and folders",
-                "Cards show a folder icon and, when closed, the first sites and how many tabs; Classic keeps the coloured badges.",
+                format!("{} {}", GROUPS_NOTE.0, GROUPS_NOTE.1),
                 switch_choice(ui, SIDEBAR_CARDS, [("Cards", true), ("Classic", false)]),
             )
         }),
         mac_only(ui, move || switch_line(ui, SIDEBAR_CHATS, "Chats", "Your latest assistant chats under the pinned sites, while the profile's AI is on.")),
-        mac_only(ui, move || {
-            switch_line(
-                ui,
-                UNREAD_DOTS,
-                "Mark changed tabs",
-                "A dot on a tab whose page changed its title while you looked elsewhere, such as a new message count.",
-            )
-        }),
+        mac_only(ui, move || switch_line(ui, UNREAD_DOTS, "Mark changed tabs", format!("{} {}", UNREAD_NOTE.0, UNREAD_NOTE.1))),
         mac_only(ui, move || {
             switch_line(ui, DIM_SLEEPING, "Dim sleeping tabs", "Grey out the icons of tabs that sleep to save memory, with a moon beside them.")
         }),
@@ -848,14 +842,14 @@ fn switch_choice(ui: Ui, switch: browser_core::prefs::Switch, choices: [(&str, b
     )
 }
 
-fn switch_line(ui: Ui, switch: browser_core::prefs::Switch, name: &'static str, about: &'static str) -> AnyElement {
+fn switch_line(ui: Ui, switch: browser_core::prefs::Switch, name: &'static str, about: impl Into<SharedString>) -> AnyElement {
     let flip = move || {
         ui.act(|s| {
             s.set_choice(switch, !s.switch_on(switch));
             Vec::new()
         })
     };
-    described(switch_row(name, move || ui.read_data(|s| s.switch_on(switch)), flip), about).into_element()
+    described(switch_row(name, move || ui.read_data(|s| s.switch_on(switch)), flip), about.into()).into_element()
 }
 
 fn pane_heading(pane: Pane) -> impl IntoElement {
@@ -1005,14 +999,15 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
         Pane::Tabs => body
             .child(section_with("Memory", "Sleeping tabs reload when you return; pinned tabs, tiles and tabs playing media stay awake."))
             .child(section("Tabs kept awake"))
-            .child(tab_choices(ui, LIVE_TABS_KEY, LIVE_TABS.to_vec(), LIVE_TABS_DEFAULT))
+            .child(tab_choices(ui, "Tabs kept awake", LIVE_TABS_KEY, LIVE_TABS.to_vec(), LIVE_TABS_DEFAULT))
             .child(caption("Fewer saves memory."))
             .child(section("Sleep background tabs after"))
-            .child(tab_choices(ui, SLEEP_AFTER_KEY, sleep_after_options(), SLEEP_AFTER_DEFAULT))
+            .child(tab_choices(ui, "Sleep background tabs after", SLEEP_AFTER_KEY, sleep_after_options(), SLEEP_AFTER_DEFAULT))
             .child(caption("Sooner when memory is short or the device saves power.").number_of_lines(0)),
         Pane::Search => body
             .child(section("Search engine"))
-            .child(segmented(
+            .child(choices(
+                "Search engine",
                 ENGINES
                     .iter()
                     .enumerate()
@@ -1144,9 +1139,10 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
     })
 }
 
-fn tab_choices(ui: Ui, key: &'static str, options: Vec<&'static str>, default: usize) -> View {
+fn tab_choices(ui: Ui, name: &str, key: &'static str, options: Vec<&'static str>, default: usize) -> View {
     let all = Rc::new(options.clone());
-    segmented(
+    choices(
+        name,
         options
             .into_iter()
             .enumerate()
