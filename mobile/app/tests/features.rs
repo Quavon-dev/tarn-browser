@@ -130,6 +130,9 @@ fn site_css_dark_mode_and_zaps_reach_the_component_and_reload_the_host() {
     assert!(!shell.views()[0].sort_downloads);
     shell.set_setting_on(SORT_DOWNLOADS, true);
     assert!(shell.views()[0].sort_downloads);
+    assert!(shell.views()[0].safe_browsing);
+    shell.set_choice(browser_core::onboarding::privacy::BLOCK_DANGEROUS, false);
+    assert!(!shell.views()[0].safe_browsing, "Malware off also stops the system's Safe Browsing check");
 }
 
 #[test]

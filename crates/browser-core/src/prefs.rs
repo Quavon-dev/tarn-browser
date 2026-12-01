@@ -45,6 +45,16 @@ pub const DIM_SLEEPING: Switch = Switch { key: "sidebar_dim_sleeping", default: 
 /// A dot on a tab that retitled itself in the background.
 pub const UNREAD_DOTS: Switch = Switch { key: "sidebar_unread_dots", default: true };
 
+pub const SHIELD_SITES: Switch = Switch { key: store::SHIELD_SITES, default: true };
+
+pub fn set_switch(store: &Store, switch: Switch, on: bool) -> bool {
+    if switch == SHIELD_SITES { set_shield_sites(store, on) } else { switch.set(store, on) }
+}
+
+pub fn set_shield_sites(store: &Store, on: bool) -> bool {
+    SHIELD_SITES.set(store, on) && (on || store.clear_shield_sites().is_ok())
+}
+
 /// What a switch reads with nothing stored. The sidebar is the same with every toolbar, so only
 /// the toolbar choice carries over: someone who picked the Classic or Compact toolbar before the
 /// sidebar toolbar existed keeps it; every other switch starts at its default.

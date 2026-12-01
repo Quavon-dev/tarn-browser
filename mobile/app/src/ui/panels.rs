@@ -25,6 +25,11 @@ use tarn_nsh_shared::icons as glyphs;
 use tarn_nsh_shared::panes::{self, Pane};
 
 const FIND_RADIUS: f32 = 12.;
+const SAFE_BROWSING_NOTE: &str = if cfg!(target_os = "android") {
+    "Malware also turns on Google Safe Browsing, which sees shortened hashes of the addresses you visit."
+} else {
+    "Malware also turns on Apple's fraudulent-website check, which relays Google Safe Browsing and sees shortened hashes of the addresses you visit."
+};
 const TAB_ICON: f32 = 20.;
 const FIND_WIDTH: f32 = 420.;
 
@@ -783,7 +788,7 @@ fn switch_choice(ui: Ui, switch: browser_core::prefs::Switch, choices: [(&str, b
 fn switch_line(ui: Ui, switch: browser_core::prefs::Switch, name: &'static str, about: &'static str) -> AnyElement {
     let flip = move || {
         ui.act(|s| {
-            s.set_switch(switch, !s.switch_on(switch));
+            s.set_choice(switch, !s.switch_on(switch));
             Vec::new()
         })
     };
@@ -1036,6 +1041,12 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                 caption("No filter lists are installed yet. Cookie banners uses EasyList Cookie and uBlock Cookie Notices once installed.")
                     .number_of_lines(0)
                     .px_1(),
+            )
+            .child(caption(SAFE_BROWSING_NOTE).number_of_lines(0).px_1())
+            .child(section("Shield card"))
+            .children(
+                browser_core::onboarding::privacy::choice(browser_core::prefs::SHIELD_SITES)
+                    .map(|c| framed(group().child(switch_line(ui, c.switch, c.name, c.note)))),
             ),
         Pane::Permissions => body
             .child(section_with("Site answers", "A site you forget asks again next time; Lockdown sites never ask."))

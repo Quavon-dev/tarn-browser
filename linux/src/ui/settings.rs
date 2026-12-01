@@ -19,7 +19,7 @@ use crate::webview;
 use browser_core::closed::ARCHIVE_AFTER;
 use browser_core::command::ENGINES;
 use browser_core::incoming::LOCALHOST_FROM_APPS;
-use browser_core::prefs::{CLOSE_SELECTS_PREVIOUS, GESTURES, NEW_TAB_START_PAGE, TEAR_OFF_TEMPORARY};
+use browser_core::prefs::{CLOSE_SELECTS_PREVIOUS, GESTURES, NEW_TAB_START_PAGE, SHIELD_SITES, TEAR_OFF_TEMPORARY};
 use browser_core::settings::{self as prefs, LIVE_TABS, LIVE_TABS_KEY, SEARCH_SHORTCUTS, SLEEP_AFTER_DEFAULT, SLEEP_AFTER_KEY, SUGGESTIONS};
 
 const NAV_WIDTH: f32 = 180.;
@@ -217,7 +217,7 @@ fn week(ui: Ui, card: &Card) -> View {
                 .into_element()
         })
         .collect();
-    let empty = sites.is_empty().then(|| note("Sites show here once Shield has stopped something on them."));
+    let empty = sites.is_empty().then(|| note(read(ui, |b| browser_core::shield_card::sites_empty(&b.core.disk)).unwrap_or_default()));
     let sites = boxed("Most protected sites", None).gap_2().children(sites).children(empty);
     view().flex_row().flex_wrap().gap_3().child(chart).child(sites)
 }
@@ -745,7 +745,8 @@ fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                 .child(group().child(described(switch(shortcuts, "Search shortcuts", toggle_off(SEARCH_SHORTCUTS)), prefs::SEARCH_SHORTCUTS_NOTE)))
         }
         Pane::Privacy => {
-            let (localhost, zoom_rows) = read(ui, |b| (b.setting_on(LOCALHOST_FROM_APPS), b.site_zooms())).unwrap_or((true, Vec::new()));
+            let (localhost, shield_sites, zoom_rows) =
+                read(ui, |b| (b.setting_on(LOCALHOST_FROM_APPS), b.pref(SHIELD_SITES), b.site_zooms())).unwrap_or((true, true, Vec::new()));
             let has_zooms = !zoom_rows.is_empty();
             let clear_data = move || {
                 if let Some(key) = read(ui, |b| b.store_key()).flatten() {
@@ -793,6 +794,10 @@ fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                 )
                 .child(section_with("Filter-list updates", format!("GitHub, once a day. {filter_status}")))
                 .children(filter_updates.map(|on| group().child(switch(on, "Download filter-list updates", toggle(shield::update::SETTING)))))
+                .child(section_with("Shield card", ""))
+                .children(browser_core::onboarding::privacy::choice(SHIELD_SITES).map(|c| {
+                    group().child(described(switch(shield_sites, c.name, move || act(ui, |b| b.set_choice(SHIELD_SITES, !b.pref(SHIELD_SITES)))), c.note))
+                }))
                 .child(section_with("Links from other apps", "Applies to every profile."))
                 .child(group().child(described(
                     switch(localhost, "Open localhost links from other apps", toggle(LOCALHOST_FROM_APPS)),

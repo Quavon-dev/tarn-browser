@@ -87,6 +87,14 @@ pub fn read(store: &store::Store, profile_id: store::Id, private: bool, name: St
     })
 }
 
+pub fn sites_empty(store: &store::Store) -> &'static str {
+    if crate::prefs::SHIELD_SITES.on(store) {
+        "Sites show here once Shield has stopped something on them."
+    } else {
+        "Remember which sites Shield protected is off in Settings › Privacy."
+    }
+}
+
 pub fn day_totals(week: &[store::ShieldDay]) -> Vec<(&'static str, i64)> {
     const DAYS: [&str; 7] = ["M", "T", "W", "T", "F", "S", "S"];
     week.iter()

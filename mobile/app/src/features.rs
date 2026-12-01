@@ -566,6 +566,15 @@ impl<D: Platform> Shell<D> {
         switch.set(&self.core.disk, on);
     }
 
+    pub fn set_choice(&mut self, switch: browser_core::prefs::Switch, on: bool) {
+        self.core.set_switch(switch, on);
+        if switch.key == browser_core::extensions::EVERY_SITE_SETTING
+            && let Some(profile) = self.extension_profile()
+        {
+            self.load_extensions(profile);
+        }
+    }
+
     /// The profile whose latest chats the sidebar lists: its AI is on and it is not private.
     pub fn chat_profile(&self) -> Option<store::Id> {
         browser_core::sidebar::chat_profile(&self.model, &self.core)

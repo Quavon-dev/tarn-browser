@@ -58,6 +58,7 @@ pub(crate) struct Props {
     pub(crate) theme_styles: Vec<(String, String)>,
     pub(crate) zaps: Vec<(String, String)>,
     pub(crate) sort_downloads: bool,
+    safe_browsing_off: bool,
     pub(crate) profile: String,
     pub(crate) tab: String,
     level: ShieldLevel,
@@ -91,6 +92,7 @@ pub(crate) struct Built {
     pub(crate) ext: crate::ext_view::ExtView,
     profile: String,
     pub(crate) level: ShieldLevel,
+    safe_browsing_off: bool,
 }
 
 pub struct Inner {
@@ -188,10 +190,11 @@ impl Inner {
         if level != ShieldLevel::Lockdown && crate::tarn_ext::loads_held(&props.profile) {
             return;
         }
-        let same = self.built.borrow().as_ref().is_some_and(|b| b.profile == props.profile && b.level == level);
+        let same =
+            self.built.borrow().as_ref().is_some_and(|b| b.profile == props.profile && b.level == level && b.safe_browsing_off == props.safe_browsing_off);
         if !same {
             let Some(list) = stores::rule_list(level) else { return self.compile(level, load.map(|(_, seq)| seq)) };
-            self.build(&props.profile, level, &list);
+            self.build(&props.profile, level, &list, props.safe_browsing_off);
         } else if load.is_none() {
             self.level_dirty.set(false);
             return;
@@ -247,7 +250,7 @@ impl Inner {
         self.emit("failed", json!({ "url": null, "message": format!("Shield's rules could not be compiled: {message}") }));
     }
 
-    fn build(self: &Rc<Self>, profile: &str, level: ShieldLevel, list: &WKContentRuleList) {
+    fn build(self: &Rc<Self>, profile: &str, level: ShieldLevel, list: &WKContentRuleList, safe_browsing_off: bool) {
         self.teardown();
         let mtm = self.mtm;
         let store = stores::store_for(profile, mtm);
@@ -262,6 +265,7 @@ impl Inner {
             configuration.setUserContentController(&controller);
             configuration.setDefaultWebpagePreferences(Some(&preferences));
             configuration.preferences().setJavaScriptCanOpenWindowsAutomatically(false);
+            configuration.preferences().setFraudulentWebsiteWarningEnabled(!safe_browsing_off);
             configuration
         };
         // SAFETY: main thread (marker); the configuration copied the controller, and this getter returns that copy.
@@ -288,6 +292,7 @@ impl Inner {
             ext: crate::ext_view::ExtView::default(),
             profile: profile.to_owned(),
             level,
+            safe_browsing_off,
         });
         self.apply_content();
         self.apply_extensions();
@@ -662,6 +667,11 @@ impl NativeComponent for TarnWebView {
                     return;
                 }
                 "sortDownloads" => props.sort_downloads = value.and_then(Value::as_bool).unwrap_or(false),
+                "safeBrowsing" => {
+                    let off = value.and_then(Value::as_bool) == Some(false);
+                    self.0.level_dirty.set(self.0.level_dirty.get() || props.safe_browsing_off != off);
+                    props.safe_browsing_off = off;
+                }
                 _ => return,
             }
         }

@@ -8,6 +8,17 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- Setup asks What may Tarn do? after the Shield step, in Quick start too: one page of the switches
+  that decide what leaves the device (update checks, filter-list updates, Safe Browsing), what can
+  reach in (extensions on every site, localhost links from other apps, passkeys) and what is kept
+  or shown (the Shield card's site list, assistant chats in the sidebar, address-field
+  suggestions, tab page previews). Each starts as before and stays a switch in Settings; every
+  client shows the ones it has.
+- Settings › Privacy › Remember which sites Shield protected: off, the Shield card keeps its totals
+  but no longer lists sites, the Shield button no longer counts per site, and the list is deleted,
+  in the private space too. On every client.
+- On iOS and Android, Settings › Privacy › Malware now also switches off the web view's Safe
+  Browsing check, which sends shortened hashes of the addresses you visit to Apple or Google.
 - Importing from Arc brings its sidebar too: each space of the chosen Arc profile that has pinned
   tabs arrives with them and their folders, nested as in Arc, and Arc's Favorites join the bookmarks
   under Imported from Arc › Favorites. A space or folder of the same name is reused, so importing

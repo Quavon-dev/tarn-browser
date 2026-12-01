@@ -816,7 +816,7 @@ fn last_week(card: &Card) -> View {
         .child(day_chart(&days))
 }
 
-fn top_sites(card: &Card) -> View {
+fn top_sites(ui: Ui, card: &Card) -> View {
     let most = card.sites.iter().map(|(_, n)| *n).max().unwrap_or(0);
     let rows: Vec<AnyElement> = card
         .sites
@@ -833,7 +833,7 @@ fn top_sites(card: &Card) -> View {
                 .into_element()
         })
         .collect();
-    let empty = rows.is_empty().then(|| caption("Sites show here once Shield has stopped something on them.").number_of_lines(0));
+    let empty = rows.is_empty().then(|| caption(ui.read_data(|s| browser_core::shield_card::sites_empty(&s.core.disk))).number_of_lines(0));
     group().p_3().gap_1().child(label("Most protected sites").font_weight(FontWeight::SEMIBOLD)).children(rows).children(empty)
 }
 
@@ -952,9 +952,9 @@ pub fn shield_card(ui: Ui) -> impl IntoElement {
                             .flex_wrap()
                             .gap_3()
                             .child(last_week(&card).flex_1().min_w(px(STATS_WIDTH)).test_id("profile-week"))
-                            .child(top_sites(&card).flex_1().min_w(px(STATS_WIDTH)).test_id("profile-sites"))
+                            .child(top_sites(ui, &card).flex_1().min_w(px(STATS_WIDTH)).test_id("profile-sites"))
                     } else {
-                        view().gap_3().child(last_week(&card)).children((!card.sites.is_empty()).then(|| top_sites(&card)))
+                        view().gap_3().child(last_week(&card)).children((!card.sites.is_empty()).then(|| top_sites(ui, &card)))
                     })
                     .into_element(),
             )
