@@ -365,7 +365,8 @@ impl WebView {
 
     /// Runs `load` once the profile's built-in rule list for this view's level is attached; that
     /// list carries the private-network and HTTPS rules, so if it failed nothing is loaded. It also
-    /// waits while the profile holds loads for its extensions' rules, and while the filter lists attach.
+    /// waits while the filter lists attach, and then while the profile holds loads for its extensions'
+    /// rules, which it can hold again at any time.
     fn when_protected(&self, url: Option<Url>, load: impl FnOnce(&WKWebView, &Delegate) + 'static) {
         let ticket = self.queued.latest.get() + 1;
         self.queued.latest.set(ticket);
@@ -374,8 +375,8 @@ impl WebView {
         self.builtin.then(move |result| {
             let result = result.map_err(str::to_owned);
             let lists = crate::load_gate::filter_lists();
-            extension_rules.then(move |_| {
-                lists.then(move |_| {
+            lists.then(move |_| {
+                extension_rules.then(move |_| {
                     let (Some(view), Some(delegate), Some(queued)) = (view.load(), delegate.load(), queued.upgrade()) else { return };
                     if queued.latest.get() != ticket {
                         return;
