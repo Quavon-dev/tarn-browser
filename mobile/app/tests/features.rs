@@ -611,6 +611,14 @@ fn ruled_hosts_open_link_popups_in_their_space() {
     assert_eq!(shell.model.space_ix, work);
     let load = shell.views().iter().filter_map(|v| v.load.clone()).find(|l| l.url == "https://docs.test/x").unwrap();
     assert_eq!(load.opener, None, "a routed link opens as a fresh tab");
+    shell.choose_space(0, 4);
+    visit(&mut shell, "https://a.test/", "A");
+    shell.event(active(&shell), "popup", &json!({ "url": "https://docs.test/y", "link": true, "page": true }), 4);
+    assert_eq!(shell.model.space_ix, work);
+    let window = active(&shell);
+    shell.open_offer = None;
+    shell.event(window, "blocked", &json!({ "url": "https://popup.test/", "reason": "listed", "category": "popups" }), 5);
+    assert!(shell.open_offer.is_none(), "a page's window routed to another space is still the page's");
 }
 
 #[test]

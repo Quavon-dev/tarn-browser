@@ -32,7 +32,7 @@ pub fn merge_revocations(store: &Store, list: &shield::revocations::Revocations)
 
 pub fn merge_cached_bundle(store: &Store, dir: &Path) -> bool {
     let Ok(bundle) = shield::cache::read(dir, &shield::groups::public_key()) else { return false };
-    let list = bundle.of(shield::revocations::CATEGORY, shield::bundle::Kind::Config).next().and_then(|l| shield::revocations::parse(&l.data));
+    let list = shield::revocations::of(&bundle);
     list.is_some_and(|list| merge_revocations(store, &list))
 }
 

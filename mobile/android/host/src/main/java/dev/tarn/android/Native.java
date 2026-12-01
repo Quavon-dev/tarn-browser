@@ -65,6 +65,16 @@ final class Native {
 
     static native int verdict(String url, String top, int kind, int level);
 
+    static native String listed(String url, boolean fromShell);
+
+    static native String malware(String url);
+
+    static native String webUrl(String url);
+
+    static native String urlHost(String url);
+
+    static native String hidingScript(String url);
+
     static native String downloadName(String suggested);
 
     static native String storeInstall(String url);

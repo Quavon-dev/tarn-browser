@@ -5,6 +5,7 @@ mod capture;
 mod cert;
 mod controls;
 mod extensions;
+mod filters;
 mod gesture;
 mod mac;
 mod media;
@@ -878,6 +879,7 @@ pub fn App() -> impl IntoElement {
     });
     media::poll(ui);
     extensions::start(ui);
+    filters::start(ui);
     tarn_nsh_shared::motion::watching(view())
         .flex_1()
         .pt_safe_area()

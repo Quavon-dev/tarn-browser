@@ -464,8 +464,9 @@ in an `always()` cleanup step; nothing signed is uploaded as a GitHub artifact.
 App Review (Guideline 2.1, Information Needed) asks for the following in App Store Connect ›
 the version › App Review Information › Notes, and for a screen recording. A maintainer pastes the
 text and resubmits by hand. Before pasting, recheck items 2 and 4 against `PRIVACY.md` and
-`docs/mobile-plan.md`: the iOS build blocks no ad or tracker hosts until a signed filter bundle is
-published, and the text must say so while that holds.
+`docs/mobile-plan.md`: the iOS build blocks ad and tracker hosts with the signed filter lists once it
+has downloaded them, and contacts GitHub for them once a day while Filter-list updates is on; the
+text must say so while that holds.
 
 The recording is made on a physical iPhone or iPad running the latest iOS, starts by launching Tarn
 from the Home Screen, and shows: opening a site from the address field, a typed or pasted address
@@ -483,8 +484,9 @@ privately. Its Shield removes tracking parameters from the addresses you open an
 copy, and keeps web pages from reaching devices on your local network; at the Strict level it
 also upgrades connections to HTTPS, and at Lockdown it turns off JavaScript. Private spaces keep
 their data apart and delete it when they close. It also offers reader mode, tab spaces, themes
-and a gesture-driven layout. Blocking of ad and tracker servers through filter lists is not part
-of this iOS build. Tarn has no account, sign-in, telemetry or advertising.
+and a gesture-driven layout. Shield also blocks ads, trackers, cookie banners and known malware
+sites with open-source filter lists (EasyList, EasyPrivacy and others), which Tarn downloads signed
+from GitHub and verifies on the device. Tarn has no account, sign-in, telemetry or advertising.
 
 3. Setup and access: no login, account or sample files are needed. Launch the app, type an
 address or a search into the address field and browse. The shield button shows the Shield card
@@ -494,9 +496,10 @@ user's own Anthropic API key; it is not needed to review the app.
 
 4. External services: the websites the user opens (site icons come from those sites too); the
 fraudulent-website check WebKit performs through Apple, which relays Google Safe Browsing and
-sees only shortened hashes of addresses; GitHub (Releases of github.com/Quavon-dev/tarn-browser
-or a repository the user names) only when the user installs, or checks for updates of, a theme
-or extension; Anthropic only if the user enables the AI assistant with their own key. There are
+sees only shortened hashes of addresses; GitHub (Releases of github.com/Quavon-dev/tarn-browser)
+once a day for the signed filter lists while Settings › Privacy › Download filter-list updates is
+on (the default), and GitHub (that repository or one the user names) when the user installs, or
+checks for updates of, a theme or extension; Anthropic only if the user enables the AI assistant with their own key. There are
 no data providers, authentication services, payment processors or analytics.
 
 5. Regional differences: none. The app works the same in every region.

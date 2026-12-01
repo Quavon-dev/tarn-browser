@@ -55,7 +55,7 @@ impl Choice {
         match self.reach {
             Reach::Every => true,
             Reach::Desktop => desktop,
-            Reach::FilterUpdates => desktop && shield::update::configured(),
+            Reach::FilterUpdates => shield::update::configured(),
             Reach::Updater => desktop && cfg!(any(target_os = "macos", windows)),
             Reach::Mac => desktop && cfg!(target_os = "macos"),
             Reach::Sidebar => client != Client::Phone,

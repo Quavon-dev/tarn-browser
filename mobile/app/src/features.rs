@@ -570,6 +570,9 @@ impl<D: Platform> Shell<D> {
             let name = browser_core::onboarding::privacy::choice(switch).map_or(switch.key, |c| c.name);
             self.notice = Some(format!("Tarn could not save {name}."));
         }
+        if switch.key == shield::update::SETTING {
+            self.filters.updates = self.filter_updates();
+        }
         if switch.key == browser_core::extensions::EVERY_SITE_SETTING {
             let loaded: Vec<store::Id> = self.core.profiles.borrow().keys().filter(|(private, _)| !private).map(|(_, id)| *id).collect();
             let now = std::time::Instant::now();

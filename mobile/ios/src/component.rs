@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use block2::RcBlock;
-use engine::nav_policy::{self, Decision, LevelAction, Site, Source};
+use engine::nav_policy::{self, Decision, GateAction, LevelAction, Source};
 use engine::view_policy::{self, Levels};
 use nsh_platform_ios::{ComponentContext, Components, NativeComponent};
 use objc2::rc::Retained;
@@ -58,6 +58,7 @@ pub(crate) struct Props {
     pub(crate) theme_styles: Vec<(String, String)>,
     pub(crate) zaps: Vec<(String, String)>,
     pub(crate) sort_downloads: bool,
+    pub(crate) lists: Vec<String>,
     safe_browsing_off: bool,
     pub(crate) profile: String,
     pub(crate) tab: String,
@@ -79,6 +80,10 @@ impl Props {
     pub(crate) fn site(&self, url: &Url) -> ShieldLevel {
         Levels::parse(&self.levels, self.level).level(url)
     }
+
+    pub(crate) fn verdict(&self, url: &Url) -> nav_policy::Site {
+        crate::filter_lists::site(self.site(url), url)
+    }
 }
 
 pub(crate) struct Built {
@@ -89,6 +94,7 @@ pub(crate) struct Built {
     pub(crate) zaps: Option<String>,
     pub(crate) zap_list: Option<Retained<WKContentRuleList>>,
     pub(crate) site_script: Option<Retained<objc2_web_kit::WKUserScript>>,
+    lists: Vec<Retained<WKContentRuleList>>,
     pub(crate) ext: crate::ext_view::ExtView,
     profile: String,
     pub(crate) level: ShieldLevel,
@@ -166,6 +172,7 @@ impl Inner {
         }
         crate::transfers::flush(self);
         self.apply_content();
+        self.apply_lists();
         let props = self.props.borrow().clone();
         self.apply_active(props.active);
         if let Some(web) = self.web() {
@@ -301,13 +308,33 @@ impl Inner {
             zaps: None,
             zap_list: None,
             site_script: None,
+            lists: Vec::new(),
             ext: crate::ext_view::ExtView::default(),
             profile: profile.to_owned(),
             level,
             safe_browsing_off,
         });
         self.apply_content();
+        self.apply_lists();
         self.apply_extensions();
+    }
+
+    pub(crate) fn apply_lists(&self) {
+        if let Some(built) = self.built.borrow_mut().as_mut() {
+            crate::filter_lists::attach(&built.controller, &mut built.lists, &self.props.borrow().lists);
+        }
+    }
+
+    fn listed(&self, url: &Url, main: bool, from_shell: bool, download: bool) -> bool {
+        match nav_policy::gate(self.props.borrow().verdict(url).blocked, main, from_shell, download) {
+            GateAction::Allow => false,
+            GateAction::Warn(category) | GateAction::Notice(category) => {
+                self.emit("blocked", json!({ "url": url.as_str(), "reason": "listed", "category": category.as_str() }));
+                self.emit("shielded", json!({ "kind": "listed", "url": url.as_str() }));
+                true
+            }
+            GateAction::Cancel => true,
+        }
     }
 
     fn teardown(&self) {
@@ -372,7 +399,9 @@ impl Inner {
             (main, raw, action.navigationType(), action.shouldPerformDownload())
         };
         if !main {
-            return WKNavigationActionPolicy::Allow;
+            let frame = raw.as_deref().and_then(|s| Url::parse(s).ok());
+            let listed = frame.is_some_and(|url| matches!(url.scheme(), "http" | "https") && self.listed(&url, false, false, download));
+            return if listed { WKNavigationActionPolicy::Cancel } else { WKNavigationActionPolicy::Allow };
         }
         let resend = kind == WKNavigationType::FormResubmitted;
         let stepped = if resend { self.resend_credit.take() | self.shell_history.take() } else { self.shell_history.take() };
@@ -405,7 +434,10 @@ impl Inner {
             self.emit(engine::tarn_ext::STORE_EVENT, json!({ "id": id }));
             return WKNavigationActionPolicy::Cancel;
         }
-        let site = Site::new(self.props.borrow().site(&url));
+        if self.listed(&url, true, from_shell, download) {
+            return WKNavigationActionPolicy::Cancel;
+        }
+        let site = self.props.borrow().verdict(&url);
         let policy = site.level.max(view).policy();
         let user_started = (from_shell && opener.is_none()) || history;
         // Only the user's own Back or Forward asks to send a form again; a page's `history.back()` cannot.
@@ -453,7 +485,7 @@ impl Inner {
         self.opener.borrow_mut().take();
     }
 
-    pub fn popup(&self, web: &WebView, url: Option<Url>, link: bool, split: bool) {
+    pub fn popup(&self, web: &WebView, url: Option<Url>, link: bool, split: bool, by_page: bool) {
         let Some(url) = url else { return };
         if !self.popups.borrow_mut().admit(view_policy::POPUP_BURST, Instant::now()) {
             if let Some(page) = web.current_url() {
@@ -466,12 +498,22 @@ impl Inner {
             Decision::Prompt => return self.emit("external", json!({ "url": url.as_str(), "origin": page_origin(web) })),
             Decision::Block => return self.emit("blocked", json!({ "url": url.as_str(), "reason": "nav_policy" })),
         }
-        let policy = self.props.borrow().site(&url).policy();
+        let (target, opener) = {
+            let props = self.props.borrow();
+            let target = props.verdict(&url);
+            (target, web.current_url().map_or(nav_policy::Site::new(target.level), |page| props.verdict(&page)))
+        };
+        if by_page && !nav_policy::popup_allowed(opener, Some(target)) {
+            let category = target.blocked.map(shield::Category::as_str).unwrap_or_default();
+            self.emit("blocked", json!({ "url": url.as_str(), "reason": "listed", "category": category, "popup": true }));
+            return self.emit("shielded", json!({ "kind": "listed", "url": url.as_str() }));
+        }
+        let policy = target.level.policy();
         if nav_policy::into_private_network(&url, web.current_url().as_ref(), false, policy.block_private_network) {
             self.emit("blocked", json!({ "url": url.as_str(), "reason": "shield", "popup": true }));
             return self.emit("shielded", json!({ "kind": "local_network", "url": url.as_str() }));
         }
-        self.emit("popup", json!({ "url": url.as_str(), "link": link, "split": split }));
+        self.emit("popup", json!({ "url": url.as_str(), "link": link, "split": split, "page": by_page }));
     }
 
     pub fn ask(&self, kind: &str, origin: Option<Url>, fields: Value, pending: Pending, dialog: bool) {
@@ -666,6 +708,7 @@ impl NativeComponent for TarnWebView {
                     props.assistant_menu = value.and_then(engine::view_policy::menu_commands);
                     return;
                 }
+                "lists" => props.lists = crate::filter_lists::groups(value),
                 "styles" => props.styles = crate::scripts::host_map(value).into_iter().filter_map(|(h, v)| Some((h, v.as_str()?.to_owned()))).collect(),
                 "themeStyles" => props.theme_styles = value.map(engine::page_scripts::theme_sheets).unwrap_or_default(),
                 "zaps" => {

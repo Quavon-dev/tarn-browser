@@ -79,6 +79,13 @@ impl<D: Platform> Shell<D> {
                 }
             }
             "certificate_error" => self.certificate_error(key, data),
+            "blocked" if text(data, "reason").as_deref() == Some("listed") => {
+                let (url, popup) = (text(data, "url").unwrap_or_default(), data.get("popup") == Some(&Value::Bool(true)));
+                if !popup && let Some(page) = self.pages.get_mut(&key) {
+                    suggest::typed_visit(&mut page.typed, &url);
+                }
+                self.listed(key, &url, &text(data, "category").unwrap_or_default(), popup);
+            }
             "blocked" => {
                 let url = text(data, "url").unwrap_or_default();
                 if let Some(page) = self.pages.get_mut(&key) {
@@ -104,7 +111,7 @@ impl<D: Platform> Shell<D> {
             "popup" => {
                 if let Some(url) = text(data, "url") {
                     let flag = |name: &str| data.get(name).and_then(Value::as_bool).unwrap_or(false);
-                    self.new_popup_tab(key, &url, flag("link"), flag("split"));
+                    self.new_popup_tab(key, &url, flag("link"), flag("split"), flag("page"));
                 }
             }
             "screenshot" => self.screenshot_event(key, data),

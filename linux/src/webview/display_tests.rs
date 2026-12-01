@@ -1033,9 +1033,15 @@ fn a_filter_update_with_a_group_that_does_not_compile_swaps_no_group() {
     let replace = |groups| {
         let out = Rc::new(RefCell::new(None));
         let slot = out.clone();
-        filters::replace(groups, move |r| *slot.borrow_mut() = Some(r));
+        filters::stage(groups, move |r| *slot.borrow_mut() = Some(r));
         assert!(spin_until(|| out.borrow().is_some(), 60), "the update finished");
-        out.take().unwrap()
+        let result = out.take().unwrap();
+        if result.is_ok() {
+            filters::commit()
+        } else {
+            filters::discard()
+        }
+        result
     };
     let ads = || {
         let out = Rc::new(RefCell::new(None));
@@ -1047,6 +1053,14 @@ fn a_filter_update_with_a_group_that_does_not_compile_swaps_no_group() {
 
     assert_eq!(replace(vec![group("ads", "a", rule), group("trackers", "b", rule)]), Ok(()));
     assert_eq!(ads(), ["tarn-ads-aaaaaaaaaaaaaaaa-0"]);
+    let staged = Rc::new(RefCell::new(None));
+    let slot = staged.clone();
+    filters::stage(vec![group("ads", "f", rule)], move |r| *slot.borrow_mut() = Some(r));
+    assert!(spin_until(|| staged.borrow().is_some(), 60), "the lists compiled");
+    assert_eq!(ads(), ["tarn-ads-aaaaaaaaaaaaaaaa-0"], "compiled lists wait for the cache");
+    filters::discard();
+    assert!(spin_until(|| !filters::stored("tarn-ads-ffffffffffffffff-0"), 20), "lists the cache did not take are not kept");
+    assert_eq!(ads(), ["tarn-ads-aaaaaaaaaaaaaaaa-0"], "nor do they replace the installed ones");
     assert!(replace(vec![group("ads", "c", rule), group("trackers", "d", "not json")]).is_err(), "a list that does not compile fails the update");
     assert_eq!(ads(), ["tarn-ads-aaaaaaaaaaaaaaaa-0"], "no list of a failed update replaces the installed one");
     assert!(!filters::stored("tarn-ads-cccccccccccccccc-0"), "and the list it compiled is not kept");

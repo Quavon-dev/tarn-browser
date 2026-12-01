@@ -173,6 +173,9 @@ pub struct Shell<D: Platform> {
     pub(crate) scripts: HashMap<u64, (TabKey, crate::scripts::Script)>,
     pub(crate) icon_asks: HashMap<TabKey, HashMap<IconAsk, engine::favicon::Ticket>>,
     pub(crate) shielded: HashMap<TabKey, HashSet<String>>,
+    /// Tabs a page opened in which the user has loaded nothing since, asleep or awake: a listed
+    /// site they reach is a pop-up, with no Open Anyway.
+    pub(crate) by_page: HashSet<TabKey>,
     pub(crate) burner_from: Option<(bool, Id)>,
     pub(crate) loads: HashMap<TabKey, Load>,
     pub(crate) visits: HashMap<TabKey, Id>,
@@ -186,6 +189,9 @@ pub struct Shell<D: Platform> {
     pub saving_power: bool,
     pub(crate) seq: u64,
     pub themes: crate::themes::Themes,
+    pub filters: shield::update::Status,
+    pub(crate) filters_dir: PathBuf,
+    pub filters_held: bool,
     pub ext: crate::extensions::Runtime,
     pub icons: engine::favicon::Tracker<(bool, Id), String>,
     pub(crate) opened: PathBuf,
@@ -250,6 +256,7 @@ impl<D: Platform> Shell<D> {
             scripts: HashMap::new(),
             icon_asks: HashMap::new(),
             shielded: HashMap::new(),
+            by_page: HashSet::new(),
             burner_from: None,
             loads: HashMap::new(),
             visits: HashMap::new(),
@@ -262,6 +269,9 @@ impl<D: Platform> Shell<D> {
             saving_power: false,
             seq: 0,
             themes,
+            filters: shield::update::Status::default(),
+            filters_dir: dir.join("filters"),
+            filters_held: shield::update::configured() && shield::cache::load_state(&dir.join("filters")).version.is_some(),
             ext: crate::extensions::Runtime::default(),
             icons: engine::favicon::Tracker::default(),
             opened,
@@ -269,6 +279,7 @@ impl<D: Platform> Shell<D> {
             cert_seen: Default::default(),
         };
         shell.ext.root = dir.join("Extensions");
+        shell.filters.updates = shell.filter_updates();
         shell.switch_space(ix);
         shell.apply_theme();
         if shell.model.current_space().is_none() {
@@ -376,7 +387,7 @@ impl<D: Platform> Shell<D> {
                 sort_downloads: props.sort_downloads,
                 safe_browsing: props.safe_browsing,
                 cert_exceptions: props.cert_exceptions.clone(),
-                load: self.loads.get(&key).cloned(),
+                load: self.loads.get(&key).filter(|_| !self.filters_held).cloned(),
                 assistant: self.model.assistant_menu_for(&self.core, props.assistant.as_ref(), &self.tab_url(key)),
             })
             .collect()
@@ -436,12 +447,17 @@ impl<D: Platform> Shell<D> {
     fn wake(&mut self, key: TabKey) {
         let Some(tab) = self.model.tab(key).cloned() else { return };
         if !self.loads.contains_key(&key) && !tab.url.is_empty() {
-            self.load_in(key, &tab.url, None);
+            self.start_load(key, &tab.url, None);
         }
         self.pages.entry(key).or_insert_with(|| Page { url: tab.url, title: tab.title, zoom: 1.0, ..Page::default() });
     }
 
     pub(crate) fn load_in(&mut self, key: TabKey, url: &str, opener: Option<String>) {
+        self.by_page.remove(&key);
+        self.start_load(key, url, opener);
+    }
+
+    fn start_load(&mut self, key: TabKey, url: &str, opener: Option<String>) {
         self.shielded.remove(&key);
         self.seq += 1;
         let file = self.opened_files.get(&key).is_some_and(|f| f == url);
@@ -664,6 +680,7 @@ impl<D: Platform> Shell<D> {
         self.unmount(key);
         self.extension_tab_gone(key, true);
         self.shielded.remove(&key);
+        self.by_page.remove(&key);
         if self.reader.as_ref().is_some_and(|r| r.key == key) {
             self.reader = None;
         }
@@ -837,6 +854,8 @@ impl<D: Platform> Shell<D> {
         }
         // Private tab ids start again in the next session, so no private pane may outlive this one.
         self.splits.retain(|k| !k.private);
+        let burner: HashSet<TabKey> = self.model.burner_tabs(&self.core).into_iter().collect();
+        self.by_page.retain(|k| !k.private || burner.contains(k));
         self.download_notices.clear();
         if self.sort_undo.as_ref().is_some_and(|(_, (private, _))| *private) {
             self.sort_undo = None;
@@ -1037,7 +1056,7 @@ impl<D: Platform> Shell<D> {
     }
 
     /// `split` (Open Link in Split View) puts the tab beside its opener while the layout shows splits.
-    pub(crate) fn new_popup_tab(&mut self, opener: TabKey, url: &str, link: bool, split: bool) {
+    pub(crate) fn new_popup_tab(&mut self, opener: TabKey, url: &str, link: bool, split: bool, by_page: bool) {
         let Some(from) = self.pages.get(&opener).and_then(|p| p.committed.clone()) else {
             self.notice = Some("Tarn did not open a popup from a page that is still loading.".into());
             return;
@@ -1049,13 +1068,20 @@ impl<D: Platform> Shell<D> {
         let fresh = Url::parse(url).ok().filter(|u| link && browser_core::extensions::store_install(u).is_none());
         if let Some(ix) = fresh.and_then(|u| self.routed_space(&u)) {
             self.switch_space(ix);
-            self.new_tab(Some(url));
+            if let Some(key) = self.new_tab(Some(url))
+                && by_page
+            {
+                self.by_page.insert(key);
+            }
             return;
         }
         let beside = split && self.wide && (self.model.active == Some(opener) || self.shown_split().is_some_and(|s| s.panes().contains(&opener)));
         let Some(key) = self.model.open_tab(&self.core, "", None, browser_core::tabs::Opened::Link(opener)) else { return };
         self.model.reload_space(&self.core);
         self.load_in(key, url, Some(from));
+        if by_page {
+            self.by_page.insert(key);
+        }
         if beside {
             self.splits.join(opener, key);
         }

@@ -6,7 +6,6 @@ use std::time::Instant;
 
 use block2::{DynBlock, RcBlock};
 use engine::downloads::{flagged_source, folder_for, free_path, sanitize_filename, sorted_dir};
-use engine::nav_policy::Site;
 use objc2::rc::Retained;
 use objc2::runtime::{NSObjectProtocol, ProtocolObject};
 use objc2::{MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
@@ -128,7 +127,7 @@ fn download_url(download: &WKDownload) -> String {
 }
 
 fn flagged(props: &Props, urls: [Option<Url>; 3]) -> Option<Url> {
-    flagged_source(urls, |u| Site::new(props.site(u)))
+    flagged_source(urls, |u| props.verdict(u))
 }
 
 fn live(view: &Weak<Inner>) -> Option<Rc<Inner>> {

@@ -21,6 +21,24 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### Warning page, Visit Anyway and the adult and pop-up switches for listed sites (2026-12-01)
+
+What it does: a site on the malware or adult list gets a full warning page in place of the tab's
+page (malware with Visit Anyway, remembered until quit), and Settings › Privacy switches adult
+content and pop-up sites on and off. iOS and Android stop such loads now with a notice and use the
+default categories (malware and pop-ups on, adult off).
+Shared API: `browser_core::site::{warning_heading, warning_reason, warning_source, SET_SWITCHES,
+SiteRules}` (`exceptions` for Visit Anyway), `engine::nav_policy::gate`.
+Reference: `linux/src/browser/blocking.rs` (`on_listed`), `linux/src/ui/blocking.rs`,
+`crates/app/src/blocking.rs`.
+
+- [x] macOS
+- [x] Windows
+- [x] Linux
+- [ ] iOS — a warning screen in `mobile/app/src/ui` from `Shell::listed`, exceptions in the component's
+  `filter_lists::site` (`SiteRules`), and the two switches beside `FILTER_SWITCHES`
+- [ ] Android — the same shell code, and exceptions passed to `policy::listed`
+
 ### Gestures layout (2026-12-01)
 
 What it does: a full-screen layout for touch: one bar with the stacked tabs, a New Tab pill and the

@@ -43,6 +43,7 @@ struct Built {
     _delegate: Retained<PageDelegate>,
     _scheme: Retained<SchemeHandler>,
     props: Props,
+    lists: Vec<Retained<WKContentRuleList>>,
 }
 
 pub(crate) struct Page {
@@ -52,6 +53,19 @@ pub(crate) struct Page {
     props: RefCell<Props>,
     built: RefCell<Option<Built>>,
     compiling: Cell<bool>,
+    groups: RefCell<Vec<String>>,
+}
+
+thread_local! {
+    static PAGES: RefCell<Vec<Weak<Page>>> = const { RefCell::new(Vec::new()) };
+}
+
+pub(crate) fn each(apply: impl Fn(&Page)) {
+    let pages: Vec<Rc<Page>> = PAGES.with_borrow_mut(|p| {
+        p.retain(|page| page.strong_count() > 0);
+        p.iter().filter_map(Weak::upgrade).collect()
+    });
+    pages.iter().for_each(|page| apply(page));
 }
 
 fn ns_url(url: Option<Retained<NSURL>>) -> Option<Url> {
@@ -62,6 +76,12 @@ impl Page {
     fn origin(&self) -> Option<String> {
         let url = Url::parse(&self.built.borrow().as_ref()?.props.url).ok()?;
         url.host_str().map(str::to_owned)
+    }
+
+    pub(crate) fn apply_lists(&self) {
+        if let Some(built) = self.built.borrow_mut().as_mut() {
+            crate::filter_lists::attach(&built.controller, &mut built.lists, &self.groups.borrow());
+        }
     }
 
     fn update(self: &Rc<Self>) {
@@ -109,11 +129,15 @@ impl Page {
         let origin = url.host_str().unwrap_or_default().to_owned();
         let scheme = SchemeHandler::new(mtm, props.profile.clone(), origin.clone());
         let delegate = PageDelegate::new(mtm, Rc::downgrade(self));
+        let lists = crate::filter_lists::lists(&self.groups.borrow());
         // SAFETY: plain allocations and setters on the main thread; the web view copies the
         // configuration. The page script runs only in this page's main frame on its own origin.
         let configuration = unsafe {
             let controller = WKUserContentController::new(mtm);
             controller.addContentRuleList(list);
+            for list in &lists {
+                controller.addContentRuleList(list);
+            }
             let world = WKContentWorld::pageWorld(mtm);
             let script = WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
                 WKUserScript::alloc(mtm),
@@ -140,7 +164,7 @@ impl Page {
         if let Some(ns_url) = NSURL::URLWithString(&NSString::from_str(url.as_str())) {
             web.load_request(&NSURLRequest::requestWithURL(&ns_url));
         }
-        *self.built.borrow_mut() = Some(Built { web, controller, _delegate: delegate, _scheme: scheme, props });
+        *self.built.borrow_mut() = Some(Built { web, controller, _delegate: delegate, _scheme: scheme, props, lists });
     }
 
     fn teardown(&self) {
@@ -300,6 +324,10 @@ impl NativeComponent for TarnExtPage {
     }
 
     fn set_prop(&mut self, name: &str, value: Option<&Value>) {
+        if name == "lists" {
+            *self.0.groups.borrow_mut() = crate::filter_lists::groups(value);
+            return self.0.apply_lists();
+        }
         let text = value.and_then(Value::as_str).unwrap_or_default().to_owned();
         {
             let mut props = self.0.props.borrow_mut();
@@ -333,14 +361,17 @@ pub fn register(components: &Components) {
         "tarn.extpage",
         Rc::new(|context: ComponentContext| -> Box<dyn NativeComponent> {
             let mtm = MainThreadMarker::new().expect("components are made on the main thread");
-            Box::new(TarnExtPage(Rc::new(Page {
+            let page = Rc::new(Page {
                 mtm,
                 context,
                 root: UIView::new(mtm),
                 props: RefCell::new(Props::default()),
                 built: RefCell::new(None),
                 compiling: Cell::new(false),
-            })))
+                groups: RefCell::default(),
+            });
+            PAGES.with_borrow_mut(|p| p.push(Rc::downgrade(&page)));
+            Box::new(TarnExtPage(page))
         }),
     );
 }

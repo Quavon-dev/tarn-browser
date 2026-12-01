@@ -29,7 +29,7 @@ thread_local! {
     static HOLDS: RefCell<LoadHolds<String>> = RefCell::default();
 }
 
-fn on_main(work: impl FnOnce() + Send + 'static) {
+pub(crate) fn on_main(work: impl FnOnce() + Send + 'static) {
     let work = Cell::new(Some(work));
     let block = RcBlock::new(move || {
         if let Some(work) = work.take() {
@@ -123,6 +123,11 @@ pub(crate) fn lists_compiled(store_id: &str) {
     for inner in views_of(store_id) {
         inner.reapply_rules();
     }
+}
+
+pub(crate) fn each_view(apply: impl Fn(&Rc<Inner>)) {
+    let views: Vec<Rc<Inner>> = VIEWS.with(|v| v.borrow().iter().filter_map(Weak::upgrade).collect());
+    views.iter().for_each(apply);
 }
 
 fn views_of(store_id: &str) -> Vec<Rc<Inner>> {

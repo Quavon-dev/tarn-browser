@@ -195,6 +195,7 @@ fn page_view(ui: Ui, page: PageView, hidden: bool) -> impl IntoElement {
         .prop("world", json!(page.world))
         .prop("bootstrap", json!(page.bootstrap))
         .prop("level", json!(page.level))
+        .prop("lists", move || json!(ui.read_data(|s| shield::groups::switched_on(|k| s.core.disk.setting(k).ok().flatten()))))
         .prop("url", json!(page.url))
         .on_native_event(move |e: &NativeEvent| {
             if &*e.name == MESSAGE {

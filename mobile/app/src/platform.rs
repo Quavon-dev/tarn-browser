@@ -249,3 +249,51 @@ pub mod ext {
 
     pub fn frame_event(_: &serde_json::Value) {}
 }
+
+pub mod lists {
+    use browser_core::site::Sets;
+    use shield::Category;
+    use shield::matcher::Matcher;
+
+    pub const RULE_LISTS: bool = cfg!(target_os = "ios");
+
+    #[cfg(target_os = "ios")]
+    pub use tarn_mobile_ios::filter_lists::{commit, compile, discard, look_up, sets_live};
+
+    #[cfg(not(target_os = "ios"))]
+    pub fn look_up(_: &str, _: &str, _: usize) -> Result<(), String> {
+        Err("no rule lists here".into())
+    }
+
+    #[cfg(not(target_os = "ios"))]
+    pub fn compile(_: &str, _: &str, _: Vec<String>) -> Result<(), String> {
+        Err("no rule lists here".into())
+    }
+
+    #[cfg(not(target_os = "ios"))]
+    pub fn commit() {}
+
+    #[cfg(not(target_os = "ios"))]
+    pub fn discard() {}
+
+    #[cfg(not(target_os = "ios"))]
+    pub fn sets_live() -> Result<(), String> {
+        Ok(())
+    }
+
+    pub fn install_matcher(matcher: Option<Matcher>) {
+        #[cfg(target_os = "android")]
+        tarn_mobile_android::install_filters(matcher);
+        #[cfg(not(target_os = "android"))]
+        drop(matcher);
+    }
+
+    pub fn install_sets(sets: Sets, keep: &[Category]) {
+        #[cfg(target_os = "ios")]
+        tarn_mobile_ios::filter_lists::install_sets(sets, keep.to_vec());
+        #[cfg(target_os = "android")]
+        tarn_mobile_android::install_sets(sets, keep);
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        drop((sets, keep));
+    }
+}

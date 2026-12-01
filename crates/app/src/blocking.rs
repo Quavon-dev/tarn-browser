@@ -130,8 +130,7 @@ impl AppCore {
     }
 
     /// Installs the sets that arrived for categories still switched on and drops those switched
-    /// off. Sets read before a switch changed can therefore neither bring back one the user turned
-    /// off nor remove one a later read installed.
+    /// off, by the rule of `Sets::install`.
     fn set_sets(&self, incoming: Sets) {
         let keep = self.set_categories();
         self.sets.borrow_mut().install(incoming, &keep);
