@@ -189,7 +189,7 @@ fn summary_line(kind: &str, browser: &str, result: &Option<Result<Outcome, Error
 
 pub fn summary(browser: &str, report: Option<&Report>) -> String {
     let Some(r) = report else { return "The import did not finish. History, bookmarks and spaces may have been added; cookies may be incomplete.".into() };
-    [("Cookies", &r.cookies), ("History", &r.history), ("Bookmarks", &r.bookmarks), ("Pinned tabs", &r.spaces)]
+    [("Cookies", &r.cookies), ("History", &r.history), ("Bookmarks", &r.bookmarks), ("Pinned tabs and Favorites", &r.spaces)]
         .into_iter()
         .filter_map(|(kind, result)| summary_line(kind, browser, result))
         .collect::<Vec<_>>()
@@ -230,9 +230,10 @@ pub fn import_bookmarks(store: &Store, profile_id: Id, browser: &str, parsed: &P
 
 /// Each existing folder is reused once, so same-named siblings keep matching their own folder.
 fn folder(s: &Store, profile_id: Id, existing: &mut Vec<store::Bookmark>, parent: Option<Id>, title: &str) -> Result<Id, store::Error> {
-    match existing.iter().position(|b| b.parent_id == parent && b.url.is_none() && b.title == title) {
+    let title = clean_title(title);
+    match existing.iter().position(|b| b.parent_id == parent && b.url.is_none() && clean_title(&b.title) == title) {
         Some(ix) => Ok(existing.remove(ix).id),
-        None => Ok(s.add_bookmark(profile_id, parent, None, title, now())?.id),
+        None => Ok(s.add_bookmark(profile_id, parent, None, &title, now())?.id),
     }
 }
 
@@ -241,7 +242,7 @@ fn add(s: &Store, profile_id: Id, existing: &mut Vec<store::Bookmark>, parent: I
         match node {
             Bookmark::Url { url, .. } if existing.iter().any(|b| b.parent_id == Some(parent) && b.url.as_deref() == Some(url)) => out.skipped += 1,
             Bookmark::Url { title, url } => {
-                s.add_bookmark(profile_id, Some(parent), Some(url), title, now())?;
+                s.add_bookmark(profile_id, Some(parent), Some(url), &clean_title(title), now())?;
                 out.imported += 1;
             }
             Bookmark::Folder { title, children } => {
@@ -452,7 +453,9 @@ mod tests {
         let denied = if cfg!(target_os = "linux") { "the keyring stayed locked" } else { "macOS did not give Tarn Arc’s Safe Storage key" };
         assert_eq!(
             summary("Arc", Some(&report)),
-            format!("Cookies: {denied}, so none were imported.\nHistory: 1,234 imported.\nBookmarks: 5 imported, 3 skipped.\nPinned tabs: 7 imported.")
+            format!(
+                "Cookies: {denied}, so none were imported.\nHistory: 1,234 imported.\nBookmarks: 5 imported, 3 skipped.\nPinned tabs and Favorites: 7 imported."
+            )
         );
         let disk = Report { history: Some(Err(Error::DiskAccess)), ..Report::default() };
         let why = if cfg!(windows) {
@@ -514,7 +517,7 @@ mod tests {
         let folder = |t: &str, children| Bookmark::Folder { title: t.into(), children };
         let tree = Parsed {
             items: vec![folder(
-                "Bookmarks Bar",
+                "Bookmarks\u{202e} Bar",
                 vec![url("A", "https://a.test/"), folder("F", vec![url("B", "https://b.test/")]), folder("F", vec![url("C", "https://c.test/")])],
             )],
             skipped: 0,
@@ -523,6 +526,7 @@ mod tests {
         assert_eq!(import_bookmarks(&store, p, "Arc", &tree).unwrap(), Outcome { imported: 0, skipped: 3, failed: 0 }, "same-named folders keep their own");
         let marks = store.bookmarks(p).unwrap();
         assert_eq!(marks.len(), 7, "Imported from Arc, Bookmarks Bar, A, F, B, F and C, once each");
+        assert!(marks.iter().any(|b| b.title == "Bookmarks Bar"), "a folder title loses its bidi control");
         let root = marks.iter().find(|b| b.parent_id.is_none()).unwrap();
         assert_eq!(root.title, "Imported from Arc");
         assert_eq!(import_bookmarks(&store, p, "Firefox", &tree).unwrap().imported, 3, "another browser gets its own folder");
@@ -550,7 +554,7 @@ mod tests {
                 ],
                 skipped: 1,
             },
-            favorites: vec![url("Fav", "https://f.test/")],
+            favorites: vec![url("Fav\u{202e}", "https://f.test/")],
         }
     }
 
@@ -582,7 +586,10 @@ mod tests {
         assert!(second != f.id && folders.iter().any(|x| x.id == second && x.name == "F" && x.parent_id.is_none()), "same-named folders keep their own");
         let home_tabs = core.disk.tabs(home.id).unwrap();
         assert!(home_tabs.iter().any(|t| t.url == "https://d.test/") && !home_tabs.iter().any(|t| t.url.starts_with("file:")));
-        assert!(core.disk.bookmarks(p).unwrap().iter().any(|b| b.url.as_deref() == Some("https://f.test/")), "Favorites join the bookmarks");
+        assert!(
+            core.disk.bookmarks(p).unwrap().iter().any(|b| b.url.as_deref() == Some("https://f.test/") && b.title == "Fav"),
+            "Favorites join the bookmarks without their bidi control"
+        );
 
         let a = tabs.iter().find(|t| t.url == "https://a.test/").unwrap().id;
         core.disk.update_tab_page(a, "https://a.test/elsewhere", "Elsewhere").unwrap();

@@ -24,6 +24,8 @@ All notable changes to Tarn are documented in this file. The format is based on
   which frame started a download, a file a frame inside the page loaded stays blocked in that tab
   until it closes, with a notice. Two cases still get through in Chromium tabs, where WebKit
   refuses them: a `data:` download, and a frame that sends the whole page to a download.
+- Imported bookmark and folder titles lose hidden text-direction and control characters, as
+  imported pinned tabs and page titles already did.
 - First-run setup no longer reads "From Starting fresh to Tarn" when you pick Starting fresh:
   the card welcomes you to Tarn instead of showing Tarn moving into itself.
 
