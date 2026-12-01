@@ -34,6 +34,9 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- On macOS, an arrow, Home, End, Page Up, Page Down or Forward Delete key press in a WebKit tab
+  reaches the page once. On pages that leave the key to the browser, such as a YouTube video, it
+  used to repeat without end and skip through the whole video.
 - Chromium tabs on macOS download files instead of refusing with "Downloads in Chromium tabs are
   not supported yet". Files land in Downloads under a cleaned name, quarantined so Gatekeeper
   checks them, and can be paused, resumed and cancelled from the Downloads list; a file from a
