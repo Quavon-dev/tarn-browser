@@ -468,7 +468,11 @@ Security and privacy
    receiver, content or frequency of one listed in `PRIVACY.md` ("Connections the browser itself
    makes"). No telemetry, analytics, accounts or crash upload. Exception, decided by the
    maintainers: a user who picks the Nightly update channel checks the feeds of this repository's
-   `nightly` release in place of the latest release's.
+   `nightly` release in place of the latest release's. Exception, decided by the maintainers: iOS
+   and Android may make the filter-list update that `PRIVACY.md` lists for the desktop clients, to
+   the same receiver, with the same content and no more often, behind the same switch and its
+   default, and verified as `docs/filter-lists.md` describes before anything in it is used; its
+   row then names them.
 9. **No unsafe shortcuts.** Do not add `unsafe` to a crate that forbids it or remove
    `#![forbid(unsafe_code)]`; every new `unsafe` block states its invariant (threat model S21). Do
    not write your own cryptography; use what `crates/sync` and the platform already use.
