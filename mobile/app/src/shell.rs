@@ -52,9 +52,6 @@ pub struct Page {
     /// The engine committed its own error page for the failed load (Android), so it is a history
     /// entry Go Back leaves; iOS commits none.
     pub engine_error_page: bool,
-    /// A page opened this tab and the user has not loaded anything in it since: a listed site it
-    /// reaches is a pop-up, with no Open Anyway.
-    pub by_page: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -174,6 +171,9 @@ pub struct Shell<D: Platform> {
     pub(crate) scripts: HashMap<u64, (TabKey, crate::scripts::Script)>,
     pub(crate) icon_asks: HashMap<TabKey, HashMap<IconAsk, engine::favicon::Ticket>>,
     pub(crate) shielded: HashMap<TabKey, HashSet<String>>,
+    /// Tabs a page opened in which the user has loaded nothing since, asleep or awake: a listed
+    /// site they reach is a pop-up, with no Open Anyway.
+    pub(crate) by_page: HashSet<TabKey>,
     pub(crate) burner_from: Option<(bool, Id)>,
     pub(crate) loads: HashMap<TabKey, Load>,
     pub(crate) visits: HashMap<TabKey, Id>,
@@ -254,6 +254,7 @@ impl<D: Platform> Shell<D> {
             scripts: HashMap::new(),
             icon_asks: HashMap::new(),
             shielded: HashMap::new(),
+            by_page: HashSet::new(),
             burner_from: None,
             loads: HashMap::new(),
             visits: HashMap::new(),
@@ -442,12 +443,17 @@ impl<D: Platform> Shell<D> {
     fn wake(&mut self, key: TabKey) {
         let Some(tab) = self.model.tab(key).cloned() else { return };
         if !self.loads.contains_key(&key) && !tab.url.is_empty() {
-            self.load_in(key, &tab.url, None);
+            self.start_load(key, &tab.url, None);
         }
         self.pages.entry(key).or_insert_with(|| Page { url: tab.url, title: tab.title, zoom: 1.0, ..Page::default() });
     }
 
     pub(crate) fn load_in(&mut self, key: TabKey, url: &str, opener: Option<String>) {
+        self.by_page.remove(&key);
+        self.start_load(key, url, opener);
+    }
+
+    fn start_load(&mut self, key: TabKey, url: &str, opener: Option<String>) {
         self.shielded.remove(&key);
         self.seq += 1;
         let file = self.opened_files.get(&key).is_some_and(|f| f == url);
@@ -457,7 +463,6 @@ impl<D: Platform> Shell<D> {
         page.error = None;
         page.cert = None;
         page.engine_error_page = false;
-        page.by_page = false;
         page.loading = true;
         page.awaiting_commit = true;
     }
@@ -671,6 +676,7 @@ impl<D: Platform> Shell<D> {
         self.unmount(key);
         self.extension_tab_gone(key, true);
         self.shielded.remove(&key);
+        self.by_page.remove(&key);
         if self.reader.as_ref().is_some_and(|r| r.key == key) {
             self.reader = None;
         }
@@ -1057,9 +1063,9 @@ impl<D: Platform> Shell<D> {
         if let Some(ix) = fresh.and_then(|u| self.routed_space(&u)) {
             self.switch_space(ix);
             if let Some(key) = self.new_tab(Some(url))
-                && let Some(page) = self.pages.get_mut(&key)
+                && by_page
             {
-                page.by_page = by_page;
+                self.by_page.insert(key);
             }
             return;
         }
@@ -1067,8 +1073,8 @@ impl<D: Platform> Shell<D> {
         let Some(key) = self.model.open_tab(&self.core, "", None, browser_core::tabs::Opened::Link(opener)) else { return };
         self.model.reload_space(&self.core);
         self.load_in(key, url, Some(from));
-        if let Some(page) = self.pages.get_mut(&key) {
-            page.by_page = by_page;
+        if by_page {
+            self.by_page.insert(key);
         }
         if beside {
             self.splits.join(opener, key);

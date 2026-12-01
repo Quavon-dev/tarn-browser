@@ -161,7 +161,8 @@ pub async fn load<S: Steps>(steps: &S, dir: &Path, state: &mut State) -> Result<
 }
 
 /// Downloads a newer bundle; it takes effect only once every group prepared and the cache holds
-/// it. A failure keeps the installed lists and the version floor.
+/// it. A failure before then keeps the installed lists and the version floor; once they take
+/// effect, the floor is their version.
 pub async fn check<S: Steps>(steps: &S, dir: &Path, state: &mut State) -> Result<(), String> {
     let Some(Update { manifest, signature, bundle }) = steps.download(floor(state, steps.installed())).await? else { return Ok(()) };
     let bundle = Arc::new(bundle);
@@ -178,10 +179,10 @@ pub async fn check<S: Steps>(steps: &S, dir: &Path, state: &mut State) -> Result
         steps.discard();
         return Err(e);
     }
+    state.version = Some(bundle.version);
     steps.commit(staged, state);
-    let (version, created) = (bundle.version, bundle.created.clone());
+    let created = bundle.created.clone();
     steps.install(bundle).await?;
-    state.version = Some(version);
     state.created = created;
     Ok(())
 }
@@ -476,13 +477,16 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_install_reports_the_error_and_keeps_the_floor() {
+    fn a_failed_install_reports_the_error_and_raises_the_floor_to_the_committed_lists() {
         let dir = tempfile::tempdir().unwrap();
-        let client = Client::new(7, Some("install"));
-        let mut state = State { version: Some(5), ..State::default() };
+        let (live, older) = (NOW - 60, NOW - 120);
+        let client = Client::new(live, Some("install"));
+        let mut state = State { version: Some(NOW - 86_400), ..State::default() };
         assert_eq!(run(check(&client, dir.path(), &mut state)).unwrap_err(), "the main loop is gone");
-        assert_eq!(*client.log.borrow(), ["prepare", "commit 7", "install 7"]);
-        assert_eq!((state.version, state.created.as_str()), (Some(5), ""));
+        assert_eq!(*client.log.borrow(), ["prepare".to_owned(), format!("commit {live}"), format!("install {live}")]);
+        assert_eq!((state.version, state.created.as_str()), (Some(live), ""));
+        let (server, key) = Server::new(older);
+        assert_eq!(server.run(&key, floor(&state, true)).err().unwrap(), "offered lists are older than the installed ones");
     }
 
     #[test]

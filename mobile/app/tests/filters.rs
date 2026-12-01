@@ -119,8 +119,17 @@ fn a_tab_the_user_opened_from_a_link_is_theirs_and_a_window_a_page_opened_is_not
     let (_, offer, _) = refused(&mut shell, window, 7);
     assert!(!offer, "nor a later hop the page starts");
 
-    shell.navigate("https://b.test/");
+    shell.activate(opener);
+    shell.set_tab_choice(browser_core::settings::SLEEP_AFTER_KEY, "10 minutes");
+    shell.sleep_idle_tabs(std::time::Instant::now(), browser_core::settings::Pressure::Critical);
+    assert!(!shell.model.lifecycle.live().any(|k| k == window), "the window sleeps");
+    shell.activate(window);
+    assert!(shell.model.lifecycle.live().any(|k| k == window));
     let (_, offer, _) = refused(&mut shell, window, 8);
+    assert!(!offer, "sleeping and waking does not make the window the user's");
+
+    shell.navigate("https://b.test/");
+    let (_, offer, _) = refused(&mut shell, window, 9);
     assert!(offer, "once the user loads something there, the tab is theirs");
 }
 
@@ -170,6 +179,32 @@ fn switching_malware_off_and_on_quickly_ends_with_its_set_installed() {
     live.install(Sets::default(), &on.keep);
     live.install(read(&on.keep), &shell.set_categories());
     assert!(live.malware.is_some() && shell.filter_switch("block_malware"));
+}
+
+#[test]
+fn a_cache_read_never_puts_back_sets_older_than_the_installed_bundle() {
+    use browser_core::site::Sets;
+    let dir = tempfile::tempdir().unwrap();
+    let mut shell = open(&dir);
+    let set = |host: &str| shield::domains::DomainSet::from_bytes(&shield::domains::DomainSet::encode([host])).map(std::sync::Arc::new);
+    let finish_read = |shell: &TestShell, live: &mut Sets, version: u64, host: &str| {
+        if let Some(keep) = shell.cached_sets_keep(version) {
+            live.install(Sets { malware: set(host), ..Sets::default() }, &keep);
+        }
+    };
+    let installed = bundle();
+    let mut live = Sets::default();
+    finish_read(&shell, &mut live, installed.version - 1, "first.test");
+    assert!(live.malware.is_some(), "with nothing installed, the cache is the newest there is");
+
+    shell.filters.installed(&installed);
+    live.install(Sets { malware: set("new.test"), ..Sets::default() }, &shell.set_categories());
+    finish_read(&shell, &mut live, installed.version - 1, "old.test");
+    let malware = live.malware.as_ref().unwrap();
+    assert!(malware.contains("new.test") && !malware.contains("old.test"), "a read that began before a newer bundle went in installs nothing");
+
+    finish_read(&shell, &mut live, installed.version, "same.test");
+    assert!(live.malware.as_ref().unwrap().contains("same.test"), "a read of the installed bundle goes in");
 }
 
 #[test]

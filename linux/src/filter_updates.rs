@@ -92,15 +92,19 @@ impl update::Steps for Linux {
     async fn prepare(&self, bundle: Arc<VerifiedBundle>, _: &State) -> ((), Result<(), String>) {
         let converted = off_thread(move || Ok(groups::of(&bundle))).await;
         let result = match converted {
-            Ok(converted) => on_main(move |tx| filters::replace(converted, move |result| drop(tx.send(result)))).await.and_then(|r| r),
+            Ok(converted) => on_main(move |tx| filters::stage(converted, move |result| drop(tx.send(result)))).await.and_then(|r| r),
             Err(e) => Err(e),
         };
         ((), result)
     }
 
-    fn commit(&self, (): (), _: &mut State) {}
+    fn commit(&self, (): (), _: &mut State) {
+        drop(run_on_main_thread(filters::commit));
+    }
 
-    fn discard(&self) {}
+    fn discard(&self) {
+        drop(run_on_main_thread(filters::discard));
+    }
 
     async fn install(&self, bundle: Arc<VerifiedBundle>) -> Result<(), String> {
         let categories = on_main(|tx| drop(tx.send(filters::wanted_categories()))).await?;
@@ -135,7 +139,7 @@ mod tests {
             assert!(!body.contains(main_only), "{main_only} must run on the GTK main thread, inside on_main");
         }
         for line in body.lines().filter(|l| l.contains("filters::") && !l.starts_with("use ")) {
-            assert!(line.contains("on_main("), "the web view's filters are reached only on the main thread: {line}");
+            assert!(line.contains("on_main(") || line.contains("run_on_main_thread("), "the web view's filters are reached only on the main thread: {line}");
         }
     }
 }

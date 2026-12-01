@@ -170,9 +170,11 @@ pub(super) fn sets_switched(ui: Ui, change: crate::filters::SetsChange) {
     let wanted = change.keep;
     Owner::detached().run(|| {
         drop(spawn(async move {
-            let read = blocking(move || cache::read(&dir, &public_key()).map(|b| Sets::from_bundle(&b, &wanted))).await;
-            if let Ok(Ok(sets)) = read {
-                lists::install_sets(sets, &ui.read(|s| s.set_categories()));
+            let read = blocking(move || cache::read(&dir, &public_key()).map(|b| (b.version, Sets::from_bundle(&b, &wanted)))).await;
+            if let Ok(Ok((version, sets))) = read
+                && let Some(keep) = ui.read(|s| s.cached_sets_keep(version))
+            {
+                lists::install_sets(sets, &keep);
             }
         }));
     });

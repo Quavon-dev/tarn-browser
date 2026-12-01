@@ -66,16 +66,20 @@ impl<D: Platform> Shell<D> {
         SetsChange { keep: self.set_categories(), read: on }
     }
 
+    /// The categories whose sets, read from cached bundle `version`, may go in: none once a newer
+    /// bundle is installed.
+    pub fn cached_sets_keep(&self, version: u64) -> Option<Vec<Category>> {
+        self.filters.version.is_none_or(|installed| version >= installed).then(|| self.set_categories())
+    }
+
     /// A load a switched-on domain set stopped. `popup` is a window the page asked for, refused in
     /// its opener; it and every load in a tab a page opened get no Open Anyway.
     pub(crate) fn listed(&mut self, key: TabKey, url: &str, category: &str, popup: bool) {
         let (Some(category), Ok(parsed)) = (Category::parse(category), Url::parse(url)) else { return };
-        let by_page = self.pages.get_mut(&key).is_some_and(|page| {
-            if !popup {
-                page.loading = false;
-            }
-            page.by_page
-        });
+        if !popup && let Some(page) = self.pages.get_mut(&key) {
+            page.loading = false;
+        }
+        let by_page = self.by_page.contains(&key);
         if category.warns() {
             let message = engine::nav_policy::blocked_message(category, &parsed);
             self.notice = Some(format!("{}. {message} {}", warning_heading(category), warning_reason(category, "device")));

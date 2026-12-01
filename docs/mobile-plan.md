@@ -112,6 +112,12 @@ Platform differences left in the contract, and why:
 - `rebuild` comes from a level change on iOS and Linux (a new view); Android switches JavaScript on the same
   view and emits it only for main-frame requests it was not told about (form POSTs); Linux also rebuilds
   when a commit needs JavaScript off;
+- `listed` on Android, a WebView gap: a page that a form's submission is redirected to is checked against
+  the lists only once WebView reports it at commit. By then the listed host has received the request with the
+  form's data and answered it: the cookies it sets are stored, its document has begun to load and its scripts
+  may run briefly before the stop takes effect. The component then stops the page, goes back to the form's
+  page (or loads `about:blank` when it cannot) and emits `blocked` `listed`. iOS and Linux judge every
+  redirect hop before its request;
 - `crashed`: iOS reloads in the same view, Android rebuilds the view on the tab's committed page;
 - all cap prompts at 10 per committed page (Linux: 8 pending, 5 dialogs in 10 s) and downloads at 3 per
   profile family in 10 s (all ephemeral stores are one family); Android additionally shows JavaScript
@@ -498,8 +504,8 @@ bar with history suggestions, bottom toolbar (Back, Forward, New Tab, Tabs, Menu
 same buttons sit in the top bar; Share sits at the right end of the address capsule), tab grid, menu, per-site Shield panel and badge, settings (default level,
 search engine, filter-list switches, clear data), history, downloads, spaces and profiles, private space, reopen
 closed tab, find bar and zoom. Share copies the link (NSH has no share sheet). Filter lists: the switches are
-stored with the desktop keys, and the shell downloads, verifies and installs the signed bundle once a day as
-the desktop clients do (`ui/filters.rs`, Settings › Privacy › Filter-list updates). Tests: `cargo test` in `mobile/` runs 14 shell tests on in-memory website data
+stored with the desktop keys, and while updates are on and the app is active the shell checks once a day for
+a newer signed bundle, which it downloads, verifies and installs as the desktop clients do (`ui/filters.rs`, Settings › Privacy › Filter-list updates). Tests: `cargo test` in `mobile/` runs 14 shell tests on in-memory website data
 (`data::Memory`) and one headless NSH UI test (`tests/ui.rs`).
 
 **macOS features on mobile:** the shell (`app/src/features.rs`,

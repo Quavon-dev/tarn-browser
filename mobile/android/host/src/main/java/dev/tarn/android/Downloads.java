@@ -102,6 +102,7 @@ final class Downloads {
             if (!flagged || running || cancelled) return;
             flagged = false;
             kept = true;
+            pausing = false;
             running = true;
             post("state", "resumed");
             WORKERS.execute(this::run);

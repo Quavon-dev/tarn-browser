@@ -109,6 +109,7 @@ final class TarnWebView implements NshComponent {
     private boolean destroyed;
     private boolean jsDialogOpen;
     private volatile String refusedUrl;
+    private volatile String refusedFrame;
     private String findText = "";
     private int textZoom = 100;
     private Map<String, String> styles = Map.of();
@@ -139,6 +140,7 @@ final class TarnWebView implements NshComponent {
     private volatile Page pending;
     private volatile boolean shellNavigation;
     private volatile boolean shellLoaded;
+    private volatile boolean pendingStarted;
     private volatile boolean javaScriptOn;
     private boolean skipCache;
 
@@ -911,6 +913,7 @@ final class TarnWebView implements NshComponent {
             pending = url == null ? null : new Page(url, site, from);
             shellNavigation = userStarted && url != null;
             shellLoaded = shell && url != null;
+            pendingStarted = false;
         }
     }
 
@@ -926,6 +929,7 @@ final class TarnWebView implements NshComponent {
             pending = null;
             shellNavigation = false;
             shellLoaded = false;
+            pendingStarted = false;
         }
     }
 
@@ -1002,9 +1006,10 @@ final class TarnWebView implements NshComponent {
     private void step(int offset) {
         if (!web.canGoBackOrForward(offset)) return;
         String url = historyUrl(offset);
+        if (url == null) return;
         Page current = top;
-        if (url == null || current != null && withoutFragment(url).equals(withoutFragment(current.url()))) {
-            endNavigation();
+        if (current != null && withoutFragment(url).equals(withoutFragment(current.url()))) {
+            startNavigation(url, current.level(), true, current.url(), false);
             web.goBackOrForward(offset);
             return;
         }
@@ -1283,6 +1288,7 @@ final class TarnWebView implements NshComponent {
         }
 
         private WebResourceResponse mainFrame(String target) {
+            refusedFrame = null;
             Page next = pending;
             String reason = null;
             boolean expected = next != null && target.equals(next.url());
@@ -1297,7 +1303,10 @@ final class TarnWebView implements NshComponent {
                 reason = "local_network";
                 emit("shielded", "kind", "local_network", "url", target);
             }
-            if (verdict == Native.VERDICT_ALLOW && listed(target, expected && (shellNavigation || shellLoaded), false)) return refused();
+            if (verdict == Native.VERDICT_ALLOW && listed(target, expected && (shellNavigation || shellLoaded), false)) {
+                refusedFrame = target;
+                return refused();
+            }
             if (verdict == Native.VERDICT_ALLOW && !expected && javaScriptOn
                     && Native.levelAction(target, site, viewLevel, false) == Native.CONTINUE_NO_JS) {
                 verdict = Native.VERDICT_BLOCK;
@@ -1312,19 +1321,38 @@ final class TarnWebView implements NshComponent {
             if (verdict == Native.VERDICT_ALLOW) return null;
             if (reason == null) reason = verdict == Native.VERDICT_BLOCK ? "shield" : "https_only";
             block(target, reason);
+            refusedFrame = target;
             return refused();
         }
 
         @Override
         public void onPageStarted(WebView view, String url, Bitmap favicon) {
             Hooks.log("started " + url);
+            String answered = refusedFrame;
+            refusedFrame = null;
+            Page started = pending;
+            if (url != null && started != null && url.equals(started.url())) pendingStarted = true;
+            if (url != null && !url.equals(answered) && unseenListed(url)) {
+                view.stopLoading();
+                endNavigation();
+                if (view.canGoBack()) view.goBack();
+                else view.loadUrl("about:blank");
+                return;
+            }
             if (url == null || !url.equals(refusedUrl)) emit("started");
+        }
+
+        private boolean unseenListed(String url) {
+            Page next = pending;
+            if (next != null && url.equals(next.url())) return false;
+            return listed(url, shellNavigation || shellLoaded, false);
         }
 
         @Override
         public void onPageCommitVisible(WebView view, String url) {
+            if (url != null && url.equals(refusedUrl)) return;
             String hiding = url == null ? null : Native.hidingScript(url);
-            if (hiding != null) view.evaluateJavascript(hiding, null);
+            if (hiding != null && javaScriptOn && Math.max(levelFor(url), viewLevel) != Native.LOCKDOWN) view.evaluateJavascript(hiding, null);
             Page current = top;
             if (pending == null && current != null && current.url().equals(url)) return;
             commit(view, url);
@@ -1352,11 +1380,17 @@ final class TarnWebView implements NshComponent {
         public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
             emit("history", "canGoBack", view.canGoBack(), "canGoForward", view.canGoForward());
             Page next = pending;
+            Page current = top;
             if (next != null && next.url().equals(url)) {
-                commit(view, url);
+                if (!isReload && !pendingStarted && current != null && !url.equals(current.url()) && withoutFragment(url).equals(withoutFragment(current.url()))) {
+                    endNavigation();
+                    top = new Page(url, current.level(), null);
+                    emitPage("committed", view, url);
+                } else {
+                    commit(view, url);
+                }
                 return;
             }
-            Page current = top;
             if (next == null && current != null && url != null && !url.equals(current.url())
                     && !url.equals(refusedUrl)) {
                 top = new Page(url, current.level(), null);
@@ -1376,6 +1410,7 @@ final class TarnWebView implements NshComponent {
             String message = String.valueOf(error.getDescription());
             if (request.isForMainFrame()) {
                 endNavigation();
+                refusedFrame = null;
                 view.getSettings().setCacheMode(WebSettings.LOAD_DEFAULT);
             }
             if (request.isForMainFrame() && !message.contains("ERR_ABORTED")) {
