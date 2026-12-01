@@ -3,9 +3,10 @@
 //! gate reads. The shell's thread calls in and waits; WebKit runs on the main thread.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::time::Duration;
@@ -34,6 +35,8 @@ thread_local! {
     static STAGED: RefCell<Lists> = RefCell::default();
     static SETS: RefCell<Sets> = RefCell::default();
 }
+
+static PENDING_SETS: Mutex<VecDeque<(Sets, Vec<shield::Category>)>> = Mutex::new(VecDeque::new());
 
 fn store() -> Option<Retained<WKContentRuleListStore>> {
     let mtm = MainThreadMarker::new()?;
@@ -170,7 +173,14 @@ pub(crate) fn attach(controller: &WKUserContentController, attached: &mut Vec<Re
 }
 
 pub fn install_sets(sets: Sets, keep: Vec<shield::Category>) {
-    on_main(move || SETS.with(|s| s.borrow_mut().install(sets, &keep)));
+    PENDING_SETS.lock().unwrap_or_else(|e| e.into_inner()).push_back((sets, keep));
+    on_main(|| {
+        loop {
+            let next = PENDING_SETS.lock().unwrap_or_else(|e| e.into_inner()).pop_front();
+            let Some((sets, keep)) = next else { break };
+            SETS.with(|s| s.borrow_mut().install(sets, &keep));
+        }
+    });
 }
 
 /// The gate's verdict for `url` at `level`; iOS keeps no paused sites, pop-up rules or exceptions.
