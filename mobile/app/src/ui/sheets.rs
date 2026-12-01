@@ -954,7 +954,9 @@ pub fn shield_card(ui: Ui) -> impl IntoElement {
                             .child(last_week(&card).flex_1().min_w(px(STATS_WIDTH)).test_id("profile-week"))
                             .child(top_sites(ui, &card).flex_1().min_w(px(STATS_WIDTH)).test_id("profile-sites"))
                     } else {
-                        view().gap_3().child(last_week(&card)).children((!card.sites.is_empty()).then(|| top_sites(ui, &card)))
+                        view().gap_3().child(last_week(&card)).children(
+                            (!card.sites.is_empty() || !ui.read_data(|s| browser_core::prefs::SHIELD_SITES.on(&s.core.disk))).then(|| top_sites(ui, &card)),
+                        )
                     })
                     .into_element(),
             )

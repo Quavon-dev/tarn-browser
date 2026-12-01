@@ -260,7 +260,11 @@ impl<D: WebsiteData> Core<D> {
     }
 
     pub fn set_switch(&self, switch: prefs::Switch, on: bool) -> bool {
-        (switch != prefs::SHIELD_SITES || prefs::set_switch(&self.memory, switch, on)) && prefs::set_switch(&self.disk, switch, on)
+        if switch != prefs::SHIELD_SITES {
+            return prefs::set_switch(&self.disk, switch, on);
+        }
+        let (first, then) = if on { (&self.disk, &self.memory) } else { (&self.memory, &self.disk) };
+        prefs::set_switch(first, switch, on) && prefs::set_switch(then, switch, on)
     }
 
     /// Whether the profile keeps history, site icons and downloads; a burner keeps nothing.

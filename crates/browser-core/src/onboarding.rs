@@ -550,17 +550,23 @@ impl Choices {
             }
             Step::Search => t.store.set_setting(&engine_key(false, t.profile), ENGINES.get(self.engine).unwrap_or(&ENGINES[0]).name).map_err(err)?,
             Step::Privacy => {
+                let mut written: Vec<(&privacy::Choice, bool)> = Vec::new();
                 for group in privacy::Group::ALL {
                     for (ix, choice) in privacy::choices(client, group) {
                         if choice.switch.on(t.store) == self.privacy[ix] {
                             continue;
                         }
                         if !choice.set(t.store, self.privacy[ix]) {
+                            follow.privacy = written.iter().map(|(c, _)| c.switch).chain([choice.switch]).collect();
+                            for (earlier, on) in written {
+                                privacy::Choice::set(earlier, t.store, on);
+                            }
                             return Err(format!("Couldn't save the {} setting", choice.switch.key));
                         }
-                        follow.privacy.push(choice.switch);
+                        written.push((choice, !self.privacy[ix]));
                     }
                 }
+                follow.privacy = written.into_iter().map(|(c, _)| c.switch).collect();
             }
             Step::Shield => follow.shield = t.store.profile(t.profile).map_or(true, |p| p.shield_level != self.shield).then_some(self.shield),
             Step::Apps => {

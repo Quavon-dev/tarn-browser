@@ -52,7 +52,7 @@ pub fn set_switch(store: &Store, switch: Switch, on: bool) -> bool {
 }
 
 pub fn set_shield_sites(store: &Store, on: bool) -> bool {
-    SHIELD_SITES.set(store, on) && (on || store.clear_shield_sites().is_ok())
+    (on || store.clear_shield_sites().is_ok()) && SHIELD_SITES.set(store, on)
 }
 
 /// What a switch reads with nothing stored. The sidebar is the same with every toolbar, so only

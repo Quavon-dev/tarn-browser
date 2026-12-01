@@ -178,6 +178,12 @@ impl Inner {
         };
         let Some(raw) = target else {
             self.level_dirty.set(false);
+            let stale = self.built.borrow().as_ref().filter(|b| b.safe_browsing_off != props.safe_browsing_off).map(|b| (b.profile.clone(), b.level));
+            if let Some((profile, level)) = stale
+                && let Some(list) = stores::rule_list(level)
+            {
+                self.build(&profile, level, &list, props.safe_browsing_off);
+            }
             return;
         };
         let Ok(url) = Url::parse(&raw) else {
