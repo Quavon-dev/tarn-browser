@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The web view contract for Tarn extensions (`docs/shared-core.md` §1). Every engine supplies
 //! only the transport: a `__tarnExtPost(string)` function in the extension's isolated world (or
 //! in the main world of its own pages) that delivers to the shell as `Event::ExtensionMessage`,

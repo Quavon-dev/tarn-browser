@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 pub fn share(url: &str) -> bool {
     crate::host::call_bool("share", url)
 }

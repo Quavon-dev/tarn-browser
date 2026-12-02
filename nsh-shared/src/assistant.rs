@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The assistant on Linux, iOS and Android: Settings › AI, the chat panel that draws
 //! `browser_core::assistant::view` and Clean Up's grouping. The core decides what a request
 //! carries; this module only runs a provider off the main thread and draws the answers.

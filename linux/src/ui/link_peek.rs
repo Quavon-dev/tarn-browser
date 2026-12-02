@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use nsh_core::JsonValue;
 use nsh_core::prelude::*;
 use serde_json::json;

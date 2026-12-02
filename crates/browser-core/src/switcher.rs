@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The recent-tab switcher: holding the modifier and pressing Tab steps through the current
 //! space's tabs, most recently used first; letting go switches to the selected one.
 

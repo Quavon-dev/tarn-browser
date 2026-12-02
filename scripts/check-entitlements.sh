@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Checks every signed binary of the bundle against its own entitlement list: no App Sandbox,
 # allow-jit only in the GPU and renderer helpers, camera and microphone only in the app and the
 # plain helper. Entries are "<key> <value>", one line per array element.

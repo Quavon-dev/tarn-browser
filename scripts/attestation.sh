@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Checks release files against the attestations release.yml makes, for the steps that copy or name
 # them (GH_REPO is owner/name):
 #   sums FILE TAG  passes when SHA256SUMS FILE is attested for TAG by release.yml run from that tag

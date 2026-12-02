@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Reading and writing a Chromium cookie jar in the cookie rules' terms, on CEF's UI thread.
 
 use std::cell::{Cell, RefCell};

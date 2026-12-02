@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The ASCII cloud bank behind the start card. Shells draw each row in a monospace font and
 //! colour its ranges with their theme's `fog` shades.
 

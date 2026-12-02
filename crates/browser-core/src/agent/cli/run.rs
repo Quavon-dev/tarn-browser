@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! One run of `tarn <command>`: the session token and current tab kept in the data folder, the
 //! calls to Tarn over the agent socket and what is printed.
 

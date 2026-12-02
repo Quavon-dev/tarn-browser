@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Logging test server and proxy for the Android exit checks (debug builds only).
 
 server.py PORT LOG [CERT KEY]: with a certificate, CONNECT to *.test reaches a TLS server on PORT+1.

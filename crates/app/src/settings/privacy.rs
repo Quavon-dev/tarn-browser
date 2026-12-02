@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use super::*;
 use ui::controls::{empty_state, row_action};
 use ui::motion::hover_fill;

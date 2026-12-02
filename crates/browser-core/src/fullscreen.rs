@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PageFullScreen {
     entered_window: Option<bool>,

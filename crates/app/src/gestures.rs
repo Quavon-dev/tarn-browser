@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use gpui::{Context, ScrollDelta, ScrollWheelEvent, TouchPhase, Window};
 
 use crate::browser::Browser;

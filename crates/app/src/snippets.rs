@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Snippets: `;name` expands in the address and command bar; Insert Snippet… types one into the
 //! page's focused field. Nothing listens for keys on the page.
 

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::io::{BufRead, Read};
 use std::sync::atomic::{AtomicBool, Ordering};
 

@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Installs a built release binary, tarn-cli-bridge built beside it, the desktop entry and the icon
 # under $1 (a package root).
 set -e

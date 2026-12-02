@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Containment and file trust on Windows for `tarn-cli-bridge` (threat model S17).
 
 use std::ffi::c_void;

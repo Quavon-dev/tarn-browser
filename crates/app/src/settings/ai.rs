@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use browser_core::assistant::commands::BUILT_IN;
 use browser_core::assistant::settings::{self as ai_settings, CLAUDE_MODELS, Provider};
 use gpui::{

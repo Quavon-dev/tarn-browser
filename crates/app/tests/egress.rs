@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The shell process opens no listening socket and, with filter-list updates off, no connection
 //! of its own (PLAN rules 4 and 5). Pages load in WebKit's own processes, so even a loaded page
 //! leaves the shell without sockets. Sockets are sampled every 500 ms.

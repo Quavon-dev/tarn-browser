@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Encrypted sync file format and merge core (threat model S19). Not used by the app yet.
 #![forbid(unsafe_code)]
 

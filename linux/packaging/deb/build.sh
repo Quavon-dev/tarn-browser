@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Builds tarn_<version>_<arch>.deb from the repository at /work inside a Debian or Ubuntu image;
 # dpkg-shlibdeps fills Depends from the binary, so it names the distribution's WebKitGTK 6.0.
 set -e

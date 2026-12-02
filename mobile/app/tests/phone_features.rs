@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use nsh_core::platform::Appearance;
 use nsh_core::{KeyboardTaps, MountItem};
 use nsh_engine::{EngineConfig, Root};

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use browser_core::library::HistoryRange;
 use browser_core::prefs::TileShape;
 use gpui::{

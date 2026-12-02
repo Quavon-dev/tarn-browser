@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The filter lists' WebKit rule lists, stored under the identifiers macOS uses
 //! (`tarn.lists.<group>.<key>.<n>`) and found again on launch, and the domain sets the navigation
 //! gate reads. The shell's thread calls in and waits; WebKit runs on the main thread.

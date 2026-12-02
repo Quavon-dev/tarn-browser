@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The window's mini-player: which tab's media it shows and the commands its buttons send. Shells
 //! ask `page_ops::MediaState` of a tab once the engine says it plays, and again every `POLL` only
 //! while the shown media plays, so nothing ticks while nothing plays.

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! A URL the user opens keeps counting as theirs across server redirects, so it reaches a page on
 //! the local network (S10 only refuses navigations the page starts). Opens a window, so it runs
 //! only when asked: `cargo test -p app --test redirects -- --ignored`.

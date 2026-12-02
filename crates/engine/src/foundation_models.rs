@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Apple's on-device language model (`src/foundation_models.swift`): it runs on this Mac or
 //! iPhone, so a request never leaves the device. Runs only through `ai::local::stream`; needs the macOS or iOS 26 SDK to build.
 

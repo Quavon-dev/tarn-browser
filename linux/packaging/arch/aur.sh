@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Pushes the PKGBUILD of a release tag to the AUR package tarn: aur.sh <tag>, with the AUR account's
 # SSH key in AUR_SSH_PRIVATE_KEY. The source tarball's SHA-256 replaces SKIP.
 set -eu

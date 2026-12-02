@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Writes the Homebrew cask for release TAG to stdout from packaging/homebrew/tarn.rb.in, with the
 # SHA-256 of that release's Tarn-<tag>.dmg. REPO is owner/name, as GITHUB_REPOSITORY gives it.
 set -euo pipefail

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! In-process request matching over the filter lists WebKit's rule lists are compiled from, for
 //! engines that ask per request instead of loading rule lists.
 

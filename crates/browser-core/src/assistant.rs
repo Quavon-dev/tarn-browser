@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The assistant chat every client renders: who may use it, what a request carries and how a
 //! conversation moves (S2, S3, S9). Nothing here sends anything; the shell runs `Effect`s.
 

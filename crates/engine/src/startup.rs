@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! `TARN_STARTUP_TRACE=1` prints to stderr when each startup step first finished, and
 //! `TARN_FRAME_TRACE=1` prints how long each part of the shell's frames, each tab and space switch
 //! and each palette query took, and each time a web view's native frame moved or was resized. Steps and sections are fixed names, so the output never carries a URL or

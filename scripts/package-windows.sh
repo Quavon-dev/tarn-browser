@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Collects Tarn, the CEF runtime it loads from its own folder and the licence texts into DIR (Git
 # Bash on Windows, with the Windows SDK and MSVC tools installed). tarn.exe is CEF's bootstrap
 # launcher, which starts the Chromium sandbox and loads Tarn from tarn.dll (target/release/app_dll.dll);
