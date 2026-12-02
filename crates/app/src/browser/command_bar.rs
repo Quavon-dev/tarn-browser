@@ -412,6 +412,7 @@ impl Browser {
             reader: Some(self.reader_shown()),
             developer: self.devtools_on(),
             assistant: self.assistant_allowed(),
+            mini_window: self.link_peek.mini_window(),
             ..Default::default()
         }
     }

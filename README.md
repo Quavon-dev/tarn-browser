@@ -120,8 +120,8 @@ opens a New Private Window or a New Burner Window. Hosts can be routed to a spac
 <td valign="top">
 
 ### 🪟 Tabs that stay out of the way
-Vertical tabs, pinned tabs that remember their page, tiles, folders, tab groups, Split View and
-link peek. Unused tabs sleep, and the heaviest background tabs sleep once they use over 1 GB (desktop).
+Vertical tabs, pinned tabs that remember their page, tiles, folders, tab groups, Split View,
+link peek and a mini window for links from other apps (desktop). Unused tabs sleep, and the heaviest background tabs sleep once they use over 1 GB (desktop).
 
 </td>
 <td valign="top">
@@ -386,7 +386,8 @@ Linux, Reader is <kbd>Ctrl+Alt+E</kbd>, since <kbd>Ctrl+Alt+R</kbd> rotates the 
 | ⇧⌘S | New space: pick a profile or create a new, fully separate one; name, colour and icon |
 | ⇧⌘N | Private space (memory only) |
 | ⌘Z / ⇧⌘Z | Undo / redo |
-| ⇧-click a link | Open it in a peek over the page; Open in Tab keeps its history, Esc or a click outside closes it |
+| ⇧-click a link | Open it in a peek over the page; Open in Tab (⌘O) keeps its history, Esc, ⌘W or a click outside closes it |
+| ⌘O in a mini window | Open in Tarn: the link from another app moves with its history into a tab; Esc or ⌘W closes it |
 
 Trackpad (Settings › Tabs › Trackpad gestures): swipe left or right over the sidebar to switch
 spaces; swipe over the address field to step through tabs; swipe right over the toolbar to show the

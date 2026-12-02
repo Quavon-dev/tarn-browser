@@ -8,6 +8,14 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- A link opened from another app (Mail, a chat, Finder) shows in a mini window on macOS and
+  Windows: a small floating Tarn window with the page, its site and title. Open in Tarn (⌘O, Ctrl+O
+  on Windows, or the command bar's Open Mini Window in Tarn) moves the page with its history into a
+  tab of the space it belongs to, routing rules included; Esc or ⌘W closes it. Settings › General ›
+  Open links from other apps in switches between Mini Window, the default, and New Tab; several
+  links at once still open as tabs. It is on by default because it reveals nothing new: the page
+  loads in the same space, profile and Shield level, with the same checks, as the tab it would have
+  opened in. Linux, iOS and Android still open such links as tabs.
 - A pinned tab's row shows × while the tab is on its pinned page (it unloads the tab, as closing a
   pinned tab always has), and − once it has moved to another page; − takes it back to the pinned
   URL. This replaces the ↩ button on macOS and Windows

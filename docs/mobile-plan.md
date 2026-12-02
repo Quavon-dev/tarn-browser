@@ -337,6 +337,11 @@ decisions come from `browser_core::tarn_ext`.
 - **Gap: Ollama on iOS.** Ollama does not run on iOS, so nothing answers on `127.0.0.1` there;
   Settings › AI offers the Claude API only and names this reason (`mobile/app/src/platform.rs`
   `ASSISTANT`).
+- **Gap: mini window on phones.** iOS gives an app on a phone one full-screen window, with no
+  window of its own over other apps. Android allows one only with the Display over other apps
+  permission (`SYSTEM_ALERT_WINDOW`), which lets an app draw over every app at any time; Tarn does
+  not ask for that to show a link. On phones a link from another app opens as a tab once the app
+  takes such links (`docs/port-backlog.md`).
 - **Gap: Picture in Picture on Android.** Android System WebView does not support Picture in
   Picture for a page's video; Android's own picture-in-picture mode
   shrinks the whole activity, not one tab's video, so neither the command nor its automatic move on

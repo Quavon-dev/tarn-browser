@@ -169,7 +169,11 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let on_host = |view: &WebView| host.is_none_or(|h| view.url().is_some_and(|u| u.host_str().map(|s| s.trim_end_matches('.')) == Some(h)));
+        let at_host = |url: Option<Url>| host.is_none_or(|h| url.is_some_and(|u| u.host_str().map(|s| s.trim_end_matches('.')) == Some(h)));
+        let on_host = |view: &WebView| at_host(view.url());
+        if self.link_peek.view.is_some() && at_host(self.link_peek.page_url()) {
+            self.close_link_peek_of((private, profile_id), cx);
+        }
         let keys: Vec<TabKey> =
             self.views.iter().filter(|(k, v)| k.private == private && self.profile_of(**k) == Some(profile_id) && on_host(v)).map(|(k, _)| *k).collect();
         self.remake_views(keys, window, cx, |b| {
@@ -305,6 +309,8 @@ impl Browser {
     /// Files already saved to Downloads stay; the profile row (name, Shield level) stays.
     pub fn delete_profile_data(&mut self, private: bool, profile_id: Id, window: &mut Window, cx: &mut Context<Self>) {
         let target = (private, profile_id);
+        self.close_link_peek_of(target, cx);
+        crate::shared::others(cx, |b, _, cx| b.close_link_peek_of(target, cx));
         self.forget_visits(private, profile_id);
         let keys: Vec<TabKey> = self.views.keys().filter(|k| k.private == private && self.profile_of(**k) == Some(profile_id)).copied().collect();
         let folders: Vec<Id> = self

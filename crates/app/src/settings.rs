@@ -985,6 +985,19 @@ impl SettingsWindow {
             .when(cfg!(windows) || (cfg!(feature = "chromium") && s.chromium_allowed), |d| {
                 d.child(section("Chromium and Google")).child(self.google_requests(s, cx))
             })
+            .child(section("Links from other apps"))
+            .child(group().child(self.choice_row(
+                true,
+                "Open links from other apps in",
+                (
+                    "A small window shows a link from mail, a chat or another app; Open in Tarn moves it into a tab.",
+                    "Several links at once open as tabs. The page opens in the space it would open in as a tab, with that space's Shield and privacy.",
+                ),
+                &browser_core::prefs::MINI_WINDOW_CHOICES,
+                if s.prefs.get(Pref::MiniWindow) { 0 } else { 1 },
+                |b, ix, cx| b.set_pref(Pref::MiniWindow, ix == 0, cx),
+                cx,
+            )))
             .child(section("Downloads and import"))
             .child(
                 group()

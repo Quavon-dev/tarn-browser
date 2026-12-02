@@ -308,6 +308,7 @@ pub const GLYPHS: &[(&str, &str)] = &[
     ("Inspect", "code"),
     ("Open", "arrow-up-right"),
     ("Open in New Tab", "app-window"),
+    ("Open Mini Window", "app-window"),
     ("Duplicate", "copy"),
     ("Copy Download Link", "link"),
     ("Paste and Go", "arrow-up-right"),

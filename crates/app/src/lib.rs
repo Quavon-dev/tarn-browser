@@ -127,6 +127,7 @@ pub(crate) fn command_action(command: browser_core::palette::Command) -> Option<
     Some(match command {
         C::Settings => &Settings,
         C::SetUpTarn => &SetUpTarn,
+        C::OpenInTarn => &link_peek::OpenInTarn,
         C::OpenFile => &OpenFile,
         C::NewGroup => &NewGroup,
         C::BookmarkTab => &BookmarkTab,
@@ -506,6 +507,7 @@ impl Browser {
             }))
             .on_action(cx.listener(|b, _: &OpenAppMenu, window, cx| b.open_app_menu(window, cx)))
             .on_action(cx.listener(|b, _: &SetUpTarn, window, cx| b.open_setup(window, cx)))
+            .on_action(cx.listener(|b, _: &link_peek::OpenInTarn, window, cx| b.link_peek_to_tab(window, cx)))
             .on_action(cx.listener(|b, _: &FocusNextRegion, w, cx| b.cycle_focus(false, w, cx)))
             .on_action(cx.listener(|b, _: &FocusPreviousRegion, w, cx| b.cycle_focus(true, w, cx)))
             // The mouse's buttons never arrive here, `watch_navigation_buttons` takes them; GPUI reports swipe events as these.
