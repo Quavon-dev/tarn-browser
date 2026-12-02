@@ -21,6 +21,28 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### Mini window for links from other apps (2026-12-02)
+
+What it does: a single link from another app opens in a small floating window with the page, its
+site and title; Open in Tarn moves it with its history into a tab of the space it would open in,
+and close dismisses it. Settings › General › Open links from other apps in: Mini Window (default) or
+New Tab.
+Shared API: `browser_core::prefs::{MINI_WINDOW, MINI_WINDOW_CHOICES}`,
+`browser_core::incoming::in_mini_window`, `browser_core::palette::Command::OpenInTarn` with
+`State::mini_window`.
+Reference: `crates/app/src/link_peek.rs` (`open_mini_window`, `link_peek_to_tab`),
+`crates/app/src/browser.rs` (`open_urls`), `crates/app/src/settings.rs` (`general`).
+
+- [x] macOS
+- [x] Windows
+- [ ] Linux — a small window from `linux/src/ui.rs` `open_app_links` showing the link peek's card
+  (`linux/src/ui/link_peek.rs`), whose Open in Tab moves the page into the routed space
+  (`linux/src/browser/link_peek.rs`), and the setting in `linux/src/ui/settings.rs`
+- [ ] iOS — iPad only (phones: gap in `docs/mobile-plan.md`): opening `http(s)` links handed to the
+  app at all, then a second scene for the mini window
+- [ ] Android — an `ACTION_VIEW` intent filter for `http(s)` so other apps can hand Tarn a link;
+  on tablets a freeform or split-screen activity for the mini window
+
 ### Warning page, Visit Anyway and the adult and pop-up switches for listed sites (2026-12-01)
 
 What it does: a site on the malware or adult list gets a full warning page in place of the tab's

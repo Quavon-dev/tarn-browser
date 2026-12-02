@@ -330,6 +330,8 @@ impl Browser {
         for key in keys {
             self.hibernate(key, cx);
         }
+        self.close_link_peek_of((false, id), cx);
+        crate::shared::others(cx, |b, _, cx| b.close_link_peek_of((false, id), cx));
         let current = self.model.current_space().map(|s| (s.private, s.space.id));
         let Some(deleted) = browser_core::profiles::delete(&self.core.disk, id) else { return };
         let own_store = deleted.own_store;

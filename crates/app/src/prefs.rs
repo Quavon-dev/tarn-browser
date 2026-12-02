@@ -51,10 +51,11 @@ pub enum Pref {
     ChromiumNetworkTime,
     ChromiumAiModeCheck,
     ShieldSites,
+    MiniWindow,
 }
 
 impl Pref {
-    pub const ALL: [Pref; 43] = [
+    pub const ALL: [Pref; 44] = [
         Pref::CompactToolbar,
         Pref::SidebarToolbar,
         Pref::SidebarChats,
@@ -98,6 +99,7 @@ impl Pref {
         Pref::ChromiumNetworkTime,
         Pref::ChromiumAiModeCheck,
         Pref::ShieldSites,
+        Pref::MiniWindow,
     ];
 
     pub(crate) fn key(self) -> &'static str {
@@ -145,6 +147,7 @@ impl Pref {
             Pref::ChromiumNetworkTime => browser_core::prefs::CHROMIUM_NETWORK_TIME.key,
             Pref::ChromiumAiModeCheck => browser_core::prefs::CHROMIUM_AI_MODE_CHECK.key,
             Pref::ShieldSites => browser_core::prefs::SHIELD_SITES.key,
+            Pref::MiniWindow => browser_core::prefs::MINI_WINDOW.key,
         }
     }
 
@@ -174,6 +177,7 @@ impl Pref {
                 | Pref::FeatureHints
                 | Pref::AutoPictureInPicture
                 | Pref::ShieldSites
+                | Pref::MiniWindow
         )
     }
 
@@ -604,6 +608,7 @@ mod tests {
             (Pref::ChromiumNetworkTime, prefs::CHROMIUM_NETWORK_TIME),
             (Pref::ChromiumAiModeCheck, prefs::CHROMIUM_AI_MODE_CHECK),
             (Pref::ShieldSites, prefs::SHIELD_SITES),
+            (Pref::MiniWindow, prefs::MINI_WINDOW),
         ] {
             assert_eq!((pref.key(), pref.default()), (switch.key, switch.default), "{pref:?}");
         }

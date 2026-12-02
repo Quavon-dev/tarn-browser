@@ -645,9 +645,10 @@ pub(crate) fn live_elsewhere(key: crate::browser::TabKey, cx: &mut gpui::Context
     found
 }
 
-/// Links from another app open as new tabs in the frontmost browser window that does not show a
-/// burner tab or a temporary space, a new window when every one does, or the windows restored when none is open; a
-/// flood beyond `admit` is dropped with a toast saying so.
+/// Links from another app open in a mini window or as new tabs (`Browser::open_urls`) of the
+/// frontmost browser window that does not show a burner tab or a temporary space, a new window when
+/// every one does, or the windows restored when none is open; a flood beyond `admit` is dropped
+/// with a toast saying so.
 pub(crate) fn open_urls(urls: Vec<String>, cx: &mut App) {
     let (urls, dropped) = INCOMING.with_borrow_mut(|seen| browser_core::incoming::admit_links(seen, std::time::Instant::now(), urls));
     // A flood must not keep restoring windows or stealing focus.
@@ -660,11 +661,13 @@ pub(crate) fn open_urls(urls: Vec<String>, cx: &mut App) {
     let Some(handle) = link_window(cx) else { return };
     handle
         .update(cx, |b, window, cx| {
-            b.open_urls(urls, true, window, cx);
+            let mini = b.open_urls(urls, true, window, cx);
             if dropped > 0 {
                 b.show_toast(browser_core::incoming::dropped_notice(dropped), None, cx);
             }
-            window.activate_window();
+            if !mini || dropped > 0 {
+                window.activate_window();
+            }
         })
         .ok();
     cx.activate(true);

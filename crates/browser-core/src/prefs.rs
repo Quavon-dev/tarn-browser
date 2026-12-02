@@ -28,6 +28,10 @@ pub const CHROMIUM_NETWORK_TIME: Switch = Switch { key: "chromium_network_time",
 /// Chromium may ask Google (`www.google.com`), with the user's language and country, whether Google
 /// Search's AI Mode is available when it starts; off by default.
 pub const CHROMIUM_AI_MODE_CHECK: Switch = Switch { key: "chromium_ai_mode_check", default: false };
+/// A link from another app opens in a small window of its own, from which Open in Tarn moves it
+/// into a tab; off opens it in a new tab, as before.
+pub const MINI_WINDOW: Switch = Switch { key: "app_links_mini_window", default: true };
+pub const MINI_WINDOW_CHOICES: [&str; 2] = ["Mini Window", "New Tab"];
 pub const COMPACT_NOTE: &str = "Shorter rows and gaps in the sidebar and the tab strip.";
 
 /// The address field in a slimmer bar, for the Classic and Compact toolbar choice.

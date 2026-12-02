@@ -34,6 +34,12 @@ pub fn app_link(arg: &str, localhost_allowed: bool) -> Option<(Url, bool)> {
     Some((url, typed))
 }
 
+/// Whether links from another app open in a mini window: a single link while the setting is on; a
+/// batch opens as tabs, so no link hides another.
+pub fn in_mini_window(setting_on: bool, links: usize) -> bool {
+    setting_on && links == 1
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -62,6 +68,14 @@ mod tests {
         for refused in ["file:///etc/passwd", "javascript:alert(1)", "mailto:a@example.com", "data:text/html,x", "--new-window", "not a url", ""] {
             assert_eq!(link(refused, true), None, "{refused}");
         }
+    }
+
+    #[test]
+    fn only_a_single_link_opens_in_a_mini_window() {
+        assert!(in_mini_window(true, 1));
+        assert!(!in_mini_window(false, 1));
+        assert!(!in_mini_window(true, 2));
+        assert!(!in_mini_window(true, 0));
     }
 
     #[test]
