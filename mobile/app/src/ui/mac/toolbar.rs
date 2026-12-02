@@ -22,7 +22,7 @@ use url::Url;
 use super::super::{Screen, Ui, bars};
 use crate::theme::{TEXT_TITLE, TOOLBAR_HEIGHT, Theme, themed};
 
-const OFFERED: [Command; 35] = [
+const OFFERED: [Command; 37] = [
     Command::ReturnToPinned,
     Command::OpenFile,
     Command::ReopenClosedTab,
@@ -58,6 +58,8 @@ const OFFERED: [Command; 35] = [
     Command::SyncSettings,
     Command::SyncNow,
     Command::SetUpTarn,
+    Command::ShareSpace,
+    Command::ImportSpace,
 ];
 
 fn level_name(level: ShieldLevel) -> &'static str {
@@ -306,6 +308,7 @@ fn offered(ui: Ui, command: Command) -> bool {
             Command::SyncNow => {
                 !<crate::data::Data as crate::data::Platform>::private_process() && ui.read_data(|s| browser_core::sync::config(&s.core.disk).is_some())
             }
+            Command::ImportSpace => ui.read(|s| s.can_add_space()),
             Command::BurnerTab => !ui.read(|s| s.in_burner() || <crate::data::Data as crate::data::Platform>::private_process()),
             Command::CopyLink | Command::CopyCleanLink | Command::ShowQrCode | Command::SaveForLater => ui.read(|s| s.share_url().is_some()),
             _ => true,
@@ -508,6 +511,8 @@ fn run(ui: Ui, command: Command) {
         Command::SyncSettings => super::sidebar::open_settings(ui, tarn_nsh_shared::panes::Pane::Sync),
         Command::SyncNow => super::super::sync::run(ui),
         Command::SetUpTarn => super::super::onboarding::open(ui),
+        Command::ShareSpace => super::super::space_share::share(ui, ui.read(|s| s.model.space_ix)),
+        Command::ImportSpace => super::super::space_share::import(ui),
         Command::ToggleSplitView => toggle_split(ui),
         Command::RotateSplitLayout => on_active(ui, |s, k| {
             s.splits.rotate(k);

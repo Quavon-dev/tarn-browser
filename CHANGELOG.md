@@ -34,8 +34,8 @@ All notable changes to Tarn are documented in this file. The format is based on
   offers Update Existing Space, which takes the file's name, icon and colour and adds and removes
   pinned tabs and folders to match its list, for a space shared by passing the file on or through a
   shared cloud folder. Tarn sends the file nowhere; private spaces cannot be shared. In the space
-  menu, the command bar and the File menu on desktop, and the space sheet and spaces list on iOS
-  and Android. On macOS, opening a `.tarnspace` file opens it in Tarn.
+  menu, the command bar and the File menu on desktop, and the space sheet, spaces list and command
+  bar on iOS and Android. On macOS, opening a `.tarnspace` file opens it in Tarn.
 - Live folders: a sidebar folder's menu offers Make Live Folder…, which takes a feed address or a
   GitHub pull request or issue list. Whenever you open that page in a tab, the folder fills with
   its 25 newest items, each with an unread dot until you open it; Open Source to Refresh opens the
