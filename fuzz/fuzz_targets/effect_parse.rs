@@ -13,6 +13,6 @@ fuzz_target!(|data: &[u8]| {
             assert!([&p.name, &p.author, &p.version].iter().all(|t| t.chars().count() <= 64));
         }
         Err(EffectError::TooLarge) => assert!(css.len() > MAX_EFFECT_BYTES),
-        Err(EffectError::NoEffect) => {}
+        Err(EffectError::NoEffect | EffectError::TooDeep) => {}
     }
 });
