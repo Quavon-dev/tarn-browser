@@ -127,6 +127,9 @@ impl Browser {
             self.core.apply_extensions(private, profile_id);
         }
         if !private {
+            if level == ShieldLevel::Lockdown {
+                self.close_auth_of(profile_id, cx);
+            }
             crate::tarn_ext::level_changed(&self.core, profile_id, cx);
         }
         self.restart_profile_views(private, profile_id, None, new_store, window, cx);

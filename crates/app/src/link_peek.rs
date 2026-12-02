@@ -26,13 +26,13 @@ const MAX_WIDTH: f32 = 1100.;
 /// The mini window's card at most, for a link from another app.
 const MINI: (f32, f32) = (880., 640.);
 const MARGIN: f32 = 80.;
-const HEADER: f32 = 44.;
-const PAD: f32 = 8.;
+pub(crate) const HEADER: f32 = 44.;
+pub(crate) const PAD: f32 = 8.;
 /// Room around the card for its own shadow; the window has none.
-const SHADOW: f32 = 24.;
+pub(crate) const SHADOW: f32 = 24.;
 
 /// Where the page sits in the peek window: x, y, width and height.
-type Frame = (f64, f64, f64, f64);
+pub(crate) type Frame = (f64, f64, f64, f64);
 
 /// A link opened over the page in its own web view, in the opener's profile and data store; or a
 /// link from another app in a mini window of its own, in the space it would open in as a tab.
@@ -67,7 +67,7 @@ fn layout(main: Bounds<Pixels>, left: f32) -> (Bounds<Pixels>, Frame) {
 }
 
 /// The mini window's frame, centred on the part of the screen a window may cover.
-fn mini_layout(screen: Bounds<Pixels>) -> (Bounds<Pixels>, Frame) {
+pub(crate) fn mini_layout(screen: Bounds<Pixels>) -> (Bounds<Pixels>, Frame) {
     let (w, h) = (f32::from(screen.size.width), f32::from(screen.size.height));
     let (card_w, card_h) = (MINI.0.min(w - 2. * MARGIN).max(320.), MINI.1.min(h - MARGIN).max(240.));
     card_frame(point(screen.origin.x + px((w - card_w) / 2.), screen.origin.y + px((h - card_h) / 2.)), card_w, card_h)
@@ -229,6 +229,7 @@ impl Browser {
 
     pub(crate) fn on_peek_event(&mut self, generation: u64, event: Event, window: &mut Window, cx: &mut Context<Self>) {
         if generation != self.link_peek.generation {
+            self.on_auth_event(generation, &event, cx);
             return;
         }
         match event {
@@ -318,6 +319,9 @@ impl Browser {
     pub(crate) fn close_link_peek_of(&mut self, profile: (bool, Id), cx: &mut Context<Self>) {
         if self.link_peek.profile == Some(profile) {
             self.close_link_peek(cx);
+        }
+        if !profile.0 {
+            self.close_auth_of(profile.1, cx);
         }
     }
 
@@ -500,7 +504,7 @@ impl Render for LinkPeekWindow {
 
 /// The peeked page's origin on a chip in the fixed security palette and the system font (threat
 /// model S29), as in the toolbar.
-fn peek_origin(host: Option<String>, insecure: bool) -> gpui::Div {
+pub(crate) fn peek_origin(host: Option<String>, insecure: bool) -> gpui::Div {
     div()
         .flex_none()
         .px_2()

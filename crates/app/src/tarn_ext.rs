@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use browser_core::tarn_ext::grants::Answer;
 use browser_core::tarn_ext::load_hold::{self, LoadHolds};
-use browser_core::tarn_ext::router::{From, NOT_ON_CLIENT, Sender, TabInfo, Target};
+use browser_core::tarn_ext::router::{From, Sender, TabInfo, Target};
 use browser_core::tarn_ext::runtime::{self, Action, Call, CookieOp, Effect, Policy, Reason, Runtime};
 use browser_core::tarn_ext::{self as core_ext, LoadError, Package};
 use engine::tarn_ext::{ExtensionView, FrameId, FrameNav, Gate, PageKind, PageSpec, ScriptRun, World};
@@ -63,6 +63,7 @@ pub(crate) enum Msg {
     Notification { profile: Id, install: String, id: String, clicked: bool },
     DownloadStarted { profile: Id, request: u64, result: Result<u64, String> },
     DownloadChanged { profile: Id, download: u64, state: &'static str, filename: Option<String> },
+    AuthDone { profile: Id, request: u64, redirect: Option<Url> },
 }
 
 type Effects = Vec<Effect<ExtensionPage>>;
@@ -497,6 +498,10 @@ pub(crate) fn on_msg(msg: Msg, cx: &mut App) {
             let effects = core.tarn.borrow_mut().rt.download_changed(profile, download, state, filename.as_deref());
             run(&core, effects, cx);
         }
+        Msg::AuthDone { profile, request, redirect } => {
+            let effects = core.tarn.borrow_mut().rt.auth_flow_done(profile, request, redirect.as_ref());
+            run(&core, effects, cx);
+        }
         Msg::Notification { profile, install, id, clicked } => {
             let tabs = tab_infos(&core, profile, cx);
             let policy = policy(&core, profile);
@@ -542,9 +547,12 @@ pub(crate) fn on_msg(msg: Msg, cx: &mut App) {
     }
 }
 
-/// The profile's Shield level changed: at Lockdown its extension pages close.
+/// The profile's Shield level changed: at Lockdown its extension pages and sign-in window close.
 pub(crate) fn level_changed(core: &Rc<AppCore>, profile: Id, cx: &mut App) {
     let policy = policy(core, profile);
+    if policy.level == ShieldLevel::Lockdown {
+        crate::shared::each(cx, |b, _, cx| b.close_auth_of(profile, cx));
+    }
     let effects = core.tarn.borrow_mut().rt.level_changed(profile, &policy);
     run(core, effects, cx);
 }
@@ -707,12 +715,26 @@ fn run(core: &Rc<AppCore>, effects: Effects, cx: &mut App) {
                 let effects = download(core, profile, request, (&url, filename.as_deref()), cx);
                 run(core, effects, cx);
             }
-            Effect::AuthFlow { profile, request, .. } => {
-                let effects = core.tarn.borrow_mut().rt.request_failed(profile, request, &format!("identity.launchWebAuthFlow {NOT_ON_CLIENT}"));
-                run(core, effects, cx);
-            }
+            Effect::AuthFlow { profile, request, url, redirect } => auth_flow(core, profile, request, (url, redirect), cx),
             Effect::RunScript { profile, install_id, tab, run: script, request } => run_script(core, profile, &install_id, tab, &script, request, cx),
         }
+    }
+}
+
+/// Opens the sign-in window from a window showing the profile's persistent space, one at a time;
+/// the call fails without one.
+fn auth_flow(core: &Rc<AppCore>, profile: Id, request: u64, flow: (Url, String), cx: &mut App) {
+    let (mut busy, mut opened) = (false, false);
+    crate::shared::each(cx, |b, _, _| busy |= b.auth.is_some());
+    crate::shared::each(cx, |b, window, cx| {
+        if !busy && !opened && b.model.current_space().is_some_and(|s| !s.private && s.space.profile_id == profile) {
+            opened = b.open_auth_window(profile, request, flow.clone(), window, cx);
+        }
+    });
+    if !opened {
+        let why = if busy { "another sign-in window is open." } else { "no window shows this profile." };
+        let effects = core.tarn.borrow_mut().rt.request_failed(profile, request, &format!("identity.launchWebAuthFlow: {why}"));
+        run(core, effects, cx);
     }
 }
 

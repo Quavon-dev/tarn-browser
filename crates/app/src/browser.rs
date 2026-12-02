@@ -440,6 +440,7 @@ pub struct Browser {
     /// The button the next menu drops from; without one it opens at the pointer.
     pub(crate) menu_at: Option<Bounds<Pixels>>,
     pub(crate) link_peek: crate::link_peek::LinkPeek,
+    pub(crate) auth: Option<crate::auth_window::AuthFlow>,
     pub(crate) assistant: crate::assistant::Assistant,
     pub(crate) splits: browser_core::split::Splits<TabKey>,
     pub(crate) split_shown: crate::split::Shown,
@@ -675,6 +676,7 @@ impl Browser {
             app_menu_anchor: Default::default(),
             menu_at: None,
             link_peek: Default::default(),
+            auth: None,
             assistant,
             splits: Default::default(),
             split_shown: Default::default(),

@@ -3,6 +3,7 @@
 mod address;
 mod agent;
 mod assistant;
+mod auth_window;
 mod blocking;
 mod browser;
 mod capture;

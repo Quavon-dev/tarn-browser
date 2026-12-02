@@ -184,6 +184,7 @@ impl Browser {
 
     /// Popups belong to this browser; they go with it instead of outliving the main window.
     pub(crate) fn close_popups(&mut self, cx: &mut App) {
+        self.finish_auth(None, cx);
         self.toast.popup = None;
         self.link_status.popup = None;
         let popups: [Option<AnyWindowHandle>; 15] = [

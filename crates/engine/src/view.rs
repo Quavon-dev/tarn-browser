@@ -204,7 +204,7 @@ impl WebView {
     }
 
     /// Holds page-started main-frame navigations the gate refuses (`Event::AgentHeld`), for the
-    /// tabs of an agent's window (S31).
+    /// tabs of an agent's window (S31) and an extension's sign-in window (S18).
     pub fn set_agent_gate(&self, gate: Option<crate::agent_scripts::Gate>) {
         both!(self, v => v.set_agent_gate(gate))
     }
