@@ -683,6 +683,42 @@ pub(crate) struct DeferredDraw {
     paint_range: Range<PaintIndex>,
 }
 
+/// Whether windows can show the platform's glass material (`Window::paint_glass`).
+pub fn glass_available() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        objc::runtime::Class::get("NSGlassEffectView").is_some() && objc::runtime::Class::get("NSGlassEffectContainerView").is_some()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
+}
+
+/// A region of the platform's glass material, or of a fill under it.
+#[derive(Clone, PartialEq)]
+pub struct GlassRegion {
+    /// Where, in window coordinates.
+    pub bounds: Bounds<Pixels>,
+    /// The radius of every corner.
+    pub corner_radius: Pixels,
+    /// A gradient from, to and its angle in degrees, for a fill instead of glass.
+    pub fill: Option<(crate::Rgba, crate::Rgba, f32)>,
+    /// A drop shadow's offset, blur and opacity, for a fill.
+    pub shadow: Option<(f32, f32, f32)>,
+    /// The colour the glass is tinted towards; its alpha sets how strongly.
+    pub tint: Option<crate::Rgba>,
+    /// What of it shows: the content mask it was painted in.
+    pub clip: Bounds<Pixels>,
+    /// Glass drawn for a light interface, whatever the system's appearance.
+    pub light: bool,
+    /// The fill drawn instead when the glass sits inside other glass, which glass cannot show.
+    pub fallback: Option<crate::Rgba>,
+    /// The opacity it was painted at. The platform's glass cannot be made translucent, so glass
+    /// fading in or out is drawn as its fallback fill at this opacity.
+    pub opacity: f32,
+}
+
 pub(crate) struct Frame {
     pub(crate) focus: Option<FocusId>,
     pub(crate) window_active: bool,
@@ -704,6 +740,7 @@ pub(crate) struct Frame {
     #[cfg(any(feature = "inspector", debug_assertions))]
     pub(crate) inspector_hitboxes: FxHashMap<HitboxId, crate::InspectorElementId>,
     pub(crate) tab_stops: TabStopMap,
+    pub(crate) glass: Vec<GlassRegion>,
 }
 
 #[derive(Clone, Default)]
@@ -753,10 +790,12 @@ impl Frame {
             #[cfg(any(feature = "inspector", debug_assertions))]
             inspector_hitboxes: FxHashMap::default(),
             tab_stops: TabStopMap::default(),
+            glass: Vec::new(),
         }
     }
 
     pub(crate) fn clear(&mut self) {
+        self.glass.clear();
         self.element_states.clear();
         self.accessed_element_states.clear();
         self.mouse_listeners.clear();
@@ -2064,6 +2103,7 @@ impl Window {
 
     #[profiling::function]
     fn present(&self) {
+        self.platform_window.set_glass_regions(&self.rendered_frame.glass);
         self.platform_window.draw(&self.rendered_frame.scene);
         self.needs_present.set(false);
         profiling::finish_frame!();
@@ -2884,6 +2924,19 @@ impl Window {
                 color: shadow.color.opacity(opacity),
             });
         }
+    }
+
+    /// Places the platform's own glass material behind `bounds`, where the window supports it.
+    pub fn paint_glass(&mut self, bounds: Bounds<Pixels>, corner_radius: Pixels, tint: Option<crate::Rgba>, light: bool, fallback: crate::Rgba) {
+        let (clip, opacity) = (self.content_mask().bounds, self.element_opacity());
+        self.next_frame.glass.push(GlassRegion { bounds, corner_radius, fill: None, shadow: None, tint, clip, light, fallback: Some(fallback), opacity });
+    }
+
+    /// Fills `bounds` with a gradient in a platform layer under the platform's glass, so glass
+    /// painted above it shows what it is drawn over.
+    pub fn paint_glass_backing(&mut self, bounds: Bounds<Pixels>, corner_radius: Pixels, from: crate::Rgba, to: crate::Rgba, angle: f32, shadow: Option<(f32, f32, f32)>) {
+        let clip = self.content_mask().bounds;
+        self.next_frame.glass.push(GlassRegion { bounds, corner_radius, fill: Some((from, to, angle)), shadow, tint: None, clip, light: false, fallback: None, opacity: self.element_opacity() });
     }
 
     /// Paint one or more quads into the scene for the next frame at the current stacking context.

@@ -1324,7 +1324,7 @@ pub fn buttons(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
                 .child(img(icon).w(px(16.)).h(px(16.))),
             None => icon_button(("extension", ix), Icon::Braces, true),
         };
-        button
+        ui::glass::control(button, 14.)
             .relative()
             .when(denied, |d| d.child(div().absolute().top(px(3.)).right(px(3.)).w(px(6.)).h(px(6.)).rounded_full().bg(Theme::warning())))
             .when(b.extension_clicked != Some(ix), |d| d.tooltip(tooltip(name, None)))

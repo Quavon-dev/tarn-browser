@@ -8,6 +8,11 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- Settings › Appearance › Liquid Glass, off by default, on macOS 26 and later: buttons, switches,
+  menus, text fields, the address field, the active tab, pinned sites, group cards, tooltips, the find
+  bar, the command bar and every pop-up use the system's Liquid Glass; pop-ups and the command bar
+  float over the page as glass. Clearness sets how much of what sits behind shows through, from
+  tinted with the theme's colours to clear. The window and the sidebar look as before.
 - Settings › AI › Claude Code CLI and Codex CLI on macOS, Windows and Linux: the assistant and every AI command can
   answer through your own `claude` or `codex` program, signed in as you, instead of an API key.
   Tarn runs it with its tools off in an empty folder, so it can only answer, and Cancel stops it.

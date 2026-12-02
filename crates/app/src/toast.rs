@@ -9,7 +9,7 @@ use gpui::{
     Bounds, Context, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, Render, Rgba, SharedString, StatefulInteractiveElement, Styled,
     Subscription, WeakEntity, Window, WindowHandle, actions, div, point, prelude::FluentBuilder, px, size,
 };
-use ui::controls::{POPOVER_INSET, open_popup, popover, secure_surface};
+use ui::controls::{POPOVER_INSET, open_popup, popover};
 use ui::icon::{ICON_MEDIUM, Icon, icon};
 use ui::motion::{EXIT, POPUP_TRAVEL, SETTLE, animate, animate_linear, arrive};
 use ui::motion::{hover_fill, hover_fill_with};
@@ -509,13 +509,12 @@ fn secure_card(toast: &Toast, main: WindowHandle<Browser>) -> gpui::Stateful<gpu
         Tone::Success => Secure::success(),
         Tone::Warning => Secure::warning(),
     };
-    secure_surface(Theme::radius_panel())
+    ui::controls::raised_secure_surface(Theme::radius_panel(), Elevation::Popover.offset_blur())
         .absolute()
         .top(px(POPOVER_INSET))
         .left(px(POPOVER_INSET))
         .right(px(POPOVER_INSET))
         .bottom(px(POPOVER_INSET))
-        .shadow(Elevation::Popover.shadow())
         .id("toast")
         .on_hover(move |hovered, _, cx| hover(main, serial, *hovered, cx))
         .pl(px(PAD))

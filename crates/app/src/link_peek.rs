@@ -12,7 +12,7 @@ use gpui::{
     Styled, Subscription, WeakEntity, Window, WindowHandle, actions, div, point, px, size,
 };
 use store::{Id, TabKind};
-use ui::controls::{button, icon_button, open_popup, surface, tooltip};
+use ui::controls::{button, icon_button, open_popup, tooltip};
 use ui::icon::Icon;
 use ui::motion::{EXIT, POPUP_TRAVEL, pop_in, pop_out, progress};
 use ui::text::OneLine;
@@ -475,7 +475,7 @@ impl Render for LinkPeekWindow {
                     .tooltip(tooltip("Close", Some("Esc".into())))
                     .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
             );
-        let card = surface(Theme::radius_panel())
+        let card = ui::controls::raised_surface(Theme::radius_panel(), (2., SHADOW / 3.))
             .absolute()
             .top(px(SHADOW / 2.))
             .left(px(SHADOW))
@@ -485,7 +485,6 @@ impl Render for LinkPeekWindow {
             .flex_col()
             .text_size(px(TEXT))
             .text_color(Theme::text())
-            .shadow(Theme::elevation(2., SHADOW / 3.))
             .child(header)
             .child(div().flex_1().mx(px(PAD)).mb(px(PAD)).rounded(px(page_corner() as f32)).bg(Theme::page()));
         let card = div()

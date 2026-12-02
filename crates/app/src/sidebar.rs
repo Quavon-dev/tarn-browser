@@ -14,6 +14,7 @@ use gpui::{
 };
 use store::{Folder, Group, Id, Tab, TabKind};
 use ui::controls::{button, favicon, field, focus_ring, icon_button, spinner, tab_stop, tooltip};
+use ui::glass::GlassExt;
 use ui::icon::{ICON, ICON_SMALL, Icon, icon};
 use ui::motion::{
     EXIT, FADE, GROW, SETTLE, SLIDE, SLIDE_TO, SWEEP, TAB_IN, TAB_OUT, animate, animate_linear, arrive, bounce, hover_fill, phase, progress, spring, transition,
@@ -237,11 +238,14 @@ fn mix(from: Option<Rgba>, to: Option<Rgba>, t: f32) -> Option<Rgba> {
     Some(Rgba { r: lerp(a.r, b.r), g: lerp(a.g, b.g), b: lerp(a.b, b.b), a: lerp(a.a, b.a) })
 }
 
-pub(crate) fn background(b: &Browser, card: bool) -> Background {
+fn current_tint(b: &Browser) -> Option<Rgba> {
     let tint = |ix: usize| b.model.spaces.get(ix).and_then(space_tint);
     let (other, shown) = b.slide_other().map_or((None, 0.), |(ix, _, shown)| (tint(ix), shown));
     mix(tint(b.model.space_ix), other, shown)
-        .map_or_else(|| if card { Theme::sidebar_solid() } else { Theme::sidebar() }, |tint| Theme::sidebar_tinted(tint, card))
+}
+
+pub(crate) fn background(b: &Browser, card: bool) -> Background {
+    current_tint(b).map_or_else(|| if card { Theme::sidebar_solid() } else { Theme::sidebar() }, |tint| Theme::sidebar_tinted(tint, card))
 }
 
 pub fn group_color(g: &Group) -> Rgba {
@@ -397,8 +401,7 @@ pub fn render(b: &mut Browser, window: &Window, cx: &mut Context<Browser>) -> An
         .rounded(px(Theme::radius_tile()))
         .border_1()
         .border_color(Theme::sidebar_edge())
-        .bg(bg)
-        .shadow(Elevation::Page.shadow())
+        .panel_fill(Theme::radius_tile(), bg, Some(Elevation::Page.offset_blur()), Theme::sidebar_tinted_gradient(current_tint(b), false))
         .child(resize_handle(cx))
         .into_any_element()
 }
@@ -445,8 +448,7 @@ pub fn floating(b: &mut Browser, height: Pixels, closing: bool, cx: &mut Context
         .rounded(px(Theme::radius_tile()))
         .border_1()
         .border_color(Theme::sidebar_edge())
-        .bg(bg)
-        .shadow(Theme::elevation(2., GRACE / 3.));
+        .panel_fill(Theme::radius_tile(), bg, Some((2., GRACE / 3.)), Theme::sidebar_tinted_gradient(current_tint(b), true));
     let away = SIDEBAR_MARGIN + width + GRACE;
     let reduce = b.pref(Pref::ReduceMotion);
     if closing {
@@ -571,7 +573,7 @@ fn footer(b: &Browser, titles: Div, cx: &mut Context<Browser>) -> Div {
         let color = Theme::profile_color(&color).unwrap_or(Theme::faint());
         let initial = SharedString::from(name.trim().chars().next().map(|c| c.to_uppercase().collect::<String>()).unwrap_or_default());
         let at = at.clone();
-        tab_stop(div().id("profile-menu"))
+        ui::glass::control(tab_stop(div().id("profile-menu")), 15.)
             .size(px(30.))
             .flex_none()
             .flex()
@@ -868,15 +870,23 @@ fn tiles(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
                 .justify_center()
                 .relative()
                 .rounded(px(radius))
-                // The raised fill gives way to the lifted one as the tile opens.
-                .child(transition("tile-rest", (!active) as u8 as f32, SLIDE_TO, div().absolute().inset_0().rounded(px(radius)).bg(Theme::raised()), |d, t| {
-                    d.opacity(t)
-                }))
+                .map(|d| ui::glass::control(d, radius))
+                // The raised fill gives way to the lifted one as the tile opens; on Liquid Glass the
+                // glass is the rest state and the lifted fill marks the open tile without its shadow.
+                .when(Theme::liquid().is_none(), |d| {
+                    d.child(transition(
+                        "tile-rest",
+                        (!active) as u8 as f32,
+                        SLIDE_TO,
+                        div().absolute().inset_0().rounded(px(radius)).bg(Theme::raised()),
+                        |d, t| d.opacity(t),
+                    ))
+                })
                 .child(transition(
                     "tile-lift",
                     active as u8 as f32,
                     SLIDE_TO,
-                    div().absolute().inset_0().rounded(px(radius)).bg(Theme::lifted()).shadow(Theme::lifted_shadow()),
+                    div().absolute().inset_0().rounded(px(radius)).bg(Theme::lifted()).when(Theme::liquid().is_none(), |d| d.shadow(Theme::lifted_shadow())),
                     |d, t| d.opacity(t),
                 ))
                 .border_1()
@@ -944,7 +954,10 @@ fn tab_row(b: &Browser, t: &Tab, indent: f32, cx: &mut Context<Browser>) -> AnyE
         .gap_2p5()
         .rounded(px(Theme::radius_row()))
         .map(|d| {
-            let highlight = || div().absolute().inset_0().rounded(px(Theme::radius_row())).bg(Theme::selected()).border_1().border_color(Theme::surface_edge());
+            let highlight = || {
+                let d = div().absolute().inset_0().rounded(px(Theme::radius_row())).bg(Theme::selected()).border_1().border_color(Theme::surface_edge());
+                if active { ui::glass::control(d, Theme::radius_row()) } else { d }
+            };
             // Grows from the row's middle when it turns active and shrinks back when it stops, turning
             // round midway on a quick switch back.
             d.child(transition(("tab-highlight", t.id as u64), active as u8 as f32, SLIDE_TO, highlight(), |el, p| {
@@ -1633,8 +1646,11 @@ fn group_card(b: &Browser, ix: usize, g: &Group, cx: &mut Context<Browser>) -> A
         .children(icon_picker(b, RenameTarget::Group(id), &g.icon, cx))
         .children(inner);
     // A closing group takes on its colour as it folds, and lets it go as it opens.
-    transition(("group-tint", id as u64), (chrome && g.collapsed) as u8 as f32, GROW, card, move |el, t| el.bg(ui::motion::mix(Theme::group(), tint, t)))
-        .into_any_element()
+    transition(("group-tint", id as u64), (chrome && g.collapsed) as u8 as f32, GROW, card, move |el, t| {
+        let fill = ui::motion::mix(Theme::group(), tint, t);
+        ui::glass::tinted(el.bg(fill), Theme::radius_tile(), fill)
+    })
+    .into_any_element()
 }
 
 #[cfg(test)]

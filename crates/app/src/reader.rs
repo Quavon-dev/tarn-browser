@@ -10,7 +10,7 @@ use gpui::{
     actions, div, prelude::FluentBuilder, px,
 };
 use shield::ShieldLevel;
-use ui::controls::{button, key_hint, segment, segmented, surface};
+use ui::controls::{button, key_hint, segment, segmented};
 use ui::text::bounded_title;
 use ui::theme::{Elevation, TEXT, Theme};
 use url::Url;
@@ -283,9 +283,8 @@ pub fn render(b: &Browser, cx: &mut Context<Browser>) -> Option<AnyElement> {
         .children(blocks);
     // The controls stay put while the article scrolls under them.
     let article = div().id("reader").flex_1().min_h_0().w_full().overflow_y_scroll().flex().flex_col().items_center().px_6().pb_6().child(page);
-    let card = surface(Theme::radius_page())
+    let card = ui::controls::raised_surface(Theme::radius_page(), Elevation::Page.offset_blur())
         .size_full()
-        .shadow(Elevation::Page.shadow())
         .flex()
         .flex_col()
         .gap_6()
