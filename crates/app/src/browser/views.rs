@@ -354,7 +354,6 @@ impl Browser {
                 self.find(false, cx);
             }
         }
-        let find_shown = self.find_open && self.active_json().is_none();
         if let Some(view) = view {
             if fading {
                 view.raise();
@@ -363,12 +362,6 @@ impl Browser {
                 view.set_alpha(1.);
             }
             view.set_visible(!self.overlay_open());
-            if !self.overlay_open() {
-                match &self.host {
-                    Some(host) if find_shown => host.focus(),
-                    _ => view.focus(),
-                }
-            }
         }
         if !partners.is_empty() {
             // A page still fading out would show between the panes.
@@ -384,7 +377,7 @@ impl Browser {
         }
         self.model.touch(&self.core, key, now());
         if !self.overlay_open() {
-            window.focus(&if find_shown { self.find_input.focus_handle(cx) } else { self.focus.clone() });
+            self.focus_content(window, cx);
         }
         if switched {
             self.layout_changed();

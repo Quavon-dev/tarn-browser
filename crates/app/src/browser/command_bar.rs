@@ -99,7 +99,7 @@ impl Browser {
         }
         if let Some(view) = self.active_view().filter(|_| !self.overlay_open()) {
             view.set_visible(true);
-            view.focus();
+            self.focus_content(window, cx);
         }
         self.layout_changed();
         self.prepare_prompt(window, cx);

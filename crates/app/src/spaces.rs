@@ -231,8 +231,8 @@ impl Browser {
         if let Some(window) = window {
             window.activate_window();
             window.focus(&self.focus_handle(cx));
-            if let Some(view) = self.active_view().filter(|_| !self.overlay_open()) {
-                view.focus();
+            if self.active_view().is_some() && !self.overlay_open() {
+                self.focus_content(window, cx);
             }
         }
         cx.notify();

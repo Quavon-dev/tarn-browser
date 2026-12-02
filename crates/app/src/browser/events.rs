@@ -660,10 +660,7 @@ impl Browser {
         if self.active_prompt().is_some() {
             self.prepare_prompt(window, cx);
         } else {
-            window.focus(&self.focus);
-            if let Some(view) = self.active_view() {
-                view.focus();
-            }
+            self.focus_content(window, cx);
             cx.notify();
         }
     }
@@ -716,10 +713,27 @@ impl Browser {
         cx.notify();
     }
 
+    /// Gives the keyboard to the find field while its bar is shown, else to the page.
+    pub(crate) fn focus_content(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.find_open && self.active_json().is_none() {
+            if let Some(host) = &self.host {
+                host.focus();
+            }
+            window.focus(&self.find_input.focus_handle(cx));
+        } else {
+            window.focus(&self.focus);
+            if let Some(view) = self.active_view() {
+                view.focus();
+            }
+        }
+    }
+
     /// Runs the search `find_after_load` held for `key` once its load has ended, from the top.
     fn find_loaded(&mut self, key: TabKey, cx: &mut Context<Self>) {
         if self.find_after_load.take_if(|k| *k == key).is_some()
             && self.find_open
+            && self.active_json().is_none()
+            && !self.reader_shown()
             && let Some(view) = self.active_view().filter(|_| self.model.active == Some(key))
         {
             view.clear_find();

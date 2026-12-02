@@ -269,6 +269,7 @@ fn act_dyn(ui: Ui, f: &mut dyn FnMut(&mut Browser), rebuild: bool) {
     let shown = ui.panel.get_untracked() == Panel::None && !ui.editing.get_untracked();
     let overlay = ui.panel.get_untracked() != Panel::None || ui.ext_popup.with_untracked(Option::is_some) || ui.find_tabs.get_untracked();
     let (address, find) = (ui.editing.get_untracked(), ui.finding.get_untracked());
+    let find_text = find.then(|| ui.find.get_untracked()).filter(|t| !t.is_empty());
     let done = BROWSERS.with_borrow_mut(|windows| {
         let elsewhere = live_elsewhere(windows, ui.window);
         let b = windows.get_mut(&ui.window)?;
@@ -277,6 +278,11 @@ fn act_dyn(ui: Ui, f: &mut dyn FnMut(&mut Browser), rebuild: bool) {
         let tabs = |b: &Browser| (b.model.current_space().map(|s| (s.private, s.space.id)), b.model.tabs.iter().map(|t| t.id).collect::<Vec<_>>());
         let known = tabs(b);
         f(b);
+        if let Some(text) = find_text.as_deref().filter(|_| b.model.active != before) {
+            b.outbox.extend(before.map(|prev| (prev, "clearFind", serde_json::Value::Null)));
+            b.clear_find();
+            b.find_typed(text);
+        }
         let to_screen = browser_core::split::on_screen(b.shown_split(), b.model.active);
         let panes_move = browser_core::split::follows(&on_screen, &to_screen).then_some((on_screen, to_screen));
         b.model.seen();
