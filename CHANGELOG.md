@@ -64,6 +64,10 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
+- The address field takes the theme's colour for its fill, so Graphite's field is grey instead of
+  Tarn's blue. The address, "Not Secure", the placeholder, the Shield button and the field's edge
+  keep their fixed colours, and a theme whose fill would make them hard to read keeps Tarn's. On
+  every client.
 - Graphite and Ember are official themes now, installed from
   [themes.tarnbrowser.com](https://themes.tarnbrowser.com): Install in Tarn there opens a
   confirmation in Settings › Appearance, built from Tarn's signed copy of the
