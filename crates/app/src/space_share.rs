@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use browser_core::space_share::{self, Shared};
 use gpui::{Context, PathPromptOptions, PromptLevel, Window, actions};
@@ -44,6 +44,14 @@ impl Browser {
             this.update_in(cx, |b, window, cx| b.open_space_file(&path, window, cx)).ok();
         })
         .detach();
+    }
+
+    pub(crate) fn open_space_files(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
+        match space_share::single(paths) {
+            Ok(Some(path)) => self.open_space_file(path, window, cx),
+            Ok(None) => {}
+            Err(notice) => self.show_toast(notice, None, cx),
+        }
     }
 
     /// Asks before adding the space file at `path` to the current space's profile, or before

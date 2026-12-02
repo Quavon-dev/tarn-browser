@@ -70,22 +70,6 @@ Reference: `crates/app/src/link_peek.rs` (`open_mini_window`, `link_peek_to_tab`
 - [ ] Android — links from other apps open in a new tab (`Shell::open_app_links`, `MainActivity`);
   on tablets a freeform or split-screen activity for the mini window, with the Settings choice
 
-### Open a `.tarnspace` file with Tarn (2026-12-02)
-
-What it does: opening a shared space file from the file manager, Files or another app hands it to
-Tarn, which asks before importing it as Import Space… does.
-Shared API: `browser_core::space_share::{opened_file, read_file, read}`,
-`tarn_nsh_shared::space_share::ask`.
-Reference: `packaging/Info.plist` (`de.quavon.tarn.space`), `crates/app/src/shared.rs` (`open_urls`).
-
-- [x] macOS
-- [ ] Windows — a file association for `.tarnspace` in the installer, and the opened path from the
-  command line passed to `Browser::open_space_file`
-- [ ] Linux — a shared-mime-info type for `.tarnspace` in `linux/packaging`, its MIME type on the
-  desktop entry, and a file argument passed to `space_share::ask`
-- [x] iOS
-- [x] Android
-
 ### Warning page, Visit Anyway and the adult and pop-up switches for listed sites (2026-12-01)
 
 What it does: a site on the malware or adult list gets a full warning page in place of the tab's

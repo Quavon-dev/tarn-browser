@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 
 use engine::nav_policy::{self, Decision};
 use serde::{Deserialize, Serialize};
@@ -104,16 +104,49 @@ pub fn file_name(space: &str) -> String {
     format!("{}.{EXTENSION}", if name.is_empty() { "Space" } else { &name })
 }
 
-/// The local `.tarnspace` file another app asked Tarn to open, if `url` names one.
-pub fn opened_file(url: &str) -> Option<PathBuf> {
-    let url = Url::parse(url).ok().filter(|u| u.scheme() == "file" && u.host_str().is_none_or(str::is_empty))?;
-    let path = url.to_file_path().ok()?;
-    path.extension().is_some_and(|e| e.eq_ignore_ascii_case(EXTENSION)).then_some(path)
+/// The local `.tarnspace` file another app asked Tarn to open, if `arg` names one: a `file:` URL,
+/// or an absolute path as Windows passes an opened file on the command line.
+pub fn opened_file(arg: &str) -> Option<PathBuf> {
+    let path = match Url::parse(arg) {
+        Ok(url) if url.scheme() == "file" => url.to_file_path().ok().filter(|_| url.host_str().is_none_or(str::is_empty))?,
+        _ => PathBuf::from(arg),
+    };
+    let local = path.is_absolute()
+        && match path.components().next() {
+            Some(Component::Prefix(p)) => matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)),
+            _ => true,
+        };
+    (local && path.extension().is_some_and(|e| e.eq_ignore_ascii_case(EXTENSION))).then_some(path)
+}
+
+/// Splits what another app handed Tarn into the space files to open and the links.
+pub fn split_opened(args: Vec<String>) -> (Vec<PathBuf>, Vec<String>) {
+    let (mut spaces, mut links) = (Vec::new(), Vec::new());
+    for arg in args {
+        match opened_file(&arg) {
+            Some(path) => spaces.push(path),
+            None => links.push(arg),
+        }
+    }
+    (spaces, links)
+}
+
+/// The space file to open of those another app handed Tarn; several at once are refused with the
+/// notice to show.
+pub fn single(paths: &[PathBuf]) -> Result<Option<&Path>, &'static str> {
+    match paths {
+        [] => Ok(None),
+        [path] => Ok(Some(path)),
+        _ => Err("Open one space file at a time."),
+    }
 }
 
 /// Reads a space file, at most `MAX_FILE` bytes of it.
 pub fn read_file(path: &Path) -> Result<Shared, &'static str> {
     let mut bytes = Vec::new();
+    if !std::fs::metadata(path).is_ok_and(|m| m.is_file()) {
+        return Err("Tarn could not read the file.");
+    }
     let file = std::fs::File::open(path).map_err(|_| "Tarn could not read the file.")?;
     file.take(MAX_FILE as u64 + 1).read_to_end(&mut bytes).map_err(|_| "Tarn could not read the file.")?;
     read(&bytes)
@@ -494,5 +527,29 @@ mod tests {
         assert_eq!(opened_file("file:///tmp/Work.TarnSpace"), Some(PathBuf::from("/tmp/Work.TarnSpace")));
         assert_eq!(opened_file("file:///tmp/Work.json"), None);
         assert_eq!(opened_file("https://a.example/Work.tarnspace"), None);
+        assert_eq!(opened_file("file://host/tmp/Work.tarnspace"), None);
+        let path = std::env::temp_dir().join("Work.tarnspace");
+        assert_eq!(opened_file(path.to_str().unwrap()), Some(path.clone()), "a path from the command line");
+        assert_eq!(opened_file("Work.tarnspace"), None, "only an absolute one");
+        assert_eq!(opened_file(path.with_extension("json").to_str().unwrap()), None);
+        let (spaces, links) = split_opened(vec!["https://a.example/".into(), path.to_str().unwrap().into(), "Work.tarnspace".into()]);
+        assert_eq!((spaces, links), (vec![path.clone()], vec!["https://a.example/".to_owned(), "Work.tarnspace".to_owned()]));
+        assert_eq!(single(&[]), Ok(None));
+        assert_eq!(single(std::slice::from_ref(&path)), Ok(Some(path.as_path())));
+        assert!(single(&[path.clone(), path]).is_err(), "several at once are refused");
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("Folder.tarnspace");
+        std::fs::create_dir(&folder).unwrap();
+        assert!(read_file(&folder).is_err(), "only a regular file is read");
+        #[cfg(unix)]
+        {
+            let pipe = dir.path().join("Pipe.tarnspace");
+            assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+            assert!(read_file(&pipe).is_err(), "a pipe is refused without waiting for a writer");
+        }
+        #[cfg(windows)]
+        for remote in [r"\\host\share\Work.tarnspace", r"\\?\UNC\host\share\Work.tarnspace", r"\\.\pipe\Work.tarnspace"] {
+            assert_eq!(opened_file(remote), None, "{remote} is not on this computer");
+        }
     }
 }

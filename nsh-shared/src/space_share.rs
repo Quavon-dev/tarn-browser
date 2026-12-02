@@ -1,4 +1,4 @@
-//! Import Space… on Linux and mobile: pick a `.tarnspace` file, ask, then let the shell import it.
+//! Import Space… on Linux and mobile: pick or open a `.tarnspace` file, ask, then let the shell import it.
 
 use browser_core::space_share::{self, Shared};
 use nsh_core::picker::FilePickRequest;
@@ -26,6 +26,12 @@ pub fn pick<H: Host>(host: H) {
             ask(host, space_share::read(file.data.bytes())).await;
         }))
     });
+}
+
+/// Asks as `ask` does about the space file at `path`, which another app handed Tarn.
+pub fn open<H: Host>(host: H, path: &std::path::Path) {
+    let read = space_share::read_file(path);
+    Owner::detached().run(|| drop(spawn(ask(host, read))));
 }
 
 /// Shows what `read` holds and asks before adding it as a new space, or before updating the

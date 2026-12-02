@@ -33,4 +33,5 @@ TARN_BIN=${CARGO_TARGET_DIR:-linux/target}/release/tarn sh linux/packaging/insta
 %license %{_datadir}/licenses/tarn/third-party-licenses-linux.txt
 %{_bindir}/tarn
 %{_datadir}/applications/de.quavon.tarn.desktop
+%{_datadir}/mime/packages/de.quavon.tarn.xml
 %{_datadir}/icons/hicolor/scalable/apps/de.quavon.tarn.svg

@@ -787,7 +787,9 @@ impl Browser {
         let args: Vec<String> = std::env::args().skip(1).collect();
         // Windows hands a link from another app to a starting Tarn as `--single-argument <url>`.
         let from_app = args.first().is_some_and(|a| a == "--single-argument");
-        self.open_urls(launch_urls(args.into_iter()), from_app, window, cx);
+        let (spaces, urls) = browser_core::space_share::split_opened(launch_urls(args.into_iter()));
+        self.open_space_files(&spaces, window, cx);
+        self.open_urls(urls, from_app, window, cx);
     }
 
     /// URLs from the command line or another app, each in a new tab; other schemes are refused.

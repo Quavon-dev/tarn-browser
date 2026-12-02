@@ -3546,17 +3546,17 @@ fn link_window(usable: &[u64], focused: u64) -> Option<u64> {
 }
 
 fn deliver_links(ui: Ui, urls: &[String], dropped: usize) {
+    let (spaces, urls) = browser_core::space_share::split_opened(urls.to_vec());
+    profiles::open_space_files(ui, &spaces);
     let mut mini = false;
     if !urls.is_empty() {
         if ui.editing.get_untracked() {
             close_palette(ui);
         }
-        act(ui, |b| {
-            mini = b.open_app_links(urls);
-            if dropped > 0 {
-                b.show_toast(browser_core::incoming::dropped_notice(dropped), None);
-            }
-        });
+        act(ui, |b| mini = b.open_app_links(&urls));
+    }
+    if dropped > 0 {
+        act(ui, |b| b.show_toast(browser_core::incoming::dropped_notice(dropped), None));
     }
     if let Some(here) = WINDOW_REFS.with_borrow(|refs| refs.get(&ui.window).cloned()).filter(|_| !mini) {
         here.show();

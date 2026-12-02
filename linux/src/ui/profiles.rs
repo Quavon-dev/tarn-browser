@@ -258,6 +258,14 @@ impl tarn_nsh_shared::space_share::Host for SharedSpaces {
     }
 }
 
+pub fn open_space_files(ui: Ui, paths: &[std::path::PathBuf]) {
+    match space_share::single(paths) {
+        Ok(Some(path)) => tarn_nsh_shared::space_share::open(SharedSpaces(ui), path),
+        Ok(None) => {}
+        Err(notice) => act(ui, |b| b.show_toast(notice, None)),
+    }
+}
+
 pub fn import_space(ui: Ui) {
     ui.panel.set(Panel::None);
     tarn_nsh_shared::space_share::pick(SharedSpaces(ui));
