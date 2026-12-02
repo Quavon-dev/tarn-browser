@@ -1282,7 +1282,7 @@ fn verify_revoked(b: &mut Browser, cx: &mut Context<Browser>) {
 }
 
 /// One toolbar button per extension running in the current profile; each opens its popup.
-pub fn buttons(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
+pub fn buttons(b: &Browser, cx: &mut Context<Browser>) -> Option<impl IntoElement> {
     let extensions = b.core.extensions.borrow();
     let running = b.model.current_space().and_then(|s| extensions.running.get(&(s.private, s.space.profile_id))).cloned().unwrap_or_default();
     let seed =
@@ -1298,7 +1298,10 @@ pub fn buttons(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
     drop(extensions);
     let in_chromium = b.model.active.and_then(|k| b.views.get(&k)).is_some_and(|v| v.is_chromium());
     let tarn = crate::tarn_ext::buttons(b, cx);
-    div().flex().items_center().gap(px(2.)).children(tarn).children(shown_buttons.into_iter().map(|(ix, key, name, icon)| {
+    if tarn.is_empty() && shown_buttons.is_empty() {
+        return None;
+    }
+    Some(div().flex().items_center().gap(px(2.)).children(tarn).children(shown_buttons.into_iter().map(|(ix, key, name, icon)| {
         let denied = engine::extensions::denied_request(&seed, &key);
         let seed = seed.clone();
         let name = if in_chromium {
@@ -1343,7 +1346,7 @@ pub fn buttons(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
                 b.open_extension(&key);
                 cx.notify();
             }))
-    }))
+    })))
 }
 
 fn same_permission(permission: &str) -> &str {

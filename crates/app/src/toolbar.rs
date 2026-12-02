@@ -241,7 +241,7 @@ pub(crate) fn sidebar_address(b: &Browser, cx: &mut Context<Browser>) -> Div {
         .items_center()
         .gap_1()
         .child(div().flex_1().min_w_0().relative().flex().child(measure(b.address.slot.clone())).child(field))
-        .child(crate::extensions::buttons(b, cx))
+        .children(crate::extensions::buttons(b, cx))
 }
 
 const PILL: f32 = 36.;
@@ -284,7 +284,7 @@ fn render_classic(b: &Browser, inset: f32, cx: &mut Context<Browser>) -> Div {
                 .justify_end()
                 .gap_2()
                 .when(b.devtools_on(), |d| d.child(devtools(b, cx)))
-                .child(crate::extensions::buttons(b, cx))
+                .children(crate::extensions::buttons(b, cx))
                 .child(page_actions(b))
                 .children(app_menu_button(b, cx)),
         )
@@ -576,7 +576,7 @@ fn render_compact(b: &Browser, cx: &mut Context<Browser>) -> Div {
             ),
         )
         .when(b.devtools_on(), |d| d.child(devtools(b, cx)))
-        .child(crate::extensions::buttons(b, cx))
+        .children(crate::extensions::buttons(b, cx))
         .child(page_actions(b))
         .children(app_menu_button(b, cx))
 }

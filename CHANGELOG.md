@@ -219,6 +219,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- On macOS and Windows the address field in the sidebar ends level with the tiles and buttons
+  around it, instead of leaving room for extension buttons when there are none.
 - On macOS, signing in to an app's Safari extension through its website works: Proton Pass no
   longer stops with "An error occurred while communicating with the extension". Tarn names an app
   extension as Safari does, so the sites it lists can reach it; what it stored moves along.
