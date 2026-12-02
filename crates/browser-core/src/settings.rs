@@ -3,7 +3,7 @@ use std::time::Duration;
 use store::Store;
 
 pub const SUGGESTIONS: &str = "suggestions";
-pub const SUGGESTIONS_NOTE: &str = "Shown under the address field as you type. Nothing you type leaves this device.";
+pub const SUGGESTIONS_NOTE: &str = "Shown under the address field as you type. Nothing you type leaves this device before you open it.";
 pub const SEARCH_SHORTCUTS: &str = "search_shortcuts";
 pub const SEARCH_SHORTCUTS_NOTE: &str = "Type !g, !yt, !w, !gh, !a and others before or after your words to search that site instead of your search engine.";
 pub const PASSKEYS: &str = "passkeys";
