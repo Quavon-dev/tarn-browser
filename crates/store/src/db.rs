@@ -335,6 +335,19 @@ const MIGRATIONS: &[&str] = &[
          INSERT OR REPLACE INTO sync_tombstones SELECT id, 'site_override', old.host, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) FROM profiles WHERE id = old.profile_id;
      END;",
     "ALTER TABLE extensions ADD COLUMN api_switches TEXT NOT NULL DEFAULT '';",
+    // Live items never sync, so they leave no tombstone. The checks run before the delete: after
+    // it, a cascade has already removed the live_items row.
+    "DROP TRIGGER tabs_sync_delete;
+     CREATE TRIGGER tabs_sync_delete BEFORE DELETE ON tabs WHEN old.kind != 'ephemeral'
+         AND NOT EXISTS (SELECT 1 FROM live_items WHERE tab_id = old.id AND folder_id IS old.folder_id) BEGIN
+         INSERT OR REPLACE INTO sync_tombstones SELECT profile_id, 'tab', old.sync_id, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) FROM spaces WHERE id = old.space_id AND temporary = 0;
+     END;
+     CREATE TRIGGER folders_live_delete BEFORE DELETE ON folders BEGIN
+         DELETE FROM tabs WHERE folder_id = old.id AND id IN (SELECT tab_id FROM live_items WHERE folder_id = old.id);
+     END;
+     CREATE TRIGGER tabs_live_move AFTER UPDATE OF folder_id ON tabs WHEN new.folder_id IS NOT old.folder_id BEGIN
+         DELETE FROM live_items WHERE tab_id = new.id;
+     END;",
 ];
 /// Tables that belong to no profile: never exported, reset or synced with one.
 #[cfg(test)]
@@ -1081,7 +1094,10 @@ impl Store {
     /// an empty `source` stops it: its items stay as plain pinned tabs.
     pub fn set_live_source(&self, id: Id, source: &str) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
-        tx.execute("UPDATE folders SET live_source = ?2 WHERE id = ?1", params![id, source])?;
+        tx.execute(
+            "UPDATE folders SET live_source = ?2, updated_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE id = ?1 AND live_source IS NOT ?2",
+            params![id, source],
+        )?;
         tx.execute("DELETE FROM live_items WHERE folder_id = ?1", [id])?;
         tx.commit()?;
         Ok(())

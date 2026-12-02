@@ -40,10 +40,6 @@ pub struct Space {
     /// A name from the UI's colour list; empty for the default look.
     #[serde(default)]
     pub color: String,
-    /// The space's theme by its installed id; a receiver without it shows the profile's theme.
-    /// Theme files are never synced.
-    #[serde(default)]
-    pub theme_id: Option<String>,
     pub position: i64,
     pub meta: Meta,
 }
@@ -54,6 +50,9 @@ pub struct Folder {
     pub space: SyncId,
     pub parent: Option<SyncId>,
     pub name: String,
+    /// The address a live folder fills from; empty for a plain folder. Its items never sync.
+    #[serde(default)]
+    pub live_source: String,
     pub position: i64,
     pub meta: Meta,
 }

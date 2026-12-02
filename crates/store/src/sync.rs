@@ -85,8 +85,8 @@ impl Store {
     }
 
     /// The profile's synced state with `device` as its writer: spaces other than temporary ones,
-    /// their folders, pinned tabs and tiles, bookmarks, the Shield level and per-site levels, plus
-    /// tombstones for deleted items. `seq` is left at 0 for the caller.
+    /// their folders, pinned tabs and tiles but for live folder items, bookmarks, the Shield level
+    /// and per-site levels, plus tombstones for deleted items. `seq` is left at 0 for the caller.
     pub fn sync_snapshot(&self, profile_id: Id, device: &str) -> Result<Snapshot> {
         let text = |s: String| clip(s, sync::MAX_TEXT_LEN);
         let conn = self.conn();
@@ -100,7 +100,6 @@ impl Store {
                     name: text(r.get(1)?),
                     icon: clip(r.get(2)?, sync::MAX_ICON_LEN),
                     color: clip(r.get(3)?, sync::MAX_ICON_LEN),
-                    theme_id: None,
                     position: r.get(4)?,
                     meta: meta(r.get(5)?, device),
                 })
@@ -108,13 +107,21 @@ impl Store {
             .collect::<rusqlite::Result<_>>()?;
 
         let mut stmt = conn.prepare(
-            "SELECT f.sync_id, s.sync_id, p.sync_id, f.name, f.position, f.updated_at FROM folders f
-             JOIN spaces s ON s.id = f.space_id LEFT JOIN folders p ON p.id = f.parent_id
+            "SELECT f.sync_id, s.sync_id, p.sync_id, f.name, f.position, f.updated_at, CASE WHEN length(f.live_source) <= ?2 THEN f.live_source ELSE '' END
+             FROM folders f JOIN spaces s ON s.id = f.space_id LEFT JOIN folders p ON p.id = f.parent_id
              WHERE s.profile_id = ?1 AND s.temporary = 0",
         )?;
         out.folders = stmt
-            .query_map([profile_id], |r| {
-                Ok(Folder { id: r.get(0)?, space: r.get(1)?, parent: r.get(2)?, name: text(r.get(3)?), position: r.get(4)?, meta: meta(r.get(5)?, device) })
+            .query_map(params![profile_id, sync::MAX_URL_LEN as i64], |r| {
+                Ok(Folder {
+                    id: r.get(0)?,
+                    space: r.get(1)?,
+                    parent: r.get(2)?,
+                    name: text(r.get(3)?),
+                    live_source: r.get(6)?,
+                    position: r.get(4)?,
+                    meta: meta(r.get(5)?, device),
+                })
             })?
             .collect::<rusqlite::Result<_>>()?;
 
@@ -122,7 +129,8 @@ impl Store {
             "SELECT t.sync_id, s.sync_id, f.sync_id, t.kind, COALESCE(t.pinned_url, t.url),
                     CASE WHEN t.custom_title != '' THEN t.custom_title ELSE t.title END, t.position, t.updated_at
              FROM tabs t JOIN spaces s ON s.id = t.space_id LEFT JOIN folders f ON f.id = t.folder_id
-             WHERE s.profile_id = ?1 AND s.temporary = 0 AND t.kind != 'ephemeral' AND length(COALESCE(t.pinned_url, t.url)) <= ?2",
+             WHERE s.profile_id = ?1 AND s.temporary = 0 AND t.kind != 'ephemeral' AND length(COALESCE(t.pinned_url, t.url)) <= ?2
+                 AND NOT EXISTS (SELECT 1 FROM live_items l WHERE l.tab_id = t.id AND l.folder_id IS t.folder_id)",
         )?;
         out.tabs = stmt
             .query_map(params![profile_id, sync::MAX_URL_LEN as i64], |r| {
@@ -161,19 +169,20 @@ impl Store {
             out.settings.push(setting?);
         }
 
-        let mut stmt = conn.prepare("SELECT kind, key, deleted_at FROM sync_tombstones WHERE profile_id = ?1")?;
+        // Newest first, and only as many as a peer accepts, so the snapshot still fits.
+        let mut stmt = conn.prepare("SELECT kind, key, deleted_at FROM sync_tombstones WHERE profile_id = ?1 ORDER BY deleted_at DESC")?;
         let tombstones = stmt.query_map([profile_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)))?;
         for row in tombstones {
             let (kind, key, at) = row?;
             let meta = gone(at, device);
             match kind.as_str() {
-                "space" if !out.spaces.iter().any(|s| s.id == key) => {
-                    out.spaces.push(Space { id: key, name: String::new(), icon: String::new(), color: String::new(), theme_id: None, position: 0, meta })
+                "space" if out.spaces.len() < sync::MAX_SPACES && !out.spaces.iter().any(|s| s.id == key) => {
+                    out.spaces.push(Space { id: key, name: String::new(), icon: String::new(), color: String::new(), position: 0, meta })
                 }
-                "folder" if !out.folders.iter().any(|f| f.id == key) => {
-                    out.folders.push(Folder { space: key.clone(), id: key, parent: None, name: String::new(), position: 0, meta })
+                "folder" if out.folders.len() < sync::MAX_FOLDERS && !out.folders.iter().any(|f| f.id == key) => {
+                    out.folders.push(Folder { space: key.clone(), id: key, parent: None, name: String::new(), live_source: String::new(), position: 0, meta })
                 }
-                "tab" if !out.tabs.iter().any(|t| t.id == key) => out.tabs.push(Tab {
+                "tab" if out.tabs.len() < sync::MAX_TABS && !out.tabs.iter().any(|t| t.id == key) => out.tabs.push(Tab {
                     space: key.clone(),
                     id: key,
                     folder: None,
@@ -183,10 +192,10 @@ impl Store {
                     position: 0,
                     meta,
                 }),
-                "bookmark" if !out.bookmarks.iter().any(|b| b.id == key) => {
+                "bookmark" if out.bookmarks.len() < sync::MAX_BOOKMARKS && !out.bookmarks.iter().any(|b| b.id == key) => {
                     out.bookmarks.push(Bookmark { id: key, parent: None, url: None, title: String::new(), position: 0, meta })
                 }
-                "site_override" => {
+                "site_override" if out.settings.len() < sync::MAX_SETTINGS => {
                     let key = format!("{SITE_OVERRIDE}{key}");
                     if !out.settings.iter().any(|s| s.key == key) {
                         out.settings.push(Setting { key, value: String::new(), meta });
@@ -277,17 +286,23 @@ impl Store {
                 match (act(m, rows.get(&item.id).copied(), buried.get(&item.id).copied(), device), space) {
                     (Act::Insert, Some(space)) => {
                         self.conn().execute(
-                            "INSERT OR IGNORE INTO folders (space_id, parent_id, name, position, sync_id, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                            params![space, parent, item.name, item.position, item.id, m.updated_at],
+                            "INSERT OR IGNORE INTO folders (space_id, parent_id, name, position, sync_id, updated_at, live_source) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                            params![space, parent, item.name, item.position, item.id, m.updated_at, item.live_source],
                         )?;
                         self.unbury(profile_id, "folder", &item.id)?;
                     }
                     (Act::Update(id), Some(space)) => {
                         let parent = if self.inside("folders", id, parent)? { None } else { parent };
+                        // The other device keeps its own items as plain tabs, which reach this one by sync.
                         self.conn().execute(
-                            "UPDATE folders SET space_id = ?2, parent_id = ?3, name = ?4, position = ?5, updated_at = ?6
-                             WHERE id = ?1 AND (space_id IS NOT ?2 OR parent_id IS NOT ?3 OR name IS NOT ?4 OR position IS NOT ?5)",
-                            params![id, space, parent, item.name, item.position, m.updated_at],
+                            "DELETE FROM tabs WHERE folder_id = ?1 AND id IN (SELECT tab_id FROM live_items WHERE folder_id = ?1)
+                             AND (SELECT live_source FROM folders WHERE id = ?1) IS NOT ?2",
+                            params![id, item.live_source],
+                        )?;
+                        self.conn().execute(
+                            "UPDATE folders SET space_id = ?2, parent_id = ?3, name = ?4, position = ?5, updated_at = ?6, live_source = ?7
+                             WHERE id = ?1 AND (space_id IS NOT ?2 OR parent_id IS NOT ?3 OR name IS NOT ?4 OR position IS NOT ?5 OR live_source IS NOT ?7)",
+                            params![id, space, parent, item.name, item.position, m.updated_at, item.live_source],
                         )?;
                     }
                     (Act::Delete(id), _) => {
@@ -522,6 +537,76 @@ mod tests {
 
         s.forget_sync_tombstones(i64::MAX).unwrap();
         assert!(s.sync_snapshot(p, A).unwrap().tabs.is_empty());
+    }
+
+    #[test]
+    fn live_items_stay_out_of_sync_and_their_source_travels() {
+        let (a, pa) = store();
+        let space = a.create_space(pa, "S", "").unwrap();
+        let folder = a.create_folder(space.id, None, "Feed").unwrap();
+        a.create_tab(space.id, StoreTabKind::Pinned, Some(folder.id), "https://own.test/", "Own").unwrap();
+        a.set_live_source(folder.id, "https://feed.test/rss").unwrap();
+        let items = |n: usize| (0..n).map(|i| (format!("https://feed.test/{i}"), format!("Item {i}"))).collect::<Vec<_>>();
+        a.replace_live_items(folder.id, &items(3)).unwrap();
+        a.replace_live_items(folder.id, &items(1)).unwrap();
+        let snap = a.sync_snapshot(pa, A).unwrap();
+        let urls: Vec<_> = snap.tabs.iter().map(|t| t.url.as_str()).collect();
+        assert_eq!(urls, ["https://own.test/"], "no live item and no tombstone for a dropped one");
+        assert_eq!(snap.folders[0].live_source, "https://feed.test/rss");
+
+        let (b, pb) = store();
+        b.sync_apply(pb, B, &snap).unwrap();
+        let b_space = b.spaces(pb).unwrap()[0].id;
+        let b_folder = b.folders(b_space).unwrap()[0].id;
+        assert_eq!(b.live_sources(b.tabs(b_space).unwrap()[0].id).unwrap(), [(b_folder, "https://feed.test/rss".to_owned())]);
+        b.replace_live_items(b_folder, &items(2)).unwrap();
+        assert_eq!(b.tabs(b_space).unwrap().len(), 3);
+
+        a.set_live_source(folder.id, "").unwrap();
+        let stopped = a.sync_snapshot(pa, A).unwrap();
+        assert_eq!(stopped.tabs.len(), 2, "a stopped folder's items sync as plain tabs");
+        b.sync_apply(pb, B, &stopped).unwrap();
+        let mut urls: Vec<_> = b.tabs(b_space).unwrap().into_iter().filter_map(|t| t.pinned_url).collect();
+        urls.sort();
+        assert_eq!(urls, ["https://feed.test/0", "https://own.test/"], "this device's items give way to the other's");
+        assert!(b.live_sources(b.tabs(b_space).unwrap()[0].id).unwrap().is_empty());
+    }
+
+    #[test]
+    fn deleting_a_live_folder_buries_only_what_synced_and_a_moved_item_syncs() {
+        let (s, p) = store();
+        let space = s.create_space(p, "S", "").unwrap();
+        let parent = s.create_folder(space.id, None, "Parent").unwrap();
+        let folder = s.create_folder(space.id, Some(parent.id), "Feed").unwrap();
+        s.create_tab(space.id, StoreTabKind::Pinned, Some(folder.id), "https://own.test/", "Own").unwrap();
+        s.set_live_source(folder.id, "https://feed.test/rss").unwrap();
+        s.replace_live_items(folder.id, &[("https://feed.test/1".into(), "1".into()), ("https://feed.test/2".into(), "2".into())]).unwrap();
+        let moved = s.tabs(space.id).unwrap().into_iter().find(|t| t.url == "https://feed.test/2").unwrap();
+        s.move_tab(moved.id, StoreTabKind::Pinned, None, 0).unwrap();
+        let urls: Vec<_> = s.sync_snapshot(p, A).unwrap().tabs.into_iter().map(|t| t.url).collect();
+        assert_eq!(urls.len(), 2, "the moved item is no longer live: {urls:?}");
+        s.delete_folder(parent.id).unwrap();
+        let tabs = s.sync_snapshot(p, A).unwrap().tabs;
+        assert_eq!(tabs.iter().filter(|t| t.meta.deleted).count(), 1, "only the user's own tab leaves a tombstone");
+    }
+
+    #[test]
+    fn tombstones_never_overfill_a_snapshot() {
+        let (s, p) = store();
+        let space = s.create_space(p, "S", "").unwrap();
+        s.create_tab(space.id, StoreTabKind::Pinned, None, "https://a.test/", "A").unwrap();
+        s.conn()
+            .execute(
+                "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?2)
+                 INSERT INTO sync_tombstones SELECT ?1, 'tab', printf('%032x', i), i FROM n",
+                params![p, sync::MAX_TABS as i64],
+            )
+            .unwrap();
+        let snap = s.sync_snapshot(p, A).unwrap();
+        assert_eq!(snap.tabs.len(), sync::MAX_TABS);
+        assert!(snap.tabs.iter().any(|t| !t.meta.deleted));
+        assert!(!snap.tabs.iter().any(|t| t.meta.updated_at == 1), "the oldest tombstone is left out");
+        assert!(sync::validate(snap).is_ok());
     }
 
     #[test]

@@ -45,10 +45,11 @@ All notable changes to Tarn are documented in this file. The format is based on
   pinned tabs, tiles, bookmarks and Shield levels sync with your other devices through a folder
   you pick, such as one in iCloud Drive, Google Drive, Dropbox, OneDrive or Syncthing. Tarn makes no
   connection for it: each device writes one file there, encrypted with a key made from your
-  passphrase, and the folder's own app carries it. History, cookies, passwords and site data never
-  sync. Start a new sync set or join one, Sync Now and Turn Off are in the pane, and on desktop in
-  the command bar. On iOS and Android the folder is one you pick in Files or the system folder
-  picker, and Tarn syncs every minute while it is open.
+  passphrase, and the folder's own app carries it. A live folder syncs with its source address and
+  fills on each device when you open that page there; its items stay on the device that read them.
+  History, cookies, passwords and site data never sync. Start a new sync set or join one, Sync Now
+  and Turn Off are in the pane, and on desktop in the command bar. On iOS and Android the folder is
+  one you pick in Files or the system folder picker, and Tarn syncs every minute while it is open.
 - Tarn extensions may use `chrome.scripting` to register content scripts, `chrome.contextMenus`
   and manifest `commands`. Registered scripts run only on sites you allowed the extension, from the
   next page load. Commands are in the command bar on every client and on their suggested keys on

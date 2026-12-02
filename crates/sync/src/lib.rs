@@ -158,7 +158,6 @@ fn validate_at(mut snapshot: Snapshot, now: i64) -> Result<Snapshot, SyncError> 
         check_len(&s.name, MAX_TEXT_LEN)?;
         check_len(&s.icon, MAX_ICON_LEN)?;
         check_len(&s.color, MAX_ICON_LEN)?;
-        s.theme_id.as_deref().map_or(Ok(()), |t| check_len(t, MAX_ICON_LEN))?;
     }
     for f in &snapshot.folders {
         check_id(&f.id)?;
@@ -166,6 +165,7 @@ fn validate_at(mut snapshot: Snapshot, now: i64) -> Result<Snapshot, SyncError> 
         f.parent.as_deref().map_or(Ok(()), check_id)?;
         check_meta(&f.meta, now)?;
         check_len(&f.name, MAX_TEXT_LEN)?;
+        check_len(&f.live_source, MAX_URL_LEN)?;
     }
     for t in &snapshot.tabs {
         check_id(&t.id)?;
@@ -214,12 +214,13 @@ mod tests {
         Snapshot {
             device: A.into(),
             seq: 7,
-            spaces: vec![Space { id: S1.into(), name: "Work".into(), icon: "".into(), color: "".into(), theme_id: None, position: 0, meta: meta(1, A, false) }],
+            spaces: vec![Space { id: S1.into(), name: "Work".into(), icon: "".into(), color: "".into(), position: 0, meta: meta(1, A, false) }],
             folders: vec![Folder {
                 id: "00000000000000000000000000000003".into(),
                 space: S1.into(),
                 parent: None,
                 name: "Docs".into(),
+                live_source: String::new(),
                 position: 0,
                 meta: meta(1, A, false),
             }],
@@ -350,6 +351,7 @@ mod tests {
             (Snapshot { folders: vec![Folder { space: bad_id(), ..s.folders[0].clone() }], ..sample() }, SyncError::BadId),
             (Snapshot { folders: vec![Folder { parent: Some(bad_id()), ..s.folders[0].clone() }], ..sample() }, SyncError::BadId),
             (Snapshot { folders: vec![Folder { name: long(), ..s.folders[0].clone() }], ..sample() }, SyncError::TooLong),
+            (Snapshot { folders: vec![Folder { live_source: "x".repeat(MAX_URL_LEN + 1), ..s.folders[0].clone() }], ..sample() }, SyncError::TooLong),
             (Snapshot { folders: vec![s.folders[0].clone(); MAX_FOLDERS + 1], ..sample() }, SyncError::TooMany),
             (with_tabs(vec![Tab { folder: Some(bad_id()), ..s.tabs[0].clone() }]), SyncError::BadId),
             (Snapshot { settings: vec![Setting { value: long(), ..s.settings[0].clone() }], ..sample() }, SyncError::TooLong),

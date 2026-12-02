@@ -115,7 +115,8 @@ session stopped.
 
 Off by default. When you turn it on in Settings › Sync, Tarn syncs one
 profile's spaces, folders, pinned tabs, tiles, bookmarks, Shield level and per-site Shield levels
-with your other devices through a folder you pick. Tarn makes no connection for this: it writes one
+with your other devices through a folder you pick; a live folder syncs with its source address, its
+items do not. Tarn makes no connection for this: it writes one
 file per device into that folder, and whatever app keeps the folder in sync (iCloud Drive, Google
 Drive, Dropbox, OneDrive, Syncthing or another) carries it, under that app's terms. Each file is
 encrypted on your device with a key made from your passphrase, so the folder's provider sees only
