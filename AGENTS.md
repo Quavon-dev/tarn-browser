@@ -497,6 +497,15 @@ Security and privacy
        changes code is still released by a maintainer.
      - The release is still signed and published only after a maintainer approves its
        `release-signing` deployment.
+   - **Themed address field** (threat model S29). On every client, the address field's fill may
+     take the active theme's colour, under all of these conditions:
+     - Only the fill. The address, "Not Secure", the placeholder, the Shield button, the field's
+       edge, hover and pressed states and every other piece of security UI keep the fixed colours
+       of the scheme.
+     - The theme's fill is used only while it is opaque and the fixed address text, the "Not
+       Secure" colour and the placeholder stay at least as readable on it as on Tarn's own fill,
+       or 4.5:1; otherwise the field keeps Tarn's fill. One shared function decides
+       (`browser_core::theme::address_fill`), so every client decides alike.
    - **CLI all-access mode** (threat model S17). On desktop, the Claude Code or Codex CLI the user
      chose as the assistant's provider may run with its own tools on, so it can read, change and
      delete files and run commands as the user, under all of these conditions:
@@ -514,10 +523,10 @@ Security and privacy
        says so above the switch.
      - The CLI still runs through `tarn-cli-bridge`: the binary checked as for the tools-off mode,
        no shell, the prompt on stdin, a minimal environment, the same timeout and output cap, its
-       own process group (on Windows its job object) killed when the run ends or the user cancels. Only the arguments that
-       turn tools off (for Claude Code with `--restricted`, which refuses to skip questions; for
-       Codex the read-only sandbox) are replaced by the CLI's own option to skip its permission
-       questions; MCP servers, slash commands and customizations stay off, and it starts in the
+       own process group (on Windows its job object) killed when the run ends or the user
+       cancels. Only the arguments that turn tools off (for Claude Code with `--restricted`, which
+       refuses to skip questions; for Codex the read-only sandbox) are replaced by the CLI's own
+       option to skip its permission questions; MCP servers, slash commands and customizations stay off, and it starts in the
        user's home folder.
      - The CLI's own tools may then reach whatever the user's CLI can reach, which the AI request
        row of `PRIVACY.md` says. It permits no new outbound request by the shell, no page-to-shell
