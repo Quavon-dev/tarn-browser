@@ -229,6 +229,8 @@ pub struct Ui {
     /// The emoji field of the folder panel and the folder it belongs to.
     emoji: Signal<String>,
     emoji_for: Signal<String>,
+    /// The address field of the folder panel's Make Live Folder.
+    live_source: Signal<String>,
     space_draft: Signal<Option<browser_core::space_card::SpaceDraft>>,
     open: Signal<bool>,
     /// The page area's size, which places the panes of a split.
@@ -460,6 +462,7 @@ pub fn show(ui: Ui, panel: Panel) {
     ui.mark_edit.set(None);
     ui.library_query.set(String::new());
     ui.emoji_for.set(String::new());
+    ui.live_source.set(String::new());
     ui.space_draft.set(None);
     ui.panel.set(next);
     act(ui, move |b| {
@@ -3235,6 +3238,7 @@ fn ui_for(window: u64, mut browser: Browser) -> Ui {
         library_query: signal(String::new()),
         emoji: signal(String::new()),
         emoji_for: signal(String::new()),
+        live_source: signal(String::new()),
         space_draft: signal(None),
         area: signal((0., 0.)),
         dragging: signal(None),

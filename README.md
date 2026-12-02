@@ -428,6 +428,9 @@ WebKit tabs and Windows).
 - A pinned tab or tile remembers the page it was pinned on. A pinned tab's row shows × while it is
   there and − once it shows another page; − takes it back (Return to &lt;host&gt; in the tab's menu
   and the Tabs menu, next to Set Pinned URL to Current Page).
+- A folder's Make Live Folder… takes a feed or a GitHub pull request or issue list; whenever you
+  open that page, the folder fills with its 25 newest items, marked until you open them. Tarn reads
+  the page you opened and makes no request of its own.
 - Settings › Appearance › Group pull requests (off by default) gathers tabs opened on a pull or
   merge request in a Pull Requests group under the pinned tabs, above Tidy.
 - Rename… (or a double-click on the row) gives a tab its own title until Reset Title.

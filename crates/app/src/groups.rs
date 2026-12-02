@@ -15,6 +15,8 @@ pub enum RenameTarget {
     Group(Id),
     Space(Id),
     Tab(Id),
+    /// The address a folder becomes live from (`browser_core::live_folder`).
+    LiveSource(Id),
 }
 
 #[derive(Clone, Copy)]
@@ -151,6 +153,7 @@ impl Browser {
             (RenameTarget::Group(id), true) => self.model.groups.iter().find(|g| g.id == id).map(|g| emoji(&g.icon)),
             (_, true) => None,
             (RenameTarget::Folder(id), false) => self.model.folders.iter().find(|f| f.id == id).map(|f| f.name.clone()),
+            (RenameTarget::LiveSource(id), false) => self.model.folders.iter().find(|f| f.id == id).map(|f| f.live_source.clone()),
             (RenameTarget::Group(id), false) => self.model.groups.iter().find(|g| g.id == id).map(|g| g.name.clone()),
             (RenameTarget::Space(id), false) => self.model.current_space().filter(|s| s.space.id == id).map(|s| s.space.name.clone()),
             (RenameTarget::Tab(id), false) => self.model.tabs.iter().find(|t| t.id == id).map(crate::tabs::display_title),
@@ -158,27 +161,34 @@ impl Browser {
         let Some(name) = text else { return };
         self.commit_rename(cx);
         let input = cx.new(|cx| {
-            let mut input = TextInput::new(if icon { "Emoji" } else { "Name" }, cx);
+            let placeholder = match target {
+                _ if icon => "Emoji",
+                RenameTarget::LiveSource(_) => browser_core::live_folder::PROMPT,
+                _ => "Name",
+            };
+            let mut input = TextInput::new(placeholder, cx);
             input.set_text(name, cx);
             input.select_all_from_start(cx);
             input
         });
-        let events = cx.subscribe_in(&input, window, |b, _, event, window, cx| match event {
+        // A half-typed live folder address is never saved by leaving its field.
+        let commit = !matches!(target, RenameTarget::LiveSource(_));
+        let events = cx.subscribe_in(&input, window, move |b, _, event, window, cx| match event {
             TextInputEvent::Submit => b.end_rename(true, window, cx),
             TextInputEvent::Cancel => b.end_rename(false, window, cx),
-            TextInputEvent::MenuClosed if !window.is_window_active() => b.end_rename(true, window, cx),
+            TextInputEvent::MenuClosed if !window.is_window_active() => b.end_rename(commit, window, cx),
             _ => {}
         });
         let focus = input.focus_handle(cx);
         let blur = cx.on_blur(&focus, window, move |b, window, cx| {
             if !icon || window.focused(cx).is_some() {
-                b.end_rename(true, window, cx);
+                b.end_rename(commit, window, cx);
             }
         });
         let menu_input = input.clone();
         let deactivate = cx.observe_window_activation(window, move |b, window, cx| {
             if !window.is_window_active() && !menu_input.read(cx).menu_open() {
-                b.end_rename(true, window, cx);
+                b.end_rename(commit, window, cx);
             }
         });
         if let Some(host) = &self.host {
@@ -228,6 +238,13 @@ impl Browser {
                 }
                 RenameTarget::Space(id) => store.rename_space(id, &name).ok(),
                 RenameTarget::Tab(id) => self.save_tab_title(id, &name),
+                RenameTarget::LiveSource(id) => {
+                    if !browser_core::live_folder::make_live(&mut self.model, &self.core, id, &name) {
+                        self.show_toast_as(browser_core::toast::Tone::Warning, browser_core::live_folder::REFUSED, None, cx);
+                    }
+                    Self::sync_other_windows(cx);
+                    None
+                }
             };
             self.reload_spaces();
             self.reload_space();
@@ -249,7 +266,7 @@ impl Browser {
         let saved = match target {
             RenameTarget::Folder(id) => browser_core::icon::set_folder(store, id, text),
             RenameTarget::Group(id) => browser_core::icon::set_group(store, id, text),
-            RenameTarget::Space(_) | RenameTarget::Tab(_) => return,
+            RenameTarget::Space(_) | RenameTarget::Tab(_) | RenameTarget::LiveSource(_) => return,
         };
         match saved {
             Ok(()) => self.reload_space(),

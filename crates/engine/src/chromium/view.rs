@@ -2478,6 +2478,13 @@ impl WebView {
         self.read_isolated(source, done);
     }
 
+    pub fn live_items(&self, origin: &Url, done: impl Fn(String, String) + 'static) {
+        match crate::page_scripts::live_items_script(origin) {
+            Some(script) => self.read_isolated(&crate::page_scripts::with_address(&script), crate::page_scripts::split_address(done)),
+            None => done(String::new(), String::new()),
+        }
+    }
+
     pub fn json_text(&self, origin: &Url, max_bytes: usize, done: impl Fn(String) + 'static) {
         match crate::page_scripts::json_text_script(origin, max_bytes) {
             Some(script) => self.run_isolated(&script, done),

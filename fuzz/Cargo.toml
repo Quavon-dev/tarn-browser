@@ -135,3 +135,10 @@ path = "fuzz_targets/json_view.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "live_folder"
+path = "fuzz_targets/live_folder.rs"
+test = false
+doc = false
+bench = false

@@ -540,16 +540,39 @@ fn folder_panel(ui: Ui, id: store::Id) -> AnyElement {
         ui.panel.set(Panel::None);
         act(ui, |b| b.new_folder(Some(id)));
     });
+    let live = live_folder_row(ui, id);
     popover()
         .child(heading(ui, title(format!("Folder “{name}”")).truncate()))
         .child(rename_row(ui, format!("folder {id}"), &name, move |name| act(ui, |b| b.rename_folder(id, &name))))
         .child(group().child(new))
+        .children(live)
         .child(icon_choice(ui, format!("folder {id}"), current, move |icon| {
             ui.emoji.set(browser_core::icon::emoji(&icon).to_owned());
             act(ui, |b| b.set_folder_icon(id, &icon));
         }))
         .child(delete)
         .into_element()
+}
+
+/// Open Source to Refresh and Stop Updating for a live folder, or the address field that makes it
+/// live; nothing in a private space.
+fn live_folder_row(ui: Ui, id: store::Id) -> Option<AnyElement> {
+    use browser_core::live_folder::{self, MAKE_LIVE, OPEN_SOURCE, PROMPT, STOP};
+    let (offered, live) = read(ui, |b| (live_folder::offered(&b.model), live_folder::source_of(&b.model, id).is_some()))?;
+    if live {
+        let open = menu_row(OPEN_SOURCE, None, move || {
+            ui.panel.set(Panel::None);
+            act(ui, |b| b.open_live_source(id));
+        });
+        return Some(group().child(open).child(menu_row(STOP, None, move || act(ui, |b| b.stop_live_folder(id)))).into_element());
+    }
+    let make = move || {
+        let typed = ui.live_source.get_untracked();
+        ui.live_source.set(String::new());
+        act(ui, |b| b.make_live_folder(id, &typed));
+    };
+    let field = super::text_field(ui.live_source, PROMPT, 260.).on_submit(move |_: &str| make());
+    offered.then(|| view().flex_row().items_center().gap_2().child(field).child(pill(MAKE_LIVE.trim_end_matches('…'), make)).into_element())
 }
 
 /// The symbols to pick from, a field for one emoji and, while one is set, Remove.

@@ -740,6 +740,34 @@ impl Browser {
         }
     }
 
+    pub fn make_live_folder(&mut self, id: Id, typed: &str) {
+        if !browser_core::live_folder::make_live(&mut self.model, &self.core, id, typed) {
+            self.show_toast_as(browser_core::toast::Tone::Warning, browser_core::live_folder::REFUSED, None);
+        }
+    }
+
+    pub fn open_live_source(&mut self, id: Id) {
+        if let Some(source) = browser_core::live_folder::source_of(&self.model, id) {
+            self.new_tab(source.url().as_str());
+        }
+    }
+
+    pub fn stop_live_folder(&mut self, id: Id) {
+        browser_core::live_folder::stop(&mut self.model, &self.core, id);
+    }
+
+    fn fill_live_folders(&mut self, key: TabKey, page: &str, text: &str) {
+        let Some(gone) = browser_core::live_folder::apply(&mut self.model, &self.core, key, page, text) else { return };
+        let active = self.model.active.is_some_and(|a| gone.contains(&a));
+        for key in gone {
+            self.forget_tab(key);
+        }
+        if active {
+            self.model.active = None;
+            self.pick_next();
+        }
+    }
+
     /// Sets a folder's icon from a symbol name or one emoji; empty clears it, anything else changes nothing.
     pub fn set_folder_icon(&mut self, id: Id, icon: &str) {
         match browser_core::icon::set_folder(self.core.store(self.model.private()), id, icon) {
@@ -1162,7 +1190,7 @@ impl Browser {
                 }
             }
             link_peek::PEEK_EVENT => self.open_link_peek(key, &text("url")),
-            "article" | "pageText" | "textFound" | "picked" | "mediaState" | "pageKeep" => self.on_script_event(key, name, data),
+            "article" | "pageText" | "textFound" | "picked" | "mediaState" | "pageKeep" | "liveItems" => self.on_script_event(key, name, data),
             "iconLinks" => self.on_icon_event(key, data, None),
             "shielded" => self.on_shielded(key, data),
             "process" => {

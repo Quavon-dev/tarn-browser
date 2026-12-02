@@ -63,6 +63,11 @@ Every shell's web view offers the same operations and reports the same events. T
   Capture Area draws its rectangle in the shell over a still snapshot of the page
   (`capture::drag_area`), with no script on the page, and so does the developer Measure tool
   (`browser_core::measure`, offered with `palette::State::developer`, where Web Inspector is);
+- `live_items` (S32): the address the page answered from and the candidates for a live folder's
+  items (`page_scripts::live_items_script`, isolated world, nothing under Lockdown), read once a
+  page the user opened at a live folder's source has loaded (`browser_core::live_folder::wanted`)
+  and handed to `live_folder::apply`. NSH components: `readLiveItems` `{seq}`, answered by
+  `liveItems` `{seq, url, text}`; Android runs it in the page world;
 - `agent` and `set_agent_gate` (S31): `agent` runs an agent script (`engine::agent_scripts`,
   built by `browser_core::agent::control`) in the isolated world (a user gesture on WebKit, as
   every isolated-world script there, S23; none on Chromium), and answers its text, empty under Lockdown; `set_agent_gate`

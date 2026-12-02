@@ -44,6 +44,7 @@ pub mod layout;
 pub mod library;
 pub mod licences;
 pub mod link_status;
+pub mod live_folder;
 pub mod measure;
 pub mod media;
 pub mod motion;

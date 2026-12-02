@@ -171,6 +171,8 @@ pub struct Folder {
     pub position: i64,
     /// Shown in place of the folder glyph: a symbol name or one emoji (`browser_core::icon`); empty for none.
     pub icon: String,
+    /// The feed or list page a live folder fills from (`browser_core::live_folder`); empty for a plain folder.
+    pub live_source: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

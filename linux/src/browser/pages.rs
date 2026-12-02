@@ -26,6 +26,7 @@ pub enum Request {
     IconData(TabKey, super::icons::Profile, String, engine::favicon::Ticket),
     Capture { key: TabKey, profile: Id, url: String, started: i64 },
     Json(TabKey),
+    Live(TabKey),
     Assistant(TabKey),
     AssistantTab(TabKey),
 }
@@ -162,6 +163,7 @@ impl Browser {
                 self.zap_picked(key, &selector);
             }
             ("mediaState", Some(Request::Media(k))) if k == key => self.media_answered(key, text),
+            ("liveItems", Some(Request::Live(k))) if k == key => self.fill_live_folders(key, data["url"].as_str().unwrap_or_default(), text),
             ("pageKeep", Some(Request::Keep(k))) if k == key => self.keep_answered(key, text),
             ("picked", Some(Request::PickRect(k, page))) if k == key => self.element_picked(key, data["rect"].as_str().unwrap_or_default(), page),
             _ => {}
@@ -183,6 +185,9 @@ impl Browser {
             return;
         }
         self.ask(key, Request::Probe(key), "readArticle", json!({ "probe": true }));
+        if browser_core::live_folder::wanted(&self.model, &self.core, key, url) {
+            self.ask(key, Request::Live(key), "readLiveItems", Value::Null);
+        }
         self.request_favicon(key, url);
         let keeps = self.model.profile_of(&self.core, key).is_some_and(|p| self.core.keeps_records(key.private, p));
         if let Some(visit) = visit.filter(|_| !key.private && keeps && !self.setting_off(HISTORY_TEXT) && url.scheme() != "file") {

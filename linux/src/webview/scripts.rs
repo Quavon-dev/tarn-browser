@@ -78,6 +78,10 @@ pub fn command(state: &Rc<State>, name: &str, args: &JsonValue) -> bool {
             let body = page.as_ref().filter(|_| max > 0).and_then(|p| page_scripts::json_text_script(p, max));
             run(state, body, move |s, url, text| s.emit("jsonText", json!({ "seq": seq, "url": url, "text": text })));
         }
+        "readLiveItems" => {
+            let body = page.as_ref().and_then(page_scripts::live_items_script);
+            run(state, body, move |s, url, text| s.emit("liveItems", json!({ "seq": seq, "url": url, "text": text })));
+        }
         "ping" => run(state, Some(page_scripts::PING.to_owned()), move |s, _, _| s.emit("pong", json!({ "seq": seq }))),
         "readKeep" => {
             run(state, Some(page_scripts::PAGE_KEEP.to_owned()), move |s, url, text| s.emit("pageKeep", json!({ "seq": seq, "url": url, "text": text })))

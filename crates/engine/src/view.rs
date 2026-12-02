@@ -254,6 +254,12 @@ impl WebView {
         both!(self, v => v.article(origin, probe, done))
     }
 
+    /// The address the page answered from and its live folder candidates
+    /// (`page_scripts::live_items_script`), read in the isolated world; both empty under Lockdown.
+    pub fn live_items(&self, origin: &Url, done: impl Fn(String, String) + 'static) {
+        both!(self, v => v.live_items(origin, done))
+    }
+
     pub fn json_text(&self, origin: &Url, max_bytes: usize, done: impl Fn(String) + 'static) {
         webkit_only!(self, v => v.json_text(origin, max_bytes, done), done(String::new()))
     }

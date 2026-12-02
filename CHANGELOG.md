@@ -8,6 +8,11 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- Live folders: a sidebar folder's menu offers Make Live Folder…, which takes a feed address or a
+  GitHub pull request or issue list. Whenever you open that page in a tab, the folder fills with
+  its 25 newest items, each with an unread dot until you open it; Open Source to Refresh opens the
+  page, Stop Updating keeps the items as ordinary pinned tabs. Tarn reads the page you opened and
+  makes no request of its own. Not offered in a private space. On every client.
 - A pinned tab's row shows × while the tab is on its pinned page (it unloads the tab, as closing a
   pinned tab always has), and − once it has moved to another page; − takes it back to the pinned
   URL. This replaces the ↩ button on macOS and Windows

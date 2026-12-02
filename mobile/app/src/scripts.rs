@@ -28,6 +28,7 @@ pub enum Script {
     Keep,
     Assistant,
     AssistantTab,
+    Live,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -156,8 +157,30 @@ impl<D: Platform> Shell<D> {
         if !self.model.private() && self.records() && self.setting_on(HISTORY_TEXT) && self.visits.contains_key(&key) {
             effects.extend(self.ask(key, Script::Text, "readText", json!({ "maxChars": store::MAX_HISTORY_TEXT })));
         }
+        let page = self.pages.get(&key).and_then(|p| p.committed.as_deref()).and_then(|u| Url::parse(u).ok());
+        if page.is_some_and(|u| browser_core::live_folder::wanted(&self.model, &self.core, key, &u)) {
+            effects.extend(self.ask(key, Script::Live, "readLiveItems", json!({})));
+        }
         effects.extend(self.request_icon(key));
         effects
+    }
+
+    fn live_answered(&mut self, key: TabKey, data: &Value) {
+        let Some(url) = self.answer_for(key, data, Script::Live) else { return };
+        let Some(gone) = browser_core::live_folder::apply(&mut self.model, &self.core, key, &url, &text(data, "text")) else { return };
+        let active = self.model.active.is_some_and(|a| gone.contains(&a));
+        for key in &gone {
+            self.forget(*key);
+        }
+        if active {
+            self.model.active = None;
+            match self.model.pick(|k| gone.contains(&k)) {
+                Some(next) => self.activate(next),
+                None => {
+                    self.new_tab(None);
+                }
+            }
+        }
     }
 
     fn icon_key(&self, key: TabKey, url: &str) -> Option<((bool, Id), String)> {
@@ -311,6 +334,7 @@ impl<D: Platform> Shell<D> {
             "textFound" => self.text_found(key, data),
             "mediaState" => self.media_answered(key, data),
             "pageKeep" => self.keep_answered(key, data),
+            "liveItems" => self.live_answered(key, data),
             "picked" if self.capturing.is_some_and(|(k, ..)| k == key) => return self.capture_picked(key, data),
             "picked" => self.picked(key, data),
             "shielded" => self.shielded_event(key, data),

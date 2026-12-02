@@ -788,3 +788,57 @@ fn web_engine_resolution_order() {
         assert_eq!(WebEngine::resolve(profile, site, tab, window, default), expected, "{profile:?} {site:?} {tab:?} {window:?} {default:?}");
     }
 }
+
+#[test]
+fn live_items_are_replaced_keep_read_state_and_leave_moved_tabs() {
+    let (store, space) = seeded();
+    let folder = store.create_folder(space, None, "News").unwrap();
+    let item = |u: &str, t: &str| (u.to_owned(), t.to_owned());
+    assert!(store.replace_live_items(folder.id, &[item("https://a.test/1", "One")]).is_err(), "a plain folder takes no items");
+    store.set_live_source(folder.id, "https://a.test/feed").unwrap();
+    let own = store.create_tab(space, TabKind::Pinned, Some(folder.id), "https://own.test/", "Own").unwrap();
+    store.replace_live_items(folder.id, &[item("https://a.test/1", "One"), item("https://a.test/2", "Two")]).unwrap();
+    let in_folder = |s: &Store| -> Vec<(String, i64)> {
+        let mut tabs: Vec<_> = s.tabs(space).unwrap().into_iter().filter(|t| t.folder_id == Some(folder.id)).collect();
+        tabs.sort_by_key(|t| t.position);
+        tabs.into_iter().map(|t| (t.url, t.position)).collect()
+    };
+    assert_eq!(in_folder(&store), [("https://a.test/1".into(), 0), ("https://a.test/2".into(), 1), ("https://own.test/".into(), 2)]);
+    let tabs = store.tabs(space).unwrap();
+    let id = |u: &str| tabs.iter().find(|t| t.url == u).unwrap().id;
+    assert_eq!(store.unread_live_items(space).unwrap(), [id("https://a.test/1"), id("https://a.test/2")].into());
+    store.mark_live_read(id("https://a.test/1")).unwrap();
+    store.move_tab(id("https://a.test/2"), TabKind::Pinned, None, 0).unwrap();
+    assert!(!store.unread_live_items(space).unwrap().contains(&id("https://a.test/2")), "a moved item loses its dot");
+    store.replace_live_items(folder.id, &[item("https://a.test/3", "Three"), item("https://a.test/1", "One again"), item("https://a.test/2", "Two")]).unwrap();
+    assert_eq!(in_folder(&store), [("https://a.test/3".into(), 0), ("https://a.test/1".into(), 1), ("https://own.test/".into(), 2)]);
+    assert_eq!(store.tab(id("https://a.test/1")).unwrap().title, "One again");
+    assert_eq!(store.tab(id("https://a.test/2")).unwrap().folder_id, None, "an item moved elsewhere stays");
+    assert_eq!(store.tabs(space).unwrap().iter().filter(|t| t.url == "https://a.test/2").count(), 1, "and is not added again");
+    let unread = store.unread_live_items(space).unwrap();
+    assert!(!unread.contains(&id("https://a.test/1")) && !unread.contains(&id("https://a.test/2")) && unread.len() == 1);
+    let three = store.tabs(space).unwrap().iter().find(|t| t.url == "https://a.test/3").unwrap().id;
+    let deleted: std::collections::HashSet<i64> = store.replace_live_items(folder.id, &[]).unwrap().into_iter().collect();
+    assert_eq!(deleted, [id("https://a.test/1"), three].into(), "the deleted tabs are named");
+    assert_eq!(in_folder(&store), [("https://own.test/".into(), 0)]);
+    assert_eq!(store.tab(own.id).unwrap().folder_id, Some(folder.id));
+    assert_eq!(store.live_sources(own.id).unwrap(), [(folder.id, "https://a.test/feed".to_owned())]);
+    store.set_live_source(folder.id, "").unwrap();
+    assert!(store.live_sources(own.id).unwrap().is_empty());
+}
+
+#[test]
+fn an_item_moved_out_of_one_live_folder_is_not_added_again_by_another() {
+    let (store, space) = seeded();
+    let item = |u: &str| (u.to_owned(), "T".to_owned());
+    let (a, b) = (store.create_folder(space, None, "A").unwrap().id, store.create_folder(space, None, "B").unwrap().id);
+    store.set_live_source(a, "https://a.test/feed").unwrap();
+    store.set_live_source(b, "https://b.test/feed").unwrap();
+    store.replace_live_items(b, &[item("https://x.test/")]).unwrap();
+    let moved = store.tabs(space).unwrap().into_iter().find(|t| t.folder_id == Some(b)).unwrap().id;
+    store.move_tab(moved, TabKind::Pinned, None, 0).unwrap();
+    store.replace_live_items(a, &[item("https://x.test/"), item("https://y.test/")]).unwrap();
+    let urls: Vec<String> = store.tabs(space).unwrap().into_iter().map(|t| t.url).collect();
+    assert_eq!(urls.iter().filter(|u| *u == "https://x.test/").count(), 1);
+    assert!(urls.iter().any(|u| u == "https://y.test/"));
+}

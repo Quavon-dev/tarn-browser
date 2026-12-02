@@ -1391,3 +1391,36 @@ fn a_slept_tab_scrolls_back_once_its_page_loads_again() {
     assert!(effects.contains(&Effect::Command(a, "scrollTo", json!({ "x": 0.0, "y": 640.0 }))));
     assert!(!shell.event(a, "finished", &page, 6).iter().any(|e| matches!(e, Effect::Command(_, "scrollTo", _))), "only once");
 }
+
+#[test]
+fn a_live_folder_fills_from_its_source_page_and_lets_go_of_dropped_items() {
+    let (_dir, mut shell) = open();
+    let folder = browser_core::sidebar::new_folder(&mut shell.model, &shell.core, None).unwrap();
+    assert!(browser_core::live_folder::make_live(&mut shell.model, &shell.core, folder, "https://news.test/feed.xml"));
+    shell.new_tab(Some("https://news.test/feed.xml"));
+    let reader = active(&shell);
+    let source = "https://news.test/feed.xml";
+    let answer = |shell: &mut TestShell, text: &str| {
+        let page = json!({ "url": source, "title": "Feed", "canGoBack": false, "canGoForward": false });
+        shell.event(reader, "committed", &page, 1);
+        let seq = shell
+            .event(reader, "finished", &page, 2)
+            .into_iter()
+            .find_map(|e| match e {
+                Effect::Command(k, "readLiveItems", args) if k == reader => args["seq"].as_u64(),
+                _ => None,
+            })
+            .expect("the source page was read");
+        shell.event(reader, "liveItems", &json!({ "seq": seq, "url": source, "text": text }), 3);
+    };
+    answer(&mut shell, "feed\nhttps://news.test/1\tOne\nhttps://news.test/2\tTwo");
+    let items: Vec<_> = shell.model.tabs.iter().filter(|t| t.folder_id == Some(folder)).map(|t| shell.model.key(t)).collect();
+    assert_eq!(items.len(), 2);
+    assert!(items.iter().all(|k| shell.model.unread(*k)));
+    shell.activate(items[1]);
+    shell.activate(reader);
+    assert!(!shell.model.unread(items[1]), "an opened item is read");
+    shell.activate(items[1]);
+    answer(&mut shell, "feed\nhttps://news.test/1\tOne");
+    assert!(shell.model.tab(items[1]).is_none() && shell.model.active.is_some_and(|a| a != items[1]), "a dropped item that was shown is let go");
+}
