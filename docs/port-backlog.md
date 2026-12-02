@@ -27,27 +27,29 @@ What it does: an extension's `sidePanel`, `cookies`, `downloads` and
 `identity.launchWebAuthFlow` calls do what Chrome's do, behind their switches.
 Shared API: `browser_core::tarn_ext::runtime::Effect::{OpenSidePanel, Cookies, Download, AuthFlow}`
 answered with `Runtime::{cookies_read, cookie_written, download_started, download_changed,
-auth_flow_done}`; `router::auth_redirect` decides the redirect.
-Reference: `crates/app/src/tarn_ext.rs` (`cookies`, `download`, `open_options` with
-`PageKind::SidePanel`), `crates/app/src/browser.rs` (`on_download` reports `download_changed`),
-`engine::WebView::download`, `linux/src/extensions/mod.rs` (`cookies`).
+auth_flow_done}`; `router::auth_redirect` decides the redirect and `router::auth_stops` where the
+sign-in window stops without loading.
+Reference: `crates/app/src/tarn_ext.rs` (`cookies`, `download`, `auth_flow`),
+`crates/app/src/auth_window.rs` (a web view whose `set_agent_gate` refuses what `auth_stops` names,
+answering its `AgentHeld` with `auth_flow_done`), `crates/app/src/browser.rs` (`on_download`
+reports `download_changed`), `engine::WebView::download`, `linux/src/extensions/mod.rs`
+(`cookies`), `linux/src/browser/link_peek.rs` (`open_auth_window`).
 
 Every client has `webNavigation`, notifications as a toast whose Open button and dismissal reach
-the extension, and the side panel shown like the options page. Still missing:
+the extension, and the side panel (docked beside the sidebar on desktop, a sheet on mobile).
+macOS, Windows and Linux have the sign-in window. Still missing:
 
-- [ ] macOS — the side panel docked beside the sidebar rather than a popover over it; the auth
-  window (a Tarn-owned window of the profile whose navigation policy stops at `auth_redirect`
-  without loading it, calling `auth_flow_done`, or `request_failed` when it cannot open)
-- [ ] Windows — as macOS
-- [ ] Linux — as macOS; `cookies.set` with `sameSite: "no_restriction"` (`session::to_soup`
+- [x] macOS
+- [x] Windows
+- [ ] Linux — `cookies.set` with `sameSite: "no_restriction"` (`session::to_soup`
   refuses `SameSite=None`); and `downloads.download` (a `download` command on `tarn.webview` that
   `session::track` takes up under the asked name, answered with the download's id, and its
   states passed to `download_changed`)
-- [ ] iOS — the auth window (`ASWebAuthenticationSession` or a sheet with the same stop)
-  (`mobile/ios`); downloads and `cookies` go through a tab's view (`extensionDownload`,
-  `extensionCookies` in `mobile/ios/src/transfers.rs` and `cookies.rs`)
-- [ ] Android — the auth window, as a Custom Tab or sheet with the same stop (`mobile/android`);
-  downloads go through `Downloads.java`; `cookies` is a documented gap (`docs/mobile-plan.md`)
+- [ ] iOS — the auth window (a sheet with a `tarn.webview` of the profile loading the address as
+  a link, whose navigation policy cancels what `auth_stops` names before requesting it and reports
+  it for `auth_flow_done`; Cancel answers `None`) (`mobile/ios`)
+- [ ] Android — the auth window, a sheet with the same stop as on iOS (`mobile/android`); `cookies`
+  is a documented gap (`docs/mobile-plan.md`)
 
 ### Mini window for links from other apps (2026-12-02)
 

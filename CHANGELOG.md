@@ -18,12 +18,18 @@ All notable changes to Tarn are documented in this file. The format is based on
   downloads from a Lockdown site. On every client,
   navigation events work, also for an address that changes without a new page (a fragment or
   `history.pushState`), and notifications show as a toast naming the extension, whose Open
-  button or going away unopened reaches the extension. A side panel the extension opens shows
-  like its options page, and it opens only from the extension's popup or right after you click
-  its button, run its command or choose its menu entry. Cookies work on macOS, Windows, Linux and
-  iOS; Android's web view lists no cookies with their attributes, so there they are not available.
-  Downloads work on macOS, in WebKit and Chromium tabs, on Windows, on iOS and on Android, through
-  the download manager and its checks. Sign-in windows answer that they are not available yet.
+  button or going away unopened reaches the extension. A side panel the extension opens docks
+  beside the sidebar of the window on macOS, Windows and Linux, with the extension's name and a
+  close button (also Close Side Panel in the command bar; on macOS and Windows its edge drags it
+  wider or narrower), and shows as a sheet on iOS and Android; it opens only from the extension's
+  popup or right after you click its button, run its command or choose its menu entry. Sign-in
+  windows open on macOS, Windows and Linux: a Tarn window of the extension's profile that shows the
+  page's address and closes, without loading it, once the sign-in reaches the extension's own
+  redirect address; Cancel or closing it ends the sign-in. One opens at a time, never for a
+  Lockdown site. Cookies work on macOS, Windows, Linux and iOS; Android's web view lists no cookies
+  with their attributes, so there they are not available. Downloads work on macOS, in WebKit and
+  Chromium tabs, on Windows, on iOS and on Android, through the download manager and its checks.
+  Sign-in windows on iOS and Android answer that they are not available yet.
 - Protected video and music (DRM) on Android: a site that plays Widevine-protected streams now
   asks first ("wants to play protected content") instead of being refused, since the site may
   receive an identifier for the device. The answer is kept per site. A private space, a burner tab
