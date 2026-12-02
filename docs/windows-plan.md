@@ -144,7 +144,9 @@ WebView2 plan and are kept for the security mapping; where they disagree, this s
 - **Agent control** (`engine::agent_socket`, threat model S31): while Settings › AI › Let AI agents
   control Tarn is on, a named pipe `\\.\pipe\Tarn.Agent.<hash of the data folder>` of the current
   user's account that refuses remote clients stands in for the Unix socket; `tarn.exe --mcp` relays
-  an agent's stdio to it. Requests and answers alternate, since a synchronous pipe handle cannot
+  an agent's stdio to it, and `tarn.exe <command>` (`agent::cli`) makes one call after another on it.
+  A release build is a GUI program, so the commands print only to a pipe or file, which is how an
+  agent runs them, not to a console window. Requests and answers alternate, since a synchronous pipe handle cannot
   read and write at once. Not run on Windows yet.
 - **Zap Element and site styles:** Chromium has no content rule lists, so the profile's style
   sheets and hidden elements become one style sheet (`site_styles_of`), put into each page at load

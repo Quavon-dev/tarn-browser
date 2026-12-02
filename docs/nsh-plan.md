@@ -487,8 +487,9 @@ API to ask for one; a compositor set to blur translucent windows on its own may 
 ### Agent control on Linux
 
 `linux/src/ui/agent.rs` runs `browser_core::agent::control` over `engine::agent_socket::Server` (threat
-model S31), with the same switch, bar, throwaway window and setup text as macOS; `tarn --mcp` is handled in
-`main` before NSH starts (in the Flatpak, `flatpak run --command=tarn de.quavon.tarn --mcp`). The component
+model S31), with the same switch, bar, throwaway window and setup text as macOS; `tarn --mcp` and the `tarn`
+commands (`agent::cli`) are handled in `main` before NSH starts (in the Flatpak, `flatpak run
+--command=tarn de.quavon.tarn --mcp`, or `help` and the other commands in place of `--mcp`). The component
 takes `agent {seq, body}` and the `agentSites` prop and reports `agentAnswer` and `agentHeld`; page text is
 read through `agent` (the `readText` command stops at the history limit). Gap: WebKitGTK does not say which
 frame a navigation targets, so only one the existing gate counts as the main frame's (a click WebKit reports

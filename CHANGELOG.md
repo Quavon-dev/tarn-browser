@@ -16,6 +16,17 @@ All notable changes to Tarn are documented in this file. The format is based on
   default) turns the download off. A site on the malware list is stopped with a notice that says why,
   and a download from one waits until you keep it; a redirect to a pop-up ad site offers to open it
   anyway, and a page's window onto one is refused.
+- `tarn` commands for AI agents with a shell, on macOS, Windows and Linux: `tarn open`, `go`,
+  `search`, `login`, `snap`, `read`, `find`, `links`, `shot`, `click`, `type`, `select`, `key`,
+  `scroll`, `wait`, `upload`, `ask`, `do` for several at once, and `stop` (`tarn help` lists them).
+  Every action prints only what then changed on the page, an element can be named by its text
+  (`tarn click "Sign in"`), and long text comes in pages. The commands continue the session you
+  approved, so Tarn asks once per agent, still asks before each new site, and the session ends
+  when you press Stop, after 15 minutes without use or with `tarn stop`. Settings › AI lists them
+  under Connect an agent. Agent control stays off until you turn it on.
+- Agents see an element under the same number in later snapshots of a page, and MCP's `snapshot`
+  can answer only what changed since the last one it remembered (`changes`, `remember`);
+  `end_session` ends a session.
 - Setup asks What may Tarn do? after the Shield step, in Quick start too: one page of the switches
   that decide what leaves the device (update checks, filter-list updates, Safe Browsing), what can
   reach in (extensions on every site, localhost links from other apps, passkeys) and what is kept
