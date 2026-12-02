@@ -61,6 +61,11 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
+- Graphite and Ember are official themes now: Settings › Appearance › Show Official Themes
+  installs them from the [tarn-themes](https://github.com/Quavon-dev/tarn-themes) catalog, which
+  [themes.tarnbrowser.com](https://themes.tarnbrowser.com) lists. Tarn, Tarn Light and High
+  Contrast stay built in. If you use Graphite or Ember, Tarn installs its official copy from the
+  file it already has, with no download, and keeps showing it. On every client.
 - Settings are easier to read. Choices with long names, such as when tabs sleep or the search
   engine, open in a menu behind a button with a clearer pop-up arrow; on iOS and Android only a row
   of more choices than fit the width does. On macOS, Windows and Linux a long description keeps one
