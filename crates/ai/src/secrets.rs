@@ -1,7 +1,7 @@
 use crate::claude_api::ApiToken;
 use crate::error::AiError;
 
-const SERVICE: &str = "de.quavon.tarn";
+pub const SERVICE: &str = "de.quavon.tarn";
 const ACCOUNT: &str = "anthropic-api-token";
 
 /// The platform's secret store. Implementations never fall back to a plain file.

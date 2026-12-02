@@ -155,7 +155,9 @@ fn command_for(command: palette::Command) -> Option<Command> {
         | C::PictureInPicture
         | C::ToggleInspector
         | C::MoveInspector
-        | C::Share => return None,
+        | C::Share
+        | C::SyncSettings
+        | C::SyncNow => return None,
         C::Ask => Command::Ask,
         C::AskPage => Command::AskPage,
     })

@@ -157,6 +157,56 @@ fn peers(dir: &dyn SyncDir, own: &str) -> Result<Vec<(String, String)>> {
     Ok(names)
 }
 
+pub const ABOUT: &str = "Spaces, folders, pinned tabs, tiles, bookmarks and Shield levels sync through a folder that iCloud Drive, Google Drive, Dropbox, OneDrive or Syncthing keeps in sync. Each device writes one file there, encrypted with your passphrase; Tarn itself connects to nobody. The folder's provider sees an encrypted file per device, its size and when it changes.";
+pub const NEVER: &str =
+    "History, passwords, cookies, site data and private spaces never sync. The passphrase is not stored; the key made from it stays on this device.";
+
+/// "Last synced 5 min ago", or that this device has not synced yet.
+pub fn status_line(store: &Store, now: i64) -> String {
+    match last_synced(store).map(|at| crate::library::ago(store, at, now)) {
+        None => "Not synced yet".into(),
+        Some(ago) if ago == "Just now" => "Last synced just now".into(),
+        Some(ago) => format!("Last synced {ago}"),
+    }
+}
+
+/// Shortest passphrase for a new set: the file sits with a cloud provider, open to guessing offline.
+pub const MIN_PASSPHRASE: usize = 12;
+
+/// What is wrong with a new set's passphrase and its confirmation, if anything.
+pub fn passphrase_problem(passphrase: &str, confirmation: &str) -> Option<&'static str> {
+    if passphrase.chars().count() < MIN_PASSPHRASE {
+        Some("Use a passphrase of at least 12 characters.")
+    } else if passphrase != confirmation {
+        Some("The two passphrases differ.")
+    } else {
+        None
+    }
+}
+
+/// Folders of cloud drives found under `home`, each with a `Tarn` folder inside it to sync through.
+pub fn suggested_folders(home: &std::path::Path) -> Vec<(&'static str, PathBuf)> {
+    let mut found = Vec::new();
+    let icloud = home.join("Library/Mobile Documents/com~apple~CloudDocs");
+    if icloud.is_dir() {
+        found.push(("iCloud Drive", icloud.join("Tarn")));
+    }
+    let drives = std::fs::read_dir(home.join("Library/CloudStorage")).into_iter().flatten().flatten();
+    if let Some(google) = drives.map(|e| e.path()).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("GoogleDrive-"))).min() {
+        found.push(("Google Drive", google.join("My Drive").join("Tarn")));
+    }
+    let windows_drive = PathBuf::from("G:\\My Drive");
+    if cfg!(windows) && windows_drive.is_dir() {
+        found.push(("Google Drive", windows_drive.join("Tarn")));
+    }
+    for (name, dir) in [("Dropbox", "Dropbox"), ("OneDrive", "OneDrive")] {
+        if home.join(dir).is_dir() {
+            found.push((name, home.join(dir).join("Tarn")));
+        }
+    }
+    found
+}
+
 /// A key for a new sync set. Runs Argon2id: call it off the UI thread.
 pub fn new_key(passphrase: &str) -> Result<SyncKey> {
     Ok(SyncKey::derive(passphrase, SyncKey::new_salt()?, KdfParams::DEFAULT)?)
@@ -360,6 +410,19 @@ mod tests {
         let urls: Vec<_> = b.tabs(s.id).unwrap().into_iter().map(|t| t.url).collect();
         assert_eq!(urls, ["https://ok.test/"]);
         assert!(b.bookmarks(pb).unwrap().is_empty());
+    }
+
+    #[test]
+    fn passphrases_and_suggestions() {
+        assert!(passphrase_problem("short", "short").is_some());
+        assert!(passphrase_problem("long enough phrase", "long enough phrase!").is_some());
+        assert_eq!(passphrase_problem("long enough phrase", "long enough phrase"), None);
+        let home = tempfile::tempdir().unwrap();
+        assert!(suggested_folders(home.path()).is_empty());
+        std::fs::create_dir_all(home.path().join("Library/Mobile Documents/com~apple~CloudDocs")).unwrap();
+        std::fs::create_dir_all(home.path().join("Library/CloudStorage/GoogleDrive-a@example.com")).unwrap();
+        let names: Vec<_> = suggested_folders(home.path()).into_iter().map(|(n, p)| (n, p.ends_with("Tarn"))).collect();
+        assert_eq!(names, [("iCloud Drive", true), ("Google Drive", true)]);
     }
 
     #[test]
