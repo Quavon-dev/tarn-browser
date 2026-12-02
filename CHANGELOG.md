@@ -88,8 +88,8 @@ All notable changes to Tarn are documented in this file. The format is based on
   without that permission. On every client.
 - A Chrome Web Store link (chromewebstore.google.com or chrome.google.com/webstore) or a Chrome
   extension id in Settings › Extensions' GitHub field, or an extension id alone in the command bar
-  outside a private space, opens the extension's store page in a tab. Tarn asks the store for nothing itself; a `.crx` file you
-  download installs as a file and shows that the Chrome Web Store signed it. On every client.
+  outside a private space, opens the extension's store page in a tab. Tarn asks the store for
+  nothing itself; a `.crx` file you download there installs as a file. On every client.
 - A `.crx` extension file installs when its CRX3 signatures verify: every proof in its header signs
   the package, one of them by the key its Chrome extension id names. A file the Chrome Web Store
   signed shows "Unverified · Chrome Web Store" with its extension id; it still asks on every site,

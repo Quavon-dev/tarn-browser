@@ -258,7 +258,7 @@ impl<D: Platform> Shell<D> {
         })
     }
 
-    pub(crate) fn carry(&mut self, outs: Effects, now: Instant) -> Vec<Effect> {
+    fn carry(&mut self, outs: Effects, now: Instant) -> Vec<Effect> {
         let mut effects = Vec::new();
         for out in outs {
             match out {
