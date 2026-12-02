@@ -490,7 +490,7 @@ impl Store {
                + (SELECT COALESCE(SUM(updated_at), 0) + COUNT(*) FROM folders)
                + (SELECT COALESCE(SUM(updated_at), 0) + COUNT(*) FROM tabs WHERE kind != 'ephemeral')
                + (SELECT COALESCE(SUM(updated_at), 0) + COUNT(*) FROM bookmarks)
-               + (SELECT COALESCE(SUM(shield_updated_at), 0) FROM profiles)
+               + (SELECT COALESCE(SUM(shield_updated_at), 0) + COUNT(*) FROM profiles)
                + (SELECT COALESCE(SUM(updated_at), 0) + COUNT(*) FROM site_overrides)
                + (SELECT COALESCE(SUM(deleted_at), 0) + COUNT(*) FROM sync_tombstones)",
             [],

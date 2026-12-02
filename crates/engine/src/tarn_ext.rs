@@ -184,7 +184,7 @@ pub fn opens_as_tab(url: &Url) -> bool {
 /// never to a site at Lockdown.
 pub fn download_redirect_allowed(url: &Url, https_only: bool, level: Option<shield::ShieldLevel>) -> bool {
     opens_as_tab(url)
-        && level != Some(shield::ShieldLevel::Lockdown)
+        && level.is_some_and(|l| l != shield::ShieldLevel::Lockdown)
         && !((https_only || level.is_some_and(|l| l.policy().https_only)) && url.scheme() == "http")
 }
 
@@ -374,7 +374,7 @@ mod tests {
         use shield::ShieldLevel::{Lockdown, Standard};
         let page = Url::parse("https://files.example/a.zip").unwrap();
         assert!(download_redirect_allowed(&page, false, Some(Standard)));
-        assert!(download_redirect_allowed(&page, false, None));
+        assert!(!download_redirect_allowed(&page, false, None), "a download whose site level is unknown");
         assert!(!download_redirect_allowed(&page, false, Some(Lockdown)), "a site at Lockdown");
         assert!(!download_redirect_allowed(&Url::parse("http://127.0.0.1/a").unwrap(), false, Some(Standard)), "the private network");
         assert!(!download_redirect_allowed(&Url::parse("http://files.example/a").unwrap(), true, Some(Standard)), "http when https is asked for");
