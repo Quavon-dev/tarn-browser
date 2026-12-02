@@ -302,14 +302,21 @@ impl<D: WebsiteData> Core<D> {
             if update.is_some() {
                 // A pinned page no file can hold (a local file, an address with a password) was
                 // never shared, so an update keeps it, and the folders that still hold something.
-                let gone = |t: &store::Tab| t.kind == TabKind::Pinned && !pinned.kept_tabs.contains(&t.id) && page(pinned_url(t)).is_some();
+                // A live folder fills on this device from its source, so it stays with what it holds.
+                let live: Vec<Id> = s.folders(id)?.into_iter().filter(|f| !f.live_source.is_empty()).map(|f| f.id).collect();
+                let gone = |t: &store::Tab| {
+                    t.kind == TabKind::Pinned
+                        && !pinned.kept_tabs.contains(&t.id)
+                        && page(pinned_url(t)).is_some()
+                        && !t.folder_id.is_some_and(|f| live.contains(&f))
+                };
                 for tab in s.tabs(id)?.into_iter().filter(gone) {
                     s.delete_tab(tab.id)?;
                 }
                 loop {
                     let (folders, tabs) = (s.folders(id)?, s.tabs(id)?);
                     let holds = |f: &store::Folder| tabs.iter().any(|t| t.folder_id == Some(f.id)) || folders.iter().any(|c| c.parent_id == Some(f.id));
-                    match folders.iter().find(|f| !pinned.kept_folders.contains(&f.id) && !holds(f)) {
+                    match folders.iter().find(|f| !pinned.kept_folders.contains(&f.id) && !live.contains(&f.id) && !holds(f)) {
                         Some(f) => s.delete_folder(f.id)?,
                         None => break,
                     }
@@ -379,6 +386,27 @@ mod tests {
         let unrelated = core.disk.create_space(other, "Unrelated", "").unwrap().id;
         assert!(core.import_space(other, &newer, Some(unrelated)).is_err());
         assert_eq!(existing(&core.disk, other, &newer).map(|e| e.0), Some(again), "the latest copy follows the file");
+    }
+
+    #[test]
+    fn an_update_keeps_a_live_folder_made_in_the_imported_space() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = TestCore::open(dir.path(), false);
+        let profile = core.disk.profiles().unwrap()[0].id;
+        let from = core.disk.create_space(profile, "Team", "").unwrap();
+        core.disk.create_tab(from.id, TabKind::Pinned, None, "https://a.example/", "A").unwrap();
+        let shared = read(shared_of(&core, from.id).as_bytes()).unwrap();
+        let other = core.disk.create_profile("Other", "other", false).unwrap().id;
+        let made = core.import_space(other, &shared, None).unwrap();
+        let feed = core.disk.create_folder(made, None, "Feed").unwrap();
+        core.disk.set_live_source(feed.id, "https://feed.example/rss").unwrap();
+        core.disk.replace_live_items(feed.id, &[("https://feed.example/1".into(), "One".into())]).unwrap();
+        core.disk.create_tab(made, TabKind::Pinned, Some(feed.id), "https://mine.example/", "Mine").unwrap();
+        assert_eq!(core.import_space(other, &shared, Some(made)).unwrap(), made);
+        assert_eq!(core.disk.folders(made).unwrap().len(), 1);
+        let mut urls: Vec<_> = core.disk.tabs(made).unwrap().into_iter().map(|t| t.url).collect();
+        urls.sort();
+        assert_eq!(urls, ["https://a.example/", "https://feed.example/1", "https://mine.example/"]);
     }
 
     #[test]
