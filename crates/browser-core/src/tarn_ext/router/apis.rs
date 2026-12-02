@@ -515,7 +515,7 @@ impl Router {
                 return Err(format!("downloads.download: \"{k}\" {}", super::extras::UNSUPPORTED));
             }
             let url = web_url(map.get("url"), "downloads.download")?;
-            if !engine::tarn_ext::opens_as_tab(&url) {
+            if !engine::tarn_ext::opens_as_tab(&url) || (env.locked)(&url) {
                 return Err("downloads.download: this address cannot be downloaded.".to_owned());
             }
             let filename = match map.get("filename") {

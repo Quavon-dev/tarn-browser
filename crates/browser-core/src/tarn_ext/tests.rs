@@ -2114,6 +2114,20 @@ fn downloads_go_through_the_shell_and_only_their_starter_hears_of_them() {
 }
 
 #[test]
+fn a_download_from_a_lockdown_site_is_refused() {
+    let mut w = switched_world();
+    all_on(&mut w);
+    let now = Instant::now();
+    w.ready(now);
+    let env = Env { locked: &|u| u.host_str() == Some("locked.test"), tabs: &w.tabs, access: &granted, store: Some(&w.store), now };
+    let sender = Sender { install_id: ID.into(), from: BACKGROUND, origin: None };
+    let download = |host: &str| json!({"id": 3, "call": "downloads.download", "args": [{"url": format!("https://{host}/f.zip")}]}).to_string();
+    let out = w.router.handle(&sender, &download("locked.test"), &env);
+    assert!(posts(&out)[0].1["error"].is_string(), "{out:?}");
+    assert!(matches!(w.router.handle(&sender, &download("a.test"), &env).first(), Some(Out::Download { .. })));
+}
+
+#[test]
 fn an_auth_flow_returns_only_its_own_redirect() {
     use super::router::auth_redirect;
     let mut w = switched_world();

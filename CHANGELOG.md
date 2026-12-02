@@ -14,7 +14,8 @@ All notable changes to Tarn are documented in this file. The format is based on
   and the side panel start on; `webNavigation`, `cookies`, `downloads` and `identity` can see
   browsing data or reach the network and start off. Switched off, the extension keeps running and
   its calls fail as without the permission. Navigation events and cookies cover only sites the
-  extension may use, never a private space, a burner tab or a Lockdown site. On every client,
+  extension may use, never a private space, a burner tab or a Lockdown site, and an extension never
+  downloads from a Lockdown site. On every client,
   navigation events work, also for an address that changes without a new page (a fragment or
   `history.pushState`; Android still reports that as a load), and notifications show as a toast naming the extension, whose Open
   button or going away unopened reaches the extension. A side panel the extension opens shows
