@@ -14,9 +14,10 @@ use tarn_nsh_shared::extensions::CommandRow;
 
 use super::{Panel, Ui, WINDOWS, act, read};
 use crate::browser::Notice;
-use crate::controls::{body, card, pill, small};
+use crate::controls::{body, card, icon_button, pill, small};
 use crate::data::Data;
 use crate::extensions::{self, Note, popup};
+use crate::icons;
 use crate::theme::{Secure, Theme};
 use store::{Id, Store};
 
@@ -34,20 +35,24 @@ pub(super) fn route(core: Rc<Core<Data>>) {
             let windows = WINDOWS.with_borrow(Vec::clone);
             if let Note::PageClosed(page) = note {
                 windows.iter().filter(|ui| ui.ext_popup.get_untracked().is_some_and(|(_, _, p, _)| p == page)).for_each(|ui| ui.ext_popup.set(None));
+                windows.iter().filter(|ui| ui.ext_side.get_untracked().is_some_and(|(_, _, p)| p == page)).for_each(|ui| ui.ext_side.set(None));
                 continue;
             }
-            let page = match &note {
-                Note::OpenOptions { profile, install } => Some((profile, install, PageKind::Options)),
-                Note::OpenSidePanel { profile, install } => Some((profile, install, PageKind::SidePanel)),
-                _ => None,
-            };
-            if let Some((profile, install, kind)) = page {
+            if let Note::OpenOptions { profile, install } | Note::OpenSidePanel { profile, install } = &note {
+                let side = matches!(note, Note::OpenSidePanel { .. });
                 let shown = windows.iter().find(|ui| read(**ui, |b| b.shows_profile(*profile)) == Some(true));
                 match shown {
-                    Some(ui) => show_popup(*ui, Some((*profile, install.clone(), kind))),
+                    Some(ui) if side => {
+                        windows
+                            .iter()
+                            .filter(|w| w.ext_side.get_untracked().is_some_and(|(p, i, _)| p == *profile && i == *install))
+                            .for_each(|w| w.ext_side.set(None));
+                        show_side(*ui, *profile, install);
+                    }
+                    Some(ui) => show_popup(*ui, Some((*profile, install.clone(), PageKind::Options))),
                     None => {
                         if let Some(ui) = windows.first() {
-                            let text = if kind == PageKind::SidePanel { PANEL_NEEDS_WINDOW } else { OPTIONS_NEEDS_WINDOW };
+                            let text = if side { PANEL_NEEDS_WINDOW } else { OPTIONS_NEEDS_WINDOW };
                             act(*ui, |b| b.notice = Some(Notice::Message(text.to_owned())));
                         }
                     }
@@ -143,6 +148,39 @@ pub(super) fn popup_panel(ui: Ui) -> AnyElement {
         Some(view().flex_row().justify_end().mb_2().child(
             card().flex_col().gap_2().p_2().shadow(Theme::elevation(4., 14.)).child(page).child(view().flex_row().justify_end().child(pill("Close", close))),
         ))
+    })
+}
+
+/// Docks the install's side panel beside this window's sidebar, in place of the one it showed.
+fn show_side(ui: Ui, profile: Id, install: &str) {
+    close_side(ui);
+    ui.ext_side.set(extensions::open_page(profile, install, PageKind::SidePanel).map(|page| (profile, install.to_owned(), page)));
+}
+
+pub(super) fn close_side(ui: Ui) {
+    if let Some((profile, install, page)) = ui.ext_side.get_untracked() {
+        ui.ext_side.set(None);
+        extensions::popup_closed(profile, &install, page);
+    }
+}
+
+/// The docked side panel beside the sidebar, with the extension's name, a close button and its
+/// page; hidden while the window shows another profile or a private space.
+pub(super) fn side_pane(ui: Ui) -> AnyElement {
+    dynamic(move || {
+        let (profile, install, page) = ui.ext_side.get()?;
+        ui.snap.with(|_| ());
+        if untracked(|| read(ui, |b| b.shows_profile(profile))) != Some(true) {
+            return None;
+        }
+        let name = extensions::asking(profile, &install).map(|a| a.name).unwrap_or_default();
+        let header = view().flex_row().items_center().gap_2().child(body(name).font_weight(FontWeight::SEMIBOLD).flex_1().truncate()).child(icon_button(
+            icons::CLOSE,
+            "Close Side Panel",
+            move || close_side(ui),
+        ));
+        let page = native(popup::NAME).prop("page", JsonValue::from(page)).flex_1();
+        Some(card().flex_col().flex_none().w(px(browser_core::layout::SIDE_PANEL_WIDTH)).gap_2().p_2().child(header).child(page))
     })
 }
 

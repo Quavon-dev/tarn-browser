@@ -211,6 +211,8 @@ pub struct Ui {
     reloaded: Signal<u64>,
     settings_pane: Signal<tarn_nsh_shared::panes::Pane>,
     ext_popup: Signal<Option<(store::Id, String, u64, engine::tarn_ext::PageKind)>>,
+    /// The extension side panel docked beside the sidebar: profile, install and page.
+    ext_side: Signal<Option<(store::Id, String, u64)>>,
     ext_pane: Signal<bool>,
     remember: Signal<bool>,
     /// The suggestion row the arrow keys chose; 0 is what was typed.
@@ -3098,6 +3100,7 @@ fn close_agent_window(ui: Ui, here: &WindowRef) {
 
 fn retire_window(ui: Ui, here: &WindowRef) {
     extensions::show_popup(ui, None);
+    extensions::close_side(ui);
     act(ui, Browser::close_window);
     BROWSERS.with_borrow_mut(|windows| windows.remove(&ui.window));
     WINDOWS.with_borrow_mut(|windows| windows.retain(|w| w.window != ui.window));
@@ -3244,6 +3247,7 @@ fn ui_for(window: u64, mut browser: Browser) -> Ui {
         reloaded: signal(0),
         settings_pane: signal(tarn_nsh_shared::panes::Pane::Profile),
         ext_popup: signal(None),
+        ext_side: signal(None),
         ext_pane: signal(false),
         remember: signal(false),
         picked: signal(0),
@@ -3444,6 +3448,7 @@ fn browser_window(ui: Ui) -> AnyElement {
             peek::window_height(ui, b.size.height.0);
         })
         .child(when(move || sidebar_out.get() && !full.get(), move || sliding_sidebar(ui)))
+        .child(when(move || !full.get(), move || themed(move || extensions::side_pane(ui))))
         .child(
             view()
                 .flex_col()
