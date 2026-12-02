@@ -64,6 +64,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- On macOS with Chromium, pressing a modifier key while holding ⌘ or ⌃ in a page, such as
+  ⌃ with Fn, Caps Lock or the right ⌘, no longer quits Tarn.
 - On macOS, an arrow, Home, End, Page Up, Page Down or Forward Delete key press in a WebKit tab
   reaches the page once. On pages that leave the key to the browser, such as a YouTube video, it
   used to repeat without end and skip through the whole video.

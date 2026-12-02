@@ -1594,7 +1594,6 @@ wrap_command_handler! {
             if let Some(event) = MainThreadMarker::new()
                 .filter(|_| super::runtime::in_send_event())
                 .and_then(|mtm| NSApplication::sharedApplication(mtm).currentEvent())
-                .filter(|e| e.r#type() == NSEventType::KeyDown)
             {
                 to_shell(&event);
             }
@@ -1772,16 +1771,26 @@ wrap_keyboard_handler! {
 /// key presses arrive by themselves; true when the shell had a shortcut for it.
 #[cfg(target_os = "macos")]
 fn to_shell(event: &NSEvent) -> bool {
+    let Some(mtm) = MainThreadMarker::new() else { return false };
+    once_per_key_press(event, || event.window(mtm).and_then(|w| w.parentWindow()).is_some_and(|shell| shell.performKeyEquivalent(event)))
+}
+
+/// Runs `perform` for a key-down event once and repeats its answer for the same key press: Chrome's
+/// reserved commands and the key handler may both pass one on. A modifier key arrives as a
+/// flags-changed event, whose characters AppKit raises on reading, so it never reaches `perform`.
+#[cfg(target_os = "macos")]
+fn once_per_key_press(event: &NSEvent, perform: impl FnOnce() -> bool) -> bool {
     thread_local! {
         static LAST: Cell<(f64, bool)> = const { Cell::new((-1., false)) };
     }
-    let Some(mtm) = MainThreadMarker::new() else { return false };
-    // Chrome's reserved commands and the key handler may both pass on one key press; it acts once.
+    if event.r#type() != NSEventType::KeyDown {
+        return false;
+    }
     let (last, handled) = LAST.get();
     if event.timestamp() == last {
         return handled;
     }
-    let handled = event.window(mtm).and_then(|w| w.parentWindow()).is_some_and(|shell| shell.performKeyEquivalent(event));
+    let handled = perform();
     LAST.set((event.timestamp(), handled));
     handled
 }
@@ -1798,6 +1807,12 @@ fn forwarded(modifiers: u32, key: i32) -> bool {
     if key == 0x75 {
         return true;
     }
+    // Shift, Ctrl, Alt, Caps Lock, the Windows and menu keys (Command and right Command on macOS),
+    // Num Lock, Scroll Lock and their left and right codes.
+    const MODIFIER_KEYS: [i32; 15] = [0x10, 0x11, 0x12, 0x14, 0x5b, 0x5c, 0x5d, 0x90, 0x91, 0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5];
+    if MODIFIER_KEYS.contains(&key) {
+        return false;
+    }
     // Ctrl+Page Up and Page Down are next and previous tab; the plain Page keys stay with the page.
     if (key == 0x21 || key == 0x22)
         && has(F::EVENTFLAG_CONTROL_DOWN)
@@ -1807,8 +1822,8 @@ fn forwarded(modifiers: u32, key: i32) -> bool {
     {
         return true;
     }
-    // Backspace, Enter, Shift, Ctrl, Alt, the caret keys and Delete, the Windows keys.
-    const PAGE_KEYS: [i32; 16] = [0x08, 0x0d, 0x10, 0x11, 0x12, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2e, 0x5b, 0x5c];
+    // Backspace, Enter, the caret keys and Delete.
+    const PAGE_KEYS: [i32; 11] = [0x08, 0x0d, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2e];
     // Select all, copy, paste, cut, undo, redo (Ctrl+Y on Windows); with Shift only paste as text and redo.
     let letters: &[u8] = if has(F::EVENTFLAG_SHIFT_DOWN) {
         b"VZ"
@@ -1822,7 +1837,7 @@ fn forwarded(modifiers: u32, key: i32) -> bool {
     return match (has(F::EVENTFLAG_CONTROL_DOWN), has(F::EVENTFLAG_ALT_DOWN)) {
         (true, true) | (false, false) => false,
         (true, false) => !editing,
-        (false, true) => key != 0x12,
+        (false, true) => true,
     };
     #[cfg(target_os = "macos")]
     if has(F::EVENTFLAG_COMMAND_DOWN) { !editing } else { has(F::EVENTFLAG_CONTROL_DOWN) && !PAGE_KEYS.contains(&key) }
@@ -3241,6 +3256,44 @@ mod mac_tests {
         assert!(!super::forwarded(ctrl, 0x27), "Ctrl+Right");
         assert!(!super::forwarded(alt, i32::from(b'L')), "Option types characters");
         assert!(!super::forwarded(shift, i32::from(b'L')));
+        for (key, name) in [(0x5d, "right Command"), (0x5b, "Command"), (0x14, "Caps Lock"), (0x10, "Shift"), (0x12, "Option")] {
+            assert!(!super::forwarded(ctrl, key), "Ctrl with {name}");
+            assert!(!super::forwarded(cmd, key), "Command with {name}");
+        }
+    }
+
+    #[test]
+    fn only_a_key_press_reaches_the_shell_once_never_a_modifier_change() {
+        use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType};
+        use objc2_foundation::{NSPoint, NSString};
+        objc2::rc::autoreleasepool(|_| {
+            let event = |kind, timestamp, key| {
+                NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+                    kind,
+                    NSPoint::new(0., 0.),
+                    NSEventModifierFlags::Control,
+                    timestamp,
+                    0,
+                    None,
+                    &NSString::new(),
+                    &NSString::new(),
+                    false,
+                    key,
+                )
+                .expect("key event")
+            };
+            let calls = std::cell::Cell::new(0);
+            let shell = || {
+                calls.set(calls.get() + 1);
+                true
+            };
+            assert!(!super::once_per_key_press(&event(NSEventType::FlagsChanged, 1., 0x36), shell), "Ctrl with the right Command key");
+            assert!(!super::once_per_key_press(&event(NSEventType::KeyUp, 2., 17), shell));
+            assert_eq!(calls.get(), 0, "only a key press reaches the shell");
+            assert!(super::once_per_key_press(&event(NSEventType::KeyDown, 3., 17), shell), "Ctrl+T");
+            assert!(super::once_per_key_press(&event(NSEventType::KeyDown, 3., 17), shell), "the same key press keeps its answer");
+            assert_eq!(calls.get(), 1, "the shell acts once per key press");
+        });
     }
 
     #[test]
@@ -3266,6 +3319,10 @@ mod tests {
         assert!(!super::forwarded(ctrl | alt, i32::from(b'Q')), "AltGr types characters");
         assert!(!super::forwarded(ctrl, 0x11), "Ctrl alone");
         assert!(!super::forwarded(alt, 0x12), "Alt alone");
+        for (key, name) in [(0x14, "Caps Lock"), (0x5d, "menu key"), (0x90, "Num Lock"), (0xa0, "left Shift"), (0xa5, "right Alt")] {
+            assert!(!super::forwarded(ctrl, key), "Ctrl with {name}");
+            assert!(!super::forwarded(alt, key), "Alt with {name}");
+        }
         assert!(!super::forwarded(ctrl, 0x08), "Ctrl+Backspace");
         assert!(!super::forwarded(ctrl, 0x25), "Ctrl+Left");
         for key in *b"ACVXYZ" {

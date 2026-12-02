@@ -79,6 +79,17 @@ A tag push, a manual macOS-only run and a call from `chromium-update.yml` build 
 unsandboxed bundle with `TARN_RELEASE_BUILD=1`, which turns on the one-time move out of a sandboxed
 install's container.
 
+### Reading a macOS crash report
+
+Release and nightly binaries ship stripped, so a crash report lists Tarn's frames only as
+`tarn + <offset>`. The macOS `build` job keeps `tarn.dSYM` and `tarn-chromium-helper.dSYM` as the
+run's `dsym` artifact: not attached to the release, but downloadable from the run until its
+artifacts expire. Frames of `tarn` resolve against `tarn.dSYM`, frames of the `tarn Helper`
+processes (GPU, Renderer and the others) against `tarn-chromium-helper.dSYM`. Take the artifact from
+the run that built the version in the report, check that `dwarfdump --uuid` on the dSYM shows the
+UUID in the report's Binary Images line for that image, then resolve each frame with
+`atos -o <dSYM> -arch arm64 -l <load address> <frame address>`.
+
 ## Nightly builds
 
 `.github/workflows/nightly.yml` builds the head of `main` every night at 02:23 UTC with
