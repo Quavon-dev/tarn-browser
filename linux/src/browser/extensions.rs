@@ -185,6 +185,10 @@ impl Browser {
                 self.close_auth_of(*profile);
                 false
             }
+            Note::EndAuthFlow { profile, request } => {
+                self.end_auth(*profile, *request);
+                false
+            }
             Note::Changed | Note::PageClosed(_) | Note::OpenOptions { .. } | Note::OpenSidePanel { .. } => false,
         }
     }

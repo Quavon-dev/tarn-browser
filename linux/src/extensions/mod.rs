@@ -58,6 +58,11 @@ pub enum Note {
     },
     /// The profile moved to Lockdown: its sign-in window closes.
     Lockdown(Id),
+    /// The install of the sign-in window of `request` stopped: that window closes.
+    EndAuthFlow {
+        profile: Id,
+        request: u64,
+    },
     Notify {
         profile: Id,
         install: String,
@@ -299,6 +304,7 @@ fn carry_out(effects: Effects) {
                 carry_out(with(|rt| rt.rt.request_failed(profile, request, &format!("downloads.download {NOT_ON_CLIENT}"))));
             }
             Effect::AuthFlow { profile, request, url, redirect } => with(|rt| note(rt, Note::AuthFlow { profile, request, url, redirect })),
+            Effect::EndAuthFlow { profile, request } => with(|rt| note(rt, Note::EndAuthFlow { profile, request })),
             Effect::RunScript { profile, install_id, request, .. } => {
                 if let Some(world) = World::for_install(&install_id) {
                     carry_out(with(|rt| rt.rt.script_done(profile, &world, request, None, Instant::now())));

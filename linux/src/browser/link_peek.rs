@@ -97,6 +97,13 @@ impl Browser {
         }
     }
 
+    /// Closes the sign-in window of `request`, whose install stopped.
+    pub fn end_auth(&mut self, profile: Id, request: u64) {
+        if self.link_peek.as_ref().is_some_and(|p| p.profile == (false, profile) && p.auth.as_ref().is_some_and(|(r, _)| *r == request)) {
+            self.close_link_peek();
+        }
+    }
+
     pub fn close_link_peek(&mut self) {
         self.finish_auth(None);
         self.link_peek = None;

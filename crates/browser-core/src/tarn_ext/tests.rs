@@ -2208,6 +2208,11 @@ fn an_auth_flow_returns_only_its_own_redirect() {
         w.call("identity.launchWebAuthFlow", json!([{"url": format!("{own}x"), "interactive": true}]), now)["error"].is_string(),
         "never the redirect itself"
     );
+    let (request, _) = start(&mut w);
+    let removed = w.router.remove(ID, &env_of(&w.tabs, now));
+    assert!(posts(&removed).iter().any(|(_, body)| body["id"] == 9 && body["error"].is_string()), "the install hears it ended: {removed:?}");
+    assert!(removed.contains(&Out::EndAuthFlow(request)), "its window closes");
+    assert!(w.router.auth_flow_done(request, Some(&back)).is_empty(), "and answers nothing after");
 }
 
 #[test]

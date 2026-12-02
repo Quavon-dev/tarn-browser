@@ -638,6 +638,13 @@ impl Router {
         self.finish(&r.sender, r.id, result)
     }
 
+    /// The install's open auth windows close, each answered as not approved.
+    pub(super) fn end_auth_flows(&mut self, install_id: &str) -> Vec<Out> {
+        let ended: Vec<u64> =
+            self.pending.iter().filter(|(_, r)| r.sender.install_id == install_id && matches!(r.what, Pending::Auth { .. })).map(|(id, _)| *id).collect();
+        ended.into_iter().flat_map(|request| [self.auth_flow_done(request, None), vec![Out::EndAuthFlow(request)]].concat()).collect()
+    }
+
     /// A request the shell cannot carry out on this client.
     pub fn request_failed(&mut self, request: u64, why: &str) -> Vec<Out> {
         let Some(r) = self.pending.remove(&request) else { return Vec::new() };

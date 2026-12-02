@@ -871,6 +871,7 @@ fn run(core: &Rc<AppCore>, effects: Effects, cx: &mut App) {
                 run(core, effects, cx);
             }
             Effect::AuthFlow { profile, request, url, redirect } => auth_flow(core, profile, request, (url, redirect), cx),
+            Effect::EndAuthFlow { profile, request } => crate::shared::each(cx, |b, _, cx| b.end_auth(profile, request, cx)),
             Effect::RunScript { profile, install_id, tab, run: script, request } => run_script(core, profile, &install_id, tab, &script, request, cx),
         }
     }

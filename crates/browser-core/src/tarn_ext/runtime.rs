@@ -177,6 +177,12 @@ pub enum Effect<P> {
         url: Url,
         redirect: String,
     },
+    /// The install of the auth window of `request` stopped: the shell closes that window without
+    /// answering it.
+    EndAuthFlow {
+        profile: Id,
+        request: u64,
+    },
     /// `ExtensionView::run_extension_script` in the persistent tab `tab`'s view; the shell hands
     /// its answer, or `None` when the tab has no view, to `Runtime::script_done`.
     RunScript {
@@ -555,6 +561,7 @@ impl<P, I: Clone> Runtime<P, I> {
                 Out::Cookies { request, op, .. } => Some(Effect::Cookies { profile, request, op }),
                 Out::Download { request, url, filename, .. } => Some(Effect::Download { profile, request, url, filename }),
                 Out::AuthFlow { request, url, redirect, .. } => Some(Effect::AuthFlow { profile, request, url, redirect }),
+                Out::EndAuthFlow(request) => Some(Effect::EndAuthFlow { profile, request }),
             })
             .collect()
     }

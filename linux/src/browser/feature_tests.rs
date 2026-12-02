@@ -2399,4 +2399,8 @@ fn an_extension_sign_in_window_stops_at_its_redirect_and_never_moves_into_a_tab(
     assert!(b.open_auth_window(profile, 11, &url, redirect));
     b.close_link_peek();
     assert!(!b.mini_window(), "Cancel, Esc and closing its window end it");
+    assert!(b.open_auth_window(profile, 12, &url, redirect));
+    assert!(!b.on_extension_note(&crate::extensions::Note::EndAuthFlow { profile, request: 11 }) && b.mini_window(), "another request's end leaves it");
+    b.on_extension_note(&crate::extensions::Note::EndAuthFlow { profile, request: 12 });
+    assert!(!b.mini_window(), "its install turned off, removed or updated ends it");
 }

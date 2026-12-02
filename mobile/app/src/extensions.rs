@@ -441,7 +441,7 @@ impl<D: Platform> Shell<D> {
                         self.ext.notification = None;
                     }
                 }
-                runtime::Effect::Close(_) | runtime::Effect::ActionChanged(_) => {}
+                runtime::Effect::Close(_) | runtime::Effect::ActionChanged(_) | runtime::Effect::EndAuthFlow { .. } => {}
             }
         }
         effects

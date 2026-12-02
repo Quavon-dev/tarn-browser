@@ -150,6 +150,13 @@ impl Browser {
         }
     }
 
+    /// Closes the sign-in window of `request`, whose install stopped.
+    pub(crate) fn end_auth(&mut self, profile: Id, request: u64, cx: &mut App) {
+        if self.auth.as_ref().is_some_and(|a| (a.profile, a.request) == (profile, request)) {
+            self.finish_auth(None, cx);
+        }
+    }
+
     /// The profile and page of the sign-in window, if one is open.
     pub(crate) fn auth_page(&self) -> Option<(Id, Url)> {
         self.auth.as_ref().map(|a| (a.profile, a.url.clone()))

@@ -33,7 +33,8 @@ All notable changes to Tarn are documented in this file. The format is based on
   popup or right after you click its button, run its command or choose its menu entry. Sign-in
   windows open on macOS, Windows and Linux: a Tarn window of the extension's profile that shows the
   page's address and closes, without loading it, once the sign-in reaches the extension's own
-  redirect address; Cancel or closing it ends the sign-in. One opens at a time, never for a
+  redirect address; Cancel, closing it, or turning the extension off, removing or updating it
+  ends the sign-in. One opens at a time, never for a
   Lockdown site. Cookies work on macOS, Windows, Linux and iOS; Android's web view lists no cookies
   with their attributes, so there they are not available. Downloads work on macOS, in WebKit and
   Chromium tabs, on Windows, on iOS and on Android, through the download manager and its checks.

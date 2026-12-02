@@ -215,6 +215,9 @@ pub enum Out {
         url: Url,
         redirect: String,
     },
+    /// The install stopped while its auth window of `request` was open: the window closes; the
+    /// install already heard that the user did not approve access.
+    EndAuthFlow(u64),
     /// `ExtensionView::run_extension_script` in the tab's view; its answer goes to `Router::script_done`.
     RunScript {
         install_id: String,
@@ -490,7 +493,7 @@ impl Router {
     }
 
     pub fn remove(&mut self, install_id: &str, env: &Env) -> Vec<Out> {
-        let mut out = Vec::new();
+        let mut out = self.end_auth_flows(install_id);
         if self.pages.remove(&(install_id.to_owned(), PageKind::Background)).is_some() {
             out.push(Out::StopBackground(install_id.to_owned()));
         }
