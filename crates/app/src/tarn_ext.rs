@@ -606,7 +606,7 @@ fn show_page(core: &Rc<AppCore>, profile: Id, install: &str, kind: PageKind, (ho
     }
 }
 
-/// Opens the install's options page at the top right, or its side panel over the sidebar, of a
+/// Opens the install's options page at the top right, or its side panel beside the sidebar, of a
 /// window showing the profile's persistent space, and nowhere else; with `toggle` an open one closes.
 fn open_options(core: &Rc<AppCore>, profile: Id, install: &str, kind: PageKind, toggle: bool, cx: &mut App) {
     if core.tarn.borrow().rt.page(profile, install, kind).is_some() {
@@ -615,6 +615,9 @@ fn open_options(core: &Rc<AppCore>, profile: Id, install: &str, kind: PageKind, 
         }
         return;
     }
+    if kind == PageKind::SidePanel {
+        return open_side_panel(core, profile, install, cx);
+    }
     let mut anchor = None;
     crate::shared::each(cx, |b, window, _| {
         let shows = b.model.current_space().is_some_and(|s| !s.private && s.space.profile_id == profile);
@@ -622,20 +625,133 @@ fn open_options(core: &Rc<AppCore>, profile: Id, install: &str, kind: PageKind, 
             && shows
             && let Some(host) = b.host.clone()
         {
-            let x = match kind {
-                PageKind::SidePanel => f64::from(b.sidebar_width),
-                _ => f64::from(f32::from(window.viewport_size().width)) - OPTIONS_INSET,
-            };
-            anchor = Some((host, x, OPTIONS_TOP));
+            anchor = Some((host, f64::from(f32::from(window.viewport_size().width)) - OPTIONS_INSET, OPTIONS_TOP));
         }
     });
     match anchor {
         Some((host, x, y)) => show_page(core, profile, install, kind, (&host, x, y)),
         None => {
-            let notice = if kind == PageKind::SidePanel { PANEL_NEEDS_WINDOW } else { OPTIONS_NEEDS_WINDOW };
-            core.extensions.borrow_mut().notices.push(notice.to_owned());
+            core.extensions.borrow_mut().notices.push(OPTIONS_NEEDS_WINDOW.to_owned());
             cx.refresh_windows();
         }
+    }
+}
+
+/// Docks the install's side panel beside the sidebar of a window showing the profile's persistent
+/// space, in place of the panel that window showed.
+fn open_side_panel(core: &Rc<AppCore>, profile: Id, install: &str, cx: &mut App) {
+    let Some(url) = core.tarn.borrow().rt.page_url(profile, install, PageKind::SidePanel, &policy(core, profile)) else { return };
+    let mut shown = false;
+    let target = Some((profile, install.to_owned()));
+    crate::shared::each(cx, |b, _, cx| {
+        if b.side_panel == target {
+            b.side_panel = None;
+        }
+        let shows = b.model.agent_profile.is_none() && b.model.current_space().is_some_and(|s| !s.private && s.space.profile_id == profile);
+        let Some(host) = b.host.clone().filter(|_| shows && !shown) else { return };
+        let Some(page) = open_page(core, profile, install, PageKind::SidePanel, &host) else { return };
+        page.load(&url);
+        b.close_side_panel();
+        drop(core.tarn.borrow_mut().rt.page_opened(profile, install, PageKind::SidePanel, page, Instant::now()));
+        b.side_panel = target.clone();
+        shown = true;
+        cx.notify();
+    });
+    if !shown {
+        core.extensions.borrow_mut().notices.push(PANEL_NEEDS_WINDOW.to_owned());
+        cx.refresh_windows();
+    }
+}
+
+#[derive(Clone)]
+struct PanelResize;
+
+impl gpui::Render for PanelResize {
+    fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        gpui::Empty
+    }
+}
+
+/// The docked side panel of this window: a column beside the sidebar with the extension's name,
+/// a close button and its page, which a drag on its right edge resizes. Hidden while the window
+/// shows another profile or a private space, or a card covers the page.
+pub(crate) fn side_panel(b: &mut Browser, window: &gpui::Window, cx: &mut gpui::Context<Browser>) -> Option<gpui::AnyElement> {
+    let (profile, install) = b.side_panel.clone()?;
+    let name = {
+        let tarn = b.core.tarn.borrow();
+        tarn.rt.page(profile, &install, PageKind::SidePanel).map(|_| tarn.loaded(profile, &install).map(|(name, _)| name).unwrap_or_default())
+    };
+    let Some(name) = name else {
+        b.side_panel = None;
+        return None;
+    };
+    if !b.model.current_space().is_some_and(|s| !s.private && s.space.profile_id == profile) {
+        b.dock_side_panel(None);
+        return None;
+    }
+    let width = browser_core::layout::side_panel_width(b.side_panel_width, f32::from(window.viewport_size().width));
+    let margin = crate::sidebar::SIDEBAR_MARGIN;
+    let header = div()
+        .h(px(crate::sidebar::HEADER_HEIGHT))
+        .flex_none()
+        .pl_4()
+        .pr_1p5()
+        .flex()
+        .items_center()
+        .child(div().flex_1().min_w_0().text_size(px(ui::theme::TEXT)).font_weight(gpui::FontWeight::SEMIBOLD).child(ui::text::bounded_title(&name)))
+        .child(ui::controls::tab_stop(icon_button("side-panel-close", Icon::Close, true)).tooltip(tooltip("Close Side Panel", None)).on_click(cx.listener(
+            |b, _, _, cx| {
+                b.close_side_panel();
+                cx.notify();
+            },
+        )));
+    let (core, host, covered) = (b.core.clone(), b.host.clone()?, b.card_open());
+    let page = gpui::canvas(
+        move |bounds, _, _| {
+            let frame = (
+                f32::from(bounds.origin.x).into(),
+                f32::from(bounds.origin.y).into(),
+                f32::from(bounds.size.width).into(),
+                f32::from(bounds.size.height).into(),
+            );
+            dock(&core, profile, &install, &host, (!covered).then_some(frame));
+        },
+        |_, _, _, _| {},
+    );
+    let resize = div()
+        .id("side-panel-resize")
+        .absolute()
+        .top(px(Theme::radius_tile()))
+        .bottom(px(Theme::radius_tile()))
+        .right(px(-margin))
+        .w(px(margin + 3.))
+        .cursor_col_resize()
+        .on_drag(PanelResize, |d, _, _, cx| gpui::AppContext::new(cx, |_| d.clone()))
+        .on_drag_move(cx.listener(move |b, e: &gpui::DragMoveEvent<PanelResize>, w, cx| {
+            let left = f32::from(e.bounds.origin.x) + 3. - width;
+            b.side_panel_width = browser_core::layout::side_panel_width(f32::from(e.event.position.x) - left, f32::from(w.viewport_size().width));
+            cx.notify();
+        }));
+    let column = div()
+        .id("side-panel")
+        .size_full()
+        .flex()
+        .flex_col()
+        .overflow_hidden()
+        .rounded(px(Theme::radius_tile()))
+        .border_1()
+        .border_color(Theme::sidebar_edge())
+        .bg(crate::sidebar::background(b, false))
+        .child(header)
+        .child(page.flex_1().w_full());
+    Some(div().flex_none().h_full().py(px(margin)).pr(px(margin)).child(div().relative().w(px(width)).h_full().child(column).child(resize)).into_any_element())
+}
+
+fn dock(core: &AppCore, profile: Id, install: &str, host: &Host, frame: Option<(f64, f64, f64, f64)>) {
+    if let Ok(tarn) = core.tarn.try_borrow()
+        && let Some(page) = tarn.rt.page(profile, install, PageKind::SidePanel)
+    {
+        page.dock(host, frame);
     }
 }
 
@@ -943,6 +1059,22 @@ impl Browser {
 }
 
 impl Browser {
+    /// Closes this window's side panel; the extension hears it closed.
+    pub(crate) fn close_side_panel(&mut self) {
+        let Some((profile, install)) = self.side_panel.take() else { return };
+        let page = self.core.tarn.borrow_mut().rt.take_page(profile, &install, PageKind::SidePanel);
+        if page.is_some() {
+            drop(page);
+            self.core.tarn.borrow().send(Msg::PageClosed { profile, install, kind: PageKind::SidePanel });
+        }
+    }
+
+    pub(crate) fn dock_side_panel(&self, frame: Option<(f64, f64, f64, f64)>) {
+        if let (Some((profile, install)), Some(host)) = (&self.side_panel, &self.host) {
+            dock(&self.core, *profile, install, host, frame);
+        }
+    }
+
     /// This window's live views of the profile's persistent tabs.
     pub(crate) fn profile_views(&self, profile: Id) -> Vec<Rc<engine::WebView>> {
         self.profile_views_keyed(profile).into_iter().map(|(_, v)| v).collect()

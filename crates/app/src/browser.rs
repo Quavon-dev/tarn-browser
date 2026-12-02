@@ -441,6 +441,9 @@ pub struct Browser {
     pub(crate) menu_at: Option<Bounds<Pixels>>,
     pub(crate) link_peek: crate::link_peek::LinkPeek,
     pub(crate) auth: Option<crate::auth_window::AuthFlow>,
+    /// The extension whose side panel this window shows beside the sidebar, and its width.
+    pub(crate) side_panel: Option<(Id, String)>,
+    pub(crate) side_panel_width: f32,
     pub(crate) assistant: crate::assistant::Assistant,
     pub(crate) splits: browser_core::split::Splits<TabKey>,
     pub(crate) split_shown: crate::split::Shown,
@@ -677,6 +680,8 @@ impl Browser {
             menu_at: None,
             link_peek: Default::default(),
             auth: None,
+            side_panel: None,
+            side_panel_width: browser_core::layout::SIDE_PANEL_WIDTH,
             assistant,
             splits: Default::default(),
             split_shown: Default::default(),

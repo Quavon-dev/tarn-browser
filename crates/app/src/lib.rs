@@ -281,7 +281,9 @@ impl Browser {
         if !self.page_fullscreen_holds() {
             self.leave_page_fullscreen(window);
         }
+        let side_panel = tarn_ext::side_panel(self, window, cx);
         if let Some(view) = self.active_view().filter(|v| self.page_fullscreen.is_on() && !v.owns_fullscreen_window()) {
+            self.dock_side_panel(None);
             let page = canvas(
                 move |bounds, _, _| {
                     view.set_frame(
@@ -296,6 +298,7 @@ impl Browser {
             return root.bg(gpui::black()).child(page.size_full()).into_any_element();
         }
         root.children(sidebar)
+            .children(side_panel)
             .child(
                 div()
                     .flex_1()

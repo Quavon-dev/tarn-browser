@@ -697,6 +697,22 @@ impl ExtensionPage {
         POPOVERS.with_borrow_mut(|p| p.insert(address(&*self.view), popover));
     }
 
+    /// Shows the page at `frame` (shell points, origin top-left) inside `host`, as a side panel
+    /// beside the page; `None` hides it there.
+    pub fn dock(&self, host: &Host, frame: Option<(f64, f64, f64, f64)>) {
+        let Some((x, y, width, height)) = frame else { return self.view.setHidden(true) };
+        // SAFETY: main-thread read of the live page view's superview.
+        let parent = unsafe { self.view.superview() };
+        if parent.is_none_or(|s| !std::ptr::eq(&*s, &*host.view)) {
+            host.view.addSubview(&self.view);
+        }
+        let rect = host.rect(x, y, width, height);
+        if self.view.frame() != rect {
+            self.view.setFrame(rect);
+        }
+        self.view.setHidden(false);
+    }
+
     pub fn close_popup(&self) {
         if let Some(popover) = POPOVERS.with_borrow_mut(|p| p.remove(&address(&*self.view))) {
             // SAFETY: main-thread call on a live popover.
