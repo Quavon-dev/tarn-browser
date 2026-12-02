@@ -72,6 +72,7 @@ impl<D: Platform> Shell<D> {
     }
 
     pub fn sets_change(&self) -> SetsChange {
+        self.set_switches.set(self.set_switches.get() + 1);
         SetsChange { keep: self.set_categories(), read: browser_core::onboarding::privacy::BLOCK_DANGEROUS.on(&self.core.disk) }
     }
 
@@ -81,11 +82,21 @@ impl<D: Platform> Shell<D> {
         self.filters.version.is_none_or(|installed| version >= installed).then(|| self.set_categories())
     }
 
-    /// The categories to decode a bundle for again: all that are on, once one of them was switched
-    /// on after `decoded` was read.
-    pub fn sets_to_decode(&self, decoded: &[Category]) -> Option<Vec<Category>> {
+    /// The categories to decode a bundle for again: all that are on, once a domain-set switch
+    /// changed since `switches` or one that is on is missing from `decoded`.
+    pub fn sets_to_decode(&self, decoded: &[Category], switches: u64) -> Option<Vec<Category>> {
         let on = self.set_categories();
-        on.iter().any(|c| !decoded.contains(c)).then_some(on)
+        (switches != self.set_switches.get() || on.iter().any(|c| !decoded.contains(c))).then_some(on)
+    }
+
+    /// A switched-on set could not be read back from the installed lists; nothing installed is
+    /// missing it for good, since the next update installs it again.
+    pub fn sets_unread(&mut self, error: &str) {
+        self.notice = Some(format!("Tarn could not read the installed filter lists again ({error}); the next update restores them."));
+    }
+
+    pub fn set_switches(&self) -> u64 {
+        self.set_switches.get()
     }
 
     /// A load a switched-on domain set stopped. `popup` is a window the page asked for, refused in

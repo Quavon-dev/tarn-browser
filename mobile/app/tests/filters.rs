@@ -258,16 +258,27 @@ fn a_sleeping_private_window_a_page_opened_leaves_nothing_behind_when_the_space_
 }
 
 #[test]
-fn an_install_decodes_again_for_a_set_switched_on_while_it_decoded() {
+fn an_install_decodes_again_after_any_set_switch_change_during_its_wait() {
     use shield::Category;
     let dir = tempfile::tempdir().unwrap();
     let shell = open(&dir);
-    let decoded = shell.set_categories();
-    assert_eq!(shell.sets_to_decode(&decoded), None, "nothing changed, so the decoded sets go in");
+    let (decoded, switches) = (shell.set_categories(), shell.set_switches());
+    assert_eq!(shell.sets_to_decode(&decoded, switches), None, "nothing changed, so the decoded sets go in");
     shell.toggle_set_switch("block_adult");
-    let again = shell.sets_to_decode(&decoded).expect("adult was switched on during the decode");
+    let again = shell.sets_to_decode(&decoded, switches).expect("adult was switched on during the wait");
     assert!(again.contains(&Category::Adult) && again.contains(&Category::Malware), "{again:?}");
-    assert_eq!(shell.sets_to_decode(&again), None);
+    let switches = shell.set_switches();
+    assert_eq!(shell.sets_to_decode(&again, switches), None);
     shell.toggle_set_switch("block_malware");
-    assert_eq!(shell.sets_to_decode(&again), None, "a set switched off needs no decode; the install drops it");
+    shell.toggle_set_switch("block_malware");
+    let back = shell.sets_to_decode(&again, switches).expect("malware went off and on again during the wait");
+    assert_eq!(back, again, "the same categories, decoded again so the set dropped meanwhile comes back");
+}
+
+#[test]
+fn a_set_that_cannot_be_read_back_says_so_without_failing_the_update() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut shell = open(&dir);
+    shell.sets_unread("signature check failed");
+    assert!(shell.notice.as_deref().is_some_and(|n| n.contains("signature check failed")), "{:?}", shell.notice);
 }
