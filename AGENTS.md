@@ -447,8 +447,13 @@ Security and privacy
      listener per running data directory for agent control, under all of these conditions:
      - It is off by default, opens only after the user opts in, and accepts connections only from
        the same OS user account.
-     - Each connection needs explicit approval in Tarn before receiving browser data or
-       controlling a tab.
+     - Each agent needs explicit approval in Tarn before receiving browser data or controlling a
+       tab. A later connection may take over the session the user approved without asking again
+       only with the session token that agent gave, and only while the session waits for it: its
+       connection has closed and none of its calls still runs. The session still ends after 15
+       minutes without use, on Stop or when the setting goes off, and a token the user denied or
+       stopped is refused until Tarn quits. The token is kept only where the user's own account
+       alone can read it.
      - By default it uses a dedicated throwaway profile at Strict with per-site approval.
      - Two further modes are allowed, each off by default behind its own setting that only the
        user can switch in Tarn: the agent opens its own tabs in a profile the user picks, with
