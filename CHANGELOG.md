@@ -75,6 +75,13 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- On macOS and Windows, renaming a folder, group, space or tab in the sidebar shows the whole name
+  from its start in a field that takes the row's width; clicking, double-clicking or dragging inside
+  the field edits the name instead of folding the folder, starting the rename again or moving it.
+- On macOS and Windows, the find bar keeps the keyboard when you switch tabs or close the command
+  bar or a prompt, so Esc closes it and Return finds the next match; on a new page in the same tab
+  it searches again. On macOS, Windows and Linux, switching tabs with the find bar open searches the
+  new tab for the same text and clears the marks on the one you left.
 - On macOS with Chromium, pressing a modifier key while holding ⌘ or ⌃ in a page, such as
   ⌃ with Fn, Caps Lock or the right ⌘, no longer quits Tarn.
 - On macOS, an arrow, Home, End, Page Up, Page Down or Forward Delete key press in a WebKit tab

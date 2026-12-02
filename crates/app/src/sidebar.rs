@@ -813,6 +813,7 @@ fn name(b: &Browser, target: RenameTarget, name: &str, cx: &mut Context<Browser>
             .px_1()
             .rounded(px(Theme::radius_row()))
             .bg(Theme::raised())
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down_out(cx.listener(|b, _, window, cx| b.end_rename(true, window, cx)))
             .child(input)
             .into_any_element(),
@@ -1281,6 +1282,7 @@ fn folder(b: &Browser, f: &Folder, depth: usize, cx: &mut Context<Browser>) -> A
     // In a card the top folder's tabs sit flush, so each subfolder steps in one level less.
     let indent = 16. * if chrome { depth.saturating_sub(1) } else { depth } as f32;
     let open = b.model.expanded.contains(&id);
+    let renaming = b.rename_input(RenameTarget::Folder(id)).is_some();
     let tree = (!open).then(|| folder_tree(&b.model.folders, id));
     // Inside a card, rows line up with a group card's.
     let inner = if chrome && depth == 0 { 0. } else { indent + 16. };
@@ -1319,8 +1321,8 @@ fn folder(b: &Browser, f: &Folder, depth: usize, cx: &mut Context<Browser>) -> A
         .when(chrome && depth == 0, |d| d.h(px(Theme::tab_row() - 2.)).pl_1p5().pr_1p5().gap_2().font_weight(FontWeight::MEDIUM))
         .child(div().flex_none().size(px(if chrome && depth == 0 { 18. } else { 16. })).flex().items_center().justify_center().child(glyph))
         .child(name(b, RenameTarget::Folder(id), &f.name, cx))
-        .child(chevron(id, open))
-        .when_some(tree.as_ref().filter(|_| chrome), |d, tree| {
+        .when(!renaming, |d| d.child(chevron(id, open)))
+        .when_some(tree.as_ref().filter(|_| chrome && !renaming), |d, tree| {
             d.child(div().flex_1()).child(summary_row(b, browser_core::sidebar::folder_summary(&b.model, tree)))
         });
     let col = div().flex().flex_col().gap(px(Theme::row_gap())).child(header).children(icon_picker(b, RenameTarget::Folder(id), &f.icon, cx));
@@ -1527,6 +1529,7 @@ fn group_card(b: &Browser, ix: usize, g: &Group, cx: &mut Context<Browser>) -> A
     let id = g.id;
     let chrome = b.pref(Pref::SidebarCards);
     let name_text: SharedString = bounded_title(&g.name).into();
+    let renaming = b.rename_input(RenameTarget::Group(id)).is_some();
     let header = keyboard_row(div().id(("group", id as u64)), move |b, w, cx| b.group_menu(id, w, cx), cx)
         .group("group-head")
         .h(px(Theme::tab_row() - 2.))
@@ -1558,9 +1561,9 @@ fn group_card(b: &Browser, ix: usize, g: &Group, cx: &mut Context<Browser>) -> A
             false => d.child(group_avatar(g, 18.)),
         })
         .child(name(b, RenameTarget::Group(id), &g.name, cx))
-        .child(chevron(id, !g.collapsed))
-        .child(div().flex_1())
+        .when(!renaming, |d| d.child(chevron(id, !g.collapsed)).child(div().flex_1()))
         .map(|d| match (chrome, g.collapsed) {
+            _ if renaming => d,
             (true, true) => d.child(summary_row(b, browser_core::sidebar::group_summary(&b.model, id))),
             _ => d.child(
                 icon_button(("close-group", id as u64), Icon::Close, true)

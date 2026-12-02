@@ -362,9 +362,6 @@ impl Browser {
                 view.set_alpha(1.);
             }
             view.set_visible(!self.overlay_open());
-            if !self.overlay_open() {
-                view.focus();
-            }
         }
         if !partners.is_empty() {
             // A page still fading out would show between the panes.
@@ -380,7 +377,7 @@ impl Browser {
         }
         self.model.touch(&self.core, key, now());
         if !self.overlay_open() {
-            window.focus(&self.focus);
+            self.focus_content(window, cx);
         }
         if switched {
             self.layout_changed();
