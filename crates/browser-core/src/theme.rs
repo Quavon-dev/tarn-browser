@@ -608,7 +608,7 @@ fn color(value: &[Node]) -> Option<u32> {
         }
         [Node::Block(Token::Function(f), inner)] if f.eq_ignore_ascii_case("rgb") || f.eq_ignore_ascii_case("rgba") => {
             let v = args(inner);
-            if !(3..=4).contains(&v.len()) {
+            if !(3..=4).contains(&v.len()) || inner.iter().any(|n| matches!(n, Node::Tok(Token::Dimension { .. }))) {
                 return None;
             }
             let channel = |i: usize| {
@@ -619,7 +619,8 @@ fn color(value: &[Node]) -> Option<u32> {
         }
         [Node::Block(Token::Function(f), inner)] if f.eq_ignore_ascii_case("hsl") || f.eq_ignore_ascii_case("hsla") => {
             let v = args(inner);
-            if !(3..=4).contains(&v.len()) {
+            let values = inner.iter().filter(|n| !is_trivia(n) && !matches!(n, Node::Tok(Token::Comma | Token::Delim('/'))));
+            if !(3..=4).contains(&v.len()) || values.skip(1).any(|n| matches!(n, Node::Tok(Token::Dimension { .. }))) {
                 return None;
             }
             let (h, s, l) = (v[0].rem_euclid(360.) / 60., (v[1] / 100.).clamp(0., 1.), (v[2] / 100.).clamp(0., 1.));
@@ -2194,6 +2195,7 @@ mod tests {
                 "rgb(0 0 0 / none)",
                 "hsl(0.5turn 0% 0% / 0)",
                 "hsl(1rad 0% 0% / 0)",
+                "rgb(20deg 0 0)",
                 "rgb(from transparent 0 0 0)",
                 "hsl(from transparent 0 0% 0%)",
                 "oklch(0 0 0 / 0)",
@@ -2210,6 +2212,8 @@ mod tests {
             assert!(page("a { color: red; } b { color: currentcolor } c { color: rebeccapurple }", source).contains("currentcolor"));
             assert!(!page("a { color-scheme: dark !important; color: red }", Source::Unverified).contains("color-scheme"));
             assert!(page("a { color: rebeccapurple }", source).contains("rebeccapurple"));
+            let angles = page("a { color: rgb(20 0 0) } b { color: hsl(20deg 100% 50%) }", source);
+            assert!(angles.contains("rgb(") && angles.contains("hsl("), "{angles}");
         }
         assert!(page("a { -webkit-text-fill-color: transparent }", Source::Yours).is_empty());
         assert!(page(":has(a) { color: red }", Source::Unverified).is_empty(), ":has only in full sheets");

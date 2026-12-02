@@ -223,8 +223,11 @@ pub fn effect_rows(store: &Store) -> Vec<EffectRow> {
 /// Deletes an installed effect; a choice that named it goes back to the theme's.
 pub fn remove_effect(store: &Store, id: Id) -> Result<(), String> {
     remember_withdrawn_repos(store);
+    let stored = store.setting(SEARCH_EFFECT_SETTING).ok().flatten().unwrap_or_default();
+    let official = store.effect(id).ok().flatten().and_then(|e| e.source.strip_prefix("official:").map(str::to_owned));
+    let chosen = EffectChoice::parse(&stored) == Some(EffectChoice::Installed(id)) || official.is_some_and(|name| name.eq_ignore_ascii_case(&stored));
     store.delete_effect(id).map_err(|e| e.to_string())?;
-    if effect_choice(store) == EffectChoice::Installed(id) {
+    if chosen {
         set_effect_choice(store, EffectChoice::Theme)?;
     }
     Ok(())
@@ -665,6 +668,19 @@ mod tests {
         assert_eq!(effect_choice(&s), EffectChoice::Installed(id), "removing another effect keeps the choice");
         remove_effect(&s, id).unwrap();
         assert_eq!((effect_choice(&s), s.effect(id).unwrap()), (EffectChoice::Theme, None));
+        s.set_setting(SEARCH_EFFECT_SETTING, "glow").unwrap();
+        let EffectChoice::Installed(glow) = effect_choice(&s) else { panic!() };
+        s.set_setting(SEARCH_EFFECT_SETTING, "Glow").unwrap();
+        remove_effect(&s, glow).unwrap();
+        assert_eq!(
+            (s.setting(SEARCH_EFFECT_SETTING).unwrap().as_deref(), s.effects().unwrap().len()),
+            (Some("theme"), 0),
+            "a legacy name is not adopted again"
+        );
+        let other = add_effect(&s, ":root { --tarn-effect: flames }", 2).unwrap();
+        s.set_setting(SEARCH_EFFECT_SETTING, "fire").unwrap();
+        remove_effect(&s, other).unwrap();
+        assert_eq!(s.setting(SEARCH_EFFECT_SETTING).unwrap().as_deref(), Some("fire"), "an unrelated choice is kept");
     }
 
     #[test]
