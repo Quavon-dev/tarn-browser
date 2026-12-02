@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::time::{Duration, Instant};
 
 use browser_core::hover::{CLOSE_DELAY, EDGE_WIDTH, GRACE, Hover, Rest};

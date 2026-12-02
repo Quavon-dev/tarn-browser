@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use browser_core::closed::{self, ClosedGroup};
 use browser_core::tabs::TabKey;
 use browser_core::{cleanup, now};

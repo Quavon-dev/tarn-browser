@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The sidebar's own parts: navigation at its top, with the address pill below while it holds the
 //! toolbar (`Browser::sidebar_chrome`), chats and Tidy in the list, downloads, the space switcher and the
 //! profile at its bottom edge.

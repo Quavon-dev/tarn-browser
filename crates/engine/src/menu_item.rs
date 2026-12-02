@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 /// One entry of a native context menu; `value` is handed back when the entry is chosen.
 pub enum Item<T> {
     Action { title: String, key: String, checked: bool, enabled: bool, image: Option<crate::menu::Image>, value: T },

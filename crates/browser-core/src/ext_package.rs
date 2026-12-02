@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Extension packages: unpack a `.zip`, `.crx` or folder, hash the tree, sweep leftovers.
 
 use std::collections::HashSet;

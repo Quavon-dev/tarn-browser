@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Installing, updating and removing extensions, the same on every client: where an install
 //! unpacks, the checks before consent, what an update keeps, and the signed catalog. The transport
 //! is the caller's `Fetch`; the decisions about what a Tarn extension may do stay in `tarn_ext`.

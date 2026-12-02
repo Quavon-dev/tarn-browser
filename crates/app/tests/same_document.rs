@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! A same-document navigation (pushState) is recorded like a page load, with the title the page
 //! sets afterwards, while fragment changes and URL rewrite floods are not. Opens a window, so it
 //! runs only when asked: `cargo test -p app --test same_document -- --ignored`.

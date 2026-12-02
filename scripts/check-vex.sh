@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Every advisory a deny.toml ignores needs a not_affected statement in docs/vex.json (SECURITY.md).
 set -euo pipefail
 cd "$(dirname "$0")/.."

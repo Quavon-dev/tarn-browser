@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #![no_main]
 
 use engine::reader::{Article, Block, MAX_BLOCK, MAX_BYTES};

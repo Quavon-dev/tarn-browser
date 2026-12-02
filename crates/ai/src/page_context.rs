@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 pub const MAX_TEXT_BYTES: usize = 48 * 1024;
 const MAX_TITLE_BYTES: usize = 512;
 const MAX_URL_BYTES: usize = 2048;
