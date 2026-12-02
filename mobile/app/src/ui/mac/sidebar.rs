@@ -505,7 +505,7 @@ fn space_items(bar: Bar) -> Vec<AnyElement> {
         .collect()
 }
 
-fn open_settings(ui: Ui, pane: Pane) {
+pub(super) fn open_settings(ui: Ui, pane: Pane) {
     ui.settings_pane.set(pane);
     ui.show(Screen::Settings);
 }

@@ -973,8 +973,19 @@ impl tarn_nsh_shared::notes::Host for Notes {
     }
 }
 
-const TOUCH_PANES: [Pane; 10] =
-    [Pane::Profile, Pane::General, Pane::Appearance, Pane::Tabs, Pane::Search, Pane::Privacy, Pane::Permissions, Pane::Snippets, Pane::Notes, Pane::Ai];
+const TOUCH_PANES: [Pane; 11] = [
+    Pane::Profile,
+    Pane::General,
+    Pane::Appearance,
+    Pane::Tabs,
+    Pane::Search,
+    Pane::Privacy,
+    Pane::Permissions,
+    Pane::Snippets,
+    Pane::Notes,
+    Pane::Ai,
+    Pane::Sync,
+];
 
 pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
     let body = view().gap_2();
@@ -1163,7 +1174,8 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
         Pane::Ai if !tarn_nsh_shared::assistant::offered(super::assistant::Host(ui)) => return None,
         Pane::Ai => body.child(tarn_nsh_shared::assistant::settings_pane(super::assistant::Host(ui), ui.chat)),
         Pane::Profiles => body.child(spaces(ui)),
-        Pane::Developer | Pane::Shortcuts | Pane::Sync => return None,
+        Pane::Sync => body.child(super::sync::pane(ui)),
+        Pane::Developer | Pane::Shortcuts => return None,
     })
 }
 

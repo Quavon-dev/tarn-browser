@@ -1443,3 +1443,20 @@ fn a_live_folder_fills_from_its_source_page_and_lets_go_of_dropped_items() {
     answer(&mut shell, "feed\nhttps://news.test/1\tOne");
     assert!(shell.model.tab(items[1]).is_none() && shell.model.active.is_some_and(|a| a != items[1]), "a dropped item that was shown is let go");
 }
+
+#[test]
+fn a_sync_round_drops_deleted_tabs_and_applies_synced_levels() {
+    let (_dir, mut shell) = open();
+    shell.navigate("example.com");
+    let first = active(&shell);
+    shell.new_tab(Some("https://example.org/"));
+    let second = active(&shell);
+    let (_, profile) = shell.model.profile().unwrap();
+    shell.core.disk.delete_tab(second.id).unwrap();
+    shell.core.disk.set_site_override(profile, "example.org", Some(ShieldLevel::Strict)).unwrap();
+    shell.synced(true, Some(profile));
+    assert_eq!(shell.tab_count(), 1);
+    assert_eq!(active(&shell), first, "the tab another device closed gives way to one that is left");
+    assert!(shell.views().iter().all(|v| v.key != second));
+    assert_eq!(shell.core.level(false, profile, Some(&url::Url::parse("https://example.org/").unwrap())), Some(ShieldLevel::Strict));
+}

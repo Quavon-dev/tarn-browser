@@ -353,6 +353,34 @@ final class Host {
         Secrets.delete(app, name);
     }
 
+    static int folderPick() {
+        return Folders.pick();
+    }
+
+    static String folderPicked(int request) {
+        return Folders.picked(request);
+    }
+
+    static void folderRelease(String tree) {
+        Folders.release(tree);
+    }
+
+    static String folderName(String tree) throws IOException {
+        return Folders.name(tree);
+    }
+
+    static String[] folderList(String tree) throws IOException {
+        return Folders.list(tree);
+    }
+
+    static byte[] folderRead(String tree, String name, int max) throws IOException {
+        return Folders.read(tree, name, max);
+    }
+
+    static void folderWrite(String tree, String name, byte[] bytes) throws IOException {
+        Folders.write(tree, name, bytes);
+    }
+
     static void onMain(Runnable task) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
             task.run();

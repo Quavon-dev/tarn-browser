@@ -22,7 +22,7 @@ use url::Url;
 use super::super::{Screen, Ui, bars};
 use crate::theme::{TEXT_TITLE, TOOLBAR_HEIGHT, Theme, themed};
 
-const OFFERED: [Command; 33] = [
+const OFFERED: [Command; 35] = [
     Command::ReturnToPinned,
     Command::OpenFile,
     Command::ReopenClosedTab,
@@ -55,6 +55,8 @@ const OFFERED: [Command; 33] = [
     Command::ShowHistory,
     Command::ShowDownloads,
     Command::Settings,
+    Command::SyncSettings,
+    Command::SyncNow,
     Command::SetUpTarn,
 ];
 
@@ -301,6 +303,9 @@ fn offered(ui: Ui, command: Command) -> bool {
             Command::TakeScreenshot | Command::CaptureArea | Command::CaptureElement | Command::CaptureFullPage | Command::InsertSnippet => {
                 ui.read(|s| s.offers_capture())
             }
+            Command::SyncNow => {
+                !<crate::data::Data as crate::data::Platform>::private_process() && ui.read_data(|s| browser_core::sync::config(&s.core.disk).is_some())
+            }
             Command::BurnerTab => !ui.read(|s| s.in_burner() || <crate::data::Data as crate::data::Platform>::private_process()),
             Command::CopyLink | Command::CopyCleanLink | Command::ShowQrCode | Command::SaveForLater => ui.read(|s| s.share_url().is_some()),
             _ => true,
@@ -500,6 +505,8 @@ fn run(ui: Ui, command: Command) {
         Command::ShowHistory => ui.show(Screen::History),
         Command::ShowDownloads => ui.show(Screen::Downloads),
         Command::Settings => ui.show(Screen::Settings),
+        Command::SyncSettings => super::sidebar::open_settings(ui, tarn_nsh_shared::panes::Pane::Sync),
+        Command::SyncNow => super::super::sync::run(ui),
         Command::SetUpTarn => super::super::onboarding::open(ui),
         Command::ToggleSplitView => toggle_split(ui),
         Command::RotateSplitLayout => on_active(ui, |s, k| {

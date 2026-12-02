@@ -113,15 +113,16 @@ session stopped.
 
 ## Sync
 
-Off by default. When you turn it on in Settings › Sync (macOS, Windows and Linux), Tarn syncs one
+Off by default. When you turn it on in Settings › Sync, Tarn syncs one
 profile's spaces, folders, pinned tabs, tiles, bookmarks, Shield level and per-site Shield levels
 with your other devices through a folder you pick. Tarn makes no connection for this: it writes one
 file per device into that folder, and whatever app keeps the folder in sync (iCloud Drive, Google
 Drive, Dropbox, OneDrive, Syncthing or another) carries it, under that app's terms. Each file is
 encrypted on your device with a key made from your passphrase, so the folder's provider sees only
 an encrypted file per device, its size, when it changes and how many devices write one. The
-passphrase is not stored; the key is kept in the Keychain, Windows Credential Manager or the Secret
-Service. History, cookies, passwords, site data, permissions and private spaces never sync, and sync never
+passphrase is not stored; the key is kept in the Keychain, Windows Credential Manager, the Secret
+Service or the Android Keystore. On iOS and Android Tarn keeps a lasting grant to the one folder you
+picked, which Turn Off gives up. History, cookies, passwords, site data, permissions and private spaces never sync, and sync never
 turns Lockdown on or off for the whole profile. Turn Off
 keeps everything on this device and deletes the key; this device's file stays in the folder until
 you delete it.

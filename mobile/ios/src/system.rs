@@ -34,7 +34,7 @@ thread_local! {
     static SYNTHESIZER: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
 }
 
-fn top_controller() -> Option<Retained<AnyObject>> {
+pub(crate) fn top_controller() -> Option<Retained<AnyObject>> {
     let app_class = AnyClass::get(c"UIApplication")?;
     // SAFETY: main thread (checked by the callers); UIApplication's shared instance and its key window's
     // controllers are plain UIKit getters that return retained objects or nil.

@@ -12,6 +12,7 @@ mod fetch;
 pub mod filter_lists;
 #[cfg(target_os = "ios")]
 mod find;
+pub mod folders;
 #[cfg(target_os = "ios")]
 mod handler;
 #[cfg(target_os = "ios")]

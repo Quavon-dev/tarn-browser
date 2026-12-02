@@ -175,7 +175,7 @@ Gaps, with their reason:
 | **Nightly channel** | Gap: the App Store installs only what Apple reviewed; nightlies go to TestFlight's external `Nightly` group | Gap: the Play Store decides which build installs; nightlies go to its open testing track | Gap: the package manager installs from the repositories the user added; `linux-repo.yml` publishes releases only |
 | **System share** (share menu More…) | `UIActivityViewController` | `ACTION_SEND` chooser | Gap: Linux desktops have no system share sheet: xdg-desktop-portal has no share portal, and neither GTK 4 nor NSH has a share API, so the share menu leaves More… out |
 | **Claude CLI bridge** | No | No | Unix socket in `$XDG_RUNTIME_DIR`, peer checked with `SO_PEERCRED` (later) |
-| **Sync** (M9) | Not built: a folder kept through a security-scoped bookmark (`docs/port-backlog.md`) | Not built: a Storage Access Framework tree with a persisted grant | Built: folder dialog, `browser_core::sync`, key in the Secret Service |
+| **Sync** (M9) | Built: a folder picked in Files, kept through a security-scoped bookmark, key in the Keychain | Built: a Storage Access Framework tree with a persisted grant, key in the Keystore. Gap: a documents provider that cannot rename gets the file overwritten in place instead of replaced whole (threat model S19) | Built: folder dialog, `browser_core::sync`, key in the Secret Service |
 
 ## 6. Phases
 

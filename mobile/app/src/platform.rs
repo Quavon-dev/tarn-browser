@@ -181,6 +181,80 @@ pub async fn confirm_owner(reason: String) -> bool {
     }
 }
 
+/// The sync folder (threat model S19): a security-scoped bookmark on iOS, a Storage Access
+/// Framework tree on Android, a path in a build for neither phone.
+pub mod folders {
+    #[cfg(target_os = "ios")]
+    pub use tarn_mobile_ios::folders::{Dir, pick, picked};
+
+    #[cfg(target_os = "android")]
+    pub use tarn_mobile_android::folders::{Dir, pick, picked, release};
+
+    #[cfg(target_os = "ios")]
+    pub fn release(_: &str) {}
+
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    pub use host::*;
+
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    mod host {
+        use std::io;
+
+        use browser_core::sync::{FsDir, SyncDir};
+
+        pub struct Dir(FsDir);
+
+        impl Dir {
+            pub fn new(folder: &str) -> io::Result<Self> {
+                std::fs::create_dir_all(folder)?;
+                Ok(Dir(FsDir(folder.into())))
+            }
+
+            pub fn name(&self) -> io::Result<String> {
+                Ok(self.0.0.display().to_string())
+            }
+        }
+
+        impl SyncDir for Dir {
+            fn list(&self) -> io::Result<Vec<String>> {
+                self.0.list()
+            }
+
+            fn read(&self, name: &str) -> io::Result<Vec<u8>> {
+                self.0.read(name)
+            }
+
+            fn write_atomic(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+                self.0.write_atomic(name, bytes)
+            }
+        }
+
+        pub fn pick() -> u64 {
+            0
+        }
+
+        pub fn picked(_: u64) -> Option<Option<String>> {
+            Some(None)
+        }
+
+        pub fn release(_: &str) {}
+    }
+}
+
+/// Lets the user pick the sync folder; what `folders::Dir::new` reaches it with, or `None`.
+pub async fn pick_folder() -> Option<String> {
+    let request = run_on_main_thread(folders::pick).await.unwrap_or(0);
+    if request == 0 {
+        return None;
+    }
+    loop {
+        match run_on_main_thread(move || folders::picked(request)).await.unwrap_or(Some(None)) {
+            Some(folder) => return folder,
+            None => timer(SPEECH_POLL).await,
+        }
+    }
+}
+
 pub fn stop_speaking() {
     drop(run_on_main_thread(system::stop_speaking));
 }

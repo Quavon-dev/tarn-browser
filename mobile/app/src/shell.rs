@@ -824,11 +824,53 @@ impl<D: Platform> Shell<D> {
             Ok(id) => id,
             Err(e) => return self.toast_as(browser_core::toast::Tone::Warning, e.into()),
         };
-        let gone: Vec<TabKey> = self.model.lifecycle.live().filter(|k| self.core.store(k.private).tab(k.id).is_err()).collect();
-        for key in gone {
+        for key in self.tabs_gone() {
             self.forget(key);
         }
         self.show_space(false, id);
+    }
+
+    /// Shows what a sync round applied: spaces and tabs it `changed`, and the profile whose
+    /// `levels` it wrote, which reach its pages and extensions at once.
+    pub fn synced(&mut self, changed: bool, levels: Option<Id>) {
+        if let Some(id) = levels {
+            self.core.refresh_levels(id);
+            self.extension_level_changed(id);
+            self.push_rules(id, std::time::Instant::now());
+        }
+        if !changed {
+            return;
+        }
+        let gone = self.tabs_gone();
+        for key in &gone {
+            self.forget(*key);
+        }
+        let store = &self.core;
+        self.splits.retain(|k| store.store(k.private).tab(k.id).is_ok());
+        let profile = self.model.profile();
+        self.model.reload_spaces(&self.core);
+        self.model.closed_tabs.retain(&self.model.spaces);
+        if self.model.current_space().is_none() {
+            let ix = self.model.spaces.iter().position(|s| Some((s.private, s.space.profile_id)) == profile).unwrap_or(0);
+            return self.switch_space(ix);
+        }
+        self.model.reload_space(&self.core);
+        if self.model.active.is_some_and(|k| gone.contains(&k)) {
+            self.model.active = None;
+            match self.model.pick(|_| false) {
+                Some(key) => self.activate(key),
+                None => {
+                    self.new_tab(None);
+                }
+            }
+        }
+    }
+
+    /// Tabs live or asleep whose row another change deleted.
+    fn tabs_gone(&self) -> HashSet<TabKey> {
+        let asleep = self.scroll_back.keys().chain(self.opened_files.keys()).chain(self.visits.keys()).chain(self.shielded.keys());
+        let asleep = asleep.chain(self.by_page.iter()).chain(self.crashed.iter()).copied();
+        self.model.lifecycle.live().chain(asleep).filter(|k| self.core.store(k.private).tab(k.id).is_err()).collect()
     }
 
     fn show_space(&mut self, private: bool, id: Id) -> bool {

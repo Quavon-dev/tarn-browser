@@ -70,6 +70,10 @@ abstract class ShellActivity extends Activity {
             Host.ownerScreenAnswered(requestCode, resultCode == RESULT_OK);
             return;
         }
+        if (requestCode == Folders.PICK) {
+            Folders.answered(resultCode == RESULT_OK ? data : null);
+            return;
+        }
         if (requestCode != CHOOSE_FILES || chosen == null) {
             super.onActivityResult(requestCode, resultCode, data);
             return;
@@ -93,6 +97,7 @@ abstract class ShellActivity extends Activity {
         if (Host.activity == this) {
             Host.activity = null;
             Host.ownerPromptGone();
+            Folders.answered(null);
         }
         destroyShell();
         super.onDestroy();

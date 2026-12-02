@@ -2,6 +2,7 @@
 //! Shield decisions, the bridge back to the Java host, and `Data`, the `WebsiteData` for Android.
 
 mod data;
+pub mod folders;
 mod host;
 mod policy;
 mod secrets;

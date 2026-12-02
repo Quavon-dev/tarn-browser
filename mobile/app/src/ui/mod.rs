@@ -16,6 +16,7 @@ mod share;
 mod sheets;
 mod space_share;
 mod split;
+mod sync;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -130,6 +131,8 @@ pub struct Ui {
     pub opener: Signal<Screen>,
     pub settings_query: Signal<String>,
     pub setup: Signal<Option<onboarding::State>>,
+    /// Moves when sync's state changes: a round ended, or sync was turned on or off.
+    pub synced: Signal<u64>,
     pub root: Owner,
 }
 
@@ -748,6 +751,7 @@ pub fn App() -> impl IntoElement {
         opener: signal(Screen::Browse),
         settings_query: signal(String::new()),
         setup: signal(None),
+        synced: signal(0),
     };
     let extensions_open = std::cell::Cell::new(false);
     effect(move || {
@@ -834,6 +838,7 @@ pub fn App() -> impl IntoElement {
     };
     follow();
     set_interval(Duration::from_secs(60), follow);
+    sync::start(ui);
     let (live_before, was_active) = (std::cell::Cell::new(0), std::cell::Cell::new(true));
     set_interval(Duration::from_secs(60), move || {
         let (mut slept, mut live) = (false, 0);
@@ -846,6 +851,9 @@ pub fn App() -> impl IntoElement {
         let active = untracked(lifecycle) == nsh_core::platform::Lifecycle::Active;
         if engine::lifecycle::release_memory(live < live_before.replace(live), was_active.replace(active), active) {
             crate::platform::release_free();
+        }
+        if active {
+            sync::run(ui);
         }
         if slept {
             ui.act_on_screen(|_| Vec::new());

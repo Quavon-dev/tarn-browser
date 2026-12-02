@@ -6,11 +6,11 @@ use std::fmt;
 use std::io::{self, Read};
 use std::path::PathBuf;
 
-use ::sync::{KdfParams, MAX_FILE_LEN, SyncError};
+use ::sync::{KdfParams, SyncError};
 use sha2::{Digest, Sha256};
 use store::{Id, Store};
 
-pub use ::sync::SyncKey;
+pub use ::sync::{MAX_FILE_LEN, SyncKey};
 
 pub const EXTENSION: &str = ".tarnsync";
 /// How long a deletion is remembered: a device away for longer brings deleted items back.
@@ -29,7 +29,8 @@ pub trait SyncDir {
     /// File names in the folder.
     fn list(&self) -> io::Result<Vec<String>>;
     fn read(&self, name: &str) -> io::Result<Vec<u8>>;
-    /// Replaces `name` whole or not at all, so a reader never sees half a file.
+    /// Replaces `name` whole or not at all, so a reader never sees half a file; on Android a
+    /// documents provider that cannot rename is the exception (threat model S19).
     fn write_atomic(&self, name: &str, bytes: &[u8]) -> io::Result<()>;
 }
 
