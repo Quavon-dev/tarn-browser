@@ -68,6 +68,8 @@ All notable changes to Tarn are documented in this file. The format is based on
   Tarn's blue. The address, "Not Secure", the placeholder, the Shield button and the field's edge
   keep their fixed colours, and a theme whose fill would make them hard to read keeps Tarn's. On
   every client.
+- Windows gets each automatic Chromium update in the same release as macOS, instead of waiting for
+  the next full release.
 - Graphite and Ember are official themes now, installed from
   [themes.tarnbrowser.com](https://themes.tarnbrowser.com): Install in Tarn there opens a
   confirmation in Settings › Appearance, built from Tarn's signed copy of the
