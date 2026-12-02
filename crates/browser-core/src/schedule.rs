@@ -35,6 +35,7 @@ mod tests {
                 color: String::new(),
                 schedule: Schedule::default(),
                 hidden: false,
+                theme_id: None,
             },
         }
     }

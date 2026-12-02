@@ -303,21 +303,21 @@ impl Browser {
         space: [&str; 3],
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> bool {
+    ) -> Option<Id> {
         let new = browser_core::profiles::NewProfile { name, color, level: editor.level, engine: ENGINES[editor.engine].name, share: editor.share, space };
-        let id = match browser_core::profiles::create(&self.core.disk, &new, &uuid::Uuid::new_v4().to_string()) {
-            Ok((id, _)) => id,
+        let (id, space) = match browser_core::profiles::create(&self.core.disk, &new, &uuid::Uuid::new_v4().to_string()) {
+            Ok(made) => made,
             Err(e) => {
                 self.warning = Some(format!("The profile could not be created ({e})."));
                 cx.notify();
-                return false;
+                return None;
             }
         };
         self.reload_spaces();
         if let Some(ix) = self.model.spaces.iter().position(|s| !s.private && s.space.profile_id == id) {
             self.switch_space(ix, window, cx);
         }
-        true
+        Some(space)
     }
 
     /// Deletes a saved profile with its spaces, tabs and history; website data goes too unless

@@ -8,6 +8,9 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- Each space can have its own theme: Edit Space › Theme picks one of your installed themes, or
+  Default for the one chosen in Settings. Switching spaces switches the browser's look; website
+  styles stay those of the theme chosen in Settings. On every client.
 - A pinned tab's row shows × while the tab is on its pinned page (it unloads the tab, as closing a
   pinned tab always has), and − once it has moved to another page; − takes it back to the pinned
   URL. This replaces the ↩ button on macOS and Windows

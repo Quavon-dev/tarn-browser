@@ -248,6 +248,7 @@ const MIGRATIONS: &[&str] = &[
     "ALTER TABLE extensions ADD COLUMN tarn_runtime INTEGER NOT NULL DEFAULT 0;",
     "ALTER TABLE tabs ADD COLUMN page_seen INTEGER NOT NULL DEFAULT 0;
      UPDATE tabs SET page_seen = 1;",
+    "ALTER TABLE spaces ADD COLUMN theme_id TEXT;",
 ];
 /// Tables that belong to no profile: never exported, reset or synced with one.
 #[cfg(test)]
@@ -620,7 +621,7 @@ impl Store {
             params![profile_id, name, icon],
         )?;
         Ok(self.conn.query_row(
-            "SELECT id, profile_id, name, icon, position, color, schedule_days, schedule_start, schedule_end, hidden FROM spaces WHERE id = ?1",
+            "SELECT id, profile_id, name, icon, position, color, schedule_days, schedule_start, schedule_end, hidden, theme_id FROM spaces WHERE id = ?1",
             [self.conn.last_insert_rowid()],
             space_row,
         )?)
@@ -628,7 +629,7 @@ impl Store {
 
     pub fn spaces(&self, profile_id: Id) -> Result<Vec<Space>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, profile_id, name, icon, position, color, schedule_days, schedule_start, schedule_end, hidden FROM spaces WHERE profile_id = ?1 AND temporary = 0 ORDER BY position",
+            "SELECT id, profile_id, name, icon, position, color, schedule_days, schedule_start, schedule_end, hidden, theme_id FROM spaces WHERE profile_id = ?1 AND temporary = 0 ORDER BY position",
         )?;
         let rows = stmt.query_map([profile_id], space_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -641,7 +642,7 @@ impl Store {
 
     pub fn every_space(&self, profile_id: Id) -> Result<Vec<Space>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, profile_id, name, icon, position, color, schedule_days, schedule_start, schedule_end, hidden FROM spaces WHERE profile_id = ?1 ORDER BY temporary, position",
+            "SELECT id, profile_id, name, icon, position, color, schedule_days, schedule_start, schedule_end, hidden, theme_id FROM spaces WHERE profile_id = ?1 ORDER BY temporary, position",
         )?;
         let rows = stmt.query_map([profile_id], space_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -649,7 +650,7 @@ impl Store {
 
     pub fn temporary_space(&self, id: Id) -> Result<Space> {
         Ok(self.conn.query_row(
-            "SELECT id, profile_id, name, icon, position, color, schedule_days, schedule_start, schedule_end, hidden FROM spaces WHERE id = ?1 AND temporary = 1",
+            "SELECT id, profile_id, name, icon, position, color, schedule_days, schedule_start, schedule_end, hidden, theme_id FROM spaces WHERE id = ?1 AND temporary = 1",
             [id],
             space_row,
         )?)
@@ -911,6 +912,18 @@ impl Store {
     /// A hidden space stays out of the space bar until it is shown again.
     pub fn set_space_hidden(&self, id: Id, hidden: bool) -> Result<()> {
         self.conn.execute("UPDATE spaces SET hidden = ?2 WHERE id = ?1", params![id, hidden])?;
+        Ok(())
+    }
+
+    /// `theme_id` is a theme key (`browser_core::theme::ThemeRef::key`); `None` shows the theme chosen in Settings.
+    pub fn set_space_theme(&self, id: Id, theme_id: Option<&str>) -> Result<()> {
+        self.conn.execute("UPDATE spaces SET theme_id = ?2 WHERE id = ?1", params![id, theme_id])?;
+        Ok(())
+    }
+
+    /// Spaces that showed the theme `theme_id` go back to the theme chosen in Settings.
+    pub fn clear_space_theme(&self, theme_id: &str) -> Result<()> {
+        self.conn.execute("UPDATE spaces SET theme_id = NULL WHERE theme_id = ?1", [theme_id])?;
         Ok(())
     }
 
@@ -1951,6 +1964,7 @@ impl Store {
             color: String::new(),
             schedule: Schedule::default(),
             hidden: false,
+            theme_id: None,
         };
         tx.commit()?;
         self.chats_changed();
@@ -2266,6 +2280,7 @@ fn space_row(r: &Row) -> rusqlite::Result<Space> {
             end: r.get::<_, i64>(8)?.rem_euclid(24) as u8,
         },
         hidden: r.get(9)?,
+        theme_id: r.get(10)?,
     })
 }
 
@@ -2452,6 +2467,28 @@ mod tests {
         assert!(store.set_space_schedule(space.id, Schedule { end: 24, ..work }).is_err());
         let (weekday, hour) = store.local_time().unwrap();
         assert!(weekday < 7 && hour < 24);
+    }
+
+    #[test]
+    fn a_space_theme_is_kept_and_cleared_with_its_theme() {
+        let mut store = store_before("ADD COLUMN theme_id");
+        store
+            .conn
+            .execute_batch(
+                "INSERT INTO profiles (id, name, data_store_uuid) VALUES (1, 'P', 'uuid');
+             INSERT INTO spaces (id, profile_id, name, icon, position) VALUES (1, 1, 'A', '', 0), (2, 1, 'B', '', 1);",
+            )
+            .unwrap();
+        store.migrate().unwrap();
+        assert!(store.spaces(1).unwrap().iter().all(|s| s.theme_id.is_none()), "old spaces show the chosen theme");
+        store.set_space_theme(1, Some("theme:7")).unwrap();
+        store.set_space_theme(2, Some("builtin:ember")).unwrap();
+        assert_eq!(store.spaces(1).unwrap()[0].theme_id.as_deref(), Some("theme:7"));
+        store.clear_space_theme("theme:7").unwrap();
+        let themes: Vec<_> = store.spaces(1).unwrap().into_iter().map(|s| s.theme_id).collect();
+        assert_eq!(themes, [None, Some("builtin:ember".to_owned())]);
+        store.set_space_theme(2, None).unwrap();
+        assert_eq!(store.spaces(1).unwrap()[1].theme_id, None);
     }
 
     #[test]

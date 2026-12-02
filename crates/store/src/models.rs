@@ -138,6 +138,8 @@ pub struct Space {
     pub schedule: Schedule,
     /// Left out of the space bar; still listed in the command bar and the Spaces menu.
     pub hidden: bool,
+    /// The theme this space shows (`browser_core::theme::ThemeRef::key`); `None` for the one chosen in Settings.
+    pub theme_id: Option<String>,
 }
 
 /// When a window switches to a space by itself: on `days` (bit 0 Sunday … bit 6 Saturday) from

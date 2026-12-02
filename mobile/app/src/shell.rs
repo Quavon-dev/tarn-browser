@@ -749,6 +749,7 @@ impl<D: Platform> Shell<D> {
         if leaving_burner {
             self.drop_burner();
         }
+        self.follow_space_theme();
         let hidden: Vec<TabKey> = self.model.lifecycle.live().filter(|k| self.model.tab(*k).is_none()).collect();
         for key in hidden {
             self.unmount(key);
@@ -785,6 +786,7 @@ impl<D: Platform> Shell<D> {
             Ok(id) if draft.editing.is_none() => self.show_space(draft.private, id),
             Ok(_) => {
                 self.model.reload_spaces(&self.core);
+                self.follow_space_theme();
                 true
             }
             Err(Unsaved::Invalid) => false,

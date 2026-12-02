@@ -1487,17 +1487,20 @@ pub fn duplicate(store: &Store, id: &ThemeRef, now: i64) -> Result<Id, String> {
     Ok(copy)
 }
 
-/// Deletes a stored theme; a dark or light choice that named it goes back to the default.
+/// Deletes a stored theme; a dark or light choice or a space that named it goes back to the default.
 pub fn remove(store: &Store, id: Id) -> Result<(), store::Error> {
-    store.delete_theme(id)?;
-    let mut selection = Selection::load(store);
-    if selection.dark == ThemeRef::Stored(id) {
-        selection.dark = ThemeRef::DARK;
-    }
-    if selection.light == ThemeRef::Stored(id) {
-        selection.light = ThemeRef::LIGHT;
-    }
-    selection.save(store)
+    store.batch(|store| {
+        store.delete_theme(id)?;
+        store.clear_space_theme(&ThemeRef::Stored(id).key())?;
+        let mut selection = Selection::load(store);
+        if selection.dark == ThemeRef::Stored(id) {
+            selection.dark = ThemeRef::DARK;
+        }
+        if selection.light == ThemeRef::Stored(id) {
+            selection.light = ThemeRef::LIGHT;
+        }
+        selection.save(store)
+    })
 }
 
 /// Sets one colour token of the user's theme `id` and rewrites its file.

@@ -22,6 +22,8 @@ impl Host for Looks {
     }
     fn changed(self) {
         self.0.act(|s| {
+            // A removed theme's spaces are back on Default, and a later theme may take its id.
+            s.model.reload_spaces(&s.core);
             s.apply_theme();
             Vec::new()
         });

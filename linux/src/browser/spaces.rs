@@ -63,6 +63,7 @@ impl Browser {
         {
             self.switch_space(ix);
         }
+        self.follow_space_theme();
         true
     }
 

@@ -1,6 +1,6 @@
 use browser_core::prefs;
 use browser_core::tabs::TabKey;
-use browser_core::theme::{Active, Backing};
+use browser_core::theme::{Active, Backing, ThemeRef};
 use browser_core::theme_library as library;
 use serde_json::{Value, json};
 use tarn_nsh_shared::theme::Theme;
@@ -13,6 +13,11 @@ pub struct Themes {
     pub safe: bool,
     pub light: bool,
     pub window: Backing,
+}
+
+thread_local! {
+    /// The space theme the tokens show; every window draws with them.
+    pub(super) static SHOWN: std::cell::RefCell<Option<ThemeRef>> = const { std::cell::RefCell::new(None) };
 }
 
 pub fn catalog_dir() -> std::path::PathBuf {
@@ -34,18 +39,31 @@ pub fn desktop_backing() -> Backing {
 }
 
 impl Browser {
+    /// Shows the theme of the current space, else the chosen one; website styles stay the chosen
+    /// theme's. The tokens are shared by every window.
     pub fn apply_theme(&mut self) {
         let store = &self.core.disk;
         let active = library::current(store, self.themes.light, self.themes.safe);
-        let look = library::look(store, &active, self.themes.safe, desktop_backing());
-        let p = &active.parsed;
+        let pick = library::space_pick(self.model.current_space());
+        let space = library::for_space(store, pick.as_ref(), self.themes.safe);
+        SHOWN.set(pick);
+        let shown = space.as_ref().unwrap_or(&active);
+        let look = library::look(store, shown, self.themes.safe, desktop_backing());
+        let p = &shown.parsed;
         Theme::set_tokens(prefs::accented(look.tokens, store), p.meta.scheme, p.font.clone());
-        Theme::set_search_effect(library::search_effect(store, &active));
+        Theme::set_search_effect(library::search_effect(store, shown));
         tarn_nsh_shared::motion::set_reduced(prefs::REDUCE_MOTION.on(store));
         Theme::set_compact(prefs::COMPACT.on(store));
         Theme::set_frame(browser_core::frame::margin(store));
         self.themes.active = active;
         self.themes.window = look.window;
+    }
+
+    /// Shows the theme of this window's space when the tokens show another space's.
+    pub fn follow_space_theme(&mut self) {
+        if SHOWN.with_borrow(|shown| *shown != library::space_pick(self.model.current_space())) {
+            self.apply_theme();
+        }
     }
 
     pub fn toggle_glass_design(&mut self) {
