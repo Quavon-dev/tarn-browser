@@ -389,13 +389,19 @@ impl<D: Platform> Shell<D> {
         true
     }
 
-    /// Links another app handed Tarn, each in a new tab of the space it is routed to, loaded as the
-    /// link of an opaque page so Shield judges every hop of it (S10), or as typed for a loopback
-    /// address `nav_policy::app_link_typed` lets through; a flood is capped.
+    /// Links another app handed Tarn, each in a new tab of the space it is routed to, or a single
+    /// one in a mini window where the device has one and Settings says so; each loads as the link
+    /// of an opaque page so Shield judges every hop of it (S10), or as typed for a loopback address
+    /// `nav_policy::app_link_typed` lets through; a flood is capped.
     pub fn open_app_links(&mut self, urls: Vec<String>, now: std::time::Instant) {
         let (urls, dropped) = browser_core::incoming::admit_links(&mut self.incoming, now, urls);
         let localhost = self.setting_on(browser_core::incoming::LOCALHOST_FROM_APPS);
-        for (url, typed) in urls.iter().filter_map(|u| browser_core::incoming::app_link(u, localhost)) {
+        let links: Vec<(Url, bool)> = urls.iter().filter_map(|u| browser_core::incoming::app_link(u, localhost)).collect();
+        let mini = browser_core::incoming::in_mini_window(self.switch_on(browser_core::prefs::MINI_WINDOW), links.len());
+        for (url, typed) in links {
+            if mini && self.open_mini_window(&url, typed) {
+                continue;
+            }
             if let Some(ix) = self.routed_space(&url) {
                 self.switch_space(ix);
             }

@@ -267,6 +267,15 @@ pub fn take_links() -> Vec<String> {
     Vec::new()
 }
 
+/// Whether the device shows a link from another app in a window of its own: an iPad, or an
+/// Android tablet.
+pub fn mini_windows() -> bool {
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    return system::mini_windows();
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    false
+}
+
 /// Reads a `.tarnspace` file the system opened Tarn with (`next_open_files`).
 pub fn read_space_file(path: &std::path::Path) -> Result<browser_core::space_share::Shared, &'static str> {
     #[cfg(any(target_os = "ios", target_os = "android"))]

@@ -50,7 +50,12 @@ All notable changes to Tarn are documented in this file. The format is based on
   loads in the same space, profile and Shield level, with the same checks, as the tab it would have
   opened in. On Linux, Open in Tarn loads the page again in the tab, so its back history stays
   behind. Android can be chosen as the browser for links from other apps now and opens each in a
-  new tab, as a link, so Shield checks every step of it; iOS and Android do not show a mini window.
+  new tab, as a link, so Shield checks every step of it. On an Android tablet a single link opens in
+  a mini window of its own, in a free-form window where the tablet has them and over Tarn
+  otherwise, with Open in Tarn and close, and the same setting in Settings › General; Open in Tarn
+  loads the page again in the tab, so its back history stays behind. Android phones open the link
+  in a new tab. iPad has the same mini window and setting for when iOS hands Tarn links from other
+  apps, which it does not yet.
 - Share Space… saves a space's name, icon, colour, pinned folders and pinned tabs (addresses and
   titles only) as a `.tarnspace` file, and Import Space… adds such a file as a new space of the
   current profile after showing its name and what it holds. Importing a newer file of the same space

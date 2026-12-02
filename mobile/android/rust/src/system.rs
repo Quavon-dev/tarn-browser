@@ -80,3 +80,9 @@ pub fn read_opened(path: &std::path::Path) -> Result<browser_core::space_share::
     std::fs::remove_file(path).ok();
     read
 }
+
+/// Whether the device is a tablet, where a link from another app may open in a mini window
+/// (`MiniActivity`).
+pub fn mini_windows() -> bool {
+    crate::host::call_int("miniWindows") == Some(1)
+}

@@ -1006,6 +1006,17 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                     })
                     .collect(),
             ))
+            .child(when(
+                move || ui.read_data(|s| s.mini_windows),
+                move || {
+                    use browser_core::prefs::{MINI_WINDOW, MINI_WINDOW_CHOICES, MINI_WINDOW_NOTE};
+                    view().gap_2().child(section("Links from other apps")).child(framed(group().child(choice_row(
+                        "Open links from other apps in",
+                        format!("{} {}", MINI_WINDOW_NOTE.0, MINI_WINDOW_NOTE.1),
+                        switch_choice(ui, MINI_WINDOW, [(MINI_WINDOW_CHOICES[0], true), (MINI_WINDOW_CHOICES[1], false)]),
+                    ))))
+                },
+            ))
             .child(section("Downloads"))
             .child(framed(group().child(described(
                 switch_row(

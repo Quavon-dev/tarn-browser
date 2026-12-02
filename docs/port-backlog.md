@@ -66,11 +66,12 @@ Reference: `crates/app/src/link_peek.rs` (`open_mini_window`, `link_peek_to_tab`
 - [x] macOS
 - [x] Windows
 - [x] Linux
-- [ ] iOS — iPad only (phones: gap in `docs/mobile-plan.md`): opening `http(s)` links handed to the
-  app at all, which iOS allows only a browser holding Apple's default-browser entitlement
-  (`com.apple.developer.web-browser`), then a second scene for the mini window
-- [ ] Android — links from other apps open in a new tab (`Shell::open_app_links`, `MainActivity`);
-  on tablets a freeform or split-screen activity for the mini window, with the Settings choice
+- [ ] iOS — iPad only (phones: gap in `docs/mobile-plan.md`): the mini window's scene, the setting
+  and the routing are built (`mobile/ios/src/mini_window.rs`, `Shell::open_app_links`); still
+  missing is receiving `http(s)` links at all, which iOS hands only to a browser holding Apple's
+  default-browser entitlement (`com.apple.developer.web-browser`) and which NSH's link handler
+  passes on only for schemes an app claims, then handing them to `platform::take_links`
+- [x] Android
 
 ### Warning page, Visit Anyway and the adult and pop-up switches for listed sites (2026-12-01)
 

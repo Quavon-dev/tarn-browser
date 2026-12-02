@@ -16,6 +16,8 @@
       "NSCameraUsageDescription": "A website you visit asks to use the camera.",
       "NSMicrophoneUsageDescription": "A website you visit asks to use the microphone.",
       "NSFaceIDUsageDescription": "Tarn asks for Face ID before it trusts a site's certificate you confirmed.",
+      "UIApplicationSceneManifest": { "UIApplicationSupportsMultipleScenes": true },
+      "NSUserActivityTypes": ["de.quavon.tarn.mini"],
       "UTExportedTypeDeclarations": [
         {
           "UTTypeIdentifier": "de.quavon.tarn.space",

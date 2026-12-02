@@ -215,3 +215,9 @@ pub fn read_opened(path: &std::path::Path) -> Result<browser_core::space_share::
     }
     read
 }
+
+/// Whether this is an iPad, where a link from another app may open in a mini window of its own
+/// scene (`mini_window`).
+pub fn mini_windows() -> bool {
+    MainThreadMarker::new().is_some_and(crate::mini_window::supported)
+}

@@ -1473,3 +1473,68 @@ fn links_from_other_apps_open_as_links_of_an_opaque_page_and_a_flood_is_capped()
     shell.open_app_links(flood, now);
     assert_eq!(shell.tab_count(), 2 + 8, "at most ten links in ten seconds");
 }
+
+#[test]
+fn a_single_link_from_another_app_opens_in_a_mini_window_on_a_tablet_and_open_in_tarn_moves_it_to_a_tab() {
+    let (_dir, mut shell) = open();
+    let now = std::time::Instant::now();
+    shell.open_app_links(vec!["https://news.test/a?utm_source=x".into()], now);
+    assert!(shell.mini.is_none(), "a phone opens a tab");
+    assert_eq!(shell.tab_count(), 2);
+
+    shell.mini_windows = true;
+    shell.open_app_links(vec!["https://docs.test/a?utm_source=x".into()], now);
+    assert_eq!(shell.tab_count(), 2, "Mini Window is the default");
+    let load = shell.mini_view().and_then(|v| v.load).expect("the mini window loads the link");
+    assert_eq!((load.url.as_str(), load.opener.as_deref()), ("https://docs.test/a", Some("about:blank")), "cleaned, and judged as a link (S10)");
+    assert_eq!(shell.mini_view().map(|v| v.profile), shell.profile_props().map(|p| p.profile), "the current space's profile");
+
+    shell.open_app_links(vec!["https://b.test/".into()], now);
+    assert_eq!(shell.tab_count(), 3, "a second link while one shows opens as a tab");
+    shell.open_app_links(vec!["https://c.test/".into(), "https://d.test/".into()], now);
+    assert_eq!(shell.tab_count(), 5, "several links open as tabs");
+
+    let page = json!({ "url": "https://docs.test/b", "title": "Docs" });
+    shell.mini_event("committed", &page);
+    assert_eq!(shell.mini_heading(), Some(("Docs".to_owned(), "docs.test".to_owned())));
+    assert_eq!(shell.mini_event("prompt", &json!({ "id": 7, "kind": "alert" })), vec![("answer", json!({ "id": 7, "accept": false }))]);
+    shell.mini_event(tarn_mobile::mini_window::EVENT, &json!({ "action": "open" }));
+    assert!(shell.mini.is_none() && shell.mini_view().is_none());
+    assert_eq!(shell.tab_count(), 6);
+    let moved = shell.views().into_iter().filter_map(|v| v.load).find(|l| l.url == "https://docs.test/b").expect("Open in Tarn loads the page in a tab");
+    assert_eq!(moved.opener.as_deref(), Some("about:blank"));
+
+    shell.open_app_links(vec!["https://e.test/".into()], now + std::time::Duration::from_secs(11));
+    assert!(shell.mini.is_some());
+    shell.mini_event(tarn_mobile::mini_window::EVENT, &json!({ "action": "close" }));
+    assert!(shell.mini.is_none());
+    assert_eq!(shell.tab_count(), 6, "close drops the page");
+    shell.open_app_links(vec!["https://g.test/".into()], now + std::time::Duration::from_secs(11));
+    shell.clear_data();
+    assert!(shell.mini.is_none(), "clearing the profile's data closes its mini window");
+
+    shell.set_switch(browser_core::prefs::MINI_WINDOW, false);
+    shell.open_app_links(vec!["https://f.test/".into()], now + std::time::Duration::from_secs(11));
+    assert!(shell.mini.is_none(), "New Tab");
+    assert_eq!(shell.tab_count(), 7);
+}
+
+#[test]
+fn a_listed_site_in_the_mini_window_moves_to_a_tab_that_shows_the_warning() {
+    let (_dir, mut shell) = open();
+    shell.mini_windows = true;
+    shell.filters_held = true;
+    shell.open_app_links(vec!["https://docs.test/".into()], std::time::Instant::now());
+    assert_eq!(shell.mini_view().map(|v| v.load), Some(None), "held until Shield's filter lists are ready, as a tab's load is");
+    shell.filters_held = false;
+    shell.mini_event("blocked", &json!({ "reason": "shield", "url": "https://ads.test/", "popup": true }));
+    assert!(shell.mini.is_some(), "a refused pop-up leaves the page");
+    shell.mini_event("blocked", &json!({ "reason": "listed", "category": "malware", "url": "https://bad.test/" }));
+    assert!(shell.mini.is_none());
+    let load = shell.views().into_iter().filter_map(|v| v.load).find(|l| l.url == "https://bad.test/").expect("a tab loads the listed address");
+    assert_eq!(load.opener.as_deref(), Some("about:blank"));
+
+    shell.open_app_links(vec!["https://docs.test/".into()], std::time::Instant::now());
+    shell.mini_event("crashed", &json!({}));
+    assert!(shell.mini.is_none() && shell.views().into_iter().filter_map(|v| v.load).any(|l| l.url == "https://docs.test/"), "a tab reloads a crashed page");
+}

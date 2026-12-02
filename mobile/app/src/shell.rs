@@ -154,6 +154,10 @@ pub struct Shell<D: Platform> {
     pub(crate) cleared_downloads: Option<(String, (bool, Id), Vec<Download>)>,
     /// When links from other apps came, for `browser_core::incoming::admit_links`.
     pub(crate) incoming: Vec<std::time::Instant>,
+    /// Whether the device shows a link from another app in a window of its own: an iPad, or an
+    /// Android tablet.
+    pub mini_windows: bool,
+    pub mini: Option<crate::mini_window::MiniWindow>,
     pub sort_undo: Option<(String, (bool, browser_core::cleanup::Undo))>,
     /// Pages, tabs and selections read for the assistant, with the command a selection runs, for
     /// the chat to attach.
@@ -204,7 +208,7 @@ pub struct Shell<D: Platform> {
     pub(crate) cert_seen: std::cell::RefCell<HashMap<Id, engine::cert::Exceptions>>,
 }
 
-fn downloads_sink() -> Rc<dyn Fn(engine::Event)> {
+pub(crate) fn downloads_sink() -> Rc<dyn Fn(engine::Event)> {
     Rc::new(|_| {})
 }
 
@@ -244,6 +248,8 @@ impl<D: Platform> Shell<D> {
             download_notices: Vec::new(),
             cleared_downloads: None,
             incoming: Vec::new(),
+            mini_windows: false,
+            mini: None,
             sort_undo: None,
             assistant_pages: Vec::new(),
             transfers: Vec::new(),
@@ -337,6 +343,12 @@ impl<D: Platform> Shell<D> {
     /// What every view of the current profile shares, read from its stores.
     pub fn profile_props(&self) -> Option<ProfileProps> {
         let (private, profile_id) = self.model.profile()?;
+        let props = self.profile_props_of(private, profile_id)?;
+        Some(ProfileProps { assistant: self.model.assistant_commands(&self.core), ..props })
+    }
+
+    /// `profile_props` of any open profile, without the assistant's commands.
+    pub(crate) fn profile_props_of(&self, private: bool, profile_id: Id) -> Option<ProfileProps> {
         let profile = self.store_id(private, profile_id)?;
         let profiles = self.core.profiles.borrow();
         let rt = profiles.get(&(private, profile_id))?;
@@ -362,8 +374,8 @@ impl<D: Platform> Shell<D> {
             zaps,
             sort_downloads: self.setting_on(crate::scripts::SORT_DOWNLOADS),
             safe_browsing: browser_core::onboarding::privacy::BLOCK_DANGEROUS.on(&self.core.disk),
-            cert_exceptions: self.cert_exceptions(),
-            assistant: self.model.assistant_commands(&self.core),
+            cert_exceptions: self.cert_exceptions_of(private, profile_id),
+            assistant: None,
         })
     }
 
@@ -1019,6 +1031,9 @@ impl<D: Platform> Shell<D> {
         self.cleared_downloads = None;
         self.model.closed_tabs.clear_profile(private, id);
         self.forget_icons((private, id));
+        if !private && self.mini.as_ref().is_some_and(|m| m.profile == id) {
+            self.mini = None;
+        }
         let before = self.store_id(private, id);
         if let Some(rt) = self.core.profiles.borrow_mut().remove(&(private, id)) {
             D::wipe_persistent(&rt.own_store);

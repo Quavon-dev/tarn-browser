@@ -75,6 +75,11 @@ final class Host {
         LINKS.addLast(url);
     }
 
+    /** 1 on a tablet, where a link from another app may open in a mini window ({@link MiniActivity}). */
+    static int miniWindows() {
+        return app != null && app.getResources().getConfiguration().smallestScreenWidthDp >= 600 ? 1 : 0;
+    }
+
     /** Called by the shell on its own thread: the oldest link waiting, or null. */
     static synchronized String takeLink() {
         return LINKS.pollFirst();

@@ -53,6 +53,16 @@
             android:label="Tarn Private"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection|colorMode|touchscreen|mcc|mnc|grammaticalGender"
             android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name=".MiniActivity"
+            android:exported="false"
+            android:taskAffinity="de.quavon.tarn.mini"
+            android:excludeFromRecents="true"
+            android:resizeableActivity="true"
+            android:label="Tarn"
+            android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection|colorMode|touchscreen|mcc|mnc|grammaticalGender"
+            android:windowSoftInputMode="adjustResize" />
         <service
             android:name=".SweepService"
             android:exported="false" />

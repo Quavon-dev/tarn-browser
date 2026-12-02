@@ -350,12 +350,26 @@ decisions come from `browser_core::tarn_ext`.
 - **Gap: Ollama on iOS.** Ollama does not run on iOS, so nothing answers on `127.0.0.1` there;
   Settings › AI offers the Claude API only and names this reason (`mobile/app/src/platform.rs`
   `ASSISTANT`).
+- **Mini window on tablets.** A single link from another app opens in a window of its own while
+  `browser_core::prefs::MINI_WINDOW` is on (`Shell::open_mini_window`): on an Android tablet
+  (smallest width 600 dp) `MiniActivity`, at launch bounds where the system has free-form windows
+  and floating over Tarn otherwise; on an iPad a scene of its own that Tarn asks for as a prominent
+  window (`mobile/ios/src/mini_window.rs`). The page is a web view the shell drives as
+  `tarn.miniwebview`, so it has a tab's profile, Shield level and S10 link check; the window shows
+  its title and site, Open in Tarn and close. Open in Tarn loads the page's address in a new tab of
+  its space, so its back history stays behind. The window has no room for a warning, error or
+  certificate page, a notice or a new window, so a blocked address, a page that needs one of them
+  or a `target=_blank` link opens in a tab instead; a download goes to Downloads. On Android the
+  window closes once it is out of sight, so no page runs where the user cannot reach it. A private space never shows one: its pages stay in
+  its own window (on Android, its own process). With several scenes allowed, any iPad scene other
+  than Tarn's window and the mini window's is closed as it connects, since NSH runs the app in
+  one window.
 - **Gap: mini window on phones.** iOS gives an app on a phone one full-screen window, with no
   window of its own over other apps. Android allows one only with the Display over other apps
   permission (`SYSTEM_ALERT_WINDOW`), which lets an app draw over every app at any time; Tarn does
   not ask for that to show a link. On an Android phone a link from another app opens as a tab;
   iOS hands web links only to a browser with Apple's default-browser entitlement
-  (`docs/port-backlog.md`).
+  (`docs/port-backlog.md`), so the iPad mini window opens only once it does.
 - **Gap: extension `cookies` on Android.** `CookieManager` reads cookies only by address, as
   `name=value` pairs without domain, path or flags, and has no call that lists the jar, so the
   router cannot tell whose host a cookie belongs to or whether it is secure, and a deletion cannot

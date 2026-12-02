@@ -18,6 +18,8 @@ pub mod folders;
 #[cfg(target_os = "ios")]
 mod handler;
 #[cfg(target_os = "ios")]
+mod mini_window;
+#[cfg(target_os = "ios")]
 mod page_root;
 #[cfg(target_os = "ios")]
 mod scripts;

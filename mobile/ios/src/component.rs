@@ -104,7 +104,7 @@ pub(crate) struct Built {
 pub struct Inner {
     pub(crate) mtm: MainThreadMarker,
     pub context: ComponentContext,
-    root: Retained<UIView>,
+    pub(crate) root: Retained<UIView>,
     pub(crate) props: RefCell<Props>,
     pub(crate) built: RefCell<Option<Built>>,
     level_dirty: Cell<bool>,
@@ -669,7 +669,7 @@ pub fn settle(pending: Pending, accept: bool, args: &Value) {
     }
 }
 
-struct TarnWebView(Rc<Inner>);
+pub(crate) struct TarnWebView(pub(crate) Rc<Inner>);
 
 impl NativeComponent for TarnWebView {
     fn view(&self) -> &UIView {
@@ -750,38 +750,41 @@ impl Drop for TarnWebView {
 
 pub fn register(components: &Components) {
     crate::extpage::register(components);
+    components.register("tarn.webview", Rc::new(|context: ComponentContext| -> Box<dyn NativeComponent> { Box::new(TarnWebView(inner(context))) }));
     components.register(
-        "tarn.webview",
-        Rc::new(|context: ComponentContext| -> Box<dyn NativeComponent> {
-            let mtm = MainThreadMarker::new().expect("components are made on the main thread");
-            let inner = Rc::new_cyclic(|weak| Inner {
-                mtm,
-                context,
-                root: crate::page_root::PageRoot::view(mtm, weak.clone()),
-                props: RefCell::new(Props::default()),
-                built: RefCell::new(None),
-                level_dirty: Cell::new(false),
-                safe_browsing_dirty: Cell::new(false),
-                loaded_seq: Cell::new(0),
-                scheduled: Cell::new(false),
-                compiling: Cell::new(false),
-                shell_load: RefCell::new(None),
-                shell_file: Cell::new(false),
-                opened_files: RefCell::default(),
-                opener: RefCell::new(None),
-                shell_history: Cell::new(false),
-                resend_credit: Cell::new(false),
-                find: Rc::default(),
-                popups: RefCell::default(),
-                downloads: RefCell::default(),
-                zoom: Cell::new(1.0),
-                pending: RefCell::new(HashMap::new()),
-                closed: Cell::new(false),
-                dialogs: Cell::new(0),
-            });
-            crate::transfers::register(&inner);
-            crate::tarn_ext::register(&inner);
-            Box::new(TarnWebView(inner))
-        }),
+        "tarn.miniwebview",
+        Rc::new(|context: ComponentContext| -> Box<dyn NativeComponent> { Box::new(crate::mini_window::MiniWebView::new(context)) }),
     );
+}
+
+pub(crate) fn inner(context: ComponentContext) -> Rc<Inner> {
+    let mtm = MainThreadMarker::new().expect("components are made on the main thread");
+    let inner = Rc::new_cyclic(|weak| Inner {
+        mtm,
+        context,
+        root: crate::page_root::PageRoot::view(mtm, weak.clone()),
+        props: RefCell::new(Props::default()),
+        built: RefCell::new(None),
+        level_dirty: Cell::new(false),
+        safe_browsing_dirty: Cell::new(false),
+        loaded_seq: Cell::new(0),
+        scheduled: Cell::new(false),
+        compiling: Cell::new(false),
+        shell_load: RefCell::new(None),
+        shell_file: Cell::new(false),
+        opened_files: RefCell::default(),
+        opener: RefCell::new(None),
+        shell_history: Cell::new(false),
+        resend_credit: Cell::new(false),
+        find: Rc::default(),
+        popups: RefCell::default(),
+        downloads: RefCell::default(),
+        zoom: Cell::new(1.0),
+        pending: RefCell::new(HashMap::new()),
+        closed: Cell::new(false),
+        dialogs: Cell::new(0),
+    });
+    crate::transfers::register(&inner);
+    crate::tarn_ext::register(&inner);
+    inner
 }

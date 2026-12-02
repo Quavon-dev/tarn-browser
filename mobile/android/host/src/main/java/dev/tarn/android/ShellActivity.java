@@ -25,6 +25,7 @@ abstract class ShellActivity extends Activity {
         if (storage != null) nsh.setStorageDirectory(storage);
         nsh.registerComponent("tarn.webview", context -> new TarnWebView(context, noPersonalizedLearning));
         nsh.registerComponent("tarn.extpage", ExtensionPage::new);
+        nsh.registerComponent("tarn.miniwebview", MiniActivity::create);
         setContentView(nsh);
         nsh.runRustApp("nsh");
     }
