@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ai::secrets::{Keyring, SERVICE, Secrets};
-use browser_core::sync::{self, FsDir, KEY_ACCOUNT, SyncKey};
+use browser_core::sync::{self, FsDir, SyncKey};
 use nsh_core::file_dialog::OpenDialog;
 use nsh_core::prelude::*;
 use store::{Id, Store};
@@ -42,10 +42,10 @@ pub fn start(ui: Ui) {
     if STARTED.replace(true) {
         return;
     }
-    if read(ui, |b| sync::config(&b.core.disk).is_some()) == Some(true) {
+    if let Some(Some(account)) = read(ui, |b| sync::config(&b.core.disk).and_then(|_| sync::key_account(&b.core.disk).ok())) {
         Owner::detached().run(|| {
             drop(spawn(async move {
-                let key = blocking(|| Keyring.get(SERVICE, KEY_ACCOUNT).ok().flatten().and_then(|hex| SyncKey::import(&hex).ok())).await.ok().flatten();
+                let key = blocking(move || Keyring.get(SERVICE, &account).ok().flatten().and_then(|hex| SyncKey::import(&hex).ok())).await.ok().flatten();
                 match key {
                     Some(key) => {
                         with(|s| s.key = Some(Arc::new(key)));
@@ -100,9 +100,22 @@ fn finished(ui: Ui, report: Result<sync::Report, String>) {
             Err(e) => Some(e.clone()),
         };
     });
-    if report.is_ok_and(|r| r.changed) {
+    let report = report.unwrap_or_default();
+    let levels = read(ui, |b| sync::config(&b.core.disk)).flatten().filter(|_| report.levels);
+    if let Some(config) = &levels {
+        let profile = config.profile;
+        act(ui, move |b| b.core.refresh_levels(profile));
+        crate::extensions::levels_changed(profile);
+    }
+    let profile = levels.map(|c| c.profile);
+    if report.changed || profile.is_some() {
         for window in WINDOWS.with_borrow(Vec::clone) {
-            act(window, |b| b.sync_shared());
+            act(window, move |b| {
+                b.sync_shared();
+                if let Some(id) = profile {
+                    b.reload_profile_pages(false, id);
+                }
+            });
         }
     }
 }
@@ -115,12 +128,13 @@ fn turn_on(ui: Ui, profile: Id, folder: PathBuf, passphrase: String, join: bool,
                 std::fs::create_dir_all(&folder).map_err(|e| format!("The folder could not be created: {e}"))?;
                 let store = Store::open(&crate::data::root()).map_err(|e| e.to_string())?;
                 let dir = FsDir(folder.clone());
+                let account = sync::key_account(&store).map_err(|e| e.to_string())?;
                 let key = if join { sync::join_key(&store, &dir, &passphrase) } else { sync::new_key(&passphrase) }.map_err(|e| e.to_string())?;
-                Keyring.set(SERVICE, KEY_ACCOUNT, &key.export()).map_err(|e| format!("The key could not be stored: {e}"))?;
+                Keyring.set(SERVICE, &account, &key.export()).map_err(|e| format!("The key could not be stored: {e}"))?;
                 match sync::enable(&store, &dir, profile, &folder.to_string_lossy(), &key) {
                     Ok(report) => Ok((key, report)),
                     Err(e) => {
-                        Keyring.delete(SERVICE, KEY_ACCOUNT).ok();
+                        Keyring.delete(SERVICE, &account).ok();
                         sync::disable(&store).ok();
                         Err(e.to_string())
                     }
@@ -144,9 +158,13 @@ fn turn_on(ui: Ui, profile: Id, folder: PathBuf, passphrase: String, join: bool,
 }
 
 fn turn_off(ui: Ui) -> Option<String> {
-    let error = read(ui, |b| sync::disable(&b.core.disk).err().map(|e| e.to_string())).flatten();
+    let account = read(ui, |b| {
+        let account = sync::key_account(&b.core.disk);
+        sync::disable(&b.core.disk).and(account).map_err(|e| e.to_string())
+    })
+    .unwrap_or_else(|| Err("The browser window is closed.".into()));
     with(|s| *s = State::default());
-    error.or_else(|| Keyring.delete(SERVICE, KEY_ACCOUNT).err().map(|e| format!("The key could not be deleted: {e}")))
+    account.and_then(|account| Keyring.delete(SERVICE, &account).map_err(|e| format!("The key could not be deleted: {e}"))).err()
 }
 
 pub fn pane(ui: Ui) -> View {

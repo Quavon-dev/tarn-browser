@@ -61,6 +61,16 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Whether `parent` is `item` or lies inside it, so making it the parent would close a loop.
+    fn inside(&self, table: &str, item: Id, parent: Option<Id>) -> Result<bool> {
+        let Some(parent) = parent else { return Ok(false) };
+        let sql = format!(
+            "WITH RECURSIVE up(id) AS (SELECT ?1 UNION SELECT t.parent_id FROM {table} t JOIN up ON t.id = up.id WHERE t.parent_id IS NOT NULL)
+             SELECT EXISTS (SELECT 1 FROM up WHERE id = ?2)"
+        );
+        Ok(self.conn().query_row(&sql, params![parent, item], |r| r.get(0))?)
+    }
+
     fn bury(&self, profile_id: Id, kind: &str, key: &str, at: i64) -> Result<()> {
         self.conn().execute(
             "INSERT OR REPLACE INTO sync_tombstones (profile_id, kind, key, deleted_at) VALUES (?1, ?2, ?3, ?4)",
@@ -217,7 +227,7 @@ impl Store {
                 Act::Skip => {}
                 Act::Insert => {
                     self.conn().execute(
-                        "INSERT INTO spaces (profile_id, name, icon, color, position, sync_id, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                        "INSERT OR IGNORE INTO spaces (profile_id, name, icon, color, position, sync_id, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                         params![profile_id, item.name, item.icon, item.color, item.position, item.id, m.updated_at],
                     )?;
                     self.unbury(profile_id, "space", &item.id)?;
@@ -267,12 +277,13 @@ impl Store {
                 match (act(m, rows.get(&item.id).copied(), buried.get(&item.id).copied(), device), space) {
                     (Act::Insert, Some(space)) => {
                         self.conn().execute(
-                            "INSERT INTO folders (space_id, parent_id, name, position, sync_id, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                            "INSERT OR IGNORE INTO folders (space_id, parent_id, name, position, sync_id, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                             params![space, parent, item.name, item.position, item.id, m.updated_at],
                         )?;
                         self.unbury(profile_id, "folder", &item.id)?;
                     }
                     (Act::Update(id), Some(space)) => {
+                        let parent = if self.inside("folders", id, parent)? { None } else { parent };
                         self.conn().execute(
                             "UPDATE folders SET space_id = ?2, parent_id = ?3, name = ?4, position = ?5, updated_at = ?6
                              WHERE id = ?1 AND (space_id IS NOT ?2 OR parent_id IS NOT ?3 OR name IS NOT ?4 OR position IS NOT ?5)",
@@ -315,7 +326,7 @@ impl Store {
             match (act(m, rows.get(&item.id).copied(), buried.get(&item.id).copied(), device), space) {
                 (Act::Insert, Some(space)) => {
                     self.conn().execute(
-                        "INSERT INTO tabs (space_id, folder_id, kind, url, title, position, pinned_url, sync_id, updated_at)
+                        "INSERT OR IGNORE INTO tabs (space_id, folder_id, kind, url, title, position, pinned_url, sync_id, updated_at)
                          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?4, ?7, ?8)",
                         params![space, folder, kind, item.url, item.title, item.position, item.id, m.updated_at],
                     )?;
@@ -365,13 +376,14 @@ impl Store {
                     Act::Skip => {}
                     Act::Insert => {
                         self.conn().execute(
-                            "INSERT INTO bookmarks (profile_id, parent_id, url, title, position, created_at, sync_id, updated_at)
+                            "INSERT OR IGNORE INTO bookmarks (profile_id, parent_id, url, title, position, created_at, sync_id, updated_at)
                              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?6)",
                             params![profile_id, parent, item.url, item.title, item.position, m.updated_at, item.id],
                         )?;
                         self.unbury(profile_id, "bookmark", &item.id)?;
                     }
                     Act::Update(id) => {
+                        let parent = if self.inside("bookmarks", id, parent)? { None } else { parent };
                         self.conn().execute(
                             "UPDATE bookmarks SET parent_id = ?2, url = ?3, title = ?4, position = ?5, updated_at = ?6
                              WHERE id = ?1 AND (parent_id IS NOT ?2 OR url IS NOT ?3 OR title IS NOT ?4 OR position IS NOT ?5)",
@@ -399,9 +411,14 @@ impl Store {
         for item in settings {
             let m = &item.meta;
             if item.key == SHIELD_LEVEL {
-                let at: Option<i64> = conn.query_row("SELECT shield_updated_at FROM profiles WHERE id = ?1", [profile_id], |r| r.get(0)).optional()?;
-                if let (Some(at), false) = (at, m.deleted)
+                // Lockdown wipes the profile's website data, so only the user turns it on or off here.
+                let local: Option<(i64, String)> = conn
+                    .query_row("SELECT shield_updated_at, shield_level FROM profiles WHERE id = ?1", [profile_id], |r| Ok((r.get(0)?, r.get(1)?)))
+                    .optional()?;
+                let lockdown = |level: &str| level == "lockdown";
+                if let (Some((at, level)), false) = (local, m.deleted)
                     && (m.updated_at, m.device.as_str()) > (at, device)
+                    && lockdown(&level) == lockdown(&item.value)
                 {
                     conn.execute(
                         "UPDATE profiles SET shield_level = ?2, shield_updated_at = ?3 WHERE id = ?1 AND shield_level IS NOT ?2",
@@ -520,6 +537,61 @@ mod tests {
         s.delete_profile(p).unwrap();
         let left: i64 = s.conn().query_row("SELECT COUNT(*) FROM sync_tombstones", [], |r| r.get(0)).unwrap();
         assert_eq!(left, 0);
+    }
+
+    #[test]
+    fn crossed_moves_never_close_a_loop() {
+        let (s, p) = store();
+        let space = s.create_space(p, "S", "").unwrap();
+        let a = s.create_folder(space.id, None, "A").unwrap();
+        let b = s.create_folder(space.id, Some(a.id), "B").unwrap();
+        let x = s.add_bookmark(p, None, None, "X", 1).unwrap();
+        let y = s.add_bookmark(p, Some(x.id), None, "Y", 1).unwrap();
+        let mut snap = s.sync_snapshot(p, B).unwrap();
+        let id_of = |name: &str, snap: &Snapshot| snap.folders.iter().find(|f| f.name == name).map(|f| f.id.clone());
+        let (fa, fb) = (id_of("A", &snap).unwrap(), id_of("B", &snap).unwrap());
+        let bx = snap.bookmarks.iter().find(|m| m.title == "X").unwrap().id.clone();
+        let by = snap.bookmarks.iter().find(|m| m.title == "Y").unwrap().id.clone();
+        for f in &mut snap.folders {
+            if f.id == fa {
+                f.parent = Some(fb.clone());
+                f.meta.updated_at = i64::MAX / 2;
+            }
+        }
+        for m in &mut snap.bookmarks {
+            if m.id == bx {
+                m.parent = Some(by.clone());
+                m.meta.updated_at = i64::MAX / 2;
+            }
+        }
+        s.sync_apply(p, A, &snap).unwrap();
+        assert_eq!(s.folders(space.id).unwrap().into_iter().find(|f| f.id == a.id).unwrap().parent_id, None);
+        assert_eq!(s.folders(space.id).unwrap().into_iter().find(|f| f.id == b.id).unwrap().parent_id, Some(a.id));
+        assert_eq!(s.bookmarks(p).unwrap().into_iter().find(|m| m.id == x.id).unwrap().parent_id, None);
+        assert_eq!(s.bookmarks(p).unwrap().into_iter().find(|m| m.id == y.id).unwrap().parent_id, Some(x.id));
+    }
+
+    #[test]
+    fn an_id_another_profile_holds_is_skipped_and_lockdown_is_never_synced() {
+        let (s, p) = store();
+        let other = s.create_profile("O", "uuid-2", false).unwrap().id;
+        s.create_space(other, "Theirs", "").unwrap();
+        let mut snap = s.sync_snapshot(other, B).unwrap();
+        snap.settings.retain(|x| x.key != SHIELD_LEVEL);
+        assert!(s.sync_apply(p, A, &snap).is_ok());
+        assert!(s.spaces(p).unwrap().is_empty());
+
+        let level = |value: &str, at: i64| Snapshot {
+            settings: vec![Setting { key: SHIELD_LEVEL.into(), value: value.into(), meta: Meta { updated_at: at, device: B.into(), deleted: false } }],
+            ..Snapshot::default()
+        };
+        s.sync_apply(p, A, &level("lockdown", 5)).unwrap();
+        assert_eq!(s.profile(p).unwrap().shield_level, ShieldLevel::Standard);
+        s.sync_apply(p, A, &level("strict", 6)).unwrap();
+        assert_eq!(s.profile(p).unwrap().shield_level, ShieldLevel::Strict);
+        s.set_profile_shield_level(p, ShieldLevel::Lockdown).unwrap();
+        s.sync_apply(p, A, &level("standard", i64::MAX / 2)).unwrap();
+        assert_eq!(s.profile(p).unwrap().shield_level, ShieldLevel::Lockdown);
     }
 
     #[test]

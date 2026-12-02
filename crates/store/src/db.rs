@@ -247,7 +247,8 @@ const MIGRATIONS: &[&str] = &[
     "ALTER TABLE spaces ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;",
     "ALTER TABLE extensions ADD COLUMN tarn_runtime INTEGER NOT NULL DEFAULT 0;",
     "ALTER TABLE tabs ADD COLUMN page_seen INTEGER NOT NULL DEFAULT 0;
-     UPDATE tabs SET page_seen = 1;",    "ALTER TABLE spaces ADD COLUMN sync_id TEXT;
+     UPDATE tabs SET page_seen = 1;",
+    "ALTER TABLE spaces ADD COLUMN sync_id TEXT;
      ALTER TABLE spaces ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;
      UPDATE spaces SET sync_id = lower(hex(randomblob(16))), updated_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER);
      CREATE UNIQUE INDEX spaces_sync ON spaces(sync_id);

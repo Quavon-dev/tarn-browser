@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ai::secrets::{Keyring, SERVICE, Secrets};
-use browser_core::sync::{self, FsDir, KEY_ACCOUNT, SyncKey};
+use browser_core::sync::{self, FsDir, SyncKey};
 use gpui::{App, AppContext, AsyncApp, Global, actions};
 use store::{Id, Store};
 
@@ -27,9 +27,10 @@ impl Global for State {}
 /// Loads the key when sync is on, then syncs every minute and soon after local changes.
 pub(crate) fn start(cx: &mut App) {
     cx.set_global(State::default());
-    if sync::config(&crate::shared::core(cx).disk).is_some() {
+    let core = crate::shared::core(cx);
+    if let (Some(_), Ok(account)) = (sync::config(&core.disk), sync::key_account(&core.disk)) {
         cx.spawn(async move |cx| {
-            let key = cx.background_spawn(async { Keyring.get(SERVICE, KEY_ACCOUNT).ok().flatten().and_then(|hex| SyncKey::import(&hex).ok()) }).await;
+            let key = cx.background_spawn(async move { Keyring.get(SERVICE, &account).ok().flatten().and_then(|hex| SyncKey::import(&hex).ok()) }).await;
             cx.update(|cx| match key {
                 Some(key) => {
                     cx.global_mut::<State>().key = Some(Arc::new(key));
@@ -94,15 +95,23 @@ fn finished(report: Result<sync::Report, String>, cx: &mut App) {
         Ok(_) => None,
         Err(e) => Some(e.clone()),
     };
-    if report.is_ok_and(|r| r.changed) {
-        crate::shared::each(cx, |b, _, cx| {
-            b.reload_spaces();
-            b.bookmarks_of = None;
-            b.reload_space();
-            cx.notify();
+    let core = crate::shared::core(cx);
+    let report = report.unwrap_or_default();
+    if report.changed {
+        crate::shared::each(cx, |b, window, cx| b.sync_shared(window, cx));
+    }
+    if let Some(config) = sync::config(&core.disk).filter(|_| report.levels) {
+        core.refresh_levels(config.profile);
+        core.apply_extensions(false, config.profile);
+        crate::tarn_ext::level_changed(&core, config.profile, cx);
+        let mut first = true;
+        crate::shared::each(cx, |b, window, cx| {
+            if std::mem::take(&mut first) {
+                b.restart_profile_views(false, config.profile, None, false, window, cx);
+            }
         });
     }
-    let changes = crate::shared::core(cx).disk.changes();
+    let changes = core.disk.changes();
     cx.global_mut::<State>().changes_seen = changes;
     refresh_settings(cx);
 }
@@ -122,12 +131,13 @@ pub(crate) fn turn_on(profile: Id, folder: PathBuf, passphrase: String, join: bo
                 std::fs::create_dir_all(&folder).map_err(|e| format!("The folder could not be created: {e}"))?;
                 let store = Store::open(&data).map_err(|e| e.to_string())?;
                 let dir = FsDir(folder.clone());
+                let account = sync::key_account(&store).map_err(|e| e.to_string())?;
                 let key = if join { sync::join_key(&store, &dir, &passphrase) } else { sync::new_key(&passphrase) }.map_err(|e| e.to_string())?;
-                Keyring.set(SERVICE, KEY_ACCOUNT, &key.export()).map_err(|e| format!("The key could not be stored: {e}"))?;
+                Keyring.set(SERVICE, &account, &key.export()).map_err(|e| format!("The key could not be stored: {e}"))?;
                 match sync::enable(&store, &dir, profile, &folder.to_string_lossy(), &key) {
                     Ok(report) => Ok((key, report)),
                     Err(e) => {
-                        Keyring.delete(SERVICE, KEY_ACCOUNT).ok();
+                        Keyring.delete(SERVICE, &account).ok();
                         sync::disable(&store).ok();
                         Err(e.to_string())
                     }
@@ -156,11 +166,12 @@ pub(crate) fn turn_on(profile: Id, folder: PathBuf, passphrase: String, join: bo
 /// Turns sync off: the profile's data stays, the key is deleted from the secret store.
 pub(crate) fn turn_off(cx: &mut App) -> Option<String> {
     let core = crate::shared::core(cx);
+    let account = sync::key_account(&core.disk);
     let error = sync::disable(&core.disk)
-        .err()
-        .map(|e| e.to_string())
-        .or_else(|| Keyring.delete(SERVICE, KEY_ACCOUNT).err().map(|e| format!("The key could not be deleted: {e}")));
+        .and(account)
+        .map_err(|e| e.to_string())
+        .and_then(|account| Keyring.delete(SERVICE, &account).map_err(|e| format!("The key could not be deleted: {e}")));
     *cx.global_mut::<State>() = State::default();
     refresh_settings(cx);
-    error
+    error.err()
 }

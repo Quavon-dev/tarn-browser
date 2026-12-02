@@ -15,8 +15,6 @@ pub use ::sync::SyncKey;
 pub const EXTENSION: &str = ".tarnsync";
 /// How long a deletion is remembered: a device away for longer brings deleted items back.
 pub const TOMBSTONE_DAYS: i64 = 90;
-/// Keychain account of the key, beside the AI token's.
-pub const KEY_ACCOUNT: &str = "sync-key";
 
 const PROFILE: &str = "sync_profile";
 const FOLDER: &str = "sync_folder";
@@ -56,7 +54,13 @@ impl SyncDir for FsDir {
     fn write_atomic(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
         use std::io::Write;
         let tmp = self.0.join(format!(".{name}.tmp"));
-        let mut file = std::fs::File::create(&tmp)?;
+        // Whoever shares the folder could plant a link here: remove the entry, then create it
+        // exclusively, which never follows a link.
+        match std::fs::remove_file(&tmp) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
         file.write_all(bytes)?;
         file.sync_all()?;
         std::fs::rename(tmp, self.0.join(name))
@@ -127,6 +131,12 @@ pub fn config(store: &Store) -> Option<Config> {
 /// When this device last finished a sync, in milliseconds since the epoch.
 pub fn last_synced(store: &Store) -> Option<i64> {
     store.setting(LAST).ok()??.parse().ok()
+}
+
+/// Secret-store account of this data folder's key, beside the AI token's: one per device id, so a
+/// second data folder (a test run) never replaces the key of the first.
+pub fn key_account(store: &Store) -> Result<String> {
+    Ok(format!("sync-key-{}", device(store)?))
 }
 
 fn device(store: &Store) -> Result<String> {
@@ -225,7 +235,7 @@ pub fn join_key(store: &Store, dir: &dyn SyncDir, passphrase: &str) -> Result<Sy
 
 /// Turns sync on for `profile` through `dir`, then syncs once. Refused when the folder holds files
 /// `key` cannot open, so a new set never forks an existing one. The caller keeps the key in the
-/// platform's secret store under [`KEY_ACCOUNT`] ([`SyncKey::export`]).
+/// platform's secret store under [`key_account`] ([`SyncKey::export`]).
 pub fn enable(store: &Store, dir: &dyn SyncDir, profile: Id, folder: &str, key: &SyncKey) -> Result<Report> {
     if store.profile(profile)?.is_private {
         return Err(Error::Private);
@@ -258,6 +268,22 @@ pub struct Report {
     pub changed: bool,
     /// Peer files left out: unreadable, tampered with, from another set, or older than one seen before.
     pub refused: usize,
+    /// The profile's Shield level or a per-site level changed: the shell rereads them ([`crate::Core::refresh_levels`]).
+    pub levels: bool,
+}
+
+fn levels(store: &Store, profile: Id) -> Result<(shield::ShieldLevel, Vec<(String, shield::ShieldLevel)>)> {
+    let mut overrides = store.site_overrides(profile)?;
+    overrides.sort();
+    Ok((store.profile(profile)?.shield_level, overrides))
+}
+
+/// Sync stops when the profile it syncs is deleted or reset, so a reset is not undone from the
+/// other devices' files. The shell deletes the key.
+pub fn forget_profile(store: &Store, profile: Id) {
+    if config(store).is_some_and(|c| c.profile == profile) {
+        disable(store).ok();
+    }
 }
 
 /// One round: merges every peer file this key opens into the profile, then writes this device's
@@ -287,7 +313,9 @@ pub fn run(store: &Store, dir: &dyn SyncDir, key: &SyncKey) -> Result<Report> {
             None => report.refused += 1,
         }
     }
+    let before = levels(store, config.profile)?;
     report.changed = store.sync_apply(config.profile, &own, &merged)?;
+    report.levels = levels(store, config.profile)? != before;
     for (id, seq) in seen {
         store.set_setting(&format!("{PEER}{id}"), &seq.to_string())?;
     }
@@ -423,6 +451,39 @@ mod tests {
         std::fs::create_dir_all(home.path().join("Library/CloudStorage/GoogleDrive-a@example.com")).unwrap();
         let names: Vec<_> = suggested_folders(home.path()).into_iter().map(|(n, p)| (n, p.ends_with("Tarn"))).collect();
         assert_eq!(names, [("iCloud Drive", true), ("Google Drive", true)]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_planted_link_is_never_written_through() {
+        let folder = tempfile::tempdir().unwrap();
+        let outside = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(outside.path(), b"keep").unwrap();
+        std::os::unix::fs::symlink(outside.path(), folder.path().join(".x.tarnsync.tmp")).unwrap();
+        FsDir(folder.path().to_owned()).write_atomic("x.tarnsync", b"new").unwrap();
+        assert_eq!(std::fs::read(outside.path()).unwrap(), b"keep");
+        assert_eq!(std::fs::read(folder.path().join("x.tarnsync")).unwrap(), b"new");
+    }
+
+    #[test]
+    fn levels_are_reported_and_reset_or_deleted_profiles_stop_syncing() {
+        let folder = tempfile::tempdir().unwrap();
+        let dir = FsDir(folder.path().to_owned());
+        let (a, pa) = device();
+        let (b, pb) = device();
+        enable(&a, &dir, pa, "folder", &key(1)).unwrap();
+        enable(&b, &dir, pb, "folder", &key(1)).unwrap();
+        a.set_site_override(pa, "a.test", Some(shield::ShieldLevel::Strict)).unwrap();
+        run(&a, &dir, &key(1)).unwrap();
+        assert!(run(&b, &dir, &key(1)).unwrap().levels);
+        assert!(!run(&b, &dir, &key(1)).unwrap().levels);
+
+        b.create_profile("Other", "u2", false).unwrap();
+        forget_profile(&b, pb + 1);
+        assert!(config(&b).is_some(), "another profile leaves sync on");
+        assert!(crate::profiles::delete(&b, pb).is_some());
+        assert!(config(&b).is_none(), "deleting the synced profile turns sync off");
+        assert_ne!(key_account(&a).unwrap(), key_account(&b).unwrap());
     }
 
     #[test]
