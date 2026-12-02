@@ -53,6 +53,7 @@ fi
 framework="$frameworks/Chromium Embedded Framework.framework"
 [[ -d "$framework" ]] || { echo "the bundle has no CEF framework" >&2; exit 1; }
 check "$app" "$media"
+check "$app/Contents/MacOS/tarn-cli-bridge" ""
 check "$framework" ""
 for lib in "$framework/Libraries/"*.dylib; do check "$lib" ""; done
 for flavor in "" " (GPU)" " (Renderer)" " (Plugin)" " (Alerts)"; do
@@ -71,7 +72,8 @@ tarn Helper (Renderer).app
 tarn Helper.app"
 [[ "$(ls -A "$frameworks" | LC_ALL=C sort)" == "$(LC_ALL=C sort <<<"$expected_entries")" ]] \
   || { echo "Contents/Frameworks holds other entries than the two frameworks and five helpers" >&2; status=1; }
-[[ "$(ls -A "$app/Contents/MacOS")" == tarn ]] || { echo "Contents/MacOS must hold only tarn" >&2; status=1; }
+[[ "$(ls -A "$app/Contents/MacOS" | LC_ALL=C sort)" == $'tarn\ntarn-cli-bridge' ]] \
+  || { echo "Contents/MacOS must hold only tarn and tarn-cli-bridge" >&2; status=1; }
 
 [[ "$status" == 0 ]] && echo "entitlements ok"
 exit "$status"

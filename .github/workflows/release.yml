@@ -126,6 +126,7 @@ jobs:
           path: |
             target/release/tarn.dSYM
             target/release/tarn-chromium-helper.dSYM
+            target/release/tarn-cli-bridge.dSYM
           if-no-files-found: warn
 
   # ClusterFuzzLite's actions always fuzz the triggering commit, not inputs.commit.

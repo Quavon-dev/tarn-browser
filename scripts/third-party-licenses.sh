@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Writes packaging/third-party-licenses.txt (macOS: app and Chromium helper, normal dependencies on
+# Writes packaging/third-party-licenses.txt (macOS: app, Chromium helper and CLI bridge, normal dependencies on
 # aarch64-apple-darwin), packaging/third-party-licenses-windows.txt (app on x86_64-pc-windows-msvc),
 # -linux.txt (linux/ on x86_64-unknown-linux-gnu), -ios.txt and -android.txt (mobile/ on aarch64):
 # every crate compiled into the release with its licence and the licence files it ships; for an MIT or Apache-2.0 crate without licence files those texts follow at the end. --check fails when the committed file is out of date.
@@ -59,7 +59,7 @@ write() {
 
 check="${1:-}"
 write third-party-licenses.txt $'Chromium and the Chromium Embedded Framework: Chromium-CREDITS.html and CEF-LICENSE.txt.\nSparkle: Sparkle-LICENSE.txt.' \
-  aarch64-apple-darwin app/chromium,chromium-helper/chromium "app chromium-helper"
+  aarch64-apple-darwin app/chromium,chromium-helper/chromium "app chromium-helper cli-bridge"
 write third-party-licenses-windows.txt $'Chromium and the Chromium Embedded Framework: Chromium-CREDITS.html and CEF-LICENSE.txt.
 The Microsoft Visual C++ runtime (vcruntime140.dll), redistributed under the Visual Studio license terms.' \
   x86_64-pc-windows-msvc "" app

@@ -82,10 +82,11 @@ install's container.
 ### Reading a macOS crash report
 
 Release and nightly binaries ship stripped, so a crash report lists Tarn's frames only as
-`tarn + <offset>`. The macOS `build` job keeps `tarn.dSYM` and `tarn-chromium-helper.dSYM` as the
+`tarn + <offset>`. The macOS `build` job keeps `tarn.dSYM`, `tarn-chromium-helper.dSYM` and `tarn-cli-bridge.dSYM` as the
 run's `dsym` artifact: not attached to the release, but downloadable from the run until its
 artifacts expire. Frames of `tarn` resolve against `tarn.dSYM`, frames of the `tarn Helper`
-processes (GPU, Renderer and the others) against `tarn-chromium-helper.dSYM`. Take the artifact from
+processes (GPU, Renderer and the others) against `tarn-chromium-helper.dSYM`, frames of
+`tarn-cli-bridge` against its own. Take the artifact from
 the run that built the version in the report, check that `dwarfdump --uuid` on the dSYM shows the
 UUID in the report's Binary Images line for that image, then resolve each frame with
 `atos -o <dSYM> -arch arm64 -l <load address> <frame address>`.
@@ -770,7 +771,7 @@ build. Renovate leaves `cef` and `cef-dll-sys` to this pipeline.
 `bundle.sh` copies Chromium's credits (`CREDITS.html` of the CEF archive), CEF's `LICENSE.txt`,
 Sparkle's licence and `packaging/third-party-licenses.txt` into `Contents/Resources`; Settings ›
 General › About shows them in Finder. `scripts/third-party-licenses.sh` writes that file from
-`cargo metadata` (every crate compiled into the app and the Chromium helper on
+`cargo metadata` (every crate compiled into the app, the Chromium helper and the CLI bridge on
 `aarch64-apple-darwin`, with its licence expression and the licence files it ships); the `check`
 CI job runs it with `--check`, so a dependency change must regenerate it.
 

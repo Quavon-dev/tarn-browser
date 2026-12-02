@@ -3,7 +3,7 @@ name = "cli-bridge"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Sandboxed bridge that runs the user's Claude Code or Codex CLI for Tarn's assistant, with its tools off unless the user gave it all access; not packaged with the app."
+description = "Sandboxed bridge that runs the user's Claude Code or Codex CLI for Tarn's assistant, with its tools off unless the user gave it all access."
 repository.workspace = true
 publish.workspace = true
 
