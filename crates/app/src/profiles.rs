@@ -332,6 +332,8 @@ impl Browser {
         }
         self.close_link_peek_of((false, id), cx);
         crate::shared::others(cx, |b, _, cx| b.close_link_peek_of((false, id), cx));
+        self.close_auth_of(id, cx);
+        crate::shared::others(cx, |b, _, cx| b.close_auth_of(id, cx));
         let current = self.model.current_space().map(|s| (s.private, s.space.id));
         let Some(deleted) = browser_core::profiles::delete(&self.core.disk, id) else { return };
         cx.defer(crate::sync::forget_stale_key);

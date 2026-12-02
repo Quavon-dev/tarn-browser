@@ -177,6 +177,9 @@ impl Browser {
         if self.link_peek.view.is_some() && at_host(self.link_peek.page_url()) {
             self.close_link_peek_of((private, profile_id), cx);
         }
+        if !private && self.auth_page().is_some_and(|(profile, url)| profile == profile_id && at_host(Some(url))) {
+            self.close_auth_of(profile_id, cx);
+        }
         let keys: Vec<TabKey> =
             self.views.iter().filter(|(k, v)| k.private == private && self.profile_of(**k) == Some(profile_id) && on_host(v)).map(|(k, _)| *k).collect();
         self.remake_views(keys, window, cx, |b| {
@@ -314,6 +317,10 @@ impl Browser {
         let target = (private, profile_id);
         self.close_link_peek_of(target, cx);
         crate::shared::others(cx, |b, _, cx| b.close_link_peek_of(target, cx));
+        if !private {
+            self.close_auth_of(profile_id, cx);
+            crate::shared::others(cx, |b, _, cx| b.close_auth_of(profile_id, cx));
+        }
         self.forget_visits(private, profile_id);
         let keys: Vec<TabKey> = self.views.keys().filter(|k| k.private == private && self.profile_of(**k) == Some(profile_id)).copied().collect();
         let folders: Vec<Id> = self

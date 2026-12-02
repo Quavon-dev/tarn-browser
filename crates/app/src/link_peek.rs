@@ -320,9 +320,6 @@ impl Browser {
         if self.link_peek.profile == Some(profile) {
             self.close_link_peek(cx);
         }
-        if !profile.0 {
-            self.close_auth_of(profile.1, cx);
-        }
     }
 
     /// Closes a mini window whose space no longer exists.

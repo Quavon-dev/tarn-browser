@@ -2,6 +2,8 @@ use std::rc::Rc;
 
 use browser_core::tarn_ext::router::auth_stops;
 use engine::{Event, Host, WebView};
+use futures::StreamExt;
+use futures::channel::mpsc;
 use gpui::{
     App, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription,
     WeakEntity, Window, WindowHandle, div, px,
@@ -30,6 +32,7 @@ pub(crate) struct AuthFlow {
     generation: u64,
     url: Url,
     title: String,
+    _escape: Option<engine::menu::EventMonitor>,
 }
 
 impl Browser {
@@ -38,7 +41,8 @@ impl Browser {
         let Some(display) = window.display(cx) else { return false };
         let (bounds, page) = mini_layout(crate::shared::usable_bounds(&*display));
         let display = Some(display.id());
-        self.auth = Some(AuthFlow { profile, request, redirect, window: None, view: None, host: None, page, generation: 0, url, title: String::new() });
+        self.auth =
+            Some(AuthFlow { profile, request, redirect, window: None, view: None, host: None, page, generation: 0, url, title: String::new(), _escape: None });
         let browser = cx.entity().downgrade();
         cx.defer(move |cx| {
             let inset = [SHADOW / 2., SHADOW, SHADOW, SHADOW];
@@ -69,6 +73,14 @@ impl Browser {
         let Some(auth) = self.auth.as_mut() else { return false };
         auth.window = Some(handle);
         auth.host = Some(popup.clone());
+        let (tx, mut rx) = mpsc::unbounded();
+        auth._escape = popup.on_escape(move || drop(tx.unbounded_send(())));
+        cx.spawn(async move |this, cx| {
+            if rx.next().await.is_some() {
+                this.update(cx, |b, cx| b.finish_auth(None, cx)).ok();
+            }
+        })
+        .detach();
         let Some((generation, view)) = built else { return false };
         auth.generation = generation;
         auth.view = Some(Rc::new(view));
@@ -93,9 +105,9 @@ impl Browser {
         Some((generation, view))
     }
 
-    /// Handles an event of the sign-in window's view; false when it is not that view's.
-    pub(crate) fn on_auth_event(&mut self, generation: u64, event: &Event, cx: &mut Context<Self>) -> bool {
-        let Some(auth) = self.auth.as_mut().filter(|a| a.generation == generation && a.view.is_some()) else { return false };
+    /// Handles an event of the sign-in window's view; others are dropped.
+    pub(crate) fn on_auth_event(&mut self, generation: u64, event: &Event, cx: &mut Context<Self>) {
+        let Some(auth) = self.auth.as_mut().filter(|a| a.generation == generation && a.view.is_some()) else { return };
         match event {
             Event::Committed { url, title, .. } | Event::Finished { url, title, .. } => {
                 auth.url = url.clone();
@@ -117,7 +129,6 @@ impl Browser {
             _ => {}
         }
         cx.notify();
-        true
     }
 
     /// Closes the sign-in window; the extension hears `redirect`, or that the user did not approve.
@@ -138,6 +149,18 @@ impl Browser {
             self.finish_auth(None, cx);
         }
     }
+
+    /// The profile and page of the sign-in window, if one is open.
+    pub(crate) fn auth_page(&self) -> Option<(Id, Url)> {
+        self.auth.as_ref().map(|a| (a.profile, a.url.clone()))
+    }
+
+    /// The sign-in window `id` went away without Cancel, as by the system's close.
+    fn auth_window_gone(&mut self, id: gpui::WindowId, cx: &mut App) {
+        if self.auth.as_ref().is_some_and(|a| a.window.is_some_and(|w| w.window_id() == id)) {
+            self.finish_auth(None, cx);
+        }
+    }
 }
 
 pub(crate) struct AuthWindow {
@@ -150,7 +173,9 @@ impl AuthWindow {
     fn new(browser: WeakEntity<Browser>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus);
-        let subscriptions = browser.upgrade().map(|b| cx.observe(&b, |_, _, cx| cx.notify())).into_iter().collect();
+        let (id, owner) = (window.window_handle().window_id(), browser.clone());
+        let gone = cx.on_release(move |_, cx| cx.defer(move |cx| drop(owner.update(cx, |b, cx| b.auth_window_gone(id, cx)))));
+        let subscriptions = browser.upgrade().map(|b| cx.observe(&b, |_, _, cx| cx.notify())).into_iter().chain([gone]).collect();
         AuthWindow { browser, focus, _subscriptions: subscriptions }
     }
 

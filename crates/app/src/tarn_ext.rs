@@ -609,14 +609,14 @@ fn show_page(core: &Rc<AppCore>, profile: Id, install: &str, kind: PageKind, (ho
 /// Opens the install's options page at the top right, or its side panel beside the sidebar, of a
 /// window showing the profile's persistent space, and nowhere else; with `toggle` an open one closes.
 fn open_options(core: &Rc<AppCore>, profile: Id, install: &str, kind: PageKind, toggle: bool, cx: &mut App) {
+    if kind == PageKind::SidePanel {
+        return open_side_panel(core, profile, install, cx);
+    }
     if core.tarn.borrow().rt.page(profile, install, kind).is_some() {
         if toggle && let Some(page) = core.tarn.borrow_mut().rt.take_page(profile, install, kind) {
             page.close_popup();
         }
         return;
-    }
-    if kind == PageKind::SidePanel {
-        return open_side_panel(core, profile, install, cx);
     }
     let mut anchor = None;
     crate::shared::each(cx, |b, window, _| {
@@ -638,17 +638,29 @@ fn open_options(core: &Rc<AppCore>, profile: Id, install: &str, kind: PageKind, 
 }
 
 /// Docks the install's side panel beside the sidebar of a window showing the profile's persistent
-/// space, in place of the panel that window showed.
+/// space, in place of the panel that window showed. One shown already stays; one hidden in a window
+/// showing another space closes and opens here.
 fn open_side_panel(core: &Rc<AppCore>, profile: Id, install: &str, cx: &mut App) {
     let Some(url) = core.tarn.borrow().rt.page_url(profile, install, PageKind::SidePanel, &policy(core, profile)) else { return };
-    let mut shown = false;
     let target = Some((profile, install.to_owned()));
-    crate::shared::each(cx, |b, _, cx| {
+    let shows = |b: &Browser| b.model.agent_profile.is_none() && b.model.current_space().is_some_and(|s| !s.private && s.space.profile_id == profile);
+    let open = core.tarn.borrow().rt.page(profile, install, PageKind::SidePanel).is_some();
+    let mut shown = false;
+    crate::shared::each(cx, |b, _, _| {
         if b.side_panel == target {
-            b.side_panel = None;
+            shown = open && shows(b);
+            b.side_panel = b.side_panel.take().filter(|_| shown);
         }
-        let shows = b.model.agent_profile.is_none() && b.model.current_space().is_some_and(|s| !s.private && s.space.profile_id == profile);
-        let Some(host) = b.host.clone().filter(|_| shows && !shown) else { return };
+    });
+    if shown {
+        return;
+    }
+    if open {
+        let effects = core.tarn.borrow_mut().rt.page_closed(profile, install, PageKind::SidePanel);
+        run(core, effects, cx);
+    }
+    crate::shared::each(cx, |b, _, cx| {
+        let Some(host) = b.host.clone().filter(|_| shows(b) && !shown) else { return };
         let Some(page) = open_page(core, profile, install, PageKind::SidePanel, &host) else { return };
         page.load(&url);
         b.close_side_panel();
@@ -699,12 +711,14 @@ pub(crate) fn side_panel(b: &mut Browser, window: &gpui::Window, cx: &mut gpui::
         .flex()
         .items_center()
         .child(div().flex_1().min_w_0().text_size(px(ui::theme::TEXT)).font_weight(gpui::FontWeight::SEMIBOLD).child(ui::text::bounded_title(&name)))
-        .child(ui::controls::tab_stop(icon_button("side-panel-close", Icon::Close, true)).tooltip(tooltip("Close Side Panel", None)).on_click(cx.listener(
-            |b, _, _, cx| {
-                b.close_side_panel();
-                cx.notify();
-            },
-        )));
+        .child(
+            ui::controls::tab_stop(icon_button("side-panel-close", Icon::Close, true))
+                .tooltip(tooltip("Close Side Panel", None))
+                .on_click(cx.listener(|b, _, _, cx| {
+                    b.close_side_panel();
+                    cx.notify();
+                })),
+        );
     let (core, host, covered) = (b.core.clone(), b.host.clone()?, b.card_open());
     let page = gpui::canvas(
         move |bounds, _, _| {
@@ -843,7 +857,7 @@ fn auth_flow(core: &Rc<AppCore>, profile: Id, request: u64, flow: (Url, String),
     let (mut busy, mut opened) = (false, false);
     crate::shared::each(cx, |b, _, _| busy |= b.auth.is_some());
     crate::shared::each(cx, |b, window, cx| {
-        if !busy && !opened && b.model.current_space().is_some_and(|s| !s.private && s.space.profile_id == profile) {
+        if !busy && !opened && b.model.agent_profile.is_none() && b.model.current_space().is_some_and(|s| !s.private && s.space.profile_id == profile) {
             opened = b.open_auth_window(profile, request, flow.clone(), window, cx);
         }
     });
