@@ -85,8 +85,11 @@ struct Tab {
     link_load: Cell<bool>,
     /// The profile's download events, which outlive the tab.
     downloads: std::cell::OnceCell<Rc<dyn Fn(Event)>>,
-    /// Downloads the shell started here that Chromium has not begun, by first URL.
-    shell_downloads: RefCell<Vec<(Url, crate::downloads::Requested)>>,
+    /// Downloads the shell started here that Chromium has not begun, by first URL as Chromium
+    /// spells it without a fragment.
+    shell_downloads: RefCell<Vec<(String, crate::downloads::Requested)>>,
+    /// The downloads Chromium asked this tab about, by id.
+    downloads_asked: RefCell<std::collections::HashSet<u32>>,
     /// A Lockdown view: no JavaScript and no site styles; only Lockdown sites load in it.
     #[cfg(windows)]
     lockdown_view: Cell<bool>,
@@ -989,7 +992,7 @@ wrap_request_handler! {
                 _ => None,
             };
             let store = tab(self.id).map(|t| t.store.clone()).unwrap_or_default();
-            Some(super::filter::TarnFilter::of(hold, self.profile.clone(), store, self.lockdown_view, request.as_deref()))
+            Some(super::filter::TarnFilter::of(hold, self.profile.clone(), store, self.lockdown_view, (is_download == 1).then_some(self.id), request.as_deref()))
         }
 
         fn on_open_urlfrom_tab(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, target_url: Option<&CefString>, target_disposition: WindowOpenDisposition, user_gesture: i32) -> i32 {
@@ -1359,9 +1362,14 @@ wrap_download_handler! {
             if let (Some(tab), Some(item), Some(callback)) = (tab(self.id), download_item, callback) {
                 let page = browser.and_then(|b| b.main_frame()).and_then(|f| Url::parse(&CefString::from(&f.url()).to_string()).ok());
                 let sink = tab.downloads.get().cloned().unwrap_or_else(|| tab.sink.borrow().clone());
-                let first = Url::parse(&CefString::from(&item.original_url()).to_string()).ok();
-                let requested = first.as_ref().and_then(|u| take_shell_download(&tab, u));
-                if requested.is_some() && !first.as_ref().is_some_and(|u| super::downloads::shell_begun(self.id, u)) {
+                tab.downloads_asked.borrow_mut().insert(item.id());
+                let first = CefString::from(&item.original_url()).to_string();
+                let requested = take_shell_download(&tab, &first);
+                let unchecked = match requested {
+                    Some(_) => !super::downloads::shell_begun(self.id, &first),
+                    None => !tab.shell_downloads.borrow().is_empty(),
+                };
+                if unchecked {
                     sink(Event::DownloadFailed { id: None, message: "Tarn could not check where this download led, so it did not start.".into() });
                     return 1;
                 }
@@ -1384,10 +1392,17 @@ wrap_download_handler! {
         fn on_download_updated(&self, _browser: Option<&mut Browser>, download_item: Option<&mut DownloadItem>, callback: Option<&mut DownloadItemCallback>) {
             if let Some(item) = download_item {
                 if (item.is_interrupted() == 1 || item.is_canceled() == 1)
-                    && let (Some(tab), Ok(first)) = (tab(self.id), Url::parse(&CefString::from(&item.original_url()).to_string()))
+                    && let Some(tab) = tab(self.id)
+                    && !tab.downloads_asked.borrow().contains(&item.id())
                 {
+                    let first = CefString::from(&item.original_url()).to_string();
                     super::downloads::shell_begun(self.id, &first);
                     drop(take_shell_download(&tab, &first));
+                }
+                if item.is_complete() == 1
+                    && let Some(tab) = tab(self.id)
+                {
+                    tab.downloads_asked.borrow_mut().remove(&item.id());
                 }
                 super::downloads::update(&self.store, item, callback);
             }
@@ -1395,7 +1410,8 @@ wrap_download_handler! {
     }
 }
 
-fn take_shell_download(tab: &Tab, first: &Url) -> Option<crate::downloads::Requested> {
+fn take_shell_download(tab: &Tab, first: &str) -> Option<crate::downloads::Requested> {
+    let first = super::downloads::without_fragment(first);
     let mut pending = tab.shell_downloads.borrow_mut();
     let at = pending.iter().position(|(u, _)| u == first)?;
     Some(pending.remove(at).1)
@@ -1404,7 +1420,7 @@ fn take_shell_download(tab: &Tab, first: &Url) -> Option<crate::downloads::Reque
 wrap_task! {
     struct RefuseShellDownload {
         id: u64,
-        first: Url,
+        first: String,
     }
 
     impl Task {
@@ -1421,8 +1437,8 @@ wrap_task! {
 }
 
 /// From CEF's IO thread: the request filter refused a request of the shell download that started at `first`.
-pub(super) fn refuse_shell_download(id: u64, first: &Url) {
-    let mut task = RefuseShellDownload::new(id, first.clone());
+pub(super) fn refuse_shell_download(id: u64, first: &str) {
+    let mut task = RefuseShellDownload::new(id, first.to_owned());
     post_task(ThreadId::UI, Some(&mut task));
 }
 
@@ -2236,6 +2252,7 @@ impl WebView {
             link_load: Cell::new(false),
             downloads: std::cell::OnceCell::new(),
             shell_downloads: RefCell::default(),
+            downloads_asked: RefCell::default(),
             #[cfg(windows)]
             lockdown_view: Cell::new(false),
             #[cfg(windows)]
@@ -3279,8 +3296,13 @@ impl WebView {
         if nav_policy::upgrades_to_https(&url, https_only) {
             let _ = url.set_scheme("https");
         }
+        let Some(request) = request_create() else {
+            return started(Err("The tab is not ready to download.".into()));
+        };
+        request.set_url(Some(&CefString::from(url.as_str())));
+        let url = CefString::from(&request.url()).to_string();
         super::downloads::shell_started(tab.id, &url, https_only);
-        tab.shell_downloads.borrow_mut().push((url.clone(), crate::downloads::Requested::new(name, started)));
+        tab.shell_downloads.borrow_mut().push((super::downloads::without_fragment(&url).to_owned(), crate::downloads::Requested::new(name, started)));
         host.start_download(Some(&CefString::from(url.as_str())));
     }
 

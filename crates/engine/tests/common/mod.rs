@@ -89,7 +89,7 @@ pub fn serve(seen: Arc<Mutex<Vec<String>>>) -> u16 {
                 }
                 let path = first.split_whitespace().nth(1).unwrap_or_default().to_owned();
                 seen.lock().unwrap().push(format!("{host} {path}"));
-                if path == "/slow" {
+                if path == "/slow" || path.ends_with("?slow") {
                     std::thread::sleep(Duration::from_millis(1500));
                 }
                 let route = path.split('?').next().unwrap_or_default();

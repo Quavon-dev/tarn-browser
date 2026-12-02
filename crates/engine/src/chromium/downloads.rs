@@ -73,7 +73,7 @@ struct FrameLoads {
     keys: RandomState,
 }
 
-fn without_fragment(url: &str) -> &str {
+pub(crate) fn without_fragment(url: &str) -> &str {
     url.split_once('#').map_or(url, |(u, _)| u)
 }
 
@@ -100,36 +100,58 @@ pub(crate) fn forget_frames(tab: u64) {
     SHELL_STARTED.lock().unwrap_or_else(PoisonError::into_inner).retain(|s| s.tab != tab);
 }
 
-/// A download the shell started (`WebView::download`) that Chromium has not begun: its tab, its
-/// URL, whether its profile asks for https there, and whether the request filter saw its request.
-/// That request and each of its redirects must pass `tarn_ext::download_redirect_allowed` (S10, S18).
+/// A download the shell started (`WebView::download`): its tab, its URL as Chromium spells it
+/// without a fragment, whether its profile asks for https there, whether the request filter saw
+/// its request and whether Chromium began it. That request and each of its redirects must pass
+/// `tarn_ext::download_redirect_allowed` (S10, S18). It is kept until its tab closes, so a page
+/// download of the same URL that began in its place cannot leave its request unchecked.
 struct ShellStarted {
     tab: u64,
     url: String,
     https_only: bool,
     seen: bool,
+    begun: bool,
 }
 
 static SHELL_STARTED: Mutex<Vec<ShellStarted>> = Mutex::new(Vec::new());
 
-pub(crate) fn shell_started(tab: u64, url: &Url, https_only: bool) {
-    SHELL_STARTED.lock().unwrap_or_else(PoisonError::into_inner).push(ShellStarted { tab, url: url.to_string(), https_only, seen: false });
+pub(crate) fn shell_started(tab: u64, url: &str, https_only: bool) {
+    SHELL_STARTED.lock().unwrap_or_else(PoisonError::into_inner).push(ShellStarted {
+        tab,
+        url: without_fragment(url).to_owned(),
+        https_only,
+        seen: false,
+        begun: false,
+    });
 }
 
-/// From any thread, for the request filter: the tab and https rule of the shell download whose
-/// first request is `url`, which the filter checks from then on.
-pub(crate) fn shell_request(url: &Url) -> Option<(u64, bool)> {
+/// From any thread, for the request filter of a download request of tab `tab`: the https rule of
+/// the shell download whose first request is `url`, which the filter checks from then on, and
+/// whether this is the first request of a download that has yet to begin.
+pub(crate) fn shell_request(tab: u64, url: &str) -> Option<(bool, bool)> {
+    let url = without_fragment(url);
     let mut all = SHELL_STARTED.lock().unwrap_or_else(PoisonError::into_inner);
-    let started = all.iter_mut().find(|s| s.url == url.as_str())?;
+    let started = all.iter_mut().filter(|s| s.tab == tab && s.url == url).min_by_key(|s| (s.begun, s.seen))?;
+    let first = !started.begun && !started.seen;
     started.seen = true;
-    Some((started.tab, started.https_only))
+    Some((started.https_only, first))
 }
 
-/// Forgets the shell download of `tab` whose first URL is `url`; whether the request filter
+/// Marks begun the shell download of `tab` whose first URL is `url`; whether the request filter
 /// checked its request and redirects.
-pub(crate) fn shell_begun(tab: u64, url: &Url) -> bool {
+pub(crate) fn shell_begun(tab: u64, url: &str) -> bool {
+    let url = without_fragment(url);
     let mut all = SHELL_STARTED.lock().unwrap_or_else(PoisonError::into_inner);
-    all.iter().position(|s| s.tab == tab && s.url == url.as_str()).is_some_and(|i| all.remove(i).seen)
+    let mine = |s: &ShellStarted| s.tab == tab && s.url == url;
+    let Some(at) = all.iter().position(|s| mine(s) && !s.begun && s.seen).or_else(|| all.iter().position(|s| mine(s) && !s.begun)) else { return false };
+    let seen = all[at].seen;
+    if let Some(kept) = all.iter().position(|s| mine(s) && s.begun) {
+        let https_only = all.remove(at).https_only;
+        all[if kept > at { kept - 1 } else { kept }].https_only |= https_only;
+    } else {
+        all[at].begun = true;
+    }
+    seen
 }
 
 /// Whether a download of tab `tab` whose first URL is `url` may have come from a frame inside
@@ -399,18 +421,40 @@ mod frame_tests {
     #[test]
     fn a_shell_download_begins_only_once_the_filter_checked_it() {
         let (tab, other) = (u64::MAX - 4, u64::MAX - 5);
-        let (checked, unchecked) = (Url::parse("https://files.test/checked.zip").unwrap(), Url::parse("https://files.test/unchecked.zip").unwrap());
-        shell_started(tab, &checked, true);
-        shell_started(tab, &unchecked, false);
-        assert_eq!(shell_request(&checked), Some((tab, true)));
-        assert_eq!(shell_request(&Url::parse("https://files.test/page.zip").unwrap()), None, "a page's own download");
-        assert!(!shell_begun(other, &checked), "another tab's download");
-        assert!(shell_begun(tab, &checked));
-        assert!(!shell_begun(tab, &checked), "once");
-        assert!(!shell_begun(tab, &unchecked), "a request the filter never saw does not begin");
-        shell_started(tab, &checked, false);
+        let (checked, unchecked) = ("https://files.test/checked.zip", "https://files.test/unchecked.zip");
+        shell_started(tab, checked, true);
+        shell_started(tab, unchecked, false);
+        assert_eq!(shell_request(other, checked), None, "another tab's download request");
+        assert_eq!(shell_request(tab, "https://files.test/checked.zip#part"), Some((true, true)), "without its fragment");
+        assert_eq!(shell_request(tab, "https://files.test/page.zip"), None, "a page's own download");
+        assert!(!shell_begun(other, checked), "another tab's download");
+        assert!(shell_begun(tab, checked));
+        assert!(!shell_begun(tab, checked), "once");
+        assert_eq!(shell_request(tab, checked), Some((true, false)), "a later request of a URL whose download began is still checked");
+        assert!(!shell_begun(tab, unchecked), "a request the filter never saw does not begin");
+        shell_started(tab, checked, false);
         forget_frames(tab);
-        assert_eq!(shell_request(&checked), None, "a closed tab's downloads are forgotten");
+        assert_eq!(shell_request(tab, checked), None, "a closed tab's downloads are forgotten");
+    }
+
+    #[test]
+    fn two_shell_downloads_of_one_url_are_each_checked() {
+        let tab = u64::MAX - 6;
+        let url = "https://files.test/twice.zip";
+        shell_started(tab, url, true);
+        shell_started(tab, url, false);
+        assert_eq!(shell_request(tab, url), Some((true, true)));
+        assert_eq!(shell_request(tab, url), Some((false, true)), "the second request takes the download not yet seen");
+        assert_eq!(shell_request(tab, url), Some((true, false)), "a third request of the URL is checked but cannot refuse a waiting download");
+        assert!(shell_begun(tab, url) && shell_begun(tab, url), "both begin");
+        assert_eq!(shell_request(tab, url), Some((true, false)), "begun downloads of one URL are kept once, with the stricter https rule");
+        shell_started(tab, url, false);
+        shell_started(tab, url, false);
+        assert_eq!(shell_request(tab, url), Some((false, true)));
+        assert!(shell_begun(tab, url), "the one the filter saw begins first");
+        assert!(!shell_begun(tab, url), "the other was never requested");
+        assert_eq!(shell_request(tab, url), Some((true, false)));
+        forget_frames(tab);
     }
 
     #[test]

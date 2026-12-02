@@ -177,8 +177,7 @@ wrap_resource_request_handler! {
         profile: String,
         store: String,
         lockdown_view: bool,
-        shell_download: Option<(u64, bool)>,
-        first_url: Option<Url>,
+        shell_download: Option<(Option<u64>, bool, String)>,
     }
 
     impl ResourceRequestHandler {
@@ -191,11 +190,13 @@ wrap_resource_request_handler! {
             let Some(url) = parse(&request.url()) else { return ReturnValue::CANCEL };
             // Runs again for each redirect, so every hop of a shell download is checked; the shell
             // chose its first URL.
-            if let (Some((tab, https_only)), Some(first)) = (self.shell_download, &self.first_url)
-                && url != *first
-                && !crate::tarn_ext::download_redirect_allowed(&url, https_only, Some((shield.site_for)(&url).level))
+            if let Some((tab, https_only, first)) = &self.shell_download
+                && super::downloads::without_fragment(&CefString::from(&request.url()).to_string()) != first
+                && !crate::tarn_ext::download_redirect_allowed(&url, *https_only, Some((shield.site_for)(&url).level))
             {
-                super::view::refuse_shell_download(tab, first);
+                if let Some(tab) = tab {
+                    super::view::refuse_shell_download(*tab, first);
+                }
                 return ReturnValue::CANCEL;
             }
             let kind = if matches!(url.scheme(), "ws" | "wss") {
@@ -256,17 +257,28 @@ wrap_request_context_handler! {
 
     impl RequestContextHandler {
         fn resource_request_handler(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>, request: Option<&mut Request>, _is_navigation: i32, _is_download: i32, _request_initiator: Option<&CefString>, _disable_default_handling: Option<&mut i32>) -> Option<ResourceRequestHandler> {
-            Some(TarnFilter::of(None, self.profile.clone(), self.store.clone(), false, request.as_deref()))
+            Some(TarnFilter::of(None, self.profile.clone(), self.store.clone(), false, None, request.as_deref()))
         }
     }
 }
 
 impl TarnFilter {
-    /// With the tab and https rule of the shell download `request` belongs to, if any (`downloads::shell_request`).
-    pub(crate) fn of(hold: Option<String>, profile: String, store: String, lockdown_view: bool, request: Option<&Request>) -> ResourceRequestHandler {
-        let first_url = request.and_then(|r| parse(&r.url()));
-        let shell_download = first_url.as_ref().and_then(super::downloads::shell_request);
-        Self::new(hold, profile, store, lockdown_view, shell_download, first_url.filter(|_| shell_download.is_some()))
+    /// For a download request of tab `download_of`, with the https rule and first URL of the shell
+    /// download it belongs to, if any (`downloads::shell_request`).
+    pub(crate) fn of(
+        hold: Option<String>,
+        profile: String,
+        store: String,
+        lockdown_view: bool,
+        download_of: Option<u64>,
+        request: Option<&Request>,
+    ) -> ResourceRequestHandler {
+        let shell_download = download_of.zip(request).and_then(|(tab, request)| {
+            let first = CefString::from(&request.url()).to_string();
+            let (https_only, waiting) = super::downloads::shell_request(tab, &first)?;
+            Some((waiting.then_some(tab), https_only, super::downloads::without_fragment(&first).to_owned()))
+        });
+        Self::new(hold, profile, store, lockdown_view, shell_download)
     }
 }
 

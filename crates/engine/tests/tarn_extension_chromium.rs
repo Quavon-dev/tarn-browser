@@ -327,6 +327,16 @@ mod window {
         assert!(redirected.borrow().as_ref().is_some_and(Result::is_err), "no redirect into the private network: {:?}", redirected.borrow());
         assert_eq!(requested(&format!("localhost:{port} /beacon")), 0, "the redirect target was never requested");
         assert!(!home.path().join("Downloads/tarn-redirected.txt").exists());
+        let slow = here("127.0.0.1", "/local-redirect?slow");
+        plain.load(&Url::parse(&slow).unwrap());
+        let pending = download(&slow, "tarn-pending.txt");
+        assert!(
+            pending.borrow().as_ref().is_some_and(Result::is_err),
+            "a download stops at its redirect while its tab loads the same address: {:?}",
+            pending.borrow()
+        );
+        spin(10.0, &|| requested(&format!("localhost:{port} /beacon")) == 1);
+        assert_eq!(requested(&format!("localhost:{port} /beacon")), 1, "the tab's own load of that address is not taken for the download");
 
         drop(views.borrow_mut().drain(..));
         drop((other, granted, ungated, probe, locked, frames, late, readded));
