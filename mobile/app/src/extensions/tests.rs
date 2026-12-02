@@ -13,11 +13,13 @@ use crate::data::Memory;
 type TestShell = Shell<Memory>;
 const ID: &str = "0123456789abcdef0123456789abcdef";
 
-fn fixture(dir: &Path) {
+fn fixture(dir: &Path, extra: &[&str]) {
+    let mut permissions = vec!["storage", "alarms", "declarativeNetRequest"];
+    permissions.extend(extra);
     let manifest = json!({
         "manifest_version": 3, "name": "Shop Helper", "version": "1.0",
         "browser_specific_settings": {"tarn": {"runtime": 1}},
-        "permissions": ["storage", "alarms", "declarativeNetRequest"],
+        "permissions": permissions,
         "content_scripts": [{"matches": ["*://*.shop.test/*"], "js": ["c.js"], "css": ["c.css"]}],
         "declarative_net_request": {"rule_resources": [{"id": "r", "enabled": true, "path": "rules.json"}]},
         "background": {"service_worker": "bg.js"},
@@ -53,11 +55,16 @@ fn setup() -> Setup {
 }
 
 fn setup_from(source: &str) -> Setup {
+    setup_with(source, &[])
+}
+
+/// An install that asks for `apis` too, each switched on.
+fn setup_with(source: &str, apis: &[&str]) -> Setup {
     let dir = tempfile::tempdir().unwrap();
     let mut shell = TestShell::open(dir.path());
     let profile = shell.extension_profile().unwrap();
     let path = shell.ext.root.join(profile.to_string()).join(ID).join("1");
-    fixture(&path);
+    fixture(&path, apis);
     let row = InstalledExtension {
         profile_id: profile,
         install_id: ID.into(),
@@ -74,7 +81,7 @@ fn setup_from(source: &str) -> Setup {
         asset: String::new(),
         release_tag: String::new(),
         tarn_runtime: true,
-        api_switches: String::new(),
+        api_switches: apis.iter().fold(String::new(), |on, api| browser_core::tarn_ext::grants::set_api(&on, api, true)),
     };
     shell.core.disk.put_extension(&row).unwrap();
     shell.load_extensions(profile);
@@ -505,4 +512,22 @@ fn an_extensions_notification_can_be_opened_once_and_goes_away() {
     s.shell.ext.notification = Some(("Shop Helper: Again \u{2014} there".into(), s.profile, ID.into(), "n2".into()));
     s.shell.dismiss_notice();
     assert!(s.shell.ext.notification.is_none(), "dismissing it reports it went");
+}
+
+#[test]
+fn a_fragment_change_is_no_new_document_for_web_navigation() {
+    let mut s = setup_with("file", &["webNavigation"]);
+    let now = Instant::now();
+    running_background(&mut s, now);
+    let page = |url: &str| json!({ "url": url, "title": "Cart", "canGoBack": true, "canGoForward": false });
+    s.shell.event(s.tab, "finished", &page("https://shop.test/cart"), 2);
+    s.shell.extensions_tick(now);
+    let mut moved = page("https://shop.test/cart#part");
+    moved["sameDocument"] = true.into();
+    s.shell.event(s.tab, "committed", &moved, 3);
+    let names: Vec<String> = background_events(&s.shell.extensions_tick(now))
+        .iter()
+        .filter_map(|e| e["event"].as_str().filter(|n| n.starts_with("webNavigation.")).map(str::to_owned))
+        .collect();
+    assert_eq!(names, ["webNavigation.onReferenceFragmentUpdated"]);
 }

@@ -154,7 +154,10 @@ impl<D: Platform> Shell<D> {
             }
             self.open_offer = None;
         }
-        if committed {
+        // A fragment or `history.pushState` change keeps the document: nothing loads, and
+        // `webNavigation` reports it as such.
+        let same_document = committed && data.get("sameDocument") == Some(&Value::Bool(true));
+        if committed && !same_document {
             self.extension_navigated(key);
         }
         let Some(page) = self.pages.get_mut(&key) else { return Vec::new() };
@@ -207,7 +210,7 @@ impl<D: Platform> Shell<D> {
             }
             page.back = data.get("canGoBack").and_then(Value::as_bool).unwrap_or(false);
             page.forward = data.get("canGoForward").and_then(Value::as_bool).unwrap_or(false);
-            page.loading = committed;
+            page.loading = if same_document { page.loading } else { committed };
             page.error = None;
             page.cert = None;
             page.engine_error_page = false;

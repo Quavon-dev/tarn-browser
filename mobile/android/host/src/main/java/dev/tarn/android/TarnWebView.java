@@ -142,6 +142,7 @@ final class TarnWebView implements NshComponent {
     private volatile boolean shellNavigation;
     private volatile boolean shellLoaded;
     private volatile boolean pendingStarted;
+    private boolean documentStarted;
     private volatile boolean javaScriptOn;
     private boolean skipCache;
 
@@ -1177,6 +1178,11 @@ final class TarnWebView implements NshComponent {
                 "canGoBack", view.canGoBack(), "canGoForward", view.canGoForward());
     }
 
+    private void emitSameDocument(WebView view, String url) {
+        emit("committed", "url", url, "title", String.valueOf(view.getTitle()),
+                "canGoBack", view.canGoBack(), "canGoForward", view.canGoForward(), "sameDocument", true);
+    }
+
     private static byte[] leafDer(SslCertificate certificate) {
         if (certificate == null) return null;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -1333,6 +1339,7 @@ final class TarnWebView implements NshComponent {
         @Override
         public void onPageStarted(WebView view, String url, Bitmap favicon) {
             Hooks.log("started " + url);
+            documentStarted = true;
             String answered = refusedFrame;
             refusedFrame = null;
             Page started = pending;
@@ -1378,6 +1385,7 @@ final class TarnWebView implements NshComponent {
             findCache = null;
             prompts.newPage();
             endPick();
+            documentStarted = false;
             emitPage("committed", view, url);
         }
 
@@ -1390,7 +1398,7 @@ final class TarnWebView implements NshComponent {
                 if (!isReload && !pendingStarted && current != null && !url.equals(current.url()) && withoutFragment(url).equals(withoutFragment(current.url()))) {
                     endNavigation();
                     top = new Page(url, current.level(), null);
-                    emitPage("committed", view, url);
+                    emitSameDocument(view, url);
                 } else {
                     commit(view, url);
                 }
@@ -1399,12 +1407,19 @@ final class TarnWebView implements NshComponent {
             if (next == null && current != null && url != null && !url.equals(current.url())
                     && !url.equals(refusedUrl)) {
                 top = new Page(url, current.level(), null);
-                emitPage("committed", view, url);
+                // No load started since the last commit: a fragment or history.pushState change.
+                if (documentStarted) {
+                    documentStarted = false;
+                    emitPage("committed", view, url);
+                } else {
+                    emitSameDocument(view, url);
+                }
             }
         }
 
         @Override
         public void onPageFinished(WebView view, String url) {
+            documentStarted = false;
             view.getSettings().setCacheMode(WebSettings.LOAD_DEFAULT);
             if (url != null && url.equals(refusedUrl)) return;
             emitPage("finished", view, url);
@@ -1415,6 +1430,7 @@ final class TarnWebView implements NshComponent {
             String message = String.valueOf(error.getDescription());
             if (request.isForMainFrame()) {
                 endNavigation();
+                documentStarted = false;
                 refusedFrame = null;
                 view.getSettings().setCacheMode(WebSettings.LOAD_DEFAULT);
             }
