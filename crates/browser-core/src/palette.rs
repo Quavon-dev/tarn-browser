@@ -130,6 +130,7 @@ pub enum Command {
     AskPage,
     SetUpTarn,
     OpenInTarn,
+    CloseSidePanel,
     SyncSettings,
     SyncNow,
     MakeLiveFolder,
@@ -137,7 +138,7 @@ pub enum Command {
     StopLiveFolder,
 }
 
-pub const COMMANDS: [(&str, &str, Command); 87] = [
+pub const COMMANDS: [(&str, &str, Command); 88] = [
     ("Settings", "preferences options", Command::Settings),
     ("Open File\u{2026}", "local disk html pdf image text document view", Command::OpenFile),
     ("New Tab Group", "group", Command::NewGroup),
@@ -220,6 +221,7 @@ pub const COMMANDS: [(&str, &str, Command); 87] = [
     ("Ask About This Page", "ai chat summarize explain page", Command::AskPage),
     ("Set Up Tarn Again\u{2026}", "onboarding welcome first run setup tour", Command::SetUpTarn),
     ("Open Mini Window in Tarn", "link other app small float move tab", Command::OpenInTarn),
+    ("Close Side Panel", "extension panel hide dock", Command::CloseSidePanel),
     ("Sync Settings", "devices icloud drive google dropbox onedrive folder passphrase", Command::SyncSettings),
     ("Sync Now", "devices update spaces bookmarks", Command::SyncNow),
     (crate::live_folder::MAKE_LIVE, "folder feed rss atom github pull requests issues", Command::MakeLiveFolder),
@@ -262,6 +264,8 @@ pub struct State {
     pub developer: bool,
     /// A mini window shows a link from another app.
     pub mini_window: bool,
+    /// The window shows an extension's side panel beside the sidebar.
+    pub side_panel: bool,
     /// Whether the folder of the active tab is live (`live_folder::active_folder`).
     pub live_folder: Option<bool>,
 }
@@ -288,6 +292,7 @@ impl State {
             CloseSplit | FocusNextPane | FocusPreviousPane | SwapPanes | RotateSplitLayout | RemoveFromSplitView => self.split,
             SaveSnapshot | Snapshots | SetUpTarn | ShareSpace | ImportSpace => !self.private,
             OpenInTarn => self.mini_window,
+            CloseSidePanel => self.side_panel,
             MakeLiveFolder => self.live_folder == Some(false),
             OpenLiveSource | StopLiveFolder => self.live_folder == Some(true),
             Ask => self.assistant,
@@ -578,6 +583,8 @@ mod tests {
     fn open_in_tarn_is_offered_only_while_a_mini_window_shows() {
         assert!(names("> mini window", State::default()).is_empty());
         assert_eq!(names("> mini window", State { mini_window: true, ..State::default() }), ["Open Mini Window in Tarn"]);
+        let close = |state: State| names("> close side panel", state).iter().any(|n| n == "Close Side Panel");
+        assert!(!close(State::default()) && close(State { side_panel: true, ..State::default() }), "only while a side panel shows");
     }
 
     #[test]

@@ -82,6 +82,7 @@ pub enum Command {
     Ask,
     AskPage,
     OpenInTarn,
+    CloseSidePanel,
 }
 
 fn command_for(command: palette::Command) -> Option<Command> {
@@ -167,6 +168,7 @@ fn command_for(command: palette::Command) -> Option<Command> {
         | C::MoveInspector
         | C::Share => return None,
         C::OpenInTarn => Command::OpenInTarn,
+        C::CloseSidePanel => Command::CloseSidePanel,
         C::SyncSettings => Command::SyncSettings,
         C::SyncNow => Command::SyncNow,
         C::MakeLiveFolder => Command::MakeLiveFolder,
@@ -280,6 +282,7 @@ fn state(ui: Ui) -> Option<(palette::State, Vec<(String, SpaceCommand)>)> {
         developer,
         assistant,
         mini_window,
+        side_panel: ui.ext_side.with_untracked(Option::is_some),
         live_folder: active_folder(ui).map(|(_, live)| live),
         ..palette::State::default()
     };
@@ -300,6 +303,7 @@ pub fn run(ui: Ui, command: Command) {
         Command::CloseDuplicates => act(ui, Browser::close_duplicates),
         Command::ZapElement => act(ui, Browser::zap_element),
         Command::OpenInTarn => super::link_peek::to_tab(ui),
+        Command::CloseSidePanel => super::extensions::close_side(ui),
         Command::CaptureArea => super::capture::open(ui, tarn_nsh_shared::page_overlay::Purpose::Area),
         Command::CaptureElement => super::capture::capture_element(ui),
         Command::CaptureFullPage => act(ui, Browser::capture_full_page),

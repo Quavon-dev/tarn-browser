@@ -45,6 +45,8 @@ const PANEL_NEEDS_WINDOW: &str = "Open a window of this profile to see the exten
 #[cfg(target_os = "macos")]
 const GROUP: &str = "tarn-ext";
 
+gpui::actions!(tarn, [CloseSidePanel]);
+
 /// What reaches the shell from the engine and the UI, handled outside any window's update.
 pub(crate) enum Msg {
     Tab { profile: Id, tab: u64, world: World, frame: FrameId, origin: Option<Url>, json: String },
@@ -713,7 +715,7 @@ pub(crate) fn side_panel(b: &mut Browser, window: &gpui::Window, cx: &mut gpui::
         .child(div().flex_1().min_w_0().text_size(px(ui::theme::TEXT)).font_weight(gpui::FontWeight::SEMIBOLD).child(ui::text::bounded_title(&name)))
         .child(
             ui::controls::tab_stop(icon_button("side-panel-close", Icon::Close, true))
-                .tooltip(tooltip("Close Side Panel", None))
+                .tooltip(crate::shortcuts::tip("Close Side Panel", &CloseSidePanel))
                 .on_click(cx.listener(|b, _, _, cx| {
                     b.close_side_panel();
                     cx.notify();
