@@ -1758,13 +1758,14 @@ mod tests {
         assert!(set_provider(store, Provider::ClaudeCli));
         assert_eq!(provider(store), if CLI_OFFERED { Provider::ClaudeCli } else { Provider::ClaudeApi });
         assert_eq!(cli_path(store, Provider::ClaudeCli), None);
-        assert!(set_cli_path(store, Provider::ClaudeCli, " /opt/homebrew/bin/claude "));
-        assert!(set_cli_path(store, Provider::CodexCli, "/usr/local/bin/codex"));
-        assert_eq!(cli_path(store, Provider::ClaudeCli).as_deref(), Some("/opt/homebrew/bin/claude"));
-        assert_eq!(cli_path(store, Provider::CodexCli).as_deref(), Some("/usr/local/bin/codex"));
-        assert!(!set_cli_path(store, Provider::ClaudeApi, "/bin/x"));
-        for bad in ["", "claude", "./claude", "/bin/cl\u{202e}aude", "/bin/a\nb", &format!("/{}", "a".repeat(1024))] {
-            assert!(!set_cli_path(store, Provider::ClaudeCli, bad), "{bad:?}");
+        let at = |p: &str| format!("{}{p}", if cfg!(windows) { "C:" } else { "" });
+        assert!(set_cli_path(store, Provider::ClaudeCli, &format!(" {} ", at("/opt/homebrew/bin/claude"))));
+        assert!(set_cli_path(store, Provider::CodexCli, &at("/usr/local/bin/codex")));
+        assert_eq!(cli_path(store, Provider::ClaudeCli), Some(at("/opt/homebrew/bin/claude")));
+        assert_eq!(cli_path(store, Provider::CodexCli), Some(at("/usr/local/bin/codex")));
+        assert!(!set_cli_path(store, Provider::ClaudeApi, &at("/bin/x")));
+        for bad in ["".to_owned(), "claude".into(), "./claude".into(), at("/bin/cl\u{202e}aude"), at("/bin/a\nb"), at(&format!("/{}", "a".repeat(1024)))] {
+            assert!(!set_cli_path(store, Provider::ClaudeCli, &bad), "{bad:?}");
         }
         store.set_setting("ai_claude_cli_path", "relative/claude").unwrap();
         assert_eq!(cli_path(store, Provider::ClaudeCli), None);
@@ -1777,17 +1778,18 @@ mod tests {
         let core = crate::TestCore::open(dir.path(), false);
         let store = &core.disk;
         assert!(!all_access(store, Provider::ClaudeCli));
-        assert!(set_cli_path(store, Provider::ClaudeCli, "/bin/claude"));
+        let at = |p: &str| format!("{}{p}", if cfg!(windows) { "C:" } else { "" });
+        assert!(set_cli_path(store, Provider::ClaudeCli, &at("/bin/claude")));
         assert!(set_all_access(store, Some(Provider::ClaudeCli)));
         assert!(all_access(store, Provider::ClaudeCli));
         assert!(!all_access(store, Provider::CodexCli), "approved for one CLI only");
         assert!(!all_access(store, Provider::ClaudeApi));
-        assert_eq!(cli_run(store, Provider::ClaudeCli, true), (Some("/bin/claude".into()), Some(claude_model_id(store)), true));
+        assert_eq!(cli_run(store, Provider::ClaudeCli, true), (Some(at("/bin/claude")), Some(claude_model_id(store)), true));
         assert!(!cli_run(store, Provider::ClaudeCli, false).2, "never for work the user did not ask");
         assert_eq!(cli_run(store, Provider::CodexCli, true), (None, None, false));
-        assert!(set_cli_path(store, Provider::ClaudeCli, "/bin/claude"));
+        assert!(set_cli_path(store, Provider::ClaudeCli, &at("/bin/claude")));
         assert!(all_access(store, Provider::ClaudeCli), "the same program keeps it");
-        assert!(set_cli_path(store, Provider::ClaudeCli, "/opt/other/claude"));
+        assert!(set_cli_path(store, Provider::ClaudeCli, &at("/opt/other/claude")));
         assert!(!all_access(store, Provider::ClaudeCli), "another program needs the questions again");
         assert!(set_all_access(store, Some(Provider::ClaudeCli)));
         assert!(set_all_access(store, None), "one action turns it off");
