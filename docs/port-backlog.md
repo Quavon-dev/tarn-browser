@@ -41,8 +41,7 @@ Every client has the sign-in window. Still missing:
 
 - [x] macOS
 - [x] Windows
-- [ ] Linux — `cookies.set` with `sameSite: "no_restriction"` (`session::to_soup`
-  refuses `SameSite=None`); and `downloads.download` (a `download` command on `tarn.webview` that
+- [ ] Linux — `downloads.download` (a `download` command on `tarn.webview` that
   `session::track` takes up under the asked name, answered with the download's id, and its
   states passed to `download_changed`)
 - [x] iOS

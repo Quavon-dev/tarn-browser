@@ -200,8 +200,15 @@ pub fn from_soup(c: &mut soup::Cookie) -> Option<Cookie> {
     })
 }
 
+/// An imported cookie as libsoup holds it; `SameSite=None` is refused, as on macOS.
 pub fn to_soup(c: &Cookie) -> Option<soup::Cookie> {
-    if c.partitioned || c.same_site == SameSite::None {
+    (c.same_site != SameSite::None).then(|| soup_cookie(c)).flatten()
+}
+
+/// `c` as libsoup holds it, `SameSite=None` only with `Secure`, as Chrome asks; none when libsoup
+/// would not keep every attribute.
+fn soup_cookie(c: &Cookie) -> Option<soup::Cookie> {
+    if c.partitioned || (c.same_site == SameSite::None && !c.secure) {
         return None;
     }
     let domain = if c.host_only { c.domain.clone() } else { format!(".{}", c.domain) };
@@ -227,7 +234,7 @@ pub fn cookies(key: &StoreKey, done: impl FnOnce(Vec<Cookie>) + 'static) {
 
 /// Writes one cookie into the profile's jar; `done` learns whether WebKitGTK took it.
 pub fn set_cookie(key: &StoreKey, cookie: &Cookie, done: impl FnOnce(bool) + 'static) {
-    let (Some(manager), Some(soup)) = (acquire(key).and_then(|s| s.cookie_manager()), to_soup(cookie)) else { return done(false) };
+    let (Some(manager), Some(soup)) = (acquire(key).and_then(|s| s.cookie_manager()), soup_cookie(cookie)) else { return done(false) };
     manager.add_cookie(&soup, None::<&gio::Cancellable>, move |written| done(written.is_ok()));
 }
 
@@ -462,6 +469,9 @@ mod tests {
         none.set_same_site_policy(SameSitePolicy::None);
         assert_eq!(from_soup(&mut none).map(|c| c.same_site), Some(SameSite::None));
         assert!(to_soup(&cookie(true, None, SameSite::None)).is_none(), "SameSite=None is refused on import, as on macOS");
+        let none = cookie(true, None, SameSite::None);
+        assert_eq!(soup_cookie(&none).as_mut().and_then(from_soup), Some(none.clone()), "an extension sets it with Secure");
+        assert!(soup_cookie(&Cookie { secure: false, ..none }).is_none(), "never without Secure");
         assert!(to_soup(&Cookie { partitioned: true, ..cookie(true, None, SameSite::Lax) }).is_none(), "a partitioned cookie is refused, not downgraded");
     }
 
