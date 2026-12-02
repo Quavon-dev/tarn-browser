@@ -97,7 +97,6 @@ pub struct Model {
     openers: HashMap<TabKey, TabKey>,
     /// Tabs whose page retitled itself in the background since they were last shown, in memory only.
     unread: HashSet<TabKey>,
-    origins: HashMap<Id, Url>,
     pull_request_group: bool,
     /// Loose tabs come before the groups, as the sidebar with the toolbar in it shows them.
     pub loose_first: bool,
@@ -153,7 +152,6 @@ impl Model {
             confined: None,
             openers: HashMap::new(),
             unread: HashSet::new(),
-            origins: HashMap::new(),
             pull_request_group: false,
             loose_first: false,
             left_on_disk: None,
@@ -321,8 +319,6 @@ impl Model {
     pub fn reload_space<D: WebsiteData>(&mut self, core: &Core<D>) -> Vec<Tab> {
         let (tabs, folders, groups) = self.space_lists(core, self.space_ix);
         self.pull_request_group = crate::prefs::PULL_REQUEST_GROUP.on(&core.disk);
-        let origins = self.current_space().and_then(|s| core.store(s.private).tab_origins(s.space.id).ok()).unwrap_or_default();
-        self.origins = origins.into_iter().filter_map(|(id, url)| Some((id, Url::parse(&url).ok()?))).collect();
         self.folders = folders;
         self.groups = groups;
         std::mem::replace(&mut self.tabs, tabs)
@@ -635,18 +631,9 @@ impl Model {
         moved
     }
 
-    fn pinned_drift(&self, key: TabKey, current: &str) -> Option<Url> {
+    pub fn return_url(&self, key: TabKey, current: &str) -> Option<Url> {
         let pinned = self.tab(key).filter(|t| t.kind != TabKind::Ephemeral)?.pinned_url.as_deref()?;
         drifted(pinned, current).then(|| Url::parse(pinned).ok()).flatten()
-    }
-
-    pub fn return_url(&self, key: TabKey, current: &str) -> Option<Url> {
-        if self.tab(key)?.kind != TabKind::Ephemeral {
-            return self.pinned_drift(key, current);
-        }
-        let origin = self.origins.get(&key.id)?;
-        let current = Url::parse(current).ok();
-        (current.as_ref().and_then(crate::agent::site_of) != crate::agent::site_of(origin)).then(|| origin.clone())
     }
 
     pub fn top_group(&self) -> Option<Id> {
@@ -654,13 +641,9 @@ impl Model {
     }
 
     pub fn note_page<D: WebsiteData>(&mut self, core: &Core<D>, key: TabKey, url: &str) -> bool {
-        let Some(page) = Url::parse(url).ok().filter(|u| crate::agent::web_site(u).is_some()) else { return false };
         let store = core.store(key.private);
-        if !store.set_tab_origin(key.id, url).unwrap_or(false) {
+        if Url::parse(url).ok().and_then(|u| crate::agent::web_site(&u)).is_none() || !store.mark_tab_page_seen(key.id).unwrap_or(false) {
             return false;
-        }
-        if self.tab(key).is_some() {
-            self.origins.insert(key.id, page);
         }
         if !crate::prefs::PULL_REQUEST_GROUP.on(&core.disk) {
             return false;
@@ -1749,32 +1732,9 @@ mod tests {
         let loose = core.disk.create_tab(s, TabKind::Ephemeral, None, "https://mail.test/inbox", "").unwrap();
         model.reload_space(&core);
         let (pinned, loose) = (model.key(model.tab(TabKey { private: false, id: pinned.id }).unwrap()), TabKey { private: false, id: loose.id });
-        assert_eq!(model.pinned_drift(pinned, "https://mail.test/inbox?page=2").map(String::from), None);
-        assert_eq!(model.pinned_drift(pinned, "https://other.test/").map(String::from).as_deref(), Some("https://mail.test/inbox"));
-        assert_eq!(model.pinned_drift(loose, "https://other.test/"), None);
-    }
-
-    #[test]
-    fn a_loose_tab_returns_to_its_first_site_once_it_shows_another() {
-        let (_dir, core, mut model) = opened();
-        let s = model.spaces[0].space.id;
-        let tab = core.disk.create_tab(s, TabKind::Ephemeral, None, "https://docs.test/a", "").unwrap();
-        model.reload_space(&core);
-        let key = TabKey { private: false, id: tab.id };
-        assert!(!model.note_page(&core, key, "tarn://start"), "a browser page is no origin");
-        assert!(!model.note_page(&core, key, "httpx://docs.test/"));
-        assert_eq!(model.return_url(key, "https://other.test/"), None);
-        model.note_page(&core, key, "https://docs.test/a");
-        model.note_page(&core, key, "https://other.test/");
-        assert_eq!(model.return_url(key, "https://www.docs.test/b"), None, "the same site keeps the close button");
-        assert_eq!(model.return_url(key, "https://api.docs.test/"), None, "so does another host of that site");
-        assert_eq!(model.return_url(key, "https://other.test/").map(String::from).as_deref(), Some("https://docs.test/a"));
-        model.reload_space(&core);
-        assert_eq!(model.return_url(key, "https://other.test/").map(String::from).as_deref(), Some("https://docs.test/a"), "the origin is kept with the tab");
-        core.disk.delete_tab(tab.id).unwrap();
-        let reused = core.disk.create_tab(s, TabKind::Ephemeral, None, "https://new.test/", "").unwrap();
-        model.reload_space(&core);
-        assert_eq!(model.return_url(TabKey { private: false, id: reused.id }, "https://other.test/"), None, "a new tab starts without one");
+        assert_eq!(model.return_url(pinned, "https://mail.test/inbox?page=2").map(String::from), None);
+        assert_eq!(model.return_url(pinned, "https://other.test/").map(String::from).as_deref(), Some("https://mail.test/inbox"));
+        assert_eq!(model.return_url(loose, "https://other.test/"), None);
     }
 
     #[test]

@@ -269,7 +269,7 @@ fn run_tab(bar: Bar, ui: Ui, key: TabKey, command: tab_menu::Command) {
         C::Close => act(ui, |s| s.close_or_unload(key)),
         C::CloseOthers => act(ui, |s| s.close_many(&bar::other_unpinned(&s.model, key))),
         C::CloseBelow => act(ui, |s| s.close_many(&bar::tabs_below(&s.model, key))),
-        C::ReturnToPinned => ui.act(|s| s.return_to_origin(key)),
+        C::ReturnToPinned => act(ui, |s| s.return_to_pinned(key)),
         C::SetPinnedUrl => act(ui, |s| s.set_pinned_url(key)),
         C::SwitchEngine | C::Bookmark | C::RotateSplit | C::CloseSplit | C::ToggleMute | C::Sleep | C::SleepOthers => {}
     }
@@ -538,7 +538,7 @@ fn tab_row(bar: Bar, key: TabKey, depth: usize) -> View {
     let ui = bar.ui;
     let hovered = signal(false);
     let active = move || ui.read(|s| s.model.active == Some(key));
-    let closable = move || ui.read(|s| s.model.tab(key).is_some_and(|t| t.kind == TabKind::Ephemeral));
+    let closable = move || ui.read(|s| s.model.tab(key).is_some_and(|t| t.kind != TabKind::Tile));
     let under = move || hovered.get() || bar.slid.get() == Some(key);
     let shown = move || closable() && (under() || active());
     let title = move || noted_title(ui, key);
@@ -550,7 +550,7 @@ fn tab_row(bar: Bar, key: TabKey, depth: usize) -> View {
         .ml(move || px(-CLOSE_GAP * f32::from(u8::from(!shown()))))
         .opacity(move || f32::from(u8::from(shown())))
         .child(dynamic(move || match ui.read(|s| s.return_url(key)).and_then(|u| u.host_str().map(browser_core::text::bounded_title)) {
-            Some(host) => glyph_button(glyphs::MINUS, &format!("Return to {host}"), Placement::Top, move || ui.act(|s| s.return_to_origin(key))),
+            Some(host) => glyph_button(glyphs::MINUS, &format!("Return to {host}"), Placement::Top, move || act(ui, |s| s.return_to_pinned(key))),
             None => glyph_button(glyphs::CLOSE, "Close Tab", Placement::Top, move || {
                 bar.slid.set(if hovered.get_untracked() || bar.slid.get_untracked() == Some(key) {
                     bar.layout.with_untracked(|l| bar::slides_under(l, key))
@@ -1501,12 +1501,9 @@ fn strip_chip(ui: Ui, (key, pinned): (TabKey, bool)) -> AnyElement {
                 .flex_1()
                 .truncate(),
         )
-        .child(dynamic(move || match ui.read(|s| s.return_url(key)).and_then(|u| u.host_str().map(browser_core::text::bounded_title)) {
-            Some(host) => glyph_button(glyphs::MINUS, &format!("Return to {host}"), Placement::Bottom, move || ui.act(|s| s.return_to_origin(key))),
-            None => glyph_button(glyphs::CLOSE, "Close Tab", Placement::Bottom, move || {
-                tarn_nsh_shared::motion::animate_next(tarn_nsh_shared::motion::POP);
-                act(ui, |s| s.close_or_unload(key))
-            }),
+        .child(glyph_button(glyphs::CLOSE, "Close Tab", Placement::Bottom, move || {
+            tarn_nsh_shared::motion::animate_next(tarn_nsh_shared::motion::POP);
+            act(ui, |s| s.close_or_unload(key))
         }))
         .into_element()
 }

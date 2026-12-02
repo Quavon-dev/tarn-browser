@@ -382,11 +382,16 @@ fn tab_card(ui: Ui, key: TabKey, title: String, url: String) -> View {
                         })
                     })
                 }))
-                .child(dynamic(move || match ui.read(|s| s.return_url(key)) {
-                    Some(_) => icon_button(icons::MINUS, "Return to Original Page", move || ui.act(|s| s.return_to_origin(key))),
+                .child(dynamic(move || match ui.read(|s| s.return_url(key).filter(|_| s.model.tab(key).is_some_and(|t| t.kind == store::TabKind::Pinned))) {
+                    Some(_) => icon_button(icons::MINUS, "Return to Pinned URL", move || {
+                        ui.act(|s| {
+                            s.return_to_pinned(key);
+                            Vec::new()
+                        })
+                    }),
                     None => icon_button(icons::CLOSE, "Close Tab", move || {
                         ui.act(|s| {
-                            s.close_tab(key);
+                            s.close_or_unload(key);
                             Vec::new()
                         })
                     }),

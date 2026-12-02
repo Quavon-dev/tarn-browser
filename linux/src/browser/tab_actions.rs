@@ -330,6 +330,8 @@ mod tests {
         assert!(b.return_url(key).is_none());
         visit(&mut b, key, "https://mail.test/settings");
         assert_eq!(b.return_url(key).map(String::from).as_deref(), Some("https://mail.test/inbox"));
+        let row = crate::snapshot::rows(&b).into_iter().find(|r| r.kind == crate::snapshot::RowKind::Tab(key)).unwrap();
+        assert_eq!(row.drift.as_deref(), Some("mail.test"), "the pinned row's button returns to its page");
         b.duplicate_tab(key);
         let copy = b.model.active.unwrap();
         assert_ne!(copy, key);
@@ -339,19 +341,6 @@ mod tests {
         assert_eq!(b.pages[&key].load.as_ref().map(|(u, _)| u.as_str()), Some("https://mail.test/inbox"));
         b.set_pinned_url(key);
         assert!(b.return_url(key).is_none());
-    }
-
-    #[test]
-    fn a_loose_tab_returns_to_the_site_it_opened_on() {
-        let (_dir, mut b) = browser();
-        let key = b.model.active.unwrap();
-        visit(&mut b, key, "https://docs.test/a");
-        visit(&mut b, key, "https://docs.test/b");
-        assert!(b.return_url(key).is_none(), "the same site keeps the close button");
-        visit(&mut b, key, "https://other.test/");
-        assert_eq!(b.return_url(key).map(String::from).as_deref(), Some("https://docs.test/a"));
-        b.return_to_pinned(key);
-        assert_eq!(b.pages[&key].load.as_ref().map(|(u, _)| u.as_str()), Some("https://docs.test/a"));
     }
 
     #[test]

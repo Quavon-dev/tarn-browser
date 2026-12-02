@@ -54,7 +54,7 @@ Same store schema and setting keys as macOS (`block_annoyances`, `history_text`,
 `keymap.tarn::<Action>`):
 - tabs: Mute Site (`muted` prop, WebKitGTK `is-muted`; saved per profile, a Lockdown mute lasts
   while the tab stays on the host; a speaker mark on the tab row, the site panel's switch and the
-  Muted sites list in Settings › Privacy), Rename Tab and Reset Title, Return to Original Page and Set
+  Muted sites list in Settings › Privacy), Rename Tab and Reset Title, Return to Pinned URL and Set
   Pinned URL to Current Page, Duplicate Tab, Close All Tabs (`Ctrl+Shift+K`), Close Other Tabs and
   Close Tabs Below, Sleep Tab, Sleep Other Tabs and Sleep All Inactive Tabs (Memory panel), closing
   a pinned tab unloads it (Unload Tab), reopening a chosen tab from Recently Closed in the History

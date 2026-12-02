@@ -166,7 +166,7 @@ pub const COMMANDS: [(&str, &str, Command); 79] = [
     ("Show History", "visited", Command::ShowHistory),
     ("Rename Tab", "title name", Command::RenameTab),
     ("Reset Tab Title", "rename name", Command::ResetTitle),
-    ("Return to Original Page", "home back pinned original", Command::ReturnToPinned),
+    ("Return to Pinned URL", "home back pinned", Command::ReturnToPinned),
     ("Set Pinned URL to Current Page", "pinned home", Command::SetPinnedUrl),
     ("Sleep Other Tabs", "hibernate unload memory", Command::SleepOthers),
     ("Show Memory Use", "memory ram cpu energy process task manager usage sleep", Command::Memory),
@@ -271,8 +271,7 @@ impl State {
             ToggleMute => tab && self.muted.is_some(),
             ResetTitle => tab && self.custom_title,
             RenameTab => tab && self.renamable,
-            ReturnToPinned => tab && self.drifted,
-            SetPinnedUrl => tab && self.drifted && self.pinned,
+            ReturnToPinned | SetPinnedUrl => tab && self.drifted,
             SleepOthers => tab && self.sleep_others,
             CloseAllTabs => self.unpinned,
             StopLoading => tab && self.loading,
@@ -487,9 +486,6 @@ mod tests {
         assert_eq!(names("pin tab", State::default()), ["Pin Tab"]);
         assert_eq!(names("pin tab", State { pinned: true, ..State::default() }), ["Unpin Tab"]);
         assert!(names("pin tab", State { pin_blocked: true, ..State::default() }).is_empty(), "a tile or a burner tab cannot be pinned");
-        assert_eq!(names("original page", State { drifted: true, ..State::default() }), ["Return to Original Page"]);
-        assert!(names("set pinned url", State { drifted: true, ..State::default() }).is_empty(), "a loose tab has no pinned URL");
-        assert_eq!(names("set pinned url", State { drifted: true, pinned: true, ..State::default() }), ["Set Pinned URL to Current Page"]);
         assert!(names("split view", State::default()).contains(&"Open in Split View".to_owned()));
         assert!(names("split view", State { split: true, ..State::default() }).contains(&"Close Split View".to_owned()));
     }

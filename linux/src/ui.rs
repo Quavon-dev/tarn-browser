@@ -992,7 +992,7 @@ fn tab_row(ui: Ui, pinned: bool, key: TabKey, item: ReadSignal<snapshot::Row>) -
     let under = move || hovered.get() || ui.rested.get() == Some(key);
     let slot = element_ref();
     let sweep = if ui.arrived.take(key.id) { motion::spring_in(MotionChannel::TranslateX, -motion::SWEEP) } else { motion() };
-    let close = (!pinned).then(|| {
+    let close = {
         let shown = move || (under() || active()) as u8 as f32;
         view()
             .element_ref(&slot)
@@ -1002,10 +1002,10 @@ fn tab_row(ui: Ui, pinned: bool, key: TabKey, item: ReadSignal<snapshot::Row>) -
             .ml(move || px(-CLOSE_GAP * (1. - shown())))
             .opacity(shown)
             .transition_opacity()
-            .child(dynamic(move || close_or_return(ui, key, item, true)))
-    });
+            .child(dynamic(move || close_or_return(ui, key, item, !pinned)))
+    };
     let hover = move |on: bool| {
-        if !pinned && !tarn_nsh_shared::motion::reduced() {
+        if !tarn_nsh_shared::motion::reduced() {
             slot.animate_layout(LayoutTransition::new(LayoutCurve::EaseOut, tarn_nsh_shared::motion::FADE.as_secs_f32() * 1000.));
         }
         if ui.rested.with_untracked(Option::is_some) {
@@ -1019,7 +1019,7 @@ fn tab_row(ui: Ui, pinned: bool, key: TabKey, item: ReadSignal<snapshot::Row>) -
         Some(false) => Some(Theme::faint()),
         None => None,
     };
-    let closing = move || !pinned && (under() || active());
+    let closing = move || under() || active();
     let tab = keyboard_row(ui, item.with_untracked(snapshot::Row::id), row(move || Some(SharedString::from(name())), move || act(ui, |b| b.activate(key))))
         .on_press_down(move || ui.dragging.set(Some(key)))
         .h(move || px(Theme::tab_row()))
@@ -1104,7 +1104,7 @@ fn tab_row(ui: Ui, pinned: bool, key: TabKey, item: ReadSignal<snapshot::Row>) -
             })
         }))
         .child(dynamic(move || dropping().map(|does| small(does).text_color(Theme::accent_text()))))
-        .children(close);
+        .child(close);
     let below = signal(false);
     // Where the dragged tab lands when dropped here: below this row over its lower half.
     let landing = move || ui.dragging.get().filter(|d| *d != key && hovered.get() && dropping().is_none()).map(|_| below.get());
@@ -1806,7 +1806,7 @@ fn strip_tab(ui: Ui, item: ReadSignal<snapshot::Row>) -> AnyElement {
                     .flex_1()
                     .truncate(),
             )
-            .child(dynamic(move || close_or_return(ui, key, item, false)))
+            .child(icon_button(icons::CLOSE, "Close tab", move || act(ui, |b| b.close_tab(key))))
     };
     view()
         .bind_motion(&rise)

@@ -901,7 +901,7 @@ fn tab_row(b: &Browser, t: &Tab, indent: f32, cx: &mut Context<Browser>) -> AnyE
     let key = b.model.key(t);
     let active = b.model.active == Some(key);
     let title: SharedString = label(t).into();
-    let closable = t.kind == TabKind::Ephemeral;
+    let closable = t.kind != TabKind::Tile;
     let loading = b.loading(key);
     let asleep = b.sleeping(key);
     let dim = b.pref(Pref::DimSleeping);
@@ -1022,19 +1022,11 @@ fn tab_row(b: &Browser, t: &Tab, indent: f32, cx: &mut Context<Browser>) -> AnyE
                     .tooltip(tooltip("Awake in the background and using memory. Sleep Tab frees it.", None)),
             )
         })
-        .when_some(drift.clone().filter(|_| !renaming && !closable), |d, host| {
-            d.child(icon_button(("return", t.id as u64), Icon::Undo, true).tooltip(tooltip(format!("Return to {}", bounded_title(&host)), None)).on_click(
-                cx.listener(move |b, _, window, cx| {
-                    cx.stop_propagation();
-                    b.return_to_pinned(key, window, cx);
-                }),
-            ))
-        })
         .children(
             state_glyph(
                 t,
                 asleep && dim,
-                active && closable || drifted && !closable || renaming || closable && b.motion.grown(key) > 0.,
+                active && closable || renaming || closable && b.motion.grown(key) > 0.,
                 if asleep { None } else { b.sound(key) },
                 !b.pref(Pref::SidebarCards),
             )

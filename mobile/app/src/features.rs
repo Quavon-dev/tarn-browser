@@ -5,6 +5,7 @@ use browser_core::snapshot::{self, SpaceSnapshot};
 use browser_core::split::{Share, Split};
 use browser_core::tabs::{TabKey, duplicates};
 use browser_core::undo::Step;
+use engine::nav_policy::{self, Decision, Source};
 use store::{Bookmark, Counter, Id, Snapshot};
 use url::Url;
 
@@ -146,10 +147,10 @@ impl<D: Platform> Shell<D> {
         self.model.return_url(key, &self.tab_url(key))
     }
 
-    pub(crate) fn return_to_origin(&mut self, key: TabKey) -> Vec<Effect> {
-        let Some(url) = self.return_url(key) else { return Vec::new() };
+    pub(crate) fn return_to_pinned(&mut self, key: TabKey) {
+        let Some(url) = self.return_url(key).filter(|u| nav_policy::decide(u, Source::Sync) == Decision::Allow) else { return };
         self.activate(key);
-        self.navigate(url.as_str())
+        self.load_in(key, url.as_str(), None);
     }
 
     pub(crate) fn set_pinned_url(&mut self, key: TabKey) {

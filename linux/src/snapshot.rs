@@ -299,7 +299,7 @@ fn tab_row(b: &Browser, heavy: &HashSet<TabKey>, tab: &Tab, depth: usize, muted:
         panes: Vec::new(),
         color: 0,
         unread: b.pref(browser_core::prefs::UNREAD_DOTS) && b.model.unread(key),
-        drift: (tab.kind == TabKind::Ephemeral).then(|| b.return_url(key)?.host_str().map(str::to_owned)).flatten(),
+        drift: b.return_url(key).and_then(|u| u.host_str().map(str::to_owned)),
         summary: None,
     }
 }

@@ -327,9 +327,7 @@ impl Browser {
         }
         if let Some(host) = self.model.active.and_then(|k| self.return_url(k)).and_then(|u| u.host_str().map(str::to_owned)) {
             tab_items.push(tabs.action(&format!("Return to {host}"), crate::tabs::ReturnToPinnedUrl));
-            if pinned {
-                tab_items.push(tabs.action("Set Pinned URL to Current Page", crate::tabs::SetPinnedUrl));
-            }
+            tab_items.push(tabs.action("Set Pinned URL to Current Page", crate::tabs::SetPinnedUrl));
         }
         tab_items.extend([
             MenuItem::separator(),

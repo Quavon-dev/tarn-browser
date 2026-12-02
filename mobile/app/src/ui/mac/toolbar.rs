@@ -510,7 +510,7 @@ fn run(ui: Ui, command: Command) {
             s.splits.close(k);
         }),
         Command::TogglePin => on_active(ui, |s, k| s.toggle_pin(k)),
-        Command::ReturnToPinned => ui.act(|s| s.model.active.map(|k| s.return_to_origin(k)).unwrap_or_default()),
+        Command::ReturnToPinned => on_active(ui, |s, k| s.return_to_pinned(k)),
         Command::TabsOnTop => ui.act(|s| {
             s.toggle_tabs_on_top();
             Vec::new()
