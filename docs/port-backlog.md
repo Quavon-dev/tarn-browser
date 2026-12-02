@@ -21,12 +21,14 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
-### Claude Code CLI as the assistant's provider (2026-12-02)
+### Claude Code and Codex CLI as the assistant's provider, and all-access mode (2026-12-02)
 
-What it does: Settings › AI offers the user's own Claude Code CLI as a provider for the assistant
-and every AI command, run by `tarn-cli-bridge` with its tools off (S17).
-Shared API: `browser_core::assistant::settings::{Provider::ClaudeCli, claude_cli_path,
-set_claude_cli_path, CLI_OFFERED}`, `ai::ClaudeCli`.
+What it does: Settings › AI offers the user's own Claude Code or Codex CLI as a provider for the
+assistant and every AI command, run by `tarn-cli-bridge` with its tools off (S17), and a switch,
+asked twice, that gives the CLI all access.
+Shared API: `browser_core::assistant::settings::{Provider::{ClaudeCli, CodexCli}, cli_path,
+set_cli_path, cli_about, all_access, set_all_access, all_access_first, ALL_ACCESS_SECOND,
+CLI_OFFERED}`, `ai::{Cli, CliKind}`.
 Reference: `crates/app/src/settings/ai.rs`, `crates/app/src/assistant.rs` (`provider`),
 `nsh-shared/src/assistant.rs`.
 

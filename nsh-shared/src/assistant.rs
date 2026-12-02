@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use ai::local::Model;
 use ai::markdown::{Block, Span};
-use ai::{AiError, ApiToken, ClaudeApi, ClaudeCli, Ollama, Secrets, Transport};
+use ai::{AiError, ApiToken, ClaudeApi, Cli, CliKind, Ollama, Secrets, Transport};
 use browser_core::assistant::links::{self, LinkAction};
 use browser_core::assistant::settings::{self, Provider};
 use browser_core::assistant::view as chat_view;
@@ -32,7 +32,6 @@ pub const ABOUT: &str = "Answers questions in a chat beside the page. Never in a
 pub use browser_core::assistant::{NOT_CONNECTED, NOT_HERE, SENT};
 pub const CLAUDE: &str =
     "Claude API sends each request over HTTPS to Anthropic (api.anthropic.com) with your API key; Anthropic's terms apply to what it receives.";
-pub const CLI: &str = "Tarn runs your Claude Code CLI through tarn-cli-bridge with its tools, MCP servers and slash commands off, in an empty folder, so it can only answer. Questions go to Anthropic, signed in as your CLI is; it runs restricted, ignoring your own CLI settings files (an administrator's managed settings still apply), and Tarn never reads its login.";
 pub const OLLAMA: &str = "Ollama answers on this computer: requests go to 127.0.0.1 and never leave the device. Models that run in Ollama's cloud are refused.";
 pub const OFF: &str = "Turn on the assistant for this profile in Settings › AI.";
 const FRAME: Duration = Duration::from_millis(33);
@@ -86,14 +85,19 @@ pub fn offered<H: Host>(host: H) -> bool {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Backend {
     Claude(String),
-    ClaudeCli(Option<String>, String),
+    /// The CLI, its path, the Claude model and whether it runs with all access.
+    Cli(Provider, Option<String>, Option<String>, bool),
     Ollama(String),
 }
 
-fn backend<H: Host>(host: H) -> Result<Backend, String> {
+/// `asked`: a question the user sent, the only work an all-access CLI may do.
+fn backend<H: Host>(host: H, asked: bool) -> Result<Backend, String> {
     match host.with_store(settings::provider) {
         Provider::ClaudeApi => Ok(Backend::Claude(host.with_store(settings::claude_model_id))),
-        Provider::ClaudeCli => Ok(Backend::ClaudeCli(host.with_store(settings::claude_cli_path), host.with_store(settings::claude_model_id))),
+        cli @ (Provider::ClaudeCli | Provider::CodexCli) => {
+            let (path, model, all_access) = host.with_store(|s| settings::cli_run(s, cli, asked));
+            Ok(Backend::Cli(cli, path, model, all_access))
+        }
         Provider::Ollama => match host.platform().ollama_gap {
             Some(why) => Err(why.to_owned()),
             None => Ok(Backend::Ollama(host.with_store(settings::ollama_model))),
@@ -120,10 +124,11 @@ fn answer(
             let api = ClaudeApi::new(token, Some(model.clone()), transport);
             ai::local::answer(Model::Cloud(&api, Provider::ClaudeApi.name()), platform.on_device, on_device, req, cancel, named, on_text)
         }
-        Backend::ClaudeCli(path, model) => {
+        Backend::Cli(cli, path, model, all_access) => {
             let path = path.clone().ok_or_else(|| AiError::Unavailable(settings::NO_CLI.into()))?;
-            let cli = ClaudeCli::new(path.into(), Some(model.clone()));
-            ai::local::answer(Model::Cloud(&cli, Provider::ClaudeCli.name()), platform.on_device, on_device, req, cancel, named, on_text)
+            let kind = if *cli == Provider::CodexCli { CliKind::Codex } else { CliKind::Claude };
+            let runner = Cli::new(kind, path.into(), model.clone(), *all_access);
+            ai::local::answer(Model::Cloud(&runner, cli.name()), platform.on_device, on_device, req, cancel, named, on_text)
         }
         Backend::Ollama(model) => {
             let name = format!("{} ({model})", Provider::Ollama.name());
@@ -153,13 +158,14 @@ fn drain(rx: &mpsc::Receiver<Msg>) -> (Option<String>, String, Option<Result<(),
 
 fn run<H: Host>(
     host: H,
+    asked: bool,
     req: ai::Request,
     on_device: bool,
     cancel: Arc<AtomicBool>,
     on_frame: impl Fn(Option<String>, String) + 'static,
     done: impl FnOnce(Result<(), String>) + 'static,
 ) {
-    let backend = match backend(host) {
+    let backend = match backend(host, asked) {
         Ok(b) => b,
         Err(why) => return done(Err(why)),
     };
@@ -442,6 +448,7 @@ impl Chat {
                     let req = ai::Request { system: request.system(), page: None, question: request.user_message() };
                     run(
                         host,
+                        true,
                         req,
                         on_device,
                         cancel,
@@ -485,7 +492,7 @@ fn providers<H: Host>(host: H, changed: impl Fn() + Copy + 'static) -> View {
     segmented(
         Provider::offered()
             .filter(|p| *p != Provider::Ollama || gap.is_none())
-            .filter(|p| *p != Provider::ClaudeCli || ClaudeCli::available())
+            .filter(|p| !p.is_cli() || Cli::available())
             .map(|p| {
                 let pick = move || {
                     host.with_store(|s| settings::set_provider(s, p));
@@ -515,13 +522,41 @@ fn claude_models<H: Host>(host: H, changed: impl Fn() + Copy + 'static) -> View 
     )
 }
 
-/// What answers now: the Claude model's name or Ollama's model.
+/// What answers now: the Claude model's name, the CLI or Ollama's model, and all access when on.
 fn answers_with<H: Host>(host: H) -> String {
-    match host.with_store(settings::provider) {
+    let provider = host.with_store(settings::provider);
+    let name = match provider {
         Provider::ClaudeApi => settings::CLAUDE_MODELS[host.with_store(settings::claude_model)].1.to_owned(),
         Provider::ClaudeCli => format!("Claude Code: {}", settings::CLAUDE_MODELS[host.with_store(settings::claude_model)].1),
+        Provider::CodexCli => "Codex".to_owned(),
         Provider::Ollama => format!("Ollama: {}", host.with_store(settings::ollama_model)),
+    };
+    if host.with_store(|s| settings::all_access(s, provider)) { format!("{name} · {}", settings::ALL_ACCESS) } else { name }
+}
+
+/// Off at once; on only after both questions (`AGENTS.md` hard rule 7).
+fn toggle_all_access<H: Host>(host: H, cli: Provider, changed: impl Fn() + 'static) {
+    if host.with_store(|s| settings::all_access(s, cli)) {
+        host.with_store(|s| settings::set_all_access(s, None));
+        return changed();
     }
+    let ask = |title: String, detail: String, yes: &'static str| {
+        nsh_base::alert_dialog().title(title).description(detail).cancel("cancel", "Cancel").action("yes", yes).show()
+    };
+    let (title, detail) = settings::all_access_first(cli);
+    let first = ask(title, detail, "Continue");
+    Owner::detached().run(|| {
+        drop(spawn(async move {
+            if first.await.is_ok_and(|a| a.action.as_deref() == Some("yes")) {
+                let (title, detail) = settings::ALL_ACCESS_SECOND;
+                let second = ask(title.to_owned(), detail.to_owned(), "Turn On All Access");
+                if second.await.is_ok_and(|a| a.action.as_deref() == Some("yes")) {
+                    host.with_store(|s| settings::set_all_access(s, Some(cli)));
+                    changed();
+                }
+            }
+        }))
+    });
 }
 
 pub const PLACEHOLDERS: &str =
@@ -685,7 +720,7 @@ pub fn settings_pane<H: Host>(host: H, chat: Chat) -> AnyElement {
     let rev = signal(0u64);
     let token = signal(String::new());
     let model = signal(host.with_store(settings::ollama_model));
-    let cli = signal(host.with_store(settings::claude_cli_path).unwrap_or_default());
+    let cli = signal(String::new());
     let connected: Signal<Option<Result<bool, String>>> = signal(None);
     let error: Signal<Option<String>> = signal(None);
     let secrets = host.platform().secrets;
@@ -780,31 +815,37 @@ pub fn settings_pane<H: Host>(host: H, chat: Chat) -> AnyElement {
                 .child(view().flex_row().justify_end().child(pill("Save Model", save)))
                 .child(hint(OLLAMA))
         };
-        let claude_cli = move || {
+        let local_cli = move |kind: Provider| {
             let save = move || {
-                if host.with_store(|s| settings::set_claude_cli_path(s, &cli.get_untracked())) {
-                    cli.set(host.with_store(settings::claude_cli_path).unwrap_or_default());
+                if host.with_store(|s| settings::set_cli_path(s, kind, &cli.get_untracked())) {
+                    cli.set(String::new());
                     error.set(None);
                     bump();
                 } else {
-                    error.set(Some("Enter the full path of the claude program, starting with /.".to_owned()));
+                    error.set(Some(settings::BAD_CLI_PATH.to_owned()));
                 }
+            };
+            let all_access = host.with_store(|s| settings::all_access(s, kind));
+            let using = match host.with_store(|s| settings::cli_path(s, kind)) {
+                Some(path) => format!("Using {path}. {}", settings::cli_about(kind, false)),
+                None => settings::cli_about(kind, false).to_owned(),
             };
             view()
                 .gap_2()
+                .when(all_access, |v| v.child(hint(settings::cli_about(kind, true)).text_color(Theme::accent_text)))
                 .child(
                     group()
                         .p_3()
                         .gap_2()
-                        .child(signal_field("Path of the claude program", cli).auto_correct(false).on_submit(move |_: &str| save()))
+                        .child(signal_field("Full path of the program", cli).auto_correct(false).on_submit(move |_: &str| save()))
                         .child(view().flex_row().justify_end().child(pill("Save Path", save)))
-                        .child(hint(match host.with_store(settings::claude_cli_path) {
-                            Some(path) => format!("Using {path}. {CLI}"),
-                            None => CLI.to_owned(),
-                        })),
+                        .child(hint(using)),
                 )
-                .child(section_with("Model", ""))
-                .child(claude_models(host, bump))
+                .child(group().child(described(
+                    switch_row(settings::ALL_ACCESS_TITLE, move || all_access, move || toggle_all_access(host, kind, bump)),
+                    settings::ALL_ACCESS_DETAIL,
+                )))
+                .when(kind == Provider::ClaudeCli, |v| v.child(section_with("Model", "")).child(claude_models(host, bump)))
         };
         Some(
             view()
@@ -816,7 +857,7 @@ pub fn settings_pane<H: Host>(host: H, chat: Chat) -> AnyElement {
                         .when_some(platform.ollama_gap, |v, why| v.child(hint(format!("{}: unavailable. {why}", Provider::Ollama.name()))))
                         .child(match chosen {
                             Provider::Ollama if platform.ollama_gap.is_none() => ollama().into_element(),
-                            Provider::ClaudeCli if ClaudeCli::available() => claude_cli().into_element(),
+                            cli @ (Provider::ClaudeCli | Provider::CodexCli) if Cli::available() => local_cli(cli).into_element(),
                             _ => claude().into_element(),
                         })
                         .child(dynamic(move || error.get().map(|e| hint(e).text_color(Theme::accent_text))))
@@ -1346,6 +1387,7 @@ pub fn group_tabs<H: Host>(
     let sent = request.sent;
     run(
         host,
+        false,
         req,
         false,
         cancel,
@@ -1492,7 +1534,7 @@ mod tests {
     #[test]
     fn the_cli_needs_a_chosen_path_and_sends_nothing_without_one() {
         let secrets: &'static FakeSecrets = Box::leak(Box::default());
-        let (result, asked) = ask(&Backend::ClaudeCli(None, "claude-haiku-5-5".into()), secrets);
+        let (result, asked) = ask(&Backend::Cli(Provider::CodexCli, None, None, false), secrets);
         assert!(matches!(result, Err(AiError::Unavailable(ref m)) if m == settings::NO_CLI));
         assert!(asked.is_empty());
     }

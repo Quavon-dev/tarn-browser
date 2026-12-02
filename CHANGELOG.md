@@ -8,11 +8,13 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
-- Settings › AI › Claude Code CLI on macOS: the assistant and every AI command can answer
-  through your own `claude` program, signed in as you, instead of an API key. Tarn runs it with its
-  tools, MCP servers and slash commands off in an empty folder, so it can only answer, and Cancel
-  now stops the CLI too. It shows only where `tarn-cli-bridge` sits beside the app, which release
-  builds do not ship yet. Not on Linux and Windows yet; iOS and Android cannot start other programs.
+- Settings › AI › Claude Code CLI and Codex CLI on macOS: the assistant and every AI command can
+  answer through your own `claude` or `codex` program, signed in as you, instead of an API key.
+  Tarn runs it with its tools off in an empty folder, so it can only answer, and Cancel stops it.
+  Give the CLI all access, off by default and asked twice before it turns on, lets it use its own
+  tools in your home folder without asking; the chat shows "All access" while it is on. Both show
+  only where `tarn-cli-bridge` sits beside the app, which release builds do not ship yet. Not on
+  Linux and Windows yet; iOS and Android cannot start other programs.
 
 - A pinned tab's row shows × while the tab is on its pinned page (it unloads the tab, as closing a
   pinned tab always has), and − once it has moved to another page; − takes it back to the pinned

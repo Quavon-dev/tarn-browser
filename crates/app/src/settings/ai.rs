@@ -1,6 +1,9 @@
 use browser_core::assistant::commands::BUILT_IN;
 use browser_core::assistant::settings::{self as ai_settings, CLAUDE_MODELS, Provider};
-use gpui::{AnyElement, AppContext, Context, Entity, Focusable, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Subscription, Window, div, px};
+use gpui::{
+    AnyElement, AppContext, Context, Entity, Focusable, IntoElement, ParentElement, PromptLevel, StatefulInteractiveElement, Styled, Subscription, Window, div,
+    px,
+};
 use shield::ShieldLevel;
 use store::{AiCommand, Id};
 use ui::controls::{
@@ -46,7 +49,7 @@ impl Pane {
     pub(super) fn new(cx: &mut Context<SettingsWindow>) -> Pane {
         let token = cx.new(|cx| TextInput::new("Claude API key", cx).masked());
         let model = cx.new(|cx| TextInput::new(ai_settings::DEFAULT_OLLAMA_MODEL, cx));
-        let cli = cx.new(|cx| TextInput::new("/opt/homebrew/bin/claude", cx));
+        let cli = cx.new(|cx| TextInput::new("Full path, such as /opt/homebrew/bin/claude", cx));
         let command_name = cx.new(|cx| TextInput::new("Name", cx));
         let command_template = cx.new(|cx| TextInput::new("Rewrite {selection} as a haiku. {question}", cx));
         let submit = |this: &mut SettingsWindow, _: Entity<TextInput>, event: &TextInputEvent, cx: &mut Context<SettingsWindow>| match event {
@@ -70,7 +73,10 @@ impl Pane {
             }),
             cx.subscribe(&cli, |this: &mut SettingsWindow, _, event, cx| {
                 if matches!(event, TextInputEvent::Submit) {
-                    this.save_cli(cx);
+                    let cli = this.browser.upgrade().map(|b| ai_settings::provider(&b.read(cx).core.disk));
+                    if let Some(cli) = cli {
+                        this.save_cli(cli, cx);
+                    }
                 }
             }),
             cx.subscribe(&command_name, submit),
@@ -139,15 +145,50 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    fn save_cli(&mut self, cx: &mut Context<Self>) {
+    fn save_cli(&mut self, cli: Provider, cx: &mut Context<Self>) {
         let path = self.ai.cli.read(cx).text().trim().to_owned();
         let mut saved = false;
-        self.with_browser(cx, |b, _, _| saved = ai_settings::set_claude_cli_path(&b.core.disk, &path));
+        self.with_browser(cx, |b, _, _| saved = ai_settings::set_cli_path(&b.core.disk, cli, &path));
         if saved {
             self.ai.cli.update(cx, |t, cx| t.set_text("", cx));
         }
-        self.ai.message = (!saved).then(|| "Enter the full path of the claude program, starting with /.".to_owned());
+        self.ai.message = (!saved).then(|| ai_settings::BAD_CLI_PATH.to_owned());
         cx.notify();
+    }
+
+    /// Off at once; on only after both questions (`AGENTS.md` hard rule 7).
+    fn toggle_all_access(&mut self, cli: Provider, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !on {
+            self.with_browser(cx, |b, _, cx| {
+                ai_settings::set_all_access(&b.core.disk, None);
+                cx.notify();
+            });
+            return cx.notify();
+        }
+        let (title, detail) = ai_settings::all_access_first(cli);
+        let first = crate::dialog::ask(PromptLevel::Critical, &title, Some(&detail), &["Cancel", "Continue"], window, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            if first.await != Ok(1) {
+                return;
+            }
+            let (title, detail) = ai_settings::ALL_ACCESS_SECOND;
+            let Ok(second) = this
+                .update_in(cx, |_, window, cx| crate::dialog::ask(PromptLevel::Critical, title, Some(detail), &["Cancel", "Turn On All Access"], window, cx))
+            else {
+                return;
+            };
+            if second.await == Ok(1) {
+                this.update(cx, |this, cx| {
+                    this.with_browser(cx, |b, _, cx| {
+                        ai_settings::set_all_access(&b.core.disk, Some(cli));
+                        cx.notify();
+                    });
+                    cx.notify();
+                })
+                .ok();
+            }
+        })
+        .detach();
     }
 
     fn save_command(&mut self, cx: &mut Context<Self>) {
@@ -349,7 +390,7 @@ impl SettingsWindow {
         let providers = wide_row(
             true,
             text_block("Where questions go", "Only after you press Send."),
-            segmented().children(Provider::offered().filter(|p| *p != Provider::ClaudeCli || ai::ClaudeCli::available()).enumerate().map(|(ix, choice)| {
+            segmented().children(Provider::offered().filter(|p| !p.is_cli() || ai::Cli::available()).enumerate().map(|(ix, choice)| {
                 tab_stop(segment(("ai-provider", ix), choice.name(), provider == choice)).on_click(cx.listener(move |this, _, _, cx| {
                     this.with_browser(cx, |b, _, _| {
                         ai_settings::set_provider(&b.core.disk, choice);
@@ -359,7 +400,8 @@ impl SettingsWindow {
             })),
         );
         page = page.child(section("Provider"));
-        page = match provider {
+        let shown = if provider.is_cli() && !ai::Cli::available() { Provider::ClaudeApi } else { provider };
+        page = match shown {
             Provider::ClaudeApi => {
                 let connected = self.ai.connected.unwrap_or(false);
                 let account = if connected {
@@ -382,20 +424,31 @@ impl SettingsWindow {
                     "The key is kept in the Keychain, never in Tarn's settings or database. Questions go to api.anthropic.com over HTTPS. Disconnect deletes the key."
                 }))
             }
-            Provider::ClaudeCli => {
+            cli @ (Provider::ClaudeCli | Provider::CodexCli) => {
                 let focused = self.ai.cli.focus_handle(cx).is_focused(window);
                 let path = row(false)
                     .child(leading_icon(Icon::Code))
                     .child(div().flex_1().child(field(focused).py_0p5().child(self.ai.cli.clone())))
-                    .child(tab_stop(button("ai-cli", "Save", false)).on_click(cx.listener(|this, _, _, cx| this.save_cli(cx))));
-                let models = self.claude_models(s, "Passed to the CLI with --model.", cx);
-                let using = match &s.claude_cli_path {
+                    .child(tab_stop(button("ai-cli", "Save", false)).on_click(cx.listener(move |this, _, _, cx| this.save_cli(cli, cx))));
+                let all_access = s.all_access;
+                let access = switch_row(
+                    "ai-all-access",
+                    false,
+                    div().flex_1().min_w_0().child(text_block(ai_settings::ALL_ACCESS_TITLE, ai_settings::ALL_ACCESS_DETAIL)),
+                    all_access,
+                )
+                .on_click(cx.listener(move |this, _, window, cx| this.toggle_all_access(cli, !all_access, window, cx)));
+                let mut cli_group = group().child(providers).child(path);
+                if cli == Provider::ClaudeCli {
+                    cli_group = cli_group.child(self.claude_models(s, "Passed to the CLI with --model.", cx));
+                }
+                let using = match &s.cli_path {
                     Some(path) => format!("Using {path}. "),
-                    None => "No CLI chosen yet: enter the full path of the claude program, as `which claude` prints it. ".to_owned(),
+                    None => "No CLI chosen yet: enter its full path, as `which claude` or `which codex` prints it. ".to_owned(),
                 };
-                page.child(group().child(providers).child(path).child(models)).child(note(format!(
-                    "{using}Tarn runs it through tarn-cli-bridge with its tools, MCP servers and slash commands off, in an empty folder, so it can only answer. Questions go to Anthropic, signed in as your CLI is; it runs restricted, ignoring your own CLI settings files (an administrator's managed settings still apply), and Tarn never reads its login."
-                )))
+                page.children(all_access.then(|| warning(ai_settings::cli_about(cli, true))))
+                    .child(cli_group.child(access))
+                    .child(note(format!("{using}{}", ai_settings::cli_about(cli, false))))
             }
             Provider::Ollama => {
                 let focused = self.ai.model.focus_handle(cx).is_focused(window);

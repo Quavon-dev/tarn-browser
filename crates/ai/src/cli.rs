@@ -11,19 +11,28 @@ use crate::error::AiError;
 use crate::provider::{Provider, Request};
 
 const HELPER: &str = "tarn-cli-bridge";
-pub const NO_HELPER: &str = "This build of Tarn does not include tarn-cli-bridge, which runs the Claude Code CLI.";
+pub const NO_HELPER: &str = "This build of Tarn does not include tarn-cli-bridge, which runs your CLI.";
 
-/// Talks to the `tarn-cli-bridge` helper, which runs the user's Claude CLI with tools disabled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CliKind {
+    Claude,
+    Codex,
+}
+
+/// Talks to the `tarn-cli-bridge` helper, which runs the user's Claude Code or Codex CLI with its
+/// tools off, or with them on in all-access mode (`AGENTS.md` hard rule 7).
 #[derive(Debug, Clone)]
-pub struct ClaudeCli {
+pub struct Cli {
+    kind: CliKind,
     cli_path: PathBuf,
     model: Option<String>,
+    all_access: bool,
     helper: PathBuf,
 }
 
-impl ClaudeCli {
-    pub fn new(cli_path: PathBuf, model: Option<String>) -> Self {
-        Self { cli_path, model, helper: helper_path() }
+impl Cli {
+    pub fn new(kind: CliKind, cli_path: PathBuf, model: Option<String>, all_access: bool) -> Self {
+        Self { kind, cli_path, model, all_access, helper: helper_path() }
     }
 
     /// Whether this build has `tarn-cli-bridge` beside the app, so the provider can run.
@@ -36,11 +45,16 @@ fn helper_path() -> PathBuf {
     std::env::current_exe().ok().and_then(|exe| exe.parent().map(|dir| dir.join(HELPER))).unwrap_or_default()
 }
 
-impl Provider for ClaudeCli {
+impl Provider for Cli {
     fn stream(&self, req: &Request, cancel: &AtomicBool, on_text: &mut dyn FnMut(&str)) -> Result<(), AiError> {
         let cli_err = |e: std::io::Error| AiError::Cli(e.to_string());
         let input = json!({
             "cli_path": self.cli_path,
+            "kind": match self.kind {
+                CliKind::Claude => "claude",
+                CliKind::Codex => "codex",
+            },
+            "all_access": self.all_access,
             "model": self.model,
             "prompt": format!("{}\n\n{}", req.system, req.user_message()),
         });
@@ -122,13 +136,14 @@ mod tests {
         let helper = dir.path().join("helper");
         std::fs::write(&helper, "#!/bin/sh\nhead -n 1\n").unwrap();
         std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let cli = ClaudeCli { cli_path: "/x/claude".into(), model: None, helper: helper.clone() };
+        let cli = Cli { kind: CliKind::Claude, cli_path: "/x/claude".into(), model: None, all_access: false, helper: helper.clone() };
         let req = Request { system: "S".into(), page: None, question: "ünïcode?".into() };
         let mut out = String::new();
         cli.stream(&req, &AtomicBool::new(false), &mut |t| out.push_str(t)).unwrap();
         let v: serde_json::Value = serde_json::from_str(&out).unwrap();
         assert_eq!(v["cli_path"], "/x/claude");
         assert_eq!(v["prompt"], "S\n\nünïcode?");
+        assert_eq!((v["kind"].as_str(), v["all_access"].as_bool()), (Some("claude"), Some(false)));
 
         std::fs::write(&helper, "#!/bin/sh\necho refused >&2\nexit 2\n").unwrap();
         let e = cli.stream(&req, &AtomicBool::new(false), &mut |_| {}).unwrap_err();
@@ -139,7 +154,7 @@ mod tests {
         cli.stream(&req, &AtomicBool::new(false), &mut |t| env.push_str(t)).unwrap();
         assert_eq!(env, format!("{}|{}", std::env::var("HOME").unwrap(), std::env::var("USER").unwrap_or_default()));
 
-        let missing = ClaudeCli { helper: dir.path().join("gone"), ..cli };
+        let missing = Cli { helper: dir.path().join("gone"), ..cli };
         assert!(matches!(missing.stream(&req, &AtomicBool::new(false), &mut |_| {}), Err(AiError::Unavailable(ref m)) if m == NO_HELPER));
     }
 
@@ -150,7 +165,7 @@ mod tests {
         let closed = dir.path().join("closed");
         std::fs::write(&helper, format!("#!/bin/sh\nhead -n 1 >/dev/null\necho started\ncat >/dev/null\ntouch '{}'\n", closed.display())).unwrap();
         std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let cli = ClaudeCli { cli_path: "/x/claude".into(), model: None, helper };
+        let cli = Cli { kind: CliKind::Claude, cli_path: "/x/claude".into(), model: None, all_access: false, helper };
         let req = Request { system: "S".into(), page: None, question: "q".into() };
         let cancel = AtomicBool::new(false);
         let e = cli.stream(&req, &cancel, &mut |_| cancel.store(true, Ordering::Relaxed)).unwrap_err();

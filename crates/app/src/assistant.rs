@@ -98,8 +98,8 @@ pub(crate) struct Assistant {
     rows_seen: Cell<usize>,
     /// The saved chat's title as last read, for the header.
     title: RefCell<Option<(store::Id, String)>>,
-    /// The provider and Claude model, read again only when a setting changed.
-    choice: Cell<Option<(u64, Choice, usize)>>,
+    /// The provider, Claude model and all-access mode, read again only when a setting changed.
+    choice: Cell<Option<(u64, Choice, usize, bool)>>,
     _inputs: [Subscription; 3],
 }
 
@@ -494,7 +494,7 @@ impl Browser {
             return;
         }
         let Some((origin, on)) = self.page_origin() else { return };
-        let answer = provider(&self.core.disk);
+        let answer = provider(&self.core.disk, true);
         self.assistant.connect = false;
         let Some(session) = self.assistant.session.as_mut() else { return };
         let (shell, profile) = (&self.core, session.profile());
@@ -511,7 +511,7 @@ impl Browser {
     fn retry_answer(&mut self, cx: &mut Context<Self>) {
         self.sync_session();
         let Some((origin, on)) = self.page_origin() else { return };
-        let answer = provider(&self.core.disk);
+        let answer = provider(&self.core.disk, true);
         self.assistant.connect = false;
         let Some(session) = self.assistant.session.as_mut() else { return };
         let (shell, profile) = (&self.core, session.profile());
@@ -643,17 +643,19 @@ impl Browser {
         cx.notify();
     }
 
-    /// The chosen provider and Claude model.
-    fn chosen_model(&self) -> (Choice, usize) {
+    /// The chosen provider, Claude model and whether a CLI runs with all access.
+    fn chosen_model(&self) -> (Choice, usize, bool) {
         let changes = self.core.disk.settings_changes();
-        if let Some((seen, provider, model)) = self.assistant.choice.get()
+        if let Some((seen, provider, model, all)) = self.assistant.choice.get()
             && seen == changes
         {
-            return (provider, model);
+            return (provider, model, all);
         }
-        let (provider, model) = (ai_settings::provider(&self.core.disk), ai_settings::claude_model(&self.core.disk));
-        self.assistant.choice.set(Some((changes, provider, model)));
-        (provider, model)
+        let disk = &self.core.disk;
+        let provider = ai_settings::provider(disk);
+        let (model, all) = (ai_settings::claude_model(disk), ai_settings::all_access(disk, provider));
+        self.assistant.choice.set(Some((changes, provider, model, all)));
+        (provider, model, all)
     }
 
     fn remove_pill(&mut self, ix: usize, cx: &mut Context<Self>) {
@@ -726,7 +728,7 @@ impl Browser {
         match end {
             Some(Ok(())) => effects.extend(session.apply(Event::Done { id })),
             Some(Err(message)) => {
-                self.assistant.connect = [core::NOT_CONNECTED, ai_settings::NO_CLI, ai::claude_cli::NO_HELPER].contains(&message.as_str());
+                self.assistant.connect = [core::NOT_CONNECTED, ai_settings::NO_CLI, ai::cli::NO_HELPER].contains(&message.as_str());
                 effects.extend(session.apply(Event::Failed { id, message }));
             }
             None => {}
@@ -787,7 +789,7 @@ impl Browser {
         let Some(request) = browser_core::cleanup::ai::request(origin, &tabs, page) else {
             return self.show_toast_as(browser_core::toast::Tone::Info, "The assistant needs two or more loose web tabs to group", None, cx);
         };
-        let answer = provider(&self.core.disk);
+        let answer = provider(&self.core.disk, false);
         self.show_toast_as(browser_core::toast::Tone::Info, "Asking the assistant to group the tabs…", None, cx);
         let (tx, rx) = futures::channel::oneshot::channel();
         let cancel = Arc::new(AtomicBool::new(false));
@@ -865,9 +867,10 @@ impl Browser {
 /// store only, on the answer's thread at the moment of a send; without one the answer fails with
 /// `NOT_CONNECTED` before anything is sent. Ollama answers only through
 /// `ai::local::answer`, so a local choice never reaches the cloud; with the Claude API or the user's
-/// Claude Code CLI (run by `tarn-cli-bridge` with tools off, S17), a command stays on this Mac where
-/// its on-device model can answer.
-pub(crate) fn provider(store: &store::Store) -> Answer {
+/// Claude Code or Codex CLI (run by `tarn-cli-bridge` with tools off, S17, or on in all-access
+/// mode), a command stays on this Mac where its on-device model can answer.
+/// `asked`: a question the user sent, the only work an all-access CLI may do.
+pub(crate) fn provider(store: &store::Store, asked: bool) -> Answer {
     let transport: Arc<dyn ai::Transport> = Arc::new(ai::UreqTransport);
     match ai_settings::provider(store) {
         Choice::ClaudeApi => {
@@ -878,13 +881,13 @@ pub(crate) fn provider(store: &store::Store) -> Answer {
                 ai::local::answer(Model::Cloud(&api, Choice::ClaudeApi.name()), on_device_model(), on_device, req, cancel, named, on_text)
             })
         }
-        Choice::ClaudeCli => {
-            let path = ai_settings::claude_cli_path(store);
-            let model = ai_settings::claude_model_id(store);
+        cli @ (Choice::ClaudeCli | Choice::CodexCli) => {
+            let (path, model, all_access) = ai_settings::cli_run(store, cli, asked);
+            let kind = if cli == Choice::CodexCli { ai::CliKind::Codex } else { ai::CliKind::Claude };
             Box::new(move |req, on_device, cancel, named, on_text| {
                 let path = path.ok_or_else(|| ai::AiError::Unavailable(ai_settings::NO_CLI.into()))?;
-                let cli = ai::ClaudeCli::new(path.into(), Some(model));
-                ai::local::answer(Model::Cloud(&cli, Choice::ClaudeCli.name()), on_device_model(), on_device, req, cancel, named, on_text)
+                let cli_model = ai::Cli::new(kind, path.into(), model, all_access);
+                ai::local::answer(Model::Cloud(&cli_model, cli.name()), on_device_model(), on_device, req, cancel, named, on_text)
             })
         }
         Choice::Ollama => {
@@ -998,12 +1001,14 @@ pub(crate) fn render(b: &mut Browser, window: &mut Window, cx: &mut Context<Brow
 
 /// The provider and model in use, opening the picker above the question field.
 fn model_chip(b: &Browser, cx: &mut Context<Browser>) -> ui::motion::Hover<gpui::Stateful<gpui::Div>> {
-    let (provider, model) = b.chosen_model();
+    let (provider, model, all_access) = b.chosen_model();
     let name = match provider {
         Choice::ClaudeApi => CLAUDE_MODELS[model].1.to_owned(),
         Choice::ClaudeCli => format!("Claude Code: {}", CLAUDE_MODELS[model].1),
+        Choice::CodexCli => "Codex".to_owned(),
         Choice::Ollama => "Ollama".to_owned(),
     };
+    let name = if all_access { format!("{name} · {}", ai_settings::ALL_ACCESS) } else { name };
     let open = b.assistant.models;
     tab_stop(ui::motion::hover_text(
         "assistant-model",
@@ -1088,11 +1093,10 @@ fn open_settings_button(id: &'static str, cx: &mut Context<Browser>) -> gpui::St
 
 /// Where questions go, written to the same settings as Settings › AI.
 fn model_picker(provider: Choice, model: usize, cx: &mut Context<Browser>) -> AnyElement {
-    let providers =
-        segmented().children(Choice::offered().filter(|c| *c != Choice::ClaudeCli || ai::ClaudeCli::available()).enumerate().map(|(ix, choice)| {
-            tab_stop(segment(("assistant-provider", ix), choice.name(), choice == provider))
-                .on_click(cx.listener(move |b, _, _, cx| b.choose_model(choice, None, cx)))
-        }));
+    let providers = segmented().children(Choice::offered().filter(|c| !c.is_cli() || ai::Cli::available()).enumerate().map(|(ix, choice)| {
+        tab_stop(segment(("assistant-provider", ix), choice.name(), choice == provider))
+            .on_click(cx.listener(move |b, _, _, cx| b.choose_model(choice, None, cx)))
+    }));
     let models = matches!(provider, Choice::ClaudeApi | Choice::ClaudeCli).then(|| {
         segmented().children(CLAUDE_MODELS.iter().enumerate().map(|(ix, (_, name))| {
             tab_stop(segment(("assistant-claude-model", ix), *name, ix == model))
@@ -1388,7 +1392,7 @@ fn chat(view: &ChatView, b: &Browser, window: &mut Window, cx: &mut Context<Brow
                 .child(send),
         );
     let picker_card = b.assistant.models.then(|| {
-        let (provider, model) = b.chosen_model();
+        let (provider, model, _) = b.chosen_model();
         model_picker(provider, model, cx)
     });
     div()

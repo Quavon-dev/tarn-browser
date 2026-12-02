@@ -155,7 +155,7 @@ Out of scope, report upstream instead:
   that to us as well.
 - **CEF** (the Chromium Embedded Framework) itself: the CEF project
   (<https://github.com/chromiumembedded/cef>).
-- The operating systems, the Claude CLI, Ollama, browser extensions and third-party filter lists:
+- The operating systems, the Claude Code and Codex CLIs, Ollama, browser extensions and third-party filter lists:
   their vendors or maintainers. A problem in how Tarn handles them is in scope.
 
 The threat model is in [`docs/threat-model.md`](docs/threat-model.md).

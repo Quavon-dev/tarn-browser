@@ -831,23 +831,29 @@ pub mod settings {
         #[default]
         ClaudeApi,
         ClaudeCli,
+        CodexCli,
         Ollama,
     }
 
-    /// Only macOS and Linux can start the user's CLI through `tarn-cli-bridge`.
+    /// Only macOS and Linux can start the user's CLIs through `tarn-cli-bridge`.
     pub const CLI_OFFERED: bool = cfg!(any(target_os = "macos", target_os = "linux"));
 
     impl Provider {
-        pub const ALL: [Provider; 3] = [Provider::ClaudeApi, Provider::ClaudeCli, Provider::Ollama];
+        pub const ALL: [Provider; 4] = [Provider::ClaudeApi, Provider::ClaudeCli, Provider::CodexCli, Provider::Ollama];
 
         pub fn offered() -> impl Iterator<Item = Provider> {
-            Self::ALL.into_iter().filter(|p| *p != Provider::ClaudeCli || CLI_OFFERED)
+            Self::ALL.into_iter().filter(|p| !p.is_cli() || CLI_OFFERED)
+        }
+
+        pub fn is_cli(self) -> bool {
+            matches!(self, Provider::ClaudeCli | Provider::CodexCli)
         }
 
         pub fn key(self) -> &'static str {
             match self {
                 Provider::ClaudeApi => "claude-api",
                 Provider::ClaudeCli => "claude-cli",
+                Provider::CodexCli => "codex-cli",
                 Provider::Ollama => "ollama",
             }
         }
@@ -856,6 +862,7 @@ pub mod settings {
             match self {
                 Provider::ClaudeApi => "Claude API",
                 Provider::ClaudeCli => "Claude Code CLI",
+                Provider::CodexCli => "Codex CLI",
                 Provider::Ollama => "Ollama on this computer",
             }
         }
@@ -866,9 +873,21 @@ pub mod settings {
         Provider::offered().find(|p| Some(p.key()) == stored.as_deref()).unwrap_or_default()
     }
 
-    pub const CLI_PATH_KEY: &str = "ai_claude_cli_path";
-    pub const NO_CLI: &str = "Choose your Claude Code CLI in Settings › AI.";
+    pub fn set_provider(store: &Store, provider: Provider) -> bool {
+        store.set_setting(PROVIDER_KEY, provider.key()).is_ok()
+    }
+
+    pub const NO_CLI: &str = "Choose your CLI in Settings › AI.";
+    pub const BAD_CLI_PATH: &str = "Enter the full path of the program, starting with /.";
     const MAX_PATH_CHARS: usize = 1024;
+
+    fn cli_path_key(cli: Provider) -> Option<&'static str> {
+        match cli {
+            Provider::ClaudeCli => Some("ai_claude_cli_path"),
+            Provider::CodexCli => Some("ai_codex_cli_path"),
+            Provider::ClaudeApi | Provider::Ollama => None,
+        }
+    }
 
     /// An absolute path of printable characters; `tarn-cli-bridge` checks who may write to it.
     pub fn valid_cli_path(path: &str) -> bool {
@@ -877,17 +896,70 @@ pub mod settings {
             && !path.chars().any(|c| c.is_control() || store::is_invisible(c))
     }
 
-    pub fn claude_cli_path(store: &Store) -> Option<String> {
-        store.setting(CLI_PATH_KEY).ok().flatten().filter(|p| valid_cli_path(p))
+    pub fn cli_path(store: &Store, cli: Provider) -> Option<String> {
+        store.setting(cli_path_key(cli)?).ok().flatten().filter(|p| valid_cli_path(p))
     }
 
-    pub fn set_claude_cli_path(store: &Store, path: &str) -> bool {
+    /// A new path turns all access off: the user answered for the program they had chosen.
+    pub fn set_cli_path(store: &Store, cli: Provider, path: &str) -> bool {
         let path = path.trim();
-        valid_cli_path(path) && store.set_setting(CLI_PATH_KEY, path).is_ok()
+        let other = cli_path(store, cli).as_deref() != Some(path);
+        let saved = cli_path_key(cli).is_some_and(|key| valid_cli_path(path) && store.set_setting(key, path).is_ok());
+        if saved && other && all_access(store, cli) {
+            set_all_access(store, None);
+        }
+        saved
     }
 
-    pub fn set_provider(store: &Store, provider: Provider) -> bool {
-        store.set_setting(PROVIDER_KEY, provider.key()).is_ok()
+    /// What Tarn does with the chosen CLI and where its questions go.
+    pub fn cli_about(cli: Provider, all_access: bool) -> &'static str {
+        match (cli, all_access) {
+            (_, true) => {
+                "All access is on: the CLI runs with its own tools in your home folder and asks nothing. Questions go where your CLI sends them, signed in as you."
+            }
+            (Provider::CodexCli, false) => {
+                "Tarn runs it through tarn-cli-bridge in a read-only sandbox with its shell, image and web search tools off and your Codex settings ignored, in an empty folder, so it can only answer. Questions go to OpenAI, signed in as your CLI is, and Tarn never reads its login."
+            }
+            _ => {
+                "Tarn runs it through tarn-cli-bridge with its tools, MCP servers and slash commands off, in an empty folder, so it can only answer. Questions go to Anthropic, signed in as your CLI is; it runs restricted, ignoring your own CLI settings files (an administrator's managed settings still apply), and Tarn never reads its login."
+            }
+        }
+    }
+
+    pub const ALL_ACCESS_KEY: &str = "ai_cli_all_access";
+    /// Shown beside the provider while all-access mode is on.
+    pub const ALL_ACCESS: &str = "All access";
+    pub const ALL_ACCESS_TITLE: &str = "Give the CLI all access";
+    pub const ALL_ACCESS_DETAIL: &str = "This CLI runs with its own tools and asks nothing, in your home folder, for the questions you send; never for Group with Assistant. Tarn stops it after 2 minutes, though a program it starts on its own may keep running. Off by default.";
+    pub const ALL_ACCESS_SECOND: (&str, &str) =
+        ("Turn on all access?", "Asked a second time on purpose. Until you turn it off, every question can make the CLI change your computer.");
+
+    /// The first of the two questions before all-access mode turns on (`AGENTS.md` hard rule 7).
+    pub fn all_access_first(cli: Provider) -> (String, String) {
+        (
+            format!("Let the {} read, change and delete your files?", cli.name()),
+            format!(
+                "With all access the {} can read, change and delete any of your files and run any command as you, without asking. Text from a page you send with a question can steer it.",
+                cli.name()
+            ),
+        )
+    }
+
+    /// Holds only for the CLI the user answered both questions for; another CLI keeps its tools off.
+    pub fn all_access(store: &Store, cli: Provider) -> bool {
+        cli.is_cli() && store.setting(ALL_ACCESS_KEY).ok().flatten().as_deref() == Some(cli.key())
+    }
+
+    /// Call with `Some` only after both questions were answered yes (`AGENTS.md` hard rule 7);
+    /// `None` turns it off.
+    pub fn set_all_access(store: &Store, cli: Option<Provider>) -> bool {
+        store.set_setting(ALL_ACCESS_KEY, cli.filter(|c| c.is_cli()).map_or("off", Provider::key)).is_ok()
+    }
+
+    /// How to run `cli`: its path, the Claude model it gets, and all access only for a question the
+    /// user sent (`asked`), never for work such as tab grouping that carries other pages' titles.
+    pub fn cli_run(store: &Store, cli: Provider, asked: bool) -> (Option<String>, Option<String>, bool) {
+        (cli_path(store, cli), (cli == Provider::ClaudeCli).then(|| claude_model_id(store)), asked && all_access(store, cli))
     }
 
     pub const CLAUDE_MODEL_KEY: &str = "ai_claude_model";
@@ -1685,14 +1757,46 @@ mod tests {
         assert_eq!(Provider::offered().any(|p| p == Provider::ClaudeCli), CLI_OFFERED);
         assert!(set_provider(store, Provider::ClaudeCli));
         assert_eq!(provider(store), if CLI_OFFERED { Provider::ClaudeCli } else { Provider::ClaudeApi });
-        assert_eq!(claude_cli_path(store), None);
-        assert!(set_claude_cli_path(store, " /opt/homebrew/bin/claude "));
-        assert_eq!(claude_cli_path(store).as_deref(), Some("/opt/homebrew/bin/claude"));
+        assert_eq!(cli_path(store, Provider::ClaudeCli), None);
+        assert!(set_cli_path(store, Provider::ClaudeCli, " /opt/homebrew/bin/claude "));
+        assert!(set_cli_path(store, Provider::CodexCli, "/usr/local/bin/codex"));
+        assert_eq!(cli_path(store, Provider::ClaudeCli).as_deref(), Some("/opt/homebrew/bin/claude"));
+        assert_eq!(cli_path(store, Provider::CodexCli).as_deref(), Some("/usr/local/bin/codex"));
+        assert!(!set_cli_path(store, Provider::ClaudeApi, "/bin/x"));
         for bad in ["", "claude", "./claude", "/bin/cl\u{202e}aude", "/bin/a\nb", &format!("/{}", "a".repeat(1024))] {
-            assert!(!set_claude_cli_path(store, bad), "{bad:?}");
+            assert!(!set_cli_path(store, Provider::ClaudeCli, bad), "{bad:?}");
         }
-        store.set_setting(CLI_PATH_KEY, "relative/claude").unwrap();
-        assert_eq!(claude_cli_path(store), None);
+        store.set_setting("ai_claude_cli_path", "relative/claude").unwrap();
+        assert_eq!(cli_path(store, Provider::ClaudeCli), None);
+    }
+
+    #[test]
+    fn all_access_holds_for_the_approved_cli_and_asked_questions_only() {
+        use settings::*;
+        let dir = tempfile::tempdir().unwrap();
+        let core = crate::TestCore::open(dir.path(), false);
+        let store = &core.disk;
+        assert!(!all_access(store, Provider::ClaudeCli));
+        assert!(set_cli_path(store, Provider::ClaudeCli, "/bin/claude"));
+        assert!(set_all_access(store, Some(Provider::ClaudeCli)));
+        assert!(all_access(store, Provider::ClaudeCli));
+        assert!(!all_access(store, Provider::CodexCli), "approved for one CLI only");
+        assert!(!all_access(store, Provider::ClaudeApi));
+        assert_eq!(cli_run(store, Provider::ClaudeCli, true), (Some("/bin/claude".into()), Some(claude_model_id(store)), true));
+        assert!(!cli_run(store, Provider::ClaudeCli, false).2, "never for work the user did not ask");
+        assert_eq!(cli_run(store, Provider::CodexCli, true), (None, None, false));
+        assert!(set_cli_path(store, Provider::ClaudeCli, "/bin/claude"));
+        assert!(all_access(store, Provider::ClaudeCli), "the same program keeps it");
+        assert!(set_cli_path(store, Provider::ClaudeCli, "/opt/other/claude"));
+        assert!(!all_access(store, Provider::ClaudeCli), "another program needs the questions again");
+        assert!(set_all_access(store, Some(Provider::ClaudeCli)));
+        assert!(set_all_access(store, None), "one action turns it off");
+        assert!(!all_access(store, Provider::ClaudeCli));
+        assert!(set_all_access(store, Some(Provider::Ollama)));
+        assert!(!all_access(store, Provider::Ollama));
+        store.set_setting(ALL_ACCESS_KEY, "on").unwrap();
+        assert!(!all_access(store, Provider::ClaudeCli), "only the exact stored value counts");
+        assert!(all_access_first(Provider::CodexCli).1.contains("Codex CLI"));
     }
 
     #[test]
