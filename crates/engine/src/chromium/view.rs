@@ -1774,11 +1774,7 @@ fn to_shell(event: &NSEvent) -> bool {
     thread_local! {
         static LAST: Cell<(f64, bool)> = const { Cell::new((-1., false)) };
     }
-    let Some(mtm) = MainThreadMarker::new() else { return false };
-    // A modifier key arrives as a flags-changed event, whose characters AppKit raises on reading.
-    if event.r#type() != NSEventType::KeyDown {
-        return false;
-    }
+    let Some(mtm) = MainThreadMarker::new().filter(|_| is_key_press(event)) else { return false };
     // Chrome's reserved commands and the key handler may both pass on one key press; it acts once.
     let (last, handled) = LAST.get();
     if event.timestamp() == last {
@@ -1787,6 +1783,13 @@ fn to_shell(event: &NSEvent) -> bool {
     let handled = event.window(mtm).and_then(|w| w.parentWindow()).is_some_and(|shell| shell.performKeyEquivalent(event));
     LAST.set((event.timestamp(), handled));
     handled
+}
+
+/// A modifier key arrives as a flags-changed event, whose characters AppKit raises on reading, so
+/// only a key-down event may reach `performKeyEquivalent`.
+#[cfg(target_os = "macos")]
+fn is_key_press(event: &NSEvent) -> bool {
+    event.r#type() == NSEventType::KeyDown
 }
 
 /// Whether a key press with these CEF modifiers and Windows virtual-key code also goes to the shell:
@@ -1801,6 +1804,12 @@ fn forwarded(modifiers: u32, key: i32) -> bool {
     if key == 0x75 {
         return true;
     }
+    // Shift, Ctrl, Alt, Caps Lock, the Windows and menu keys (Command and right Command on macOS),
+    // Num Lock, Scroll Lock and their left and right codes.
+    const MODIFIER_KEYS: [i32; 15] = [0x10, 0x11, 0x12, 0x14, 0x5b, 0x5c, 0x5d, 0x90, 0x91, 0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5];
+    if MODIFIER_KEYS.contains(&key) {
+        return false;
+    }
     // Ctrl+Page Up and Page Down are next and previous tab; the plain Page keys stay with the page.
     if (key == 0x21 || key == 0x22)
         && has(F::EVENTFLAG_CONTROL_DOWN)
@@ -1810,8 +1819,8 @@ fn forwarded(modifiers: u32, key: i32) -> bool {
     {
         return true;
     }
-    // Backspace, Enter, Shift, Ctrl, Alt, the caret keys and Delete, the Windows keys.
-    const PAGE_KEYS: [i32; 16] = [0x08, 0x0d, 0x10, 0x11, 0x12, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2e, 0x5b, 0x5c];
+    // Backspace, Enter, the caret keys and Delete.
+    const PAGE_KEYS: [i32; 11] = [0x08, 0x0d, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2e];
     // Select all, copy, paste, cut, undo, redo (Ctrl+Y on Windows); with Shift only paste as text and redo.
     let letters: &[u8] = if has(F::EVENTFLAG_SHIFT_DOWN) {
         b"VZ"
@@ -1825,7 +1834,7 @@ fn forwarded(modifiers: u32, key: i32) -> bool {
     return match (has(F::EVENTFLAG_CONTROL_DOWN), has(F::EVENTFLAG_ALT_DOWN)) {
         (true, true) | (false, false) => false,
         (true, false) => !editing,
-        (false, true) => key != 0x12,
+        (false, true) => true,
     };
     #[cfg(target_os = "macos")]
     if has(F::EVENTFLAG_COMMAND_DOWN) { !editing } else { has(F::EVENTFLAG_CONTROL_DOWN) && !PAGE_KEYS.contains(&key) }
@@ -3244,6 +3253,36 @@ mod mac_tests {
         assert!(!super::forwarded(ctrl, 0x27), "Ctrl+Right");
         assert!(!super::forwarded(alt, i32::from(b'L')), "Option types characters");
         assert!(!super::forwarded(shift, i32::from(b'L')));
+        for (key, name) in [(0x5d, "right Command"), (0x5b, "Command"), (0x14, "Caps Lock"), (0x10, "Shift"), (0x12, "Option")] {
+            assert!(!super::forwarded(ctrl, key), "Ctrl with {name}");
+            assert!(!super::forwarded(cmd, key), "Command with {name}");
+        }
+    }
+
+    #[test]
+    fn only_a_key_press_reaches_the_shell_never_a_modifier_change() {
+        use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType};
+        use objc2_foundation::{NSPoint, NSString};
+        objc2::rc::autoreleasepool(|_| {
+            let event = |kind, key| {
+                NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+                    kind,
+                    NSPoint::new(0., 0.),
+                    NSEventModifierFlags::Control,
+                    0.,
+                    0,
+                    None,
+                    &NSString::new(),
+                    &NSString::new(),
+                    false,
+                    key,
+                )
+                .expect("key event")
+            };
+            assert!(super::is_key_press(&event(NSEventType::KeyDown, 17)), "Ctrl+T");
+            assert!(!super::is_key_press(&event(NSEventType::FlagsChanged, 0x36)), "Ctrl with the right Command key");
+            assert!(!super::is_key_press(&event(NSEventType::KeyUp, 17)));
+        });
     }
 
     #[test]
@@ -3269,6 +3308,10 @@ mod tests {
         assert!(!super::forwarded(ctrl | alt, i32::from(b'Q')), "AltGr types characters");
         assert!(!super::forwarded(ctrl, 0x11), "Ctrl alone");
         assert!(!super::forwarded(alt, 0x12), "Alt alone");
+        for (key, name) in [(0x14, "Caps Lock"), (0x5d, "menu key"), (0x90, "Num Lock"), (0xa0, "left Shift"), (0xa5, "right Alt")] {
+            assert!(!super::forwarded(ctrl, key), "Ctrl with {name}");
+            assert!(!super::forwarded(alt, key), "Alt with {name}");
+        }
         assert!(!super::forwarded(ctrl, 0x08), "Ctrl+Backspace");
         assert!(!super::forwarded(ctrl, 0x25), "Ctrl+Left");
         for key in *b"ACVXYZ" {
