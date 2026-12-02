@@ -123,6 +123,7 @@ actions!(tarn, [AboutTarn, CheckForUpdates, RestartToUpdate, HideTarn, HideOther
 actions!(tarn, [NewGroup, ToggleLibrary, BookmarkTab, BookmarkAllTabs, ToggleAutoHideSidebar, ToggleDownloads]);
 actions!(tarn, [Tab1, Tab2, Tab3, Tab4, Tab5, Tab6, Tab7, Tab8, LastTab, NextTab, PreviousTab, RecentTab, RecentTabBack, BurnerTab]);
 actions!(tarn, [CloseWindow, StopLoading, ReloadFromOrigin, NewPrivateWindow, NewBurnerWindow, SetUpTarn]);
+actions!(tarn, [MakeLiveFolder, OpenLiveSource, StopLiveFolder]);
 
 pub(crate) fn command_action(command: browser_core::palette::Command) -> Option<&'static dyn gpui::Action> {
     use browser_core::palette::Command as C;
@@ -205,6 +206,9 @@ pub(crate) fn command_action(command: browser_core::palette::Command) -> Option<
         C::KeyboardShortcuts => &shortcuts::ToggleShortcuts,
         C::SyncSettings => &sync::SyncSettings,
         C::SyncNow => &sync::SyncNow,
+        C::MakeLiveFolder => &MakeLiveFolder,
+        C::OpenLiveSource => &OpenLiveSource,
+        C::StopLiveFolder => &StopLiveFolder,
         C::ManageBookmarks => &menubar::ManageBookmarks,
         C::ImportBrowserData => &menubar::ImportBrowserData,
         C::Ask => &assistant::Ask,
@@ -435,6 +439,9 @@ impl Browser {
             .on_action(cx.listener(|b, _: &spaces::EditSpace, w, cx| b.open_space_card(Some(b.model.space_ix), w, cx)))
             .on_action(cx.listener(|b, _: &space_share::ShareSpace, w, cx| b.share_space(b.model.space_ix, w, cx)))
             .on_action(cx.listener(|b, _: &space_share::ImportSpace, w, cx| b.import_space(w, cx)))
+            .on_action(cx.listener(|b, _: &MakeLiveFolder, w, cx| b.on_active_folder(browser_core::palette::Command::MakeLiveFolder, w, cx)))
+            .on_action(cx.listener(|b, _: &OpenLiveSource, w, cx| b.on_active_folder(browser_core::palette::Command::OpenLiveSource, w, cx)))
+            .on_action(cx.listener(|b, _: &StopLiveFolder, w, cx| b.on_active_folder(browser_core::palette::Command::StopLiveFolder, w, cx)))
             .on_action(cx.listener(|b, _: &PrivateSpace, w, cx| b.open_private_space(w, cx)))
             .on_action(cx.listener(|b, _: &BurnerTab, w, cx| b.open_burner(w, cx)))
             .on_action(cx.listener(|b, _: &NewGroup, w, cx| b.new_group(b.model.active, w, cx)))

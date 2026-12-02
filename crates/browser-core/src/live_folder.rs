@@ -114,6 +114,13 @@ pub fn offered(model: &Model) -> bool {
     !model.private()
 }
 
+/// The folder of the active tab, and whether it is live; `None` outside a folder or where
+/// [`offered`] says no.
+pub fn active_folder(model: &Model) -> Option<(Id, bool)> {
+    let folder = model.active_tab()?.folder_id.filter(|_| offered(model))?;
+    Some((folder, source_of(model, folder).is_some()))
+}
+
 /// The source a folder of the current space fills from.
 pub fn source_of(model: &Model, folder: Id) -> Option<Source> {
     model.folders.iter().find(|f| f.id == folder).and_then(|f| Source::parse(&f.live_source))

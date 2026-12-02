@@ -415,6 +415,7 @@ impl Browser {
             developer: self.devtools_on(),
             assistant: self.assistant_allowed(),
             mini_window: self.link_peek.mini_window(),
+            live_folder: browser_core::live_folder::active_folder(&self.model).map(|(_, live)| live),
             ..Default::default()
         }
     }

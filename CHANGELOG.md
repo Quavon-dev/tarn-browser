@@ -39,8 +39,9 @@ All notable changes to Tarn are documented in this file. The format is based on
 - Live folders: a sidebar folder's menu offers Make Live Folder…, which takes a feed address or a
   GitHub pull request or issue list. Whenever you open that page in a tab, the folder fills with
   its 25 newest items, each with an unread dot until you open it; Open Source to Refresh opens the
-  page, Stop Updating keeps the items as ordinary pinned tabs. Tarn reads the page you opened and
-  makes no request of its own. Not offered in a private space. On every client.
+  page, Stop Updating keeps the items as ordinary pinned tabs. The three are also in the desktop
+  command bar for the folder of the current tab. Tarn reads the page you opened and makes no request
+  of its own. Not offered in a private space. On every client.
 - Settings › Sync, off by default, on every client: one profile's spaces, folders,
   pinned tabs, tiles, bookmarks and Shield levels sync with your other devices through a folder
   you pick, such as one in iCloud Drive, Google Drive, Dropbox, OneDrive or Syncthing. Tarn makes no

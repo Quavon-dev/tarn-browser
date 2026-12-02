@@ -132,9 +132,12 @@ pub enum Command {
     OpenInTarn,
     SyncSettings,
     SyncNow,
+    MakeLiveFolder,
+    OpenLiveSource,
+    StopLiveFolder,
 }
 
-pub const COMMANDS: [(&str, &str, Command); 84] = [
+pub const COMMANDS: [(&str, &str, Command); 87] = [
     ("Settings", "preferences options", Command::Settings),
     ("Open File\u{2026}", "local disk html pdf image text document view", Command::OpenFile),
     ("New Tab Group", "group", Command::NewGroup),
@@ -219,6 +222,9 @@ pub const COMMANDS: [(&str, &str, Command); 84] = [
     ("Open Mini Window in Tarn", "link other app small float move tab", Command::OpenInTarn),
     ("Sync Settings", "devices icloud drive google dropbox onedrive folder passphrase", Command::SyncSettings),
     ("Sync Now", "devices update spaces bookmarks", Command::SyncNow),
+    (crate::live_folder::MAKE_LIVE, "folder feed rss atom github pull requests issues", Command::MakeLiveFolder),
+    (crate::live_folder::OPEN_SOURCE, "live folder feed refresh update", Command::OpenLiveSource),
+    (crate::live_folder::STOP, "live folder feed stop", Command::StopLiveFolder),
 ];
 
 impl Command {
@@ -256,6 +262,8 @@ pub struct State {
     pub developer: bool,
     /// A mini window shows a link from another app.
     pub mini_window: bool,
+    /// Whether the folder of the active tab is live (`live_folder::active_folder`).
+    pub live_folder: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -280,6 +288,8 @@ impl State {
             CloseSplit | FocusNextPane | FocusPreviousPane | SwapPanes | RotateSplitLayout | RemoveFromSplitView => self.split,
             SaveSnapshot | Snapshots | SetUpTarn | ShareSpace | ImportSpace => !self.private,
             OpenInTarn => self.mini_window,
+            MakeLiveFolder => self.live_folder == Some(false),
+            OpenLiveSource | StopLiveFolder => self.live_folder == Some(true),
             Ask => self.assistant,
             AskPage => tab && !self.no_page && self.assistant,
             ToggleMute => tab && self.muted.is_some(),

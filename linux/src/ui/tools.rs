@@ -59,6 +59,9 @@ pub enum Command {
     SetUpTarn,
     SyncSettings,
     SyncNow,
+    MakeLiveFolder,
+    OpenLiveSource,
+    StopLiveFolder,
     NewWindow,
     FullScreen,
     Key(Action),
@@ -166,6 +169,9 @@ fn command_for(command: palette::Command) -> Option<Command> {
         C::OpenInTarn => Command::OpenInTarn,
         C::SyncSettings => Command::SyncSettings,
         C::SyncNow => Command::SyncNow,
+        C::MakeLiveFolder => Command::MakeLiveFolder,
+        C::OpenLiveSource => Command::OpenLiveSource,
+        C::StopLiveFolder => Command::StopLiveFolder,
         C::Ask => Command::Ask,
         C::AskPage => Command::AskPage,
     })
@@ -274,9 +280,14 @@ fn state(ui: Ui) -> Option<(palette::State, Vec<(String, SpaceCommand)>)> {
         developer,
         assistant,
         mini_window,
+        live_folder: active_folder(ui).map(|(_, live)| live),
         ..palette::State::default()
     };
     Some((state, spaces))
+}
+
+fn active_folder(ui: Ui) -> Option<(store::Id, bool)> {
+    read(ui, |b| browser_core::live_folder::active_folder(&b.model)).flatten()
 }
 
 pub fn run(ui: Ui, command: Command) {
@@ -327,6 +338,21 @@ pub fn run(ui: Ui, command: Command) {
             show(ui, Panel::Settings);
         }
         Command::SyncNow => super::sync::run(ui, || {}),
+        Command::MakeLiveFolder => {
+            if let Some((id, _)) = active_folder(ui) {
+                show(ui, Panel::Folder(id));
+            }
+        }
+        Command::OpenLiveSource => {
+            if let Some((id, _)) = active_folder(ui) {
+                act(ui, |b| b.open_live_source(id));
+            }
+        }
+        Command::StopLiveFolder => {
+            if let Some((id, _)) = active_folder(ui) {
+                act(ui, |b| b.stop_live_folder(id));
+            }
+        }
         Command::NewWindow => super::new_window(ui),
         Command::FullScreen => act(ui, Browser::toggle_full_screen),
         Command::StopLoading => act(ui, Browser::stop),

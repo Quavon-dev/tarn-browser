@@ -412,6 +412,18 @@ impl Browser {
         .detach();
     }
 
+    /// Runs a live folder command of the command bar on the active tab's folder.
+    pub(crate) fn on_active_folder(&mut self, command: browser_core::palette::Command, window: &mut Window, cx: &mut Context<Self>) {
+        use browser_core::palette::Command as C;
+        let Some((folder, _)) = live_folder::active_folder(&self.model) else { return };
+        match command {
+            C::MakeLiveFolder => self.run(Cmd::MakeLive(folder), window, cx),
+            C::OpenLiveSource => self.run(Cmd::OpenLiveSource(folder), window, cx),
+            C::StopLiveFolder => self.run(Cmd::StopLive(folder), window, cx),
+            _ => {}
+        }
+    }
+
     fn run(&mut self, cmd: Cmd, window: &mut Window, cx: &mut Context<Self>) {
         match cmd {
             Cmd::Open(key) => self.switch_to(key, window, cx),
