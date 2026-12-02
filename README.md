@@ -208,7 +208,7 @@ video. Every test, including the ones Tarn does not win, and why:
     <td><img src="docs/media/shortcuts.png" alt="The keyboard shortcut sheet" /></td>
   </tr>
   <tr>
-    <td align="center"><sub><b>Themes</b> · Ember, one of the built-in themes, or your own CSS</sub></td>
+    <td align="center"><sub><b>Themes</b> · Ember, one of the official themes, or your own CSS</sub></td>
     <td align="center"><sub><b>Shortcut sheet</b> · <kbd>⌘/</kbd></sub></td>
   </tr>
 </table>

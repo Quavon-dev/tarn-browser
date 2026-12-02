@@ -334,8 +334,7 @@ impl Tint {
     }
 
     pub fn tokens(&self) -> Tokens {
-        let (base, scheme) = if self.light { (ThemeRef::LIGHT, Scheme::Light) } else { (ThemeRef::BuiltIn(theme::BUILT_IN[2].0), Scheme::Dark) };
-        let css = theme::BUILT_IN.iter().find(|(id, _)| ThemeRef::BuiltIn(id) == base).map_or(theme::BUILT_IN[0].1, |(_, css)| css);
+        let (css, scheme) = if self.light { (theme::BUILT_IN[1].1, Scheme::Light) } else { (theme::RETIRED[0].1, Scheme::Dark) };
         let base = theme::parse(css, Source::BuiltIn).map_or(Tokens::DARK, |p| p.tokens);
         let first = self.colours.first().copied().unwrap_or(crate::prefs::ACCENTS[0].1);
         let second = self.colours.get(1).copied().unwrap_or(first);
@@ -475,6 +474,13 @@ mod tests {
     }
 
     #[test]
+    fn a_new_profile_offers_three_built_in_themes() {
+        let (_d, s) = store();
+        let names: Vec<String> = cards(&s).into_iter().filter(|c| c.badge == "Built in").map(|c| c.name).collect();
+        assert_eq!(names, ["Tarn", "Tarn Light", "High Contrast"]);
+    }
+
+    #[test]
     fn match_system_picks_by_appearance_and_reset_goes_back_to_tarn() {
         let (_d, s) = store();
         set_match_system(&s, true).unwrap();
@@ -482,8 +488,8 @@ mod tests {
         assert_eq!(Selection::load(&s).light, ThemeRef::Stored(id));
         assert_eq!(current(&s, true, false).id, ThemeRef::Stored(id));
         assert_eq!(current(&s, false, false).id, ThemeRef::DARK);
-        select(&s, ThemeRef::BuiltIn("graphite"), Scheme::Dark).unwrap();
-        assert_eq!(current(&s, false, false).id, ThemeRef::BuiltIn("graphite"));
+        select(&s, ThemeRef::BuiltIn("high-contrast"), Scheme::Dark).unwrap();
+        assert_eq!(current(&s, false, false).id, ThemeRef::BuiltIn("high-contrast"));
         reset(&s).unwrap();
         assert_eq!(Selection::load(&s), Selection { dark: ThemeRef::DARK, light: ThemeRef::LIGHT, match_system: false });
     }

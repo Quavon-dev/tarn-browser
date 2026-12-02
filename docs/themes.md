@@ -6,6 +6,12 @@ cannot run code, reach the network, or hide or fake security UI (origin chip, "N
 Shield, prompts and warnings use a fixed palette no token reaches). Parsing and all rules live in
 `browser_core::theme`; the shells only apply the result.
 
+Tarn, Tarn Light and High Contrast are built in, because safe mode, the fallback for a theme that
+cannot be used and accessibility must work offline; every other theme of Tarn's is in the official
+catalog, `Quavon-dev/tarn-themes`, listed at themes.tarnbrowser.com. A pick of a theme that moved
+there (Graphite, Ember) becomes its official copy, installed from the file compiled into Tarn
+(`theme::RETIRED`), which is byte for byte the catalog's, so catalog updates and withdrawals reach it.
+
 Sources: built-in themes, the official catalog (signed index), a GitHub release asset named
 `theme.css`, a local file, the colour editor, your own CSS in Settings › Appearance, or the colour
 step of setup, which writes one theme named Your Colours from one or two colours (rewritten in
