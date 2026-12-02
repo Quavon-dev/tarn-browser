@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use browser_core::bookmarks;
 use browser_core::space_card::SpaceDraft;
 use browser_core::text::bounded_title;

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Tarn's own extension runtime, the same on every engine and client. The shells only render its
 //! state, forward what the engine reports and carry out the `router::Out` actions.
 

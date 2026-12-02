@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Notarises and staples a Developer ID signed bundle. Credentials come only from the keychain
 # profile named by TARN_NOTARY_PROFILE (`xcrun notarytool store-credentials`).
 set -euo pipefail

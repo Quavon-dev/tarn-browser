@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use browser_core::shortcuts;
 use nsh_base::button;
 use nsh_core::keymap::When;

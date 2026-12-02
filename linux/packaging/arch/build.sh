@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Builds the Arch package with makepkg from the repository at /work, using a local source tarball
 # of HEAD in place of the release download.
 set -e

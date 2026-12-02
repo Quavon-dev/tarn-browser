@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # attestation.sh's checks with `gh` replaced by a stub: `release download` copies FAKE_SUMS and
 # `attestation verify` vouches for FAKE_TAG under FAKE_IDENTITY's identity regex, or fails.
 set -euo pipefail

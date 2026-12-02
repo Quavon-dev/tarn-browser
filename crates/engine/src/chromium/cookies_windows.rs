@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! On Windows Chromium's cookie jar is each profile's own; there is no WebKit store to bridge.
 
 use std::cell::Cell;

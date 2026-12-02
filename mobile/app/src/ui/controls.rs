@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use nsh_base::{Input, button, input};
 use nsh_core::prelude::*;
 pub use tarn_nsh_shared::controls::{accent_pill, label, pill, section, segmented, surface, switch_row};

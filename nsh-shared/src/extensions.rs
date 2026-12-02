@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::path::PathBuf;
 
 use browser_core::extensions::install::{self, Fetched, Pending, Slot, StoreCatalog, StoreContext};

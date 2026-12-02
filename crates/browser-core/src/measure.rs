@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The developer Measure tool: rulers and a dragged box drawn by the shell over a still snapshot of
 //! the page, so nothing runs on the page. Shells offer it only where they offer Web Inspector
 //! (`devkit::SETTING` or a Developer profile).

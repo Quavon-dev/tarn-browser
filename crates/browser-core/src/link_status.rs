@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use crate::command::{MAX_HOST, host_tail};
 use crate::tabs::TabKey;
 use crate::text::bounded_url;

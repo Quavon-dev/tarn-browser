@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! A profile's tab loads wait, after its store opens, until its installs on Tarn's runtime are
 //! loaded and their network rules attached, at most `LIMIT`, as Chrome defers navigations until
 //! its rulesets are loaded. The shell holds the engine's loads; this keeps what the hold waits for.

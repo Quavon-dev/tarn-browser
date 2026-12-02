@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Updates. macOS uses Sparkle 2, loaded from the app bundle only when its Info.plist names a
 //! feed and a public key, so unbundled builds and tests never load it. Windows release builds
 //! check a signed JSON feed themselves (`windows`).

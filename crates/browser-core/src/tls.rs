@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Minimum key sizes for certificates Tarn's own HTTPS clients accept (NIST, valid through 2030;
 //! docs/cryptography.md). The engines' page TLS is not decided here.
 

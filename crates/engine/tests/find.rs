@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Find in a real WebKit view: every match counts, the reported match is the one the page
 //! selected, stepping wraps both ways, a find after `clear_find` starts again, and a Lockdown page,
 //! where no script of Tarn's runs, still counts. It opens a window, so it runs only when asked:

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 pub use browser_core::layout::sidebar_open;
 use gpui::{Context, Window};
 use store::Store;

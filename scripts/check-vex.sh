@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Every advisory a deny.toml or osv-scanner.toml ignores needs a not_affected statement in docs/vex.json,
 # except unmaintained notices in osv-scanner.toml, which carry no vulnerability (SECURITY.md).
 set -euo pipefail

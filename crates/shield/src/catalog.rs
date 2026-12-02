@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The official catalogs of extensions and of themes and search bar effects.
 //! Each is `index.json` and `index.sig` on a release of its own repository, signed with a key of
 //! its own and a context of its own, so neither catalog's signature verifies as the other.

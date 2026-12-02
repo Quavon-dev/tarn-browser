@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Filter-list bundles from GitHub Releases (S20): download, verify, cache, convert, install.
 
 use std::path::{Path, PathBuf};

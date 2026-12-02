@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use browser_core::media::Control;
 use browser_core::page_ops::MediaState;
 use browser_core::tabs::TabKey;

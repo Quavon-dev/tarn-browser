@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! A Tarn extension in a real WebKit view: its content script runs only in its own world and only
 //! where the gate lets it, the page's main world never sees the bridge or loads the extension's
 //! files, messages go both ways with the sender's frame and origin from WebKit, in same-site and

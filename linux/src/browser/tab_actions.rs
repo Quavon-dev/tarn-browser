@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use browser_core::command::host_tail;
 use browser_core::tabs::TabKey;
 use store::{Id, TabKind};
