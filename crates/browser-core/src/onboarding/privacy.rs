@@ -127,7 +127,7 @@ pub const CHOICES: [Choice; 10] = [
     Choice {
         switch: on(crate::settings::SUGGESTIONS),
         name: "Suggest open tabs and history",
-        note: "Shown under the address field as you type. Nothing you type leaves this device.",
+        note: crate::settings::SUGGESTIONS_NOTE,
         group: Group::Kept,
         reach: Reach::Every,
     },

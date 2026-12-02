@@ -50,6 +50,13 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
+- Settings are easier to read. Choices with long names, such as when tabs sleep or the search
+  engine, open in a menu behind a button with a clearer pop-up arrow; on iOS and Android only a row
+  of more choices than fit the width does. On macOS, Windows and Linux a long description keeps one
+  short line, and the info mark beside it opens the finer print, by click or keyboard; General
+  holds fewer one-row sections. On macOS and Windows rows also have more room and the long Tabs and
+  Appearance lists are split into smaller groups. What a setting sends off the device stays in its
+  visible line.
 - Pinned sites in the sidebar are square tiles, and the open one is a brighter card (with a soft
   shadow in light themes) in place of an accent fill and outline; resting tiles lose their
   outline in dark themes. Settings › Appearance › Pinned sites now picks Square, Wide (the

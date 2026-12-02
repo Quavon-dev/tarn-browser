@@ -27,6 +27,44 @@ fn themed_button(id: impl Into<ElementId>, glyph: Option<Icon>, text: impl Into<
     pill(id, glyph, text, primary, enabled, colors, (Theme::hover(), Theme::pressed()))
 }
 
+pub fn select_button(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Stateful<Div> {
+    let chip = div().size(px(18.)).flex().flex_none().items_center().justify_center().rounded_full().bg(Theme::accent()).child(icon(
+        Icon::ChevronsUpDown,
+        11.,
+        Theme::on_fill(Theme::accent()),
+    ));
+    themed_button(id, None, text, false, true).pr(px(4.)).gap_2().child(chip)
+}
+
+pub fn select<T: Clone + PartialEq + 'static>(
+    id: impl Into<ElementId>,
+    choices: Vec<(T, SharedString)>,
+    current: &T,
+    pick: impl Fn(T, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let shown = choices.iter().find(|(c, _)| c == current).map_or_else(|| SharedString::from("Custom"), |(_, text)| text.clone());
+    let current = current.clone();
+    let anchor = Rc::new(std::cell::Cell::new(Bounds::default()));
+    let measured = anchor.clone();
+    let pick = Rc::new(pick);
+    select_button(id, shown).child(gpui::canvas(move |bounds, _, _| measured.set(bounds), |_, _, _, _| {}).absolute().inset_0()).on_click(
+        move |_, window, cx| {
+            let Some(host) = engine::Host::from_window(window) else { return };
+            let at: Bounds<Pixels> = anchor.get();
+            let at = (at.size.width > px(0.)).then(|| (f64::from(f32::from(at.origin.x)), f64::from(f32::from(at.bottom()))));
+            let items = choices.iter().map(|(value, text)| engine::menu::Item::action(text.to_string(), value.clone()).checked(*value == current)).collect();
+            let pick = pick.clone();
+            window
+                .spawn(cx, async move |cx| {
+                    if let Some(value) = crate::menu::show(&host, items, at, false, cx).await {
+                        cx.update(|window, cx| pick(value, window, cx)).ok();
+                    }
+                })
+                .detach();
+        },
+    )
+}
+
 /// A button on a security surface (prompts, banners, blocking pages), in colours no theme sets.
 pub fn secure_button(id: impl Into<ElementId>, text: impl Into<SharedString>, primary: bool) -> Stateful<Div> {
     let colors = if primary { (Secure::accent(), Secure::surface_edge(), Theme::on_accent()) } else { (Secure::control(), Secure::hairline(), Secure::text()) };
@@ -571,7 +609,7 @@ pub fn row(first: bool) -> Div {
         .relative()
         .min_h(px(40.))
         .px_3()
-        .py_1p5()
+        .py_2p5()
         .flex()
         .items_center()
         .gap_3()
@@ -619,7 +657,16 @@ fn text_column() -> Div {
 
 /// A title over a muted detail; the detail wraps.
 pub fn text_block(title: impl Into<SharedString>, detail: impl Into<SharedString>) -> Div {
-    text_column().flex().flex_col().gap_0p5().child(title.into()).child(div().text_size(px(TEXT_SMALL)).text_color(Theme::muted()).child(detail.into()))
+    titled(title.into(), [detail.into()])
+}
+
+pub fn titled(title: impl IntoElement, details: impl IntoIterator<Item = SharedString>) -> Div {
+    text_column()
+        .flex()
+        .flex_col()
+        .gap_0p5()
+        .child(title)
+        .children(details.into_iter().map(|d| div().text_size(px(TEXT_SMALL)).text_color(Theme::muted()).child(d)))
 }
 
 /// `text_block` kept to one line each, cut with an ellipsis, for list rows.

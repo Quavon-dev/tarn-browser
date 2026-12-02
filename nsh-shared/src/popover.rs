@@ -13,6 +13,7 @@ pub const SHARE_WIDTH: f32 = 272.;
 pub const DOWNLOADS_WIDTH: f32 = 320.;
 pub const SPACE_WIDTH: f32 = 360.;
 pub const QR_WIDTH: f32 = 260.;
+pub const SELECT_WIDTH: f32 = 200.;
 pub const HEADER: f32 = 52.;
 pub const ROW: f32 = 30.;
 pub const PAD: f32 = 6.;

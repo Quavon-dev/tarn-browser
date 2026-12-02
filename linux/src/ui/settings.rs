@@ -2,7 +2,7 @@ use browser_core::shield_card::{Card, H, SHORT, W, back, day_totals, face, front
 use nsh_core::file_dialog::{FileFilter, SaveDialog};
 use nsh_core::prelude::*;
 use shield::{Category, ShieldLevel};
-use tarn_nsh_shared::controls::{described, empty, list_row, row_action, section_with};
+use tarn_nsh_shared::controls::{described, described_more, empty, list_row, row_action, section_with};
 use tarn_nsh_shared::motion::Smooth;
 use tarn_nsh_shared::panes::{self, GROUPS, Pane};
 
@@ -11,7 +11,7 @@ use super::tools::note;
 use super::{Panel, Ui, WINDOWS, act, confirmed, in_other_windows, read};
 use crate::browser::pages::{HISTORY_TEXT, SORT_DOWNLOADS};
 use crate::browser::{Browser, Notice};
-use crate::controls::{accent_pill, group, group_row, icon_pill, label, pill, pill_grid, segmented, small, switch, title};
+use crate::controls::{accent_pill, choices, group, group_row, icon_pill, label, pill, pill_grid, segmented, small, switch, title};
 use crate::icons;
 use crate::shortcuts;
 use crate::theme::Theme;
@@ -636,27 +636,25 @@ fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
             None => body.child(note("No profile is open.")),
         },
         Pane::General => body
-            .child(section_with("Downloads", ""))
-            .child(group().child(described(
-                switch(sort, "Sort downloads into folders", toggle_off(SORT_DOWNLOADS)),
-                "Images, Videos, Audio, Documents, Archives and Installers inside Downloads.",
-            )))
-            .children(browser_core::import::available().then(|| section_with("Import", "")))
-            .children(browser_core::import::available().then(|| {
-                group().child(
-                    list_row(0, "Import browser data", "Sign-ins, history and bookmarks from Chrome, Edge, Brave, Chromium or Firefox")
-                        .child(pill("Import\u{2026}", move || super::import::open(ui))),
-                )
-            }))
-            .child(section_with("Setup", ""))
+            .child(section_with("Downloads and import", ""))
             .child(
-                group().child(
-                    list_row(0, "Set up Tarn again", "Walk through the first-run choices: tabs, colours, frame, search, Shield and apps")
-                        .child(pill("Set Up Tarn Again\u{2026}", move || super::onboarding::reopen(ui))),
-                ),
+                group()
+                    .child(described(
+                        switch(sort, "Sort downloads into folders", toggle_off(SORT_DOWNLOADS)),
+                        "Images, Videos, Audio, Documents, Archives and Installers inside Downloads.",
+                    ))
+                    .children(browser_core::import::available().then(|| {
+                        list_row(1, "Import browser data", "Sign-ins, history and bookmarks from Chrome, Edge, Brave, Chromium or Firefox")
+                            .child(pill("Import\u{2026}", move || super::import::open(ui)))
+                    })),
             )
             .child(section_with("About", ""))
-            .child(group().child(list_row(0, "Tarn version", browser_core::VERSION)))
+            .child(
+                group().child(list_row(0, "Tarn version", browser_core::VERSION)).child(
+                    list_row(1, "Set up Tarn again", "The first-run choices: tabs, colours, frame, search, Shield and apps")
+                        .child(pill("Start\u{2026}", move || super::onboarding::reopen(ui))),
+                ),
+            )
             .child(
                 view()
                     .pt_2()
@@ -671,16 +669,24 @@ fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
             ),
         Pane::Appearance => body.child(view().pt_3().child(super::appearance::pane(ui))),
         Pane::Tabs => {
-            let choices: Vec<(usize, String)> = ARCHIVE_AFTER.iter().enumerate().map(|(ix, (name, _))| (ix, (*name).to_owned())).collect();
-            let choice =
-                |name: &str, note: &str, control: View| described(setting_row(name, control), note.to_owned()).border_b_1().border_color(Theme::separator());
-            body.child(section_with("Memory", "Sleeping tabs reload when you return; pinned tabs and tabs playing media stay awake."))
+            let archive_options: Vec<(usize, String)> = ARCHIVE_AFTER.iter().enumerate().map(|(ix, (name, _))| (ix, (*name).to_owned())).collect();
+            let choice = |name: &str, note: &str, more: Option<&str>, control: View| {
+                let row = setting_row(name, control);
+                match more {
+                    Some(more) => described_more(row, note.to_owned(), more.to_owned()),
+                    None => described(row, note.to_owned()),
+                }
+                .border_b_1()
+                .border_color(Theme::separator())
+            };
+            body.child(captioned("Memory", "Sleeping tabs reload when you return; pinned tabs and tabs playing media stay awake."))
                 .child(
                     group()
                         .child(choice(
                             "Tabs kept awake",
                             "Fewer saves memory.",
-                            segmented(options(&LIVE_TABS), live_tabs, move |ix| {
+                            None,
+                            choices("Tabs kept awake", options(&LIVE_TABS), live_tabs, move |ix| {
                                 set_tab_choice(ui, |b| {
                                     b.set_live_tabs(ix);
                                     false
@@ -690,12 +696,16 @@ fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                         .child(choice(
                             "Sleep background tabs after",
                             "After five minutes while memory is short.",
-                            segmented(options(&prefs::sleep_after_options()), sleep_after, move |ix| set_tab_choice(ui, |b| b.set_sleep_after(ix))),
+                            None,
+                            choices("Sleep background tabs after", options(&prefs::sleep_after_options()), sleep_after, move |ix| {
+                                set_tab_choice(ui, |b| b.set_sleep_after(ix))
+                            }),
                         ))
                         .child(choice(
                             "Close unused tabs after",
                             "Unpinned tabs move to History › Archived Tabs.",
-                            segmented(choices, archive, move |ix| act(ui, move |b| b.set_archive_after(ix))),
+                            None,
+                            choices("Close unused tabs after", archive_options, archive, move |ix| act(ui, move |b| b.set_archive_after(ix))),
                         )),
                 )
                 .child(section_with("Opening and closing", ""))
@@ -704,23 +714,29 @@ fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                         .child(choice(
                             "New tab opens",
                             "The command card with the search field, or the start page.",
-                            segmented(vec![(false, "Command card".to_owned()), (true, "Start page".to_owned())], start_page, move |on| {
+                            None,
+                            choices("New tab opens", vec![(false, "Command card".to_owned()), (true, "Start page".to_owned())], start_page, move |on| {
                                 act(ui, move |b| b.set_pref(NEW_TAB_START_PAGE, on))
                             }),
                         ))
                         .child(choice(
                             "After closing a tab",
                             "Which neighbour becomes active.",
-                            segmented(vec![(false, "Next".to_owned()), (true, "Previous".to_owned())], previous, move |on| {
+                            None,
+                            choices("After closing a tab", vec![(false, "Next".to_owned()), (true, "Previous".to_owned())], previous, move |on| {
                                 act(ui, move |b| b.set_pref(CLOSE_SELECTS_PREVIOUS, on))
                             }),
                         ))
                         .child(choice(
                             "A tab dragged out of the window opens",
-                            "A temporary window lists only its own temporary space and goes with the window. Pinned tabs and tiles open in a full window, except from a temporary one.",
-                            segmented(vec![(true, "Temporary window".to_owned()), (false, "Full window".to_owned())], tear_off, move |on| {
-                                act(ui, move |b| b.set_pref(TEAR_OFF_TEMPORARY, on))
-                            }),
+                            prefs::TEAR_OFF_NOTE,
+                            Some(prefs::TEAR_OFF_MORE),
+                            choices(
+                                "A tab dragged out of the window opens",
+                                vec![(true, "Temporary window".to_owned()), (false, "Full window".to_owned())],
+                                tear_off,
+                                move |on| act(ui, move |b| b.set_pref(TEAR_OFF_TEMPORARY, on)),
+                            ),
                         ))
                         .child(described(
                             switch(gestures, "Touchpad gestures", move || act(ui, |b| b.set_pref(GESTURES, !b.pref(GESTURES)))),
@@ -731,16 +747,17 @@ fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
         Pane::Search => {
             let engines: Vec<(usize, String)> = ENGINES.iter().enumerate().map(|(ix, e)| (ix, e.name.to_owned())).collect();
             body.child(section_with("Search engine", ""))
-                .child(group().child(setting_row("Search engine", segmented(engines, engine, move |ix| act(ui, move |b| b.set_search_engine(ix))))))
-                .child(section_with("Suggestions", "Nothing you type leaves this computer before you press Enter."))
                 .child(
-                    group()
-                        .child(described(switch(suggestions, "Suggest open tabs and history", toggle(SUGGESTIONS)), "Shown under the address field while you type."))
-                        .child(described(
-                            switch(history_text, "Search the text of visited pages", toggle_off(HISTORY_TEXT)),
-                            "Keeps up to 4 KB of each page's text on this computer. Never for the private space or Lockdown pages; cleared with history and when you turn this off.",
-                        )),
+                    group().child(setting_row("Search engine", choices("Search engine", engines, engine, move |ix| act(ui, move |b| b.set_search_engine(ix))))),
                 )
+                .child(section_with("Suggestions", ""))
+                .child(group().child(described(switch(suggestions, "Suggest open tabs and history", toggle(SUGGESTIONS)), prefs::SUGGESTIONS_NOTE)).child(
+                    described_more(
+                        switch(history_text, "Search the text of visited pages", toggle_off(HISTORY_TEXT)),
+                        "Keeps up to 4 KB of each page's text on this computer.",
+                        prefs::HISTORY_TEXT_MORE,
+                    ),
+                ))
                 .child(section_with("Shortcuts", ""))
                 .child(group().child(described(switch(shortcuts, "Search shortcuts", toggle_off(SEARCH_SHORTCUTS)), prefs::SEARCH_SHORTCUTS_NOTE)))
         }
@@ -756,7 +773,7 @@ fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
             };
             let (filter_updates, filter_status) = read(ui, Browser::filter_updates).unwrap_or_default();
             let filter = |on: bool, name: &str, note: &str, toggle: Box<dyn Fn()>| described(switch(on, name, toggle), note.to_owned());
-            body.child(section_with("Shield", "Filter lists apply to pages loaded after a change; they need the signed list bundle."))
+            body.child(captioned("Shield", "Filter lists apply to pages loaded after a change; they need the signed list bundle."))
                 .child(
                     group()
                         .child(switch(on("ads"), "Block ads", toggle("block_ads")))
@@ -792,18 +809,19 @@ fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                             Box::new(toggle_set(Category::Adult)),
                         )),
                 )
-                .child(section_with("Filter-list updates", format!("GitHub, once a day. {filter_status}")))
+                .child(section_with("Filter-list updates", format!("GitHub, once a day. {filter_status}")).when(filter_updates.is_some(), |v| v.pb_2()))
                 .children(filter_updates.map(|on| group().child(switch(on, "Download filter-list updates", toggle(shield::update::SETTING)))))
                 .child(section_with("Shield card", ""))
                 .children(browser_core::onboarding::privacy::choice(SHIELD_SITES).map(|c| {
                     group().child(described(switch(shield_sites, c.name, move || act(ui, |b| b.set_choice(SHIELD_SITES, !b.pref(SHIELD_SITES)))), c.note))
                 }))
-                .child(section_with("Links from other apps", "Applies to every profile."))
-                .child(group().child(described(
+                .child(captioned("Links from other apps", "Applies to every profile."))
+                .child(group().child(described_more(
                     switch(localhost, "Open localhost links from other apps", toggle(LOCALHOST_FROM_APPS)),
-                    "A link to this computer (localhost, 127.0.0.1) from a terminal, editor or other app opens like a typed address, and its page may lead elsewhere on your network as a typed one can. Off: Tarn refuses it, since a link in a mail could reach services running here. Links to other addresses on your network are refused. Open Anyway on the notice still opens a refused link.",
+                    "A link to this computer opens like a typed address and may lead elsewhere on your network. Off: Tarn refuses it.",
+                    prefs::LOCALHOST_MORE,
                 )))
-                .child(section_with("Site overrides", "Shield levels you set for single sites."))
+                .child(captioned("Site overrides", "Shield levels you set for single sites."))
                 .child(overrides(ui))
                 .child(section_with("Muted sites", ""))
                 .child(site_list(ui, muted, "No muted sites. Mute Site in a tab's panel or the command bar silences one.", icons::VOLUME_2, "Unmute", |b, host| b.unmute_site(host)))
@@ -826,7 +844,7 @@ fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                 .child(zooms(ui, zoom_rows))
                 .child(section_with("Hidden elements", ""))
                 .child(hidden(ui, private))
-                .child(section_with("Your data", "Files you downloaded stay in Downloads."))
+                .child(captioned("Your data", "Files you downloaded stay in Downloads."))
                 .child(
                     group()
                         .children((!private).then(|| data_row("Export this profile's data", "As JSON", pill("Export…", move || export_profile(ui)).into_element())))
@@ -853,11 +871,9 @@ fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                 },
             )))
             .child(super::profiles::profiles_pane(ui))
-            .child(section_with("Space Rules", "Sites whose new tabs open in a space you picked."))
+            .child(captioned("Space Rules", "Sites whose new tabs open in a space you picked."))
             .child(rules(ui)),
-        Pane::Permissions => {
-            body.child(section_with("Site answers", "A site you forget asks again next time; Lockdown sites never ask.")).child(permissions(ui))
-        }
+        Pane::Permissions => body.child(captioned("Site answers", "A site you forget asks again next time; Lockdown sites never ask.")).child(permissions(ui)),
         Pane::Shortcuts => body.child(view().pt_3().child(shortcut_rows(ui))),
         Pane::Snippets => body.child(view().pt_3().child(tarn_nsh_shared::snippets::pane(Notes(ui)))),
         Pane::Notes => body.child(view().pt_3().child(tarn_nsh_shared::notes::pane(Notes(ui)))),
@@ -866,6 +882,10 @@ fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
         }
         Pane::Developer => super::devtools::pane(ui, body),
     })
+}
+
+fn captioned(name: &str, caption: impl Into<String>) -> View {
+    section_with(name, caption).pb_2()
 }
 
 fn setting_row(name: &str, control: View) -> View {
