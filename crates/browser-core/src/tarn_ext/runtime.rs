@@ -13,8 +13,9 @@ use store::{Id, InstalledExtension, Store};
 use url::Url;
 
 use super::grants::{Answer, Install};
+use super::manifest::Command;
 pub use super::router::Reason;
-use super::router::{ActionState, Env, From, Out, Router, Sender, TabInfo, Target};
+use super::router::{ActionState, Env, From, MenuContext, MenuEntry, Out, Router, Sender, TabInfo, Target};
 use super::{Access, Context, FrameDecision, LoadError, Package, Resolver, Session};
 
 /// What the shell knows about a persistent profile: the global "every site" switch, the hosts set
@@ -94,15 +95,43 @@ pub struct Action<I> {
 /// What the shell carries out. `Post` with `Target::Page` goes to `Runtime::page`; `Close` hands
 /// back a page view to drop or close outside any borrow of the runtime.
 pub enum Effect<P> {
-    Post { profile: Id, install_id: String, target: Target, json: String },
-    StartBackground { profile: Id, install_id: String },
+    Post {
+        profile: Id,
+        install_id: String,
+        target: Target,
+        json: String,
+    },
+    StartBackground {
+        profile: Id,
+        install_id: String,
+    },
     Close(P),
-    OpenTab { profile: Id, url: Url, active: bool },
-    UpdateTab { profile: Id, tab: u64, url: Option<Url>, active: bool },
-    OpenOptions { profile: Id, install_id: String },
-    CloseTab { profile: Id, tab: u64 },
-    ReloadTab { profile: Id, tab: u64 },
+    OpenTab {
+        profile: Id,
+        url: Url,
+        active: bool,
+    },
+    UpdateTab {
+        profile: Id,
+        tab: u64,
+        url: Option<Url>,
+        active: bool,
+    },
+    OpenOptions {
+        profile: Id,
+        install_id: String,
+    },
+    CloseTab {
+        profile: Id,
+        tab: u64,
+    },
+    ReloadTab {
+        profile: Id,
+        tab: u64,
+    },
     ActionChanged(Id),
+    /// An install's content scripts changed: the shell gives the profile's views `Runtime::scripts` again.
+    ScriptsChanged(Id),
 }
 
 struct Profile<P, I> {
@@ -258,7 +287,7 @@ impl<P, I: Clone> Runtime<P, I> {
     pub fn insert(
         &mut self,
         row: InstalledExtension,
-        package: Package,
+        mut package: Package,
         stored: Vec<(String, bool)>,
         icon: Option<I>,
         reason: Reason,
@@ -270,6 +299,7 @@ impl<P, I: Clone> Runtime<P, I> {
         if let Some(l) = self.profile(profile).loaded.get_mut(&id)
             && l.row.path == row.path
             && l.row.sha256 == row.sha256
+            && l.row.api_switches == row.api_switches
         {
             l.row = row;
             l.stored = stored;
@@ -280,6 +310,7 @@ impl<P, I: Clone> Runtime<P, I> {
         if replacing {
             self.session.forget(profile, Some(&id));
         }
+        package.switch_off(&row.api_switches);
         let p = self.profile(profile);
         p.router.add(&package);
         package.serve(&p.resolver);
@@ -309,16 +340,22 @@ impl<P, I: Clone> Runtime<P, I> {
     /// stops and its session answers go; the others take their current row and site answers.
     pub fn retain(&mut self, profile: Id, rows: &[InstalledExtension], store: &Store) -> Vec<Effect<P>> {
         let Some(p) = self.profiles.get_mut(&profile) else { return Vec::new() };
-        let gone: Vec<String> = p
+        let gone: Vec<(String, bool)> = p
             .loaded
             .iter()
-            .filter(|(id, l)| rows.iter().find(|r| r.install_id == **id).is_none_or(|r| !r.enabled || r.path != l.row.path))
-            .map(|(id, _)| id.clone())
+            .filter_map(|(id, l)| {
+                let row = rows.iter().find(|r| r.install_id == *id);
+                let stopped = row.is_none_or(|r| !r.enabled || r.path != l.row.path);
+                let switched = row.is_some_and(|r| r.api_switches != l.row.api_switches);
+                (stopped || switched).then(|| (id.clone(), stopped))
+            })
             .collect();
         let mut effects = Vec::new();
-        for id in gone {
+        for (id, stopped) in gone {
             effects.extend(self.unload(profile, &id));
-            self.session.forget(profile, Some(&id));
+            if stopped {
+                self.session.forget(profile, Some(&id));
+            }
             if rows.iter().all(|r| r.install_id != id) {
                 self.expected.remove(&(profile, id));
             }
@@ -446,6 +483,15 @@ impl<P, I: Clone> Runtime<P, I> {
                 Out::CloseTab(tab) => Some(Effect::CloseTab { profile, tab }),
                 Out::ReloadTab(tab) => Some(Effect::ReloadTab { profile, tab }),
                 Out::ActionChanged(_) => Some(Effect::ActionChanged(profile)),
+                Out::ScriptsChanged(install_id) => {
+                    let p = self.profiles.get_mut(&profile)?;
+                    let l = p.loaded.get_mut(&install_id)?;
+                    let mut package = (*l.package).clone();
+                    package.set_registered(p.router.registered(&install_id));
+                    l.scripts = Rc::new(package.scripts.clone());
+                    l.package = Rc::new(package);
+                    Some(Effect::ScriptsChanged(profile))
+                }
             })
             .collect()
     }
@@ -505,6 +551,40 @@ impl<P, I: Clone> Runtime<P, I> {
             return Vec::new();
         }
         self.route(profile, call, |router, env| router.clicked(install_id, tab, env))
+    }
+
+    /// The entries the profile's installs add to a page's context menu opened at `ctx`; none at Lockdown.
+    pub fn menu(&mut self, profile: Id, ctx: &MenuContext, call: &Call) -> Vec<(String, String, Vec<MenuEntry>)> {
+        let mut found = Vec::new();
+        if call.policy.level != ShieldLevel::Lockdown {
+            self.route(profile, call, |router, env| {
+                found = router.menu(ctx, env);
+                Vec::new()
+            });
+        }
+        found
+    }
+
+    /// The user chose an entry `Runtime::menu` listed, in `tab`.
+    pub fn menu_clicked(&mut self, profile: Id, install_id: &str, id: &str, ctx: &MenuContext, tab: &TabInfo, call: &Call) -> Vec<Effect<P>> {
+        if call.policy.level == ShieldLevel::Lockdown {
+            return Vec::new();
+        }
+        self.route(profile, call, |router, env| router.menu_clicked(install_id, id, ctx, tab, env))
+    }
+
+    /// The commands of the profile's running installs: install id, extension name and command.
+    pub fn commands(&self, profile: Id) -> Vec<(String, String, Command)> {
+        let Some(p) = self.profiles.get(&profile) else { return Vec::new() };
+        p.loaded.iter().flat_map(|(id, l)| p.router.commands(id).iter().map(move |c| (id.clone(), l.package.name.clone(), c.clone()))).collect()
+    }
+
+    /// The user ran an install's command other than `_execute_action`, with `tab` in front.
+    pub fn command(&mut self, profile: Id, install_id: &str, name: &str, tab: Option<&TabInfo>, call: &Call) -> Vec<Effect<P>> {
+        if call.policy.level == ShieldLevel::Lockdown {
+            return Vec::new();
+        }
+        self.route(profile, call, |router, env| router.command(install_id, name, tab, env))
     }
 
     /// The shell created one of the install's page views. Returns a page it did not keep: the
@@ -740,6 +820,23 @@ mod tests {
         assert_eq!(rt.access(1, "aa", "shop.test", &lockdown, now), Access::Denied);
         assert!(rt.tab_gone(3, true).is_empty());
         assert_ne!(rt.access(1, "aa", "shop.test", &policy(), now), Access::Granted);
+    }
+
+    #[test]
+    fn a_switch_change_reloads_the_install_and_keeps_this_sessions_answers() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_in_memory().unwrap();
+        let mut rt = Rt::default();
+        let now = Instant::now();
+        let r = row("aa", dir.path());
+        rt.insert(r.clone(), package(dir.path(), "aa", false), Vec::new(), None, Reason::Load, &call());
+        rt.answer(&Answer { profile: 1, install_id: "aa".into(), host: "shop.test".into(), allow: true, remember: false, tab: Some(3) }, &store, now);
+        let switched = InstalledExtension { api_switches: super::super::set_api("", "storage", false), ..r };
+        rt.retain(1, std::slice::from_ref(&switched), &store);
+        assert!(rt.loaded(1, "aa").is_none(), "the install loads again with its new switches");
+        rt.insert(switched, package(dir.path(), "aa", false), Vec::new(), None, Reason::Load, &call());
+        assert_eq!(rt.access(1, "aa", "shop.test", &policy(), now), Access::Granted);
+        assert!(!rt.loaded(1, "aa").unwrap().package.manifest.storage);
     }
 
     #[test]

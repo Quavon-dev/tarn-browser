@@ -235,6 +235,7 @@ fn carry_out(effects: Effects) {
             Effect::CloseTab { profile, tab } => with(|rt| note(rt, Note::CloseTab { profile, tab })),
             Effect::ReloadTab { profile, tab } => with(|rt| note(rt, Note::ReloadTab { profile, tab })),
             Effect::ActionChanged(_) => with(|rt| note(rt, Note::Changed)),
+            Effect::ScriptsChanged(profile) => with(|rt| rt.push(profile)),
         }
     }
 }
@@ -476,6 +477,19 @@ pub fn tick() {
 
 pub fn buttons(profile: Id, tab: Option<u64>) -> Vec<Button> {
     with(|rt| rt.rt.actions(profile, tab))
+}
+
+pub fn commands(profile: Id) -> Vec<(String, String, browser_core::tarn_ext::manifest::Command)> {
+    with(|rt| rt.rt.commands(profile))
+}
+
+/// The user ran an install's command other than `_execute_action`, with `tab` in front.
+pub fn command(profile: Id, install_id: &str, name: &str, tab: Option<u64>) {
+    let effects = with(|rt| {
+        let info = tab.and_then(|t| rt.tabs(profile).into_iter().find(|i| i.id == t));
+        rt.call(profile, |rt, call| rt.command(profile, install_id, name, info.as_ref(), call))
+    });
+    carry_out(effects);
 }
 
 pub fn clicked(profile: Id, install_id: &str, tab: u64) -> bool {

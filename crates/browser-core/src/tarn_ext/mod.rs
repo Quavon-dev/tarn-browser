@@ -18,7 +18,7 @@ use shield::ShieldLevel;
 use shield::dnr::{Rules, Scope};
 use store::InstalledExtension;
 
-pub use grants::{Access, Session};
+pub use grants::{APIS, Access, SWITCH_NOTE, Session, api_on, set_api, starting, switches};
 pub use manifest::{Manifest, is_tarn};
 pub use resources::{Resolver, origin_id};
 
@@ -88,6 +88,7 @@ pub enum LoadError {
     Refused(String),
 }
 
+#[derive(Clone)]
 pub struct Package {
     pub install_id: String,
     pub origin_id: String,
@@ -99,6 +100,8 @@ pub struct Package {
     pub locale: String,
     pub rules: Rules,
     pub scripts: WorldScripts,
+    /// The content scripts `scripting.registerContentScripts` added, after the manifest's.
+    pub registered: Vec<manifest::ContentScript>,
     raw: Value,
     messages: i18n::Messages,
 }
@@ -159,6 +162,7 @@ fn parse(dir: &Path, install_id: &str, seed: &str, ui_locales: &[String]) -> Res
         locale,
         rules,
         scripts: WorldScripts { world, bootstrap: String::new(), scripts },
+        registered: Vec::new(),
         raw,
         messages,
     };
@@ -167,6 +171,32 @@ fn parse(dir: &Path, install_id: &str, seed: &str, ui_locales: &[String]) -> Res
 }
 
 impl Package {
+    /// Runs the package as if its manifest did not ask for the APIs switched off in `switches`.
+    pub fn switch_off(&mut self, switches: &str) {
+        let m = &mut self.manifest;
+        m.storage &= api_on(switches, "storage");
+        m.unlimited_storage &= m.storage;
+        m.active_tab &= api_on(switches, "activeTab");
+        m.alarms &= api_on(switches, "alarms");
+        m.scripting &= api_on(switches, "scripting");
+        m.context_menus &= api_on(switches, "contextMenus");
+        if !api_on(switches, "commands") {
+            m.commands.clear();
+        }
+        if !api_on(switches, "declarativeNetRequest") {
+            m.rule_files.clear();
+            self.rules = shield::dnr::Rules::default();
+        }
+        self.scripts.bootstrap = self.bootstrap(false);
+    }
+
+    /// Runs the manifest's content scripts and then `registered`, for the documents that start next.
+    pub fn set_registered(&mut self, registered: &[router::Registered]) {
+        self.scripts.scripts.truncate(self.manifest.content_scripts.len());
+        self.scripts.scripts.extend(registered.iter().map(|r| r.sources.clone()));
+        self.registered = registered.iter().map(|r| r.script.clone()).collect();
+    }
+
     /// The shim with this install's configuration, for its content-script world (`page` false) or
     /// its own pages.
     pub fn bootstrap(&self, page: bool) -> String {
@@ -182,6 +212,8 @@ impl Package {
             "locale": self.locale,
             "storage": self.manifest.storage,
             "alarms": self.manifest.alarms,
+            "scripting": self.manifest.scripting,
+            "contextMenus": self.manifest.context_menus,
             "page": page,
         }))
     }
@@ -222,6 +254,16 @@ impl Package {
     }
 }
 
+/// How the command bar names an extension's command: the extension, then what the command does.
+pub fn command_label(extension: &str, command: &manifest::Command) -> String {
+    let what = match (command.description.trim(), command.name.as_str()) {
+        ("", "_execute_action") => "Open",
+        ("", name) => name,
+        (description, _) => description,
+    };
+    crate::theme_fetch::shown(&format!("{extension}: {what}"))
+}
+
 /// Where a frame is: extensions run only in a persistent, non-burner space of a profile not at
 /// Lockdown, in a view not at Lockdown.
 #[derive(Clone, Copy, Debug)]
@@ -254,7 +296,7 @@ pub fn frame_decision(package: &Package, context: &Context, frame: &FrameNav, ac
         return out;
     }
     let Some(host) = frame.url.host_str() else { return out };
-    for (ix, script) in package.manifest.content_scripts.iter().enumerate() {
+    for (ix, script) in package.manifest.content_scripts.iter().chain(&package.registered).enumerate() {
         let wanted = (frame.main_frame || script.all_frames)
             && script.matches.iter().any(|p| p.matches(frame.url))
             && !script.exclude.iter().any(|p| p.matches(frame.url));

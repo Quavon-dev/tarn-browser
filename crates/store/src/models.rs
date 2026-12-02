@@ -369,7 +369,8 @@ pub struct InstalledTheme {
 }
 
 /// One extension installed in a profile. `source` is `appex`, `official:<id>`,
-/// `github:<repo id>:<owner>/<repo>` or `file`; trust follows it, never the manifest.
+/// `github:<repo id>:<owner>/<repo>`, `chrome-web-store:<extension id>` (a file the Chrome Web
+/// Store signed) or `file`; trust follows it, never the manifest.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct InstalledExtension {
     pub profile_id: Id,
@@ -394,6 +395,9 @@ pub struct InstalledExtension {
     /// Runs on Tarn's extension runtime, decided at install and kept by its updates, so a plain
     /// package placed there where WebKit could also run it stays with its storage.
     pub tarn_runtime: bool,
+    /// The API switches the user changed in Settings › Extensions, one `name=on` or `name=off` per
+    /// line; an API not listed has its default (`browser_core::tarn_ext::api_on`).
+    pub api_switches: String,
 }
 
 #[cfg(test)]

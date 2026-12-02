@@ -8,6 +8,8 @@
     const ports = new Map();
     const tabEvents = new Map(['onCreated', 'onUpdated', 'onActivated', 'onRemoved'].map(name => ['tabs.' + name, new Set()]));
     const alarmEvents = new Map([['alarms.onAlarm', new Set()]]);
+    const pageEvents = new Map(['contextMenus.onClicked', 'commands.onCommand'].map(name => [name, new Set()]));
+    const menuClicks = new Map();
     const areaChanged = new Map(['local', 'sync', 'session', 'managed'].map(area => [area, new Set()]));
     const NO_RECEIVER = 'Could not establish connection. Receiving end does not exist.';
     let next = 1, lastError;
@@ -119,8 +121,13 @@
         if (m.event === 'action.onClicked') return fire(listeners.clicked, m.tab);
         if (m.event === 'runtime.onInstalled') return fire(listeners.installed, m.details);
         if (m.event === 'runtime.onStartup') return fire(listeners.startup);
-        const eventSet = tabEvents.get(m.event) || alarmEvents.get(m.event);
-        if (eventSet) return fire(eventSet, ...(Array.isArray(m.args) ? m.args : []));
+        const eventSet = tabEvents.get(m.event) || alarmEvents.get(m.event) || pageEvents.get(m.event);
+        if (eventSet) {
+            const args = Array.isArray(m.args) ? m.args : [];
+            const click = m.event === 'contextMenus.onClicked' && args[0] && menuClicks.get(String(args[0].menuItemId));
+            if (click) fire(new Set([click]), ...args);
+            return fire(eventSet, ...args);
+        }
         if (m.event === 'runtime.onConnect') {
             if (!listeners.connect.size) return notify('port.disconnect', m.port, true);
             return fire(listeners.connect, makePort(m.port, String(m.name || ''), m.sender));
@@ -209,6 +216,33 @@
             isEnabled: api('action.isEnabled'),
             onClicked: event(listeners.clicked),
         };
+        chrome.commands = { getAll: api('commands.getAll'), onCommand: event(pageEvents.get('commands.onCommand')) };
+        if (config.contextMenus) {
+            let menuNext = 1;
+            const own = (props, id) => {
+                const p = Object.assign({}, props);
+                if (typeof p.onclick === 'function') menuClicks.set(String(id === undefined ? p.id : id), p.onclick);
+                delete p.onclick;
+                return p;
+            };
+            chrome.contextMenus = {
+                create: (props, callback) => {
+                    const p = Object.assign({}, props);
+                    if (p.id === undefined) p.id = menuNext++;
+                    answer(send('contextMenus.create', [own(p)]), typeof callback === 'function' ? callback : () => {});
+                    return p.id;
+                },
+                update: (id, props, ...rest) => api('contextMenus.update')(id, own(props, id), ...rest),
+                remove: (id, ...rest) => { menuClicks.delete(String(id)); return api('contextMenus.remove')(id, ...rest); },
+                removeAll: (...rest) => { menuClicks.clear(); return api('contextMenus.removeAll')(...rest); },
+                onClicked: event(pageEvents.get('contextMenus.onClicked')),
+                ACTION_MENU_TOP_LEVEL_LIMIT: 6,
+            };
+        }
+        if (config.scripting) {
+            const ops = ['registerContentScripts', 'getRegisteredContentScripts', 'unregisterContentScripts', 'updateContentScripts', 'executeScript', 'insertCSS', 'removeCSS'];
+            chrome.scripting = Object.fromEntries(ops.map(op => [op, api('scripting.' + op)]));
+        }
         if (config.alarms) {
             chrome.alarms = Object.fromEntries(['create', 'get', 'getAll', 'clear', 'clearAll'].map(op => [op, api('alarms.' + op)]));
             chrome.alarms.onAlarm = event(alarmEvents.get('alarms.onAlarm'));

@@ -56,6 +56,7 @@ pub fn fixture_with(source: &str, prepare: impl FnOnce(&Path)) -> Fixture {
         asset: String::new(),
         release_tag: String::new(),
         tarn_runtime: true,
+        api_switches: String::new(),
     };
     core.disk.put_extension(&row).unwrap();
     with(|rt| {

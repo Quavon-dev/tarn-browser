@@ -64,7 +64,7 @@ pub enum Command {
     Key(Action),
     CloseSplit,
     Space(SpaceCommand),
-    Extension(Option<(store::Id, String)>),
+    Extension(tarn_nsh_shared::extensions::CommandRow),
     DuplicateTab,
     ToggleMute,
     RenameTab,

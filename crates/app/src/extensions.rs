@@ -78,6 +78,8 @@ pub struct Consent {
     pub unreviewed: bool,
     /// For an update: what changed since the confirmed version.
     pub changes: Vec<String>,
+    /// Whether Settings › Extensions can switch its APIs off (Tarn's runtime).
+    pub switches: bool,
 }
 
 /// A package awaiting consent: a full extension WebKit runs, or one Tarn's own runtime runs.
@@ -180,6 +182,8 @@ pub struct Row {
     pub enabled: bool,
     pub all_sites: Option<bool>,
     pub options: bool,
+    /// The switch of each API a Tarn extension was granted (`tarn_ext::APIS`).
+    pub apis: Vec<(&'static str, bool)>,
 }
 
 pub struct CatalogRow {
@@ -223,6 +227,8 @@ impl Extensions {
             }
         }
         let tarn = matches!(p.extension, Candidate::Tarn(_));
+        let switches = apis.iter().any(|a| browser_core::tarn_ext::grants::has_switch(a));
+        let apis = if tarn { apis.iter().map(|a| browser_core::tarn_ext::starting(a)).collect() } else { apis };
         let (optional_hosts, ungranted) = if tarn { (Vec::new(), optional_hosts) } else { (optional_hosts, Vec::new()) };
         Some(Consent {
             name: shown(&p.extension.name()),
@@ -236,6 +242,7 @@ impl Extensions {
             optional_hosts,
             ungranted,
             changes,
+            switches: tarn && switches,
         })
     }
 }
@@ -555,6 +562,7 @@ impl Browser {
                     all_sites: (may_use_all_sites(&r.source) && !self.pref(Pref::ExtensionsEverySite)).then_some(r.all_sites),
                     options: tarn.has_options(id, &r.install_id)
                         || (r.source != "appex" && loaded.is_some_and(|e| e.has_options() && running.contains(&e.key))),
+                    apis: if r.tarn_runtime || tarn.loaded(id, &r.install_id).is_some() { browser_core::tarn_ext::switches(r) } else { Vec::new() },
                 }
             })
             .collect();
@@ -568,6 +576,7 @@ impl Browser {
                 enabled: false,
                 all_sites: None,
                 options: false,
+                apis: Vec::new(),
             });
         }
         out
@@ -631,6 +640,13 @@ impl Browser {
     pub fn set_extension_all_sites(&mut self, install_id: &str, on: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(row) = self.row_of(install_id).filter(|r| may_use_all_sites(&r.source)) else { return };
         if self.core.disk.put_extension(&InstalledExtension { all_sites: on, ..row.clone() }).is_ok() {
+            self.after_extension_change(row.profile_id, window, cx);
+        }
+    }
+
+    pub fn set_extension_api(&mut self, install_id: &str, api: &str, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(row) = self.row_of(install_id) else { return };
+        if install::set_api_switch(&self.core.disk, &row, api, on).is_ok() {
             self.after_extension_change(row.profile_id, window, cx);
         }
     }
@@ -1162,6 +1178,11 @@ impl Browser {
             if let Some(install_id) = row.install_id {
                 rows.push((format!("Extension Options: {}", ui::text::bounded_title(&row.name)), Box::new(crate::menubar::ExtensionOptions { install_id })));
             }
+        }
+        let commands = self.current_profile_id().map(|p| self.core.tarn.borrow().commands_of(p)).unwrap_or_default();
+        for (install_id, name, command) in commands {
+            let label = browser_core::tarn_ext::command_label(&name, &command);
+            rows.push((label, Box::new(crate::menubar::ExtensionCommand { install_id, name: command.name })));
         }
         browser_core::command::rank_commands(query, rows.iter().map(|(label, _)| (label.as_str(), "extension add-on install options settings")))
             .into_iter()

@@ -149,3 +149,10 @@ path = "fuzz_targets/live_folder.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "ext_package"
+path = "fuzz_targets/ext_package.rs"
+test = false
+doc = false
+bench = false

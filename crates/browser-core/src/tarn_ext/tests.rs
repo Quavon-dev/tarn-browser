@@ -101,14 +101,14 @@ fn a_new_plain_package_runs_on_tarns_runtime_when_it_fits_and_its_updates_stay_p
     assert_eq!(place(Some(&installed(true)), true), Ok(true));
     assert_eq!(place(Some(&installed(false)), true), Ok(false), "an install already on WebKit keeps WebKit and its storage");
     assert_eq!(place(Some(&installed(false)), false), Ok(true));
-    write(r#"{"manifest_version":3,"name":"C","version":"2","permissions":["scripting"]}"#);
+    write(r#"{"manifest_version":3,"name":"C","version":"2","permissions":["cookies"]}"#);
     assert_eq!(place(None, true), Ok(false), "needs more than the subset: WebKit's own extensions");
     assert_eq!(place(Some(&installed(false)), true), Ok(false));
     let refused = place(Some(&installed(true)), true).unwrap_err();
-    assert!(refused.contains("scripting") && refused.contains("installed version stays"), "{refused}");
-    assert!(place(None, false).unwrap_err().contains("scripting"));
-    write(r#"{"manifest_version":3,"name":"T","version":"1","permissions":["scripting"],"browser_specific_settings":{"tarn":{"runtime":1}}}"#);
-    assert!(place(None, true).unwrap_err().contains("scripting"), "a package that asks for Tarn's runtime never falls back");
+    assert!(refused.contains("cookies") && refused.contains("installed version stays"), "{refused}");
+    assert!(place(None, false).unwrap_err().contains("cookies"));
+    write(r#"{"manifest_version":3,"name":"T","version":"1","permissions":["cookies"],"browser_specific_settings":{"tarn":{"runtime":1}}}"#);
+    assert!(place(None, true).unwrap_err().contains("cookies"), "a package that asks for Tarn's runtime never falls back");
 }
 
 #[test]
@@ -1605,4 +1605,195 @@ fn the_action_can_be_turned_off_and_asked_for_its_popup_and_text_colour() {
     assert_eq!(call(&mut w, "action.getPopup", json!([{}])).1, "");
     assert!(call(&mut w, "action.setBadgeTextColor", json!([{"color": [1, 2, 3, 255]}])).0);
     assert_eq!(call(&mut w, "action.getBadgeTextColor", json!([{}])).1, json!([1, 2, 3, 255]));
+}
+
+#[test]
+fn api_switches_start_on_and_keep_only_known_apis() {
+    assert!(APIS.iter().all(|(api, on)| api_on("", api) == *on));
+    let off = set_api("", "storage", false);
+    assert!(!api_on(&off, "storage") && api_on(&off, "alarms"));
+    let back = set_api(&off, "storage", true);
+    assert_eq!(back, "storage=on");
+    let dnr = set_api("junk=off\nalarms=off", "declarativeNetRequestWithHostAccess", false);
+    assert_eq!(dnr, "alarms=off\ndeclarativeNetRequest=off");
+    assert!(!api_on(&dnr, "declarativeNetRequestWithHostAccess") && !api_on(&dnr, "declarativeNetRequest"));
+    assert!(api_on("", "tabs"), "an API without a switch stays as its manifest says");
+}
+
+#[test]
+fn a_switched_off_api_runs_as_if_the_manifest_lacked_it() {
+    let (_dir, mut package) = package(json!({"permissions": ["storage", "alarms", "declarativeNetRequest"]}));
+    let confirmed = InstalledExtension { permissions: "storage\nalarms\ndeclarativeNetRequestWithHostAccess\ntabs\n*://*/*".into(), ..row("file", false) };
+    assert_eq!(switches(&confirmed), [("storage", true), ("alarms", true), ("declarativeNetRequest", true)]);
+    let off = InstalledExtension { api_switches: set_api("", "alarms", false), ..confirmed };
+    assert_eq!(switches(&off), [("storage", true), ("alarms", false), ("declarativeNetRequest", true)]);
+    assert!(package.rules.content_rules(&Scope::Hosts(vec!["shop.test".into()])).is_some());
+    let switches = set_api(&set_api("", "storage", false), "declarativeNetRequest", false);
+    package.switch_off(&switches);
+    assert!(!package.manifest.storage && package.manifest.alarms && package.manifest.rule_files.is_empty());
+    assert!(package.rules.content_rules(&Scope::Hosts(vec!["shop.test".into()])).is_none(), "no rule list is attached");
+    assert!(package.scripts.bootstrap.contains(r#""storage":false"#));
+    let mut w = world(json!({}));
+    let set = json!({"id": 1, "call": "storage.local.set", "args": [{"a": 1}]});
+    assert!(posts(&w.send(CONTENT, set.clone(), Instant::now()))[0].1["error"].is_null(), "on, the call is answered");
+    w.package.switch_off(&switches);
+    w.router.add(&w.package);
+    assert!(posts(&w.send(CONTENT, set, Instant::now()))[0].1["error"].is_string(), "the call fails like a missing permission");
+}
+
+impl World {
+    /// The background page started and ready; returns what it heard once ready.
+    fn ready(&mut self, now: Instant) -> Vec<(Target, Value)> {
+        self.router.page_opened(ID, PageKind::Background, now);
+        posts(&self.send(BACKGROUND, json!({"id": null, "call": "ready", "args": []}), now))
+    }
+
+    fn call(&mut self, call: &str, args: Value, now: Instant) -> Value {
+        let out = posts(&self.send(BACKGROUND, json!({"id": 9, "call": call, "args": args}), now));
+        out.into_iter().find(|(_, v)| v["id"] == 9).map_or(Value::Null, |(_, v)| v)
+    }
+}
+
+#[test]
+fn context_menu_items_show_only_on_granted_pages_and_clicks_reach_the_background() {
+    use super::router::{MAX_MENU_ITEMS, MenuContext, MenuKind};
+    let mut w = world(json!({"permissions": ["declarativeNetRequest", "contextMenus"]}));
+    let now = Instant::now();
+    w.ready(now);
+    assert_eq!(w.call("contextMenus.create", json!([{"id": "look", "title": "Look up %s", "contexts": ["selection"]}]), now)["result"], "look");
+    assert_eq!(w.call("contextMenus.create", json!([{"id": 7, "title": "Page"}]), now)["result"], 7);
+    assert!(w.call("contextMenus.create", json!([{"id": "sub", "parentId": 7, "title": "Sub", "type": "checkbox"}]), now)["error"].is_null());
+    for bad in [
+        json!({"id": "look", "title": "Again"}),
+        json!({"id": "x", "parentId": "none", "title": "X"}),
+        json!({"id": "x", "title": "X", "onclick": 1}),
+        json!({"id": "x"}),
+        json!({"id": "x", "title": "X", "contexts": ["tab"]}),
+        json!({"id": "x", "title": "X", "documentUrlPatterns": ["file:///*"]}),
+    ] {
+        assert!(w.call("contextMenus.create", json!([bad]), now)["error"].is_string(), "{bad}");
+    }
+    let tabs = w.tabs.clone();
+    let env = Env { locked: &|_| false, tabs: &tabs, access: &granted, store: None, now };
+    let selected = MenuContext { page: Some(url("https://www.shop.test/cart")), selection: Some("green tea".into()), ..MenuContext::default() };
+    let menu = w.router.menu(&selected, &env);
+    assert_eq!(menu.len(), 1);
+    assert_eq!((menu[0].2.len(), menu[0].2[0].id.as_str(), menu[0].2[0].title.as_str()), (1, "look", "Look up green tea"));
+    let page = MenuContext { page: Some(url("https://www.shop.test/cart")), ..MenuContext::default() };
+    let entries = &w.router.menu(&page, &env)[0].2;
+    assert_eq!(entries.iter().map(|e| (e.id.as_str(), e.depth, e.kind)).collect::<Vec<_>>(), [("7", 0, MenuKind::Normal), ("sub", 1, MenuKind::Checkbox)]);
+    assert!(w.router.menu(&MenuContext { page: Some(url("https://bank.test/")), ..MenuContext::default() }, &env).is_empty(), "an ungranted page shows none");
+    let locked = Env { locked: &|_| true, ..env };
+    assert!(w.router.menu(&page, &locked).is_empty(), "a Lockdown page shows none");
+    let out = posts(&w.router.menu_clicked(ID, "sub", &page, &tabs[0], &env));
+    let (to, event) = &out[0];
+    assert_eq!(*to, Target::Page(PageKind::Background));
+    assert_eq!(event["event"], "contextMenus.onClicked");
+    assert_eq!(event["args"][0]["menuItemId"], "sub");
+    assert_eq!(event["args"][0]["parentMenuItemId"], 7);
+    assert_eq!((event["args"][0]["checked"].as_bool(), event["args"][0]["wasChecked"].as_bool()), (Some(true), Some(false)));
+    assert_eq!(event["args"][1]["url"], "https://www.shop.test/cart");
+    assert!(w.router.menu_clicked(ID, "look", &page, &tabs[0], &env).is_empty(), "an entry not shown there cannot be clicked");
+    assert!(w.router.menu_clicked(ID, "sub", &page, &tabs[1], &Env { access: &|_, _| Access::Denied, ..env }).is_empty());
+    assert!(w.call("contextMenus.remove", json!([7]), now)["error"].is_null());
+    assert!(w.call("contextMenus.update", json!(["sub", {"title": "S"}]), now)["error"].is_string(), "removing a parent removes its children");
+    for n in 0..MAX_MENU_ITEMS {
+        w.call("contextMenus.create", json!([{"id": n + 100, "title": "n"}]), now);
+    }
+    assert!(w.call("contextMenus.create", json!([{"id": "over", "title": "n"}]), now)["error"].is_string());
+    assert!(w.call("contextMenus.removeAll", json!([]), now)["error"].is_null());
+    assert!(w.router.menu(&page, &env).is_empty());
+}
+
+#[test]
+fn commands_list_their_keys_and_reach_the_background() {
+    let mut w = world(json!({"commands": {"toggle": {"suggested_key": {"default": "Alt+Shift+D"}, "description": "Toggle"}, "_execute_action": {}}}));
+    let now = Instant::now();
+    w.ready(now);
+    let all = w.call("commands.getAll", json!([]), now)["result"].clone();
+    let toggle = all.as_array().unwrap().iter().find(|c| c["name"] == "toggle").unwrap().clone();
+    assert_eq!(toggle["description"], "Toggle");
+    assert!(toggle["shortcut"].as_str().is_some_and(|s| s.ends_with('D')));
+    let tabs = w.tabs.clone();
+    let env = Env { locked: &|_| false, tabs: &tabs, access: &granted, store: None, now };
+    let out = posts(&w.router.command(ID, "toggle", Some(&tabs[1]), &env));
+    assert_eq!(out[0].1["event"], "commands.onCommand");
+    assert_eq!(out[0].1["args"][0], "toggle");
+    assert!(out[0].1["args"][1].get("url").is_none(), "an ungranted tab is listed without its address");
+    assert!(w.router.command(ID, "_execute_action", None, &env).is_empty(), "the shell clicks the action itself");
+    assert!(w.router.command(ID, "other", None, &env).is_empty());
+    assert!(posts(&w.send(CONTENT, json!({"id": 1, "call": "commands.getAll", "args": []}), now))[0].1["error"].is_string());
+}
+
+#[test]
+fn registered_content_scripts_run_where_granted_from_the_next_document() {
+    let (_dir, mut package) = package(json!({"permissions": ["declarativeNetRequest", "scripting"]}));
+    let store = Store::open_in_memory().unwrap();
+    let mut router = Router::new(store.create_profile("P", "SEED", false).unwrap().id);
+    router.add(&package);
+    let tabs = [TabInfo { id: 1, url: Some(url("https://www.shop.test/")), shown: true, ..TabInfo::default() }];
+    let env = Env { locked: &|_| false, tabs: &tabs, access: &granted, store: Some(&store), now: Instant::now() };
+    let call = |router: &mut Router, call: &str, args: Value| {
+        let out =
+            router.handle(&Sender { install_id: ID.into(), from: BACKGROUND, origin: None }, &json!({"id": 3, "call": call, "args": args}).to_string(), &env);
+        let changed = out.contains(&Out::ScriptsChanged(ID.into()));
+        (posts(&out).into_iter().find(|(_, v)| v["id"] == 3).unwrap().1, changed)
+    };
+    let script = json!([{"id": "news", "matches": ["*://*.news.test/*"], "js": ["f.js"], "css": ["c.css"], "runAt": "document_start", "allFrames": true}]);
+    let (done, changed) = call(&mut router, "scripting.registerContentScripts", json!([script.clone()]));
+    assert!(done["error"].is_null() && changed, "{done}");
+    assert!(call(&mut router, "scripting.registerContentScripts", json!([script])).0["error"].is_string(), "a duplicate id is refused");
+    for bad in [
+        json!([{"id": "_x", "matches": ["*://*/*"], "js": ["f.js"]}]),
+        json!([{"id": "x", "matches": ["*://*/*"], "js": ["../f.js"]}]),
+        json!([{"id": "x", "matches": ["*://*/*"], "js": ["missing.js"]}]),
+        json!([{"id": "x", "matches": ["*://*/*"], "js": ["f.js"], "world": "MAIN"}]),
+        json!([{"id": "x", "matches": [], "js": ["f.js"]}]),
+    ] {
+        assert!(call(&mut router, "scripting.registerContentScripts", json!([bad.clone()])).0["error"].is_string(), "{bad}");
+    }
+    let (listed, _) = call(&mut router, "scripting.getRegisteredContentScripts", json!([{}]));
+    assert_eq!(listed["result"][0]["id"], "news");
+    assert_eq!(listed["result"][0]["runAt"], "document_start");
+    assert!(
+        call(&mut router, "scripting.executeScript", json!([{"target": {"tabId": 1}, "files": ["f.js"]}])).0["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("not supported"))
+    );
+    package.set_registered(router.registered(ID));
+    assert_eq!(package.scripts.scripts.len(), 3);
+    assert_eq!(package.scripts.scripts[2].js, ["window.f = 1;"]);
+    let nav = |u: &str| (url(u), url(u));
+    let (frame, top) = nav("https://a.news.test/x");
+    let news = frame_decision(&package, &NORMAL, &FrameNav { url: &frame, top: &top, main_frame: true }, |_| Access::Granted);
+    assert_eq!(news.run, [2], "the registered script runs where its matches and a grant meet");
+    let other = json!([[{"id": "other", "matches": ["*://*.other.test/*"], "js": ["f.js"]}]]);
+    assert!(call(&mut router, "scripting.registerContentScripts", other).0["error"].is_null());
+    package.set_registered(router.registered(ID));
+    assert!(!package.manifest.wants_host("x.other.test"), "registering widens no site the install may be granted");
+    assert!(call(&mut router, "scripting.unregisterContentScripts", json!([{"ids": ["other"]}])).0["error"].is_null());
+    let none = frame_decision(&package, &NORMAL, &FrameNav { url: &frame, top: &top, main_frame: true }, |_| Access::Denied);
+    assert!(none.run.is_empty());
+    let (gone, changed) = call(&mut router, "scripting.unregisterContentScripts", json!([{"ids": ["news"]}]));
+    assert!(gone["error"].is_null() && changed);
+    package.set_registered(router.registered(ID));
+    assert_eq!(package.scripts.scripts.len(), 2);
+}
+
+#[test]
+fn switched_off_scripting_menus_and_commands_are_missing() {
+    let (_dir, mut package) = package(json!({"permissions": ["declarativeNetRequest", "scripting", "contextMenus"], "commands": {"toggle": {}}}));
+    let switches = ["scripting", "contextMenus", "commands"].iter().fold(String::new(), |s, api| set_api(&s, api, false));
+    package.switch_off(&switches);
+    assert!(!package.manifest.scripting && !package.manifest.context_menus && package.manifest.commands.is_empty());
+    assert!(package.scripts.bootstrap.contains(r#""scripting":false"#) && package.scripts.bootstrap.contains(r#""contextMenus":false"#));
+    let mut w = world(json!({"permissions": ["declarativeNetRequest", "scripting", "contextMenus"], "commands": {"toggle": {}}}));
+    let now = Instant::now();
+    w.ready(now);
+    assert!(w.call("contextMenus.create", json!([{"id": "a", "title": "A"}]), now)["error"].is_null(), "on, the call is answered");
+    w.package.switch_off(&switches);
+    w.router.add(&w.package);
+    assert!(w.call("contextMenus.create", json!([{"id": "b", "title": "B"}]), now)["error"].is_string());
+    assert!(w.call("scripting.getRegisteredContentScripts", json!([{}]), now)["error"].is_string());
+    assert_eq!(w.call("commands.getAll", json!([]), now)["result"], json!([]));
 }

@@ -256,10 +256,39 @@ fn plain_archive(kind: Archive, dir: &Path) -> PathBuf {
         Archive::Zip => zip,
         Archive::Crx => {
             let crx = dir.join("package.crx");
-            std::fs::write(&crx, [b"Cr24".as_slice(), &3u32.to_le_bytes(), &4u32.to_le_bytes(), &[0; 4], &std::fs::read(&zip).unwrap()].concat()).unwrap();
+            std::fs::write(&crx, signed_crx(&std::fs::read(&zip).unwrap())).unwrap();
             crx
         }
     }
+}
+
+/// A CRX3 file around `zip`, signed by a new ECDSA key that its `crx_id` names.
+fn signed_crx(zip: &[u8]) -> Vec<u8> {
+    use ring::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair};
+    let field = |n: usize, bytes: &[u8]| -> Vec<u8> {
+        let mut head = Vec::new();
+        for mut v in [n << 3 | 2, bytes.len()] {
+            while v >= 0x80 {
+                head.push(v as u8 | 0x80);
+                v >>= 7;
+            }
+            head.push(v as u8);
+        }
+        [head, bytes.to_vec()].concat()
+    };
+    let rng = ring::rand::SystemRandom::new();
+    let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &rng).unwrap();
+    let key = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, pkcs8.as_ref(), &rng).unwrap();
+    let p256_spki = [
+        0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x03, 0x42,
+        0x00,
+    ];
+    let spki = [p256_spki.as_slice(), key.public_key().as_ref()].concat();
+    let signed = field(1, &ring::digest::digest(&ring::digest::SHA256, &spki).as_ref()[..16]);
+    let message = [b"CRX3 SignedData\x00".as_slice(), &(signed.len() as u32).to_le_bytes(), &signed, zip].concat();
+    let proof = [field(1, &spki), field(2, key.sign(&rng, &message).unwrap().as_ref())].concat();
+    let header = [field(3, &proof), field(10000, &signed)].concat();
+    [b"Cr24".as_slice(), &3u32.to_le_bytes(), &(header.len() as u32).to_le_bytes(), &header, zip].concat()
 }
 
 /// A profile with a plain package unpacked and placed as the app's install path does on macOS, and

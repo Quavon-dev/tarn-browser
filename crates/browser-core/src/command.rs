@@ -193,6 +193,9 @@ pub fn classify_input(raw: &str, engine: &Engine, shortcuts: bool) -> Option<Inp
     if input.contains(char::is_whitespace) {
         return Some(Input::Search(search_url(input)));
     }
+    if crate::extensions::is_chrome_id(input) {
+        return crate::extensions::web_store_page(input).and_then(|page| Url::parse(&page).ok()).map(by_policy);
+    }
     Some(match host_like(input) {
         Some(url) => by_policy(url),
         None => Input::Search(search_url(input)),
@@ -682,6 +685,9 @@ mod tests {
         assert_eq!(u.as_str(), "https://duckduckgo.com/?q=a%26b%3Dc+d");
         let Some(Input::Search(u)) = classify_input("a b", &ENGINES[1], false) else { panic!() };
         assert_eq!(u.as_str(), "https://www.startpage.com/sp/search?query=a+b");
+        let Some(Input::Navigate(u)) = kind("ddkjiahejlhfcafbddmgiahcphecmpfh") else { panic!("a Chrome extension id opens its store page") };
+        assert_eq!(u.as_str(), "https://chromewebstore.google.com/detail/ddkjiahejlhfcafbddmgiahcphecmpfh");
+        assert!(matches!(kind("ddkjiahejlhfcafbddmgiahcphecmpfz"), Some(Input::Search(_))));
     }
 
     #[test]

@@ -334,6 +334,7 @@ const MIGRATIONS: &[&str] = &[
      CREATE TRIGGER site_overrides_sync_delete AFTER DELETE ON site_overrides BEGIN
          INSERT OR REPLACE INTO sync_tombstones SELECT id, 'site_override', old.host, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) FROM profiles WHERE id = old.profile_id;
      END;",
+    "ALTER TABLE extensions ADD COLUMN api_switches TEXT NOT NULL DEFAULT '';",
 ];
 /// Tables that belong to no profile: never exported, reset or synced with one.
 #[cfg(test)]
@@ -417,8 +418,7 @@ pub const MAX_THEME_CSS: usize = 256 * 1024;
 const THEME_COLUMNS: &str = "id, source, repo_id, owner_id, tag, name, version, scheme, css, sha256, page_css, installed_at";
 /// Kept by "Delete everything": the data goes, the installs stay.
 const KEPT_ON_RESET: [&str; 1] = ["extensions"];
-const EXTENSION_COLUMNS: &str =
-    "profile_id, install_id, source, path, name, version, sha256, archive_sha256, permissions, enabled, all_sites, owner_id, asset, release_tag, tarn_runtime";
+const EXTENSION_COLUMNS: &str = "profile_id, install_id, source, path, name, version, sha256, archive_sha256, permissions, enabled, all_sites, owner_id, asset, release_tag, tarn_runtime, api_switches";
 /// Leaves out the saved page state, which can be large; `interaction_state` reads it for one tab.
 const TAB_COLUMNS: &str = "id, space_id, folder_id, kind, url, title, position, last_active, group_id, pinned_url, custom_title, web_engine";
 
@@ -2210,9 +2210,10 @@ impl Store {
     pub fn put_extension(&self, e: &InstalledExtension) -> Result<()> {
         self.conn.execute(
             &format!(
-                "INSERT INTO extensions ({EXTENSION_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+                "INSERT INTO extensions ({EXTENSION_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
              ON CONFLICT (profile_id, install_id) DO UPDATE SET source = ?3, path = ?4, name = ?5, version = ?6, sha256 = ?7,
-             archive_sha256 = ?8, permissions = ?9, enabled = ?10, all_sites = ?11, owner_id = ?12, asset = ?13, release_tag = ?14, tarn_runtime = ?15"
+             archive_sha256 = ?8, permissions = ?9, enabled = ?10, all_sites = ?11, owner_id = ?12, asset = ?13, release_tag = ?14, tarn_runtime = ?15,
+             api_switches = ?16"
             ),
             params![
                 e.profile_id,
@@ -2229,7 +2230,8 @@ impl Store {
                 e.owner_id,
                 e.asset,
                 e.release_tag,
-                e.tarn_runtime
+                e.tarn_runtime,
+                e.api_switches
             ],
         )?;
         Ok(())
@@ -2464,6 +2466,7 @@ fn extension_row(r: &Row) -> rusqlite::Result<InstalledExtension> {
         asset: r.get(12)?,
         release_tag: r.get(13)?,
         tarn_runtime: r.get(14)?,
+        api_switches: r.get(15)?,
     })
 }
 
@@ -2909,6 +2912,7 @@ mod tests {
         store.put_extension(&e).unwrap();
         e.path = "/x/2".into();
         e.tarn_runtime = true;
+        e.api_switches = "scripting=off".into();
         store.put_extension(&e).unwrap();
         assert_eq!(store.extensions(p.id).unwrap(), [e.clone()]);
         store.set_extension_host(p.id, "i1", "a.test", true).unwrap();

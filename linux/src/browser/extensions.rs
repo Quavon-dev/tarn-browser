@@ -77,6 +77,11 @@ impl Browser {
         extensions::buttons(profile, Some(key.id as u64)).into_iter().map(|b| (profile, b)).collect()
     }
 
+    pub fn extension_command(&mut self, profile: Id, install: &str, name: &str) {
+        let tab = self.model.active.filter(|k| !k.private && self.ext_profile(*k) == Some(profile)).map(|k| k.id as u64);
+        extensions::command(profile, install, name, tab);
+    }
+
     pub fn click_extension(&mut self, profile: Id, install: &str) -> bool {
         let Some(key) = self.model.active.filter(|k| !k.private && self.ext_profile(*k) == Some(profile)) else { return false };
         extensions::clicked(profile, install, key.id as u64)

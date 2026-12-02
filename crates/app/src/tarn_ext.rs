@@ -52,6 +52,7 @@ pub(crate) enum Msg {
     Answered(Answer),
     Clicked { profile: Id, install: String, tab: Option<u64>, host: Host, x: f64, y: f64 },
     Options { profile: Id, install: String },
+    Command { profile: Id, install: String, name: String, tab: Option<u64> },
     TabsChanged(Id),
     TabClosed(u64),
     Held(Id, u64),
@@ -71,6 +72,8 @@ pub(crate) struct Tarn {
     chromium_rules: HashSet<Id>,
     /// Profiles whose tab loads wait for their installs' rules.
     holds: LoadHolds<Id>,
+    /// The commands whose shortcuts are bound now.
+    bound: Vec<(String, String, String)>,
 }
 
 impl Tarn {
@@ -86,6 +89,15 @@ impl Tarn {
 
     pub(crate) fn has_options(&self, profile: Id, install: &str) -> bool {
         self.rt.has_options(profile, install)
+    }
+
+    /// Every running install's commands: install id, extension name and command.
+    pub(crate) fn commands(&self) -> Vec<(String, String, core_ext::manifest::Command)> {
+        self.rt.profiles().into_iter().flat_map(|p| self.rt.commands(p)).collect()
+    }
+
+    pub(crate) fn commands_of(&self, profile: Id) -> Vec<(String, String, core_ext::manifest::Command)> {
+        self.rt.commands(profile)
     }
 
     pub(crate) fn loaded(&self, profile: Id, install: &str) -> Option<(String, String)> {
@@ -179,7 +191,43 @@ pub(crate) fn add(core: &Rc<AppCore>, row: InstalledExtension, package: Package,
     let call = Call { tabs: &[], store: Some(&core.disk), policy: &policy, now: Instant::now() };
     let effects = core.tarn.borrow_mut().rt.insert(row, package, stored, icon, reason, &call);
     let core = core.clone();
-    cx.defer(move |cx| run(&core, effects, cx));
+    cx.defer(move |cx| {
+        run(&core, effects, cx);
+        rebind_commands(&core, cx);
+    });
+}
+
+/// Binds the running installs' command shortcuts again when they changed.
+fn rebind_commands(core: &Rc<AppCore>, cx: &mut App) {
+    let now: Vec<(String, String, String)> =
+        core.tarn.borrow().commands().into_iter().map(|(id, _, c)| (id, format!("{:?}", c.shortcut(core_ext::manifest::platform())), c.name)).collect();
+    let changed = core.tarn.borrow().bound != now;
+    if changed {
+        core.tarn.borrow_mut().bound = now;
+        crate::shortcuts::rebind(cx);
+    }
+}
+
+/// The key bindings of the running installs' commands, in GPUI's notation.
+pub(crate) fn command_bindings(cx: &App) -> Vec<gpui::KeyBinding> {
+    let Some(core) = crate::shared::try_core(cx) else { return Vec::new() };
+    let platform = core_ext::manifest::platform();
+    let commands = core.tarn.borrow().commands();
+    commands
+        .into_iter()
+        .filter_map(|(install_id, _, c)| {
+            let s = c.shortcut(platform)?;
+            let primary = if platform == core_ext::manifest::Platform::Mac { "cmd" } else { "ctrl" };
+            let key = match s.key.as_str() {
+                "comma" => ",",
+                "period" => ".",
+                k => k,
+            };
+            let mods = [(s.control, "ctrl"), (s.alt, "alt"), (s.shift, "shift"), (s.primary, primary)];
+            let keys = mods.iter().filter(|(on, _)| *on).map(|(_, m)| format!("{m}-")).collect::<String>() + key;
+            Some(gpui::KeyBinding::new(&keys, crate::menubar::ExtensionCommand { install_id, name: c.name }, Some("Browser")))
+        })
+        .collect()
 }
 
 /// Brings the profile's views, pages and rules in line with its rows: an install turned off or
@@ -198,6 +246,7 @@ pub(crate) fn reconcile(profile: Id, cx: &mut App) {
     run(&core, effects, cx);
     sync_views(&core, profile, cx);
     apply_rules(&core, profile);
+    rebind_commands(&core, cx);
 }
 
 /// Every view of the profile in every window gets the running installs' scripts and loses the others.
@@ -418,6 +467,14 @@ pub(crate) fn on_msg(msg: Msg, cx: &mut App) {
         Msg::Answered(answer) => answered(&core, answer, cx),
         Msg::Clicked { profile, install, tab, host, x, y } => clicked(&core, profile, &install, tab, (&host, x, y), cx),
         Msg::Options { profile, install } => open_options(&core, profile, &install, true, cx),
+        Msg::Command { profile, install, name, tab } => {
+            let tabs = tab_infos(&core, profile, cx);
+            let info = tab.and_then(|t| tabs.iter().find(|i| i.id == t)).cloned();
+            let policy = policy(&core, profile);
+            let call = Call { tabs: &tabs, store: Some(&core.disk), policy: &policy, now: Instant::now() };
+            let effects = core.tarn.borrow_mut().rt.command(profile, &install, &name, info.as_ref(), &call);
+            run(&core, effects, cx);
+        }
         Msg::TabsChanged(profile) => sync_tabs(&core, profile, cx),
         Msg::Held(profile, hold) => cx
             .spawn(async move |cx: &mut AsyncApp| {
@@ -590,6 +647,7 @@ fn run(core: &Rc<AppCore>, effects: Effects, cx: &mut App) {
             Effect::CloseTab { tab, .. } => in_tab_window(cx, tab, |b, key, window, cx| b.close_tab(key, window, cx)),
             Effect::ReloadTab { tab, .. } => in_tab_window(cx, tab, |b, key, window, cx| b.reload_as_link(key, window, cx)),
             Effect::ActionChanged(_) => cx.refresh_windows(),
+            Effect::ScriptsChanged(profile) => sync_views(core, profile, cx),
         }
     }
 }
@@ -704,6 +762,24 @@ impl Browser {
         if let Some(profile) = self.model.current_space().filter(|s| !s.private).map(|s| s.space.profile_id) {
             self.core.tarn.borrow().send(Msg::Options { profile, install });
         }
+    }
+
+    /// An install's command from its shortcut or the command bar: `_execute_action` is a click
+    /// on its toolbar button, any other reaches its background. False where the space shown does
+    /// not run the install, so the key goes on to the page.
+    pub(crate) fn extension_command(&mut self, install: String, name: String, window: &mut gpui::Window) -> bool {
+        let Some(profile) = self.model.current_space().filter(|s| !s.private).map(|s| s.space.profile_id) else { return false };
+        if self.core.tarn.borrow().loaded(profile, &install).is_none() {
+            return false;
+        }
+        if name == "_execute_action" {
+            let size = window.viewport_size();
+            self.tarn_clicked(install, f64::from(size.width) - 48., 44.);
+            return true;
+        }
+        let tab = self.model.active.filter(|k| !k.private).map(|k| k.id as u64);
+        self.core.tarn.borrow().send(Msg::Command { profile, install, name, tab });
+        true
     }
 
     pub(crate) fn tarn_clicked(&mut self, install: String, x: f64, y: f64) {

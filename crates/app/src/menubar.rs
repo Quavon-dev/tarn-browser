@@ -51,6 +51,13 @@ pub struct ExtensionOptions {
 
 #[derive(Clone, PartialEq, Debug, Action)]
 #[action(namespace = tarn, no_json)]
+pub struct ExtensionCommand {
+    pub install_id: String,
+    pub name: String,
+}
+
+#[derive(Clone, PartialEq, Debug, Action)]
+#[action(namespace = tarn, no_json)]
 pub struct SwitchToSpace {
     pub ix: usize,
 }
@@ -190,6 +197,11 @@ pub fn listen(root: Div, b: &Browser, cx: &mut Context<Browser>) -> Div {
             b.choose_extension_package(false, cx);
         }))
         .on_action(cx.listener(|b, a: &ExtensionOptions, _, _| b.open_extension_options(a.install_id.clone())))
+        .on_action(cx.listener(|b, a: &ExtensionCommand, window, cx| {
+            if !b.extension_command(a.install_id.clone(), a.name.clone(), window) {
+                cx.propagate();
+            }
+        }))
         .on_action(cx.listener(|b, a: &MoveToSpace, w, cx| {
             if let Some(key) = b.model.active {
                 b.move_to_space(key, a.ix, w, cx);

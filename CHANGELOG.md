@@ -47,6 +47,19 @@ All notable changes to Tarn are documented in this file. The format is based on
   passphrase, and the folder's own app carries it. History, cookies, passwords and site data never
   sync. Start a new sync set or join one, Sync Now and Turn Off are in the pane and the command
   bar. iOS and Android do not sync yet.
+- Tarn extensions may use `chrome.scripting` to register content scripts, `chrome.contextMenus`
+  and manifest `commands`. Registered scripts run only on sites you allowed the extension, from the
+  next page load. Commands are in the command bar on every client and on their suggested keys on
+  macOS and Windows, where Tarn's own shortcuts always win. Context menu items are kept but not shown
+  in a page's menu yet. Each has its own switch in Settings › Extensions and starts on.
+- Settings › Extensions shows a switch for each permission a Tarn extension uses that does
+  something (storage, activeTab, alarms, network rules). Each starts on, as the install prompt now
+  says; turned off, the extension runs as if it had never asked for it, as Chrome runs an extension
+  without that permission. On every client.
+- A Chrome Web Store link (chromewebstore.google.com or chrome.google.com/webstore) or a Chrome
+  extension id in Settings › Extensions' GitHub field, or an extension id in the command bar, opens
+  the extension's store page in a tab. Tarn asks the store for nothing itself; a `.crx` file you
+  download installs as a file and shows that the Chrome Web Store signed it. On every client.
 - A pinned tab's row shows × while the tab is on its pinned page (it unloads the tab, as closing a
   pinned tab always has), and − once it has moved to another page; − takes it back to the pinned
   URL. This replaces the ↩ button on macOS and Windows
@@ -100,6 +113,10 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
+- A `.crx` extension file installs only when its CRX3 signatures verify: every proof in its header
+  must sign the package, one of them by the key its Chrome extension id names, or Tarn refuses the
+  file. A file the Chrome Web Store signed shows "Unverified · Chrome Web Store" with its extension
+  id; it still asks on every site, like any file. On every client.
 - Settings are easier to read. Choices with long names, such as when tabs sleep or the search
   engine, open in a menu behind a button with a clearer pop-up arrow; on iOS and Android only a row
   of more choices than fit the width does. On macOS, Windows and Linux a long description keeps one

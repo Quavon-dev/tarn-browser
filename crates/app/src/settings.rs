@@ -393,7 +393,7 @@ impl SettingsWindow {
                 // The pane list is a tab stop, so Tab and Shift+Tab come back to its Up and Down.
                 let focus = cx.focus_handle().tab_stop(true);
                 window.focus(&focus);
-                let repo_input = cx.new(|cx| TextInput::new("owner/repository or a github.com address", cx));
+                let repo_input = cx.new(|cx| TextInput::new("owner/repository, a github.com or Chrome Web Store address", cx));
                 let search = cx.new(|cx| TextInput::new("Search", cx));
                 let inputs = [
                     cx.subscribe(&repo_input, |this: &mut SettingsWindow, _, event, cx| {
@@ -665,7 +665,13 @@ impl SettingsWindow {
 
     fn install_from_github(&mut self, cx: &mut Context<Self>) {
         let repo = self.repo_input.read(cx).text().trim().to_owned();
-        if !repo.is_empty() {
+        if let Some(page) = browser_core::extensions::web_store_page(&repo).and_then(|p| url::Url::parse(&p).ok()) {
+            self.repo_input.update(cx, |input, cx| input.set_text("", cx));
+            self.with_browser(cx, move |b, w, cx| {
+                b.core.extensions.borrow_mut().notices.push(browser_core::extensions::WEB_STORE_NOTE.to_owned());
+                b.new_tab(&page, w, cx);
+            });
+        } else if !repo.is_empty() {
             self.with_browser(cx, move |b, _, cx| b.install_extension(crate::extensions::Install::Github(repo), None, cx));
         }
     }

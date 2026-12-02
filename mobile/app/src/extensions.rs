@@ -303,6 +303,11 @@ impl<D: Platform> Shell<D> {
                         self.load_in(key, &url, Some(opener));
                     }
                 }
+                runtime::Effect::ScriptsChanged(profile) => {
+                    if let Some(store_id) = self.persistent_store(profile).filter(|_| ext::worlds_supported()) {
+                        ext::set_scripts(&store_id, self.ext.rt.scripts(profile));
+                    }
+                }
                 runtime::Effect::Close(_) | runtime::Effect::ActionChanged(_) => {}
             }
         }
@@ -340,6 +345,15 @@ impl<D: Platform> Shell<D> {
     pub fn action_items(&self) -> Vec<ActionItem> {
         let Some(profile) = self.extension_profile() else { return Vec::new() };
         self.ext.rt.actions(profile, self.model.active.map(|k| k.id as u64))
+    }
+
+    /// The user ran an install's command other than `_execute_action` from the command bar.
+    pub fn run_command(&mut self, install_id: &str, name: &str, now: Instant) -> Vec<Effect> {
+        let Some(profile) = self.extension_profile() else { return Vec::new() };
+        let tab = self.model.active.and_then(|k| self.tab_infos(profile).into_iter().find(|t| t.id == k.id as u64));
+        let mut effects = self.route(profile, now, |rt, call| rt.command(profile, install_id, name, tab.as_ref(), call));
+        effects.extend(std::mem::take(&mut self.ext.queued));
+        effects
     }
 
     /// The user chose an action entry: its popup opens, or its background hears `onClicked`.
