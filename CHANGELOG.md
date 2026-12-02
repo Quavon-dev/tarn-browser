@@ -22,8 +22,8 @@ All notable changes to Tarn are documented in this file. The format is based on
   like its options page, and it opens only from the extension's popup or right after you click
   its button, run its command or choose its menu entry. Cookies work on macOS, Windows, Linux and
   iOS; Android's web view lists no cookies with their attributes, so there they are not available.
-  Downloads work in macOS's WebKit tabs, on iOS and on Android, through the download manager and
-  its checks. Sign-in windows, and downloads elsewhere, answer that they are not available yet.
+  Downloads work on macOS, in WebKit and Chromium tabs, on Windows, on iOS and on Android, through
+  the download manager and its checks. Sign-in windows answer that they are not available yet.
 - Protected video and music (DRM) on Android: a site that plays Widevine-protected streams now
   asks first ("wants to play protected content") instead of being refused, since the site may
   receive an identifier for the device. The answer is kept per site. A private space, a burner tab

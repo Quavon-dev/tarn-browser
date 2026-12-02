@@ -2,7 +2,8 @@
 //! content script runs only in its own world and only where the gate lets it, the page's main
 //! world sees no bridge and cannot load the extension's files, messages go both ways with the
 //! sender's frame and origin taken from DevTools, in same-site and cross-site frames and after
-//! reloads and navigations, and its network rule blocks only where granted.
+//! reloads and navigations, and its network rule blocks only where granted. A download the shell
+//! starts saves into Downloads under its name and follows no redirect into the private network.
 //!
 //! CEF starts only from an app bundle with its framework and helpers, so the test runs itself
 //! again from a temporary bundle that holds a copy of a signed bundle's `Frameworks`:
@@ -44,6 +45,10 @@ mod window {
         // SAFETY: the shared application is made once, of the class CEF's protocols are added to.
         let _app: Retained<NSApplication> = unsafe { msg_send![TestApplication::class(), sharedApplication] };
         let window = window(mtm);
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir(home.path().join("Downloads")).unwrap();
+        // SAFETY: no other thread runs yet; downloads go to this home's Downloads, not the user's.
+        unsafe { std::env::set_var("HOME", home.path()) };
         let seen = Arc::new(Mutex::new(Vec::new()));
         let port = serve(seen.clone());
         let dir = fixture();
@@ -302,6 +307,26 @@ mod window {
             "an install removed and added again is heard from the next document of a cross-site frame that stayed attached: {:?}",
             messages.borrow()
         );
+
+        type Started = Rc<RefCell<Option<Result<u64, String>>>>;
+        let download = |url: &str, name: &str| -> Started {
+            let started: Started = Rc::default();
+            let slot = started.clone();
+            plain.download(&Url::parse(url).unwrap(), Some(name), move |r| *slot.borrow_mut() = Some(r));
+            spin(10.0, &|| started.borrow().is_some());
+            started
+        };
+        let saved = download(&here("127.0.0.1", "/beacon"), "tarn-extension.txt");
+        assert!(saved.borrow().as_ref().is_some_and(Result::is_ok), "the shell's download saved: {:?}", saved.borrow());
+        let file = home.path().join("Downloads/tarn-extension.txt");
+        spin(10.0, &|| file.exists());
+        assert!(file.exists(), "under the name the shell asked for");
+        download(&here("127.0.0.1", "/beacon"), "../escape.txt");
+        assert!(!home.path().join("escape.txt").exists(), "a name never leaves Downloads");
+        let redirected = download(&here("127.0.0.1", "/local-redirect"), "tarn-redirected.txt");
+        assert!(redirected.borrow().as_ref().is_some_and(Result::is_err), "no redirect into the private network: {:?}", redirected.borrow());
+        assert_eq!(requested(&format!("localhost:{port} /beacon")), 0, "the redirect target was never requested");
+        assert!(!home.path().join("Downloads/tarn-redirected.txt").exists());
 
         drop(views.borrow_mut().drain(..));
         drop((other, granted, ungated, probe, locked, frames, late, readded));

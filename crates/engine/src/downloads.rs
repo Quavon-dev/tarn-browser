@@ -14,16 +14,16 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 /// A download the shell started (`WebView::download`): the file name it asked for, and who
 /// learns the download's id once it saves, or why it did not.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 pub(crate) struct Requested {
     name: Option<String>,
     started: Option<Started>,
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 type Started = Box<dyn FnOnce(Result<u64, String>)>;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 impl Requested {
     pub(crate) fn new(name: Option<&str>, started: impl FnOnce(Result<u64, String>) + 'static) -> Self {
         Requested { name: name.map(str::to_owned), started: Some(Box::new(started)) }
@@ -40,7 +40,7 @@ impl Requested {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 impl Drop for Requested {
     fn drop(&mut self) {
         if let Some(started) = self.started.take() {

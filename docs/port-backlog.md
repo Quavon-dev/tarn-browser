@@ -37,9 +37,7 @@ the extension, and the side panel shown like the options page. Still missing:
 
 - [ ] macOS — the side panel docked beside the sidebar rather than a popover over it; the auth
   window (a Tarn-owned window of the profile whose navigation policy stops at `auth_redirect`
-  without loading it, calling `auth_flow_done`, or `request_failed` when it cannot open);
-  `WebView::download` in Chromium tabs, once each redirect of a download Chromium starts can be
-  checked with `opens_as_tab` (and kept on HTTPS at Strict) before it is requested
+  without loading it, calling `auth_flow_done`, or `request_failed` when it cannot open)
 - [ ] Windows — as macOS
 - [ ] Linux — as macOS; `cookies.set` with `sameSite: "no_restriction"` (`session::to_soup`
   refuses `SameSite=None`); and `downloads.download` (a `download` command on `tarn.webview` that

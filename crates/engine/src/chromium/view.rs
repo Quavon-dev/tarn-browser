@@ -85,6 +85,8 @@ struct Tab {
     link_load: Cell<bool>,
     /// The profile's download events, which outlive the tab.
     downloads: std::cell::OnceCell<Rc<dyn Fn(Event)>>,
+    /// Downloads the shell started here that Chromium has not begun, by first URL.
+    shell_downloads: RefCell<Vec<(Url, crate::downloads::Requested)>>,
     /// A Lockdown view: no JavaScript and no site styles; only Lockdown sites load in it.
     #[cfg(windows)]
     lockdown_view: Cell<bool>,
@@ -982,12 +984,12 @@ wrap_request_handler! {
             {
                 super::downloads::inner_frame_request(self.id, &CefString::from(&request.url()).to_string());
             }
-            let hold = match (frame, request) {
+            let hold = match (frame, request.as_deref()) {
                 (Some(frame), Some(request)) if is_navigation == 1 && frame.is_main() == 1 => super::cookies::hold_for(&CefString::from(&request.url()).to_string()),
                 _ => None,
             };
             let store = tab(self.id).map(|t| t.store.clone()).unwrap_or_default();
-            Some(super::filter::TarnFilter::new(hold, self.profile.clone(), store, self.lockdown_view))
+            Some(super::filter::TarnFilter::of(hold, self.profile.clone(), store, self.lockdown_view, request.as_deref()))
         }
 
         fn on_open_urlfrom_tab(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, target_url: Option<&CefString>, target_disposition: WindowOpenDisposition, user_gesture: i32) -> i32 {
@@ -1357,6 +1359,12 @@ wrap_download_handler! {
             if let (Some(tab), Some(item), Some(callback)) = (tab(self.id), download_item, callback) {
                 let page = browser.and_then(|b| b.main_frame()).and_then(|f| Url::parse(&CefString::from(&f.url()).to_string()).ok());
                 let sink = tab.downloads.get().cloned().unwrap_or_else(|| tab.sink.borrow().clone());
+                let first = Url::parse(&CefString::from(&item.original_url()).to_string()).ok();
+                let requested = first.as_ref().and_then(|u| take_shell_download(&tab, u));
+                if requested.is_some() && !first.as_ref().is_some_and(|u| super::downloads::shell_begun(self.id, u)) {
+                    sink(Event::DownloadFailed { id: None, message: "Tarn could not check where this download led, so it did not start.".into() });
+                    return 1;
+                }
                 if !crate::page::within_burst(&tab.recent_downloads, crate::page::DOWNLOAD_BURST) {
                     sink(Event::DownloadFailed { id: None, message: "Too many downloads from this page; blocked.".into() });
                     return 1;
@@ -1368,17 +1376,54 @@ wrap_download_handler! {
                 #[cfg(windows)]
                 let page = with_opener(&tab, page);
                 let asker = super::downloads::Asker { sink: tab.sink.borrow().clone(), silenced: tab.silenced.clone(), profile: tab.profile.clone(), page };
-                super::downloads::begin(sink, &self.store, item, &string(suggested_name), callback, asker);
+                super::downloads::begin(sink, &self.store, item, &string(suggested_name), callback, asker, requested);
             }
             1
         }
 
         fn on_download_updated(&self, _browser: Option<&mut Browser>, download_item: Option<&mut DownloadItem>, callback: Option<&mut DownloadItemCallback>) {
             if let Some(item) = download_item {
+                if (item.is_interrupted() == 1 || item.is_canceled() == 1)
+                    && let (Some(tab), Ok(first)) = (tab(self.id), Url::parse(&CefString::from(&item.original_url()).to_string()))
+                {
+                    super::downloads::shell_begun(self.id, &first);
+                    drop(take_shell_download(&tab, &first));
+                }
                 super::downloads::update(&self.store, item, callback);
             }
         }
     }
+}
+
+fn take_shell_download(tab: &Tab, first: &Url) -> Option<crate::downloads::Requested> {
+    let mut pending = tab.shell_downloads.borrow_mut();
+    let at = pending.iter().position(|(u, _)| u == first)?;
+    Some(pending.remove(at).1)
+}
+
+wrap_task! {
+    struct RefuseShellDownload {
+        id: u64,
+        first: Url,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            super::downloads::shell_begun(self.id, &self.first);
+            let Some(tab) = tab(self.id) else { return };
+            if let Some(requested) = take_shell_download(&tab, &self.first) {
+                let sink = tab.downloads.get().cloned().unwrap_or_else(|| tab.sink.borrow().clone());
+                sink(Event::DownloadFailed { id: None, message: "The download was redirected to an address it may not reach, so it was stopped.".into() });
+                drop(requested);
+            }
+        }
+    }
+}
+
+/// From CEF's IO thread: the request filter refused a request of the shell download that started at `first`.
+pub(super) fn refuse_shell_download(id: u64, first: &Url) {
+    let mut task = RefuseShellDownload::new(id, first.clone());
+    post_task(ThreadId::UI, Some(&mut task));
 }
 
 /// Chrome commands that act on the page only and draw no Chrome UI; every other one is refused.
@@ -2190,6 +2235,7 @@ impl WebView {
             auth_attempts: Cell::new(0),
             link_load: Cell::new(false),
             downloads: std::cell::OnceCell::new(),
+            shell_downloads: RefCell::default(),
             #[cfg(windows)]
             lockdown_view: Cell::new(false),
             #[cfg(windows)]
@@ -3222,10 +3268,20 @@ impl WebView {
 
     /// Downloads `url` in this tab's profile, through its download checks into Downloads, as a
     /// link the user saved; `started` gets the download's id once it saves, or why it did not.
-    /// Not in Chromium tabs yet: each redirect of the download would need the checks a page
-    /// load gets, which Chromium's download path does not give it.
-    pub fn download(&self, _url: &Url, _name: Option<&str>, started: impl FnOnce(Result<u64, String>) + 'static) {
-        started(Err("downloads.download is not available in Chromium tabs yet.".into()));
+    /// The request filter checks its request and each redirect (`downloads::shell_request`).
+    pub fn download(&self, url: &Url, name: Option<&str>, started: impl FnOnce(Result<u64, String>) + 'static) {
+        let tab = &self.0.tab;
+        let (Some(host), Some(shield)) = (self.browser_host(), super::filter::shield_for(&tab.profile)) else {
+            return started(Err("The tab is not ready to download.".into()));
+        };
+        let https_only = (shield.site_for)(url).level.policy().https_only;
+        let mut url = url.clone();
+        if nav_policy::upgrades_to_https(&url, https_only) {
+            let _ = url.set_scheme("https");
+        }
+        super::downloads::shell_started(tab.id, &url, https_only);
+        tab.shell_downloads.borrow_mut().push((url.clone(), crate::downloads::Requested::new(name, started)));
+        host.start_download(Some(&CefString::from(url.as_str())));
     }
 
     /// Also drops a load still waiting for the browser or its gates, so it does not start later.
