@@ -1,6 +1,8 @@
 use browser_core::bookmarks;
 use browser_core::space_card::SpaceDraft;
 use browser_core::text::bounded_title;
+use browser_core::theme::ThemeRef;
+use browser_core::theme_library::space_choice;
 use nsh_core::prelude::*;
 use store::{Bookmark, Id, Profile, Schedule};
 use tarn_nsh_shared::icons::SPACE_ICONS;
@@ -16,6 +18,7 @@ use crate::icons;
 use crate::memory;
 use crate::theme::Theme;
 use browser_core::closed::ARCHIVE_FOLDER;
+use std::rc::Rc;
 
 thread_local! {
     /// The Library row that holds each window's keyboard focus.
@@ -173,6 +176,25 @@ fn icon_grid(ui: Ui, d: &SpaceDraft) -> View {
     view().flex_row().flex_wrap().gap_1().children(cells)
 }
 
+fn theme_row(ui: Ui, choices: Rc<Vec<(Option<ThemeRef>, String)>>, chosen: Option<&ThemeRef>) -> View {
+    let name = space_choice(&choices, chosen, 0).map(|(_, name)| name.clone()).unwrap_or_default();
+    let step = |by: isize| {
+        let choices = choices.clone();
+        move || edit_draft(ui, |d| d.theme = space_choice(&choices, d.theme.as_ref(), by).and_then(|(id, _)| id.clone()))
+    };
+    view()
+        .flex_row()
+        .items_center()
+        .gap_1()
+        .child(crate::controls::icon_button(icons::CHEVRON_LEFT, "Previous Theme", step(-1)))
+        .child(label(name).w(px(160.)).text_center().truncate())
+        .child(crate::controls::icon_button(icons::CHEVRON_RIGHT, "Next Theme", step(1)))
+}
+
+fn space_themes(ui: Ui) -> Rc<Vec<(Option<ThemeRef>, String)>> {
+    Rc::new(read(ui, |b| browser_core::theme_library::space_choices(&b.core.disk)).unwrap_or_default())
+}
+
 fn profile_rows(ui: Ui, profiles: &[Profile], chosen: Option<Id>) -> View {
     let choice = |name: String, id: Option<Id>, lead: View| {
         crate::controls::row(name.clone(), move || edit_draft(ui, |d| d.profile = id))
@@ -234,6 +256,7 @@ pub fn new_space_panel(ui: Ui) -> AnyElement {
     }
     let profiles = read(ui, |b| b.core.disk.profiles().unwrap_or_default()).unwrap_or_default();
     let names: Vec<String> = profiles.iter().map(|p| p.name.clone()).collect();
+    let themes = space_themes(ui);
     let new_profile = move || {
         view()
             .flex_col()
@@ -257,6 +280,8 @@ pub fn new_space_panel(ui: Ui) -> AnyElement {
         .child(dynamic(move || draft(ui, |d| swatches(ui, &d.color, true, |d, c| d.color = c))))
         .child(section("Icon"))
         .child(dynamic(move || draft(ui, |d| icon_grid(ui, d))))
+        .child(section("Theme"))
+        .child(dynamic(move || draft(ui, |d| theme_row(ui, themes.clone(), d.theme.as_ref()))))
         .child(footer(ui, "Create Space"))
         .into_element()
 }
@@ -276,13 +301,17 @@ pub fn space_panel(ui: Ui) -> AnyElement {
         .filter(|id| snapshots.iter().any(|s| s.id == *id));
     let mut body = popover()
         .child(heading(ui, title("Edit Space")))
-        .child(note("Rename the space, give it another colour and icon, or schedule it."))
+        .child(note("Rename the space, give it another colour, icon or theme, or schedule it."))
         .child(section("Name"))
         .child(field(ui, "Name", |d| d.name.clone(), |d, v| d.name = v));
     if !private {
         body = body.child(section("Color")).child(dynamic(move || draft(ui, |d| swatches(ui, &d.color, true, |d, c| d.color = c))));
     }
     body = body.child(section("Icon")).child(dynamic(move || draft(ui, |d| icon_grid(ui, d))));
+    if !private {
+        let themes = space_themes(ui);
+        body = body.child(section("Theme")).child(dynamic(move || draft(ui, |d| theme_row(ui, themes.clone(), d.theme.as_ref()))));
+    }
     body = if private {
         body.child(note("A private space has no schedule or snapshots."))
     } else {

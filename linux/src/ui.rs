@@ -274,6 +274,7 @@ fn act_dyn(ui: Ui, f: &mut dyn FnMut(&mut Browser), rebuild: bool) {
         let elsewhere = live_elsewhere(windows, ui.window);
         let b = windows.get_mut(&ui.window)?;
         b.elsewhere = elsewhere;
+        let backing = b.themes.window;
         let (before, on_screen) = (b.model.active, browser_core::split::on_screen(b.shown_split(), b.model.active));
         let tabs = |b: &Browser| (b.model.current_space().map(|s| (s.private, s.space.id)), b.model.tabs.iter().map(|t| t.id).collect::<Vec<_>>());
         let known = tabs(b);
@@ -318,14 +319,18 @@ fn act_dyn(ui: Ui, f: &mut dyn FnMut(&mut Browser), rebuild: bool) {
             b.window_request.take(),
         );
         let pages = std::mem::take(&mut b.assistant_pages);
+        let rebacked = b.themes.window != backing;
         for (_, other) in windows.iter_mut().filter(|(w, _)| **w != ui.window) {
             groups.iter().for_each(|(private, id)| other.model.closed_tabs.forget_group(*private, *id));
         }
-        Some((done, regrouped, pages, panes_move, gone))
+        Some((done, regrouped, pages, panes_move, gone, rebacked))
     });
-    let Some(((icons, commands, released, retired, cancelled, kept, snap, moved, forgotten, mode), regrouped, pages, panes_move, gone)) = done else {
+    let Some(((icons, commands, released, retired, cancelled, kept, snap, moved, forgotten, mode), regrouped, pages, panes_move, gone, rebacked)) = done else {
         return;
     };
+    if rebacked {
+        match_backing(ui);
+    }
     if let Some(mode) = mode
         && let Some(here) = WINDOW_REFS.with_borrow(|refs| refs.get(&ui.window).cloned())
     {
@@ -2968,8 +2973,15 @@ pub fn refresh_panels() {
 }
 
 pub fn themes_changed() {
-    for ui in WINDOWS.with_borrow(Vec::clone) {
-        act(ui, Browser::apply_theme);
+    let mut windows = WINDOWS.with_borrow(Vec::clone);
+    // The window in front applies its space's theme last, so its tokens are the ones shown.
+    windows.sort_by_key(|ui| FOCUSED.with(Cell::get) == ui.window);
+    for ui in windows {
+        act(ui, |b| {
+            // A removed theme's spaces are back on Default, and a later theme may take its id.
+            b.model.reload_spaces(&b.core);
+            b.apply_theme();
+        });
         match_backing(ui);
     }
     if let Some(ui) = WINDOWS.with_borrow(|w| w.first().copied()) {
@@ -3319,6 +3331,7 @@ fn browser_window(ui: Ui) -> AnyElement {
             act(ui, |b| {
                 b.sync_shared();
                 b.settle_downloads();
+                b.follow_space_theme();
             });
         }
     });
@@ -3378,8 +3391,17 @@ fn browser_window(ui: Ui) -> AnyElement {
     effect(move || {
         let light = !dark();
         untracked(|| {
+            let changed = read(ui, |b| b.themes.light != light) == Some(true);
             act(ui, |b| b.follow_appearance(light));
             match_backing(ui);
+            // Each window follows the change; the one in front applies its space's theme last.
+            let front = FOCUSED.with(Cell::get);
+            if changed
+                && front != ui.window
+                && let Some(front) = WINDOWS.with_borrow(|w| w.iter().find(|o| o.window == front).copied())
+            {
+                act(front, Browser::apply_theme);
+            }
         });
     });
     effect(move || {

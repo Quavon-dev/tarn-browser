@@ -348,6 +348,7 @@ impl Browser {
         if burning && !self.model.burner_shown() {
             self.burn();
         }
+        self.follow_space_theme();
         self.open_profile();
         let picked = self.model.pick(|k| self.elsewhere.contains(&k));
         match picked {

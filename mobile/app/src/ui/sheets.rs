@@ -1,6 +1,8 @@
 use browser_core::shield_card::{Card, H, Label, W, back, day_totals, face, front, front_svg, thousands};
 use browser_core::space_card::SpaceDraft;
 use browser_core::tabs::TabKey;
+use browser_core::theme::ThemeRef;
+use browser_core::theme_library::space_choice;
 use engine::reader::Block;
 use nsh_base::button;
 use nsh_core::prelude::*;
@@ -541,7 +543,7 @@ pub fn space_card_parts(ui: Ui, editing: Option<usize>) -> (View, View) {
         .child(caption(if new {
             "A space keeps its own tabs, pinned tabs and folders; spaces of one profile share its logins, cookies and history."
         } else {
-            "Rename the space, give it another colour and icon, or schedule it."
+            "Rename the space, give it another colour, icon or theme, or schedule it."
         }))
         .child(new.then(|| view().gap_2().child(section("Profile")).child(framed(view().children(profile_rows)))))
         .child(dynamic(move || {
@@ -569,6 +571,7 @@ pub fn space_card_parts(ui: Ui, editing: Option<usize>) -> (View, View) {
         }))
         .child(section("Icon"))
         .child(view().flex_row().flex_wrap().gap_1().children(icons_grid))
+        .child((!private).then(|| theme(draft, ui.read_data(|s| browser_core::theme_library::space_choices(&s.core.disk)))))
         .child((!new && !private).then(|| schedule(draft)));
     let manage = editing.filter(|_| !private).map(|ix| {
         let (hidden, hideable, deletable, key) = ui.read(|s| {
@@ -609,6 +612,30 @@ pub fn space_card_parts(ui: Ui, editing: Option<usize>) -> (View, View) {
         .child(pill("Cancel", back))
         .child(accent_pill(if new { "Create Space" } else { "Save" }, confirm).disabled(move || !ready()).disabled_style(|s| s.opacity(0.35)));
     (body, footer)
+}
+
+fn theme(draft: Signal<SpaceDraft>, choices: Vec<(Option<ThemeRef>, String)>) -> View {
+    let choices = std::rc::Rc::new(choices);
+    let step = |by: isize| {
+        let choices = choices.clone();
+        move || {
+            let next = space_choice(&choices, draft.get_untracked().theme.as_ref(), by).and_then(|(id, _)| id.clone());
+            draft.update(|d| d.theme = next);
+        }
+    };
+    let name = {
+        let choices = choices.clone();
+        move || space_choice(&choices, draft.get().theme.as_ref(), 0).map(|(_, name)| name.clone()).unwrap_or_default()
+    };
+    view().gap_2().child(section("Theme")).child(
+        view()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .child(pill("‹", step(-1)).accessibility_label("Previous Theme"))
+            .child(label(name).flex_1().text_center())
+            .child(pill("›", step(1)).accessibility_label("Next Theme")),
+    )
 }
 
 fn schedule(draft: Signal<SpaceDraft>) -> View {

@@ -700,6 +700,7 @@ impl Browser {
                 b.layout_changed();
                 b.menu.reset();
                 b.sync_shared(window, cx);
+                b.follow_space_theme(window, cx);
             } else if b.inline_editing() && !b.command.read(cx).menu_open() {
                 b.close_command(window, cx);
             }

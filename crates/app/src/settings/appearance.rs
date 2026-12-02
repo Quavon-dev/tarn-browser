@@ -475,7 +475,14 @@ impl SettingsWindow {
             self.appearance.colors = None;
         }
         self.appearance.focused = None;
-        let removed = library::remove(&crate::shared::core(cx).disk, id);
+        let core = crate::shared::core(cx);
+        let removed = library::remove(&core.disk, id);
+        if removed.is_ok() {
+            // Spaces that showed it are back on Default; a later theme may take its id.
+            crate::shared::each(cx, |b, _, _| b.reload_spaces());
+            let mut themes = core.themes.borrow_mut();
+            themes.space = themes.space.take().filter(|t| *t != browser_core::theme::ThemeRef::Stored(id));
+        }
         std::fs::remove_file(themes_dir().join(format!("{id}.css"))).ok();
         self.report(removed, "Removed.", cx);
     }

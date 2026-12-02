@@ -598,6 +598,25 @@ fn the_space_card_creates_edits_and_adds_a_profile() {
 }
 
 #[test]
+fn a_space_shows_its_theme_until_it_is_left_or_deleted() {
+    let (_dir, mut b) = browser();
+    let home = b.model.space_ix;
+    let shown = || super::themes::SHOWN.with_borrow(Clone::clone);
+    let mut draft = b.new_space_draft();
+    draft.name = "Work".into();
+    draft.theme = Some(browser_core::theme::ThemeRef::BuiltIn("ember"));
+    assert!(b.save_space(&draft));
+    assert_eq!(shown(), draft.theme, "the new space shows its theme");
+    let work = b.model.current_space().map(|s| (s.private, s.space.id)).unwrap();
+    b.switch_space_by_user(home);
+    assert_eq!(shown(), None, "back on Default");
+    b.switch_space_by_user(b.model.spaces.iter().position(|s| (s.private, s.space.id) == work).unwrap());
+    assert_eq!(shown(), draft.theme);
+    b.delete_space_or_profile(work, None);
+    assert_eq!(shown(), None, "deleting the space in use leaves its theme too");
+}
+
+#[test]
 fn spaces_and_folders_are_renamed_and_folders_nest() {
     let (_dir, mut b) = browser();
     let mut draft = SpaceDraft::edit(b.model.current_space().unwrap());

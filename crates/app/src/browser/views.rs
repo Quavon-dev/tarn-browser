@@ -689,7 +689,17 @@ impl Browser {
         if burning && !self.model.burner_shown() {
             self.burn(cx);
         }
+        self.follow_space_theme(window, cx);
         cx.notify();
+    }
+
+    /// Shows the theme of this window's space, unless another browser window is in front: the
+    /// theme's tokens are shared by every window.
+    pub(crate) fn follow_space_theme(&self, window: &Window, cx: &mut App) {
+        let front = cx.active_window().and_then(|w| w.downcast::<Browser>());
+        if front.is_none_or(|w| w.window_id() == window.window_handle().window_id()) {
+            crate::themes::follow_space(browser_core::theme_library::space_pick(self.model.current_space()), cx);
+        }
     }
 
     pub fn open_private_space(&mut self, window: &mut Window, cx: &mut Context<Self>) {
