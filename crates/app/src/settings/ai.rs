@@ -395,7 +395,7 @@ impl SettingsWindow {
         let providers = wide_row(
             true,
             text_block("Where questions go", "Only after you press Send."),
-            segmented().children(Provider::offered().filter(|p| !p.is_cli() || ai::Cli::available()).enumerate().map(|(ix, choice)| {
+            segmented().children(Provider::offered().filter(|p| !p.is_cli() || ai::Cli::available() || *p == provider).enumerate().map(|(ix, choice)| {
                 tab_stop(segment(("ai-provider", ix), choice.name(), provider == choice)).on_click(cx.listener(move |this, _, _, cx| {
                     this.with_browser(cx, |b, _, _| {
                         ai_settings::set_provider(&b.core.disk, choice);
@@ -405,8 +405,7 @@ impl SettingsWindow {
             })),
         );
         page = page.child(section("Provider"));
-        let shown = if provider.is_cli() && !ai::Cli::available() { Provider::ClaudeApi } else { provider };
-        page = match shown {
+        page = match provider {
             Provider::ClaudeApi => {
                 let connected = self.ai.connected.unwrap_or(false);
                 let account = if connected {
@@ -452,8 +451,9 @@ impl SettingsWindow {
                     None if cfg!(windows) => "No CLI chosen yet: enter the full path of its .exe, as `where claude` or `where codex` prints it. ".to_owned(),
                     None => "No CLI chosen yet: enter its full path, as `which claude` or `which codex` prints it. ".to_owned(),
                 };
-                page.children(all_access.then(|| warning(ai_settings::cli_about(cli, true))))
-                    .child(cli_group.child(access))
+                page.children((!ai::Cli::available()).then(|| warning(ai::cli::NO_HELPER)))
+                    .children(all_access.then(|| warning(ai_settings::cli_about(cli, true))))
+                    .child(cli_group.children(s.cli_path.is_some().then_some(access)))
                     .child(note(format!("{using}{}", ai_settings::cli_about(cli, false))))
             }
             Provider::Ollama => {

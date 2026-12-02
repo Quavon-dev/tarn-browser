@@ -233,22 +233,8 @@ fn run_cli(cli: &Path, args: &[&str], stdin: &[u8], timeout: Duration, in_home: 
     let home = platform::home()?;
     let mut command = Command::new(cli);
     platform::isolate(&mut command, &home);
-    let mut child = command
-        .args(args)
-        .current_dir(if in_home { Path::new(&home) } else { cwd.path() })
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("starting cli: {e}"))?;
-    let group = match platform::Group::new(&mut child) {
-        Ok(group) => group,
-        Err(e) => {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(e);
-        }
-    };
+    command.args(args).current_dir(if in_home { Path::new(&home) } else { cwd.path() }).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let (mut child, group) = platform::spawn(&mut command)?;
 
     let mut child_in = child.stdin.take().ok_or("no stdin")?;
     let input = stdin.to_vec();

@@ -20,6 +20,16 @@ pub trait Provider {
     fn stream(&self, req: &Request, cancel: &AtomicBool, on_text: &mut dyn FnMut(&str)) -> Result<(), AiError>;
 }
 
+/// A provider that cannot answer, such as a CLI without a path; it says why when asked, so a
+/// command the on-device model takes still runs.
+pub struct Unavailable(pub String);
+
+impl Provider for Unavailable {
+    fn stream(&self, _: &Request, _: &AtomicBool, _: &mut dyn FnMut(&str)) -> Result<(), AiError> {
+        Err(AiError::Unavailable(self.0.clone()))
+    }
+}
+
 impl Request {
     pub fn user_message(&self) -> String {
         match &self.page {

@@ -903,12 +903,14 @@ pub mod settings {
     /// A new path turns all access off: the user answered for the program they had chosen.
     pub fn set_cli_path(store: &Store, cli: Provider, path: &str) -> bool {
         let path = path.trim();
+        let Some(key) = cli_path_key(cli).filter(|_| valid_cli_path(path)) else {
+            return false;
+        };
         let other = cli_path(store, cli).as_deref() != Some(path);
-        let saved = cli_path_key(cli).is_some_and(|key| valid_cli_path(path) && store.set_setting(key, path).is_ok());
-        if saved && other && all_access(store, cli) {
-            set_all_access(store, None);
+        if other && all_access(store, cli) && !set_all_access(store, None) {
+            return false;
         }
-        saved
+        store.set_setting(key, path).is_ok()
     }
 
     /// What Tarn does with the chosen CLI and where its questions go.

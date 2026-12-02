@@ -4,21 +4,23 @@ use std::ffi::c_void;
 use std::io;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::AsRawHandle;
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Child;
+use std::process::{Child, Command};
 use std::ptr::{NonNull, null, null_mut};
 
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, LocalFree};
+use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE, LocalFree};
 use windows_sys::Win32::Security::Authorization::{ConvertSidToStringSidW, GetNamedSecurityInfoW, SE_FILE_OBJECT};
 use windows_sys::Win32::Security::{
     ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, DACL_SECURITY_INFORMATION, GetAce, GetTokenInformation, INHERIT_ONLY_ACE, OWNER_SECURITY_INFORMATION, PSID,
     TOKEN_QUERY, TOKEN_USER, TokenUser,
 };
+use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next};
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
     SetInformationJobObject, TerminateJobObject,
 };
-use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+use windows_sys::Win32::System::Threading::{CREATE_SUSPENDED, GetCurrentProcess, OpenProcessToken, OpenThread, ResumeThread, THREAD_SUSPEND_RESUME};
 
 /// A job whose processes, and every process they start, end when it is killed or dropped.
 pub struct Job(HANDLE);
@@ -43,7 +45,7 @@ impl Job {
     }
 
     /// Processes `child` starts from now on join the job too, and none may leave it.
-    pub fn assign(&self, child: &Child) -> io::Result<()> {
+    fn assign(&self, child: &Child) -> io::Result<()> {
         // SAFETY: the job's handle is open until drop and `child` keeps its process handle open.
         if unsafe { AssignProcessToJobObject(self.0, child.as_raw_handle()) } == 0 {
             return Err(io::Error::last_os_error());
@@ -55,6 +57,55 @@ impl Job {
         // SAFETY: the job's handle is open until drop.
         unsafe { TerminateJobObject(self.0, 1) };
     }
+}
+
+/// Starts `command` suspended (with `flags`), puts it in a new job and only then lets it run, so
+/// every process it starts is in the job too.
+pub fn spawn_in_job(command: &mut Command, flags: u32) -> io::Result<(Child, Job)> {
+    let job = Job::new()?;
+    let mut child = command.creation_flags(flags | CREATE_SUSPENDED).spawn()?;
+    if let Err(e) = job.assign(&child).and_then(|()| resume(&child)) {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(e);
+    }
+    Ok((child, job))
+}
+
+/// Resumes the one thread a process created suspended has.
+fn resume(child: &Child) -> io::Result<()> {
+    // SAFETY: a thread snapshot of the system; the handle is closed below.
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
+    if snapshot == INVALID_HANDLE_VALUE {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: all-zero is a valid THREADENTRY32 (integers only); its size is set before use.
+    let mut entry: THREADENTRY32 = unsafe { std::mem::zeroed() };
+    entry.dwSize = size_of::<THREADENTRY32>() as u32;
+    let mut result = Err(io::Error::other("the started process has no thread"));
+    // SAFETY: `snapshot` is open and `entry` has its size set.
+    let mut more = unsafe { Thread32First(snapshot, &raw mut entry) } != 0;
+    while more {
+        if entry.th32OwnerProcessID == child.id() {
+            // SAFETY: opens the thread just listed; a null handle is checked before use.
+            let thread = unsafe { OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID) };
+            result = if thread.is_null() {
+                Err(io::Error::last_os_error())
+            } else {
+                // SAFETY: `thread` was opened above with the right to resume it and is closed once.
+                let resumed = unsafe { ResumeThread(thread) };
+                // SAFETY: as above.
+                unsafe { CloseHandle(thread) };
+                if resumed == u32::MAX { Err(io::Error::last_os_error()) } else { Ok(()) }
+            };
+            break;
+        }
+        // SAFETY: as for Thread32First.
+        more = unsafe { Thread32Next(snapshot, &raw mut entry) } != 0;
+    }
+    // SAFETY: the snapshot was opened above and is closed once.
+    unsafe { CloseHandle(snapshot) };
+    result
 }
 
 impl Drop for Job {
@@ -208,7 +259,6 @@ fn current_user() -> io::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::process::Command;
 
     #[test]
     fn a_file_only_the_user_can_change_passes_and_one_others_can_change_does_not() {
@@ -224,11 +274,17 @@ mod tests {
 
     #[test]
     fn a_job_ends_the_processes_it_holds() {
-        let job = Job::new().unwrap();
-        let mut child = Command::new("ping").args(["-n", "30", "127.0.0.1"]).spawn().unwrap();
-        job.assign(&child).unwrap();
+        use std::io::BufRead;
+        // The child runs (it was resumed) and starts a grandchild, which the job holds too.
+        let mut command = Command::new("cmd");
+        command.args(["/c", "echo started&& ping -n 30 127.0.0.1 >nul"]).stdout(std::process::Stdio::piped());
+        let (mut child, job) = spawn_in_job(&mut command, 0).unwrap();
+        let mut line = String::new();
+        std::io::BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
+        assert_eq!(line.trim(), "started");
+        let started = std::time::Instant::now();
         job.kill();
-        let status = child.wait().unwrap();
-        assert!(!status.success());
+        assert!(!child.wait().unwrap().success());
+        assert!(started.elapsed() < std::time::Duration::from_secs(10), "the grandchild ping did not hold the job open");
     }
 }

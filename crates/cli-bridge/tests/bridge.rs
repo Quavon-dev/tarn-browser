@@ -213,7 +213,7 @@ fn spawn_open(f: &Fixture) -> (std::process::Child, std::process::ChildStdin) {
 
 #[test]
 fn closing_the_input_stops_a_cli_that_keeps_writing() {
-    let f = Fixture::new(FULL_HELP, "while :; do echo x; sleep 0.01; done");
+    let f = Fixture::new(FULL_HELP, "echo $$ > \"$L/pid\"\nwhile :; do echo x; sleep 0.01; done");
     let (mut child, stdin) = spawn_open(&f);
     let mut first = [0u8; 2];
     std::io::Read::read_exact(child.stdout.as_mut().unwrap(), &mut first).unwrap();
@@ -222,6 +222,18 @@ fn closing_the_input_stops_a_cli_that_keeps_writing() {
     let out = child.wait_with_output().unwrap();
     assert!(stderr(&out).contains("cancelled"), "{}", stderr(&out));
     assert!(start.elapsed() < Duration::from_secs(2));
+    assert_gone(&f);
+}
+
+/// The CLI the fixture started (its PID in `pid`) no longer runs.
+fn assert_gone(f: &Fixture) {
+    let pid = f.log("pid").unwrap().trim().to_owned();
+    let alive = || Command::new("/bin/kill").args(["-0", &pid]).stderr(Stdio::null()).status().unwrap().success();
+    let by = Instant::now() + Duration::from_secs(1);
+    while alive() && Instant::now() < by {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!alive(), "the CLI ({pid}) outlived the bridge");
 }
 
 #[test]
@@ -241,7 +253,7 @@ fn closing_the_input_during_the_probe_runs_nothing() {
 
 #[test]
 fn closing_the_input_stops_the_cli() {
-    let f = Fixture::new(FULL_HELP, "echo started\nexec sleep 30");
+    let f = Fixture::new(FULL_HELP, "echo $$ > \"$L/pid\"\necho started\nexec sleep 30");
     let mut child = Command::new(env!("CARGO_BIN_EXE_tarn-cli-bridge")).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     let mut stdin = child.stdin.take().unwrap();
     writeln!(stdin, "{}", serde_json::json!({ "cli_path": f.cli(), "prompt": "hi" })).unwrap();
@@ -254,6 +266,7 @@ fn closing_the_input_stops_the_cli() {
     assert!(!out.status.success());
     assert!(stderr(&out).contains("cancelled"), "{}", stderr(&out));
     assert!(start.elapsed() < Duration::from_secs(5));
+    assert_gone(&f);
 }
 
 const CODEX_HELP: &str = r#"Run Codex non-interactively

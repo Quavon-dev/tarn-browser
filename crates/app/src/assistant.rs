@@ -74,7 +74,8 @@ pub(crate) struct Assistant {
     input: Entity<TextInput>,
     run: Option<Run>,
     /// A send found no connected provider; the column offers Settings › AI.
-    connect: bool,
+    /// What to set up in Settings › AI before a question can be sent.
+    connect: Option<&'static str>,
     /// The tab picker is open.
     picking: bool,
     /// Clean Up's grouping request, stopped once this window closes.
@@ -170,7 +171,7 @@ impl Assistant {
             session: None,
             input,
             run: None,
-            connect: false,
+            connect: None,
             picking: false,
             grouping: None,
             parsed: RefCell::default(),
@@ -255,7 +256,7 @@ impl Browser {
 
     fn end_run(&mut self) {
         self.assistant.run = None;
-        self.assistant.connect = false;
+        self.assistant.connect = None;
     }
 
     /// A chat for the current profile; switching to another profile, a private space or a burner
@@ -495,7 +496,7 @@ impl Browser {
         }
         let Some((origin, on)) = self.page_origin() else { return };
         let answer = provider(&self.core.disk, true);
-        self.assistant.connect = false;
+        self.assistant.connect = None;
         let Some(session) = self.assistant.session.as_mut() else { return };
         let (shell, profile) = (&self.core, session.profile());
         let level_of = |url: &Url| shell.level(false, profile, Some(url)).unwrap_or(ShieldLevel::Lockdown);
@@ -512,7 +513,7 @@ impl Browser {
         self.sync_session();
         let Some((origin, on)) = self.page_origin() else { return };
         let answer = provider(&self.core.disk, true);
-        self.assistant.connect = false;
+        self.assistant.connect = None;
         let Some(session) = self.assistant.session.as_mut() else { return };
         let (shell, profile) = (&self.core, session.profile());
         let level_of = |url: &Url| shell.level(false, profile, Some(url)).unwrap_or(ShieldLevel::Lockdown);
@@ -638,7 +639,7 @@ impl Browser {
         if let Some(ix) = model {
             ai_settings::set_claude_model(&self.core.disk, ix);
         }
-        self.assistant.connect = false;
+        self.assistant.connect = None;
         crate::shared::others(cx, |_, _, cx| cx.notify());
         cx.notify();
     }
@@ -728,7 +729,7 @@ impl Browser {
         match end {
             Some(Ok(())) => effects.extend(session.apply(Event::Done { id })),
             Some(Err(message)) => {
-                self.assistant.connect = [core::NOT_CONNECTED, ai_settings::NO_CLI, ai::cli::NO_HELPER].contains(&message.as_str());
+                self.assistant.connect = setup_notice(&message);
                 effects.extend(session.apply(Event::Failed { id, message }));
             }
             None => {}
@@ -863,6 +864,15 @@ impl Browser {
     }
 }
 
+fn setup_notice(message: &str) -> Option<&'static str> {
+    match message {
+        m if m == core::NOT_CONNECTED => Some("Connect the Claude API, or choose Ollama on this computer, in Settings › AI to send."),
+        m if m == ai_settings::NO_CLI => Some("Enter the full path of your CLI in Settings › AI to send."),
+        m if m == ai::cli::NO_HELPER => Some("This build of Tarn cannot run a CLI. Choose the Claude API or Ollama in Settings › AI to send."),
+        _ => None,
+    }
+}
+
 /// The provider chosen in Settings › AI. The Claude API's token is read from the platform's secret
 /// store only, on the answer's thread at the moment of a send; without one the answer fails with
 /// `NOT_CONNECTED` before anything is sent. Ollama answers only through
@@ -885,9 +895,11 @@ pub(crate) fn provider(store: &store::Store, asked: bool) -> Answer {
             let (path, model, all_access) = ai_settings::cli_run(store, cli, asked);
             let kind = if cli == Choice::CodexCli { ai::CliKind::Codex } else { ai::CliKind::Claude };
             Box::new(move |req, on_device, cancel, named, on_text| {
-                let path = path.ok_or_else(|| ai::AiError::Unavailable(ai_settings::NO_CLI.into()))?;
-                let cli_model = ai::Cli::new(kind, path.into(), model, all_access);
-                ai::local::answer(Model::Cloud(&cli_model, cli.name()), on_device_model(), on_device, req, cancel, named, on_text)
+                let runner: Box<dyn ai::Provider> = match path {
+                    Some(path) => Box::new(ai::Cli::new(kind, path.into(), model, all_access)),
+                    None => Box::new(ai::provider::Unavailable(ai_settings::NO_CLI.into())),
+                };
+                ai::local::answer(Model::Cloud(runner.as_ref(), cli.name()), on_device_model(), on_device, req, cancel, named, on_text)
             })
         }
         Choice::Ollama => {
@@ -1093,10 +1105,11 @@ fn open_settings_button(id: &'static str, cx: &mut Context<Browser>) -> gpui::St
 
 /// Where questions go, written to the same settings as Settings › AI.
 fn model_picker(provider: Choice, model: usize, cx: &mut Context<Browser>) -> AnyElement {
-    let providers = segmented().children(Choice::offered().filter(|c| !c.is_cli() || ai::Cli::available()).enumerate().map(|(ix, choice)| {
-        tab_stop(segment(("assistant-provider", ix), choice.name(), choice == provider))
-            .on_click(cx.listener(move |b, _, _, cx| b.choose_model(choice, None, cx)))
-    }));
+    let providers =
+        segmented().children(Choice::offered().filter(|c| !c.is_cli() || ai::Cli::available() || *c == provider).enumerate().map(|(ix, choice)| {
+            tab_stop(segment(("assistant-provider", ix), choice.name(), choice == provider))
+                .on_click(cx.listener(move |b, _, _, cx| b.choose_model(choice, None, cx)))
+        }));
     let models = matches!(provider, Choice::ClaudeApi | Choice::ClaudeCli).then(|| {
         segmented().children(CLAUDE_MODELS.iter().enumerate().map(|(ix, (_, name))| {
             tab_stop(segment(("assistant-claude-model", ix), *name, ix == model))
@@ -1335,7 +1348,7 @@ fn chat(view: &ChatView, b: &Browser, window: &mut Window, cx: &mut Context<Brow
         format!("Send carries your question and {}: {} in all.", parts.join(", "), crate::downloads::bytes(view.will_send_bytes as u64))
     };
     let focused = b.assistant.input.focus_handle(cx).is_focused(window);
-    let ready = view.can_cancel || (view.can_send && !b.assistant.connect && !typed.trim().is_empty());
+    let ready = view.can_cancel || (view.can_send && b.assistant.connect.is_none() && !typed.trim().is_empty());
     let round = |id: &'static str, glyph: Icon, size: f32| {
         let fill = if ready { Theme::accent() } else { Theme::control() };
         let button = div()
@@ -1432,10 +1445,7 @@ fn chat(view: &ChatView, b: &Browser, window: &mut Window, cx: &mut Context<Brow
                 .flex_col()
                 .gap_2()
                 .children(view.notice.clone().map(|n| note(n).pt_0().text_color(Theme::warning())))
-                .when(b.assistant.connect, |d| {
-                    d.child(note("Connect the Claude API, or choose Ollama on this computer, in Settings › AI to send.").pt_0())
-                        .child(open_settings_button("assistant-connect", cx))
-                })
+                .when_some(b.assistant.connect, |d, notice| d.child(note(notice).pt_0()).child(open_settings_button("assistant-connect", cx)))
                 .children(picker)
                 .children(picker_card)
                 .when(!chips.is_empty(), |d| d.child(div().flex().flex_wrap().gap_1().children(chips)))

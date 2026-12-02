@@ -125,10 +125,12 @@ fn answer(
             ai::local::answer(Model::Cloud(&api, Provider::ClaudeApi.name()), platform.on_device, on_device, req, cancel, named, on_text)
         }
         Backend::Cli(cli, path, model, all_access) => {
-            let path = path.clone().ok_or_else(|| AiError::Unavailable(settings::NO_CLI.into()))?;
             let kind = if *cli == Provider::CodexCli { CliKind::Codex } else { CliKind::Claude };
-            let runner = Cli::new(kind, path.into(), model.clone(), *all_access);
-            ai::local::answer(Model::Cloud(&runner, cli.name()), platform.on_device, on_device, req, cancel, named, on_text)
+            let runner: Box<dyn ai::Provider> = match path {
+                Some(path) => Box::new(Cli::new(kind, path.into(), model.clone(), *all_access)),
+                None => Box::new(ai::provider::Unavailable(settings::NO_CLI.into())),
+            };
+            ai::local::answer(Model::Cloud(runner.as_ref(), cli.name()), platform.on_device, on_device, req, cancel, named, on_text)
         }
         Backend::Ollama(model) => {
             let name = format!("{} ({model})", Provider::Ollama.name());
@@ -492,7 +494,7 @@ fn providers<H: Host>(host: H, changed: impl Fn() + Copy + 'static) -> View {
     segmented(
         Provider::offered()
             .filter(|p| *p != Provider::Ollama || gap.is_none())
-            .filter(|p| !p.is_cli() || Cli::available())
+            .filter(|p| !p.is_cli() || Cli::available() || *p == chosen)
             .map(|p| {
                 let pick = move || {
                     host.with_store(|s| settings::set_provider(s, p));
@@ -826,12 +828,14 @@ pub fn settings_pane<H: Host>(host: H, chat: Chat) -> AnyElement {
                 }
             };
             let all_access = host.with_store(|s| settings::all_access(s, kind));
-            let using = match host.with_store(|s| settings::cli_path(s, kind)) {
+            let saved = host.with_store(|s| settings::cli_path(s, kind));
+            let using = match saved.clone() {
                 Some(path) => format!("Using {path}. {}", settings::cli_about(kind, false)),
                 None => settings::cli_about(kind, false).to_owned(),
             };
             view()
                 .gap_2()
+                .when(!Cli::available(), |v| v.child(hint(ai::cli::NO_HELPER).text_color(Theme::accent_text)))
                 .when(all_access, |v| v.child(hint(settings::cli_about(kind, true)).text_color(Theme::accent_text)))
                 .child(
                     group()
@@ -841,10 +845,12 @@ pub fn settings_pane<H: Host>(host: H, chat: Chat) -> AnyElement {
                         .child(view().flex_row().justify_end().child(pill("Save Path", save)))
                         .child(hint(using)),
                 )
-                .child(group().child(described(
-                    switch_row(settings::ALL_ACCESS_TITLE, move || all_access, move || toggle_all_access(host, kind, bump)),
-                    settings::ALL_ACCESS_DETAIL,
-                )))
+                .when(saved.is_some(), |v| {
+                    v.child(group().child(described(
+                        switch_row(settings::ALL_ACCESS_TITLE, move || all_access, move || toggle_all_access(host, kind, bump)),
+                        settings::ALL_ACCESS_DETAIL,
+                    )))
+                })
                 .when(kind == Provider::ClaudeCli, |v| v.child(section_with("Model", "")).child(claude_models(host, bump)))
         };
         Some(
@@ -853,11 +859,14 @@ pub fn settings_pane<H: Host>(host: H, chat: Chat) -> AnyElement {
                 .child(group().child(described(switch_row("Use the assistant in this profile", move || on, toggle), ABOUT)))
                 .when(on, |v| {
                     v.child(section_with("Provider", "Who answers your questions."))
-                        .child(providers(host, bump))
+                        .child(providers(host, move || {
+                            cli.set(String::new());
+                            bump();
+                        }))
                         .when_some(platform.ollama_gap, |v, why| v.child(hint(format!("{}: unavailable. {why}", Provider::Ollama.name()))))
                         .child(match chosen {
                             Provider::Ollama if platform.ollama_gap.is_none() => ollama().into_element(),
-                            cli @ (Provider::ClaudeCli | Provider::CodexCli) if Cli::available() => local_cli(cli).into_element(),
+                            cli @ (Provider::ClaudeCli | Provider::CodexCli) => local_cli(cli).into_element(),
                             _ => claude().into_element(),
                         })
                         .child(dynamic(move || error.get().map(|e| hint(e).text_color(Theme::accent_text))))

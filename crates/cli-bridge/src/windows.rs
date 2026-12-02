@@ -1,5 +1,4 @@
 use std::ffi::{OsStr, OsString};
-use std::os::windows::process::CommandExt;
 use std::path::{Component, Path, PathBuf, Prefix};
 use std::process::{Child, Command};
 
@@ -61,7 +60,6 @@ pub(crate) fn isolate(command: &mut Command, home: &OsStr) {
     let bash = std::env::var_os("CLAUDE_CODE_GIT_BASH_PATH").and_then(|p| safe(Path::new(&p)));
     let path = std::env::join_paths([system.join("System32"), system].into_iter().chain(git)).unwrap_or_default();
     command
-        .creation_flags(CREATE_NO_WINDOW)
         .env_clear()
         .env("USERPROFILE", home)
         .envs(keep.into_iter().filter_map(|k| std::env::var_os(k).map(|v| (k, v))))
@@ -80,17 +78,13 @@ fn safe(program: &Path) -> Option<PathBuf> {
 /// The CLI's job: the CLI and every process it starts, ended together.
 pub(crate) struct Group(Job);
 
-impl Group {
-    pub(crate) fn new(child: &mut Child) -> Result<Group, String> {
-        let job = Job::new().map_err(|e| format!("job: {e}"))?;
-        match job.assign(child) {
-            Ok(()) => Ok(Group(job)),
-            // A CLI that already exited (a fast `--version`) cannot join; nothing of it is left to hold.
-            Err(_) if matches!(child.try_wait(), Ok(Some(_))) => Ok(Group(job)),
-            Err(e) => Err(format!("job: {e}")),
-        }
-    }
+/// Starts the CLI inside its job before it runs, so nothing it starts is outside it.
+pub(crate) fn spawn(command: &mut Command) -> Result<(Child, Group), String> {
+    let (child, job) = platform::process::spawn_in_job(command, CREATE_NO_WINDOW).map_err(|e| format!("starting cli: {e}"))?;
+    Ok((child, Group(job)))
+}
 
+impl Group {
     pub(crate) fn kill(&self, child: &mut Child) {
         self.0.kill();
         let _ = child.kill();

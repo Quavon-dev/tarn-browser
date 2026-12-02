@@ -53,11 +53,12 @@ pub(crate) fn isolate(command: &mut Command, home: &OsStr) {
 /// The CLI's process group: the CLI and everything it started, ended together.
 pub(crate) struct Group;
 
-impl Group {
-    pub(crate) fn new(_: &mut Child) -> Result<Group, String> {
-        Ok(Group)
-    }
+pub(crate) fn spawn(command: &mut Command) -> Result<(Child, Group), String> {
+    let child = command.spawn().map_err(|e| format!("starting cli: {e}"))?;
+    Ok((child, Group))
+}
 
+impl Group {
     pub(crate) fn kill(&self, child: &mut Child) {
         let _ = Command::new("/bin/kill").args(["-KILL", "--", &format!("-{}", child.id())]).stderr(Stdio::null()).status();
         let _ = child.kill();
