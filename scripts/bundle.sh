@@ -32,7 +32,7 @@ if [[ "$profile" == release ]]; then
   [[ -z "${CARGO_ENCODED_RUSTFLAGS+set}" ]] || { echo "unset CARGO_ENCODED_RUSTFLAGS: even empty, it would replace the path remapping in RUSTFLAGS" >&2; exit 1; }
   paths=("$root" "${CARGO_HOME:-$HOME/.cargo}" "$(rustc --print sysroot)" "$CEF_PATH")
   for path in "${paths[@]}"; do
-    [[ "$path" != *[[:space:],]* ]] || { echo "a release build needs paths without spaces or commas: $path" >&2; exit 1; }
+    [[ "$path" != *[[:space:],]* ]] || { echo "a release build needs paths without whitespace or commas: $path" >&2; exit 1; }
   done
   RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }--remap-path-prefix=${paths[0]}=/tarn --remap-path-prefix=${paths[1]}=/cargo"
   RUSTFLAGS+=" --remap-path-prefix=${paths[2]}=/rustc --remap-path-prefix=${paths[3]}=/cef -Clink-arg=-Wl,-oso_prefix,${paths[0]}/"
