@@ -79,6 +79,9 @@ jobs:
       # macOS 26 draws the current window controls and materials only for apps linked against its
       # SDK; macos-15 defaults to Xcode 16.
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      # The shipped binaries stay stripped; their line tables go to the dSYMs kept below.
+      CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
+      CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO: packed
     steps:
       - if: inputs.commit == '' && !startsWith(github.ref, 'refs/tags/v')
         run: |
@@ -117,6 +120,13 @@ jobs:
           name: bundle
           path: dist/
           if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dsym
+          path: |
+            target/release/tarn.dSYM
+            target/release/tarn-chromium-helper.dSYM
+          if-no-files-found: warn
 
   # ClusterFuzzLite's actions always fuzz the triggering commit, not inputs.commit.
   fuzz:

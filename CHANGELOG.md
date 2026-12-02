@@ -71,6 +71,8 @@ All notable changes to Tarn are documented in this file. The format is based on
   bar or a prompt, so Esc closes it and Return finds the next match; on a new page in the same tab
   it searches again. On macOS, Windows and Linux, switching tabs with the find bar open searches the
   new tab for the same text and clears the marks on the one you left.
+- On macOS with Chromium, pressing a modifier key while holding ⌘ or ⌃ in a page, such as
+  ⌃ with Fn, Caps Lock or the right ⌘, no longer quits Tarn.
 - On macOS, an arrow, Home, End, Page Up, Page Down or Forward Delete key press in a WebKit tab
   reaches the page once. On pages that leave the key to the browser, such as a YouTube video, it
   used to repeat without end and skip through the whole video.
