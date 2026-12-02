@@ -274,17 +274,21 @@ mod tests {
 
     #[test]
     fn a_job_ends_the_processes_it_holds() {
-        use std::io::BufRead;
-        // The child runs (it was resumed) and starts a grandchild, which the job holds too.
+        use std::io::{BufRead, Read};
+        // `cmd` starts `ping`, which writes to the same pipe; the pipe closes only once both exit.
         let mut command = Command::new("cmd");
-        command.args(["/c", "echo started&& ping -n 30 127.0.0.1 >nul"]).stdout(std::process::Stdio::piped());
+        command.args(["/c", "ping -n 30 127.0.0.1"]).stdout(std::process::Stdio::piped());
         let (mut child, job) = spawn_in_job(&mut command, 0).unwrap();
+        let mut out = std::io::BufReader::new(child.stdout.take().unwrap());
         let mut line = String::new();
-        std::io::BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
-        assert_eq!(line.trim(), "started");
-        let started = std::time::Instant::now();
+        while !line.contains("127.0.0.1") {
+            line.clear();
+            assert!(out.read_line(&mut line).unwrap() > 0, "ping did not start");
+        }
+        let killed = std::time::Instant::now();
         job.kill();
         assert!(!child.wait().unwrap().success());
-        assert!(started.elapsed() < std::time::Duration::from_secs(10), "the grandchild ping did not hold the job open");
+        out.read_to_end(&mut Vec::new()).unwrap();
+        assert!(killed.elapsed() < std::time::Duration::from_secs(10), "ping, started by the child, outlived the job");
     }
 }
