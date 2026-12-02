@@ -55,7 +55,11 @@ pub(crate) fn start(cx: &mut App) {
 
 fn tick(cx: &mut App) {
     forget_stale_key(cx);
-    let changes = crate::shared::core(cx).disk.sync_revision().unwrap_or_default();
+    let disk = &crate::shared::core(cx).disk;
+    if sync::config(disk).is_none() {
+        return;
+    }
+    let changes = disk.sync_revision().unwrap_or_default();
     let state = cx.global::<State>();
     let due = state.last_run.is_none_or(|at| at.elapsed() >= EVERY);
     if due || changes != state.changes_seen {

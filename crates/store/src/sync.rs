@@ -480,18 +480,19 @@ impl Store {
         })
     }
 
-    /// Moves on when something sync carries changes, on any connection: the newest change time of
-    /// the synced rows and tombstones. Browsing (history, open tabs, favicons) leaves it alone.
+    /// Moves on when something sync carries changes, on any connection: the sum and count of the
+    /// change times of the synced rows and tombstones, so any edit moves it even when a peer's
+    /// clock ran ahead. Browsing (history, open tabs, favicons) leaves it alone.
     pub fn sync_revision(&self) -> Result<i64> {
         Ok(self.conn().query_row(
-            "SELECT MAX(
-                 (SELECT COALESCE(MAX(updated_at), 0) FROM spaces WHERE temporary = 0),
-                 (SELECT COALESCE(MAX(updated_at), 0) FROM folders),
-                 (SELECT COALESCE(MAX(updated_at), 0) FROM tabs WHERE kind != 'ephemeral'),
-                 (SELECT COALESCE(MAX(updated_at), 0) FROM bookmarks),
-                 (SELECT COALESCE(MAX(shield_updated_at), 0) FROM profiles),
-                 (SELECT COALESCE(MAX(updated_at), 0) FROM site_overrides),
-                 (SELECT COALESCE(MAX(deleted_at), 0) FROM sync_tombstones))",
+            "SELECT
+                 (SELECT COALESCE(SUM(updated_at), 0) + COUNT(*) FROM spaces WHERE temporary = 0)
+               + (SELECT COALESCE(SUM(updated_at), 0) + COUNT(*) FROM folders)
+               + (SELECT COALESCE(SUM(updated_at), 0) + COUNT(*) FROM tabs WHERE kind != 'ephemeral')
+               + (SELECT COALESCE(SUM(updated_at), 0) + COUNT(*) FROM bookmarks)
+               + (SELECT COALESCE(SUM(shield_updated_at), 0) FROM profiles)
+               + (SELECT COALESCE(SUM(updated_at), 0) + COUNT(*) FROM site_overrides)
+               + (SELECT COALESCE(SUM(deleted_at), 0) + COUNT(*) FROM sync_tombstones)",
             [],
             |r| r.get(0),
         )?)
@@ -555,6 +556,10 @@ mod tests {
         wait();
         s.delete_bookmark(mark.id).unwrap();
         assert!(rev() > seen, "a deletion moves it too");
+        s.conn().execute("UPDATE spaces SET updated_at = 9999999999999 WHERE id = ?1", [space.id]).unwrap();
+        let seen = rev();
+        s.add_bookmark(p, None, Some("https://c.test/"), "C", 1).unwrap();
+        assert_ne!(rev(), seen, "a row from a peer whose clock ran ahead does not hold it still");
     }
 
     #[test]

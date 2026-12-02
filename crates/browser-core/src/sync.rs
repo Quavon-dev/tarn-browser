@@ -95,6 +95,8 @@ pub enum Error {
     NoSet,
     /// The folder holds files that this key cannot open: another set or another passphrase.
     OtherSet,
+    /// The folder holds more sync files of other sets than joining tries.
+    Crowded,
 }
 
 impl fmt::Display for Error {
@@ -108,6 +110,7 @@ impl fmt::Display for Error {
             Error::Private => f.write_str("A private profile does not sync."),
             Error::NoSet => f.write_str("This folder has no sync files yet. Start a new sync set instead."),
             Error::OtherSet => f.write_str("This folder already holds a sync set. Join it with its passphrase, or pick an empty folder."),
+            Error::Crowded => f.write_str("This folder holds sync files of several sets. Remove the ones you do not know, or pick another folder."),
         }
     }
 }
@@ -276,7 +279,7 @@ fn join_key_with(
         };
         let ix = match keys.iter().position(|(h, _)| *h == header) {
             Some(ix) => ix,
-            None if tried == MAX_JOIN_HEADERS => return Err(Error::OtherSet),
+            None if tried == MAX_JOIN_HEADERS => return Err(Error::Crowded),
             None => {
                 tried += 1;
                 let Ok(key) = derive(header.0, header.1) else { continue };
@@ -605,7 +608,7 @@ mod tests {
         }
         assert_eq!(join(&dir).unwrap().export(), salted(MAX_JOIN_HEADERS as u8).export(), "the last salt still tried");
         plant(0);
-        assert!(matches!(join(&dir), Err(Error::OtherSet)), "one salt too many");
+        assert!(matches!(join(&dir), Err(Error::Crowded)), "one salt too many");
         assert_eq!(runs, 2 * MAX_JOIN_HEADERS);
     }
 

@@ -59,6 +59,9 @@ pub fn start(ui: Ui) {
     drop(set_interval(AFTER_CHANGE, || {
         let Some(ui) = WINDOWS.with_borrow(|w| w.first().copied()) else { return };
         forget_stale_key(ui);
+        if read(ui, |b| sync::config(&b.core.disk)).flatten().is_none() {
+            return;
+        }
         let changes = read(ui, |b| b.core.disk.sync_revision().ok()).flatten().unwrap_or_default();
         if with(|s| s.last_run.is_none_or(|at| at.elapsed() >= EVERY) || changes != s.changes_seen) {
             run(ui, || {});
