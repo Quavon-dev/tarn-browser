@@ -4,7 +4,6 @@ use std::time::{Duration, Instant};
 
 use browser_core::staleness::Staleness;
 use browser_core::tabs::custom_title;
-use engine::nav_policy::{self, Decision, Source};
 use futures::StreamExt;
 use futures::channel::mpsc;
 use futures::future::{Either, select};
@@ -97,7 +96,7 @@ impl Browser {
         if self.in_main(window, cx, move |b, window, cx| b.return_to_pinned(key, window, cx)) {
             return;
         }
-        let Some(url) = self.return_url(key).filter(|u| nav_policy::decide(u, Source::Sync) == Decision::Allow) else { return };
+        let Some(url) = self.return_url(key) else { return };
         self.activate(key, window, cx);
         if self.views.contains_key(&key) {
             self.navigate(&url, window, cx);

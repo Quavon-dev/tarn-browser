@@ -631,9 +631,14 @@ impl Model {
         moved
     }
 
-    pub fn return_url(&self, key: TabKey, current: &str) -> Option<Url> {
+    pub fn pinned_drift(&self, key: TabKey, current: &str) -> Option<Url> {
         let pinned = self.tab(key).filter(|t| t.kind != TabKind::Ephemeral)?.pinned_url.as_deref()?;
         drifted(pinned, current).then(|| Url::parse(pinned).ok()).flatten()
+    }
+
+    pub fn return_url(&self, key: TabKey, current: &str) -> Option<Url> {
+        use engine::nav_policy::{Decision, Source, decide};
+        self.pinned_drift(key, current).filter(|u| decide(u, Source::Sync) == Decision::Allow)
     }
 
     pub fn top_group(&self) -> Option<Id> {
@@ -1731,6 +1736,11 @@ mod tests {
         assert_eq!(model.return_url(pinned, "https://mail.test/inbox?page=2").map(String::from), None);
         assert_eq!(model.return_url(pinned, "https://other.test/").map(String::from).as_deref(), Some("https://mail.test/inbox"));
         assert_eq!(model.return_url(loose, "https://other.test/"), None);
+        let file = core.disk.create_tab(s, TabKind::Pinned, None, "file:///home/u/notes.html", "").unwrap();
+        model.reload_space(&core);
+        let file = TabKey { private: false, id: file.id };
+        assert_eq!(model.return_url(file, "https://other.test/"), None, "a page Return could not load is not offered");
+        assert!(model.pinned_drift(file, "https://other.test/").is_some(), "it can still be re-pinned");
     }
 
     #[test]

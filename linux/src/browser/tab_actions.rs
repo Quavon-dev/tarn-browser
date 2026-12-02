@@ -1,6 +1,5 @@
 use browser_core::command::host_tail;
 use browser_core::tabs::TabKey;
-use engine::nav_policy::{self, Decision, Source};
 use store::{Id, TabKind};
 use url::Url;
 
@@ -29,12 +28,16 @@ impl Browser {
         }
     }
 
+    pub fn pinned_drift(&self, key: TabKey) -> Option<Url> {
+        self.model.pinned_drift(key, &self.tab_url(key)?)
+    }
+
     pub fn return_url(&self, key: TabKey) -> Option<Url> {
         self.model.return_url(key, &self.tab_url(key)?)
     }
 
     pub fn return_to_pinned(&mut self, key: TabKey) {
-        let Some(url) = self.return_url(key).filter(|u| nav_policy::decide(u, Source::Sync) == Decision::Allow) else { return };
+        let Some(url) = self.return_url(key) else { return };
         self.activate(key);
         self.load(key, url.as_str());
     }

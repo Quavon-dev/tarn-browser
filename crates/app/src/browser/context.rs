@@ -88,6 +88,7 @@ impl Browser {
             burner: self.model.burner_shown(),
             custom_title: !tab.custom_title.is_empty(),
             drift: self.return_url(key).and_then(|u| u.host_str().map(ui::text::bounded_title)),
+            drifted: self.tab_url(key).and_then(|url| self.model.pinned_drift(key, &url)).is_some(),
             grouped: tab.group_id.is_some(),
             muted: self.tab_url(key).and_then(|u| super::tab_host(&u)).map(|_| self.tab_muted(key)),
             sleepable: !active && !self.sleeping(key) && !self.in_split(key),

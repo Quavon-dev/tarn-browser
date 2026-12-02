@@ -238,6 +238,7 @@ pub struct State {
     pub custom_title: bool,
     pub renamable: bool,
     pub drifted: bool,
+    pub returns: bool,
     pub sleep_others: bool,
     pub unpinned: bool,
     pub loading: bool,
@@ -271,7 +272,8 @@ impl State {
             ToggleMute => tab && self.muted.is_some(),
             ResetTitle => tab && self.custom_title,
             RenameTab => tab && self.renamable,
-            ReturnToPinned | SetPinnedUrl => tab && self.drifted,
+            ReturnToPinned => tab && self.returns,
+            SetPinnedUrl => tab && self.drifted,
             SleepOthers => tab && self.sleep_others,
             CloseAllTabs => self.unpinned,
             StopLoading => tab && self.loading,
@@ -486,6 +488,9 @@ mod tests {
         assert_eq!(names("pin tab", State::default()), ["Pin Tab"]);
         assert_eq!(names("pin tab", State { pinned: true, ..State::default() }), ["Unpin Tab"]);
         assert!(names("pin tab", State { pin_blocked: true, ..State::default() }).is_empty(), "a tile or a burner tab cannot be pinned");
+        assert!(names("set pinned url", State { drifted: true, ..State::default() }).contains(&"Set Pinned URL to Current Page".to_owned()));
+        assert!(names("return to pinned", State { drifted: true, ..State::default() }).is_empty(), "nothing to return to that Return could load");
+        assert_eq!(names("return to pinned", State { drifted: true, returns: true, ..State::default() }), ["Return to Pinned URL"]);
         assert!(names("split view", State::default()).contains(&"Open in Split View".to_owned()));
         assert!(names("split view", State { split: true, ..State::default() }).contains(&"Close Split View".to_owned()));
     }

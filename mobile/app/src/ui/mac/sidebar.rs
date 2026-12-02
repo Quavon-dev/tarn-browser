@@ -194,6 +194,7 @@ fn tab_items(bar: Bar, key: TabKey) -> Vec<AnyElement> {
             burner: s.model.burner_shown(),
             custom_title: !t.custom_title.is_empty(),
             drift: s.return_url(key).and_then(|u| u.host_str().map(browser_core::text::bounded_title)),
+            drifted: s.model.pinned_drift(key, &s.tab_url(key)).is_some(),
             grouped: t.group_id.is_some(),
             muted: None,
             sleepable: false,

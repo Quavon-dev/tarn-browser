@@ -230,6 +230,7 @@ impl Browser {
         self.model.active.map(|k| self.tab_muted(k)).hash(&mut hash);
         self.model.active_tab().map(|t| t.custom_title.is_empty()).hash(&mut hash);
         self.model.active.and_then(|k| self.return_url(k)).map(|u| u.host_str().map(str::to_owned)).hash(&mut hash);
+        self.model.active.and_then(|k| self.model.pinned_drift(k, &self.tab_url(k)?)).is_some().hash(&mut hash);
         (self.model.active.is_some_and(|a| self.splits.contains(a)), self.site().is_some(), self.reader_shown()).hash(&mut hash);
         (
             self.sidebar_open,
@@ -327,6 +328,8 @@ impl Browser {
         }
         if let Some(host) = self.model.active.and_then(|k| self.return_url(k)).and_then(|u| u.host_str().map(str::to_owned)) {
             tab_items.push(tabs.action(&format!("Return to {host}"), crate::tabs::ReturnToPinnedUrl));
+        }
+        if self.model.active.and_then(|k| self.model.pinned_drift(k, &self.tab_url(k)?)).is_some() {
             tab_items.push(tabs.action("Set Pinned URL to Current Page", crate::tabs::SetPinnedUrl));
         }
         tab_items.extend([

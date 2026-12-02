@@ -5,7 +5,6 @@ use browser_core::snapshot::{self, SpaceSnapshot};
 use browser_core::split::{Share, Split};
 use browser_core::tabs::{TabKey, duplicates};
 use browser_core::undo::Step;
-use engine::nav_policy::{self, Decision, Source};
 use store::{Bookmark, Counter, Id, Snapshot};
 use url::Url;
 
@@ -148,7 +147,7 @@ impl<D: Platform> Shell<D> {
     }
 
     pub(crate) fn return_to_pinned(&mut self, key: TabKey) {
-        let Some(url) = self.return_url(key).filter(|u| nav_policy::decide(u, Source::Sync) == Decision::Allow) else { return };
+        let Some(url) = self.return_url(key) else { return };
         self.activate(key);
         self.load_in(key, url.as_str(), None);
     }
