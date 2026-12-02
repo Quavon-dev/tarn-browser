@@ -78,8 +78,9 @@ The attestation proves the file was built by `release.yml` of `Quavon-dev/tarn-b
 `main` or on a release tag, on GitHub's own runners, so a file uploaded by anyone else or built from
 another branch fails it; the command prints the tag it was built for, which must be the release you
 meant to download (nightly builds print `nightly`). `SHA256SUMS` and the SBOMs are attested too.
-`Tarn-<tag>.intoto.jsonl` holds the SLSA build provenance for every file of the release; pass it to
-the same command as `--bundle`, without `--predicate-type` and `--jq`, to check a file against it. On
+`Tarn-<tag>.intoto.jsonl` holds the SLSA build provenance for the files its `SHA256SUMS` lists;
+passed to the same command as `--bundle`, without `--predicate-type` and `--jq`, it proves a file was
+built by `release.yml`, but not for which release, so the command above stays the check of the tag. On
 macOS, the app is also signed by Quavon UG (haftungsbeschränkt) and notarised by Apple: `codesign
 --verify --deep --strict /Applications/Tarn.app` must succeed, `codesign -dv /Applications/Tarn.app`
 must show `TeamIdentifier=CFV35FGSHF`, and `spctl -a -vv /Applications/Tarn.app` must say

@@ -23,7 +23,11 @@ and `threat-model.md` gives each boundary its threats and mitigations:
 | Filter lists → rule compiler | S20 |
 | Update source → app; release pipeline | S4, S13 |
 | Other apps and local programs → shell | S6, S22, S31 |
+| Network and engine: TLS, fingerprinting, engine updates | S7, S15, S16 |
+| Downloads → disk | S11 |
 | Disk; profiles; shell compromise | S8, S9, S12, S21 |
+| Sync storage → app (sync is not built into any client) | S19 |
+| Planted instructions → contributors' AI agents | S30 |
 
 A pull request that touches a boundary names its row and says how the mitigation still holds
 (`AGENTS.md`, guideline 6).
