@@ -587,13 +587,13 @@ Reference: [Apple build uploads](https://developer.apple.com/help/app-store-conn
 
 Applied by hand in the repository and organisation settings; no workflow changes them. Check them again after any change to the workflows or runners.
 
-- [ ] Ruleset on `main`: require a pull request (one approval, review from Code Owners,
+- [ ] Ruleset on `main`: require a pull request (two approvals, review from Code Owners,
       approval of the most recent reviewable push, dismiss stale approvals when new commits are
       pushed, every review conversation resolved,
       CodeRabbit's included), require the status checks `check`, `macos`, `windows`, `nsh-shared`,
       `ios`, `android`, `linux`, `flatpak`, `deny`, `coverage` and `dco` from GitHub Actions (all
       jobs of `ci.yml`, which runs on every pull request; a job the change does not touch is
-      skipped and counts as passed), require
+      skipped and counts as passed) on a branch up to date with `main`, require
       code scanning results from CodeQL (security alerts high or higher, alerts errors), block force
       pushes, restrict deletions. No bypass, for people or apps: the update app's pull requests
       run CI and wait for review like any other. Never add GitHub Actions itself: every workflow
