@@ -3275,6 +3275,13 @@ fn ui_for(window: u64, mut browser: Browser) -> Ui {
             untracked(tarn_nsh_shared::extensions::close_store_sheet);
         }
     });
+    let appearance_open = std::cell::Cell::new(false);
+    effect(move || {
+        let open = ui.panel.get() == Panel::Settings && !ui.ext_pane.get() && ui.settings_pane.get() == tarn_nsh_shared::panes::Pane::Appearance;
+        if appearance_open.replace(open) && !open {
+            untracked(tarn_nsh_shared::appearance::close_store_sheet);
+        }
+    });
     let fitted = std::cell::Cell::new(None);
     effect(move || {
         let area = ui.area.get();

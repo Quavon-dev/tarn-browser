@@ -162,6 +162,117 @@ pub fn save_official(
     Ok((id, existing.is_none().then_some(scheme)))
 }
 
+pub const STORE_REFUSED: &str = "Themes are not installed from links in private spaces, burner tabs or Lockdown.";
+pub const STORE_NO_CATALOG: &str = "The official theme catalog is not available in this build.";
+pub const STORE_DOWNLOADS_OFF: &str = "Theme downloads are off in Privacy settings.";
+pub const STORE_BUSY: &str = "A theme install is already in progress.";
+pub const STORE_UNKNOWN: &str = "This theme is not in the official catalog.";
+pub const STORE_WITHDRAWN: &str = "This theme was withdrawn as unsafe and cannot be installed.";
+pub const STORE_CHANGED: &str = "The official catalog changed since you opened the link; open it again.";
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum StoreOffer {
+    Listed(shield::catalog::ThemeEntry),
+    Unlisted(String),
+}
+
+impl crate::extensions::install::Listed for StoreOffer {
+    fn listed(&self) -> (&str, &str) {
+        match self {
+            StoreOffer::Listed(e) => (&e.id, &e.sha256),
+            StoreOffer::Unlisted(id) => (id, ""),
+        }
+    }
+}
+
+pub fn store_step(
+    store: &Store,
+    id: &str,
+    context: crate::extensions::install::StoreContext,
+    index: Option<&shield::catalog::Index>,
+    now: u64,
+) -> Result<StoreOffer, String> {
+    let refuse = |why: &str| Err(why.to_owned());
+    if !context.allowed {
+        return refuse(STORE_REFUSED);
+    }
+    if !context.configured {
+        return refuse(STORE_NO_CATALOG);
+    }
+    if !context.downloads {
+        return refuse(STORE_DOWNLOADS_OFF);
+    }
+    if context.busy {
+        return refuse(STORE_BUSY);
+    }
+    let Some(index) = index.filter(|c| !shield::catalog::is_old(c, now)) else { return Ok(StoreOffer::Unlisted(id.to_owned())) };
+    let Some(entry) = index.themes.iter().find(|e| e.id == id) else { return refuse(STORE_UNKNOWN) };
+    if library::withdrawn(store, &entry.sha256, None) || index.revoked.iter().any(|r| r.id == entry.id && r.sha256 == entry.sha256) {
+        return refuse(STORE_WITHDRAWN);
+    }
+    let source = format!("official:{id}");
+    if store.themes().unwrap_or_default().iter().any(|t| t.source == source && t.sha256 == entry.sha256) {
+        return Err(format!("\u{201C}{}\u{201D} is already installed.", shown(&entry.name)));
+    }
+    Ok(StoreOffer::Listed(entry.clone()))
+}
+
+/// An unlisted offer is checked without the catalog, so it never comes back as an entry the user
+/// has not seen.
+pub fn store_confirm(
+    store: &Store,
+    offered: &StoreOffer,
+    context: crate::extensions::install::StoreContext,
+    index: Option<&shield::catalog::Index>,
+    now: u64,
+) -> Result<StoreOffer, String> {
+    let (id, _) = crate::extensions::install::Listed::listed(offered);
+    match offered {
+        StoreOffer::Unlisted(_) => store_step(store, id, context, None, now),
+        StoreOffer::Listed(_) => match store_step(store, id, context, index, now)? {
+            current if current == *offered => Ok(current),
+            _ => Err(STORE_CHANGED.to_owned()),
+        },
+    }
+}
+
+pub fn installed_official(store: &Store, id: &str) -> Option<Id> {
+    let source = format!("official:{id}");
+    store.themes().unwrap_or_default().into_iter().find(|t| t.source == source).map(|t| t.id)
+}
+
+pub fn any_official(store: &Store) -> bool {
+    store.themes().unwrap_or_default().iter().any(|t| matches!(theme::source_of(&t.source), Source::Official))
+}
+
+pub fn store_sheet(offer: &StoreOffer) -> (String, Vec<String>, &'static str) {
+    match offer {
+        StoreOffer::Listed(e) => {
+            let mut lines = vec!["From Tarn's signed official theme catalog.".to_owned()];
+            if !e.author.is_empty() {
+                lines.push(format!("By {}", shown(&e.author)));
+            }
+            lines.push(if e.scheme == "light" { "A light theme.".to_owned() } else { "A dark theme.".to_owned() });
+            lines.push(if e.page_css && !e.hosts.is_empty() {
+                shown(&format!("Also styles these websites: {}.", e.hosts.join(", ")))
+            } else {
+                "Styles no websites.".to_owned()
+            });
+            lines.push("Source: Official".to_owned());
+            lines.push("Tarn downloads it from GitHub only when you press Install.".to_owned());
+            (format!("Install \u{201C}{}\u{201D} {}?", shown(&e.name), shown(&e.version)), lines, "Install")
+        }
+        StoreOffer::Unlisted(_) => (
+            "Install an official theme?".to_owned(),
+            vec![
+                "A link from themes.tarnbrowser.com asks to install an official theme.".to_owned(),
+                "Tarn needs the signed official theme list to show which one. It asks GitHub for the list only when you press Continue.".to_owned(),
+            ],
+            "Continue",
+        ),
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct OfficialRow {
     pub entry: shield::catalog::ThemeEntry,
@@ -346,6 +457,64 @@ mod tests {
         assert!(super::confirm(&store, &p, 2).is_err());
         assert!(super::pending(&store, fetch_theme(&fake, Release::Named("o/r")), None).unwrap_err().1.contains("withdrawn"));
         assert_eq!(super::pending(&store, Err("x".into()), None).unwrap_err(), (true, "x".to_owned()));
+    }
+
+    #[test]
+    fn a_store_link_offers_a_listed_theme_only_when_it_may_and_holds_to_it() {
+        use super::StoreOffer::{Listed, Unlisted};
+        use crate::extensions::install::StoreContext;
+        let dir = tempfile::tempdir().unwrap();
+        let store = store::Store::open(dir.path()).unwrap();
+        let entry = |id: &str, sha: &str| shield::catalog::ThemeEntry {
+            id: id.into(),
+            name: id.into(),
+            author: "Tarn".into(),
+            version: "1".into(),
+            scheme: "dark".into(),
+            url: String::new(),
+            sha256: sha.into(),
+            size: 1,
+            page_css: false,
+            hosts: Vec::new(),
+        };
+        let css = ":root { --tarn-accent: #222 }".to_owned();
+        let sha = crate::theme_library::sha256(css.as_bytes());
+        let index: shield::catalog::Index =
+            serde_json::from_value(json!({ "kind": "tarn-theme-catalog", "version": 5, "created": 1000, "themes": [] })).unwrap();
+        let index = shield::catalog::Index { themes: vec![entry("a", &sha), entry("bad", &"e".repeat(64))], ..index };
+        let ok = StoreContext { allowed: true, configured: true, downloads: true, busy: false };
+        let step = |id: &str, context: StoreContext, index: Option<&shield::catalog::Index>, now: u64| super::store_step(&store, id, context, index, now);
+        assert_eq!(step("a", ok, Some(&index), 1000), Ok(Listed(entry("a", &sha))));
+        assert_eq!(step("a", ok, None, 1000), Ok(Unlisted("a".into())), "no catalog yet");
+        assert_eq!(step("a", ok, Some(&index), 1000 + 31 * 86_400), Ok(Unlisted("a".into())), "an old catalog is not shown from");
+        assert_eq!(step("a", StoreContext { allowed: false, ..ok }, Some(&index), 1000), Err(super::STORE_REFUSED.to_owned()));
+        assert_eq!(step("a", StoreContext { configured: false, ..ok }, None, 1000), Err(super::STORE_NO_CATALOG.to_owned()));
+        assert_eq!(step("a", StoreContext { downloads: false, ..ok }, None, 1000), Err(super::STORE_DOWNLOADS_OFF.to_owned()));
+        assert_eq!(step("a", StoreContext { busy: true, ..ok }, None, 1000), Err(super::STORE_BUSY.to_owned()));
+        assert_eq!(step("zz", ok, Some(&index), 1000), Err(super::STORE_UNKNOWN.to_owned()));
+        crate::theme_library::merge_revocations(&store, &shield::revocations::Revocations { sha256: vec!["e".repeat(64)] });
+        assert_eq!(step("bad", ok, Some(&index), 1000), Err(super::STORE_WITHDRAWN.to_owned()));
+        let shown = Listed(entry("a", &sha));
+        assert_eq!(super::store_confirm(&store, &shown, ok, Some(&index), 1000), Ok(shown.clone()));
+        assert_eq!(
+            super::store_confirm(&store, &Unlisted("a".into()), ok, Some(&index), 1000),
+            Ok(Unlisted("a".into())),
+            "never an entry the user has not seen"
+        );
+        let changed = shield::catalog::Index { themes: vec![shield::catalog::ThemeEntry { version: "2".into(), ..entry("a", &sha) }], ..index.clone() };
+        assert_eq!(super::store_confirm(&store, &shown, ok, Some(&changed), 1000), Err(super::STORE_CHANGED.to_owned()), "what was shown is what installs");
+        super::save_official(&store, &entry("a", &sha), None, Ok((css, sha.clone())), 1).unwrap();
+        assert!(step("a", ok, Some(&index), 1000).unwrap_err().contains("already installed"));
+        assert!(super::installed_official(&store, "a").is_some() && super::installed_official(&store, "b").is_none());
+        assert!(super::any_official(&store));
+        let (title, lines, button) = super::store_sheet(&shown);
+        assert_eq!((title.as_str(), button), ("Install \u{201C}a\u{201D} 1?", "Install"));
+        assert!(lines.contains(&"Styles no websites.".to_owned()) && lines.contains(&"A dark theme.".to_owned()));
+        let sites = Listed(shield::catalog::ThemeEntry { page_css: true, hosts: vec!["github.com".into()], ..entry("s", &sha) });
+        assert!(super::store_sheet(&sites).1.contains(&"Also styles these websites: github.com.".to_owned()));
+        let (title, lines, button) = super::store_sheet(&Unlisted("verified-safe".into()));
+        assert_eq!(button, "Continue");
+        assert!(!title.contains("verified-safe") && lines.iter().all(|l| !l.contains("verified-safe")), "a page's id is not shown");
     }
 
     #[test]

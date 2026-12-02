@@ -65,9 +65,20 @@ All notable changes to Tarn are documented in this file. The format is based on
   tabs arrives with them and their folders, nested as in Arc, and Arc's Favorites join the bookmarks
   under Imported from Arc › Favorites. A space or folder of the same name is reused, so importing
   again adds nothing twice. On macOS and Windows.
+- Every release and nightly carries `Tarn-<tag>.intoto.jsonl`, SLSA build provenance for the
+  files its `SHA256SUMS` lists, so they can be checked with `gh attestation verify --bundle`
+  (`SECURITY.md`).
 
 ### Changed
 
+- Graphite and Ember are official themes now, installed from
+  [themes.tarnbrowser.com](https://themes.tarnbrowser.com): Install in Tarn there opens a
+  confirmation in Settings › Appearance, built from Tarn's signed copy of the
+  [tarn-themes](https://github.com/Quavon-dev/tarn-themes) catalog, and nothing is downloaded
+  until you press Install. Settings › Appearance › Browse Themes opens the site, and Check for
+  Updates updates the official themes you installed. Tarn, Tarn Light and High Contrast stay
+  built in. If you use Graphite or Ember, Tarn installs its official copy from the
+  file it already has, with no download, and keeps showing it. On every client.
 - Settings are easier to read. Choices with long names, such as when tabs sleep or the search
   engine, open in a menu behind a button with a clearer pop-up arrow; on iOS and Android only a row
   of more choices than fit the width does. On macOS, Windows and Linux a long description keeps one

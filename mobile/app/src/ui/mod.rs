@@ -755,6 +755,13 @@ pub fn App() -> impl IntoElement {
             untracked(tarn_nsh_shared::extensions::close_store_sheet);
         }
     });
+    let settings_open = std::cell::Cell::new(false);
+    effect(move || {
+        let open = ui.screen.get() == Screen::Settings && (!ui.mac.get() || ui.settings_pane.get() == tarn_nsh_shared::panes::Pane::Appearance);
+        if settings_open.replace(open) && !open {
+            untracked(tarn_nsh_shared::appearance::close_store_sheet);
+        }
+    });
     effect(move || {
         let appearance = ui.read_data(|s| s.themes.appearance);
         untracked(|| set_color_scheme(appearance));

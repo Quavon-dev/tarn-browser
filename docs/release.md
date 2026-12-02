@@ -46,7 +46,8 @@ feeds ("Signing in CI") and publishes a GitHub release with:
   `releaseRuntimeClasspath` plus the pinned `nsh-embed-android` classes, written by the CycloneDX
   Gradle plugin (`-Psbom`) only after the APK and AAB are uploaded; the plugin is resolved but not
   applied in their build. A macOS-only release carries the macOS SBOM alone.
-- `SHA256SUMS` for every file.
+- `SHA256SUMS` for every file above.
+- `Tarn-<tag>.intoto.jsonl`, SLSA build provenance for the files `SHA256SUMS` lists.
 
 Nothing is published until a maintainer approves the run's `release-signing` deployments (`sign`,
 and `sign-android` when the run built Android with a pinned fingerprint). Every build
@@ -75,6 +76,9 @@ installer and portable zip it took and their SHA-256 (`sed`, no script from the 
 
 The archives are attested (`actions/attest`, predicate type
 `https://github.com/Quavon-dev/tarn-browser/attestations/release/v1`, predicate `{commit, tag}`).
+A second attestation, SLSA build provenance over every file in `dist`, is published as
+`Tarn-<tag>.intoto.jsonl`; it is the one file `assets` adds outside `SHA256SUMS`, and `publish`
+verifies it before anything is uploaded.
 A tag push, a manual macOS-only run and a call from `chromium-update.yml` build the same
 unsandboxed bundle with `TARN_RELEASE_BUILD=1`, which turns on the one-time move out of a sandboxed
 install's container.
