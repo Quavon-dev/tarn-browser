@@ -4,6 +4,7 @@
 /scripts/ @Quavon-dev/maintainers
 /packaging/ @Quavon-dev/maintainers
 /deny.toml @Quavon-dev/maintainers
+/**/osv-scanner.toml @Quavon-dev/maintainers
 /.cargo/ @Quavon-dev/maintainers
 /Cargo.toml @Quavon-dev/maintainers
 /Cargo.lock @Quavon-dev/maintainers
