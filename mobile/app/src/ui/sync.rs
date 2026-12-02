@@ -91,9 +91,21 @@ pub fn start(ui: Ui) {
     });
 }
 
+/// Deletes the key once sync went off without Turn Off, as when its profile is deleted or reset.
+fn forget_stale_key(ui: Ui) {
+    let holds = with(|s| s.key.is_some());
+    let Some(account) = ui.read_data(|s| sync::stale_key(&s.core.disk, holds)) else { return };
+    let error = ASSISTANT.secrets.delete(SERVICE, &account).err().map(|e| format!("The key could not be deleted: {e}"));
+    with(|s| *s = State { started: s.started, panes: s.panes, picked: s.picked.take(), error, ..State::default() });
+    ui.synced.update(|n| *n += 1);
+}
+
 /// One sync round on a store connection of its own, off the UI thread.
 pub fn run(ui: Ui) {
-    let Some(config) = ui.read_data(|s| sync::config(&s.core.disk)) else { return };
+    let Some(config) = ui.read_data(|s| sync::config(&s.core.disk)) else {
+        forget_stale_key(ui);
+        return;
+    };
     let Some(key) = with(|s| (!s.running).then(|| s.key.clone()).flatten()) else { return };
     with(|s| s.running = true);
     ui.synced.update(|n| *n += 1);
