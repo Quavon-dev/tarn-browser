@@ -1431,6 +1431,16 @@ pub(super) fn sidebar(ui: Ui) -> impl IntoElement {
             o.prune();
         });
     });
+    // The tiles stay put above the list, which scrolls beneath them.
+    let tile_row = dynamic(move || {
+        bar.look.get();
+        Some(
+            view()
+                .flex_none()
+                .px(px(TILE_GAP))
+                .child(when(move || ui.read(|s| s.model.tabs.iter().any(|t| t.kind == TabKind::Tile)), move || tiles(bar).pb_1())),
+        )
+    });
     let swipe = Rc::new(Cell::new(Swipe::default()));
     // A change of a sidebar option builds the list again.
     let list = dynamic(move || {
@@ -1441,7 +1451,6 @@ pub(super) fn sidebar(ui: Ui) -> impl IntoElement {
                 .px(px(TILE_GAP))
                 .pb_2()
                 .text_size(px(TEXT))
-                .child(when(move || ui.read(|s| s.model.tabs.iter().any(|t| t.kind == TabKind::Tile)), move || tiles(bar).pb_1()))
                 .child(look.chats.then(|| chats(bar)))
                 .child(pinned(bar))
                 .child(dynamic(move || ui.read(|s| s.model.top_group()).map(|id| group_card(bar, id))))
@@ -1463,6 +1472,7 @@ pub(super) fn sidebar(ui: Ui) -> impl IntoElement {
         .child(view().h(px(TILE_GAP)).flex_none())
         .child(
             over_tabs(ui, view())
+                .flex_col()
                 .flex_1()
                 .min_h(px(0.))
                 .on_wheel(move |e: &WheelEvent| {
@@ -1479,7 +1489,8 @@ pub(super) fn sidebar(ui: Ui) -> impl IntoElement {
                         });
                     }
                 })
-                .child(scroll().flex_1().child(list)),
+                .child(tile_row)
+                .child(scroll().flex_1().min_h(px(0.)).child(list)),
         )
         .child(super::super::media::bar(ui, true))
         .child(footer(bar))

@@ -604,16 +604,31 @@ fn footer(b: &Browser, titles: Div, cx: &mut Context<Browser>) -> Div {
 }
 
 /// Keyed by the space, so the two lists of a slide keep apart their scroll and row animations.
+/// The tiles stay put above the space's lists, which scroll beneath them.
 fn list(b: &Browser, cx: &mut Context<Browser>) -> Stateful<Div> {
     let scroll = b.motion.lists.borrow_mut().entry(b.model.space_ix).or_default().clone();
-    let mut list = div().id(("space-list", b.model.space_ix));
+    let mut rows = div().id(("space-rows", b.model.space_ix));
     // GPUI scrolls a vertical list by a purely horizontal delta, which would scroll it during swipes.
-    list.style().restrict_scroll_to_axis = Some(true);
-    list.absolute()
-        .size_full()
+    rows.style().restrict_scroll_to_axis = Some(true);
+    let rows = rows
+        .flex_1()
+        .min_h_0()
         .overflow_y_scroll()
         .track_scroll(&scroll)
         .on_scroll_wheel(cx.listener(|b, _, _, _| b.motion.forget_pointer()))
+        .px(px(TILE_GAP))
+        .pb_2()
+        .when(b.pref(Pref::SidebarChats), |d| d.children(chats(b, cx)))
+        .child(pinned(b, cx))
+        .children(b.model.top_group().and_then(|id| b.model.groups.iter().enumerate().find(|(_, g)| g.id == id)).map(|(ix, g)| group_card(b, ix, g, cx)))
+        .when(!browser_core::sidebar::space_empty(&b.model), |d| d.child(tidy(b, cx)))
+        .child(ephemeral(b, &scroll, cx));
+    div()
+        .id(("space-list", b.model.space_ix))
+        .absolute()
+        .size_full()
+        .flex()
+        .flex_col()
         .on_mouse_move(cx.listener(|b, e: &MouseMoveEvent, _, _| {
             b.motion.pointer = Some(e.position);
             b.motion.rested = b.motion.rested.filter(|_| b.motion.near_rest(e.position));
@@ -624,14 +639,8 @@ fn list(b: &Browser, cx: &mut Context<Browser>) -> Stateful<Div> {
                 b.motion.rested = None;
             }
         }))
-        .px(px(TILE_GAP))
-        .pb_2()
-        .child(tiles(b, cx))
-        .when(b.pref(Pref::SidebarChats), |d| d.children(chats(b, cx)))
-        .child(pinned(b, cx))
-        .children(b.model.top_group().and_then(|id| b.model.groups.iter().enumerate().find(|(_, g)| g.id == id)).map(|(ix, g)| group_card(b, ix, g, cx)))
-        .when(!browser_core::sidebar::space_empty(&b.model), |d| d.child(tidy(b, cx)))
-        .child(ephemeral(b, &scroll, cx))
+        .child(div().flex_none().px(px(TILE_GAP)).child(tiles(b, cx)))
+        .child(rows)
 }
 
 impl Browser {
