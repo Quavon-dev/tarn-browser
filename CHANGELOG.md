@@ -65,6 +65,8 @@ All notable changes to Tarn are documented in this file. The format is based on
   tabs arrives with them and their folders, nested as in Arc, and Arc's Favorites join the bookmarks
   under Imported from Arc › Favorites. A space or folder of the same name is reused, so importing
   again adds nothing twice. On macOS and Windows.
+- The macOS app's binaries build to the same bytes from the same commit with the same Xcode and
+  Rust, so a release's can be rebuilt and compared with the published ones (`docs/release.md`, "Reproducible builds").
 - Every release and nightly carries `Tarn-<tag>.intoto.jsonl`, SLSA build provenance for the
   files its `SHA256SUMS` lists, so they can be checked with `gh attestation verify --bundle`
   (`SECURITY.md`).
