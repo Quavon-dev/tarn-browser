@@ -1771,25 +1771,28 @@ wrap_keyboard_handler! {
 /// key presses arrive by themselves; true when the shell had a shortcut for it.
 #[cfg(target_os = "macos")]
 fn to_shell(event: &NSEvent) -> bool {
+    let Some(mtm) = MainThreadMarker::new() else { return false };
+    once_per_key_press(event, || event.window(mtm).and_then(|w| w.parentWindow()).is_some_and(|shell| shell.performKeyEquivalent(event)))
+}
+
+/// Runs `perform` for a key-down event once and repeats its answer for the same key press: Chrome's
+/// reserved commands and the key handler may both pass one on. A modifier key arrives as a
+/// flags-changed event, whose characters AppKit raises on reading, so it never reaches `perform`.
+#[cfg(target_os = "macos")]
+fn once_per_key_press(event: &NSEvent, perform: impl FnOnce() -> bool) -> bool {
     thread_local! {
         static LAST: Cell<(f64, bool)> = const { Cell::new((-1., false)) };
     }
-    let Some(mtm) = MainThreadMarker::new().filter(|_| is_key_press(event)) else { return false };
-    // Chrome's reserved commands and the key handler may both pass on one key press; it acts once.
+    if event.r#type() != NSEventType::KeyDown {
+        return false;
+    }
     let (last, handled) = LAST.get();
     if event.timestamp() == last {
         return handled;
     }
-    let handled = event.window(mtm).and_then(|w| w.parentWindow()).is_some_and(|shell| shell.performKeyEquivalent(event));
+    let handled = perform();
     LAST.set((event.timestamp(), handled));
     handled
-}
-
-/// A modifier key arrives as a flags-changed event, whose characters AppKit raises on reading, so
-/// only a key-down event may reach `performKeyEquivalent`.
-#[cfg(target_os = "macos")]
-fn is_key_press(event: &NSEvent) -> bool {
-    event.r#type() == NSEventType::KeyDown
 }
 
 /// Whether a key press with these CEF modifiers and Windows virtual-key code also goes to the shell:
@@ -3260,16 +3263,16 @@ mod mac_tests {
     }
 
     #[test]
-    fn only_a_key_press_reaches_the_shell_never_a_modifier_change() {
+    fn only_a_key_press_reaches_the_shell_once_never_a_modifier_change() {
         use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType};
         use objc2_foundation::{NSPoint, NSString};
         objc2::rc::autoreleasepool(|_| {
-            let event = |kind, key| {
+            let event = |kind, timestamp, key| {
                 NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
                     kind,
                     NSPoint::new(0., 0.),
                     NSEventModifierFlags::Control,
-                    0.,
+                    timestamp,
                     0,
                     None,
                     &NSString::new(),
@@ -3279,9 +3282,17 @@ mod mac_tests {
                 )
                 .expect("key event")
             };
-            assert!(super::is_key_press(&event(NSEventType::KeyDown, 17)), "Ctrl+T");
-            assert!(!super::is_key_press(&event(NSEventType::FlagsChanged, 0x36)), "Ctrl with the right Command key");
-            assert!(!super::is_key_press(&event(NSEventType::KeyUp, 17)));
+            let calls = std::cell::Cell::new(0);
+            let shell = || {
+                calls.set(calls.get() + 1);
+                true
+            };
+            assert!(!super::once_per_key_press(&event(NSEventType::FlagsChanged, 1., 0x36), shell), "Ctrl with the right Command key");
+            assert!(!super::once_per_key_press(&event(NSEventType::KeyUp, 2., 17), shell));
+            assert_eq!(calls.get(), 0, "only a key press reaches the shell");
+            assert!(super::once_per_key_press(&event(NSEventType::KeyDown, 3., 17), shell), "Ctrl+T");
+            assert!(super::once_per_key_press(&event(NSEventType::KeyDown, 3., 17), shell), "the same key press keeps its answer");
+            assert_eq!(calls.get(), 1, "the shell acts once per key press");
         });
     }
 
