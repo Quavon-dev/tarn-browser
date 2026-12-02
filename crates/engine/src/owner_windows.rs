@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The owner check before a certificate is trusted: Windows Hello over Tarn's window.
 
 use std::sync::atomic::{AtomicBool, Ordering};
