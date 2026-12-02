@@ -207,7 +207,17 @@ pub(crate) fn prepare_chromium(core: &Core) {
 }
 /// Records a finished download once and shows the outcome in every window.
 pub(crate) fn on_download(private: bool, profile_id: Id, event: Event, cx: &mut App) {
+    let change = match &event {
+        Event::DownloadProgress { id, .. } => Some((*id, "in_progress", None)),
+        Event::DownloadFinished { id, path, .. } => Some((*id, "complete", path.file_name().map(|n| n.to_string_lossy().into_owned()))),
+        Event::DownloadFailed { id: Some(id), .. } | Event::DownloadCancelled(id) => Some((*id, "interrupted", None)),
+        _ => None,
+    };
     let core = crate::shared::core(cx);
+    // Through the extensions' own channel, behind the download manager's answer with the id.
+    if let Some((download, state, filename)) = change.filter(|_| !private) {
+        core.tarn.borrow().send(crate::tarn_ext::Msg::DownloadChanged { profile: profile_id, download, state, filename });
+    }
     let (id, result) = match event {
         Event::DownloadFinished { id, url, path, started, quarantined } => {
             let url = url

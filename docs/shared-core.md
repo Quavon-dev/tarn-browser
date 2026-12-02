@@ -125,6 +125,12 @@ Every shell's web view offers the same operations and reports the same events. T
   by `jsonText`); iOS (WebKit's `reloadFromOrigin`) and Android (one reload with
   `WebSettings.LOAD_NO_CACHE`, back to `LOAD_DEFAULT` when the page finishes, fails or stops) have
   `reloadFromOrigin`; they do not have the others yet;
+- `download`: an extension's `downloads.download` (S18) saved through the view's profile and its
+  download checks as a link the user saved there, under the name it asked for, kept in Downloads;
+  it answers with the download's id once it saves, or why it did not, and its `Download*` events
+  follow. Every redirect must pass `tarn_ext::opens_as_tab`, and at Strict stay on HTTPS. macOS
+  WebKit has it; Chromium views (and so Windows) answer that they do not yet, and so do the NSH
+  components (`docs/port-backlog.md`);
 - `filtered`: whether the view applies Shield's rules;
 - start-of-document page-world scripts: `engine::page_scripts::ALWAYS_VISIBLE` in every view but
   Lockdown's, and `shield::youtube::script` where blocking is not paused and Block YouTube ads is

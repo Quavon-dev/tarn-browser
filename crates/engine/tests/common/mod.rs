@@ -101,6 +101,10 @@ pub fn serve(seen: Arc<Mutex<Vec<String>>>) -> u16 {
                     write!(stream, "HTTP/1.1 302 Found\r\nLocation: {STORE_LINK}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").ok();
                     return;
                 }
+                if route == "/local-redirect" {
+                    write!(stream, "HTTP/1.1 302 Found\r\nLocation: http://localhost:{port}/beacon\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").ok();
+                    return;
+                }
                 if route == "/nocontent" {
                     std::thread::sleep(Duration::from_millis(1000));
                     write!(stream, "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n").ok();

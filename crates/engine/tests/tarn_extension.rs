@@ -27,6 +27,10 @@ mod window {
     const BLOCKED_BY_CONTENT_RULE: isize = 104;
 
     pub fn run() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir(home.path().join("Downloads")).unwrap();
+        // SAFETY: no other thread runs yet; downloads go to this home's Downloads, not the user's.
+        unsafe { std::env::set_var("HOME", home.path()) };
         let mtm = MainThreadMarker::new().expect("main thread");
         let window = window(mtm);
         let seen = Arc::new(Mutex::new(Vec::new()));
@@ -365,6 +369,28 @@ mod window {
         store.load(&Url::parse(&format!("{link}/")).unwrap());
         spin(3.0, &|| !asked.borrow().is_empty());
         assert_eq!(*asked.borrow(), ["helper"], "the user's own load asks");
+
+        let started: Rc<RefCell<Option<Result<u64, String>>>> = Rc::default();
+        let slot = started.clone();
+        let file = Url::parse(&format!("http://127.0.0.1:{port}/beacon")).unwrap();
+        store.download(&file, Some("tarn-extension.txt"), move |r| *slot.borrow_mut() = Some(r));
+        spin(10.0, &|| started.borrow().is_some());
+        assert!(started.borrow().as_ref().is_some_and(Result::is_ok), "the shell's download saved: {:?}", started.borrow());
+        let saved = home.path().join("Downloads/tarn-extension.txt");
+        spin(10.0, &|| saved.exists());
+        assert!(saved.exists(), "under the name the shell asked for");
+        let refused: Rc<RefCell<Option<Result<u64, String>>>> = Rc::default();
+        let slot = refused.clone();
+        store.download(&file, Some("../escape.txt"), move |r| *slot.borrow_mut() = Some(r));
+        spin(10.0, &|| refused.borrow().is_some());
+        assert!(!home.path().join("escape.txt").exists(), "a name never leaves Downloads");
+        let redirected: Rc<RefCell<Option<Result<u64, String>>>> = Rc::default();
+        let slot = redirected.clone();
+        let local = Url::parse(&format!("http://127.0.0.1:{port}/local-redirect")).unwrap();
+        store.download(&local, Some("tarn-redirected.txt"), move |r| *slot.borrow_mut() = Some(r));
+        spin(10.0, &|| redirected.borrow().is_some());
+        assert!(redirected.borrow().as_ref().is_some_and(Result::is_err), "no redirect into the private network: {:?}", redirected.borrow());
+        assert_eq!(requested(&format!("localhost:{port} /beacon")), 0, "the redirect target was never requested");
         drop(store);
         DataStore::wipe_persistent(uuid);
         FilterLists::remove("tarn-ext.test");

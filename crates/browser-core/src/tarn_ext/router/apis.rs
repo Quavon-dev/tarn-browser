@@ -17,6 +17,8 @@ pub const NOTIFY_WINDOW: Duration = Duration::from_secs(60);
 pub const MAX_NOTIFY: usize = 10;
 pub const MAX_PENDING: usize = 32;
 pub const MAX_DOWNLOADS: usize = 64;
+/// How long the download manager may take to begin a download before the call fails.
+pub const DOWNLOAD_START: Duration = Duration::from_secs(60);
 const MAX_NOTIFY_TITLE: usize = 256;
 const MAX_NOTIFY_MESSAGE: usize = 1024;
 const MAX_COOKIE_BYTES: usize = 4096;
@@ -58,6 +60,7 @@ pub(super) struct Request {
     sender: Sender,
     id: Option<u64>,
     what: Pending,
+    at: Instant,
 }
 
 /// A download an install started, as `downloads.search` and `onChanged` show it to that install only.
@@ -126,7 +129,8 @@ impl Router {
             return self.finish(sender, id, Err(format!("{call} is not available here.")));
         };
         if installed.off.contains(&api) {
-            return self.finish(sender, id, Err(off(api)));
+            let options = json!({"path": installed.side_panel, "enabled": false});
+            return self.finish(sender, id, if call == "sidePanel.getOptions" { Ok((options, Vec::new())) } else { Err(off(api)) });
         }
         let arg = |n: usize| args.get(n).cloned().unwrap_or(Value::Null);
         let private = env.store.is_none();
@@ -147,7 +151,12 @@ impl Router {
                 Ok((self.notes.get(install_id).into_iter().flatten().map(|n| (n.clone(), Value::Bool(true))).collect::<Map<_, _>>().into(), Vec::new()))
             }
             "notifications.getPermissionLevel" => Ok(("granted".into(), Vec::new())),
-            "sidePanel.setOptions" => self.panel_options(install_id, &arg(0)).map(|v| (v, Vec::new())),
+            "sidePanel.setOptions" => self.panel_options(install_id, &arg(0)).map(|(v, mut out)| {
+                if !out.is_empty() {
+                    out.extend(self.page_closed(install_id, engine::tarn_ext::PageKind::SidePanel, env));
+                }
+                (v, out)
+            }),
             "sidePanel.getOptions" => {
                 Ok((self.installs.get(install_id).map_or(Value::Null, |i| json!({"path": i.side_panel, "enabled": i.panel_enabled})), Vec::new()))
             }
@@ -164,7 +173,7 @@ impl Router {
             "sidePanel.getPanelBehavior" => {
                 Ok((json!({"openPanelOnActionClick": self.installs.get(install_id).is_some_and(|i| i.panel_on_click)}), Vec::new()))
             }
-            "sidePanel.open" => self.open_panel(install_id, env.now),
+            "sidePanel.open" => self.open_panel(install_id, sender.from, env.now),
             c if c.starts_with("cookies.") && private => Err(format!("cookies {NO_PRIVATE}")),
             "cookies.getAllCookieStores" => Ok((json!([{"id": "0", "tabIds": env.listed().map(|t| t.id).collect::<Vec<_>>()}]), Vec::new())),
             "cookies.get" | "cookies.getAll" | "cookies.set" | "cookies.remove" => return self.cookie_call(sender, id, call, &arg(0), env),
@@ -215,6 +224,12 @@ impl Router {
             d
         };
         let event = |name: &str, extra: Value| json!({"event": format!("webNavigation.{name}"), "args": [details(extra)]});
+        let same_document = old.filter(|o| o.url != tab.url && !o.loading && !tab.loading && !self.committed.contains(&tab.id));
+        if let Some(old_url) = same_document.and_then(|o| o.url.as_ref()) {
+            let name =
+                if old_url[..url::Position::AfterQuery] == url[..url::Position::AfterQuery] { "onReferenceFragmentUpdated" } else { "onHistoryStateUpdated" };
+            return vec![event(name, json!({"transitionType": "link", "transitionQualifiers": []}))];
+        }
         let started = old.is_none_or(|o| o.url != tab.url || (!o.loading && tab.loading));
         let finished = !tab.loading && (started || old.is_some_and(|o| o.loading));
         let mut out = Vec::new();
@@ -305,7 +320,7 @@ impl Router {
         self.deliver_to_page(install_id, engine::tarn_ext::PageKind::Background, event.to_string(), env.now)
     }
 
-    fn panel_options(&mut self, install_id: &str, options: &Value) -> Result<Value, String> {
+    fn panel_options(&mut self, install_id: &str, options: &Value) -> Result<(Value, Vec<Out>), String> {
         let map = options.as_object().ok_or("sidePanel.setOptions: the options must be an object.")?;
         if map.get("tabId").is_some_and(|t| !t.is_null()) {
             return Err("sidePanel.setOptions: a side panel is set for the whole extension.".to_owned());
@@ -327,8 +342,9 @@ impl Router {
         if path.is_some() {
             installed.side_panel = path;
         }
+        let closes = installed.panel_enabled && enabled == Some(false);
         installed.panel_enabled = enabled.unwrap_or(installed.panel_enabled);
-        Ok(Value::Null)
+        Ok((Value::Null, closes.then(|| Out::CloseSidePanel(install_id.to_owned())).into_iter().collect()))
     }
 
     /// The package path of the install's side panel, while it has one and it is enabled.
@@ -340,21 +356,59 @@ impl Router {
         self.installs.get(install_id).is_some_and(|i| i.panel_on_click) && self.side_panel(install_id).is_some()
     }
 
-    fn open_panel(&mut self, install_id: &str, now: Instant) -> Result<(Value, Vec<Out>), String> {
+    /// Only from the install's popup, or within `GESTURE_WINDOW` of the user clicking its button,
+    /// running its command or choosing its menu entry; the gesture is used up.
+    fn open_panel(&mut self, install_id: &str, from: super::From, now: Instant) -> Result<(Value, Vec<Out>), String> {
         if self.side_panel(install_id).is_none() {
             return Err("sidePanel.open: the extension has no side panel enabled.".to_owned());
         }
+        let gesture = self.gesture.get(install_id).is_some_and(|at| now.duration_since(*at) < super::GESTURE_WINDOW);
+        if !gesture && from != super::From::Page(engine::tarn_ext::PageKind::Popup) {
+            return Err("sidePanel.open() may only be called in response to a user gesture.".to_owned());
+        }
         self.may_navigate(install_id, "sidePanel.open", now)?;
+        self.gesture.remove(install_id);
         Ok((Value::Null, vec![Out::OpenSidePanel(install_id.to_owned())]))
     }
 
-    fn pend(&mut self, sender: &Sender, id: Option<u64>, what: Pending) -> Result<u64, String> {
+    fn pend(&mut self, sender: &Sender, id: Option<u64>, what: Pending, at: Instant) -> Result<u64, String> {
         if self.pending.values().filter(|r| r.sender.install_id == sender.install_id).count() >= MAX_PENDING {
             return Err(super::TOO_MANY.to_owned());
         }
         self.next_request += 1;
-        self.pending.insert(self.next_request, Request { sender: sender.clone(), id, what });
+        self.pending.insert(self.next_request, Request { sender: sender.clone(), id, what, at });
         Ok(self.next_request)
+    }
+
+    /// A download or auth window the install asked for may start: within the pop-up rate, with
+    /// the ones the shell has not taken yet counted. The rate is spent once the shell takes it
+    /// (`spend`).
+    fn may_open(&mut self, install_id: &str, call: &str, now: Instant) -> Result<(), String> {
+        self.can_navigate(install_id, call, now, self.waiting(install_id))
+    }
+
+    /// The install's downloads and auth windows the shell has not taken yet.
+    pub(super) fn waiting(&self, install_id: &str) -> usize {
+        self.pending.values().filter(|r| r.sender.install_id == install_id && matches!(r.what, Pending::Download { .. } | Pending::Auth { .. })).count()
+    }
+
+    /// Downloads the download manager did not begin within `DOWNLOAD_START` fail, so they stop
+    /// counting toward the rate.
+    pub(super) fn expire_downloads(&mut self, now: Instant) -> Vec<Out> {
+        let late: Vec<u64> = self
+            .pending
+            .iter()
+            .filter(|(_, r)| matches!(r.what, Pending::Download { .. }) && now.duration_since(r.at) >= DOWNLOAD_START)
+            .map(|(id, _)| *id)
+            .collect();
+        late.into_iter().flat_map(|request| self.request_failed(request, "downloads.download: the download did not start.")).collect()
+    }
+
+    /// Kept in order, so the oldest entry still leaves the window first.
+    fn spend(&mut self, r: &Request) {
+        let opened = self.opened.entry(r.sender.install_id.clone()).or_default();
+        let at = opened.back().map_or(r.at, |last| r.at.max(*last));
+        opened.push_back(at);
     }
 
     /// Whether the install may see or change `cookie`: it holds a grant for the cookie's own host,
@@ -395,7 +449,7 @@ impl Router {
                 }
             })
         };
-        let done = checked(self).and_then(|(what, op)| Ok((self.pend(sender, id, what)?, op)));
+        let done = checked(self).and_then(|(what, op)| Ok((self.pend(sender, id, what, env.now)?, op)));
         match done {
             Ok((request, op)) => vec![Out::Cookies { install_id, request, op }],
             Err(e) => self.finish(sender, id, Err(e)),
@@ -484,8 +538,8 @@ impl Router {
         };
         let started = checked()
             .and_then(|(url, filename)| {
-                self.may_navigate(&sender.install_id, "downloads.download", env.now)?;
-                Ok((self.pend(sender, id, Pending::Download { url: url.clone() })?, url, filename))
+                self.may_open(&sender.install_id, "downloads.download", env.now)?;
+                Ok((self.pend(sender, id, Pending::Download { url: url.clone() }, env.now)?, url, filename))
             })
             .map(|(request, url, filename)| vec![Out::Download { install_id: sender.install_id.clone(), request, url, filename }]);
         started.unwrap_or_else(|e| self.finish(sender, id, Err(e)))
@@ -495,7 +549,10 @@ impl Router {
     /// or refused it.
     pub fn download_started(&mut self, request: u64, result: Result<u64, String>) -> Vec<Out> {
         let Some(r) = self.pending.remove(&request) else { return Vec::new() };
-        let Pending::Download { url } = r.what else { return Vec::new() };
+        let Pending::Download { url } = r.what.clone() else { return Vec::new() };
+        if result.is_ok() {
+            self.spend(&r);
+        }
         let result = result.map(|download| {
             let list = self.downloads.entry(r.sender.install_id.clone()).or_default();
             if list.len() >= MAX_DOWNLOADS {
@@ -514,6 +571,7 @@ impl Router {
         for (install_id, list) in &mut self.downloads {
             let Some(d) = list.iter_mut().find(|d| d.id == download) else { continue };
             let mut delta = json!({"id": download});
+            let before = (d.state, d.filename.clone());
             if d.state != state {
                 delta["state"] = json!({"previous": d.state, "current": state});
                 d.state = state;
@@ -521,6 +579,9 @@ impl Router {
             if let Some(name) = filename.filter(|n| *n != d.filename) {
                 delta["filename"] = json!({"previous": d.filename, "current": name});
                 d.filename = name.to_owned();
+            }
+            if before == (d.state, d.filename.clone()) {
+                continue;
             }
             let event = json!({"event": "downloads.onChanged", "args": [delta]}).to_string();
             out.push((install_id.clone(), event));
@@ -552,8 +613,8 @@ impl Router {
         };
         let prefix = self.redirect_url(&sender.install_id, None);
         let started = checked().and_then(|url| {
-            self.may_navigate(&sender.install_id, "identity.launchWebAuthFlow", env.now)?;
-            Ok((self.pend(sender, id, Pending::Auth { prefix: prefix.clone() })?, url))
+            self.may_open(&sender.install_id, "identity.launchWebAuthFlow", env.now)?;
+            Ok((self.pend(sender, id, Pending::Auth { prefix: prefix.clone() }, env.now)?, url))
         });
         match started {
             Ok((request, url)) => vec![Out::AuthFlow { install_id: sender.install_id.clone(), request, url, redirect: prefix }],
@@ -566,6 +627,7 @@ impl Router {
     pub fn auth_flow_done(&mut self, request: u64, redirect: Option<&Url>) -> Vec<Out> {
         let Some(r) = self.pending.remove(&request) else { return Vec::new() };
         let Pending::Auth { prefix } = &r.what else { return Vec::new() };
+        self.spend(&r);
         let result = match redirect.filter(|u| auth_redirect(prefix, u)) {
             Some(url) => Ok((url.as_str().into(), Vec::new())),
             None => Err("The user did not approve access.".to_owned()),

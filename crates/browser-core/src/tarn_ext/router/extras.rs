@@ -316,6 +316,7 @@ impl Router {
             info["checked"] = item.checked.into();
             info["wasChecked"] = was.into();
         }
+        self.gesture.insert(install_id.to_owned(), env.now);
         let tab = self.tab_json(install_id, tab, env);
         let event = json!({"event": "contextMenus.onClicked", "args": [info, tab]});
         self.deliver_to_page(install_id, PageKind::Background, event.to_string(), env.now)
@@ -343,6 +344,7 @@ impl Router {
         if !known || !self.installs.get(install_id).is_some_and(|i| i.background) {
             return Vec::new();
         }
+        self.gesture.insert(install_id.to_owned(), env.now);
         let tab = tab.map_or(Value::Null, |t| self.tab_json(install_id, t, env));
         let event = json!({"event": "commands.onCommand", "args": [name, tab]});
         self.deliver_to_page(install_id, PageKind::Background, event.to_string(), env.now)

@@ -109,6 +109,10 @@ impl<D: Platform> Shell<D> {
     }
 
     pub fn dismiss_notice(&mut self) {
+        if self.can_open_notification() {
+            let effects = self.notification_went(std::time::Instant::now());
+            self.ext.queued.extend(effects);
+        }
         if self.download_notices.first().is_some_and(|(text, _)| self.notice.as_ref() == Some(text)) {
             self.download_notices.remove(0);
         }

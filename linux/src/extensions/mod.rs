@@ -10,7 +10,7 @@ use browser_core::Core;
 use browser_core::extensions::{EVERY_SITE_SETTING, every_site_setting};
 use browser_core::tarn_ext::grants::Answer;
 use browser_core::tarn_ext::load_hold;
-use browser_core::tarn_ext::router::{From, NOT_ON_CLIENT, Sender, TabInfo, Target};
+use browser_core::tarn_ext::router::{CookieOp, From, NOT_ON_CLIENT, Sender, TabInfo, Target};
 use browser_core::tarn_ext::runtime::{self, Action, Call, Effect, Policy};
 use browser_core::tarn_ext::{LoadError, Package};
 use engine::tarn_ext::{FrameId, FrameNav, PageKind, World};
@@ -30,7 +30,7 @@ pub enum Note {
     UpdateTab { profile: Id, tab: u64, url: Option<Url>, active: bool },
     OpenOptions { profile: Id, install: String },
     OpenSidePanel { profile: Id, install: String },
-    Notify { profile: Id, text: String },
+    Notify { profile: Id, install: String, id: String, text: String },
     CloseTab { profile: Id, tab: u64 },
     ReloadTab { profile: Id, tab: u64 },
     Changed,
@@ -239,11 +239,11 @@ fn carry_out(effects: Effects) {
             Effect::ActionChanged(_) => with(|rt| note(rt, Note::Changed)),
             Effect::ScriptsChanged(profile) => with(|rt| rt.push(profile)),
             Effect::OpenSidePanel { profile, install_id } => with(|rt| note(rt, Note::OpenSidePanel { profile, install: install_id })),
-            Effect::Notify { profile, source, title, message, .. } => {
-                with(|rt| note(rt, Note::Notify { profile, text: format!("{source}: {title} \u{2014} {message}") }))
+            Effect::Notify { profile, install_id, id, source, title, message } => {
+                with(|rt| note(rt, Note::Notify { profile, install: install_id, id, text: format!("{source}: {title} \u{2014} {message}") }))
             }
             Effect::Unnotify { .. } => {}
-            Effect::Cookies { profile, request, .. } => carry_out(with(|rt| rt.rt.request_failed(profile, request, &format!("cookies {NOT_ON_CLIENT}")))),
+            Effect::Cookies { profile, request, op } => cookies(profile, request, op),
             Effect::Download { profile, request, .. } => {
                 carry_out(with(|rt| rt.rt.request_failed(profile, request, &format!("downloads.download {NOT_ON_CLIENT}"))));
             }
@@ -251,6 +251,23 @@ fn carry_out(effects: Effects) {
                 carry_out(with(|rt| rt.rt.request_failed(profile, request, &format!("identity.launchWebAuthFlow {NOT_ON_CLIENT}"))));
             }
         }
+    }
+}
+
+/// Carries out a `cookies` call on the profile's own WebKitGTK jar.
+fn cookies(profile: Id, request: u64, op: CookieOp) {
+    let Some(key) = with(|rt| rt.uuids.get(&profile).cloned()).map(StoreKey::Persistent) else {
+        return carry_out(with(|rt| rt.rt.request_failed(profile, request, "The profile is not open.")));
+    };
+    let written = move |result: Result<(), String>| carry_out(with(|rt| rt.rt.cookie_written(profile, request, result)));
+    match op {
+        CookieOp::Read => crate::webview::session::cookies(&key, move |jar| {
+            carry_out(with(|rt| rt.call(profile, |rt, call| rt.cookies_read(profile, request, &jar, call))));
+        }),
+        CookieOp::Write(cookie) => crate::webview::session::set_cookie(&key, &cookie, move |ok| {
+            written(if ok { Ok(()) } else { Err("cookies.set: the cookie could not be stored.".to_owned()) });
+        }),
+        CookieOp::Delete(cookie) => crate::webview::session::delete_cookie(&key, &cookie, move || written(Ok(()))),
     }
 }
 
@@ -495,6 +512,11 @@ pub fn buttons(profile: Id, tab: Option<u64>) -> Vec<Button> {
 
 pub fn commands(profile: Id) -> Vec<(String, String, browser_core::tarn_ext::manifest::Command)> {
     with(|rt| rt.rt.commands(profile))
+}
+
+/// The user clicked (`clicked`) the notification `id` of an install, or it went away unclicked.
+pub fn notification_event(profile: Id, install_id: &str, id: &str, clicked: bool) {
+    carry_out(with(|rt| rt.call(profile, |rt, call| rt.notification_event(profile, install_id, id, clicked, call))));
 }
 
 /// The user ran an install's command other than `_execute_action`, with `tab` in front.

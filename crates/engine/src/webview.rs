@@ -363,6 +363,31 @@ impl WebView {
         });
     }
 
+    /// Downloads `url` in this view's data store, through its download checks into Downloads, as
+    /// a link the user saved; `started` gets the download's id once it saves, or why it did not.
+    pub fn download(&self, url: &Url, name: Option<&str>, started: impl FnOnce(Result<u64, String>) + 'static) {
+        let requested = std::cell::RefCell::new(Some(crate::downloads::Requested::new(name, started)));
+        let https_only = (objc2::DefinedClass::ivars(&*self._delegate).site_for)(url).level.policy().https_only;
+        let mut url = url.clone();
+        if nav_policy::upgrades_to_https(&url, https_only) {
+            let _ = url.set_scheme("https");
+        }
+        let Some(ns_url) = NSURL::URLWithString(&NSString::from_str(url.as_str())) else { return };
+        let request = NSURLRequest::requestWithURL(&ns_url);
+        let delegate = Weak::from_retained(&self._delegate);
+        let adopt = RcBlock::new(move |download: std::ptr::NonNull<objc2_web_kit::WKDownload>| {
+            // SAFETY: WebKit passes a live download for the duration of the call.
+            let download = unsafe { download.as_ref() };
+            match (delegate.load(), requested.take()) {
+                (Some(delegate), Some(requested)) => delegate.adopt_requested(download, requested, https_only),
+                // SAFETY: cancelling a live download; no completion handler needed.
+                _ => unsafe { download.cancel(None) },
+            }
+        });
+        // SAFETY: main-thread call with a valid request; WebKit copies the block.
+        unsafe { self.view.startDownloadUsingRequest_completionHandler(&request, &adopt) };
+    }
+
     /// Runs `load` once the profile's built-in rule list for this view's level is attached; that
     /// list carries the private-network and HTTPS rules, so if it failed nothing is loaded. It also
     /// waits while the filter lists attach, and then while the profile holds loads for its extensions'

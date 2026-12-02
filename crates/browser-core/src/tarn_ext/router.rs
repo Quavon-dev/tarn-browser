@@ -15,7 +15,7 @@ use super::{Access, Package};
 
 mod apis;
 mod extras;
-pub use apis::{CookieOp, MAX_NOTIFY, NOT_ON_CLIENT, auth_redirect};
+pub use apis::{CookieOp, DOWNLOAD_START, MAX_NOTIFY, NOT_ON_CLIENT, auth_redirect};
 pub use extras::{MAX_MENU_ITEMS, MAX_REGISTERED_BYTES, MenuContext, MenuEntry, MenuKind, Registered};
 
 pub const MAX_RATE: usize = 200;
@@ -30,6 +30,9 @@ const MAX_POPUP_TAIL: usize = 256;
 pub const MIN_ALARM: Duration = Duration::from_secs(30);
 const MAX_ALARM_MINUTES: f64 = 60. * 24. * 366.;
 pub const OPENED_WINDOW: Duration = Duration::from_secs(10);
+/// How long after the user clicked the install's button, ran its command or chose its menu entry it
+/// may open its side panel.
+pub const GESTURE_WINDOW: Duration = Duration::from_secs(5);
 pub const MAX_BADGE_CHARS: usize = 4;
 pub const MAX_QUEUED: usize = 64;
 pub const REPLY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -188,6 +191,8 @@ pub enum Out {
     },
     /// Opens the install's side panel (`Router::side_panel`) as `PageKind::SidePanel`.
     OpenSidePanel(String),
+    /// Closes the install's open side panel.
+    CloseSidePanel(String),
     /// Answered with `Router::cookies_read` or `Router::cookie_written`.
     Cookies {
         install_id: String,
@@ -370,6 +375,10 @@ pub struct Router {
     pending: HashMap<u64, apis::Request>,
     next_request: u64,
     downloads: HashMap<String, Vec<apis::Download>>,
+    /// When the user last clicked each install's button, ran its command or chose its menu entry.
+    gesture: HashMap<String, Instant>,
+    /// Tabs whose main frame committed a document since the listing last showed it.
+    committed: HashSet<TabId>,
 }
 
 fn target(from: From) -> Target {
@@ -483,6 +492,7 @@ impl Router {
         self.active_tab.remove(install_id);
         self.rate.retain(|(i, _), _| i != install_id);
         self.opened.remove(install_id);
+        self.gesture.remove(install_id);
         out
     }
 
@@ -523,6 +533,7 @@ impl Router {
         self.active_tab.retain(|_, (t, _)| *t != tab);
         self.actions.retain(|(_, t), _| *t != Some(tab));
         self.stale_titles.remove(&tab);
+        self.committed.remove(&tab);
         let mut out = self.end_ports(|e| in_tab(e.from, tab), None, None);
         out.extend(self.unanswered(|w| matches!(w, Waiter::Tab(t) | Waiter::Frame(t, _) if t == tab), None, Ok(Value::Null)));
         out
@@ -542,6 +553,7 @@ impl Router {
             self.stale_titles.insert(tab, (held_title.to_owned(), site));
         }
         self.active_tab.retain(|_, (t, _)| *t != tab);
+        self.committed.insert(tab);
         self.end_ports(|e| in_tab(e.from, tab), None, None)
     }
 
@@ -571,6 +583,7 @@ impl Router {
         if installed.active_tab && tab.url.as_ref().and_then(|u| web_host(u)).is_some() {
             self.active_tab.insert(install_id.to_owned(), (tab.id, tab.url.as_ref().and_then(|u| web_host(u)).map(str::to_owned)));
         }
+        self.gesture.insert(install_id.to_owned(), env.now);
         if self.opens_panel_on_click(install_id) {
             return vec![Out::OpenSidePanel(install_id.to_owned())];
         }
@@ -614,6 +627,7 @@ impl Router {
             let to = Sender { install_id: d.install_id, from: d.reply_to, origin: None };
             out.push(self.reply(&to, d.request, result));
         }
+        out.extend(self.expire_downloads(now));
         out
     }
 
@@ -1123,7 +1137,10 @@ impl Router {
     pub fn tabs_changed(&mut self, env: &Env) -> Vec<Out> {
         self.observe_titles(env.tabs);
         let now: BTreeMap<TabId, TabInfo> = env.tabs.iter().map(|t| (t.id, t.clone())).collect();
-        let Some(before) = self.seen.replace(now.clone()) else { return Vec::new() };
+        let Some(before) = self.seen.replace(now.clone()) else {
+            self.committed.clear();
+            return Vec::new();
+        };
         let quiet = |t: &TabInfo| t.url.as_ref().is_some_and(|u| (env.locked)(u));
         let mut out = Vec::new();
         for install_id in self.installs.keys() {
@@ -1169,6 +1186,11 @@ impl Router {
             }
             events.truncate(MAX_QUEUED);
             out.extend(events.iter().flat_map(|e| self.to_ready_pages(install_id, &e.to_string())));
+        }
+        for tab in env.tabs {
+            if before.get(&tab.id).is_some_and(|old| old.url != tab.url || (old.loading && !tab.loading)) {
+                self.committed.remove(&tab.id);
+            }
         }
         out
     }
@@ -1389,14 +1411,21 @@ impl Router {
 
     /// At most `MAX_OPENED` tabs opened, navigated or reloaded per `OPENED_WINDOW` per install.
     fn may_navigate(&mut self, install_id: &str, call: &str, now: Instant) -> Result<(), String> {
+        self.can_navigate(install_id, call, now, self.waiting(install_id))?;
+        self.opened.entry(install_id.to_owned()).or_default().push_back(now);
+        Ok(())
+    }
+
+    /// Whether the install may open one more tab or window at `now`, with `in_flight` more that
+    /// the shell has not taken yet counted as opened.
+    fn can_navigate(&mut self, install_id: &str, call: &str, now: Instant, in_flight: usize) -> Result<(), String> {
         let opened = self.opened.entry(install_id.to_owned()).or_default();
         while opened.front().is_some_and(|t| now.duration_since(*t) >= OPENED_WINDOW) {
             opened.pop_front();
         }
-        if opened.len() >= MAX_OPENED {
+        if opened.len() + in_flight >= MAX_OPENED {
             return Err(format!("{call}: too many tabs opened or navigated."));
         }
-        opened.push_back(now);
         Ok(())
     }
 

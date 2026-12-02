@@ -56,6 +56,9 @@ pub enum Action {
     RestoreDownloads(Box<(bool, store::Id, Vec<store::Download>)>),
     /// Takes a held warning away.
     Dismiss,
+    /// An extension's notification: profile, install and notification id. A click on it, or its
+    /// going away unclicked, reaches the extension (`Runtime::notification_event`).
+    Notification(Box<(store::Id, String, String)>),
 }
 
 impl Action {
@@ -69,6 +72,7 @@ impl Action {
             Action::Download(_) => "Download",
             Action::RestoreDownloads(_) => "Undo",
             Action::Dismiss => "Dismiss",
+            Action::Notification(_) => "Open",
         }
     }
 }
@@ -236,6 +240,10 @@ impl Browser {
         wait: Duration,
         cx: &mut Context<Self>,
     ) {
+        if let Some(Action::Notification(n)) = self.toast.current.as_ref().and_then(|t| t.action.as_ref()).filter(|a| Some(*a) != action.as_ref()) {
+            let (profile, install, id) = (**n).clone();
+            self.core.tarn.borrow().send(crate::tarn_ext::Msg::Notification { profile, install, id, clicked: false });
+        }
         let serial = self.toast.show(tone, text, action, place, false);
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -251,6 +259,10 @@ impl Browser {
                 cx.background_executor().timer(fade).await;
             }
             this.update(cx, |b, cx| {
+                if let Some(Action::Notification(n)) = b.toast.current.as_ref().filter(|t| t.serial == serial).and_then(|t| t.action.as_ref()) {
+                    let (profile, install, id) = (**n).clone();
+                    b.core.tarn.borrow().send(crate::tarn_ext::Msg::Notification { profile, install, id, clicked: false });
+                }
                 // Closed here too, since a minimised window does not render to close it.
                 if b.toast.expire(serial) {
                     b.close_toast_window(cx);
@@ -287,6 +299,10 @@ impl Browser {
                 let (private, profile_id, list) = *cleared;
                 self.core.restore_downloads(private, profile_id, &list);
                 self.downloads_popover.changed += 1;
+            }
+            Some(Action::Notification(n)) => {
+                let (profile, install, id) = *n;
+                self.core.tarn.borrow().send(crate::tarn_ext::Msg::Notification { profile, install, id, clicked: true });
             }
             _ => {}
         }

@@ -21,29 +21,37 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
-### Extension notifications, side panel, cookies, downloads and sign-in windows (2026-12-02)
+### Extension side panel, cookies, downloads and sign-in windows (2026-12-02)
 
-What it does: an extension's `notifications`, `sidePanel`, `cookies`, `downloads` and
+What it does: an extension's `sidePanel`, `cookies`, `downloads` and
 `identity.launchWebAuthFlow` calls do what Chrome's do, behind their switches.
-Shared API: `browser_core::tarn_ext::runtime::Effect::{Notify, OpenSidePanel, Cookies, Download, AuthFlow}`
-answered with `Runtime::{notification_event, cookies_read, cookie_written, download_started,
-download_changed, auth_flow_done}`; `router::auth_redirect` decides the redirect.
-Reference: `crates/app/src/tarn_ext.rs` (`notify`, `cookies`, `open_options` with `PageKind::SidePanel`).
+Shared API: `browser_core::tarn_ext::runtime::Effect::{OpenSidePanel, Cookies, Download, AuthFlow}`
+answered with `Runtime::{cookies_read, cookie_written, download_started, download_changed,
+auth_flow_done}`; `router::auth_redirect` decides the redirect.
+Reference: `crates/app/src/tarn_ext.rs` (`cookies`, `download`, `open_options` with
+`PageKind::SidePanel`), `crates/app/src/browser.rs` (`on_download` reports `download_changed`),
+`engine::WebView::download`, `linux/src/extensions/mod.rs` (`cookies`).
 
-Every client already has `webNavigation`, notifications as a toast naming the extension and the
-side panel shown like the options page. Still missing:
+Every client has `webNavigation`, notifications as a toast whose Open button and dismissal reach
+the extension, and the side panel shown like the options page. Still missing:
 
-- [ ] macOS — a native notification (Notification Centre) with its click reported to
-  `notification_event`; the side panel docked beside the sidebar rather than a popover over it;
-  `downloads.download` (a `startDownload` web view operation, then `download_started` and
-  `download_changed` from the download manager's events); the auth window (a Tarn-owned window of
-  the profile whose navigation policy stops at `auth_redirect` without loading it)
-- [ ] Windows — as macOS, and `cookies` on the CEF cookie manager (`data_store_windows.rs`)
-- [ ] Linux — as macOS, and `cookies` on WebKitGTK's cookie manager (`linux/src/webview/session.rs`)
-- [ ] iOS — native notification, downloads, the auth window (`ASWebAuthenticationSession` or a
-  sheet with the same stop), `cookies` on `WKHTTPCookieStore` (`mobile/ios`)
-- [ ] Android — as iOS, with `CookieManager` and a Custom Tab or sheet for the auth window
-  (`mobile/android`)
+- [ ] macOS — the side panel docked beside the sidebar rather than a popover over it; the auth
+  window (a Tarn-owned window of the profile whose navigation policy stops at `auth_redirect`
+  without loading it, calling `auth_flow_done`, or `request_failed` when it cannot open);
+  `WebView::download` in Chromium tabs, once each redirect of a download Chromium starts can be
+  checked with `opens_as_tab` (and kept on HTTPS at Strict) before it is requested
+- [ ] Windows — as macOS
+- [ ] Linux — as macOS; `cookies.set` with `sameSite: "no_restriction"` (`session::to_soup`
+  refuses `SameSite=None`); and `downloads.download` (a `download` command on `tarn.webview` that
+  `session::track` takes up under the asked name, answered with the download's id, and its
+  states passed to `download_changed`)
+- [ ] iOS — downloads (a `download` command on the web view through `transfers.rs`), the auth
+  window (`ASWebAuthenticationSession` or a sheet with the same stop), `cookies` on
+  `WKHTTPCookieStore` (`mobile/ios`)
+- [ ] Android — as iOS; `TarnWebView` reports a fragment or `pushState` change as `committed`, so
+  `Router::navigated` takes it for a load: mark it as same-document so `webNavigation` sends
+  `onReferenceFragmentUpdated` / `onHistoryStateUpdated`; with `CookieManager` (which reads cookies only by address and without
+  their attributes) and a Custom Tab or sheet for the auth window (`mobile/android`)
 
 ### Mini window for links from other apps (2026-12-02)
 

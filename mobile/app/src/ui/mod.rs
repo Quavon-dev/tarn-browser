@@ -544,7 +544,7 @@ fn notice(ui: Ui) -> impl IntoElement {
                     if s.notice.as_ref() == Some(&shown) {
                         s.dismiss_notice();
                     }
-                    Vec::new()
+                    std::mem::take(&mut s.ext.queued)
                 })
             }));
         }
@@ -588,6 +588,10 @@ fn notice(ui: Ui) -> impl IntoElement {
                             )
                         }))
                         .child(dynamic(move || {
+                            ui.read(|s| s.can_open_notification())
+                                .then(|| tarn_nsh_shared::controls::toast_action("Open", move || ui.act(|s| s.open_notification())))
+                        }))
+                        .child(dynamic(move || {
                             ui.read(|s| s.can_undo_sort()).then(|| {
                                 tarn_nsh_shared::controls::toast_action("Undo Sort", move || {
                                     ui.act(|s| {
@@ -620,7 +624,7 @@ fn notice(ui: Ui) -> impl IntoElement {
                         .child(icon_button(icons::CLOSE, "Dismiss", move || {
                             ui.act(|s| {
                                 s.dismiss_notice();
-                                Vec::new()
+                                std::mem::take(&mut s.ext.queued)
                             })
                         }))
                 })

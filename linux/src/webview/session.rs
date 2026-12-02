@@ -219,6 +219,25 @@ pub fn to_soup(c: &Cookie) -> Option<soup::Cookie> {
     from_soup(&mut out).filter(|back| back == c).map(|_| out)
 }
 
+/// The profile's WebKitGTK jar, for an extension's `cookies` calls; empty when it cannot be read.
+pub fn cookies(key: &StoreKey, done: impl FnOnce(Vec<Cookie>) + 'static) {
+    let Some(manager) = acquire(key).and_then(|s| s.cookie_manager()) else { return done(Vec::new()) };
+    manager.all_cookies(None::<&gio::Cancellable>, move |all| done(all.unwrap_or_default().into_iter().filter_map(|mut c| from_soup(&mut c)).collect()));
+}
+
+/// Writes one cookie into the profile's jar; `done` learns whether WebKitGTK took it.
+pub fn set_cookie(key: &StoreKey, cookie: &Cookie, done: impl FnOnce(bool) + 'static) {
+    let (Some(manager), Some(soup)) = (acquire(key).and_then(|s| s.cookie_manager()), to_soup(cookie)) else { return done(false) };
+    manager.add_cookie(&soup, None::<&gio::Cancellable>, move |written| done(written.is_ok()));
+}
+
+pub fn delete_cookie(key: &StoreKey, cookie: &Cookie, done: impl FnOnce() + 'static) {
+    let Some(manager) = acquire(key).and_then(|s| s.cookie_manager()) else { return done() };
+    let domain = if cookie.host_only { cookie.domain.clone() } else { format!(".{}", cookie.domain) };
+    let soup = soup::Cookie::new(&cookie.name, &cookie.value, &domain, &cookie.path, -1);
+    manager.delete_cookie(&soup, None::<&gio::Cancellable>, move |_| done());
+}
+
 struct Tally {
     pending: usize,
     written: usize,

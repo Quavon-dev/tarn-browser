@@ -95,6 +95,12 @@ impl WebView {
         }
     }
 
+    /// Downloads `url` in the view's profile through its download checks into Downloads, as a
+    /// link the user saved; `started` gets the download's id once it saves, or why it did not.
+    pub fn download(&self, url: &Url, name: Option<&str>, started: impl FnOnce(Result<u64, String>) + 'static) {
+        both!(self, v => v.download(url, name, started))
+    }
+
     pub fn set_frame(&self, x: f64, y: f64, width: f64, height: f64) {
         both!(self, v => v.set_frame(x, y, width, height))
     }

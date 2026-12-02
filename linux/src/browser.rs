@@ -107,6 +107,8 @@ pub enum ToastAction {
     Reveal(String),
     /// The download list a Clear removed: (private, profile, its rows).
     RestoreDownloads(Box<(bool, Id, Vec<store::Download>)>),
+    /// An extension's notification: profile, install and notification id.
+    Notification(Box<(Id, String, String)>),
 }
 
 impl ToastAction {
@@ -115,6 +117,7 @@ impl ToastAction {
             ToastAction::Undo(_) | ToastAction::RestoreDownloads(_) => "Undo",
             ToastAction::UndoSort(_) => "Undo Sort",
             ToastAction::Reveal(_) => "Show in Folder",
+            ToastAction::Notification(_) => "Open",
         }
     }
 }
@@ -385,6 +388,11 @@ impl Browser {
     }
 
     fn push_toast(&mut self, mut toast: Toast) {
+        for t in self.toast.iter().chain(&self.toasts_waiting).filter(|t| !t.held && t.action != toast.action) {
+            if let Some(ToastAction::Notification(n)) = &t.action {
+                crate::extensions::notification_event(n.0, &n.1, &n.2, false);
+            }
+        }
         self.toast_serial += 1;
         toast.serial = self.toast_serial;
         let mut queue: Vec<Toast> = self.toast.take().into_iter().chain(std::mem::take(&mut self.toasts_waiting)).collect();
@@ -399,8 +407,11 @@ impl Browser {
         }
     }
 
-    /// Takes the toast away and shows the next one waiting.
+    /// Takes the toast away and shows the next one waiting; an extension's notification hears it went.
     pub fn dismiss_toast(&mut self) {
+        if let Some(ToastAction::Notification(n)) = self.toast.as_ref().and_then(|t| t.action.as_ref()) {
+            crate::extensions::notification_event(n.0, &n.1, &n.2, false);
+        }
         self.toast = (!self.toasts_waiting.is_empty()).then(|| self.toasts_waiting.remove(0));
     }
 
@@ -416,7 +427,7 @@ impl Browser {
     }
 
     pub fn take_toast_action(&mut self) {
-        let action = self.toast.as_ref().and_then(|t| t.action.clone());
+        let action = self.toast.take().and_then(|t| t.action);
         self.dismiss_toast();
         match action {
             Some(ToastAction::Undo(serial)) => self.undo_close(serial),
@@ -428,6 +439,7 @@ impl Browser {
                 let (private, profile, rows) = *cleared;
                 self.core.restore_downloads(private, profile, &rows);
             }
+            Some(ToastAction::Notification(n)) => crate::extensions::notification_event(n.0, &n.1, &n.2, true),
             Some(ToastAction::Reveal(_)) | None => {}
         }
     }

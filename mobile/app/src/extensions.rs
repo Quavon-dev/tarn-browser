@@ -61,6 +61,8 @@ pub struct Runtime {
     pub show_popup: bool,
     pub locales: Vec<String>,
     pub root: std::path::PathBuf,
+    /// The notice showing an extension's notification: its text, profile, install and id.
+    pub notification: Option<(String, Id, String, String)>,
 }
 
 pub fn world(install_id: &str) -> String {
@@ -196,6 +198,27 @@ impl<D: Platform> Shell<D> {
         self.carry(outs, now)
     }
 
+    /// Whether the notice shows an extension's notification, which the user can open.
+    pub fn can_open_notification(&self) -> bool {
+        self.ext.notification.as_ref().is_some_and(|(text, ..)| self.notice.as_ref() == Some(text))
+    }
+
+    /// The user tapped Open on an extension's notification: its background hears `onClicked`.
+    pub fn open_notification(&mut self) -> Vec<Effect> {
+        if !self.can_open_notification() {
+            return Vec::new();
+        }
+        let Some((_, profile, install, id)) = self.ext.notification.take() else { return Vec::new() };
+        self.notice = None;
+        self.route(profile, Instant::now(), |rt, call| rt.notification_event(profile, &install, &id, true, call))
+    }
+
+    /// The extension's notification left the notice unopened: its background hears `onClosed`.
+    pub(crate) fn notification_went(&mut self, now: Instant) -> Vec<Effect> {
+        let Some((_, profile, install, id)) = self.ext.notification.take() else { return Vec::new() };
+        self.route(profile, now, |rt, call| rt.notification_event(profile, &install, &id, false, call))
+    }
+
     /// A message from an install's world in a tab.
     pub fn extension_message(&mut self, key: TabKey, data: &Value, now: Instant) -> Vec<Effect> {
         let (Some(profile), false) = (self.extension_profile(), key.private) else { return Vec::new() };
@@ -293,9 +316,14 @@ impl<D: Platform> Shell<D> {
                         self.ext.show_popup = self.popup().is_some();
                     }
                 }
-                runtime::Effect::Notify { profile, source, title, message, .. } => {
+                runtime::Effect::Notify { profile, install_id, id, source, title, message } => {
                     if self.extension_profile() == Some(profile) && self.model.current_space().is_some_and(|s| !s.private) {
-                        self.toast(format!("{source}: {title} \u{2014} {message}"));
+                        let text = format!("{source}: {title} \u{2014} {message}");
+                        if self.ext.notification.as_ref().is_some_and(|(_, p, i, n)| (*p, i, n) != (profile, &install_id, &id)) {
+                            effects.extend(self.notification_went(now));
+                        }
+                        self.toast_as(browser_core::toast::Tone::Info, text.clone());
+                        self.ext.notification = Some((text, profile, install_id, id));
                     }
                 }
                 runtime::Effect::Cookies { profile, request, .. } => {

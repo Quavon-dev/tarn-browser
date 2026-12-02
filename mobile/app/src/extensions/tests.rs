@@ -477,3 +477,18 @@ fn switching_space_raises_no_tab_events_and_a_popup_makes_way_for_options() {
     assert_eq!(s.shell.popup().map(|p| p.kind), Some(PageKind::Options), "the popup closed and the options page opened");
     assert!(s.shell.ext.show_popup);
 }
+
+#[test]
+fn an_extensions_notification_can_be_opened_once_and_goes_away() {
+    let mut s = setup();
+    s.shell.toast("Shop Helper: Hi \u{2014} there".into());
+    s.shell.ext.notification = Some(("Shop Helper: Hi \u{2014} there".into(), s.profile, ID.into(), "n1".into()));
+    assert!(s.shell.can_open_notification());
+    s.shell.open_notification();
+    assert!(s.shell.notice.is_none() && s.shell.ext.notification.is_none(), "Open takes the notice and the notification away");
+    assert!(!s.shell.can_open_notification());
+    s.shell.toast("Shop Helper: Again \u{2014} there".into());
+    s.shell.ext.notification = Some(("Shop Helper: Again \u{2014} there".into(), s.profile, ID.into(), "n2".into()));
+    s.shell.dismiss_notice();
+    assert!(s.shell.ext.notification.is_none(), "dismissing it reports it went");
+}

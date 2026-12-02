@@ -1883,6 +1883,16 @@ fn web_navigation_reports_main_frame_loads_of_granted_tabs_only() {
     assert_eq!(names, ["webNavigation.onDOMContentLoaded", "webNavigation.onCompleted"]);
     assert_eq!(w.call("webNavigation.getFrame", json!([{"tabId": 1, "frameId": 0}]), now)["result"]["url"], "https://www.shop.test/next");
     assert!(w.call("webNavigation.getAllFrames", json!([{"tabId": 2}]), now)["result"].is_null(), "no frames of an ungranted tab");
+    w.tabs[0].url = Some(url("https://www.shop.test/next#part"));
+    let names: Vec<String> = changed(&mut w).iter().map(|v| v["event"].as_str().unwrap().to_owned()).collect();
+    assert_eq!(names, ["webNavigation.onReferenceFragmentUpdated"], "a fragment change loads nothing");
+    w.tabs[0].url = Some(url("https://www.shop.test/pushed"));
+    let names: Vec<String> = changed(&mut w).iter().map(|v| v["event"].as_str().unwrap().to_owned()).collect();
+    assert_eq!(names, ["webNavigation.onHistoryStateUpdated"], "history.pushState loads nothing");
+    w.router.navigated(1, "", None);
+    w.tabs[0].url = Some(url("https://www.shop.test/loaded"));
+    let names: Vec<String> = changed(&mut w).iter().map(|v| v["event"].as_str().unwrap().to_owned()).collect();
+    assert_eq!(names[0], "webNavigation.onBeforeNavigate", "a committed document between two listings is a load");
     w.package.switch_off(&set_api("", "webNavigation", false));
     w.router.add(&w.package);
     w.tabs[0].url = Some(url("https://www.shop.test/third"));
@@ -1939,15 +1949,30 @@ fn the_side_panel_opens_from_its_own_files_and_can_take_the_action_click() {
     assert!(w.call("sidePanel.setOptions", json!([{"tabId": 1, "path": "options.html"}]), now)["error"].is_string());
     assert!(w.call("sidePanel.setOptions", json!([{"path": "options.html#a"}]), now)["error"].is_null());
     assert_eq!(w.call("sidePanel.getOptions", json!([{}]), now)["result"], json!({"path": "options.html#a", "enabled": true}));
-    let out = w.send(BACKGROUND, json!({"id": 3, "call": "sidePanel.open", "args": [{}]}), now);
-    assert!(out.contains(&Out::OpenSidePanel(ID.into())));
-    assert!(w.call("sidePanel.setPanelBehavior", json!([{"openPanelOnActionClick": true}]), now)["error"].is_null());
+    let open = json!({"id": 3, "call": "sidePanel.open", "args": [{}]});
+    assert!(posts(&w.send(BACKGROUND, open.clone(), now))[0].1["error"].as_str().is_some_and(|e| e.contains("gesture")), "not on its own");
+    let popup = From::Page(PageKind::Popup);
+    w.router.page_opened(ID, PageKind::Popup, now);
+    assert!(w.send(popup, open.clone(), now).contains(&Out::OpenSidePanel(ID.into())), "from its popup");
     let tabs = w.tabs.clone();
+    w.router.clicked(ID, &tabs[0], &env_of(&tabs, now));
+    assert!(w.send(BACKGROUND, open.clone(), now).contains(&Out::OpenSidePanel(ID.into())), "right after the user clicked its button");
+    assert!(posts(&w.send(BACKGROUND, open.clone(), now))[0].1["error"].is_string(), "the click is used up");
+    w.router.clicked(ID, &tabs[0], &env_of(&tabs, now));
+    let late = now + super::router::GESTURE_WINDOW;
+    assert!(posts(&w.send(BACKGROUND, open, late))[0].1["error"].is_string(), "nor long after it");
+    assert!(w.call("sidePanel.setPanelBehavior", json!([{"openPanelOnActionClick": true}]), now)["error"].is_null());
     assert_eq!(w.router.clicked(ID, &tabs[0], &env_of(&tabs, now)), [Out::OpenSidePanel(ID.into())]);
     assert!(w.router.popup(ID).is_none(), "the click opens the panel, not a popup");
-    w.call("sidePanel.setOptions", json!([{"enabled": false}]), now);
+    let out = w.send(BACKGROUND, json!({"id": 9, "call": "sidePanel.setOptions", "args": [{"enabled": false}]}), now);
+    assert!(out.contains(&Out::CloseSidePanel(ID.into())), "disabling closes the open panel");
     assert!(w.router.side_panel(ID).is_none());
     assert!(w.call("sidePanel.open", json!([{}]), now)["error"].is_string());
+    w.call("sidePanel.setOptions", json!([{"enabled": true}]), now);
+    w.package.switch_off(&set_api("", "sidePanel", false));
+    w.router.add(&w.package);
+    assert_eq!(w.call("sidePanel.getOptions", json!([{}]), now)["result"]["enabled"], false, "switched off, it reports disabled");
+    assert!(w.call("sidePanel.setOptions", json!([{"enabled": true}]), now)["error"].is_string());
 }
 
 fn cookie(name: &str, domain: &str, host_only: bool) -> engine::cookies::Cookie {
@@ -2061,10 +2086,30 @@ fn downloads_go_through_the_shell_and_only_their_starter_hears_of_them() {
     let changed = posts(&w.router.download_changed(41, "complete", Some("f.zip")));
     assert_eq!(changed[0].1["args"][0]["state"]["current"], "complete");
     assert!(w.router.download_changed(7, "complete", None).is_empty(), "a download it did not start is not reported");
+    assert!(w.router.download_changed(41, "complete", Some("f.zip")).is_empty(), "nothing changed, nothing is reported");
+    let out = w.send(BACKGROUND, json!({"id": 8, "call": "downloads.download", "args": [{"url": "https://a.test/never"}]}), now);
+    assert!(matches!(out.first(), Some(Out::Download { .. })));
+    let tabs = w.tabs.clone();
+    let late = posts(&w.router.tick(&env_of(&tabs, now + super::router::DOWNLOAD_START)));
+    assert!(late.iter().any(|(_, v)| v["id"] == 8 && v["error"].is_string()), "a download never begun fails in time: {late:?}");
     let later = now + super::router::OPENED_WINDOW;
-    let out = w.send(BACKGROUND, json!({"id": 9, "call": "downloads.download", "args": [{"url": "https://a.test/g"}]}), later);
-    let Some(Out::Download { request, .. }) = out.first() else { panic!("{out:?}") };
-    assert!(posts(&w.router.request_failed(*request, "no"))[0].1["error"].is_string());
+    for _ in 0..super::router::MAX_OPENED + 1 {
+        let out = w.send(BACKGROUND, json!({"id": 9, "call": "downloads.download", "args": [{"url": "https://a.test/g"}]}), later);
+        let Some(Out::Download { request, .. }) = out.first() else { panic!("a refused download spends no rate: {out:?}") };
+        assert!(posts(&w.router.request_failed(*request, "no"))[0].1["error"].is_string());
+    }
+    let mut waiting = Vec::new();
+    for _ in 0..super::router::MAX_OPENED {
+        match w.send(BACKGROUND, json!({"id": 9, "call": "downloads.download", "args": [{"url": "https://a.test/g"}]}), later).first() {
+            Some(Out::Download { request, .. }) => waiting.push(*request),
+            other => panic!("{other:?}"),
+        }
+    }
+    assert!(w.call("downloads.download", json!([{"url": "https://a.test/g"}]), later)["error"].is_string(), "ones not yet taken count toward the rate");
+    for request in waiting {
+        w.router.download_started(request, Ok(request + 100));
+    }
+    assert!(w.call("downloads.download", json!([{"url": "https://a.test/g"}]), later)["error"].is_string(), "taken ones spend it");
 }
 
 #[test]

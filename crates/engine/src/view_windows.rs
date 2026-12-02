@@ -287,6 +287,12 @@ impl WebView {
         self.view.stop();
     }
 
+    /// Downloads `url` in the view's profile through its download checks into Downloads, as a
+    /// link the user saved; `started` gets the download's id once it saves, or why it did not.
+    pub fn download(&self, url: &Url, name: Option<&str>, started: impl FnOnce(Result<u64, String>) + 'static) {
+        self.view.download(url, name, started);
+    }
+
     pub fn edit(&self, command: crate::chromium::EditCommand) {
         self.view.edit(command);
     }

@@ -3220,6 +3220,14 @@ impl WebView {
         }
     }
 
+    /// Downloads `url` in this tab's profile, through its download checks into Downloads, as a
+    /// link the user saved; `started` gets the download's id once it saves, or why it did not.
+    /// Not in Chromium tabs yet: each redirect of the download would need the checks a page
+    /// load gets, which Chromium's download path does not give it.
+    pub fn download(&self, _url: &Url, _name: Option<&str>, started: impl FnOnce(Result<u64, String>) + 'static) {
+        started(Err("downloads.download is not available in Chromium tabs yet.".into()));
+    }
+
     /// Also drops a load still waiting for the browser or its gates, so it does not start later.
     pub fn stop(&self) {
         self.0.first_load.borrow_mut().take();

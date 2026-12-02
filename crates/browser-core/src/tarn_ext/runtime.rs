@@ -541,6 +541,7 @@ impl<P, I: Clone> Runtime<P, I> {
                 Out::Notify { install_id, id, source, title, message } => Some(Effect::Notify { profile, install_id, id, source, title, message }),
                 Out::Unnotify { install_id, id } => Some(Effect::Unnotify { profile, install_id, id }),
                 Out::OpenSidePanel(install_id) => Some(Effect::OpenSidePanel { profile, install_id }),
+                Out::CloseSidePanel(install_id) => self.profiles.get_mut(&profile)?.pages.remove(&(install_id, PageKind::SidePanel)).map(Effect::Close),
                 Out::Cookies { request, op, .. } => Some(Effect::Cookies { profile, request, op }),
                 Out::Download { request, url, filename, .. } => Some(Effect::Download { profile, request, url, filename }),
                 Out::AuthFlow { request, url, redirect, .. } => Some(Effect::AuthFlow { profile, request, url, redirect }),

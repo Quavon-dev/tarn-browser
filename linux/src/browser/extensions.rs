@@ -3,7 +3,7 @@ use browser_core::tabs::TabKey;
 use serde_json::Value;
 use store::Id;
 
-use super::Browser;
+use super::{Browser, ToastAction};
 use crate::extensions::{self, Button, Note};
 
 pub const PROMPT_KIND: &str = "extension";
@@ -144,11 +144,11 @@ impl Browser {
                 }
                 true
             }),
-            Note::Notify { profile, text } => {
+            Note::Notify { profile, install, id, text } => {
                 if !self.shows_profile(*profile) {
                     return false;
                 }
-                self.show_toast(text.clone(), None);
+                self.show_toast(text.clone(), Some(ToastAction::Notification(Box::new((*profile, install.clone(), id.clone())))));
                 true
             }
             Note::Changed | Note::PageClosed(_) | Note::OpenOptions { .. } | Note::OpenSidePanel { .. } => false,

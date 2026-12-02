@@ -59,6 +59,9 @@ pub(crate) enum Msg {
     Held(Id, u64),
     CookiesRead { profile: Id, request: u64, jar: Vec<engine::cookies::Cookie> },
     CookieWritten { profile: Id, request: u64, result: Result<(), String> },
+    Notification { profile: Id, install: String, id: String, clicked: bool },
+    DownloadStarted { profile: Id, request: u64, result: Result<u64, String> },
+    DownloadChanged { profile: Id, download: u64, state: &'static str, filename: Option<String> },
 }
 
 type Effects = Vec<Effect<ExtensionPage>>;
@@ -481,6 +484,21 @@ pub(crate) fn on_msg(msg: Msg, cx: &mut App) {
             let effects = core.tarn.borrow_mut().rt.cookie_written(profile, request, result);
             run(&core, effects, cx);
         }
+        Msg::DownloadStarted { profile, request, result } => {
+            let effects = core.tarn.borrow_mut().rt.download_started(profile, request, result);
+            run(&core, effects, cx);
+        }
+        Msg::DownloadChanged { profile, download, state, filename } => {
+            let effects = core.tarn.borrow_mut().rt.download_changed(profile, download, state, filename.as_deref());
+            run(&core, effects, cx);
+        }
+        Msg::Notification { profile, install, id, clicked } => {
+            let tabs = tab_infos(&core, profile, cx);
+            let policy = policy(&core, profile);
+            let call = Call { tabs: &tabs, store: Some(&core.disk), policy: &policy, now: Instant::now() };
+            let effects = core.tarn.borrow_mut().rt.notification_event(profile, &install, &id, clicked, &call);
+            run(&core, effects, cx);
+        }
         Msg::Command { profile, install, name, tab } => {
             let tabs = tab_infos(&core, profile, cx);
             let info = tab.and_then(|t| tabs.iter().find(|i| i.id == t)).cloned();
@@ -668,14 +686,17 @@ fn run(core: &Rc<AppCore>, effects: Effects, cx: &mut App) {
             Effect::ReloadTab { tab, .. } => in_tab_window(cx, tab, |b, key, window, cx| b.reload_as_link(key, window, cx)),
             Effect::ActionChanged(_) => cx.refresh_windows(),
             Effect::ScriptsChanged(profile) => sync_views(core, profile, cx),
-            Effect::Notify { profile, source, title, message, .. } => notify(profile, &format!("{source}: {title} \u{2014} {message}"), cx),
+            Effect::Notify { profile, install_id, id, source, title, message } => {
+                let action = crate::toast::Action::Notification(Box::new((profile, install_id, id)));
+                notify(profile, &format!("{source}: {title} \u{2014} {message}"), action, cx)
+            }
             Effect::Unnotify { .. } => {}
             Effect::Cookies { profile, request, op } => {
                 let effects = cookies(core, profile, request, op);
                 run(core, effects, cx);
             }
-            Effect::Download { profile, request, .. } => {
-                let effects = core.tarn.borrow_mut().rt.request_failed(profile, request, &format!("downloads.download {NOT_ON_CLIENT}"));
+            Effect::Download { profile, request, url, filename } => {
+                let effects = download(core, profile, request, (&url, filename.as_deref()), cx);
                 run(core, effects, cx);
             }
             Effect::AuthFlow { profile, request, .. } => {
@@ -686,20 +707,37 @@ fn run(core: &Rc<AppCore>, effects: Effects, cx: &mut App) {
     }
 }
 
+/// Downloads `url` for an extension through the view of a tab the profile's persistent space
+/// shows in front, with that tab's download checks; the download manager answers with its id.
+fn download(core: &AppCore, profile: Id, request: u64, (url, name): (&Url, Option<&str>), cx: &mut App) -> Effects {
+    let sender = core.tarn.borrow().sender.clone();
+    let mut handed = false;
+    crate::shared::each(cx, |b, _, _| {
+        let front = b.model.active.filter(|k| !k.private && !handed && b.profile_of(*k) == Some(profile));
+        if let (Some(view), Some(sender)) = (front.and_then(|k| b.views.get(&k)), sender.clone()) {
+            handed = true;
+            view.download(url, name, move |result| drop(sender.unbounded_send(Msg::DownloadStarted { profile, request, result })));
+        }
+    });
+    if handed {
+        return Vec::new();
+    }
+    core.tarn.borrow_mut().rt.request_failed(profile, request, "downloads.download: no window shows a tab of this profile.")
+}
+
 /// An extension's notification, as a toast in a window showing the profile's persistent space.
-fn notify(profile: Id, text: &str, cx: &mut App) {
+fn notify(profile: Id, text: &str, action: crate::toast::Action, cx: &mut App) {
     let mut shown = false;
     crate::shared::each(cx, |b, _, cx| {
         if !shown && b.model.current_space().is_some_and(|s| !s.private && s.space.profile_id == profile) {
             shown = true;
-            b.show_toast(text.to_owned(), None, cx);
+            b.show_toast(text.to_owned(), Some(action.clone()), cx);
         }
     });
 }
 
-/// Carries out a `cookies` call on the profile's WebKit jar, which the cookie bridge shares with
-/// its Chromium tabs; the answer comes back as a `Msg`.
-#[cfg(target_os = "macos")]
+/// Carries out a `cookies` call on the profile's jar (on macOS WebKit's, which the cookie bridge
+/// shares with its Chromium tabs; on Windows Chromium's); the answer comes back as a `Msg`.
 fn cookies(core: &AppCore, profile: Id, request: u64, op: CookieOp) -> Effects {
     let sender = core.tarn.borrow().sender.clone();
     let profiles = core.profiles.borrow();
@@ -718,11 +756,6 @@ fn cookies(core: &AppCore, profile: Id, request: u64, op: CookieOp) -> Effects {
         }
     }
     Vec::new()
-}
-
-#[cfg(windows)]
-fn cookies(core: &AppCore, profile: Id, request: u64, _op: CookieOp) -> Effects {
-    core.tarn.borrow_mut().rt.request_failed(profile, request, &format!("cookies {NOT_ON_CLIENT}"))
 }
 
 /// Runs `f` in the window that holds the persistent tab `tab`'s live view, else in the first one

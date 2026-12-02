@@ -23,12 +23,13 @@ use objc2_app_kit::{
 use objc2_foundation::{
     NSArray, NSData, NSDictionary, NSError, NSHTTPURLResponse, NSObject, NSProgressReporting, NSRect, NSString, NSTimer, NSURL, NSURLAuthenticationChallenge,
     NSURLAuthenticationMethodClientCertificate, NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest, NSURLAuthenticationMethodServerTrust,
-    NSURLCredential, NSURLCredentialPersistence, NSURLProtectionSpace, NSURLQuarantinePropertiesKey, NSURLResponse, NSURLSessionAuthChallengeDisposition,
+    NSURLCredential, NSURLCredentialPersistence, NSURLProtectionSpace, NSURLQuarantinePropertiesKey, NSURLRequest, NSURLResponse,
+    NSURLSessionAuthChallengeDisposition,
 };
 use objc2_web_kit::{
-    WKDownload, WKDownloadDelegate, WKFrameInfo, WKFullscreenState, WKMediaCaptureType, WKNavigation, WKNavigationAction, WKNavigationActionPolicy,
-    WKNavigationDelegate, WKNavigationResponse, WKNavigationResponsePolicy, WKNavigationType, WKOpenPanelParameters, WKPermissionDecision, WKSecurityOrigin,
-    WKUIDelegate, WKWebView, WKWebViewConfiguration, WKWebpagePreferences, WKWebsiteDataStore, WKWindowFeatures,
+    WKDownload, WKDownloadDelegate, WKDownloadRedirectPolicy, WKFrameInfo, WKFullscreenState, WKMediaCaptureType, WKNavigation, WKNavigationAction,
+    WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse, WKNavigationResponsePolicy, WKNavigationType, WKOpenPanelParameters,
+    WKPermissionDecision, WKSecurityOrigin, WKUIDelegate, WKWebView, WKWebViewConfiguration, WKWebpagePreferences, WKWebsiteDataStore, WKWindowFeatures,
 };
 use security_framework::identity::SecIdentity;
 use shield::ShieldLevel;
@@ -298,6 +299,8 @@ pub(crate) struct DownloadState {
     pub sink: Rc<dyn Fn(Event)>,
     pub active: RefCell<Vec<ActiveDownload>>,
     sources: RefCell<HashMap<usize, DownloadSource>>,
+    /// The downloads the shell started, and whether a plain-HTTP hop is refused (Strict).
+    requested: RefCell<HashMap<usize, (downloads::Requested, bool)>>,
     /// Ids of downloads the user declined at the malware prompt, which fail without a notice.
     declined: RefCell<HashSet<u64>>,
     /// New downloads go into a Downloads subfolder by type.
@@ -1220,6 +1223,15 @@ impl Delegate {
         );
     }
 
+    /// A download the shell started from this view, checked as one the page started.
+    pub(crate) fn adopt_requested(&self, download: &WKDownload, requested: downloads::Requested, https_only: bool) {
+        self.adopt_download(download);
+        let downloads = &self.ivars().downloads;
+        if downloads.ivars().sources.borrow().contains_key(&download_key(download)) {
+            downloads.ivars().requested.borrow_mut().insert(download_key(download), (requested, https_only));
+        }
+    }
+
     fn adopt_download(&self, download: &WKDownload) {
         let state = self.ivars();
         if !within_burst(&state.recent_downloads, DOWNLOAD_BURST) {
@@ -1391,7 +1403,8 @@ define_class!(
             let id = resumed.as_ref().map(|r| r.0);
             // SAFETY: reading the original request of a live download.
             let url = unsafe { download.originalRequest() }.and_then(|r| to_url(r.URL()));
-            let name = downloads::sanitize_filename(&suggested.to_string());
+            let requested = self.ivars().requested.borrow_mut().remove(&download_key(download)).map(|(r, _)| r);
+            let name = downloads::sanitize_filename(requested.as_ref().and_then(downloads::Requested::name).unwrap_or(&suggested.to_string()));
             let (source, checked) = match resumed {
                 Some((_, source, asked)) => (source, if asked { Vec::new() } else { vec![to_url(response.URL())] }),
                 None => {
@@ -1402,15 +1415,15 @@ define_class!(
             };
             let flagged = source.as_ref().and_then(|s| downloads::flagged_source(checked, &*s.site_for));
             let Some(from) = flagged else {
-                self.keep(download, url, &name, source, handler);
+                self.keep(download, url, &name, source, requested, handler);
                 return;
             };
             let tab = source.as_ref().and_then(|s| s.tab.load());
-            let pending = RefCell::new(Some((self.retain(), download.retain(), url, name.clone(), source, handler.copy())));
+            let pending = RefCell::new(Some((self.retain(), download.retain(), url, name.clone(), source, requested, handler.copy())));
             let reply = RcBlock::new(move |keep: Bool| {
-                let Some((this, download, url, name, source, handler)) = pending.take() else { return };
+                let Some((this, download, url, name, source, requested, handler)) = pending.take() else { return };
                 if keep.as_bool() {
-                    this.keep(&download, url, &name, source, &handler);
+                    this.keep(&download, url, &name, source, requested, &handler);
                     this.mark_asked(&download);
                 } else {
                     if let Some(id) = id {
@@ -1423,6 +1436,25 @@ define_class!(
                 Some(tab) => tab.ask_to_keep(&from, &name, reply),
                 None => prompts::decline(Some(Reply::Confirm(reply))),
             }
+        }
+
+        /// A download the shell started follows only a redirect it could have been started at
+        /// itself, never one into the private network (S10, S18); a page's follows as before.
+        #[unsafe(method(download:willPerformHTTPRedirection:newRequest:decisionHandler:))]
+        fn redirected(
+            &self,
+            download: &WKDownload,
+            _response: &NSHTTPURLResponse,
+            request: &NSURLRequest,
+            handler: &DynBlock<dyn Fn(WKDownloadRedirectPolicy)>,
+        ) {
+            let key = download_key(download);
+            let shells = self.ivars().requested.borrow().get(&key).map(|(_, https_only)| *https_only);
+            let strict = |u: &Url| self.ivars().sources.borrow().get(&key).is_some_and(|s| (s.site_for)(u).level.policy().https_only);
+            let allowed = shells.is_none_or(|https_only| {
+                to_url(request.URL()).is_some_and(|u| crate::tarn_ext::opens_as_tab(&u) && !((https_only || strict(&u)) && u.scheme() == "http"))
+            });
+            handler.call((if allowed { WKDownloadRedirectPolicy::Allow } else { WKDownloadRedirectPolicy::Cancel },));
         }
 
         #[unsafe(method(downloadDidFinish:))]
@@ -1438,6 +1470,7 @@ define_class!(
         #[unsafe(method(download:didFailWithError:resumeData:))]
         fn download_failed(&self, download: &WKDownload, error: &NSError, _resume: Option<&NSData>) {
             let undecided = self.ivars().sources.borrow_mut().remove(&download_key(download)).is_some();
+            drop(self.ivars().requested.borrow_mut().remove(&download_key(download)));
             let pausing = self.ivars().active.borrow().iter().any(|a| a.is(download) && !a.transfer.running());
             if pausing {
                 return;
@@ -1465,18 +1498,34 @@ define_class!(
 
 impl DownloadDelegate {
     /// Continues into the file a resumed download had, or saves a new one.
-    fn keep(&self, download: &WKDownload, url: Option<Url>, name: &str, source: Option<DownloadSource>, handler: &DynBlock<dyn Fn(*mut NSURL)>) {
+    fn keep(
+        &self,
+        download: &WKDownload,
+        url: Option<Url>,
+        name: &str,
+        source: Option<DownloadSource>,
+        requested: Option<downloads::Requested>,
+        handler: &DynBlock<dyn Fn(*mut NSURL)>,
+    ) {
         let resumed = self.ivars().active.borrow().iter().find(|a| a.is(download)).map(|a| a.path.clone());
         match resumed {
             Some(path) => {
                 let ns_url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
                 handler.call((Retained::as_ptr(&ns_url).cast_mut(),));
             }
-            None => self.save(download, url, name, source, handler),
+            None => self.save(download, url, name, source, requested, handler),
         }
     }
 
-    fn save(&self, download: &WKDownload, url: Option<Url>, name: &str, source: Option<DownloadSource>, handler: &DynBlock<dyn Fn(*mut NSURL)>) {
+    fn save(
+        &self,
+        download: &WKDownload,
+        url: Option<Url>,
+        name: &str,
+        source: Option<DownloadSource>,
+        requested: Option<downloads::Requested>,
+        handler: &DynBlock<dyn Fn(*mut NSURL)>,
+    ) {
         let Some(path) = self.reserve(name) else {
             handler.call((std::ptr::null_mut(),));
             return;
@@ -1500,6 +1549,9 @@ impl DownloadDelegate {
         handler.call((Retained::as_ptr(&ns_url).cast_mut(),));
         (self.ivars().sink)(event);
         self.report_active();
+        if let Some(requested) = requested {
+            requested.saved(id);
+        }
     }
 
     /// A free path in Downloads (or its subfolder for the type) held until the caller releases it.
@@ -1774,6 +1826,7 @@ impl DownloadDelegate {
             sink,
             active: RefCell::default(),
             sources: RefCell::default(),
+            requested: RefCell::default(),
             declined: RefCell::default(),
             sort: Cell::new(false),
             #[cfg(feature = "chromium")]
