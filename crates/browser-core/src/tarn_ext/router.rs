@@ -1204,11 +1204,7 @@ impl Router {
             events.truncate(MAX_QUEUED);
             out.extend(events.iter().flat_map(|e| self.to_ready_pages(install_id, &e.to_string())));
         }
-        for tab in env.tabs {
-            if before.get(&tab.id).is_some_and(|old| old.url != tab.url || (old.loading && !tab.loading)) {
-                self.committed.remove(&tab.id);
-            }
-        }
+        self.committed.clear();
         out
     }
 

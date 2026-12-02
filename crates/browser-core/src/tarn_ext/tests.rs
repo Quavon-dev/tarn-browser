@@ -1894,6 +1894,11 @@ fn web_navigation_reports_main_frame_loads_of_granted_tabs_only() {
     w.tabs[0].url = Some(url("https://www.shop.test/loaded"));
     let names: Vec<String> = changed(&mut w).iter().map(|v| v["event"].as_str().unwrap().to_owned()).collect();
     assert_eq!(names[0], "webNavigation.onBeforeNavigate", "a committed document between two listings is a load");
+    w.router.navigated(1, "", None);
+    assert!(changed(&mut w).is_empty(), "a reload the listings missed");
+    w.tabs[0].url = Some(url("https://www.shop.test/loaded#part"));
+    let names: Vec<String> = changed(&mut w).iter().map(|v| v["event"].as_str().unwrap().to_owned()).collect();
+    assert_eq!(names, ["webNavigation.onReferenceFragmentUpdated"], "a listing consumes every commit before it");
     w.package.switch_off(&set_api("", "webNavigation", false));
     w.router.add(&w.package);
     w.tabs[0].url = Some(url("https://www.shop.test/third"));
