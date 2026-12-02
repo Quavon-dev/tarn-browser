@@ -75,6 +75,9 @@ installer and portable zip it took and their SHA-256 (`sed`, no script from the 
 
 The archives are attested (`actions/attest`, predicate type
 `https://github.com/Quavon-dev/tarn-browser/attestations/release/v1`, predicate `{commit, tag}`).
+A second attestation, SLSA build provenance over every file in `dist`, is published as
+`Tarn-<tag>.intoto.jsonl`; it is the one file outside `SHA256SUMS`, and `publish` verifies it before
+anything is uploaded.
 A tag push, a manual macOS-only run and a call from `chromium-update.yml` build the same
 unsandboxed bundle with `TARN_RELEASE_BUILD=1`, which turns on the one-time move out of a sandboxed
 install's container.

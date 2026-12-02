@@ -77,7 +77,9 @@ gh attestation verify <file> --repo Quavon-dev/tarn-browser --deny-self-hosted-r
 The attestation proves the file was built by `release.yml` of `Quavon-dev/tarn-browser` as it is on
 `main` or on a release tag, on GitHub's own runners, so a file uploaded by anyone else or built from
 another branch fails it; the command prints the tag it was built for, which must be the release you
-meant to download (nightly builds print `nightly`). `SHA256SUMS` and the SBOMs are attested too. On
+meant to download (nightly builds print `nightly`). `SHA256SUMS` and the SBOMs are attested too.
+`Tarn-<tag>.intoto.jsonl` holds the SLSA build provenance for every file of the release; pass it to
+the same command as `--bundle`, without `--predicate-type` and `--jq`, to check a file against it. On
 macOS, the app is also signed by Quavon UG (haftungsbeschränkt) and notarised by Apple: `codesign
 --verify --deep --strict /Applications/Tarn.app` must succeed, `codesign -dv /Applications/Tarn.app`
 must show `TeamIdentifier=CFV35FGSHF`, and `spctl -a -vv /Applications/Tarn.app` must say
