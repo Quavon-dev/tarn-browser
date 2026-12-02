@@ -6,7 +6,7 @@ use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::process::Child;
-use std::ptr::{null, null_mut};
+use std::ptr::{NonNull, null, null_mut};
 
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, LocalFree};
 use windows_sys::Win32::Security::Authorization::{ConvertSidToStringSidW, GetNamedSecurityInfoW, SE_FILE_OBJECT};
@@ -134,19 +134,21 @@ fn others_may(path: &Path, me: &str, rights: u32) -> io::Result<bool> {
         return Err(io::Error::from_raw_os_error(err as i32));
     }
     let _held = Local(descriptor);
-    if owner.is_null() || dacl.is_null() || !trusted(&sid_string(owner)?, me) {
+    let Some(dacl) = NonNull::new(dacl) else { return Ok(true) };
+    if owner.is_null() || !trusted(&sid_string(owner)?, me) {
         return Ok(true);
     }
     // SAFETY: a non-null DACL returned above is a valid ACL inside `descriptor`.
-    let count = unsafe { (*dacl).AceCount };
+    let count = unsafe { dacl.as_ref().AceCount };
     for index in 0..u32::from(count) {
         let mut ace: *mut c_void = null_mut();
         // SAFETY: `index` is below the ACL's entry count.
-        if unsafe { GetAce(dacl, index, &raw mut ace) } == 0 {
+        if unsafe { GetAce(dacl.as_ptr(), index, &raw mut ace) } == 0 {
             return Err(io::Error::last_os_error());
         }
+        let Some(ace) = NonNull::new(ace) else { return Err(io::Error::other("empty access entry")) };
         // SAFETY: every entry starts with an ACE_HEADER.
-        let header = unsafe { *ace.cast::<ACE_HEADER>() };
+        let header = unsafe { *ace.cast::<ACE_HEADER>().as_ptr() };
         if u32::from(header.AceFlags) & INHERIT_ONLY_ACE != 0 {
             continue;
         }
@@ -158,9 +160,9 @@ fn others_may(path: &Path, me: &str, rights: u32) -> io::Result<bool> {
         }
         // SAFETY: allowed (0) and allowed-callback (9) entries have the ACCESS_ALLOWED_ACE layout:
         // the mask, then the SID at `SidStart`, within the entry's size.
-        let mask = unsafe { (*ace.cast::<ACCESS_ALLOWED_ACE>()).Mask };
+        let mask = unsafe { ace.cast::<ACCESS_ALLOWED_ACE>().as_ref().Mask };
         // SAFETY: as above; the offset stays inside the entry.
-        let sid = unsafe { ace.cast::<u8>().add(std::mem::offset_of!(ACCESS_ALLOWED_ACE, SidStart)) };
+        let sid = unsafe { ace.cast::<u8>().as_ptr().add(std::mem::offset_of!(ACCESS_ALLOWED_ACE, SidStart)) };
         if mask & rights != 0 && !trusted(&sid_string(sid.cast())?, me) {
             return Ok(true);
         }
