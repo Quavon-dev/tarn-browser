@@ -4,6 +4,8 @@ use serde_json::Value;
 use store::Id;
 
 use super::{Browser, ToastAction};
+use tarn_nsh_shared::extensions::CommandRow;
+
 use crate::extensions::{self, Button, Note};
 
 pub const PROMPT_KIND: &str = "extension";
@@ -86,6 +88,21 @@ impl Browser {
         let Some(key) = self.model.active.filter(|k| !k.private) else { return Vec::new() };
         let Some(profile) = self.ext_profile(key) else { return Vec::new() };
         extensions::buttons(profile, Some(key.id as u64)).into_iter().map(|b| (profile, b)).collect()
+    }
+
+    /// The keys of the extension commands of this window's profile, each with its command; a key
+    /// Tarn binds itself stays Tarn's.
+    pub fn extension_keys(&self) -> Vec<(String, CommandRow)> {
+        let Some(profile) = self.model.current_space().filter(|s| !s.private).map(|s| s.space.profile_id) else { return Vec::new() };
+        let stored = crate::shortcuts::stored(&self.core.disk);
+        let mut keys: Vec<(String, CommandRow)> = Vec::new();
+        for (install, _, command) in extensions::commands(profile) {
+            let Some(shortcut) = command.shortcut(browser_core::tarn_ext::manifest::Platform::Linux) else { continue };
+            if let Some(key) = crate::shortcuts::extension_key(shortcut, &stored).filter(|k| !keys.iter().any(|(bound, _)| bound == k)) {
+                keys.push((key, CommandRow::Command(profile, install, command.name)));
+            }
+        }
+        keys
     }
 
     pub fn extension_command(&mut self, profile: Id, install: &str, name: &str) {

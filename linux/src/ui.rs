@@ -2858,6 +2858,21 @@ fn bound_keys(ui: Ui) -> AnyElement {
     })
 }
 
+/// The suggested keys of the extensions of the window's profile, bound after Tarn's own.
+fn extension_keys(ui: Ui) -> AnyElement {
+    let bound = computed(move || {
+        ui.rev.get();
+        ui.keys_rev.get();
+        untracked(|| read(ui, Browser::extension_keys)).unwrap_or_default()
+    });
+    dynamic(move || {
+        for (keys, row) in bound.get() {
+            on_key(&keys, move |_| extensions::run_row(ui, row.clone()));
+        }
+        Some(view())
+    })
+}
+
 fn escape(ui: Ui) {
     if capture::cancel(ui) || actions::close(ui) {
         return;
@@ -3472,6 +3487,7 @@ fn browser_window(ui: Ui) -> AnyElement {
         .child(peek::floating(ui))
         .child(peek::card(ui))
         .child(bound_keys(ui))
+        .child(extension_keys(ui))
         .child(split::edge_layer(ui))
         .on_mouse_up(move |_: &MouseEvent| split::release(ui))
         .on_mouse_leave(move |e: &MouseEvent| {

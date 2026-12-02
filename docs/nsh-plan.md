@@ -122,6 +122,8 @@ added, with the key named.
   names no frame and does not tell audio from video, so `frame` items never show and audio counts
   as video; it reads no selection as the menu opens, so `%s` in a title stays empty and the text is
   read in Tarn's world once an entry is chosen.
+- **Commands:** command bar rows, and each suggested key bound after Tarn's own keys unless Tarn
+  or the desktop uses it (`shortcuts::extension_key`).
 - **Not in private spaces, burner tabs or Lockdown.** Files are hash-checked before every load; a
   changed install is turned off and its site grants are dropped.
 

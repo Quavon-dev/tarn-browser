@@ -230,19 +230,6 @@ goes through `docs/threat-model.md` S18 first, on every client.
 - [x] iOS
 - [x] Android
 
-### Shared command bar rows of extension commands (2026-12-02)
-
-What it does: an extension's manifest commands are rows of the command bar and, on desktop, keys.
-Shared API: `browser_core::tarn_ext::runtime::Runtime::{commands, command}`, `tarn_ext::command_label`,
-`tarn_nsh_shared::extensions::CommandRow`.
-Reference: `crates/app/src/tarn_ext.rs` (`command_bindings`, `extension_command`).
-
-- [x] macOS
-- [x] Windows — same code in `crates/app`
-- [ ] Linux — command bar rows only; bind the suggested keys below Tarn's own in `linux/src/ui`
-- [x] iOS — command bar rows (no suggested keys on touch)
-- [x] Android — command bar rows (no suggested keys on touch)
-
 ### Custom space colour (2026-11-28)
 
 What it does: the New Space and Edit Space card offers a Custom swatch after the palette; picking it

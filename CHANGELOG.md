@@ -14,6 +14,8 @@ All notable changes to Tarn are documented in this file. The format is based on
   the extension the page, the link, image or media under the pointer and the selected text, which
   is read only then and never from a password or card field. On iOS and Android the entries are in
   the long-press menu and the selection menu.
+- On Linux, an extension's commands now also run on their suggested keys, unless Tarn already uses
+  the key.
 - Extensions on Tarn's runtime can ask for `webNavigation`, `notifications`, `sidePanel`,
   `cookies`, `downloads` and `identity` (`launchWebAuthFlow` only), each with its switch in
   Settings › Extensions and listed with its starting state in the install prompt. Notifications
