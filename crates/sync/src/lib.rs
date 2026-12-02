@@ -94,6 +94,10 @@ fn check_meta(meta: &Meta, now: i64) -> Result<(), SyncError> {
     if (0..=now.saturating_add(MAX_CLOCK_SKEW_MS)).contains(&meta.updated_at) { Ok(()) } else { Err(SyncError::BadTime) }
 }
 
+fn allowed(url: &Url) -> bool {
+    decide(url, Source::Sync) == Decision::Allow && url.username().is_empty() && url.password().is_none()
+}
+
 /// Normalises an allowed URL in place. Tombstones keep no URL, so a delete still propagates.
 fn keep_tab(tab: &mut Tab) -> bool {
     if tab.meta.deleted {
@@ -101,7 +105,7 @@ fn keep_tab(tab: &mut Tab) -> bool {
         return true;
     }
     match Url::parse(&tab.url) {
-        Ok(url) if decide(&url, Source::Sync) == Decision::Allow => {
+        Ok(url) if allowed(&url) => {
             tab.url = url.into();
             true
         }
@@ -116,7 +120,7 @@ fn keep_bookmark(b: &mut Bookmark) -> bool {
     }
     let Some(raw) = &b.url else { return true };
     match Url::parse(raw) {
-        Ok(url) if decide(&url, Source::Sync) == Decision::Allow => {
+        Ok(url) if allowed(&url) => {
             b.url = Some(url.into());
             true
         }
@@ -138,8 +142,8 @@ fn keep_setting(s: &mut Setting) -> bool {
 }
 
 /// Checks a decrypted snapshot from another device. Oversized collections or strings and malformed
-/// ids reject the whole snapshot; tabs whose URL `nav_policy` does not allow for [`Source::Sync`]
-/// and unknown or invalid settings are dropped.
+/// ids reject the whole snapshot; tabs and bookmarks whose URL `nav_policy` does not allow for
+/// [`Source::Sync`] or that carry a user name or password, and unknown or invalid settings, are dropped.
 pub fn validate(snapshot: Snapshot) -> Result<Snapshot, SyncError> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
     validate_at(snapshot, now)
@@ -275,6 +279,8 @@ mod tests {
             "blob:https://example.com/1",
             "tarn://settings",
             "mailto:a@example.com",
+            "https://user:secret@example.com/",
+            "https://user@example.com/",
             "not a url",
         ];
         for url in urls {

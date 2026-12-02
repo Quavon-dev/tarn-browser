@@ -186,7 +186,7 @@ fn color(raw: &str) -> bool {
 }
 
 /// Strips what `read` refuses from text written by Tarn itself.
-fn tidy(raw: &str, max: usize) -> String {
+pub(crate) fn tidy(raw: &str, max: usize) -> String {
     clean_title(&raw.chars().filter(|c| !store::is_invisible(*c)).collect::<String>()).chars().take(max).collect()
 }
 

@@ -6,7 +6,7 @@ use std::fmt;
 use std::io::{self, Read};
 use std::path::PathBuf;
 
-use ::sync::{KdfParams, SyncError};
+use ::sync::{KdfParams, Snapshot, SyncError};
 use sha2::{Digest, Sha256};
 use store::{Id, Store};
 
@@ -293,6 +293,30 @@ pub fn stale_key(store: &Store, holds_key: bool) -> Option<String> {
     (holds_key && config(store).is_none()).then(|| key_account(store).ok()).flatten()
 }
 
+/// Cleans a peer's text as a space file's is checked (`space_share`) and clears a live folder
+/// source this device would not accept from the user. Icons and colours are drawn only from the
+/// known ones, so an unknown one shows the default.
+fn tidy(mut peer: Snapshot) -> Snapshot {
+    use crate::space_share::tidy as text;
+    use engine::view_policy::MAX_TITLE;
+    for s in &mut peer.spaces {
+        s.name = text(&s.name, crate::space_card::MAX_NAME);
+    }
+    for f in &mut peer.folders {
+        f.name = text(&f.name, MAX_TITLE);
+        if crate::live_folder::Source::parse(&f.live_source).is_none_or(|source| source.url().as_str() != f.live_source) {
+            f.live_source.clear();
+        }
+    }
+    for t in &mut peer.tabs {
+        t.title = text(&t.title, MAX_TITLE);
+    }
+    for b in &mut peer.bookmarks {
+        b.title = text(&b.title, MAX_TITLE);
+    }
+    peer
+}
+
 /// One round: merges every peer file this key opens into the profile, then writes this device's
 /// file when its content changed or the file is missing. Does nothing while sync is off.
 pub fn run(store: &Store, dir: &dyn SyncDir, key: &SyncKey) -> Result<Report> {
@@ -311,7 +335,8 @@ pub fn run(store: &Store, dir: &dyn SyncDir, key: &SyncKey) -> Result<Report> {
             .ok()
             .and_then(|bytes| ::sync::open_with_key(&bytes, key).ok())
             .and_then(|snapshot| ::sync::validate(snapshot).ok())
-            .filter(|snapshot| snapshot.device == id && snapshot.seq >= last);
+            .filter(|snapshot| snapshot.device == id && snapshot.seq >= last)
+            .map(tidy);
         match peer {
             Some(peer) => {
                 seen.push((id, peer.seq));
@@ -470,6 +495,49 @@ mod tests {
         FsDir(folder.path().to_owned()).write_atomic("x.tarnsync", b"new").unwrap();
         assert_eq!(std::fs::read(outside.path()).unwrap(), b"keep");
         assert_eq!(std::fs::read(folder.path().join("x.tarnsync")).unwrap(), b"new");
+    }
+
+    #[test]
+    fn peer_text_is_cleaned_and_unknown_sources_cleared() {
+        let meta = ::sync::Meta { updated_at: 1, device: "a".repeat(32), deleted: false };
+        let id = "1".repeat(32);
+        let peer = Snapshot {
+            spaces: vec![::sync::Space {
+                id: id.clone(),
+                name: "Wo\u{202e}rk\u{0007}".into(),
+                icon: String::new(),
+                color: String::new(),
+                position: 0,
+                meta: meta.clone(),
+            }],
+            folders: ["javascript:x", "https://feed.test/rss"]
+                .map(|source| ::sync::Folder {
+                    id: id.clone(),
+                    space: id.clone(),
+                    parent: None,
+                    name: "F".into(),
+                    live_source: source.into(),
+                    position: 0,
+                    meta: meta.clone(),
+                })
+                .into(),
+            tabs: vec![::sync::Tab {
+                id: id.clone(),
+                space: id,
+                folder: None,
+                kind: ::sync::TabKind::Pinned,
+                url: "https://a.test/".into(),
+                title: "A\u{200b}\nB".into(),
+                position: 0,
+                meta,
+            }],
+            ..Snapshot::default()
+        };
+        let out = tidy(peer);
+        assert_eq!(out.spaces[0].name, "Work");
+        assert_eq!(out.folders[0].live_source, "");
+        assert_eq!(out.folders[1].live_source, "https://feed.test/rss");
+        assert_eq!(out.tabs[0].title, "A B");
     }
 
     #[test]
