@@ -1241,11 +1241,12 @@ impl Browser {
         if !finished {
             self.ext_navigated(key);
         }
-        let store = self.core.store(key.private);
-        store.update_tab_page(key.id, &url, &page_title).ok();
+        self.core.store(key.private).update_tab_page(key.id, &url, &page_title).ok();
         if !finished && self.model.note_page(&self.core, key, &url) {
             self.model.reload_space(&self.core);
+            self.regrouped_space = self.core.store(key.private).tab(key.id).ok().map(|t| (key.private, t.space_id));
         }
+        let store = self.core.store(key.private);
         let parsed = Url::parse(&url).ok().filter(|u| matches!(u.scheme(), "http" | "https"));
         let mut visit = None;
         if let (Some(profile), Some(parsed)) = (profile, parsed.as_ref()) {

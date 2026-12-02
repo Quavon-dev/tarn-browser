@@ -893,12 +893,8 @@ pub fn pull_request(url: &str) -> bool {
     let Ok(url) = Url::parse(url) else { return false };
     let parts: Vec<&str> = url.path_segments().into_iter().flatten().filter(|p| !p.is_empty()).collect();
     let numbered = |i: usize| parts.get(i).is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()) && !n.is_empty());
-    let at = |word: &str| parts.iter().position(|p| *p == word);
-    match (at("pull"), at("pulls"), at("pull-requests"), at("merge_requests")) {
-        (Some(2), ..) | (_, Some(2), ..) | (_, _, Some(2), _) => numbered(3),
-        (.., Some(i)) => i >= 3 && parts[i - 1] == "-" && numbered(i + 1),
-        _ => false,
-    }
+    let forge = parts.get(2).is_some_and(|p| matches!(*p, "pull" | "pulls" | "pull-requests")) && numbered(3);
+    forge || (3..parts.len()).any(|i| parts[i] == "merge_requests" && parts[i - 1] == "-" && numbered(i + 1))
 }
 
 /// A pinned page has drifted once the tab shows another host or path; query and fragment do not count.
@@ -1778,6 +1774,8 @@ mod tests {
             "https://gitlab.com/g/sub/p/-/merge_requests/4/diffs",
             "https://bitbucket.org/o/r/pull-requests/5",
             "https://codeberg.org/o/r/pulls/6",
+            "https://github.com/pull/repo/pull/12",
+            "https://gitlab.com/merge_requests/p/-/merge_requests/7",
         ] {
             assert!(pull_request(url), "{url}");
         }

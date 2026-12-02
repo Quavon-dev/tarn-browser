@@ -348,8 +348,16 @@ mod tests {
         let (_dir, mut b) = browser();
         let key = b.model.active.unwrap();
         b.set_pref(browser_core::prefs::PULL_REQUEST_GROUP, true);
-        b.model.reload_space(&b.core);
-        visit(&mut b, key, "https://github.com/o/r/pull/1");
+        let home = b.model.current_space().map(|s| (s.private, s.space.id)).unwrap();
+        let other = b.core.disk.create_space(b.model.current_space().unwrap().space.profile_id, "Other", "").unwrap().id;
+        b.model.reload_spaces(&b.core);
+        let ix = b.model.spaces.iter().position(|s| s.space.id == other).unwrap();
+        b.switch_space(ix);
+        b.regrouped_space = None;
+        b.on_event(key, "committed", &json!({ "url": "https://github.com/o/r/pull/1", "title": "T" }));
+        assert_eq!(b.regrouped_space, Some(home), "windows showing the tab's own space reload, not the one shown here");
+        let ix = b.model.spaces.iter().position(|s| (s.private, s.space.id) == home).unwrap();
+        b.switch_space(ix);
         let rows = crate::snapshot::rows(&b);
         let group = rows.iter().find(|r| matches!(r.kind, crate::snapshot::RowKind::Group(_))).unwrap();
         assert!(group.pinned, "the group sits with the pinned tabs, above Tidy");
