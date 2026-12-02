@@ -94,6 +94,25 @@ the run that built the version in the report, check that `dwarfdump --uuid` on t
 UUID in the report's Binary Images line for that image, then resolve each frame with
 `atos -o <dSYM> -arch arm64 -l <load address> <frame address>`.
 
+## Reproducible builds
+
+The macOS binaries, `tarn` and `tarn-chromium-helper`, build to the same bytes from the same commit
+wherever the checkout is. For a release build, `scripts/bundle.sh` keeps every build path out of
+them: `--remap-path-prefix` for the checkout, Cargo's home, the Rust sysroot and CEF, and the
+linker's `-oso_prefix` for the object paths that otherwise feed the Mach-O UUID.
+`.github/workflows/reproducible.yml` builds them weekly from two checkouts at different paths, the
+second with its own Cargo home, and fails if they differ. The rest of the bundle and the zip are not
+compared.
+
+To rebuild a release yourself (one built since `scripts/bundle.sh` sets these flags), check out its
+tag on macOS with the Xcode and Rust versions `release.yml` names, set the environment of its
+`build` job (`TARN_SIGN_IDENTITY=none`, `TARN_RELEASE_BUILD=1`,
+`CARGO_PROFILE_RELEASE_DEBUG=line-tables-only`, `CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO=packed`), run
+`scripts/bundle.sh` and compare `target/release/Tarn.app/Contents/MacOS/tarn` and
+`Contents/Frameworks/tarn Helper.app/Contents/MacOS/tarn Helper` with the same files in
+`Tarn-<tag>-unsigned.zip`. The signed `Tarn-<tag>.zip` differs only by the code signature. The
+Windows, Linux, iOS and Android builds are not checked for this yet.
+
 ## Nightly builds
 
 `.github/workflows/nightly.yml` builds the head of `main` every night at 02:23 UTC with
