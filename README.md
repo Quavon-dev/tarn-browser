@@ -137,7 +137,7 @@ privacy switches and pinned apps, all on this device. Reader view, per-site zoom
 <td valign="top">
 
 ### 🤖 AI only when you ask
-An assistant that reads the page with you, through the Claude API, the system's on-device model
+An assistant that reads the page with you, through the Claude API, your own Claude Code CLI on macOS, the system's on-device model
 where it can answer or, on desktop, Ollama on your own computer. On desktop, agents such as Claude Code or Codex can browse in a window of their own,
 over MCP (`tarn --mcp`) or with shell commands (`tarn help`). Both are off until you turn them on in Settings › AI, and Tarn asks before each
 agent and site.

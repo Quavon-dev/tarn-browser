@@ -21,6 +21,21 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### Claude Code CLI as the assistant's provider (2026-12-02)
+
+What it does: Settings › AI offers the user's own Claude Code CLI as a provider for the assistant
+and every AI command, run by `tarn-cli-bridge` with its tools off (S17).
+Shared API: `browser_core::assistant::settings::{Provider::ClaudeCli, claude_cli_path,
+set_claude_cli_path, CLI_OFFERED}`, `ai::ClaudeCli`.
+Reference: `crates/app/src/settings/ai.rs`, `crates/app/src/assistant.rs` (`provider`),
+`nsh-shared/src/assistant.rs`.
+
+- [x] macOS
+- [ ] Windows — a `cli-bridge` for Windows (job object in place of the process group, `docs/windows-plan.md`
+  §8), then `CLI_OFFERED` for `windows`
+- [ ] Linux — the code is wired in `nsh-shared`; `linux/` must build `cli-bridge` and place
+  `tarn-cli-bridge` beside `tarn`, until then the provider stays hidden
+
 ### Warning page, Visit Anyway and the adult and pop-up switches for listed sites (2026-12-01)
 
 What it does: a site on the malware or adult list gets a full warning page in place of the tab's

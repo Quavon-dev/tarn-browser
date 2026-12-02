@@ -15,6 +15,7 @@ const FULL_HELP: &str = r#"Usage: claude [options]
   --permission-mode <mode>  (choices: "default", "dontAsk")
   --disable-slash-commands
   --safe-mode
+  --restricted
   --no-session-persistence
   --output-format <format>
   --model <model>
@@ -49,7 +50,14 @@ impl Fixture {
 }
 
 fn bridge(request: &serde_json::Value) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_tarn-cli-bridge")).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_tarn-cli-bridge"))
+        .env("USER", "someone")
+        .env("SECRET_TOKEN", "x")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
     child.stdin.take().unwrap().write_all(request.to_string().as_bytes()).unwrap();
     child.wait_with_output().unwrap()
 }
@@ -72,7 +80,7 @@ fn runs_with_tools_and_mcp_disabled_minimal_env_and_empty_cwd() {
     assert!(pair("--mcp-config", r#"{"mcpServers":{}}"#));
     assert!(pair("--permission-mode", "dontAsk"));
     assert!(pair("--model", "claude-opus-5-5"));
-    for flag in ["--strict-mcp-config", "--disable-slash-commands", "--safe-mode", "--no-session-persistence"] {
+    for flag in ["--strict-mcp-config", "--disable-slash-commands", "--safe-mode", "--restricted", "--no-session-persistence"] {
         assert!(argv.iter().any(|a| a == flag), "{flag} missing");
     }
     assert!(!argv.iter().any(|a| a.contains("hello")), "prompt must go on stdin");
@@ -86,7 +94,7 @@ fn runs_with_tools_and_mcp_disabled_minimal_env_and_empty_cwd() {
         .filter(|k| !matches!(k.as_str(), "PWD" | "SHLVL" | "_" | "OLDPWD"))
         .collect();
     env.sort();
-    assert_eq!(env, ["HOME", "LANG", "PATH"]);
+    assert_eq!(env, ["HOME", "LANG", "PATH", "USER"]);
     assert!(f.log("env").unwrap().contains("PATH=/usr/bin:/bin\n"));
 
     assert_eq!(f.log("ls").unwrap(), "");
@@ -114,6 +122,23 @@ fn refuses_when_help_cannot_confirm_flags() {
     assert!(!out.status.success());
     assert!(stderr(&out).contains("refusing to run"), "{}", stderr(&out));
     assert!(f.log("argv").is_none());
+}
+
+#[test]
+fn accepts_the_newer_tools_wording_only_in_full() {
+    let newer = FULL_HELP.replace(
+        "Specify the list of available tools. Use \"\"\n                      to disable all tools",
+        "Built-in tools to make available: \"\" for\n      none, \"default\" for the default set",
+    );
+    assert_ne!(newer, FULL_HELP);
+    let f = Fixture::new(&newer, "echo ok");
+    let out = bridge(&serde_json::json!({ "cli_path": f.cli(), "prompt": "hi" }));
+    assert!(out.status.success(), "{}", stderr(&out));
+
+    let vague = Fixture::new(&newer.replace("\"\" for", "\"x\" for"), "echo ok");
+    let out = bridge(&serde_json::json!({ "cli_path": vague.cli(), "prompt": "hi" }));
+    assert!(stderr(&out).contains("refusing to run"), "{}", stderr(&out));
+    assert!(vague.log("argv").is_none());
 }
 
 #[test]
@@ -177,4 +202,56 @@ fn caps_stdout() {
     assert!(!out.status.success());
     assert!(stderr(&out).contains("size limit"), "{}", stderr(&out));
     assert!(out.stdout.len() <= 256 * 1024);
+}
+
+fn spawn_open(f: &Fixture) -> (std::process::Child, std::process::ChildStdin) {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_tarn-cli-bridge")).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    writeln!(stdin, "{}", serde_json::json!({ "cli_path": f.cli(), "prompt": "hi" })).unwrap();
+    (child, stdin)
+}
+
+#[test]
+fn closing_the_input_stops_a_cli_that_keeps_writing() {
+    let f = Fixture::new(FULL_HELP, "while :; do echo x; sleep 0.01; done");
+    let (mut child, stdin) = spawn_open(&f);
+    let mut first = [0u8; 2];
+    std::io::Read::read_exact(child.stdout.as_mut().unwrap(), &mut first).unwrap();
+    let start = Instant::now();
+    drop(stdin);
+    let out = child.wait_with_output().unwrap();
+    assert!(stderr(&out).contains("cancelled"), "{}", stderr(&out));
+    assert!(start.elapsed() < Duration::from_secs(2));
+}
+
+#[test]
+fn closing_the_input_during_the_probe_runs_nothing() {
+    let f = Fixture::new(FULL_HELP, "echo ok");
+    let slow = fs::read_to_string(f.cli()).unwrap().replace("--help) cat", "--help) sleep 3; cat");
+    fs::write(f.cli(), slow).unwrap();
+    let (child, stdin) = spawn_open(&f);
+    std::thread::sleep(Duration::from_millis(500));
+    let start = Instant::now();
+    drop(stdin);
+    let out = child.wait_with_output().unwrap();
+    assert!(stderr(&out).contains("cancelled"), "{}", stderr(&out));
+    assert!(start.elapsed() < Duration::from_secs(2));
+    assert!(f.log("argv").is_none());
+}
+
+#[test]
+fn closing_the_input_stops_the_cli() {
+    let f = Fixture::new(FULL_HELP, "echo started\nexec sleep 30");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_tarn-cli-bridge")).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    writeln!(stdin, "{}", serde_json::json!({ "cli_path": f.cli(), "prompt": "hi" })).unwrap();
+    let mut first = [0u8; 8];
+    std::io::Read::read_exact(child.stdout.as_mut().unwrap(), &mut first).unwrap();
+    assert_eq!(&first, b"started\n");
+    let start = Instant::now();
+    drop(stdin);
+    let out = child.wait_with_output().unwrap();
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("cancelled"), "{}", stderr(&out));
+    assert!(start.elapsed() < Duration::from_secs(5));
 }

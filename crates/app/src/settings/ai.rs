@@ -19,6 +19,7 @@ use super::{SettingsWindow, Snapshot, editor_actions, editor_row, label, list_he
 pub(super) struct Pane {
     token: Entity<TextInput>,
     model: Entity<TextInput>,
+    cli: Entity<TextInput>,
     /// Whether the secret store holds a token; `None` until a background read answers.
     connected: Option<bool>,
     message: Option<String>,
@@ -31,7 +32,7 @@ pub(super) struct Pane {
     adding: bool,
     command_error: Option<String>,
     chats_error: Option<String>,
-    _subscriptions: [Subscription; 4],
+    _subscriptions: [Subscription; 5],
 }
 
 fn placeholders() -> String {
@@ -45,6 +46,7 @@ impl Pane {
     pub(super) fn new(cx: &mut Context<SettingsWindow>) -> Pane {
         let token = cx.new(|cx| TextInput::new("Claude API key", cx).masked());
         let model = cx.new(|cx| TextInput::new(ai_settings::DEFAULT_OLLAMA_MODEL, cx));
+        let cli = cx.new(|cx| TextInput::new("/opt/homebrew/bin/claude", cx));
         let command_name = cx.new(|cx| TextInput::new("Name", cx));
         let command_template = cx.new(|cx| TextInput::new("Rewrite {selection} as a haiku. {question}", cx));
         let submit = |this: &mut SettingsWindow, _: Entity<TextInput>, event: &TextInputEvent, cx: &mut Context<SettingsWindow>| match event {
@@ -66,6 +68,11 @@ impl Pane {
                     this.save_model(cx);
                 }
             }),
+            cx.subscribe(&cli, |this: &mut SettingsWindow, _, event, cx| {
+                if matches!(event, TextInputEvent::Submit) {
+                    this.save_cli(cx);
+                }
+            }),
             cx.subscribe(&command_name, submit),
             cx.subscribe(&command_template, submit),
         ];
@@ -81,6 +88,7 @@ impl Pane {
         Pane {
             token,
             model,
+            cli,
             connected: None,
             message: None,
             command_name,
@@ -128,6 +136,17 @@ impl SettingsWindow {
         let mut saved = false;
         self.with_browser(cx, |b, _, _| saved = ai_settings::set_ollama_model(&b.core.disk, &model));
         self.ai.message = (!saved).then(|| "Model names use letters, digits and . _ - : / only, at most 128 characters.".to_owned());
+        cx.notify();
+    }
+
+    fn save_cli(&mut self, cx: &mut Context<Self>) {
+        let path = self.ai.cli.read(cx).text().trim().to_owned();
+        let mut saved = false;
+        self.with_browser(cx, |b, _, _| saved = ai_settings::set_claude_cli_path(&b.core.disk, &path));
+        if saved {
+            self.ai.cli.update(cx, |t, cx| t.set_text("", cx));
+        }
+        self.ai.message = (!saved).then(|| "Enter the full path of the claude program, starting with /.".to_owned());
         cx.notify();
     }
 
@@ -330,7 +349,7 @@ impl SettingsWindow {
         let providers = wide_row(
             true,
             text_block("Where questions go", "Only after you press Send."),
-            segmented().children(Provider::ALL.into_iter().enumerate().map(|(ix, choice)| {
+            segmented().children(Provider::offered().filter(|p| *p != Provider::ClaudeCli || ai::ClaudeCli::available()).enumerate().map(|(ix, choice)| {
                 tab_stop(segment(("ai-provider", ix), choice.name(), provider == choice)).on_click(cx.listener(move |this, _, _, cx| {
                     this.with_browser(cx, |b, _, _| {
                         ai_settings::set_provider(&b.core.disk, choice);
@@ -356,24 +375,27 @@ impl SettingsWindow {
                         .child(div().flex_1().child(field(focused).py_0p5().child(self.ai.token.clone())))
                         .child(tab_stop(button("ai-connect", "Connect", true)).on_click(cx.listener(|this, _, _, cx| this.connect(cx))))
                 };
-                let models = wide_row(
-                    false,
-                    text_block("Model", "Used for questions sent to the Claude API."),
-                    segmented().children(CLAUDE_MODELS.iter().enumerate().map(|(ix, (_, name))| {
-                        tab_stop(segment(("ai-claude-model", ix), *name, ix == s.claude_model)).on_click(cx.listener(move |this, _, _, cx| {
-                            this.with_browser(cx, |b, _, cx| {
-                                ai_settings::set_claude_model(&b.core.disk, ix);
-                                cx.notify();
-                            });
-                            cx.notify();
-                        }))
-                    })),
-                );
+                let models = self.claude_models(s, "Used for questions sent to the Claude API.", cx);
                 page.child(group().child(providers).child(account).child(models)).child(note(if cfg!(windows) {
                     "The key is kept in Windows Credential Manager, never in Tarn's settings or database. Questions go to api.anthropic.com over HTTPS. Disconnect deletes the key."
                 } else {
                     "The key is kept in the Keychain, never in Tarn's settings or database. Questions go to api.anthropic.com over HTTPS. Disconnect deletes the key."
                 }))
+            }
+            Provider::ClaudeCli => {
+                let focused = self.ai.cli.focus_handle(cx).is_focused(window);
+                let path = row(false)
+                    .child(leading_icon(Icon::Code))
+                    .child(div().flex_1().child(field(focused).py_0p5().child(self.ai.cli.clone())))
+                    .child(tab_stop(button("ai-cli", "Save", false)).on_click(cx.listener(|this, _, _, cx| this.save_cli(cx))));
+                let models = self.claude_models(s, "Passed to the CLI with --model.", cx);
+                let using = match &s.claude_cli_path {
+                    Some(path) => format!("Using {path}. "),
+                    None => "No CLI chosen yet: enter the full path of the claude program, as `which claude` prints it. ".to_owned(),
+                };
+                page.child(group().child(providers).child(path).child(models)).child(note(format!(
+                    "{using}Tarn runs it through tarn-cli-bridge with its tools, MCP servers and slash commands off, in an empty folder, so it can only answer. Questions go to Anthropic, signed in as your CLI is; it runs restricted, ignoring your own CLI settings files (an administrator's managed settings still apply), and Tarn never reads its login."
+                )))
             }
             Provider::Ollama => {
                 let focused = self.ai.model.focus_handle(cx).is_focused(window);
@@ -391,6 +413,22 @@ impl SettingsWindow {
         };
         page = page.children(self.ai.message.clone().map(warning));
         page.child(self.commands(s, id, window, cx)).child(self.chats(s, id, cx)).child(agent).into_any_element()
+    }
+
+    fn claude_models(&self, s: &Snapshot, detail: &'static str, cx: &mut Context<Self>) -> gpui::Div {
+        wide_row(
+            false,
+            text_block("Model", detail),
+            segmented().children(CLAUDE_MODELS.iter().enumerate().map(|(ix, (_, name))| {
+                tab_stop(segment(("ai-claude-model", ix), *name, ix == s.claude_model)).on_click(cx.listener(move |this, _, _, cx| {
+                    this.with_browser(cx, |b, _, cx| {
+                        ai_settings::set_claude_model(&b.core.disk, ix);
+                        cx.notify();
+                    });
+                    cx.notify();
+                }))
+            })),
+        )
     }
 
     /// Agent control (S31), for every profile: the switch, how to connect an agent and what it did.

@@ -830,15 +830,24 @@ pub mod settings {
     pub enum Provider {
         #[default]
         ClaudeApi,
+        ClaudeCli,
         Ollama,
     }
 
+    /// Only macOS and Linux can start the user's CLI through `tarn-cli-bridge`.
+    pub const CLI_OFFERED: bool = cfg!(any(target_os = "macos", target_os = "linux"));
+
     impl Provider {
-        pub const ALL: [Provider; 2] = [Provider::ClaudeApi, Provider::Ollama];
+        pub const ALL: [Provider; 3] = [Provider::ClaudeApi, Provider::ClaudeCli, Provider::Ollama];
+
+        pub fn offered() -> impl Iterator<Item = Provider> {
+            Self::ALL.into_iter().filter(|p| *p != Provider::ClaudeCli || CLI_OFFERED)
+        }
 
         pub fn key(self) -> &'static str {
             match self {
                 Provider::ClaudeApi => "claude-api",
+                Provider::ClaudeCli => "claude-cli",
                 Provider::Ollama => "ollama",
             }
         }
@@ -846,6 +855,7 @@ pub mod settings {
         pub fn name(self) -> &'static str {
             match self {
                 Provider::ClaudeApi => "Claude API",
+                Provider::ClaudeCli => "Claude Code CLI",
                 Provider::Ollama => "Ollama on this computer",
             }
         }
@@ -853,7 +863,27 @@ pub mod settings {
 
     pub fn provider(store: &Store) -> Provider {
         let stored = store.setting(PROVIDER_KEY).ok().flatten();
-        Provider::ALL.into_iter().find(|p| Some(p.key()) == stored.as_deref()).unwrap_or_default()
+        Provider::offered().find(|p| Some(p.key()) == stored.as_deref()).unwrap_or_default()
+    }
+
+    pub const CLI_PATH_KEY: &str = "ai_claude_cli_path";
+    pub const NO_CLI: &str = "Choose your Claude Code CLI in Settings › AI.";
+    const MAX_PATH_CHARS: usize = 1024;
+
+    /// An absolute path of printable characters; `tarn-cli-bridge` checks who may write to it.
+    pub fn valid_cli_path(path: &str) -> bool {
+        std::path::Path::new(path).is_absolute()
+            && (1..=MAX_PATH_CHARS).contains(&path.chars().count())
+            && !path.chars().any(|c| c.is_control() || store::is_invisible(c))
+    }
+
+    pub fn claude_cli_path(store: &Store) -> Option<String> {
+        store.setting(CLI_PATH_KEY).ok().flatten().filter(|p| valid_cli_path(p))
+    }
+
+    pub fn set_claude_cli_path(store: &Store, path: &str) -> bool {
+        let path = path.trim();
+        valid_cli_path(path) && store.set_setting(CLI_PATH_KEY, path).is_ok()
     }
 
     pub fn set_provider(store: &Store, provider: Provider) -> bool {
@@ -1644,6 +1674,25 @@ mod tests {
         }
         store.set_setting(OLLAMA_MODEL_KEY, "bad name").unwrap();
         assert_eq!(ollama_model(store), DEFAULT_OLLAMA_MODEL);
+    }
+
+    #[test]
+    fn the_cli_is_offered_where_the_bridge_runs_and_its_path_is_checked() {
+        use settings::*;
+        let dir = tempfile::tempdir().unwrap();
+        let core = crate::TestCore::open(dir.path(), false);
+        let store = &core.disk;
+        assert_eq!(Provider::offered().any(|p| p == Provider::ClaudeCli), CLI_OFFERED);
+        assert!(set_provider(store, Provider::ClaudeCli));
+        assert_eq!(provider(store), if CLI_OFFERED { Provider::ClaudeCli } else { Provider::ClaudeApi });
+        assert_eq!(claude_cli_path(store), None);
+        assert!(set_claude_cli_path(store, " /opt/homebrew/bin/claude "));
+        assert_eq!(claude_cli_path(store).as_deref(), Some("/opt/homebrew/bin/claude"));
+        for bad in ["", "claude", "./claude", "/bin/cl\u{202e}aude", "/bin/a\nb", &format!("/{}", "a".repeat(1024))] {
+            assert!(!set_claude_cli_path(store, bad), "{bad:?}");
+        }
+        store.set_setting(CLI_PATH_KEY, "relative/claude").unwrap();
+        assert_eq!(claude_cli_path(store), None);
     }
 
     #[test]

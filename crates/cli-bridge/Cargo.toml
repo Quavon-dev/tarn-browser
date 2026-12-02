@@ -3,7 +3,7 @@ name = "cli-bridge"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Experimental sandboxed bridge that runs a local AI CLI for Tarn; not wired into the app."
+description = "Sandboxed bridge that runs the user's Claude Code CLI with its tools off for Tarn's assistant; not packaged with the app."
 repository.workspace = true
 publish.workspace = true
 

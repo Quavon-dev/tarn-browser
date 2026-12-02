@@ -1,8 +1,10 @@
-use std::io::{Read, Write};
+use std::io::{BufRead, Read, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -17,17 +19,20 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 const REQUIRED_HELP: &[&str] = &[
     "--print",
     "--tools",
-    r#"Use "" to disable all tools"#,
     "--strict-mcp-config",
     "--mcp-config",
     "--permission-mode",
     "dontAsk",
     "--disable-slash-commands",
     "--safe-mode",
+    "--restricted",
     "--no-session-persistence",
     "--output-format",
     "--model",
 ];
+
+/// One of these must appear too: how CLI versions say `--tools ""` turns every tool off.
+const TOOLS_OFF_HELP: &[&str] = &[r#"Use "" to disable all tools"#, r#"--tools <tools...> Built-in tools to make available: "" for none,"#];
 
 const FIXED_ARGS: &[&str] = &[
     "--print",
@@ -40,6 +45,7 @@ const FIXED_ARGS: &[&str] = &[
     "dontAsk",
     "--disable-slash-commands",
     "--safe-mode",
+    "--restricted",
     "--no-session-persistence",
     "--output-format",
     "text",
@@ -66,19 +72,28 @@ pub(crate) fn main() -> ExitCode {
 
 fn run() -> Result<(), String> {
     let mut input = String::new();
-    std::io::stdin().take(MAX_INPUT_BYTES).read_to_string(&mut input).map_err(|e| format!("reading request: {e}"))?;
+    std::io::stdin().lock().take(MAX_INPUT_BYTES).read_line(&mut input).map_err(|e| format!("reading request: {e}"))?;
+    // A request ended by a newline keeps stdin open; closing it cancels the run.
+    let closed = Arc::new(AtomicBool::new(false));
+    if input.ends_with('\n') {
+        let closed = closed.clone();
+        thread::spawn(move || {
+            let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+            closed.store(true, Ordering::Relaxed);
+        });
+    }
     let req: BridgeRequest = serde_json::from_str(&input).map_err(|e| format!("invalid request: {e}"))?;
     let cli = validate_cli(&req.cli_path)?;
     let model = req.model.as_deref().map(validate_model).transpose()?;
     let timeout = req.timeout_secs.map_or(MAX_TIMEOUT, |s| Duration::from_secs(s).min(MAX_TIMEOUT));
 
-    probe(&cli)?;
+    probe(&cli, &closed)?;
 
     let mut args: Vec<&str> = FIXED_ARGS.to_vec();
     if let Some(m) = model {
         args.extend(["--model", m]);
     }
-    let status = run_cli(&cli, &args, req.prompt.as_bytes(), timeout, &mut std::io::stdout())?;
+    let status = run_cli(&cli, &args, req.prompt.as_bytes(), timeout, &closed, &mut std::io::stdout())?;
     if status { Ok(()) } else { Err("claude cli failed".into()) }
 }
 
@@ -123,17 +138,20 @@ fn validate_model(m: &str) -> Result<&str, String> {
     if ok { Ok(m) } else { Err("invalid model name".into()) }
 }
 
-fn probe(cli: &Path) -> Result<(), String> {
+fn probe(cli: &Path, cancel: &AtomicBool) -> Result<(), String> {
     let mut version = Vec::new();
-    let ok = run_cli(cli, &["--version"], b"", PROBE_TIMEOUT, &mut version)?;
+    let ok = run_cli(cli, &["--version"], b"", PROBE_TIMEOUT, cancel, &mut version)?;
     let version = String::from_utf8_lossy(&version);
     if !ok || !version.chars().any(|c| c.is_ascii_digit()) {
         return Err("could not read the claude cli version".into());
     }
     let mut help = Vec::new();
-    let ok = run_cli(cli, &["--help"], b"", PROBE_TIMEOUT, &mut help)?;
+    let ok = run_cli(cli, &["--help"], b"", PROBE_TIMEOUT, cancel, &mut help)?;
     let help = String::from_utf8_lossy(&help).split_whitespace().collect::<Vec<_>>().join(" ");
-    let missing: Vec<_> = REQUIRED_HELP.iter().filter(|f| !help.contains(*f)).collect();
+    let mut missing: Vec<_> = REQUIRED_HELP.iter().filter(|f| !help.contains(*f)).collect();
+    if !TOOLS_OFF_HELP.iter().any(|f| help.contains(f)) {
+        missing.push(&TOOLS_OFF_HELP[0]);
+    }
     if !ok || !missing.is_empty() {
         return Err(format!("refusing to run: claude cli {} cannot confirm that tools and MCP servers are disabled (missing {missing:?})", version.trim()));
     }
@@ -141,7 +159,10 @@ fn probe(cli: &Path) -> Result<(), String> {
 }
 
 /// Runs the CLI with no shell, a minimal environment and an empty temporary working directory.
-fn run_cli(cli: &Path, args: &[&str], stdin: &[u8], timeout: Duration, out: &mut dyn Write) -> Result<bool, String> {
+fn run_cli(cli: &Path, args: &[&str], stdin: &[u8], timeout: Duration, cancel: &AtomicBool, out: &mut dyn Write) -> Result<bool, String> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err("cancelled".into());
+    }
     let cwd = tempfile::tempdir().map_err(|e| format!("temp dir: {e}"))?;
     let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
     let mut child = Command::new(cli)
@@ -149,6 +170,7 @@ fn run_cli(cli: &Path, args: &[&str], stdin: &[u8], timeout: Duration, out: &mut
         .process_group(0)
         .env_clear()
         .env("HOME", home)
+        .envs(std::env::var_os("USER").map(|user| ("USER", user)))
         .env("PATH", "/usr/bin:/bin")
         .env("LANG", "en_US.UTF-8")
         .current_dir(cwd.path())
@@ -186,6 +208,9 @@ fn run_cli(cli: &Path, args: &[&str], stdin: &[u8], timeout: Duration, out: &mut
     let mut written = 0;
     let mut leader_killed = false;
     let result = loop {
+        if cancel.load(Ordering::Relaxed) {
+            break Err("cancelled".to_string());
+        }
         let tick = deadline.saturating_duration_since(Instant::now()).min(Duration::from_millis(100));
         match rx.recv_timeout(tick) {
             Ok(chunk) => {
@@ -198,7 +223,7 @@ fn run_cli(cli: &Path, args: &[&str], stdin: &[u8], timeout: Duration, out: &mut
                 }
             }
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                break wait(&mut child, deadline);
+                break wait(&mut child, deadline, cancel);
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) if Instant::now() >= deadline => {
                 break Err("claude cli timed out".to_string());
@@ -226,8 +251,11 @@ fn run_cli(cli: &Path, args: &[&str], stdin: &[u8], timeout: Duration, out: &mut
     Ok(ok)
 }
 
-fn wait(child: &mut Child, deadline: Instant) -> Result<bool, String> {
+fn wait(child: &mut Child, deadline: Instant, cancel: &AtomicBool) -> Result<bool, String> {
     loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("cancelled".into());
+        }
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
             return Ok(status.success());
         }

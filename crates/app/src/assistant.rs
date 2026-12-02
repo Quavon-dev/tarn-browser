@@ -726,7 +726,7 @@ impl Browser {
         match end {
             Some(Ok(())) => effects.extend(session.apply(Event::Done { id })),
             Some(Err(message)) => {
-                self.assistant.connect = message == core::NOT_CONNECTED;
+                self.assistant.connect = [core::NOT_CONNECTED, ai_settings::NO_CLI, ai::claude_cli::NO_HELPER].contains(&message.as_str());
                 effects.extend(session.apply(Event::Failed { id, message }));
             }
             None => {}
@@ -864,8 +864,9 @@ impl Browser {
 /// The provider chosen in Settings › AI. The Claude API's token is read from the platform's secret
 /// store only, on the answer's thread at the moment of a send; without one the answer fails with
 /// `NOT_CONNECTED` before anything is sent. Ollama answers only through
-/// `ai::local::answer`, so a local choice never reaches the cloud; with the Claude API, a command
-/// stays on this Mac where its on-device model can answer.
+/// `ai::local::answer`, so a local choice never reaches the cloud; with the Claude API or the user's
+/// Claude Code CLI (run by `tarn-cli-bridge` with tools off, S17), a command stays on this Mac where
+/// its on-device model can answer.
 pub(crate) fn provider(store: &store::Store) -> Answer {
     let transport: Arc<dyn ai::Transport> = Arc::new(ai::UreqTransport);
     match ai_settings::provider(store) {
@@ -875,6 +876,15 @@ pub(crate) fn provider(store: &store::Store) -> Answer {
                 let token = ai::secrets::load_token(&ai::secrets::Keyring)?.ok_or_else(|| ai::AiError::Unavailable(core::NOT_CONNECTED.into()))?;
                 let api = ai::ClaudeApi::new(token, Some(model), transport);
                 ai::local::answer(Model::Cloud(&api, Choice::ClaudeApi.name()), on_device_model(), on_device, req, cancel, named, on_text)
+            })
+        }
+        Choice::ClaudeCli => {
+            let path = ai_settings::claude_cli_path(store);
+            let model = ai_settings::claude_model_id(store);
+            Box::new(move |req, on_device, cancel, named, on_text| {
+                let path = path.ok_or_else(|| ai::AiError::Unavailable(ai_settings::NO_CLI.into()))?;
+                let cli = ai::ClaudeCli::new(path.into(), Some(model));
+                ai::local::answer(Model::Cloud(&cli, Choice::ClaudeCli.name()), on_device_model(), on_device, req, cancel, named, on_text)
             })
         }
         Choice::Ollama => {
@@ -990,8 +1000,9 @@ pub(crate) fn render(b: &mut Browser, window: &mut Window, cx: &mut Context<Brow
 fn model_chip(b: &Browser, cx: &mut Context<Browser>) -> ui::motion::Hover<gpui::Stateful<gpui::Div>> {
     let (provider, model) = b.chosen_model();
     let name = match provider {
-        Choice::ClaudeApi => CLAUDE_MODELS[model].1,
-        Choice::Ollama => "Ollama",
+        Choice::ClaudeApi => CLAUDE_MODELS[model].1.to_owned(),
+        Choice::ClaudeCli => format!("Claude Code: {}", CLAUDE_MODELS[model].1),
+        Choice::Ollama => "Ollama".to_owned(),
     };
     let open = b.assistant.models;
     tab_stop(ui::motion::hover_text(
@@ -1077,14 +1088,15 @@ fn open_settings_button(id: &'static str, cx: &mut Context<Browser>) -> gpui::St
 
 /// Where questions go, written to the same settings as Settings › AI.
 fn model_picker(provider: Choice, model: usize, cx: &mut Context<Browser>) -> AnyElement {
-    let providers = segmented().children(Choice::ALL.into_iter().enumerate().map(|(ix, choice)| {
-        tab_stop(segment(("assistant-provider", ix), choice.name(), choice == provider))
-            .on_click(cx.listener(move |b, _, _, cx| b.choose_model(choice, None, cx)))
-    }));
-    let models = (provider == Choice::ClaudeApi).then(|| {
+    let providers =
+        segmented().children(Choice::offered().filter(|c| *c != Choice::ClaudeCli || ai::ClaudeCli::available()).enumerate().map(|(ix, choice)| {
+            tab_stop(segment(("assistant-provider", ix), choice.name(), choice == provider))
+                .on_click(cx.listener(move |b, _, _, cx| b.choose_model(choice, None, cx)))
+        }));
+    let models = matches!(provider, Choice::ClaudeApi | Choice::ClaudeCli).then(|| {
         segmented().children(CLAUDE_MODELS.iter().enumerate().map(|(ix, (_, name))| {
             tab_stop(segment(("assistant-claude-model", ix), *name, ix == model))
-                .on_click(cx.listener(move |b, _, _, cx| b.choose_model(Choice::ClaudeApi, Some(ix), cx)))
+                .on_click(cx.listener(move |b, _, _, cx| b.choose_model(provider, Some(ix), cx)))
         }))
     });
     div()

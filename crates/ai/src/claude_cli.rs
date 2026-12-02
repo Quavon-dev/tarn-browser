@@ -11,6 +11,7 @@ use crate::error::AiError;
 use crate::provider::{Provider, Request};
 
 const HELPER: &str = "tarn-cli-bridge";
+pub const NO_HELPER: &str = "This build of Tarn does not include tarn-cli-bridge, which runs the Claude Code CLI.";
 
 /// Talks to the `tarn-cli-bridge` helper, which runs the user's Claude CLI with tools disabled.
 #[derive(Debug, Clone)]
@@ -22,9 +23,17 @@ pub struct ClaudeCli {
 
 impl ClaudeCli {
     pub fn new(cli_path: PathBuf, model: Option<String>) -> Self {
-        let helper = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|dir| dir.join(HELPER))).unwrap_or_default();
-        Self { cli_path, model, helper }
+        Self { cli_path, model, helper: helper_path() }
     }
+
+    /// Whether this build has `tarn-cli-bridge` beside the app, so the provider can run.
+    pub fn available() -> bool {
+        helper_path().is_file()
+    }
+}
+
+fn helper_path() -> PathBuf {
+    std::env::current_exe().ok().and_then(|exe| exe.parent().map(|dir| dir.join(HELPER))).unwrap_or_default()
 }
 
 impl Provider for ClaudeCli {
@@ -35,10 +44,13 @@ impl Provider for ClaudeCli {
             "model": self.model,
             "prompt": format!("{}\n\n{}", req.system, req.user_message()),
         });
+        if !self.helper.is_file() {
+            return Err(AiError::Unavailable(NO_HELPER.into()));
+        }
         let mut child = helper_command(&self.helper).spawn().map_err(cli_err)?;
+        // One line, then stdin stays open: the bridge stops the CLI when it closes.
         let mut stdin = child.stdin.take().ok_or_else(|| AiError::Cli("no stdin".into()))?;
-        stdin.write_all(input.to_string().as_bytes()).map_err(cli_err)?;
-        drop(stdin);
+        stdin.write_all(format!("{input}\n").as_bytes()).map_err(cli_err)?;
 
         let mut stdout = child.stdout.take().ok_or_else(|| AiError::Cli("no stdout".into()))?;
         let (tx, rx) = mpsc::channel::<Vec<u8>>();
@@ -53,8 +65,11 @@ impl Provider for ClaudeCli {
         let mut pending = Vec::new();
         loop {
             if cancel.load(Ordering::Relaxed) {
-                // shortcut: the CLI runs in the bridge's own process group and outlives this kill
-                // until its next write fails; send the bridge a cancel once the XPC helper exists.
+                drop(stdin);
+                let deadline = std::time::Instant::now() + Duration::from_secs(2);
+                while matches!(child.try_wait(), Ok(None)) && std::time::Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err(AiError::Cancelled);
@@ -74,6 +89,7 @@ impl Provider for ClaudeCli {
                 pending.drain(..valid);
             }
         }
+        drop(stdin);
         let mut stderr = String::new();
         if let Some(e) = child.stderr.take() {
             let _ = e.take(1024).read_to_string(&mut stderr);
@@ -83,10 +99,15 @@ impl Provider for ClaudeCli {
     }
 }
 
-/// The helper gets only `HOME`, which the CLI needs for its login.
+/// The helper gets only `HOME` and `USER`, which the CLI needs to find its login.
 fn helper_command(helper: &Path) -> Command {
     let mut command = Command::new(helper);
-    command.env_clear().envs(std::env::var_os("HOME").map(|home| ("HOME", home))).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    command
+        .env_clear()
+        .envs(["HOME", "USER"].into_iter().filter_map(|k| std::env::var_os(k).map(|v| (k, v))))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     command
 }
 
@@ -99,7 +120,7 @@ mod tests {
     fn streams_helper_stdout_and_reports_failure() {
         let dir = tempfile::tempdir().unwrap();
         let helper = dir.path().join("helper");
-        std::fs::write(&helper, "#!/bin/sh\ncat\n").unwrap();
+        std::fs::write(&helper, "#!/bin/sh\nhead -n 1\n").unwrap();
         std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o700)).unwrap();
         let cli = ClaudeCli { cli_path: "/x/claude".into(), model: None, helper: helper.clone() };
         let req = Request { system: "S".into(), page: None, question: "ünïcode?".into() };
@@ -116,6 +137,24 @@ mod tests {
         std::fs::write(&helper, "#!/bin/sh\nprintf %s \"$HOME|$USER\"\n").unwrap();
         let mut env = String::new();
         cli.stream(&req, &AtomicBool::new(false), &mut |t| env.push_str(t)).unwrap();
-        assert_eq!(env, format!("{}|", std::env::var("HOME").unwrap()));
+        assert_eq!(env, format!("{}|{}", std::env::var("HOME").unwrap(), std::env::var("USER").unwrap_or_default()));
+
+        let missing = ClaudeCli { helper: dir.path().join("gone"), ..cli };
+        assert!(matches!(missing.stream(&req, &AtomicBool::new(false), &mut |_| {}), Err(AiError::Unavailable(ref m)) if m == NO_HELPER));
+    }
+
+    #[test]
+    fn cancel_closes_the_bridge_input() {
+        let dir = tempfile::tempdir().unwrap();
+        let helper = dir.path().join("helper");
+        let closed = dir.path().join("closed");
+        std::fs::write(&helper, format!("#!/bin/sh\nhead -n 1 >/dev/null\necho started\ncat >/dev/null\ntouch '{}'\n", closed.display())).unwrap();
+        std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let cli = ClaudeCli { cli_path: "/x/claude".into(), model: None, helper };
+        let req = Request { system: "S".into(), page: None, question: "q".into() };
+        let cancel = AtomicBool::new(false);
+        let e = cli.stream(&req, &cancel, &mut |_| cancel.store(true, Ordering::Relaxed)).unwrap_err();
+        assert!(matches!(e, AiError::Cancelled));
+        assert!(closed.exists(), "the bridge saw its input close before it was killed");
     }
 }

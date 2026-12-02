@@ -280,6 +280,7 @@ struct Snapshot {
     ai_provider: browser_core::assistant::settings::Provider,
     ollama_model: String,
     claude_model: usize,
+    claude_cli_path: Option<String>,
     ai_commands: Vec<store::AiCommand>,
     chats: usize,
     overrides: Vec<(String, ShieldLevel)>,
@@ -486,6 +487,7 @@ impl SettingsWindow {
             ai_provider: browser_core::assistant::settings::provider(&b.core.disk),
             ollama_model: if self.pane == SettingsPane::Ai { browser_core::assistant::settings::ollama_model(&b.core.disk) } else { String::new() },
             claude_model: if self.pane == SettingsPane::Ai { browser_core::assistant::settings::claude_model(&b.core.disk) } else { 0 },
+            claude_cli_path: if self.pane == SettingsPane::Ai { browser_core::assistant::settings::claude_cli_path(&b.core.disk) } else { None },
             ai_commands: match (self.pane, b.model.profile()) {
                 (SettingsPane::Ai, Some((false, id))) => b.core.disk.ai_commands(id).unwrap_or_default(),
                 _ => Vec::new(),
