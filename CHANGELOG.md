@@ -27,6 +27,14 @@ All notable changes to Tarn are documented in this file. The format is based on
   links at once still open as tabs. It is on by default because it reveals nothing new: the page
   loads in the same space, profile and Shield level, with the same checks, as the tab it would have
   opened in. Linux, iOS and Android still open such links as tabs.
+- Share Space… saves a space's name, icon, colour, pinned folders and pinned tabs (addresses and
+  titles only) as a `.tarnspace` file, and Import Space… adds such a file as a new space of the
+  current profile after showing its name and what it holds. Importing a newer file of the same space
+  offers Update Existing Space, which takes the file's name, icon and colour and adds and removes
+  pinned tabs and folders to match its list, for a space shared by passing the file on or through a
+  shared cloud folder. Tarn sends the file nowhere; private spaces cannot be shared. In the space
+  menu, the command bar and the File menu on desktop, and the space sheet and spaces list on iOS
+  and Android. On macOS, opening a `.tarnspace` file opens it in Tarn.
 - A pinned tab's row shows × while the tab is on its pinned page (it unloads the tab, as closing a
   pinned tab always has), and − once it has moved to another page; − takes it back to the pinned
   URL. This replaces the ↩ button on macOS and Windows

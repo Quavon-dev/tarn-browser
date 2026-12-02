@@ -112,7 +112,8 @@ nearly everything, most of them rebindable; <kbd>⌘</kbd><kbd>/</kbd> lists the
 ### 🗂️ Spaces and profiles
 Each space has its own name, colour, icon and theme; profiles keep cookies, history and site data fully
 apart. Private spaces and burner tabs live in memory only; the Dock menu (the jump list on Windows)
-opens a New Private Window or a New Burner Window. Hosts can be routed to a space.
+opens a New Private Window or a New Burner Window. Hosts can be routed to a space. Share Space…
+saves a space's pinned tabs and folders as a file; importing a newer file of it updates the copy.
 
 </td>
 </tr>

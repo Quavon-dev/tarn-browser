@@ -135,3 +135,10 @@ path = "fuzz_targets/json_view.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "space_share"
+path = "fuzz_targets/space_share.rs"
+test = false
+doc = false
+bench = false

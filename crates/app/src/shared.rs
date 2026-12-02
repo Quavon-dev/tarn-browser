@@ -659,13 +659,26 @@ pub(crate) fn open_urls(urls: Vec<String>, cx: &mut App) {
         restore_windows(cx);
     }
     let Some(handle) = link_window(cx) else { return };
+    let (mut spaces, mut links) = (Vec::new(), Vec::new());
+    for url in urls {
+        match browser_core::space_share::opened_file(&url) {
+            Some(path) => spaces.push(path),
+            None => links.push(url),
+        }
+    }
+    let urls = links;
     handle
         .update(cx, |b, window, cx| {
+            match spaces.as_slice() {
+                [] => {}
+                [path] => b.open_space_file(path, window, cx),
+                _ => b.show_toast("Open one space file at a time.", None, cx),
+            }
             let mini = b.open_urls(urls, true, window, cx);
             if dropped > 0 {
                 b.show_toast(browser_core::incoming::dropped_notice(dropped), None, cx);
             }
-            if !mini || dropped > 0 {
+            if !mini || dropped > 0 || !spaces.is_empty() {
                 window.activate_window();
             }
         })

@@ -249,6 +249,7 @@ const MIGRATIONS: &[&str] = &[
     "ALTER TABLE tabs ADD COLUMN page_seen INTEGER NOT NULL DEFAULT 0;
      UPDATE tabs SET page_seen = 1;",
     "ALTER TABLE spaces ADD COLUMN theme_id TEXT;",
+    "ALTER TABLE spaces ADD COLUMN share_id TEXT NOT NULL DEFAULT '';",
 ];
 /// Tables that belong to no profile: never exported, reset or synced with one.
 #[cfg(test)]
@@ -907,6 +908,32 @@ impl Store {
     pub fn update_space(&self, id: Id, name: &str, color: &str, icon: &str) -> Result<()> {
         self.conn.execute("UPDATE spaces SET name = ?2, color = ?3, icon = ?4 WHERE id = ?1", params![id, name, color, icon])?;
         Ok(())
+    }
+
+    /// The id a shared space file carries, so a later file of the same space updates it; empty
+    /// until the space is first shared or imported.
+    pub fn space_share_id(&self, id: Id) -> Result<String> {
+        Ok(self.conn.query_row("SELECT share_id FROM spaces WHERE id = ?1", [id], |r| r.get(0))?)
+    }
+
+    pub fn set_space_share_id(&self, id: Id, share_id: &str) -> Result<()> {
+        self.conn.execute("UPDATE spaces SET share_id = ?2 WHERE id = ?1", params![id, share_id])?;
+        Ok(())
+    }
+
+    /// The newest lasting space of `profile_id` that carries `share_id`.
+    pub fn space_by_share_id(&self, profile_id: Id, share_id: &str) -> Result<Option<Id>> {
+        if share_id.is_empty() {
+            return Ok(None);
+        }
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT id FROM spaces WHERE profile_id = ?1 AND share_id = ?2 AND temporary = 0 ORDER BY id DESC LIMIT 1",
+                params![profile_id, share_id],
+                |r| r.get(0),
+            )
+            .optional()?)
     }
 
     /// A hidden space stays out of the space bar until it is shown again.

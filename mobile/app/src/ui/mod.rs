@@ -14,6 +14,7 @@ mod panels;
 mod prompt;
 mod share;
 mod sheets;
+mod space_share;
 mod split;
 
 use std::cell::RefCell;

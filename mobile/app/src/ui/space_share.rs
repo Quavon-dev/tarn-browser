@@ -1,0 +1,55 @@
+use browser_core::space_share::{self, Shared};
+use store::{Id, Store};
+
+use super::{Screen, Ui};
+
+#[derive(Clone, Copy)]
+struct Spaces(Ui);
+
+impl tarn_nsh_shared::space_share::Host for Spaces {
+    fn target(self) -> Option<(Id, String)> {
+        self.0.read(|s| space_share::target(&s.model, &s.core.disk))
+    }
+    fn with_store<R>(self, f: impl FnOnce(&Store) -> R) -> R {
+        self.0.read(|s| f(&s.core.disk))
+    }
+    fn import(self, profile: Id, shared: Shared, update: Option<Id>) {
+        self.0.act(|s| {
+            s.import_space(profile, &shared, update);
+            Vec::new()
+        });
+        self.0.show(Screen::Browse);
+    }
+    fn say(self, text: &str) {
+        self.0.act(|s| {
+            s.notice = Some(text.to_owned());
+            Vec::new()
+        });
+    }
+}
+
+pub(in crate::ui) fn import(ui: Ui) {
+    tarn_nsh_shared::space_share::pick(Spaces(ui));
+}
+
+/// Hands the space at `ix` to the share sheet as a `.tarnspace` file; private spaces are refused.
+pub(in crate::ui) fn share(ui: Ui, ix: usize) {
+    let file = ui.read(|s| {
+        let space = s.model.spaces.get(ix)?;
+        Some((space_share::export(s.core.store(space.private), space), space_share::file_name(&space.space.name)))
+    });
+    let Some((json, name)) = file else { return };
+    let json = match json {
+        Ok(json) => json,
+        Err(e) => return tarn_nsh_shared::space_share::Host::say(Spaces(ui), e),
+    };
+    nsh_core::prelude::spawn(async move {
+        let path = browser_core::shield_card::export_path(&name);
+        if let Some(path) = path.ok().filter(|path| std::fs::write(path, &json).is_ok())
+            && crate::platform::share_file(path).await
+        {
+            return;
+        }
+        tarn_nsh_shared::space_share::Host::say(Spaces(ui), "Tarn could not share the space.");
+    });
+}

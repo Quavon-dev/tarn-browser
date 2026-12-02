@@ -56,6 +56,8 @@ pub enum Command {
     ManageBookmarks,
     NewSpace,
     EditSpace,
+    ShareSpace,
+    ImportSpace,
     PrivateSpace,
     BurnerTab,
     NewProfile,
@@ -130,7 +132,7 @@ pub enum Command {
     OpenInTarn,
 }
 
-pub const COMMANDS: [(&str, &str, Command); 80] = [
+pub const COMMANDS: [(&str, &str, Command); 82] = [
     ("Settings", "preferences options", Command::Settings),
     ("Open File\u{2026}", "local disk html pdf image text document view", Command::OpenFile),
     ("New Tab Group", "group", Command::NewGroup),
@@ -139,6 +141,8 @@ pub const COMMANDS: [(&str, &str, Command); 80] = [
     ("Manage Bookmarks", "favorites library folders edit", Command::ManageBookmarks),
     ("New Space", "workspace profile", Command::NewSpace),
     ("Edit Space", "workspace rename color icon", Command::EditSpace),
+    ("Share Space\u{2026}", "workspace export send file tarnspace", Command::ShareSpace),
+    ("Import Space\u{2026}", "workspace open file tarnspace shared", Command::ImportSpace),
     ("Private Space", "incognito", Command::PrivateSpace),
     ("Burner Tab", "throwaway incognito temporary private", Command::BurnerTab),
     ("New Profile", "account", Command::NewProfile),
@@ -270,7 +274,7 @@ impl State {
             TogglePin => tab && !self.pin_blocked,
             ToggleSplitView => tab && !self.split,
             CloseSplit | FocusNextPane | FocusPreviousPane | SwapPanes | RotateSplitLayout | RemoveFromSplitView => self.split,
-            SaveSnapshot | Snapshots | SetUpTarn => !self.private,
+            SaveSnapshot | Snapshots | SetUpTarn | ShareSpace | ImportSpace => !self.private,
             OpenInTarn => self.mini_window,
             Ask => self.assistant,
             AskPage => tab && !self.no_page && self.assistant,

@@ -817,6 +817,20 @@ impl<D: Platform> Shell<D> {
         }
     }
 
+    /// Adds or updates a shared space (`Core::import_space`) and shows it; the tabs an update
+    /// removed are let go.
+    pub fn import_space(&mut self, profile: Id, shared: &browser_core::space_share::Shared, update: Option<Id>) {
+        let id = match self.core.import_space(profile, shared, update) {
+            Ok(id) => id,
+            Err(e) => return self.toast_as(browser_core::toast::Tone::Warning, e.into()),
+        };
+        let gone: Vec<TabKey> = self.model.lifecycle.live().filter(|k| self.core.store(k.private).tab(k.id).is_err()).collect();
+        for key in gone {
+            self.forget(key);
+        }
+        self.show_space(false, id);
+    }
+
     fn show_space(&mut self, private: bool, id: Id) -> bool {
         self.model.reload_spaces(&self.core);
         let Some(ix) = self.model.spaces.iter().position(|s| s.private == private && s.space.id == id) else { return false };

@@ -46,6 +46,8 @@ pub enum Cmd {
     Rename(RenameTarget),
     ChangeIcon(RenameTarget),
     EditSpace(usize),
+    ShareSpace(usize),
+    ImportSpace,
     NewGroup(Option<TabKey>),
     SetGroup(TabKey, Option<Id>),
     NewTabInGroup(Id),
@@ -241,6 +243,8 @@ impl Browser {
         items.extend([
             Item::action("Edit Space…", Cmd::EditSpace(ix)),
             Item::action("New Space…", Cmd::NewSpace).key(crate::shortcuts::keys(&crate::NewSpace, cx)),
+            Item::action("Share Space…", Cmd::ShareSpace(ix)).enabled(!self.model.spaces[ix].private),
+            Item::action("Import Space…", Cmd::ImportSpace).enabled(!self.model.private()),
             match self.model.spaces[ix].space.hidden {
                 true => Item::action("Show Space", Cmd::HideSpace(ix, false)),
                 false => Item::action("Hide Space", Cmd::HideSpace(ix, true)).enabled(self.model.can_hide_space(ix)),
@@ -456,6 +460,8 @@ impl Browser {
             Cmd::Rename(target) => self.begin_rename(target, window, cx),
             Cmd::ChangeIcon(target) => self.begin_icon(target, window, cx),
             Cmd::EditSpace(ix) => self.open_space_card(Some(ix), window, cx),
+            Cmd::ShareSpace(ix) => self.share_space(ix, window, cx),
+            Cmd::ImportSpace => self.import_space(window, cx),
             Cmd::NewGroup(tab) => self.new_group(tab, window, cx),
             Cmd::SetGroup(key, group) => self.set_tab_group(key, group, cx),
             Cmd::NewTabInGroup(id) => self.new_tab_in_group(id, window, cx),
