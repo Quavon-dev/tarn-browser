@@ -16,6 +16,7 @@ use shield::ShieldLevel;
 use shield::domains::DomainSet;
 use url::Url;
 use webkit6::glib;
+use webkit6::prelude::*;
 use webkit6::soup::{self, SameSitePolicy};
 use webkit6::{CookiePersistentStorage, Download, NetworkSession, TLSErrorsPolicy, WebsiteData, WebsiteDataTypes, gio};
 
@@ -32,6 +33,24 @@ thread_local! {
     static SESSIONS: RefCell<HashMap<StoreKey, NetworkSession>> = RefCell::default();
     pub(super) static DOWNLOADS: RefCell<HashMap<String, Tracked>> = RefCell::default();
     static NEXT_DOWNLOAD: Cell<u64> = const { Cell::new(0) };
+    /// The shell's request of each download an extension started, which its events carry.
+    static ASKED: RefCell<HashMap<String, u64>> = RefCell::default();
+    /// The hidden views following an extension's download address, until it becomes a download.
+    static FETCHES: RefCell<Vec<Fetch>> = RefCell::default();
+}
+
+/// An extension's download the shell asked for: its request and the name it asked for.
+#[derive(Clone)]
+pub struct Asked {
+    request: u64,
+    name: Option<String>,
+}
+
+struct Fetch {
+    view: webkit6::WebView,
+    tab: std::rc::Weak<super::State>,
+    asked: Asked,
+    https_only: bool,
 }
 
 pub(super) struct Tracked {
@@ -349,7 +368,12 @@ pub fn route() -> UnboundedReceiver<(String, serde_json::Value)> {
     receiver
 }
 
-fn report(tab: &str, data: serde_json::Value) {
+fn report(tab: &str, mut data: serde_json::Value) {
+    let id = data["id"].as_str().unwrap_or_default().to_owned();
+    let ended = matches!(data["state"].as_str(), Some("finished" | "failed"));
+    if let Some(request) = ASKED.with_borrow_mut(|a| if ended { a.remove(&id) } else { a.get(&id).copied() }) {
+        data["request"] = request.into();
+    }
     if let Some(route) = ROUTE.lock().unwrap_or_else(PoisonError::into_inner).as_ref() {
         route.unbounded_send((tab.to_owned(), data)).ok();
     }
@@ -373,13 +397,20 @@ pub fn report_saved(tab: &str, url: &str, path: &Path, saved: Result<(), String>
     );
 }
 
-pub fn track(download: &Download, sink: &dyn DownloadSink) {
+pub fn track(download: &Download, sink: &dyn DownloadSink, asked: Option<Asked>) {
     if !sink.admit_download(Instant::now()) {
         download.cancel();
+        if let Some(asked) = asked {
+            fail_asked(&sink.tab(), &asked, "Too many downloads at once.");
+        }
         return;
     }
     download.set_allow_overwrite(false);
     let id = next_id();
+    let name = asked.as_ref().and_then(|a| a.name.clone());
+    if let Some(asked) = asked {
+        ASKED.with_borrow_mut(|a| a.insert(id.clone(), asked.request));
+    }
     let reported = Rc::new(Cell::new(false));
     DOWNLOADS
         .with_borrow_mut(|d| d.insert(id.clone(), Tracked { download: download.clone(), reported: reported.clone(), cancelling: Cell::default(), held: None }));
@@ -389,6 +420,7 @@ pub fn track(download: &Download, sink: &dyn DownloadSink) {
     let (named, named_id) = (tab.clone(), id.clone());
     download.connect_decide_destination(move |download, suggested| {
         let id = &named_id;
+        let suggested = name.as_deref().unwrap_or(suggested);
         let uri = |u: Option<glib::GString>| u.and_then(|u| Url::parse(&u).ok());
         let urls = [uri(download.request().and_then(|r| r.uri())), uri(download.response().and_then(|r| r.uri())), page.clone()];
         let Some(from) = flagged(malware.clone(), urls) else {
@@ -438,6 +470,108 @@ pub fn track(download: &Download, sink: &dyn DownloadSink) {
         let name = download.destination().and_then(|d| Path::new(d.as_str()).file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_default();
         report(&tab, json!({ "id": id, "state": "failed", "name": name, "message": error.message() }));
     });
+}
+
+fn fail_asked(tab: &str, asked: &Asked, message: &str) {
+    report(tab, json!({ "id": next_id(), "state": "failed", "name": asked.name.clone().unwrap_or_default(), "message": message, "request": asked.request }));
+}
+
+/// `downloads.download` of an extension in `state`'s data store, with the download checks of a
+/// link the user saved there: a hidden view follows the address and each redirect only where
+/// `download_redirect_allowed` lets it, so a refused one is never requested, and its response
+/// becomes a download `track` takes up under the asked name. Every event before the transfer has
+/// its own id carries the shell's `request`, a `failed` one when it never started.
+pub(super) fn download_for_extension(state: &Rc<super::State>, args: &serde_json::Value) {
+    let tab = state.tab.borrow().clone();
+    let name = args["name"].as_str().map(sanitize_filename).filter(|n| !n.is_empty());
+    let Some(request) = args["request"].as_u64() else { return };
+    let asked = Asked { request, name };
+    let url = args["url"].as_str().and_then(|u| Url::parse(u).ok());
+    let session = StoreKey::parse(&state.profile.borrow()).and_then(|key| acquire(&key));
+    let (Some(mut url), Some(session)) = (url, session) else { return fail_asked(&tab, &asked, "the tab cannot download now.") };
+    let level = state.site(&url).level;
+    let https_only = level.policy().https_only;
+    if engine::nav_policy::upgrades_to_https(&url, https_only) {
+        let _ = url.set_scheme("https");
+    }
+    if !engine::tarn_ext::download_redirect_allowed(&url, https_only, Some(level)) {
+        return fail_asked(&tab, &asked, "this address cannot be downloaded.");
+    }
+    let view = webkit6::WebView::builder().network_session(&session).build();
+    if let Some(settings) = WebViewExt::settings(&view) {
+        settings.set_enable_javascript(false);
+    }
+    let answered = Rc::new(Cell::new(false));
+    let decided = answered.clone();
+    view.connect_decide_policy(move |view, decision, kind| {
+        match kind {
+            webkit6::PolicyDecisionType::NavigationAction if fetch_may_follow(view, decision) => decision.use_(),
+            webkit6::PolicyDecisionType::Response => {
+                decided.set(true);
+                decision.download();
+            }
+            _ => {
+                decision.ignore();
+                end_fetch(view, "this address cannot be downloaded.");
+            }
+        }
+        true
+    });
+    view.connect_authenticate(|_, request| {
+        request.cancel();
+        true
+    });
+    let loaded = answered;
+    view.connect_load_failed(move |view, _, _, error| {
+        if !loaded.get() {
+            end_fetch(view, error.message());
+        }
+        true
+    });
+    FETCHES.with_borrow_mut(|f| f.push(Fetch { view: view.clone(), tab: Rc::downgrade(state), asked, https_only }));
+    view.load_uri(url.as_str());
+}
+
+/// A hidden view's navigation or redirect may be requested: an address the download could have
+/// started at, judged at its own site's level in the tab's profile.
+fn fetch_may_follow(view: &webkit6::WebView, decision: &webkit6::PolicyDecision) -> bool {
+    let url = super::navigation_uri(decision).and_then(|(_, uri)| Url::parse(&uri).ok());
+    FETCHES.with_borrow(|f| {
+        let fetch = f.iter().find(|f| f.view == *view)?;
+        let (url, state) = (url?, fetch.tab.upgrade()?);
+        Some(engine::tarn_ext::download_redirect_allowed(&url, fetch.https_only, Some(state.site(&url).level)))
+    }) == Some(true)
+}
+
+fn end_fetch(view: &webkit6::WebView, message: &str) {
+    let ended = FETCHES.with_borrow_mut(|f| f.iter().position(|f| f.view == *view).map(|at| f.remove(at)));
+    if let Some(fetch) = ended {
+        fetch.view.stop_loading();
+        let tab = fetch.tab.upgrade().map(|s| s.tab.borrow().clone()).unwrap_or_default();
+        fail_asked(&tab, &fetch.asked, message);
+    }
+}
+
+/// The download a hidden view of an extension's download became: the tab it was asked in tracks
+/// it, and the view stays until the download ends.
+pub(super) fn adopt_fetched(download: &Download, view: &webkit6::WebView) -> bool {
+    let Some(fetch) = FETCHES.with_borrow_mut(|f| f.iter().position(|f| f.view == *view).map(|at| f.remove(at))) else { return false };
+    let url = download.request().and_then(|r| r.uri()).and_then(|u| Url::parse(&u).ok());
+    match fetch.tab.upgrade() {
+        Some(state) if !url.is_some_and(|u| super::refuses_download(&state, &u)) => {
+            track(download, &*state, Some(fetch.asked));
+            let kept = Rc::new(RefCell::new(Some(fetch.view)));
+            let on_fail = kept.clone();
+            download.connect_finished(move |_| drop(kept.take()));
+            download.connect_failed(move |_, _| drop(on_fail.take()));
+        }
+        state => {
+            download.cancel();
+            let tab = state.map(|s| s.tab.borrow().clone()).unwrap_or_default();
+            fail_asked(&tab, &fetch.asked, "this address cannot be downloaded.");
+        }
+    }
+    true
 }
 
 #[cfg(test)]
@@ -508,7 +642,6 @@ mod display_tests {
 
     use nsh_platform_linux::gtk4 as gtk;
     use webkit6::WebView;
-    use webkit6::prelude::*;
 
     use super::*;
 

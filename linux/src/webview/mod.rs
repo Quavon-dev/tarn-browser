@@ -261,14 +261,20 @@ pub fn set_dark(follows_system: bool, dark: bool) {
 
 pub fn adopt_download(download: &Download) {
     let owner = download.web_view();
+    if owner.as_ref().is_some_and(|view| session::adopt_fetched(download, view)) {
+        return;
+    }
     let state = VIEWS.with_borrow(|views| views.iter().filter_map(Weak::upgrade).find(|s| owner.is_some() && s.web() == owner));
     let url = download.request().and_then(|r| r.uri()).and_then(|u| Url::parse(&u).ok());
     match state {
-        Some(state) if !url.is_some_and(|u| nav_policy::gate(state.site(&u).blocked, false, false, true) == GateAction::Cancel) => {
-            session::track(download, &*state)
-        }
+        Some(state) if !url.is_some_and(|u| refuses_download(&state, &u)) => session::track(download, &*state, None),
         _ => download.cancel(),
     }
+}
+
+/// A domain set the user did not let through names the download's address.
+fn refuses_download(state: &State, url: &Url) -> bool {
+    nav_policy::gate(state.site(url).blocked, false, false, true) == GateAction::Cancel
 }
 
 fn sets_changed() {
@@ -1531,6 +1537,7 @@ impl NativeComponent for TarnWebView {
             "downloadCancel" => return session::cancel(args["id"].as_str().unwrap_or_default()),
             "downloadKeep" => return session::keep(args["id"].as_str().unwrap_or_default(), args["keep"].as_bool() == Some(true)),
             "downloadPause" | "downloadResume" => return,
+            "download" => return session::download_for_extension(state, args),
             _ if scripts::command(state, name, args) => return,
             _ => {}
         }

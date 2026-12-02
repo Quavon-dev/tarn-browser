@@ -10,7 +10,7 @@ use browser_core::Core;
 use browser_core::extensions::{EVERY_SITE_SETTING, every_site_setting};
 use browser_core::tarn_ext::grants::Answer;
 use browser_core::tarn_ext::load_hold;
-use browser_core::tarn_ext::router::{CookieOp, From, NOT_ON_CLIENT, Sender, TabInfo, Target};
+use browser_core::tarn_ext::router::{CookieOp, From, Sender, TabInfo, Target};
 use browser_core::tarn_ext::runtime::{self, Action, Call, Effect, Policy};
 use browser_core::tarn_ext::{LoadError, Package};
 use engine::tarn_ext::{FrameId, FrameNav, PageKind, World};
@@ -58,6 +58,14 @@ pub enum Note {
     },
     /// The profile moved to Lockdown: its sign-in window closes.
     Lockdown(Id),
+    /// `downloads.download` in the view of a tab of the profile in front; its download events
+    /// carry `asked`.
+    Download {
+        profile: Id,
+        asked: u64,
+        url: Url,
+        name: Option<String>,
+    },
     /// The install of the sign-in window of `request` stopped: that window closes.
     EndAuthFlow {
         profile: Id,
@@ -111,6 +119,7 @@ struct State {
     shown: HashMap<Id, Id>,
     loading: HashSet<u64>,
     notes: Option<UnboundedSender<Note>>,
+    transfers: runtime::Transfers,
     #[cfg(test)]
     sent: Vec<Note>,
 }
@@ -300,9 +309,10 @@ fn carry_out(effects: Effects) {
             }
             Effect::Unnotify { profile, install_id, id } => with(|rt| note(rt, Note::Unnotify { profile, install: install_id, id })),
             Effect::Cookies { profile, request, op } => cookies(profile, request, op),
-            Effect::Download { profile, request, .. } => {
-                carry_out(with(|rt| rt.rt.request_failed(profile, request, &format!("downloads.download {NOT_ON_CLIENT}"))));
-            }
+            Effect::Download { profile, request, url, filename } => with(|rt| {
+                let asked = rt.transfers.ask(profile, request);
+                note(rt, Note::Download { profile, asked, url, name: filename });
+            }),
             Effect::AuthFlow { profile, request, url, redirect } => with(|rt| note(rt, Note::AuthFlow { profile, request, url, redirect })),
             Effect::EndAuthFlow { profile, request } => with(|rt| note(rt, Note::EndAuthFlow { profile, request })),
             Effect::RunScript { profile, install_id, request, .. } => {
@@ -577,6 +587,24 @@ pub fn commands(profile: Id) -> Vec<(String, String, browser_core::tarn_ext::man
 /// The sign-in window of an `AuthFlow` stopped at `redirect`, or closed (`None`).
 pub fn auth_done(profile: Id, request: u64, redirect: Option<&Url>) {
     carry_out(with(|rt| rt.rt.auth_flow_done(profile, request, redirect)));
+}
+
+/// A view's download event: the answer to `Note::Download` or a change of the download it became.
+pub fn download_event(data: &serde_json::Value) {
+    let text = |k: &str| data[k].as_str();
+    carry_out(with(|rt| {
+        let State { transfers, rt, .. } = rt;
+        transfers.event(rt, text("id").unwrap_or_default(), text("state").unwrap_or_default(), data["request"].as_u64(), text("name"), text("message"))
+    }));
+}
+
+/// No tab of the profile was in front to take a `Note::Download`.
+pub fn download_failed(asked: u64) {
+    let why = Some("no tab of this profile is on screen.");
+    carry_out(with(|rt| {
+        let State { transfers, rt, .. } = rt;
+        transfers.event(rt, "", "failed", Some(asked), None, why)
+    }));
 }
 
 /// No window could show the sign-in window of an `AuthFlow`.

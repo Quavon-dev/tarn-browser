@@ -30,8 +30,6 @@ pub const RUN_DONE: &str = "extensionScriptDone";
 pub const DOWNLOAD: &str = "extensionDownload";
 /// A `cookies` call on the jar of a tab's profile, answered with an event of the same name.
 pub const COOKIES: &str = "extensionCookies";
-/// `DOWNLOAD`s kept waiting for their view's answer; the router ends older ones itself.
-const MAX_UNANSWERED: usize = 64;
 pub const MENU: &str = "extensionMenu";
 
 /// An extension page the shell shows: a hidden background page or the action popup.
@@ -85,11 +83,8 @@ pub struct Runtime {
     pub root: std::path::PathBuf,
     /// The notice showing an extension's notification: its text, profile, install and id.
     pub notification: Option<(String, Id, String, String)>,
-    /// Downloads an extension started: the view's transfer id, its profile and the id the extension knows.
-    pub downloads: Vec<(String, Id, u64)>,
-    pub next_download: u64,
-    /// `DOWNLOAD`s a view has not answered yet: the number the shell gave it, the profile and the router's request.
-    pub download_requests: Vec<(u64, Id, u64)>,
+    /// Downloads an extension started, as `DOWNLOAD`s and the transfers they became.
+    pub transfers: runtime::Transfers,
     pub auth: Option<AuthSheet>,
 }
 
@@ -397,12 +392,7 @@ impl<D: Platform> Shell<D> {
                 runtime::Effect::Download { profile, request, url, filename } => match self.extension_view(profile, true) {
                     Some(key) => {
                         // The view's answer may come through another view, of another profile, once this tab is gone.
-                        self.ext.next_download += 1;
-                        let asked = self.ext.next_download;
-                        if self.ext.download_requests.len() >= MAX_UNANSWERED {
-                            self.ext.download_requests.remove(0);
-                        }
-                        self.ext.download_requests.push((asked, profile, request));
+                        let asked = self.ext.transfers.ask(profile, request);
                         effects.push(Effect::Command(key, DOWNLOAD, json!({ "request": asked, "url": url.as_str(), "name": filename })));
                     }
                     None => {
@@ -516,46 +506,10 @@ impl<D: Platform> Shell<D> {
     /// A `download` event of a view: the answer to `DOWNLOAD` when it carries its request, else a
     /// change of a download an extension started (`downloads.onChanged`).
     pub(crate) fn extension_download(&mut self, data: &Value, now: Instant) -> Vec<Effect> {
-        let id = data.get("id").and_then(Value::as_str).unwrap_or_default().to_owned();
-        let state = data.get("state").and_then(Value::as_str).unwrap_or_default();
-        let known = self.ext.downloads.iter().position(|(t, ..)| !id.is_empty() && *t == id);
-        let asked = data.get("request").and_then(Value::as_u64).and_then(|n| self.ext.download_requests.iter().position(|(a, ..)| *a == n));
-        let outs = match (known, asked) {
-            (None, Some(at)) => {
-                let (_, profile, request) = self.ext.download_requests[at];
-                match state {
-                    "started" if !id.is_empty() => {
-                        self.ext.download_requests.remove(at);
-                        self.ext.next_download += 1;
-                        let download = self.ext.next_download;
-                        self.ext.downloads.push((id, profile, download));
-                        self.ext.rt.download_started(profile, request, Ok(download))
-                    }
-                    "failed" => {
-                        self.ext.download_requests.remove(at);
-                        let why = data.get("message").and_then(Value::as_str).unwrap_or("it could not start");
-                        self.ext.rt.download_started(profile, request, Err(format!("downloads.download: {why}")))
-                    }
-                    _ => Vec::new(),
-                }
-            }
-            (Some(at), _) => {
-                let (_, profile, download) = self.ext.downloads[at].clone();
-                let name = data.get("name").and_then(Value::as_str).filter(|n| !n.is_empty());
-                match state {
-                    "finished" => {
-                        self.ext.downloads.remove(at);
-                        self.ext.rt.download_changed(profile, download, "complete", name)
-                    }
-                    "failed" => {
-                        self.ext.downloads.remove(at);
-                        self.ext.rt.download_changed(profile, download, "interrupted", None)
-                    }
-                    _ => self.ext.rt.download_changed(profile, download, "in_progress", None),
-                }
-            }
-            (None, None) => Vec::new(),
-        };
+        let text = |k: &str| data.get(k).and_then(Value::as_str);
+        let asked = data.get("request").and_then(Value::as_u64);
+        let outs =
+            self.ext.transfers.event(&mut self.ext.rt, text("id").unwrap_or_default(), text("state").unwrap_or_default(), asked, text("name"), text("message"));
         self.carry(outs, now)
     }
 
@@ -600,9 +554,7 @@ impl<D: Platform> Shell<D> {
 
     /// The user cancelled the transfer `id`; an extension that started it hears so.
     pub(crate) fn extension_download_cancelled(&mut self, id: &str, now: Instant) -> Vec<Effect> {
-        let Some(at) = self.ext.downloads.iter().position(|(t, ..)| t == id) else { return Vec::new() };
-        let (_, profile, download) = self.ext.downloads.remove(at);
-        let outs = self.ext.rt.download_changed(profile, download, "interrupted", None);
+        let outs = self.ext.transfers.cancelled(&mut self.ext.rt, id);
         self.carry(outs, now)
     }
 

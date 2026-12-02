@@ -852,6 +852,85 @@ impl<P, I: Clone> Runtime<P, I> {
     }
 }
 
+/// The `downloads.download` calls a shell hands to a view's transfers, which report by the
+/// transfer's own id: the asks no view has answered yet and the transfers they became.
+#[derive(Default)]
+pub struct Transfers {
+    next: u64,
+    asked: Vec<(u64, Id, u64)>,
+    taken: Vec<(String, Id, u64)>,
+}
+
+/// Asks kept waiting for a view's answer; the router ends older requests itself.
+const MAX_ASKED: usize = 64;
+
+impl Transfers {
+    /// The number the view's command for `request` carries, which its first events repeat.
+    pub fn ask(&mut self, profile: Id, request: u64) -> u64 {
+        self.next += 1;
+        if self.asked.len() >= MAX_ASKED {
+            self.asked.remove(0);
+        }
+        self.asked.push((self.next, profile, request));
+        self.next
+    }
+
+    /// A view's transfer event: `id` the transfer, `asked` the number its command carried, and
+    /// `state` one of `started`, `progress`, `flagged`, `finished` or `failed`.
+    pub fn event<P, I: Clone>(
+        &mut self,
+        rt: &mut Runtime<P, I>,
+        id: &str,
+        state: &str,
+        asked: Option<u64>,
+        name: Option<&str>,
+        why: Option<&str>,
+    ) -> Vec<Effect<P>> {
+        let known = self.taken.iter().position(|(t, ..)| !id.is_empty() && t == id);
+        let waiting = asked.and_then(|n| self.asked.iter().position(|(a, ..)| *a == n));
+        match (known, waiting) {
+            (None, Some(at)) => {
+                let (_, profile, request) = self.asked[at];
+                match state {
+                    "started" if !id.is_empty() => {
+                        self.asked.remove(at);
+                        self.next += 1;
+                        self.taken.push((id.to_owned(), profile, self.next));
+                        rt.download_started(profile, request, Ok(self.next))
+                    }
+                    "failed" => {
+                        self.asked.remove(at);
+                        rt.download_started(profile, request, Err(format!("downloads.download: {}", why.unwrap_or("it could not start"))))
+                    }
+                    _ => Vec::new(),
+                }
+            }
+            (Some(at), _) => {
+                let (_, profile, download) = self.taken[at];
+                match state {
+                    "finished" => {
+                        self.taken.remove(at);
+                        rt.download_changed(profile, download, "complete", name.filter(|n| !n.is_empty()))
+                    }
+                    "failed" => {
+                        self.taken.remove(at);
+                        rt.download_changed(profile, download, "interrupted", None)
+                    }
+                    _ => rt.download_changed(profile, download, "in_progress", None),
+                }
+            }
+            (None, None) => Vec::new(),
+        }
+    }
+
+    /// The user cancelled the transfer `id`; an install that started it hears so.
+    pub fn cancelled<P, I: Clone>(&mut self, rt: &mut Runtime<P, I>, id: &str) -> Vec<Effect<P>> {
+        let Some(at) = self.taken.iter().position(|(t, ..)| t == id) else { return Vec::new() };
+        let (_, profile, download) = self.taken.remove(at);
+        rt.download_changed(profile, download, "interrupted", None)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

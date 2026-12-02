@@ -3144,6 +3144,7 @@ fn route_downloads() {
     let mut downloads = webview::session::route();
     drop(spawn(async move {
         while let Some((tab, data)) = downloads.next().await {
+            crate::extensions::download_event(&data);
             let (key, mini) = (snapshot::tab_key(&tab), snapshot::mini_owner(&tab));
             let Some(private) = key.map(|k| k.private).or(mini.map(|(private, _)| private)) else { continue };
             let owner = move |b: &Browser| match key {

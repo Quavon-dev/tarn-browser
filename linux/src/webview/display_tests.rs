@@ -563,6 +563,68 @@ fn a_download_outlives_its_view_and_burned_store_and_cancels_by_id() {
     assert!(session::DOWNLOADS.with_borrow(HashMap::is_empty), "finished and cancelled downloads leave the map");
 }
 
+/// A proxy every request of the session goes through, so a test can use web hosts: `/start`
+/// redirects to a private-network address, anything else is a file named `big.zip`. Returns the
+/// proxy's address and the request lines it saw.
+fn proxy_server() -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seen: std::sync::Arc<std::sync::Mutex<Vec<String>>> = std::sync::Arc::default();
+    let log = seen.clone();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut request = [0; 2048];
+            let read = stream.read(&mut request).unwrap_or(0);
+            let line = String::from_utf8_lossy(&request[..read]).lines().next().unwrap_or_default().to_owned();
+            log.lock().unwrap().push(line.clone());
+            let head = if line.contains("/start") {
+                "HTTP/1.1 302 Found\r\nLocation: http://192.168.7.7/secret\r\nContent-Length: 0\r\n\r\n".to_owned()
+            } else {
+                "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nContent-Length: 4\r\nContent-Disposition: attachment; filename=\"big.zip\"\r\n\r\nzzzz"
+                    .to_owned()
+            };
+            let _ = stream.write_all(head.as_bytes());
+        }
+    });
+    (format!("http://127.0.0.1:{port}"), seen)
+}
+
+#[test]
+#[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
+fn an_extension_download_saves_under_its_name_and_never_requests_a_refused_redirect() {
+    gtk::init().expect("a display");
+    let route = RefCell::new(session::route());
+    let reports: RefCell<Vec<JsonValue>> = RefCell::default();
+    let all = || {
+        while let Ok((_, data)) = route.borrow_mut().try_recv() {
+            reports.borrow_mut().push(data);
+        }
+        reports.borrow().clone()
+    };
+    let profile = "display-extension-download";
+    let (proxy, seen) = proxy_server();
+    let settings = webkit6::NetworkProxySettings::new(Some(&proxy), &[]);
+    session::acquire(&StoreKey::parse(profile).unwrap()).unwrap().set_proxy_settings(webkit6::NetworkProxyMode::Custom, Some(&settings));
+    let state = view(ShieldLevel::Standard, profile);
+    *state.tab.borrow_mut() = "false-9".to_owned();
+    VIEWS.with_borrow_mut(|views| views.push(Rc::downgrade(&state)));
+    open(&state);
+    session::download_for_extension(&state, &json!({ "request": 4, "url": "http://files.test/big.zip", "name": "named.bin" }));
+    let ended = |request: u64| all().into_iter().find(|d| d["request"] == request && matches!(d["state"].as_str(), Some("finished" | "failed")));
+    assert!(spin_until(|| ended(4).is_some(), 30), "{:?}", reports.borrow());
+    let done = ended(4).unwrap();
+    assert_eq!((done["state"].as_str(), done["name"].as_str()), (Some("finished"), Some("named.bin")), "{done}");
+    assert!(all().iter().any(|d| d["request"] == 4 && d["state"] == "started" && d["id"] == done["id"]), "it starts under its id: {:?}", reports.borrow());
+    std::fs::remove_file(done["path"].as_str().unwrap()).ok();
+    session::download_for_extension(&state, &json!({ "request": 5, "url": "http://files.test/start", "name": null }));
+    assert!(spin_until(|| ended(5).is_some(), 30), "{:?}", reports.borrow());
+    assert_eq!(ended(5).unwrap()["state"], "failed", "a redirect into the private network ends it");
+    assert!(seen.lock().unwrap().iter().all(|l| !l.contains("192.168.7.7")), "and is never requested: {:?}", seen.lock().unwrap());
+    session::download_for_extension(&state, &json!({ "request": 6, "url": "http://127.0.0.1:1/x" }));
+    assert!(ended(6).is_some_and(|d| d["state"] == "failed"), "a private-network address never starts");
+}
+
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn a_download_from_a_malware_site_waits_unsaved_until_kept() {

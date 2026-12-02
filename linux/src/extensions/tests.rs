@@ -376,3 +376,20 @@ fn every_window_reports_the_space_it_shows() {
     window_closed(2);
     assert_eq!(shown(tab), Some(false));
 }
+
+#[test]
+fn an_extension_download_goes_to_a_tab_of_the_profile_under_its_own_number() {
+    let f = fixture("file");
+    sent();
+    let url = Url::parse("https://files.test/a.zip").unwrap();
+    let download = |request| Effect::Download { profile: f.profile, request, url: url.clone(), filename: Some("a.zip".into()) };
+    carry_out(vec![download(3), download(3)]);
+    let asked: Vec<u64> = sent()
+        .into_iter()
+        .filter_map(|n| if let Note::Download { asked, url: u, name, .. } = n { (u == url && name.as_deref() == Some("a.zip")).then_some(asked) } else { None })
+        .collect();
+    assert!(asked.len() == 2 && asked[0] != asked[1], "each ask has its own number, as profiles' requests may share theirs: {asked:?}");
+    download_failed(asked[0]);
+    download_event(&json!({ "id": "1", "state": "started", "request": asked[1] }));
+    download_event(&json!({ "id": "1", "state": "finished", "name": "a.zip" }));
+}

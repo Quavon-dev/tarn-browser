@@ -66,8 +66,10 @@ pub(super) fn route(core: Rc<Core<Data>>) {
                     break;
                 }
             }
-            if let (false, Note::AuthFlow { profile, request, .. }) = (handled, &note) {
-                extensions::auth_failed(*profile, *request);
+            match (handled, &note) {
+                (false, Note::AuthFlow { profile, request, .. }) => extensions::auth_failed(*profile, *request),
+                (false, Note::Download { asked, .. }) => extensions::download_failed(*asked),
+                _ => {}
             }
         }
     }));

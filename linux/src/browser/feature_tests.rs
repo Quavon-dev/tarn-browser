@@ -2404,3 +2404,21 @@ fn an_extension_sign_in_window_stops_at_its_redirect_and_never_moves_into_a_tab(
     b.on_extension_note(&crate::extensions::Note::EndAuthFlow { profile, request: 12 });
     assert!(!b.mini_window(), "its install turned off, removed or updated ends it");
 }
+
+#[test]
+fn an_extension_download_goes_to_the_live_tab_in_front_of_its_profile() {
+    use crate::extensions::Note;
+    let (_dir, mut b) = browser();
+    let profile = b.model.current_space().unwrap().space.profile_id;
+    let key = b.model.active.unwrap();
+    b.load(key, "https://page.test/");
+    visit(&mut b, key, "https://page.test/");
+    b.outbox.clear();
+    let url = Url::parse("https://files.test/a.zip").unwrap();
+    assert!(
+        !b.on_extension_note(&Note::Download { profile: profile + 1, asked: 3, url: url.clone(), name: None }),
+        "another profile's waits for its own window"
+    );
+    assert!(b.on_extension_note(&Note::Download { profile, asked: 4, url, name: Some("a.zip".into()) }));
+    assert_eq!(asked(&b, "download"), [json!({ "request": 4, "url": "https://files.test/a.zip", "name": "a.zip" })]);
+}

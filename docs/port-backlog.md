@@ -21,32 +21,6 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
-### Extension side panel, cookies, downloads and sign-in windows (2026-12-02)
-
-What it does: an extension's `sidePanel`, `cookies`, `downloads` and
-`identity.launchWebAuthFlow` calls do what Chrome's do, behind their switches.
-Shared API: `browser_core::tarn_ext::runtime::Effect::{OpenSidePanel, Cookies, Download, AuthFlow}`
-answered with `Runtime::{cookies_read, cookie_written, download_started, download_changed,
-auth_flow_done}`; `router::auth_redirect` decides the redirect and `router::auth_stops` where the
-sign-in window stops without loading.
-Reference: `crates/app/src/tarn_ext.rs` (`cookies`, `download`, `auth_flow`),
-`crates/app/src/auth_window.rs` (a web view whose `set_agent_gate` refuses what `auth_stops` names,
-answering its `AgentHeld` with `auth_flow_done`), `crates/app/src/browser.rs` (`on_download`
-reports `download_changed`), `engine::WebView::download`, `linux/src/extensions/mod.rs`
-(`cookies`), `linux/src/browser/link_peek.rs` (`open_auth_window`).
-
-Every client has `webNavigation`, notifications as a toast whose Open button and dismissal reach
-the extension, and the side panel (docked beside the sidebar on desktop, a sheet on mobile).
-Every client has the sign-in window. Still missing:
-
-- [x] macOS
-- [x] Windows
-- [ ] Linux — `downloads.download` (a `download` command on `tarn.webview` that
-  `session::track` takes up under the asked name, answered with the download's id, and its
-  states passed to `download_changed`)
-- [x] iOS
-- [x] Android — `cookies` is a documented gap (`docs/mobile-plan.md`)
-
 ### Mini window for links from other apps (2026-12-02)
 
 What it does: a single link from another app opens in a small floating window with the page, its

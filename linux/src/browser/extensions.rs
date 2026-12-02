@@ -1,6 +1,6 @@
 use browser_core::prompts::Prompt;
 use browser_core::tabs::TabKey;
-use serde_json::Value;
+use serde_json::{Value, json};
 use store::Id;
 
 use super::{Browser, ToastAction};
@@ -184,6 +184,10 @@ impl Browser {
             Note::Lockdown(profile) => {
                 self.close_auth_of(*profile);
                 false
+            }
+            Note::Download { profile, asked, url, name } => {
+                let key = self.model.active.filter(|k| !k.private && self.shows_profile(*profile) && self.model.lifecycle.live().any(|l| l == *k));
+                key.inspect(|key| self.outbox.push((*key, "download", json!({ "request": asked, "url": url.as_str(), "name": name })))).is_some()
             }
             Note::EndAuthFlow { profile, request } => {
                 self.end_auth(*profile, *request);
