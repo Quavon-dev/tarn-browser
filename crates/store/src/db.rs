@@ -501,11 +501,6 @@ impl Store {
         Self::init(conn)
     }
 
-    /// Rows this connection has written since it opened, triggers included.
-    pub fn changes(&self) -> u64 {
-        self.conn.total_changes()
-    }
-
     pub(crate) fn conn(&self) -> &Connection {
         &self.conn
     }

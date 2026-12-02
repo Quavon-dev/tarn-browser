@@ -25,7 +25,7 @@ struct State {
     running: bool,
     error: Option<String>,
     last_run: Option<Instant>,
-    changes_seen: u64,
+    changes_seen: i64,
 }
 
 thread_local! {
@@ -59,7 +59,7 @@ pub fn start(ui: Ui) {
     drop(set_interval(AFTER_CHANGE, || {
         let Some(ui) = WINDOWS.with_borrow(|w| w.first().copied()) else { return };
         forget_stale_key(ui);
-        let changes = read(ui, |b| b.core.disk.changes()).unwrap_or(0);
+        let changes = read(ui, |b| b.core.disk.sync_revision().ok()).flatten().unwrap_or_default();
         if with(|s| s.last_run.is_none_or(|at| at.elapsed() >= EVERY) || changes != s.changes_seen) {
             run(ui, || {});
         }
@@ -70,7 +70,7 @@ pub fn start(ui: Ui) {
 pub fn run(ui: Ui, done: impl FnOnce() + 'static) {
     let Some(Some(config)) = read(ui, |b| sync::config(&b.core.disk)) else { return };
     let Some(key) = with(|s| (!s.running).then(|| s.key.clone()).flatten()) else { return };
-    let changes = read(ui, |b| b.core.disk.changes()).unwrap_or(0);
+    let changes = read(ui, |b| b.core.disk.sync_revision().ok()).flatten().unwrap_or_default();
     with(|s| {
         s.running = true;
         s.changes_seen = changes;
@@ -90,7 +90,7 @@ pub fn run(ui: Ui, done: impl FnOnce() + 'static) {
 }
 
 fn finished(ui: Ui, report: Result<sync::Report, String>) {
-    let changes = read(ui, |b| b.core.disk.changes()).unwrap_or(0);
+    let changes = read(ui, |b| b.core.disk.sync_revision().ok()).flatten().unwrap_or_default();
     with(|s| {
         s.running = false;
         s.last_run = Some(Instant::now());

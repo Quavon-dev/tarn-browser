@@ -480,6 +480,23 @@ impl Store {
         })
     }
 
+    /// Moves on when something sync carries changes, on any connection: the newest change time of
+    /// the synced rows and tombstones. Browsing (history, open tabs, favicons) leaves it alone.
+    pub fn sync_revision(&self) -> Result<i64> {
+        Ok(self.conn().query_row(
+            "SELECT MAX(
+                 (SELECT COALESCE(MAX(updated_at), 0) FROM spaces WHERE temporary = 0),
+                 (SELECT COALESCE(MAX(updated_at), 0) FROM folders),
+                 (SELECT COALESCE(MAX(updated_at), 0) FROM tabs WHERE kind != 'ephemeral'),
+                 (SELECT COALESCE(MAX(updated_at), 0) FROM bookmarks),
+                 (SELECT COALESCE(MAX(shield_updated_at), 0) FROM profiles),
+                 (SELECT COALESCE(MAX(updated_at), 0) FROM site_overrides),
+                 (SELECT COALESCE(MAX(deleted_at), 0) FROM sync_tombstones))",
+            [],
+            |r| r.get(0),
+        )?)
+    }
+
     /// Drops tombstones older than `before`, in milliseconds since the epoch.
     pub fn forget_sync_tombstones(&self, before: i64) -> Result<()> {
         self.conn().execute("DELETE FROM sync_tombstones WHERE deleted_at < ?1", [before])?;
@@ -516,6 +533,28 @@ mod tests {
         s.bookmarks.sort();
         s.settings.sort();
         s
+    }
+
+    #[test]
+    fn only_what_sync_carries_moves_its_revision() {
+        let (s, p) = store();
+        let space = s.create_space(p, "Work", "").unwrap();
+        let wait = || std::thread::sleep(std::time::Duration::from_millis(2));
+        let rev = || s.sync_revision().unwrap();
+        wait();
+        let seen = rev();
+        let tab = s.create_tab(space.id, StoreTabKind::Ephemeral, None, "https://e.test/", "E").unwrap();
+        s.update_tab_page(tab.id, "https://e.test/next", "Next").unwrap();
+        s.add_history(p, "https://e.test/next", "Next", 1, false).unwrap();
+        s.set_favicon(p, "e.test", b"png").unwrap();
+        assert_eq!(rev(), seen, "browsing changes nothing sync carries");
+        wait();
+        let mark = s.add_bookmark(p, None, Some("https://b.test/"), "B", 1).unwrap();
+        assert!(rev() > seen);
+        let seen = rev();
+        wait();
+        s.delete_bookmark(mark.id).unwrap();
+        assert!(rev() > seen, "a deletion moves it too");
     }
 
     #[test]

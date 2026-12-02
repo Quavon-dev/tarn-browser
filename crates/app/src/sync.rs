@@ -19,7 +19,7 @@ pub(crate) struct State {
     pub(crate) running: bool,
     pub(crate) error: Option<String>,
     last_run: Option<Instant>,
-    changes_seen: u64,
+    changes_seen: i64,
 }
 
 impl Global for State {}
@@ -55,7 +55,7 @@ pub(crate) fn start(cx: &mut App) {
 
 fn tick(cx: &mut App) {
     forget_stale_key(cx);
-    let changes = crate::shared::core(cx).disk.changes();
+    let changes = crate::shared::core(cx).disk.sync_revision().unwrap_or_default();
     let state = cx.global::<State>();
     let due = state.last_run.is_none_or(|at| at.elapsed() >= EVERY);
     if due || changes != state.changes_seen {
@@ -72,7 +72,7 @@ pub(crate) fn run(cx: &mut App) {
         return;
     }
     state.running = true;
-    state.changes_seen = core.disk.changes();
+    state.changes_seen = core.disk.sync_revision().unwrap_or_default();
     let data = crate::browser::data_dir();
     cx.spawn(async move |cx| {
         let report = cx
@@ -112,7 +112,7 @@ fn finished(report: Result<sync::Report, String>, cx: &mut App) {
             }
         });
     }
-    let changes = core.disk.changes();
+    let changes = core.disk.sync_revision().unwrap_or_default();
     cx.global_mut::<State>().changes_seen = changes;
     refresh_settings(cx);
 }
