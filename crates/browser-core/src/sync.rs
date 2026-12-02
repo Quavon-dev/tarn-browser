@@ -6,7 +6,7 @@ use std::fmt;
 use std::io::{self, Read};
 use std::path::PathBuf;
 
-use ::sync::{KdfParams, Snapshot, SyncError};
+use ::sync::{KdfParams, SALT_LEN, Snapshot, SyncError};
 use sha2::{Digest, Sha256};
 use store::{Id, Store};
 
@@ -44,11 +44,17 @@ impl SyncDir for FsDir {
 
     fn read(&self, name: &str) -> io::Result<Vec<u8>> {
         let path = self.0.join(name);
+        let not_file = || io::Error::new(io::ErrorKind::InvalidData, "not a file");
         if !std::fs::symlink_metadata(&path)?.is_file() {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "not a file"));
+            return Err(not_file());
+        }
+        // Whoever shares the folder could swap a link in after the check above.
+        let file = crate::ext_package::no_follow(false).open(path)?;
+        if !file.metadata()?.is_file() {
+            return Err(not_file());
         }
         let mut bytes = Vec::new();
-        std::fs::File::open(path)?.take(MAX_FILE_LEN as u64 + 1).read_to_end(&mut bytes)?;
+        file.take(MAX_FILE_LEN as u64 + 1).read_to_end(&mut bytes)?;
         Ok(bytes)
     }
 
@@ -223,19 +229,46 @@ pub fn new_key(passphrase: &str) -> Result<SyncKey> {
     Ok(SyncKey::derive(passphrase, SyncKey::new_salt()?, KdfParams::DEFAULT)?)
 }
 
-/// The key of the set in `dir`, from a peer file's salt and KDF parameters, checked by opening that
-/// file. Runs Argon2id: call it off the UI thread.
-pub fn join_key(store: &Store, dir: &dyn SyncDir, passphrase: &str) -> Result<SyncKey> {
-    let (name, _) = peers(dir, &device(store)?)?.into_iter().next().ok_or(Error::NoSet)?;
-    let bytes = dir.read(&name)?;
-    let (params, salt) = ::sync::header_kdf(&bytes)?;
-    let key = SyncKey::derive(passphrase, salt, params)?;
-    ::sync::open_with_key(&bytes, &key)?;
-    Ok(key)
+/// Whether a file failed to open because it is no sync file at all, so joining or starting a set
+/// passes it over.
+fn not_sync_file(e: SyncError) -> bool {
+    matches!(e, SyncError::BadMagic | SyncError::Truncated)
 }
 
-/// Turns sync on for `profile` through `dir`, then syncs once. Refused when the folder holds files
-/// `key` cannot open, so a new set never forks an existing one. The caller keeps the key in the
+/// The key of the set in `dir`, from a peer file's salt and KDF parameters, checked by opening that
+/// file. Runs Argon2id: call it off the UI thread. A file that is no sync file is passed over.
+pub fn join_key(store: &Store, dir: &dyn SyncDir, passphrase: &str) -> Result<SyncKey> {
+    let mut keys: Vec<((KdfParams, [u8; SALT_LEN]), SyncKey)> = Vec::new();
+    let mut error = Error::NoSet;
+    for (name, _) in peers(dir, &device(store)?)? {
+        let Ok(bytes) = dir.read(&name) else { continue };
+        let header = match ::sync::header_kdf(&bytes) {
+            Ok(header) => header,
+            Err(e) => {
+                if !not_sync_file(e) {
+                    error = e.into();
+                }
+                continue;
+            }
+        };
+        let ix = match keys.iter().position(|(h, _)| *h == header) {
+            Some(ix) => ix,
+            None => {
+                let Ok(key) = SyncKey::derive(passphrase, header.1, header.0) else { continue };
+                keys.push((header, key));
+                keys.len() - 1
+            }
+        };
+        match ::sync::open_with_key(&bytes, &keys[ix].1) {
+            Ok(_) => return Ok(keys.swap_remove(ix).1),
+            Err(e) => error = e.into(),
+        }
+    }
+    Err(error)
+}
+
+/// Turns sync on for `profile` through `dir`, then syncs once. Refused when the folder holds sync
+/// files `key` cannot open, so a new set never forks an existing one. The caller keeps the key in the
 /// platform's secret store under [`key_account`] ([`SyncKey::export`]).
 pub fn enable(store: &Store, dir: &dyn SyncDir, profile: Id, folder: &str, key: &SyncKey) -> Result<Report> {
     if store.profile(profile)?.is_private {
@@ -244,9 +277,9 @@ pub fn enable(store: &Store, dir: &dyn SyncDir, profile: Id, folder: &str, key: 
     let own = device(store)?;
     for (name, _) in peers(dir, &own)? {
         match ::sync::open_with_key(&dir.read(&name)?, key) {
-            Ok(_) => {}
             Err(SyncError::KeyMismatch | SyncError::Decrypt) => return Err(Error::OtherSet),
-            Err(e) => return Err(e.into()),
+            Err(e) if !not_sync_file(e) => return Err(e.into()),
+            _ => {}
         }
     }
     store.set_setting(PROFILE, &profile.to_string())?;
@@ -495,6 +528,33 @@ mod tests {
         FsDir(folder.path().to_owned()).write_atomic("x.tarnsync", b"new").unwrap();
         assert_eq!(std::fs::read(outside.path()).unwrap(), b"keep");
         assert_eq!(std::fs::read(folder.path().join("x.tarnsync")).unwrap(), b"new");
+        std::os::unix::fs::symlink(outside.path(), folder.path().join("y.tarnsync")).unwrap();
+        assert!(FsDir(folder.path().to_owned()).read("y.tarnsync").is_err());
+        assert_eq!(FsDir(folder.path().to_owned()).read("x.tarnsync").unwrap(), b"new");
+    }
+
+    #[test]
+    fn a_file_that_is_no_sync_file_blocks_nothing() {
+        let folder = tempfile::tempdir().unwrap();
+        let dir = FsDir(folder.path().to_owned());
+        dir.write_atomic(&format!("{}{EXTENSION}", "0".repeat(32)), b"not a sync file").unwrap();
+        let (a, pa) = device();
+        assert!(matches!(join_key(&a, &dir, "passphrase"), Err(Error::NoSet)));
+        let salt = [7; SALT_LEN];
+        let first = SyncKey::derive("long enough phrase", salt, KdfParams::MIN).unwrap();
+        enable(&a, &dir, pa, "folder", &first).unwrap();
+        let (b, _) = device();
+        assert!(matches!(join_key(&b, &dir, "another phrase"), Err(Error::Sync(SyncError::Decrypt))));
+        assert_eq!(join_key(&b, &dir, "long enough phrase").unwrap().export(), first.export());
+
+        let mut newer = dir.read(&format!("{}{EXTENSION}", a.setting(DEVICE).unwrap().unwrap())).unwrap();
+        newer[8] = 2;
+        let newer_folder = tempfile::tempdir().unwrap();
+        let newer_dir = FsDir(newer_folder.path().to_owned());
+        newer_dir.write_atomic(&format!("{}{EXTENSION}", "e".repeat(32)), &newer).unwrap();
+        let (c, pc) = device();
+        assert!(matches!(enable(&c, &newer_dir, pc, "folder", &first), Err(Error::Sync(SyncError::UnsupportedVersion))), "a newer Tarn's file is a sync file");
+        assert!(matches!(join_key(&c, &newer_dir, "long enough phrase"), Err(Error::Sync(SyncError::UnsupportedVersion))));
     }
 
     #[test]

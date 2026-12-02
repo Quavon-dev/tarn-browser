@@ -237,19 +237,29 @@ pub fn unpack(bytes: &[u8], dest: &Path, wrapped: bool) -> Result<Option<Crx>> {
     done.map(|()| crx)
 }
 
-/// Opens a regular file without following a link, and reads it at most `limit` bytes.
-fn read_plain_file(path: &Path, before: &fs::Metadata, limit: u64, root: &Path) -> Result<Vec<u8>> {
+/// Options to read a file without following a link in the last part of its path (`O_NOFOLLOW`)
+/// and without blocking on a FIFO (`O_NONBLOCK`). `own_tree`, for a tree Tarn unpacked itself,
+/// also refuses a link anywhere in the path on macOS and iOS (`O_NOFOLLOW_ANY`) and opens a link
+/// itself on Windows; without it Windows follows a link, so a cloud drive's placeholder downloads.
+pub(crate) fn no_follow(own_tree: bool) -> OpenOptions {
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(any(target_os = "macos", target_os = "ios"))]
-    OpenOptionsExt::custom_flags(&mut options, 0x2000_0000 | 0x4);
+    OpenOptionsExt::custom_flags(&mut options, if own_tree { 0x2000_0000 } else { 0x100 } | 0x4);
     #[cfg(all(any(target_os = "linux", target_os = "android"), target_arch = "x86_64"))]
     OpenOptionsExt::custom_flags(&mut options, 0o400_000 | 0o4000);
     #[cfg(all(any(target_os = "linux", target_os = "android"), any(target_arch = "aarch64", target_arch = "arm")))]
     OpenOptionsExt::custom_flags(&mut options, 0o100_000 | 0o4000);
     #[cfg(windows)]
-    std::os::windows::fs::OpenOptionsExt::custom_flags(&mut options, 0x0020_0000);
-    let file = options.open(path).map_err(|e| e.to_string())?;
+    std::os::windows::fs::OpenOptionsExt::custom_flags(&mut options, if own_tree { 0x0020_0000 } else { 0 });
+    #[cfg(not(any(target_os = "macos", target_os = "ios", windows)))]
+    let _ = own_tree;
+    options
+}
+
+/// Opens a regular file without following a link, and reads it at most `limit` bytes.
+fn read_plain_file(path: &Path, before: &fs::Metadata, limit: u64, root: &Path) -> Result<Vec<u8>> {
+    let file = no_follow(true).open(path).map_err(|e| e.to_string())?;
     let held = file.metadata().map_err(|e| e.to_string())?;
     #[cfg(unix)]
     let (same, linked) = {
