@@ -19,7 +19,9 @@ use crate::webview;
 use browser_core::closed::ARCHIVE_AFTER;
 use browser_core::command::ENGINES;
 use browser_core::incoming::LOCALHOST_FROM_APPS;
-use browser_core::prefs::{CLOSE_SELECTS_PREVIOUS, GESTURES, MINI_WINDOW, MINI_WINDOW_CHOICES, NEW_TAB_START_PAGE, SHIELD_SITES, TEAR_OFF_TEMPORARY};
+use browser_core::prefs::{
+    CLOSE_SELECTS_PREVIOUS, GESTURES, MINI_WINDOW, MINI_WINDOW_CHOICES, MINI_WINDOW_NOTE, NEW_TAB_START_PAGE, SHIELD_SITES, TEAR_OFF_TEMPORARY,
+};
 use browser_core::settings::{self as prefs, LIVE_TABS, LIVE_TABS_KEY, SEARCH_SHORTCUTS, SLEEP_AFTER_DEFAULT, SLEEP_AFTER_KEY, SUGGESTIONS};
 
 const NAV_WIDTH: f32 = 180.;
@@ -648,8 +650,8 @@ fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                         move |on| act(ui, move |b| b.set_pref(MINI_WINDOW, on)),
                     ),
                 ),
-                "A small window shows a link from mail, a chat or another app; Open in Tarn moves it into a tab.",
-                "Several links at once open as tabs. The page opens in the space it would open in as a tab, with that space's Shield and privacy.",
+                MINI_WINDOW_NOTE.0,
+                MINI_WINDOW_NOTE.1,
             )))
             .child(section_with("Downloads and import", ""))
             .child(

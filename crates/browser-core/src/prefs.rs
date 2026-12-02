@@ -32,6 +32,10 @@ pub const CHROMIUM_AI_MODE_CHECK: Switch = Switch { key: "chromium_ai_mode_check
 /// into a tab; off opens it in a new tab, as before.
 pub const MINI_WINDOW: Switch = Switch { key: "app_links_mini_window", default: true };
 pub const MINI_WINDOW_CHOICES: [&str; 2] = ["Mini Window", "New Tab"];
+pub const MINI_WINDOW_NOTE: (&str, &str) = (
+    "A small window shows a link from mail, a chat or another app; Open in Tarn moves it into a tab.",
+    "Several links at once open as tabs. The page opens in the space it would open in as a tab, with that space's Shield and privacy.",
+);
 pub const COMPACT_NOTE: &str = "Shorter rows and gaps in the sidebar and the tab strip.";
 
 /// The address field in a slimmer bar, for the Classic and Compact toolbar choice.

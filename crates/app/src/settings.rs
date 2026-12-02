@@ -1007,10 +1007,7 @@ impl SettingsWindow {
             .child(group().child(self.choice_row(
                 true,
                 "Open links from other apps in",
-                (
-                    "A small window shows a link from mail, a chat or another app; Open in Tarn moves it into a tab.",
-                    "Several links at once open as tabs. The page opens in the space it would open in as a tab, with that space's Shield and privacy.",
-                ),
+                browser_core::prefs::MINI_WINDOW_NOTE,
                 &browser_core::prefs::MINI_WINDOW_CHOICES,
                 if s.prefs.get(Pref::MiniWindow) { 0 } else { 1 },
                 |b, ix, cx| b.set_pref(Pref::MiniWindow, ix == 0, cx),
