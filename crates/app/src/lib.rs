@@ -675,7 +675,11 @@ fn record_panics(dir: std::path::PathBuf) {
 
 /// Runs Tarn: a Chromium child process when CEF started this process as one, else the browser.
 pub fn run() {
-    if std::env::args().nth(1).as_deref() == Some("--mcp") {
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(code) = browser_core::agent::cli::main(&args, &browser::data_dir()) {
+        std::process::exit(code);
+    }
+    if args.get(1).map(String::as_str) == Some("--mcp") {
         let relayed = engine::agent_socket::relay(&browser::data_dir(), browser_core::agent::NOT_RUNNING);
         std::process::exit(relayed.map_or_else(
             |e| {

@@ -12,7 +12,9 @@ pub const LEGACY: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
 pub const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
 const MAX_TEXT_BYTES: usize = 8 * 1024;
 const VERSION_KEY: &str = "io.modelcontextprotocol/protocolVersion";
-const CLIENT_KEY: &str = "io.modelcontextprotocol/clientInfo";
+pub const CLIENT_KEY: &str = "io.modelcontextprotocol/clientInfo";
+/// The token with which a later connection of the same agent takes its approved session over.
+pub const SESSION_KEY: &str = "dev.tarn/session";
 const LIST_TTL_MS: u64 = 3_600_000;
 
 const INSTRUCTIONS: &str = "Tarn lets you browse in a window of its own for the user, with the user's permission. \
@@ -28,6 +30,7 @@ pub enum Incoming {
         id: Value,
         tool: Tool,
         modern: bool,
+        session: Option<String>,
     },
     Cancel(Value),
     Ignore,
@@ -112,8 +115,13 @@ pub fn handle(line: &str) -> (Option<String>, Incoming) {
             let name = params.and_then(|p| p.get("name")).and_then(Value::as_str).unwrap_or_default();
             let empty = Map::new();
             let args = params.and_then(|p| p.get("arguments")).and_then(Value::as_object).unwrap_or(&empty);
-            match parse_tool(name, args) {
-                Ok(tool) => Incoming::Call { id, tool, modern },
+            let session = match meta.and_then(|m| m.get(SESSION_KEY)) {
+                None => Ok(None),
+                Some(Value::String(t)) if (16..=64).contains(&t.len()) && t.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') => Ok(Some(t.clone())),
+                Some(_) => Err(format!("`{SESSION_KEY}` must be 16 to 64 letters, digits or dashes")),
+            };
+            match session.and_then(|session| parse_tool(name, args).map(|tool| (tool, session))) {
+                Ok((tool, session)) => Incoming::Call { id, tool, modern, session },
                 Err(message) => Incoming::Reply(error(&id, -32602, &message, None)),
             }
         }
@@ -123,8 +131,9 @@ pub fn handle(line: &str) -> (Option<String>, Incoming) {
 }
 
 /// Answers one agent connection, one request at a time, until it closes; `call` runs a tool for
-/// the client name last given and returns its outcome. A line over `MAX_MESSAGE_BYTES` ends it.
-pub fn serve(mut reader: impl BufRead, mut writer: impl Write, mut call: impl FnMut(Option<&str>, Tool) -> Outcome) -> io::Result<()> {
+/// the client name last given and the call's session token, and returns its outcome. A line over
+/// `MAX_MESSAGE_BYTES` ends it.
+pub fn serve(mut reader: impl BufRead, mut writer: impl Write, mut call: impl FnMut(Option<&str>, Option<&str>, Tool) -> Outcome) -> io::Result<()> {
     let mut client = None;
     loop {
         let mut line = String::new();
@@ -143,7 +152,7 @@ pub fn serve(mut reader: impl BufRead, mut writer: impl Write, mut call: impl Fn
         client = name.or(client);
         let answer = match incoming {
             Incoming::Reply(reply) => reply,
-            Incoming::Call { id, tool, modern } => result(&id, modern, &call(client.as_deref(), tool)),
+            Incoming::Call { id, tool, modern, session } => result(&id, modern, &call(client.as_deref(), session.as_deref(), tool)),
             Incoming::Cancel(_) | Incoming::Ignore => continue,
         };
         writer.write_all(answer.as_bytes())?;
@@ -201,7 +210,11 @@ fn parse_tool(name: &str, args: &Map<String, Value>) -> Result<Tool, String> {
         "back" => Tool::Back { tab: tab()? },
         "forward" => Tool::Forward { tab: tab()? },
         "reload" => Tool::Reload { tab: tab()? },
-        "snapshot" => Tool::Snapshot { tab: tab()? },
+        "snapshot" => Tool::Snapshot {
+            tab: tab()?,
+            changes: args.get("changes").and_then(Value::as_bool).unwrap_or(false),
+            remember: args.get("remember").and_then(Value::as_bool).unwrap_or(true),
+        },
         "read_text" => Tool::ReadText { tab: tab()? },
         "screenshot" => Tool::Screenshot { tab: tab()? },
         "click" => Tool::Click { tab: tab()?, target: num("element")? },
@@ -231,6 +244,7 @@ fn parse_tool(name: &str, args: &Map<String, Value>) -> Result<Tool, String> {
             target: num("element").and_then(|n| if n > 0 { Ok(n) } else { Err("`element` must be a file field".into()) })?,
             path: text("path")?,
         },
+        "end_session" => Tool::EndSession,
         _ => return Err(format!("Unknown tool `{name}`")),
     })
 }
@@ -275,8 +289,8 @@ fn tools() -> Value {
         tool(
             "snapshot",
             "Snapshot the page",
-            "The page's address, title and its visible interactive elements, each with a number for click, type, select and scroll.",
-            tab_only(),
+            "The page's address, title and its visible interactive elements, each with a number for click, type, select and scroll. An element keeps its number while the page stays; with `changes`, only the elements added, changed or gone since this tab's last snapshot; with `remember` false, this snapshot does not become that last one.",
+            schema(json!({ "tab": tab, "changes": { "type": "boolean" }, "remember": { "type": "boolean" } }), &["tab"]),
             true,
             false
         ),
@@ -342,6 +356,14 @@ fn tools() -> Value {
             true
         ),
         tool(
+            "end_session",
+            "End the session",
+            "Ends the agent session and closes its window; the next call asks the user again.",
+            schema(json!({}), &[]),
+            false,
+            false
+        ),
+        tool(
             "ask_user",
             "Ask the user",
             "Shows the user a message in Tarn, for example to sign in or solve a check, and waits until they press Done.",
@@ -389,7 +411,7 @@ mod tests {
         assert_eq!(r["result"]["resultType"], "complete");
         assert_eq!(r["result"]["cacheScope"], "private");
         assert!(r["result"]["ttlMs"].is_u64());
-        assert_eq!(r["result"]["tools"].as_array().unwrap().len(), 18);
+        assert_eq!(r["result"]["tools"].as_array().unwrap().len(), 19);
     }
 
     #[test]
@@ -404,22 +426,25 @@ mod tests {
     fn tool_calls_parse_into_tools_and_bad_arguments_are_refused() {
         let call =
             |name: &str, args: &str| handle(&format!(r#"{{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{{"name":"{name}","arguments":{args}}}}}"#)).1;
-        assert_eq!(call("click", r#"{"tab":1,"element":12}"#), Incoming::Call { id: json!(5), tool: Tool::Click { tab: 1, target: 12 }, modern: false });
+        assert_eq!(
+            call("click", r#"{"tab":1,"element":12}"#),
+            Incoming::Call { id: json!(5), tool: Tool::Click { tab: 1, target: 12 }, modern: false, session: None }
+        );
         assert_eq!(
             call("type", r#"{"tab":2,"element":3,"text":"hi","submit":true}"#),
-            Incoming::Call { id: json!(5), tool: Tool::Type { tab: 2, target: 3, text: "hi".into(), submit: true }, modern: false }
+            Incoming::Call { id: json!(5), tool: Tool::Type { tab: 2, target: 3, text: "hi".into(), submit: true }, modern: false, session: None }
         );
         assert_eq!(
             call("wait_for", r#"{"tab":1,"ms":999999}"#),
-            Incoming::Call { id: json!(5), tool: Tool::WaitFor { tab: 1, text: None, ms: MAX_WAIT_MS }, modern: false }
+            Incoming::Call { id: json!(5), tool: Tool::WaitFor { tab: 1, text: None, ms: MAX_WAIT_MS }, modern: false, session: None }
         );
         assert_eq!(
             call("press_key", r#"{"tab":1,"key":"Enter"}"#),
-            Incoming::Call { id: json!(5), tool: Tool::PressKey { tab: 1, key: Key::Enter }, modern: false }
+            Incoming::Call { id: json!(5), tool: Tool::PressKey { tab: 1, key: Key::Enter }, modern: false, session: None }
         );
         assert_eq!(
             call("upload_file", r#"{"tab":1,"element":4,"path":"/tmp/a.pdf"}"#),
-            Incoming::Call { id: json!(5), tool: Tool::UploadFile { tab: 1, target: 4, path: "/tmp/a.pdf".into() }, modern: false }
+            Incoming::Call { id: json!(5), tool: Tool::UploadFile { tab: 1, target: 4, path: "/tmp/a.pdf".into() }, modern: false, session: None }
         );
         for (name, args) in [
             ("upload_file", r#"{"tab":1,"element":0,"path":"/tmp/a.pdf"}"#),
@@ -460,7 +485,7 @@ mod tests {
         );
         let mut out = Vec::new();
         let mut seen = Vec::new();
-        serve(input.as_bytes(), &mut out, |client, tool| {
+        serve(input.as_bytes(), &mut out, |client, _, tool| {
             seen.push((client.map(str::to_string), tool));
             Outcome::Text("none".into())
         })
@@ -475,7 +500,7 @@ mod tests {
     fn an_oversized_line_ends_the_connection() {
         let input = format!("{}\n{{}}\n", "x".repeat(MAX_MESSAGE_BYTES + 10));
         let mut out = Vec::new();
-        serve(input.as_bytes(), &mut out, |_, _| Outcome::Text(String::new())).unwrap();
+        serve(input.as_bytes(), &mut out, |_, _, _| Outcome::Text(String::new())).unwrap();
         assert_eq!(String::from_utf8(out).unwrap().lines().count(), 1);
     }
 
@@ -485,6 +510,22 @@ mod tests {
         assert_eq!(reply(r#"{"id":4,"method":"tools/list"}"#)["error"]["code"], -32600);
         assert_eq!(handle(r#"{"jsonrpc":"1.0","method":"notifications/cancelled","params":{"requestId":7}}"#).1, Incoming::Ignore);
         assert_eq!(handle(r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":{"x":1}}}"#).1, Incoming::Ignore);
+    }
+
+    #[test]
+    fn a_call_carries_its_session_token_and_a_malformed_one_is_refused() {
+        let call = |meta: &str| {
+            handle(&format!(r#"{{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{{"name":"end_session","arguments":{{}},"_meta":{meta}}}}}"#)).1
+        };
+        let token = "0123456789abcdef-0123";
+        assert_eq!(
+            call(&format!(r#"{{"dev.tarn/session":"{token}"}}"#)),
+            Incoming::Call { id: json!(9), tool: Tool::EndSession, modern: false, session: Some(token.into()) }
+        );
+        for bad in [r#""short""#, r#""0123456789abcdef 0123""#, "7", &format!(r#""{}""#, "a".repeat(65))] {
+            let Incoming::Reply(r) = call(&format!(r#"{{"dev.tarn/session":{bad}}}"#)) else { panic!("{bad}") };
+            assert!(r.contains("-32602"), "{bad}: {r}");
+        }
     }
 
     #[test]

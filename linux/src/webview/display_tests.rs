@@ -186,6 +186,25 @@ fn a_signed_in_snapshot_shows_only_values_the_agent_set() {
 
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
+fn an_element_keeps_its_number_in_later_snapshots_of_its_document() {
+    use engine::agent_scripts::AgentScript;
+    gtk::init().expect("a display");
+    let state = view(ShieldLevel::Standard, "burner:0123456789abcdef0123456789abcdef");
+    let web = open(&state);
+    state.events.borrow_mut().clear();
+    web.load_html("<html><body><button>One</button><button>Two</button></body></html>", Some("http://page.test/"));
+    assert!(spin_until(|| event(&state, "finished").is_some(), 30), "the page loaded");
+    let run = |seq: u32, body: String| ask(&state, "agent", json!({ "seq": seq, "body": body }), "agentAnswer")["text"].as_str().unwrap_or_default().to_owned();
+    let first = run(1, AgentScript::Snapshot { signed_in: false }.source());
+    assert!(first.starts_with("Document: ") && first.contains("[1] button \"One\"") && first.contains("[2] button \"Two\""), "{first}");
+    assert_eq!(run(2, "const b = document.createElement('button'); b.textContent = 'New'; document.body.prepend(b); return 'x';".into()), "x");
+    let second = run(3, AgentScript::Snapshot { signed_in: false }.source());
+    assert!(second.contains("[1] button \"One\"") && second.contains("[2] button \"Two\"") && second.contains("[3] button \"New\""), "{second}");
+    assert_eq!(first.lines().next(), second.lines().next(), "the same document token");
+}
+
+#[test]
+#[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn an_allowed_upload_reaches_the_pages_file_field_and_nothing_else() {
     use engine::agent_scripts::{Act, AgentScript};
     gtk::init().expect("a display");
