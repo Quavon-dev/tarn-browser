@@ -374,13 +374,12 @@ fn storage_id(seed: &str, extension: &Extension) -> (String, String) {
 }
 
 /// Moves the storage of origin `from` to `to` in every folder, or nowhere: whether the context may
-/// use `to`. Storage under `to` is taken only when no other origin's state is in it and nothing is
-/// left under `from` beside it; a failed move is undone, so the storage stays under the identifier chosen.
+/// use `to`. Storage under `to` is taken only when its state names this origin and nothing is left
+/// under `from` beside it; a failed move is undone, so the storage stays under the identifier chosen.
 fn move_storage(folders: &[PathBuf], from: &str, to: &str) -> bool {
     let taken = |folder: &PathBuf| {
         let new = folder.join(to);
-        let another = new.join("State.plist").exists() && !holds(&new, from);
-        new.exists() && (folder.join(from).exists() || another)
+        new.exists() && (folder.join(from).exists() || !holds(&new, from))
     };
     if folders.iter().any(taken) {
         return false;
@@ -1897,7 +1896,7 @@ mod tests {
         assert!(!folders[0].join("OLD").exists());
         assert!(move_storage(&folders, "OLD", NEW), "storage already moved is this origin's");
         std::fs::create_dir_all(folders[1].join(NEW)).unwrap();
-        assert!(move_storage(&folders, "OLD", NEW), "storage moved before WebKit wrote its state is reused");
+        assert!(!move_storage(&folders, "OLD", NEW), "storage whose owner is unknown is never taken");
         std::fs::remove_dir_all(folders[1].join(NEW)).unwrap();
 
         put(&folders[0], "OLD", &state("OLD"));
@@ -1907,6 +1906,16 @@ mod tests {
         std::fs::remove_dir_all(folders[0].join("OLD")).unwrap();
         put(&folders[0], NEW, &state("ANOTHER"));
         assert!(!move_storage(&folders, "OLD", NEW), "another copy's storage is never taken");
+    }
+
+    #[test]
+    fn an_unowned_folder_in_one_root_keeps_the_old_id_in_both() {
+        let dir = tempfile::tempdir().unwrap();
+        let folders = [dir.path().join("a"), dir.path().join("b")];
+        std::fs::create_dir_all(folders[0].join("x.y (TEAM)")).unwrap();
+        std::fs::create_dir_all(folders[1].join("OLD")).unwrap();
+        assert!(!move_storage(&folders, "OLD", "x.y (TEAM)"));
+        assert!(folders[1].join("OLD").is_dir() && !folders[1].join("x.y (TEAM)").exists());
     }
 
     #[test]
