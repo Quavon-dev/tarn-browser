@@ -116,8 +116,10 @@ it fails.
 - **Vulnerable dependencies:** any advisory against a dependency, whatever its severity, blocks
   merging and releasing. It is fixed by updating or removing the dependency, normally within 7
   days and before the next release. Only an advisory that cannot affect Tarn may be suppressed:
-  in the workspace's `deny.toml` with the reason, and with a `not_affected` statement in the VEX
-  document [`docs/vex.json`](docs/vex.json); CI fails when a suppression has no statement.
+  in the workspace's `deny.toml` or `osv-scanner.toml` with the reason, and with a `not_affected`
+  statement in the VEX document [`docs/vex.json`](docs/vex.json); CI fails when a suppression has
+  no statement. An `osv-scanner.toml` entry for a RustSec unmaintained notice, which names no
+  vulnerability, needs its reason only.
 - **Licences:** a dependency whose licence is not on the allow list in `deny.toml` blocks merging
   and releasing. It is removed or replaced; the list changes only in a reviewed pull request.
 - **Malicious or unknown sources:** crates come only from crates.io; a crate from another registry
