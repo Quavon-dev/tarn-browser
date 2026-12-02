@@ -734,13 +734,14 @@ pub(crate) fn host_of(url: &str) -> String {
 
 fn tiles(ui: Ui) -> View {
     let side = browser_core::tabs::tile_grid(LIST_WIDTH, TILE_GAP).1;
-    let look = computed(move || ui.snap.with(|s| (s.tiles.len(), s.small_tiles, s.dim)));
+    let look = computed(move || ui.snap.with(|s| (s.tiles.len(), s.tile_shape, s.dim)));
     let width = move || {
-        let (count, small, _) = look.get();
-        let min = if small { browser_core::tabs::SMALL_TILE_MIN_WIDTH } else { browser_core::tabs::TILE_MIN_WIDTH };
-        px(browser_core::tabs::tile_row_sized(LIST_WIDTH, TILE_GAP, count, min).1)
+        let (count, shape, _) = look.get();
+        px(browser_core::tabs::tile_row_sized(LIST_WIDTH, TILE_GAP, count, shape.min_width()).1)
     };
-    let height = move || if look.get().1 { 34. } else { (side * 0.72).round() };
+    let border = 2.;
+    let height = move || look.get().1.height(side) - border;
+    let radius = move || px(if look.get().1 == browser_core::prefs::TileShape::Compact { Theme::radius_row() } else { Theme::radius_tile() });
     view().flex_row().flex_wrap().gap(px(TILE_GAP)).mb_1().child(each(
         move || ui.snap.with(|s| s.tiles.clone()),
         |r| r.id(),
@@ -751,11 +752,11 @@ fn tiles(ui: Ui) -> View {
                 .h(move || px(height()))
                 .px_0()
                 .justify_center()
-                .rounded(px(Theme::radius_tile()))
-                .bg(move || if active() { Theme::selected() } else { Theme::raised() })
+                .rounded(radius)
+                .bg(move || if active() { Theme::lifted() } else { Theme::raised() })
                 .child(dynamic(move || {
                     let host = item.with(|r| r.host.clone());
-                    let glyph = if look.get().1 { 16. } else { 20. };
+                    let glyph = look.get().1.glyph();
                     site_tile(ui, &host, glyph).opacity(move || if item.with(|r| r.asleep) && look.get().2 { 0.4_f32 } else { 1. }).into_element()
                 }));
             let tile = keyboard_row(ui, item.with_untracked(snapshot::Row::id), tile);
@@ -763,12 +764,17 @@ fn tiles(ui: Ui) -> View {
             view()
                 .bind_motion(&rise)
                 .w(width)
-                .rounded(px(Theme::radius_tile()))
+                .rounded(radius)
                 .border_1()
-                .border_color(move || if active() { Theme::sidebar_edge() } else { Theme::hairline() })
+                .border_color(move || match (active(), Theme::is_light()) {
+                    (true, _) => Theme::surface_edge(),
+                    (false, true) => Theme::hairline(),
+                    (false, false) => Theme::clear(),
+                })
                 .on_mouse_enter(move |e: &MouseEvent| peek::hover_row(ui, key, true, e.page_position.y.0))
                 .on_mouse_leave(move |_: &MouseEvent| peek::hover_row(ui, key, false, 0.))
                 .on_context_menu(move |_: &ContextMenuEvent| tab_menu(ui, key))
+                .child(when(move || active() && Theme::is_light(), move || view().absolute().inset_0().rounded(radius).shadow(Theme::elevation(1., 3.))))
                 .child(tile)
                 .into_element()
         },

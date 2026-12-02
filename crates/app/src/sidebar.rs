@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
+use browser_core::prefs::TileShape;
 use gpui::{
     AnyElement, AppContext, Background, Bounds, ClickEvent, Context, Div, DragMoveEvent, Empty, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
     MouseButton, MouseMoveEvent, ParentElement, Pixels, Point, Render, Rgba, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement, Styled,
@@ -12,8 +13,7 @@ use store::{Folder, Group, Id, Tab, TabKind};
 use ui::controls::{button, favicon, field, focus_ring, icon_button, spinner, tab_stop, tooltip};
 use ui::icon::{ICON, ICON_SMALL, Icon, icon};
 use ui::motion::{
-    EXIT, FADE, GROW, SETTLE, SLIDE, SLIDE_TO, SWEEP, TAB_IN, TAB_OUT, animate, animate_linear, arrive, bounce, hover_fill, phase, progress, spring,
-    state_fill, transition,
+    EXIT, FADE, GROW, SETTLE, SLIDE, SLIDE_TO, SWEEP, TAB_IN, TAB_OUT, animate, animate_linear, arrive, bounce, hover_fill, phase, progress, spring, transition,
 };
 use ui::text::OneLine;
 use ui::text::bounded_title;
@@ -212,12 +212,12 @@ pub(crate) fn tab_icon(b: &Browser, url: &str, size: f32, asleep: bool) -> AnyEl
     }
 }
 
-/// Columns of the tile grid for `count` tiles in a sidebar `sidebar` points wide, and the tiles' height.
-/// `small` is the compact row of pinned sites, more tiles to a row.
-fn tile_grid(sidebar: f32, count: usize, small: bool) -> (u16, f32) {
-    use browser_core::tabs::{SMALL_TILE_MIN_WIDTH, TILE_MIN_WIDTH, tile_row_sized};
+/// Columns of the tile grid for `count` tiles in a sidebar `sidebar` points wide, and the width
+/// of a full row's tiles.
+fn tile_grid(sidebar: f32, count: usize, shape: TileShape) -> (u16, f32) {
+    use browser_core::tabs::tile_row_sized;
     let width = sidebar - 2. - 2. * TILE_GAP;
-    let min = if small { SMALL_TILE_MIN_WIDTH } else { TILE_MIN_WIDTH };
+    let min = shape.min_width();
     let columns = tile_row_sized(width, TILE_GAP, count, min).0;
     (u16::try_from(columns).unwrap_or(u16::MAX), tile_row_sized(width, TILE_GAP, usize::MAX, min).1)
 }
@@ -837,10 +837,10 @@ fn chevron(id: Id, open: bool) -> AnyElement {
 fn tiles(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
     let tiles: Vec<&Tab> = b.model.tabs.iter().filter(|t| t.kind == TabKind::Tile).collect();
     let reduce = b.pref(Pref::ReduceMotion);
-    let small = b.pref(Pref::SmallTiles);
+    let shape = TileShape::new(b.pref(Pref::SmallTiles), b.pref(Pref::WideTiles));
     let dim = b.pref(Pref::DimSleeping);
-    let (columns, side) = tile_grid(b.sidebar_width, tiles.len(), small);
-    let (height, glyph) = if small { (34., 16.) } else { ((side * 0.72).round(), 20.) };
+    let (columns, side) = tile_grid(b.sidebar_width, tiles.len(), shape);
+    let (height, glyph) = (shape.height(side), shape.glyph());
     div()
         .id("tiles")
         .grid()
@@ -855,7 +855,7 @@ fn tiles(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
             let key = b.model.key(t);
             let active = b.model.active == Some(key);
             let title: SharedString = label(t).into();
-            let radius = if small { Theme::radius_row() } else { Theme::radius_tile() };
+            let radius = if shape == TileShape::Compact { Theme::radius_row() } else { Theme::radius_tile() };
             let tile = keyboard_row(div().id(("tile", t.id as u64)), move |b, w, cx| b.tab_menu(key, w, cx), cx)
                 .w_full()
                 .h(px(height))
@@ -864,14 +864,20 @@ fn tiles(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
                 .justify_center()
                 .relative()
                 .rounded(px(radius))
-                // The raised fill gives way to the selected one, so an active tile looks as it always did.
+                // The raised fill gives way to the lifted one as the tile opens.
                 .child(transition("tile-rest", (!active) as u8 as f32, SLIDE_TO, div().absolute().inset_0().rounded(px(radius)).bg(Theme::raised()), |d, t| {
                     d.opacity(t)
                 }))
-                .child(state_fill(active, Theme::selected(), radius))
+                .child(transition(
+                    "tile-lift",
+                    active as u8 as f32,
+                    SLIDE_TO,
+                    div().absolute().inset_0().rounded(px(radius)).bg(Theme::lifted()).shadow(Theme::lifted_shadow()),
+                    |d, t| d.opacity(t),
+                ))
                 .border_1()
                 .border_color(match (active, b.in_split(key), b.splits.contains(key)) {
-                    (true, _, _) => Theme::sidebar_edge(),
+                    (true, _, _) => Theme::surface_edge(),
                     (false, true, _) => Theme::accent(),
                     (false, false, true) => Theme::faint(),
                     // Dark themes need no edge; in light ones it keeps a white icon from vanishing into its tile.
@@ -1613,7 +1619,7 @@ fn group_card(b: &Browser, ix: usize, g: &Group, cx: &mut Context<Browser>) -> A
 mod tests {
     use std::collections::HashSet;
 
-    use super::{Motion, SIDEBAR_WIDTH, TAB_IN, TAB_OUT, inner_height, mix, tile_grid};
+    use super::{Motion, SIDEBAR_WIDTH, TAB_IN, TAB_OUT, TileShape, inner_height, mix, tile_grid};
     use crate::browser::TabKey;
     use gpui::{Bounds, Rgba, point, px, size};
     use std::time::{Duration, Instant};
@@ -1671,10 +1677,10 @@ mod tests {
 
     #[test]
     fn tiles_are_four_squares_a_row_at_the_default_width() {
-        assert_eq!(tile_grid(SIDEBAR_WIDTH, 9, false), (4, 53.));
-        assert_eq!(tile_grid(420., 9, false).0, 7, "a wider sidebar fits more in a row");
-        assert_eq!(tile_grid(SIDEBAR_WIDTH, 9, true).0, 6, "the compact row fits more");
-        assert_eq!(tile_grid(SIDEBAR_WIDTH, 2, false), (2, 53.), "two tiles share the row and keep their height");
+        assert_eq!(tile_grid(SIDEBAR_WIDTH, 9, TileShape::Square), (4, 53.));
+        assert_eq!(tile_grid(420., 9, TileShape::Square).0, 7, "a wider sidebar fits more in a row");
+        assert_eq!(tile_grid(SIDEBAR_WIDTH, 9, TileShape::Compact).0, 6, "the compact row fits more");
+        assert_eq!(tile_grid(SIDEBAR_WIDTH, 2, TileShape::Square), (2, 53.), "two tiles share the row and keep their height");
     }
 
     #[test]

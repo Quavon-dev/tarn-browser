@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::time::Instant;
 use tarn_nsh_shared::motion::Smooth;
 
-use browser_core::prefs::{DIM_SLEEPING, SIDEBAR_CARDS, SIDEBAR_CHATS, SMALL_TILES, UNREAD_DOTS};
+use browser_core::prefs::{DIM_SLEEPING, SIDEBAR_CARDS, SIDEBAR_CHATS, SMALL_TILES, TileShape, UNREAD_DOTS, WIDE_TILES};
 use browser_core::sidebar::{self as bar, DropAt, Row, RowKind, Swipe};
 use browser_core::tab_menu;
 use browser_core::tabs::TabKey;
@@ -53,7 +53,7 @@ enum Spot {
 struct Look {
     cards: bool,
     chats: bool,
-    small: bool,
+    tiles: TileShape,
     dots: bool,
     dim: bool,
 }
@@ -63,7 +63,7 @@ fn look(ui: Ui) -> Memo<Look> {
         ui.read_data(|s| Look {
             cards: s.switch_on(SIDEBAR_CARDS),
             chats: s.switch_on(SIDEBAR_CHATS),
-            small: s.switch_on(SMALL_TILES),
+            tiles: TileShape::new(s.switch_on(SMALL_TILES), s.switch_on(WIDE_TILES)),
             dots: s.switch_on(UNREAD_DOTS),
             dim: s.switch_on(DIM_SLEEPING),
         })
@@ -867,11 +867,8 @@ fn tiles(bar: Bar) -> View {
     let ui = bar.ui;
     let look = bar.look.get_untracked();
     let (_, side) = tile_grid(WIDTH);
-    let (side, glyph, min, radius) = if look.small {
-        (34., 16., browser_core::tabs::SMALL_TILE_MIN_WIDTH, Theme::radius_row())
-    } else {
-        ((side * 0.72).round(), 20., browser_core::tabs::TILE_MIN_WIDTH, Theme::radius_tile())
-    };
+    let (side, glyph, min) = (look.tiles.height(side), look.tiles.glyph(), look.tiles.min_width());
+    let radius = if look.tiles == TileShape::Compact { Theme::radius_row() } else { Theme::radius_tile() };
     let count = computed(move || bar.layout.with(|l| l.tiles.len()));
     let width = move || browser_core::tabs::tile_row_sized(WIDTH - 2. - 2. * TILE_GAP, TILE_GAP, count.get(), min).1;
     let grid = view().flex_row().flex_wrap().gap(px(TILE_GAP)).child(each(
@@ -889,18 +886,20 @@ fn tiles(bar: Bar) -> View {
                 .items_center()
                 .justify_center()
                 .rounded(px(radius))
-                .bg(move || if active() { Theme::selected() } else { Theme::raised() })
+                .bg(move || if active() { Theme::lifted() } else { Theme::raised() })
                 .smooth()
                 .hover(move |s| if active() { s } else { s.bg(Theme::hover()) })
                 .active(|s| s.bg(Theme::pressed()))
                 .border_1()
                 .border_color(move || match (active(), split()) {
-                    (true, _) => Theme::sidebar_edge(),
+                    (true, _) => Theme::surface_edge(),
                     (false, (_, true)) => Theme::accent(),
                     (false, (true, false)) => Theme::faint(),
+                    (false, (false, false)) if !Theme::is_light() => Theme::clear(),
                     (false, (false, false)) => Theme::hairline(),
                 })
                 .bind_motion(&if ui.arrived.take(key.id) { spring_in(MotionChannel::TranslateY, motion::TILE_RISE) } else { motion() })
+                .child(when(move || active() && Theme::is_light(), move || view().absolute().inset_0().rounded(px(radius)).shadow(Theme::elevation(1., 3.))))
                 .child(tab_icon(ui, key, glyph, 18.));
             draggable(bar, key, with_menu(bar, Target::Tab(key), crate::ui::split::swipe_to_page(ui, key, || false, tile)))
         },

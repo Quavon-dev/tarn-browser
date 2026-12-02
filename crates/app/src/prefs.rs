@@ -12,6 +12,7 @@ pub enum Pref {
     SidebarToolbar,
     SidebarChats,
     SmallTiles,
+    WideTiles,
     SidebarCards,
     DimSleeping,
     UnreadDots,
@@ -53,11 +54,12 @@ pub enum Pref {
 }
 
 impl Pref {
-    pub const ALL: [Pref; 42] = [
+    pub const ALL: [Pref; 43] = [
         Pref::CompactToolbar,
         Pref::SidebarToolbar,
         Pref::SidebarChats,
         Pref::SmallTiles,
+        Pref::WideTiles,
         Pref::SidebarCards,
         Pref::DimSleeping,
         Pref::UnreadDots,
@@ -104,6 +106,7 @@ impl Pref {
             Pref::SidebarToolbar => browser_core::prefs::SIDEBAR_TOOLBAR.key,
             Pref::SidebarChats => browser_core::prefs::SIDEBAR_CHATS.key,
             Pref::SmallTiles => browser_core::prefs::SMALL_TILES.key,
+            Pref::WideTiles => browser_core::prefs::WIDE_TILES.key,
             Pref::SidebarCards => browser_core::prefs::SIDEBAR_CARDS.key,
             Pref::DimSleeping => browser_core::prefs::DIM_SLEEPING.key,
             Pref::UnreadDots => browser_core::prefs::UNREAD_DOTS.key,
@@ -592,6 +595,7 @@ mod tests {
             (Pref::SidebarToolbar, prefs::SIDEBAR_TOOLBAR),
             (Pref::SidebarChats, prefs::SIDEBAR_CHATS),
             (Pref::SmallTiles, prefs::SMALL_TILES),
+            (Pref::WideTiles, prefs::WIDE_TILES),
             (Pref::SidebarCards, prefs::SIDEBAR_CARDS),
             (Pref::DimSleeping, prefs::DIM_SLEEPING),
             (Pref::UnreadDots, prefs::UNREAD_DOTS),

@@ -200,6 +200,9 @@ impl Theme {
     pub fn selected() -> Rgba {
         get(|t| rgba(t.accent & 0xffffff00 | 0x52))
     }
+    pub fn lifted() -> Rgba {
+        if Self::is_light() { Self::surface() } else { Self::pressed() }
+    }
     pub fn pressed() -> Rgba {
         get(|t| rgba(t.pressed))
     }

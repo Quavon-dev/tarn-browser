@@ -174,28 +174,24 @@ class VerificationTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     store.prepare_ios(Path('missing.zip'), path, Path(folder) / 'Payload', 'v1.2.3', '1.2.3')
 
-    def test_play_only_internal_draft_and_digest_checked(self):
+    def test_play_release_goes_to_production_for_review_and_digest_checked(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(store, 'check_release'):
             bundle = Path(folder) / 'app.aab'
             bundle.write_bytes(b'bundle')
             digest = hashlib.sha256(b'bundle').hexdigest()
-            for status in ('draft', 'completed'):
-                responses = [{'id': 'edit'}, {'versionCode': 1020300000, 'sha256': digest}, {}, {}, {}]
-                with patch.dict(store.os.environ, {'PLAY_ACCESS_TOKEN': 'synthetic', 'GH_REPO': 'r', 'PLAY_RELEASE_STATUS': status}):
-                    with patch.object(store, 'play_request', side_effect=responses) as api:
-                        store.publish_android(bundle, 'v1.2.3', '1.2.3')
-                        track = api.call_args_list[2]
-                        self.assertTrue(track.args[1].endswith('/tracks/internal'))
-                        self.assertEqual(track.args[3]['releases'][0]['status'], status)
-                        commit = api.call_args_list[-1]
-                        self.assertTrue(commit.args[1].endswith(':commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW'))
-                        self.assertNotIn('changesNotSentForReview', commit.args[1])
-            with patch.dict(store.os.environ, {'PLAY_ACCESS_TOKEN': 'synthetic', 'GH_REPO': 'r', 'PLAY_RELEASE_STATUS': 'production'}):
-                with patch.object(store, 'play_request') as api, self.assertRaises(ValueError):
+            responses = [{'id': 'edit'}, {'versionCode': 1020300000, 'sha256': digest}, {}, {}, {}]
+            with patch.dict(store.os.environ, {'PLAY_ACCESS_TOKEN': 'synthetic', 'GH_REPO': 'r'}):
+                with patch.object(store, 'play_request', side_effect=responses) as api:
                     store.publish_android(bundle, 'v1.2.3', '1.2.3')
-                api.assert_not_called()
+            track = api.call_args_list[2]
+            self.assertTrue(track.args[1].endswith('/tracks/production'))
+            self.assertEqual(track.args[3], {'track': 'production', 'releases': [
+                {'name': 'v1.2.3', 'versionCodes': ['1020300000'], 'status': 'completed'}]})
+            commit = api.call_args_list[-1]
+            self.assertTrue(commit.args[1].endswith(':commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW'))
+            self.assertNotIn('changesNotSentForReview', commit.args[1])
             responses = [{'id': 'edit'}, {'versionCode': 5, 'sha256': 'bad'}, {}]
-            with patch.dict(store.os.environ, {'PLAY_ACCESS_TOKEN': 'synthetic', 'GH_REPO': 'r', 'PLAY_RELEASE_STATUS': 'draft'}):
+            with patch.dict(store.os.environ, {'PLAY_ACCESS_TOKEN': 'synthetic', 'GH_REPO': 'r'}):
                 with patch.object(store, 'play_request', side_effect=responses) as api, self.assertRaises(ValueError):
                     store.publish_android(bundle, 'v1.2.3', '1.2.3')
                 self.assertEqual(api.call_args_list[-1].args[0], 'DELETE')
@@ -375,7 +371,7 @@ class NightlyPlayTests(unittest.TestCase):
             bundle = Path(folder) / 'app.aab'
             bundle.write_bytes(b'bundle')
             digest = hashlib.sha256(b'bundle').hexdigest()
-            env = {'PLAY_ACCESS_TOKEN': 'synthetic', 'PLAY_RELEASE_STATUS': 'draft'}
+            env = {'PLAY_ACCESS_TOKEN': 'synthetic'}
             with patch.dict(store.os.environ, env), patch.object(store, 'play_request', side_effect=play_responses(10900140, digest)) as api:
                 store.publish_android(bundle, 'nightly', '0.1.9.140')
             track = api.call_args_list[2]
@@ -636,6 +632,120 @@ class AppStoreConnectTests(unittest.TestCase):
         with patch.object(store.time, 'monotonic', side_effect=[0, 10, 46 * 60]), self.assertRaises(ValueError):
             self.distribute([[], []], [self.external], [])
 
+    def submit(self, versions, released=(), submissions=(), items=(), localizations=(), attached='build-7', tag='v1.2.3', highest='v1.2.3'):
+        calls = []
+        build = {'id': 'build-7', 'attributes': {'version': '1020300000', 'processingState': 'VALID'}}
+
+        def fake(method, endpoint, key, body=None):
+            calls.append((method, endpoint, body))
+            if endpoint.startswith('v1/builds?'):
+                return {'data': [build]}
+            if endpoint.startswith(f'v1/apps/{store.ASC_APP}/appStoreVersions?'):
+                query = store.urllib.parse.parse_qs(endpoint.split('?', 1)[1])
+                return {'data': list(released) if 'filter[appVersionState]' in query else list(versions)}
+            if method == 'POST' and endpoint == 'v1/appStoreVersions':
+                return {'data': {'id': 'version-new'}}
+            if endpoint.endswith('/build'):
+                return {'data': {'id': attached} if attached else None}
+            if endpoint.endswith('/appStoreVersionLocalizations'):
+                return {'data': list(localizations)}
+            if method == 'GET' and endpoint.startswith('v1/reviewSubmissions?'):
+                return {'data': list(submissions)}
+            if method == 'GET' and '/items?' in endpoint:
+                return {'data': list(items)}
+            if method == 'POST' and endpoint == 'v1/reviewSubmissions':
+                return {'data': {'id': 'submission-new'}}
+            return {}
+        with patch.object(store, 'asc_request', side_effect=fake), patch.object(store.time, 'sleep'), \
+                patch.object(store, 'highest_release', return_value=highest), patch.dict(store.os.environ, {'GH_REPO': 'r'}):
+            try:
+                store.submit_release_ios(tag, Path('key.p8'))
+            finally:
+                self.calls = calls
+        return calls
+
+    def writes(self):
+        return [call for call in self.calls if call[0] != 'GET']
+
+    @staticmethod
+    def item(version):
+        return {'id': 'item-1', 'relationships': {'appStoreVersion': {'data': {'type': 'appStoreVersions', 'id': version}}}}
+
+    def test_release_creates_version_attaches_build_and_submits_for_review(self):
+        calls = self.submit([])
+        queries = [store.urllib.parse.parse_qs(call[1].split('?', 1)[1]) for call in calls if call[0] == 'GET' and '?' in call[1]]
+        self.assertIn({'filter[versionString]': ['1.2.3'], 'filter[platform]': ['IOS'], 'limit': ['2']}, queries)
+        self.assertIn({'filter[appVersionState]': ['READY_FOR_DISTRIBUTION'], 'filter[platform]': ['IOS'], 'limit': ['1']}, queries)
+        self.assertIn({'filter[app]': [store.ASC_APP], 'filter[platform]': ['IOS'], 'filter[state]': ['READY_FOR_REVIEW']}, queries)
+        self.assertEqual(self.writes(), [
+            ('POST', 'v1/appStoreVersions', {'data': {
+                'type': 'appStoreVersions', 'attributes': {'platform': 'IOS', 'versionString': '1.2.3'},
+                'relationships': {'app': {'data': {'type': 'apps', 'id': store.ASC_APP}}}}}),
+            ('PATCH', 'v1/appStoreVersions/version-new', {'data': {
+                'type': 'appStoreVersions', 'id': 'version-new', 'attributes': {'releaseType': 'AFTER_APPROVAL'}}}),
+            ('PATCH', 'v1/appStoreVersions/version-new/relationships/build', {'data': {'type': 'builds', 'id': 'build-7'}}),
+            ('POST', 'v1/reviewSubmissions', {'data': {'type': 'reviewSubmissions', 'attributes': {'platform': 'IOS'},
+                                                       'relationships': {'app': {'data': {'type': 'apps', 'id': store.ASC_APP}}}}}),
+            ('POST', 'v1/reviewSubmissionItems', {'data': {'type': 'reviewSubmissionItems', 'relationships': {
+                'reviewSubmission': {'data': {'type': 'reviewSubmissions', 'id': 'submission-new'}},
+                'appStoreVersion': {'data': {'type': 'appStoreVersions', 'id': 'version-new'}}}}}),
+            ('PATCH', 'v1/reviewSubmissions/submission-new', {'data': {
+                'type': 'reviewSubmissions', 'id': 'submission-new', 'attributes': {'submitted': True}}})])
+        self.assertFalse(any('beta' in call[1].lower() for call in calls))
+
+    def test_release_reuses_prepared_version_and_empty_open_submission_and_sets_whats_new(self):
+        prepared = {'id': 'version-3', 'attributes': {'versionString': '1.2.3', 'appVersionState': 'PREPARE_FOR_SUBMISSION'}}
+        live = {'id': 'version-2', 'attributes': {'versionString': '1.2.2', 'appVersionState': 'READY_FOR_DISTRIBUTION'}}
+        self.submit([prepared], released=[live], submissions=[{'id': 'submission-open'}], localizations=[{'id': 'loc-en'}, {'id': 'loc-de'}])
+        self.assertEqual([(call[0], call[1]) for call in self.writes()], [
+            ('PATCH', 'v1/appStoreVersions/version-3'), ('PATCH', 'v1/appStoreVersions/version-3/relationships/build'),
+            ('PATCH', 'v1/appStoreVersionLocalizations/loc-en'), ('PATCH', 'v1/appStoreVersionLocalizations/loc-de'),
+            ('POST', 'v1/reviewSubmissionItems'), ('PATCH', 'v1/reviewSubmissions/submission-open')])
+        whats_new = {call[2]['data']['attributes']['whatsNew'] for call in self.writes() if 'Localizations/' in call[1]}
+        self.assertEqual(whats_new, {'Tarn 1.2.3. The full list of changes: https://github.com/Quavon-dev/tarn-browser/releases/tag/v1.2.3'})
+
+    def test_release_rerun_after_a_partial_submission_adds_no_second_item(self):
+        for state in ('PREPARE_FOR_SUBMISSION', 'READY_FOR_REVIEW'):
+            with self.subTest(state=state):
+                version = {'id': 'version-3', 'attributes': {'versionString': '1.2.3', 'appVersionState': state, 'releaseType': 'AFTER_APPROVAL'}}
+                self.submit([version], submissions=[{'id': 'submission-open'}], items=[self.item('version-3')])
+                writes = [(call[0], call[1]) for call in self.writes()]
+                self.assertNotIn(('POST', 'v1/reviewSubmissionItems'), writes)
+                self.assertEqual(writes[-1], ('PATCH', 'v1/reviewSubmissions/submission-open'))
+                if state == 'READY_FOR_REVIEW':
+                    self.assertEqual(writes, [('PATCH', 'v1/reviewSubmissions/submission-open')])
+
+    def test_release_already_submitted_with_its_build_changes_nothing(self):
+        for state in ('WAITING_FOR_REVIEW', 'IN_REVIEW', 'PENDING_DEVELOPER_RELEASE', 'READY_FOR_DISTRIBUTION'):
+            with self.subTest(state=state):
+                self.submit([{'id': 'version-3', 'attributes': {'versionString': '1.2.3', 'appVersionState': state, 'releaseType': 'AFTER_APPROVAL'}}])
+                self.assertEqual(self.writes(), [])
+        self.submit([{'id': 'version-3', 'attributes': {'versionString': '1.2.3', 'appStoreState': 'READY_FOR_SALE', 'releaseType': 'AFTER_APPROVAL'}}])
+        self.assertEqual(self.writes(), [])
+
+    def test_release_refuses_unsafe_states_and_changes_nothing(self):
+        version = {'id': 'version-3', 'attributes': {'versionString': '1.2.3', 'appVersionState': 'PREPARE_FOR_SUBMISSION'}}
+        waiting = dict(version, attributes={'versionString': '1.2.3', 'appVersionState': 'WAITING_FOR_REVIEW', 'releaseType': 'AFTER_APPROVAL'})
+        cases = {'rejected': {'versions': [dict(version, attributes={'versionString': '1.2.3', 'appVersionState': 'REJECTED'})]},
+                 'two versions': {'versions': [version, version]},
+                 'other version string': {'versions': [dict(version, attributes={'versionString': '1.2.30', 'appVersionState': 'PREPARE_FOR_SUBMISSION'})]},
+                 'submitted with another build': {'versions': [waiting], 'attached': 'build-other'},
+                 'in review with manual release': {'versions': [dict(version, attributes={
+                     'versionString': '1.2.3', 'appVersionState': 'IN_REVIEW', 'releaseType': 'MANUAL'})]},
+                 'waiting for review with manual release': {'versions': [dict(version, attributes={
+                     'versionString': '1.2.3', 'appVersionState': 'READY_FOR_REVIEW', 'releaseType': 'MANUAL'})],
+                     'submissions': [{'id': 's-1'}], 'items': [self.item('version-3')]},
+                 'not the highest release': {'versions': [], 'highest': 'v1.2.4'},
+                 'two open submissions': {'versions': [version], 'submissions': [{'id': 's-1'}, {'id': 's-2'}]},
+                 'open submission with other items': {'versions': [version], 'submissions': [{'id': 's-1'}], 'items': [self.item('version-other')]},
+                 'nightly': {'versions': [], 'tag': 'nightly'}}
+        for name, case in cases.items():
+            with self.subTest(name), self.assertRaises(ValueError):
+                self.submit(**case)
+            self.assertEqual(self.writes(), [])
+        with self.assertRaises(ValueError):
+            self.submit([], submissions=[{'id': 's-1'}], items=[self.item('version-other')])
+        self.assertEqual(self.writes(), [])
 
 if __name__ == '__main__':
     unittest.main()
