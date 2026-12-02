@@ -302,31 +302,46 @@ pub(crate) fn keep_caret_keys_standard() {
     }
     MONITOR.with(|m| {
         m.get_or_init(|| {
-            let handler = RcBlock::new(|event: NonNull<NSEvent>| -> *mut NSEvent {
-                // SAFETY: AppKit passes a valid event for the duration of the handler.
-                let e = unsafe { event.as_ref() };
-                let Some((character, standard)) = caret_key(e.keyCode()) else { return event.as_ptr() };
-                let text = NSString::from_str(&character.to_string());
-                let flags = e.modifierFlags() | standard;
-                let replaced =
-                    NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
-                        e.r#type(),
-                        e.locationInWindow(),
-                        flags,
-                        e.timestamp(),
-                        e.windowNumber(),
-                        None,
-                        &text,
-                        &text,
-                        e.isARepeat(),
-                        e.keyCode(),
-                    );
-                replaced.map_or(event.as_ptr(), Retained::autorelease_ptr)
-            });
+            let handler = RcBlock::new(standard_caret_event);
             // SAFETY: as in `on_navigation_buttons`.
             unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown | NSEventMask::KeyUp, &handler) }.map(EventMonitor)
         });
     });
+}
+
+/// The event the monitor passes on for `event`. WebKit sends a key press the page left unhandled
+/// through the app again and knows it by identity, so an event rebuilt here passes unchanged;
+/// rebuilding it again would hand the page the same key press over and over.
+fn standard_caret_event(event: NonNull<NSEvent>) -> *mut NSEvent {
+    thread_local! {
+        static REBUILT: RefCell<Vec<objc2::rc::Weak<NSEvent>>> = const { RefCell::new(Vec::new()) };
+    }
+    // SAFETY: AppKit passes a valid event for the duration of the handler.
+    let e = unsafe { event.as_ref() };
+    let Some((character, standard)) = caret_key(e.keyCode()) else { return event.as_ptr() };
+    REBUILT.with_borrow_mut(|rebuilt| {
+        rebuilt.retain(|r| r.load().is_some());
+        if rebuilt.iter().any(|r| r.load().is_some_and(|r| std::ptr::eq(Retained::as_ptr(&r), event.as_ptr()))) {
+            return event.as_ptr();
+        }
+        let text = NSString::from_str(&character.to_string());
+        let replaced = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+            e.r#type(),
+            e.locationInWindow(),
+            e.modifierFlags() | standard,
+            e.timestamp(),
+            e.windowNumber(),
+            None,
+            &text,
+            &text,
+            e.isARepeat(),
+            e.keyCode(),
+        );
+        replaced.map_or(event.as_ptr(), |r| {
+            rebuilt.push(objc2::rc::Weak::from_retained(&r));
+            Retained::autorelease_ptr(r)
+        })
+    })
 }
 
 impl Host {
@@ -458,4 +473,29 @@ fn caret_keys_get_the_built_in_keyboards_character_and_flags() {
     assert_eq!(caret_key(115), Some(('\u{f729}', NSEventModifierFlags::Function)), "Home is not on the numeric pad");
     assert_eq!(caret_key(117), Some(('\u{f728}', NSEventModifierFlags::Function)));
     assert_eq!(caret_key(0), None, "a letter key keeps its event");
+}
+
+#[test]
+fn a_rebuilt_caret_key_passes_through_unchanged_when_resent() {
+    objc2::rc::autoreleasepool(|_| {
+        let text = NSString::from_str("\u{f703}");
+        let original =
+            NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+                objc2_app_kit::NSEventType::KeyDown,
+                NSPoint::new(0., 0.),
+                NSEventModifierFlags::empty(),
+                0.,
+                0,
+                None,
+                &text,
+                &text,
+                false,
+                124,
+            )
+            .expect("key event");
+        let rebuilt = standard_caret_event(NonNull::from(&*original));
+        assert_ne!(rebuilt, Retained::as_ptr(&original).cast_mut(), "a caret key from the keyboard is rebuilt");
+        let resent = standard_caret_event(NonNull::new(rebuilt).expect("rebuilt event"));
+        assert_eq!(resent, rebuilt, "WebKit resends an unhandled key by identity; rebuilding it again would send it to the page again");
+    });
 }
