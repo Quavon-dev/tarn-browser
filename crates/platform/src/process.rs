@@ -280,10 +280,10 @@ mod tests {
         command.args(["/c", "ping -n 30 127.0.0.1"]).stdout(std::process::Stdio::piped());
         let (mut child, job) = spawn_in_job(&mut command, 0).unwrap();
         let mut out = std::io::BufReader::new(child.stdout.take().unwrap());
-        let mut line = String::new();
-        while !line.contains("127.0.0.1") {
+        let mut line = Vec::new();
+        while !line.windows(9).any(|w| w == b"127.0.0.1") {
             line.clear();
-            assert!(out.read_line(&mut line).unwrap() > 0, "ping did not start");
+            assert!(out.read_until(b'\n', &mut line).unwrap() > 0, "ping did not start");
         }
         let killed = std::time::Instant::now();
         job.kill();

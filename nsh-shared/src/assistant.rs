@@ -830,6 +830,7 @@ pub fn settings_pane<H: Host>(host: H, chat: Chat) -> AnyElement {
             let all_access = host.with_store(|s| settings::all_access(s, kind));
             let saved = host.with_store(|s| settings::cli_path(s, kind));
             let using = match saved.clone() {
+                Some(path) if all_access => format!("Using {path}."),
                 Some(path) => format!("Using {path}. {}", settings::cli_about(kind, false)),
                 None => settings::cli_about(kind, false).to_owned(),
             };

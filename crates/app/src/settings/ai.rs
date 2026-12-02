@@ -400,6 +400,7 @@ impl SettingsWindow {
                     this.with_browser(cx, |b, _, _| {
                         ai_settings::set_provider(&b.core.disk, choice);
                     });
+                    this.ai.cli.update(cx, |t, cx| t.set_text("", cx));
                     cx.notify();
                 }))
             })),
@@ -454,7 +455,7 @@ impl SettingsWindow {
                 page.children((!ai::Cli::available()).then(|| warning(ai::cli::NO_HELPER)))
                     .children(all_access.then(|| warning(ai_settings::cli_about(cli, true))))
                     .child(cli_group.children(s.cli_path.is_some().then_some(access)))
-                    .child(note(format!("{using}{}", ai_settings::cli_about(cli, false))))
+                    .child(note(format!("{using}{}", if all_access { "" } else { ai_settings::cli_about(cli, false) }).trim_end().to_owned()))
             }
             Provider::Ollama => {
                 let focused = self.ai.model.focus_handle(cx).is_focused(window);
