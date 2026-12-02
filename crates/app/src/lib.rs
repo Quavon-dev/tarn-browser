@@ -521,6 +521,9 @@ fn timed<T>(section: &'static str, f: impl FnOnce() -> T) -> T {
 }
 
 pub(crate) fn bind_keys(cx: &mut App, keymap: &[(String, &'static dyn gpui::Action)]) {
+    // First, so that every key of Tarn's own, bound later, wins over an extension's.
+    let extension_keys = tarn_ext::command_bindings(cx);
+    cx.bind_keys(extension_keys);
     text_input::bind_keys(cx);
     profiles::bind_keys(cx);
     // Windows opens an app's menu with F10; the toolbar's menu button stands in for the menu bar.

@@ -13,6 +13,9 @@ use url::Url;
 use super::patterns::Pattern;
 use super::{Access, Package};
 
+mod extras;
+pub use extras::{MAX_MENU_ITEMS, MAX_REGISTERED_BYTES, MenuContext, MenuEntry, MenuKind, Registered};
+
 pub const MAX_RATE: usize = 200;
 pub const QUOTA_BYTES: usize = 5 << 20;
 pub const MAX_KEY_BYTES: usize = 1024;
@@ -145,15 +148,28 @@ pub enum Target {
 /// install's world (or its page's main world).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Out {
-    Post { install_id: String, target: Target, json: String },
+    Post {
+        install_id: String,
+        target: Target,
+        json: String,
+    },
     StartBackground(String),
     StopBackground(String),
-    OpenTab { url: Url, active: bool },
-    UpdateTab { tab: TabId, url: Option<Url>, active: bool },
+    OpenTab {
+        url: Url,
+        active: bool,
+    },
+    UpdateTab {
+        tab: TabId,
+        url: Option<Url>,
+        active: bool,
+    },
     OpenOptions(String),
     CloseTab(TabId),
     ReloadTab(TabId),
     ActionChanged(String),
+    /// The install's registered content scripts changed (`Router::registered`).
+    ScriptsChanged(String),
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -179,6 +195,10 @@ struct Installed {
     popup: Option<String>,
     options: bool,
     sites: Vec<Pattern>,
+    scripting: bool,
+    context_menus: bool,
+    commands: Vec<super::manifest::Command>,
+    static_scripts: usize,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -297,6 +317,8 @@ pub struct Router {
     /// Per tab, the title and site (scheme and host) it held when it last moved to another page.
     stale_titles: HashMap<TabId, (String, Option<String>)>,
     alarms: HashMap<String, BTreeMap<String, Alarm>>,
+    menus: HashMap<String, Vec<extras::MenuItem>>,
+    registered: HashMap<String, Vec<Registered>>,
 }
 
 fn target(from: From) -> Target {
@@ -366,6 +388,18 @@ impl Router {
                 popup: m.action.as_ref().and_then(|a| a.popup.clone()),
                 options: m.options.is_some(),
                 sites: m.wanted().into_iter().cloned().collect(),
+                scripting: m.scripting,
+                context_menus: m.context_menus,
+                commands: m
+                    .commands
+                    .iter()
+                    .map(|c| {
+                        let mut c = c.clone();
+                        c.description = crate::theme_fetch::shown(&super::i18n::localize(&c.description, &package.messages));
+                        c
+                    })
+                    .collect(),
+                static_scripts: m.content_scripts.len(),
             },
         );
     }
@@ -381,6 +415,8 @@ impl Router {
         out.extend(self.end_ports(|e| matches!(e.from, From::Page(_)), Some(install_id), Some(env)));
         self.startup.remove(install_id);
         self.alarms.remove(install_id);
+        self.menus.remove(install_id);
+        self.registered.remove(install_id);
         self.installs.remove(install_id);
         self.deliveries.retain(|_, d| d.install_id != install_id);
         for area in Area::KEPT {
@@ -520,6 +556,7 @@ impl Router {
     pub fn handle(&mut self, sender: &Sender, json: &str, env: &Env) -> Vec<Out> {
         let Some(installed) = self.installs.get(&sender.install_id) else { return Vec::new() };
         let (storage_allowed, alarms_allowed) = (installed.storage, installed.alarms);
+        let (scripting_allowed, menus_allowed) = (installed.scripting, installed.context_menus);
         self.observe_titles(env.tabs);
         if let From::Tab { tab, frame } = sender.from {
             let Some(info) = env.tabs.iter().find(|t| t.id == tab) else { return Vec::new() };
@@ -616,6 +653,9 @@ impl Router {
             }
             c if c.starts_with("alarms.") && page && alarms_allowed => self.alarm_call(&sender.install_id, c, &arg(0), &arg(1), env.now),
             c if c.starts_with("storage.") && storage_allowed => return self.storage_call(sender, id, c, &arg(0), env),
+            c if c.starts_with("contextMenus.") && page && menus_allowed => self.menu_call(&sender.install_id, c, &arg(0), &arg(1)),
+            c if c.starts_with("scripting.") && page && scripting_allowed => return self.scripting_call(sender, id, c, &arg(0)),
+            "commands.getAll" if page => Ok(self.commands_json(&sender.install_id)),
             _ => Err(format!("{call} is not available here.")),
         };
         let mut out = Vec::new();

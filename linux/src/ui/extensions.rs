@@ -10,6 +10,7 @@ use futures_util::StreamExt;
 use nsh_core::JsonValue;
 use nsh_core::prelude::*;
 use tarn_nsh_shared::controls::{secure_button, secure_surface};
+use tarn_nsh_shared::extensions::CommandRow;
 
 use super::{Panel, Ui, WINDOWS, act, read};
 use crate::browser::Notice;
@@ -226,6 +227,9 @@ impl tarn_nsh_shared::extensions::Host for Installs {
     fn store_link_allowed(self, tab: TabKey) -> bool {
         read(self.0, |b| b.store_link_allowed(tab)) == Some(true)
     }
+    fn commands(self, profile: Id) -> Vec<(String, String, browser_core::tarn_ext::manifest::Command)> {
+        crate::extensions::commands(profile)
+    }
     fn open_link(self, url: &str) {
         self.0.panel.set(Panel::None);
         act(self.0, |b| {
@@ -248,15 +252,21 @@ pub(super) fn store_link(ui: Ui, key: TabKey, id: &str) {
     }
 }
 
-pub(super) fn command_rows(ui: Ui) -> Vec<(String, Option<(Id, String)>)> {
+pub(super) fn command_rows(ui: Ui) -> Vec<(String, CommandRow)> {
     tarn_nsh_shared::extensions::command_rows(Installs(ui))
 }
 
-pub(super) fn run_row(ui: Ui, row: Option<(Id, String)>) {
+pub(super) fn run_row(ui: Ui, row: CommandRow) {
     use tarn_nsh_shared::extensions::Host;
     match row {
-        Some((profile, install)) => Installs(ui).open_options(profile, &install),
-        None => {
+        CommandRow::Options(profile, install) => Installs(ui).open_options(profile, &install),
+        CommandRow::Command(profile, install, name) if name == "_execute_action" => {
+            let mut open = false;
+            act(ui, |b| open = b.click_extension(profile, &install));
+            show_popup(ui, open.then(|| (profile, install.clone(), PageKind::Popup)));
+        }
+        CommandRow::Command(profile, install, name) => act(ui, |b| b.extension_command(profile, &install, &name)),
+        CommandRow::Install => {
             ui.ext_pane.set(true);
             ui.panel.set(Panel::Settings);
             act(ui, |_| {});

@@ -42,6 +42,17 @@ pub trait Host: Copy + 'static {
     fn notice(self) -> Option<String>;
     fn open_link(self, url: &str);
     fn store_link_allowed(self, tab: TabKey) -> bool;
+    /// The commands of the profile's running installs: install id, extension name and command.
+    fn commands(self, profile: Id) -> Vec<(String, String, browser_core::tarn_ext::manifest::Command)>;
+}
+
+/// A command bar row of the Extensions section.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CommandRow {
+    Install,
+    Options(Id, String),
+    /// An install's manifest command: profile, install id and command name.
+    Command(Id, String, String),
 }
 
 #[derive(Clone, Default)]
@@ -528,14 +539,18 @@ pub fn extensions<H: Host>(host: H) -> AnyElement {
 /// What a command bar searches an extension row by, besides its label.
 pub const COMMAND_KEYWORDS: &str = "extension add-on install options settings";
 
-/// The command bar's extension rows: install one, and the options page of each install that has
-/// one; `None` installs. None where extensions may not be managed.
-pub fn command_rows<H: Host>(host: H) -> Vec<(String, Option<(Id, String)>)> {
+/// The command bar's extension rows: install one, the options page of each install that has
+/// one, and the installs' commands. None where extensions may not be managed.
+pub fn command_rows<H: Host>(host: H) -> Vec<(String, CommandRow)> {
     let Some((profile, _)) = host.profile() else { return Vec::new() };
     let installed = host.with_store(|s| s.extensions(profile).unwrap_or_default());
     let options = installed.into_iter().filter(|r| host.has_options(profile, &r.install_id));
-    let rows = options.map(|r| (format!("Extension Options: {}", browser_core::text::bounded_title(&r.name)), Some((profile, r.install_id))));
-    std::iter::once(("Install Extension\u{2026}".to_owned(), None)).chain(rows).collect()
+    let rows = options.map(|r| (format!("Extension Options: {}", browser_core::text::bounded_title(&r.name)), CommandRow::Options(profile, r.install_id)));
+    let commands = host
+        .commands(profile)
+        .into_iter()
+        .map(|(install, name, command)| (browser_core::tarn_ext::command_label(&name, &command), CommandRow::Command(profile, install, command.name)));
+    std::iter::once(("Install Extension\u{2026}".to_owned(), CommandRow::Install)).chain(rows).chain(commands).collect()
 }
 
 /// Asks for a package file and starts its install, as the Choose File button does.

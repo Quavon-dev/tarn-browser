@@ -50,6 +50,10 @@ pub(crate) fn core(cx: &App) -> Rc<AppCore> {
     cx.global::<Shared>().0.clone()
 }
 
+pub(crate) fn try_core(cx: &App) -> Option<Rc<AppCore>> {
+    cx.try_global::<Shared>().map(|s| s.0.clone())
+}
+
 pub(crate) fn browser_windows(cx: &App) -> usize {
     cx.windows().into_iter().filter(|w| w.downcast::<Browser>().is_some()).count()
 }

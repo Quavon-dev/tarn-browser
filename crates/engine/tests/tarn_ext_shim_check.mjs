@@ -123,5 +123,18 @@ run('chrome.action.disable(3); chrome.action.enable(); chrome.action.isEnabled(3
 check(posted.slice(-6).map(p => p.call).join() === 'action.disable,action.enable,action.isEnabled,action.getPopup,action.setBadgeTextColor,action.getBadgeTextColor', 'the other action calls post');
 check(posted.slice(-6)[0].args[0] === 3, 'action.disable names its tab');
 
+const menuId = run('var clicks = []; chrome.contextMenus.onClicked.addListener((info, tab) => clicks.push(info.menuItemId + ":" + tab.id)); chrome.contextMenus.create({ title: "Look up", contexts: ["selection"], onclick: info => clicks.push("own:" + info.menuItemId) })');
+check(menuId === 1 && last().call === 'contextMenus.create' && last().args[0].id === 1 && !('onclick' in last().args[0]), 'contextMenus.create gives its id at once and keeps onclick');
+check(run('chrome.contextMenus.create({ id: "x", title: "X" })') === 'x', 'an own id is kept');
+receive({ event: 'contextMenus.onClicked', args: [{ menuItemId: 1 }, { id: 4 }] });
+check(run('clicks.join()') === 'own:1,1:4', 'a click reaches onclick and onClicked');
+run('chrome.contextMenus.remove(1); chrome.contextMenus.removeAll()');
+check(posted.slice(-2).map(p => p.call).join() === 'contextMenus.remove,contextMenus.removeAll', 'remove calls post');
+run('var commands = []; chrome.commands.onCommand.addListener((name, tab) => commands.push(name + ":" + (tab && tab.id)))');
+receive({ event: 'commands.onCommand', args: ['toggle', { id: 2 }] });
+check(run('commands.join()') === 'toggle:2', 'onCommand fires with its tab');
+run('chrome.commands.getAll(); chrome.scripting.registerContentScripts([{ id: "a", matches: ["https://a.test/*"], js: ["a.js"] }])');
+check(posted.slice(-2).map(p => p.call).join() === 'commands.getAll,scripting.registerContentScripts', 'commands and scripting post');
+
 console.log(ok ? 'ALL OK' : 'FAILED');
 process.exit(ok ? 0 : 1);

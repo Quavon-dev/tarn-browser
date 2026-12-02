@@ -1,0 +1,479 @@
+//! `contextMenus`, `commands` and the content scripts `scripting` registers: the items and
+//! scripts an install keeps here, checked as they arrive, and the events the shell raises for them.
+
+use engine::tarn_ext::{PageKind, RunAt};
+use serde_json::{Map, Value, json};
+use url::Url;
+
+use super::{Env, Out, Router, Sender, TabInfo};
+use crate::tarn_ext::manifest::{self, Command, Platform, package_path};
+use crate::tarn_ext::patterns::Pattern;
+use crate::tarn_ext::resources::read_inside;
+
+pub const MAX_MENU_ITEMS: usize = 64;
+pub const MAX_REGISTERED_BYTES: u64 = 8 << 20;
+const MAX_PATTERNS: usize = 64;
+const MAX_MENU_TITLE: usize = 256;
+const MAX_SELECTION: usize = 1024;
+const CONTEXTS: &[&str] =
+    &["all", "page", "frame", "selection", "link", "editable", "image", "video", "audio", "launcher", "browser_action", "page_action", "action"];
+const MENU_KEYS: &[&str] = &["id", "parentId", "title", "type", "checked", "contexts", "documentUrlPatterns", "targetUrlPatterns", "enabled", "visible"];
+const SCRIPT_KEYS: &[&str] = &["id", "matches", "excludeMatches", "js", "css", "allFrames", "runAt", "world", "persistAcrossSessions", "matchOriginAsFallback"];
+pub const UNSUPPORTED: &str = "is not supported by Tarn yet.";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuKind {
+    Normal,
+    Checkbox,
+    Radio,
+    Separator,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct MenuItem {
+    id: Value,
+    parent: Option<Value>,
+    title: String,
+    kind: MenuKind,
+    checked: bool,
+    contexts: Vec<String>,
+    document: Vec<Pattern>,
+    target: Vec<Pattern>,
+    enabled: bool,
+    visible: bool,
+}
+
+/// Where the user opened a page's context menu, as the engine reported it.
+#[derive(Clone, Debug, Default)]
+pub struct MenuContext {
+    pub page: Option<Url>,
+    pub frame: Option<Url>,
+    pub link: Option<Url>,
+    /// The address of the image, video or audio under the pointer, and which of the three.
+    pub src: Option<(Url, &'static str)>,
+    pub selection: Option<String>,
+    pub editable: bool,
+}
+
+/// One entry an install adds to the menu, below its parent at `depth`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MenuEntry {
+    pub id: String,
+    pub title: String,
+    pub kind: MenuKind,
+    pub checked: bool,
+    pub enabled: bool,
+    pub depth: usize,
+}
+
+/// A content script `scripting.registerContentScripts` added, with its files read.
+#[derive(Clone, Debug)]
+pub struct Registered {
+    pub id: String,
+    pub script: manifest::ContentScript,
+    pub sources: engine::tarn_ext::Script,
+}
+
+fn key(id: &Value) -> String {
+    match id {
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    }
+}
+
+fn list_of(v: Option<&Value>, what: &str) -> Result<Option<Vec<String>>, String> {
+    let Some(v) = v else { return Ok(None) };
+    let list: Option<Vec<String>> = v.as_array().filter(|a| a.len() <= MAX_PATTERNS).and_then(|a| a.iter().map(|s| s.as_str().map(str::to_owned)).collect());
+    list.map(Some).ok_or_else(|| format!("{what} must be a short list of text."))
+}
+
+fn patterns(v: Option<&Value>, what: &str) -> Result<Option<Vec<Pattern>>, String> {
+    list_of(v, what)?.map(|l| l.iter().map(|p| Pattern::parse(p).map_err(|e| format!("{what}: {e}"))).collect()).transpose()
+}
+
+fn object<'a>(v: &'a Value, call: &str, allowed: &[&str]) -> Result<&'a Map<String, Value>, String> {
+    let map = v.as_object().ok_or_else(|| format!("{call}: the properties must be an object."))?;
+    match map.keys().find(|k| !allowed.contains(&k.as_str())) {
+        Some(k) if k == "onclick" => Err(format!("{call}: \"onclick\" is handled by the extension itself; listen to contextMenus.onClicked.")),
+        Some(k) => Err(format!("{call}: \"{k}\" {UNSUPPORTED}")),
+        None => Ok(map),
+    }
+}
+
+fn flag(map: &Map<String, Value>, name: &str) -> Result<Option<bool>, String> {
+    map.get(name).map(|v| v.as_bool().ok_or_else(|| format!("\"{name}\" must be true or false."))).transpose()
+}
+
+impl MenuItem {
+    /// Applies `props` to the item; the item is unchanged when one of them is invalid.
+    fn apply(&mut self, props: &Map<String, Value>) -> Result<(), String> {
+        let mut next = self.clone();
+        if let Some(kind) = props.get("type") {
+            next.kind = match kind.as_str() {
+                Some("normal") => MenuKind::Normal,
+                Some("checkbox") => MenuKind::Checkbox,
+                Some("radio") => MenuKind::Radio,
+                Some("separator") => MenuKind::Separator,
+                _ => return Err("\"type\" must be normal, checkbox, radio or separator.".to_owned()),
+            };
+        }
+        if let Some(title) = props.get("title") {
+            let title = title.as_str().ok_or("\"title\" must be text.")?;
+            next.title = crate::theme_fetch::shown(&title.chars().take(MAX_MENU_TITLE).collect::<String>());
+        }
+        if let Some(contexts) = list_of(props.get("contexts"), "contexts")? {
+            if contexts.is_empty() || contexts.iter().any(|c| !CONTEXTS.contains(&c.as_str())) {
+                return Err("\"contexts\" names an unknown context.".to_owned());
+            }
+            next.contexts = contexts;
+        }
+        if let Some(document) = patterns(props.get("documentUrlPatterns"), "documentUrlPatterns")? {
+            next.document = document;
+        }
+        if let Some(target) = patterns(props.get("targetUrlPatterns"), "targetUrlPatterns")? {
+            next.target = target;
+        }
+        next.checked = flag(props, "checked")?.unwrap_or(next.checked);
+        next.enabled = flag(props, "enabled")?.unwrap_or(next.enabled);
+        next.visible = flag(props, "visible")?.unwrap_or(next.visible);
+        if next.kind != MenuKind::Separator && next.title.trim().is_empty() {
+            return Err("A menu item needs a \"title\".".to_owned());
+        }
+        *self = next;
+        Ok(())
+    }
+
+    /// Whether the item belongs in a menu opened at `ctx`: one of its contexts applies, and its
+    /// patterns match the document and the link or media under the pointer.
+    fn fits(&self, ctx: &MenuContext) -> bool {
+        let media = ctx.src.as_ref().map(|(_, kind)| *kind);
+        let specific = ctx.link.is_some() || ctx.selection.is_some() || ctx.editable || media.is_some();
+        let applies = self.contexts.iter().any(|c| match c.as_str() {
+            "all" => true,
+            "page" => !specific,
+            "frame" => ctx.frame.is_some(),
+            "selection" => ctx.selection.is_some(),
+            "link" => ctx.link.is_some(),
+            "editable" => ctx.editable,
+            kind @ ("image" | "video" | "audio") => media == Some(kind),
+            _ => false,
+        });
+        let document = ctx.frame.as_ref().or(ctx.page.as_ref());
+        let document_ok = self.document.is_empty() || document.is_some_and(|d| self.document.iter().any(|p| p.matches(d)));
+        let target = ctx.link.as_ref().or(ctx.src.as_ref().map(|(u, _)| u));
+        let target_ok = self.target.is_empty() || target.is_some_and(|t| self.target.iter().any(|p| p.matches(t)));
+        self.visible && applies && document_ok && target_ok
+    }
+}
+
+impl Router {
+    /// `contextMenus.create`, `update`, `remove` and `removeAll` for the install's items.
+    pub(super) fn menu_call(&mut self, install_id: &str, call: &str, first: &Value, second: &Value) -> Result<Value, String> {
+        let items = self.menus.entry(install_id.to_owned()).or_default();
+        let find = |items: &[MenuItem], id: &Value| items.iter().position(|i| key(&i.id) == key(id));
+        match call {
+            "contextMenus.create" => {
+                let props = object(first, call, MENU_KEYS)?;
+                if items.len() >= MAX_MENU_ITEMS {
+                    return Err(format!("contextMenus.create: at most {MAX_MENU_ITEMS} items."));
+                }
+                let id = match props.get("id") {
+                    Some(id @ (Value::String(_) | Value::Number(_))) => id.clone(),
+                    _ => return Err("contextMenus.create: the item needs an \"id\".".to_owned()),
+                };
+                if find(items, &id).is_some() {
+                    return Err(format!("Cannot create item with duplicate id {}", key(&id)));
+                }
+                let parent = props.get("parentId").filter(|p| !p.is_null()).cloned();
+                if parent.as_ref().is_some_and(|p| find(items, p).is_none()) {
+                    return Err("contextMenus.create: the parent item does not exist.".to_owned());
+                }
+                let mut item = MenuItem {
+                    id: id.clone(),
+                    parent,
+                    title: String::new(),
+                    kind: MenuKind::Normal,
+                    checked: false,
+                    contexts: vec!["page".to_owned()],
+                    document: Vec::new(),
+                    target: Vec::new(),
+                    enabled: true,
+                    visible: true,
+                };
+                item.apply(props).map_err(|e| format!("contextMenus.create: {e}"))?;
+                items.push(item);
+                Ok(id)
+            }
+            "contextMenus.update" => {
+                let props = object(second, call, MENU_KEYS)?;
+                let at = find(items, first).ok_or_else(|| format!("Cannot find menu item with id {}", key(first)))?;
+                if props.contains_key("id") {
+                    return Err("contextMenus.update: an item keeps its id.".to_owned());
+                }
+                if let Some(parent) = props.get("parentId") {
+                    let mut up = Some(parent.clone()).filter(|p| !p.is_null());
+                    while let Some(p) = up {
+                        if key(&p) == key(first) {
+                            return Err("contextMenus.update: an item cannot be its own ancestor.".to_owned());
+                        }
+                        let parent_at = find(items, &p).ok_or("contextMenus.update: the parent item does not exist.")?;
+                        up = items[parent_at].parent.clone();
+                    }
+                }
+                items[at].apply(props).map_err(|e| format!("contextMenus.update: {e}"))?;
+                if let Some(parent) = props.get("parentId") {
+                    items[at].parent = Some(parent.clone()).filter(|p| !p.is_null());
+                }
+                Ok(Value::Null)
+            }
+            "contextMenus.remove" => {
+                find(items, first).ok_or_else(|| format!("Cannot find menu item with id {}", key(first)))?;
+                let mut gone = vec![key(first)];
+                while let Some(child) = items.iter().find(|i| i.parent.as_ref().is_some_and(|p| gone.contains(&key(p))) && !gone.contains(&key(&i.id))) {
+                    gone.push(key(&child.id));
+                }
+                items.retain(|i| !gone.contains(&key(&i.id)));
+                Ok(Value::Null)
+            }
+            "contextMenus.removeAll" => {
+                items.clear();
+                Ok(Value::Null)
+            }
+            _ => Err(format!("{call} {UNSUPPORTED}")),
+        }
+    }
+
+    /// The entries each install adds to a page's context menu at `ctx`: only on a page whose
+    /// host the install holds a grant for, in creation order below their parents.
+    pub fn menu(&self, ctx: &MenuContext, env: &Env) -> Vec<(String, String, Vec<MenuEntry>)> {
+        let Some(page) = ctx.page.as_ref() else { return Vec::new() };
+        let mut out = Vec::new();
+        for (install_id, items) in &self.menus {
+            let Some(installed) = self.installs.get(install_id).filter(|i| i.context_menus) else { continue };
+            if items.is_empty() || (env.locked)(page) || !self.granted(install_id, page, env) {
+                continue;
+            }
+            let mut entries = Vec::new();
+            self.walk(items, None, 0, ctx, &mut entries);
+            if !entries.is_empty() {
+                out.push((install_id.clone(), installed.title.clone(), entries));
+            }
+        }
+        out.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+        out
+    }
+
+    fn walk(&self, items: &[MenuItem], parent: Option<&Value>, depth: usize, ctx: &MenuContext, out: &mut Vec<MenuEntry>) {
+        for item in items.iter().filter(|i| i.parent.as_ref().map(key) == parent.map(key) && i.fits(ctx)) {
+            let selection: String = ctx.selection.as_deref().unwrap_or_default().chars().take(32).collect();
+            out.push(MenuEntry {
+                id: key(&item.id),
+                title: item.title.replace("%s", &selection),
+                kind: item.kind,
+                checked: item.checked,
+                enabled: item.enabled,
+                depth,
+            });
+            self.walk(items, Some(&item.id), depth + 1, ctx, out);
+        }
+    }
+
+    /// The user chose entry `id` of the install's menu in `tab`: a checkbox flips, a radio item
+    /// becomes the checked one of its group, and the background hears `contextMenus.onClicked`.
+    pub fn menu_clicked(&mut self, install_id: &str, id: &str, ctx: &MenuContext, tab: &TabInfo, env: &Env) -> Vec<Out> {
+        let listed = self.menu(ctx, env).into_iter().find(|(i, _, _)| i == install_id).is_some_and(|(_, _, e)| e.iter().any(|e| e.id == id && e.enabled));
+        let background = self.installs.get(install_id).is_some_and(|i| i.background);
+        let Some(items) = self.menus.get_mut(install_id).filter(|_| listed && background) else { return Vec::new() };
+        let Some(at) = items.iter().position(|i| key(&i.id) == id) else { return Vec::new() };
+        let was = items[at].checked;
+        match items[at].kind {
+            MenuKind::Checkbox => items[at].checked = !was,
+            MenuKind::Radio => {
+                let parent = items[at].parent.as_ref().map(key);
+                for item in items.iter_mut().filter(|i| i.kind == MenuKind::Radio && i.parent.as_ref().map(key) == parent) {
+                    item.checked = false;
+                }
+                items[at].checked = true;
+            }
+            MenuKind::Normal | MenuKind::Separator => {}
+        }
+        let item = &items[at];
+        let mut info = json!({"menuItemId": item.id, "editable": ctx.editable, "pageUrl": ctx.page.as_ref().map(Url::as_str)});
+        let fields = [
+            ("parentMenuItemId", item.parent.clone()),
+            ("frameUrl", ctx.frame.as_ref().map(|u| Value::from(u.as_str()))),
+            ("linkUrl", ctx.link.as_ref().map(|u| Value::from(u.as_str()))),
+            ("srcUrl", ctx.src.as_ref().map(|(u, _)| Value::from(u.as_str()))),
+            ("mediaType", ctx.src.as_ref().map(|(_, kind)| Value::from(*kind))),
+            ("selectionText", ctx.selection.as_ref().map(|s| Value::from(s.chars().take(MAX_SELECTION).collect::<String>()))),
+        ];
+        for (name, value) in fields {
+            if let Some(value) = value {
+                info[name] = value;
+            }
+        }
+        if matches!(item.kind, MenuKind::Checkbox | MenuKind::Radio) {
+            info["checked"] = item.checked.into();
+            info["wasChecked"] = was.into();
+        }
+        let tab = self.tab_json(install_id, tab, env);
+        let event = json!({"event": "contextMenus.onClicked", "args": [info, tab]});
+        self.deliver_to_page(install_id, PageKind::Background, event.to_string(), env.now)
+    }
+
+    /// The install's manifest commands, with localized descriptions.
+    pub fn commands(&self, install_id: &str) -> &[Command] {
+        self.installs.get(install_id).map_or(&[], |i| i.commands.as_slice())
+    }
+
+    pub(super) fn commands_json(&self, install_id: &str) -> Value {
+        let platform = manifest::platform();
+        let list = self.commands(install_id).iter().map(|c| {
+            let shortcut = c.shortcut(platform).map_or_else(String::new, |s| s.label(platform == Platform::Mac));
+            json!({"name": c.name, "description": c.description, "shortcut": shortcut})
+        });
+        Value::Array(list.collect())
+    }
+
+    /// The user ran the install's command `name` (by its shortcut or the command bar) with `tab`
+    /// in front: its background hears `commands.onCommand`. `_execute_action` is the shell's own
+    /// toolbar click.
+    pub fn command(&mut self, install_id: &str, name: &str, tab: Option<&TabInfo>, env: &Env) -> Vec<Out> {
+        let known = self.commands(install_id).iter().any(|c| c.name == name && c.name != "_execute_action");
+        if !known || !self.installs.get(install_id).is_some_and(|i| i.background) {
+            return Vec::new();
+        }
+        let tab = tab.map_or(Value::Null, |t| self.tab_json(install_id, t, env));
+        let event = json!({"event": "commands.onCommand", "args": [name, tab]});
+        self.deliver_to_page(install_id, PageKind::Background, event.to_string(), env.now)
+    }
+
+    /// The content scripts the install registered, in registration order.
+    pub fn registered(&self, install_id: &str) -> &[Registered] {
+        self.registered.get(install_id).map_or(&[], Vec::as_slice)
+    }
+
+    /// `scripting.*`: registered content scripts change for the next documents; running code or
+    /// style sheets in a page now is not supported yet.
+    pub(super) fn scripting_call(&mut self, sender: &Sender, id: Option<u64>, call: &str, arg: &Value) -> Vec<Out> {
+        let install_id = sender.install_id.as_str();
+        let done = match call {
+            "scripting.registerContentScripts" => self.register(install_id, arg, false),
+            "scripting.updateContentScripts" => self.register(install_id, arg, true),
+            "scripting.getRegisteredContentScripts" => {
+                let ids = list_of(arg.get("ids"), "ids");
+                ids.map(|ids| {
+                    let list = self.registered(install_id).iter().filter(|r| ids.as_ref().is_none_or(|ids| ids.contains(&r.id))).map(registered_json);
+                    (Value::Array(list.collect()), Vec::new())
+                })
+            }
+            "scripting.unregisterContentScripts" => list_of(arg.get("ids"), "ids").and_then(|ids| {
+                let list = self.registered.entry(install_id.to_owned()).or_default();
+                if let Some(missing) = ids.iter().flatten().find(|id| !list.iter().any(|r| r.id == **id)) {
+                    return Err(format!("Nonexistent script ID '{missing}'"));
+                }
+                list.retain(|r| ids.as_ref().is_some_and(|ids| !ids.contains(&r.id)));
+                Ok((Value::Null, vec![Out::ScriptsChanged(install_id.to_owned())]))
+            }),
+            other => Err(format!("{other} {UNSUPPORTED}")),
+        };
+        self.finish(sender, id, done)
+    }
+
+    fn register(&mut self, install_id: &str, arg: &Value, update: bool) -> Result<(Value, Vec<Out>), String> {
+        let Some(installed) = self.installs.get(install_id) else { return Err("The extension is not running.".to_owned()) };
+        let entries = arg.as_array().ok_or("The scripts must be a list.")?;
+        let mut list = self.registered(install_id).to_vec();
+        for entry in entries {
+            let map = object(entry, "scripting", SCRIPT_KEYS)?;
+            let id = map
+                .get("id")
+                .and_then(Value::as_str)
+                .filter(|i| !i.is_empty() && !i.starts_with('_'))
+                .ok_or("A script needs an \"id\" that does not start with _.")?;
+            let at = list.iter().position(|r| r.id == id);
+            let base = match (at, update) {
+                (Some(_), false) => return Err(format!("Duplicate script ID '{id}'")),
+                (None, true) => return Err(format!("Nonexistent script ID '{id}'")),
+                (Some(at), true) => Some(list[at].script.clone()),
+                (None, false) => None,
+            };
+            if map.get("world").is_some_and(|w| w.as_str() != Some("ISOLATED")) {
+                return Err("A registered script's \"world\" must be ISOLATED.".to_owned());
+            }
+            for name in ["persistAcrossSessions", "matchOriginAsFallback"] {
+                flag(map, name)?;
+            }
+            let paths = |name: &str| -> Result<Option<Vec<String>>, String> {
+                list_of(map.get(name), name)?
+                    .map(|l| l.iter().map(|p| package_path(p).ok_or_else(|| format!("\"{name}\" names an unsafe path."))).collect())
+                    .transpose()
+            };
+            let mut script = base.unwrap_or(manifest::ContentScript {
+                matches: Vec::new(),
+                exclude: Vec::new(),
+                js: Vec::new(),
+                css: Vec::new(),
+                run_at: RunAt::DocumentIdle,
+                all_frames: false,
+            });
+            script.matches = patterns(map.get("matches"), "matches")?.unwrap_or(script.matches);
+            script.exclude = patterns(map.get("excludeMatches"), "excludeMatches")?.unwrap_or(script.exclude);
+            script.js = paths("js")?.unwrap_or(script.js);
+            script.css = paths("css")?.unwrap_or(script.css);
+            script.all_frames = flag(map, "allFrames")?.unwrap_or(script.all_frames);
+            if let Some(run_at) = map.get("runAt") {
+                script.run_at = match run_at.as_str() {
+                    Some("document_start") => RunAt::DocumentStart,
+                    Some("document_end") => RunAt::DocumentEnd,
+                    Some("document_idle") => RunAt::DocumentIdle,
+                    _ => return Err("\"runAt\" must be document_start, document_end or document_idle.".to_owned()),
+                };
+            }
+            if script.matches.is_empty() || (script.js.is_empty() && script.css.is_empty()) {
+                return Err(format!("Script '{id}' needs \"matches\" and \"js\" or \"css\"."));
+            }
+            let sources = engine::tarn_ext::Script { run_at: script.run_at, all_frames: script.all_frames, js: Vec::new(), css: Vec::new() };
+            let registered = Registered { id: id.to_owned(), sources, script };
+            match at {
+                Some(at) => list[at] = registered,
+                None => list.push(registered),
+            }
+        }
+        if list.len() + installed.static_scripts > manifest::MAX_CONTENT_SCRIPTS {
+            return Err(format!("An extension has at most {} content scripts.", manifest::MAX_CONTENT_SCRIPTS));
+        }
+        let mut budget = MAX_REGISTERED_BYTES;
+        for r in &mut list {
+            let mut read = |path: &String| -> Result<String, String> {
+                let bytes = read_inside(&installed.dir, path, budget).ok_or_else(|| format!("Could not load file '{path}'."))?;
+                budget -= bytes.len() as u64;
+                String::from_utf8(bytes).map_err(|_| format!("'{path}' is not UTF-8."))
+            };
+            let js = r.script.js.iter().map(&mut read).collect::<Result<_, _>>()?;
+            let css = r.script.css.iter().map(&mut read).collect::<Result<_, _>>()?;
+            r.sources = engine::tarn_ext::Script { run_at: r.script.run_at, all_frames: r.script.all_frames, js, css };
+        }
+        self.registered.insert(install_id.to_owned(), list);
+        Ok((Value::Null, vec![Out::ScriptsChanged(install_id.to_owned())]))
+    }
+}
+
+fn registered_json(r: &Registered) -> Value {
+    let run_at = match r.script.run_at {
+        RunAt::DocumentStart => "document_start",
+        RunAt::DocumentEnd => "document_end",
+        RunAt::DocumentIdle => "document_idle",
+    };
+    json!({
+        "id": r.id,
+        "matches": r.script.matches.iter().map(Pattern::as_str).collect::<Vec<_>>(),
+        "excludeMatches": r.script.exclude.iter().map(Pattern::as_str).collect::<Vec<_>>(),
+        "js": r.script.js,
+        "css": r.script.css,
+        "allFrames": r.script.all_frames,
+        "runAt": run_at,
+        "world": "ISOLATED",
+        "persistAcrossSessions": false,
+    })
+}

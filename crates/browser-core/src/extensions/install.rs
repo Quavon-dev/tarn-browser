@@ -183,7 +183,9 @@ impl Pending {
         out.push(format!("Source: {}", self.badge()));
         if !self.apis.is_empty() {
             out.push(format!("Uses: {}", self.apis.iter().map(|a| tarn_ext::starting(a)).collect::<Vec<_>>().join(", ")));
-            out.push(tarn_ext::SWITCH_NOTE.to_owned());
+            if self.apis.iter().any(|a| tarn_ext::grants::has_switch(a)) {
+                out.push(tarn_ext::SWITCH_NOTE.to_owned());
+            }
         }
         if !self.optional.is_empty() {
             out.push(format!("Lists as optional, which Tarn never grants: {}", self.optional.join(", ")));
@@ -612,12 +614,15 @@ mod tests {
         );
         let p = pending(slot, offer).unwrap();
         assert!(p.unverified() && p.lines().iter().any(|l| l.contains("never grants")));
+        assert!(p.lines().iter().any(|l| l == tarn_ext::SWITCH_NOTE) && p.lines().iter().any(|l| l.contains("storage (on), tabs")));
+        let tabs_only = Pending { apis: vec!["tabs".to_owned()], ..p.clone() };
+        assert!(!tabs_only.lines().iter().any(|l| l == tarn_ext::SWITCH_NOTE), "tabs has no switch to point to");
         assert!(confirm(&store, &p).unwrap());
         assert!(!store.extensions(profile).unwrap()[0].all_sites);
         remove(&store, &root.path().join("Extensions"), &store.extensions(profile).unwrap()[0]).unwrap();
 
-        let (err, slot) = fetch_zip(r#"{"manifest_version":3,"name":"Chrome","version":"1","permissions":["scripting"]}"#);
-        assert!(err.unwrap_err().contains("\"scripting\""));
+        let (err, slot) = fetch_zip(r#"{"manifest_version":3,"name":"Chrome","version":"1","permissions":["cookies"]}"#);
+        assert!(err.unwrap_err().contains("\"cookies\""));
         assert!(!slot.new_install.unwrap().exists());
         let (err, _) = fetch_zip(r#"{"manifest_version":2,"name":"Old","version":"1"}"#);
         assert!(err.unwrap_err().contains("Manifest V3"));

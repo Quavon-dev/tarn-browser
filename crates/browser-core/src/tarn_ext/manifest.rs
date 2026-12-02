@@ -30,13 +30,19 @@ const TOP_KEYS: &[&str] = &[
     "offline_enabled",
     "version_name",
     "incognito",
+    "commands",
     "$schema",
 ];
 const INERT_TEXT: &[&str] = &["update_url", "key", "minimum_chrome_version", "version_name", "$schema"];
 const SCRIPT_KEYS: &[&str] = &["matches", "exclude_matches", "js", "css", "run_at", "all_frames", "world", "match_about_blank", "match_origin_as_fallback"];
 const ACTION_KEYS: &[&str] = &["default_popup", "default_icon", "default_title"];
 const BACKGROUND_KEYS: &[&str] = &["service_worker", "type", "scripts"];
-const MAX_CONTENT_SCRIPTS: usize = 64;
+pub const MAX_CONTENT_SCRIPTS: usize = 64;
+pub const MAX_COMMANDS: usize = 16;
+const COMMAND_KEYS: &[&str] = &["suggested_key", "description", "global"];
+const SUGGESTED_KEYS: &[&str] = &["default", "mac", "windows", "linux", "chromeos"];
+const NAMED_KEYS: &[&str] = &["comma", "period", "home", "end", "pageup", "pagedown", "space", "insert", "delete", "up", "down", "left", "right"];
+const MEDIA_KEYS: &[&str] = &["medianexttrack", "mediaplaypause", "mediaprevtrack", "mediastop"];
 const MAX_LIST: usize = 256;
 
 /// Whether `manifest` asks for Tarn's runtime by name: `manifest_version` 3 and
@@ -66,6 +72,124 @@ pub struct Action {
     pub icons: Vec<(u32, String)>,
 }
 
+/// A key combination of a command: `primary` is Command on macOS and Ctrl elsewhere, `control`
+/// is Control on macOS only. `key` is a lowercase letter or digit or a name of `NAMED_KEYS`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Shortcut {
+    pub primary: bool,
+    pub control: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub key: String,
+}
+
+impl Shortcut {
+    /// How the shortcut is written on macOS (`⌥⇧D`) or elsewhere (`Alt+Shift+D`).
+    pub fn label(&self, mac: bool) -> String {
+        let key = if self.key.len() == 1 { self.key.to_ascii_uppercase() } else { self.key[..1].to_ascii_uppercase() + &self.key[1..] };
+        if mac {
+            let marks = [(self.control, "\u{2303}"), (self.alt, "\u{2325}"), (self.shift, "\u{21e7}"), (self.primary, "\u{2318}")];
+            marks.iter().filter(|(on, _)| *on).map(|(_, m)| *m).collect::<String>() + &key
+        } else {
+            let names = [(self.primary, "Ctrl"), (self.alt, "Alt"), (self.shift, "Shift")];
+            names.iter().filter(|(on, _)| *on).map(|(_, n)| format!("{n}+")).collect::<String>() + &key
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Platform {
+    Mac,
+    Windows,
+    Linux,
+}
+
+/// The platform whose suggested keys apply here; iOS takes the Mac's, Android the Linux ones.
+pub fn platform() -> Platform {
+    if cfg!(any(target_os = "macos", target_os = "ios")) {
+        Platform::Mac
+    } else if cfg!(windows) {
+        Platform::Windows
+    } else {
+        Platform::Linux
+    }
+}
+
+/// A manifest command: `_execute_action` clicks the toolbar button, any other name is
+/// `commands.onCommand`. `keys` holds the suggested key per manifest platform name.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Command {
+    pub name: String,
+    pub description: String,
+    keys: Vec<(String, Option<Shortcut>)>,
+}
+
+impl Command {
+    /// The suggested shortcut on `platform`, its own entry or else `default`; `None` for none or a media key.
+    pub fn shortcut(&self, platform: Platform) -> Option<&Shortcut> {
+        let name = match platform {
+            Platform::Mac => "mac",
+            Platform::Windows => "windows",
+            Platform::Linux => "linux",
+        };
+        let entry = self.keys.iter().find(|(k, _)| k == name).or_else(|| self.keys.iter().find(|(k, _)| k == "default"));
+        entry.and_then(|(_, s)| s.as_ref())
+    }
+}
+
+/// A suggested key such as `Ctrl+Shift+Y`, as Chrome takes it: one key after modifiers of which
+/// at least one is Ctrl, Alt, Command or MacCtrl. A media key parses as `None`, never bound.
+fn shortcut(text: &str, platform: &str) -> Result<Option<Shortcut>, String> {
+    let bad = || refuse(format!("the command key \"{text}\" is not valid"));
+    let mut parts: Vec<&str> = text.split('+').map(str::trim).collect();
+    let Some(key) = parts.pop().map(str::to_ascii_lowercase) else { return bad() };
+    let mut s = Shortcut::default();
+    for part in parts {
+        match part {
+            "Ctrl" | "Command" if !s.primary => s.primary = true,
+            "MacCtrl" if platform == "mac" && !s.control => s.control = true,
+            "Alt" if !s.alt => s.alt = true,
+            "Shift" if !s.shift => s.shift = true,
+            _ => return bad(),
+        }
+    }
+    if MEDIA_KEYS.contains(&key.as_str()) {
+        return Ok(None);
+    }
+    let plain = key.len() == 1 && key.bytes().all(|b| b.is_ascii_alphanumeric());
+    if !(plain || NAMED_KEYS.contains(&key.as_str())) || !(s.primary || s.control || s.alt) {
+        return bad();
+    }
+    s.key = key;
+    Ok(Some(s))
+}
+
+fn commands(v: &Value) -> Result<Vec<Command>, String> {
+    let Some(map) = v.as_object().filter(|m| m.len() <= MAX_COMMANDS) else {
+        return refuse(format!("\"commands\" must be an object of at most {MAX_COMMANDS} commands"));
+    };
+    let mut out = Vec::new();
+    for (name, entry) in map {
+        if name.is_empty() || name.chars().count() > 64 || name.chars().any(char::is_control) {
+            return refuse("a command name must be 1 to 64 characters");
+        }
+        let entry = object(entry, "commands", COMMAND_KEYS)?;
+        if entry.get("global").is_some_and(|g| !g.is_boolean()) {
+            return refuse("a command's \"global\" must be true or false");
+        }
+        let description = entry.get("description").map(|d| string(d, "description")).transpose()?.unwrap_or_default();
+        let mut keys = Vec::new();
+        if let Some(suggested) = entry.get("suggested_key") {
+            let suggested = object(suggested, "commands.suggested_key", SUGGESTED_KEYS)?;
+            for (platform, text) in suggested {
+                keys.push((platform.clone(), shortcut(&string(text, "suggested_key")?, platform)?));
+            }
+        }
+        out.push(Command { name: name.clone(), description, keys });
+    }
+    Ok(out)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Background {
     pub script: String,
@@ -85,6 +209,9 @@ pub struct Manifest {
     pub tabs: bool,
     pub active_tab: bool,
     pub alarms: bool,
+    pub scripting: bool,
+    pub context_menus: bool,
+    pub commands: Vec<Command>,
     /// Site patterns it lists as optional; nothing in Tarn grants them.
     pub optional_hosts: Vec<String>,
     pub rule_files: Vec<String>,
@@ -205,6 +332,7 @@ pub fn parse(manifest: &Value) -> Result<Manifest, String> {
         .filter(|v| !v.is_empty() && v.len() <= 64 && v.split('.').all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())))
         .ok_or("This extension cannot be installed: \"version\" must be dotted numbers.")?;
     let (mut storage, mut unlimited_storage, mut tabs, mut active_tab, mut alarms) = (false, false, false, false, false);
+    let (mut scripting, mut context_menus) = (false, false);
     let mut dnr: Option<&'static str> = None;
     let optional_apis = field("optional_permissions").map(|v| strings(v, "optional_permissions")).transpose()?.unwrap_or_default();
     let required = field("permissions").map(|v| strings(v, "permissions")).transpose()?.unwrap_or_default();
@@ -215,6 +343,8 @@ pub fn parse(manifest: &Value) -> Result<Manifest, String> {
             "tabs" => tabs = true,
             "activeTab" => active_tab = true,
             "alarms" => alarms = true,
+            "scripting" => scripting = true,
+            "contextMenus" => context_menus = true,
             "declarativeNetRequest" => dnr = Some("declarativeNetRequest"),
             "declarativeNetRequestWithHostAccess" => dnr = dnr.or(Some("declarativeNetRequestWithHostAccess")),
             other => return refuse(format!("the permission \"{other}\" is not supported")),
@@ -347,6 +477,9 @@ pub fn parse(manifest: &Value) -> Result<Manifest, String> {
         tabs,
         active_tab,
         alarms,
+        scripting,
+        context_menus,
+        commands: field("commands").map(commands).transpose()?.unwrap_or_default(),
         optional_hosts,
         rule_files,
         dnr,
@@ -381,6 +514,9 @@ impl Manifest {
             (self.active_tab, "activeTab"),
             (self.alarms, "alarms"),
             (!self.rule_files.is_empty(), self.dnr.unwrap_or("declarativeNetRequest")),
+            (self.scripting, "scripting"),
+            (self.context_menus, "contextMenus"),
+            (!self.commands.is_empty(), "commands"),
         ];
         let apis = apis.into_iter().filter(|(on, _)| *on).map(|(_, name)| name.to_owned()).collect();
         (apis, self.wanted().iter().map(|p| p.as_str().to_owned()).collect())
@@ -420,8 +556,13 @@ mod tests {
     fn refusals_name_the_offending_key() {
         let cases = [
             (with("web_accessible_resources", json!([])), "\"web_accessible_resources\""),
-            (with("permissions", json!(["storage", "scripting"])), "\"scripting\""),
-            (with("optional_permissions", json!(["scripting"])), "\"scripting\""),
+            (with("permissions", json!(["storage", "cookies"])), "\"cookies\""),
+            (with("optional_permissions", json!(["webNavigation"])), "\"webNavigation\""),
+            (with("commands", json!({"a": {"suggested_key": {"default": "Shift+Y"}}})), "\"Shift+Y\""),
+            (with("commands", json!({"a": {"suggested_key": {"default": "Ctrl+F13"}}})), "\"Ctrl+F13\""),
+            (with("commands", json!({"a": {"suggested_key": {"windows": "MacCtrl+Y"}}})), "\"MacCtrl+Y\""),
+            (with("commands", json!({"a": {"suggested_key": {"ios": "Ctrl+Y"}}})), "\"ios\""),
+            (with("commands", json!({"a": {"onclick": 1}})), "\"onclick\""),
             (with("content_scripts", json!([{"matches": ["<all_urls>"], "js": ["a.js"], "world": "MAIN"}])), "\"world\""),
             (with("content_scripts", json!([{"matches": ["file:///*"], "js": ["a.js"]}])), "file:///*"),
             (with("content_scripts", json!([{"matches": ["<all_urls>"], "js": ["../a.js"]}])), "\"js\""),
@@ -483,39 +624,71 @@ mod tests {
     }
 
     #[test]
-    fn popular_manifest_shapes_refuse_by_the_named_key() {
+    fn popular_manifest_shapes_parse_or_refuse_by_the_named_key() {
         let shapes = [
             (
-                json!({"manifest_version": 3, "name": "Dark Reader", "version": "4.9.1", "permissions": ["alarms", "storage", "tabs", "contextMenus", "commands", "offscreen"],
-                       "host_permissions": ["<all_urls>"], "background": {"service_worker": "background.js"}, "commands": {"toggle": {}}}),
-                "\"commands\"",
+                json!({"manifest_version": 3, "name": "Dark Reader", "version": "4.9.1", "permissions": ["alarms", "storage", "scripting", "fontSettings"],
+                       "optional_permissions": ["contextMenus"], "host_permissions": ["<all_urls>"], "background": {"service_worker": "background.js"},
+                       "commands": {"toggle": {"suggested_key": {"default": "Alt+Shift+D"}}}}),
+                Some("\"fontSettings\""),
             ),
             (
                 json!({"manifest_version": 3, "name": "Vimium", "version": "2.1", "permissions": ["tabs", "bookmarks", "history", "storage", "sessions", "notifications", "scripting", "webNavigation"],
                        "background": {"service_worker": "bg.js"}, "web_accessible_resources": [{"resources": ["x"], "matches": ["<all_urls>"]}]}),
-                "\"web_accessible_resources\"",
+                Some("\"web_accessible_resources\""),
             ),
             (
                 json!({"manifest_version": 3, "name": "Refined GitHub", "version": "24.1.1", "permissions": ["storage", "scripting", "alarms"], "host_permissions": ["https://github.com/*"],
                        "content_scripts": [{"matches": ["https://github.com/*"], "js": ["a.js"], "run_at": "document_end"}], "options_ui": {"page": "o.html", "open_in_tab": true}}),
-                "\"scripting\"",
+                None,
             ),
             (
                 json!({"manifest_version": 3, "name": "Video Speed Controller", "version": "1.0", "permissions": ["storage"], "commands": {"slower": {}},
                        "content_scripts": [{"matches": ["<all_urls>"], "js": ["inject.js"], "all_frames": true, "match_about_blank": true}]}),
-                "\"commands\"",
+                None,
             ),
             (
-                json!({"manifest_version": 3, "name": "uBlock Origin Lite", "version": "2024.1", "permissions": ["activeTab", "declarativeNetRequest", "scripting", "storage"],
-                       "host_permissions": ["<all_urls>"], "declarative_net_request": {"rule_resources": [{"id": "d", "enabled": true, "path": "d.json"}]},
-                       "content_security_policy": {"extension_pages": "script-src 'self'"}}),
-                "\"content_security_policy\"",
+                json!({"manifest_version": 3, "name": "uBlock Origin Lite", "version": "2024.1", "permissions": ["activeTab", "declarativeNetRequest", "scripting", "storage", "offscreen"],
+                       "host_permissions": ["<all_urls>"], "declarative_net_request": {"rule_resources": [{"id": "d", "enabled": true, "path": "d.json"}]}}),
+                Some("\"offscreen\""),
             ),
         ];
         for (manifest, named) in shapes {
-            let why = parse(&manifest).unwrap_err();
-            assert!(why.contains(named), "{named}: {why}");
+            match (parse(&manifest), named) {
+                (Ok(_), None) => {}
+                (Err(why), Some(named)) => assert!(why.contains(named), "{named}: {why}"),
+                (result, named) => panic!("{named:?}: {result:?}"),
+            }
         }
+    }
+
+    #[test]
+    fn commands_keep_their_suggested_keys_per_platform() {
+        let m = with(
+            "commands",
+            json!({
+                "_execute_action": {"suggested_key": {"default": "Ctrl+Shift+Y", "mac": "MacCtrl+Shift+Y"}},
+                "toggle": {"suggested_key": {"default": "Alt+Shift+D"}, "description": "__MSG_toggle__", "global": true},
+                "next": {"suggested_key": {"linux": "Ctrl+Period", "default": "MediaNextTrack"}},
+                "quiet": {}
+            }),
+        );
+        let mut m = m;
+        m["permissions"] = json!(["contextMenus", "scripting"]);
+        let parsed = parse(&m).unwrap();
+        assert!(parsed.context_menus && parsed.scripting);
+        assert_eq!(parsed.consent().0, ["scripting", "contextMenus", "commands"]);
+        let get = |name: &str| parsed.commands.iter().find(|c| c.name == name).unwrap();
+        let action = get("_execute_action");
+        assert_eq!(action.shortcut(Platform::Mac).unwrap().label(true), "\u{2303}\u{21e7}Y");
+        assert_eq!(action.shortcut(Platform::Windows).unwrap().label(false), "Ctrl+Shift+Y");
+        assert_eq!(get("toggle").shortcut(Platform::Mac).unwrap().label(true), "\u{2325}\u{21e7}D");
+        assert_eq!(get("toggle").description, "__MSG_toggle__");
+        assert_eq!(get("next").shortcut(Platform::Linux).unwrap().label(false), "Ctrl+Period");
+        assert!(get("next").shortcut(Platform::Windows).is_none(), "a media key is never bound");
+        assert!(get("quiet").shortcut(Platform::Linux).is_none());
+        let many: serde_json::Map<String, Value> = (0..=MAX_COMMANDS).map(|i| (format!("c{i}"), json!({}))).collect();
+        assert!(parse(&with("commands", Value::Object(many))).is_err());
     }
 
     #[test]

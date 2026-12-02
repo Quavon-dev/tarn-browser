@@ -437,7 +437,7 @@ fn close_actions(ui: Ui) -> bool {
 enum Pick {
     Copy(String),
     Run(Command),
-    Extension(Option<(store::Id, String)>),
+    Extension(tarn_nsh_shared::extensions::CommandRow),
 }
 
 /// The answer rows of `query`, then the commands it names.

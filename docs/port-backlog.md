@@ -147,20 +147,40 @@ Reference: `crates/app/src/settings/extensions.rs` (macOS and Windows).
 ### What popular Chrome extensions still need from Tarn's runtime (2026-11-28)
 
 What it does: extensions such as Dark Reader, Vimium, Refined GitHub and Video Speed Controller
-install once they use only the supported subset; today each of them is refused by the key it needs.
+install once they use only the supported subset; each of them is refused by the first key it needs
+that the subset lacks.
 Shared API: `browser_core::tarn_ext::manifest` (the subset) and `browser_core::tarn_ext::router` (the
 `chrome.*` calls), `engine::tarn_ext` for engine hooks.
 Reference: `crates/browser-core/src/tarn_ext`, `crates/engine/src/tarn_ext_shim.js`.
 
-Missing: `scripting`, `contextMenus`, `commands`, `webNavigation`, `notifications`, `offscreen`,
-`sidePanel` and a background that runs as a worker rather than a page. Each is a new surface and goes
-through `docs/threat-model.md` S18 first, on every client.
+In the subset on every client: `scripting` for registered content scripts, `contextMenus` items,
+`commands`, each behind its switch in Settings › Extensions. Still missing everywhere:
+`scripting.executeScript`, `insertCSS` and `removeCSS` (a web view operation that runs a script or
+style sheet in the install's world of a frame now, on every engine), `webNavigation`,
+`notifications`, `offscreen`, `sidePanel` and a background that runs as a worker rather than a page.
+Each is a new surface and goes through `docs/threat-model.md` S18 first, on every client.
 
-- [ ] macOS — all of the above
-- [ ] Windows — all of the above
-- [ ] Linux — all of the above
-- [ ] iOS — all of the above
-- [ ] Android — all of the above
+- [ ] macOS — the page context menu shows no `contextMenus` items yet (`Runtime::menu` and
+  `menu_clicked` from the WebKit and Chromium context menus); commands are in the command bar and on
+  their suggested keys
+- [ ] Windows — as macOS (Chromium's context menu)
+- [ ] Linux — `contextMenus` items in the page context menu; commands are in the command bar but
+  their suggested keys are not bound
+- [ ] iOS — `contextMenus` items in the long-press menu; commands are in the command bar
+- [ ] Android — as iOS
+
+### Shared command bar rows of extension commands (2026-12-02)
+
+What it does: an extension's manifest commands are rows of the command bar and, on desktop, keys.
+Shared API: `browser_core::tarn_ext::runtime::Runtime::{commands, command}`, `tarn_ext::command_label`,
+`tarn_nsh_shared::extensions::CommandRow`.
+Reference: `crates/app/src/tarn_ext.rs` (`command_bindings`, `extension_command`).
+
+- [x] macOS
+- [x] Windows — same code in `crates/app`
+- [ ] Linux — command bar rows only; bind the suggested keys below Tarn's own in `linux/src/ui`
+- [x] iOS — command bar rows (no suggested keys on touch)
+- [x] Android — command bar rows (no suggested keys on touch)
 
 ### Custom space colour (2026-11-28)
 

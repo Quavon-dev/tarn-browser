@@ -13,7 +13,7 @@ use nsh_core::prelude::*;
 use serde_json::{Value, json};
 use store::{Id, Store};
 use tarn_nsh_shared::controls::{secure_button, secure_surface};
-use tarn_nsh_shared::extensions::{Host, extensions};
+use tarn_nsh_shared::extensions::{CommandRow, Host, extensions};
 use tarn_nsh_shared::theme::Secure;
 
 use super::{SHELL, Screen, Ui, glyph_row, label};
@@ -104,6 +104,9 @@ impl Host for Exts {
     fn store_link_allowed(self, tab: TabKey) -> bool {
         self.0.read(|s| s.store_link_allowed(tab))
     }
+    fn commands(self, profile: Id) -> Vec<(String, String, browser_core::tarn_ext::manifest::Command)> {
+        self.0.read(|s| s.ext.rt.commands(profile))
+    }
     fn open_link(self, url: &str) {
         let url = url.to_owned();
         self.0.act(move |s| {
@@ -127,16 +130,22 @@ pub(super) fn store_link(ui: Ui, key: TabKey, id: &str) {
     }
 }
 
-pub(super) fn command_rows(ui: Ui) -> Vec<(String, Option<(Id, String)>)> {
+pub(super) fn command_rows(ui: Ui) -> Vec<(String, CommandRow)> {
     tarn_nsh_shared::extensions::command_rows(Exts(ui))
 }
 
-/// Runs a command bar extension row: an install's options page, or the package picker beside
-/// the Extensions pane for `None`.
-pub(super) fn run_row(ui: Ui, row: Option<(Id, String)>) {
+/// Runs a command bar extension row: an install's options page or command, or the package
+/// picker beside the Extensions pane.
+pub(super) fn run_row(ui: Ui, row: CommandRow) {
     match row {
-        Some((profile, install)) => Exts(ui).open_options(profile, &install),
-        None => {
+        CommandRow::Options(profile, install) => Exts(ui).open_options(profile, &install),
+        CommandRow::Command(_, install, name) if name == "_execute_action" => {
+            ui.act(|s| s.click_action(&install, Instant::now()));
+            let opened = ui.read(|s| s.popup().is_some());
+            ui.show(if opened { Screen::ExtensionPopup } else { Screen::Browse });
+        }
+        CommandRow::Command(_, install, name) => ui.act(|s| s.run_command(&install, &name, Instant::now())),
+        CommandRow::Install => {
             ui.show(Screen::Extensions);
             tarn_nsh_shared::extensions::choose_file(Exts(ui));
         }

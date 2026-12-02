@@ -227,7 +227,7 @@ impl Extensions {
             }
         }
         let tarn = matches!(p.extension, Candidate::Tarn(_));
-        let apis_empty = apis.is_empty();
+        let switches = apis.iter().any(|a| browser_core::tarn_ext::grants::has_switch(a));
         let apis = if tarn { apis.iter().map(|a| browser_core::tarn_ext::starting(a)).collect() } else { apis };
         let (optional_hosts, ungranted) = if tarn { (Vec::new(), optional_hosts) } else { (optional_hosts, Vec::new()) };
         Some(Consent {
@@ -242,7 +242,7 @@ impl Extensions {
             optional_hosts,
             ungranted,
             changes,
-            switches: tarn && !apis_empty,
+            switches: tarn && switches,
         })
     }
 }
@@ -1178,6 +1178,11 @@ impl Browser {
             if let Some(install_id) = row.install_id {
                 rows.push((format!("Extension Options: {}", ui::text::bounded_title(&row.name)), Box::new(crate::menubar::ExtensionOptions { install_id })));
             }
+        }
+        let commands = self.current_profile_id().map(|p| self.core.tarn.borrow().commands_of(p)).unwrap_or_default();
+        for (install_id, name, command) in commands {
+            let label = browser_core::tarn_ext::command_label(&name, &command);
+            rows.push((label, Box::new(crate::menubar::ExtensionCommand { install_id, name: command.name })));
         }
         browser_core::command::rank_commands(query, rows.iter().map(|(label, _)| (label.as_str(), "extension add-on install options settings")))
             .into_iter()

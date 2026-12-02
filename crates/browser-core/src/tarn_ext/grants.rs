@@ -11,11 +11,24 @@ pub const ONCE: Duration = Duration::from_secs(3600);
 
 /// The API permissions with a switch per install in Settings › Extensions, and whether each
 /// starts on. Off, the install runs as if its manifest did not ask for it.
-pub const APIS: &[(&str, bool)] = &[("storage", true), ("activeTab", true), ("alarms", true), ("declarativeNetRequest", true)];
+pub const APIS: &[(&str, bool)] = &[
+    ("storage", true),
+    ("activeTab", true),
+    ("alarms", true),
+    ("declarativeNetRequest", true),
+    ("scripting", true),
+    ("contextMenus", true),
+    ("commands", true),
+];
 
 /// The switch `api` belongs to: the network-rule permission under either name.
 pub fn switch_of(api: &str) -> &str {
     if api == "declarativeNetRequestWithHostAccess" { "declarativeNetRequest" } else { api }
+}
+
+/// Whether Settings › Extensions has a switch for `api`.
+pub fn has_switch(api: &str) -> bool {
+    APIS.iter().any(|(name, _)| *name == switch_of(api))
 }
 
 /// Whether `api` is on for an install with these stored `switches`; one without a switch is on.
