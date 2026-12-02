@@ -881,6 +881,7 @@ fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
             body.child(view().pt_3().child(tarn_nsh_shared::assistant::settings_pane(super::assistant::Host(ui), ui.chat))).child(super::agent::settings(ui))
         }
         Pane::Developer => super::devtools::pane(ui, body),
+        Pane::Sync => body.child(view().pt_3().child(super::sync::pane(ui))),
     })
 }
 

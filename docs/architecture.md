@@ -16,7 +16,7 @@ and the web view contract in `shared-core.md`.
 | Platform services: updater, XPC | `crates/platform` | macOS, Windows |
 | Import from other browsers | `crates/import` | macOS |
 | AI integration and its CLI helper | `crates/ai`, `crates/cli-bridge` | `ai`: every client (the assistant, off until the user enables AI); `cli-bridge` is not built into any client |
-| Sync file format | `crates/sync` | not built into any client |
+| Sync: file format and merge (`crates/sync`), folder sync and store mapping (`browser_core::sync`, `store`) | `crates/sync`, `crates/browser-core/src/sync.rs`, `crates/store/src/sync.rs` | macOS, Windows, Linux (off until the user turns it on); not iOS or Android yet |
 | Release and filter-list pipelines | `.github/workflows/`, `crates/filter-bundle` | GitHub Actions |
 
 ## Actors and their actions

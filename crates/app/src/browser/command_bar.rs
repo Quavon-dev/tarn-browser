@@ -322,12 +322,14 @@ impl Browser {
         let site = self.site();
         let state = self.palette_state();
         let zappable = site.as_ref().is_some_and(|(k, u)| self.zappable(*k, u));
+        let syncing = browser_core::sync::config(&self.core.disk).is_some();
         let offered = |c: Command| {
             crate::command_action(c).is_some()
                 && match c {
                     Command::ZapElement => zappable,
                     Command::SiteSettings => site.is_some(),
                     Command::ImportBrowserData => browser_core::import::available(),
+                    Command::SyncNow => syncing,
                     _ => true,
                 }
         };

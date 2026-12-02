@@ -57,6 +57,8 @@ pub enum Command {
     Archived,
     ImportBrowserData,
     SetUpTarn,
+    SyncSettings,
+    SyncNow,
     NewWindow,
     FullScreen,
     Key(Action),
@@ -161,6 +163,8 @@ fn command_for(command: palette::Command) -> Option<Command> {
         | C::MoveInspector
         | C::Share
         | C::OpenInTarn => return None,
+        C::SyncSettings => Command::SyncSettings,
+        C::SyncNow => Command::SyncNow,
         C::Ask => Command::Ask,
         C::AskPage => Command::AskPage,
     })
@@ -313,6 +317,12 @@ pub fn run(ui: Ui, command: Command) {
         Command::Archived => show(ui, Panel::Archived),
         Command::ImportBrowserData => super::import::open(ui),
         Command::SetUpTarn => super::onboarding::reopen(ui),
+        Command::SyncSettings => {
+            ui.ext_pane.set(false);
+            ui.settings_pane.set(tarn_nsh_shared::panes::Pane::Sync);
+            show(ui, Panel::Settings);
+        }
+        Command::SyncNow => super::sync::run(ui, || {}),
         Command::NewWindow => super::new_window(ui),
         Command::FullScreen => act(ui, Browser::toggle_full_screen),
         Command::StopLoading => act(ui, Browser::stop),

@@ -45,6 +45,7 @@ mod space_share;
 mod spaces;
 mod split;
 mod switcher;
+mod sync;
 mod tab_strip;
 mod tabs;
 mod tarn_ext;
@@ -202,6 +203,8 @@ pub(crate) fn command_action(command: browser_core::palette::Command) -> Option<
         C::ReloadFromOrigin => &ReloadFromOrigin,
         C::CloseWindow => &CloseWindow,
         C::KeyboardShortcuts => &shortcuts::ToggleShortcuts,
+        C::SyncSettings => &sync::SyncSettings,
+        C::SyncNow => &sync::SyncNow,
         C::ManageBookmarks => &menubar::ManageBookmarks,
         C::ImportBrowserData => &menubar::ImportBrowserData,
         C::Ask => &assistant::Ask,
@@ -320,6 +323,8 @@ impl Browser {
             .on_action(cx.listener(|b, _: &ToggleTabsOnTop, _, cx| b.toggle_tabs_on_top(cx)))
             .on_action(cx.listener(|b, _: &Settings, w, cx| b.open_settings(w, cx)))
             .on_action(cx.listener(|b, _: &AboutTarn, w, cx| b.open_settings_pane(settings::SettingsPane::General, w, cx)))
+            .on_action(cx.listener(|b, _: &sync::SyncSettings, w, cx| b.open_settings_pane(settings::SettingsPane::Sync, w, cx)))
+            .on_action(cx.listener(|_, _: &sync::SyncNow, _, cx| sync::run(cx)))
             .on_action(cx.listener(|b, _: &ToggleFullScreen, w, _| {
                 // Out of a page's full screen, the shell's toolbar and origin come back with the window.
                 if b.page_fullscreen.is_on() { b.leave_page_fullscreen(w) } else { w.toggle_fullscreen() }

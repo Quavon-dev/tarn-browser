@@ -61,6 +61,28 @@ Reference: `packaging/Info.plist` (`de.quavon.tarn.space`), `crates/app/src/shar
 - [ ] Android — an `ACTION_VIEW` intent filter for the file's extension, and the content URI's bytes
   read and passed to `space_share::ask`
 
+### Sync through a folder (2026-12-02)
+
+What it does: Settings › Sync keeps one profile's spaces, pinned tabs, tiles, bookmarks and Shield
+levels in step with other devices through a folder the user picks; Tarn writes one encrypted file
+per device there and connects to nobody.
+Shared API: `browser_core::sync::{SyncDir, enable, run, disable, new_key, join_key, config,
+status_line, passphrase_problem, key_account, ABOUT, NEVER}` and `Core::refresh_levels`; the key
+goes into `ai::secrets::Secrets` under `ai::secrets::SERVICE` and `key_account` (`SyncKey::export`
+and `SyncKey::import`).
+Reference: `crates/app/src/sync.rs`, `crates/app/src/settings/sync.rs`, `linux/src/ui/sync.rs`.
+
+- [x] macOS
+- [x] Windows
+- [x] Linux
+- [ ] iOS — a folder picker (`UIDocumentPickerViewController` for folders) whose security-scoped
+  bookmark is kept in `config.folder`, a `SyncDir` in `mobile/ios` that resolves it and calls
+  `startAccessingSecurityScopedResource` around each list, read and atomic write, and the Sync
+  pane in `mobile/app` (drop `Pane::Sync` from the lists that leave it out)
+- [ ] Android — `ACTION_OPEN_DOCUMENT_TREE` with `takePersistableUriPermission` in the Java host,
+  a `SyncDir` over `DocumentsContract` through JNI in `mobile/android/rust` (write to a temporary
+  document, then rename), the key in the Keystore-backed `Secrets`, and the same pane
+
 ### Warning page, Visit Anyway and the adult and pop-up switches for listed sites (2026-12-01)
 
 What it does: a site on the malware or adult list gets a full warning page in place of the tab's

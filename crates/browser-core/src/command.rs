@@ -222,6 +222,7 @@ fn host_like(input: &str) -> Option<Url> {
 
 pub const GLYPHS: &[(&str, &str)] = &[
     ("Settings", "gear"),
+    ("Sync", "reload"),
     ("Site Settings", "shield"),
     ("New Tab Group", "group"),
     ("New Tab", "plus"),

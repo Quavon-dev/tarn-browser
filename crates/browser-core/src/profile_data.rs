@@ -23,6 +23,9 @@ impl<D: WebsiteData> Core<D> {
     pub fn reset_profile_data(&self, private: bool, profile_id: Id) -> Result<Reset, store::Error> {
         let store = self.store(private);
         let space = store.reset_profile(profile_id, if private { "Private" } else { "Home" })?;
+        if !private {
+            crate::sync::forget_profile(store, profile_id);
+        }
         self.wiped_at.borrow_mut().insert((private, profile_id), now());
         self.snippets_changed();
         let own_store = store.profile(profile_id).map(|p| p.data_store_uuid).unwrap_or_default();
@@ -57,7 +60,10 @@ mod tests {
         let p = core.disk.profiles().unwrap().remove(0);
         core.disk.add_history(p.id, "https://a.test/", "A", now(), false).unwrap();
         core.disk.set_site_zoom(p.id, "a.test", Some(1.5)).unwrap();
+        core.disk.set_setting("sync_profile", &p.id.to_string()).unwrap();
+        core.disk.set_setting("sync_folder", "folder").unwrap();
         let reset = core.reset_profile_data(false, p.id).unwrap();
+        assert!(crate::sync::config(&core.disk).is_none(), "a reset turns sync off");
         assert_eq!(reset.own_store, p.data_store_uuid);
         let fresh = reset.fresh_store.unwrap();
         assert_ne!(fresh, p.data_store_uuid);

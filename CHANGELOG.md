@@ -40,6 +40,13 @@ All notable changes to Tarn are documented in this file. The format is based on
   its 25 newest items, each with an unread dot until you open it; Open Source to Refresh opens the
   page, Stop Updating keeps the items as ordinary pinned tabs. Tarn reads the page you opened and
   makes no request of its own. Not offered in a private space. On every client.
+- Settings › Sync, off by default, on macOS, Windows and Linux: one profile's spaces, folders,
+  pinned tabs, tiles, bookmarks and Shield levels sync with your other devices through a folder
+  you pick, such as one in iCloud Drive, Google Drive, Dropbox, OneDrive or Syncthing. Tarn makes no
+  connection for it: each device writes one file there, encrypted with a key made from your
+  passphrase, and the folder's own app carries it. History, cookies, passwords and site data never
+  sync. Start a new sync set or join one, Sync Now and Turn Off are in the pane and the command
+  bar. iOS and Android do not sync yet.
 - A pinned tab's row shows × while the tab is on its pinned page (it unloads the tab, as closing a
   pinned tab always has), and − once it has moved to another page; − takes it back to the pinned
   URL. This replaces the ↩ button on macOS and Windows

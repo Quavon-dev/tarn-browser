@@ -952,12 +952,19 @@ impl Browser {
             self.notice =
                 Some(Notice::Message("Lockdown: JavaScript is off for new loads; this profile's stored website data is deleted when Tarn next starts.".into()));
         }
-        let reload: Vec<TabKey> = if level == ShieldLevel::Lockdown {
-            self.pages.keys().copied().filter(|k| k.private == private && self.model.profile_of(&self.core, *k) == Some(id)).collect()
-        } else {
-            self.model.active.into_iter().collect()
-        };
-        for key in reload {
+        if level == ShieldLevel::Lockdown {
+            return self.reload_profile_pages(private, id);
+        }
+        if let Some(key) = self.model.active {
+            let url = self.pages.get(&key).map(|p| p.url.clone()).unwrap_or_default();
+            self.load(key, &url);
+        }
+    }
+
+    /// Reloads every page of the profile under its current levels.
+    pub fn reload_profile_pages(&mut self, private: bool, id: Id) {
+        let keys: Vec<TabKey> = self.pages.keys().copied().filter(|k| k.private == private && self.model.profile_of(&self.core, *k) == Some(id)).collect();
+        for key in keys {
             let url = self.pages.get(&key).map(|p| p.url.clone()).unwrap_or_default();
             self.load(key, &url);
         }

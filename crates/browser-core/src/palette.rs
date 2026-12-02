@@ -130,9 +130,11 @@ pub enum Command {
     AskPage,
     SetUpTarn,
     OpenInTarn,
+    SyncSettings,
+    SyncNow,
 }
 
-pub const COMMANDS: [(&str, &str, Command); 82] = [
+pub const COMMANDS: [(&str, &str, Command); 84] = [
     ("Settings", "preferences options", Command::Settings),
     ("Open File\u{2026}", "local disk html pdf image text document view", Command::OpenFile),
     ("New Tab Group", "group", Command::NewGroup),
@@ -215,6 +217,8 @@ pub const COMMANDS: [(&str, &str, Command); 82] = [
     ("Ask About This Page", "ai chat summarize explain page", Command::AskPage),
     ("Set Up Tarn Again\u{2026}", "onboarding welcome first run setup tour", Command::SetUpTarn),
     ("Open Mini Window in Tarn", "link other app small float move tab", Command::OpenInTarn),
+    ("Sync Settings", "devices icloud drive google dropbox onedrive folder passphrase", Command::SyncSettings),
+    ("Sync Now", "devices update spaces bookmarks", Command::SyncNow),
 ];
 
 impl Command {

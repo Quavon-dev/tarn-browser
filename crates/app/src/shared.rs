@@ -236,6 +236,7 @@ pub(crate) fn start(cx: &mut App) -> bool {
         }
     })
     .detach();
+    crate::sync::start(cx);
     crate::filters::spawn(data_dir().join("filters"), core, cx).detach();
     cx.spawn(async move |cx| {
         loop {

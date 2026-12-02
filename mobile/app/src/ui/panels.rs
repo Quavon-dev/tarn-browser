@@ -1163,7 +1163,7 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
         Pane::Ai if !tarn_nsh_shared::assistant::offered(super::assistant::Host(ui)) => return None,
         Pane::Ai => body.child(tarn_nsh_shared::assistant::settings_pane(super::assistant::Host(ui), ui.chat)),
         Pane::Profiles => body.child(spaces(ui)),
-        Pane::Developer | Pane::Shortcuts => return None,
+        Pane::Developer | Pane::Shortcuts | Pane::Sync => return None,
     })
 }
 
