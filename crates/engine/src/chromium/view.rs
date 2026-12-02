@@ -992,7 +992,7 @@ wrap_request_handler! {
                 _ => None,
             };
             let store = tab(self.id).map(|t| t.store.clone()).unwrap_or_default();
-            Some(super::filter::TarnFilter::of(hold, self.profile.clone(), store, self.lockdown_view, (is_download == 1).then_some(self.id), request.as_deref()))
+            Some(super::filter::TarnFilter::of(hold, self.profile.clone(), store, self.lockdown_view, (is_download == 1).then_some(Some(self.id)), request.as_deref()))
         }
 
         fn on_open_urlfrom_tab(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, target_url: Option<&CefString>, target_disposition: WindowOpenDisposition, user_gesture: i32) -> i32 {
@@ -1384,6 +1384,9 @@ wrap_download_handler! {
                 #[cfg(windows)]
                 let page = with_opener(&tab, page);
                 let asker = super::downloads::Asker { sink: tab.sink.borrow().clone(), silenced: tab.silenced.clone(), profile: tab.profile.clone(), page };
+                if requested.is_some() {
+                    super::downloads::shell_item_began(self.id, item.id());
+                }
                 super::downloads::begin(sink, &self.store, item, &string(suggested_name), callback, asker, requested);
             }
             1
@@ -1398,6 +1401,9 @@ wrap_download_handler! {
                     let first = CefString::from(&item.original_url()).to_string();
                     super::downloads::shell_begun(self.id, &first);
                     drop(take_shell_download(&tab, &first));
+                }
+                if item.is_complete() == 1 || item.is_canceled() == 1 || item.is_interrupted() == 1 {
+                    super::downloads::shell_item_ended(self.id, item.id());
                 }
                 if item.is_complete() == 1
                     && let Some(tab) = tab(self.id)

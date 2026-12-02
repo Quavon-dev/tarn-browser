@@ -337,6 +337,15 @@ mod window {
         );
         spin(10.0, &|| requested(&format!("localhost:{port} /beacon")) == 1);
         assert_eq!(requested(&format!("localhost:{port} /beacon")), 1, "the tab's own load of that address is not taken for the download");
+        download(&here("127.0.0.1", "/drop"), "tarn-dropped.bin");
+        spin(10.0, &|| requested(&format!("127.0.0.1:{port} /drop")) > 1);
+        spin(2.0, &|| false);
+        assert_eq!(
+            requested(&format!("localhost:{port} /dropped")),
+            0,
+            "a download Chromium requests again after its connection dropped follows no redirect into the private network"
+        );
+        assert!(!home.path().join("Downloads/tarn-dropped.bin").exists(), "nor finishes");
 
         drop(views.borrow_mut().drain(..));
         drop((other, granted, ungated, probe, locked, frames, late, readded));

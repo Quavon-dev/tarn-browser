@@ -78,11 +78,13 @@ pub fn serve(seen: Arc<Mutex<Vec<String>>>) -> u16 {
                 let mut reader = BufReader::new(stream.try_clone().unwrap());
                 reader.read_line(&mut first).ok();
                 let mut host = String::new();
+                let mut range = false;
                 loop {
                     let mut line = String::new();
                     if reader.read_line(&mut line).unwrap_or(0) <= 2 {
                         break;
                     }
+                    range |= line.to_ascii_lowercase().starts_with("range:");
                     if let Some(h) = line.strip_prefix("Host: ").or_else(|| line.strip_prefix("host: ")) {
                         host = h.trim().to_owned();
                     }
@@ -103,6 +105,15 @@ pub fn serve(seen: Arc<Mutex<Vec<String>>>) -> u16 {
                 }
                 if route == "/local-redirect" {
                     write!(stream, "HTTP/1.1 302 Found\r\nLocation: http://localhost:{port}/beacon\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").ok();
+                    return;
+                }
+                if route == "/drop" && range {
+                    write!(stream, "HTTP/1.1 302 Found\r\nLocation: http://localhost:{port}/dropped\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").ok();
+                    return;
+                }
+                if route == "/drop" {
+                    let part = "x".repeat(4096);
+                    write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 1048576\r\nAccept-Ranges: bytes\r\nETag: \"tarn\"\r\nConnection: close\r\n\r\n{part}").ok();
                     return;
                 }
                 if route == "/nocontent" {
