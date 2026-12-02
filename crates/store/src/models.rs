@@ -365,7 +365,8 @@ pub struct InstalledTheme {
 }
 
 /// One extension installed in a profile. `source` is `appex`, `official:<id>`,
-/// `github:<repo id>:<owner>/<repo>` or `file`; trust follows it, never the manifest.
+/// `github:<repo id>:<owner>/<repo>`, `chrome-web-store:<extension id>` (a file the Chrome Web
+/// Store signed) or `file`; trust follows it, never the manifest.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct InstalledExtension {
     pub profile_id: Id,

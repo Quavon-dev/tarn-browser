@@ -8,6 +8,10 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- A Chrome Web Store link (chromewebstore.google.com or chrome.google.com/webstore) or a Chrome
+  extension id in Settings › Extensions' GitHub field, or an extension id in the command bar, opens
+  the extension's store page in a tab. Tarn asks the store for nothing itself; a `.crx` file you
+  download installs as a file and shows that the Chrome Web Store signed it. On every client.
 - A pinned tab's row shows × while the tab is on its pinned page (it unloads the tab, as closing a
   pinned tab always has), and − once it has moved to another page; − takes it back to the pinned
   URL. This replaces the ↩ button on macOS and Windows

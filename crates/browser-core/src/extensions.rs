@@ -36,6 +36,31 @@ pub fn may_use_all_sites(source: &str) -> bool {
     source == "appex" || source.starts_with("official:")
 }
 
+/// Whether `id` is a Chrome extension id: 32 letters from a to p.
+pub fn is_chrome_id(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|b| (b'a'..=b'p').contains(&b))
+}
+
+/// The Chrome Web Store page for a store detail link or a bare extension id, for the user to open
+/// in a tab: Tarn itself asks the store for nothing.
+pub fn web_store_page(input: &str) -> Option<String> {
+    let input = input.trim();
+    let page = |id: &str| format!("https://chromewebstore.google.com/detail/{id}");
+    if is_chrome_id(input) {
+        return Some(page(input));
+    }
+    let url = url::Url::parse(input).ok()?;
+    let path: Vec<&str> = url.path_segments()?.filter(|p| !p.is_empty()).collect();
+    let detail = match (url.host_str()?, path.as_slice()) {
+        ("chromewebstore.google.com", ["detail", rest @ ..]) | ("chrome.google.com", ["webstore", "detail", rest @ ..]) => rest,
+        _ => return None,
+    };
+    let plain = url.scheme() == "https" && url.username().is_empty() && url.password().is_none() && url.port().is_none();
+    detail.last().filter(|id| plain && detail.len() <= 2 && is_chrome_id(id)).map(|id| page(id))
+}
+
+pub const WEB_STORE_NOTE: &str = "Tarn opened the extension's Chrome Web Store page in a tab and asks the store for nothing itself. Add a .crx file you downloaded as a file; Tarn checks its signature.";
+
 /// Whether Check for Update has somewhere to look: a GitHub repository or the official catalog.
 pub fn updatable(source: &str) -> bool {
     github::github_source(source).is_some() || source.starts_with("official:")
@@ -280,6 +305,31 @@ mod tests {
         assert!(!may_use_all_sites("github:7:a/b") && !may_use_all_sites("file"));
         assert!(every_site(false, true, "appex") && every_site(true, false, "official:x") && !every_site(false, false, "appex"));
         assert!(!every_site(true, true, "github:7:a/b") && !every_site(true, true, "file"));
+    }
+
+    #[test]
+    fn web_store_links_and_ids_name_the_store_page() {
+        let page = Some("https://chromewebstore.google.com/detail/ddkjiahejlhfcafbddmgiahcphecmpfh".to_owned());
+        for input in [
+            " ddkjiahejlhfcafbddmgiahcphecmpfh ",
+            "https://chromewebstore.google.com/detail/ublock-origin-lite/ddkjiahejlhfcafbddmgiahcphecmpfh",
+            "https://chromewebstore.google.com/detail/ddkjiahejlhfcafbddmgiahcphecmpfh?hl=de",
+            "https://chrome.google.com/webstore/detail/ublock-origin-lite/ddkjiahejlhfcafbddmgiahcphecmpfh/",
+        ] {
+            assert_eq!(web_store_page(input), page, "{input}");
+        }
+        for input in [
+            "ddkjiahejlhfcafbddmgiahcphecmpfz",
+            "ddkjiahejlhfcafbddmgiahcphecmpf",
+            "http://chromewebstore.google.com/detail/ddkjiahejlhfcafbddmgiahcphecmpfh",
+            "https://user@chromewebstore.google.com/detail/ddkjiahejlhfcafbddmgiahcphecmpfh",
+            "https://chromewebstore.google.com.evil.test/detail/ddkjiahejlhfcafbddmgiahcphecmpfh",
+            "https://chromewebstore.google.com/category/ddkjiahejlhfcafbddmgiahcphecmpfh",
+            "https://github.com/uBlockOrigin/uBOL-home",
+            "uBlockOrigin/uBOL-home",
+        ] {
+            assert_eq!(web_store_page(input), None, "{input}");
+        }
     }
 
     #[test]

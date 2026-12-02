@@ -104,9 +104,10 @@ impl Host for Exts {
     fn store_link_allowed(self, tab: TabKey) -> bool {
         self.0.read(|s| s.store_link_allowed(tab))
     }
-    fn open_link(self, url: &'static str) {
-        self.0.act(|s| {
-            s.new_tab(Some(url));
+    fn open_link(self, url: &str) {
+        let url = url.to_owned();
+        self.0.act(move |s| {
+            s.new_tab(Some(&url));
             Vec::new()
         });
         self.0.show(Screen::Browse);

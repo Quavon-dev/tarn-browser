@@ -40,7 +40,7 @@ pub trait Host: Copy + 'static {
     fn open_options(self, profile: Id, install_id: &str);
     /// A line the client wants shown above the list, such as a missing engine feature.
     fn notice(self) -> Option<String>;
-    fn open_link(self, url: &'static str);
+    fn open_link(self, url: &str);
     fn store_link_allowed(self, tab: TabKey) -> bool;
 }
 
@@ -384,6 +384,11 @@ fn github_row<H: Host>(pane: Pane<H>) -> View {
         if input.is_empty() {
             return pane.say(true, "Enter a repository.");
         }
+        if let Some(page) = browser_core::extensions::web_store_page(&input) {
+            pane.repo.set(Repo::default());
+            pane.say(false, browser_core::extensions::WEB_STORE_NOTE);
+            return pane.host.open_link(&page);
+        }
         pane.install(Install::Github(input), None);
     };
     let field = input()
@@ -408,7 +413,7 @@ fn github_row<H: Host>(pane: Pane<H>) -> View {
                 .flex_col()
                 .w_full()
                 .child(label("From GitHub"))
-                .child(small("An extension from a repository's release. Tarn asks GitHub only when you press Install.")),
+                .child(small("An extension from a repository's release. Tarn asks GitHub only when you press Install. A Chrome Web Store link or extension id opens its store page.")),
         )
         .child(field)
         .child(pill(if busy { "Working\u{2026}" } else { "Install" }, install))

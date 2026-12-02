@@ -226,7 +226,7 @@ impl tarn_nsh_shared::extensions::Host for Installs {
     fn store_link_allowed(self, tab: TabKey) -> bool {
         read(self.0, |b| b.store_link_allowed(tab)) == Some(true)
     }
-    fn open_link(self, url: &'static str) {
+    fn open_link(self, url: &str) {
         self.0.panel.set(Panel::None);
         act(self.0, |b| {
             b.new_tab(url);
