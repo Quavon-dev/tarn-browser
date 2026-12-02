@@ -49,7 +49,12 @@ impl Pane {
     pub(super) fn new(cx: &mut Context<SettingsWindow>) -> Pane {
         let token = cx.new(|cx| TextInput::new("Claude API key", cx).masked());
         let model = cx.new(|cx| TextInput::new(ai_settings::DEFAULT_OLLAMA_MODEL, cx));
-        let cli = cx.new(|cx| TextInput::new("Full path, such as /opt/homebrew/bin/claude", cx));
+        let cli = cx.new(|cx| {
+            TextInput::new(
+                if cfg!(windows) { r"Full path, such as C:\Users\you\.local\bin\claude.exe" } else { "Full path, such as /opt/homebrew/bin/claude" },
+                cx,
+            )
+        });
         let command_name = cx.new(|cx| TextInput::new("Name", cx));
         let command_template = cx.new(|cx| TextInput::new("Rewrite {selection} as a haiku. {question}", cx));
         let submit = |this: &mut SettingsWindow, _: Entity<TextInput>, event: &TextInputEvent, cx: &mut Context<SettingsWindow>| match event {
@@ -444,6 +449,7 @@ impl SettingsWindow {
                 }
                 let using = match &s.cli_path {
                     Some(path) => format!("Using {path}. "),
+                    None if cfg!(windows) => "No CLI chosen yet: enter the full path of its .exe, as `where claude` or `where codex` prints it. ".to_owned(),
                     None => "No CLI chosen yet: enter its full path, as `which claude` or `which codex` prints it. ".to_owned(),
                 };
                 page.children(all_access.then(|| warning(ai_settings::cli_about(cli, true))))

@@ -21,6 +21,7 @@ mkdir -p "$dest"
 cp "$cef/bootstrap.exe" "$dest/tarn.exe"
 powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w scripts/set-exe-icon.ps1)" -Exe "$(cygpath -w "$dest/tarn.exe")" -Icon "$(cygpath -w packaging/windows/tarn.ico)"
 cp target/release/app_dll.dll "$dest/tarn.dll"
+cp target/release/tarn-cli-bridge.exe "$dest/"
 cp "$crt" "$dest/"
 dumpbin="$(tool dumpbin.exe)"
 if [ -n "$dumpbin" ]; then

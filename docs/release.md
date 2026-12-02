@@ -15,8 +15,8 @@ feeds ("Signing in CI") and publishes a GitHub release with:
   notarised; the disk image is the download, the zip what Sparkle installs. `appcast.xml`, the
   signed Sparkle feed.
 - `Tarn-<tag>-unsigned.zip`: the same app as `scripts/bundle.sh` built it, before signing.
-- `Tarn-<tag>-windows-x64-unsigned.zip`: `tarn.exe` (CEF's sandbox launcher) and `tarn.dll` (Tarn,
-  `crates/app-dll`) with the CEF runtime and the licence texts (`scripts/package-windows.sh`,
+- `Tarn-<tag>-windows-x64-unsigned.zip`: `tarn.exe` (CEF's sandbox launcher), `tarn.dll` (Tarn,
+  `crates/app-dll`) and `tarn-cli-bridge.exe` with the CEF runtime and the licence texts (`scripts/package-windows.sh`,
   `packaging/third-party-licenses-windows.txt`); `tarn.exe` and `tarn.dll` must carry the same
   certificate, or the launcher refuses the DLL; and
   `Tarn-<tag>-windows-x64-setup-unsigned.exe`, the Inno Setup installer of the same folder
@@ -37,9 +37,10 @@ feeds ("Signing in CI") and publishes a GitHub release with:
   `sign-android` job ("Signing in CI"). Only Quavon UG
   (haftungsbeschränkt) may submit them to the app stores (`LICENSE-APP-STORE.md`).
 - CycloneDX SBOMs, one per client, each listing the crates built into it for that client's target
-  (`cargo cyclonedx`): `Tarn-<tag>.cdx.json` (macOS app, plus the embedded Sparkle framework and
-  CEF), `Tarn-<tag>-windows-x64.cdx.json` (`crates/app-dll`, plus CEF), `Tarn-<tag>-linux.cdx.json`
-  (the `linux/` workspace; WebKitGTK and the other system libraries come from the distribution or
+  (`cargo cyclonedx`): `Tarn-<tag>.cdx.json` (macOS app and `tarn-cli-bridge`, plus the embedded
+  Sparkle framework and CEF), `Tarn-<tag>-windows-x64.cdx.json` (`crates/app-dll` and
+  `tarn-cli-bridge`, plus CEF), `Tarn-<tag>-linux.cdx.json` (the `linux/` workspace and
+  `tarn-cli-bridge`; WebKitGTK and the other system libraries come from the distribution or
   runtime), `Tarn-<tag>-ios.cdx.json` and `Tarn-<tag>-android.cdx.json` (`mobile/app`; NSH's own
   platform crates, which `nsh package` adds in its generated workspace, are not listed), and
   `Tarn-<tag>-android-java.cdx.json`, the APK's and AAB's Java dependencies from Gradle's

@@ -835,8 +835,8 @@ pub mod settings {
         Ollama,
     }
 
-    /// Only macOS and Linux can start the user's CLIs through `tarn-cli-bridge`.
-    pub const CLI_OFFERED: bool = cfg!(any(target_os = "macos", target_os = "linux"));
+    /// Only the desktop clients can start the user's CLIs through `tarn-cli-bridge`.
+    pub const CLI_OFFERED: bool = cfg!(any(target_os = "macos", target_os = "linux", windows));
 
     impl Provider {
         pub const ALL: [Provider; 4] = [Provider::ClaudeApi, Provider::ClaudeCli, Provider::CodexCli, Provider::Ollama];
@@ -878,7 +878,7 @@ pub mod settings {
     }
 
     pub const NO_CLI: &str = "Choose your CLI in Settings › AI.";
-    pub const BAD_CLI_PATH: &str = "Enter the full path of the program, starting with /.";
+    pub const BAD_CLI_PATH: &str = "Enter the full path of the program.";
     const MAX_PATH_CHARS: usize = 1024;
 
     fn cli_path_key(cli: Provider) -> Option<&'static str> {

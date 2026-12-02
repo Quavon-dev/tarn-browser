@@ -42,7 +42,8 @@ impl Cli {
 }
 
 fn helper_path() -> PathBuf {
-    std::env::current_exe().ok().and_then(|exe| exe.parent().map(|dir| dir.join(HELPER))).unwrap_or_default()
+    let name = format!("{HELPER}{}", std::env::consts::EXE_SUFFIX);
+    std::env::current_exe().ok().and_then(|exe| exe.parent().map(|dir| dir.join(name))).unwrap_or_default()
 }
 
 impl Provider for Cli {
@@ -113,15 +114,43 @@ impl Provider for Cli {
     }
 }
 
-/// The helper gets only `HOME` and `USER`, which the CLI needs to find its login.
+/// The helper gets only what the CLI needs to find its login (and, on Windows, a temporary folder,
+/// Git Bash and the system folders); the bridge keeps the same list for the CLI.
 fn helper_command(helper: &Path) -> Command {
+    let keep: &[&str] = if cfg!(windows) {
+        &[
+            "USERPROFILE",
+            "USERNAME",
+            "APPDATA",
+            "LOCALAPPDATA",
+            "SystemRoot",
+            "SystemDrive",
+            "TEMP",
+            "TMP",
+            "HOMEDRIVE",
+            "HOMEPATH",
+            "ProgramFiles",
+            "ProgramFiles(x86)",
+            "ProgramW6432",
+            "ComSpec",
+            "PATHEXT",
+            "CLAUDE_CODE_GIT_BASH_PATH",
+        ]
+    } else {
+        &["HOME", "USER"]
+    };
     let mut command = Command::new(helper);
     command
         .env_clear()
-        .envs(["HOME", "USER"].into_iter().filter_map(|k| std::env::var_os(k).map(|v| (k, v))))
+        .envs(keep.iter().filter_map(|k| std::env::var_os(k).map(|v| (*k, v))))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::os::windows::process::CommandExt::creation_flags(&mut command, CREATE_NO_WINDOW);
+    }
     command
 }
 

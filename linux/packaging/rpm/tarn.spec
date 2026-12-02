@@ -24,6 +24,7 @@ distribution's WebKitGTK 6.0.
 %build
 cd linux
 cargo build --release --locked
+cargo build --release --locked --manifest-path ../crates/cli-bridge/Cargo.toml --target-dir "${CARGO_TARGET_DIR:-target}"
 
 %install
 TARN_BIN=${CARGO_TARGET_DIR:-linux/target}/release/tarn sh linux/packaging/install.sh %{buildroot}
@@ -32,5 +33,6 @@ TARN_BIN=${CARGO_TARGET_DIR:-linux/target}/release/tarn sh linux/packaging/insta
 %license %{_datadir}/licenses/tarn/LICENSE
 %license %{_datadir}/licenses/tarn/third-party-licenses-linux.txt
 %{_bindir}/tarn
+%{_bindir}/tarn-cli-bridge
 %{_datadir}/applications/de.quavon.tarn.desktop
 %{_datadir}/icons/hicolor/scalable/apps/de.quavon.tarn.svg

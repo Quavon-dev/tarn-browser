@@ -214,7 +214,7 @@ jobs:
           [[ "$VERSION" =~ ^[0-9]+(\.[0-9]+){3}$ ]] || { echo "nightly version '$VERSION' is not 1.2.3.4" >&2; exit 1; }
           echo "TARN_BUILD_VERSION=$VERSION" >> "$GITHUB_ENV"
       - run: echo "CEF_PATH=$(cygpath -w "$(scripts/fetch-cef.sh windows64)")" >> "$GITHUB_ENV"
-      - run: cargo build --release --locked -p app-dll
+      - run: cargo build --release --locked -p app-dll -p cli-bridge
         env:
           TARN_RELEASE_BUILD: "1"
       - run: |
@@ -644,6 +644,8 @@ jobs:
         run: |
           set -euo pipefail
           sbom() { cargo cyclonedx --format json --spec-version 1.5 --override-filename "$@"; }
+          # tarn-cli-bridge ships beside the app on macOS, Windows and Linux.
+          with_bridge() { jq -s '.[0] + {components: ([.[0].components[], .[1].metadata.component, .[1].components[]] | unique_by(.purl))}' "$1" "$2"; }
           sparkle="$(sed -n 's/^sparkle_version=//p' packaging/sparkle.lock)"
           hash="$(sed -n 's/^sha256=//p' packaging/sparkle.lock)"
           cef="$(sed -n 's/^cef_version=//p' packaging/cef.lock)"
@@ -654,16 +656,18 @@ jobs:
           }
           mkdir "$RUNNER_TEMP/sbom"
           sbom tarn.cdx --all-features
-          jq --arg v "$sparkle" --arg h "$hash" '.components += [{type: "framework", name: "Sparkle", version: $v,
-            purl: "pkg:github/sparkle-project/Sparkle@\($v)", hashes: [{alg: "SHA-256", content: $h}]}]' \
-            crates/app/tarn.cdx.json | with_cef > "$RUNNER_TEMP/sbom/Tarn-${TAG}.cdx.json"
+          with_bridge crates/app/tarn.cdx.json crates/cli-bridge/tarn.cdx.json \
+            | jq --arg v "$sparkle" --arg h "$hash" '.components += [{type: "framework", name: "Sparkle", version: $v,
+              purl: "pkg:github/sparkle-project/Sparkle@\($v)", hashes: [{alg: "SHA-256", content: $h}]}]' \
+            | with_cef > "$RUNNER_TEMP/sbom/Tarn-${TAG}.cdx.json"
           [[ "$CLIENTS" == true ]] || exit 0
           sbom tarn-windows.cdx --target x86_64-pc-windows-msvc
+          sbom tarn-bridge-linux.cdx --target x86_64-unknown-linux-gnu
           (cd linux && sbom tarn-linux.cdx --target x86_64-unknown-linux-gnu)
           (cd mobile && sbom tarn-ios.cdx --target aarch64-apple-ios && sbom tarn-android.cdx --target aarch64-linux-android)
           mkdir "$RUNNER_TEMP/sbom-clients"
-          with_cef < crates/app-dll/tarn-windows.cdx.json > "$RUNNER_TEMP/sbom-clients/Tarn-${TAG}-windows-x64.cdx.json"
-          cp linux/tarn-linux.cdx.json "$RUNNER_TEMP/sbom-clients/Tarn-${TAG}-linux.cdx.json"
+          with_bridge crates/app-dll/tarn-windows.cdx.json crates/cli-bridge/tarn-windows.cdx.json | with_cef > "$RUNNER_TEMP/sbom-clients/Tarn-${TAG}-windows-x64.cdx.json"
+          with_bridge linux/tarn-linux.cdx.json crates/cli-bridge/tarn-bridge-linux.cdx.json > "$RUNNER_TEMP/sbom-clients/Tarn-${TAG}-linux.cdx.json"
           cp mobile/app/tarn-ios.cdx.json "$RUNNER_TEMP/sbom-clients/Tarn-${TAG}-ios.cdx.json"
           cp mobile/app/tarn-android.cdx.json "$RUNNER_TEMP/sbom-clients/Tarn-${TAG}-android.cdx.json"
       - id: upload
