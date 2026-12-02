@@ -373,23 +373,49 @@ fn storage_id(seed: &str, extension: &Extension) -> (String, String) {
     (id, origin)
 }
 
-/// Whether nothing is left under `from`: a failed move keeps the storage where it is.
+/// Moves the storage of origin `from` to `to` in every folder, or nowhere: whether the context may
+/// use `to`. Storage under `to` is taken only when no other origin's state is in it and nothing is
+/// left under `from` beside it; a failed move is undone, so the storage stays under the identifier chosen.
 fn move_storage(folders: &[PathBuf], from: &str, to: &str) -> bool {
-    folders.iter().all(|folder| {
+    let taken = |folder: &PathBuf| {
+        let new = folder.join(to);
+        let another = new.join("State.plist").exists() && !holds(&new, from);
+        new.exists() && (folder.join(from).exists() || another)
+    };
+    if folders.iter().any(taken) {
+        return false;
+    }
+    let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
+    for folder in folders {
         let (old, new) = (folder.join(from), folder.join(to));
-        !old.is_dir() || new.exists() || std::fs::rename(old, new).is_ok()
-    })
+        if !old.is_dir() {
+            continue;
+        }
+        if std::fs::rename(&old, &new).is_err() {
+            for (old, new) in moved.iter().rev() {
+                std::fs::rename(new, old).ok();
+            }
+            return false;
+        }
+        moved.push((old, new));
+    }
+    true
 }
 
-/// WebKit's folders for the context whose origin is `origin`, under whichever identifier: its
-/// `State.plist` records the base URL (`LastSeenBaseURL`), also after the app is gone.
-fn storage_folders(folders: &[PathBuf], origin: &str) -> Vec<PathBuf> {
+/// Whether WebKit's folder `dir` is the storage of the context whose origin is `origin`: its
+/// `State.plist` records the base URL (`LastSeenBaseURL`).
+fn holds(dir: &Path, origin: &str) -> bool {
     let base = format!("{SCHEME}://{origin}/");
-    let names = |plist: Vec<u8>| plist.windows(base.len()).any(|w| w == base.as_bytes());
+    std::fs::read(dir.join("State.plist")).is_ok_and(|plist| plist.windows(base.len()).any(|w| w == base.as_bytes()))
+}
+
+/// WebKit's folders for the context whose origin is `origin`, under whichever identifier, also
+/// after the app is gone.
+fn storage_folders(folders: &[PathBuf], origin: &str) -> Vec<PathBuf> {
     folders
         .iter()
         .flat_map(|f| std::fs::read_dir(f).into_iter().flatten().flatten().map(|e| e.path()))
-        .filter(|dir| dir.file_name().is_some_and(|n| n == origin) || std::fs::read(dir.join("State.plist")).is_ok_and(names))
+        .filter(|dir| dir.file_name().is_some_and(|n| n == origin) || holds(dir, origin))
         .collect()
 }
 
@@ -1856,16 +1882,46 @@ mod tests {
 
     #[test]
     fn storage_moves_to_the_safari_id_once() {
+        const NEW: &str = "x.y (TEAM)";
+        let state = |origin: &str| format!("safari-web-extension://{origin}/");
         let dir = tempfile::tempdir().unwrap();
         let folders = [dir.path().join("a"), dir.path().join("b")];
-        std::fs::create_dir_all(folders[0].join("OLD")).unwrap();
-        std::fs::write(folders[0].join("OLD/State.plist"), "kept").unwrap();
-        std::fs::create_dir_all(folders[1].join("OLD")).unwrap();
-        std::fs::create_dir_all(folders[1].join("x.y (TEAM)")).unwrap();
-        assert!(move_storage(&folders, "OLD", "x.y (TEAM)"));
-        assert_eq!(std::fs::read_to_string(folders[0].join("x.y (TEAM)/State.plist")).unwrap(), "kept");
+        let put = |folder: &std::path::Path, name: &str, plist: &str| {
+            std::fs::create_dir_all(folder.join(name)).unwrap();
+            std::fs::write(folder.join(name).join("State.plist"), plist).unwrap();
+        };
+        put(&folders[0], "OLD", &state("OLD"));
+        std::fs::create_dir_all(&folders[1]).unwrap();
+        assert!(move_storage(&folders, "OLD", NEW));
+        assert_eq!(std::fs::read_to_string(folders[0].join(NEW).join("State.plist")).unwrap(), state("OLD"));
         assert!(!folders[0].join("OLD").exists());
-        assert!(folders[1].join("OLD").exists(), "existing storage under the new id is never replaced");
+        assert!(move_storage(&folders, "OLD", NEW), "storage already moved is this origin's");
+        std::fs::create_dir_all(folders[1].join(NEW)).unwrap();
+        assert!(move_storage(&folders, "OLD", NEW), "storage moved before WebKit wrote its state is reused");
+        std::fs::remove_dir_all(folders[1].join(NEW)).unwrap();
+
+        put(&folders[0], "OLD", &state("OLD"));
+        assert!(!move_storage(&folders, "OLD", NEW), "storage on both sides is not merged");
+        assert!(folders[0].join("OLD").exists() && folders[0].join(NEW).exists());
+
+        std::fs::remove_dir_all(folders[0].join("OLD")).unwrap();
+        put(&folders[0], NEW, &state("ANOTHER"));
+        assert!(!move_storage(&folders, "OLD", NEW), "another copy's storage is never taken");
+    }
+
+    #[test]
+    fn a_failed_move_is_undone_everywhere() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let folders = [dir.path().join("a"), dir.path().join("b")];
+        for folder in &folders {
+            std::fs::create_dir_all(folder.join("OLD")).unwrap();
+        }
+        std::fs::set_permissions(&folders[1], std::fs::Permissions::from_mode(0o555)).unwrap();
+        let moved = move_storage(&folders, "OLD", "x.y (TEAM)");
+        std::fs::set_permissions(&folders[1], std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(!moved);
+        assert!(folders.iter().all(|f| f.join("OLD").is_dir() && !f.join("x.y (TEAM)").exists()));
     }
 
     #[test]
