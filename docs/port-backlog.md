@@ -67,9 +67,10 @@ Reference: `crates/app/src/link_peek.rs` (`open_mini_window`, `link_peek_to_tab`
 - [x] Windows
 - [x] Linux
 - [ ] iOS — iPad only (phones: gap in `docs/mobile-plan.md`): opening `http(s)` links handed to the
-  app at all, then a second scene for the mini window
-- [ ] Android — an `ACTION_VIEW` intent filter for `http(s)` so other apps can hand Tarn a link;
-  on tablets a freeform or split-screen activity for the mini window
+  app at all, which iOS allows only a browser holding Apple's default-browser entitlement
+  (`com.apple.developer.web-browser`), then a second scene for the mini window
+- [ ] Android — links from other apps open in a new tab (`Shell::open_app_links`, `MainActivity`);
+  on tablets a freeform or split-screen activity for the mini window, with the Settings choice
 
 ### Open a `.tarnspace` file with Tarn (2026-12-02)
 
@@ -84,10 +85,8 @@ Reference: `packaging/Info.plist` (`de.quavon.tarn.space`), `crates/app/src/shar
   command line passed to `Browser::open_space_file`
 - [ ] Linux — a shared-mime-info type for `.tarnspace` in `linux/packaging`, its MIME type on the
   desktop entry, and a file argument passed to `space_share::ask`
-- [ ] iOS — the UTI declared and claimed in the app's Info.plist, and the opened file read through
-  the scene's URL contexts
-- [ ] Android — an `ACTION_VIEW` intent filter for the file's extension, and the content URI's bytes
-  read and passed to `space_share::ask`
+- [x] iOS
+- [x] Android
 
 ### Warning page, Visit Anyway and the adult and pop-up switches for listed sites (2026-12-01)
 

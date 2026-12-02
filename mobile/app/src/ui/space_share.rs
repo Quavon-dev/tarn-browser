@@ -32,6 +32,17 @@ pub(in crate::ui) fn import(ui: Ui) {
     tarn_nsh_shared::space_share::pick(Spaces(ui));
 }
 
+/// Asks about each `.tarnspace` file Files or another app opens Tarn with, as Import Space… does.
+pub(in crate::ui) fn opened(ui: Ui) {
+    nsh_core::prelude::spawn(async move {
+        loop {
+            for path in nsh_core::prelude::next_open_files().await {
+                tarn_nsh_shared::space_share::ask(Spaces(ui), crate::platform::read_space_file(&path)).await;
+            }
+        }
+    });
+}
+
 /// Hands the space at `ix` to the share sheet as a `.tarnspace` file; private spaces are refused.
 pub(in crate::ui) fn share(ui: Ui, ix: usize) {
     let file = ui.read(|s| {

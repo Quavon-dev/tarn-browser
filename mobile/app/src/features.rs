@@ -389,6 +389,25 @@ impl<D: Platform> Shell<D> {
         true
     }
 
+    /// Links another app handed Tarn, each in a new tab of the space it is routed to, loaded as the
+    /// link of an opaque page so Shield judges every hop of it (S10), or as typed for a loopback
+    /// address `nav_policy::app_link_typed` lets through; a flood is capped.
+    pub fn open_app_links(&mut self, urls: Vec<String>, now: std::time::Instant) {
+        let (urls, dropped) = browser_core::incoming::admit_links(&mut self.incoming, now, urls);
+        let localhost = self.setting_on(browser_core::incoming::LOCALHOST_FROM_APPS);
+        for (url, typed) in urls.iter().filter_map(|u| browser_core::incoming::app_link(u, localhost)) {
+            if let Some(ix) = self.routed_space(&url) {
+                self.switch_space(ix);
+            }
+            let url = self.core.clean_counted_url(self.model.profile(), url);
+            let Some(key) = self.new_tab(None) else { continue };
+            self.load_in(key, url.as_str(), (!typed).then(|| "about:blank".to_owned()));
+        }
+        if dropped > 0 {
+            self.toast(browser_core::incoming::dropped_notice(dropped));
+        }
+    }
+
     pub(crate) fn routed_space(&self, url: &Url) -> Option<usize> {
         let from_private = self.model.current_space().is_none_or(|s| s.private);
         let space_id = browser_core::routing::route(&self.core.disk.space_rules().ok()?, url, from_private)?;

@@ -152,6 +152,8 @@ pub struct Shell<D: Platform> {
     pub undo: Option<(String, u64)>,
     pub(crate) download_notices: Vec<(String, bool)>,
     pub(crate) cleared_downloads: Option<(String, (bool, Id), Vec<Download>)>,
+    /// When links from other apps came, for `browser_core::incoming::admit_links`.
+    pub(crate) incoming: Vec<std::time::Instant>,
     pub sort_undo: Option<(String, (bool, browser_core::cleanup::Undo))>,
     /// Pages, tabs and selections read for the assistant, with the command a selection runs, for
     /// the chat to attach.
@@ -241,6 +243,7 @@ impl<D: Platform> Shell<D> {
             undo: None,
             download_notices: Vec::new(),
             cleared_downloads: None,
+            incoming: Vec::new(),
             sort_undo: None,
             assistant_pages: Vec::new(),
             transfers: Vec::new(),

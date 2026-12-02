@@ -868,6 +868,15 @@ pub fn App() -> impl IntoElement {
             spawn(async {
                 crate::platform::device_state().await;
             });
+            let links = crate::platform::take_links();
+            if !links.is_empty() {
+                untracked(|| {
+                    ui.act_on_screen(|s| {
+                        s.open_app_links(links, Instant::now());
+                        Vec::new()
+                    })
+                });
+            }
             set_interval(engine::lifecycle::PING_EVERY, move || ui.run_quietly(|s| s.ping_page(Instant::now(), true)));
         } else {
             untracked(|| ui.run_quietly(|s| s.ping_page(Instant::now(), false)));
@@ -893,6 +902,7 @@ pub fn App() -> impl IntoElement {
     media::poll(ui);
     extensions::start(ui);
     filters::start(ui);
+    space_share::opened(ui);
     tarn_nsh_shared::motion::watching(view())
         .flex_1()
         .pt_safe_area()

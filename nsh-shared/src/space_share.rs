@@ -19,7 +19,7 @@ pub fn pick<H: Host>(host: H) {
     Owner::detached().run(|| {
         drop(spawn(async move {
             let request = FilePickRequest::new(false, 1);
-            // iOS and Android declare no `.tarnspace` type yet, so their pickers would grey the file out.
+            // Android has no type for `.tarnspace` files, so its picker would grey them out; iOS picks any file alike.
             #[cfg(target_os = "linux")]
             let request = request.filter(nsh_core::file_dialog::FileFilter::new("Tarn Space", [space_share::EXTENSION]));
             let Some(file) = pick_files(request).await.into_iter().next() else { return };

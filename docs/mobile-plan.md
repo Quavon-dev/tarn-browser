@@ -353,8 +353,9 @@ decisions come from `browser_core::tarn_ext`.
 - **Gap: mini window on phones.** iOS gives an app on a phone one full-screen window, with no
   window of its own over other apps. Android allows one only with the Display over other apps
   permission (`SYSTEM_ALERT_WINDOW`), which lets an app draw over every app at any time; Tarn does
-  not ask for that to show a link. On phones a link from another app opens as a tab once the app
-  takes such links (`docs/port-backlog.md`).
+  not ask for that to show a link. On an Android phone a link from another app opens as a tab;
+  iOS hands web links only to a browser with Apple's default-browser entitlement
+  (`docs/port-backlog.md`).
 - **Gap: extension `cookies` on Android.** `CookieManager` reads cookies only by address, as
   `name=value` pairs without domain, path or flags, and has no call that lists the jar, so the
   router cannot tell whose host a cookie belongs to or whether it is secure, and a deletion cannot

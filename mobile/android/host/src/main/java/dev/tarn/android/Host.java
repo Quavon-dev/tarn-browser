@@ -64,7 +64,21 @@ final class Host {
 
     private static final AtomicInteger trim = new AtomicInteger();
 
+    private static final int MAX_LINKS = 16;
+    private static final java.util.ArrayDeque<String> LINKS = new java.util.ArrayDeque<>();
+
     private Host() {}
+
+    /** A web link another app handed Tarn; the shell takes it once it is active ({@code takeLink}). */
+    static synchronized void linkOpened(String url) {
+        if (LINKS.size() == MAX_LINKS) LINKS.removeFirst();
+        LINKS.addLast(url);
+    }
+
+    /** Called by the shell on its own thread: the oldest link waiting, or null. */
+    static synchronized String takeLink() {
+        return LINKS.pollFirst();
+    }
 
     /**
      * Records the system's memory pressure for the shell: 1 is a warning, 2 critical. Leaving the

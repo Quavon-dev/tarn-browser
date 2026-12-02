@@ -43,7 +43,8 @@ All notable changes to Tarn are documented in this file. The format is based on
   links at once still open as tabs. It is on by default because it reveals nothing new: the page
   loads in the same space, profile and Shield level, with the same checks, as the tab it would have
   opened in. On Linux, Open in Tarn loads the page again in the tab, so its back history stays
-  behind. iOS and Android still open such links as tabs.
+  behind. Android can be chosen as the browser for links from other apps now and opens each in a
+  new tab, as a link, so Shield checks every step of it; iOS and Android do not show a mini window.
 - Share Space… saves a space's name, icon, colour, pinned folders and pinned tabs (addresses and
   titles only) as a `.tarnspace` file, and Import Space… adds such a file as a new space of the
   current profile after showing its name and what it holds. Importing a newer file of the same space
@@ -51,7 +52,8 @@ All notable changes to Tarn are documented in this file. The format is based on
   pinned tabs and folders to match its list, for a space shared by passing the file on or through a
   shared cloud folder. Tarn sends the file nowhere; private spaces cannot be shared. In the space
   menu, the command bar and the File menu on desktop, and the space sheet, spaces list and command
-  bar on iOS and Android. On macOS, opening a `.tarnspace` file opens it in Tarn.
+  bar on iOS and Android. On macOS, iOS and Android, opening a `.tarnspace` file (from Files, the
+  file manager or another app) opens it in Tarn, which asks before importing it.
 - Live folders: a sidebar folder's menu offers Make Live Folder…, which takes a feed address or a
   GitHub pull request or issue list. Whenever you open that page in a tab, the folder fills with
   its 25 newest items, each with an unread dot until you open it; Open Source to Refresh opens the

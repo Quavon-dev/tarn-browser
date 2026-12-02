@@ -1460,3 +1460,16 @@ fn a_sync_round_drops_deleted_tabs_and_applies_synced_levels() {
     assert!(shell.views().iter().all(|v| v.key != second));
     assert_eq!(shell.core.level(false, profile, Some(&url::Url::parse("https://example.org/").unwrap())), Some(ShieldLevel::Strict));
 }
+
+#[test]
+fn links_from_other_apps_open_as_links_of_an_opaque_page_and_a_flood_is_capped() {
+    let (_dir, mut shell) = open();
+    let now = std::time::Instant::now();
+    shell.open_app_links(vec!["https://news.test/a".into(), "javascript:alert(1)".into()], now);
+    assert_eq!(shell.tab_count(), 2, "only the web link opens");
+    let load = shell.views().into_iter().filter_map(|v| v.load).find(|l| l.url == "https://news.test/a").expect("a new tab loads it");
+    assert_eq!(load.opener.as_deref(), Some("about:blank"), "judged as a link, so Shield checks every hop (S10)");
+    let flood: Vec<String> = (0..12).map(|i| format!("https://{i}.test/")).collect();
+    shell.open_app_links(flood, now);
+    assert_eq!(shell.tab_count(), 2 + 8, "at most ten links in ten seconds");
+}

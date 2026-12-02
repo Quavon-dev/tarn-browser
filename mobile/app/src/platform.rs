@@ -259,6 +259,22 @@ pub fn stop_speaking() {
     drop(run_on_main_thread(system::stop_speaking));
 }
 
+/// The links other apps handed Tarn since the last call; only Android receives web links.
+pub fn take_links() -> Vec<String> {
+    #[cfg(target_os = "android")]
+    return std::iter::from_fn(system::take_link).take(browser_core::incoming::MAX_INCOMING * 2).collect();
+    #[cfg(not(target_os = "android"))]
+    Vec::new()
+}
+
+/// Reads a `.tarnspace` file the system opened Tarn with (`next_open_files`).
+pub fn read_space_file(path: &std::path::Path) -> Result<browser_core::space_share::Shared, &'static str> {
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    return system::read_opened(path);
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    browser_core::space_share::read_file(path)
+}
+
 pub fn release_free() {
     #[cfg(target_os = "android")]
     system::release_free();
