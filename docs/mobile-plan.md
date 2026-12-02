@@ -199,6 +199,8 @@ its own text and a selector hiding part of itself.
 | event | `mediaState` | `{seq, url, text}` | The component emits only `browser_core::page_ops::media_answer` of the answer (in Rust on Android); the shell keeps only `browser_core::page_ops::MediaState::parse(text)`; empty means none |
 | command | `readKeep` | `{seq}` | What sleeping the tab would lose: runs `engine::page_scripts::PAGE_KEEP` (answers empty under Lockdown). The shell asks a tab with a committed http(s) page as it leaves the screen, since a background tab takes no input |
 | event | `pageKeep` | `{seq, url, text}` | The shell keeps `engine::page_scripts::page_keep(text)` (at most 256 bytes, else dropped) for that `url`: whether the user typed input into the page, and its scroll offset. A tab with typed input is spared by the live-tab limit (at most four beyond it) and the idle timer, never by Sleep Tab |
+| command | `readLiveItems` | `{seq}` | Runs `engine::page_scripts::live_items_script` (page world on Android, answers empty under Lockdown). The shell asks only once a page the user opened at a live folder's source has finished (`browser_core::live_folder::wanted`) |
+| event | `liveItems` | `{seq, url, text}` | The shell hands the answer for the page it still shows to `browser_core::live_folder::apply`, which keeps at most 25 checked items and lets go of the tabs a refresh deleted |
 | command | `scrollTo` | `{x, y}` | Runs `engine::page_scripts::scroll_script`, which retries while the page grows toward the offset until the user scrolls. The shell sends it after the first `finished` of a slept tab's page at the address it slept on; nothing runs under Lockdown |
 | command | `media` | `{action, seconds?}` | `play`, `pause` or `seekBy` on that element, checked with `browser_core::page_ops::media_command` and run as `engine::page_scripts::media_command_script`; no answer. WebKit runs it as the user's gesture; Android runs it in the page world without one, so `play` works only where the page has allowed playback |
 | command | `snapshotRect` | `{seq, fullPage: true}` or `{seq, x, y, width, height}` | Checked with `browser_core::page_ops::snapshot_area` (CSS pixels of the visible page, sides cut to `engine::view_policy::SNAPSHOT_MAX_SIDE` and the height to `SNAPSHOT_MAX_PIXELS` at the component's device scale). iOS and Android draw only the visible page, so a full page is the visible one there (gap below) |
@@ -221,7 +223,7 @@ link; iOS and Android need a native share sheet from their host).
 
 v3 platform differences:
 - Android runs the picker, reader and page-text scripts, and also `insertText`, `readSelection`,
-  the assistant's selection read, `readMedia`, `media`, `ping`, `readKeep` and `scrollTo`, in the page world: Android WebView
+  the assistant's selection read, `readMedia`, `media`, `ping`, `readKeep`, `readLiveItems` and `scrollTo`, in the page world: Android WebView
   offers no isolated world (`evaluateJavascript` always runs in the page's own world) and Tarn keeps no
   bridge. So the page can see a snippet as it is typed, forge any answer (Rust checks every one:
   `selection_answer`, `media_answer`, `snippets::inserted`, `capture::element_area`), and `play` runs

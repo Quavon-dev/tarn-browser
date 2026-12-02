@@ -110,7 +110,8 @@ pub const PREVIEWS_NOTE: (&str, &str) = (
     "While the pointer rests on a tab.",
     "Page shows a snapshot of it with its title, Title the title alone. Snapshots stay on this computer and are dropped when the pointer leaves.",
 );
-pub const UNREAD_NOTE: (&str, &str) = ("A dot when a tab's title changes in the background.", "For example, a new message count.");
+pub const UNREAD_NOTE: (&str, &str) =
+    ("A dot when a tab's title changes in the background, and on a live folder's new items.", "For example, a new message count.");
 pub const HISTORY_TEXT_MORE: &str =
     "So history suggestions match what a page said. Never for the private space or Lockdown pages; cleared with history, and when you turn this off.";
 

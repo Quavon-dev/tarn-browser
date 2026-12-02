@@ -136,6 +136,8 @@ pub(crate) enum Msg {
     IconData(IconKey, String),
     PageText(Id, Id, String, String),
     Json(TabKey, Url, String),
+    /// A live folder source's items: the tab, the address they were read from and the lines.
+    LiveItems(TabKey, String, String),
     Zap(TabKey, Url, String),
     Peek(u64, Event),
     Handover(TabKey, std::rc::Weak<WebView>, Option<engine::handover::Storage>),
@@ -512,6 +514,7 @@ impl Browser {
                     Msg::IconData(icon, data) => b.store_favicon(icon, data, cx),
                     Msg::PageText(profile_id, visit, url, text) => b.store_page_text(profile_id, visit, &url, text),
                     Msg::Json(key, url, text) => b.show_json(key, url, text, cx),
+                    Msg::LiveItems(key, page, text) => b.fill_live_folders(key, &page, &text, cx),
                     Msg::Zap(key, page, selector) => b.zap_picked(key, page, selector, cx),
                     Msg::Article(key, url, probe, text) => b.on_article(key, url, probe, text, window, cx),
                     Msg::Peek(generation, event) => b.on_peek_event(generation, event, window, cx),

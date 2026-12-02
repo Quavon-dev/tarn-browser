@@ -711,6 +711,13 @@ impl WebView {
         self.read_isolated(&crate::page_scripts::media_command_script(command), |_| {});
     }
 
+    pub fn live_items(&self, origin: &Url, done: impl Fn(String, String) + 'static) {
+        match crate::page_scripts::live_items_script(origin) {
+            Some(script) => self.read_isolated(&crate::page_scripts::with_address(&script), crate::page_scripts::split_address(done)),
+            None => done(String::new(), String::new()),
+        }
+    }
+
     /// The text of a JSON document WebKit shows at `origin`, if it is at most `max_bytes` in UTF-8;
     /// empty for any other document or once the tab shows another origin.
     pub fn json_text(&self, origin: &Url, max_bytes: usize, done: impl Fn(String) + 'static) {

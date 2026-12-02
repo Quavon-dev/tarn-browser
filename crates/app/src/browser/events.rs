@@ -81,6 +81,7 @@ impl Browser {
                 self.probe_article(key, &url);
                 self.save_state(key);
                 self.after_load_devtools(key, &url);
+                self.read_live_items(key, &url);
                 self.find_loaded(key, cx);
             }
             Event::Blocked { url, message, category } => {
@@ -946,6 +947,24 @@ impl Browser {
                 events.unbounded_send(Msg::Json(key, page.clone(), text)).ok();
             }
         });
+    }
+
+    /// Reads a live folder's items from the page the user opened at its source (S1, no request).
+    fn read_live_items(&self, key: TabKey, url: &Url) {
+        let Some(view) = self.views.get(&key).filter(|_| browser_core::live_folder::wanted(&self.model, &self.core, key, url)) else { return };
+        let events = self.events.clone();
+        view.live_items(url, move |page, text| {
+            if !page.is_empty() {
+                events.unbounded_send(Msg::LiveItems(key, page, text)).ok();
+            }
+        });
+    }
+
+    pub(super) fn fill_live_folders(&mut self, key: TabKey, page: &str, text: &str, cx: &mut Context<Self>) {
+        if browser_core::live_folder::apply(&mut self.model, &self.core, key, page, text).is_some() {
+            Self::sync_other_windows(cx);
+            cx.notify();
+        }
     }
 
     pub(super) fn show_json(&mut self, key: TabKey, url: Url, text: String, cx: &mut Context<Self>) {

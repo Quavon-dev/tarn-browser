@@ -250,12 +250,19 @@ const MIGRATIONS: &[&str] = &[
      UPDATE tabs SET page_seen = 1;",
     "ALTER TABLE spaces ADD COLUMN theme_id TEXT;",
     "ALTER TABLE spaces ADD COLUMN share_id TEXT NOT NULL DEFAULT '';",
+    "ALTER TABLE folders ADD COLUMN live_source TEXT NOT NULL DEFAULT '';
+     CREATE TABLE live_items (
+         tab_id INTEGER PRIMARY KEY REFERENCES tabs(id) ON DELETE CASCADE,
+         folder_id INTEGER NOT NULL REFERENCES folders(id) ON DELETE CASCADE,
+         unread INTEGER NOT NULL DEFAULT 1
+     );
+     CREATE INDEX live_items_folder ON live_items(folder_id);",
 ];
 /// Tables that belong to no profile: never exported, reset or synced with one.
 #[cfg(test)]
 const PROFILE_NEUTRAL: [&str; 4] = ["settings", "themes", "windows", "sqlite_sequence"];
 /// Every table holding profile data, with the filter that selects one profile's rows.
-const PROFILE_TABLES: [(&str, &str); 32] = [
+const PROFILE_TABLES: [(&str, &str); 33] = [
     ("profiles", "id = ?1"),
     ("spaces", "profile_id = ?1"),
     ("folders", "space_id IN (SELECT id FROM spaces WHERE profile_id = ?1)"),
@@ -288,6 +295,7 @@ const PROFILE_TABLES: [(&str, &str); 32] = [
     ("notes", "profile_id = ?1"),
     ("chats", "profile_id = ?1"),
     ("cert_exceptions", "profile_id = ?1"),
+    ("live_items", "folder_id IN (SELECT id FROM folders WHERE space_id IN (SELECT id FROM spaces WHERE profile_id = ?1))"),
 ];
 /// Sites kept per profile for the privacy report's list.
 const MAX_SHIELD_SITES: i64 = 200;
@@ -708,15 +716,16 @@ impl Store {
             params![space_id, parent_id, name],
         )?;
         Ok(self.conn.query_row(
-            "SELECT id, space_id, parent_id, name, position, icon FROM folders WHERE id = ?1",
+            "SELECT id, space_id, parent_id, name, position, icon, live_source FROM folders WHERE id = ?1",
             [self.conn.last_insert_rowid()],
             folder_row,
         )?)
     }
 
     pub fn folders(&self, space_id: Id) -> Result<Vec<Folder>> {
-        let mut stmt =
-            self.conn.prepare("SELECT id, space_id, parent_id, name, position, icon FROM folders WHERE space_id = ?1 ORDER BY parent_id, position")?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, space_id, parent_id, name, position, icon, live_source FROM folders WHERE space_id = ?1 ORDER BY parent_id, position")?;
         let rows = stmt.query_map([space_id], folder_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
@@ -978,6 +987,103 @@ impl Store {
     /// Stores `icon` as given; `browser_core::icon::set_folder` checks it first.
     pub fn set_folder_icon(&self, id: Id, icon: &str) -> Result<()> {
         self.conn.execute("UPDATE folders SET icon = ?2 WHERE id = ?1", params![id, icon])?;
+        Ok(())
+    }
+
+    /// Makes a folder live from `source`, already checked by `browser_core::live_folder`, or with
+    /// an empty `source` stops it: its items stay as plain pinned tabs.
+    pub fn set_live_source(&self, id: Id, source: &str) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute("UPDATE folders SET live_source = ?2 WHERE id = ?1", params![id, source])?;
+        tx.execute("DELETE FROM live_items WHERE folder_id = ?1", [id])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Every live folder of the profile that owns tab `tab`, with its source.
+    pub fn live_sources(&self, tab: Id) -> Result<Vec<(Id, String)>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT f.id, f.live_source FROM folders f JOIN spaces s ON s.id = f.space_id
+             WHERE f.live_source != '' AND s.profile_id = (SELECT s2.profile_id FROM tabs t JOIN spaces s2 ON s2.id = t.space_id WHERE t.id = ?1)",
+        )?;
+        let rows = stmt.query_map([tab], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Replaces a live folder's items with `items` (address, title), newest first: an item still
+    /// listed keeps its tab and read state, the others are deleted, new ones come unread. An item
+    /// the user moved out of the folder stays where it is and is no longer live, and an address a
+    /// pinned tab of the space already holds, other than a live item, is not added again.
+    /// Returns the ids of the tabs it deleted.
+    pub fn replace_live_items(&self, folder: Id, items: &[(String, String)]) -> Result<Vec<Id>> {
+        let tx = self.conn.unchecked_transaction()?;
+        let space_id: Id = tx
+            .query_row("SELECT space_id FROM folders WHERE id = ?1 AND live_source != ''", [folder], |r| r.get(0))
+            .optional()?
+            .ok_or(Error::Invalid("live folder"))?;
+        tx.execute("DELETE FROM live_items WHERE folder_id = ?1 AND tab_id NOT IN (SELECT id FROM tabs WHERE folder_id = ?1)", [folder])?;
+        let kept: Vec<(Id, String)> = {
+            let mut stmt = tx.prepare("SELECT t.id, COALESCE(t.pinned_url, t.url) FROM live_items l JOIN tabs t ON t.id = l.tab_id WHERE l.folder_id = ?1")?;
+            let rows = stmt.query_map([folder], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        let mut deleted = Vec::new();
+        for (id, url) in &kept {
+            if !items.iter().any(|(u, _)| u == url) {
+                tx.execute("DELETE FROM tabs WHERE id = ?1", [id])?;
+                deleted.push(*id);
+            }
+        }
+        let mut order = Vec::with_capacity(items.len());
+        for (url, title) in items {
+            let elsewhere: bool = tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM tabs WHERE space_id = ?1 AND kind != 'ephemeral' AND COALESCE(pinned_url, url) = ?2
+                                AND NOT EXISTS (SELECT 1 FROM live_items l WHERE l.tab_id = tabs.id AND l.folder_id IS tabs.folder_id))",
+                params![space_id, url],
+                |r| r.get(0),
+            )?;
+            match kept.iter().find(|(_, u)| u == url) {
+                None if elsewhere => {}
+                Some((id, _)) => {
+                    tx.execute("UPDATE tabs SET title = ?2 WHERE id = ?1", params![id, title])?;
+                    order.push(*id);
+                }
+                None => {
+                    tx.execute(
+                        "INSERT INTO tabs (space_id, folder_id, kind, url, title, position, pinned_url) VALUES (?1, ?2, 'pinned', ?3, ?4, 0, ?3)",
+                        params![space_id, folder, url, title],
+                    )?;
+                    let id = tx.last_insert_rowid();
+                    tx.execute("INSERT INTO live_items (tab_id, folder_id) VALUES (?1, ?2)", params![id, folder])?;
+                    order.push(id);
+                }
+            }
+        }
+        let others: Vec<Id> = {
+            let mut stmt = tx.prepare(
+                "SELECT id FROM tabs WHERE folder_id = ?1 AND kind = 'pinned' AND id NOT IN (SELECT tab_id FROM live_items WHERE folder_id = ?1) ORDER BY position",
+            )?;
+            let rows = stmt.query_map([folder], |r| r.get(0))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        for (pos, id) in (0i64..).zip(order.iter().chain(&others)) {
+            tx.execute("UPDATE tabs SET position = ?2 WHERE id = ?1", params![id, pos])?;
+        }
+        tx.commit()?;
+        Ok(deleted)
+    }
+
+    /// The live items of a space the user has not opened yet.
+    pub fn unread_live_items(&self, space_id: Id) -> Result<HashSet<Id>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT l.tab_id FROM live_items l JOIN tabs t ON t.id = l.tab_id AND t.folder_id = l.folder_id WHERE t.space_id = ?1 AND l.unread = 1",
+        )?;
+        let rows = stmt.query_map([space_id], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn mark_live_read(&self, tab: Id) -> Result<()> {
+        self.conn.execute("UPDATE live_items SET unread = 0 WHERE tab_id = ?1", [tab])?;
         Ok(())
     }
 
@@ -2312,7 +2418,7 @@ fn space_row(r: &Row) -> rusqlite::Result<Space> {
 }
 
 fn folder_row(r: &Row) -> rusqlite::Result<Folder> {
-    Ok(Folder { id: r.get(0)?, space_id: r.get(1)?, parent_id: r.get(2)?, name: r.get(3)?, position: r.get(4)?, icon: r.get(5)? })
+    Ok(Folder { id: r.get(0)?, space_id: r.get(1)?, parent_id: r.get(2)?, name: r.get(3)?, position: r.get(4)?, icon: r.get(5)?, live_source: r.get(6)? })
 }
 
 fn group_row(r: &Row) -> rusqlite::Result<Group> {

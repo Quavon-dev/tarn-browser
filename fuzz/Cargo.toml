@@ -142,3 +142,10 @@ path = "fuzz_targets/space_share.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "live_folder"
+path = "fuzz_targets/live_folder.rs"
+test = false
+doc = false
+bench = false

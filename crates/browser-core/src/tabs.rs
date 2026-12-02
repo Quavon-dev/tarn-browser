@@ -97,6 +97,8 @@ pub struct Model {
     openers: HashMap<TabKey, TabKey>,
     /// Tabs whose page retitled itself in the background since they were last shown, in memory only.
     unread: HashSet<TabKey>,
+    /// The current space's live folder items the user has not opened yet (`live_folder`).
+    live_unread: HashSet<Id>,
     pull_request_group: bool,
     /// Loose tabs come before the groups, as the sidebar with the toolbar in it shows them.
     pub loose_first: bool,
@@ -152,6 +154,7 @@ impl Model {
             confined: None,
             openers: HashMap::new(),
             unread: HashSet::new(),
+            live_unread: HashSet::new(),
             pull_request_group: false,
             loose_first: false,
             left_on_disk: None,
@@ -174,7 +177,12 @@ impl Model {
 
     /// Whether `key` changed since it was last shown.
     pub fn unread(&self, key: TabKey) -> bool {
-        self.active != Some(key) && self.unread.contains(&key)
+        self.active != Some(key) && (self.unread.contains(&key) || !key.private && self.live_unread.contains(&key.id))
+    }
+
+    /// Forgets that the live item `key` is unread; true when it was.
+    pub(crate) fn take_live_unread(&mut self, key: TabKey) -> bool {
+        !key.private && self.live_unread.remove(&key.id)
     }
 
     pub fn burner_shown(&self) -> bool {
@@ -318,6 +326,10 @@ impl Model {
     /// Replaces the current space's lists and returns the old tabs.
     pub fn reload_space<D: WebsiteData>(&mut self, core: &Core<D>) -> Vec<Tab> {
         let (tabs, folders, groups) = self.space_lists(core, self.space_ix);
+        self.live_unread = match self.spaces.get(self.space_ix) {
+            Some(s) if !s.private => core.store(false).unread_live_items(s.space.id).unwrap_or_default(),
+            _ => HashSet::new(),
+        };
         self.pull_request_group = crate::prefs::PULL_REQUEST_GROUP.on(&core.disk);
         self.folders = folders;
         self.groups = groups;
@@ -597,6 +609,7 @@ impl Model {
     }
 
     pub fn touch<D: WebsiteData>(&mut self, core: &Core<D>, key: TabKey, now: i64) {
+        crate::live_folder::opened(self, core, key);
         core.store(key.private).touch_tab(key.id, now).ok();
         if let Some(t) = self.tabs.iter_mut().find(|t| t.id == key.id) {
             t.last_active = now;

@@ -2266,3 +2266,41 @@ fn onboarding_applies_choices_and_finishes() {
     assert!(flow.next(&target(&b, space)).finished);
     assert!(!setup::needed(&b.core.disk));
 }
+
+#[test]
+fn a_live_folder_fills_from_its_source_page_and_marks_items_read() {
+    let (_dir, mut b) = browser();
+    let key = b.model.active.unwrap();
+    b.new_folder(None);
+    let folder = b.model.folders[0].id;
+    b.make_live_folder(folder, "javascript:alert(1)");
+    assert!(browser_core::live_folder::source_of(&b.model, folder).is_none(), "only a web address");
+    b.make_live_folder(folder, "https://news.test/feed.xml");
+    visit(&mut b, key, "https://news.test/other");
+    assert!(asked(&b, "readLiveItems").is_empty(), "only the source page is read");
+    visit(&mut b, key, "https://news.test/feed.xml");
+    let seq = asked(&b, "readLiveItems").last().and_then(|a| a["seq"].as_u64()).expect("the source page is read");
+    let text = "feed\nhttps://news.test/1\tFirst\njavascript:alert(1)\tBad\nhttps://news.test/2\tSecond";
+    b.on_event(key, "liveItems", &json!({ "seq": seq, "url": "https://news.test/feed.xml", "text": text }));
+    let items: Vec<_> = b.model.tabs.iter().filter(|t| t.folder_id == Some(folder)).map(|t| (t.url.clone(), b.model.key(t))).collect();
+    assert_eq!(items.iter().map(|(u, _)| u.as_str()).collect::<Vec<_>>(), ["https://news.test/1", "https://news.test/2"]);
+    assert!(b.model.unread(items[0].1), "new items come unread");
+    b.activate(items[0].1);
+    b.model.active = Some(key);
+    assert!(!b.model.unread(items[0].1) && b.model.unread(items[1].1), "an opened item is read");
+    b.activate(items[1].1);
+    visit(&mut b, key, "https://news.test/feed.xml");
+    let seq = asked(&b, "readLiveItems").last().and_then(|a| a["seq"].as_u64()).unwrap();
+    b.on_event(key, "liveItems", &json!({ "seq": seq, "url": "https://news.test/feed.xml", "text": "feed\nhttps://news.test/1\tFirst" }));
+    assert!(b.model.tab(items[1].1).is_none() && b.model.active.is_some_and(|a| a != items[1].1), "a dropped item that was shown is let go");
+    let again = "feed\nhttps://news.test/1\tFirst\nhttps://news.test/2\tSecond";
+    visit(&mut b, key, "https://news.test/feed.xml");
+    let seq = asked(&b, "readLiveItems").last().and_then(|a| a["seq"].as_u64()).unwrap();
+    b.on_event(key, "liveItems", &json!({ "seq": seq, "url": "https://news.test/feed.xml", "text": again }));
+    let second = b.model.tabs.iter().find(|t| t.url == "https://news.test/2").map(|t| b.model.key(t)).unwrap();
+    b.stop_live_folder(folder);
+    assert!(!b.model.unread(second) && b.model.tab(second).is_some(), "stopping keeps the items as tabs");
+    b.outbox.clear();
+    visit(&mut b, key, "https://news.test/feed.xml");
+    assert!(asked(&b, "readLiveItems").is_empty());
+}

@@ -6,6 +6,7 @@ use store::{Counter, Id, SavedWindow, Tab, WebEngine};
 use url::Url;
 
 use browser_core::closed::{Closed, ClosedGroup, ClosedTab};
+use browser_core::live_folder;
 use browser_core::tab_menu;
 use browser_core::undo::Step;
 
@@ -34,6 +35,9 @@ pub enum Cmd {
     AutoHideSidebar,
     CloseAll,
     DeleteFolder(Id),
+    MakeLive(Id),
+    OpenLiveSource(Id),
+    StopLive(Id),
     NewSpace,
     DeleteSpace(usize),
     HideSpace(usize, bool),
@@ -154,13 +158,18 @@ impl Browser {
     }
 
     pub fn folder_menu(&mut self, id: Id, window: &mut Window, cx: &mut Context<Self>) {
-        let items = vec![
+        let mut items = vec![
             Item::action("Rename", Cmd::Rename(RenameTarget::Folder(id))),
             Item::action("Change Icon…", Cmd::ChangeIcon(RenameTarget::Folder(id))),
             Item::action("New Subfolder", Cmd::NewFolder(Some(id))),
             Item::Separator,
-            Item::action("Delete Folder…", Cmd::DeleteFolder(id)),
         ];
+        if live_folder::source_of(&self.model, id).is_some() {
+            items.extend([Item::action(live_folder::OPEN_SOURCE, Cmd::OpenLiveSource(id)), Item::action(live_folder::STOP, Cmd::StopLive(id))]);
+        } else if live_folder::offered(&self.model) {
+            items.push(Item::action(live_folder::MAKE_LIVE, Cmd::MakeLive(id)));
+        }
+        items.extend([Item::Separator, Item::action("Delete Folder…", Cmd::DeleteFolder(id))]);
         self.show_menu(items, window, cx);
     }
 
@@ -445,6 +454,17 @@ impl Browser {
             Cmd::AutoHideSidebar => self.set_pref(Pref::AutoHideSidebar, !self.pref(Pref::AutoHideSidebar), cx),
             Cmd::CloseAll => self.close_all_tabs(window, cx),
             Cmd::DeleteFolder(id) => self.confirm_delete_folder(id, window, cx),
+            Cmd::MakeLive(id) => self.begin_rename(RenameTarget::LiveSource(id), window, cx),
+            Cmd::OpenLiveSource(id) => {
+                if let Some(source) = live_folder::source_of(&self.model, id) {
+                    self.open_link_tab(source.url(), true, window, cx);
+                }
+            }
+            Cmd::StopLive(id) => {
+                if live_folder::stop(&mut self.model, &self.core, id) {
+                    Self::sync_other_windows(cx);
+                }
+            }
             Cmd::NewSpace => self.new_space(window, cx),
             Cmd::DeleteSpace(ix) => self.confirm_delete_space(ix, window, cx),
             Cmd::HideSpace(ix, hidden) => self.hide_space(ix, hidden, window, cx),

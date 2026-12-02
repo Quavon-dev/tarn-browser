@@ -202,6 +202,10 @@ impl WebView {
         self.view.article(origin, probe, done);
     }
 
+    pub fn live_items(&self, origin: &Url, done: impl Fn(String, String) + 'static) {
+        self.view.live_items(origin, done);
+    }
+
     pub fn json_text(&self, origin: &Url, max_bytes: usize, done: impl Fn(String) + 'static) {
         self.view.json_text(origin, max_bytes, done);
     }

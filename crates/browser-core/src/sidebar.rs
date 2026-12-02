@@ -587,7 +587,8 @@ mod tests {
     #[test]
     fn a_closed_folder_sums_up_its_subfolders_too() {
         use super::folder_summary;
-        let folder = |id, parent_id| store::Folder { id, space_id: 1, parent_id, name: String::new(), position: 0, icon: String::new() };
+        let folder =
+            |id, parent_id| store::Folder { id, space_id: 1, parent_id, name: String::new(), position: 0, icon: String::new(), live_source: String::new() };
         let tab = |id, folder_id: Option<store::Id>| store::Tab {
             id,
             space_id: 1,
