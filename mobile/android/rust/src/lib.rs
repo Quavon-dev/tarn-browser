@@ -276,6 +276,14 @@ pub extern "system" fn Java_dev_tarn_android_Native_maxMenuCommands(_: JNIEnv, _
     jint::try_from(engine::view_policy::MAX_MENU_COMMANDS).unwrap_or(jint::MAX)
 }
 
+/// `tarn_ext::menu_rows` of a tab's `extensionMenu` and a menu's context, both JSON.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_extensionMenu(mut env: JNIEnv, _: JClass, menu: JString, ctx: JString) -> jstring {
+    let menu = string(&mut env, &menu).and_then(|m| serde_json::from_str(&m).ok()).unwrap_or_default();
+    let ctx = string(&mut env, &ctx).and_then(|c| serde_json::from_str(&c).ok()).unwrap_or_default();
+    java_string(&mut env, Some(tarn_ext::menu_rows(&menu, &ctx).to_string()))
+}
+
 /// `browser_core::page_ops::selection_answer` of a page-world answer, which the page may have forged.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_tarn_android_Native_selectionAnswer(mut env: JNIEnv, _: JClass, answer: JString) -> jstring {

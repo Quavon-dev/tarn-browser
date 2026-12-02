@@ -309,6 +309,25 @@ impl Browser {
                 }
                 return;
             }
+            Event::ExtensionMenu { install_id, id, ctx } => {
+                if let Some(profile) = self.profile_of(key).filter(|_| !key.private) {
+                    let menu =
+                        move |ctx| crate::tarn_ext::Msg::Menu { profile, install: install_id.clone(), id: id.clone(), ctx: Box::new(ctx), tab: key.id as u64 };
+                    let ctx = *ctx;
+                    match self.views.get(&key).filter(|_| ctx.selection.is_some()) {
+                        Some(view) => {
+                            let core = self.core.clone();
+                            view.selected_text(move |read, text| {
+                                if Url::parse(&read).ok().map(|u| u.origin()) == ctx.page.as_ref().map(Url::origin) {
+                                    core.tarn.borrow().send(menu(ctx.clone().with_selection(Some(&text))));
+                                }
+                            });
+                        }
+                        None => self.core.tarn.borrow().send(menu(ctx)),
+                    }
+                }
+                return;
+            }
             Event::ExtensionScriptDone { world, request, result } => {
                 if let Some(profile) = self.profile_of(key).filter(|_| !key.private) {
                     self.core.tarn.borrow().send(crate::tarn_ext::Msg::ScriptDone { profile, world, request, result });

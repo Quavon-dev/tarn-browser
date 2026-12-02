@@ -163,4 +163,12 @@ pub enum Event {
         request: u64,
         result: Option<String>,
     },
+    /// The user chose entry `id` of install `install_id` that `ExtensionView::set_extension_menu`
+    /// listed for the menu opened at `ctx` (`MenuContext::unread`: the shell reads a selection with
+    /// `selected_text`).
+    ExtensionMenu {
+        install_id: String,
+        id: String,
+        ctx: Box<crate::tarn_ext::MenuContext>,
+    },
 }

@@ -32,6 +32,17 @@ impl Browser {
         extensions::message(profile, key.id as u64, world, json);
     }
 
+    /// The tab's `extensionMenu` prop: what its persistent profile's extensions add to its page's menu.
+    pub fn extension_menu(&self, key: TabKey) -> Value {
+        let page = self.pages.get(&key).and_then(|p| url::Url::parse(&p.url).ok());
+        self.ext_profile(key).zip(page).map_or(Value::Null, |(profile, page)| extensions::page_menu(profile, &page))
+    }
+
+    pub(super) fn on_extension_menu(&mut self, key: TabKey, data: &Value) {
+        let (Some(profile), Some(install), Some(id)) = (self.ext_profile(key), data["install"].as_str(), data["id"].as_str()) else { return };
+        extensions::menu_clicked(profile, install, id, &engine::tarn_ext::MenuContext::from_json(&data["ctx"]), key.id as u64);
+    }
+
     pub(super) fn ext_navigated(&self, key: TabKey) {
         if let Some(profile) = self.ext_profile(key) {
             let held = self.core.store(false).tab(key.id).ok();

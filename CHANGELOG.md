@@ -8,6 +8,12 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- Menu entries of extensions on Tarn's runtime (`contextMenus`) show in a page's context menu on
+  every client: below Tarn's own entries, in a submenu named after the extension, only on sites the
+  extension may use and never in a private space, a burner tab or at Lockdown. Choosing one tells
+  the extension the page, the link, image or media under the pointer and the selected text, which
+  is read only then and never from a password or card field. On iOS and Android the entries are in
+  the long-press menu and the selection menu.
 - Extensions on Tarn's runtime can ask for `webNavigation`, `notifications`, `sidePanel`,
   `cookies`, `downloads` and `identity` (`launchWebAuthFlow` only), each with its switch in
   Settings › Extensions and listed with its starting state in the install prompt. Notifications

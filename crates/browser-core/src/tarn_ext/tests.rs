@@ -1706,6 +1706,45 @@ fn context_menu_items_show_only_on_granted_pages_and_clicks_reach_the_background
 }
 
 #[test]
+fn a_tab_keeps_a_page_menu_that_lists_what_the_router_lists_on_its_own_origin_only() {
+    use super::router::{MenuContext, PageMenu};
+    let mut w = world(json!({"permissions": ["declarativeNetRequest", "contextMenus"]}));
+    let now = Instant::now();
+    w.ready(now);
+    let title = "Pa\u{202E}ge\u{200B}\u{00AD}\u{FE0F} %s";
+    w.call("contextMenus.create", json!([{"id": "p", "title": title, "contexts": ["all"], "targetUrlPatterns": ["https://*.shop.test/*"]}]), now);
+    w.call("contextMenus.create", json!([{"id": 2, "parentId": "p", "title": "Mode", "type": "radio", "checked": true, "contexts": ["all"]}]), now);
+    let tabs = w.tabs.clone();
+    let env = Env { locked: &|_| false, tabs: &tabs, access: &granted, store: None, now };
+    let page = url("https://www.shop.test/cart");
+    let kept = PageMenu::from_json(&w.router.page_menu(&page, &env).to_json());
+    assert_eq!(kept, w.router.page_menu(&page, &env), "the prop carries the list unchanged");
+    let at = MenuContext {
+        page: Some(url("https://www.shop.test/other")),
+        link: Some(url("https://a.shop.test/x")),
+        selection: Some("tea".into()),
+        ..MenuContext::default()
+    };
+    let groups = kept.entries(&at);
+    assert_eq!(groups, w.router.menu(&at, &env));
+    assert_eq!(
+        groups[0].2.iter().map(|e| (e.title.as_str(), e.depth, e.checked)).collect::<Vec<_>>(),
+        [("Page tea", 0, false), ("Mode", 1, true)],
+        "no bidi, invisible or control characters"
+    );
+    assert!(kept.entries(&MenuContext { link: Some(url("https://bank.test/")), ..at.clone() }).is_empty(), "targetUrlPatterns");
+    assert!(kept.entries(&MenuContext { page: Some(url("https://bank.test/")), ..at.clone() }).is_empty(), "another origin than it was made for");
+    assert!(w.router.page_menu(&url("https://bank.test/"), &env).to_json().is_null(), "an ungranted page keeps nothing");
+    assert!(w.router.page_menu(&page, &Env { locked: &|_| true, ..env }).to_json().is_null(), "nor a page at Lockdown");
+    let forged = json!({"page": "https://www.shop.test/", "installs": [{"id": ID, "title": "T", "items": [{"id": "x", "title": "X", "documentUrlPatterns": ["file:///*"]}, {"id": "y", "title": "Y", "contexts": ["link"]}, {"id": "y", "parentId": "y", "title": "Again", "contexts": ["link"]}]}]});
+    assert_eq!(
+        PageMenu::from_json(&forged).entries(&at)[0].2.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(),
+        ["y"],
+        "each item is checked again, a repeated id dropped"
+    );
+}
+
+#[test]
 fn commands_list_their_keys_and_reach_the_background() {
     let mut w = world(json!({"commands": {"toggle": {"suggested_key": {"default": "Alt+Shift+D"}, "description": "Toggle"}, "_execute_action": {}}}));
     let now = Instant::now();

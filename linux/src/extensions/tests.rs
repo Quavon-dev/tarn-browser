@@ -322,6 +322,31 @@ fn a_tab_event_reaches_the_background() {
 }
 
 #[test]
+fn a_menu_item_redraws_the_tabs_menus_and_a_choice_reaches_the_background() {
+    use browser_core::tarn_ext::router::PageMenu;
+    use engine::tarn_ext::MenuContext;
+    let f = fixture_with("file", |dir| {
+        let path = dir.join("manifest.json");
+        let manifest = std::fs::read_to_string(&path).unwrap().replace("\"declarativeNetRequest\"]", "\"declarativeNetRequest\", \"contextMenus\"]");
+        std::fs::write(path, manifest).unwrap();
+    });
+    answer(f.profile, INSTALL, "127.0.0.1", true, true, f.tab);
+    assert!(with(|rt| rt.rt.page_opened(f.profile, INSTALL, PageKind::Background, Page(91), Instant::now())).is_none());
+    on_event(Event::PageMessage { page: 91, json: r#"{"id":null,"call":"ready","args":[]}"#.into() });
+    sent();
+    let create = json!({"id": 1, "call": "contextMenus.create", "args": [{"id": "look", "title": "Look up", "contexts": ["link"]}]});
+    on_event(Event::PageMessage { page: 91, json: create.to_string() });
+    assert!(sent().contains(&Note::Changed), "the tabs' menus are drawn again");
+    let page = Url::parse("http://127.0.0.1/page").unwrap();
+    let ctx = MenuContext { page: Some(page.clone()), link: Url::parse("http://127.0.0.1/next").ok(), ..MenuContext::default() };
+    assert_eq!(PageMenu::from_json(&page_menu(f.profile, &page)).entries(&ctx)[0].2[0].title, "Look up");
+    assert!(page_menu(f.profile, &Url::parse("http://localhost/").unwrap()).is_null(), "no menu where the extension holds no grant");
+    let tab = with(|rt| rt.tabs(f.profile).into_iter().find(|t| t.id == f.tab)).unwrap();
+    let events = background_events(with(|rt| rt.call(f.profile, |rt, call| rt.menu_clicked(f.profile, INSTALL, "look", &ctx, &tab, call))));
+    assert_eq!((events[0]["event"].as_str(), events[0]["args"][0]["linkUrl"].as_str()), (Some("contextMenus.onClicked"), Some("http://127.0.0.1/next")));
+}
+
+#[test]
 fn the_options_page_has_a_spec_and_closes_like_the_popup() {
     let f = fixture("official:fixture");
     assert!(has_options(f.profile, INSTALL));

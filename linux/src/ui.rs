@@ -642,6 +642,7 @@ fn web_views(ui: Ui) -> View {
                     .prop("sortDownloads", move || JsonValue::from(item.with(|v| v.sort_downloads)))
                     .prop("muted", move || JsonValue::from(item.with(|v| v.muted)))
                     .prop("assistantMenu", move || item.with(|v| v.assistant.clone()))
+                    .prop("extensionMenu", move || item.with(|v| v.extension_menu.clone()))
                     .prop("agentSites", move || item.with(|v| v.agent_sites.clone()))
                     .prop("inspectable", move || JsonValue::from(item.with(|v| v.inspectable)))
                     .prop("load", move || {

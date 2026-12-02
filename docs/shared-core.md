@@ -208,6 +208,18 @@ adds:
   with the event `ExtensionScriptDone { world, request, result }`: the last script's string
   completion value (empty for another value), `None` when it threw or nothing ran (no page, a
   Lockdown view, a view without the install's world). The shell hands it to `Runtime::script_done`.
+- `set_extension_menu(ExtensionMenu)`: asked synchronously as a page's context menu opens, with the
+  `MenuContext` (page, subframe, link, image or media, editable, and over a selection its text, or
+  empty text where the engine cannot read it then); the engine shows each `MenuGroup` after its
+  own entries, a submenu named after the install with each entry below its parent. A choice is the
+  event `ExtensionMenu { install_id, id, ctx }` with `MenuContext::unread`: the shell reads the
+  top document's selection with `selected_text` while the page shows the menu's origin and calls
+  `Runtime::menu_clicked`, which lists the entries again before it believes the choice. NSH shells,
+  which run on their own thread, keep a tab's `Runtime::page_menu` as the prop `extensionMenu`
+  (`PageMenu::to_json`, read back by `from_json`, which checks every item again) and list
+  `PageMenu::entries`, only for the origin it was made for; a choice is the event `extensionMenu`
+  `{install, id, ctx}` (`MenuContext::to_json`), with `url` where the selection was read. What
+  each NSH engine cannot report is a gap in its plan doc.
 - Event `ExtensionMessage { world, frame, origin, json }`: the world called `__tarnExtPost(json)`.
   The engine defines `__tarnExtPost` only in that world (or in an extension page's main world) and
   fills `world`, `frame` and, for a subframe, `origin` (the frame document's web origin) from where

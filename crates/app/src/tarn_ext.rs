@@ -15,7 +15,7 @@ use browser_core::tarn_ext::load_hold::{self, LoadHolds};
 use browser_core::tarn_ext::router::{From, Sender, TabInfo, Target};
 use browser_core::tarn_ext::runtime::{self, Action, Call, CookieOp, Effect, Policy, Reason, Runtime};
 use browser_core::tarn_ext::{self as core_ext, LoadError, Package};
-use engine::tarn_ext::{ExtensionView, FrameId, FrameNav, Gate, PageKind, PageSpec, ScriptRun, World};
+use engine::tarn_ext::{ExtensionMenu, ExtensionView, FrameId, FrameNav, Gate, MenuContext, PageKind, PageSpec, ScriptRun, World};
 use engine::{Event, ExtensionPage, Host, Prompt};
 use futures::channel::mpsc::UnboundedSender;
 use gpui::{
@@ -57,6 +57,7 @@ pub(crate) enum Msg {
     Clicked { profile: Id, install: String, tab: Option<u64>, host: Host, x: f64, y: f64 },
     Options { profile: Id, install: String },
     Command { profile: Id, install: String, name: String, tab: Option<u64> },
+    Menu { profile: Id, install: String, id: String, ctx: Box<MenuContext>, tab: u64 },
     TabsChanged(Id),
     TabClosed(u64),
     Held(Id, u64),
@@ -147,12 +148,26 @@ fn gate(core: &Rc<AppCore>, profile: Id, tab: u64, view_level: ShieldLevel) -> G
     })
 }
 
-/// Gives a tab's new view the gate and the profile's extensions; never in a private space.
+/// What the profile's installs add to a page's context menu, asked as it opens; nothing in a view
+/// at Lockdown.
+fn menu(core: &Rc<AppCore>, profile: Id, view_level: ShieldLevel) -> ExtensionMenu {
+    let weak = Rc::downgrade(core);
+    Rc::new(move |ctx: &MenuContext| {
+        let Some(core) = weak.upgrade().filter(|_| view_level != ShieldLevel::Lockdown) else { return Vec::new() };
+        let policy = policy(&core, profile);
+        let Ok(tarn) = core.tarn.try_borrow() else { return Vec::new() };
+        tarn.rt.menu(profile, ctx, &Call { tabs: &[], store: None, policy: &policy, now: Instant::now() })
+    })
+}
+
+/// Gives a tab's new view the gate, the context menu and the profile's extensions; never in a
+/// private space.
 pub(crate) fn attach(core: &Rc<AppCore>, key: TabKey, profile: Id, view: &dyn ExtensionView, view_level: ShieldLevel) {
     if key.private {
         return;
     }
     view.set_extension_gate(gate(core, profile, key.id as u64, view_level));
+    view.set_extension_menu(menu(core, profile, view_level));
     let scripts = core.tarn.borrow().rt.scripts(profile);
     for scripts in scripts {
         view.add_extension_scripts(scripts);
@@ -517,6 +532,14 @@ pub(crate) fn on_msg(msg: Msg, cx: &mut App) {
             let policy = policy(&core, profile);
             let call = Call { tabs: &tabs, store: Some(&core.disk), policy: &policy, now: Instant::now() };
             let effects = core.tarn.borrow_mut().rt.command(profile, &install, &name, info.as_ref(), &call);
+            run(&core, effects, cx);
+        }
+        Msg::Menu { profile, install, id, ctx, tab } => {
+            let tabs = tab_infos(&core, profile, cx);
+            let Some(info) = tabs.iter().find(|i| i.id == tab).cloned() else { return };
+            let policy = policy(&core, profile);
+            let call = Call { tabs: &tabs, store: Some(&core.disk), policy: &policy, now: Instant::now() };
+            let effects = core.tarn.borrow_mut().rt.menu_clicked(profile, &install, &id, &ctx, &info, &call);
             run(&core, effects, cx);
         }
         Msg::TabsChanged(profile) => sync_tabs(&core, profile, cx),

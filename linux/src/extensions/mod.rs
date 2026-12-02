@@ -218,11 +218,18 @@ impl State {
         tabs
     }
 
+    /// Runs `f` with the profile's tabs and policy; a change to the installs' menu items redraws
+    /// the tabs' `extensionMenu`.
     fn call(&mut self, profile: Id, f: impl FnOnce(&mut Runtime, &Call) -> Effects) -> Effects {
         let Some(core) = self.core() else { return Vec::new() };
         let tabs = self.tabs(profile);
         let policy = policy(&core, profile);
-        f(&mut self.rt, &Call { tabs: &tabs, store: Some(&core.disk), policy: &policy, now: Instant::now() })
+        let menus = self.rt.menu_revision();
+        let effects = f(&mut self.rt, &Call { tabs: &tabs, store: Some(&core.disk), policy: &policy, now: Instant::now() });
+        if self.rt.menu_revision() != menus {
+            note(self, Note::Changed);
+        }
+        effects
     }
 
     fn tabs_changed(&mut self) -> Effects {
@@ -582,6 +589,20 @@ pub fn command(profile: Id, install_id: &str, name: &str, tab: Option<u64>) {
     let effects = with(|rt| {
         let info = tab.and_then(|t| rt.tabs(profile).into_iter().find(|i| i.id == t));
         rt.call(profile, |rt, call| rt.command(profile, install_id, name, info.as_ref(), call))
+    });
+    carry_out(effects);
+}
+
+/// What the installs add to `page`'s context menu, as the tab's `extensionMenu` prop.
+pub fn page_menu(profile: Id, page: &Url) -> serde_json::Value {
+    with(|rt| rt.core().map_or(serde_json::Value::Null, |core| rt.rt.page_menu(profile, page, &policy(&core, profile), Instant::now()).to_json()))
+}
+
+/// The user chose an entry the tab's `extensionMenu` listed.
+pub fn menu_clicked(profile: Id, install_id: &str, id: &str, ctx: &engine::tarn_ext::MenuContext, tab: u64) {
+    let effects = with(|rt| {
+        let Some(info) = rt.tabs(profile).into_iter().find(|t| t.id == tab) else { return Vec::new() };
+        rt.call(profile, |rt, call| rt.menu_clicked(profile, install_id, id, ctx, &info, call))
     });
     carry_out(effects);
 }

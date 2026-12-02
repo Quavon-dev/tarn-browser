@@ -97,6 +97,109 @@ pub struct FrameNav<'a> {
 /// run there. An engine never injects anything this has not returned.
 pub type Gate = Rc<dyn Fn(&World, &FrameNav) -> Vec<usize>>;
 
+/// Where the user opened a page's context menu, as the engine reported it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MenuContext {
+    pub page: Option<Url>,
+    /// The subframe the menu opened in; `None` in the main frame.
+    pub frame: Option<Url>,
+    pub link: Option<Url>,
+    /// The address of the image, video or audio under the pointer, and which of the three.
+    pub src: Option<(Url, &'static str)>,
+    /// `Some` over a selection; empty where the engine reads its text only once an entry is chosen.
+    pub selection: Option<String>,
+    pub editable: bool,
+}
+
+pub const MAX_MENU_SELECTION: usize = 1024;
+const MEDIA: [&str; 3] = ["image", "video", "audio"];
+
+impl MenuContext {
+    /// `selection` cut to `MAX_MENU_SELECTION` characters.
+    pub fn with_selection(mut self, selection: Option<&str>) -> Self {
+        self.selection = selection.map(|s| s.chars().take(MAX_MENU_SELECTION).collect());
+        self
+    }
+
+    /// What a choice reports: over a selection, its text left for the shell to read in the page's
+    /// isolated world, which hands over no secret field's text.
+    pub fn unread(&self) -> Self {
+        MenuContext { selection: self.selection.as_ref().map(|_| String::new()), ..self.clone() }
+    }
+
+    pub fn to_json(&self) -> Value {
+        let url = |u: &Option<Url>| -> Value { u.as_ref().map(Url::as_str).into() };
+        serde_json::json!({
+            "page": url(&self.page),
+            "frame": url(&self.frame),
+            "link": url(&self.link),
+            "src": self.src.as_ref().map(|(u, _)| u.as_str()),
+            "media": self.src.as_ref().map(|(_, kind)| *kind),
+            "selection": self.selection,
+            "editable": self.editable,
+        })
+    }
+
+    /// What a client's view reported with `to_json`; an address that does not parse is left out.
+    pub fn from_json(v: &Value) -> Self {
+        let url = |k: &str| v.get(k).and_then(Value::as_str).and_then(|s| Url::parse(s).ok());
+        let media = v.get("media").and_then(Value::as_str).and_then(|m| MEDIA.into_iter().find(|k| *k == m));
+        MenuContext {
+            page: url("page"),
+            frame: url("frame"),
+            link: url("link"),
+            src: url("src").zip(media),
+            selection: None,
+            editable: v.get("editable").and_then(Value::as_bool).unwrap_or(false),
+        }
+        .with_selection(v.get("selection").and_then(Value::as_str))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuKind {
+    Normal,
+    Checkbox,
+    Radio,
+    Separator,
+}
+
+/// One entry an install adds to the menu, below its parent at `depth`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MenuEntry {
+    pub id: String,
+    pub title: String,
+    pub kind: MenuKind,
+    pub checked: bool,
+    pub enabled: bool,
+    pub depth: usize,
+}
+
+/// One install's entries in a page's context menu: its id, its name and the entries in order,
+/// each child after its parent. Engines show each install's entries in a submenu named after it,
+/// after their own entries.
+pub type MenuGroup = (String, String, Vec<MenuEntry>);
+
+/// Asked synchronously as a page's context menu opens: what the installs add there.
+pub type ExtensionMenu = Rc<dyn Fn(&MenuContext) -> Vec<MenuGroup>>;
+
+/// Whether entry `at` of `entries` holds the entries after it: a submenu rather than a choice.
+pub fn has_children(entries: &[MenuEntry], at: usize) -> bool {
+    entries.get(at + 1).is_some_and(|next| entries.get(at).is_some_and(|e| next.depth > e.depth))
+}
+
+/// The indexes of the entries right below entry `parent`, or of the top entries.
+pub fn menu_children(entries: &[MenuEntry], parent: Option<usize>) -> Vec<usize> {
+    let (start, depth) = parent.map_or((0, 0), |p| (p + 1, entries.get(p).map_or(0, |e| e.depth + 1)));
+    let below = entries.iter().enumerate().skip(start).take_while(|(_, e)| e.depth >= depth);
+    below.filter(|(_, e)| e.depth == depth).map(|(at, _)| at).collect()
+}
+
+/// The groups' entries in order, as `(install id, entry id)`: what a native item's index names.
+pub fn menu_choices(groups: &[MenuGroup]) -> Vec<(String, String)> {
+    groups.iter().flat_map(|(install, _, entries)| entries.iter().map(move |e| (install.clone(), e.id.clone()))).collect()
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PageKind {
     Background,
@@ -131,6 +234,8 @@ pub struct PageSpec {
 /// What every web view implements for Tarn extensions, beside `Event::ExtensionMessage`.
 pub trait ExtensionView {
     fn set_extension_gate(&self, gate: Gate);
+    /// The view's page context menu adds what `menu` lists; a choice is `Event::ExtensionMenu`.
+    fn set_extension_menu(&self, menu: ExtensionMenu);
     fn add_extension_scripts(&self, scripts: Rc<WorldScripts>);
     fn remove_extension_scripts(&self, world: &World);
     /// `None`: every frame of the view where the world runs.
@@ -368,6 +473,34 @@ pub fn receive(json: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_menu_context_crosses_threads_as_json_and_keeps_only_what_parses() {
+        let url = |s: &str| Url::parse(s).ok();
+        let ctx = MenuContext {
+            page: url("https://a.test/p"),
+            frame: url("https://b.test/f"),
+            link: url("https://a.test/l"),
+            src: url("https://a.test/v.mp4").map(|u| (u, "video")),
+            selection: None,
+            editable: true,
+        }
+        .with_selection(Some(&"s".repeat(MAX_MENU_SELECTION + 5)));
+        assert_eq!(ctx.selection.as_ref().map(|s| s.chars().count()), Some(MAX_MENU_SELECTION));
+        assert_eq!(MenuContext::from_json(&ctx.to_json()), ctx);
+        let odd = MenuContext::from_json(&serde_json::json!({"page": "nowhere", "src": "https://a.test/i.png", "media": "font", "editable": "yes"}));
+        assert_eq!(odd, MenuContext::default());
+    }
+
+    #[test]
+    fn menu_entries_hold_the_deeper_ones_after_them_and_are_named_by_index() {
+        let entry = |id: &str, depth| MenuEntry { id: id.into(), title: id.into(), kind: MenuKind::Normal, checked: false, enabled: true, depth };
+        let entries = vec![entry("a", 0), entry("b", 1), entry("c", 0)];
+        assert_eq!((0..4).map(|at| has_children(&entries, at)).collect::<Vec<_>>(), [true, false, false, false]);
+        assert_eq!((menu_children(&entries, None), menu_children(&entries, Some(0)), menu_children(&entries, Some(1))), (vec![0, 2], vec![1], vec![]));
+        let groups = vec![("x".to_owned(), "X".to_owned(), entries), ("y".to_owned(), "Y".to_owned(), vec![entry("a", 0)])];
+        assert_eq!(menu_choices(&groups)[3], ("y".to_owned(), "a".to_owned()));
+    }
 
     #[test]
     fn a_download_redirect_never_reaches_lockdown_or_the_private_network() {

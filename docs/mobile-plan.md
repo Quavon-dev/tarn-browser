@@ -301,6 +301,12 @@ decisions come from `browser_core::tarn_ext`.
   `DOMContentLoaded`, `document_idle` a task later). The sender of `extensionMessage` is the world whose listener received it and the frame its
   reply proxy belongs to (main frame 0, others numbered per view); messages of a frame the gate gave
   nothing are dropped, and the page's main world has no port at all.
+- **Context menus.** The long-press menu lists the tab's `extensionMenu` (`tarn_ext::menu_rows`) after
+  Tarn's entries, a submenu per extension; Android menus nest once, so entries are indented below their
+  parent, which cannot be chosen, and separators are left out. A selection's toolbar lists the entries that
+  can be chosen in its overflow, each named with its extension. Gap: WebView's hit test names a link, an
+  image or an editable field only, so `frame`, `video` and `audio` items never show; a selection's text is
+  read once an entry is chosen, so `%s` in a title stays empty.
 - **Difference: when the gate is asked.** WebView has no synchronous per-frame hook before commit, so the
   gate is asked when the frame's loader reports at document start (a round trip through the shell's
   thread). Scripts and CSS for `document_start` therefore run shortly after the document starts parsing; a
@@ -441,6 +447,13 @@ decisions come from `browser_core::tarn_ext`.
   `Shell::store_link_allowed` and opens Settings › Extensions on the confirmation, or shows the notice on
   the tab (`tarn_nsh_shared::extensions::store_link`). A routed pop-up to the install address keeps its
   opener, so it never asks. Not yet run in the simulator or the emulator.
+- **Context menus.** Each tab's view keeps `Runtime::page_menu` as its `extensionMenu` prop; iOS lists
+  `PageMenu::entries` in a link's long-press menu and in a selection's edit menu, a submenu per extension,
+  and a choice is the `extensionMenu` event, which the shell hands to `Runtime::menu_clicked`. Gap: WebKit
+  on iOS names only the link of a long-pressed element (`WKContextMenuElementInfo.linkURL`), shows no menu
+  for the page itself and reads no selection as the menu opens, so `image`, `video`, `audio`, `frame` and
+  `editable` items never show, `%s` in a title stays empty and the text is read once an entry is chosen;
+  UIKit menus have no separators.
 - **Shared shell** (`app/src/extensions.rs`, `app/src/ui/extensions.rs`). For the persistent profile on
   screen it loads each enabled install with `tarn_ext::load`, so the tree is hashed against the stored hash
   before anything runs (a mismatch turns the install off and drops its site answers, as on desktop); a

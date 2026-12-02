@@ -275,6 +275,25 @@ fn handled(store_id: &str, url: &str) -> Resource {
     handler.map_or_else(|| missing(404), |h| h(&url))
 }
 
+/// What a tab's `extensionMenu` lists for a menu opened at `ctx`, as rows for Android's menus,
+/// which nest only once: per extension its name and its entries, each indented below its parent.
+/// An entry that holds others has no id and cannot be chosen; separators are left out.
+pub fn menu_rows(menu: &Value, ctx: &Value) -> Value {
+    use engine::tarn_ext::{MenuContext, MenuKind, has_children};
+    let groups = browser_core::tarn_ext::router::PageMenu::from_json(menu).entries(&MenuContext::from_json(ctx));
+    let groups = groups.iter().map(|(install, name, entries)| {
+        let rows = entries.iter().enumerate().filter(|(_, e)| e.kind != MenuKind::Separator).map(|(at, e)| {
+            let choice = !has_children(entries, at);
+            serde_json::json!({
+                "install": install, "id": choice.then_some(&e.id), "title": format!("{}{}", "  ".repeat(e.depth), e.title),
+                "checkable": matches!(e.kind, MenuKind::Checkbox | MenuKind::Radio), "checked": e.checked, "enabled": e.enabled && choice,
+            })
+        });
+        serde_json::json!({"title": name, "rows": rows.collect::<Vec<_>>()})
+    });
+    Value::Array(groups.collect())
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
@@ -296,6 +315,22 @@ mod tests {
                 Script { run_at: RunAt::DocumentEnd, all_frames: false, js: vec!["END();".into()], css: Vec::new() },
             ],
         })
+    }
+
+    #[test]
+    fn menu_rows_nest_once_and_leave_out_separators_and_what_holds_others() {
+        let menu = serde_json::json!({"page": "https://a.test/", "installs": [{"id": "abc1", "title": "Helper", "items": [
+            {"id": "p", "title": "Parent", "contexts": ["all"]},
+            {"id": "c", "parentId": "p", "title": "Child", "type": "checkbox", "checked": true, "contexts": ["all"]},
+            {"id": "s", "parentId": "p", "type": "separator", "contexts": ["all"]},
+        ]}]});
+        let rows = menu_rows(&menu, &serde_json::json!({"page": "https://a.test/x"}));
+        assert_eq!(rows[0]["title"], "Helper");
+        let rows = rows[0]["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!((rows[0]["id"].is_null(), rows[0]["enabled"].as_bool()), (true, Some(false)));
+        assert_eq!((rows[1]["id"].as_str(), rows[1]["title"].as_str(), rows[1]["checked"].as_bool()), (Some("c"), Some("  Child"), Some(true)));
+        assert_eq!(menu_rows(&menu, &serde_json::json!({"page": "https://b.test/"})), serde_json::json!([]), "another site than the list's");
     }
 
     fn install(store: &str, gate: Gate) {

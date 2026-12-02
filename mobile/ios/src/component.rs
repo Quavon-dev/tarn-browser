@@ -74,6 +74,8 @@ pub(crate) struct Props {
     pub(crate) cert_exceptions: engine::cert::Exceptions,
     /// The commands a selection's edit menu offers after Ask Assistant about Selection; none hides both.
     pub(crate) assistant_menu: Option<Vec<String>>,
+    /// What the tab's extensions add to its long-press and selection menus.
+    pub(crate) extension_menu: browser_core::tarn_ext::router::PageMenu,
 }
 
 impl Props {
@@ -710,6 +712,10 @@ impl NativeComponent for TarnWebView {
                 }
                 "assistantMenu" => {
                     props.assistant_menu = value.and_then(engine::view_policy::menu_commands);
+                    return;
+                }
+                "extensionMenu" => {
+                    props.extension_menu = value.map(browser_core::tarn_ext::router::PageMenu::from_json).unwrap_or_default();
                     return;
                 }
                 "lists" => props.lists = crate::filter_lists::groups(value),

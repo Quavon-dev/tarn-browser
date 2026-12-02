@@ -16,7 +16,7 @@ use super::grants::{Answer, Install};
 use super::manifest::Command;
 pub use super::router::CookieOp;
 pub use super::router::Reason;
-use super::router::{ActionState, Env, From, MenuContext, MenuEntry, Out, Router, Sender, TabInfo, Target};
+use super::router::{ActionState, Env, From, MenuContext, MenuGroup, Out, PageMenu, Router, Sender, TabInfo, Target};
 use super::{Access, Context, FrameDecision, LoadError, Package, Resolver, Session};
 
 /// What the shell knows about a persistent profile: the global "every site" switch, the hosts set
@@ -621,16 +621,22 @@ impl<P, I: Clone> Runtime<P, I> {
         self.route(profile, call, |router, env| router.clicked(install_id, tab, env))
     }
 
+    /// The items the profile's installs add to `page`'s context menu, for an NSH client to keep
+    /// with the tab (`PageMenu::to_json`); none at Lockdown.
+    pub fn page_menu(&self, profile: Id, page: &Url, policy: &Policy, now: Instant) -> PageMenu {
+        let Some(p) = self.profiles.get(&profile).filter(|_| policy.level != ShieldLevel::Lockdown) else { return PageMenu::default() };
+        let access = |install: &str, host: &str| self.access(profile, install, host, policy, now);
+        p.router.page_menu(page, &Env { tabs: &[], access: &access, locked: &|u| policy.locks(u), store: None, now })
+    }
+
+    /// Changes whenever an install's menu items change, in any profile.
+    pub fn menu_revision(&self) -> u64 {
+        self.profiles.values().map(|p| p.router.menu_revision()).fold(0, u64::wrapping_add)
+    }
+
     /// The entries the profile's installs add to a page's context menu opened at `ctx`; none at Lockdown.
-    pub fn menu(&mut self, profile: Id, ctx: &MenuContext, call: &Call) -> Vec<(String, String, Vec<MenuEntry>)> {
-        let mut found = Vec::new();
-        if call.policy.level != ShieldLevel::Lockdown {
-            self.route(profile, call, |router, env| {
-                found = router.menu(ctx, env);
-                Vec::new()
-            });
-        }
-        found
+    pub fn menu(&self, profile: Id, ctx: &MenuContext, call: &Call) -> Vec<MenuGroup> {
+        ctx.page.as_ref().map(|page| self.page_menu(profile, page, call.policy, call.now).entries(ctx)).unwrap_or_default()
     }
 
     /// The user chose an entry `Runtime::menu` listed, in `tab`.

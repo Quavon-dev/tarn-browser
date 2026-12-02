@@ -44,6 +44,24 @@ pub fn ask_selection(state: &Rc<State>, command: Option<String>) {
     });
 }
 
+/// An extension entry of the page's menu was chosen: the shell hears it with the selection's text,
+/// read in the isolated world while the page still shows the origin the menu opened on.
+pub fn extension_menu(state: &Rc<State>, install: String, id: String, ctx: engine::tarn_ext::MenuContext) {
+    let tell = move |s: &State, ctx: engine::tarn_ext::MenuContext| s.emit("extensionMenu", json!({ "install": install, "id": id, "ctx": ctx.to_json() }));
+    if locked(state) {
+        return;
+    }
+    if ctx.selection.is_none() {
+        return tell(state, ctx);
+    }
+    run(state, Some(page_scripts::with_address(page_scripts::SELECTED_TEXT)), move |s, _, answer| {
+        let (read, text) = answer.split_once('\n').unwrap_or_default();
+        if Url::parse(read).ok().map(|u| u.origin()) == ctx.page.as_ref().map(Url::origin) {
+            tell(s, ctx.with_selection(Some(text)));
+        }
+    });
+}
+
 pub fn command(state: &Rc<State>, name: &str, args: &JsonValue) -> bool {
     let seq = seq(args);
     let page = state.page.borrow().clone();

@@ -223,16 +223,12 @@ refused by its network rules: it enables 6 rule files (at most 5) whose rules us
 which the subset refuses; that is a decision for the maintainers (S18). Each is a new surface and
 goes through `docs/threat-model.md` S18 first, on every client.
 
-- [ ] macOS — the page context menu shows no `contextMenus` items yet (`Runtime::menu` and
-  `menu_clicked` from the WebKit and Chromium context menus); commands are in the command bar and on
-  their suggested keys; `executeScript` checked at run time in WebKit, not yet in Chromium
-- [ ] Windows — as macOS (Chromium's context menu)
-- [ ] Linux — `contextMenus` items in the page context menu; commands are in the command bar but
-  their suggested keys are not bound; `run_extension_script` in `linux/src/webview`
-  (`evaluate_javascript` in the install's script world), until then every run ends as
-  not run (`carry_out`)
-- [ ] iOS — `contextMenus` items in the long-press menu; commands are in the command bar
-- [ ] Android — as iOS
+- [x] macOS
+- [x] Windows
+- [ ] Linux — `run_extension_script` in `linux/src/webview` (`evaluate_javascript` in the
+  install's script world); until then every run ends as not run (`carry_out`)
+- [x] iOS
+- [x] Android
 
 ### Shared command bar rows of extension commands (2026-12-02)
 

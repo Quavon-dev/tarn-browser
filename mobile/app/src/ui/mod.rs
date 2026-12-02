@@ -486,6 +486,7 @@ fn page_props(page: NativeView, ui: Ui, item: impl Fn() -> ViewProps + Copy + 's
         .prop("dark", move || json!(!Theme::is_light()))
         .prop("splitLinks", move || json!(ui.wide()))
         .prop("assistantMenu", move || json!(item().assistant))
+        .prop("extensionMenu", move || item().extension_menu)
         .prop("load", move || item().load.map_or(Value::Null, |l| json!({ "url": l.url, "seq": l.seq, "opener": l.opener, "file": l.file })))
 }
 

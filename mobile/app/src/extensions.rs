@@ -32,6 +32,7 @@ pub const DOWNLOAD: &str = "extensionDownload";
 pub const COOKIES: &str = "extensionCookies";
 /// `DOWNLOAD`s kept waiting for their view's answer; the router ends older ones itself.
 const MAX_UNANSWERED: usize = 64;
+pub const MENU: &str = "extensionMenu";
 
 /// An extension page the shell shows: a hidden background page or the action popup.
 #[derive(Clone, Debug, PartialEq)]
@@ -243,6 +244,31 @@ impl<D: Platform> Shell<D> {
         let origin = data.get("origin").and_then(Value::as_str).and_then(|o| Url::parse(o).ok());
         let sender = Sender { install_id: world.install_id().to_owned(), from: From::Tab { tab: key.id as u64, frame: FrameId(frame) }, origin };
         self.route(profile, now, |rt, call| rt.handle(profile, &sender, json, call))
+    }
+
+    /// The tab's `extensionMenu` prop: what the extensions of the profile on screen add to its
+    /// page's long-press and selection menus.
+    pub fn extension_menu(&self, key: TabKey) -> Value {
+        let page = self.pages.get(&key).and_then(|p| p.committed.as_deref()).and_then(|u| Url::parse(u).ok());
+        let profile = self.extension_profile().filter(|_| !key.private);
+        profile.zip(page).map_or(Value::Null, |(profile, page)| self.ext.rt.page_menu(profile, &page, &self.policy(profile), Instant::now()).to_json())
+    }
+
+    /// The user chose an entry the tab's `extensionMenu` listed; a selection read (`url`) from a
+    /// page of another origin than the menu's is dropped.
+    pub fn extension_menu_clicked(&mut self, key: TabKey, data: &Value, now: Instant) -> Vec<Effect> {
+        let (Some(profile), false) = (self.extension_profile(), key.private) else { return Vec::new() };
+        let text = |k: &str| data.get(k).and_then(Value::as_str);
+        let (Some(install_id), Some(id)) = (text("install"), text("id")) else { return Vec::new() };
+        let Some(tab) = self.tab_infos(profile).into_iter().find(|t| t.id == key.id as u64) else { return Vec::new() };
+        let ctx = engine::tarn_ext::MenuContext::from_json(data.get("ctx").unwrap_or(&Value::Null));
+        let read_from = text("url").map(|u| Url::parse(u).ok().map(|u| u.origin()));
+        if read_from.is_some_and(|origin| origin.is_none() || origin != ctx.page.as_ref().map(Url::origin)) {
+            return Vec::new();
+        }
+        let mut effects = self.route(profile, now, |rt, call| rt.menu_clicked(profile, install_id, id, &ctx, &tab, call));
+        effects.extend(std::mem::take(&mut self.ext.queued));
+        effects
     }
 
     /// A message from one of an install's own pages.

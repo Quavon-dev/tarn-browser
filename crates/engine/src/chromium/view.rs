@@ -19,7 +19,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use crate::handover::{self, Storage, js_string};
 use crate::nav_policy::{self, Decision, GateAction, Source};
-use crate::tarn_ext::{ExtensionView, FrameId, Gate, PageSpec, ScriptRun, World, WorldScripts};
+use crate::tarn_ext::{ExtensionMenu, ExtensionView, FrameId, Gate, MenuContext, MenuGroup, MenuKind, PageSpec, ScriptRun, World, WorldScripts, has_children};
 use crate::{Event, Host, Protection};
 
 type Found = Box<dyn Fn(usize, Option<usize>)>;
@@ -64,6 +64,10 @@ struct Tab {
     assistant_menu: RefCell<Option<Vec<String>>>,
     /// The commands the open menu shows, as the list may change while it shows.
     shown_commands: RefCell<Vec<String>>,
+    /// What extensions add to the page's menu (`ExtensionView::set_extension_menu`).
+    extension_menu: RefCell<Option<ExtensionMenu>>,
+    /// The extension entries the open menu shows, from `FIRST_EXTENSION` on, and where it opened.
+    extension_shown: RefCell<(Vec<(String, String)>, MenuContext)>,
     /// Shared with the pop-ups the tab opens (S23), as WebKit's are.
     recent_popups: Rc<RefCell<std::collections::VecDeque<std::time::Instant>>>,
     /// Downloads this tab started lately; a popup is a tab of its own, and pages open few of them.
@@ -1759,6 +1763,68 @@ const OPEN_LINK_IN_SPLIT_VIEW: i32 = sys::cef_menu_id_t::MENU_ID_USER_FIRST as i
 const ASK_ASSISTANT: i32 = OPEN_LINK_IN_SPLIT_VIEW + 1;
 const ASSISTANT_COMMANDS: i32 = OPEN_LINK_IN_SPLIT_VIEW + 2;
 const FIRST_COMMAND: i32 = OPEN_LINK_IN_SPLIT_VIEW + 3;
+/// One id per extension entry, then one per extension's submenu, all below `MENU_ID_USER_LAST`.
+const FIRST_EXTENSION: i32 = FIRST_COMMAND + crate::view_policy::MAX_MENU_COMMANDS as i32;
+const MAX_EXTENSION_ENTRIES: usize = 1024;
+const MAX_EXTENSION_GROUPS: usize = 64;
+const EXTENSION_GROUPS: i32 = FIRST_EXTENSION + MAX_EXTENSION_ENTRIES as i32;
+
+/// Where the menu opened, as Chromium reports it; `frame_url` names a subframe only.
+fn menu_context(p: &ContextMenuParams) -> MenuContext {
+    let url = |s: CefStringUserfree| Url::parse(&CefString::from(&s).to_string()).ok();
+    let page = url(p.page_url());
+    let frame = url(p.frame_url()).filter(|f| Some(f) != page.as_ref());
+    let kind = match p.media_type() {
+        ContextMenuMediaType::IMAGE => Some("image"),
+        ContextMenuMediaType::VIDEO => Some("video"),
+        ContextMenuMediaType::AUDIO => Some("audio"),
+        _ => None,
+    };
+    let editable = p.is_editable() != 0;
+    // The text fills a title's `%s` only; never in an editable field, which may be a password's.
+    let selection = CefString::from(&p.selection_text()).to_string();
+    let selection = (!selection.is_empty()).then_some(if editable { "" } else { selection.as_str() });
+    MenuContext { page, frame, link: url(p.link_url()), src: url(p.source_url()).zip(kind), selection: None, editable }.with_selection(selection)
+}
+
+/// The installs' entries after a separator, a submenu per install; entries past the id range are left out.
+fn add_extension_items(model: &MenuModel, groups: &mut Vec<MenuGroup>) {
+    let mut room = MAX_EXTENSION_ENTRIES;
+    groups.retain(|g| room.checked_sub(g.2.len()).map(|left| room = left).is_some());
+    groups.truncate(MAX_EXTENSION_GROUPS);
+    if !groups.is_empty() && model.count() > 0 {
+        model.add_separator();
+    }
+    let mut id = FIRST_EXTENSION;
+    for (group, (_, name, entries)) in (EXTENSION_GROUPS..).zip(groups.iter()) {
+        let Some(sub) = model.add_sub_menu(group, Some(&CefString::from(name.as_str()))) else {
+            id += entries.len() as i32;
+            continue;
+        };
+        let mut open = vec![sub];
+        for (at, entry) in entries.iter().enumerate() {
+            let this = id;
+            id += 1;
+            open.truncate(entry.depth + 1);
+            let Some(parent) = open.last().cloned() else { continue };
+            let label = CefString::from(entry.title.as_str());
+            match entry.kind {
+                MenuKind::Separator => {
+                    parent.add_separator();
+                    continue;
+                }
+                _ if has_children(entries, at) => open.extend(parent.add_sub_menu(this, Some(&label))),
+                MenuKind::Checkbox => _ = parent.add_check_item(this, Some(&label)),
+                MenuKind::Radio => _ = parent.add_radio_item(this, Some(&label), group),
+                MenuKind::Normal => _ = parent.add_item(this, Some(&label)),
+            }
+            parent.set_enabled(this, entry.enabled.into());
+            if matches!(entry.kind, MenuKind::Checkbox | MenuKind::Radio) {
+                parent.set_checked(this, entry.checked.into());
+            }
+        }
+    }
+}
 
 wrap_context_menu_handler! {
     struct TarnContextMenu {
@@ -1769,6 +1835,7 @@ wrap_context_menu_handler! {
     impl ContextMenuHandler {
         fn on_before_context_menu(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>, params: Option<&mut ContextMenuParams>, model: Option<&mut MenuModel>) {
             let Some(model) = model else { return };
+            let params = params.as_deref();
             let inspectable = tab(self.id).is_some_and(|t| t.inspectable.get());
             let selected = params.is_some_and(|p| !CefString::from(&p.selection_text()).to_string().trim().is_empty());
             let commands = tab(self.id).and_then(|t| t.assistant_menu.borrow().clone()).filter(|_| selected);
@@ -1803,9 +1870,26 @@ wrap_context_menu_handler! {
                     }
                 }
             }
+            if let (Some(tab), Some(params)) = (tab(self.id), params) {
+                let menu = tab.extension_menu.borrow().clone();
+                let ctx = menu_context(params);
+                let mut groups = menu.map(|menu| menu(&ctx)).unwrap_or_default();
+                add_extension_items(model, &mut groups);
+                *tab.extension_shown.borrow_mut() = (crate::tarn_ext::menu_choices(&groups), ctx.unread());
+            }
         }
 
         fn on_context_menu_command(&self, browser: Option<&mut Browser>, _frame: Option<&mut Frame>, params: Option<&mut ContextMenuParams>, command_id: i32, _event_flags: EventFlags) -> i32 {
+            if let Some(at) = usize::try_from(command_id - FIRST_EXTENSION).ok().filter(|at| *at < MAX_EXTENSION_ENTRIES) {
+                let Some(tab) = tab(self.id) else { return 0 };
+                let chosen = {
+                    let shown = tab.extension_shown.borrow();
+                    shown.0.get(at).map(|(install_id, id)| (install_id.clone(), id.clone(), shown.1.clone()))
+                };
+                let Some((install_id, id, ctx)) = chosen else { return 0 };
+                emit(&tab, Event::ExtensionMenu { install_id, id, ctx: Box::new(ctx) });
+                return 1;
+            }
             if command_id == ASK_ASSISTANT || (FIRST_COMMAND..FIRST_COMMAND + crate::view_policy::MAX_MENU_COMMANDS as i32).contains(&command_id) {
                 let Some(tab) = tab(self.id) else { return 0 };
                 let command = usize::try_from(command_id - FIRST_COMMAND).ok().and_then(|ix| tab.shown_commands.borrow().get(ix).cloned());
@@ -2246,6 +2330,8 @@ impl WebView {
             inspectable: Cell::new(false),
             assistant_menu: RefCell::default(),
             shown_commands: RefCell::default(),
+            extension_menu: RefCell::default(),
+            extension_shown: RefCell::default(),
             recent_popups: Rc::default(),
             recent_downloads: RefCell::default(),
             recent_prompts: RefCell::default(),
@@ -3516,6 +3602,10 @@ mod tests {
 impl ExtensionView for WebView {
     fn set_extension_gate(&self, gate: Gate) {
         tarn::set_gate(&self.0.tab, gate);
+    }
+
+    fn set_extension_menu(&self, menu: ExtensionMenu) {
+        *self.0.tab.extension_menu.borrow_mut() = Some(menu);
     }
 
     fn add_extension_scripts(&self, scripts: Rc<WorldScripts>) {

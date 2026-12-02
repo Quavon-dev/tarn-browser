@@ -10,6 +10,7 @@ import android.os.Message;
 import android.os.SystemClock;
 import android.view.ContextMenu;
 import android.view.ContextThemeWrapper;
+import android.view.MenuItem;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -60,6 +61,7 @@ import java.util.function.Consumer;
 
 import org.json.JSONArray;
 import org.json.JSONException;
+import org.json.JSONObject;
 import org.json.JSONTokener;
 
 final class TarnWebView implements NshComponent {
@@ -120,6 +122,8 @@ final class TarnWebView implements NshComponent {
     private boolean dark;
     private boolean splitLinks;
     private List<String> assistantMenu;
+    /** What the tab's extensions add to its menus (`PageMenu` JSON), read through `Native.extensionMenu`. */
+    private String extensionMenu = "null";
     private boolean builtDark;
     private String appliedContent;
     private final List<ScriptHandler> contentScripts = new ArrayList<>();
@@ -187,6 +191,10 @@ final class TarnWebView implements NshComponent {
             }
             case "assistantMenu" -> {
                 assistantMenu = parseCommands(value);
+                return;
+            }
+            case "extensionMenu" -> {
+                extensionMenu = value instanceof Map<?, ?> map ? new JSONObject(map).toString() : "null";
                 return;
             }
             case "certExceptions" -> {
@@ -667,6 +675,20 @@ final class TarnWebView implements NshComponent {
         int theme = dark ? android.R.style.Theme_Material_NoActionBar : android.R.style.Theme_Material_Light_NoActionBar;
         PageView view = new PageView(new ContextThemeWrapper(context.getContext(), theme), noPersonalizedLearning);
         view.setAssistantMenu(() -> assistantMenu, this::askSelection);
+        view.setExtensionMenu(new PageView.ExtensionMenu() {
+            private Map<String, Object> ctx;
+
+            @Override
+            public JSONArray groups() {
+                ctx = menuContext(null, null, view.getHitTestResult().getType() == WebView.HitTestResult.EDIT_TEXT_TYPE, true);
+                return extensionGroups(ctx);
+            }
+
+            @Override
+            public void choose(String install, String id) {
+                if (ctx != null) chooseExtension(install, id, ctx);
+            }
+        });
         builtDark = dark;
         Stores.attach(view, name);
         configure(view, name);
@@ -734,7 +756,10 @@ final class TarnWebView implements NshComponent {
             WebSettingsCompat.setDownloadFaviconsEnabled(settings, false);
         }
         view.setDownloadListener(this::download);
-        view.setOnCreateContextMenuListener((menu, target, info) -> linkMenu(menu, view));
+        view.setOnCreateContextMenuListener((menu, target, info) -> {
+            linkMenu(menu, view);
+            extensionMenu(menu, view);
+        });
         view.setOnTouchListener((touched, event) -> {
             if (event.getActionMasked() == MotionEvent.ACTION_DOWN) emit("pressed");
             return false;
@@ -807,6 +832,77 @@ final class TarnWebView implements NshComponent {
         if (url == null || url.isEmpty()) return;
         menu.add("Open Link in New Tab").setOnMenuItemClickListener(item -> openLink(url, false));
         if (splitLinks) menu.add("Open Link in Split View").setOnMenuItemClickListener(item -> openLink(url, true));
+    }
+
+    /** Where a menu opened, as `MenuContext::from_json` reads it; the selection's text is read once an entry is chosen. */
+    private Map<String, Object> menuContext(String link, String src, boolean editable, boolean selection) {
+        Page page = top;
+        Map<String, Object> ctx = new LinkedHashMap<>();
+        ctx.put("page", page == null ? null : page.url());
+        ctx.put("link", link);
+        ctx.put("src", src);
+        ctx.put("media", src == null ? null : "image");
+        ctx.put("selection", selection ? "" : null);
+        ctx.put("editable", editable);
+        return ctx;
+    }
+
+    private JSONArray extensionGroups(Map<String, Object> ctx) {
+        if (locked()) return new JSONArray();
+        try {
+            return new JSONArray(Native.extensionMenu(extensionMenu, new JSONObject(ctx).toString()));
+        } catch (JSONException e) {
+            return new JSONArray();
+        }
+    }
+
+    /** The long-press menu's extension entries: a submenu per extension, its entries indented below their parents. */
+    private void extensionMenu(ContextMenu menu, WebView view) {
+        if (profileName == null) return;
+        WebView.HitTestResult hit = view.getHitTestResult();
+        int type = hit.getType();
+        String link = type == WebView.HitTestResult.SRC_ANCHOR_TYPE ? hit.getExtra() : null;
+        boolean image = type == WebView.HitTestResult.IMAGE_TYPE || type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE;
+        if (type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE) {
+            Message reply = Host.MAIN.obtainMessage();
+            view.requestFocusNodeHref(reply);
+            link = reply.getData().getString("url");
+        }
+        Map<String, Object> ctx = menuContext(link, image ? hit.getExtra() : null, type == WebView.HitTestResult.EDIT_TEXT_TYPE, false);
+        JSONArray groups = extensionGroups(ctx);
+        for (int g = 0; g < groups.length(); g++) {
+            JSONObject group = groups.optJSONObject(g);
+            JSONArray rows = group == null ? null : group.optJSONArray("rows");
+            if (rows == null) continue;
+            android.view.SubMenu sub = menu.addSubMenu(group.optString("title"));
+            for (int r = 0; r < rows.length(); r++) {
+                JSONObject row = rows.optJSONObject(r);
+                if (row == null) continue;
+                MenuItem item = sub.add(row.optString("title"));
+                item.setEnabled(row.optBoolean("enabled"));
+                if (row.optBoolean("checkable")) item.setCheckable(true).setChecked(row.optBoolean("checked"));
+                String install = row.optString("install");
+                String id = row.isNull("id") ? null : row.optString("id");
+                if (id != null) item.setOnMenuItemClickListener(chosen -> chooseExtension(install, id, ctx));
+            }
+        }
+    }
+
+    /** The shell hears the chosen entry; over a selection, with its text and the page it was read from. */
+    private boolean chooseExtension(String install, String id, Map<String, Object> ctx) {
+        Page page = top;
+        if (locked()) return true;
+        if (ctx.get("selection") == null) {
+            emit("extensionMenu", "install", install, "id", id, "ctx", ctx);
+            return true;
+        }
+        String url = page == null ? "" : page.url();
+        runAsync(page == null ? null : Native.selectedTextScript(), SCRIPT_WAIT_MS, text -> {
+            Map<String, Object> read = new LinkedHashMap<>(ctx);
+            read.put("selection", Native.selectionAnswer(text));
+            emit("extensionMenu", "install", install, "id", id, "ctx", read, "url", url);
+        });
+        return true;
     }
 
     private boolean openLink(String url, boolean split) {

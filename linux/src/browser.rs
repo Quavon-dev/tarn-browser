@@ -1231,6 +1231,7 @@ impl Browser {
             }
             "prompt" => self.on_prompt(key, data),
             "extensionMessage" => self.on_extension_message(key, data),
+            "extensionMenu" => self.on_extension_menu(key, data),
             "found" => {
                 if let Some(page) = self.pages.get_mut(&key) {
                     page.found = data["matched"].as_u64();

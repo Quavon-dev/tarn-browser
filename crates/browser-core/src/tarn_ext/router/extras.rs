@@ -4,7 +4,7 @@
 use std::path::Path;
 use std::time::Instant;
 
-use engine::tarn_ext::{MAX_MESSAGE_BYTES, PageKind, RunAt, ScriptRun};
+use engine::tarn_ext::{MAX_MENU_SELECTION, MAX_MESSAGE_BYTES, MenuContext, MenuEntry, MenuGroup, MenuKind, PageKind, RunAt, ScriptRun};
 use serde_json::{Map, Value, json};
 use url::Url;
 
@@ -17,7 +17,6 @@ pub const MAX_MENU_ITEMS: usize = 64;
 pub const MAX_REGISTERED_BYTES: u64 = 8 << 20;
 const MAX_PATTERNS: usize = 64;
 const MAX_MENU_TITLE: usize = 256;
-const MAX_SELECTION: usize = 1024;
 const CONTEXTS: &[&str] =
     &["all", "page", "frame", "selection", "link", "editable", "image", "video", "audio", "launcher", "browser_action", "page_action", "action"];
 const MENU_KEYS: &[&str] = &["id", "parentId", "title", "type", "checked", "contexts", "documentUrlPatterns", "targetUrlPatterns", "enabled", "visible"];
@@ -51,15 +50,7 @@ pub(super) struct Run {
     deadline: Instant,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MenuKind {
-    Normal,
-    Checkbox,
-    Radio,
-    Separator,
-}
-
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct MenuItem {
     id: Value,
     parent: Option<Value>,
@@ -71,29 +62,6 @@ pub(super) struct MenuItem {
     target: Vec<Pattern>,
     enabled: bool,
     visible: bool,
-}
-
-/// Where the user opened a page's context menu, as the engine reported it.
-#[derive(Clone, Debug, Default)]
-pub struct MenuContext {
-    pub page: Option<Url>,
-    pub frame: Option<Url>,
-    pub link: Option<Url>,
-    /// The address of the image, video or audio under the pointer, and which of the three.
-    pub src: Option<(Url, &'static str)>,
-    pub selection: Option<String>,
-    pub editable: bool,
-}
-
-/// One entry an install adds to the menu, below its parent at `depth`.
-#[derive(Clone, Debug, PartialEq)]
-pub struct MenuEntry {
-    pub id: String,
-    pub title: String,
-    pub kind: MenuKind,
-    pub checked: bool,
-    pub enabled: bool,
-    pub depth: usize,
 }
 
 /// A content script `scripting.registerContentScripts` added, with its files read.
@@ -135,6 +103,36 @@ fn flag(map: &Map<String, Value>, name: &str) -> Result<Option<bool>, String> {
 }
 
 impl MenuItem {
+    fn new(id: Value, parent: Option<Value>) -> MenuItem {
+        MenuItem {
+            id,
+            parent,
+            title: String::new(),
+            kind: MenuKind::Normal,
+            checked: false,
+            contexts: vec!["page".to_owned()],
+            document: Vec::new(),
+            target: Vec::new(),
+            enabled: true,
+            visible: true,
+        }
+    }
+
+    /// The item as `contextMenus.create` properties, which `PageMenu::from_json` checks again.
+    fn to_json(&self) -> Value {
+        let kind = match self.kind {
+            MenuKind::Normal => "normal",
+            MenuKind::Checkbox => "checkbox",
+            MenuKind::Radio => "radio",
+            MenuKind::Separator => "separator",
+        };
+        let patterns = |list: &[Pattern]| -> Value { list.iter().map(Pattern::as_str).collect() };
+        json!({
+            "id": self.id, "parentId": self.parent, "title": self.title, "type": kind, "checked": self.checked, "contexts": self.contexts,
+            "documentUrlPatterns": patterns(&self.document), "targetUrlPatterns": patterns(&self.target), "enabled": self.enabled, "visible": self.visible,
+        })
+    }
+
     /// Applies `props` to the item; the item is unchanged when one of them is invalid.
     fn apply(&mut self, props: &Map<String, Value>) -> Result<(), String> {
         let mut next = self.clone();
@@ -196,6 +194,82 @@ impl MenuItem {
     }
 }
 
+/// The menu items of the installs that hold a grant for one page (`Router::page_menu`): what an
+/// NSH client keeps for a tab as its `extensionMenu` prop, to list where the shell's thread cannot
+/// be asked as the menu opens.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PageMenu {
+    page: Option<Url>,
+    installs: Vec<(String, String, Vec<MenuItem>)>,
+}
+
+impl PageMenu {
+    /// The entries at `ctx`; none unless the menu opened on the origin the list was made for.
+    pub fn entries(&self, ctx: &MenuContext) -> Vec<MenuGroup> {
+        let same = ctx.page.as_ref().zip(self.page.as_ref()).is_some_and(|(at, made)| at.origin() == made.origin());
+        if !same {
+            return Vec::new();
+        }
+        self.installs
+            .iter()
+            .filter_map(|(install_id, title, items)| {
+                let mut entries = Vec::new();
+                walk(items, None, 0, ctx, &mut entries);
+                (!entries.is_empty()).then(|| (install_id.clone(), menu_title(title), entries))
+            })
+            .collect()
+    }
+
+    /// `null` for no entries.
+    pub fn to_json(&self) -> Value {
+        let Some(page) = &self.page else { return Value::Null };
+        let installs: Vec<Value> = self
+            .installs
+            .iter()
+            .map(|(id, title, items)| json!({"id": id, "title": title, "items": items.iter().map(MenuItem::to_json).collect::<Vec<_>>()}))
+            .collect();
+        json!({"page": page.as_str(), "installs": installs})
+    }
+
+    /// What `to_json` wrote, each item's properties checked again as `contextMenus.create` checks
+    /// them; an id seen before in the install is dropped.
+    pub fn from_json(v: &Value) -> PageMenu {
+        let Some(page) = v.get("page").and_then(Value::as_str).and_then(|p| Url::parse(p).ok()) else { return PageMenu::default() };
+        let installs = v.get("installs").and_then(Value::as_array).into_iter().flatten().take(MAX_MENU_ITEMS);
+        let installs = installs.filter_map(|i| {
+            let mut seen = std::collections::HashSet::new();
+            let items = i.get("items")?.as_array()?.iter().take(MAX_MENU_ITEMS).filter_map(|props| {
+                let props = props.as_object()?;
+                let id = props.get("id").filter(|id| id.is_string() || id.is_number())?.clone();
+                let mut item = MenuItem::new(id, props.get("parentId").filter(|p| !p.is_null()).cloned());
+                item.apply(props).ok().filter(|()| seen.insert(key(&item.id))).map(|()| item)
+            });
+            Some((i.get("id")?.as_str()?.to_owned(), i.get("title")?.as_str()?.to_owned(), items.collect()))
+        });
+        PageMenu { page: Some(page), installs: installs.collect() }
+    }
+}
+
+/// A title the shell shows: without control, bidi and invisible characters, and cut short.
+fn menu_title(raw: &str) -> String {
+    crate::theme_fetch::shown(&raw.chars().filter(|c| !store::is_invisible(*c)).collect::<String>())
+}
+
+fn walk(items: &[MenuItem], parent: Option<&Value>, depth: usize, ctx: &MenuContext, out: &mut Vec<MenuEntry>) {
+    let selection: String = ctx.selection.as_deref().unwrap_or_default().chars().take(32).collect();
+    for item in items.iter().filter(|i| i.parent.as_ref().map(key) == parent.map(key) && i.fits(ctx)) {
+        out.push(MenuEntry {
+            id: key(&item.id),
+            title: menu_title(&item.title.replace("%s", &selection)),
+            kind: item.kind,
+            checked: item.checked,
+            enabled: item.enabled,
+            depth,
+        });
+        walk(items, Some(&item.id), depth + 1, ctx, out);
+    }
+}
+
 impl Router {
     /// `contextMenus.create`, `update`, `remove` and `removeAll` for the install's items.
     pub(super) fn menu_call(&mut self, install_id: &str, call: &str, first: &Value, second: &Value) -> Result<Value, String> {
@@ -218,18 +292,7 @@ impl Router {
                 if parent.as_ref().is_some_and(|p| find(items, p).is_none()) {
                     return Err("contextMenus.create: the parent item does not exist.".to_owned());
                 }
-                let mut item = MenuItem {
-                    id: id.clone(),
-                    parent,
-                    title: String::new(),
-                    kind: MenuKind::Normal,
-                    checked: false,
-                    contexts: vec!["page".to_owned()],
-                    document: Vec::new(),
-                    target: Vec::new(),
-                    enabled: true,
-                    visible: true,
-                };
+                let mut item = MenuItem::new(id.clone(), parent);
                 item.apply(props).map_err(|e| format!("contextMenus.create: {e}"))?;
                 items.push(item);
                 Ok(id)
@@ -273,39 +336,29 @@ impl Router {
         }
     }
 
-    /// The entries each install adds to a page's context menu at `ctx`: only on a page whose
-    /// host the install holds a grant for, in creation order below their parents.
-    pub fn menu(&self, ctx: &MenuContext, env: &Env) -> Vec<(String, String, Vec<MenuEntry>)> {
-        let Some(page) = ctx.page.as_ref() else { return Vec::new() };
-        let mut out = Vec::new();
-        for (install_id, items) in &self.menus {
+    /// The items of the installs that hold a grant for `page`'s host, for its context menu; none
+    /// on a page at Lockdown.
+    pub fn page_menu(&self, page: &Url, env: &Env) -> PageMenu {
+        let mut installs = Vec::new();
+        for (install_id, items) in self.menus.iter().filter(|_| !(env.locked)(page)) {
             let Some(installed) = self.installs.get(install_id).filter(|i| i.context_menus) else { continue };
-            if items.is_empty() || (env.locked)(page) || !self.granted(install_id, page, env) {
-                continue;
-            }
-            let mut entries = Vec::new();
-            self.walk(items, None, 0, ctx, &mut entries);
-            if !entries.is_empty() {
-                out.push((install_id.clone(), installed.title.clone(), entries));
+            if !items.is_empty() && self.granted(install_id, page, env) {
+                installs.push((install_id.clone(), installed.name.clone(), items.clone()));
             }
         }
-        out.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
-        out
+        installs.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+        PageMenu { page: (!installs.is_empty()).then(|| page.clone()), installs }
     }
 
-    fn walk(&self, items: &[MenuItem], parent: Option<&Value>, depth: usize, ctx: &MenuContext, out: &mut Vec<MenuEntry>) {
-        for item in items.iter().filter(|i| i.parent.as_ref().map(key) == parent.map(key) && i.fits(ctx)) {
-            let selection: String = ctx.selection.as_deref().unwrap_or_default().chars().take(32).collect();
-            out.push(MenuEntry {
-                id: key(&item.id),
-                title: item.title.replace("%s", &selection),
-                kind: item.kind,
-                checked: item.checked,
-                enabled: item.enabled,
-                depth,
-            });
-            self.walk(items, Some(&item.id), depth + 1, ctx, out);
-        }
+    /// The entries each install adds to a page's context menu at `ctx`: only on a page whose
+    /// host the install holds a grant for, in creation order below their parents.
+    pub fn menu(&self, ctx: &MenuContext, env: &Env) -> Vec<MenuGroup> {
+        ctx.page.as_ref().map(|page| self.page_menu(page, env).entries(ctx)).unwrap_or_default()
+    }
+
+    /// Changes whenever an item is created, changed or removed.
+    pub fn menu_revision(&self) -> u64 {
+        self.menu_rev
     }
 
     /// The user chose entry `id` of the install's menu in `tab`: a checkbox flips, a radio item
@@ -315,6 +368,7 @@ impl Router {
         let background = self.installs.get(install_id).is_some_and(|i| i.background);
         let Some(items) = self.menus.get_mut(install_id).filter(|_| listed && background) else { return Vec::new() };
         let Some(at) = items.iter().position(|i| key(&i.id) == id) else { return Vec::new() };
+        self.menu_rev += 1;
         let was = items[at].checked;
         match items[at].kind {
             MenuKind::Checkbox => items[at].checked = !was,
@@ -335,7 +389,7 @@ impl Router {
             ("linkUrl", ctx.link.as_ref().map(|u| Value::from(u.as_str()))),
             ("srcUrl", ctx.src.as_ref().map(|(u, _)| Value::from(u.as_str()))),
             ("mediaType", ctx.src.as_ref().map(|(_, kind)| Value::from(*kind))),
-            ("selectionText", ctx.selection.as_ref().map(|s| Value::from(s.chars().take(MAX_SELECTION).collect::<String>()))),
+            ("selectionText", ctx.selection.as_ref().map(|s| Value::from(s.chars().take(MAX_MENU_SELECTION).collect::<String>()))),
         ];
         for (name, value) in fields {
             if let Some(value) = value {

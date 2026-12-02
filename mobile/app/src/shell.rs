@@ -82,6 +82,8 @@ pub struct ViewProps {
     pub load: Option<Load>,
     /// The selection menu's assistant commands; none where the assistant may not see the page.
     pub assistant: Option<Vec<String>>,
+    /// What the tab's extensions add to its page's menu (`PageMenu::to_json`), or null.
+    pub extension_menu: serde_json::Value,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -406,6 +408,7 @@ impl<D: Platform> Shell<D> {
                 cert_exceptions: props.cert_exceptions.clone(),
                 load: self.loads.get(&key).filter(|_| !self.filters_held).cloned(),
                 assistant: self.model.assistant_menu_for(&self.core, props.assistant.as_ref(), &self.tab_url(key)),
+                extension_menu: self.extension_menu(key),
             })
             .collect()
     }

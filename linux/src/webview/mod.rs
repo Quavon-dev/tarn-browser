@@ -103,6 +103,8 @@ struct State {
     youtube: Cell<bool>,
     /// The commands a selection's menu offers after Ask Assistant about Selection; none hides both.
     assistant_menu: RefCell<Option<Vec<String>>>,
+    /// What the tab's extensions add to its context menu (`extensionMenu`).
+    extension_menu: RefCell<browser_core::tarn_ext::router::PageMenu>,
     processes: RefCell<std::collections::HashSet<i32>>,
     process: Cell<Option<i32>>,
     /// The sites an AI agent's window lets page-started navigations reach; `None` is no gate.
@@ -528,6 +530,66 @@ fn link_menu(state: &std::rc::Weak<State>, menu: &webkit6::ContextMenu, hit: &we
         }
     });
     menu.insert(&ContextMenuItem::from_gaction(&split, "Open Link in Split View", None), at as i32 + 1);
+}
+
+/// The tab's extension entries after a separator, a submenu per extension. WebKitGTK reports no
+/// frame and does not tell audio from video, which it reports as video; a selection's text is read
+/// once an entry is chosen.
+fn extension_menu_items(state: &std::rc::Weak<State>, menu: &webkit6::ContextMenu, hit: &webkit6::HitTestResult) {
+    use engine::tarn_ext::{MenuContext, MenuKind, has_children, menu_choices};
+    use webkit6::{ContextMenu, ContextMenuItem};
+    let Some(s) = state.upgrade().filter(|s| !scripts::locked(s)) else { return };
+    let url = |u: Option<glib::GString>| u.and_then(|u| Url::parse(&u).ok());
+    let media = url(hit.media_uri()).filter(|_| hit.context_is_media()).map(|u| (u, "video"));
+    let ctx = MenuContext {
+        page: s.page.borrow().clone(),
+        frame: None,
+        link: url(hit.link_uri()).filter(|_| hit.context_is_link()),
+        src: media.or_else(|| url(hit.image_uri()).filter(|_| hit.context_is_image()).map(|u| (u, "image"))),
+        selection: hit.context_is_selection().then(String::new),
+        editable: hit.context_is_editable(),
+    };
+    let groups = s.extension_menu.borrow().entries(&ctx);
+    if groups.is_empty() {
+        return;
+    }
+    let choices = menu_choices(&groups);
+    menu.append(&ContextMenuItem::new_separator());
+    let mut index = 0;
+    for (_, name, entries) in &groups {
+        let top = ContextMenu::new();
+        let mut open = vec![top.clone()];
+        for (at, entry) in entries.iter().enumerate() {
+            let this = index;
+            index += 1;
+            open.truncate(entry.depth + 1);
+            let Some(parent) = open.last().cloned() else { continue };
+            if entry.kind == MenuKind::Separator {
+                parent.append(&ContextMenuItem::new_separator());
+                continue;
+            }
+            if has_children(entries, at) {
+                let sub = ContextMenu::new();
+                parent.append(&ContextMenuItem::with_submenu(&entry.title, &sub));
+                open.push(sub);
+                continue;
+            }
+            let action_name = format!("extension-menu-{this}");
+            let action = match entry.kind {
+                MenuKind::Checkbox | MenuKind::Radio => gio::SimpleAction::new_stateful(&action_name, None, &entry.checked.to_variant()),
+                _ => gio::SimpleAction::new(&action_name, None),
+            };
+            action.set_enabled(entry.enabled);
+            let (state, (install_id, id), ctx) = (state.clone(), choices[this].clone(), ctx.clone());
+            action.connect_activate(move |_, _| {
+                if let Some(s) = state.upgrade() {
+                    scripts::extension_menu(&s, install_id.clone(), id.clone(), ctx.clone());
+                }
+            });
+            parent.append(&ContextMenuItem::from_gaction(&action, &entry.title, None));
+        }
+        menu.append(&ContextMenuItem::with_submenu(name, &top));
+    }
 }
 
 fn assistant_menu_items(state: &std::rc::Weak<State>, menu: &webkit6::ContextMenu, hit: &webkit6::HitTestResult) {
@@ -1285,6 +1347,7 @@ fn connect(state: &Rc<State>, web: &WebView) {
     web.connect_context_menu(move |_, menu, hit| {
         link_menu(&w, menu, hit);
         assistant_menu_items(&w, menu, hit);
+        extension_menu_items(&w, menu, hit);
         false
     });
     if let Some(finder) = web.find_controller() {
@@ -1430,6 +1493,10 @@ impl NativeComponent for TarnWebView {
             "muted" => return mute(state, value.as_bool().unwrap_or(false)),
             "assistantMenu" => {
                 *state.assistant_menu.borrow_mut() = engine::view_policy::menu_commands(value);
+                return;
+            }
+            "extensionMenu" => {
+                *state.extension_menu.borrow_mut() = browser_core::tarn_ext::router::PageMenu::from_json(value);
                 return;
             }
             "agentSites" => {

@@ -18,7 +18,8 @@ use objc2::runtime::{AnyClass, AnyObject, Bool, NSObjectProtocol, ProtocolObject
 use objc2::sel;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
 use objc2_app_kit::{
-    NSApplication, NSEventModifierFlags, NSMenu, NSMenuItem, NSModalResponse, NSModalResponseOK, NSOpenPanel, NSUserInterfaceItemIdentification,
+    NSApplication, NSControlStateValueOff, NSControlStateValueOn, NSEventModifierFlags, NSMenu, NSMenuItem, NSModalResponse, NSModalResponseOK, NSOpenPanel,
+    NSPasteboard, NSPasteboardTypeString, NSUserInterfaceItemIdentification,
 };
 use objc2_foundation::{
     NSArray, NSData, NSDictionary, NSError, NSHTTPURLResponse, NSObject, NSProgressReporting, NSRect, NSString, NSTimer, NSURL, NSURLAuthenticationChallenge,
@@ -202,6 +203,10 @@ pub(crate) struct DelegateState {
     pub split_link: Cell<Option<std::time::Instant>>,
     /// The commands a selection's menu offers after Ask Assistant about Selection; none hides both.
     pub assistant_menu: RefCell<Option<Vec<String>>>,
+    /// What extensions add to the page's menu (`ExtensionView::set_extension_menu`).
+    pub extension_menu: RefCell<Option<crate::tarn_ext::ExtensionMenu>>,
+    /// The extension entries the menu on screen shows, by tag, and where it opened.
+    pub extension_shown: RefCell<(Vec<(String, String)>, crate::tarn_ext::MenuContext)>,
     /// The text of the running find and where its results go (`WebView::find`).
     pub found: RefCell<Option<(String, Found)>>,
     /// The last restart of a new find, and whether it is still clearing the selection; a step
@@ -253,6 +258,8 @@ impl DelegateState {
             split_link: Cell::new(None),
             cert_exceptions: crate::cert::Exceptions::default(),
             assistant_menu: RefCell::default(),
+            extension_menu: RefCell::default(),
+            extension_shown: RefCell::default(),
             found: RefCell::default(),
             find_restart: Cell::new((0, false)),
         }
@@ -351,6 +358,65 @@ fn store_link_activated(action: &WKNavigationAction, shell_load: bool, page_link
     nav_policy::store_link_asks(nav_policy::StoreNav { redirect, shell_load, page_link, clicked })
 }
 
+/// Where a page's menu opened, from WebKit's hit test of the element (`_WKContextMenuElementInfo`,
+/// each read checked first); a selection's text is left to `selection_text`.
+fn menu_context(view: &WKWebView, element: &AnyObject, selected: bool) -> crate::tarn_ext::MenuContext {
+    // SAFETY: main-thread read of the live web view.
+    let page = to_url(unsafe { view.URL() });
+    let hit: Option<Retained<NSObject>> = if element.class().responds_to(sel!(hitTestResult)) {
+        // SAFETY: main-thread read of WebKit's element info; `hitTestResult` exists (checked) and
+        // returns a `_WKHitTestResult` or nil.
+        unsafe { msg_send![element, hitTestResult] }
+    } else {
+        None
+    };
+    let mut ctx = crate::tarn_ext::MenuContext { page, ..Default::default() };
+    if let Some(hit) = hit {
+        let has = |s: Sel| hit.respondsToSelector(s);
+        // SAFETY: each `_WKHitTestResult` getter exists (checked first) and returns a nullable NSURL,
+        // a BOOL, an NSInteger or a WKFrameInfo, as declared in WebKit's header.
+        unsafe {
+            let link: Option<Retained<NSURL>> = if has(sel!(absoluteLinkURL)) { msg_send![&*hit, absoluteLinkURL] } else { None };
+            let image: Option<Retained<NSURL>> = if has(sel!(absoluteImageURL)) { msg_send![&*hit, absoluteImageURL] } else { None };
+            let media: Option<Retained<NSURL>> = if has(sel!(absoluteMediaURL)) { msg_send![&*hit, absoluteMediaURL] } else { None };
+            let kind: isize = if has(sel!(elementType)) { msg_send![&*hit, elementType] } else { 0 };
+            let frame: Option<Retained<WKFrameInfo>> = if has(sel!(frameInfo)) { msg_send![&*hit, frameInfo] } else { None };
+            ctx.link = to_url(link);
+            let media = to_url(media).zip(match kind {
+                1 => Some("audio"),
+                2 => Some("video"),
+                _ => None,
+            });
+            ctx.src = media.or_else(|| to_url(image).map(|u| (u, "image")));
+            ctx.editable = has(sel!(isContentEditable)) && msg_send![&*hit, isContentEditable];
+            ctx.frame = frame.filter(|f| !f.isMainFrame()).and_then(|f| to_url(f.request().URL()));
+        }
+    }
+    ctx.with_selection(selected.then_some(""))
+}
+
+/// The view's selected text, through the services pasteboard protocol into a pasteboard of its own.
+fn selection_text(view: &WKWebView) -> Option<String> {
+    if !view.respondsToSelector(sel!(writeSelectionToPasteboard:types:)) {
+        return None;
+    }
+    let board = NSPasteboard::pasteboardWithUniqueName();
+    // SAFETY: AppKit's constant pasteboard type.
+    let plain = unsafe { NSPasteboardTypeString };
+    // WebKit writes the plain text only when asked for the legacy string type, which AppKit
+    // reads back as the plain-text type.
+    let legacy = NSString::from_str("NSStringPboardType");
+    let types = NSArray::from_slice(&[&*legacy]);
+    // SAFETY: `writeSelectionToPasteboard:types:` (checked above) takes a pasteboard and an array of
+    // types and returns a BOOL, on the main thread.
+    let wrote: bool = unsafe { msg_send![view, writeSelectionToPasteboard: &*board, types: &*types] };
+    let text = wrote.then(|| board.stringForType(plain)).flatten().map(|s| s.to_string());
+    // SAFETY: `-[NSPasteboard releaseGlobally]` takes and returns nothing; the unique pasteboard is
+    // not used after it.
+    let () = unsafe { msg_send![&*board, releaseGlobally] };
+    text
+}
+
 pub(crate) fn to_url(url: Option<Retained<NSURL>>) -> Option<Url> {
     let s = url?.absoluteString()?.to_string();
     Url::parse(&s).ok()
@@ -376,7 +442,7 @@ define_class!(
         // WebKit's link menu opens a new window, which Tarn shows as a tab: the entry says so, and
         // Open Link in Split View takes the same path, with its pop-up checks, in `create_web_view`.
         #[unsafe(method_id(_webView:contextMenu:forElement:))]
-        fn context_menu(&self, _web_view: &WKWebView, menu: &NSMenu, _element: &AnyObject) -> Retained<NSMenu> {
+        fn context_menu(&self, web_view: &WKWebView, menu: &NSMenu, element: &AnyObject) -> Retained<NSMenu> {
             self.ivars().split_link.set(None);
             let new_window = NSString::from_str("WKMenuItemIdentifierOpenLinkInNewWindow");
             let items = menu.itemArray();
@@ -404,7 +470,30 @@ define_class!(
             if let Some(commands) = self.ivars().assistant_menu.borrow().as_ref().filter(|_| selected) {
                 self.add_assistant_items(menu, commands);
             }
+            let extensions = self.ivars().extension_menu.borrow().clone();
+            if let Some(extensions) = extensions {
+                let mut ctx = menu_context(web_view, element, selected);
+                let mut groups = extensions(&ctx);
+                // The text fills a title's `%s` only; never read in an editable field, which may be a password's.
+                if let Some(text) = (!groups.is_empty() && selected && !ctx.editable).then(|| selection_text(web_view)).flatten() {
+                    ctx = ctx.with_selection(Some(&text));
+                    groups = extensions(&ctx);
+                }
+                *self.ivars().extension_shown.borrow_mut() = (crate::tarn_ext::menu_choices(&groups), ctx.unread());
+                self.add_extension_items(menu, &groups);
+            }
             menu.retain()
+        }
+
+        #[unsafe(method(extensionMenuItem:))]
+        fn extension_menu_item(&self, sender: &NSMenuItem) {
+            let chosen = {
+                let shown = self.ivars().extension_shown.borrow();
+                usize::try_from(sender.tag()).ok().and_then(|at| shown.0.get(at)).map(|(install_id, id)| (install_id.clone(), id.clone(), shown.1.clone()))
+            };
+            if let Some((install_id, id, ctx)) = chosen {
+                self.emit(Event::ExtensionMenu { install_id, id, ctx: Box::new(ctx) });
+            }
         }
 
         #[unsafe(method(askAssistant:))]
@@ -1136,6 +1225,68 @@ impl Delegate {
         let parent = unsafe { NSMenuItem::initWithTitle_action_keyEquivalent(NSMenuItem::alloc(mtm), &title, None, &NSString::new()) };
         parent.setSubmenu(Some(&sub));
         menu.addItem(&parent);
+    }
+
+    pub(crate) fn set_extension_menu(&self, menu: crate::tarn_ext::ExtensionMenu) {
+        *self.ivars().extension_menu.borrow_mut() = Some(menu);
+    }
+
+    /// After a separator, a submenu per install named after it with its entries; each entry sends
+    /// `extensionMenuItem:` with its index in `menu_choices` as tag.
+    fn add_extension_items(&self, menu: &NSMenu, groups: &[crate::tarn_ext::MenuGroup]) {
+        use crate::tarn_ext::{MenuKind, has_children};
+        let mtm = self.mtm();
+        let submenu = |title: &NSString| {
+            let sub = NSMenu::initWithTitle(NSMenu::alloc(mtm), title);
+            sub.setAutoenablesItems(false);
+            sub
+        };
+        if !groups.is_empty() {
+            menu.addItem(&NSMenuItem::separatorItem(mtm));
+        }
+        let mut tag = 0;
+        for (_, name, entries) in groups {
+            let name = NSString::from_str(name);
+            let mut open = vec![submenu(&name)];
+            for (at, entry) in entries.iter().enumerate() {
+                open.truncate(entry.depth + 1);
+                let Some(parent) = open.last().cloned() else { continue };
+                tag += 1;
+                if entry.kind == MenuKind::Separator {
+                    parent.addItem(&NSMenuItem::separatorItem(mtm));
+                    continue;
+                }
+                let title = NSString::from_str(&entry.title);
+                let holds = has_children(entries, at);
+                // SAFETY: `extensionMenuItem:` is implemented above with the `(id)sender` signature AppKit
+                // sends; the menu holds its target weakly, and WebKit keeps this delegate while it shows a menu.
+                let item = unsafe {
+                    let item = NSMenuItem::initWithTitle_action_keyEquivalent(
+                        NSMenuItem::alloc(mtm),
+                        &title,
+                        (!holds).then_some(sel!(extensionMenuItem:)),
+                        &NSString::new(),
+                    );
+                    item.setTarget(Some(self));
+                    item
+                };
+                item.setTag(tag - 1);
+                item.setEnabled(entry.enabled);
+                if matches!(entry.kind, MenuKind::Checkbox | MenuKind::Radio) {
+                    item.setState(if entry.checked { NSControlStateValueOn } else { NSControlStateValueOff });
+                }
+                parent.addItem(&item);
+                if holds {
+                    let sub = submenu(&title);
+                    item.setSubmenu(Some(&sub));
+                    open.push(sub);
+                }
+            }
+            // SAFETY: a parent entry with no action; its submenu holds the install's entries.
+            let parent = unsafe { NSMenuItem::initWithTitle_action_keyEquivalent(NSMenuItem::alloc(mtm), &name, None, &NSString::new()) };
+            parent.setSubmenu(open.first().map(|m| &**m));
+            menu.addItem(&parent);
+        }
     }
 
     pub(crate) fn set_sink(&self, sink: Rc<dyn Fn(Event)>) {

@@ -95,6 +95,8 @@ pub struct ViewItem {
     pub muted: bool,
     /// The `assistantMenu` prop: the selection menu's commands, or null where the assistant may not see the page.
     pub assistant: Value,
+    /// The `extensionMenu` prop: what the tab's extensions add to its context menu, or null.
+    pub extension_menu: Value,
     /// The `agentSites` prop: the sites an agent window's gate lets through, or null for no gate.
     pub agent_sites: Value,
     pub opener: String,
@@ -453,6 +455,7 @@ pub fn views(b: &Browser, shown: bool) -> Vec<ViewItem> {
                 file: page.is_some_and(|p| p.file),
                 muted: b.muted_with(key, &muted),
                 assistant: page.and_then(|p| b.model.assistant_menu_for(&b.core, commands.as_ref(), &p.url)).map_or(Value::Null, Value::from),
+                extension_menu: b.extension_menu(key),
                 agent_sites: b.agent_sites.clone().map_or(Value::Null, Value::from),
                 opener: page.and_then(|p| p.opener).map(|k| format!("{}-{}", k.private, k.id)).unwrap_or_default(),
                 active: shown && (b.model.active == Some(key) || panes.contains(&key)),
@@ -501,6 +504,7 @@ fn peek_item(b: &Browser) -> Option<PeekItem> {
         file: false,
         muted: false,
         assistant: Value::Null,
+        extension_menu: Value::Null,
         agent_sites: b.agent_sites.clone().map_or(Value::Null, Value::from),
         opener: peek.opener.map(|k| format!("{}-{}", k.private, k.id)).unwrap_or_default(),
         active: true,

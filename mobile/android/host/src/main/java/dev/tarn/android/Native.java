@@ -121,6 +121,8 @@ final class Native {
 
     static native String selectionAnswer(String answer);
 
+    static native String extensionMenu(String menu, String ctx);
+
     static native String mediaAnswer(String answer);
 
     static native String mediaStateScript();

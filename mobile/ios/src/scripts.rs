@@ -36,7 +36,7 @@ pub(crate) fn fnv(text: &str) -> u64 {
 }
 
 impl Inner {
-    fn locked(&self) -> bool {
+    pub(crate) fn locked(&self) -> bool {
         let built = self.built.borrow();
         let Some(built) = built.as_ref() else { return true };
         built.level == ShieldLevel::Lockdown || built.web.current_url().is_none_or(|u| self.props.borrow().site(&u) == ShieldLevel::Lockdown)
@@ -62,6 +62,25 @@ impl Inner {
         self.run(Some(page_scripts::SELECTED_TEXT.to_owned()), move |text| {
             context.emit("assistantSelection", json!({ "url": shown, "text": browser_core::page_ops::selection_answer(&text), "command": command }))
         });
+    }
+
+    /// An extension entry of a page menu was chosen: the shell hears it with the selection's text,
+    /// read in the shell's world while the page still shows the origin the menu opened on.
+    pub(crate) fn extension_menu(&self, install: String, id: String, ctx: engine::tarn_ext::MenuContext) {
+        let context = self.context.clone();
+        let tell = move |ctx: &engine::tarn_ext::MenuContext| context.emit("extensionMenu", json!({ "install": install, "id": id, "ctx": ctx.to_json() }));
+        if self.locked() {
+            return;
+        }
+        if ctx.selection.is_none() {
+            return tell(&ctx);
+        }
+        let read = page_scripts::split_address(move |read, text| {
+            if url::Url::parse(&read).ok().map(|u| u.origin()) == ctx.page.as_ref().map(url::Url::origin) {
+                tell(&ctx.clone().with_selection(Some(&text)));
+            }
+        });
+        self.run(Some(page_scripts::with_address(page_scripts::SELECTED_TEXT)), read);
     }
 
     pub(crate) fn script_command(&self, name: &str, args: &Value) -> bool {

@@ -14,7 +14,7 @@ type TestShell = Shell<Memory>;
 const ID: &str = "0123456789abcdef0123456789abcdef";
 
 fn fixture(dir: &Path, extra: &[&str]) {
-    let mut permissions = vec!["storage", "alarms", "declarativeNetRequest"];
+    let mut permissions = vec!["storage", "alarms", "declarativeNetRequest", "contextMenus"];
     permissions.extend(extra);
     let manifest = json!({
         "manifest_version": 3, "name": "Shop Helper", "version": "1.0",
@@ -207,6 +207,36 @@ fn storage_and_messages_go_through_the_router() {
     assert!(posts_to_tab(&effects, s.tab).iter().any(|r| r["id"] == 2 && r["result"] == "pong"));
     s.shell.extensions_tick(Instant::now() + IDLE + Duration::from_secs(1));
     assert!(s.shell.page_views().is_empty(), "an idle background page stops");
+}
+
+#[test]
+fn a_context_menu_item_reaches_the_tabs_prop_and_a_choice_its_background() {
+    let mut s = setup();
+    let now = Instant::now();
+    gate(&mut s, "https://shop.test/", now);
+    s.shell.answer_ask(true, true, now);
+    message(&mut s, json!({"id": 1, "call": "runtime.sendMessage", "args": ["ping"]}));
+    let call = |call: &str, args: Value| json!({"world": world().name(), "json": json!({"id": 9, "call": call, "args": args}).to_string()});
+    s.shell.page_message(s.profile, ID, PageKind::Background, &call("ready", json!([])), now);
+    s.shell.page_message(
+        s.profile,
+        ID,
+        PageKind::Background,
+        &call("contextMenus.create", json!([{"id": "look", "title": "Look up %s", "contexts": ["selection"]}])),
+        now,
+    );
+    let prop = s.shell.views().into_iter().find(|v| v.key == s.tab).unwrap().extension_menu;
+    let at = engine::tarn_ext::MenuContext { page: Url::parse("https://shop.test/cart").ok(), selection: Some(String::new()), ..Default::default() };
+    let listed = browser_core::tarn_ext::router::PageMenu::from_json(&prop).entries(&at);
+    assert_eq!((listed[0].1.as_str(), listed[0].2[0].title.as_str()), ("Shop Helper", "Look up"), "the selection's text is read once chosen");
+    let chosen = |url: &str| json!({"install": ID, "id": "look", "ctx": at.clone().with_selection(Some("green tea")).to_json(), "url": url});
+    let tab = s.tab;
+    let effects = s.shell.event(tab, MENU, &chosen("https://shop.test/other"), 3);
+    let heard: Vec<Value> =
+        effects.iter().filter_map(|e| if let Effect::PagePost(_, PageKind::Background, json) = e { serde_json::from_str(json).ok() } else { None }).collect();
+    assert_eq!(heard[0]["event"], "contextMenus.onClicked");
+    assert_eq!((heard[0]["args"][0]["selectionText"].as_str(), heard[0]["args"][0]["pageUrl"].as_str()), (Some("green tea"), Some("https://shop.test/cart")));
+    assert!(s.shell.event(tab, MENU, &chosen("https://news.test/"), 4).is_empty(), "a selection read from another site is dropped");
 }
 
 #[test]

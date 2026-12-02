@@ -14,7 +14,10 @@ use objc2_foundation::{
     NSArray, NSDictionary, NSError, NSHTTPURLResponse, NSInteger, NSObject, NSString, NSURL, NSURLAuthenticationChallenge, NSURLCredential,
     NSURLProtectionSpace,
 };
-use objc2_ui_kit::{UIAction, UIContextMenuConfiguration, UIMenu, UIMenuBuilder, UIMenuElement, UIMenuOptions, UIMenuRoot, UIMenuSystem, UIResponder, UIView};
+use objc2_ui_kit::{
+    UIAction, UIContextMenuConfiguration, UIMenu, UIMenuBuilder, UIMenuElement, UIMenuElementAttributes, UIMenuElementState, UIMenuOptions, UIMenuRoot,
+    UIMenuSystem, UIResponder, UIView,
+};
 use objc2_web_kit::{
     WKDownload, WKFrameInfo, WKMediaCaptureType, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
     WKNavigationResponsePolicy, WKNavigationType, WKPermissionDecision, WKSecurityOrigin, WKUIDelegate, WKWebViewConfiguration, WKWebpagePreferences,
@@ -94,23 +97,13 @@ define_class!(
             // SAFETY: main-thread read of the view's own UI delegate, a `Handler` or nil.
             let delegate: Option<Retained<AnyObject>> = unsafe { msg_send![self, UIDelegate] };
             let Some(inner) = delegate.and_then(|d| d.downcast::<Handler>().ok()).and_then(|h| h.inner()) else { return };
-            let Some(commands) = inner.props.borrow().assistant_menu.clone() else { return };
-            let action = |title: &str, command: Option<String>| -> Retained<UIMenuElement> {
-                let inner = Rc::downgrade(&inner);
-                let ask = RcBlock::new(move |_: NonNull<UIAction>| {
-                    if let Some(inner) = inner.upgrade() {
-                        inner.ask_selection(command.clone());
-                    }
-                });
-                // SAFETY: the handler is a valid block, which UIKit copies; no image or identifier.
-                let action = unsafe { UIAction::actionWithTitle_image_identifier_handler(&NSString::from_str(title), None, None, RcBlock::as_ptr(&ask), mtm) };
-                Retained::into_super(action)
-            };
-            let mut items = vec![action(view_policy::ASK_SELECTION, None)];
-            if !commands.is_empty() {
-                let children: Vec<Retained<UIMenuElement>> = commands.into_iter().map(|name| action(&name.clone(), Some(name))).collect();
-                let sub = UIMenu::menuWithTitle_children(&NSString::from_str(view_policy::ASSISTANT_COMMANDS), &NSArray::from_retained_slice(&children), mtm);
-                items.push(Retained::into_super(sub));
+            // SAFETY: main-thread read of the view's own address, an NSURL or nil.
+            let page = ns_url(unsafe { msg_send![self, URL] });
+            let ctx = engine::tarn_ext::MenuContext { page, selection: Some(String::new()), ..Default::default() };
+            let mut items = assistant_elements(&inner, mtm);
+            items.extend(extension_elements(&inner, &ctx, mtm));
+            if items.is_empty() {
+                return;
             }
             let menu = UIMenu::menuWithTitle_image_identifier_options_children(&NSString::new(), None, None, UIMenuOptions::DisplayInline, &NSArray::from_retained_slice(&items), mtm);
             // SAFETY: `UIMenuRoot` is UIKit's constant identifier of every menu's root.
@@ -118,6 +111,83 @@ define_class!(
         }
     }
 );
+
+/// Ask Assistant about Selection and its commands, where the tab's page may be shared with it.
+fn assistant_elements(inner: &Rc<Inner>, mtm: MainThreadMarker) -> Vec<Retained<UIMenuElement>> {
+    let Some(commands) = inner.props.borrow().assistant_menu.clone() else { return Vec::new() };
+    let action = |title: &str, command: Option<String>| -> Retained<UIMenuElement> {
+        let inner = Rc::downgrade(inner);
+        let ask = RcBlock::new(move |_: NonNull<UIAction>| {
+            if let Some(inner) = inner.upgrade() {
+                inner.ask_selection(command.clone());
+            }
+        });
+        // SAFETY: the handler is a valid block, which UIKit copies; no image or identifier.
+        let action = unsafe { UIAction::actionWithTitle_image_identifier_handler(&NSString::from_str(title), None, None, RcBlock::as_ptr(&ask), mtm) };
+        Retained::into_super(action)
+    };
+    let mut items = vec![action(view_policy::ASK_SELECTION, None)];
+    if !commands.is_empty() {
+        let children: Vec<Retained<UIMenuElement>> = commands.into_iter().map(|name| action(&name.clone(), Some(name))).collect();
+        let sub = UIMenu::menuWithTitle_children(&NSString::from_str(view_policy::ASSISTANT_COMMANDS), &NSArray::from_retained_slice(&children), mtm);
+        items.push(Retained::into_super(sub));
+    }
+    items
+}
+
+/// What the tab's extensions add to a menu opened at `ctx`, a submenu per extension. UIKit menus
+/// have no separators; a separator entry is left out.
+fn extension_elements(inner: &Rc<Inner>, ctx: &engine::tarn_ext::MenuContext, mtm: MainThreadMarker) -> Vec<Retained<UIMenuElement>> {
+    if inner.locked() {
+        return Vec::new();
+    }
+    let groups = inner.props.borrow().extension_menu.entries(ctx);
+    let choices = engine::tarn_ext::menu_choices(&groups);
+    let mut base = 0;
+    let mut out = Vec::new();
+    for (_, name, entries) in &groups {
+        let children = extension_children(inner, entries, None, (&choices[base..], ctx), mtm);
+        base += entries.len();
+        out.push(Retained::into_super(UIMenu::menuWithTitle_children(&NSString::from_str(name), &NSArray::from_retained_slice(&children), mtm)));
+    }
+    out
+}
+
+fn extension_children(
+    inner: &Rc<Inner>,
+    entries: &[engine::tarn_ext::MenuEntry],
+    parent: Option<usize>,
+    (choices, ctx): (&[(String, String)], &engine::tarn_ext::MenuContext),
+    mtm: MainThreadMarker,
+) -> Vec<Retained<UIMenuElement>> {
+    use engine::tarn_ext::MenuKind;
+    let shown = engine::tarn_ext::menu_children(entries, parent).into_iter().filter(|at| entries[*at].kind != MenuKind::Separator);
+    shown
+        .map(|at| {
+            let entry = &entries[at];
+            let title = NSString::from_str(&entry.title);
+            if engine::tarn_ext::has_children(entries, at) {
+                let below = extension_children(inner, entries, Some(at), (choices, ctx), mtm);
+                return Retained::into_super(UIMenu::menuWithTitle_children(&title, &NSArray::from_retained_slice(&below), mtm));
+            }
+            let (weak, (install, id), ctx) = (Rc::downgrade(inner), choices[at].clone(), ctx.clone());
+            let choose = RcBlock::new(move |_: NonNull<UIAction>| {
+                if let Some(inner) = weak.upgrade() {
+                    inner.extension_menu(install.clone(), id.clone(), ctx.clone());
+                }
+            });
+            // SAFETY: the handler is a valid block, which UIKit copies; no image or identifier.
+            let action = unsafe { UIAction::actionWithTitle_image_identifier_handler(&title, None, None, RcBlock::as_ptr(&choose), mtm) };
+            if matches!(entry.kind, MenuKind::Checkbox | MenuKind::Radio) && entry.checked {
+                action.setState(UIMenuElementState::On);
+            }
+            if !entry.enabled {
+                action.setAttributes(UIMenuElementAttributes::Disabled);
+            }
+            Retained::into_super(action)
+        })
+        .collect()
+}
 
 impl PageWebView {
     pub(crate) fn make(mtm: MainThreadMarker, frame: CGRect, configuration: &WKWebViewConfiguration) -> Retained<WebView> {
@@ -284,6 +354,15 @@ define_class!(
                 }
                 // SAFETY: UIKit passes WebKit's suggested entries, valid for the duration of the call.
                 items.extend(unsafe { suggested.as_ref() }.iter());
+                if let Some(inner) = inner.upgrade() {
+                    let ctx = engine::tarn_ext::MenuContext { page: web.current_url(), link: link.clone(), ..Default::default() };
+                    let extensions = extension_elements(&inner, &ctx, mtm);
+                    if !extensions.is_empty() {
+                        let group = NSArray::from_retained_slice(&extensions);
+                        let group = UIMenu::menuWithTitle_image_identifier_options_children(&NSString::new(), None, None, UIMenuOptions::DisplayInline, &group, mtm);
+                        items.push(Retained::into_super(group));
+                    }
+                }
                 Retained::autorelease_return(UIMenu::menuWithChildren(&NSArray::from_retained_slice(&items), mtm))
             });
             // SAFETY: no identifier or preview provider (WebKit's preview), and a valid action provider, which UIKit copies.

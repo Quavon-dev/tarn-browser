@@ -16,7 +16,8 @@ use super::{Access, Package};
 mod apis;
 mod extras;
 pub use apis::{CookieOp, DOWNLOAD_START, MAX_NOTIFY, NOT_ON_CLIENT, auth_redirect, auth_stops};
-pub use extras::{MAX_MENU_ITEMS, MAX_REGISTERED_BYTES, MenuContext, MenuEntry, MenuKind, Registered};
+pub use engine::tarn_ext::{MenuContext, MenuEntry, MenuGroup, MenuKind};
+pub use extras::{MAX_MENU_ITEMS, MAX_REGISTERED_BYTES, PageMenu, Registered};
 
 pub const MAX_RATE: usize = 200;
 pub const QUOTA_BYTES: usize = 5 << 20;
@@ -238,6 +239,8 @@ pub struct ActionState {
 struct Installed {
     dir: std::path::PathBuf,
     origin_id: String,
+    /// The extension's name, which names its entries in a page's menu.
+    name: String,
     title: String,
     storage: bool,
     alarms: bool,
@@ -378,6 +381,8 @@ pub struct Router {
     stale_titles: HashMap<TabId, (String, Option<String>)>,
     alarms: HashMap<String, BTreeMap<String, Alarm>>,
     menus: HashMap<String, Vec<extras::MenuItem>>,
+    /// Counts the changes to `menus`, for a shell that keeps a tab's `PageMenu`.
+    menu_rev: u64,
     registered: HashMap<String, Vec<Registered>>,
     notes: HashMap<String, Vec<String>>,
     next_note: u64,
@@ -452,6 +457,7 @@ impl Router {
             Installed {
                 dir: package.dir.clone(),
                 origin_id: package.origin_id.clone(),
+                name: crate::theme_fetch::shown(&package.name),
                 title: crate::theme_fetch::shown(&title),
                 storage: m.storage,
                 alarms: m.alarms,
@@ -494,7 +500,7 @@ impl Router {
         out.extend(self.end_ports(|e| matches!(e.from, From::Page(_)), Some(install_id), Some(env)));
         self.startup.remove(install_id);
         self.alarms.remove(install_id);
-        self.menus.remove(install_id);
+        self.menu_rev += u64::from(self.menus.remove(install_id).is_some());
         self.registered.remove(install_id);
         self.forget_requests(install_id);
         self.runs.retain(|_, r| r.install_id != install_id);
@@ -748,7 +754,11 @@ impl Router {
             }
             c if c.starts_with("alarms.") && page && alarms_allowed => self.alarm_call(&sender.install_id, c, &arg(0), &arg(1), env.now),
             c if c.starts_with("storage.") && storage_allowed => return self.storage_call(sender, id, c, &arg(0), env),
-            c if c.starts_with("contextMenus.") && page && menus_allowed => self.menu_call(&sender.install_id, c, &arg(0), &arg(1)),
+            c if c.starts_with("contextMenus.") && page && menus_allowed => {
+                let result = self.menu_call(&sender.install_id, c, &arg(0), &arg(1));
+                self.menu_rev += u64::from(result.is_ok());
+                result
+            }
             c if c.starts_with("scripting.") && page && scripting_allowed => return self.scripting_call(sender, id, c, &arg(0), env),
             "commands.getAll" if page => Ok(self.commands_json(&sender.install_id)),
             c if page && apis::api_of(c).is_some() => return self.api_call(sender, id, c, args, env),

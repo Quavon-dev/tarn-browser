@@ -61,6 +61,7 @@ impl<D: Platform> Shell<D> {
             cert_exceptions: props.cert_exceptions,
             load: (!self.filters_held).then(|| mini.load.clone()),
             assistant: None,
+            extension_menu: Value::Null,
         })
     }
 

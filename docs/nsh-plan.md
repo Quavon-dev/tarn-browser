@@ -116,6 +116,12 @@ added, with the key named.
   the toolbar. Page views may only navigate within their own origin.
 - **Network rules:** each install's rule list compiles through `WebKitUserContentFilterStore`
   into the tab's content manager, for the hosts it holds a grant for.
+- **Context menu:** the shell keeps each tab's `Runtime::page_menu` as the view's `extensionMenu`
+  prop and redraws it when an install's items change; the `context-menu` signal lists
+  `PageMenu::entries` after WebKit's entries, a submenu per extension. Gap: WebKitGTK's hit test
+  names no frame and does not tell audio from video, so `frame` items never show and audio counts
+  as video; it reads no selection as the menu opens, so `%s` in a title stays empty and the text is
+  read in Tarn's world once an entry is chosen.
 - **Not in private spaces, burner tabs or Lockdown.** Files are hash-checked before every load; a
   changed install is turned off and its site grants are dropped.
 

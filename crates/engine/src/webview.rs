@@ -1196,6 +1196,10 @@ impl crate::tarn_ext::ExtensionView for WebView {
         crate::tarn_webkit::set_gate(&self.view, &self._delegate, gate);
     }
 
+    fn set_extension_menu(&self, menu: crate::tarn_ext::ExtensionMenu) {
+        self._delegate.set_extension_menu(menu);
+    }
+
     fn add_extension_scripts(&self, scripts: Rc<crate::tarn_ext::WorldScripts>) {
         crate::tarn_webkit::add_scripts(&self.view, scripts);
     }

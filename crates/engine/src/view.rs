@@ -396,6 +396,10 @@ impl crate::tarn_ext::ExtensionView for WebView {
         both!(self, v => v.set_extension_gate(gate))
     }
 
+    fn set_extension_menu(&self, menu: crate::tarn_ext::ExtensionMenu) {
+        both!(self, v => v.set_extension_menu(menu))
+    }
+
     fn add_extension_scripts(&self, scripts: Rc<crate::tarn_ext::WorldScripts>) {
         both!(self, v => v.add_extension_scripts(scripts))
     }
