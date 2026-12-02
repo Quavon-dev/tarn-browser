@@ -164,6 +164,13 @@ impl Theme {
     pub fn selected() -> Rgba {
         get(|t| rgba(t.accent & 0xffffff00 | 0x52))
     }
+    pub fn lifted() -> Rgba {
+        if Self::is_light() { Self::surface() } else { Self::pressed() }
+    }
+    /// Only under the opaque light-theme card: through a translucent fill it reads as a stain.
+    pub fn lifted_shadow() -> Vec<BoxShadow> {
+        if Self::is_light() { Self::elevation(1., 3.) } else { Vec::new() }
+    }
     pub fn pressed() -> Rgba {
         get(|t| rgba(t.pressed))
     }

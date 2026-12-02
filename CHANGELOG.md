@@ -40,6 +40,13 @@ All notable changes to Tarn are documented in this file. The format is based on
   under Imported from Arc › Favorites. A space or folder of the same name is reused, so importing
   again adds nothing twice. On macOS and Windows.
 
+### Changed
+
+- Pinned sites in the sidebar are square tiles, and the open one is a brighter card (with a soft
+  shadow in light themes) in place of an accent fill and outline; resting tiles lose their
+  outline in dark themes. Settings › Appearance › Pinned sites now picks Square, Wide (the
+  earlier shorter tiles) or Compact. On every client with the tile sidebar.
+
 ### Fixed
 
 - Chromium tabs on macOS download files instead of refusing with "Downloads in Chromium tabs are

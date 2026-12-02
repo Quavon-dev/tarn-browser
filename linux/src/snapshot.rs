@@ -194,7 +194,7 @@ pub struct Snapshot {
     pub chrome: bool,
     /// Groups and folders as cards.
     pub cards: bool,
-    pub small_tiles: bool,
+    pub tile_shape: browser_core::prefs::TileShape,
     /// A space without a tab or folder, whose sidebar shows a hint in place of the rule and Tidy.
     pub empty: bool,
     /// Sleeping tabs greyed out with a moon.
@@ -589,7 +589,7 @@ pub fn snapshot_with(b: &Browser, web_shown: bool, heavy: &HashSet<TabKey>) -> S
         media_polls: b.player.polls(),
         chrome: b.sidebar_chrome(),
         cards: b.pref(browser_core::prefs::SIDEBAR_CARDS),
-        small_tiles: b.pref(browser_core::prefs::SMALL_TILES),
+        tile_shape: browser_core::prefs::TileShape::new(b.pref(browser_core::prefs::SMALL_TILES), b.pref(browser_core::prefs::WIDE_TILES)),
         empty: browser_core::sidebar::space_empty(&b.model),
         dim: b.pref(browser_core::prefs::DIM_SLEEPING),
         chats: b.sidebar_chats(),

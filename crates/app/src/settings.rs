@@ -1,4 +1,5 @@
 use browser_core::library::HistoryRange;
+use browser_core::prefs::TileShape;
 use gpui::{
     AnyElement, App, AppContext, Bounds, Context, Div, FocusHandle, Focusable, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
     MouseMoveEvent, ParentElement, Pixels, PromptLevel, Render, RenderImage, SharedString, Stateful, StatefulInteractiveElement, Styled, Subscription,
@@ -81,7 +82,7 @@ const PANES: [(SettingsPane, Icon, &str, &str, &str); 14] = [
         Icon::Palette,
         "Appearance",
         "Theme, accent colour, motion and layout.",
-        "theme dark light match system accent colour color motion reduce toolbar compact density sidebar search bar effect tips design glass liquid transparency translucent blur corners round square frame margin edge thickness colours tint pinned sites tiles favorites groups folders cards rows chats assistant changed unread dots sleeping dim hover preview snapshot window solid toolbar",
+        "theme dark light match system accent colour color motion reduce toolbar compact density sidebar search bar effect tips design glass liquid transparency translucent blur corners round square wide frame margin edge thickness colours tint pinned sites tiles favorites groups folders cards rows chats assistant changed unread dots sleeping dim hover preview snapshot window solid toolbar",
     ),
     (
         SettingsPane::Tabs,
@@ -1087,10 +1088,14 @@ impl SettingsWindow {
                     .child(self.choice_row(
                         false,
                         "Pinned sites",
-                        "The tiles at the top of the sidebar: large, or a compact row that fits more.",
-                        &["Large", "Compact"],
-                        s.prefs.get(Pref::SmallTiles) as usize,
-                        |b, ix, cx| b.set_pref(Pref::SmallTiles, ix == 1, cx),
+                        TileShape::NOTE,
+                        &TileShape::NAMES,
+                        TileShape::new(s.prefs.get(Pref::SmallTiles), s.prefs.get(Pref::WideTiles)).index(),
+                        |b, ix, cx| {
+                            let shape = TileShape::from_index(ix);
+                            b.set_pref(Pref::SmallTiles, shape == TileShape::Compact, cx);
+                            b.set_pref(Pref::WideTiles, shape == TileShape::Wide, cx);
+                        },
                         cx,
                     ))
                     .child(self.choice_row(
@@ -1300,6 +1305,7 @@ mod tests {
         assert_eq!(found("lockd"), ["Protection"]);
         assert_eq!(found("COOKIE ban"), ["Privacy"]);
         assert_eq!(found("density"), ["Appearance"]);
+        assert_eq!(found("wide"), ["Appearance"]);
         assert_eq!(found("").len(), super::PANES.len());
         assert!(found("ock").is_empty(), "words match from their start");
     }
