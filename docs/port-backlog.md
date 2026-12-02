@@ -166,40 +166,6 @@ Reference: `crates/app/src/settings/extensions.rs` (macOS and Windows).
 - [ ] iOS — as Linux, through the platform's folder picker
 - [ ] Android — as Linux, through the platform's folder picker
 
-### What popular Chrome extensions still need from Tarn's runtime (2026-11-28)
-
-What it does: extensions such as Dark Reader, Vimium, Refined GitHub and Video Speed Controller
-install once they use only the supported subset; each of them is refused by the first key it needs
-that the subset lacks.
-Shared API: `browser_core::tarn_ext::manifest` (the subset) and `browser_core::tarn_ext::router` (the
-`chrome.*` calls), `engine::tarn_ext` for engine hooks.
-Reference: `crates/browser-core/src/tarn_ext`, `crates/engine/src/tarn_ext_shim.js`.
-
-In the subset on every client: `scripting` for registered content scripts, `contextMenus` items
-and `commands`, each behind its switch in Settings › Extensions; `webNavigation`, `notifications`,
-`sidePanel`, `cookies`, `downloads` and `identity` too, and what their shells still lack is the
-entry above. `fontSettings` (an empty font list), `offscreen`, `userScripts`,
-`web_accessible_resources`, `content_security_policy`, `storage.managed_schema` and
-`world: "MAIN"` content scripts are accepted and grant nothing. `scripting.executeScript`,
-`insertCSS` and `removeCSS` run in a tab's top frame through the web view operation
-`run_extension_script` (`docs/shared-core.md` §1) on macOS, Windows, iOS and Android; Linux
-answers that the script could not run. Dark Reader 4.9 from the Chrome Web Store installs and
-darkens pages in macOS WebKit tabs. Still missing everywhere: running a `world: "MAIN"` content
-script or `executeScript` in that world (refused as unsafe until an engine can bind a run to the
-document it checked), scripts in subframes, `chrome.offscreen`, the `permissions` and `windows`
-permissions and a background that runs as a worker rather than a page. uBlock Origin Lite is
-refused by its network rules: it enables 6 rule files (at most 5) whose rules use `priority`,
-`redirect`, `modifyHeaders`, `excludedRequestDomains`, `requestMethods` and `responseHeaders`,
-which the subset refuses; that is a decision for the maintainers (S18). Each is a new surface and
-goes through `docs/threat-model.md` S18 first, on every client.
-
-- [x] macOS
-- [x] Windows
-- [ ] Linux — `run_extension_script` in `linux/src/webview` (`evaluate_javascript` in the
-  install's script world); until then every run ends as not run (`carry_out`)
-- [x] iOS
-- [x] Android
-
 ### Custom space colour (2026-11-28)
 
 What it does: the New Space and Edit Space card offers a Custom swatch after the palette; picking it

@@ -393,3 +393,29 @@ fn an_extension_download_goes_to_a_tab_of_the_profile_under_its_own_number() {
     download_event(&json!({ "id": "1", "state": "started", "request": asked[1] }));
     download_event(&json!({ "id": "1", "state": "finished", "name": "a.zip" }));
 }
+
+#[test]
+fn execute_script_waits_for_the_tabs_view_to_answer() {
+    let f = fixture_with("official:fixture", |dir| {
+        let manifest = std::fs::read_to_string(dir.join("manifest.json")).unwrap().replace("\"storage\",", "\"storage\", \"scripting\",");
+        std::fs::write(dir.join("manifest.json"), manifest).unwrap();
+    });
+    assert!(answer(f.profile, INSTALL, "127.0.0.1", true, true, f.tab));
+    assert!(with(|rt| rt.rt.page_opened(f.profile, INSTALL, PageKind::Background, Page(91), Instant::now())).is_none());
+    let sender = Sender { install_id: INSTALL.into(), from: From::Page(PageKind::Background), origin: None };
+    let send = |json: Value| with(|rt| rt.call(f.profile, |rt, call| rt.handle(f.profile, &sender, &json.to_string(), call)));
+    send(json!({"id": null, "call": "ready", "args": []}));
+    let args = json!([{"target": {"tabId": f.tab}, "files": ["content.js"], "injectImmediately": true}]);
+    let effects = send(json!({"id": 5, "call": "scripting.executeScript", "args": args}));
+    let ran = effects.into_iter().find_map(|e| if let Effect::RunScript { tab, request, run, .. } = e { Some((tab, request, run)) } else { None });
+    let (tab, request, run) = ran.expect("the tab's view runs it");
+    assert_eq!((tab, run.origin.as_str()), (f.tab, "http://127.0.0.1"));
+    let world = World::for_install(INSTALL).unwrap();
+    carry_out(vec![Effect::RunScript { profile: f.profile, install_id: INSTALL.into(), tab, run, request }]);
+    let done = background_events(with(|rt| rt.rt.script_done(f.profile, &world, request, Some(String::new()), Instant::now())));
+    assert_eq!(
+        done.first().map(|d| (d["id"].clone(), d["result"][0]["frameId"].clone())),
+        Some((json!(5), json!(0))),
+        "still waiting until the view answers: {done:?}"
+    );
+}

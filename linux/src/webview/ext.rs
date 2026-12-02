@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 use browser_core::tarn_ext::load_hold::{self, LoadHolds};
-use engine::tarn_ext::{FrameId, MAX_MESSAGE_BYTES, Resources, RunAt, SCHEME, World, WorldScripts, page_loads};
+use engine::tarn_ext::{FrameId, MAX_MESSAGE_BYTES, Resources, RunAt, SCHEME, ScriptRun, World, WorldScripts, page_loads};
 use futures_channel::mpsc::UnboundedSender;
 use nsh_platform_linux::gtk4 as gtk;
 use serde_json::json;
@@ -23,8 +23,20 @@ const PAGE_HANDLER: &str = "tarnExt";
 /// What the views on the GTK thread tell the shell, whose thread runs the extension runtime.
 pub enum Event {
     Frame(Box<Frame>),
-    PageMessage { page: u64, json: String },
-    PageFailed { page: u64 },
+    PageMessage {
+        page: u64,
+        json: String,
+    },
+    PageFailed {
+        page: u64,
+    },
+    /// The answer to `run` for `request`: the last script's text, `None` when it did not run.
+    ScriptDone {
+        profile: store::Id,
+        world: World,
+        request: u64,
+        result: Option<String>,
+    },
 }
 
 /// A frame's document waits for the gate: which scripts of `worlds` may run at `url`.
@@ -488,6 +500,33 @@ pub fn post(tab: Option<String>, world: World, frame: Option<FrameId>, json: Str
             if let Some(web) = state.web().filter(|_| state.ext.worlds.borrow().contains_key(&world)) {
                 web.evaluate_javascript(&script, Some(world.name()), None, None::<&gio::Cancellable>, |_| {});
             }
+        }
+    });
+}
+
+/// Runs `run` (`engine::tarn_ext::run_scripts`) in `world` of the top frame of the view of `tab`,
+/// answered once with `Event::ScriptDone`: the last script's text, empty for another value, and
+/// `None` when one threw, the page changed, or no view of the tab with a page runs the world.
+pub fn run(profile: store::Id, tab: String, world: World, run: ScriptRun, request: u64) {
+    on_gtk(move || {
+        let answer = {
+            let world = world.clone();
+            move |result: Option<String>| {
+                tell(Event::ScriptDone { profile, world, request, result });
+            }
+        };
+        let view = live_views().into_iter().find(|s| *s.tab.borrow() == tab && s.ext.worlds.borrow().contains_key(&world));
+        let web = view.and_then(|s| s.web()).filter(|w| w.uri().is_some_and(|u| !u.is_empty()));
+        let scripts = engine::tarn_ext::run_scripts(&run, &transport(&world));
+        let (Some(web), Some(last)) = (web, scripts.len().checked_sub(1)) else { return answer(None) };
+        let mut answer = Some(answer);
+        for (ix, script) in scripts.iter().enumerate() {
+            let done = answer.take_if(|_| ix == last);
+            web.evaluate_javascript(script, Some(world.name()), None, None::<&gio::Cancellable>, move |result| {
+                if let Some(answer) = done {
+                    answer(result.ok().map(|v| if v.is_string() { v.to_str().to_string() } else { String::new() }));
+                }
+            });
         }
     });
 }

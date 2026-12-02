@@ -315,9 +315,9 @@ fn carry_out(effects: Effects) {
             }),
             Effect::AuthFlow { profile, request, url, redirect } => with(|rt| note(rt, Note::AuthFlow { profile, request, url, redirect })),
             Effect::EndAuthFlow { profile, request } => with(|rt| note(rt, Note::EndAuthFlow { profile, request })),
-            Effect::RunScript { profile, install_id, request, .. } => {
+            Effect::RunScript { profile, install_id, tab, run, request } => {
                 if let Some(world) = World::for_install(&install_id) {
-                    carry_out(with(|rt| rt.rt.script_done(profile, &world, request, None, Instant::now())));
+                    view::run(profile, tab_prop(tab), world, run, request);
                 }
             }
         }
@@ -387,6 +387,9 @@ pub fn on_event(event: Event) {
             let Some((profile, install_id, kind)) = page_of(page) else { return };
             let sender = Sender { install_id, from: From::Page(kind), origin: None };
             carry_out(with(|rt| rt.call(profile, |rt, call| rt.handle(profile, &sender, &json, call))));
+        }
+        Event::ScriptDone { profile, world, request, result } => {
+            carry_out(with(|rt| rt.rt.script_done(profile, &world, request, result, Instant::now())));
         }
         Event::PageFailed { page } => {
             let Some((profile, install_id, kind)) = page_of(page) else { return };
