@@ -24,6 +24,7 @@ pub struct Parsed {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EffectError {
     TooLarge,
+    TooDeep,
     NoEffect,
 }
 
@@ -31,6 +32,7 @@ impl std::fmt::Display for EffectError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             EffectError::TooLarge => write!(f, "The effect is larger than {} KB.", MAX_EFFECT_BYTES / 1024),
+            EffectError::TooDeep => write!(f, "The effect nests blocks more than {} deep.", theme::MAX_DEPTH),
             EffectError::NoEffect => f.write_str("The file sets no effect: --tarn-effect must be glow, flames, aurora or sparkle."),
         }
     }
@@ -44,11 +46,8 @@ pub fn parse(css: &str) -> Result<Parsed, EffectError> {
     }
     let mut p = Parser::new(css);
     p.set_nested_block_limit(theme::MAX_DEPTH);
+    let nodes = theme::tree(&mut p).map_err(|_| EffectError::TooDeep)?;
     let mut warnings = Vec::new();
-    let nodes = theme::tree(&mut p).unwrap_or_else(|_| {
-        warnings.push("The effect nests blocks too deeply; it was ignored.".to_owned());
-        Vec::new()
-    });
     let mut meta = [String::new(), String::new(), String::new()];
     let (mut tokens, mut named) = (Tokens::DARK, theme::EffectNamed::default());
     for item in theme::items(&nodes) {
@@ -74,7 +73,11 @@ pub fn parse(css: &str) -> Result<Parsed, EffectError> {
 }
 
 fn read_meta(body: &[Node], meta: &mut [String; 3], warnings: &mut Vec<String>) {
-    for (name, value) in theme::declarations(body).into_iter().flatten() {
+    for decl in theme::declarations(body) {
+        let Some((name, value)) = decl else {
+            warnings.push("@tarn-effect: a malformed declaration was ignored.".to_owned());
+            continue;
+        };
         let slot = ["name", "author", "version"].iter().position(|k| *k == name);
         match (slot, theme::text_value(value)) {
             (Some(i), Some(text)) => meta[i] = text,
@@ -225,7 +228,22 @@ mod tests {
             assert!(p.warnings.iter().any(|w| w.contains(expected)), "{expected}: {:?}", p.warnings);
         }
         let deep = format!(":root {{ --tarn-effect: glow }} {}", "(".repeat(64));
-        assert!(parse(&deep).is_err(), "too deep is ignored, so no effect is left");
+        assert_eq!(parse(&deep), Err(EffectError::TooDeep));
+        assert!(EffectError::TooDeep.to_string().contains("deep"));
+        let p = parse(r#"@tarn-effect { name "Aurora"; } :root { --tarn-effect: aurora }"#).unwrap();
+        assert!(p.name.is_empty() && p.warnings.iter().any(|w| w == "@tarn-effect: a malformed declaration was ignored."), "{:?}", p.warnings);
+        assert!(parse("@tarn-effect { author: A; } :root { --tarn-effect: glow }").unwrap().warnings.is_empty(), "a header may leave out the name");
+    }
+
+    #[test]
+    fn angles_are_read_only_as_an_hsl_hue() {
+        let colors = |list: &str| {
+            parse(&format!(":root {{ --tarn-effect: glow; --tarn-effect-colors: #010203; --tarn-effect-colors: {list} }}")).unwrap().style.colors().to_vec()
+        };
+        assert_eq!(colors("rgb(20 0 0), hsl(20deg 100% 50%)"), [0x140000ff, 0xff5500ff]);
+        assert_eq!(colors("rgb(20deg 0 0)"), [0x010203ff]);
+        assert_eq!(colors("#fff, rgb(0 20deg 0)"), [0x010203ff], "one bad colour keeps the whole palette");
+        assert_eq!(colors("hsl(0 20deg 50%)"), [0x010203ff], "deg only for the hue");
     }
 
     #[test]
