@@ -185,6 +185,11 @@ impl Store {
                 _ => {}
             }
         }
+        out.spaces.sort();
+        out.folders.sort();
+        out.tabs.sort();
+        out.bookmarks.sort();
+        out.settings.sort();
         Ok(out)
     }
 
