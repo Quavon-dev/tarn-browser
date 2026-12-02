@@ -146,9 +146,12 @@ agent and site.
 </td>
 <td valign="top">
 
-### 📚 Your library, on your device
+### 📚 Your library, synced only if you choose
 Open tabs, history, bookmarks, Reading List and downloads in one Library, and notes per profile in
-Settings › Notes that are never synced. On desktop, import history and bookmarks from Firefox, Chrome and other Chromium
+Settings › Notes. Settings › Sync, off by default on every client, syncs one profile's spaces,
+pinned tabs, tiles, bookmarks and Shield levels with your other devices through a folder you pick,
+such as one in iCloud Drive or Syncthing, encrypted with your passphrase; Tarn connects to nobody
+for it. History, notes, cookies, passwords and site data never sync. On desktop, import history and bookmarks from Firefox, Chrome and other Chromium
 browsers, and cookies from Firefox everywhere and from Chromium browsers on macOS and Linux.
 
 </td>
