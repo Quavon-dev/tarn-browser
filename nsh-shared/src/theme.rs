@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use std::sync::{PoisonError, RwLock};
 
 use browser_core::effects::Effect;
@@ -42,6 +42,7 @@ static TOKENS: RwLock<Tokens> = RwLock::new(Tokens::DARK);
 pub const SYSTEM_FONT: &str = "system-ui";
 static FONT: RwLock<Option<String>> = RwLock::new(None);
 static LIGHT: AtomicBool = AtomicBool::new(false);
+static ADDRESS_FILL: AtomicU32 = AtomicU32::new(browser_core::theme::Tokens::DARK.panel_nav);
 static COMPACT: AtomicBool = AtomicBool::new(false);
 static FRAME: AtomicU8 = AtomicU8::new(browser_core::frame::DEFAULT);
 
@@ -94,6 +95,7 @@ impl Theme {
     pub fn set_tokens(tokens: Tokens, scheme: Scheme, font: Option<String>) {
         let font_changed = std::mem::replace(&mut *FONT.write().unwrap_or_else(PoisonError::into_inner), font.clone()) != font;
         let light_changed = LIGHT.swap(scheme == Scheme::Light, Ordering::Relaxed) != (scheme == Scheme::Light);
+        ADDRESS_FILL.store(browser_core::theme::address_fill(&tokens, scheme == Scheme::Light), Ordering::Relaxed);
         if update(|t| *t = tokens) | font_changed | light_changed {
             changed();
         }
@@ -175,6 +177,10 @@ impl Theme {
     }
     pub fn panel() -> Rgba {
         get(|t| rgba(t.panel))
+    }
+    pub fn address_fill() -> Rgba {
+        track();
+        rgba(ADDRESS_FILL.load(Ordering::Relaxed))
     }
     pub fn panel_nav() -> Rgba {
         get(|t| rgba(t.panel_nav))
@@ -361,7 +367,7 @@ impl Secure {
         Self::pick(0xff9a92, 0xd70015)
     }
     pub fn warning() -> Rgba {
-        Self::pick(0xffb340, 0xa05a00)
+        rgba(if Theme::is_light() { browser_core::theme::WARNING_LIGHT } else { browser_core::theme::WARNING_DARK })
     }
     pub fn success() -> Rgba {
         Self::pick(0x30d158, 0x248a3d)

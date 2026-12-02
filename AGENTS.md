@@ -497,6 +497,15 @@ Security and privacy
        changes code is still released by a maintainer.
      - The release is still signed and published only after a maintainer approves its
        `release-signing` deployment.
+   - **Themed address field** (threat model S29). On every client, the address field's fill may
+     take the active theme's colour, under all of these conditions:
+     - Only the fill. The address, "Not Secure", the placeholder, the Shield button, the field's
+       edge, hover and pressed states and every other piece of security UI keep the fixed colours
+       of the scheme.
+     - The theme's fill is used only while it is opaque and the fixed address text, the "Not
+       Secure" colour and the placeholder stay at least as readable on it as on Tarn's own fill,
+       or 4.5:1; otherwise the field keeps Tarn's fill. One shared function decides
+       (`browser_core::theme::address_fill`), so every client decides alike.
 8. **No new or changed connections.** Do not add a request the shell makes, or change the
    receiver, content or frequency of one listed in `PRIVACY.md` ("Connections the browser itself
    makes"). No telemetry, analytics, accounts or crash upload. Exception, decided by the
