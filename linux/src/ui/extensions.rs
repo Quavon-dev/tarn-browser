@@ -22,6 +22,7 @@ use store::{Id, Store};
 
 const TICK: std::time::Duration = std::time::Duration::from_secs(5);
 const OPTIONS_NEEDS_WINDOW: &str = "Open a window of this profile to see the extension's options.";
+const PANEL_NEEDS_WINDOW: &str = "Open a window of this profile to see the extension's side panel.";
 const POPUP_WIDTH: f32 = 360.;
 const POPUP_HEIGHT: f32 = 480.;
 
@@ -35,13 +36,19 @@ pub(super) fn route(core: Rc<Core<Data>>) {
                 windows.iter().filter(|ui| ui.ext_popup.get_untracked().is_some_and(|(_, _, p, _)| p == page)).for_each(|ui| ui.ext_popup.set(None));
                 continue;
             }
-            if let Note::OpenOptions { profile, install } = &note {
+            let page = match &note {
+                Note::OpenOptions { profile, install } => Some((profile, install, PageKind::Options)),
+                Note::OpenSidePanel { profile, install } => Some((profile, install, PageKind::SidePanel)),
+                _ => None,
+            };
+            if let Some((profile, install, kind)) = page {
                 let shown = windows.iter().find(|ui| read(**ui, |b| b.shows_profile(*profile)) == Some(true));
                 match shown {
-                    Some(ui) => show_popup(*ui, Some((*profile, install.clone(), PageKind::Options))),
+                    Some(ui) => show_popup(*ui, Some((*profile, install.clone(), kind))),
                     None => {
                         if let Some(ui) = windows.first() {
-                            act(*ui, |b| b.notice = Some(Notice::Message(OPTIONS_NEEDS_WINDOW.to_owned())));
+                            let text = if kind == PageKind::SidePanel { PANEL_NEEDS_WINDOW } else { OPTIONS_NEEDS_WINDOW };
+                            act(*ui, |b| b.notice = Some(Notice::Message(text.to_owned())));
                         }
                     }
                 }
@@ -113,8 +120,7 @@ fn popup_shown(shown: Option<&(Id, String, u64, PageKind)>, install: &str) -> bo
 
 /// Closes the popup on screen and opens `next`'s page, if any.
 pub(super) fn show_popup(ui: Ui, next: Option<(Id, String, PageKind)>) {
-    let open_options =
-        |shown: &(Id, String, u64, PageKind), n: &(Id, String, PageKind)| shown.3 == PageKind::Options && n.2 == PageKind::Options && shown.1 == n.1;
+    let open_options = |shown: &(Id, String, u64, PageKind), n: &(Id, String, PageKind)| shown.3 != PageKind::Popup && n.2 == shown.3 && shown.1 == n.1;
     if let (Some(shown), Some(n)) = (ui.ext_popup.get_untracked(), &next)
         && open_options(&shown, n)
     {

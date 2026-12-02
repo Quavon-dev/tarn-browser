@@ -13,7 +13,9 @@ use url::Url;
 use super::patterns::Pattern;
 use super::{Access, Package};
 
+mod apis;
 mod extras;
+pub use apis::{CookieOp, MAX_NOTIFY, NOT_ON_CLIENT, auth_redirect};
 pub use extras::{MAX_MENU_ITEMS, MAX_REGISTERED_BYTES, MenuContext, MenuEntry, MenuKind, Registered};
 
 pub const MAX_RATE: usize = 200;
@@ -42,6 +44,8 @@ const NOT_STARTED: &str = "The extension's background page did not start.";
 const QUEUE_FULL: &str = "Too many messages are waiting for the extension's page.";
 const TOO_MANY_PORTS: &str = "Too many ports are open.";
 const TOO_MANY: &str = "Too many messages are waiting for an answer.";
+/// The install's pages other than the background, which open while the user looks at them.
+const VIEWS: [PageKind; 3] = [PageKind::Popup, PageKind::Options, PageKind::SidePanel];
 
 pub type TabId = u64;
 
@@ -170,6 +174,41 @@ pub enum Out {
     ActionChanged(String),
     /// The install's registered content scripts changed (`Router::registered`).
     ScriptsChanged(String),
+    /// Shows a notification from the extension named `source`, replacing one of the same `id`.
+    Notify {
+        install_id: String,
+        id: String,
+        source: String,
+        title: String,
+        message: String,
+    },
+    Unnotify {
+        install_id: String,
+        id: String,
+    },
+    /// Opens the install's side panel (`Router::side_panel`) as `PageKind::SidePanel`.
+    OpenSidePanel(String),
+    /// Answered with `Router::cookies_read` or `Router::cookie_written`.
+    Cookies {
+        install_id: String,
+        request: u64,
+        op: CookieOp,
+    },
+    /// Hands `url` to the download manager; answered with `Router::download_started`.
+    Download {
+        install_id: String,
+        request: u64,
+        url: Url,
+        filename: Option<String>,
+    },
+    /// Opens `url` in a Tarn-owned auth window that stops at the first address starting with
+    /// `redirect` without loading it; answered with `Router::auth_flow_done`.
+    AuthFlow {
+        install_id: String,
+        request: u64,
+        url: Url,
+        redirect: String,
+    },
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -199,6 +238,12 @@ struct Installed {
     context_menus: bool,
     commands: Vec<super::manifest::Command>,
     static_scripts: usize,
+    /// The `SWITCHED_APIS` permissions the manifest asks for, and those switched off.
+    asked: Vec<&'static str>,
+    off: Vec<&'static str>,
+    side_panel: Option<String>,
+    panel_enabled: bool,
+    panel_on_click: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -319,6 +364,12 @@ pub struct Router {
     alarms: HashMap<String, BTreeMap<String, Alarm>>,
     menus: HashMap<String, Vec<extras::MenuItem>>,
     registered: HashMap<String, Vec<Registered>>,
+    notes: HashMap<String, Vec<String>>,
+    next_note: u64,
+    notified: HashMap<String, VecDeque<Instant>>,
+    pending: HashMap<u64, apis::Request>,
+    next_request: u64,
+    downloads: HashMap<String, Vec<apis::Download>>,
 }
 
 fn target(from: From) -> Target {
@@ -400,6 +451,11 @@ impl Router {
                     })
                     .collect(),
                 static_scripts: m.content_scripts.len(),
+                asked: m.apis.clone(),
+                off: package.off.clone(),
+                side_panel: m.side_panel.clone(),
+                panel_enabled: true,
+                panel_on_click: false,
             },
         );
     }
@@ -409,7 +465,7 @@ impl Router {
         if self.pages.remove(&(install_id.to_owned(), PageKind::Background)).is_some() {
             out.push(Out::StopBackground(install_id.to_owned()));
         }
-        for kind in [PageKind::Popup, PageKind::Options] {
+        for kind in VIEWS {
             self.pages.remove(&(install_id.to_owned(), kind));
         }
         out.extend(self.end_ports(|e| matches!(e.from, From::Page(_)), Some(install_id), Some(env)));
@@ -417,6 +473,7 @@ impl Router {
         self.alarms.remove(install_id);
         self.menus.remove(install_id);
         self.registered.remove(install_id);
+        self.forget_requests(install_id);
         self.installs.remove(install_id);
         self.deliveries.retain(|_, d| d.install_id != install_id);
         for area in Area::KEPT {
@@ -430,7 +487,11 @@ impl Router {
     }
 
     /// The package path of the popup the action opens: the manifest's, or the one `action.setPopup` set.
+    /// None while a click opens the side panel instead (`sidePanel.setPanelBehavior`).
     pub fn popup(&self, install_id: &str) -> Option<&str> {
+        if self.opens_panel_on_click(install_id) {
+            return None;
+        }
         self.installs.get(install_id)?.popup.as_deref()
     }
 
@@ -509,6 +570,9 @@ impl Router {
         let Some(installed) = self.installs.get(install_id) else { return Vec::new() };
         if installed.active_tab && tab.url.as_ref().and_then(|u| web_host(u)).is_some() {
             self.active_tab.insert(install_id.to_owned(), (tab.id, tab.url.as_ref().and_then(|u| web_host(u)).map(str::to_owned)));
+        }
+        if self.opens_panel_on_click(install_id) {
+            return vec![Out::OpenSidePanel(install_id.to_owned())];
         }
         if installed.popup.is_some() || !installed.background {
             return Vec::new();
@@ -656,6 +720,7 @@ impl Router {
             c if c.starts_with("contextMenus.") && page && menus_allowed => self.menu_call(&sender.install_id, c, &arg(0), &arg(1)),
             c if c.starts_with("scripting.") && page && scripting_allowed => return self.scripting_call(sender, id, c, &arg(0)),
             "commands.getAll" if page => Ok(self.commands_json(&sender.install_id)),
+            c if page && apis::api_of(c).is_some() => return self.api_call(sender, id, c, args, env),
             _ => Err(format!("{call} is not available here.")),
         };
         let mut out = Vec::new();
@@ -674,7 +739,7 @@ impl Router {
         let room = |kind: PageKind| self.pages.get(&(install_id.to_owned(), kind)).is_none_or(|p| p.ready || p.queue.len() < MAX_QUEUED);
         let background = self.installs.get(install_id).is_some_and(|i| i.background) && from != From::Page(PageKind::Background) && room(PageKind::Background);
         let open = |kind: PageKind| self.pages.contains_key(&(install_id.to_owned(), kind)) && from != From::Page(kind) && room(kind);
-        let kind = if background { Some(PageKind::Background) } else { [PageKind::Popup, PageKind::Options].into_iter().find(|k| open(*k)) };
+        let kind = if background { Some(PageKind::Background) } else { VIEWS.into_iter().find(|k| open(*k)) };
         kind.map(From::Page)
     }
 
@@ -926,7 +991,7 @@ impl Router {
         if installed.background && sender.from != From::Page(PageKind::Background) {
             kinds.push(PageKind::Background);
         }
-        for kind in [PageKind::Popup, PageKind::Options] {
+        for kind in VIEWS {
             if self.pages.contains_key(&(sender.install_id.clone(), kind)) && sender.from != From::Page(kind) {
                 kinds.push(kind);
             }
@@ -1069,6 +1134,7 @@ impl Router {
                     if tab.active {
                         events.push(json!({"event": "tabs.onActivated", "args": [{"tabId": tab.id, "windowId": tab.window_id}]}));
                     }
+                    events.extend(self.navigation_events(install_id, None, tab, env));
                     continue;
                 };
                 let mut change = Map::new();
@@ -1093,6 +1159,7 @@ impl Router {
                 if !change.is_empty() {
                     events.push(json!({"event": "tabs.onUpdated", "args": [tab.id, change, self.tab_json(install_id, tab, env)]}));
                 }
+                events.extend(self.navigation_events(install_id, Some(old), tab, env));
                 if tab.active && !old.active {
                     events.push(json!({"event": "tabs.onActivated", "args": [{"tabId": tab.id, "windowId": tab.window_id}]}));
                 }
@@ -1109,7 +1176,7 @@ impl Router {
     /// Posts to the install's pages that are running and ready; nothing starts, and the post is
     /// not activity that keeps the background page alive.
     fn to_ready_pages(&self, install_id: &str, json: &str) -> Vec<Out> {
-        self.to_ready_among(install_id, json, &[PageKind::Background, PageKind::Popup, PageKind::Options])
+        self.to_ready_among(install_id, json, &[PageKind::Background, PageKind::Popup, PageKind::Options, PageKind::SidePanel])
     }
 
     fn to_ready_among(&self, install_id: &str, json: &str, kinds: &[PageKind]) -> Vec<Out> {
@@ -1224,7 +1291,7 @@ impl Router {
             if self.installs.get(&install_id).is_some_and(|i| i.background) {
                 out.extend(self.deliver_to_page(&install_id, PageKind::Background, json.clone(), env.now));
             }
-            out.extend(self.to_ready_among(&install_id, &json, &[PageKind::Popup, PageKind::Options]));
+            out.extend(self.to_ready_among(&install_id, &json, &VIEWS));
         }
         out
     }

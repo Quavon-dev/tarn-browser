@@ -10,7 +10,7 @@ use browser_core::Core;
 use browser_core::extensions::{EVERY_SITE_SETTING, every_site_setting};
 use browser_core::tarn_ext::grants::Answer;
 use browser_core::tarn_ext::load_hold;
-use browser_core::tarn_ext::router::{From, Sender, TabInfo, Target};
+use browser_core::tarn_ext::router::{From, NOT_ON_CLIENT, Sender, TabInfo, Target};
 use browser_core::tarn_ext::runtime::{self, Action, Call, Effect, Policy};
 use browser_core::tarn_ext::{LoadError, Package};
 use engine::tarn_ext::{FrameId, FrameNav, PageKind, World};
@@ -29,6 +29,8 @@ pub enum Note {
     OpenTab { profile: Id, url: Url, active: bool },
     UpdateTab { profile: Id, tab: u64, url: Option<Url>, active: bool },
     OpenOptions { profile: Id, install: String },
+    OpenSidePanel { profile: Id, install: String },
+    Notify { profile: Id, text: String },
     CloseTab { profile: Id, tab: u64 },
     ReloadTab { profile: Id, tab: u64 },
     Changed,
@@ -236,6 +238,18 @@ fn carry_out(effects: Effects) {
             Effect::ReloadTab { profile, tab } => with(|rt| note(rt, Note::ReloadTab { profile, tab })),
             Effect::ActionChanged(_) => with(|rt| note(rt, Note::Changed)),
             Effect::ScriptsChanged(profile) => with(|rt| rt.push(profile)),
+            Effect::OpenSidePanel { profile, install_id } => with(|rt| note(rt, Note::OpenSidePanel { profile, install: install_id })),
+            Effect::Notify { profile, source, title, message, .. } => {
+                with(|rt| note(rt, Note::Notify { profile, text: format!("{source}: {title} \u{2014} {message}") }))
+            }
+            Effect::Unnotify { .. } => {}
+            Effect::Cookies { profile, request, .. } => carry_out(with(|rt| rt.rt.request_failed(profile, request, &format!("cookies {NOT_ON_CLIENT}")))),
+            Effect::Download { profile, request, .. } => {
+                carry_out(with(|rt| rt.rt.request_failed(profile, request, &format!("downloads.download {NOT_ON_CLIENT}"))));
+            }
+            Effect::AuthFlow { profile, request, .. } => {
+                carry_out(with(|rt| rt.rt.request_failed(profile, request, &format!("identity.launchWebAuthFlow {NOT_ON_CLIENT}"))));
+            }
         }
     }
 }
@@ -513,7 +527,9 @@ pub fn has_options(profile: Id, install_id: &str) -> bool {
 
 pub fn popup_closed(profile: Id, install_id: &str, page: u64) {
     carry_out(with(|rt| {
-        let shown = [PageKind::Popup, PageKind::Options].into_iter().find(|kind| rt.rt.page(profile, install_id, *kind).is_some_and(|p| p.0 == page));
+        let shown = [PageKind::Popup, PageKind::Options, PageKind::SidePanel]
+            .into_iter()
+            .find(|kind| rt.rt.page(profile, install_id, *kind).is_some_and(|p| p.0 == page));
         shown.map(|kind| rt.rt.page_closed(profile, install_id, kind)).unwrap_or_default()
     }));
 }

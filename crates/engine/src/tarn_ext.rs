@@ -102,6 +102,7 @@ pub enum PageKind {
     Background,
     Popup,
     Options,
+    SidePanel,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

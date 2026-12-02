@@ -6,7 +6,7 @@ use browser_core::tabs::TabKey;
 use browser_core::tarn_ext::LoadError;
 use browser_core::tarn_ext::grants::Answer;
 use browser_core::tarn_ext::load_hold;
-use browser_core::tarn_ext::router::{From, Sender, TabInfo, Target};
+use browser_core::tarn_ext::router::{From, NOT_ON_CLIENT, Sender, TabInfo, Target};
 use browser_core::tarn_ext::runtime::{self, Action, Call, Policy};
 use browser_core::theme_fetch::shown;
 use engine::tarn_ext::{FrameId, FrameNav, PageKind, World};
@@ -283,9 +283,32 @@ impl<D: Platform> Shell<D> {
                 }
                 runtime::Effect::OpenOptions { profile, install_id } => {
                     if self.extension_profile() == Some(profile) {
-                        effects.extend(self.open_options(profile, &install_id, now));
+                        effects.extend(self.open_options(profile, &install_id, PageKind::Options, now));
                         self.ext.show_popup = self.popup().is_some();
                     }
+                }
+                runtime::Effect::OpenSidePanel { profile, install_id } => {
+                    if self.extension_profile() == Some(profile) {
+                        effects.extend(self.open_options(profile, &install_id, PageKind::SidePanel, now));
+                        self.ext.show_popup = self.popup().is_some();
+                    }
+                }
+                runtime::Effect::Notify { profile, source, title, message, .. } => {
+                    if self.extension_profile() == Some(profile) && self.model.current_space().is_some_and(|s| !s.private) {
+                        self.toast(format!("{source}: {title} \u{2014} {message}"));
+                    }
+                }
+                runtime::Effect::Cookies { profile, request, .. } => {
+                    let outs = self.ext.rt.request_failed(profile, request, &format!("cookies {NOT_ON_CLIENT}"));
+                    effects.extend(self.carry(outs, now));
+                }
+                runtime::Effect::Download { profile, request, .. } => {
+                    let outs = self.ext.rt.request_failed(profile, request, &format!("downloads.download {NOT_ON_CLIENT}"));
+                    effects.extend(self.carry(outs, now));
+                }
+                runtime::Effect::AuthFlow { profile, request, .. } => {
+                    let outs = self.ext.rt.request_failed(profile, request, &format!("identity.launchWebAuthFlow {NOT_ON_CLIENT}"));
+                    effects.extend(self.carry(outs, now));
                 }
                 runtime::Effect::CloseTab { profile, tab } => {
                     let key = TabKey { private: false, id: tab as Id };
@@ -308,7 +331,7 @@ impl<D: Platform> Shell<D> {
                         ext::set_scripts(&store_id, self.ext.rt.scripts(profile));
                     }
                 }
-                runtime::Effect::Close(_) | runtime::Effect::ActionChanged(_) => {}
+                runtime::Effect::Close(_) | runtime::Effect::ActionChanged(_) | runtime::Effect::Unnotify { .. } => {}
             }
         }
         effects
@@ -370,15 +393,15 @@ impl<D: Platform> Shell<D> {
         effects
     }
 
-    /// Opens the install's options page in the popup's place; an open popup closes first, and an
-    /// options page already open stays.
-    pub fn open_options(&mut self, profile: Id, install_id: &str, now: Instant) -> Vec<Effect> {
-        if self.ext.rt.page(profile, install_id, PageKind::Options).is_some() {
+    /// Opens the install's options page or side panel (`kind`) in the popup's place; an open popup
+    /// closes first, and such a page already open stays.
+    pub fn open_options(&mut self, profile: Id, install_id: &str, kind: PageKind, now: Instant) -> Vec<Effect> {
+        if self.ext.rt.page(profile, install_id, kind).is_some() {
             return std::mem::take(&mut self.ext.queued);
         }
         let mut effects = self.close_popup();
-        if let Some(page) = self.page(profile, install_id, PageKind::Options) {
-            self.ext.rt.page_opened(profile, install_id, PageKind::Options, page, now);
+        if let Some(page) = self.page(profile, install_id, kind) {
+            self.ext.rt.page_opened(profile, install_id, kind, page, now);
         }
         effects.extend(std::mem::take(&mut self.ext.queued));
         effects

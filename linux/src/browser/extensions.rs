@@ -144,7 +144,14 @@ impl Browser {
                 }
                 true
             }),
-            Note::Changed | Note::PageClosed(_) | Note::OpenOptions { .. } => false,
+            Note::Notify { profile, text } => {
+                if !self.shows_profile(*profile) {
+                    return false;
+                }
+                self.show_toast(text.clone(), None);
+                true
+            }
+            Note::Changed | Note::PageClosed(_) | Note::OpenOptions { .. } | Note::OpenSidePanel { .. } => false,
         }
     }
 

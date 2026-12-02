@@ -21,6 +21,30 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### Extension notifications, side panel, cookies, downloads and sign-in windows (2026-12-02)
+
+What it does: an extension's `notifications`, `sidePanel`, `cookies`, `downloads` and
+`identity.launchWebAuthFlow` calls do what Chrome's do, behind their switches.
+Shared API: `browser_core::tarn_ext::runtime::Effect::{Notify, OpenSidePanel, Cookies, Download, AuthFlow}`
+answered with `Runtime::{notification_event, cookies_read, cookie_written, download_started,
+download_changed, auth_flow_done}`; `router::auth_redirect` decides the redirect.
+Reference: `crates/app/src/tarn_ext.rs` (`notify`, `cookies`, `open_options` with `PageKind::SidePanel`).
+
+Every client already has `webNavigation`, notifications as a toast naming the extension and the
+side panel shown like the options page. Still missing:
+
+- [ ] macOS — a native notification (Notification Centre) with its click reported to
+  `notification_event`; the side panel docked beside the sidebar rather than a popover over it;
+  `downloads.download` (a `startDownload` web view operation, then `download_started` and
+  `download_changed` from the download manager's events); the auth window (a Tarn-owned window of
+  the profile whose navigation policy stops at `auth_redirect` without loading it)
+- [ ] Windows — as macOS, and `cookies` on the CEF cookie manager (`data_store_windows.rs`)
+- [ ] Linux — as macOS, and `cookies` on WebKitGTK's cookie manager (`linux/src/webview/session.rs`)
+- [ ] iOS — native notification, downloads, the auth window (`ASWebAuthenticationSession` or a
+  sheet with the same stop), `cookies` on `WKHTTPCookieStore` (`mobile/ios`)
+- [ ] Android — as iOS, with `CookieManager` and a Custom Tab or sheet for the auth window
+  (`mobile/android`)
+
 ### Mini window for links from other apps (2026-12-02)
 
 What it does: a single link from another app opens in a small floating window with the page, its
@@ -194,8 +218,9 @@ Reference: `crates/browser-core/src/tarn_ext`, `crates/engine/src/tarn_ext_shim.
 In the subset on every client: `scripting` for registered content scripts, `contextMenus` items,
 `commands`, each behind its switch in Settings › Extensions. Still missing everywhere:
 `scripting.executeScript`, `insertCSS` and `removeCSS` (a web view operation that runs a script or
-style sheet in the install's world of a frame now, on every engine), `webNavigation`,
-`notifications`, `offscreen`, `sidePanel` and a background that runs as a worker rather than a page.
+style sheet in the install's world of a frame now, on every engine), `offscreen` and a background
+that runs as a worker rather than a page. `webNavigation`, `notifications`, `sidePanel`, `cookies`,
+`downloads` and `identity` are in the subset; what their shells still lack is the entry above.
 Each is a new surface and goes through `docs/threat-model.md` S18 first, on every client.
 
 - [ ] macOS — the page context menu shows no `contextMenus` items yet (`Runtime::menu` and

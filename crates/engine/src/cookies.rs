@@ -86,7 +86,7 @@ impl Cookie {
 
     /// Whether this cookie may be written for `site` at all: the `__Secure-` and `__Host-`
     /// prefixes, no `Domain` cookie on a public suffix or an IP address, nothing outside the site.
-    pub(crate) fn valid_for(&self, site_key: &str) -> bool {
+    pub fn valid_for(&self, site_key: &str) -> bool {
         let prefixes = (!self.prefixed("__Secure-") || self.secure) && (!self.prefixed("__Host-") || (self.secure && self.host_only && self.path == "/"));
         let domain_ok = self.host_only || (!is_ip(&self.domain) && psl::suffix_str(&self.domain) != Some(self.domain.as_str()));
         prefixes && domain_ok && !self.partitioned && !self.domain.is_empty() && self.path.starts_with('/') && site(&self.domain) == site_key

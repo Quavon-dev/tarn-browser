@@ -19,6 +19,12 @@ pub const APIS: &[(&str, bool)] = &[
     ("scripting", true),
     ("contextMenus", true),
     ("commands", true),
+    ("webNavigation", false),
+    ("notifications", true),
+    ("sidePanel", true),
+    ("cookies", false),
+    ("downloads", false),
+    ("identity", false),
 ];
 
 /// The switch `api` belongs to: the network-rule permission under either name.

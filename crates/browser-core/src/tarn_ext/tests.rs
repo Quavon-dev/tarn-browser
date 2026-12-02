@@ -101,14 +101,14 @@ fn a_new_plain_package_runs_on_tarns_runtime_when_it_fits_and_its_updates_stay_p
     assert_eq!(place(Some(&installed(true)), true), Ok(true));
     assert_eq!(place(Some(&installed(false)), true), Ok(false), "an install already on WebKit keeps WebKit and its storage");
     assert_eq!(place(Some(&installed(false)), false), Ok(true));
-    write(r#"{"manifest_version":3,"name":"C","version":"2","permissions":["cookies"]}"#);
+    write(r#"{"manifest_version":3,"name":"C","version":"2","permissions":["history"]}"#);
     assert_eq!(place(None, true), Ok(false), "needs more than the subset: WebKit's own extensions");
     assert_eq!(place(Some(&installed(false)), true), Ok(false));
     let refused = place(Some(&installed(true)), true).unwrap_err();
-    assert!(refused.contains("cookies") && refused.contains("installed version stays"), "{refused}");
-    assert!(place(None, false).unwrap_err().contains("cookies"));
-    write(r#"{"manifest_version":3,"name":"T","version":"1","permissions":["cookies"],"browser_specific_settings":{"tarn":{"runtime":1}}}"#);
-    assert!(place(None, true).unwrap_err().contains("cookies"), "a package that asks for Tarn's runtime never falls back");
+    assert!(refused.contains("history") && refused.contains("installed version stays"), "{refused}");
+    assert!(place(None, false).unwrap_err().contains("history"));
+    write(r#"{"manifest_version":3,"name":"T","version":"1","permissions":["history"],"browser_specific_settings":{"tarn":{"runtime":1}}}"#);
+    assert!(place(None, true).unwrap_err().contains("history"), "a package that asks for Tarn's runtime never falls back");
 }
 
 #[test]
@@ -1796,4 +1796,302 @@ fn switched_off_scripting_menus_and_commands_are_missing() {
     assert!(w.call("contextMenus.create", json!([{"id": "b", "title": "B"}]), now)["error"].is_string());
     assert!(w.call("scripting.getRegisteredContentScripts", json!([{}]), now)["error"].is_string());
     assert_eq!(w.call("commands.getAll", json!([]), now)["result"], json!([]));
+}
+
+const SWITCHED: &[&str] = &["webNavigation", "notifications", "sidePanel", "cookies", "downloads", "identity"];
+
+fn switched_world() -> World {
+    let mut permissions = vec!["declarativeNetRequest"];
+    permissions.extend(SWITCHED);
+    world(json!({"permissions": permissions, "side_panel": {"default_path": "popup.html"}}))
+}
+
+fn all_on(w: &mut World) {
+    let on = SWITCHED.iter().fold(String::new(), |s, a| set_api(&s, a, true));
+    w.package.switch_off(&on);
+    w.router.add(&w.package);
+}
+
+#[test]
+fn newer_apis_start_in_their_default_and_fail_like_a_missing_permission_when_off() {
+    let mut w = switched_world();
+    let (apis, _) = w.package.manifest.consent();
+    assert!(SWITCHED.iter().all(|a| apis.iter().any(|b| b == a)), "the install prompt lists each: {apis:?}");
+    let shown: Vec<String> = SWITCHED.iter().map(|a| starting(a)).collect();
+    assert_eq!(shown, ["webNavigation (off)", "notifications (on)", "sidePanel (on)", "cookies (off)", "downloads (off)", "identity (off)"]);
+    w.package.switch_off("");
+    assert_eq!(w.package.off, ["webNavigation", "cookies", "downloads", "identity"]);
+    assert!(
+        w.package.bootstrap(true).contains(r#""apis":["webNavigation","notifications","sidePanel","cookies","downloads","identity"]"#),
+        "the namespaces stay"
+    );
+    w.router.add(&w.package);
+    let now = Instant::now();
+    w.ready(now);
+    let calls = [
+        ("webNavigation.getAllFrames", json!([{"tabId": 1}])),
+        ("cookies.get", json!([{"url": "https://www.shop.test/", "name": "a"}])),
+        ("downloads.download", json!([{"url": "https://www.shop.test/f.zip"}])),
+        ("identity.launchWebAuthFlow", json!([{"url": "https://auth.test/", "interactive": true}])),
+    ];
+    for (call, args) in &calls {
+        let error = w.call(call, args.clone(), now)["error"].as_str().unwrap_or_default().to_owned();
+        assert!(error.contains("switched off"), "{call}: {error}");
+    }
+    assert!(w.call("notifications.getAll", json!([]), now)["error"].is_null(), "notifications start on");
+    assert!(w.call("sidePanel.getOptions", json!([{}]), now)["error"].is_null(), "sidePanel starts on");
+    all_on(&mut w);
+    assert!(w.call("webNavigation.getAllFrames", json!([{"tabId": 1}]), now)["error"].is_null());
+    let off = SWITCHED.iter().fold(String::new(), |s, a| set_api(&s, a, false));
+    w.package.switch_off(&off);
+    w.router.add(&w.package);
+    assert!(w.call("notifications.getAll", json!([]), now)["error"].as_str().is_some_and(|e| e.contains("switched off")));
+    assert!(w.router.side_panel(ID).is_none(), "off, no side panel opens");
+    let content = posts(&w.send(CONTENT, json!({"id": 1, "call": "cookies.get", "args": [{}]}), now));
+    assert!(content[0].1["error"].as_str().is_some_and(|e| e.contains("not available")), "never from a content script");
+    let (_dir, plain) = package(json!({}));
+    let mut r = Router::new(1);
+    r.add(&plain);
+    let sender = Sender { install_id: ID.into(), from: BACKGROUND, origin: None };
+    let out = posts(&r.handle(&sender, &json!({"id": 2, "call": "cookies.get", "args": [{}]}).to_string(), &env_of(&w.tabs, now)));
+    assert!(out[0].1["error"].as_str().is_some_and(|e| e.contains("not available")), "without the permission there is nothing to call");
+}
+
+#[test]
+fn web_navigation_reports_main_frame_loads_of_granted_tabs_only() {
+    let mut w = switched_world();
+    all_on(&mut w);
+    let now = Instant::now();
+    w.ready(now);
+    let changed = |w: &mut World| {
+        let env = Env { locked: &|_| false, tabs: &w.tabs, access: &granted, store: Some(&w.store), now };
+        let out = posts(&w.router.tabs_changed(&env));
+        out.into_iter().map(|(_, v)| v).filter(|v| v["event"].as_str().is_some_and(|e| e.starts_with("webNavigation."))).collect::<Vec<_>>()
+    };
+    assert!(changed(&mut w).is_empty());
+    w.tabs[0].url = Some(url("https://www.shop.test/next"));
+    w.tabs[0].loading = true;
+    w.tabs[1].url = Some(url("https://bank.test/next"));
+    w.tabs[1].loading = true;
+    let started = changed(&mut w);
+    let names: Vec<&str> = started.iter().map(|v| v["event"].as_str().unwrap()).collect();
+    assert_eq!(names, ["webNavigation.onBeforeNavigate", "webNavigation.onCommitted"], "the ungranted bank tab raises nothing");
+    assert_eq!((started[0]["args"][0]["tabId"].as_u64(), started[0]["args"][0]["frameId"].as_u64()), (Some(1), Some(0)));
+    w.tabs[0].loading = false;
+    w.tabs[1].loading = false;
+    let names: Vec<String> = changed(&mut w).iter().map(|v| v["event"].as_str().unwrap().to_owned()).collect();
+    assert_eq!(names, ["webNavigation.onDOMContentLoaded", "webNavigation.onCompleted"]);
+    assert_eq!(w.call("webNavigation.getFrame", json!([{"tabId": 1, "frameId": 0}]), now)["result"]["url"], "https://www.shop.test/next");
+    assert!(w.call("webNavigation.getAllFrames", json!([{"tabId": 2}]), now)["result"].is_null(), "no frames of an ungranted tab");
+    w.package.switch_off(&set_api("", "webNavigation", false));
+    w.router.add(&w.package);
+    w.tabs[0].url = Some(url("https://www.shop.test/third"));
+    assert!(changed(&mut w).is_empty(), "off, no event");
+}
+
+#[test]
+fn notifications_name_their_extension_are_limited_and_never_shown_in_a_private_profile() {
+    use super::router::MAX_NOTIFY;
+    let mut w = switched_world();
+    all_on(&mut w);
+    let now = Instant::now();
+    w.ready(now);
+    let out = w.send(
+        BACKGROUND,
+        json!({"id": 9, "call": "notifications.create", "args": ["n1", {"type": "basic", "iconUrl": "i.png", "title": "Hello", "message": "World"}]}),
+        now,
+    );
+    let notify = Out::Notify { install_id: ID.into(), id: "n1".into(), source: "Shop Helper".into(), title: "Hello".into(), message: "World".into() };
+    assert!(out.contains(&notify), "{out:?}");
+    assert!(w.call("notifications.create", json!([{"type": "image", "title": "T", "message": "M"}]), now)["error"].is_string());
+    assert!(w.call("notifications.create", json!([{"title": "T", "message": "M", "buttons": []}]), now)["error"].is_string());
+    assert!(w.call("notifications.create", json!([{"title": "T"}]), now)["error"].is_string());
+    assert_eq!(w.call("notifications.getAll", json!([]), now)["result"], json!({"n1": true}));
+    let tabs = w.tabs.clone();
+    let store = Store::open_in_memory().unwrap();
+    let env = Env { locked: &|_| false, tabs: &tabs, access: &granted, store: Some(&store), now };
+    let clicked = posts(&w.router.notification_event(ID, "n1", true, &env));
+    assert_eq!((clicked[0].1["event"].as_str(), clicked[0].1["args"][0].as_str()), (Some("notifications.onClicked"), Some("n1")));
+    assert!(w.router.notification_event(ID, "unknown", true, &env).is_empty());
+    let cleared = w.send(BACKGROUND, json!({"id": 9, "call": "notifications.clear", "args": ["n1"]}), now);
+    assert!(cleared.contains(&Out::Unnotify { install_id: ID.into(), id: "n1".into() }));
+    for n in 1..MAX_NOTIFY {
+        assert!(w.call("notifications.create", json!([format!("x{n}"), {"title": "T", "message": "M"}]), now)["error"].is_null());
+    }
+    assert!(w.call("notifications.create", json!([{"title": "T", "message": "M"}]), now)["error"].is_string(), "at most MAX_NOTIFY a minute");
+    assert!(w.call("notifications.update", json!(["x1", {"title": "T", "message": "M"}]), now)["error"].is_string(), "showing one again counts too");
+    let private = Env { store: None, ..env };
+    let sender = Sender { install_id: ID.into(), from: BACKGROUND, origin: None };
+    let call = json!({"id": 4, "call": "notifications.create", "args": [{"title": "T", "message": "M"}]}).to_string();
+    let out = posts(&w.router.handle(&sender, &call, &private));
+    assert!(out[0].1["error"].as_str().is_some_and(|e| e.contains("private")));
+}
+
+#[test]
+fn the_side_panel_opens_from_its_own_files_and_can_take_the_action_click() {
+    let mut w = switched_world();
+    all_on(&mut w);
+    let now = Instant::now();
+    w.ready(now);
+    assert_eq!(w.router.side_panel(ID), Some("popup.html"));
+    assert!(w.call("sidePanel.setOptions", json!([{"path": "../x.html"}]), now)["error"].is_string());
+    assert!(w.call("sidePanel.setOptions", json!([{"path": "missing.html"}]), now)["error"].is_string());
+    assert!(w.call("sidePanel.setOptions", json!([{"tabId": 1, "path": "options.html"}]), now)["error"].is_string());
+    assert!(w.call("sidePanel.setOptions", json!([{"path": "options.html#a"}]), now)["error"].is_null());
+    assert_eq!(w.call("sidePanel.getOptions", json!([{}]), now)["result"], json!({"path": "options.html#a", "enabled": true}));
+    let out = w.send(BACKGROUND, json!({"id": 3, "call": "sidePanel.open", "args": [{}]}), now);
+    assert!(out.contains(&Out::OpenSidePanel(ID.into())));
+    assert!(w.call("sidePanel.setPanelBehavior", json!([{"openPanelOnActionClick": true}]), now)["error"].is_null());
+    let tabs = w.tabs.clone();
+    assert_eq!(w.router.clicked(ID, &tabs[0], &env_of(&tabs, now)), [Out::OpenSidePanel(ID.into())]);
+    assert!(w.router.popup(ID).is_none(), "the click opens the panel, not a popup");
+    w.call("sidePanel.setOptions", json!([{"enabled": false}]), now);
+    assert!(w.router.side_panel(ID).is_none());
+    assert!(w.call("sidePanel.open", json!([{}]), now)["error"].is_string());
+}
+
+fn cookie(name: &str, domain: &str, host_only: bool) -> engine::cookies::Cookie {
+    engine::cookies::Cookie {
+        name: name.into(),
+        value: "v".into(),
+        domain: domain.into(),
+        host_only,
+        path: "/".into(),
+        secure: true,
+        http_only: true,
+        same_site: engine::cookies::SameSite::Lax,
+        expires: None,
+        partitioned: false,
+    }
+}
+
+fn cookie_request(out: &[Out]) -> Option<(u64, super::router::CookieOp)> {
+    out.iter().find_map(|o| match o {
+        Out::Cookies { request, op, .. } => Some((*request, op.clone())),
+        _ => None,
+    })
+}
+
+#[test]
+fn cookies_reach_only_granted_hosts_of_the_profiles_own_store() {
+    use super::router::CookieOp;
+    let mut w = switched_world();
+    all_on(&mut w);
+    let now = Instant::now();
+    w.ready(now);
+    let jar = [cookie("a", "www.shop.test", true), cookie("b", "shop.test", false), cookie("c", "bank.test", true)];
+    let tabs = w.tabs.clone();
+    let store = Store::open_in_memory().unwrap();
+    let env = Env { locked: &|_| false, tabs: &tabs, access: &granted, store: Some(&store), now };
+    let all = w.send(BACKGROUND, json!({"id": 9, "call": "cookies.getAll", "args": [{}]}), now);
+    let (id, op) = cookie_request(&all).unwrap();
+    assert_eq!(op, CookieOp::Read);
+    let listed = posts(&w.router.cookies_read(id, &jar, &env));
+    let names: Vec<&str> = listed[0].1["result"].as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["a", "b"], "bank.test is not granted");
+    assert_eq!(listed[0].1["result"][1]["domain"], ".shop.test");
+    for (domain, expected) in [("shop.test", vec!["a", "b"]), ("www.shop.test", vec!["a"])] {
+        let by_domain = w.send(BACKGROUND, json!({"id": 9, "call": "cookies.getAll", "args": [{"domain": domain}]}), now);
+        let (id, _) = cookie_request(&by_domain).unwrap();
+        let found = posts(&w.router.cookies_read(id, &jar, &env));
+        let names: Vec<&str> = found[0].1["result"].as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap()).collect();
+        assert_eq!(names, expected, "a domain lists its own cookies and its subdomains', never its parents'");
+    }
+    let get = w.send(BACKGROUND, json!({"id": 9, "call": "cookies.get", "args": [{"url": "https://www.shop.test/x", "name": "b"}]}), now);
+    let (id, _) = cookie_request(&get).unwrap();
+    assert_eq!(posts(&w.router.cookies_read(id, &jar, &env))[0].1["result"]["name"], "b");
+    for bad in [
+        json!({"url": "https://bank.test/", "name": "c"}),
+        json!({"url": "https://www.shop.test/", "name": "a", "storeId": "1"}),
+        json!({"url": "file:///etc/passwd", "name": "a"}),
+    ] {
+        assert!(w.call("cookies.get", json!([bad.clone()]), now)["error"].is_string(), "{bad}");
+    }
+    for bad in [
+        json!({"url": "https://www.shop.test/", "name": "a;b", "value": "v"}),
+        json!({"url": "https://www.shop.test/", "name": "a", "domain": "bank.test"}),
+        json!({"url": "https://www.shop.test/", "name": "a", "domain": "test"}),
+        json!({"url": "http://www.shop.test/", "name": "a", "secure": true}),
+        json!({"url": "https://www.shop.test/", "name": "__Host-a", "secure": true, "domain": "shop.test"}),
+        json!({"url": "https://bank.test/", "name": "a"}),
+    ] {
+        assert!(w.call("cookies.set", json!([bad.clone()]), now)["error"].is_string(), "{bad}");
+    }
+    let set = w.send(
+        BACKGROUND,
+        json!({"id": 9, "call": "cookies.set", "args": [{"url": "https://www.shop.test/", "name": "n", "value": "1", "domain": "shop.test"}]}),
+        now,
+    );
+    let (id, op) = cookie_request(&set).unwrap();
+    let CookieOp::Write(written) = op else { panic!("{op:?}") };
+    assert_eq!((written.domain.as_str(), written.host_only), ("shop.test", false));
+    assert_eq!(posts(&w.router.cookie_written(id, Ok(())))[0].1["result"]["name"], "n");
+    let remove = w.send(BACKGROUND, json!({"id": 9, "call": "cookies.remove", "args": [{"url": "https://www.shop.test/", "name": "a"}]}), now);
+    let (id, _) = cookie_request(&remove).unwrap();
+    let delete = w.router.cookies_read(id, &jar, &env);
+    assert!(matches!(cookie_request(&delete), Some((same, CookieOp::Delete(c))) if same == id && c.name == "a"));
+    assert_eq!(posts(&w.router.cookie_written(id, Ok(())))[0].1["result"]["name"], "a");
+    let private = Env { store: None, ..env };
+    let sender = Sender { install_id: ID.into(), from: BACKGROUND, origin: None };
+    let out = posts(&w.router.handle(&sender, &json!({"id": 4, "call": "cookies.getAll", "args": [{}]}).to_string(), &private));
+    assert!(out[0].1["error"].as_str().is_some_and(|e| e.contains("private")));
+}
+
+#[test]
+fn downloads_go_through_the_shell_and_only_their_starter_hears_of_them() {
+    let mut w = switched_world();
+    all_on(&mut w);
+    let now = Instant::now();
+    w.ready(now);
+    for bad in [
+        json!({"url": "file:///x"}),
+        json!({"url": "https://a.test/f", "filename": "../x"}),
+        json!({"url": "https://a.test/f", "filename": "a\u{202e}gpj.exe"}),
+        json!({"url": "https://a.test/f", "filename": "con.txt"}),
+        json!({"url": "https://a.test/f", "filename": "a."}),
+        json!({"url": "https://a.test/f", "headers": []}),
+    ] {
+        assert!(w.call("downloads.download", json!([bad.clone()]), now)["error"].is_string(), "{bad}");
+    }
+    let out = w.send(BACKGROUND, json!({"id": 9, "call": "downloads.download", "args": [{"url": "https://a.test/f.zip", "filename": "f.zip"}]}), now);
+    let Some(Out::Download { request, url: u, filename, .. }) = out.first() else { panic!("{out:?}") };
+    assert_eq!((u.as_str(), filename.as_deref()), ("https://a.test/f.zip", Some("f.zip")));
+    assert_eq!(posts(&w.router.download_started(*request, Ok(41)))[0].1["result"], 41);
+    assert_eq!(w.call("downloads.search", json!([{}]), now)["result"][0]["id"], 41);
+    let changed = posts(&w.router.download_changed(41, "complete", Some("f.zip")));
+    assert_eq!(changed[0].1["args"][0]["state"]["current"], "complete");
+    assert!(w.router.download_changed(7, "complete", None).is_empty(), "a download it did not start is not reported");
+    let later = now + super::router::OPENED_WINDOW;
+    let out = w.send(BACKGROUND, json!({"id": 9, "call": "downloads.download", "args": [{"url": "https://a.test/g"}]}), later);
+    let Some(Out::Download { request, .. }) = out.first() else { panic!("{out:?}") };
+    assert!(posts(&w.router.request_failed(*request, "no"))[0].1["error"].is_string());
+}
+
+#[test]
+fn an_auth_flow_returns_only_its_own_redirect() {
+    use super::router::auth_redirect;
+    let mut w = switched_world();
+    all_on(&mut w);
+    let now = Instant::now();
+    w.ready(now);
+    assert!(w.call("identity.launchWebAuthFlow", json!([{"url": "https://auth.test/"}]), now)["error"].as_str().is_some_and(|e| e.contains("interaction")));
+    assert!(w.call("identity.launchWebAuthFlow", json!([{"url": "http://auth.test/", "interactive": true}]), now)["error"].is_string());
+    let own = format!("https://{}.chromiumapp.org/", w.package.origin_id);
+    assert_eq!(w.call("identity.getRedirectURL", json!(["cb"]), now)["result"], format!("{own}cb"));
+    let start = |w: &mut World| {
+        let out = w.send(BACKGROUND, json!({"id": 9, "call": "identity.launchWebAuthFlow", "args": [{"url": "https://auth.test/", "interactive": true}]}), now);
+        match out.first() {
+            Some(Out::AuthFlow { request, redirect, .. }) => (*request, redirect.clone()),
+            other => panic!("{other:?}"),
+        }
+    };
+    let (request, redirect) = start(&mut w);
+    assert_eq!(redirect, own);
+    let back = url(&format!("{own}cb?code=1"));
+    assert_eq!(posts(&w.router.auth_flow_done(request, Some(&back)))[0].1["result"], back.as_str());
+    let (request, _) = start(&mut w);
+    let other = url("https://other.chromiumapp.org/cb?code=1");
+    assert!(posts(&w.router.auth_flow_done(request, Some(&other)))[0].1["error"].is_string());
+    assert!(!auth_redirect(&own, &url(&format!("http://{}.chromiumapp.org/", w.package.origin_id))));
+    assert!(!auth_redirect(&own, &url(&format!("https://{}.chromiumapp.org.evil.test/", w.package.origin_id))));
 }

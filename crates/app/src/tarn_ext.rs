@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 
 use browser_core::tarn_ext::grants::Answer;
 use browser_core::tarn_ext::load_hold::{self, LoadHolds};
-use browser_core::tarn_ext::router::{From, Sender, TabInfo, Target};
-use browser_core::tarn_ext::runtime::{self, Action, Call, Effect, Policy, Reason, Runtime};
+use browser_core::tarn_ext::router::{From, NOT_ON_CLIENT, Sender, TabInfo, Target};
+use browser_core::tarn_ext::runtime::{self, Action, Call, CookieOp, Effect, Policy, Reason, Runtime};
 use browser_core::tarn_ext::{self as core_ext, LoadError, Package};
 use engine::tarn_ext::{ExtensionView, FrameId, FrameNav, Gate, PageKind, PageSpec, World};
 use engine::{Event, ExtensionPage, Host, Prompt};
@@ -41,6 +41,7 @@ const IDLE_TICK: Duration = Duration::from_secs(30);
 const OPTIONS_INSET: f64 = 16.;
 const OPTIONS_TOP: f64 = 48.;
 const OPTIONS_NEEDS_WINDOW: &str = "Open a window of this profile to see the extension's options.";
+const PANEL_NEEDS_WINDOW: &str = "Open a window of this profile to see the extension's side panel.";
 #[cfg(target_os = "macos")]
 const GROUP: &str = "tarn-ext";
 
@@ -56,6 +57,8 @@ pub(crate) enum Msg {
     TabsChanged(Id),
     TabClosed(u64),
     Held(Id, u64),
+    CookiesRead { profile: Id, request: u64, jar: Vec<engine::cookies::Cookie> },
+    CookieWritten { profile: Id, request: u64, result: Result<(), String> },
 }
 
 type Effects = Vec<Effect<ExtensionPage>>;
@@ -466,7 +469,18 @@ pub(crate) fn on_msg(msg: Msg, cx: &mut App) {
         }
         Msg::Answered(answer) => answered(&core, answer, cx),
         Msg::Clicked { profile, install, tab, host, x, y } => clicked(&core, profile, &install, tab, (&host, x, y), cx),
-        Msg::Options { profile, install } => open_options(&core, profile, &install, true, cx),
+        Msg::Options { profile, install } => open_options(&core, profile, &install, PageKind::Options, true, cx),
+        Msg::CookiesRead { profile, request, jar } => {
+            let tabs = tab_infos(&core, profile, cx);
+            let policy = policy(&core, profile);
+            let call = Call { tabs: &tabs, store: Some(&core.disk), policy: &policy, now: Instant::now() };
+            let effects = core.tarn.borrow_mut().rt.cookies_read(profile, request, &jar, &call);
+            run(&core, effects, cx);
+        }
+        Msg::CookieWritten { profile, request, result } => {
+            let effects = core.tarn.borrow_mut().rt.cookie_written(profile, request, result);
+            run(&core, effects, cx);
+        }
         Msg::Command { profile, install, name, tab } => {
             let tabs = tab_infos(&core, profile, cx);
             let info = tab.and_then(|t| tabs.iter().find(|i| i.id == t)).cloned();
@@ -561,11 +575,11 @@ fn show_page(core: &Rc<AppCore>, profile: Id, install: &str, kind: PageKind, (ho
     }
 }
 
-/// Opens the install's options page at the top right of a window showing the profile's persistent
-/// space, and nowhere else; with `toggle` an open one closes.
-fn open_options(core: &Rc<AppCore>, profile: Id, install: &str, toggle: bool, cx: &mut App) {
-    if core.tarn.borrow().rt.page(profile, install, PageKind::Options).is_some() {
-        if toggle && let Some(page) = core.tarn.borrow_mut().rt.take_page(profile, install, PageKind::Options) {
+/// Opens the install's options page at the top right, or its side panel over the sidebar, of a
+/// window showing the profile's persistent space, and nowhere else; with `toggle` an open one closes.
+fn open_options(core: &Rc<AppCore>, profile: Id, install: &str, kind: PageKind, toggle: bool, cx: &mut App) {
+    if core.tarn.borrow().rt.page(profile, install, kind).is_some() {
+        if toggle && let Some(page) = core.tarn.borrow_mut().rt.take_page(profile, install, kind) {
             page.close_popup();
         }
         return;
@@ -577,13 +591,18 @@ fn open_options(core: &Rc<AppCore>, profile: Id, install: &str, toggle: bool, cx
             && shows
             && let Some(host) = b.host.clone()
         {
-            anchor = Some((host, f64::from(f32::from(window.viewport_size().width)) - OPTIONS_INSET, OPTIONS_TOP));
+            let x = match kind {
+                PageKind::SidePanel => f64::from(b.sidebar_width),
+                _ => f64::from(f32::from(window.viewport_size().width)) - OPTIONS_INSET,
+            };
+            anchor = Some((host, x, OPTIONS_TOP));
         }
     });
     match anchor {
-        Some((host, x, y)) => show_page(core, profile, install, PageKind::Options, (&host, x, y)),
+        Some((host, x, y)) => show_page(core, profile, install, kind, (&host, x, y)),
         None => {
-            core.extensions.borrow_mut().notices.push(OPTIONS_NEEDS_WINDOW.to_owned());
+            let notice = if kind == PageKind::SidePanel { PANEL_NEEDS_WINDOW } else { OPTIONS_NEEDS_WINDOW };
+            core.extensions.borrow_mut().notices.push(notice.to_owned());
             cx.refresh_windows();
         }
     }
@@ -643,13 +662,67 @@ fn run(core: &Rc<AppCore>, effects: Effects, cx: &mut App) {
                     b.activate(key, window, cx);
                 }
             }),
-            Effect::OpenOptions { profile, install_id } => open_options(core, profile, &install_id, false, cx),
+            Effect::OpenOptions { profile, install_id } => open_options(core, profile, &install_id, PageKind::Options, false, cx),
+            Effect::OpenSidePanel { profile, install_id } => open_options(core, profile, &install_id, PageKind::SidePanel, false, cx),
             Effect::CloseTab { tab, .. } => in_tab_window(cx, tab, |b, key, window, cx| b.close_tab(key, window, cx)),
             Effect::ReloadTab { tab, .. } => in_tab_window(cx, tab, |b, key, window, cx| b.reload_as_link(key, window, cx)),
             Effect::ActionChanged(_) => cx.refresh_windows(),
             Effect::ScriptsChanged(profile) => sync_views(core, profile, cx),
+            Effect::Notify { profile, source, title, message, .. } => notify(profile, &format!("{source}: {title} \u{2014} {message}"), cx),
+            Effect::Unnotify { .. } => {}
+            Effect::Cookies { profile, request, op } => {
+                let effects = cookies(core, profile, request, op);
+                run(core, effects, cx);
+            }
+            Effect::Download { profile, request, .. } => {
+                let effects = core.tarn.borrow_mut().rt.request_failed(profile, request, &format!("downloads.download {NOT_ON_CLIENT}"));
+                run(core, effects, cx);
+            }
+            Effect::AuthFlow { profile, request, .. } => {
+                let effects = core.tarn.borrow_mut().rt.request_failed(profile, request, &format!("identity.launchWebAuthFlow {NOT_ON_CLIENT}"));
+                run(core, effects, cx);
+            }
         }
     }
+}
+
+/// An extension's notification, as a toast in a window showing the profile's persistent space.
+fn notify(profile: Id, text: &str, cx: &mut App) {
+    let mut shown = false;
+    crate::shared::each(cx, |b, _, cx| {
+        if !shown && b.model.current_space().is_some_and(|s| !s.private && s.space.profile_id == profile) {
+            shown = true;
+            b.show_toast(text.to_owned(), None, cx);
+        }
+    });
+}
+
+/// Carries out a `cookies` call on the profile's WebKit jar, which the cookie bridge shares with
+/// its Chromium tabs; the answer comes back as a `Msg`.
+#[cfg(target_os = "macos")]
+fn cookies(core: &AppCore, profile: Id, request: u64, op: CookieOp) -> Effects {
+    let sender = core.tarn.borrow().sender.clone();
+    let profiles = core.profiles.borrow();
+    let (Some(rt), Some(sender)) = (profiles.get(&(false, profile)), sender) else {
+        drop(profiles);
+        return core.tarn.borrow_mut().rt.request_failed(profile, request, "The profile is not open.");
+    };
+    match op {
+        CookieOp::Read => rt.data.cookies(move |jar| drop(sender.unbounded_send(Msg::CookiesRead { profile, request, jar }))),
+        CookieOp::Write(cookie) => rt.data.set_cookie(&cookie, move |ok| {
+            let result = if ok { Ok(()) } else { Err("cookies.set: the cookie could not be stored.".to_owned()) };
+            drop(sender.unbounded_send(Msg::CookieWritten { profile, request, result }));
+        }),
+        CookieOp::Delete(cookie) => {
+            rt.data.delete_cookie(&cookie, move || drop(sender.unbounded_send(Msg::CookieWritten { profile, request, result: Ok(()) })))
+        }
+    }
+    Vec::new()
+}
+
+#[cfg(windows)]
+fn cookies(core: &AppCore, profile: Id, request: u64, _op: CookieOp) -> Effects {
+    core.tarn.borrow_mut().rt.request_failed(profile, request, &format!("cookies {NOT_ON_CLIENT}"))
 }
 
 /// Runs `f` in the window that holds the persistent tab `tab`'s live view, else in the first one

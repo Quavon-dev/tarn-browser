@@ -93,7 +93,7 @@ impl Host for Exts {
         self.0.read(|s| s.ext.rt.has_options(profile, install_id))
     }
     fn open_options(self, profile: Id, install_id: &str) {
-        self.0.act(|s| s.open_options(profile, install_id, Instant::now()));
+        self.0.act(|s| s.open_options(profile, install_id, PageKind::Options, Instant::now()));
         if self.0.read(|s| s.popup().is_some()) {
             self.0.show(Screen::ExtensionPopup);
         }
@@ -200,6 +200,7 @@ fn page_view(ui: Ui, page: PageView, hidden: bool) -> impl IntoElement {
                 PageKind::Background => "background",
                 PageKind::Popup => "popup",
                 PageKind::Options => "options",
+                PageKind::SidePanel => "side panel",
             }),
         )
         .prop("world", json!(page.world))

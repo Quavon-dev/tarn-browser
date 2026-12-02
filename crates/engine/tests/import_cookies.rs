@@ -77,6 +77,18 @@ fn main() {
     assert_eq!(*sid, good);
     let pref = all.iter().find(|c| c.name == "pref").unwrap();
     assert!(pref.expires.unwrap() <= now + engine::cookies::SCRIPT_COOKIE_LIFETIME, "a script-readable cookie gets the bridge's lifetime");
+
+    let written = Rc::new(RefCell::new(None));
+    let extension_cookie = cookie("ext", "d.test", now + 3600);
+    let slot = written.clone();
+    store.set_cookie(&extension_cookie, move |ok| *slot.borrow_mut() = Some(ok));
+    assert!(wait_for(&written), "an extension's cookie is written");
+    let slot = written.clone();
+    store.delete_cookie(&extension_cookie, move || *slot.borrow_mut() = Some(true));
+    wait_for(&written);
+    let slot = jar.clone();
+    store.cookies(move |all| *slot.borrow_mut() = Some(all));
+    assert!(!wait_for(&jar).iter().any(|c| c.name == "ext"), "and deleted again");
     println!("import_cookies: ok");
 }
 

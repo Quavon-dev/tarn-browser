@@ -441,12 +441,12 @@ fn the_options_page_opens_in_the_popup_s_place_from_the_list_or_a_page() {
     let mut s = setup();
     let now = Instant::now();
     assert!(s.shell.ext.rt.has_options(s.profile, ID));
-    s.shell.open_options(s.profile, ID, now);
+    s.shell.open_options(s.profile, ID, PageKind::Options, now);
     let page = s.shell.popup().unwrap();
     assert_eq!(page.kind, PageKind::Options);
     assert!(page.url.ends_with("/options.html") && page.bootstrap.contains("\"page\":true"));
     let before = s.shell.popup().unwrap();
-    assert!(s.shell.open_options(s.profile, ID, now).is_empty());
+    assert!(s.shell.open_options(s.profile, ID, PageKind::Options, now).is_empty());
     assert_eq!(s.shell.popup(), Some(before), "an options page already open is kept");
     s.shell.close_popup();
     assert!(s.shell.popup().is_none());

@@ -31,6 +31,7 @@ const TOP_KEYS: &[&str] = &[
     "version_name",
     "incognito",
     "commands",
+    "side_panel",
     "$schema",
 ];
 const INERT_TEXT: &[&str] = &["update_url", "key", "minimum_chrome_version", "version_name", "$schema"];
@@ -44,6 +45,9 @@ const SUGGESTED_KEYS: &[&str] = &["default", "mac", "windows", "linux", "chromeo
 const NAMED_KEYS: &[&str] = &["comma", "period", "home", "end", "pageup", "pagedown", "space", "insert", "delete", "up", "down", "left", "right"];
 const MEDIA_KEYS: &[&str] = &["medianexttrack", "mediaplaypause", "mediaprevtrack", "mediastop"];
 const MAX_LIST: usize = 256;
+/// The permissions of the newer APIs: each has its switch and, switched off, its calls fail
+/// rather than its namespace going missing.
+pub const SWITCHED_APIS: &[&str] = &["webNavigation", "notifications", "sidePanel", "cookies", "downloads", "identity"];
 
 /// Whether `manifest` asks for Tarn's runtime by name: `manifest_version` 3 and
 /// `browser_specific_settings.tarn.runtime` 1.
@@ -212,6 +216,10 @@ pub struct Manifest {
     pub scripting: bool,
     pub context_menus: bool,
     pub commands: Vec<Command>,
+    /// The permissions of `SWITCHED_APIS` the manifest asks for.
+    pub apis: Vec<&'static str>,
+    /// `side_panel.default_path`, with the `sidePanel` permission.
+    pub side_panel: Option<String>,
     /// Site patterns it lists as optional; nothing in Tarn grants them.
     pub optional_hosts: Vec<String>,
     pub rule_files: Vec<String>,
@@ -334,6 +342,7 @@ pub fn parse(manifest: &Value) -> Result<Manifest, String> {
     let (mut storage, mut unlimited_storage, mut tabs, mut active_tab, mut alarms) = (false, false, false, false, false);
     let (mut scripting, mut context_menus) = (false, false);
     let mut dnr: Option<&'static str> = None;
+    let mut apis: Vec<&'static str> = Vec::new();
     let optional_apis = field("optional_permissions").map(|v| strings(v, "optional_permissions")).transpose()?.unwrap_or_default();
     let required = field("permissions").map(|v| strings(v, "permissions")).transpose()?.unwrap_or_default();
     for p in required.iter().chain(&optional_apis) {
@@ -347,6 +356,11 @@ pub fn parse(manifest: &Value) -> Result<Manifest, String> {
             "contextMenus" => context_menus = true,
             "declarativeNetRequest" => dnr = Some("declarativeNetRequest"),
             "declarativeNetRequestWithHostAccess" => dnr = dnr.or(Some("declarativeNetRequestWithHostAccess")),
+            other if let Some(api) = SWITCHED_APIS.iter().find(|a| **a == other) => {
+                if !apis.contains(api) {
+                    apis.push(api);
+                }
+            }
             other => return refuse(format!("the permission \"{other}\" is not supported")),
         }
     }
@@ -465,6 +479,21 @@ pub fn parse(manifest: &Value) -> Result<Manifest, String> {
             Ok(Background { script, module })
         })
         .transpose()?;
+    let side_panel = match field("side_panel") {
+        Some(v) => {
+            let panel = object(v, "side_panel", &["default_path"])?;
+            if !apis.contains(&"sidePanel") {
+                return refuse("\"side_panel\" needs the \"sidePanel\" permission");
+            }
+            let path = panel.get("default_path").map(|p| p.as_str().and_then(package_path));
+            match path {
+                None => None,
+                Some(Some(path)) => Some(path),
+                Some(None) => return refuse("\"side_panel.default_path\" names an unsafe path"),
+            }
+        }
+        None => None,
+    };
     Ok(Manifest {
         name,
         version,
@@ -480,6 +509,8 @@ pub fn parse(manifest: &Value) -> Result<Manifest, String> {
         scripting,
         context_menus,
         commands: field("commands").map(commands).transpose()?.unwrap_or_default(),
+        apis,
+        side_panel,
         optional_hosts,
         rule_files,
         dnr,
@@ -518,7 +549,7 @@ impl Manifest {
             (self.context_menus, "contextMenus"),
             (!self.commands.is_empty(), "commands"),
         ];
-        let apis = apis.into_iter().filter(|(on, _)| *on).map(|(_, name)| name.to_owned()).collect();
+        let apis = apis.into_iter().filter(|(on, _)| *on).map(|(_, name)| name.to_owned()).chain(self.apis.iter().map(|a| (*a).to_owned())).collect();
         (apis, self.wanted().iter().map(|p| p.as_str().to_owned()).collect())
     }
 }
@@ -556,8 +587,8 @@ mod tests {
     fn refusals_name_the_offending_key() {
         let cases = [
             (with("web_accessible_resources", json!([])), "\"web_accessible_resources\""),
-            (with("permissions", json!(["storage", "cookies"])), "\"cookies\""),
-            (with("optional_permissions", json!(["webNavigation"])), "\"webNavigation\""),
+            (with("permissions", json!(["storage", "history"])), "\"history\""),
+            (with("optional_permissions", json!(["bookmarks"])), "\"bookmarks\""),
             (with("commands", json!({"a": {"suggested_key": {"default": "Shift+Y"}}})), "\"Shift+Y\""),
             (with("commands", json!({"a": {"suggested_key": {"default": "Ctrl+F13"}}})), "\"Ctrl+F13\""),
             (with("commands", json!({"a": {"suggested_key": {"windows": "MacCtrl+Y"}}})), "\"MacCtrl+Y\""),

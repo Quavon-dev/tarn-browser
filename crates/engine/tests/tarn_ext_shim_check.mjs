@@ -136,5 +136,14 @@ check(run('commands.join()') === 'toggle:2', 'onCommand fires with its tab');
 run('chrome.commands.getAll(); chrome.scripting.registerContentScripts([{ id: "a", matches: ["https://a.test/*"], js: ["a.js"] }])');
 check(posted.slice(-2).map(p => p.call).join() === 'commands.getAll,scripting.registerContentScripts', 'commands and scripting post');
 
+run('var nav = []; chrome.webNavigation.onCompleted.addListener(d => nav.push(d.tabId + ":" + d.frameId)); chrome.notifications.onClicked.addListener(id => nav.push("note:" + id)); chrome.downloads.onChanged.addListener(d => nav.push("dl:" + d.id))');
+receive({ event: 'webNavigation.onCompleted', args: [{ tabId: 3, frameId: 0 }] });
+receive({ event: 'notifications.onClicked', args: ['n1'] });
+receive({ event: 'downloads.onChanged', args: [{ id: 9 }] });
+check(run('nav.join()') === '3:0,note:n1,dl:9', 'webNavigation, notifications and downloads events fire');
+run('chrome.webNavigation.getAllFrames({ tabId: 3 }); chrome.notifications.create("n", { type: "basic", title: "T", message: "M" }); chrome.sidePanel.open({}); chrome.cookies.get({ url: "https://a.test/", name: "c" }); chrome.downloads.download({ url: "https://a.test/f" }); chrome.identity.launchWebAuthFlow({ url: "https://a.test/auth", interactive: true })');
+check(posted.slice(-6).map(p => p.call).join() === 'webNavigation.getAllFrames,notifications.create,sidePanel.open,cookies.get,downloads.download,identity.launchWebAuthFlow', 'the switched APIs post');
+check(run('chrome.identity.getRedirectURL("cb")') === 'https://abc.chromiumapp.org/cb', 'getRedirectURL names the own chromiumapp.org host');
+
 console.log(ok ? 'ALL OK' : 'FAILED');
 process.exit(ok ? 0 : 1);

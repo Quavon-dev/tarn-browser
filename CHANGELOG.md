@@ -8,6 +8,16 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- Extensions on Tarn's runtime can ask for `webNavigation`, `notifications`, `sidePanel`,
+  `cookies`, `downloads` and `identity` (`launchWebAuthFlow` only), each with its switch in
+  Settings › Extensions and listed with its starting state in the install prompt. Notifications
+  and the side panel start on; `webNavigation`, `cookies`, `downloads` and `identity` can see
+  browsing data or reach the network and start off. Switched off, the extension keeps running and
+  its calls fail as without the permission. Navigation events and cookies cover only sites the
+  extension may use, never a private space, a burner tab or a Lockdown site. On every client,
+  navigation events work and notifications show as a toast naming the extension; a side panel
+  the extension opens shows like its options page. Cookies work on macOS; downloads, sign-in
+  windows and cookies on the other clients answer that they are not available yet.
 - Protected video and music (DRM) on Android: a site that plays Widevine-protected streams now
   asks first ("wants to play protected content") instead of being refused, since the site may
   receive an identifier for the device. The answer is kept per site. A private space, a burner tab

@@ -102,6 +102,8 @@ pub struct Package {
     pub scripts: WorldScripts,
     /// The content scripts `scripting.registerContentScripts` added, after the manifest's.
     pub registered: Vec<manifest::ContentScript>,
+    /// The permissions of `manifest::SWITCHED_APIS` it asks for whose switch is off: their calls fail.
+    pub off: Vec<&'static str>,
     raw: Value,
     messages: i18n::Messages,
 }
@@ -143,7 +145,9 @@ fn parse(dir: &Path, install_id: &str, seed: &str, ui_locales: &[String]) -> Res
     }
     let rules =
         shield::dnr::compile(&rule_files.iter().map(Vec::as_slice).collect::<Vec<_>>()).map_err(|e| format!("This extension cannot be installed: {e}."))?;
-    for path in manifest.action.iter().flat_map(|a| &a.popup).chain(&manifest.options).chain(manifest.background.iter().map(|b| &b.script)) {
+    for path in
+        manifest.action.iter().flat_map(|a| &a.popup).chain(&manifest.options).chain(manifest.background.iter().map(|b| &b.script)).chain(&manifest.side_panel)
+    {
         if !dir.join(path).is_file() {
             return Err(format!("This extension cannot be installed: \"{path}\" is missing."));
         }
@@ -163,6 +167,7 @@ fn parse(dir: &Path, install_id: &str, seed: &str, ui_locales: &[String]) -> Res
         rules,
         scripts: WorldScripts { world, bootstrap: String::new(), scripts },
         registered: Vec::new(),
+        off: Vec::new(),
         raw,
         messages,
     };
@@ -183,6 +188,7 @@ impl Package {
         if !api_on(switches, "commands") {
             m.commands.clear();
         }
+        self.off = m.apis.iter().copied().filter(|api| !api_on(switches, api)).collect();
         if !api_on(switches, "declarativeNetRequest") {
             m.rule_files.clear();
             self.rules = shield::dnr::Rules::default();
@@ -214,6 +220,7 @@ impl Package {
             "alarms": self.manifest.alarms,
             "scripting": self.manifest.scripting,
             "contextMenus": self.manifest.context_menus,
+            "apis": self.manifest.apis,
             "page": page,
         }))
     }

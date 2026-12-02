@@ -14,6 +14,7 @@ use url::Url;
 
 use super::grants::{Answer, Install};
 use super::manifest::Command;
+pub use super::router::CookieOp;
 pub use super::router::Reason;
 use super::router::{ActionState, Env, From, MenuContext, MenuEntry, Out, Router, Sender, TabInfo, Target};
 use super::{Access, Context, FrameDecision, LoadError, Package, Resolver, Session};
@@ -132,6 +133,50 @@ pub enum Effect<P> {
     ActionChanged(Id),
     /// An install's content scripts changed: the shell gives the profile's views `Runtime::scripts` again.
     ScriptsChanged(Id),
+    /// Shows a notification of the extension named `source`, replacing one with the same `id`;
+    /// a click or dismissal goes to `Runtime::notification_event`.
+    Notify {
+        profile: Id,
+        install_id: String,
+        id: String,
+        source: String,
+        title: String,
+        message: String,
+    },
+    Unnotify {
+        profile: Id,
+        install_id: String,
+        id: String,
+    },
+    /// Opens the install's `PageKind::SidePanel` page beside the profile's tabs.
+    OpenSidePanel {
+        profile: Id,
+        install_id: String,
+    },
+    /// Reads, writes or deletes in the profile's cookie jar; answered with `Runtime::cookies_read`
+    /// or `Runtime::cookie_written`, or `Runtime::request_failed`.
+    Cookies {
+        profile: Id,
+        request: u64,
+        op: CookieOp,
+    },
+    /// Hands `url` to the download manager and its checks; answered with
+    /// `Runtime::download_started`, or `Runtime::request_failed`.
+    Download {
+        profile: Id,
+        request: u64,
+        url: Url,
+        filename: Option<String>,
+    },
+    /// Opens `url` in a Tarn-owned auth window of the profile that stops, without loading it, at
+    /// the first address `router::auth_redirect(redirect, ..)` accepts; answered with
+    /// `Runtime::auth_flow_done`, or `Runtime::request_failed`.
+    AuthFlow {
+        profile: Id,
+        request: u64,
+        url: Url,
+        redirect: String,
+    },
 }
 
 struct Profile<P, I> {
@@ -251,6 +296,7 @@ impl<P, I: Clone> Runtime<P, I> {
             PageKind::Background => package.background_url(),
             PageKind::Popup => package.target_url(self.profiles.get(&profile)?.router.popup(install_id)?),
             PageKind::Options => package.options_url(),
+            PageKind::SidePanel => package.target_url(self.profiles.get(&profile)?.router.side_panel(install_id)?),
         }
     }
 
@@ -492,6 +538,12 @@ impl<P, I: Clone> Runtime<P, I> {
                     l.package = Rc::new(package);
                     Some(Effect::ScriptsChanged(profile))
                 }
+                Out::Notify { install_id, id, source, title, message } => Some(Effect::Notify { profile, install_id, id, source, title, message }),
+                Out::Unnotify { install_id, id } => Some(Effect::Unnotify { profile, install_id, id }),
+                Out::OpenSidePanel(install_id) => Some(Effect::OpenSidePanel { profile, install_id }),
+                Out::Cookies { request, op, .. } => Some(Effect::Cookies { profile, request, op }),
+                Out::Download { request, url, filename, .. } => Some(Effect::Download { profile, request, url, filename }),
+                Out::AuthFlow { request, url, redirect, .. } => Some(Effect::AuthFlow { profile, request, url, redirect }),
             })
             .collect()
     }
@@ -585,6 +637,45 @@ impl<P, I: Clone> Runtime<P, I> {
             return Vec::new();
         }
         self.route(profile, call, |router, env| router.command(install_id, name, tab, env))
+    }
+
+    /// The user clicked (`clicked`) or dismissed a notification the shell showed for `Effect::Notify`.
+    pub fn notification_event(&mut self, profile: Id, install_id: &str, id: &str, clicked: bool, call: &Call) -> Vec<Effect<P>> {
+        if call.policy.level == ShieldLevel::Lockdown {
+            return Vec::new();
+        }
+        self.route(profile, call, |router, env| router.notification_event(install_id, id, clicked, env))
+    }
+
+    /// The shell read the profile's cookie jar for an `Effect::Cookies` with `CookieOp::Read`.
+    pub fn cookies_read(&mut self, profile: Id, request: u64, jar: &[engine::cookies::Cookie], call: &Call) -> Vec<Effect<P>> {
+        self.route(profile, call, |router, env| router.cookies_read(request, jar, env))
+    }
+
+    /// The shell wrote or deleted the cookie of an `Effect::Cookies`.
+    pub fn cookie_written(&mut self, profile: Id, request: u64, result: Result<(), String>) -> Vec<Effect<P>> {
+        self.route_last(profile, None, |router, _| router.cookie_written(request, result))
+    }
+
+    /// The download manager took the download of an `Effect::Download` under its own id, or refused it.
+    pub fn download_started(&mut self, profile: Id, request: u64, result: Result<u64, String>) -> Vec<Effect<P>> {
+        self.route_last(profile, None, |router, _| router.download_started(request, result))
+    }
+
+    /// A download changed state (`in_progress`, `interrupted`, `complete`): the install that
+    /// started it hears `downloads.onChanged`.
+    pub fn download_changed(&mut self, profile: Id, download: u64, state: &'static str, filename: Option<&str>) -> Vec<Effect<P>> {
+        self.route_last(profile, None, |router, _| router.download_changed(download, state, filename))
+    }
+
+    /// The auth window of an `Effect::AuthFlow` stopped at `redirect`, or closed (`None`).
+    pub fn auth_flow_done(&mut self, profile: Id, request: u64, redirect: Option<&Url>) -> Vec<Effect<P>> {
+        self.route_last(profile, None, |router, _| router.auth_flow_done(request, redirect))
+    }
+
+    /// The shell cannot carry out a request on this client: the call fails with `why`.
+    pub fn request_failed(&mut self, profile: Id, request: u64, why: &str) -> Vec<Effect<P>> {
+        self.route_last(profile, None, |router, _| router.request_failed(request, why))
     }
 
     /// The shell created one of the install's page views. Returns a page it did not keep: the

@@ -621,8 +621,8 @@ mod tests {
         assert!(!store.extensions(profile).unwrap()[0].all_sites);
         remove(&store, &root.path().join("Extensions"), &store.extensions(profile).unwrap()[0]).unwrap();
 
-        let (err, slot) = fetch_zip(r#"{"manifest_version":3,"name":"Chrome","version":"1","permissions":["cookies"]}"#);
-        assert!(err.unwrap_err().contains("\"cookies\""));
+        let (err, slot) = fetch_zip(r#"{"manifest_version":3,"name":"Chrome","version":"1","permissions":["history"]}"#);
+        assert!(err.unwrap_err().contains("\"history\""));
         assert!(!slot.new_install.unwrap().exists());
         let (err, _) = fetch_zip(r#"{"manifest_version":2,"name":"Old","version":"1"}"#);
         assert!(err.unwrap_err().contains("Manifest V3"));

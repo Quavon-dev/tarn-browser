@@ -8,7 +8,8 @@
     const ports = new Map();
     const tabEvents = new Map(['onCreated', 'onUpdated', 'onActivated', 'onRemoved'].map(name => ['tabs.' + name, new Set()]));
     const alarmEvents = new Map([['alarms.onAlarm', new Set()]]);
-    const pageEvents = new Map(['contextMenus.onClicked', 'commands.onCommand'].map(name => [name, new Set()]));
+    const navEvents = ['onBeforeNavigate', 'onCommitted', 'onDOMContentLoaded', 'onCompleted', 'onErrorOccurred', 'onHistoryStateUpdated', 'onReferenceFragmentUpdated', 'onCreatedNavigationTarget', 'onTabReplaced'];
+    const pageEvents = new Map(['contextMenus.onClicked', 'commands.onCommand', 'notifications.onClicked', 'notifications.onClosed', 'notifications.onButtonClicked', 'downloads.onChanged', 'downloads.onCreated', 'downloads.onErased', ...navEvents.map(name => 'webNavigation.' + name)].map(name => [name, new Set()]));
     const menuClicks = new Map();
     const areaChanged = new Map(['local', 'sync', 'session', 'managed'].map(area => [area, new Set()]));
     const NO_RECEIVER = 'Could not establish connection. Receiving end does not exist.';
@@ -247,6 +248,20 @@
             chrome.alarms = Object.fromEntries(['create', 'get', 'getAll', 'clear', 'clearAll'].map(op => [op, api('alarms.' + op)]));
             chrome.alarms.onAlarm = event(alarmEvents.get('alarms.onAlarm'));
         }
+        const apis = Array.isArray(config.apis) ? config.apis : [];
+        const namespace = (name, ops, events) => {
+            if (!apis.includes(name)) return;
+            chrome[name] = Object.fromEntries(ops.map(op => [op, api(name + '.' + op)]));
+            for (const e of events) chrome[name][e] = event(pageEvents.get(name + '.' + e));
+        };
+        namespace('webNavigation', ['getFrame', 'getAllFrames'], navEvents);
+        namespace('notifications', ['create', 'update', 'clear', 'getAll', 'getPermissionLevel'], ['onClicked', 'onClosed', 'onButtonClicked']);
+        namespace('sidePanel', ['setOptions', 'getOptions', 'setPanelBehavior', 'getPanelBehavior', 'open'], []);
+        namespace('cookies', ['get', 'getAll', 'set', 'remove', 'getAllCookieStores'], []);
+        namespace('downloads', ['download', 'search'], ['onChanged', 'onCreated', 'onErased']);
+        namespace('identity', ['launchWebAuthFlow', 'getRedirectURL'], []);
+        if (chrome.cookies) chrome.cookies.onChanged = event(new Set());
+        if (chrome.identity) chrome.identity.getRedirectURL = path => 'https://' + config.id + '.chromiumapp.org/' + String(path || '').replace(/^\/+/, '');
         globalThis.addEventListener('load', () => post(JSON.stringify({ id: null, call: 'ready', args: [] })), { once: true });
     }
     globalThis.chrome = chrome;
