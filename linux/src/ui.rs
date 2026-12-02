@@ -18,6 +18,7 @@ mod profiles;
 mod settings;
 mod split;
 mod switcher;
+mod sync;
 mod tools;
 
 use std::cell::{Cell, RefCell};
@@ -3329,6 +3330,7 @@ fn browser_window(ui: Ui) -> AnyElement {
         devtools::refresh_servers(ui);
     }
     let live_before = Cell::new(0);
+    sync::start(ui);
     drop(set_interval(SCHEDULE_TICK, move || {
         let windows = WINDOWS.with_borrow(|windows| windows.len());
         let active = untracked(lifecycle) == nsh_core::platform::Lifecycle::Active;

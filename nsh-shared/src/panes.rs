@@ -13,9 +13,10 @@ pub enum Pane {
     Developer,
     Profiles,
     Shortcuts,
+    Sync,
 }
 
-pub const PANES: [(Pane, &str); 13] = [
+pub const PANES: [(Pane, &str); 14] = [
     (Pane::Profile, "Protection"),
     (Pane::General, "General"),
     (Pane::Appearance, "Appearance"),
@@ -29,6 +30,7 @@ pub const PANES: [(Pane, &str); 13] = [
     (Pane::Developer, "Developer"),
     (Pane::Profiles, "Profiles"),
     (Pane::Shortcuts, "Shortcuts"),
+    (Pane::Sync, "Sync"),
 ];
 
 pub const GROUPS: [(&str, &[Pane]); 2] = [
@@ -45,6 +47,7 @@ pub const GROUPS: [(&str, &[Pane]); 2] = [
             Pane::Snippets,
             Pane::Notes,
             Pane::Ai,
+            Pane::Sync,
             Pane::Developer,
             Pane::Shortcuts,
         ],
@@ -75,6 +78,7 @@ pub fn words(pane: Pane) -> &'static str {
         Pane::Developer => "web inspector developer tools local servers localhost",
         Pane::Profiles => "profile new edit delete space rules",
         Pane::Shortcuts => "keyboard keys",
+        Pane::Sync => "devices icloud drive google drive dropbox onedrive syncthing folder passphrase encrypted",
     }
 }
 
@@ -101,6 +105,7 @@ pub fn icon(pane: Pane) -> &'static str {
         Pane::Developer => crate::icons::CODE,
         Pane::Profiles => crate::icons::PERSON,
         Pane::Shortcuts => crate::icons::KEYBOARD,
+        Pane::Sync => crate::icons::RELOAD,
     }
 }
 

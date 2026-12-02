@@ -71,7 +71,8 @@ fn nav(ui: Ui, pane: Signal<Pane>) -> impl IntoElement {
                 members
                     .iter()
                     .filter(move |p| {
-                        !matches!(p, Pane::Developer) && (**p != Pane::Ai || tarn_nsh_shared::assistant::offered(super::super::assistant::Host(ui)))
+                        !matches!(p, Pane::Developer | Pane::Sync)
+                            && (**p != Pane::Ai || tarn_nsh_shared::assistant::offered(super::super::assistant::Host(ui)))
                     })
                     .map(move |p| {
                         let p = *p;
