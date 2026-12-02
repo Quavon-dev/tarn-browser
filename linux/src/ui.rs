@@ -1579,7 +1579,7 @@ fn address(ui: Ui) -> View {
         move || {
             let host = host();
             if host.is_empty() {
-                return body("Search or enter address").text_color(Theme::faint()).truncate();
+                return body("Search or enter address").text_color(Secure::faint()).truncate();
             }
             body(host).text_color(if ui.snap.with(|s| s.secure) { Secure::text() } else { Secure::warning() }).truncate()
         },
@@ -1592,11 +1592,11 @@ fn address(ui: Ui) -> View {
         .px(px(CHIP_INSET))
         .h(px(FIELD))
         .rounded(move || px(Theme::radius_row()))
-        .bg(Secure::chip())
+        .bg(Theme::address_fill)
         .border_1()
         .border_color(move || if ui.editing.get() { Theme::accent_text() } else { Secure::hairline() })
         .font_family(SYSTEM_FONT)
-        .text_color(Theme::faint)
+        .text_color(Secure::faint)
         .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
         .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
         .child(themed(move || {
@@ -1688,7 +1688,7 @@ fn compact_address(ui: Ui) -> View {
         .child(dynamic(move || {
             let host = host();
             if host.is_empty() {
-                return body("Search or enter address").text_color(Theme::faint()).truncate();
+                return body("Search or enter address").text_color(Secure::faint()).truncate();
             }
             body(host).text_color(if ui.snap.with(|s| s.secure) { Secure::text() } else { Secure::warning() }).flex_shrink_0().truncate()
         }))
