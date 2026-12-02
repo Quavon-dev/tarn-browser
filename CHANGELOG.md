@@ -89,6 +89,10 @@ All notable changes to Tarn are documented in this file. The format is based on
   extension id in Settings › Extensions' GitHub field, or an extension id alone in the command bar
   outside a private space, opens the extension's store page in a tab. Tarn asks the store for nothing itself; a `.crx` file you
   download installs as a file and shows that the Chrome Web Store signed it. On every client.
+- A `.crx` extension file installs when its CRX3 signatures verify: every proof in its header signs
+  the package, one of them by the key its Chrome extension id names. A file the Chrome Web Store
+  signed shows "Unverified · Chrome Web Store" with its extension id; it still asks on every site,
+  like any file. On every client.
 - A pinned tab's row shows × while the tab is on its pinned page (it unloads the tab, as closing a
   pinned tab always has), and − once it has moved to another page; − takes it back to the pinned
   URL. This replaces the ↩ button on macOS and Windows
@@ -142,10 +146,6 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
-- A `.crx` extension file installs only when its CRX3 signatures verify: every proof in its header
-  must sign the package, one of them by the key its Chrome extension id names, or Tarn refuses the
-  file. A file the Chrome Web Store signed shows "Unverified · Chrome Web Store" with its extension
-  id; it still asks on every site, like any file. On every client.
 - Settings are easier to read. Choices with long names, such as when tabs sleep or the search
   engine, open in a menu behind a button with a clearer pop-up arrow; on iOS and Android only a row
   of more choices than fit the width does. On macOS, Windows and Linux a long description keeps one
