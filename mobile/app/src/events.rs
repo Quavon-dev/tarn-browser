@@ -45,8 +45,15 @@ impl<D: Platform> Shell<D> {
 
     fn page_event_of(&mut self, key: TabKey, name: &str, data: &Value, now: i64) -> Vec<Effect> {
         if name == "download" {
+            let effects = self.extension_download(data, std::time::Instant::now());
             self.download(key, data, now);
-            return Vec::new();
+            return effects;
+        }
+        // Answers an extension waits for, also from a tab of a space no longer on screen.
+        match name {
+            crate::extensions::RUN_DONE => return self.extension_script_done(key, data, std::time::Instant::now()),
+            crate::extensions::COOKIES => return self.extension_cookies(key, data, std::time::Instant::now()),
+            _ => {}
         }
         if self.model.tab(key).is_none() {
             return Vec::new();

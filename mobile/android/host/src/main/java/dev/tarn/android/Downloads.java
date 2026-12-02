@@ -25,14 +25,16 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.ToIntFunction;
 
 final class Downloads {
     interface Listener {
         void download(Map<String, Object> data);
     }
 
+    /** {@code siteLevel} is set for an extension's download: every hop must pass {@code Native.extensionDownloadAllowed}. */
     record Request(String url, String userAgent, String disposition, String mime, String top, int level,
-                   String cookies) {}
+                   String cookies, String name, int startLevel, ToIntFunction<String> siteLevel) {}
 
     private static final int MAX_REDIRECTS = 5;
     private static final int TIMEOUT_MS = 30_000;
@@ -298,7 +300,8 @@ final class Downloads {
     }
 
     static String name(Request request) {
-        return Native.downloadName(URLUtil.guessFileName(request.url(), request.disposition(), request.mime()));
+        String asked = request.name() == null ? null : Native.downloadName(request.name());
+        return asked != null && !asked.isEmpty() ? asked : Native.downloadName(URLUtil.guessFileName(request.url(), request.disposition(), request.mime()));
     }
 
     /** {@code admitted}: the tab is within its download limit ({@code Native.downloadBurst}). */
@@ -332,6 +335,10 @@ final class Downloads {
         if (verdict == Native.VERDICT_MAKE_HTTPS) web = "https" + web.substring("http".length());
         String host = Native.urlHost(web);
         if (host == null || !host.equalsIgnoreCase(new URL(web).getHost())) throw new IOException("Unsupported download address");
+        ToIntFunction<String> site = request.siteLevel();
+        if (site != null && !Native.extensionDownloadAllowed(web, request.startLevel(), site.applyAsInt(web))) {
+            throw new IOException("Blocked: an extension's download may not go to this address");
+        }
         return web;
     }
 

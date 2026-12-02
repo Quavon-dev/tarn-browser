@@ -93,6 +93,16 @@ pub fn serve(store_id: &str, resources: Resources) {
     RESOURCES.write().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(store_id.to_owned(), resources);
 }
 
+/// `CookieManager` reads cookies only by address and without their attributes, so the grant and
+/// Lockdown checks of each cookie cannot be made (`docs/mobile-plan.md`).
+pub const COOKIES: bool = false;
+
+/// What the top frame's port in the install's world runs for `scripting.executeScript`,
+/// `insertCSS` and `removeCSS`, in order; the bootstrap takes the port where no gated script did.
+pub fn run_scripts(run: &engine::tarn_ext::ScriptRun) -> Vec<String> {
+    engine::tarn_ext::run_scripts(run, &setup(&format!("globalThis.{TAKE} && globalThis.{TAKE}()"), ""))
+}
+
 pub fn worlds_supported() -> bool {
     WORLDS_SUPPORTED.load(Ordering::Relaxed)
 }
@@ -354,6 +364,16 @@ mod tests {
         assert!(page.contains("if (m[0] !== '{') throw"), "control messages stay the loader's");
         assert!(page.starts_with("(() => { if (window !== window.top || location.protocol !== 'tarn-extension:' || location.host !== \"abc\") return;"));
         assert!(!style("</style><script>").contains("</style>"), "CSS stays a string");
+    }
+
+    #[test]
+    fn an_execute_script_run_takes_the_port_once_and_checks_the_origin_first() {
+        let run = engine::tarn_ext::ScriptRun { origin: "https://a.test".into(), bootstrap: Some("BOOT();".into()), sources: vec!["A();".into()] };
+        let scripts = run_scripts(&run);
+        assert_eq!(scripts.len(), 2);
+        assert!(scripts[0].contains(&format!("globalThis.{TAKE} && globalThis.{TAKE}()")) && scripts[0].contains("BOOT();"));
+        assert!(scripts[0].find("location.origin !==") < scripts[0].find(TAKE), "a changed page gets no port");
+        assert!(scripts[1].starts_with("if (location.origin !== \"https://a.test\") throw") && scripts[1].ends_with("A();"), "{}", scripts[1]);
     }
 
     #[test]

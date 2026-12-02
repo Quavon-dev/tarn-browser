@@ -539,8 +539,12 @@ impl Inner {
         if self.script_command(name, args) || crate::transfers::command(name, args, self.mtm) {
             return;
         }
-        if name == crate::ext_scripts::POST {
-            return self.ext_post(args);
+        match name {
+            crate::ext_scripts::POST => return self.ext_post(args),
+            crate::ext_scripts::RUN => return self.ext_run(args),
+            crate::ext_scripts::COOKIES => return crate::cookies::command(self, args),
+            crate::ext_scripts::DOWNLOAD => return crate::transfers::start(self, args),
+            _ => {}
         }
         if name == "answer" {
             let pending = args.get("id").and_then(Value::as_u64).and_then(|id| self.pending.borrow_mut().remove(&id));

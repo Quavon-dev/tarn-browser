@@ -226,6 +226,14 @@ final class TarnWebView implements NshComponent {
             }
             return;
         }
+        if ("extensionRun".equals(name)) {
+            runExtension(map);
+            return;
+        }
+        if ("extensionDownload".equals(name)) {
+            extensionDownload(map);
+            return;
+        }
         if (web == null) {
             if (("reload".equals(name) || "reloadFromOrigin".equals(name)) && loadUrl != null) {
                 skipCache = "reloadFromOrigin".equals(name);
@@ -1088,6 +1096,63 @@ final class TarnWebView implements NshComponent {
         web.getSettings().setTextZoom(textZoom);
     }
 
+    /** Runs the shell's scripts in the install's world in the top frame; the answer is {@code extensionScriptDone}, once. */
+    private void runExtension(Map<?, ?> map) {
+        String world = Prompts.text(map, "world");
+        Object request = map.get("request");
+        List<String> scripts = new ArrayList<>();
+        if (map.get("scripts") instanceof List<?> list) for (Object item : list) if (item instanceof String script) scripts.add(script);
+        Consumer<String> done = result -> emit("extensionScriptDone", "world", world, "request", request, "result", result);
+        Page page = top;
+        boolean runs = web != null && extensions != null && page != null && javaScriptOn
+                && Math.max(levelFor(page.url()), viewLevel) != Native.LOCKDOWN && level != Native.LOCKDOWN;
+        if (!runs) {
+            done.accept(null);
+            return;
+        }
+        extensions.run(world, scripts, done);
+    }
+
+    /**
+     * {@code downloads.download} of an extension, through the checks of a link the user saved; every hop
+     * also as {@code Native.extensionDownloadAllowed} says. Its {@code download} events carry the request.
+     */
+    private void extensionDownload(Map<?, ?> map) {
+        Object request = map.get("request");
+        String asked = Prompts.text(map, "url");
+        String name = Prompts.text(map, "name");
+        Page page = top;
+        int start = asked == null ? Native.LOCKDOWN : levelFor(asked);
+        String url = asked == null ? null : Native.extensionDownloadUrl(asked, start);
+        Consumer<Map<String, Object>> answer = data -> {
+            data.put("request", request);
+            deliver(this, data);
+        };
+        if (web == null || url == null) {
+            Map<String, Object> failed = new LinkedHashMap<>();
+            failed.put("id", "x" + SystemClock.elapsedRealtimeNanos());
+            failed.put("state", "failed");
+            failed.put("name", name == null ? "" : name);
+            failed.put("message", "this address cannot be downloaded.");
+            Host.onMain(() -> answer.accept(failed));
+            return;
+        }
+        String cookies = null;
+        CookieManager manager = profileName == null ? null : Stores.cookies(profileName);
+        String host = Uri.parse(url).getHost();
+        boolean sameHost = page != null && host != null && host.equalsIgnoreCase(Uri.parse(page.url()).getHost());
+        if (manager != null && sameHost) cookies = manager.getCookie(url);
+        Downloads.Request download = new Downloads.Request(url, web.getSettings().getUserAgentString(), null, null,
+                page == null ? null : page.url(), page == null ? level : page.level(), cookies, name, start, this::levelFor);
+        Downloads.start(context.getContext(), admit(downloads, DOWNLOAD_BURST, SystemClock.elapsedRealtime()), download, sortDownloads, data -> {
+            if ("finished".equals(data.get("state"))) {
+                data.put("url", withoutCredentials(url));
+                data.put("quarantined", false);
+            }
+            answer.accept(data);
+        });
+    }
+
     private void download(String url, String userAgent, String disposition, String mime, long length) {
         Page next = pending;
         if (next != null && url.equals(next.url())) endNavigation();
@@ -1098,7 +1163,7 @@ final class TarnWebView implements NshComponent {
         boolean sameHost = page != null && host != null && host.equalsIgnoreCase(Uri.parse(page.url()).getHost());
         if (manager != null && isWeb(url) && sameHost) cookies = manager.getCookie(url);
         Downloads.Request request = new Downloads.Request(url, userAgent, disposition, mime,
-                page == null ? null : page.url(), page == null ? level : page.level(), cookies);
+                page == null ? null : page.url(), page == null ? level : page.level(), cookies, null, 0, null);
         // Refused non-web downloads fail in Downloads.start without using the tab's budget.
         boolean admitted = !isWeb(url) || admit(downloads, DOWNLOAD_BURST, SystemClock.elapsedRealtime());
         Downloads.start(context.getContext(), admitted, request, sortDownloads, data -> {

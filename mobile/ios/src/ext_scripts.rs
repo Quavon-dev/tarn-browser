@@ -8,6 +8,10 @@ pub const HANDLER: &str = "tarnExt";
 pub const MESSAGE: &str = "extensionMessage";
 pub const POST: &str = "extensionPost";
 pub const FRAME: &str = "extensionFrame";
+pub const RUN: &str = "extensionRun";
+pub const RUN_DONE: &str = "extensionScriptDone";
+pub const COOKIES: &str = "extensionCookies";
+pub const DOWNLOAD: &str = "extensionDownload";
 /// Hex digits of the per-document token a frame's messages start with.
 pub const TOKEN: usize = engine::tarn_ext::DOCUMENT_LEN;
 pub const SETUP: &str = "const h = globalThis.webkit && webkit.messageHandlers && webkit.messageHandlers.tarnExt; if (!h) return; \

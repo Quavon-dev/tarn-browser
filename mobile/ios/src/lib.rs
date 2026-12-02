@@ -1,5 +1,7 @@
 #[cfg(target_os = "ios")]
 mod component;
+#[cfg(target_os = "ios")]
+mod cookies;
 mod data;
 pub mod ext_scripts;
 #[cfg(target_os = "ios")]

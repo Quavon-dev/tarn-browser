@@ -626,19 +626,22 @@ impl<D: Platform> Shell<D> {
         let live = |k: &TabKey| self.model.lifecycle.live().any(|l| l == *k);
         let Some(tab) = Some(t.tab).filter(live).or(self.model.active).or_else(|| self.model.lifecycle.live().next()) else { return Vec::new() };
         let args = if command == "downloadKeep" { json!({ "id": id, "keep": keep }) } else { json!({ "id": id }) };
+        let mut effects = Vec::new();
         if command == "downloadCancel" || (command == "downloadKeep" && !keep) {
             if let Some((private, profile)) = t.records {
                 self.core.store(private).add_download(profile, &t.name, &t.path, "cancelled", t.started).ok();
             }
             self.transfers.retain(|t| t.id != id);
             browser_core::prompts::restart(&mut self.transfers_moved, std::time::Instant::now());
+            effects = self.extension_download_cancelled(id, std::time::Instant::now());
         } else if command == "downloadKeep"
             && let Some(t) = self.transfers.iter_mut().find(|t| t.id == id)
         {
             t.state = TransferState::Saving;
             browser_core::prompts::restart(&mut self.transfers_moved, std::time::Instant::now());
         }
-        vec![Effect::Command(tab, command, args)]
+        effects.insert(0, Effect::Command(tab, command, args));
+        effects
     }
 
     pub fn filter_history(&self, query: &str) -> Vec<store::HistoryEntry> {

@@ -355,6 +355,11 @@ decisions come from `browser_core::tarn_ext`.
   permission (`SYSTEM_ALERT_WINDOW`), which lets an app draw over every app at any time; Tarn does
   not ask for that to show a link. On phones a link from another app opens as a tab once the app
   takes such links (`docs/port-backlog.md`).
+- **Gap: extension `cookies` on Android.** `CookieManager` reads cookies only by address, as
+  `name=value` pairs without domain, path or flags, and has no call that lists the jar, so the
+  router cannot tell whose host a cookie belongs to or whether it is secure, and a deletion cannot
+  name the cookie it means. Every `cookies` call fails there (`tarn_ext::COOKIES`); iOS reads and
+  writes the profile's `WKHTTPCookieStore`.
 - **Gap: Picture in Picture on Android.** Android System WebView does not support Picture in
   Picture for a page's video; Android's own picture-in-picture mode
   shrinks the whole activity, not one tab's video, so neither the command nor its automatic move on

@@ -77,6 +77,12 @@ final class Native {
 
     static native String downloadName(String suggested);
 
+    /** The address an extension's download starts at, upgraded to https where its site's level asks; null when refused. */
+    static native String extensionDownloadUrl(String url, int siteLevel);
+
+    /** Whether an extension's download that started at a site of {@code startLevel} may go on to {@code url}. */
+    static native boolean extensionDownloadAllowed(String url, int startLevel, int siteLevel);
+
     static native String storeInstall(String url);
 
     static native boolean mayAskCredentials(String challenge, String page, int failures);

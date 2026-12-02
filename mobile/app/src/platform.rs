@@ -322,6 +322,12 @@ pub mod ext {
     }
 
     pub fn frame_event(_: &serde_json::Value) {}
+
+    pub const COOKIES: bool = true;
+
+    pub fn run_scripts(run: &engine::tarn_ext::ScriptRun) -> Vec<String> {
+        engine::tarn_ext::run_scripts(run, "")
+    }
 }
 
 pub mod lists {

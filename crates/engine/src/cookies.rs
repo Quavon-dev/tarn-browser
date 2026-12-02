@@ -108,6 +108,46 @@ impl Cookie {
     pub(crate) fn downgrades(&self, existing: &Cookie) -> bool {
         self.overlaps(existing) && ((existing.http_only && !self.http_only) || (existing.secure && !self.secure))
     }
+
+    /// The cookie as a shell hands it to a web view on another thread and back (`from_json`).
+    pub fn to_json(&self) -> serde_json::Value {
+        let same_site = match self.same_site {
+            SameSite::None => "none",
+            SameSite::Lax => "lax",
+            SameSite::Strict => "strict",
+        };
+        serde_json::json!({
+            "name": self.name, "value": self.value, "domain": self.domain, "hostOnly": self.host_only, "path": self.path,
+            "secure": self.secure, "httpOnly": self.http_only, "sameSite": same_site, "expires": self.expires, "partitioned": self.partitioned,
+        })
+    }
+
+    pub fn from_json(value: &serde_json::Value) -> Option<Self> {
+        let text = |key: &str| value.get(key).and_then(serde_json::Value::as_str).map(str::to_owned);
+        let flag = |key: &str| value.get(key).and_then(serde_json::Value::as_bool);
+        let same_site = match value.get("sameSite")?.as_str()? {
+            "none" => SameSite::None,
+            "lax" => SameSite::Lax,
+            "strict" => SameSite::Strict,
+            _ => return None,
+        };
+        let expires = match value.get("expires")? {
+            serde_json::Value::Null => None,
+            at => Some(at.as_i64()?),
+        };
+        Some(Cookie {
+            name: text("name")?,
+            value: text("value")?,
+            domain: text("domain")?.trim_start_matches('.').to_ascii_lowercase(),
+            host_only: flag("hostOnly")?,
+            path: text("path")?,
+            secure: flag("secure")?,
+            http_only: flag("httpOnly")?,
+            same_site,
+            expires,
+            partitioned: flag("partitioned")?,
+        })
+    }
 }
 
 fn is_ip(host: &str) -> bool {
@@ -801,5 +841,28 @@ mod tests {
         assert_eq!((admitted.len(), skipped), (MAX_COOKIES_PER_SITE - 1, 6), "the jar's own cookie counts toward the cap");
         let big = vec![cookie("a", &"x".repeat(MAX_BYTES_PER_SITE - 1)), cookie("b", "v")];
         assert_eq!(admit_imported(big, &[], NOW).1, 1, "a site stays within the byte cap");
+    }
+
+    #[test]
+    fn a_cookie_crosses_to_a_web_view_and_back_unchanged() {
+        let mut cookie = Cookie {
+            name: "__Host-id".into(),
+            value: "v=1".into(),
+            domain: "shop.test".into(),
+            host_only: true,
+            path: "/".into(),
+            secure: true,
+            http_only: true,
+            same_site: SameSite::Strict,
+            expires: Some(1_900_000_000),
+            partitioned: false,
+        };
+        assert_eq!(Cookie::from_json(&cookie.to_json()), Some(cookie.clone()));
+        cookie.expires = None;
+        cookie.same_site = SameSite::None;
+        assert_eq!(Cookie::from_json(&cookie.to_json()), Some(cookie.clone()));
+        let mut odd = cookie.to_json();
+        odd["sameSite"] = "unspecified".into();
+        assert_eq!(Cookie::from_json(&odd), None, "an unknown SameSite is refused, not guessed");
     }
 }

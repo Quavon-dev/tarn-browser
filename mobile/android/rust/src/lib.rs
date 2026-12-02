@@ -176,6 +176,17 @@ pub extern "system" fn Java_dev_tarn_android_Native_storeInstall(mut env: JNIEnv
     java_string(&mut env, id)
 }
 
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_extensionDownloadUrl(mut env: JNIEnv, _: JClass, url: JString, site: jint) -> jstring {
+    let url = string(&mut env, &url).and_then(|u| policy::extension_download_url(&u, site));
+    java_string(&mut env, url)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_extensionDownloadAllowed(mut env: JNIEnv, _: JClass, url: JString, start: jint, site: jint) -> jboolean {
+    string(&mut env, &url).is_some_and(|u| policy::extension_download_allowed(&u, start, site)).into()
+}
+
 fn java_string(env: &mut JNIEnv, value: Option<String>) -> jstring {
     value.and_then(|v| env.new_string(v).ok()).map_or(std::ptr::null_mut(), |s| s.into_raw())
 }

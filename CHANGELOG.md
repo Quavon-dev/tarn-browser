@@ -17,12 +17,13 @@ All notable changes to Tarn are documented in this file. The format is based on
   extension may use, never a private space, a burner tab or a Lockdown site, and an extension never
   downloads from a Lockdown site. On every client,
   navigation events work, also for an address that changes without a new page (a fragment or
-  `history.pushState`; Android still reports that as a load), and notifications show as a toast naming the extension, whose Open
+  `history.pushState`), and notifications show as a toast naming the extension, whose Open
   button or going away unopened reaches the extension. A side panel the extension opens shows
   like its options page, and it opens only from the extension's popup or right after you click
-  its button, run its command or choose its menu entry. Cookies work on macOS, Windows and Linux;
-  downloads work in macOS's WebKit tabs, through the download manager and its checks. Sign-in
-  windows, and downloads and cookies elsewhere, answer that they are not available yet.
+  its button, run its command or choose its menu entry. Cookies work on macOS, Windows, Linux and
+  iOS; Android's web view lists no cookies with their attributes, so there they are not available.
+  Downloads work in macOS's WebKit tabs, on iOS and on Android, through the download manager and
+  its checks. Sign-in windows, and downloads elsewhere, answer that they are not available yet.
 - Protected video and music (DRM) on Android: a site that plays Widevine-protected streams now
   asks first ("wants to play protected content") instead of being refused, since the site may
   receive an identifier for the device. The answer is kept per site. A private space, a burner tab
@@ -73,8 +74,8 @@ All notable changes to Tarn are documented in this file. The format is based on
   in a page's menu yet. Each has its own switch in Settings › Extensions and starts on.
 - Tarn extensions may run a script or style sheet in a tab now (`chrome.scripting.executeScript`,
   `insertCSS` and `removeCSS`), only in the top frame of a tab on a site you allowed the extension,
-  and only code that comes with the extension (a `func` without arguments), on macOS and Windows;
-  Linux, iOS and Android answer that the script could not run. Extensions whose manifest has a
+  and only code that comes with the extension (a `func` without arguments), on macOS, Windows, iOS
+  and Android; Linux answers that the script could not run. Extensions whose manifest has a
   page-world content script, `web_accessible_resources`, its own page policy, `storage.managed_schema`
   or the `fontSettings`, `offscreen` or `userScripts` permissions now install on Tarn's runtime;
   those parts are kept and give them nothing (an empty font list, no page-world script). On macOS

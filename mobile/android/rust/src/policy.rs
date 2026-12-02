@@ -194,6 +194,22 @@ pub fn verdict(url: &str, top: Option<&str>, kind: i32, level_index: i32) -> i32
     }
 }
 
+/// The address an extension's download starts at: on https where its site's level asks for it;
+/// `None` where `engine::tarn_ext::download_redirect_allowed` refuses it (S10, S18).
+pub fn extension_download_url(url: &str, site: i32) -> Option<String> {
+    let (mut url, level) = (Url::parse(url).ok()?, level(site));
+    let https_only = level.policy().https_only;
+    if nav_policy::upgrades_to_https(&url, https_only) {
+        url.set_scheme("https").ok()?;
+    }
+    engine::tarn_ext::download_redirect_allowed(&url, https_only, Some(level)).then(|| url.to_string())
+}
+
+/// Whether an extension's download that started at a site of level `start` may go on to `url`, whose site is at `site`.
+pub fn extension_download_allowed(url: &str, start: i32, site: i32) -> bool {
+    Url::parse(url).is_ok_and(|u| engine::tarn_ext::download_redirect_allowed(&u, level(start).policy().https_only, Some(level(site))))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -347,5 +363,20 @@ mod tests {
         assert_eq!(verdict("https://evil.test/a.png", Some("https://ok.test/"), IMAGE, 0), VERDICT_ALLOW, "lists judge other requests");
         install_sets(sets, &[]);
         assert_eq!(listed("https://evil.test/x", true), None);
+    }
+
+    #[test]
+    fn an_extensions_download_stays_off_the_local_network_lockdown_and_plain_http_where_asked() {
+        let index = |l: ShieldLevel| ShieldLevel::ALL.iter().position(|x| *x == l).unwrap() as i32;
+        let (standard, strict, lockdown) = (index(ShieldLevel::Standard), index(ShieldLevel::Strict), index(ShieldLevel::Lockdown));
+        assert_eq!(extension_download_url("https://files.test/a.zip", standard).as_deref(), Some("https://files.test/a.zip"));
+        assert_eq!(extension_download_url("http://files.test/a.zip", strict).as_deref(), Some("https://files.test/a.zip"), "Strict asks for https");
+        assert_eq!(extension_download_url("http://files.test/a.zip", standard).as_deref(), Some("http://files.test/a.zip"));
+        assert_eq!(extension_download_url("https://files.test/a.zip", lockdown), None);
+        assert_eq!(extension_download_url("http://192.168.1.1/a.zip", standard), None, "never into the local network");
+        assert!(extension_download_allowed("https://cdn.test/a.zip", standard, standard));
+        assert!(!extension_download_allowed("http://cdn.test/a.zip", strict, standard), "a download started on https stays there");
+        assert!(!extension_download_allowed("https://cdn.test/a.zip", standard, lockdown));
+        assert!(!extension_download_allowed("http://10.0.0.1/a.zip", standard, standard));
     }
 }

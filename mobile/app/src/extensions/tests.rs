@@ -514,6 +514,87 @@ fn an_extensions_notification_can_be_opened_once_and_goes_away() {
     assert!(s.shell.ext.notification.is_none(), "dismissing it reports it went");
 }
 
+fn background_call(s: &mut Setup, id: u64, call: &str, args: Value, now: Instant) -> Vec<Effect> {
+    let body = json!({"world": world().name(), "json": json!({"id": id, "call": call, "args": args}).to_string()});
+    s.shell.page_message(s.profile, ID, PageKind::Background, &body, now)
+}
+
+fn command<'a>(effects: &'a [Effect], name: &str) -> Option<(TabKey, &'a Value)> {
+    effects.iter().find_map(|e| match e {
+        Effect::Command(key, n, args) if *n == name => Some((*key, args)),
+        _ => None,
+    })
+}
+
+#[test]
+fn execute_script_runs_in_the_tabs_view_and_answers_the_extension() {
+    let mut s = setup_with("file", &["scripting"]);
+    let now = Instant::now();
+    running_background(&mut s, now);
+    let tab = s.tab.id;
+    let effects = background_call(&mut s, 7, "scripting.executeScript", json!([{"target": {"tabId": tab}, "files": ["c.js"]}]), now);
+    let (key, args) = command(&effects, RUN).expect("the run goes to the tab's view");
+    assert_eq!((key, args["world"].as_str()), (s.tab, Some(world().name())));
+    let scripts: Vec<&str> = args["scripts"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+    let last = scripts.last().unwrap();
+    assert!(last.contains("chrome.storage.local.set") && last.contains("if (location.origin !== \"https://shop.test\") throw"), "{last}");
+    let request = args["request"].clone();
+    let done = s.shell.event(s.tab, RUN_DONE, &json!({"world": world().name(), "request": request, "result": ""}), 3);
+    let replies = background_events(&done);
+    assert!(replies.iter().any(|r| r["id"] == 7 && r["result"][0]["frameId"] == 0), "{replies:?}");
+    let effects = background_call(&mut s, 8, "scripting.insertCSS", json!([{"target": {"tabId": tab}, "css": "p{}"}]), now);
+    let request = command(&effects, RUN).unwrap().1["request"].clone();
+    let failed = s.shell.event(s.tab, RUN_DONE, &json!({"world": world().name(), "request": request, "result": null}), 3);
+    assert!(background_events(&failed).iter().any(|r| r["id"] == 8 && r.get("error").is_some()), "a run that did not happen fails the call");
+}
+
+#[test]
+fn an_extensions_download_reports_its_id_and_changes() {
+    let mut s = setup_with("file", &["downloads"]);
+    let now = Instant::now();
+    running_background(&mut s, now);
+    let effects = background_call(&mut s, 9, "downloads.download", json!([{"url": "https://files.test/a.zip", "filename": "b.zip"}]), now);
+    let (key, args) = command(&effects, DOWNLOAD).expect("the download goes to the front tab's view");
+    assert_eq!((key, args["url"].as_str(), args["name"].as_str()), (s.tab, Some("https://files.test/a.zip"), Some("b.zip")));
+    let request = args["request"].clone();
+    let started = s.shell.event(s.tab, "download", &json!({"id": "t1", "state": "started", "name": "b.zip", "request": request}), 3);
+    let id = background_events(&started).into_iter().find(|r| r["id"] == 9).expect("the call ends with the download's id")["result"].clone();
+    assert!(id.as_u64().is_some(), "{id}");
+    let finished = s.shell.event(s.tab, "download", &json!({"id": "t1", "state": "finished", "name": "b.zip", "path": "/d/b.zip"}), 4);
+    let changed = background_events(&finished).into_iter().find(|e| e["event"] == "downloads.onChanged").expect("onChanged");
+    assert_eq!((changed["args"][0]["id"].clone(), changed["args"][0]["state"]["current"].as_str()), (id, Some("complete")));
+    let effects = background_call(&mut s, 10, "downloads.download", json!([{"url": "https://files.test/c.zip"}]), now);
+    let request = command(&effects, DOWNLOAD).unwrap().1["request"].clone();
+    let refused = s.shell.event(s.tab, "download", &json!({"id": "x", "state": "failed", "name": "", "message": "no", "request": request}), 5);
+    assert!(background_events(&refused).iter().any(|r| r["id"] == 10 && r.get("error").is_some()));
+}
+
+#[test]
+fn cookies_are_read_through_a_view_and_filtered_by_the_router() {
+    let mut s = setup_with("file", &["cookies"]);
+    let now = Instant::now();
+    running_background(&mut s, now);
+    let effects = background_call(&mut s, 11, "cookies.getAll", json!([{}]), now);
+    let (key, args) = command(&effects, COOKIES).expect("the jar is read through a view of the profile");
+    assert_eq!((key, args["op"].as_str()), (s.tab, Some("read")));
+    let cookie = |domain: &str| engine::cookies::Cookie {
+        name: "id".into(),
+        value: "1".into(),
+        domain: domain.into(),
+        host_only: true,
+        path: "/".into(),
+        secure: true,
+        http_only: false,
+        same_site: engine::cookies::SameSite::Lax,
+        expires: None,
+        partitioned: false,
+    };
+    let jar = json!({"request": args["request"], "jar": [cookie("shop.test").to_json(), cookie("bank.test").to_json()]});
+    let read = background_events(&s.shell.event(s.tab, COOKIES, &jar, 3));
+    let listed = read.iter().find(|r| r["id"] == 11).expect("the call ends")["result"].as_array().cloned().unwrap();
+    assert_eq!(listed.iter().map(|c| c["domain"].as_str().unwrap()).collect::<Vec<_>>(), ["shop.test"], "only a granted host's cookies");
+}
+
 #[test]
 fn a_fragment_change_is_no_new_document_for_web_navigation() {
     let mut s = setup_with("file", &["webNavigation"]);

@@ -154,6 +154,48 @@ final class Extensions {
         }
     }
 
+    /**
+     * Runs {@code scripts} in order in the top frame's document of {@code world}; {@code done} gets the last
+     * one's string value, or null when nothing ran or a script threw.
+     */
+    void run(String world, List<String> scripts, java.util.function.Consumer<String> done) {
+        Frames known = frames.get(world);
+        JavaScriptReplyProxy proxy = known == null || !worlds.containsKey(world) || !owner.runs() ? null : known.proxies.get(0L);
+        if (proxy == null || scripts.isEmpty()) {
+            done.accept(null);
+            return;
+        }
+        for (int i = 0; i < scripts.size(); i++) {
+            boolean last = i == scripts.size() - 1;
+            proxy.executeJavaScript(scripts.get(i), !last ? IGNORED : new WebViewOutcomeReceiver<>() {
+                @Override
+                public void onResult(String result) {
+                    done.accept(text(result));
+                }
+
+                @Override
+                public void onError(JavaScriptExecutionException error) {
+                    done.accept(null);
+                }
+            });
+        }
+    }
+
+    /**
+     * The string a run answers with: a JSON string as WebView serializes it, or the JSON array text a
+     * {@code func} run makes when WebView hands it over as it is; anything else is empty.
+     */
+    static String text(String result) {
+        if (result == null) return "";
+        if (result.startsWith("[")) return result;
+        if (!result.startsWith("\"")) return "";
+        try {
+            return new org.json.JSONTokener(result).nextValue() instanceof String value ? value : "";
+        } catch (org.json.JSONException e) {
+            return "";
+        }
+    }
+
     private void received(String name, WebView view, WebMessageCompat message, Uri origin, boolean main, JavaScriptReplyProxy reply) {
         if (view != web || !worlds.containsKey(name) || message.getType() != WebMessageCompat.TYPE_STRING) return;
         String data = message.getData();

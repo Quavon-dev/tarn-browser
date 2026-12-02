@@ -45,13 +45,11 @@ the extension, and the side panel shown like the options page. Still missing:
   refuses `SameSite=None`); and `downloads.download` (a `download` command on `tarn.webview` that
   `session::track` takes up under the asked name, answered with the download's id, and its
   states passed to `download_changed`)
-- [ ] iOS — downloads (a `download` command on the web view through `transfers.rs`), the auth
-  window (`ASWebAuthenticationSession` or a sheet with the same stop), `cookies` on
-  `WKHTTPCookieStore` (`mobile/ios`)
-- [ ] Android — as iOS; `TarnWebView` reports a fragment or `pushState` change as `committed`, so
-  `Router::navigated` takes it for a load: mark it as same-document so `webNavigation` sends
-  `onReferenceFragmentUpdated` / `onHistoryStateUpdated`; with `CookieManager` (which reads cookies only by address and without
-  their attributes) and a Custom Tab or sheet for the auth window (`mobile/android`)
+- [ ] iOS — the auth window (`ASWebAuthenticationSession` or a sheet with the same stop)
+  (`mobile/ios`); downloads and `cookies` go through a tab's view (`extensionDownload`,
+  `extensionCookies` in `mobile/ios/src/transfers.rs` and `cookies.rs`)
+- [ ] Android — the auth window, as a Custom Tab or sheet with the same stop (`mobile/android`);
+  downloads go through `Downloads.java`; `cookies` is a documented gap (`docs/mobile-plan.md`)
 
 ### Mini window for links from other apps (2026-12-02)
 
@@ -230,8 +228,8 @@ entry above. `fontSettings` (an empty font list), `offscreen`, `userScripts`,
 `web_accessible_resources`, `content_security_policy`, `storage.managed_schema` and
 `world: "MAIN"` content scripts are accepted and grant nothing. `scripting.executeScript`,
 `insertCSS` and `removeCSS` run in a tab's top frame through the web view operation
-`run_extension_script` (`docs/shared-core.md` §1) on macOS and Windows; Linux, iOS and Android
-answer that the script could not run. Dark Reader 4.9 from the Chrome Web Store installs and
+`run_extension_script` (`docs/shared-core.md` §1) on macOS, Windows, iOS and Android; Linux
+answers that the script could not run. Dark Reader 4.9 from the Chrome Web Store installs and
 darkens pages in macOS WebKit tabs. Still missing everywhere: running a `world: "MAIN"` content
 script or `executeScript` in that world (refused as unsafe until an engine can bind a run to the
 document it checked), scripts in subframes, `chrome.offscreen`, the `permissions` and `windows`
@@ -249,11 +247,8 @@ goes through `docs/threat-model.md` S18 first, on every client.
   their suggested keys are not bound; `run_extension_script` in `linux/src/webview`
   (`evaluate_javascript` in the install's script world), until then every run ends as
   not run (`carry_out`)
-- [ ] iOS — `contextMenus` items in the long-press menu; commands are in the command bar;
-  `run_extension_script` in `mobile/ios` (`evaluateJavaScript:inFrame:inContentWorld:`), until then
-  every run ends as not run (`Shell::carry`)
-- [ ] Android — as iOS; `run_extension_script` through the top frame's `JavaScriptReplyProxy` in the
-  install's world
+- [ ] iOS — `contextMenus` items in the long-press menu; commands are in the command bar
+- [ ] Android — as iOS
 
 ### Shared command bar rows of extension commands (2026-12-02)
 
