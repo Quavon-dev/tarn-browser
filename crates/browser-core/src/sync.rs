@@ -235,10 +235,23 @@ fn not_sync_file(e: SyncError) -> bool {
     matches!(e, SyncError::BadMagic | SyncError::Truncated)
 }
 
+/// How many different salts and KDF parameters joining tries, each with one Argon2id run, before it
+/// takes the folder for another set: whoever shares the folder could plant many.
+const MAX_JOIN_HEADERS: usize = 4;
+
 /// The key of the set in `dir`, from a peer file's salt and KDF parameters, checked by opening that
 /// file. Runs Argon2id: call it off the UI thread. A file that is no sync file is passed over.
 pub fn join_key(store: &Store, dir: &dyn SyncDir, passphrase: &str) -> Result<SyncKey> {
+    join_key_with(store, dir, &mut |params, salt| SyncKey::derive(passphrase, salt, params))
+}
+
+fn join_key_with(
+    store: &Store,
+    dir: &dyn SyncDir,
+    derive: &mut dyn FnMut(KdfParams, [u8; SALT_LEN]) -> std::result::Result<SyncKey, SyncError>,
+) -> Result<SyncKey> {
     let mut keys: Vec<((KdfParams, [u8; SALT_LEN]), SyncKey)> = Vec::new();
+    let mut tried = 0;
     let mut error = Error::NoSet;
     for (name, _) in peers(dir, &device(store)?)? {
         let Ok(bytes) = dir.read(&name) else { continue };
@@ -253,8 +266,10 @@ pub fn join_key(store: &Store, dir: &dyn SyncDir, passphrase: &str) -> Result<Sy
         };
         let ix = match keys.iter().position(|(h, _)| *h == header) {
             Some(ix) => ix,
+            None if tried == MAX_JOIN_HEADERS => return Err(Error::OtherSet),
             None => {
-                let Ok(key) = SyncKey::derive(passphrase, header.1, header.0) else { continue };
+                tried += 1;
+                let Ok(key) = derive(header.0, header.1) else { continue };
                 keys.push((header, key));
                 keys.len() - 1
             }
@@ -531,6 +546,34 @@ mod tests {
         std::os::unix::fs::symlink(outside.path(), folder.path().join("y.tarnsync")).unwrap();
         assert!(FsDir(folder.path().to_owned()).read("y.tarnsync").is_err());
         assert_eq!(FsDir(folder.path().to_owned()).read("x.tarnsync").unwrap(), b"new");
+    }
+
+    #[test]
+    fn joining_tries_a_few_salts_only() {
+        let folder = tempfile::tempdir().unwrap();
+        let dir = FsDir(folder.path().to_owned());
+        let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+        let params = [KdfParams::MIN.memory_kib, KdfParams::MIN.iterations, KdfParams::MIN.parallelism].map(u32::to_le_bytes).concat();
+        let salted = |salt: u8| SyncKey::import(&format!("{}{}{}", hex(&[salt; 32]), hex(&[salt; SALT_LEN]), hex(&params))).unwrap();
+        let plant = |n: u8| {
+            let file = ::sync::seal_with_key(&Snapshot::default(), &salted(n)).unwrap();
+            dir.write_atomic(&format!("{}{EXTENSION}", hex(&[n; 16])), &file).unwrap();
+        };
+        let (store, _) = device();
+        let mut runs = 0;
+        let mut join = |dir: &FsDir| {
+            join_key_with(&store, dir, &mut |_, salt| {
+                runs += 1;
+                Ok(if salt[0] == MAX_JOIN_HEADERS as u8 { salted(salt[0]) } else { salted(0xee) })
+            })
+        };
+        for n in 1..=MAX_JOIN_HEADERS as u8 {
+            plant(n);
+        }
+        assert_eq!(join(&dir).unwrap().export(), salted(MAX_JOIN_HEADERS as u8).export(), "the last salt still tried");
+        plant(0);
+        assert!(matches!(join(&dir), Err(Error::OtherSet)), "one salt too many");
+        assert_eq!(runs, 2 * MAX_JOIN_HEADERS);
     }
 
     #[test]
