@@ -429,6 +429,14 @@ If item 1 fails, the fallback is a sidebar in its own WebView2 with the stricter
   belongs to the Windows App SDK, which the `windows` and `windows-sys` crates in `Cargo.lock` do not
   cover; reaching it needs the Windows App SDK runtime and its projection, a new dependency. The
   assistant's local option on Windows is Ollama on loopback (`ai::Ollama` as `ai::LocalModel`).
+- **Protected media (DRM), a gap.** Netflix, Disney+, Apple TV+, Spotify and other services that
+  encrypt their streams need a content decryption module, and Chromium's is Widevine. CEF ships
+  without it: Chrome fetches the Widevine module through its component updater from Google, which
+  Tarn turns off (`disable-component-update`, `PRIVACY.md` "Chromium tabs"), and turning it on would
+  be a new connection the browser makes on its own (`AGENTS.md` hard rule 8). Bundling the module
+  instead needs a licence from Google and a VMP-signed build. So Chromium tabs on Windows and macOS
+  have no Widevine and play no Widevine-protected content. On macOS such a site can be opened in a
+  WebKit tab, whose FairPlay module comes with the system.
 - **GPUI Windows maturity:** fewer users than macOS; IME and accessibility (UI Automation) gaps
   may block release.
 - **Code-signing cost and SmartScreen reputation** for an unfunded open-source project.

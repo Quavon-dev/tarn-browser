@@ -226,6 +226,22 @@ impl<D: Platform> Shell<D> {
         self.profile_id().map(|p| browser_core::permissions::list(self.store(), p)).unwrap_or_default()
     }
 
+    /// The active page's remembered permissions, its own first, then those of frames in it.
+    pub fn site_permissions(&self) -> Vec<browser_core::permissions::PermissionRow> {
+        let (Some(id), Ok(url)) = (self.profile_id(), Url::parse(&self.active_url())) else { return Vec::new() };
+        browser_core::permissions::site_rows(self.store(), id, &url)
+    }
+
+    /// Stores a site sheet answer as the desktop popovers do; `None` forgets it.
+    pub fn set_site_permission(&mut self, origin: &str, kind: &str, decision: Option<&str>) {
+        let Some(id) = self.profile_id() else { return };
+        match decision {
+            Some(decision) => self.store().set_permission(id, origin, kind, decision),
+            None => self.store().delete_permission(id, origin, kind),
+        }
+        .ok();
+    }
+
     pub fn close_duplicates(&mut self) {
         let keys = self.duplicate_tabs();
         match keys.len() {

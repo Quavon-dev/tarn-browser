@@ -20,6 +20,7 @@ pub fn kind_label(kind: &str) -> String {
         "microphone" => "Microphone".into(),
         "camera+microphone" => "Camera and Microphone".into(),
         "geolocation" => "Location".into(),
+        crate::prompts::PROTECTED_MEDIA => "Protected content".into(),
         POPUPS => "Pop-ups".into(),
         "extension" => "Extension access".into(),
         other => {
@@ -74,6 +75,13 @@ pub struct PermissionRow {
     pub kind: String,
     pub label: String,
     pub decision: String,
+}
+
+/// The rows a site's settings show for `page`: its permissions and its frames', without pop-ups,
+/// which have their own control.
+pub fn site_rows(store: &Store, profile_id: Id, page: &Url) -> Vec<PermissionRow> {
+    let stored = store.permissions(profile_id).unwrap_or_default().into_iter().filter(|(_, kind, _)| kind != POPUPS).collect();
+    permission_rows(stored, &page.origin().ascii_serialization())
 }
 
 /// The rows stored for `page` itself, then those of frames embedded in it, named by their host.
@@ -134,8 +142,14 @@ mod tests {
         let got: Vec<(&str, &str, bool)> = rows.iter().map(|r| (r.site.as_str(), r.label.as_str(), r.allowed)).collect();
         assert_eq!(got, [("b.test", "Pop-ups", false), ("map.test in a.test", "Location", true), ("meet.test", "Camera and Microphone", true)]);
         assert_eq!(kind_label("notifications"), "Notifications");
+        assert_eq!(kind_label(crate::prompts::PROTECTED_MEDIA), "Protected content");
         assert_eq!(site_name("https://localhost:3000"), "localhost:3000");
         assert_eq!(site_name("http://localhost:8443 in https://a.test"), "http://localhost:8443 in a.test");
+        let page = Url::parse("https://a.test/x").unwrap();
+        store.set_permission(profile, "https://a.test", POPUPS, "allow").unwrap();
+        let rows = site_rows(&store, profile, &page);
+        assert_eq!(rows.iter().map(|r| r.label.as_str()).collect::<Vec<_>>(), ["Location — map.test"], "pop-ups have their own control");
+        set(&store, profile, "https://a.test", POPUPS, None).unwrap();
         set(&store, profile, "https://b.test", POPUPS, Some(true)).unwrap();
         set(&store, profile, "https://meet.test", "camera+microphone", None).unwrap();
         let rows = list(&store, profile);

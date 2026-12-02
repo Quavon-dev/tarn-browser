@@ -583,6 +583,25 @@ fn the_top_pages_own_permission_is_remembered_when_the_component_names_it() {
 }
 
 #[test]
+fn protected_media_is_asked_and_remembered_but_declined_in_private_and_burner_tabs() {
+    let (_dir, mut shell) = open();
+    let drm = |id: u64| json!({ "id": id, "kind": "protected media", "origin": "https://tv.test", "topOrigin": "https://tv.test" });
+    let key = active(&shell);
+    assert_eq!(shell.event(key, "prompt", &drm(1), 1), vec![]);
+    assert!(shell.active_prompt().is_some(), "a profile tab asks");
+    shell.answer(Answer { accept: true, text: None, user: None, password: None, remember: true });
+    assert_eq!(shell.event(key, "prompt", &drm(2), 2), vec![Effect::Command(key, "answer", json!({ "id": 2, "accept": true }))]);
+    shell.enter_private();
+    let private = active(&shell);
+    assert_eq!(shell.event(private, "prompt", &drm(3), 3), vec![Effect::Command(private, "answer", json!({ "id": 3, "accept": false }))]);
+    shell.close_private();
+    shell.open_burner();
+    let burner = active(&shell);
+    assert_eq!(shell.event(burner, "prompt", &drm(4), 4), vec![Effect::Command(burner, "answer", json!({ "id": 4, "accept": false }))]);
+    assert!(shell.active_prompt().is_none());
+}
+
+#[test]
 fn permissions_are_neither_remembered_nor_reused_above_standard() {
     let (_dir, mut shell) = open();
     let always = Answer { accept: true, text: None, user: None, password: None, remember: true };

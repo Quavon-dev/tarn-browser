@@ -223,12 +223,13 @@ impl<D: Platform> Shell<D> {
         let Some(prompt) = Prompt::from_event(data) else { return Vec::new() };
         let id = prompt.id;
         let request = PromptRequest { tab: key, prompt };
-        if self.prompts.iter().filter(|p| p.tab == key).count() >= MAX_QUEUED_PROMPTS {
+        if self.prompts.iter().filter(|p| p.tab == key).count() >= MAX_QUEUED_PROMPTS || request.refused(key.private, self.prompt_level(&request)) {
             return vec![Effect::Command(key, "answer", json!({ "id": id, "accept": false }))];
         }
         if self.remembers(&request)
             && let Some(profile) = self.model.profile_of(&self.core, key)
             && let Ok(Some(decision)) = self.core.store(key.private).permission(profile, &request.origin, &request.kind)
+            && decision != "ask"
         {
             return vec![Effect::Command(key, "answer", json!({ "id": id, "accept": decision == "allow" }))];
         }
@@ -239,18 +240,30 @@ impl<D: Platform> Shell<D> {
     pub fn answer(&mut self, answer: Answer) -> Vec<Effect> {
         let Some(at) = self.prompts.iter().position(|p| Some(p.tab) == self.model.active) else { return Vec::new() };
         let prompt = self.prompts.remove(at);
+        let accept = answer.accept && !prompt.refused(prompt.tab.private, self.prompt_level(&prompt));
         if answer.remember
             && self.remembers(&prompt)
             && let Some(profile) = self.model.profile_of(&self.core, prompt.tab)
         {
-            self.core.store(prompt.tab.private).set_permission(profile, &prompt.origin, &prompt.kind, if answer.accept { "allow" } else { "deny" }).ok();
+            self.core.store(prompt.tab.private).set_permission(profile, &prompt.origin, &prompt.kind, if accept { "allow" } else { "deny" }).ok();
         }
-        let args = prompt.answer(answer.accept, answer.text, answer.user, answer.password);
+        let args = prompt.answer(accept, answer.text, answer.user, answer.password);
         vec![Effect::Command(prompt.tab, "answer", args)]
     }
 
     pub fn remembers(&self, prompt: &PromptRequest) -> bool {
-        prompt.remembered_at(self.model.level_for(&self.core, prompt.tab, &prompt.origin))
+        prompt.remembered_at(self.prompt_level(prompt))
+    }
+
+    /// The stricter of the asking origin's level and its top page's, as macOS judges a prompt;
+    /// Lockdown while the profile's levels are unknown.
+    fn prompt_level(&self, prompt: &PromptRequest) -> shield::ShieldLevel {
+        let page = prompt.top_origin.as_deref().filter(|top| !top.is_empty()).unwrap_or(&prompt.origin);
+        let level = |url: &str| {
+            let profile = self.model.profile_of(&self.core, prompt.tab)?;
+            self.core.level(prompt.tab.private, profile, url::Url::parse(url).ok().as_ref())
+        };
+        level(page).zip(level(&prompt.origin)).map_or(shield::ShieldLevel::Lockdown, |(a, b)| a.max(b))
     }
 
     fn crashed(&mut self, key: TabKey) -> Vec<Effect> {

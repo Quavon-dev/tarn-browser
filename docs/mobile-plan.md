@@ -63,7 +63,7 @@ after the device owner's check, and there is no remote debugging.
 | event | `blocked` | `{url, reason, popup?}` | `nav_policy`, `https_only`, `local_network` (S10 refused a main-frame navigation of this tab into the local network; with `listed` `popups`, the only reasons that may offer Open Anyway), `shield` (any other Shield block: rules, filter lists, Android subresources), `rebuild` (the level needs a new view) or `listed` (`nav_policy::gate` stopped it before the request; adds `category`; on Linux `malware` and `adult` get the shell's warning page, on iOS and Android a notice that says why, and `popups` a notice that offers to open it). `popup` is true when the page's pop-up was refused, also when iOS and Android refuse a page's window onto a listed site (`nav_policy::popup_allowed`) before a tab opens; the opener keeps loading and gets no Open Anyway |
 | event | `external` | `{url, origin}` | Another app's scheme; the shell asks before handing it off. `origin` is the page that asked, empty for the shell's own loads |
 | event | `popup` | `{url, link?, split?, page?}` | A user-gesture popup allowed by `nav_policy`; the shell opens it as a new tab, whose load counts as the user's for `nav_policy::gate`. `page` is true for a window the page asked for (not Open Link in New Tab): until the user loads something in that tab, a `listed` stop in it is a refused pop-up with no Open Anyway. `split` is true for Open Link in Split View, which puts the tab beside its opener while the layout shows splits. `link` (v3) is true for a link that opens a new window (iOS: `WKNavigationTypeLinkActivated`; Android: the tap's hit test is an anchor). As on macOS, only a link pop-up goes to the space a rule names, as a fresh tab without an opener; a script's `window.open` opens in the opener's space with `load.opener` |
-| event | `prompt` | `{id, kind, origin, topOrigin?, message?, default?, realm?, insecure?}` | `kind`: alert, confirm, text, camera, microphone, location, credentials |
+| event | `prompt` | `{id, kind, origin, topOrigin?, message?, default?, realm?, insecure?}` | `kind`: alert, confirm, text, camera, microphone, location, protected media (Android), credentials |
 | event | `download` | `{state, name, path?, message?, url?, quarantined?}` | `state`: started, finished, failed; `finished` carries the download's `url` (without user name and password; empty for `blob:` and `data:` on iOS and Linux, which Android sends unchanged) and whether the file was marked with its origin (`quarantined`). Names are sanitised (`engine::downloads`); downloads are never opened automatically |
 | event | `found` | `{matched, current?}` | The number of matches, 0 for none; `current` (from 1) is the highlighted match, on iOS and Android (`browser_core::find::count_label` shows "1 of 2") |
 | event | `history` | `{canGoBack, canGoForward}` | The back/forward list changed without a commit: a same-document navigation (`pushState`, a fragment). iOS observes `canGoBack`/`canGoForward`, Android sends it from `doUpdateVisitedHistory` |
@@ -129,6 +129,17 @@ Platform differences left in the contract, and why:
 
 Permission answers are per request and never saved by the engine (no `SavesInProfile`); the shell remembers
 decisions in `store` per profile, as on macOS.
+
+Protected media (DRM). Android System WebView plays Widevine-protected streams only after the app
+grants `RESOURCE_PROTECTED_MEDIA_ID`, which may give the site an identifier for the device.
+`TarnWebView` turns that request into a `protected media` prompt; the shell declines it without asking in
+the private space, a burner tab and at Lockdown (`browser_core::prompts::Prompt::refused`), and otherwise
+asks per site and remembers the answer like any other permission, listed with Allow, Ask and Deny under
+the site sheet's Permissions and in Settings › Permissions. Before its first licence for a site,
+Widevine may provision the device with Google's provisioning service; the WebView does that, not the
+shell (when, and whether only after the user allowed the site, is not checked on a device). WKWebView on iOS asks nothing: FairPlay comes with WebKit, as in Safari,
+including in the private space. Not checked: EME in the iOS app (simulator or device), and whether a
+streaming service plays in either app; Netflix and Disney+ may send phone browsers to their apps.
 
 ### Contract v3
 
@@ -523,7 +534,8 @@ v3, with host tests in `app/tests/features.rs` and `site_ui.rs`:
   at launch and each minute while browsing, held for an hour after a switch by hand, never from the
   private space);
 - the site sheet (Shield and Settings for This Site): dark mode, Site CSS (64 KiB, line breaks become
-  spaces), hidden elements with Zap Element and Show All, "Open new tabs of this site in";
+  spaces), hidden elements with Zap Element and Show All, "Open new tabs of this site in", and the
+  site's remembered permissions with Allow, Ask and Deny;
 - Share opens the system share sheet (`UIActivityViewController`; Android `ACTION_SEND` chooser) and falls
   back to copying; Show QR Code draws `engine::qr::encode` on an NSH canvas; Copy Clean Link counts removed
   parameters on the Shield card;

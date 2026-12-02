@@ -350,7 +350,39 @@ pub fn site(ui: Ui) -> impl IntoElement {
                     view().gap_2().child(section("Open new tabs of this site in")).child(segmented(options))
                 })
             }))
+            .child(dynamic(move || {
+                let rows = ui.read(|s| s.site_permissions());
+                (!rows.is_empty()).then(|| view().gap_2().child(section("Permissions")).children(rows.into_iter().map(|row| site_permission(ui, row))))
+            }))
     }))
+}
+
+/// A remembered answer of the site or a frame in it, with Allow, Ask, Deny and Remove.
+fn site_permission(ui: Ui, row: browser_core::permissions::PermissionRow) -> View {
+    let options = browser_core::permissions::DECISIONS
+        .iter()
+        .map(|&(decision, name)| {
+            let (origin, kind) = (row.origin.clone(), row.kind.clone());
+            let chosen = row.decision == decision;
+            let set = move || {
+                let (origin, kind) = (origin.clone(), kind.clone());
+                ui.act(move |s| {
+                    s.set_site_permission(&origin, &kind, Some(decision));
+                    Vec::new()
+                })
+            };
+            (name.to_owned(), Box::new(move || chosen) as Box<dyn Fn() -> bool>, Box::new(set) as Box<dyn Fn()>)
+        })
+        .collect();
+    let (origin, kind) = (row.origin, row.kind);
+    let remove = icon_button(icons::TRASH, "Remove", move || {
+        let (origin, kind) = (origin.clone(), kind.clone());
+        ui.act(move |s| {
+            s.set_site_permission(&origin, &kind, None);
+            Vec::new()
+        })
+    });
+    view().gap_1().child(view().flex_row().items_center().child(label(row.label).flex_1()).child(remove)).child(segmented(options))
 }
 
 pub fn move_tab(ui: Ui, key: TabKey) -> impl IntoElement {

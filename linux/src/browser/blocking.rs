@@ -1,7 +1,7 @@
 use std::time::Instant;
 
 use browser_core::cert_error::{CertError, CertPage};
-use browser_core::permissions::{PermissionRow, permission_rows};
+use browser_core::permissions::PermissionRow;
 use browser_core::site::{POPUPS, SET_SWITCHES, SiteRules, popup_origin, set_categories, site_host, stable};
 use browser_core::tabs::TabKey;
 use engine::nav_policy::{self, PopupRule};
@@ -139,8 +139,7 @@ impl Browser {
         let (Some((key, url)), Some(profile)) = (self.site_url(), self.model.active.and_then(|k| self.model.profile_of(&self.core, k))) else {
             return Vec::new();
         };
-        let stored = self.core.store(key.private).permissions(profile).unwrap_or_default();
-        permission_rows(stored.into_iter().filter(|(_, kind, _)| kind != POPUPS).collect(), &url.origin().ascii_serialization())
+        browser_core::permissions::site_rows(self.core.store(key.private), profile, &url)
     }
 
     pub fn set_site_permission(&mut self, origin: &str, kind: &str, decision: Option<&str>) {
