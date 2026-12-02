@@ -492,114 +492,117 @@ mod tests {
         assert!(matches!(outcome("nope"), mcp::Outcome::Error(_)));
     }
 
-    use std::sync::mpsc::{Sender, channel};
-    use std::sync::{Arc, Mutex};
-
-    use crate::agent::control::{Choice, Controller, Ctx, Effect, Op, Page, Raw};
-
-    struct Fake {
-        ctl: Controller<u8, Sender<mcp::Outcome>>,
-        tabs: Vec<Page<u8>>,
-        asked: Vec<String>,
-    }
-
-    /// Runs `effects` the way a shell would, answering every question with Allow Acting or Allow
-    /// and every page op with a page that has a Sign in button and a link.
-    fn shell(fake: &mut Fake, effects: Vec<Effect<u8, Sender<mcp::Outcome>>>) {
-        let mut queue: VecDeque<_> = effects.into();
-        while let Some(effect) = queue.pop_front() {
-            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
-            let tabs = fake.tabs.clone();
-            let ctx = Ctx { enabled: true, localhost: true, now, tabs: &tabs, profile_on: false, profile: None, tabs_on: false, yours: &[] };
-            let more = match effect {
-                Effect::Show(true) => {
-                    let banner = fake.ctl.banner().unwrap();
-                    fake.asked.push(banner.text);
-                    let choice = if banner.buttons.iter().any(|b| b.1 == Choice::Act) { Choice::Act } else { Choice::Allow };
-                    fake.ctl.answer(choice, banner.prompt, &ctx)
-                }
-                Effect::Reply(reply, outcome) => {
-                    let _ = reply.send(outcome);
-                    Vec::new()
-                }
-                Effect::Run { run, op, .. } => {
-                    let raw = match op {
-                        Op::Open(url) => {
-                            let key = fake.tabs.len() as u8 + 1;
-                            fake.tabs.push(Page { key, url: Some(url), title: "T".into() });
-                            Raw::Opened(Some(key))
-                        }
-                        Op::Script(src) if src.contains("const MAX = ") => Raw::Script(
-                            "Document: d1\nAddress: http://shop.test/\nTitle: T\nScrolled: 0 of 0\nElements:\n[1] button \"Sign in\"\n[2] link \"Rust\" -> https://www.rust-lang.org/".into(),
-                        ),
-                        Op::Script(src) if src.contains("document.readyState === 'complete'") => Raw::Script("1".into()),
-                        Op::Script(_) => Raw::Script("ok".into()),
-                        _ => Raw::Done,
-                    };
-                    fake.ctl.raw(run, raw, &ctx)
-                }
-                _ => Vec::new(),
-            };
-            queue.extend(more);
-        }
-    }
-
-    fn fake_tarn(dir: &Path) -> (engine::agent_socket::Server, Arc<Mutex<Fake>>) {
-        let fake = Arc::new(Mutex::new(Fake { ctl: Controller::default(), tabs: Vec::new(), asked: Vec::new() }));
-        let shared = fake.clone();
-        let server = engine::agent_socket::Server::start(dir, agent::FULL, move |conn, stream| {
-            let reader = BufReader::new(stream.try_clone().unwrap());
-            let _ = mcp::serve(reader, &stream, |client, session, tool| {
-                let (reply, answer) = channel();
-                {
-                    let mut fake = shared.lock().unwrap();
-                    let tabs = fake.tabs.clone();
-                    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
-                    let ctx = Ctx { enabled: true, localhost: true, now, tabs: &tabs, profile_on: false, profile: None, tabs_on: false, yours: &[] };
-                    let effects = fake.ctl.call(conn, client, session, tool, reply, &ctx);
-                    shell(&mut fake, effects);
-                }
-                answer.recv().unwrap()
-            });
-            let mut fake = shared.lock().unwrap();
-            let effects = fake.ctl.closed(conn);
-            shell(&mut fake, effects);
-        })
-        .unwrap();
-        (server, fake)
-    }
-
-    #[test]
     #[cfg(unix)]
-    fn separate_runs_share_the_session_the_user_approved_once() {
-        let dir = tempfile::tempdir().unwrap();
-        let (server, fake) = fake_tarn(dir.path());
-        let run = |line: &str| main(&view::words(line).unwrap(), dir.path());
-        assert_eq!(run("--as Tester open shop.test"), 0);
-        assert_eq!(fake.lock().unwrap().asked.len(), 2, "the agent and the site: {:?}", fake.lock().unwrap().asked);
-        assert!(fake.lock().unwrap().asked[0].contains("“Tester”"));
-        assert!(fake.lock().unwrap().ctl.active(), "the session outlives the run");
-        let saved = std::fs::read_to_string(dir.path().join(STATE)).unwrap();
-        assert!(saved.ends_with("\n1\n"), "{saved}");
-        #[cfg(unix)]
-        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(dir.path().join(STATE)).unwrap().permissions()) & 0o777, 0o600);
+    mod over_the_socket {
+        use super::*;
 
-        std::fs::set_permissions(dir.path().join(STATE), std::os::unix::fs::PermissionsExt::from_mode(0o644)).unwrap();
-        assert_eq!(run("-t 7 tabs"), 0, "-t names a tab for one run");
-        assert!(std::fs::read_to_string(dir.path().join(STATE)).unwrap().ends_with("\n1\n"));
-        assert_eq!(
-            std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(dir.path().join(STATE)).unwrap().permissions()) & 0o777,
-            0o600,
-            "rewritten private"
-        );
-        assert_eq!(run("click 'sign in'"), 0);
-        assert_eq!(run("do 'snap; links --match rust; read --match x'"), 0);
-        assert_eq!(fake.lock().unwrap().asked.len(), 2, "no new question in later runs");
+        use std::sync::mpsc::{Sender, channel};
+        use std::sync::{Arc, Mutex};
 
-        assert_eq!(run("stop"), 0);
-        assert!(!fake.lock().unwrap().ctl.active() && !dir.path().join(STATE).exists());
-        assert_eq!(run("click 1"), 1, "no tab once the session ended");
-        server.stop();
+        use crate::agent::control::{Choice, Controller, Ctx, Effect, Op, Page, Raw};
+
+        struct Fake {
+            ctl: Controller<u8, Sender<mcp::Outcome>>,
+            tabs: Vec<Page<u8>>,
+            asked: Vec<String>,
+        }
+
+        /// Runs `effects` the way a shell would, answering every question with Allow Acting or Allow
+        /// and every page op with a page that has a Sign in button and a link.
+        fn shell(fake: &mut Fake, effects: Vec<Effect<u8, Sender<mcp::Outcome>>>) {
+            let mut queue: VecDeque<_> = effects.into();
+            while let Some(effect) = queue.pop_front() {
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+                let tabs = fake.tabs.clone();
+                let ctx = Ctx { enabled: true, localhost: true, now, tabs: &tabs, profile_on: false, profile: None, tabs_on: false, yours: &[] };
+                let more = match effect {
+                    Effect::Show(true) => {
+                        let banner = fake.ctl.banner().unwrap();
+                        fake.asked.push(banner.text);
+                        let choice = if banner.buttons.iter().any(|b| b.1 == Choice::Act) { Choice::Act } else { Choice::Allow };
+                        fake.ctl.answer(choice, banner.prompt, &ctx)
+                    }
+                    Effect::Reply(reply, outcome) => {
+                        let _ = reply.send(outcome);
+                        Vec::new()
+                    }
+                    Effect::Run { run, op, .. } => {
+                        let raw = match op {
+                            Op::Open(url) => {
+                                let key = fake.tabs.len() as u8 + 1;
+                                fake.tabs.push(Page { key, url: Some(url), title: "T".into() });
+                                Raw::Opened(Some(key))
+                            }
+                            Op::Script(src) if src.contains("const MAX = ") => Raw::Script(
+                                "Document: d1\nAddress: http://shop.test/\nTitle: T\nScrolled: 0 of 0\nElements:\n[1] button \"Sign in\"\n[2] link \"Rust\" -> https://www.rust-lang.org/".into(),
+                            ),
+                            Op::Script(src) if src.contains("document.readyState === 'complete'") => Raw::Script("1".into()),
+                            Op::Script(_) => Raw::Script("ok".into()),
+                            _ => Raw::Done,
+                        };
+                        fake.ctl.raw(run, raw, &ctx)
+                    }
+                    _ => Vec::new(),
+                };
+                queue.extend(more);
+            }
+        }
+
+        fn fake_tarn(dir: &Path) -> (engine::agent_socket::Server, Arc<Mutex<Fake>>) {
+            let fake = Arc::new(Mutex::new(Fake { ctl: Controller::default(), tabs: Vec::new(), asked: Vec::new() }));
+            let shared = fake.clone();
+            let server = engine::agent_socket::Server::start(dir, agent::FULL, move |conn, stream| {
+                let reader = BufReader::new(stream.try_clone().unwrap());
+                let _ = mcp::serve(reader, &stream, |client, session, tool| {
+                    let (reply, answer) = channel();
+                    {
+                        let mut fake = shared.lock().unwrap();
+                        let tabs = fake.tabs.clone();
+                        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+                        let ctx = Ctx { enabled: true, localhost: true, now, tabs: &tabs, profile_on: false, profile: None, tabs_on: false, yours: &[] };
+                        let effects = fake.ctl.call(conn, client, session, tool, reply, &ctx);
+                        shell(&mut fake, effects);
+                    }
+                    answer.recv().unwrap()
+                });
+                let mut fake = shared.lock().unwrap();
+                let effects = fake.ctl.closed(conn);
+                shell(&mut fake, effects);
+            })
+            .unwrap();
+            (server, fake)
+        }
+
+        #[test]
+        fn separate_runs_share_the_session_the_user_approved_once() {
+            let dir = tempfile::tempdir().unwrap();
+            let (server, fake) = fake_tarn(dir.path());
+            let run = |line: &str| main(&view::words(line).unwrap(), dir.path());
+            assert_eq!(run("--as Tester open shop.test"), 0);
+            assert_eq!(fake.lock().unwrap().asked.len(), 2, "the agent and the site: {:?}", fake.lock().unwrap().asked);
+            assert!(fake.lock().unwrap().asked[0].contains("“Tester”"));
+            assert!(fake.lock().unwrap().ctl.active(), "the session outlives the run");
+            let saved = std::fs::read_to_string(dir.path().join(STATE)).unwrap();
+            assert!(saved.ends_with("\n1\n"), "{saved}");
+            assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(dir.path().join(STATE)).unwrap().permissions()) & 0o777, 0o600);
+
+            std::fs::set_permissions(dir.path().join(STATE), std::os::unix::fs::PermissionsExt::from_mode(0o644)).unwrap();
+            assert_eq!(run("-t 7 tabs"), 0, "-t names a tab for one run");
+            assert!(std::fs::read_to_string(dir.path().join(STATE)).unwrap().ends_with("\n1\n"));
+            assert_eq!(
+                std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(dir.path().join(STATE)).unwrap().permissions()) & 0o777,
+                0o600,
+                "rewritten private"
+            );
+            assert_eq!(run("click 'sign in'"), 0);
+            assert_eq!(run("do 'snap; links --match rust; read --match x'"), 0);
+            assert_eq!(fake.lock().unwrap().asked.len(), 2, "no new question in later runs");
+
+            assert_eq!(run("stop"), 0);
+            assert!(!fake.lock().unwrap().ctl.active() && !dir.path().join(STATE).exists());
+            assert_eq!(run("click 1"), 1, "no tab once the session ended");
+            server.stop();
+        }
     }
 
     #[test]
