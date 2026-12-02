@@ -2965,7 +2965,12 @@ fn bind_fixed(ui: Ui) {
             move_row_focus(ui, down)
         });
     }
-    on_key_with("mod+z", KeyOptions { when: nsh_core::keymap::When::NotEditing, ..KeyOptions::default() }, move |_| act(ui, Browser::undo));
+    on_key_with("mod+z", KeyOptions { when: nsh_core::keymap::When::NotEditing, ..KeyOptions::default() }, move |_| {
+        if read(ui, |b| b.model.next_undo_is_sort(&b.core)).unwrap_or(false) {
+            tarn_nsh_shared::motion::resort();
+        }
+        act(ui, Browser::undo);
+    });
     on_key(crate::shortcuts::ZOOM_IN_SHIFTED, move |_| run_action(ui, Action::ZoomIn));
     on_key_with("escape", KeyOptions { when: nsh_core::keymap::When::Always, pass_through: true, ..KeyOptions::default() }, move |_| escape(ui));
     for (keys, backwards) in [(crate::shortcuts::FIND_NEXT, false), (crate::shortcuts::FIND_PREVIOUS, true)] {

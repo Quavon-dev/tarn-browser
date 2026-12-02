@@ -476,7 +476,10 @@ fn organize_items(bar: Bar) -> Vec<AnyElement> {
                 bar::Organize::NewFolder => act(ui, |s| {
                     bar::new_folder(&mut s.model, &s.core, None);
                 }),
-                bar::Organize::CleanUp => act(ui, |s| s.clean_up()),
+                bar::Organize::CleanUp => {
+                    tarn_nsh_shared::motion::resort();
+                    act(ui, |s| s.clean_up());
+                }
                 bar::Organize::GroupWithAssistant => super::super::assistant::group_tabs(ui),
             })
         })
@@ -1089,6 +1092,7 @@ fn tidy(bar: Bar) -> View {
         .label("Tidy")
         .on_press(move || {
             if ui.read(|s| bar::cleanable(&s.model)) {
+                tarn_nsh_shared::motion::resort();
                 act(ui, |s| s.clean_up());
             }
         })

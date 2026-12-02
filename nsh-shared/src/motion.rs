@@ -148,6 +148,12 @@ pub fn animate_next(moving: Duration) {
     }
 }
 
+/// A re-sort of the tab list (Tidy, the assistant's grouping, their Undo): each row moves from
+/// where it was to its new place over `REFLOW`, as on macOS and Windows.
+pub fn resort() {
+    animate_next(browser_core::motion::REFLOW);
+}
+
 /// A space switch: what moves springs over `SLIDE`, and a second switch picks up wherever the
 /// first stands; nothing moves under Reduce Motion.
 pub fn space_switch() {

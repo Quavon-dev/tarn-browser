@@ -175,6 +175,7 @@ pub(super) fn tidy(ui: Ui) -> View {
     let color = move || if enabled() { Theme::muted() } else { Theme::faint() };
     let button = controls::row("Tidy: sort loose tabs into groups", move || {
         if enabled() {
+            tarn_nsh_shared::motion::resort();
             act(ui, Browser::clean_up_tabs);
         }
     })

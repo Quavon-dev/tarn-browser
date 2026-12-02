@@ -21,20 +21,6 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
-### Tidy reorganise animation (2026-12-02)
-
-What it does: after Tidy or its Undo, each tab row glides from its old place to its new one (Reduce
-Motion turns it off).
-Shared API: `browser_core::motion::Reflow` (`arm` after the re-sort, `place` per row each frame).
-Reference: `crates/ui/src/motion.rs` (`reflow`), `crates/app/src/sidebar.rs` (`tab_row`, `group_card`),
-`crates/app/src/browser/context.rs` (`arm_reflow`).
-
-- [x] macOS
-- [x] Windows
-- [ ] Linux — offset each row in `linux/src/ui.rs` (`sidebar_rows`) by `Reflow::place`, armed in Tidy
-- [ ] iOS — the same in `mobile/app/src/ui/mac/sidebar.rs` and the phone layout's tab list
-- [ ] Android — same code in `mobile/app`
-
 ### Liquid Glass controls (2026-12-02)
 
 What it does: Settings › Appearance › Liquid Glass (off by default) puts the system's glass under

@@ -508,8 +508,10 @@ fn toast_timer(ui: Ui, serial: u64, time: Duration) {
 
 /// The toast's button, from the toast or its command row.
 fn take_toast_action(ui: Ui) {
-    if let Some(ToastAction::Reveal(path)) = ui.snap.with_untracked(|s| s.toast.as_ref().and_then(|t| t.action.clone())) {
-        drop(reveal_path(std::path::PathBuf::from(&path)));
+    match ui.snap.with_untracked(|s| s.toast.as_ref().and_then(|t| t.action.clone())) {
+        Some(ToastAction::Reveal(path)) => drop(reveal_path(std::path::PathBuf::from(&path))),
+        Some(ToastAction::UndoSort(_)) => tarn_nsh_shared::motion::resort(),
+        _ => {}
     }
     act(ui, Browser::take_toast_action);
 }
