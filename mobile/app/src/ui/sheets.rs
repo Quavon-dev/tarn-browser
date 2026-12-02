@@ -564,7 +564,8 @@ pub fn space_card_parts(ui: Ui, editing: Option<usize>) -> (View, View) {
                 })
             })
         });
-        view().flex_row().gap_2().children(hide).children(delete)
+        let share = pill("Share Space\u{2026}", move || super::space_share::share(ui, ix));
+        view().flex_row().flex_wrap().gap_2().child(share).children(hide).children(delete)
     });
     let footer = view()
         .flex_row()

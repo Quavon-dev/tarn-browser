@@ -44,6 +44,8 @@ pub enum Command {
     CopyTitle,
     SiteSettings,
     EditSpace,
+    ShareSpace,
+    ImportSpace,
     ShowQrCode,
     SavePdf,
     Print,
@@ -87,6 +89,8 @@ fn command_for(command: palette::Command) -> Option<Command> {
         C::ManageBookmarks => Command::Key(Action::ManageBookmarks),
         C::NewSpace => Command::Key(Action::NewSpace),
         C::EditSpace => Command::EditSpace,
+        C::ShareSpace => Command::ShareSpace,
+        C::ImportSpace => Command::ImportSpace,
         C::PrivateSpace => Command::Key(Action::PrivateSpace),
         C::BurnerTab => Command::BurnerTab,
         C::ReopenClosedTab => Command::Key(Action::ReopenClosedTab),
@@ -291,6 +295,12 @@ pub fn run(ui: Ui, command: Command) {
         Command::CopyTitle => copy_page(ui, false),
         Command::SiteSettings => show(ui, Panel::Shield),
         Command::EditSpace => show(ui, Panel::Space),
+        Command::ShareSpace => {
+            if let Some(key) = read(ui, |b| b.model.current_space().map(|s| (s.private, s.space.id))).flatten() {
+                super::profiles::share_space(ui, key);
+            }
+        }
+        Command::ImportSpace => super::profiles::import_space(ui),
         Command::ShowQrCode => show_qr(ui),
         Command::SavePdf => save_pdf(ui),
         Command::Print => act(ui, Browser::print),

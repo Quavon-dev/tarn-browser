@@ -603,6 +603,25 @@ fn spaces_keep_a_name_colour_and_icon() {
 }
 
 #[test]
+fn a_share_id_finds_the_newest_lasting_space_of_its_profile_only() {
+    let (store, space) = seeded();
+    let profile = store.profiles().unwrap()[0].id;
+    let other = store.create_profile("Work", "uuid-b", false).unwrap().id;
+    assert_eq!(store.space_share_id(space).unwrap(), "");
+    assert_eq!(store.space_by_share_id(profile, "").unwrap(), None);
+    store.set_space_share_id(space, "abc").unwrap();
+    assert_eq!(store.space_share_id(space).unwrap(), "abc");
+    assert_eq!(store.space_by_share_id(profile, "abc").unwrap(), Some(space));
+    assert_eq!(store.space_by_share_id(other, "abc").unwrap(), None);
+    let copy = store.create_space(profile, "Copy", "").unwrap().id;
+    store.set_space_share_id(copy, "abc").unwrap();
+    assert_eq!(store.space_by_share_id(profile, "abc").unwrap(), Some(copy));
+    let temporary = store.create_temporary_space(profile, "Temporary").unwrap().id;
+    store.set_space_share_id(temporary, "abc").unwrap();
+    assert_eq!(store.space_by_share_id(profile, "abc").unwrap(), Some(copy));
+}
+
+#[test]
 fn muted_sites_are_per_profile_and_cleared_with_history() {
     let (store, _) = seeded();
     let p = store.profiles().unwrap()[0].id;

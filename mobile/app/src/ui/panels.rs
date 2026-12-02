@@ -1464,7 +1464,13 @@ fn spaces(ui: Ui) -> impl IntoElement {
                     .child(icon_button(icons::PENCIL, "Edit Space", move || ui.show(Screen::SpaceEdit(ix))))
             },
         ))))
-        .child(ui.read(|s| s.can_add_space()).then(|| framed(group().child(row(icons::PLUS, "New Space", move || ui.show(Screen::SpaceNew))))))
+        .child(ui.read(|s| s.can_add_space()).then(|| {
+            framed(group().child(row(icons::PLUS, "New Space", move || ui.show(Screen::SpaceNew))).child(row(
+                icons::FOLDER_OPEN,
+                "Import Space\u{2026}",
+                move || super::space_share::import(ui),
+            )))
+        }))
         .child(caption("A profile keeps its own cookies and website data; its spaces share them."))
         .child(dynamic(move || (!ui.read(|s| s.model.private())).then(|| sheets::snapshots(ui))))
 }

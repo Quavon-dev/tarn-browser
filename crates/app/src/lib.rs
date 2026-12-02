@@ -41,6 +41,7 @@ mod shortcuts;
 mod sidebar;
 mod site_settings;
 mod snippets;
+mod space_share;
 mod spaces;
 mod split;
 mod switcher;
@@ -133,6 +134,8 @@ pub(crate) fn command_action(command: browser_core::palette::Command) -> Option<
         C::BookmarkAllTabs => &BookmarkAllTabs,
         C::NewSpace => &NewSpace,
         C::EditSpace => &spaces::EditSpace,
+        C::ShareSpace => &space_share::ShareSpace,
+        C::ImportSpace => &space_share::ImportSpace,
         C::PrivateSpace => &PrivateSpace,
         C::BurnerTab => &BurnerTab,
         C::NewProfile => &profiles::NewProfile,
@@ -424,6 +427,8 @@ impl Browser {
             .when(print, |d| d.on_action(cx.listener(|b, _: &Print, _, _| b.print())))
             .on_action(cx.listener(|b, _: &NewSpace, w, cx| b.new_space(w, cx)))
             .on_action(cx.listener(|b, _: &spaces::EditSpace, w, cx| b.open_space_card(Some(b.model.space_ix), w, cx)))
+            .on_action(cx.listener(|b, _: &space_share::ShareSpace, w, cx| b.share_space(b.model.space_ix, w, cx)))
+            .on_action(cx.listener(|b, _: &space_share::ImportSpace, w, cx| b.import_space(w, cx)))
             .on_action(cx.listener(|b, _: &PrivateSpace, w, cx| b.open_private_space(w, cx)))
             .on_action(cx.listener(|b, _: &BurnerTab, w, cx| b.open_burner(w, cx)))
             .on_action(cx.listener(|b, _: &NewGroup, w, cx| b.new_group(b.model.active, w, cx)))
@@ -611,6 +616,8 @@ pub(crate) fn menus(dynamic: menubar::Dynamic) -> (Vec<Menu>, MenuMarks) {
                     MenuItem::action("New Tab Group", NewGroup),
                     MenuItem::action("New Space…", NewSpace),
                     MenuItem::action("Edit Space…", spaces::EditSpace),
+                    MenuItem::action("Share Space…", space_share::ShareSpace),
+                    MenuItem::action("Import Space…", space_share::ImportSpace),
                     MenuItem::action("New Profile…", profiles::NewProfile),
                     MenuItem::action("Edit Profile…", profiles::EditProfile),
                     MenuItem::separator(),
