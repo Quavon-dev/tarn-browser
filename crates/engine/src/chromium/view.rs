@@ -1594,7 +1594,6 @@ wrap_command_handler! {
             if let Some(event) = MainThreadMarker::new()
                 .filter(|_| super::runtime::in_send_event())
                 .and_then(|mtm| NSApplication::sharedApplication(mtm).currentEvent())
-                .filter(|e| e.r#type() == NSEventType::KeyDown)
             {
                 to_shell(&event);
             }
@@ -1776,6 +1775,10 @@ fn to_shell(event: &NSEvent) -> bool {
         static LAST: Cell<(f64, bool)> = const { Cell::new((-1., false)) };
     }
     let Some(mtm) = MainThreadMarker::new() else { return false };
+    // A modifier key arrives as a flags-changed event, whose characters AppKit raises on reading.
+    if event.r#type() != NSEventType::KeyDown {
+        return false;
+    }
     // Chrome's reserved commands and the key handler may both pass on one key press; it acts once.
     let (last, handled) = LAST.get();
     if event.timestamp() == last {
