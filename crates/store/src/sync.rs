@@ -465,6 +465,21 @@ impl Store {
         Ok(())
     }
 
+    /// Gives every profile but `profile_id` fresh sync ids and drops its tombstones: sync ids are
+    /// unique across profiles, and a folder may hold another profile's ids from an earlier sync.
+    pub fn sync_claim_ids(&self, profile_id: Id) -> Result<()> {
+        self.batch(|s| {
+            let others = "SELECT id FROM spaces WHERE profile_id != ?1";
+            let fresh = "sync_id = lower(hex(randomblob(16)))";
+            s.conn().execute(&format!("UPDATE spaces SET {fresh} WHERE profile_id != ?1"), [profile_id])?;
+            s.conn().execute(&format!("UPDATE folders SET {fresh} WHERE space_id IN ({others})"), [profile_id])?;
+            s.conn().execute(&format!("UPDATE tabs SET {fresh} WHERE space_id IN ({others})"), [profile_id])?;
+            s.conn().execute(&format!("UPDATE bookmarks SET {fresh} WHERE profile_id != ?1"), [profile_id])?;
+            s.conn().execute("DELETE FROM sync_tombstones WHERE profile_id != ?1", [profile_id])?;
+            Ok(())
+        })
+    }
+
     /// Drops tombstones older than `before`, in milliseconds since the epoch.
     pub fn forget_sync_tombstones(&self, before: i64) -> Result<()> {
         self.conn().execute("DELETE FROM sync_tombstones WHERE deleted_at < ?1", [before])?;

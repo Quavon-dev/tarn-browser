@@ -307,6 +307,7 @@ pub fn enable(store: &Store, dir: &dyn SyncDir, profile: Id, folder: &str, key: 
             _ => {}
         }
     }
+    store.sync_claim_ids(profile)?;
     store.set_setting(PROFILE, &profile.to_string())?;
     store.set_setting(FOLDER, folder)?;
     store.delete_setting(WRITTEN)?;
@@ -447,6 +448,28 @@ mod tests {
         let mut names: Vec<String> = store.spaces(profile).unwrap().into_iter().map(|s| s.name).collect();
         names.sort();
         names
+    }
+
+    #[test]
+    fn a_profile_synced_after_another_gets_the_items_that_one_shared() {
+        let folder = tempfile::tempdir().unwrap();
+        let dir = FsDir(folder.path().to_owned());
+        let (a, first) = device();
+        let second = a.create_profile("Q", &uuid::Uuid::new_v4().to_string(), false).unwrap().id;
+        let work = a.create_space(first, "Work", "").unwrap();
+        a.create_tab(work.id, TabKind::Pinned, None, "https://a.test/", "A").unwrap();
+        a.add_bookmark(first, None, Some("https://b.test/"), "B", 1).unwrap();
+        enable(&a, &dir, first, "folder", &key(1)).unwrap();
+        let (b, pb) = device();
+        enable(&b, &dir, pb, "folder", &key(1)).unwrap();
+        disable(&a).unwrap();
+        enable(&a, &dir, second, "folder", &key(1)).unwrap();
+        assert_eq!(names(&a, second), ["Work"]);
+        let copy = a.spaces(second).unwrap().remove(0);
+        assert_eq!(a.tabs(copy.id).unwrap().len(), 1);
+        assert_eq!(a.bookmarks(second).unwrap().len(), 1);
+        assert_eq!(names(&a, first), ["Work"], "the first profile keeps its own");
+        assert_eq!(a.bookmarks(first).unwrap().len(), 1);
     }
 
     #[test]
