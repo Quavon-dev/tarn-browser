@@ -252,6 +252,21 @@ fn the_agent_gate_reports_only_a_known_main_frame_navigation() {
 }
 
 #[test]
+fn a_sign_in_window_stops_at_its_redirect_host_only() {
+    let state = State::default();
+    let back = Url::parse("https://abc.chromiumapp.org/cb?code=1").unwrap();
+    assert!(!auth_stopped(&state, &back, true), "no stop outside a sign-in window");
+    *state.auth_redirect.borrow_mut() = Some("https://abc.chromiumapp.org/".to_owned());
+    assert!(!auth_stopped(&state, &Url::parse("https://login.test/").unwrap(), true));
+    assert!(
+        auth_stopped(&state, &Url::parse("http://abc.chromiumapp.org/").unwrap(), false) && event(&state, "authStop").is_none(),
+        "a frame's is only cancelled"
+    );
+    assert!(auth_stopped(&state, &back, true));
+    assert_eq!(event(&state, "authStop").unwrap(), json!({ "url": "https://abc.chromiumapp.org/cb?code=1" }));
+}
+
+#[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn ask_assistant_reads_the_selection_with_its_command_but_never_a_secret_field() {
     gtk::init().expect("a display");

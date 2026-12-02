@@ -1424,7 +1424,7 @@ impl Browser {
     }
 
     pub fn close_window(&mut self) {
-        self.link_peek = None;
+        self.close_link_peek();
         self.burn();
         self.burn_agent();
         self.model.release_confined(&self.core);

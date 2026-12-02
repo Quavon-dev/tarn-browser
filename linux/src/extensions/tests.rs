@@ -251,6 +251,7 @@ fn pages_already_open_close_when_the_profile_moves_into_lockdown() {
     assert_eq!(with(|rt| rt.rt.pages().count()), 0);
     let notes = sent();
     assert!(notes.contains(&Note::PageClosed(81)) && notes.contains(&Note::PageClosed(82)), "{notes:?}");
+    assert!(notes.contains(&Note::Lockdown(f.profile)), "its sign-in window closes too");
 }
 
 #[test]

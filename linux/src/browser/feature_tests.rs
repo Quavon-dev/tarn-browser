@@ -2368,3 +2368,35 @@ fn a_live_folder_fills_from_its_source_page_and_marks_items_read() {
     visit(&mut b, key, "https://news.test/feed.xml");
     assert!(asked(&b, "readLiveItems").is_empty());
 }
+
+#[test]
+fn an_extension_sign_in_window_stops_at_its_redirect_and_never_moves_into_a_tab() {
+    let (_dir, mut b) = browser();
+    let profile = b.model.current_space().unwrap().space.profile_id;
+    let redirect = "https://abc.chromiumapp.org/";
+    let url = Url::parse("https://login.test/start").unwrap();
+    assert!(b.open_auth_window(profile, 7, &url, redirect));
+    let shown = crate::snapshot::snapshot(&b, false).mini_window.expect("the sign-in window shows, also while a panel covers the page");
+    assert_eq!(shown.auth_redirect, json!(redirect));
+    assert!(shown.view.link, "S10 judges it and its redirects as the extension's link");
+    assert!(!b.open_auth_window(profile, 8, &url, redirect), "one sign-in window at a time");
+    assert!(!b.open_app_links(&["https://docs.test/".to_owned()]), "a link from another app opens as a tab meanwhile");
+    let tabs = b.model.tabs.len();
+    b.link_peek_to_tab();
+    assert!(b.mini_window() && b.model.tabs.len() == tabs, "it never moves into a tab");
+    b.on_peek_event("blocked", &json!({ "url": "https://other.test/", "reason": "rebuild" }));
+    assert_eq!(crate::snapshot::snapshot(&b, true).mini_window.map(|p| p.auth_redirect), Some(json!(redirect)), "a rebuilt view still stops");
+    b.on_peek_event("authStop", &json!({ "url": "https://abc.chromiumapp.org/cb?code=1" }));
+    assert!(!b.mini_window(), "it closes at the redirect");
+    assert!(b.open_auth_window(profile, 9, &url, redirect));
+    b.on_peek_event("blocked", &json!({ "url": "https://login.test/malware", "reason": "listed", "category": "malware" }));
+    assert!(!b.mini_window() && b.model.tabs.len() == tabs, "a warned site ends it without a tab");
+    assert!(b.open_auth_window(profile, 10, &url, redirect));
+    b.close_auth_of(profile + 1);
+    assert!(b.mini_window(), "another profile's Lockdown leaves it");
+    b.close_auth_of(profile);
+    assert!(!b.mini_window(), "its profile's Lockdown ends it");
+    assert!(b.open_auth_window(profile, 11, &url, redirect));
+    b.close_link_peek();
+    assert!(!b.mini_window(), "Cancel, Esc and closing its window end it");
+}

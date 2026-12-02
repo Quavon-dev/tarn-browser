@@ -25,15 +25,58 @@ use crate::webview::ext::{self as view, Event, PageSpec};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Note {
-    Ask { profile: Id, tab: u64, install: String, host: String },
-    OpenTab { profile: Id, url: Url, active: bool },
-    UpdateTab { profile: Id, tab: u64, url: Option<Url>, active: bool },
-    OpenOptions { profile: Id, install: String },
-    OpenSidePanel { profile: Id, install: String },
-    Notify { profile: Id, install: String, id: String, text: String },
-    Unnotify { profile: Id, install: String, id: String },
-    CloseTab { profile: Id, tab: u64 },
-    ReloadTab { profile: Id, tab: u64 },
+    Ask {
+        profile: Id,
+        tab: u64,
+        install: String,
+        host: String,
+    },
+    OpenTab {
+        profile: Id,
+        url: Url,
+        active: bool,
+    },
+    UpdateTab {
+        profile: Id,
+        tab: u64,
+        url: Option<Url>,
+        active: bool,
+    },
+    OpenOptions {
+        profile: Id,
+        install: String,
+    },
+    OpenSidePanel {
+        profile: Id,
+        install: String,
+    },
+    AuthFlow {
+        profile: Id,
+        request: u64,
+        url: Url,
+        redirect: String,
+    },
+    /// The profile moved to Lockdown: its sign-in window closes.
+    Lockdown(Id),
+    Notify {
+        profile: Id,
+        install: String,
+        id: String,
+        text: String,
+    },
+    Unnotify {
+        profile: Id,
+        install: String,
+        id: String,
+    },
+    CloseTab {
+        profile: Id,
+        tab: u64,
+    },
+    ReloadTab {
+        profile: Id,
+        tab: u64,
+    },
     Changed,
     PageClosed(u64),
 }
@@ -248,9 +291,7 @@ fn carry_out(effects: Effects) {
             Effect::Download { profile, request, .. } => {
                 carry_out(with(|rt| rt.rt.request_failed(profile, request, &format!("downloads.download {NOT_ON_CLIENT}"))));
             }
-            Effect::AuthFlow { profile, request, .. } => {
-                carry_out(with(|rt| rt.rt.request_failed(profile, request, &format!("identity.launchWebAuthFlow {NOT_ON_CLIENT}"))));
-            }
+            Effect::AuthFlow { profile, request, url, redirect } => with(|rt| note(rt, Note::AuthFlow { profile, request, url, redirect })),
             Effect::RunScript { profile, install_id, request, .. } => {
                 if let Some(world) = World::for_install(&install_id) {
                     carry_out(with(|rt| rt.rt.script_done(profile, &world, request, None, Instant::now())));
@@ -520,6 +561,17 @@ pub fn commands(profile: Id) -> Vec<(String, String, browser_core::tarn_ext::man
     with(|rt| rt.rt.commands(profile))
 }
 
+/// The sign-in window of an `AuthFlow` stopped at `redirect`, or closed (`None`).
+pub fn auth_done(profile: Id, request: u64, redirect: Option<&Url>) {
+    carry_out(with(|rt| rt.rt.auth_flow_done(profile, request, redirect)));
+}
+
+/// No window could show the sign-in window of an `AuthFlow`.
+pub fn auth_failed(profile: Id, request: u64) {
+    let why = "identity.launchWebAuthFlow: no window shows this profile, or another window of it shows a page over it.";
+    carry_out(with(|rt| rt.rt.request_failed(profile, request, why)));
+}
+
 /// The user clicked (`clicked`) the notification `id` of an install, or it went away unclicked.
 pub fn notification_event(profile: Id, install_id: &str, id: &str, clicked: bool) {
     carry_out(with(|rt| rt.call(profile, |rt, call| rt.notification_event(profile, install_id, id, clicked, call))));
@@ -578,7 +630,11 @@ pub fn levels_changed(profile: Id) {
     carry_out(with(|rt| {
         rt.push_rules(profile);
         let Some(core) = rt.core() else { return Vec::new() };
-        rt.rt.level_changed(profile, &policy(&core, profile))
+        let policy = policy(&core, profile);
+        if policy.level == ShieldLevel::Lockdown {
+            note(rt, Note::Lockdown(profile));
+        }
+        rt.rt.level_changed(profile, &policy)
     }));
 }
 

@@ -107,6 +107,8 @@ struct State {
     process: Cell<Option<i32>>,
     /// The sites an AI agent's window lets page-started navigations reach; `None` is no gate.
     agent_sites: RefCell<Option<HashSet<String>>>,
+    /// The redirect an extension's sign-in window stops at; `None` outside one.
+    auth_redirect: RefCell<Option<String>>,
     #[cfg(test)]
     events: RefCell<Vec<(String, JsonValue)>>,
 }
@@ -623,6 +625,17 @@ fn agent_held(state: &State, url: &Url, page_started: bool, main_frame: bool) ->
     refused
 }
 
+/// A sign-in window cancels every navigation to its extension's redirect host before it is
+/// requested (`router::auth_stops`), its own loads included; a known main-frame one is reported
+/// (`authStop`) for the core to judge.
+fn auth_stopped(state: &State, url: &Url, main_frame: bool) -> bool {
+    let stops = state.auth_redirect.borrow().as_deref().is_some_and(|r| browser_core::tarn_ext::router::auth_stops(r, url));
+    if stops && main_frame {
+        state.emit(crate::browser::link_peek::AUTH_STOP_EVENT, json!({ "url": url.as_str() }));
+    }
+    stops
+}
+
 fn allow_navigation(state: &Rc<State>, web: &WebView, action: &webkit6::NavigationAction, url: &Url, javascript: bool, main_frame: bool) {
     let nav_type = action.navigation_type();
     let form = matches!(nav_type, NavigationType::FormSubmitted | NavigationType::FormResubmitted);
@@ -709,7 +722,8 @@ fn decide_navigation(state: &Rc<State>, web: &WebView, decision: &webkit6::Polic
     let site = state.site(&url);
     let store = engine::nav_policy::StoreNav { redirect, shell_load: from_shell, page_link, clicked: nav_type == NavigationType::LinkClicked && gesture };
     let shell_started = from_shell || step || upgraded.as_ref().is_some_and(|(_, _, user)| *user);
-    if gated(state, &uri, site.blocked, main_frame, from_shell)
+    if auth_stopped(state, &url, main_frame)
+        || gated(state, &uri, site.blocked, main_frame, from_shell)
         || store_install_intercepted(state, &url, store)
         || agent_held(state, &url, !shell_started, main_frame)
     {
@@ -1420,6 +1434,10 @@ impl NativeComponent for TarnWebView {
             }
             "agentSites" => {
                 *state.agent_sites.borrow_mut() = value.as_array().map(|sites| sites.iter().filter_map(|s| s.as_str()).map(str::to_owned).collect());
+                return;
+            }
+            "authRedirect" => {
+                *state.auth_redirect.borrow_mut() = value.as_str().map(str::to_owned);
                 return;
             }
             "load" => {

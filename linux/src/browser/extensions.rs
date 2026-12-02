@@ -151,7 +151,12 @@ impl Browser {
                 self.show_toast(text.clone(), Some(ToastAction::Notification(Box::new((*profile, install.clone(), id.clone())))));
                 true
             }
+            Note::AuthFlow { profile, request, url, redirect } => self.shows_profile(*profile) && self.open_auth_window(*profile, *request, url, redirect),
             Note::Unnotify { profile, install, id } => self.withdraw_toast(&ToastAction::Notification(Box::new((*profile, install.clone(), id.clone())))),
+            Note::Lockdown(profile) => {
+                self.close_auth_of(*profile);
+                false
+            }
             Note::Changed | Note::PageClosed(_) | Note::OpenOptions { .. } | Note::OpenSidePanel { .. } => false,
         }
     }

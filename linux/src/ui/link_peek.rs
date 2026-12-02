@@ -52,7 +52,9 @@ pub(super) fn mini_window(ui: Ui) -> impl IntoElement {
             on_key("mod+w", move |_| close(ui));
             on_key("mod+o", move |_| to_tab(ui));
             let peek = peek.read_only();
-            view().size_full().flex_col().bg(Theme::panel).child(header(ui, peek, "Open in Tarn")).child(page(ui, peek))
+            let auth = peek.with_untracked(|p| !p.auth_redirect.is_null());
+            let header = if auth { header(ui, peek, "Cancel", close) } else { header(ui, peek, "Open in Tarn", to_tab) };
+            view().size_full().flex_col().bg(Theme::panel).child(header).child(page(ui, peek))
         })
 }
 
@@ -62,7 +64,7 @@ pub(super) fn layer(ui: Ui) -> AnyElement {
     tarn_nsh_shared::motion::presence(move || ui.snap.with(|s| s.link_peek.clone()), |p| p.view.key.private, move |peek| card(ui, peek))
 }
 
-fn header(ui: Ui, peek: ReadSignal<PeekItem>, open: &'static str) -> View {
+fn header(ui: Ui, peek: ReadSignal<PeekItem>, open: &'static str, press: fn(Ui)) -> View {
     view()
         .flex_row()
         .items_center()
@@ -73,7 +75,7 @@ fn header(ui: Ui, peek: ReadSignal<PeekItem>, open: &'static str) -> View {
         .pr_2()
         .child(dynamic(move || peek.with(origin)))
         .child(small(move || peek.with(|p| p.title.clone())).text_color(Theme::muted()).flex_1().truncate())
-        .child(tarn_nsh_shared::controls::pill(open, move || to_tab(ui)))
+        .child(tarn_nsh_shared::controls::pill(open, move || press(ui)))
         .child(icon_button(icons::CLOSE, "Close (Esc)", move || close(ui)))
 }
 
@@ -96,7 +98,7 @@ fn card(ui: Ui, peek: ReadSignal<PeekItem>) -> View {
         .border_1()
         .border_color(Theme::surface_edge)
         .shadow(Theme::elevation(18., 48.))
-        .child(header(ui, peek, "Open in Tab"))
+        .child(header(ui, peek, "Open in Tab", to_tab))
         .child(page(ui, peek));
     // While it fades out after closing it takes no input, so a click reaches the page below.
     let live = move || if ui.snap.with(|s| s.link_peek.is_some()) { PointerEvents::Auto } else { PointerEvents::None };
@@ -144,6 +146,7 @@ fn web_view(ui: Ui, peek: ReadSignal<PeekItem>) -> impl IntoElement {
         .prop("muted", prop(|v| JsonValue::from(v.muted)))
         .prop("inspectable", prop(|v| JsonValue::from(v.inspectable)))
         .prop("load", prop(|v| v.load.as_ref().map_or(JsonValue::Null, |(u, s)| json!({ "url": u, "seq": s, "link": v.link }))))
+        .prop("authRedirect", move || peek.with(|p| p.auth_redirect.clone()))
         .prop("active", JsonValue::from(true))
         .on_native_event(move |event: &NativeEvent| {
             if matches!(&*event.name, "snapshot" | "iconData") {
