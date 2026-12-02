@@ -547,7 +547,7 @@ impl Browser {
     /// What the address field makes of `text` in this space.
     fn typed_input(&self, text: &str) -> Option<Input> {
         let (private, profile) = self.profile_of_space()?;
-        classify_input(text, &ENGINES[input::engine_index(self.core.store(private), private, profile)], self.search_shortcuts())
+        classify_input(text, &ENGINES[input::engine_index(self.core.store(private), private, profile)], self.search_shortcuts(), private)
     }
 
     /// Whether `text` is an address Tarn does not open, which the field shakes at instead.

@@ -662,8 +662,8 @@ fn input_row(ui: Ui, completed: Signal<Option<(String, String)>>, opening: Openi
             return None;
         }
         let text = typed_target(ui.address.get(), completed.get());
-        let (engine, shortcuts) = ui.read(|s| (&ENGINES[s.search_engine()], s.search_shortcuts()));
-        let (name, note, glyph, rejected) = match classify_input(&text, engine, shortcuts) {
+        let (engine, shortcuts, private) = ui.read(|s| (&ENGINES[s.search_engine()], s.search_shortcuts(), s.model.private()));
+        let (name, note, glyph, rejected) = match classify_input(&text, engine, shortcuts, private) {
             Some(Input::Navigate(u)) => (u.to_string(), "Open".to_owned(), glyphs::GLOBE, false),
             Some(Input::External(u)) => (u.to_string(), format!("Open in another app ({})", u.scheme()), glyphs::EXTERNAL_LINK, false),
             Some(Input::Rejected) => (text.clone(), "This kind of address cannot be opened".to_owned(), glyphs::TRIANGLE_ALERT, true),

@@ -1978,8 +1978,8 @@ fn input_row(ui: Ui, query: Signal<String>, opening: motion::Opening) -> AnyElem
         if tools::listing(&text) {
             return None;
         }
-        let (engine, shortcuts) = read(ui, |b| (b.search_engine(), b.search_shortcuts())).unwrap_or_default();
-        let (name, note, glyph, rejected) = match classify_input(&text, &ENGINES[engine], shortcuts) {
+        let (engine, shortcuts, private) = read(ui, |b| (b.search_engine(), b.search_shortcuts(), b.model.private())).unwrap_or_default();
+        let (name, note, glyph, rejected) = match classify_input(&text, &ENGINES[engine], shortcuts, private) {
             Some(Input::Navigate(u)) => (u.to_string(), "Open".to_owned(), icons::GLOBE, false),
             Some(Input::External(u)) => (u.to_string(), format!("Open in another app ({})", u.scheme()), icons::EXTERNAL_LINK, false),
             Some(Input::Rejected) => (text.clone(), "This kind of address cannot be opened".to_owned(), icons::TRIANGLE_ALERT, true),

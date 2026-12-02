@@ -521,7 +521,7 @@ impl<D: Platform> Shell<D> {
 
     /// Whether typed `text` names an address Tarn does not open; the field says so instead of opening it.
     pub fn rejects(&self, text: &str) -> bool {
-        matches!(classify_input(text, &ENGINES[self.search_engine()], self.search_shortcuts()), Some(Input::Rejected))
+        matches!(classify_input(text, &ENGINES[self.search_engine()], self.search_shortcuts(), self.model.private()), Some(Input::Rejected))
     }
 
     /// Opens what was typed in a new tab: the address field opened by New Tab creates the tab
@@ -532,7 +532,7 @@ impl<D: Platform> Shell<D> {
 
     fn open_input(&mut self, text: &str, shortcuts: bool, new_tab: bool) -> Vec<Effect> {
         let engine = &ENGINES[self.search_engine()];
-        let input = match classify_input(text, engine, shortcuts) {
+        let input = match classify_input(text, engine, shortcuts, self.model.private()) {
             Some(Input::Navigate(url)) => Some(Input::Navigate(self.core.clean_counted_url(self.model.profile(), url))),
             input => input,
         };
