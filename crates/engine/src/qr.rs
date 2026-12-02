@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use qrcode::{Color, EcLevel, QrCode};
 
 /// The QR code of `text` (error correction M) as rows of dark modules with a one-module light

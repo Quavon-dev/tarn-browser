@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! A web view's `prompt` event and what the shell may remember of its answer.
 
 use std::time::{Duration, Instant};

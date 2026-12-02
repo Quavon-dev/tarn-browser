@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Writes de.quavon.tarn.local.yml: the Flathub manifest with this checkout as the source instead of the
 # release tag, for CI and local builds.
 set -e

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use crate::motion::Smooth;
 use nsh_base::ButtonElement;
 use nsh_core::element::IntoProp;
@@ -54,7 +57,7 @@ pub fn capsule(open: impl Fn() -> bool + Copy + 'static) -> View {
         .px(px(CHIP_INSET))
         .h(px(FIELD))
         .rounded(px(Theme::radius_row()))
-        .bg(move || if open() { Secure::pressed() } else { Secure::chip() })
+        .bg(move || if open() { Secure::pressed() } else { Theme::address_fill() })
         .border_1()
         .border_color(Secure::hairline)
         .font_family(SYSTEM_FONT)

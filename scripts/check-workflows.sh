@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Fails when a workflow that someone outside the project can start (pull requests, issues, comments
 # and every other event besides push, schedule, workflow_dispatch and workflow_call) runs a job on
 # anything but a GitHub-hosted image Tarn uses, hands its event to a reusable workflow or enters an

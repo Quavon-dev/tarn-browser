@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use super::*;
 use crate::browser::pages::HISTORY_TEXT;
 use crate::browser::spaces::SpaceCommand;

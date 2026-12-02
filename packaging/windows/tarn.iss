@@ -1,3 +1,6 @@
+; SPDX-FileCopyrightText: The Tarn contributors
+; SPDX-License-Identifier: GPL-3.0-or-later
+
 ; Per-user installer for the folder scripts/package-windows.sh makes. Compile with
 ; scripts/installer-windows.sh, or ISCC /DAppVersion=1.2.3 /DPackageDir=<folder> /DOutputDir=<dir>;
 ; scripts/sign-windows.ps1 adds /DSign and a sign tool named "tarn".

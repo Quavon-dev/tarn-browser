@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 /// Link arguments of a dependency do not reach this binary, so engine's Swift shims need them
 /// here too: Swift Concurrency is named through @rpath when linked for a macOS older than 12
 /// (Rust's default), Translation exists only from macOS 15 and FoundationModels from macOS 26.

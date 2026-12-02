@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The single gate for top-level navigations and URLs entering the browser (S6).
 
 use std::rc::Rc;

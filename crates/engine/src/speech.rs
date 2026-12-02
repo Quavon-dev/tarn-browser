@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Read-aloud with the system's on-device speech synthesizer (`AVSpeechSynthesizer`). There is no
 //! binding crate in the lockfile, so the few calls are sent directly.
 

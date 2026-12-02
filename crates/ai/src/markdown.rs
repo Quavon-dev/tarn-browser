@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Model output as a render model for native drawing. Images become their alt text,
 //! HTML stays literal text, and links only carry their URL for display.
 

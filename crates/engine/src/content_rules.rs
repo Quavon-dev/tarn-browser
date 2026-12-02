@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use regex::{Regex, RegexBuilder};
 use serde_json::Value;
 use url::{Host, Url};

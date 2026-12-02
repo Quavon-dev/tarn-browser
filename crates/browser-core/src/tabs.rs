@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! One window's spaces and tabs: which space it shows, that space's tabs, folders and groups,
 //! the active tab, the live tabs' lifecycle and the tabs it closed. The shell keeps the views.
 

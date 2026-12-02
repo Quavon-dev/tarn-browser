@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The engine side of Tarn extensions for the shell (`mobile-hooks`). The shell calls these on its
 //! own thread; WebKit lives on the main thread, so each call hands owned data to the main queue,
 //! and a frame's question to the gate travels as the `extensionFrame` event and comes back here.

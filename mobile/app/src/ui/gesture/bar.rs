@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -352,7 +355,7 @@ fn page_pill(ui: Ui) -> impl IntoElement {
         .h(px(TOUCH_TARGET))
         .px(px((TOUCH_TARGET - INNER) / 2.))
         .rounded_full()
-        .bg(Secure::chip())
+        .bg(Theme::address_fill)
         .border_1()
         .border_color(move || if bars::mode_name(ui).is_some() { Secure::warning() } else { Secure::hairline() })
         .font_family(crate::theme::SYSTEM_FONT)

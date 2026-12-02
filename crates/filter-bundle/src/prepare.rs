@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Turns downloaded upstream lists into the files of a bundle. Runs on untrusted input in a job
 //! without the signing key; `build` only hashes and signs what this writes.
 

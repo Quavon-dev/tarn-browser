@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use super::*;
 
 pub(super) fn row(item: Item, title: String, bookmark: Option<Id>) -> Entry {

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! When the bundled Chromium is too old to run. Times are
 //! milliseconds since the Unix epoch, as `crate::now`.
 

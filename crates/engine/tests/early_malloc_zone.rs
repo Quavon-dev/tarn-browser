@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #[cfg(target_os = "macos")]
 use std::ffi::{CStr, c_char, c_uint, c_void};
 

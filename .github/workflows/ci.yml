@@ -344,6 +344,7 @@ jobs:
           manifest-path: linux/Cargo.toml
           command: check advisories bans licenses sources
       - run: scripts/check-vex.sh
+      - run: scripts/check-spdx.sh
 
   coverage:
     needs: changes

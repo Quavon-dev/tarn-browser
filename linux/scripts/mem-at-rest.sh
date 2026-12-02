@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # usage: mem-at-rest.sh [runs] [binary in the container]
 # Starts Tarn under Xvfb on an empty data directory, once for a blank window and once with ten local
 # tabs, and prints the median over the runs of: the PSS sum of Tarn and its descendants 30 s after the

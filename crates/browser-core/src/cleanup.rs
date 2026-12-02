@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Clean Up: sorts a space's loose tabs into tab groups on this device, by what each page is.
 //! Nothing leaves the device and no model runs: a page's address and title decide.
 //!

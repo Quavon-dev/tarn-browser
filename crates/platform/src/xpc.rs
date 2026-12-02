@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The few libxpc calls the CLI helper needs: a service listener and a client with one
 //! request/reply round trip of string-keyed dictionaries.
 

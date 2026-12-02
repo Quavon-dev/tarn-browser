@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Starts a release: checks that CI passed on main and that every version file carries main's
 # version, then pushes a signed tag v<version> of main. release.yml builds, signs, notarises and
 # publishes it once a maintainer approves its release-signing deployment (docs/release.md).

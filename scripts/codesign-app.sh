@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Signs a Tarn.app that scripts/bundle.sh built, inside out, with TARN_SIGN_IDENTITY: hardened
 # runtime and a secure timestamp on every binary, the JIT entitlements on the GPU and renderer
 # helpers, camera and microphone on the plain helper and the app (scripts/check-entitlements.sh).

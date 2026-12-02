@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The sidebar's own parts: navigation at its top, with the address pill below while it holds the
 //! toolbar (`Browser::sidebar_chrome`), chats and Tidy in the list, downloads, the space switcher and the
 //! profile at its bottom edge.
@@ -78,7 +81,7 @@ fn address(ui: Ui) -> View {
         .pl(px(4.))
         .pr(px(4.))
         .rounded(px(PILL / 2.))
-        .bg(Secure::chip())
+        .bg(Theme::address_fill)
         .border_1()
         .border_color(move || if ui.editing.get() { Theme::accent_text() } else { Secure::hairline() })
         .font_family(SYSTEM_FONT)

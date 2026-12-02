@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! `tarn.extpage`: an install's own page (its hidden background page or its popup) served from
 //! `tarn-extension://`, with the extension bridge in that page's main frame only.
 

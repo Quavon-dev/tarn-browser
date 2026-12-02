@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Packs a notarised Tarn.app into a drag-to-install disk image (dmg-layout.sh), then signs,
 # notarises and staples the image. Same credentials as notarize.sh:
 #

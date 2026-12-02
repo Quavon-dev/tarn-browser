@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Downloads the Ninja release pinned here, checks its SHA-256 and unpacks it into DIR.
 set -euo pipefail
 readonly VERSION=1.13.2
