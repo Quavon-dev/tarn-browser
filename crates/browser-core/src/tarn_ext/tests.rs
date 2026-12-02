@@ -1606,3 +1606,37 @@ fn the_action_can_be_turned_off_and_asked_for_its_popup_and_text_colour() {
     assert!(call(&mut w, "action.setBadgeTextColor", json!([{"color": [1, 2, 3, 255]}])).0);
     assert_eq!(call(&mut w, "action.getBadgeTextColor", json!([{}])).1, json!([1, 2, 3, 255]));
 }
+
+#[test]
+fn api_switches_start_on_and_keep_only_known_apis() {
+    assert!(APIS.iter().all(|(api, on)| api_on("", api) == *on));
+    let off = set_api("", "storage", false);
+    assert!(!api_on(&off, "storage") && api_on(&off, "alarms"));
+    let back = set_api(&off, "storage", true);
+    assert_eq!(back, "storage=on");
+    let dnr = set_api("junk=off\nalarms=off", "declarativeNetRequestWithHostAccess", false);
+    assert_eq!(dnr, "alarms=off\ndeclarativeNetRequest=off");
+    assert!(!api_on(&dnr, "declarativeNetRequestWithHostAccess") && !api_on(&dnr, "declarativeNetRequest"));
+    assert!(api_on("", "tabs"), "an API without a switch stays as its manifest says");
+}
+
+#[test]
+fn a_switched_off_api_runs_as_if_the_manifest_lacked_it() {
+    let (_dir, mut package) = package(json!({"permissions": ["storage", "alarms", "declarativeNetRequest"]}));
+    let confirmed = InstalledExtension { permissions: "storage\nalarms\ndeclarativeNetRequestWithHostAccess\ntabs\n*://*/*".into(), ..row("file", false) };
+    assert_eq!(switches(&confirmed), [("storage", true), ("alarms", true), ("declarativeNetRequest", true)]);
+    let off = InstalledExtension { api_switches: set_api("", "alarms", false), ..confirmed };
+    assert_eq!(switches(&off), [("storage", true), ("alarms", false), ("declarativeNetRequest", true)]);
+    assert!(package.rules.content_rules(&Scope::Hosts(vec!["shop.test".into()])).is_some());
+    let switches = set_api(&set_api("", "storage", false), "declarativeNetRequest", false);
+    package.switch_off(&switches);
+    assert!(!package.manifest.storage && package.manifest.alarms && package.manifest.rule_files.is_empty());
+    assert!(package.rules.content_rules(&Scope::Hosts(vec!["shop.test".into()])).is_none(), "no rule list is attached");
+    assert!(package.scripts.bootstrap.contains(r#""storage":false"#));
+    let mut w = world(json!({}));
+    let set = json!({"id": 1, "call": "storage.local.set", "args": [{"a": 1}]});
+    assert!(posts(&w.send(CONTENT, set.clone(), Instant::now()))[0].1["error"].is_null(), "on, the call is answered");
+    w.package.switch_off(&switches);
+    w.router.add(&w.package);
+    assert!(posts(&w.send(CONTENT, set, Instant::now()))[0].1["error"].is_string(), "the call fails like a missing permission");
+}

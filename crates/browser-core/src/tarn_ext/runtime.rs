@@ -258,7 +258,7 @@ impl<P, I: Clone> Runtime<P, I> {
     pub fn insert(
         &mut self,
         row: InstalledExtension,
-        package: Package,
+        mut package: Package,
         stored: Vec<(String, bool)>,
         icon: Option<I>,
         reason: Reason,
@@ -270,6 +270,7 @@ impl<P, I: Clone> Runtime<P, I> {
         if let Some(l) = self.profile(profile).loaded.get_mut(&id)
             && l.row.path == row.path
             && l.row.sha256 == row.sha256
+            && l.row.api_switches == row.api_switches
         {
             l.row = row;
             l.stored = stored;
@@ -280,6 +281,7 @@ impl<P, I: Clone> Runtime<P, I> {
         if replacing {
             self.session.forget(profile, Some(&id));
         }
+        package.switch_off(&row.api_switches);
         let p = self.profile(profile);
         p.router.add(&package);
         package.serve(&p.resolver);
@@ -312,7 +314,9 @@ impl<P, I: Clone> Runtime<P, I> {
         let gone: Vec<String> = p
             .loaded
             .iter()
-            .filter(|(id, l)| rows.iter().find(|r| r.install_id == **id).is_none_or(|r| !r.enabled || r.path != l.row.path))
+            .filter(|(id, l)| {
+                rows.iter().find(|r| r.install_id == **id).is_none_or(|r| !r.enabled || r.path != l.row.path || r.api_switches != l.row.api_switches)
+            })
             .map(|(id, _)| id.clone())
             .collect();
         let mut effects = Vec::new();

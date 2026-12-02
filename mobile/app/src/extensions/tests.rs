@@ -74,6 +74,7 @@ fn setup_from(source: &str) -> Setup {
         asset: String::new(),
         release_tag: String::new(),
         tarn_runtime: true,
+        api_switches: String::new(),
     };
     shell.core.disk.put_extension(&row).unwrap();
     shell.load_extensions(profile);

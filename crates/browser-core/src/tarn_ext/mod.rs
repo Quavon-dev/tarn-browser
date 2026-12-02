@@ -18,7 +18,7 @@ use shield::ShieldLevel;
 use shield::dnr::{Rules, Scope};
 use store::InstalledExtension;
 
-pub use grants::{Access, Session};
+pub use grants::{APIS, Access, SWITCH_NOTE, Session, api_on, set_api, starting, switches};
 pub use manifest::{Manifest, is_tarn};
 pub use resources::{Resolver, origin_id};
 
@@ -167,6 +167,20 @@ fn parse(dir: &Path, install_id: &str, seed: &str, ui_locales: &[String]) -> Res
 }
 
 impl Package {
+    /// Runs the package as if its manifest did not ask for the APIs switched off in `switches`.
+    pub fn switch_off(&mut self, switches: &str) {
+        let m = &mut self.manifest;
+        m.storage &= api_on(switches, "storage");
+        m.unlimited_storage &= m.storage;
+        m.active_tab &= api_on(switches, "activeTab");
+        m.alarms &= api_on(switches, "alarms");
+        if !api_on(switches, "declarativeNetRequest") {
+            m.rule_files.clear();
+            self.rules = shield::dnr::Rules::default();
+        }
+        self.scripts.bootstrap = self.bootstrap(false);
+    }
+
     /// The shim with this install's configuration, for its content-script world (`page` false) or
     /// its own pages.
     pub fn bootstrap(&self, page: bool) -> String {

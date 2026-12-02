@@ -391,6 +391,9 @@ pub struct InstalledExtension {
     /// Runs on Tarn's extension runtime, decided at install and kept by its updates, so a plain
     /// package placed there where WebKit could also run it stays with its storage.
     pub tarn_runtime: bool,
+    /// The API switches the user changed in Settings › Extensions, one `name=on` or `name=off` per
+    /// line; an API not listed has its default (`browser_core::tarn_ext::api_on`).
+    pub api_switches: String,
 }
 
 #[cfg(test)]

@@ -8,6 +8,10 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- Settings › Extensions shows a switch for each permission a Tarn extension uses that does
+  something (storage, activeTab, alarms, network rules). Each starts on, as the install prompt now
+  says; turned off, the extension runs as if it had never asked for it, as Chrome runs an extension
+  without that permission. On every client.
 - A Chrome Web Store link (chromewebstore.google.com or chrome.google.com/webstore) or a Chrome
   extension id in Settings › Extensions' GitHub field, or an extension id in the command bar, opens
   the extension's store page in a tab. Tarn asks the store for nothing itself; a `.crx` file you

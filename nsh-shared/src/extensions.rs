@@ -306,6 +306,14 @@ fn installed<H: Host>(pane: Pane<H>, r: InstalledExtension) -> View {
             move || pane.report(Some(r.profile_id), host.with_store(|s| install::set_all_sites(s, &r, !every)), ""),
         ));
     }
+    for (api, api_on) in browser_core::tarn_ext::switches(&r) {
+        let r = r.clone();
+        out = out.child(switch_row(
+            format!("API: {api}"),
+            move || api_on,
+            move || pane.report(Some(r.profile_id), host.with_store(|s| install::set_api_switch(s, &r, api, !api_on)), ""),
+        ));
+    }
     let (forget, update, remove) = (r.clone(), r.clone(), r.clone());
     let mut buttons = row();
     if host.has_options(r.profile_id, &r.install_id) {
