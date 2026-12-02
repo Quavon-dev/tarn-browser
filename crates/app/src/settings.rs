@@ -1246,6 +1246,14 @@ impl SettingsWindow {
                     .child(self.pref_row(false, Pref::UnreadDots, "Mark changed tabs", browser_core::settings::UNREAD_NOTE, s.prefs.get(Pref::UnreadDots), cx))
                     .child(self.pref_row(
                         false,
+                        Pref::PullRequestGroup,
+                        "Group pull requests",
+                        "Pull and merge request tabs you open from now on gather under the pinned tabs.",
+                        s.prefs.get(Pref::PullRequestGroup),
+                        cx,
+                    ))
+                    .child(self.pref_row(
+                        false,
                         Pref::DimSleeping,
                         "Dim sleeping tabs",
                         "Greyed icons with a moon beside them.",

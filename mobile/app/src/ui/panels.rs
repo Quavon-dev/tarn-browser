@@ -382,11 +382,19 @@ fn tab_card(ui: Ui, key: TabKey, title: String, url: String) -> View {
                         })
                     })
                 }))
-                .child(icon_button(icons::CLOSE, "Close Tab", move || {
-                    ui.act(|s| {
-                        s.close_tab(key);
-                        Vec::new()
-                    })
+                .child(dynamic(move || match ui.read(|s| s.return_url(key).filter(|_| s.model.tab(key).is_some_and(|t| t.kind == store::TabKind::Pinned))) {
+                    Some(_) => icon_button(icons::MINUS, "Return to Pinned URL", move || {
+                        ui.act(|s| {
+                            s.return_to_pinned(key);
+                            Vec::new()
+                        })
+                    }),
+                    None => icon_button(icons::CLOSE, "Close Tab", move || {
+                        ui.act(|s| {
+                            s.close_or_unload(key);
+                            Vec::new()
+                        })
+                    }),
                 })),
         )
         .child(
@@ -793,9 +801,10 @@ pub(super) fn layout_rows(ui: Ui) -> Vec<AnyElement> {
 
 /// Settings › Appearance › Design, below Corners: the Mac layout's sidebar; the address stays in the toolbar on touch.
 pub(super) fn sidebar_rows(ui: Ui) -> Vec<AnyElement> {
-    use browser_core::prefs::{DIM_SLEEPING, SIDEBAR_CARDS, SIDEBAR_CHATS, TileShape, UNREAD_DOTS};
+    use browser_core::prefs::{DIM_SLEEPING, PULL_REQUEST_GROUP, SIDEBAR_CARDS, SIDEBAR_CHATS, TileShape, UNREAD_DOTS};
     use browser_core::settings::{GROUPS_NOTE, UNREAD_NOTE};
     vec![
+        switch_line(ui, PULL_REQUEST_GROUP, "Group pull requests", "Pull and merge request tabs you open from now on gather under the pinned tabs."),
         mac_only(ui, move || choice_row("Pinned sites", TileShape::NOTE, tile_shape_choice(ui))),
         mac_only(ui, move || {
             choice_row(

@@ -176,6 +176,9 @@ impl<D: Platform> Shell<D> {
         }
         if committed {
             self.record_visit(key, &url, &title, now);
+            if self.model.note_page(&self.core, key, &url) {
+                self.model.reload_space(&self.core);
+            }
         }
         if let Some(page) = self.pages.get_mut(&key) {
             // Android commits its own error page at the URL that failed, whoever started the load.

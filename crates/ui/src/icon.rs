@@ -53,6 +53,7 @@ icons! {
     ChevronDown => "chevron-down",
     Plus => "plus",
     Close => "close",
+    Minus => "minus",
     Search => "search",
     Gear => "gear",
     Hand => "hand",

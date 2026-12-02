@@ -620,7 +620,7 @@ Return to Pinned URL and Set Pinned URL to Current Page, Duplicate Tab, Close Al
 Sleep Tab, Other and All Inactive Tabs, reopening a chosen recently closed tab, Delete Folder,
 the sidebar menu, and closing a pinned tab unloads it.
 Shared API: `browser_core::site::saves_mute`, `Store::{muted_sites, set_site_muted}`,
-`browser_core::tabs::{custom_title, Model::pinned_drift, Model::bookmark_all,
+`browser_core::tabs::{custom_title, Model::return_url, Model::bookmark_all,
 Model::folder_contents}`, `ClosedTabs::{recent, take}`; web view `set_muted` (NSH: `muted` prop).
 macOS reference: `crates/app/src/browser/context.rs` (`tab_menu`, `sidebar_menu`, `folder_menu`),
 `crates/app/src/tabs.rs`; Linux: `linux/src/browser/tab_actions.rs`, `linux/src/ui/panels.rs`.
@@ -628,7 +628,8 @@ macOS reference: `crates/app/src/browser/context.rs` (`tab_menu`, `sidebar_menu`
 - [x] Windows — same code in `crates/app`
 - [x] Linux — `linux/src/browser/tab_actions.rs`, the Tab, Sidebar, Folder and History panels
 - [ ] iOS — the `muted` prop in `mobile/ios` (`WKWebView` media muting) and the tab actions in the
-  tab sheet of `mobile/app/src/ui/panels.rs`
+  tab sheet of `mobile/app/src/ui/panels.rs`; the Mac layout's tab menu already has Return to
+  Pinned URL and Set Pinned URL to Current Page
 - [ ] Android — the `muted` prop in `TarnWebView` and the same tab actions in `mobile/app`
 
 ### Tab, accent and motion settings (2026-11-17)

@@ -16,6 +16,7 @@ pub const CHEVRON_LEFT: &str = include_str!("../../crates/ui/icons/chevron-left.
 pub const CHEVRON_RIGHT: &str = include_str!("../../crates/ui/icons/chevron-right.svg");
 pub const CIRCLE_ARROW_DOWN: &str = include_str!("../../crates/ui/icons/circle-arrow-down.svg");
 pub const CLOSE: &str = include_str!("../../crates/ui/icons/close.svg");
+pub const MINUS: &str = include_str!("../../crates/ui/icons/minus.svg");
 pub const CODE: &str = include_str!("../../crates/ui/icons/code.svg");
 pub const COFFEE: &str = include_str!("../../crates/ui/icons/coffee.svg");
 pub const DUMBBELL: &str = include_str!("../../crates/ui/icons/dumbbell.svg");
@@ -120,6 +121,7 @@ pub const NAMED: &[(&str, &str)] = &[
     ("chevron-right", CHEVRON_RIGHT),
     ("circle-arrow-down", CIRCLE_ARROW_DOWN),
     ("close", CLOSE),
+    ("minus", MINUS),
     ("code", CODE),
     ("coffee", COFFEE),
     ("dumbbell", DUMBBELL),

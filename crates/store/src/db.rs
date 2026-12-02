@@ -246,6 +246,8 @@ const MIGRATIONS: &[&str] = &[
      );",
     "ALTER TABLE spaces ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;",
     "ALTER TABLE extensions ADD COLUMN tarn_runtime INTEGER NOT NULL DEFAULT 0;",
+    "ALTER TABLE tabs ADD COLUMN page_seen INTEGER NOT NULL DEFAULT 0;
+     UPDATE tabs SET page_seen = 1;",
 ];
 /// Tables that belong to no profile: never exported, reset or synced with one.
 #[cfg(test)]
@@ -828,6 +830,10 @@ impl Store {
     pub fn set_tab_title(&self, id: Id, title: &str) -> Result<()> {
         self.conn.execute("UPDATE tabs SET title = ?2 WHERE id = ?1", params![id, title])?;
         Ok(())
+    }
+
+    pub fn mark_tab_page_seen(&self, id: Id) -> Result<bool> {
+        Ok(self.conn.execute("UPDATE tabs SET page_seen = 1 WHERE id = ?1 AND page_seen = 0", [id])? == 1)
     }
 
     /// Only pinned tabs and tiles keep a pinned URL.
@@ -2532,6 +2538,24 @@ mod tests {
         store.migrate().unwrap();
         assert_eq!(store.tab(1).unwrap().web_engine, None);
         assert!(store.conn.execute("UPDATE tabs SET web_engine = 'gecko' WHERE id = 1", []).is_err());
+    }
+
+    #[test]
+    fn tabs_from_before_page_seen_count_as_seen() {
+        let mut store = store_before("ADD COLUMN page_seen");
+        store
+            .conn
+            .execute_batch(
+                "INSERT INTO profiles (id, name, data_store_uuid) VALUES (1, 'P', 'uuid');
+             INSERT INTO spaces (id, profile_id, name, icon, position) VALUES (1, 1, 'S', '', 0);
+             INSERT INTO tabs (id, space_id, kind, url, title, position) VALUES (1, 1, 'ephemeral', 'https://a.test/', 'A', 0);",
+            )
+            .unwrap();
+        store.migrate().unwrap();
+        assert!(!store.mark_tab_page_seen(1).unwrap());
+        let new = store.create_tab(1, TabKind::Ephemeral, None, "https://b.test/", "").unwrap();
+        assert!(store.mark_tab_page_seen(new.id).unwrap());
+        assert!(!store.mark_tab_page_seen(new.id).unwrap());
     }
 
     #[test]

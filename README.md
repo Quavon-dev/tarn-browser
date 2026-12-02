@@ -425,9 +425,11 @@ WebKit tabs and Windows).
 **Tabs, pinned tabs and spaces**
 
 - Drag tabs between the tile grid, the pinned section, folders and the tab list.
-- A pinned tab or tile remembers the page it was pinned on; once it shows another page its row gets
-  a ↩ button (Return to &lt;host&gt; in the tab's menu and the Tabs menu, next to Set Pinned URL to
-  Current Page).
+- A pinned tab or tile remembers the page it was pinned on. A pinned tab's row shows × while it is
+  there and − once it shows another page; − takes it back (Return to &lt;host&gt; in the tab's menu
+  and the Tabs menu, next to Set Pinned URL to Current Page).
+- Settings › Appearance › Group pull requests (off by default) gathers tabs opened on a pull or
+  merge request in a Pull Requests group under the pinned tabs, above Tidy.
 - Rename… (or a double-click on the row) gives a tab its own title until Reset Title.
 - Resting the pointer on a tab row shows its full title, address and state.
 - Right-click a space (its name or icon) and choose Edit Space… to change its name, colour and icon.

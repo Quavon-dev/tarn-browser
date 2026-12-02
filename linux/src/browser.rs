@@ -616,7 +616,10 @@ impl Browser {
         self.model.reload_space(&self.core);
         // A tab still open and still the next one stays active, with its Reader.
         self.model.active = self.model.active.filter(|a| next == Some(*a) && self.model.tab(*a).is_some());
-        match next.filter(|k| self.model.tab(*k).is_some() && !self.elsewhere.contains(k)).or_else(|| self.model.pick(|k| self.elsewhere.contains(&k))) {
+        match next
+            .filter(|k| self.model.tab(*k).is_some() && !self.elsewhere.contains(k))
+            .or_else(|| self.model.pick(|k| keys.contains(&k) || self.elsewhere.contains(&k)))
+        {
             Some(next) => self.activate(next),
             None => {
                 self.new_tab(START_URL);
@@ -1241,8 +1244,12 @@ impl Browser {
         if !finished {
             self.ext_navigated(key);
         }
+        self.core.store(key.private).update_tab_page(key.id, &url, &page_title).ok();
+        if !finished && self.model.note_page(&self.core, key, &url) {
+            self.model.reload_space(&self.core);
+            self.regrouped_space = self.core.store(key.private).tab(key.id).ok().map(|t| (key.private, t.space_id));
+        }
         let store = self.core.store(key.private);
-        store.update_tab_page(key.id, &url, &page_title).ok();
         let parsed = Url::parse(&url).ok().filter(|u| matches!(u.scheme(), "http" | "https"));
         let mut visit = None;
         if let (Some(profile), Some(parsed)) = (profile, parsed.as_ref()) {

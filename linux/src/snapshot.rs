@@ -56,6 +56,7 @@ pub struct Row {
     pub color: u32,
     /// Retitled itself since it was last shown, while the sidebar marks that.
     pub unread: bool,
+    pub drift: Option<String>,
     /// A closed card's first sites and how many tabs it holds.
     pub summary: Option<(Vec<String>, usize)>,
 }
@@ -298,6 +299,7 @@ fn tab_row(b: &Browser, heavy: &HashSet<TabKey>, tab: &Tab, depth: usize, muted:
         panes: Vec::new(),
         color: 0,
         unread: b.pref(browser_core::prefs::UNREAD_DOTS) && b.model.unread(key),
+        drift: b.return_url(key).and_then(|u| u.host_str().map(str::to_owned)),
         summary: None,
     }
 }
@@ -335,6 +337,7 @@ fn folder_rows(b: &Browser, heavy: &HashSet<TabKey>, parent: Option<Id>, depth: 
             panes,
             color: 0,
             unread: false,
+            drift: None,
             summary,
         });
         rows.append(&mut inner);
@@ -361,7 +364,7 @@ fn group_rows(b: &Browser, heavy: &HashSet<TabKey>, rows: &mut Vec<Row>) {
             host: String::new(),
             depth: 0,
             active: false,
-            pinned: false,
+            pinned: b.model.top_group() == Some(group.id),
             open: !group.collapsed,
             burner: false,
             heavy: false,
@@ -374,6 +377,7 @@ fn group_rows(b: &Browser, heavy: &HashSet<TabKey>, rows: &mut Vec<Row>) {
             color: browser_core::tabs::group_color(group, &tarn_nsh_shared::theme::PROFILE_COLORS),
             icon: group.icon.clone(),
             unread: false,
+            drift: None,
             summary: (cards && group.collapsed).then(|| hosts(browser_core::sidebar::group_summary(&b.model, group.id))),
         });
     }
@@ -390,6 +394,7 @@ fn rows_with(b: &Browser, heavy: &HashSet<TabKey>) -> Vec<Row> {
     folder_rows(b, heavy, None, 0, &mut rows);
     let mut groups = Vec::new();
     group_rows(b, heavy, &mut groups);
+    rows.extend(groups.extract_if(.., |r| r.pinned));
     if b.tabs_on_top() {
         rows.append(&mut groups);
     }

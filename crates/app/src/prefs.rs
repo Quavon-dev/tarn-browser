@@ -16,6 +16,7 @@ pub enum Pref {
     SidebarCards,
     DimSleeping,
     UnreadDots,
+    PullRequestGroup,
     HoverCards,
     PagePreviews,
     AutoHideSidebar,
@@ -53,7 +54,7 @@ pub enum Pref {
 }
 
 impl Pref {
-    pub const ALL: [Pref; 42] = [
+    pub const ALL: [Pref; 43] = [
         Pref::CompactToolbar,
         Pref::SidebarToolbar,
         Pref::SidebarChats,
@@ -62,6 +63,7 @@ impl Pref {
         Pref::SidebarCards,
         Pref::DimSleeping,
         Pref::UnreadDots,
+        Pref::PullRequestGroup,
         Pref::HoverCards,
         Pref::PagePreviews,
         Pref::AutoHideSidebar,
@@ -108,6 +110,7 @@ impl Pref {
             Pref::SidebarCards => browser_core::prefs::SIDEBAR_CARDS.key,
             Pref::DimSleeping => browser_core::prefs::DIM_SLEEPING.key,
             Pref::UnreadDots => browser_core::prefs::UNREAD_DOTS.key,
+            Pref::PullRequestGroup => browser_core::prefs::PULL_REQUEST_GROUP.key,
             Pref::HoverCards => browser_core::prefs::HOVER_CARDS.key,
             Pref::PagePreviews => browser_core::prefs::PAGE_PREVIEWS.key,
             Pref::AutoHideSidebar => "auto_hide_sidebar",
@@ -344,6 +347,10 @@ impl Browser {
             }
             if let (Pref::NightlyUpdates, Some(updater)) = (pref, &self.core.updater) {
                 updater.set_nightly(on);
+            }
+            if pref == Pref::PullRequestGroup {
+                self.reload_space();
+                crate::shared::others(cx, |b, _, _| b.reload_space());
             }
             if pref == Pref::AutoHideSidebar {
                 self.set_sidebar_open(!on, cx);
@@ -592,6 +599,7 @@ mod tests {
             (Pref::SidebarCards, prefs::SIDEBAR_CARDS),
             (Pref::DimSleeping, prefs::DIM_SLEEPING),
             (Pref::UnreadDots, prefs::UNREAD_DOTS),
+            (Pref::PullRequestGroup, prefs::PULL_REQUEST_GROUP),
             (Pref::PagePreviews, prefs::PAGE_PREVIEWS),
             (Pref::ChromiumNetworkTime, prefs::CHROMIUM_NETWORK_TIME),
             (Pref::ChromiumAiModeCheck, prefs::CHROMIUM_AI_MODE_CHECK),
