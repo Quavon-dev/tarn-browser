@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Limits and wording both engines apply to what a page does, over `view_policy`.
 
 use std::cell::RefCell;

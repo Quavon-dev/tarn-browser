@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Every refusal of dmg.sh before it builds an image, and the styled image dmg-layout.sh builds from a
 # stub app (drives Finder); no network, keychain or signing identity.
 set -euo pipefail

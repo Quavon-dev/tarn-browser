@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use browser_core::shortcuts::{self, Action, Keyboard};
 use browser_core::switcher::{COMMIT_DELAY, SHOW_DELAY, Switcher};
 use browser_core::tabs::TabKey;

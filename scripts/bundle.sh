@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # TARN_PROFILE=debug bundles a debug build (tests: it reads TARN_TEST_FILTER_KEY).
 # The bundle embeds the CEF framework and helpers and runs without the App Sandbox.
 # TARN_EXTRA_FEATURES adds cargo features, e.g. app/translation (needs the macOS 26 SDK).

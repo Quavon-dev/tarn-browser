@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Chromium keeps one persistent profile, owned by one Tarn profile:
 //! `OWNER` in Chromium's root folder names that profile's own data-store UUID.
 

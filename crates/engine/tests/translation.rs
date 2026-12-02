@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Translates with the Translation framework, which answers on the main queue, so the test has its
 //! own `main`. Needs macOS 26 with the German and English language packs installed, so it runs
 //! only with `TARN_TEST_TRANSLATION=1 cargo test -p engine --features translation --test translation`.

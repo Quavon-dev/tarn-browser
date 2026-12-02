@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Measures what Tarn costs at rest on this Mac: builds the release binary (or uses TARN_BIN), then
 # per scenario launches it RUNS times against a throwaway data folder, waits SETTLE seconds and
 # prints the median of the memory footprint of Tarn plus every web process it started (WebKit

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use browser_core::suggest::step_selection;
 use nsh_base::{button, input};
 use nsh_core::keymap::When;

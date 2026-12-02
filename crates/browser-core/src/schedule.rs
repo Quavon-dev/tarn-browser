@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use crate::tabs::SpaceRef;
 
 /// A space switch by hand keeps the window off the schedules this long, in ms.

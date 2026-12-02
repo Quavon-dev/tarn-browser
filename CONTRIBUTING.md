@@ -131,6 +131,18 @@ identity. The `dco` check refuses a pull request while any of its commits (other
 a sign-off with its author's email; `git rebase --signoff main` signs off a whole branch. Commits
 made in GitHub's web editor are signed off by GitHub, which the repository requires.
 
+### Licence headers
+
+Every source file of Tarn's own starts with two lines in that language's comment syntax:
+
+```
+SPDX-FileCopyrightText: The Tarn contributors
+SPDX-License-Identifier: GPL-3.0-or-later
+```
+
+A script keeps its shebang line first. Code taken from another project keeps its own notice. CI
+(`scripts/check-spdx.sh`) fails while a source file outside `vendor/` lacks the header.
+
 ## AI-assisted contributions
 
 AI agents and AI-assisted tools are allowed. They follow the "Rules for AI agents" in

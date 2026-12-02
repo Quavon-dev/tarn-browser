@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! What an AI agent does on a page (S31), as async function bodies for the engine's isolated
 //! world, the same on every engine. Element numbers live only in that world and only for the
 //! latest snapshot; an element keeps its number in later snapshots of its document. Values of

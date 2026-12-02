@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 const MAX_ORIGIN_CHARS: usize = 80;
 
 /// Origins keep their end, where the registrable domain is, when shortened (S5).

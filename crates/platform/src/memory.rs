@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! How short of memory the kernel says the system is, and what one process costs.
 
 #[cfg(target_os = "macos")]

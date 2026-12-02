@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Static `declarative_net_request` rules of Tarn extensions, compiled into one content rule list
 //! per extension. Block and upgrade rules take effect only on top-level sites the extension holds
 //! a grant for (`Scope`); allow rules only lift the same extension's rules, since every list is

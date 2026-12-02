@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use rustls::NamedGroup;
 use rustls::crypto::ring::default_provider;
 

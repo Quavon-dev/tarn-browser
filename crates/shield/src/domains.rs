@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Domain sets checked on every navigation: sorted, de-duplicated 12-byte prefixes of SHA-256 over
 //! each domain. A list author who wants a harmless-looking entry to collide with one of a million
 //! popular hosts needs about 2^76 hashes, so a set cannot hide whom it blocks.

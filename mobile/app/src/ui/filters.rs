@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Filter-list bundles from GitHub Releases (S20) on iOS and Android, through `shield::update` as
 //! on Linux.
 

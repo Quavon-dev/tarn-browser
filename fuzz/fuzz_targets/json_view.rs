@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #![no_main]
 
 use devkit::json_view::{MAX_CHILDREN, MAX_NODES, MAX_TEXT, Node, parse, parse_with_pretty};

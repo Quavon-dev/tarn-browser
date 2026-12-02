@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Usage: scripts/windows-feed.sh <installer.exe> <version> <download URL> [--critical]
 # Writes windows-update.json and windows-update.json.sig next to the installer: the installer's and
 # the feed's Ed25519 signatures with the update key in TARN_ED_KEY_FILE (Sparkle's private key

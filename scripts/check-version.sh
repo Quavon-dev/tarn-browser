@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Fails unless every client's version file carries the version of TAG (v1.2.3 -> 1.2.3).
 set -euo pipefail
 cd "$(dirname "$0")/.."

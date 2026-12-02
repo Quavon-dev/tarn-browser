@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # The feed format and windows-feed.sh's refusals of bad arguments; no network or keys.
 set -euo pipefail
 script="$(cd "$(dirname "$0")" && pwd)/windows-feed.sh"

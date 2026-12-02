@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 import http.server, sys, time, os
 class H(http.server.SimpleHTTPRequestHandler):
     def parse_request(self):

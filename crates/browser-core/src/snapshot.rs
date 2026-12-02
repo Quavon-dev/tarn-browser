@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Named snapshots of a space's open tabs and groups, saved per profile and restored on request.
 //! A snapshot holds addresses, titles and grouping only: no page state, no cookies.
 

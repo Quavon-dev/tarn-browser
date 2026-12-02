@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: The Tarn contributors */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+
 @tarn-theme { name: "Tarn"; author: "Tarn"; version: "1"; scheme: dark; }
 
 :root {
