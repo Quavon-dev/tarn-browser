@@ -1020,8 +1020,8 @@ from the menu. A pan reports only its start and end, so no insertion line follow
 dragging, as it does on macOS.
 
 Stable full releases dispatch protected iOS and Android store jobs (`docs/release.md`, "Store submission").
-They verify release checksums and tag/commit attestations before signing, then upload to TestFlight and
-the Play internal track (draft until Play setup is complete). The nightly goes the same way to
-TestFlight external testing and Play open testing. macOS-only releases do not enter store jobs; no
-store credentials reach builds. Public store submission and the iOS
-default-browser entitlement approval remain maintainer steps.
+They verify release checksums and tag/commit attestations before signing, then submit the release to
+App Review and the Play production track, each released once Apple or Google approves it. The
+nightly goes the same way to TestFlight external testing and Play open testing. macOS-only releases
+do not enter store jobs; no store credentials reach builds. Resubmitting a version Apple rejected and
+the iOS default-browser entitlement approval remain maintainer steps.

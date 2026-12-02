@@ -166,6 +166,8 @@ All notable changes to Tarn are documented in this file. The format is based on
   Linux, iOS and Android.
 - Nightly builds for iPhone, iPad and Android go to TestFlight external testing (the `Nightly`
   group) and to Google Play's open testing track after each night's build.
+- Each stable release goes to the App Store and Google Play by itself: it is submitted for Apple's
+  and Google's review and reaches everyone once they approve it.
 
 ### Changed
 

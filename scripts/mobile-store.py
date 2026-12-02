@@ -26,6 +26,8 @@ ASC_APP = '6835617312'
 NIGHTLY = 'nightly'
 RUN_TITLE = 'Mobile stores'
 NUMBER = r'(0|[1-9][0-9]*)'
+SUBMITTED = ('WAITING_FOR_REVIEW', 'IN_REVIEW', 'WAITING_FOR_EXPORT_COMPLIANCE', 'PENDING_APPLE_RELEASE', 'PENDING_DEVELOPER_RELEASE',
+             'PROCESSING_FOR_DISTRIBUTION', 'READY_FOR_DISTRIBUTION', 'READY_FOR_SALE', 'ACCEPTED')
 
 
 def validate_tag(tag: str) -> None:
@@ -269,9 +271,7 @@ def publish_android(bundle: Path, tag: str, version: str) -> None:
         track, name, status = 'beta', version, 'completed'
         check_nightly(os.environ['GH_REPO'], version)
     else:
-        track, name, status = 'internal', tag, os.environ.get('PLAY_RELEASE_STATUS', 'draft')
-        if status not in ('draft', 'completed'):
-            raise ValueError('Play internal release status must be draft or completed')
+        track, name, status = 'production', tag, 'completed'
         check_release(os.environ['GH_REPO'], tag, version)
     base = f'androidpublisher/v3/applications/{PACKAGE}/edits'
     edit = play_request('POST', base, token, {})['id']
@@ -373,8 +373,8 @@ def wait_for(read, ready, failed: str, timeout: float, interval: float = 30):
         time.sleep(interval)
 
 
-def nightly_ios_builds(version: str, key: Path) -> list:
-    short, code = store_build(NIGHTLY, version)
+def ios_builds(tag: str, version: str, key: Path) -> list:
+    short, code = store_build(tag, version)
     query = urllib.parse.urlencode({'filter[app]': ASC_APP, 'filter[version]': str(code),
                                     'filter[preReleaseVersion.version]': short, 'limit': '2'})
     builds = asc_request('GET', f'v1/builds?{query}', key)['data']
@@ -398,19 +398,28 @@ def set_whats_new(build: str, short: str, code: int, key: Path) -> None:
             'relationships': {'build': {'data': {'type': 'builds', 'id': build}}}}})
 
 
-def distribute_nightly_ios(version: str, group: str, key: Path) -> None:
-    short, code = store_build(NIGHTLY, version)
+def asc_id(item: dict, kind: str) -> str:
+    if not re.fullmatch(r'[A-Za-z0-9-]+', item['id']):
+        raise ValueError(f'unexpected App Store Connect {kind} identifier')
+    return item['id']
+
+
+def processed_build(tag: str, version: str, key: Path) -> str:
+    _, code = store_build(tag, version)
 
     def processed(builds: list) -> bool:
         state = builds[0]['attributes']['processingState'] if builds else 'PROCESSING'
         if state not in ('PROCESSING', 'VALID'):
             raise ValueError(f'App Store Connect did not accept build {code}: {state}')
         return state == 'VALID'
-    builds = wait_for(lambda: nightly_ios_builds(version, key), processed,
+    builds = wait_for(lambda: ios_builds(tag, version, key), processed,
                       f'build {code} was not processed in time', timeout=40 * 60)
-    build = builds[0]['id']
-    if not re.fullmatch(r'[A-Za-z0-9-]+', build):
-        raise ValueError('unexpected App Store Connect build identifier')
+    return asc_id(builds[0], 'build')
+
+
+def distribute_nightly_ios(version: str, group: str, key: Path) -> None:
+    short, code = store_build(NIGHTLY, version)
+    build = processed_build(NIGHTLY, version, key)
     groups = asc_request('GET', 'v1/betaGroups?' + urllib.parse.urlencode({'filter[app]': ASC_APP, 'filter[name]': group}), key)['data']
     groups = [item for item in groups if item['attributes']['name'] == group]
     if len(groups) != 1 or groups[0]['attributes']['isInternalGroup'] is not False or not re.fullmatch(r'[A-Za-z0-9-]+', groups[0]['id']):
@@ -426,6 +435,88 @@ def distribute_nightly_ios(version: str, group: str, key: Path) -> None:
         raise ValueError(f'build {code} cannot go to external testing: {state}')
     asc_request('POST', f'v1/betaGroups/{groups[0]["id"]}/relationships/builds', key, {'data': [{'type': 'builds', 'id': build}]})
     print(f'Build {short} ({code}) is in TestFlight group {group}: {state}')
+
+
+def version_state(version: dict) -> str:
+    return version['attributes'].get('appVersionState') or version['attributes'].get('appStoreState', '')
+
+
+def attached_build(version: str, key: Path) -> str:
+    data = asc_request('GET', f'v1/appStoreVersions/{version}/build', key).get('data')
+    return data['id'] if data else ''
+
+
+def open_submission(version: str, key: Path) -> tuple[str, bool]:
+    submissions = asc_request('GET', 'v1/reviewSubmissions?' + urllib.parse.urlencode(
+        {'filter[app]': ASC_APP, 'filter[platform]': 'IOS', 'filter[state]': 'READY_FOR_REVIEW'}), key)['data']
+    if len(submissions) > 1:
+        raise ValueError('App Store Connect has more than one open review submission; submit or remove the others')
+    if not submissions:
+        return '', False
+    submission = asc_id(submissions[0], 'review submission')
+    items = asc_request('GET', f'v1/reviewSubmissions/{submission}/items?include=appStoreVersion', key)['data']
+    linked = [((item.get('relationships') or {}).get('appStoreVersion') or {}).get('data') or {} for item in items]
+    if any(data.get('id') != version for data in linked):
+        raise ValueError('the open review submission holds other items; submit or remove them in App Store Connect')
+    return submission, bool(items)
+
+
+def submit_review(submission: str, key: Path) -> None:
+    asc_request('PATCH', f'v1/reviewSubmissions/{submission}', key, {'data': {
+        'type': 'reviewSubmissions', 'id': submission, 'attributes': {'submitted': True}}})
+
+
+def prepare_version(version: str, build: str, short: str, tag: str, key: Path) -> None:
+    asc_request('PATCH', f'v1/appStoreVersions/{version}', key, {'data': {
+        'type': 'appStoreVersions', 'id': version, 'attributes': {'releaseType': 'AFTER_APPROVAL'}}})
+    asc_request('PATCH', f'v1/appStoreVersions/{version}/relationships/build', key, {'data': {'type': 'builds', 'id': build}})
+    released = asc_request('GET', f'v1/apps/{ASC_APP}/appStoreVersions?' + urllib.parse.urlencode(
+        {'filter[appVersionState]': 'READY_FOR_DISTRIBUTION', 'filter[platform]': 'IOS', 'limit': '1'}), key)['data']
+    if released:
+        text = f'Tarn {short}. The full list of changes: https://github.com/Quavon-dev/tarn-browser/releases/tag/{tag}'
+        for localization in asc_request('GET', f'v1/appStoreVersions/{version}/appStoreVersionLocalizations', key)['data']:
+            item = asc_id(localization, 'localization')
+            asc_request('PATCH', f'v1/appStoreVersionLocalizations/{item}', key, {'data': {
+                'type': 'appStoreVersionLocalizations', 'id': item, 'attributes': {'whatsNew': text}}})
+
+
+def submit_release_ios(tag: str, key: Path) -> None:
+    short, code = store_build(tag, tag[1:])
+    build = processed_build(tag, short, key)
+    if highest_release(os.environ['GH_REPO']) != tag:
+        raise ValueError(f'{tag} is no longer the highest published release')
+    versions = asc_request('GET', f'v1/apps/{ASC_APP}/appStoreVersions?' + urllib.parse.urlencode(
+        {'filter[versionString]': short, 'filter[platform]': 'IOS', 'limit': '2'}), key)['data']
+    if len(versions) > 1 or versions and versions[0]['attributes'].get('versionString') != short:
+        raise ValueError(f'App Store Connect lists an unexpected iOS version for {short}')
+    state, version = (version_state(versions[0]), asc_id(versions[0], 'version')) if versions else ('', '')
+    if versions:
+        if state not in ('PREPARE_FOR_SUBMISSION', 'READY_FOR_REVIEW', *SUBMITTED):
+            raise ValueError(f'App Store version {short} is {state}; resubmit it in App Store Connect')
+        if state != 'PREPARE_FOR_SUBMISSION' and versions[0]['attributes'].get('releaseType') != 'AFTER_APPROVAL':
+            raise ValueError(f'App Store version {short} is {state} without release after approval; check its release option in App Store Connect')
+        if state != 'PREPARE_FOR_SUBMISSION' and attached_build(version, key) != build:
+            raise ValueError(f'App Store version {short} holds another build than {code}')
+        if state in SUBMITTED:
+            print(f'App Store version {short} ({code}) is already submitted: {state}')
+            return
+    submission, included = open_submission(version, key)
+    if not versions:
+        version = asc_id(asc_request('POST', 'v1/appStoreVersions', key, {'data': {
+            'type': 'appStoreVersions', 'attributes': {'platform': 'IOS', 'versionString': short},
+            'relationships': {'app': {'data': {'type': 'apps', 'id': ASC_APP}}}}})['data'], 'version')
+    if state != 'READY_FOR_REVIEW':
+        prepare_version(version, build, short, tag, key)
+    if not submission:
+        submission = asc_id(asc_request('POST', 'v1/reviewSubmissions', key, {'data': {
+            'type': 'reviewSubmissions', 'attributes': {'platform': 'IOS'},
+            'relationships': {'app': {'data': {'type': 'apps', 'id': ASC_APP}}}}})['data'], 'review submission')
+    if not included:
+        asc_request('POST', 'v1/reviewSubmissionItems', key, {'data': {'type': 'reviewSubmissionItems', 'relationships': {
+            'reviewSubmission': {'data': {'type': 'reviewSubmissions', 'id': submission}},
+            'appStoreVersion': {'data': {'type': 'appStoreVersions', 'id': version}}}}})
+    submit_review(submission, key)
+    print(f'Submitted {short} ({code}) for App Review; it is released once Apple approves it')
 
 
 def main() -> None:
@@ -450,6 +541,9 @@ def main() -> None:
     testflight.add_argument('version')
     testflight.add_argument('group')
     testflight.add_argument('key', type=Path)
+    review = sub.add_parser('submit-release-ios')
+    review.add_argument('tag')
+    review.add_argument('key', type=Path)
     android = sub.add_parser('publish-android')
     android.add_argument('bundle', type=Path)
     android.add_argument('tag')
@@ -469,6 +563,8 @@ def main() -> None:
             check_nightly(os.environ['GH_REPO'], args.version)
         elif args.command == 'distribute-nightly-ios':
             distribute_nightly_ios(args.version, args.group, args.key)
+        elif args.command == 'submit-release-ios':
+            submit_release_ios(args.tag, args.key)
         elif args.command == 'build-numbers':
             print(*store_build(args.tag, args.version))
         else:

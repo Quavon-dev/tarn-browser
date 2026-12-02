@@ -348,19 +348,22 @@ commit.
 
 ## Store submission (protected CI)
 
-`mobile-store.yml` signs published stable releases for TestFlight and Google Play internal testing,
-and the `nightly` pre-release for TestFlight external testing and Google Play open testing.
+`mobile-store.yml` signs published stable releases and submits them to App Review and the Google
+Play production track, each released once Apple or Google approves it, and the `nightly`
+pre-release for TestFlight external testing and Google Play open testing.
 It runs only by `workflow_dispatch` on `main`, never on a release tag or pull request.
 After a full release is published, `release.yml` dispatches it explicitly: GitHub suppresses release
 webhooks created with `GITHUB_TOKEN`. `release-published.yml` also dispatches for releases published
-outside that workflow, only when both mobile assets and `SHA256SUMS` exist. After a nightly build,
+outside that workflow, only when both mobile assets and `SHA256SUMS` exist; such a release goes to
+App Review and Play production the same way. A release published before those files are attached
+starts no store job, and attaching them later does not either: a maintainer then runs
+`gh workflow run mobile-store.yml --ref main -f tag=vX.Y.Z -f platform=both`. After a nightly build,
 `nightly.yml`'s `mobile-store` job, which holds only `actions: write` and `contents: read`,
 dispatches it with `tag=nightly` when the published nightly carries the version that run built and
 the run is in its first attempt; no store credential
-reaches `nightly.yml` or its builds. macOS-only releases never start store uploads. This implements
-automatic testing uploads only.
-Public App Store submission and Google Play production publishing require a separate configured
-review/listing/production workflow after the first store tests succeed.
+reaches `nightly.yml` or its builds. macOS-only releases never start store uploads. Publishing a stable release therefore puts it in
+review on both stores without a further step (`AGENTS.md`, "Store releases"); the store listing,
+screenshots and App Review information are kept up to date by hand in each console.
 
 Each platform enters its own protected environment and checks out the dispatch's exact `main`
 commit, with credentials persistence disabled. Before any signing secret is placed in a step's
@@ -397,7 +400,7 @@ a `version` input is refused, and a malformed `version` is refused before any re
 failed `ios-testflight` job long after its run gives testers that run's nightly, which may be older
 than the current one. Drafts, prereleases other than the
 nightly, moving tags and releases without both mobile files fail closed. Only the trusted script from `main` executes;
-no build tools, dependency installers or released code run in either credential job.
+no build tools, dependency installers or released code run in any credential job.
 
 The stores refuse a build number they already have, so `release.yml` writes it into the iOS
 bundle (`CFBundleVersion`) and `mobile/android/host/build.gradle.kts` (`versionCode`) as it builds,
@@ -415,7 +418,10 @@ over the nightly: Android refuses the lower number until the next release. iOS c
 expected versionCode with Play's answer after the upload, before it sets the track.
 Rerunning a successful release upload is not idempotent: the stores reject an existing build
 number. For a nightly whose iOS upload succeeded but whose TestFlight group step failed, re-run that
-failed `ios-testflight` job: it reuses the verified upload's version. After one platform fails,
+failed `ios-testflight` job: it reuses the verified upload's version. For a release whose iOS upload
+succeeded but whose App Review step failed, re-run that failed `ios-app-review` job: it finds the
+uploaded build and continues: it prepares the version again while it is still being prepared, adds
+it to the review submission unless an earlier try already did, and submits. After one platform fails,
 retry only it:
 
 ```sh
@@ -423,7 +429,7 @@ gh workflow run mobile-store.yml --ref main -f tag=vX.Y.Z -f platform=ios
 # platform can also be android or both; for the nightly, -f tag=nightly -f version=X.Y.Z.RUN
 ```
 
-### iOS: TestFlight
+### iOS: App Review and TestFlight
 
 The `ios-store` environment holds base64 `IOS_DISTRIBUTION_P12` and
 `IOS_PROVISIONING_PROFILE`, the P12's `IOS_DISTRIBUTION_PASSWORD`, and raw P8 `ASC_API_KEY`.
@@ -447,8 +453,19 @@ leaf issuer matches G3 and requires a valid code-signing identity rather than re
 success; both certificate kinds must be issued by G3. Apple [identifies G3 as the Apple Distribution intermediate](https://developer.apple.com/help/account/certificates/wwdr-intermediate-certificates/);
 its availability is explicit rather than dependent on a runner image's Xcode initialization. `codesign` signs
 only the verified bundle with the profile's entitlements; `altool` validates and uploads the IPA.
-Apple processes the upload for TestFlight; a release is not submitted for review or given to tester
-groups. For the nightly, the separate `ios-testflight` job, which never sees the signing certificate,
+For a release, the separate `ios-app-review` job, which never sees the signing certificate,
+verifies the release again on its own runner, as `ios-testflight` does for the nightly, and then waits
+up to 40 minutes for the build to be processed, checks that the tag is still the highest published
+release, then reuses the version's App Store version while
+it is still being prepared or creates it, sets it to release once Apple approves it, attaches the
+build, sets What's New in every localisation (with a link to the GitHub release) once an earlier
+version is on the App Store, adds the version to the open review submission or a new one, and
+submits it. It refuses an open submission that holds anything else, or more than one open
+submission, so it never submits what it did not verify. A version already in or through review with
+the same build is left alone; one with another build, or a rejected one, fails the job,
+and a maintainer resubmits it in App Store Connect after answering App Review. App Store
+Connect accepts only one version in preparation at a time, so a release fails while an earlier one
+is still being prepared. For the nightly, the separate `ios-testflight` job, which never sees the signing certificate,
 talks to the App Store Connect API with a JWT of at most 15 minutes, signed with the same key by `openssl` (ES256): it waits up to
 40 minutes for the build to be processed and 15 for it to be ready for external testing, sets the build's What to Test text (en-US) and submits it for Beta App Review when Apple asks for one (`READY_FOR_BETA_SUBMISSION`;
 a build already in or through review needs none), and adds it to the one external TestFlight group
@@ -509,10 +526,11 @@ or later, with the App Store permission in LICENSE-APP-STORE.md); Quavon UG
 (haftungsbeschränkt) publishes it.
 ```
 
-### Android: Play internal and open testing
+### Android: Play production and open testing
 
-The `android-store` environment holds base64 `ANDROID_UPLOAD_KEYSTORE`,
-`ANDROID_UPLOAD_KEYSTORE_PASSWORD`, `ANDROID_UPLOAD_KEY_ALIAS` and `ANDROID_UPLOAD_KEY_PASSWORD`.
+The nightly uploads from the `android-store` environment and a release from `android-release`. Each
+holds base64 `ANDROID_UPLOAD_KEYSTORE`, `ANDROID_UPLOAD_KEYSTORE_PASSWORD`,
+`ANDROID_UPLOAD_KEY_ALIAS` and `ANDROID_UPLOAD_KEY_PASSWORD`, the same upload key in both.
 This is the Play upload key; Google Play App Signing retains the separate app signing key.
 `jarsigner` signs only the attested AAB and verifies its signature. The sideload APK is never signed
 or uploaded by this workflow; `release.yml` signs it with its own sideload key ("Signing in CI"),
@@ -522,35 +540,37 @@ Google authentication uses GitHub OIDC through the official `google-github-actio
 pinned to v3.0.0 commit `7c6bc770dae815cd3e89ee6cdf493a5fab2cc093` (Apache-2.0). This action is
 needed to exchange GitHub's identity for a short-lived Google OAuth token without a stored
 service-account key or custom cryptography. No credentials file is created. Environment variables
-`GCP_WORKLOAD_IDENTITY_PROVIDER` and `GCP_SERVICE_ACCOUNT` select the provider and account; the
-job stops before downloading the release while either is unset.
+`GCP_WORKLOAD_IDENTITY_PROVIDER` and `GCP_SERVICE_ACCOUNT`, set in each environment, select the
+provider and account; the job stops before downloading the release while either is unset.
 The provider must restrict tokens to this repository's immutable repository/owner IDs, `main`,
-the `android-store` environment subject, and the exact
+the `android-store` and `android-release` environment subjects, and the exact
 `Quavon-dev/tarn-browser/.github/workflows/mobile-store.yml@refs/heads/main` workflow identity.
-Grant the repository identity `roles/iam.workloadIdentityUser` on that service account, enable the
-Android Publisher API and IAM Credentials API, and invite the service-account email in Play Console
-with access only to Tarn and testing releases. No production publishing permission is required.
+Each environment has its own service account and `android-release` its own provider, which accepts
+only that environment's subject. Grant `roles/iam.workloadIdentityUser` on each account only to its
+own environment's principal, never to a repository-wide `principalSet`; with this repository's
+immutable subject claims the release principal is
+`principal://iam.googleapis.com/projects/<number>/locations/global/workloadIdentityPools/<pool>/subject/repo:Quavon-dev@200292274/tarn-browser@1459201560:environment:android-release`.
+Enable the Android Publisher API and IAM Credentials API, and invite both emails in Play Console
+with access only to Tarn: the `android-store` account gets "Release apps to testing tracks" and
+nothing higher, the `android-release` account "Release to production, exclude devices, and use Play
+App Signing". Play then refuses a nightly on the production track even if the script picked that
+track; the workflow's choice of environment for the nightly is what keeps it on that account.
 
 The standard-library uploader creates an edit, uploads the AAB, compares Play's returned SHA-256
-with the signed file and the build number with the expected one, sets only the `internal` track
-for a release or the open testing track (`beta`) for the nightly, validates and commits the edit. The commit
+with the signed file and the build number with the expected one, sets only the `production` track
+for a release, at full rollout, or the open testing track (`beta`) for the nightly, validates and commits the edit. The commit
 explicitly requests `changesInReviewBehavior=ERROR_IF_IN_REVIEW`, so an existing review causes failure instead of being
 cancelled. Neither commit requests `changesNotSentForReview`, which Google rejects for an app
-without managed publishing, so Google reviews what each commit changes: the open testing release,
-which goes out as `completed` once approved, and a release's internal draft; Play takes no `completed` release
+without managed publishing, so Google reviews what each commit changes, and both the production
+release and the open testing release go out as `completed` once approved; Play takes no `completed` release
 from an app still being set up, so the nightly's Android upload fails until that setup and the first
 release are done. A nightly or release upload also fails while Google still reviews an earlier change.
 Unsupported or rejected parameters fail the upload; the workflow never retries with those guards
 removed. Complete any required review in Play Console. A failed edit is discarded when possible;
 it otherwise expires. API errors name the failing call and report its HTTP status with Google's
 error status and message (printable ASCII, at most 300 characters), never the rest of the response
-or a token; the job log is public, so the message is all it shows. For releases, `PLAY_RELEASE_STATUS`
-defaults to `draft`, which works with an app still being set up and leaves the release
-unpublished. Once the app's required Play Console setup and first release are complete, a
-maintainer can set it to `completed` to distribute to internal testers when Google permits the
-release. Google may still require a review or Console
-action for an internal release; a successful upload does not mean public store publication.
-The workflow never targets production or explicitly submits a public release.
+or a token; the job log is public, so the message is all it shows. A successful upload means the
+release is in Google's review, not yet published.
 If Google requires the initial bundle/release to be uploaded in Play Console before API access,
 complete that bootstrap there, then use a release with a higher version code.
 
@@ -634,19 +654,21 @@ Applied by hand in the repository and organisation settings; no workflow changes
       that outside accounts can start (pull requests, issues, comments) runs on anything but
       `ubuntu-24.04`, `macos-15` or `windows-2025`, so a self-hosted label such as `ubuntu-fast` is refused too.
 
-- [ ] `ios-store` and `android-store` environments: only `main` may deploy and no reviewer is
+- [ ] `ios-store`, `android-store` and `android-release` environments: only `main` may deploy and no reviewer is
       required (AGENTS.md, store environments without approval), so nightly uploads run on their
       own and release uploads need no approval either. The store workflow checks the same branch and
       repository before entering a job. Store secrets belong only to the corresponding environment.
 - [ ] Google WIF provider and Play service-account permissions follow "Store submission"; verify the
       repository/owner IDs, subject, branch and workflow identity conditions before granting access.
+- [ ] In Play Console the `android-store` service account has no production permission for Tarn;
+      only the `android-release` account may release to production.
 
 ## Secrets and credentials
 
 - **Stored** only as secrets of the GitHub environments named above (`release-signing`,
   `nightly-signing`, `chromium-update`, `filter-signing`) and of `linux-repo` and `aur`
   (`linux-repo.yml`) and `homebrew-tap` (`release.yml`), never as repository secrets, in the repository, in workflow files or in logs.
-  Mobile store keys live only in the separate `ios-store` and `android-store` environments;
+  Mobile store keys live only in the separate `ios-store`, `android-store` and `android-release` environments;
   build, release assembly and nightly jobs hold none of them.
 - **Accessed** only by the one job that needs each one: `sign` for the Apple and notary credentials
   and the update key (`SPARKLE_ED_PRIVATE_KEY`, which signs both the Sparkle feed and the Windows
