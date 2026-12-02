@@ -329,6 +329,7 @@ impl Browser {
                 return;
             }
         };
+        cx.defer(crate::sync::forget_stale_key);
         let space = reset.space;
         if !private {
             self.apply_cert_exceptions(profile_id);

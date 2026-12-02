@@ -334,6 +334,7 @@ impl Browser {
         crate::shared::others(cx, |b, _, cx| b.close_link_peek_of((false, id), cx));
         let current = self.model.current_space().map(|s| (s.private, s.space.id));
         let Some(deleted) = browser_core::profiles::delete(&self.core.disk, id) else { return };
+        cx.defer(crate::sync::forget_stale_key);
         let own_store = deleted.own_store;
         Self::sync_other_windows(cx);
         crate::shared::others(cx, |b, _, _| {

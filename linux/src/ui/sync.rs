@@ -58,6 +58,7 @@ pub fn start(ui: Ui) {
     }
     drop(set_interval(AFTER_CHANGE, || {
         let Some(ui) = WINDOWS.with_borrow(|w| w.first().copied()) else { return };
+        forget_stale_key(ui);
         let changes = read(ui, |b| b.core.disk.changes()).unwrap_or(0);
         if with(|s| s.last_run.is_none_or(|at| at.elapsed() >= EVERY) || changes != s.changes_seen) {
             run(ui, || {});
@@ -155,6 +156,15 @@ fn turn_on(ui: Ui, profile: Id, folder: PathBuf, passphrase: String, join: bool,
             rev.update(|r| *r += 1);
         }))
     });
+}
+
+/// Deletes the key once sync went off without Turn Off, as when its profile is deleted or reset.
+pub fn forget_stale_key(ui: Ui) {
+    let holds = with(|s| s.key.is_some());
+    if let Some(Some(account)) = read(ui, |b| sync::stale_key(&b.core.disk, holds)) {
+        let error = Keyring.delete(SERVICE, &account).err().map(|e| format!("The key could not be deleted: {e}"));
+        with(|s| *s = State { error, ..State::default() });
+    }
 }
 
 fn turn_off(ui: Ui) -> Option<String> {

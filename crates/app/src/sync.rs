@@ -54,6 +54,7 @@ pub(crate) fn start(cx: &mut App) {
 }
 
 fn tick(cx: &mut App) {
+    forget_stale_key(cx);
     let changes = crate::shared::core(cx).disk.changes();
     let state = cx.global::<State>();
     let due = state.last_run.is_none_or(|at| at.elapsed() >= EVERY);
@@ -161,6 +162,16 @@ pub(crate) fn turn_on(profile: Id, folder: PathBuf, passphrase: String, join: bo
         .ok();
     })
     .detach();
+}
+
+/// Deletes the key once sync went off without Turn Off, as when its profile is deleted or reset.
+pub(crate) fn forget_stale_key(cx: &mut App) {
+    let holds = cx.try_global::<State>().is_some_and(|s| s.key.is_some());
+    if let Some(account) = sync::stale_key(&crate::shared::core(cx).disk, holds) {
+        let error = Keyring.delete(SERVICE, &account).err().map(|e| format!("The key could not be deleted: {e}"));
+        *cx.global_mut::<State>() = State { error, ..State::default() };
+        refresh_settings(cx);
+    }
 }
 
 /// Turns sync off: the profile's data stays, the key is deleted from the secret store.

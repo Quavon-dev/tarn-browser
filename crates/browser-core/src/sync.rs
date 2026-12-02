@@ -280,11 +280,17 @@ fn levels(store: &Store, profile: Id) -> Result<(shield::ShieldLevel, Vec<(Strin
 }
 
 /// Sync stops when the profile it syncs is deleted or reset, so a reset is not undone from the
-/// other devices' files. The shell deletes the key.
+/// other devices' files. The shell then deletes the key ([`stale_key`]).
 pub fn forget_profile(store: &Store, profile: Id) {
     if config(store).is_some_and(|c| c.profile == profile) {
         disable(store).ok();
     }
+}
+
+/// The secret-store account whose key the shell deletes, and forgets in memory, when it holds a
+/// key while sync is off: after [`forget_profile`] turned it off.
+pub fn stale_key(store: &Store, holds_key: bool) -> Option<String> {
+    (holds_key && config(store).is_none()).then(|| key_account(store).ok()).flatten()
 }
 
 /// One round: merges every peer file this key opens into the profile, then writes this device's
@@ -482,8 +488,11 @@ mod tests {
         b.create_profile("Other", "u2", false).unwrap();
         forget_profile(&b, pb + 1);
         assert!(config(&b).is_some(), "another profile leaves sync on");
+        assert_eq!(stale_key(&b, true), None);
         assert!(crate::profiles::delete(&b, pb).is_some());
         assert!(config(&b).is_none(), "deleting the synced profile turns sync off");
+        assert_eq!(stale_key(&b, true), Some(key_account(&b).unwrap()), "the shell deletes the key it holds");
+        assert_eq!(stale_key(&b, false), None);
         assert_ne!(key_account(&a).unwrap(), key_account(&b).unwrap());
     }
 

@@ -429,6 +429,7 @@ fn delete_profile_data(ui: Ui) {
     let Some(Some((private, profile))) = read(ui, |b| b.model.profile()) else { return };
     let mut wipes = Vec::new();
     act(ui, |b| wipes = b.delete_profile_data());
+    super::sync::forget_stale_key(ui);
     in_other_windows(ui, move |b| b.forget_profile(private, profile));
     super::forget_chats();
     for window in WINDOWS.with_borrow(Vec::clone) {
