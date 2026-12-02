@@ -8,6 +8,14 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- Protected video and music (DRM) on Android: a site that plays Widevine-protected streams now
+  asks first ("wants to play protected content") instead of being refused, since the site may
+  receive an identifier for the device. The answer is kept per site. A private space, a burner tab
+  and a Lockdown site are never asked and get no identifier. On macOS (WebKit tabs) and iOS,
+  FairPlay works as in Safari; Chromium tabs on macOS and Windows, and Linux, have no content
+  decryption module.
+- The site sheet on iOS and Android lists the site's remembered permissions (camera, microphone,
+  location, protected content) with Allow, Ask and Deny, as the desktop site popover does.
 - A pinned tab's row shows × while the tab is on its pinned page (it unloads the tab, as closing a
   pinned tab always has), and − once it has moved to another page; − takes it back to the pinned
   URL. This replaces the ↩ button on macOS and Windows

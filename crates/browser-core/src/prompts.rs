@@ -20,8 +20,12 @@ pub fn restart(since: &mut Instant, rest: Instant) {
     *since = (*since).max(rest);
 }
 
+/// Playing protected (DRM) video or music through the engine's content decryption module, which
+/// may hand the site an identifier for this device. Only Android's WebView asks for it.
+pub const PROTECTED_MEDIA: &str = "protected media";
+
 /// Permission kinds a profile can remember per origin.
-pub const PERMISSIONS: [&str; 3] = ["camera", "microphone", "location"];
+pub const PERMISSIONS: [&str; 4] = ["camera", "microphone", "location", PROTECTED_MEDIA];
 
 /// After the origin of the page a form was sent to, when Back or Forward would send it again.
 pub const RESEND_ASK: &str = "would get your form again";
@@ -32,6 +36,7 @@ pub fn meaning(kind: &str) -> Option<&'static str> {
         "microphone" => "The site hears your microphone while this tab uses it.",
         "camera and microphone" | "camera+microphone" => "The site sees and hears you while this tab uses them.",
         "location" | "geolocation" => "The site sees where you are while this tab is open.",
+        PROTECTED_MEDIA => "The site may receive an identifier for this device.",
         "notifications" => "The site can show notifications while Tarn runs.",
         "credentials" => "Your name and password go to this site only.",
         "certificate" => "The certificate you pick goes to this site only and tells it who you are.",
@@ -67,6 +72,7 @@ impl Prompt {
             },
             "camera+microphone" | "camera and microphone" => "wants to use your camera and microphone".to_owned(),
             "certificate" => "asks for a certificate to identify you".to_owned(),
+            PROTECTED_MEDIA => "wants to play protected content".to_owned(),
             "resend form" => RESEND_ASK.to_owned(),
             kind => format!("wants to use your {kind}"),
         }
@@ -93,6 +99,12 @@ impl Prompt {
     /// Only the top page's own requests are remembered, never an embedded frame's.
     pub fn rememberable(&self) -> bool {
         self.is_permission() && !self.origin.is_empty() && self.top_origin.as_deref().is_none_or(|top| top == self.origin)
+    }
+
+    /// Declined without asking: protected media in a private space or burner tab (`private`) or at
+    /// Lockdown, so no device identifier reaches a site there.
+    pub fn refused(&self, private: bool, level: ShieldLevel) -> bool {
+        self.kind == PROTECTED_MEDIA && (private || level == ShieldLevel::Lockdown)
     }
 
     pub fn remembered_at(&self, level: ShieldLevel) -> bool {
@@ -167,6 +179,20 @@ mod tests {
         assert!(!top.remembered_at(ShieldLevel::Lockdown));
         let unknown_frame = prompt(json!({ "id": 1, "kind": "camera", "origin": "https://a.test", "topOrigin": "" }));
         assert!(!unknown_frame.remembered_at(ShieldLevel::Standard));
+    }
+
+    #[test]
+    fn protected_media_is_never_asked_in_private_or_at_lockdown() {
+        let drm = prompt(json!({ "id": 1, "kind": PROTECTED_MEDIA, "origin": "https://a.test", "topOrigin": "https://a.test" }));
+        assert!(!drm.refused(false, ShieldLevel::Standard));
+        assert!(!drm.refused(false, ShieldLevel::Strict));
+        assert!(drm.refused(false, ShieldLevel::Lockdown));
+        assert!(drm.refused(true, ShieldLevel::Standard), "private spaces and burner tabs");
+        assert!(drm.remembered_at(ShieldLevel::Standard));
+        assert_eq!(drm.ask(), "wants to play protected content");
+        assert!(meaning(PROTECTED_MEDIA).is_some_and(|m| m.contains("identifier")));
+        let camera = prompt(json!({ "id": 2, "kind": "camera", "origin": "https://a.test" }));
+        assert!(!camera.refused(true, ShieldLevel::Standard), "other permissions keep their own rules");
     }
 
     #[test]

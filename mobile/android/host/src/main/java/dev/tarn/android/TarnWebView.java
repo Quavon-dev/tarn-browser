@@ -1554,13 +1554,16 @@ final class TarnWebView implements NshComponent {
                     granted.add(resource);
                 }
             }
+            boolean drm = granted.isEmpty() && request.getResources().length == 1
+                    && PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID.equals(request.getResources()[0]);
+            if (drm) granted.add(PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID);
             if (granted.isEmpty()) {
                 request.deny();
                 return;
             }
             boolean camera = granted.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE);
             Map<String, Object> data = new LinkedHashMap<>();
-            data.put("kind", camera ? "camera" : "microphone");
+            data.put("kind", drm ? "protected media" : camera ? "camera" : "microphone");
             data.put("origin", origin(request.getOrigin().toString()));
             Page page = top;
             if (page != null) data.put("topOrigin", origin(page.url()));
