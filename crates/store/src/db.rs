@@ -247,14 +247,91 @@ const MIGRATIONS: &[&str] = &[
     "ALTER TABLE spaces ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;",
     "ALTER TABLE extensions ADD COLUMN tarn_runtime INTEGER NOT NULL DEFAULT 0;",
     "ALTER TABLE tabs ADD COLUMN page_seen INTEGER NOT NULL DEFAULT 0;
-     UPDATE tabs SET page_seen = 1;",
+     UPDATE tabs SET page_seen = 1;",    "ALTER TABLE spaces ADD COLUMN sync_id TEXT;
+     ALTER TABLE spaces ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;
+     UPDATE spaces SET sync_id = lower(hex(randomblob(16))), updated_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER);
+     CREATE UNIQUE INDEX spaces_sync ON spaces(sync_id);
+     CREATE TRIGGER spaces_sync_insert AFTER INSERT ON spaces WHEN new.sync_id IS NULL OR new.updated_at = 0 BEGIN
+         UPDATE spaces SET sync_id = COALESCE(sync_id, lower(hex(randomblob(16)))), updated_at = CASE updated_at WHEN 0 THEN CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) ELSE updated_at END WHERE id = new.id;
+     END;
+     CREATE TRIGGER spaces_sync_update AFTER UPDATE OF name, icon, color, position ON spaces WHEN new.updated_at = old.updated_at AND (new.name IS NOT old.name OR new.icon IS NOT old.icon OR new.color IS NOT old.color OR new.position IS NOT old.position) BEGIN
+         UPDATE spaces SET updated_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE id = new.id;
+     END;
+     ALTER TABLE folders ADD COLUMN sync_id TEXT;
+     ALTER TABLE folders ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;
+     UPDATE folders SET sync_id = lower(hex(randomblob(16))), updated_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER);
+     CREATE UNIQUE INDEX folders_sync ON folders(sync_id);
+     CREATE TRIGGER folders_sync_insert AFTER INSERT ON folders WHEN new.sync_id IS NULL OR new.updated_at = 0 BEGIN
+         UPDATE folders SET sync_id = COALESCE(sync_id, lower(hex(randomblob(16)))), updated_at = CASE updated_at WHEN 0 THEN CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) ELSE updated_at END WHERE id = new.id;
+     END;
+     CREATE TRIGGER folders_sync_update AFTER UPDATE OF space_id, parent_id, name, position ON folders WHEN new.updated_at = old.updated_at AND (new.space_id IS NOT old.space_id OR new.parent_id IS NOT old.parent_id OR new.name IS NOT old.name OR new.position IS NOT old.position) BEGIN
+         UPDATE folders SET updated_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE id = new.id;
+     END;
+     ALTER TABLE tabs ADD COLUMN sync_id TEXT;
+     ALTER TABLE tabs ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;
+     UPDATE tabs SET sync_id = lower(hex(randomblob(16))), updated_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER);
+     CREATE UNIQUE INDEX tabs_sync ON tabs(sync_id);
+     CREATE TRIGGER tabs_sync_insert AFTER INSERT ON tabs WHEN new.sync_id IS NULL OR new.updated_at = 0 BEGIN
+         UPDATE tabs SET sync_id = COALESCE(sync_id, lower(hex(randomblob(16)))), updated_at = CASE updated_at WHEN 0 THEN CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) ELSE updated_at END WHERE id = new.id;
+     END;
+     CREATE TRIGGER tabs_sync_update AFTER UPDATE OF space_id, folder_id, kind, pinned_url, custom_title, position ON tabs WHEN new.updated_at = old.updated_at AND (new.space_id IS NOT old.space_id OR new.folder_id IS NOT old.folder_id OR new.kind IS NOT old.kind OR new.pinned_url IS NOT old.pinned_url OR new.custom_title IS NOT old.custom_title OR new.position IS NOT old.position) BEGIN
+         UPDATE tabs SET updated_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE id = new.id;
+     END;
+     ALTER TABLE bookmarks ADD COLUMN sync_id TEXT;
+     ALTER TABLE bookmarks ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;
+     UPDATE bookmarks SET sync_id = lower(hex(randomblob(16))), updated_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER);
+     CREATE UNIQUE INDEX bookmarks_sync ON bookmarks(sync_id);
+     CREATE TRIGGER bookmarks_sync_insert AFTER INSERT ON bookmarks WHEN new.sync_id IS NULL OR new.updated_at = 0 BEGIN
+         UPDATE bookmarks SET sync_id = COALESCE(sync_id, lower(hex(randomblob(16)))), updated_at = CASE updated_at WHEN 0 THEN CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) ELSE updated_at END WHERE id = new.id;
+     END;
+     CREATE TRIGGER bookmarks_sync_update AFTER UPDATE OF parent_id, url, title, position ON bookmarks WHEN new.updated_at = old.updated_at AND (new.parent_id IS NOT old.parent_id OR new.url IS NOT old.url OR new.title IS NOT old.title OR new.position IS NOT old.position) BEGIN
+         UPDATE bookmarks SET updated_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE id = new.id;
+     END;
+     CREATE TABLE sync_tombstones (
+         profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+         kind TEXT NOT NULL,
+         key TEXT NOT NULL,
+         deleted_at INTEGER NOT NULL,
+         PRIMARY KEY (profile_id, kind, key)
+     );
+     CREATE TRIGGER spaces_sync_delete AFTER DELETE ON spaces WHEN old.temporary = 0 BEGIN
+         INSERT OR REPLACE INTO sync_tombstones SELECT id, 'space', old.sync_id, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) FROM profiles WHERE id = old.profile_id;
+     END;
+     CREATE TRIGGER folders_sync_delete AFTER DELETE ON folders BEGIN
+         INSERT OR REPLACE INTO sync_tombstones SELECT profile_id, 'folder', old.sync_id, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) FROM spaces WHERE id = old.space_id AND temporary = 0;
+     END;
+     CREATE TRIGGER tabs_sync_delete AFTER DELETE ON tabs WHEN old.kind != 'ephemeral' BEGIN
+         INSERT OR REPLACE INTO sync_tombstones SELECT profile_id, 'tab', old.sync_id, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) FROM spaces WHERE id = old.space_id AND temporary = 0;
+     END;
+     CREATE TRIGGER tabs_sync_unpin AFTER UPDATE OF kind ON tabs WHEN old.kind != 'ephemeral' AND new.kind = 'ephemeral' BEGIN
+         INSERT OR REPLACE INTO sync_tombstones SELECT profile_id, 'tab', old.sync_id, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) FROM spaces WHERE id = old.space_id AND temporary = 0;
+     END;
+     CREATE TRIGGER bookmarks_sync_delete AFTER DELETE ON bookmarks BEGIN
+         INSERT OR REPLACE INTO sync_tombstones SELECT id, 'bookmark', old.sync_id, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) FROM profiles WHERE id = old.profile_id;
+     END;
+     ALTER TABLE profiles ADD COLUMN shield_updated_at INTEGER NOT NULL DEFAULT 0;
+     CREATE TRIGGER profiles_sync_shield AFTER UPDATE OF shield_level ON profiles WHEN new.shield_updated_at = old.shield_updated_at AND new.shield_level IS NOT old.shield_level BEGIN
+         UPDATE profiles SET shield_updated_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE id = new.id;
+     END;
+     ALTER TABLE site_overrides ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;
+     UPDATE site_overrides SET updated_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER);
+     CREATE TRIGGER site_overrides_sync_insert AFTER INSERT ON site_overrides WHEN new.updated_at = 0 BEGIN
+         UPDATE site_overrides SET updated_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE profile_id = new.profile_id AND host = new.host;
+     END;
+     CREATE TRIGGER site_overrides_sync_update AFTER UPDATE OF shield_level ON site_overrides WHEN new.updated_at = old.updated_at AND new.shield_level IS NOT old.shield_level BEGIN
+         UPDATE site_overrides SET updated_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE profile_id = new.profile_id AND host = new.host;
+     END;
+     CREATE TRIGGER site_overrides_sync_delete AFTER DELETE ON site_overrides BEGIN
+         INSERT OR REPLACE INTO sync_tombstones SELECT id, 'site_override', old.host, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) FROM profiles WHERE id = old.profile_id;
+     END;",
 ];
 /// Tables that belong to no profile: never exported, reset or synced with one.
 #[cfg(test)]
 const PROFILE_NEUTRAL: [&str; 4] = ["settings", "themes", "windows", "sqlite_sequence"];
 /// Every table holding profile data, with the filter that selects one profile's rows.
-const PROFILE_TABLES: [(&str, &str); 32] = [
+const PROFILE_TABLES: [(&str, &str); 33] = [
     ("profiles", "id = ?1"),
+    ("sync_tombstones", "profile_id = ?1"),
     ("spaces", "profile_id = ?1"),
     ("folders", "space_id IN (SELECT id FROM spaces WHERE profile_id = ?1)"),
     ("groups", "space_id IN (SELECT id FROM spaces WHERE profile_id = ?1)"),
@@ -398,6 +475,10 @@ impl Store {
         // and writes stop paying an fsync each.
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         Self::init(conn)
+    }
+
+    pub(crate) fn conn(&self) -> &Connection {
+        &self.conn
     }
 
     pub fn open_in_memory() -> Result<Self> {
@@ -1552,7 +1633,7 @@ impl Store {
         self.settings_rev.load(std::sync::atomic::Ordering::Relaxed)
     }
 
-    fn settings_changed(&self) {
+    pub(crate) fn settings_changed(&self) {
         self.settings_rev.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 
@@ -2379,6 +2460,28 @@ mod tests {
         }
         conn.pragma_update(None, "user_version", at as i64).unwrap();
         Store { conn, settings_rev: Default::default(), chats_rev: Default::default(), history_revs: Default::default() }
+    }
+
+    #[test]
+    fn sync_ids_backfilled() {
+        let mut s = store_before("CREATE TABLE sync_tombstones");
+        s.conn
+            .execute_batch(
+                "INSERT INTO profiles (id, name, data_store_uuid) VALUES (1, 'P', 'u');
+                 INSERT INTO spaces (id, profile_id, name, icon, position) VALUES (1, 1, 'A', '', 0), (2, 1, 'B', '', 1);",
+            )
+            .unwrap();
+        s.migrate().unwrap();
+        let ids: Vec<(String, i64)> = s
+            .conn
+            .prepare("SELECT sync_id, updated_at FROM spaces")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert!(ids.iter().all(|(id, at)| id.len() == 32 && *at > 0));
+        assert_ne!(ids[0].0, ids[1].0);
     }
 
     #[test]

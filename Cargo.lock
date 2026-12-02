@@ -6143,6 +6143,7 @@ dependencies = [
  "rusqlite",
  "serde_json",
  "shield",
+ "sync",
  "tempfile",
 ]
 

@@ -1,0 +1,555 @@
+use std::collections::HashMap;
+
+use rusqlite::{OptionalExtension, params};
+use sync::{Bookmark, Folder, Meta, Setting, Snapshot, Space, Tab, TabKind};
+
+use crate::db::{Result, Store};
+use crate::models::Id;
+
+const SHIELD_LEVEL: &str = "shield_level";
+const SITE_OVERRIDE: &str = "site_override:";
+
+fn clip(mut s: String, max: usize) -> String {
+    if s.len() > max {
+        let mut end = max;
+        while !s.is_char_boundary(end) {
+            end -= 1;
+        }
+        s.truncate(end);
+    }
+    s
+}
+
+fn meta(updated_at: i64, device: &str) -> Meta {
+    Meta { updated_at, device: device.to_owned(), deleted: false }
+}
+
+fn gone(updated_at: i64, device: &str) -> Meta {
+    Meta { updated_at, device: device.to_owned(), deleted: true }
+}
+
+/// What to do with one remote item, given this device's row and tombstone for its key.
+enum Act {
+    Skip,
+    Insert,
+    Update(Id),
+    Delete(Id),
+    Bury,
+}
+
+fn act(remote: &Meta, row: Option<(Id, i64)>, buried: Option<i64>, own: &str) -> Act {
+    let wins = |at: i64| (remote.updated_at, remote.device.as_str()) > (at, own);
+    match (remote.deleted, row) {
+        (true, Some((id, at))) if wins(at) => Act::Delete(id),
+        (true, None) if buried.is_none_or(|at| remote.updated_at > at) => Act::Bury,
+        (false, Some((id, at))) if wins(at) => Act::Update(id),
+        (false, None) if buried.is_none_or(wins) => Act::Insert,
+        _ => Act::Skip,
+    }
+}
+
+impl Store {
+    fn sync_rows(&self, sql: &str, profile_id: Id) -> Result<HashMap<String, (Id, i64)>> {
+        let mut stmt = self.conn().prepare(sql)?;
+        let rows = stmt.query_map([profile_id], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    fn tombstones(&self, profile_id: Id, kind: &str) -> Result<HashMap<String, i64>> {
+        let mut stmt = self.conn().prepare("SELECT key, deleted_at FROM sync_tombstones WHERE profile_id = ?1 AND kind = ?2")?;
+        let rows = stmt.query_map(params![profile_id, kind], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    fn bury(&self, profile_id: Id, kind: &str, key: &str, at: i64) -> Result<()> {
+        self.conn().execute(
+            "INSERT OR REPLACE INTO sync_tombstones (profile_id, kind, key, deleted_at) VALUES (?1, ?2, ?3, ?4)",
+            params![profile_id, kind, key, at],
+        )?;
+        Ok(())
+    }
+
+    fn unbury(&self, profile_id: Id, kind: &str, key: &str) -> Result<()> {
+        self.conn().execute("DELETE FROM sync_tombstones WHERE profile_id = ?1 AND kind = ?2 AND key = ?3", params![profile_id, kind, key])?;
+        Ok(())
+    }
+
+    /// The profile's synced state with `device` as its writer: spaces other than temporary ones,
+    /// their folders, pinned tabs and tiles, bookmarks, the Shield level and per-site levels, plus
+    /// tombstones for deleted items. `seq` is left at 0 for the caller.
+    pub fn sync_snapshot(&self, profile_id: Id, device: &str) -> Result<Snapshot> {
+        let text = |s: String| clip(s, sync::MAX_TEXT_LEN);
+        let conn = self.conn();
+        let mut out = Snapshot { device: device.to_owned(), ..Snapshot::default() };
+
+        let mut stmt = conn.prepare("SELECT sync_id, name, icon, color, position, updated_at FROM spaces WHERE profile_id = ?1 AND temporary = 0")?;
+        out.spaces = stmt
+            .query_map([profile_id], |r| {
+                Ok(Space {
+                    id: r.get(0)?,
+                    name: text(r.get(1)?),
+                    icon: clip(r.get(2)?, sync::MAX_ICON_LEN),
+                    color: clip(r.get(3)?, sync::MAX_ICON_LEN),
+                    theme_id: None,
+                    position: r.get(4)?,
+                    meta: meta(r.get(5)?, device),
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+
+        let mut stmt = conn.prepare(
+            "SELECT f.sync_id, s.sync_id, p.sync_id, f.name, f.position, f.updated_at FROM folders f
+             JOIN spaces s ON s.id = f.space_id LEFT JOIN folders p ON p.id = f.parent_id
+             WHERE s.profile_id = ?1 AND s.temporary = 0",
+        )?;
+        out.folders = stmt
+            .query_map([profile_id], |r| {
+                Ok(Folder { id: r.get(0)?, space: r.get(1)?, parent: r.get(2)?, name: text(r.get(3)?), position: r.get(4)?, meta: meta(r.get(5)?, device) })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+
+        let mut stmt = conn.prepare(
+            "SELECT t.sync_id, s.sync_id, f.sync_id, t.kind, COALESCE(t.pinned_url, t.url),
+                    CASE WHEN t.custom_title != '' THEN t.custom_title ELSE t.title END, t.position, t.updated_at
+             FROM tabs t JOIN spaces s ON s.id = t.space_id LEFT JOIN folders f ON f.id = t.folder_id
+             WHERE s.profile_id = ?1 AND s.temporary = 0 AND t.kind != 'ephemeral' AND length(COALESCE(t.pinned_url, t.url)) <= ?2",
+        )?;
+        out.tabs = stmt
+            .query_map(params![profile_id, sync::MAX_URL_LEN as i64], |r| {
+                let kind: String = r.get(3)?;
+                Ok(Tab {
+                    id: r.get(0)?,
+                    space: r.get(1)?,
+                    folder: r.get(2)?,
+                    kind: if kind == "tile" { TabKind::Tile } else { TabKind::Pinned },
+                    url: r.get(4)?,
+                    title: text(r.get(5)?),
+                    position: r.get(6)?,
+                    meta: meta(r.get(7)?, device),
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+
+        let mut stmt = conn.prepare(
+            "SELECT b.sync_id, p.sync_id, b.url, b.title, b.position, b.updated_at FROM bookmarks b LEFT JOIN bookmarks p ON p.id = b.parent_id
+             WHERE b.profile_id = ?1 AND length(COALESCE(b.url, '')) <= ?2",
+        )?;
+        out.bookmarks = stmt
+            .query_map(params![profile_id, sync::MAX_URL_LEN as i64], |r| {
+                Ok(Bookmark { id: r.get(0)?, parent: r.get(1)?, url: r.get(2)?, title: text(r.get(3)?), position: r.get(4)?, meta: meta(r.get(5)?, device) })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+
+        let (level, at): (String, i64) =
+            conn.query_row("SELECT shield_level, shield_updated_at FROM profiles WHERE id = ?1", [profile_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        out.settings.push(Setting { key: SHIELD_LEVEL.into(), value: level, meta: meta(at, device) });
+        let mut stmt = conn.prepare("SELECT host, shield_level, updated_at FROM site_overrides WHERE profile_id = ?1")?;
+        let overrides = stmt.query_map([profile_id], |r| {
+            Ok(Setting { key: format!("{SITE_OVERRIDE}{}", r.get::<_, String>(0)?), value: r.get(1)?, meta: meta(r.get(2)?, device) })
+        })?;
+        for setting in overrides {
+            out.settings.push(setting?);
+        }
+
+        let mut stmt = conn.prepare("SELECT kind, key, deleted_at FROM sync_tombstones WHERE profile_id = ?1")?;
+        let tombstones = stmt.query_map([profile_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)))?;
+        for row in tombstones {
+            let (kind, key, at) = row?;
+            let meta = gone(at, device);
+            match kind.as_str() {
+                "space" if !out.spaces.iter().any(|s| s.id == key) => {
+                    out.spaces.push(Space { id: key, name: String::new(), icon: String::new(), color: String::new(), theme_id: None, position: 0, meta })
+                }
+                "folder" if !out.folders.iter().any(|f| f.id == key) => {
+                    out.folders.push(Folder { space: key.clone(), id: key, parent: None, name: String::new(), position: 0, meta })
+                }
+                "tab" if !out.tabs.iter().any(|t| t.id == key) => out.tabs.push(Tab {
+                    space: key.clone(),
+                    id: key,
+                    folder: None,
+                    kind: TabKind::Pinned,
+                    url: String::new(),
+                    title: String::new(),
+                    position: 0,
+                    meta,
+                }),
+                "bookmark" if !out.bookmarks.iter().any(|b| b.id == key) => {
+                    out.bookmarks.push(Bookmark { id: key, parent: None, url: None, title: String::new(), position: 0, meta })
+                }
+                "site_override" => {
+                    let key = format!("{SITE_OVERRIDE}{key}");
+                    if !out.settings.iter().any(|s| s.key == key) {
+                        out.settings.push(Setting { key, value: String::new(), meta });
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(out)
+    }
+
+    /// Writes every item of `merged`, a validated snapshot, that is newer than this device's copy,
+    /// with its own timestamp, in one transaction. Items whose space or parent is missing here are
+    /// left out until it arrives. Returns whether anything changed.
+    pub fn sync_apply(&self, profile_id: Id, device: &str, merged: &Snapshot) -> Result<bool> {
+        self.batch(|s| {
+            let before = s.conn().total_changes();
+            s.apply_spaces(profile_id, device, &merged.spaces)?;
+            s.apply_folders(profile_id, device, &merged.folders)?;
+            s.apply_tabs(profile_id, device, &merged.tabs)?;
+            s.apply_bookmarks(profile_id, device, &merged.bookmarks)?;
+            s.apply_settings(profile_id, device, &merged.settings)?;
+            Ok(s.conn().total_changes() != before)
+        })
+    }
+
+    fn apply_spaces(&self, profile_id: Id, device: &str, spaces: &[Space]) -> Result<()> {
+        let rows = self.sync_rows("SELECT sync_id, id, updated_at FROM spaces WHERE profile_id = ?1 AND temporary = 0", profile_id)?;
+        let buried = self.tombstones(profile_id, "space")?;
+        for item in spaces {
+            let m = &item.meta;
+            match act(m, rows.get(&item.id).copied(), buried.get(&item.id).copied(), device) {
+                Act::Skip => {}
+                Act::Insert => {
+                    self.conn().execute(
+                        "INSERT INTO spaces (profile_id, name, icon, color, position, sync_id, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                        params![profile_id, item.name, item.icon, item.color, item.position, item.id, m.updated_at],
+                    )?;
+                    self.unbury(profile_id, "space", &item.id)?;
+                }
+                Act::Update(id) => {
+                    self.conn().execute(
+                        "UPDATE spaces SET name = ?2, icon = ?3, color = ?4, position = ?5, updated_at = ?6
+                         WHERE id = ?1 AND (name IS NOT ?2 OR icon IS NOT ?3 OR color IS NOT ?4 OR position IS NOT ?5)",
+                        params![id, item.name, item.icon, item.color, item.position, m.updated_at],
+                    )?;
+                }
+                Act::Delete(id) => {
+                    self.conn().execute("DELETE FROM spaces WHERE id = ?1", [id])?;
+                    self.bury(profile_id, "space", &item.id, m.updated_at)?;
+                }
+                Act::Bury => self.bury(profile_id, "space", &item.id, m.updated_at)?,
+            }
+        }
+        Ok(())
+    }
+
+    fn apply_folders(&self, profile_id: Id, device: &str, folders: &[Folder]) -> Result<()> {
+        let spaces = self.sync_rows("SELECT sync_id, id, 0 FROM spaces WHERE profile_id = ?1 AND temporary = 0", profile_id)?;
+        let buried = self.tombstones(profile_id, "folder")?;
+        let mut pending: Vec<&Folder> = folders.iter().collect();
+        loop {
+            let rows = self.sync_rows(
+                "SELECT f.sync_id, f.id, f.updated_at FROM folders f JOIN spaces s ON s.id = f.space_id WHERE s.profile_id = ?1 AND s.temporary = 0",
+                profile_id,
+            )?;
+            let before = pending.len();
+            let mut waiting = Vec::new();
+            for item in pending {
+                let m = &item.meta;
+                let space = spaces.get(&item.space).map(|s| s.0);
+                let parent = match &item.parent {
+                    Some(p) => match rows.get(p) {
+                        Some(row) => Some(row.0),
+                        None if !m.deleted => {
+                            waiting.push(item);
+                            continue;
+                        }
+                        None => None,
+                    },
+                    None => None,
+                };
+                match (act(m, rows.get(&item.id).copied(), buried.get(&item.id).copied(), device), space) {
+                    (Act::Insert, Some(space)) => {
+                        self.conn().execute(
+                            "INSERT INTO folders (space_id, parent_id, name, position, sync_id, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                            params![space, parent, item.name, item.position, item.id, m.updated_at],
+                        )?;
+                        self.unbury(profile_id, "folder", &item.id)?;
+                    }
+                    (Act::Update(id), Some(space)) => {
+                        self.conn().execute(
+                            "UPDATE folders SET space_id = ?2, parent_id = ?3, name = ?4, position = ?5, updated_at = ?6
+                             WHERE id = ?1 AND (space_id IS NOT ?2 OR parent_id IS NOT ?3 OR name IS NOT ?4 OR position IS NOT ?5)",
+                            params![id, space, parent, item.name, item.position, m.updated_at],
+                        )?;
+                    }
+                    (Act::Delete(id), _) => {
+                        self.conn().execute("DELETE FROM folders WHERE id = ?1", [id])?;
+                        self.bury(profile_id, "folder", &item.id, m.updated_at)?;
+                    }
+                    (Act::Bury, _) => self.bury(profile_id, "folder", &item.id, m.updated_at)?,
+                    _ => {}
+                }
+            }
+            if waiting.is_empty() || waiting.len() == before {
+                return Ok(());
+            }
+            pending = waiting;
+        }
+    }
+
+    // A page title that differs from the winning copy's becomes the tab's own name, so titles that
+    // pages set on each device settle instead of trading places.
+    fn apply_tabs(&self, profile_id: Id, device: &str, tabs: &[Tab]) -> Result<()> {
+        let spaces = self.sync_rows("SELECT sync_id, id, 0 FROM spaces WHERE profile_id = ?1 AND temporary = 0", profile_id)?;
+        let folders = self
+            .sync_rows("SELECT f.sync_id, f.id, 0 FROM folders f JOIN spaces s ON s.id = f.space_id WHERE s.profile_id = ?1 AND s.temporary = 0", profile_id)?;
+        let rows = self.sync_rows(
+            "SELECT t.sync_id, t.id, t.updated_at FROM tabs t JOIN spaces s ON s.id = t.space_id WHERE s.profile_id = ?1 AND s.temporary = 0",
+            profile_id,
+        )?;
+        let buried = self.tombstones(profile_id, "tab")?;
+        for item in tabs {
+            let m = &item.meta;
+            let space = spaces.get(&item.space).map(|s| s.0);
+            let (kind, folder) = match item.kind {
+                TabKind::Tile => ("tile", None),
+                TabKind::Pinned => ("pinned", item.folder.as_ref().and_then(|f| folders.get(f)).map(|f| f.0)),
+            };
+            match (act(m, rows.get(&item.id).copied(), buried.get(&item.id).copied(), device), space) {
+                (Act::Insert, Some(space)) => {
+                    self.conn().execute(
+                        "INSERT INTO tabs (space_id, folder_id, kind, url, title, position, pinned_url, sync_id, updated_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?4, ?7, ?8)",
+                        params![space, folder, kind, item.url, item.title, item.position, item.id, m.updated_at],
+                    )?;
+                    self.unbury(profile_id, "tab", &item.id)?;
+                }
+                (Act::Update(id), Some(space)) => {
+                    self.conn().execute(
+                        "UPDATE tabs SET space_id = ?2, folder_id = ?3, kind = ?4, pinned_url = ?5, position = ?6, updated_at = ?8,
+                             custom_title = CASE WHEN ?7 = title THEN custom_title ELSE ?7 END
+                         WHERE id = ?1 AND (space_id IS NOT ?2 OR folder_id IS NOT ?3 OR kind IS NOT ?4 OR pinned_url IS NOT ?5 OR position IS NOT ?6
+                             OR ?7 IS NOT (CASE WHEN custom_title != '' THEN custom_title ELSE title END))",
+                        params![id, space, folder, kind, item.url, item.position, item.title, m.updated_at],
+                    )?;
+                }
+                (Act::Delete(id), _) => {
+                    self.conn().execute("DELETE FROM tabs WHERE id = ?1", [id])?;
+                    self.bury(profile_id, "tab", &item.id, m.updated_at)?;
+                }
+                (Act::Bury, _) => self.bury(profile_id, "tab", &item.id, m.updated_at)?,
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn apply_bookmarks(&self, profile_id: Id, device: &str, bookmarks: &[Bookmark]) -> Result<()> {
+        let buried = self.tombstones(profile_id, "bookmark")?;
+        let mut pending: Vec<&Bookmark> = bookmarks.iter().collect();
+        loop {
+            let rows = self.sync_rows("SELECT sync_id, id, updated_at FROM bookmarks WHERE profile_id = ?1", profile_id)?;
+            let before = pending.len();
+            let mut waiting = Vec::new();
+            for item in pending {
+                let m = &item.meta;
+                let parent = match &item.parent {
+                    Some(p) => match rows.get(p) {
+                        Some(row) => Some(row.0),
+                        None if !m.deleted => {
+                            waiting.push(item);
+                            continue;
+                        }
+                        None => None,
+                    },
+                    None => None,
+                };
+                match act(m, rows.get(&item.id).copied(), buried.get(&item.id).copied(), device) {
+                    Act::Skip => {}
+                    Act::Insert => {
+                        self.conn().execute(
+                            "INSERT INTO bookmarks (profile_id, parent_id, url, title, position, created_at, sync_id, updated_at)
+                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?6)",
+                            params![profile_id, parent, item.url, item.title, item.position, m.updated_at, item.id],
+                        )?;
+                        self.unbury(profile_id, "bookmark", &item.id)?;
+                    }
+                    Act::Update(id) => {
+                        self.conn().execute(
+                            "UPDATE bookmarks SET parent_id = ?2, url = ?3, title = ?4, position = ?5, updated_at = ?6
+                             WHERE id = ?1 AND (parent_id IS NOT ?2 OR url IS NOT ?3 OR title IS NOT ?4 OR position IS NOT ?5)",
+                            params![id, parent, item.url, item.title, item.position, m.updated_at],
+                        )?;
+                    }
+                    Act::Delete(id) => {
+                        self.conn().execute("DELETE FROM bookmarks WHERE id = ?1", [id])?;
+                        self.bury(profile_id, "bookmark", &item.id, m.updated_at)?;
+                    }
+                    Act::Bury => self.bury(profile_id, "bookmark", &item.id, m.updated_at)?,
+                }
+            }
+            if waiting.is_empty() || waiting.len() == before {
+                return Ok(());
+            }
+            pending = waiting;
+        }
+    }
+
+    fn apply_settings(&self, profile_id: Id, device: &str, settings: &[Setting]) -> Result<()> {
+        let conn = self.conn();
+        let rows = self.sync_rows("SELECT host, 0, updated_at FROM site_overrides WHERE profile_id = ?1", profile_id)?;
+        let buried = self.tombstones(profile_id, "site_override")?;
+        for item in settings {
+            let m = &item.meta;
+            if item.key == SHIELD_LEVEL {
+                let at: Option<i64> = conn.query_row("SELECT shield_updated_at FROM profiles WHERE id = ?1", [profile_id], |r| r.get(0)).optional()?;
+                if let (Some(at), false) = (at, m.deleted)
+                    && (m.updated_at, m.device.as_str()) > (at, device)
+                {
+                    conn.execute(
+                        "UPDATE profiles SET shield_level = ?2, shield_updated_at = ?3 WHERE id = ?1 AND shield_level IS NOT ?2",
+                        params![profile_id, item.value, m.updated_at],
+                    )?;
+                    self.settings_changed();
+                }
+                continue;
+            }
+            let Some(host) = item.key.strip_prefix(SITE_OVERRIDE) else { continue };
+            match act(m, rows.get(host).map(|r| (0, r.1)), buried.get(host).copied(), device) {
+                Act::Skip => {}
+                Act::Insert | Act::Update(_) => {
+                    conn.execute(
+                        "INSERT INTO site_overrides (profile_id, host, shield_level, updated_at) VALUES (?1, ?2, ?3, ?4)
+                         ON CONFLICT (profile_id, host) DO UPDATE SET shield_level = excluded.shield_level, updated_at = excluded.updated_at
+                         WHERE shield_level IS NOT excluded.shield_level",
+                        params![profile_id, host, item.value, m.updated_at],
+                    )?;
+                    self.unbury(profile_id, "site_override", host)?;
+                }
+                Act::Delete(_) => {
+                    conn.execute("DELETE FROM site_overrides WHERE profile_id = ?1 AND host = ?2", params![profile_id, host])?;
+                    self.bury(profile_id, "site_override", host, m.updated_at)?;
+                }
+                Act::Bury => self.bury(profile_id, "site_override", host, m.updated_at)?,
+            }
+        }
+        Ok(())
+    }
+
+    /// Drops tombstones older than `before`, in milliseconds since the epoch.
+    pub fn forget_sync_tombstones(&self, before: i64) -> Result<()> {
+        self.conn().execute("DELETE FROM sync_tombstones WHERE deleted_at < ?1", [before])?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::TabKind as StoreTabKind;
+    use shield::ShieldLevel;
+
+    const A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+    fn store() -> (Store, Id) {
+        let store = Store::open_in_memory().unwrap();
+        let profile = store.create_profile("P", "uuid", false).unwrap();
+        (store, profile.id)
+    }
+
+    fn without_device(mut s: Snapshot) -> Snapshot {
+        s.device.clear();
+        let strip = |m: &mut Meta| m.device.clear();
+        s.spaces.iter_mut().for_each(|x| strip(&mut x.meta));
+        s.folders.iter_mut().for_each(|x| strip(&mut x.meta));
+        s.tabs.iter_mut().for_each(|x| strip(&mut x.meta));
+        s.bookmarks.iter_mut().for_each(|x| strip(&mut x.meta));
+        s.settings.iter_mut().for_each(|x| strip(&mut x.meta));
+        s.spaces.sort();
+        s.folders.sort();
+        s.tabs.sort();
+        s.bookmarks.sort();
+        s.settings.sort();
+        s
+    }
+
+    #[test]
+    fn writes_are_stamped_and_deletes_leave_tombstones() {
+        let (s, p) = store();
+        let space = s.create_space(p, "Work", "").unwrap();
+        let folder = s.create_folder(space.id, None, "Docs").unwrap();
+        let tab = s.create_tab(space.id, StoreTabKind::Pinned, Some(folder.id), "https://a.test/", "A").unwrap();
+        s.create_tab(space.id, StoreTabKind::Ephemeral, None, "https://e.test/", "E").unwrap();
+        let mark = s.add_bookmark(p, None, Some("https://b.test/"), "B", 1).unwrap();
+        s.set_site_override(p, "a.test", Some(ShieldLevel::Strict)).unwrap();
+
+        let snap = s.sync_snapshot(p, A).unwrap();
+        assert_eq!((snap.spaces.len(), snap.folders.len(), snap.tabs.len(), snap.bookmarks.len(), snap.settings.len()), (1, 1, 1, 1, 2));
+        assert!(snap.tabs[0].meta.updated_at > 0 && snap.tabs[0].id.len() == 32);
+        assert_eq!(snap.tabs[0].folder.as_ref(), Some(&snap.folders[0].id));
+        assert_eq!(snap.settings[0].meta.updated_at, 0, "an untouched Shield level loses to any chosen one");
+
+        s.conn().execute("UPDATE spaces SET updated_at = 1", []).unwrap();
+        s.conn().execute("UPDATE spaces SET name = 'Home'", []).unwrap();
+        assert!(s.sync_snapshot(p, A).unwrap().spaces[0].meta.updated_at > 1);
+        s.conn().execute("UPDATE spaces SET updated_at = 1", []).unwrap();
+        s.conn().execute("UPDATE spaces SET name = 'Home'", []).unwrap();
+        assert_eq!(s.sync_snapshot(p, A).unwrap().spaces[0].meta.updated_at, 1, "an unchanged value keeps its time");
+
+        s.delete_tab(tab.id).unwrap();
+        s.delete_bookmark(mark.id).unwrap();
+        s.set_site_override(p, "a.test", None).unwrap();
+        let snap = s.sync_snapshot(p, A).unwrap();
+        assert!(snap.tabs.iter().all(|t| t.meta.deleted) && snap.tabs.len() == 1);
+        assert!(snap.bookmarks[0].meta.deleted);
+        assert!(snap.settings.iter().any(|x| x.key == "site_override:a.test" && x.meta.deleted));
+        assert_eq!(sync::validate(snap.clone()).map(|v| v.tabs.len()), Ok(1));
+
+        s.forget_sync_tombstones(i64::MAX).unwrap();
+        assert!(s.sync_snapshot(p, A).unwrap().tabs.is_empty());
+    }
+
+    #[test]
+    fn temporary_spaces_and_profiles_leave_no_tombstones() {
+        let (s, p) = store();
+        let temp = s.create_temporary_space(p, "T").unwrap();
+        s.create_tab(temp.id, StoreTabKind::Pinned, None, "https://a.test/", "A").unwrap();
+        s.delete_space(temp.id).unwrap();
+        assert!(s.sync_snapshot(p, A).unwrap().spaces.is_empty());
+        let space = s.create_space(p, "S", "").unwrap();
+        s.create_tab(space.id, StoreTabKind::Pinned, None, "https://a.test/", "A").unwrap();
+        s.add_bookmark(p, None, Some("https://b.test/"), "B", 1).unwrap();
+        s.delete_profile(p).unwrap();
+        let left: i64 = s.conn().query_row("SELECT COUNT(*) FROM sync_tombstones", [], |r| r.get(0)).unwrap();
+        assert_eq!(left, 0);
+    }
+
+    #[test]
+    fn apply_converges_and_respects_newer_local_edits() {
+        let (a, pa) = store();
+        let (b, pb) = store();
+        let space = a.create_space(pa, "Work", "").unwrap();
+        let folder = a.create_folder(space.id, None, "Docs").unwrap();
+        let sub = a.create_folder(space.id, Some(folder.id), "Sub").unwrap();
+        a.create_tab(space.id, StoreTabKind::Pinned, Some(sub.id), "https://a.test/", "A").unwrap();
+        a.create_tab(space.id, StoreTabKind::Tile, None, "https://t.test/", "T").unwrap();
+        let dir = a.add_bookmark(pa, None, None, "Dir", 1).unwrap();
+        a.add_bookmark(pa, Some(dir.id), Some("https://b.test/"), "B", 1).unwrap();
+        a.set_site_override(pa, "a.test", Some(ShieldLevel::Lockdown)).unwrap();
+        a.set_profile_shield_level(pa, ShieldLevel::Strict).unwrap();
+
+        let from_a = a.sync_snapshot(pa, A).unwrap();
+        let mut reversed = from_a.clone();
+        reversed.folders.reverse();
+        reversed.bookmarks.reverse();
+        assert!(b.sync_apply(pb, B, &reversed).unwrap());
+        assert_eq!(without_device(b.sync_snapshot(pb, B).unwrap()), without_device(from_a.clone()));
+        assert!(!b.sync_apply(pb, B, &from_a).unwrap(), "applying twice changes nothing");
+        assert_eq!(b.profile(pb).unwrap().shield_level, ShieldLevel::Strict);
+
+        let b_space = b.spaces(pb).unwrap()[0].id;
+        b.conn().execute("UPDATE spaces SET name = 'Mine', updated_at = ?1 WHERE id = ?2", params![i64::MAX / 2, b_space]).unwrap();
+        b.sync_apply(pb, B, &from_a).unwrap();
+        assert_eq!(b.spaces(pb).unwrap()[0].name, "Mine");
+
+        a.delete_space(space.id).unwrap();
+        let deleted = a.sync_snapshot(pa, A).unwrap();
+        b.conn().execute("UPDATE spaces SET updated_at = 1", []).unwrap();
+        b.sync_apply(pb, B, &deleted).unwrap();
+        assert!(b.spaces(pb).unwrap().is_empty());
+        assert!(!b.sync_apply(pb, B, &from_a).unwrap(), "a tombstone keeps an older copy out");
+    }
+}
