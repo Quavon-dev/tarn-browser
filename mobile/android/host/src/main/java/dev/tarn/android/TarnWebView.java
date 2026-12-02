@@ -1256,9 +1256,9 @@ final class TarnWebView implements NshComponent {
     }
 
     private void download(String url, String userAgent, String disposition, String mime, long length) {
-        if (authRedirect != null) return;
         Page next = pending;
         if (next != null && url.equals(next.url())) endNavigation();
+        if (authRedirect != null) return;
         Page page = top;
         String cookies = null;
         CookieManager manager = profileName == null ? null : Stores.cookies(profileName);

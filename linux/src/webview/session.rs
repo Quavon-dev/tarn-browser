@@ -530,16 +530,23 @@ pub(super) fn download_for_extension(state: &Rc<super::State>, args: &serde_json
     });
     FETCHES.with_borrow_mut(|f| f.push(Fetch { view: view.clone(), tab: Rc::downgrade(state), asked, https_only }));
     view.load_uri(url.as_str());
+    let waiting = view.downgrade();
+    glib::timeout_add_local_once(browser_core::tarn_ext::router::DOWNLOAD_START, move || {
+        if let Some(view) = waiting.upgrade() {
+            end_fetch(&view, "it did not start in time.");
+        }
+    });
 }
 
 /// A hidden view's navigation or redirect may be requested: an address the download could have
-/// started at, judged at its own site's level in the tab's profile.
+/// started at, judged at its own site's level in the tab's profile, and on no domain set that
+/// refuses downloads.
 fn fetch_may_follow(view: &webkit6::WebView, decision: &webkit6::PolicyDecision) -> bool {
     let url = super::navigation_uri(decision).and_then(|(_, uri)| Url::parse(&uri).ok());
     FETCHES.with_borrow(|f| {
         let fetch = f.iter().find(|f| f.view == *view)?;
         let (url, state) = (url?, fetch.tab.upgrade()?);
-        Some(engine::tarn_ext::download_redirect_allowed(&url, fetch.https_only, Some(state.site(&url).level)))
+        Some(engine::tarn_ext::download_redirect_allowed(&url, fetch.https_only, Some(state.site(&url).level)) && !super::refuses_download(&state, &url))
     }) == Some(true)
 }
 
