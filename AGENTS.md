@@ -483,6 +483,20 @@ Security and privacy
      - The engine's own trust evaluation still runs; the exception only answers its failure for
        that certificate. It permits no change to the system's trust store and no new outbound
        request by the shell.
+   - **Engine updates that move the `cef` crate** (threat model S13). `chromium-update.yml`'s
+     `tag` job may tag and release a merged Chromium update whose `cef` crate differs from the
+     latest release's, in place of a maintainer starting that release, under all of these
+     conditions:
+     - The commit is the merge of the update app's own `chromium-update/` pull request, which a
+       maintainer approved and on which every required check passed, the licence list and Flatpak
+       sources checks and `deny` included.
+     - Against `main` before the merge it changes only `packaging/cef.lock`, `Cargo.toml`, the
+       lockfiles, `crates/*/Cargo.toml`, the licence lists and the Flatpak sources; in
+       `crates/*/Cargo.toml` only the version of each `cef` pin changes, in `Cargo.toml` only the
+       version line, and `packaging/cef.lock` names the build of its branch. A merge that also
+       changes code is still released by a maintainer.
+     - The release is still signed and published only after a maintainer approves its
+       `release-signing` deployment.
    - **CLI all-access mode** (threat model S17). On desktop, the Claude Code or Codex CLI the user
      chose as the assistant's provider may run with its own tools on, so it can read, change and
      delete files and run commands as the user, under all of these conditions:
@@ -500,7 +514,7 @@ Security and privacy
        says so above the switch.
      - The CLI still runs through `tarn-cli-bridge`: the binary checked as for the tools-off mode,
        no shell, the prompt on stdin, a minimal environment, the same timeout and output cap, its
-       own process group killed when the run ends or the user cancels. Only the arguments that
+       own process group (on Windows its job object) killed when the run ends or the user cancels. Only the arguments that
        turn tools off (for Claude Code with `--restricted`, which refuses to skip questions; for
        Codex the read-only sandbox) are replaced by the CLI's own option to skip its permission
        questions; MCP servers, slash commands and customizations stay off, and it starts in the
