@@ -189,6 +189,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 - Pinned sites stay at the top of the sidebar while the tabs below them scroll. On macOS, Windows,
   Linux and the iPad's Mac layout.
+- Tidy and its Undo move each tab to its new place with an animation instead of jumping, on macOS
+  and Windows; Reduce Motion turns it off.
 - The address field takes the theme's colour for its fill, so Graphite's field is grey instead of
   Tarn's blue. The address, "Not Secure", the placeholder, the Shield button and the field's edge
   keep their fixed colours, and a theme whose fill would make them hard to read keeps Tarn's. On

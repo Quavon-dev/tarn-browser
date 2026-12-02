@@ -65,6 +65,8 @@ pub struct Motion {
     lists: RefCell<HashMap<usize, ScrollHandle>>,
     /// The row the arrow or Tab keys last moved the focus from; it and its neighbours stay built.
     keyboard: Option<TabKey>,
+    /// Rows and group cards gliding to their new places after Tidy or its Undo.
+    pub(crate) reflow: std::rc::Rc<RefCell<browser_core::motion::Reflow>>,
 }
 
 impl Motion {
@@ -927,6 +929,19 @@ fn tiles(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
 }
 
 fn tab_row(b: &Browser, t: &Tab, indent: f32, cx: &mut Context<Browser>) -> AnyElement {
+    if b.pref(Pref::ReduceMotion) {
+        return tab_row_in_place(b, t, indent, cx);
+    }
+    let key = b.model.key(t);
+    ui::motion::reflow(b.motion.reflow.clone(), reflow_key(key.private, t.id, false), true, tab_row_in_place(b, t, indent, cx)).into_any_element()
+}
+
+/// A tab row or group card's key in `Motion::reflow`.
+fn reflow_key(private: bool, id: Id, group: bool) -> u64 {
+    (id as u64) << 2 | u64::from(private) << 1 | u64::from(group)
+}
+
+fn tab_row_in_place(b: &Browser, t: &Tab, indent: f32, cx: &mut Context<Browser>) -> AnyElement {
     let key = b.model.key(t);
     let active = b.model.active == Some(key);
     let title: SharedString = label(t).into();
@@ -1567,6 +1582,14 @@ fn inner_height(rows: usize) -> f32 {
 }
 
 fn group_card(b: &Browser, ix: usize, g: &Group, cx: &mut Context<Browser>) -> AnyElement {
+    if b.pref(Pref::ReduceMotion) {
+        return group_card_in_place(b, ix, g, cx);
+    }
+    let private = b.model.current_space().is_some_and(|s| s.private);
+    ui::motion::reflow(b.motion.reflow.clone(), reflow_key(private, g.id, true), false, group_card_in_place(b, ix, g, cx)).into_any_element()
+}
+
+fn group_card_in_place(b: &Browser, ix: usize, g: &Group, cx: &mut Context<Browser>) -> AnyElement {
     let id = g.id;
     let chrome = b.pref(Pref::SidebarCards);
     let name_text: SharedString = bounded_title(&g.name).into();
@@ -1629,7 +1652,8 @@ fn group_card(b: &Browser, ix: usize, g: &Group, cx: &mut Context<Browser>) -> A
             .flex_col()
             .gap(px(Theme::row_gap()))
             .p(px(INNER_PAD))
-            .overflow_hidden()
+            // Clipped only while it opens or closes, so rows Tidy sorts in are seen arriving.
+            .when(toggling, |d| d.overflow_hidden())
             .rounded(px(Theme::radius_row() + INNER_PAD))
             .when(!chrome, |d| d.bg(Theme::raised()).border_1().border_color(Theme::hairline()))
             .children(tabs);
