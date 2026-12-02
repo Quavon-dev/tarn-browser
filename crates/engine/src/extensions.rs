@@ -5,6 +5,9 @@ use std::ptr::NonNull;
 use std::rc::Rc;
 
 use block2::{DynBlock, RcBlock};
+use core_foundation::base::{CFType, CFTypeRef, TCFType};
+use core_foundation::dictionary::{CFDictionary, CFDictionaryRef};
+use core_foundation::string::{CFString, CFStringRef};
 use core_foundation::url::CFURL;
 use dispatch2::MainThreadBound;
 use objc2::rc::{Retained, Weak};
@@ -67,6 +70,8 @@ pub struct Extension {
     web: Retained<WKWebExtension>,
     bitwarden: bool,
     unpacked: bool,
+    /// Safari's identifier for an app extension with a valid signature (`safari_id`).
+    safari_id: Option<String>,
 }
 
 /// One extension to run, with the host decisions the user stored for it.
@@ -98,7 +103,7 @@ impl Extension {
             // SAFETY: WebKit passes a valid extension or null, and a valid error or null.
             let (web, error) = unsafe { (Retained::retain(web), error.as_ref()) };
             let result = match web {
-                Some(web) => Ok(Extension { path: path.clone(), key: key.clone(), web, bitwarden: false, unpacked: true }),
+                Some(web) => Ok(Extension { path: path.clone(), key: key.clone(), web, bitwarden: false, unpacked: true, safari_id: None }),
                 None => Err(error.map_or_else(|| "the extension could not be loaded".to_owned(), |e| e.localizedDescription().to_string())),
             };
             if let Some(done) = done.borrow_mut().take() {
@@ -226,7 +231,7 @@ pub fn discover(done: impl FnOnce(Vec<Extension>) + 'static) {
     let done = MainThreadBound::new(done, mtm);
     let queue = dispatch2::DispatchQueue::global_queue(dispatch2::GlobalQueueIdentifier::QualityOfService(dispatch2::DispatchQoS::UserInitiated));
     queue.exec_async(move || {
-        let found: Vec<(PathBuf, bool)> = std::fs::read_dir(APPLICATIONS)
+        let found: Vec<(PathBuf, bool, Option<String>)> = std::fs::read_dir(APPLICATIONS)
             .into_iter()
             .flatten()
             .flatten()
@@ -237,7 +242,8 @@ pub fn discover(done: impl FnOnce(Vec<Extension>) + 'static) {
             .filter_map(|path| {
                 let bundle = safari_extension(&path)?;
                 let bitwarden = bundle.bundleIdentifier().is_some_and(|id| id.to_string() == BITWARDEN_EXTENSION) && signed_by_bitwarden(&path);
-                Some((path, bitwarden))
+                let safari_id = safari_id(&path);
+                Some((path, bitwarden, safari_id))
             })
             .collect();
         dispatch2::DispatchQueue::main().exec_async(move || {
@@ -247,10 +253,10 @@ pub fn discover(done: impl FnOnce(Vec<Extension>) + 'static) {
     });
 }
 
-fn load_app_extensions(found: Vec<(PathBuf, bool)>, done: impl FnOnce(Vec<Extension>) + 'static, mtm: MainThreadMarker) {
-    let bundles: Vec<(PathBuf, Retained<NSBundle>, bool)> = found
+fn load_app_extensions(found: Vec<(PathBuf, bool, Option<String>)>, done: impl FnOnce(Vec<Extension>) + 'static, mtm: MainThreadMarker) {
+    let bundles: Vec<(PathBuf, Retained<NSBundle>, bool, Option<String>)> = found
         .into_iter()
-        .filter_map(|(path, bitwarden)| Some((path.clone(), NSBundle::bundleWithPath(&NSString::from_str(&path.to_string_lossy()))?, bitwarden)))
+        .filter_map(|(path, bitwarden, id)| Some((path.clone(), NSBundle::bundleWithPath(&NSString::from_str(&path.to_string_lossy()))?, bitwarden, id)))
         .collect();
     let pending: Pending = Rc::new(RefCell::new((bundles.len(), Vec::new(), Some(Box::new(done)))));
     let finish = |pending: &Pending| {
@@ -264,7 +270,7 @@ fn load_app_extensions(found: Vec<(PathBuf, bool)>, done: impl FnOnce(Vec<Extens
         }
     };
     finish(&pending);
-    for (path, bundle, bitwarden) in bundles {
+    for (path, bundle, bitwarden, safari_id) in bundles {
         let pending = pending.clone();
         let handler = RcBlock::new(move |web: *mut WKWebExtension, _: *mut NSError| {
             // SAFETY: WebKit passes a valid extension or null.
@@ -273,7 +279,9 @@ fn load_app_extensions(found: Vec<(PathBuf, bool)>, done: impl FnOnce(Vec<Extens
                 let mut state = pending.borrow_mut();
                 state.0 -= 1;
                 if let Some(web) = web {
-                    state.1.push(Extension { key: path.display().to_string(), path: path.clone(), web, bitwarden, unpacked: false });
+                    let extension =
+                        Extension { key: path.display().to_string(), path: path.clone(), web, bitwarden, unpacked: false, safari_id: safari_id.clone() };
+                    state.1.push(extension);
                 }
             }
             finish(&pending);
@@ -300,8 +308,62 @@ fn safari_extension(path: &Path) -> Option<Retained<NSBundle>> {
     point.is_some_and(|p| p.to_string() == SAFARI_EXTENSION_POINT).then_some(bundle)
 }
 
+/// Safari's identifier for the app extension at `path`, `<bundle id> (<team id>)`: pages address
+/// it in `runtime.sendMessage` (`externally_connectable`), and WebKit finds the context by it.
+/// Only with a valid signature chained to Apple, so no other app can take a developer's identifier.
+fn safari_id(path: &Path) -> Option<String> {
+    #[link(name = "Security", kind = "framework")]
+    unsafe extern "C" {
+        static kSecCodeInfoTeamIdentifier: CFStringRef;
+        fn SecCodeCopySigningInformation(code: CFTypeRef, flags: u32, information: *mut CFDictionaryRef) -> i32;
+    }
+    const SIGNING_INFORMATION: u32 = 1 << 1;
+    let bundle = NSBundle::bundleWithPath(&NSString::from_str(&path.to_string_lossy()))?.bundleIdentifier()?.to_string();
+    let requirement = "anchor apple generic".parse::<SecRequirement>().ok()?;
+    let code = CFURL::from_path(path, true).and_then(|url| SecStaticCode::from_path(&url, Flags::NONE).ok())?;
+    code.check_validity(Flags::NONE, &requirement).ok()?;
+    // SAFETY: `code` is a live SecStaticCodeRef; the call returns a +1 CFDictionary or nothing,
+    // and the Security framework's constant key is valid for the life of the process.
+    let team = unsafe {
+        let mut info: CFDictionaryRef = std::ptr::null();
+        if SecCodeCopySigningInformation(code.as_CFTypeRef(), SIGNING_INFORMATION, &mut info) != 0 || info.is_null() {
+            return None;
+        }
+        let info = CFDictionary::<CFString, CFType>::wrap_under_create_rule(info);
+        info.find(CFString::wrap_under_get_rule(kSecCodeInfoTeamIdentifier)).and_then(|t| t.downcast::<CFString>())?.to_string()
+    };
+    Some(format!("{bundle} ({team})"))
+}
+
+/// The identifier that names the context and its storage: Safari's for an app extension, else the
+/// origin's. Storage an earlier version kept under the origin's identifier moves along.
+fn storage_id(seed: &str, extension: &Extension) -> String {
+    let origin = context_id(seed, &extension.key);
+    let Some(id) = extension.safari_id.clone() else { return origin };
+    if move_storage(&crate::data_store::extension_folders(seed), &origin, &id) { id } else { origin }
+}
+
+/// Whether nothing is left under `from`: a failed move keeps the storage where it is.
+fn move_storage(folders: &[PathBuf], from: &str, to: &str) -> bool {
+    folders.iter().all(|folder| {
+        let (old, new) = (folder.join(from), folder.join(to));
+        !old.is_dir() || new.exists() || std::fs::rename(old, new).is_ok()
+    })
+}
+
+/// WebKit's folders for the context whose origin is `origin`, under whichever identifier: its
+/// `State.plist` records the origin (`LastSeenBaseURL`), also after the app is gone.
+fn storage_folders(folders: &[PathBuf], origin: &str) -> Vec<PathBuf> {
+    let names = |plist: Vec<u8>| plist.windows(origin.len()).any(|w| w == origin.as_bytes());
+    folders
+        .iter()
+        .flat_map(|f| std::fs::read_dir(f).into_iter().flatten().flatten().map(|e| e.path()))
+        .filter(|dir| dir.file_name().is_some_and(|n| n == origin) || std::fs::read(dir.join("State.plist")).is_ok_and(names))
+        .collect()
+}
+
 /// A stable identifier per profile and extension that sites cannot guess: it names the
-/// extension's storage and its `safari-web-extension://` origin, which pages can see.
+/// extension's `safari-web-extension://` origin, which pages can see, and an unpacked extension's storage.
 fn context_id(seed: &str, key: &str) -> String {
     let hash = Sha256::digest(format!("{seed}\n{key}").as_bytes());
     let hex: String = hash[..16].iter().map(|b| format!("{b:02X}")).collect();
@@ -410,15 +472,15 @@ impl Profile {
             if self.contexts.contains_key(&extension.key) {
                 continue;
             }
-            let id = context_id(&self.seed, &extension.key);
+            let id = storage_id(&self.seed, extension);
             let known = crate::data_store::extension_folders(&self.seed).iter().any(|f| f.join(&id).join("State.plist").exists());
             let wait = if known { 0.0 } else { FRESH_CONTROLLER_SECONDS - self.created.elapsed().as_secs_f64() };
-            let id = NSString::from_str(&id);
+            let origin = context_id(&self.seed, &extension.key);
             // SAFETY: main-thread setup of a fresh context before it is loaded.
             unsafe {
                 let context = WKWebExtensionContext::contextForExtension(&extension.web);
-                context.setUniqueIdentifier(&id);
-                if let Some(base) = NSURL::URLWithString(&NSString::from_str(&format!("{SCHEME}://{id}/"))) {
+                context.setUniqueIdentifier(&NSString::from_str(&id));
+                if let Some(base) = NSURL::URLWithString(&NSString::from_str(&format!("{SCHEME}://{origin}/"))) {
                     context.setBaseURL(&base);
                 }
                 let private = !self.controller.configuration().isPersistent();
@@ -540,8 +602,7 @@ impl Profile {
     /// context, which also covers a context that could not be loaded. `done` runs afterwards.
     pub(crate) fn remove(&mut self, key: &str, done: impl FnOnce() + 'static) {
         forget_session(&self.seed, Some(key));
-        let id = context_id(&self.seed, key);
-        let folders: Vec<PathBuf> = crate::data_store::extension_folders(&self.seed).into_iter().map(|f| f.join(&id)).collect();
+        let folders = storage_folders(&crate::data_store::extension_folders(&self.seed), &context_id(&self.seed, key));
         let finish = move || {
             for folder in &folders {
                 std::fs::remove_dir_all(folder).ok();
@@ -1658,7 +1719,7 @@ fn native_message(
 
 #[cfg(test)]
 mod tests {
-    use super::{Request, context_id, own_page, port_reply, port_request, route};
+    use super::{Request, context_id, move_storage, own_page, port_reply, port_request, route, safari_id, storage_folders};
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
     use objc2_foundation::{NSDictionary, NSNumber, NSString};
@@ -1761,5 +1822,41 @@ mod tests {
         assert_ne!(a, context_id("seed-a", "/Applications/Y.app/Contents/PlugIns/y.appex"));
         assert_eq!(a.len(), 36);
         assert!(a.chars().all(|c| c == '-' || c.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn storage_moves_to_the_safari_id_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let folders = [dir.path().join("a"), dir.path().join("b")];
+        std::fs::create_dir_all(folders[0].join("OLD")).unwrap();
+        std::fs::write(folders[0].join("OLD/State.plist"), "kept").unwrap();
+        std::fs::create_dir_all(folders[1].join("OLD")).unwrap();
+        std::fs::create_dir_all(folders[1].join("x.y (TEAM)")).unwrap();
+        assert!(move_storage(&folders, "OLD", "x.y (TEAM)"));
+        assert_eq!(std::fs::read_to_string(folders[0].join("x.y (TEAM)/State.plist")).unwrap(), "kept");
+        assert!(!folders[0].join("OLD").exists());
+        assert!(folders[1].join("OLD").exists(), "existing storage under the new id is never replaced");
+    }
+
+    #[test]
+    fn removal_finds_storage_by_its_origin_under_any_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let folders = [dir.path().join("a")];
+        for (name, plist) in [("ORIGIN", "x"), ("x.y (TEAM)", "safari-web-extension://ORIGIN/"), ("z.w (TEAM)", "safari-web-extension://OTHER/")] {
+            std::fs::create_dir_all(folders[0].join(name)).unwrap();
+            std::fs::write(folders[0].join(name).join("State.plist"), plist).unwrap();
+        }
+        let mut found = storage_folders(&folders, "ORIGIN");
+        found.sort();
+        assert_eq!(found, [folders[0].join("ORIGIN"), folders[0].join("x.y (TEAM)")]);
+    }
+
+    #[test]
+    fn an_unsigned_bundle_has_no_safari_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let appex = dir.path().join("x.appex/Contents");
+        std::fs::create_dir_all(&appex).unwrap();
+        std::fs::write(appex.join("Info.plist"), r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>me.proton.pass.catalyst.safari-extension</string></dict></plist>"#).unwrap();
+        assert_eq!(safari_id(&dir.path().join("x.appex")), None);
     }
 }

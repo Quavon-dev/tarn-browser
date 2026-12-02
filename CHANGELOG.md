@@ -88,6 +88,9 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- On macOS, signing in to an app's Safari extension through its website works: Proton Pass no
+  longer stops with "An error occurred while communicating with the extension". Tarn names an app
+  extension as Safari does, so the sites it lists can reach it; what it stored moves along.
 - On macOS and Windows, renaming a folder, group, space or tab in the sidebar shows the whole name
   from its start in a field that takes the row's width; clicking, double-clicking or dragging inside
   the field edits the name instead of folding the folder, starting the rename again or moving it.
