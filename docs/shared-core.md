@@ -244,16 +244,18 @@ Store install link: every implementation cancels a main-frame navigation the use
 (`nav_policy::store_link_asks`: a shell load that is not a link or pop-up the shell loads for a
 page, or a link click with a user gesture)
 whose URL `tarn_ext::store_install` maps to a catalog id (exactly
-`https://extensions.tarnbrowser.com/install/<id>`, with or without a final `/`), before any
-request, and reports `Event::StoreInstall(id)`; NSH engines emit `tarn_ext::STORE_EVENT`
-(`storeInstall`, `{id}`). Redirects, subframes and script navigations without a gesture load
+`https://extensions.tarnbrowser.com/install/<id>` or `https://themes.tarnbrowser.com/install/<id>`,
+with or without a final `/`), before any request, and reports `Event::StoreInstall(payload)`; NSH
+engines emit `tarn_ext::STORE_EVENT` (`storeInstall`, `{id: payload}`). The payload is the id, with
+`theme:` before it for the theme store; shells read it with `tarn_ext::StoreLink::parse`, so the
+engines carry both stores' links the same way. Redirects, subframes and script navigations without a gesture load
 normally. WebKit on macOS reads the gesture from the navigation action's private
 `_isUserInitiated` and redirects from `_isRedirect`; without them only shell loads count. iOS uses
 only public signals: a shell load or a main-frame `linkActivated` navigation, script-started ones
 and redirects after a link click included. The shell takes at most one store link per `install::STORE_LINK_INTERVAL` (10 s,
 `Core::admit_store_link`) and ignores the others without a sheet. It makes no request on the
-link: `extensions::install::store_step` (with `Core::store_link_allowed` for the tab and the
-catalog copy the shell already holds) returns the entry, which the shell keeps in an
+link: `extensions::install::store_step` (with `Core::store_link_allowed` for the tab, its store's host
+and the catalog copy the shell already holds) returns the entry, which the shell keeps in an
 `install::StoreSheet` and Settings › Extensions shows with `store_sheet`, or the notice the shell
 shows on the tab (no fresh catalog: load it in Settings › Extensions). A new store link replaces
 the sheet under a new `StoreToken` (sequence number, id and SHA-256); closing the Extensions pane
@@ -263,6 +265,13 @@ after the sheet appeared (on macOS and Windows also only while `Browser::layout_
 `store_confirm` checks everything again (and the same entry), then `Install::Official(entry)`; when the unpacked package's source is that entry
 (`store_confirmed`) the shell confirms it without a second prompt. Settings › Extensions links
 `extensions::STORE_URL` on every client.
+
+A theme store link goes the same way into Settings › Appearance, with `theme_fetch::store_step`,
+`store_confirm` and `store_sheet` and a `StoreSheet<theme_fetch::StoreOffer>`. Without a fresh
+catalog copy the sheet offers only the id (`StoreOffer::Unlisted`) and a Continue button, which
+loads the catalog and replaces the sheet with the entry under a new token and delay; Install then
+calls `fetch_official` and `save_official`. Settings › Appearance links `THEME_STORE_URL` on every
+client and checks installed official themes for updates only when the user asks.
 
 The shim (`tarn_ext_shim.js`) defines `chrome.*` and `browser.*` and talks only through these two
 functions: it sends `{"id": <n or null>, "call": "<api>", "args": [...]}` and receives
