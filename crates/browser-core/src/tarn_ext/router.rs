@@ -15,7 +15,7 @@ use super::{Access, Package};
 
 mod apis;
 mod extras;
-pub use apis::{CookieOp, DOWNLOAD_START, MAX_NOTIFY, NOT_ON_CLIENT, auth_redirect};
+pub use apis::{CookieOp, DOWNLOAD_START, MAX_NOTIFY, NOT_ON_CLIENT, auth_redirect, auth_stops};
 pub use extras::{MAX_MENU_ITEMS, MAX_REGISTERED_BYTES, MenuContext, MenuEntry, MenuKind, Registered};
 
 pub const MAX_RATE: usize = 200;

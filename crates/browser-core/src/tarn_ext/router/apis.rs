@@ -601,17 +601,20 @@ impl Router {
     }
 
     fn auth_flow(&mut self, sender: &Sender, id: Option<u64>, details: &Value, env: &Env) -> Vec<Out> {
+        let prefix = self.redirect_url(&sender.install_id, None);
         let checked = || -> Result<Url, String> {
             let url = web_url(details.get("url"), "identity.launchWebAuthFlow")?;
-            if url.scheme() != "https" || !engine::tarn_ext::opens_as_tab(&url) {
+            if url.scheme() != "https" || !engine::tarn_ext::opens_as_tab(&url) || (env.locked)(&url) || auth_stops(&prefix, &url) {
                 return Err("identity.launchWebAuthFlow: \"url\" must be an https web address.".to_owned());
             }
             if details.get("interactive").and_then(Value::as_bool) != Some(true) {
                 return Err("User interaction required.".to_owned());
             }
+            if self.pending.values().any(|r| r.sender.install_id == sender.install_id && matches!(r.what, Pending::Auth { .. })) {
+                return Err("identity.launchWebAuthFlow: a sign-in window of this extension is already open.".to_owned());
+            }
             Ok(url)
         };
-        let prefix = self.redirect_url(&sender.install_id, None);
         let started = checked().and_then(|url| {
             self.may_open(&sender.install_id, "identity.launchWebAuthFlow", env.now)?;
             Ok((self.pend(sender, id, Pending::Auth { prefix: prefix.clone() }, env.now)?, url))
@@ -654,6 +657,13 @@ impl Router {
 pub fn auth_redirect(prefix: &str, url: &Url) -> bool {
     let wanted = Url::parse(prefix).ok();
     url.scheme() == "https" && url.port().is_none() && wanted.is_some_and(|w| w.host_str() == url.host_str()) && url.as_str().starts_with(prefix)
+}
+
+/// Whether the auth window waiting for `prefix` stops at `url` without loading it: any address on
+/// the install's own `chromiumapp.org` host, whatever its scheme or port, so no request reaches
+/// it; `auth_flow_done` then answers only what `auth_redirect` accepts.
+pub fn auth_stops(prefix: &str, url: &Url) -> bool {
+    Url::parse(prefix).ok().is_some_and(|w| w.host_str().is_some_and(|h| url.host_str().is_some_and(|u| u.trim_end_matches('.').eq_ignore_ascii_case(h))))
 }
 
 fn new_cookie(url: &Url, map: &Map<String, Value>) -> Result<Cookie, String> {

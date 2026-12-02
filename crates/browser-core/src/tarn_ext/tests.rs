@@ -2134,7 +2134,7 @@ fn a_download_from_a_lockdown_site_is_refused() {
 
 #[test]
 fn an_auth_flow_returns_only_its_own_redirect() {
-    use super::router::auth_redirect;
+    use super::router::{auth_redirect, auth_stops};
     let mut w = switched_world();
     all_on(&mut w);
     let now = Instant::now();
@@ -2155,10 +2155,35 @@ fn an_auth_flow_returns_only_its_own_redirect() {
     let back = url(&format!("{own}cb?code=1"));
     assert_eq!(posts(&w.router.auth_flow_done(request, Some(&back)))[0].1["result"], back.as_str());
     let (request, _) = start(&mut w);
+    let again = w.send(BACKGROUND, json!({"id": 10, "call": "identity.launchWebAuthFlow", "args": [{"url": "https://auth.test/", "interactive": true}]}), now);
+    assert!(posts(&again)[0].1["error"].as_str().is_some_and(|e| e.contains("already open")), "one window per install: {again:?}");
     let other = url("https://other.chromiumapp.org/cb?code=1");
     assert!(posts(&w.router.auth_flow_done(request, Some(&other)))[0].1["error"].is_string());
-    assert!(!auth_redirect(&own, &url(&format!("http://{}.chromiumapp.org/", w.package.origin_id))));
+    let insecure = url(&format!("http://{}.chromiumapp.org/", w.package.origin_id));
+    assert!(!auth_redirect(&own, &insecure) && auth_stops(&own, &insecure), "the window stops there but the flow fails");
+    assert!(auth_stops(&own, &url(&format!("https://{}.chromiumapp.org.:8443/x", w.package.origin_id))));
+    assert!(!auth_stops(&own, &url(&format!("https://{}.chromiumapp.org.evil.test/", w.package.origin_id))));
     assert!(!auth_redirect(&own, &url(&format!("https://{}.chromiumapp.org.evil.test/", w.package.origin_id))));
+    assert!(!auth_stops(&own, &url("https://auth.test/")));
+    assert!(
+        w.call("identity.launchWebAuthFlow", json!([{"url": format!("{own}x"), "interactive": true}]), now)["error"].is_string(),
+        "never the redirect itself"
+    );
+}
+
+#[test]
+fn an_auth_flow_never_opens_a_lockdown_site() {
+    let mut w = switched_world();
+    all_on(&mut w);
+    let now = Instant::now();
+    w.ready(now);
+    let env = Env { locked: &|u| u.host_str() == Some("locked.test"), tabs: &w.tabs, access: &granted, store: Some(&w.store), now };
+    let sender = Sender { install_id: ID.into(), from: BACKGROUND, origin: None };
+    let auth =
+        |host: &str| json!({"id": 3, "call": "identity.launchWebAuthFlow", "args": [{"url": format!("https://{host}/"), "interactive": true}]}).to_string();
+    let out = w.router.handle(&sender, &auth("locked.test"), &env);
+    assert!(posts(&out)[0].1["error"].is_string(), "{out:?}");
+    assert!(matches!(w.router.handle(&sender, &auth("a.test"), &env).first(), Some(Out::AuthFlow { .. })));
 }
 
 type Ran = Option<(u64, engine::tarn_ext::ScriptRun, u64)>;
