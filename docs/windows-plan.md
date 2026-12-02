@@ -409,16 +409,22 @@ If item 1 fails, the fallback is a sidebar in its own WebView2 with the stricter
   frames attached as targets of their own), rules
   in the request filter, pages from `tarn-extension://` registered per request context, all through
   the in-process DevTools channel (S22). Their popup is a Chromium view placed under the toolbar
-  button that closes on a second click, not a native popover. For full extensions: CEF 156 (Chrome
-  style) has no extension API. A spike found that
+  button that closes on a second click, not a native popover. For full extensions: CEF 158 (Chrome
+  style, checked again for this release) still has no extension API: no per-request-context load,
+  no host-permission or per-API callback, so neither Tarn's per-site grants nor its per-extension
+  permission switches could gate a Chrome extension's APIs. A spike on CEF 156 found that
   `--disable-extensions-except` / `--load-extension` load unpacked MV3 extensions, run their
   content scripts and open their popups in a separate browser, but only at Chromium's start and
   for every request context at once: an extension cannot be limited to one profile, kept out of
   private spaces, or asked for per site (CEF has no host-permission callback; Chromium resets
   hand-written permission prefs), and `Extensions.loadUnpacked` needs a remote-debugging pipe,
   which S22 refuses. Shipping that would break S18 (per-profile installs, per-site prompts, none in
-  private or Lockdown), so Tarn's runtime is the only one on Windows until CEF offers per-context
-  loading and host permissions.
+  private or Lockdown), so Tarn's runtime is the only one on Windows and in macOS Chromium tabs
+  until CEF offers per-context loading and host permissions. Chrome's own extension system is
+  switched off (`--disable-extensions`; its component extensions, the PDF viewer among them, still
+  load), and a browser Chrome makes on its own (a tab an extension or a Chrome command would open, a second launch) gets Tarn's
+  `ChromeMadeClient`, which closes it before it loads anything instead of leaving a Chrome window
+  with Chrome's toolbar.
 - **On-device model, a gap.** Windows' on-device language model (`Microsoft.Windows.AI.Text`)
   belongs to the Windows App SDK, which the `windows` and `windows-sys` crates in `Cargo.lock` do not
   cover; reaching it needs the Windows App SDK runtime and its projection, a new dependency. The

@@ -75,6 +75,9 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- Chromium tabs on macOS and Windows no longer open a separate Chrome window with Chrome's toolbar
+  by themselves, for example after an extension install: a window Chromium opens on its own is
+  closed at once.
 - On macOS and Windows, renaming a folder, group, space or tab in the sidebar shows the whole name
   from its start in a field that takes the row's width; clicking, double-clicking or dragging inside
   the field edits the name instead of folding the folder, starting the rename again or moving it.
