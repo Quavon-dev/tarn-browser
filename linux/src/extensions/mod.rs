@@ -31,6 +31,7 @@ pub enum Note {
     OpenOptions { profile: Id, install: String },
     OpenSidePanel { profile: Id, install: String },
     Notify { profile: Id, install: String, id: String, text: String },
+    Unnotify { profile: Id, install: String, id: String },
     CloseTab { profile: Id, tab: u64 },
     ReloadTab { profile: Id, tab: u64 },
     Changed,
@@ -242,7 +243,7 @@ fn carry_out(effects: Effects) {
             Effect::Notify { profile, install_id, id, source, title, message } => {
                 with(|rt| note(rt, Note::Notify { profile, install: install_id, id, text: format!("{source}: {title} \u{2014} {message}") }))
             }
-            Effect::Unnotify { .. } => {}
+            Effect::Unnotify { profile, install_id, id } => with(|rt| note(rt, Note::Unnotify { profile, install: install_id, id })),
             Effect::Cookies { profile, request, op } => cookies(profile, request, op),
             Effect::Download { profile, request, .. } => {
                 carry_out(with(|rt| rt.rt.request_failed(profile, request, &format!("downloads.download {NOT_ON_CLIENT}"))));

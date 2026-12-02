@@ -479,6 +479,20 @@ fn switching_space_raises_no_tab_events_and_a_popup_makes_way_for_options() {
 }
 
 #[test]
+fn a_cleared_notification_leaves_nothing_to_open() {
+    let mut s = setup();
+    let now = Instant::now();
+    s.shell.toast("Shop Helper: Hi \u{2014} there".into());
+    s.shell.ext.notification = Some(("Shop Helper: Hi \u{2014} there".into(), s.profile, ID.into(), "n1".into()));
+    let clear = |id: &str| vec![runtime::Effect::Unnotify { profile: s.profile, install_id: ID.into(), id: id.into() }];
+    s.shell.carry(clear("n2"), now);
+    assert!(s.shell.can_open_notification(), "another notification's id");
+    s.shell.carry(clear("n1"), now);
+    assert!(s.shell.notice.is_none() && s.shell.ext.notification.is_none());
+    assert!(s.shell.open_notification().is_empty(), "Open sends no click for a cleared id");
+}
+
+#[test]
 fn an_extensions_notification_can_be_opened_once_and_goes_away() {
     let mut s = setup();
     s.shell.toast("Shop Helper: Hi \u{2014} there".into());

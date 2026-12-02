@@ -258,7 +258,7 @@ impl<D: Platform> Shell<D> {
         })
     }
 
-    fn carry(&mut self, outs: Effects, now: Instant) -> Vec<Effect> {
+    pub(crate) fn carry(&mut self, outs: Effects, now: Instant) -> Vec<Effect> {
         let mut effects = Vec::new();
         for out in outs {
             match out {
@@ -365,7 +365,15 @@ impl<D: Platform> Shell<D> {
                         effects.extend(self.carry(done, now));
                     }
                 }
-                runtime::Effect::Close(_) | runtime::Effect::ActionChanged(_) | runtime::Effect::Unnotify { .. } => {}
+                runtime::Effect::Unnotify { profile, install_id, id } => {
+                    if self.ext.notification.as_ref().is_some_and(|(_, p, i, n)| (*p, i, n) == (profile, &install_id, &id)) {
+                        if self.can_open_notification() {
+                            self.notice = self.download_notices.first().map(|n| n.0.clone());
+                        }
+                        self.ext.notification = None;
+                    }
+                }
+                runtime::Effect::Close(_) | runtime::Effect::ActionChanged(_) => {}
             }
         }
         effects

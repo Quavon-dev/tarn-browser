@@ -151,6 +151,7 @@ impl Browser {
                 self.show_toast(text.clone(), Some(ToastAction::Notification(Box::new((*profile, install.clone(), id.clone())))));
                 true
             }
+            Note::Unnotify { profile, install, id } => self.withdraw_toast(&ToastAction::Notification(Box::new((*profile, install.clone(), id.clone())))),
             Note::Changed | Note::PageClosed(_) | Note::OpenOptions { .. } | Note::OpenSidePanel { .. } => false,
         }
     }

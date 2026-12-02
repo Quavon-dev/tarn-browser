@@ -141,6 +141,11 @@ impl Toasts {
         current
     }
 
+    /// Drops the passing toast whose button is `action`, as when an extension clears its notification.
+    fn withdraw(&mut self, action: &Action) -> bool {
+        self.current.take_if(|t| t.action.as_ref() == Some(action)).is_some()
+    }
+
     /// Takes the toast `serial` away, passing or held.
     fn take(&mut self, serial: u64) -> Option<Toast> {
         if self.current.as_ref().is_some_and(|t| t.serial == serial) {
@@ -363,6 +368,13 @@ impl Browser {
         });
     }
 
+    pub(crate) fn withdraw_toast(&mut self, action: &Action, cx: &mut Context<Self>) {
+        if self.toast.withdraw(action) {
+            self.close_toast_window(cx);
+            cx.notify();
+        }
+    }
+
     fn close_toast_window(&mut self, cx: &mut Context<Self>) {
         self.toast.popup = None;
         if let Some(popup) = self.toast.window.take() {
@@ -557,6 +569,17 @@ mod tests {
         assert!(toasts.fade(second));
         assert!(toasts.live(None, None, None).is_some_and(|t| t.closing));
         assert!(toasts.expire(second));
+        assert!(toasts.live(None, None, None).is_none());
+    }
+
+    #[test]
+    fn a_cleared_notification_takes_only_its_own_toast_away() {
+        let mut toasts = Toasts::default();
+        let note = |id: &str| Action::Notification(Box::new((1, "ext".to_owned(), id.to_owned())));
+        toasts.show(Tone::Info, "Ext: hi".into(), Some(note("n1")), (None, None), false);
+        assert!(!toasts.withdraw(&note("n2")));
+        assert!(toasts.live(None, None, None).is_some());
+        assert!(toasts.withdraw(&note("n1")));
         assert!(toasts.live(None, None, None).is_none());
     }
 

@@ -695,7 +695,10 @@ fn run(core: &Rc<AppCore>, effects: Effects, cx: &mut App) {
                 let action = crate::toast::Action::Notification(Box::new((profile, install_id, id)));
                 notify(profile, &format!("{source}: {title} \u{2014} {message}"), action, cx)
             }
-            Effect::Unnotify { .. } => {}
+            Effect::Unnotify { profile, install_id, id } => {
+                let action = crate::toast::Action::Notification(Box::new((profile, install_id, id)));
+                crate::shared::each(cx, |b, _, cx| b.withdraw_toast(&action, cx));
+            }
             Effect::Cookies { profile, request, op } => {
                 let effects = cookies(core, profile, request, op);
                 run(core, effects, cx);

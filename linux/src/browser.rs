@@ -407,6 +407,17 @@ impl Browser {
         }
     }
 
+    /// Drops the toasts whose button is `action`, as when an extension clears its notification.
+    pub fn withdraw_toast(&mut self, action: &ToastAction) -> bool {
+        let waiting = self.toasts_waiting.len();
+        self.toasts_waiting.retain(|t| t.action.as_ref() != Some(action));
+        if self.toast.as_ref().is_some_and(|t| t.action.as_ref() == Some(action)) {
+            self.toast = (!self.toasts_waiting.is_empty()).then(|| self.toasts_waiting.remove(0));
+            return true;
+        }
+        waiting != self.toasts_waiting.len()
+    }
+
     /// Takes the toast away and shows the next one waiting; an extension's notification hears it went.
     pub fn dismiss_toast(&mut self) {
         if let Some(ToastAction::Notification(n)) = self.toast.as_ref().and_then(|t| t.action.as_ref()) {
