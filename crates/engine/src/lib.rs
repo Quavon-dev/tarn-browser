@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 pub mod agent_scripts;
 pub mod agent_socket;
 pub mod cert;

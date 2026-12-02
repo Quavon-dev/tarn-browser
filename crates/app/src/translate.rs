@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Page translation on this Mac (roadmap item 10): offered in the notice banner when a page
 //! declares a language other than the user's, never under Lockdown.
 

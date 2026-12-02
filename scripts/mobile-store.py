@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Verify released mobile artifacts and prepare store submissions without building code."""
 import argparse
 import base64

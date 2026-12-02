@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The icon a tab group or folder shows in place of its letter or folder glyph: one of `SYMBOLS`
 //! or a single emoji. Typed text and stored text pass the same check.
 

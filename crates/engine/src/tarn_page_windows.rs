@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! An install's own page on Windows (`tarn_ext::PageKind`): a Chromium view of the profile's
 //! store that loads only the install's `tarn-extension://` origin. The background page stays
 //! hidden; the popup is placed under the toolbar button until it is closed.

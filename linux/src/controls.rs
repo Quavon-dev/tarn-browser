@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use nsh_core::element::IntoProp;
 use nsh_core::prelude::*;
 pub use tarn_nsh_shared::controls::pressable;

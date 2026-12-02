@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 pub use tarn_nsh_shared::theme::*;
 
 pub const TOUCH_TARGET: f32 = 44.;

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Clean Up with the assistant: what a grouping request carries and how a checked proposal
 //! (`ai::grouping::parse`) becomes a `Sort` that `apply` and `undo` handle like any other (S2, S3).
 

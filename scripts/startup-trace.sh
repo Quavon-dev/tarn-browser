@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Times Tarn's startup on this Mac: builds the release binary, launches it RUNS times against a
 # throwaway data folder with TARN_STARTUP_TRACE=1 and prints the median of each step. A first,
 # unmeasured launch opens URL so that every measured launch restores one tab and commits it.

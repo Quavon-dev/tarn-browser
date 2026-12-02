@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! WebKit's default sends only the origin to another origin; Strict sends no referrer at all.
 //! Opens a window, so it runs only when asked: `cargo test -p app --test referrer -- --ignored`.
 

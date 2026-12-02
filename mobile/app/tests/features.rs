@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use browser_core::tabs::TabKey;
 use browser_core::toast::Tone;
 use serde_json::{Value, json};

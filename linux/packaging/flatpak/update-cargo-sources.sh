@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Regenerates cargo-sources.json from linux/Cargo.lock with flatpak-cargo-generator (pinned commit and
 # sha256), in a clean Fedora container with the generator's Python modules from Fedora.
 set -e

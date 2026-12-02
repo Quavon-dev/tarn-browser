@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The local channel an AI agent uses to reach a running Tarn (S31): a Unix socket that only the
 //! data folder's owner can open, or on Windows a named pipe for the current user that refuses
 //! remote clients. `tarn --mcp` relays the agent's stdio to it. One request is answered before the

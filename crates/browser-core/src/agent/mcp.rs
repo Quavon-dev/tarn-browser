@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! MCP over a byte stream of newline-delimited JSON-RPC: the stateless 2026-07-28 revision and the
 //! `initialize` handshake of the earlier ones, tools only.
 

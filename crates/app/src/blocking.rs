@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Ad, tracker, cookie-banner, malware, adult-content and pop-up blocking: the switches, the per-site
 //! choices and the verdict the navigation gate asks for on every navigation.
 

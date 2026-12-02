@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Bitwarden's biometric unlock as its Safari app extension does it: Touch ID, then the user key
 //! that the Bitwarden desktop app keeps in the login keychain once its own Touch ID unlock is on.
 

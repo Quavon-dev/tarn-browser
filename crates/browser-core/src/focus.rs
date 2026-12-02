@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 /// The parts of a browser window F6 moves the keyboard between, in its order.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Region {

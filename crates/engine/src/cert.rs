@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Certificate errors and the exceptions a user confirmed for them (threat model S7): one host, port
 //! and leaf certificate each. The engine's own trust evaluation runs first; an exception only
 //! answers its failure, and never one for a revoked certificate.

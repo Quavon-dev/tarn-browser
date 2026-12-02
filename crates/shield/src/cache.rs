@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The last accepted filter bundle on disk, re-verified on every read (S20).
 
 use std::collections::BTreeMap;

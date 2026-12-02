@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Chromium's `EarlyMallocZoneRegistration` (`base/allocator/early_zone_registration_apple.cc`).
 //! When the CEF framework loads, PartitionAlloc makes its malloc zone the default. Without a
 //! delegating zone registered first it unregisters and re-registers the system zone, and a free

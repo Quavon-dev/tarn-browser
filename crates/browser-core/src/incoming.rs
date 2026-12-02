@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::time::{Duration, Instant};
 
 use engine::nav_policy::{self, Decision, Source};

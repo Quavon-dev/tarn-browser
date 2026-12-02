@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 import base64, http.server, os, ssl, subprocess, sys, threading, time
 
 class Handler(http.server.SimpleHTTPRequestHandler):

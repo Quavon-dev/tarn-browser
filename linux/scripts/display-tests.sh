@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Runs the display tests (WebKitGTK under Xvfb) with HOME and the XDG directories in a fresh
 # temporary directory, so the ephemeral-store test can scan everything the engine wrote.
 set -e

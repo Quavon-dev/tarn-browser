@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The profile's Shield card (issue #3): the brand mark's glacier lake, its ridges and time of day
 //! drawn from a random value stored with the profile, and the card as a PNG for "Save as image".
 //! Everything is drawn on this Mac.

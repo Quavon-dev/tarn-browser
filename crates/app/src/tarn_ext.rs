@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Tarn extensions in the desktop shell (`browser_core::tarn_ext`): checked installs go into the
 //! profile's views, the site prompt is raised where the gate asks, and the runtime's effects are
 //! carried out. Every decision is the core's; this module only renders and forwards.
