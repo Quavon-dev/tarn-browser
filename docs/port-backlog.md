@@ -223,27 +223,23 @@ Shared API: `browser_core::tarn_ext::manifest` (the subset) and `browser_core::t
 `chrome.*` calls), `engine::tarn_ext` for engine hooks.
 Reference: `crates/browser-core/src/tarn_ext`, `crates/engine/src/tarn_ext_shim.js`.
 
-In the subset on every client: `scripting` for registered content scripts, `contextMenus` items,
-`commands`, each behind its switch in Settings › Extensions. Still missing everywhere:
-`scripting.executeScript`, `insertCSS` and `removeCSS` (a web view operation that runs a script or
-style sheet in the install's world of a frame now, on every engine), `offscreen` and a background
-that runs as a worker rather than a page. `webNavigation`, `notifications`, `sidePanel`, `cookies`,
-`downloads` and `identity` are in the subset; what their shells still lack is the entry above.
-Each is a new surface and goes through `docs/threat-model.md` S18 first, on every client.
-
-`commands`, each behind its switch in Settings › Extensions; `fontSettings` (an empty font list),
-`offscreen`, `userScripts`, `web_accessible_resources`, `content_security_policy`,
-`storage.managed_schema` and `world: "MAIN"` content scripts are accepted and grant nothing.
-`scripting.executeScript`, `insertCSS` and `removeCSS` run in a tab's top frame through the web view
-operation `run_extension_script` (`docs/shared-core.md` §1) on macOS and Windows. Dark Reader 4.9 from
-the Chrome Web Store installs and darkens pages in macOS WebKit tabs. Still missing everywhere:
-running a `world: "MAIN"` content script or `executeScript` in that world (refused as unsafe until an
-engine can bind a run to the document it checked), scripts in subframes, `webNavigation`, `notifications`,
-`offscreen`, `sidePanel`, `permissions`, `windows` and a background that runs as a worker rather
-than a page. uBlock Origin Lite is refused by its network rules: it enables 6 rule files (at most 5)
-whose rules use `priority`, `redirect`, `modifyHeaders`, `excludedRequestDomains`, `requestMethods`
-and `responseHeaders`, which the subset refuses; that is a decision for the maintainers (S18). Each
-is a new surface and goes through `docs/threat-model.md` S18 first, on every client.
+In the subset on every client: `scripting` for registered content scripts, `contextMenus` items
+and `commands`, each behind its switch in Settings › Extensions; `webNavigation`, `notifications`,
+`sidePanel`, `cookies`, `downloads` and `identity` too, and what their shells still lack is the
+entry above. `fontSettings` (an empty font list), `offscreen`, `userScripts`,
+`web_accessible_resources`, `content_security_policy`, `storage.managed_schema` and
+`world: "MAIN"` content scripts are accepted and grant nothing. `scripting.executeScript`,
+`insertCSS` and `removeCSS` run in a tab's top frame through the web view operation
+`run_extension_script` (`docs/shared-core.md` §1) on macOS and Windows; Linux, iOS and Android
+answer that the script could not run. Dark Reader 4.9 from the Chrome Web Store installs and
+darkens pages in macOS WebKit tabs. Still missing everywhere: running a `world: "MAIN"` content
+script or `executeScript` in that world (refused as unsafe until an engine can bind a run to the
+document it checked), scripts in subframes, `chrome.offscreen`, the `permissions` and `windows`
+permissions and a background that runs as a worker rather than a page. uBlock Origin Lite is
+refused by its network rules: it enables 6 rule files (at most 5) whose rules use `priority`,
+`redirect`, `modifyHeaders`, `excludedRequestDomains`, `requestMethods` and `responseHeaders`,
+which the subset refuses; that is a decision for the maintainers (S18). Each is a new surface and
+goes through `docs/threat-model.md` S18 first, on every client.
 
 - [ ] macOS — the page context menu shows no `contextMenus` items yet (`Runtime::menu` and
   `menu_clicked` from the WebKit and Chromium context menus); commands are in the command bar and on
