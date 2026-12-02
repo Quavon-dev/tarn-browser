@@ -49,9 +49,19 @@ impl SyncDir for FsDir {
             return Err(not_file());
         }
         // Whoever shares the folder could swap a link in after the check above.
-        let file = crate::ext_package::no_follow(false).open(path)?;
+        let file = crate::ext_package::no_follow(false).open(&path)?;
         if !file.metadata()?.is_file() {
             return Err(not_file());
+        }
+        // Windows opens a cloud drive's placeholder, itself a reparse point, only by following it;
+        // the file followed must then be the entry itself, never a link swapped in.
+        #[cfg(windows)]
+        {
+            let entry = crate::ext_package::no_follow(true).open(&path)?;
+            let id = |f: &std::fs::File| winapi_util::file::information(f).map(|i| (i.volume_serial_number(), i.file_index()));
+            if entry.metadata()?.is_symlink() || id(&entry)? != id(&file)? {
+                return Err(not_file());
+            }
         }
         let mut bytes = Vec::new();
         file.take(MAX_FILE_LEN as u64 + 1).read_to_end(&mut bytes)?;
