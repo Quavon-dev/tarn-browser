@@ -17,11 +17,16 @@ pub use engine::tarn_ext::{STORE_EVENT, STORE_URL, store_install};
 pub const MAX_ICON_BYTES: u64 = 1 << 20;
 pub const MAX_ICON_SIDE: u32 = 512;
 
+/// The source of a file whose CRX3 header carries a verified proof by the Chrome Web Store's key,
+/// followed by the extension id that header proves.
+pub const WEB_STORE_SOURCE: &str = "chrome-web-store:";
+
 /// The badge comes from where the extension was installed from, never from its manifest.
 pub fn badge(source: &str) -> String {
     match source {
         "appex" => "App".to_owned(),
         "file" => "Unverified · file".to_owned(),
+        s if s.starts_with(WEB_STORE_SOURCE) => "Unverified · Chrome Web Store".to_owned(),
         s if s.starts_with("official:") => "Official".to_owned(),
         s => crate::theme_library::github_source(s).map_or_else(|| "Unverified".to_owned(), |(_, name)| format!("Unverified · {name}")),
     }
@@ -29,6 +34,11 @@ pub fn badge(source: &str) -> String {
 
 pub fn may_use_all_sites(source: &str) -> bool {
     source == "appex" || source.starts_with("official:")
+}
+
+/// Whether Check for Update has somewhere to look: a GitHub repository or the official catalog.
+pub fn updatable(source: &str) -> bool {
+    github::github_source(source).is_some() || source.starts_with("official:")
 }
 
 /// The stored global "Allow extensions on every site" switch, the same setting on every client.
@@ -232,11 +242,14 @@ pub fn fetch_and_unpack(fetch: &dyn Fetch, what: Install, dir: PathBuf, revoked:
         }
     };
     let archive_sha256 = shield::bundle::sha256_hex(&bytes);
-    ext_package::unpack(&bytes, &dir, wrapped)?;
+    let crx = ext_package::unpack(&bytes, &dir, wrapped)?;
     let tree = ext_package::tree_sha256(&dir).map_err(|e| e.to_string())?;
     let (source, official, owner_id, release_tag) = match fetched {
         Fetched::Github(r) => (r.source(), None, r.owner_id as i64, r.tag.clone()),
-        Fetched::File => ("file".to_owned(), None, 0, String::new()),
+        Fetched::File => match crx.filter(|c| c.web_store) {
+            Some(c) => (format!("{WEB_STORE_SOURCE}{}", c.id), None, 0, String::new()),
+            None => ("file".to_owned(), None, 0, String::new()),
+        },
         Fetched::Official(entry) => (format!("official:{}", entry.id), Some(entry), 0, String::new()),
     };
     Ok(Step::Unpacked(Box::new(Unpacked { owner_id, asset, release_tag, dir, archive_sha256, tree, source, official })))
@@ -259,6 +272,10 @@ mod tests {
         assert_eq!(badge("official:ublock"), "Official");
         assert_eq!(badge("github:7:a/b"), "Unverified · a/b");
         assert_eq!(badge("file"), "Unverified · file");
+        let store = format!("{WEB_STORE_SOURCE}ddkjiahejlhfcafbddmgiahcphecmpfh");
+        assert_eq!(badge(&store), "Unverified · Chrome Web Store");
+        assert!(!may_use_all_sites(&store) && !every_site(true, true, &store) && !updatable(&store) && !updatable("file"));
+        assert!(updatable("github:7:a/b") && updatable("official:x") && !updatable("appex"));
         assert!(may_use_all_sites("appex") && may_use_all_sites("official:x"));
         assert!(!may_use_all_sites("github:7:a/b") && !may_use_all_sites("file"));
         assert!(every_site(false, true, "appex") && every_site(true, false, "official:x") && !every_site(false, false, "appex"));

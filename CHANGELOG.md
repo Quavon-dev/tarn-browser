@@ -61,6 +61,10 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
+- A `.crx` extension file installs only when its CRX3 signatures verify: every proof in its header
+  must sign the package, one of them by the key its Chrome extension id names, or Tarn refuses the
+  file. A file the Chrome Web Store signed shows "Unverified · Chrome Web Store" with its extension
+  id; it still asks on every site, like any file. On every client.
 - Settings are easier to read. Choices with long names, such as when tabs sleep or the search
   engine, open in a menu behind a button with a clearer pop-up arrow; on iOS and Android only a row
   of more choices than fit the width does. On macOS, Windows and Linux a long description keeps one

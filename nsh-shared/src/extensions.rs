@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use browser_core::extensions::install::{self, Fetched, Pending, Slot, StoreCatalog, StoreContext};
-use browser_core::extensions::{EVERY_SITE_SETTING, Install, badge, every_site_setting, may_use_all_sites};
+use browser_core::extensions::{EVERY_SITE_SETTING, Install, badge, every_site_setting, may_use_all_sites, updatable};
 use browser_core::github::{Asset, Hop};
 use browser_core::tabs::TabKey;
 use browser_core::theme_fetch::{self as fetch, shown};
@@ -316,7 +316,7 @@ fn installed<H: Host>(pane: Pane<H>, r: InstalledExtension) -> View {
         let cleared = host.forget_answers(forget.profile_id, &forget.install_id);
         pane.report(Some(forget.profile_id), cleared, "It asks again on every site.");
     }));
-    if r.source != "file" {
+    if updatable(&r.source) {
         buttons = buttons.child(pill("Check for Update", move || pane.update(&update)));
     }
     let question = format!("Remove the extension \u{201C}{}\u{201D}?", browser_core::text::bounded_title(&r.name));
