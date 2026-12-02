@@ -4,6 +4,7 @@ use std::path::Path;
 
 use store::{Id, Store};
 
+use crate::backdrop::Scene;
 use crate::effects::{Effect, Style};
 use crate::prefs::Switch;
 use crate::theme::{self, Active, Backing, Corners, Glass, Origin, Scheme, Selection, Source, ThemeRef, Tokens};
@@ -11,6 +12,7 @@ use crate::theme::{self, Active, Backing, Corners, Glass, Origin, Scheme, Select
 pub const REVOKED_SETTING: &str = "theme.revoked";
 pub const REVOKED_REPOS_SETTING: &str = "theme.revoked_repos";
 pub const SEARCH_EFFECT_SETTING: &str = "search_effect";
+pub const BACKDROP_SETTING: &str = "backdrop";
 pub const DESIGN_SETTING: &str = "design";
 pub const TRANSPARENCY_SETTING: &str = "design.transparency";
 pub const CORNERS_SETTING: &str = "design.corners";
@@ -43,7 +45,10 @@ pub fn remember_withdrawn_repos(store: &Store) {
     let before = repos.len();
     let themes = store.themes().unwrap_or_default().into_iter().map(|t| (t.repo_id, t.sha256));
     let effects = store.effects().unwrap_or_default().into_iter().map(|e| (e.repo_id, e.sha256));
-    repos.extend(themes.chain(effects).filter(|(repo, sha)| *repo > 0 && shield::revocations::contains(&revoked, sha)).map(|(repo, _)| repo as u64));
+    let backdrops = store.backdrops().unwrap_or_default().into_iter().map(|b| (b.repo_id, b.sha256));
+    repos.extend(
+        themes.chain(effects).chain(backdrops).filter(|(repo, sha)| *repo > 0 && shield::revocations::contains(&revoked, sha)).map(|(repo, _)| repo as u64),
+    );
     if repos.len() != before {
         store.set_setting(REVOKED_REPOS_SETTING, &repos.iter().map(u64::to_string).collect::<Vec<_>>().join("\n")).ok();
     }
@@ -226,6 +231,120 @@ pub fn remove_effect(store: &Store, id: Id) -> Result<(), String> {
     store.delete_effect(id).map_err(|e| e.to_string())?;
     if effect_choice(store) == EffectChoice::Installed(id) {
         set_effect_choice(store, EffectChoice::Theme)?;
+    }
+    Ok(())
+}
+
+/// The start page backdrop chosen in Settings: the theme's, none, or an installed backdrop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BackdropChoice {
+    Theme,
+    None,
+    Installed(Id),
+}
+
+impl BackdropChoice {
+    pub fn key(self) -> String {
+        match self {
+            BackdropChoice::Theme => "theme".to_owned(),
+            BackdropChoice::None => "none".to_owned(),
+            BackdropChoice::Installed(id) => format!("backdrop:{id}"),
+        }
+    }
+
+    fn parse(s: &str) -> Option<BackdropChoice> {
+        match s {
+            "theme" => Some(BackdropChoice::Theme),
+            "none" => Some(BackdropChoice::None),
+            _ => s.strip_prefix("backdrop:")?.parse().ok().map(BackdropChoice::Installed),
+        }
+    }
+}
+
+pub fn backdrop_choice(store: &Store) -> BackdropChoice {
+    store.setting(BACKDROP_SETTING).ok().flatten().and_then(|v| BackdropChoice::parse(&v)).unwrap_or(BackdropChoice::Theme)
+}
+
+pub fn set_backdrop_choice(store: &Store, choice: BackdropChoice) -> Result<(), String> {
+    store.set_setting(BACKDROP_SETTING, &choice.key()).map_err(|e| e.to_string())
+}
+
+/// Chooses the next of: the theme's backdrop, none, then each installed backdrop that is not withdrawn.
+pub fn next_backdrop(store: &Store) -> Result<BackdropChoice, String> {
+    let installed = backdrop_rows(store).into_iter().filter(|b| !b.withdrawn);
+    let order: Vec<BackdropChoice> =
+        [BackdropChoice::Theme, BackdropChoice::None].into_iter().chain(installed.map(|b| BackdropChoice::Installed(b.id))).collect();
+    let current = backdrop_choice(store);
+    let next = order.iter().position(|c| *c == current).map_or(BackdropChoice::Theme, |ix| order[(ix + 1) % order.len()]);
+    set_backdrop_choice(store, next)?;
+    Ok(next)
+}
+
+/// Adds a backdrop file the user chose, as Unverified, and uses it.
+pub fn add_backdrop(store: &Store, css: &str, now: i64) -> Result<Id, String> {
+    let origin = Origin { sha256: sha256(css.as_bytes()), ..Default::default() };
+    if withdrawn(store, &origin.sha256, None) {
+        return Err("This backdrop was withdrawn as unsafe and cannot be added.".to_owned());
+    }
+    let id = crate::backdrop_file::save(store, 0, "file", css, origin, now)?;
+    set_backdrop_choice(store, BackdropChoice::Installed(id))?;
+    Ok(id)
+}
+
+/// What the start page draws behind the card: nothing, the theme's own layers or its fog, or the
+/// installed backdrop in the theme's fog colours where it names none. A removed, unreadable or
+/// withdrawn backdrop falls back to the theme's (`backdrop_notice` says why), and its row is kept.
+pub fn scene(store: &Store, active: &Active) -> Scene {
+    let tokens = &active.parsed.tokens;
+    let theme = || active.parsed.backdrop.clone().map_or_else(|| Scene::fog(tokens), |s| s.with_theme(tokens));
+    match backdrop_choice(store) {
+        BackdropChoice::Theme => theme(),
+        BackdropChoice::None => Scene::default(),
+        BackdropChoice::Installed(id) => installed_scene(store, id).map_or_else(|_| theme(), |s| s.with_theme(tokens)),
+    }
+}
+
+/// Why the chosen backdrop is not drawn.
+pub fn backdrop_notice(store: &Store) -> Option<String> {
+    match backdrop_choice(store) {
+        BackdropChoice::Installed(id) => installed_scene(store, id).err(),
+        BackdropChoice::Theme | BackdropChoice::None => None,
+    }
+}
+
+fn installed_scene(store: &Store, id: Id) -> Result<Scene, String> {
+    let row = store.backdrop(id).ok().flatten().ok_or_else(|| "The chosen backdrop was removed.".to_owned())?;
+    if backdrop_withdrawn(store, &row) {
+        return Err(format!("\u{201C}{}\u{201D} was withdrawn as unsafe and is no longer used.", shown(&row.name)));
+    }
+    crate::backdrop_file::parse(&row.css).map(|p| p.scene).map_err(|e| format!("\u{201C}{}\u{201D} could not be used: {e}", shown(&row.name)))
+}
+
+fn backdrop_withdrawn(store: &Store, row: &store::InstalledBackdrop) -> bool {
+    withdrawn(store, &row.sha256, u64::try_from(row.repo_id).ok().filter(|r| *r > 0))
+}
+
+/// An installed backdrop as Settings lists it; a withdrawn one can be removed but not chosen.
+pub type BackdropRow = EffectRow;
+
+pub fn backdrop_rows(store: &Store) -> Vec<BackdropRow> {
+    remember_withdrawn_repos(store);
+    let is_withdrawn = withdrawal_check(store);
+    let rows = store.backdrops().unwrap_or_default().into_iter();
+    rows.map(|b| {
+        let withdrawn = is_withdrawn(&b.sha256, u64::try_from(b.repo_id).ok().filter(|r| *r > 0));
+        let badge = if withdrawn { "Withdrawn as unsafe".to_owned() } else { badge(&b.source) };
+        EffectRow { id: b.id, name: shown(&b.name), badge, withdrawn }
+    })
+    .collect()
+}
+
+/// Deletes an installed backdrop; a choice that named it goes back to the theme's.
+pub fn remove_backdrop(store: &Store, id: Id) -> Result<(), String> {
+    remember_withdrawn_repos(store);
+    store.delete_backdrop(id).map_err(|e| e.to_string())?;
+    if backdrop_choice(store) == BackdropChoice::Installed(id) {
+        set_backdrop_choice(store, BackdropChoice::Theme)?;
     }
     Ok(())
 }
@@ -519,6 +638,8 @@ pub fn set_your_colours(store: &Store, tint: &Tint, now: i64) -> Result<Id, Stri
         adjusted: Vec::new(),
         warnings: Vec::new(),
         sites: Vec::new(),
+        backdrop: None,
+        layers_css: String::new(),
     };
     let css = theme::to_css(&parsed);
     let previous = store
@@ -696,6 +817,50 @@ mod tests {
     }
 
     #[test]
+    fn the_backdrop_is_the_themes_fog_or_layers_until_the_user_picks_another() {
+        let (_d, s) = store();
+        let active = current(&s, false, false);
+        assert_eq!((backdrop_choice(&s), scene(&s, &active)), (BackdropChoice::Theme, Scene::fog(&active.parsed.tokens)), "today's fog by default");
+        let layered = add(&s, "@tarn-theme { name: L; } :root { --tarn-fog-1: #010203; } @tarn-layer waves { count: 2; }", 1).unwrap();
+        let active = current(&s, false, false);
+        assert_eq!(active.id, ThemeRef::Stored(layered));
+        let drawn = scene(&s, &active);
+        assert_eq!((drawn.layers.len(), drawn.layers[0].colors.clone()), (1, active.parsed.tokens.fog.to_vec()), "the theme's layers in its fog colours");
+        set_backdrop_choice(&s, BackdropChoice::None).unwrap();
+        assert_eq!((backdrop_choice(&s), scene(&s, &active)), (BackdropChoice::None, Scene::default()));
+        let css = "@tarn-backdrop { name: Rain; } @tarn-layer particles { motion: fall; colors: #8ab4ff; } @tarn-layer blobs { }";
+        let rain = add_backdrop(&s, css, 2).unwrap();
+        assert_eq!((backdrop_choice(&s), s.backdrop(rain).unwrap().unwrap().source.as_str()), (BackdropChoice::Installed(rain), "file"));
+        let drawn = scene(&s, &active);
+        assert_eq!((drawn.layers[0].colors.clone(), drawn.layers[1].colors.clone()), (vec![0x8ab4ffff], active.parsed.tokens.fog.to_vec()));
+        assert_eq!(backdrop_notice(&s), None);
+        assert_eq!(next_backdrop(&s), Ok(BackdropChoice::Theme));
+        assert_eq!(next_backdrop(&s), Ok(BackdropChoice::None));
+        assert_eq!(next_backdrop(&s), Ok(BackdropChoice::Installed(rain)));
+        merge_revocations(&s, &Revocations { sha256: vec![sha256(css.as_bytes())] });
+        assert_eq!(scene(&s, &active), scene_of_theme(&active), "a withdrawn backdrop falls back to the theme's");
+        assert!(backdrop_notice(&s).unwrap().contains("\u{201C}Rain\u{201D} was withdrawn"));
+        let rows = backdrop_rows(&s);
+        assert_eq!((rows.len(), rows[0].withdrawn, rows[0].badge.as_str()), (1, true, "Withdrawn as unsafe"));
+        assert_eq!(next_backdrop(&s), Ok(BackdropChoice::Theme), "a withdrawn backdrop is skipped");
+        assert_eq!(next_backdrop(&s), Ok(BackdropChoice::None));
+        assert_eq!(next_backdrop(&s), Ok(BackdropChoice::Theme));
+        assert!(add_backdrop(&s, css, 3).unwrap_err().contains("withdrawn"));
+        assert!(add_backdrop(&s, "@tarn-layer waves { }", 3).unwrap_err().contains("not a backdrop"));
+        s.set_setting(BACKDROP_SETTING, "backdrop:999").unwrap();
+        assert!(backdrop_notice(&s).unwrap().contains("removed"));
+        s.set_setting(BACKDROP_SETTING, "fog").unwrap();
+        assert_eq!(backdrop_choice(&s), BackdropChoice::Theme);
+        set_backdrop_choice(&s, BackdropChoice::Installed(rain)).unwrap();
+        remove_backdrop(&s, rain).unwrap();
+        assert_eq!((backdrop_choice(&s), s.backdrop(rain).unwrap(), backdrop_rows(&s).len()), (BackdropChoice::Theme, None, 0));
+    }
+
+    fn scene_of_theme(active: &Active) -> Scene {
+        active.parsed.backdrop.clone().unwrap().with_theme(&active.parsed.tokens)
+    }
+
+    #[test]
     fn turning_match_system_on_moves_a_light_pick_to_the_light_slot() {
         let (_d, s) = store();
         let id = add(&s, MINE, 1).unwrap();
@@ -760,6 +925,11 @@ mod tests {
         assert!(cards(&s).iter().any(|c| c.stored == Some(copy) && c.withdrawn));
         remove(&s, id).unwrap();
         assert!(withdrawn(&s, "", Some(7)) && !withdrawn(&s, "", Some(9)));
+        let origin = Origin { repo_id: 9, owner_id: 8, tag: "v1".into(), sha256: "c".repeat(64) };
+        let backdrop = crate::backdrop_file::save(&s, 0, "github:9:o/b", "@tarn-backdrop { name: B; } @tarn-layer blobs { }", origin, 1).unwrap();
+        merge_revocations(&s, &Revocations { sha256: vec!["c".repeat(64)] });
+        remove_backdrop(&s, backdrop).unwrap();
+        assert!(withdrawn(&s, "", Some(9)), "a backdrop's repository too");
     }
 
     #[test]

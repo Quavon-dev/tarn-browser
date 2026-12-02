@@ -10,8 +10,8 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use shield::ShieldLevel;
 
 use crate::models::{
-    AiCommand, Bookmark, Chat, ChatTitle, ChatTurn, Counter, Download, Folder, Group, HistoryEntry, Id, InstalledEffect, InstalledExtension, InstalledTheme,
-    Layout, Note, Profile, SavedWindow, Schedule, ShieldDay, ShieldStats, Slot, Snapshot, Snippet, Space, SpaceRule, Tab, TabKind, WebEngine,
+    AiCommand, Bookmark, Chat, ChatTitle, ChatTurn, Counter, Download, Folder, Group, HistoryEntry, Id, InstalledBackdrop, InstalledEffect, InstalledExtension,
+    InstalledTheme, Layout, Note, Profile, SavedWindow, Schedule, ShieldDay, ShieldStats, Slot, Snapshot, Snippet, Space, SpaceRule, Tab, TabKind, WebEngine,
 };
 
 const MIGRATIONS: &[&str] = &[
@@ -263,10 +263,24 @@ const MIGRATIONS: &[&str] = &[
          installed_at INTEGER NOT NULL,
          updated_at INTEGER NOT NULL
      );",
+    "CREATE TABLE backdrops (
+         id INTEGER PRIMARY KEY,
+         source TEXT NOT NULL,
+         repo_id INTEGER NOT NULL DEFAULT 0,
+         owner_id INTEGER NOT NULL DEFAULT 0,
+         tag TEXT NOT NULL DEFAULT '',
+         name TEXT NOT NULL,
+         author TEXT NOT NULL DEFAULT '',
+         version TEXT NOT NULL DEFAULT '',
+         css TEXT NOT NULL,
+         sha256 TEXT NOT NULL DEFAULT '',
+         installed_at INTEGER NOT NULL,
+         updated_at INTEGER NOT NULL
+     );",
 ];
 /// Tables that belong to no profile: never exported, reset or synced with one.
 #[cfg(test)]
-const PROFILE_NEUTRAL: [&str; 5] = ["settings", "themes", "effects", "windows", "sqlite_sequence"];
+const PROFILE_NEUTRAL: [&str; 6] = ["settings", "themes", "effects", "backdrops", "windows", "sqlite_sequence"];
 /// Every table holding profile data, with the filter that selects one profile's rows.
 const PROFILE_TABLES: [(&str, &str); 32] = [
     ("profiles", "id = ?1"),
@@ -345,6 +359,9 @@ const THEME_COLUMNS: &str = "id, source, repo_id, owner_id, tag, name, version, 
 /// The largest effect file kept, in bytes (`browser_core::effect_file::MAX_EFFECT_BYTES`).
 pub const MAX_EFFECT_CSS: usize = 16 * 1024;
 const EFFECT_COLUMNS: &str = "id, source, repo_id, owner_id, tag, name, author, version, kind, css, sha256, installed_at, updated_at";
+/// The largest backdrop file kept, in bytes (`browser_core::backdrop_file::MAX_BACKDROP_BYTES`).
+pub const MAX_BACKDROP_CSS: usize = 256 * 1024;
+const BACKDROP_COLUMNS: &str = "id, source, repo_id, owner_id, tag, name, author, version, css, sha256, installed_at, updated_at";
 /// Kept by "Delete everything": the data goes, the installs stay.
 const KEPT_ON_RESET: [&str; 1] = ["extensions"];
 const EXTENSION_COLUMNS: &str =
@@ -2231,6 +2248,47 @@ impl Store {
         Ok(())
     }
 
+    /// Installed start page backdrops, oldest first.
+    pub fn backdrops(&self) -> Result<Vec<InstalledBackdrop>> {
+        let mut stmt = self.conn.prepare(&format!("SELECT {BACKDROP_COLUMNS} FROM backdrops ORDER BY id"))?;
+        let rows = stmt.query_map([], backdrop_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn backdrop(&self, id: Id) -> Result<Option<InstalledBackdrop>> {
+        Ok(self.conn.query_row(&format!("SELECT {BACKDROP_COLUMNS} FROM backdrops WHERE id = ?1"), [id], backdrop_row).optional()?)
+    }
+
+    /// Inserts `b` when its id is 0, else replaces that row; returns the row's id. CSS over
+    /// `MAX_BACKDROP_CSS` bytes is refused.
+    pub fn put_backdrop(&self, b: &InstalledBackdrop) -> Result<Id> {
+        if b.css.len() > MAX_BACKDROP_CSS {
+            return Err(Error::Invalid("backdrop over 256 KiB"));
+        }
+        if b.id == 0 {
+            self.conn.execute(
+                "INSERT INTO backdrops (source, repo_id, owner_id, tag, name, author, version, css, sha256, installed_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                params![b.source, b.repo_id, b.owner_id, b.tag, b.name, b.author, b.version, b.css, b.sha256, b.installed_at, b.updated_at],
+            )?;
+            return Ok(self.conn.last_insert_rowid());
+        }
+        let changed = self.conn.execute(
+            "UPDATE backdrops SET source = ?1, repo_id = ?2, owner_id = ?3, tag = ?4, name = ?5, author = ?6, version = ?7,
+             css = ?8, sha256 = ?9, installed_at = ?10, updated_at = ?11 WHERE id = ?12",
+            params![b.source, b.repo_id, b.owner_id, b.tag, b.name, b.author, b.version, b.css, b.sha256, b.installed_at, b.updated_at, b.id],
+        )?;
+        if changed == 0 {
+            return Err(Error::Invalid("backdrop"));
+        }
+        Ok(b.id)
+    }
+
+    pub fn delete_backdrop(&self, id: Id) -> Result<()> {
+        self.conn.execute("DELETE FROM backdrops WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
     /// App-wide settings that belong to no profile, such as the filter-list update switch.
     pub fn setting(&self, key: &str) -> Result<Option<String>> {
         Ok(self.conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0)).optional()?)
@@ -2288,6 +2346,23 @@ fn effect_row(r: &Row) -> rusqlite::Result<InstalledEffect> {
         sha256: r.get(10)?,
         installed_at: r.get(11)?,
         updated_at: r.get(12)?,
+    })
+}
+
+fn backdrop_row(r: &Row) -> rusqlite::Result<InstalledBackdrop> {
+    Ok(InstalledBackdrop {
+        id: r.get(0)?,
+        source: r.get(1)?,
+        repo_id: r.get(2)?,
+        owner_id: r.get(3)?,
+        tag: r.get(4)?,
+        name: r.get(5)?,
+        author: r.get(6)?,
+        version: r.get(7)?,
+        css: r.get(8)?,
+        sha256: r.get(9)?,
+        installed_at: r.get(10)?,
+        updated_at: r.get(11)?,
     })
 }
 
@@ -2616,6 +2691,31 @@ mod tests {
         assert!(store.put_effect(&InstalledEffect { id: e.id + 9, ..e.clone() }).is_err(), "an unknown id is not inserted");
         store.delete_effect(e.id).unwrap();
         assert_eq!(store.effect(e.id).unwrap(), None);
+    }
+
+    #[test]
+    fn backdrops_are_kept_replaced_capped_and_deleted() {
+        let store = Store::open_in_memory().unwrap();
+        assert!(store.backdrops().unwrap().is_empty());
+        let mut b = InstalledBackdrop {
+            source: "official:rain".into(),
+            name: "Rain".into(),
+            css: "@tarn-backdrop { name: Rain; }".into(),
+            installed_at: 5,
+            updated_at: 5,
+            ..Default::default()
+        };
+        b.id = store.put_backdrop(&b).unwrap();
+        assert_eq!(store.backdrop(b.id).unwrap().as_ref(), Some(&b));
+        b.version = "2".into();
+        b.updated_at = 6;
+        assert_eq!(store.put_backdrop(&b).unwrap(), b.id, "a set id replaces the row");
+        assert_eq!(store.backdrops().unwrap(), [b.clone()]);
+        assert!(store.put_backdrop(&InstalledBackdrop { css: "x".repeat(MAX_BACKDROP_CSS), ..b.clone() }).is_ok(), "the limit itself is allowed");
+        assert!(store.put_backdrop(&InstalledBackdrop { css: "x".repeat(MAX_BACKDROP_CSS + 1), ..b.clone() }).is_err());
+        assert!(store.put_backdrop(&InstalledBackdrop { id: b.id + 9, ..b.clone() }).is_err(), "an unknown id is not inserted");
+        store.delete_backdrop(b.id).unwrap();
+        assert_eq!(store.backdrop(b.id).unwrap(), None);
     }
 
     #[test]

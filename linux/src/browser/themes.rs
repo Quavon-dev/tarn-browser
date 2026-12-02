@@ -41,6 +41,7 @@ impl Browser {
         let p = &active.parsed;
         Theme::set_tokens(prefs::accented(look.tokens, store), p.meta.scheme, p.font.clone());
         Theme::set_search_effect(library::search_effect(store, &active).style);
+        Theme::set_scene(library::scene(store, &active));
         tarn_nsh_shared::motion::set_reduced(prefs::REDUCE_MOTION.on(store));
         Theme::set_compact(prefs::COMPACT.on(store));
         Theme::set_frame(browser_core::frame::margin(store));

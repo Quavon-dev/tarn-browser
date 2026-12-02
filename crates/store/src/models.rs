@@ -386,6 +386,24 @@ pub struct InstalledEffect {
     pub updated_at: i64,
 }
 
+/// A start page backdrop kept by the app, for every profile. `source` is `file` or
+/// `official:<id>`; trust follows it, never the CSS.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct InstalledBackdrop {
+    pub id: Id,
+    pub source: String,
+    pub repo_id: i64,
+    pub owner_id: i64,
+    pub tag: String,
+    pub name: String,
+    pub author: String,
+    pub version: String,
+    pub css: String,
+    pub sha256: String,
+    pub installed_at: i64,
+    pub updated_at: i64,
+}
+
 /// One extension installed in a profile. `source` is `appex`, `official:<id>`,
 /// `github:<repo id>:<owner>/<repo>` or `file`; trust follows it, never the manifest.
 #[derive(Debug, Clone, Default, PartialEq)]

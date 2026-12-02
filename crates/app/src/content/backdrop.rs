@@ -1,0 +1,170 @@
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::time::Instant;
+
+use browser_core::backdrop::{self, CELL, Input, Paint, Prim, Rect};
+use browser_core::effects;
+use gpui::{
+    App, Background, Bounds, BoxShadow, Context, Corners, DispatchPhase, IntoElement, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, Pixels,
+    Point, Rgba, Styled, TextRun, Window, canvas, linear_color_stop, linear_gradient, point, px, rgba, size,
+};
+use ui::theme::{MONO_FONT, Theme};
+
+use super::Motion;
+
+type Reaction = (Option<(f32, f32)>, Option<((f32, f32), Instant)>);
+type Frame = Option<(((f32, f32), Rect, f32, u32, Input), Vec<Prim>)>;
+
+/// The backdrop behind the start card (`browser_core::backdrop`): the theme's fog unless the user
+/// picked another. Its own view, so windows that observe the `Browser` are not notified. One still
+/// frame while motion is reduced; paused unless its window is the active one of the active app, so
+/// a frame redraws one window only, and held after `effects::IDLE` without input. The pointer over
+/// it is kept in memory only, and only while the backdrop reacts to it.
+pub struct StartBackdrop {
+    pub(crate) reduce: bool,
+    pub(crate) card: Rc<Cell<Bounds<Pixels>>>,
+    motion: Motion,
+    input: Rc<Cell<Reaction>>,
+    frame: Rc<RefCell<Frame>>,
+}
+
+impl StartBackdrop {
+    pub(super) fn new(motion: Motion) -> Self {
+        StartBackdrop { reduce: false, card: Default::default(), motion, input: Default::default(), frame: Default::default() }
+    }
+}
+
+impl gpui::Render for StartBackdrop {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let scene = Theme::scene();
+        let reacts = !self.reduce && scene.reacts();
+        let run = !self.reduce && scene.moves();
+        let elapsed = self.motion.elapsed(run, scene.period(), window, cx);
+        let t = if run { elapsed.as_secs_f32() } else { effects::STILL };
+        if !reacts {
+            self.input.set(Default::default());
+        }
+        let (card, input, cache, view) = (self.card.clone(), self.input.clone(), self.frame.clone(), cx.entity_id());
+        canvas(
+            move |bounds, window, _| reacts.then(|| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal)),
+            move |bounds, hitbox, window, cx| {
+                let local = move |p: Point<Pixels>| (f32::from(p.x - bounds.origin.x), f32::from(p.y - bounds.origin.y));
+                if let Some(hitbox) = hitbox {
+                    listen(&hitbox, &input, local, view, window);
+                }
+                let c = card.get();
+                let card = if c.size.width > px(0.) && c.size.height > px(0.) {
+                    let (x, y) = local(c.origin);
+                    Rect::new(x, y, c.size.width.into(), c.size.height.into())
+                } else {
+                    Rect::default()
+                };
+                let (pointer, click) = input.get();
+                let input = Input { pointer, click: click.map(|(at, when)| (at, when.elapsed().as_secs_f32())) };
+                let area = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+                let key = (area, card, t, Theme::generation(), input);
+                let mut cache = cache.borrow_mut();
+                if cache.as_ref().is_none_or(|(k, _)| *k != key) {
+                    let prims = if run { backdrop::frame(&scene, area, card, t, &input) } else { backdrop::still(&scene, area, card) };
+                    *cache = Some((key, prims));
+                }
+                let prims = cache.iter().flat_map(|(_, prims)| prims);
+                window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| prims.for_each(|p| paint(p, bounds.origin, window, cx)));
+            },
+        )
+        .absolute()
+        .size_full()
+    }
+}
+
+fn listen(
+    hitbox: &gpui::Hitbox,
+    input: &Rc<Cell<Reaction>>,
+    local: impl Fn(Point<Pixels>) -> (f32, f32) + Copy + 'static,
+    view: gpui::EntityId,
+    window: &mut Window,
+) {
+    let set = {
+        let input = input.clone();
+        move |reaction: Reaction, cx: &mut App| {
+            if input.replace(reaction) != reaction {
+                cx.notify(view);
+            }
+        }
+    };
+    let (over, moved, exited) = (hitbox.clone(), set.clone(), set.clone());
+    let (at_move, at_click, at_exit) = (input.clone(), input.clone(), input.clone());
+    window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
+        if phase == DispatchPhase::Capture {
+            moved((over.is_hovered(window).then(|| local(e.position)), at_move.get().1), cx);
+        }
+    });
+    let over = hitbox.clone();
+    window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
+        if phase == DispatchPhase::Capture && e.button == MouseButton::Left && over.is_hovered(window) {
+            set((at_click.get().0, Some((local(e.position), Instant::now()))), cx);
+        }
+    });
+    window.on_mouse_event(move |_: &MouseExitEvent, phase, _, cx| {
+        if phase == DispatchPhase::Capture {
+            exited((None, at_exit.get().1), cx);
+        }
+    });
+}
+
+fn paint(prim: &Prim, origin: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    let at = |(x, y): (f32, f32)| origin + point(px(x), px(y));
+    let area = |r: Rect| Bounds::new(at((r.x, r.y)), size(px(r.w), px(r.h)));
+    match prim {
+        Prim::Rect { rect, radius, paint } => fill(area(*rect), *radius, *paint, window),
+        Prim::Circle { center, radius, paint } => {
+            fill(area(Rect::new(center.0 - radius, center.1 - radius, 2. * radius, 2. * radius)), *radius, *paint, window)
+        }
+        Prim::Line { from, to, width, color } => {
+            let mut path = gpui::PathBuilder::stroke(px(*width));
+            path.move_to(at(*from));
+            path.line_to(at(*to));
+            if let Ok(path) = path.build() {
+                window.paint_path(path, rgba(*color));
+            }
+        }
+        Prim::Text { origin, text, size, color } => {
+            let run = TextRun {
+                len: text.len(),
+                font: gpui::font(MONO_FONT),
+                color: rgba(*color).into(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            let line = window.text_system().shape_line(text.clone().into(), px(*size), &[run], Some(px(size * CELL.0)));
+            let _ = line.paint(at(*origin), px(size * CELL.1), window, cx);
+        }
+        Prim::Scrim { rect, radius, alpha } => window.paint_quad(gpui::fill(area(*rect), Rgba { a: *alpha, ..Theme::page() }).corner_radii(px(*radius))),
+    }
+}
+
+/// GPUI has no radial gradient: one is drawn as a blurred core over its outer colour, fading out
+/// at the shape's edge as the search effect's glows do.
+fn fill(bounds: Bounds<Pixels>, radius: f32, paint: Paint, window: &mut Window) {
+    let quad = |background: Background, window: &mut Window| window.paint_quad(gpui::fill(bounds, background).corner_radii(px(radius)));
+    match paint {
+        Paint::Solid(c) => quad(rgba(c).into(), window),
+        Paint::Linear { angle, from, to } => quad(linear_gradient(angle, linear_color_stop(rgba(from), 0.), linear_color_stop(rgba(to), 1.)), window),
+        Paint::Radial { inner, outer } => {
+            if outer & 0xff != 0 {
+                quad(rgba(outer).into(), window);
+            }
+            let half = bounds.size.width.min(bounds.size.height) / 2.;
+            let k = effects::GLOW_CORE / effects::HALO;
+            let core = Bounds::centered_at(bounds.center(), size(bounds.size.width * k, bounds.size.height * k));
+            let glow = BoxShadow {
+                color: rgba(inner).into(),
+                offset: point(px(0.), px(0.)),
+                blur_radius: half * (effects::GLOW_SIGMA / effects::HALO),
+                spread_radius: px(0.),
+            };
+            window.paint_shadows(core, Corners::all(half * k), &[glow]);
+        }
+    }
+}

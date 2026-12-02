@@ -8,6 +8,13 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- The start page's fog is now one backdrop among many. A backdrop is a small file of up to four
+  layers (gradients, particles, waves, blobs, grids, the fog's glyphs or tiled sprites) that Tarn
+  draws behind the start card and that can react to your pointer there; a theme can carry one.
+  Settings › Appearance › Backdrop chooses the theme's, none or an installed one, and Next Backdrop
+  in the command palette goes through them. Backdrops install from themes.tarnbrowser.com or a file
+  like effects. Nothing changes until you pick one: a theme without a backdrop still draws today's
+  fog. On every client.
 - Search bar effects can be installed like themes. themes.tarnbrowser.com lists themes, effects and
   themes that carry an effect, and Install in Tarn opens the same confirmation as for themes. An
   effect sets one of the built-in animations with up to three colours, its strength and its speed.

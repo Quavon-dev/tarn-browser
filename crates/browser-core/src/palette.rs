@@ -70,6 +70,7 @@ pub enum Command {
     SidebarChats,
     GlassDesign,
     NextSearchEffect,
+    NextBackdrop,
     CloseAllTabs,
     ShowLibrary,
     SaveSnapshot,
@@ -130,7 +131,7 @@ pub enum Command {
     SetUpTarn,
 }
 
-pub const COMMANDS: [(&str, &str, Command); 80] = [
+pub const COMMANDS: [(&str, &str, Command); 81] = [
     ("Settings", "preferences options", Command::Settings),
     ("Open File\u{2026}", "local disk html pdf image text document view", Command::OpenFile),
     ("New Tab Group", "group", Command::NewGroup),
@@ -153,6 +154,7 @@ pub const COMMANDS: [(&str, &str, Command); 80] = [
     ("Chats in Sidebar", "assistant ai conversations show hide", Command::SidebarChats),
     ("Glass Design", "liquid classic translucent transparent blur appearance look", Command::GlassDesign),
     ("Next Search Bar Effect", "effect glow flames aurora sparkle animation appearance", Command::NextSearchEffect),
+    ("Next Backdrop", "backdrop fog background start page animation appearance", Command::NextBackdrop),
     ("Close All Tabs", "clear", Command::CloseAllTabs),
     ("Show Library", "bookmarks history", Command::ShowLibrary),
     ("Save Space as Snapshot", "session tabs save", Command::SaveSnapshot),

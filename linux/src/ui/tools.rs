@@ -71,6 +71,7 @@ pub enum Command {
     StopLoading,
     GlassDesign,
     NextSearchEffect,
+    NextBackdrop,
     Pref(browser_core::prefs::Switch),
     ToastAction,
     Ask,
@@ -142,6 +143,7 @@ fn command_for(command: palette::Command) -> Option<Command> {
         C::StopLoading => Command::StopLoading,
         C::GlassDesign => Command::GlassDesign,
         C::NextSearchEffect => Command::NextSearchEffect,
+        C::NextBackdrop => Command::NextBackdrop,
         C::SidebarToolbar => Command::Pref(browser_core::prefs::SIDEBAR_TOOLBAR),
         C::SidebarChats => Command::Pref(browser_core::prefs::SIDEBAR_CHATS),
         C::ReloadFromOrigin => Command::Key(Action::ReloadFromOrigin),
@@ -314,6 +316,14 @@ pub fn run(ui: Ui, command: Command) {
         Command::NextSearchEffect => {
             act(ui, |b| {
                 if let Err(e) = browser_core::theme_library::next_effect(&b.core.disk) {
+                    b.notice = Some(crate::browser::Notice::Message(e));
+                }
+            });
+            super::themes_changed();
+        }
+        Command::NextBackdrop => {
+            act(ui, |b| {
+                if let Err(e) = browser_core::theme_library::next_backdrop(&b.core.disk) {
                     b.notice = Some(crate::browser::Notice::Message(e));
                 }
             });

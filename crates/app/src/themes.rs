@@ -18,6 +18,7 @@ pub(crate) struct State {
     pub store_sheet: browser_core::extensions::install::StoreSheet<browser_core::theme_fetch::StoreOffer>,
     pub store_busy: bool,
     pub effect_notice: Option<String>,
+    pub backdrop_notice: Option<String>,
 }
 
 pub(crate) fn merge_revocations(core: &AppCore, list: &shield::revocations::Revocations) -> bool {
@@ -50,6 +51,8 @@ pub(crate) fn apply(core: &AppCore, system_light: bool) {
     crate::prefs::apply_accent(&core.disk);
     let effect = browser_core::theme_library::search_effect(&core.disk, &active);
     Theme::set_search_effect(effect.style);
+    Theme::set_scene(browser_core::theme_library::scene(&core.disk, &active));
+    state.backdrop_notice = browser_core::theme_library::backdrop_notice(&core.disk);
     state.effect_notice = effect.notice;
     state.active = Some(active);
 }
