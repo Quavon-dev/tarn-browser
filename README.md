@@ -12,11 +12,13 @@ Switch tabs by typing, browse with separate profiles, and set privacy controls p
 [![Nightly build](https://img.shields.io/badge/nightly-download-7b3fe4.svg)](https://github.com/Quavon-dev/tarn-browser/releases/tag/nightly)
 [![CI](https://github.com/Quavon-dev/tarn-browser/actions/workflows/ci.yml/badge.svg)](https://github.com/Quavon-dev/tarn-browser/actions/workflows/ci.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/Quavon-dev/tarn-browser/badge)](https://scorecard.dev/viewer/?uri=github.com/Quavon-dev/tarn-browser)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/16772/badge)](https://www.bestpractices.dev/projects/16772)
+[![OpenSSF Baseline](https://www.bestpractices.dev/projects/16772/baseline)](https://www.bestpractices.dev/projects/16772)
 [![Licence: GPL-3.0-or-later](https://img.shields.io/badge/licence-GPL--3.0--or--later-blue.svg)](LICENSE)
 ![Platforms](https://img.shields.io/badge/platforms-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux%20%C2%B7%20iOS%20%C2%B7%20Android-1f75b0.svg)
 <a href="https://www.opensourcealternatives.to"><img src="https://www.opensourcealternatives.to/badge-osa.svg" alt="As seen on Open Source Alternatives" height="20" /></a>
 
-[Get Tarn](#get-tarn) · [Features](#features) · [Screenshots](#screenshots) · [Platforms](#platforms) · [Build](#build-and-run) · [Shortcuts](#shortcuts) · [Development](#development) · [Contributing](#contributing) · [Privacy](#privacy-and-security)
+[Get Tarn](#get-tarn) · [Features](#features) · [Screenshots](#screenshots) · [Platforms](#platforms) · [Build](#build-and-run) · [Shortcuts](#shortcuts) · [Development](#development) · [Roadmap](#roadmap) · [Contributing](#contributing) · [Privacy](#privacy-and-security)
 
 <a name="demo"></a>
 <img src="docs/media/demo.gif" alt="Tarn demo: the address field switching to an open tab, Split View opening, link peek, Reader, the Shield site card, the shortcut sheet and the Ember theme" width="100%" />
@@ -567,6 +569,21 @@ The bundle carries Chromium's credits, CEF's and Sparkle's licences and the Rust
 [`docs/release.md`](docs/release.md).
 
 </details>
+
+## Roadmap
+
+For the next year, Tarn's work is to bring every feature to all five clients and to build what
+the plan docs still mark as not built:
+
+- Features some clients still lack: [`docs/port-backlog.md`](docs/port-backlog.md).
+- Per client: [`docs/windows-plan.md`](docs/windows-plan.md), [`docs/nsh-plan.md`](docs/nsh-plan.md)
+  (Linux) and [`docs/mobile-plan.md`](docs/mobile-plan.md) (iOS and Android).
+- New features are proposed as issues and voted on by the maintainers
+  ([`CONTRIBUTING.md`](CONTRIBUTING.md), "Voting").
+
+What Tarn will not do: telemetry, analytics, accounts or crash upload; a connection the browser
+makes on its own that [`PRIVACY.md`](PRIVACY.md) does not list; a feature that reveals something
+about the user and is on before they turn it on.
 
 ## Contributing
 

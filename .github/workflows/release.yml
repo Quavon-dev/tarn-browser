@@ -831,6 +831,14 @@ jobs:
             dist/SHA256SUMS
           predicate-type: https://github.com/Quavon-dev/tarn-browser/attestations/release/v1
           predicate: ${{ steps.predicate.outputs.json }}
+      # SLSA provenance for every file in dist, published beside them so verifiers find it with the release.
+      - id: provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/*
+      - env:
+          BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+        run: cp "$BUNDLE" "dist/Tarn-${TAG}.intoto.jsonl"
       - id: dist
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -860,9 +868,11 @@ jobs:
           set -euo pipefail
           gh attestation verify dist/SHA256SUMS --repo "$GH_REPO" --signer-workflow "$GH_REPO/.github/workflows/release.yml" \
             --predicate-type https://github.com/Quavon-dev/tarn-browser/attestations/release/v1 >/dev/null
+          gh attestation verify dist/SHA256SUMS --bundle "dist/Tarn-${TAG}.intoto.jsonl" --repo "$GH_REPO" \
+            --signer-workflow "$GH_REPO/.github/workflows/release.yml" >/dev/null
           cd dist
           sha256sum --strict -c SHA256SUMS
-          extra="$(comm -23 <(find . -maxdepth 1 -type f ! -name SHA256SUMS | sort) <(awk '{print $2}' SHA256SUMS | sort))"
+          extra="$(comm -23 <(find . -maxdepth 1 -type f ! -name SHA256SUMS ! -name "Tarn-${TAG}.intoto.jsonl" | sort) <(awk '{print $2}' SHA256SUMS | sort))"
           [[ -z "$extra" ]] || { echo "dist holds files SHA256SUMS does not list: $extra" >&2; exit 1; }
       - if: ${{ !inputs.nightly }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
