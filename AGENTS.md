@@ -58,7 +58,7 @@ rules under "Rules for AI agents".
 | `crates/platform` | macOS and Windows services: XPC, credentials, memory pressure, the updater |
 | `crates/import` | Reads cookies, history and bookmarks from other browsers |
 | `crates/devkit` | Developer tools: JSON viewer, responsive preview, localhost helpers |
-| `crates/ai`, `crates/cli-bridge` | AI providers for the assistant (off until the user enables AI), and a sandboxed bridge to a local AI CLI that no client builds in |
+| `crates/ai`, `crates/cli-bridge` | AI providers for the assistant (off until the user enables AI), and the sandboxed bridge that runs the user's Claude Code or Codex CLI for it |
 | `crates/sync` | Encrypted sync file format and merge core; no client builds it in |
 | `crates/app-dll`, `crates/chromium-helper` | The Windows DLL and the macOS helper process that embedded Chromium (CEF) needs |
 | `crates/filter-bundle` | Build tool for the signed filter bundles Shield ships with |
@@ -483,6 +483,31 @@ Security and privacy
      - The engine's own trust evaluation still runs; the exception only answers its failure for
        that certificate. It permits no change to the system's trust store and no new outbound
        request by the shell.
+   - **CLI all-access mode** (threat model S17). On desktop, the Claude Code or Codex CLI the user
+     chose as the assistant's provider may run with its own tools on, so it can read, change and
+     delete files and run commands as the user, under all of these conditions:
+     - It is off by default and only the user can turn it on, in Settings › AI. Turning it on asks
+       twice: the first question names the CLI and says it can read, change and delete the user's
+       files and run any command as them, and that page text sent with a question can steer it;
+       the second asks again before anything changes. Turning it off takes one action and applies
+       from the next question; it cannot undo what the CLI already did.
+     - It holds only for the CLI the user answered both questions for, and only for questions the
+       user sends, never for work such as tab grouping that sends other pages' titles; choosing
+       another program for that CLI turns it off. It never applies to the Claude API, Ollama or
+       the on-device model, and the assistant still never runs in a private space, a burner tab or
+       on a Lockdown page.
+     - While it is on, the chat shows it next to the provider in every window, and Settings › AI
+       says so above the switch.
+     - The CLI still runs through `tarn-cli-bridge`: the binary checked as for the tools-off mode,
+       no shell, the prompt on stdin, a minimal environment, the same timeout and output cap, its
+       own process group killed when the run ends or the user cancels. Only the arguments that
+       turn tools off (for Claude Code with `--restricted`, which refuses to skip questions; for
+       Codex the read-only sandbox) are replaced by the CLI's own option to skip its permission
+       questions; MCP servers, slash commands and customizations stay off, and it starts in the
+       user's home folder.
+     - The CLI's own tools may then reach whatever the user's CLI can reach, which the AI request
+       row of `PRIVACY.md` says. It permits no new outbound request by the shell, no page-to-shell
+       bridge and no change to any Shield level.
 8. **No new or changed connections.** Do not add a request the shell makes, or change the
    receiver, content or frequency of one listed in `PRIVACY.md` ("Connections the browser itself
    makes"). No telemetry, analytics, accounts or crash upload. Exception, decided by the
@@ -491,7 +516,12 @@ Security and privacy
    and Android may make the filter-list update that `PRIVACY.md` lists for the desktop clients, to
    the same receiver, with the same content and no more often, behind the same switch and its
    default, and verified as `docs/filter-lists.md` describes before anything in it is used; its
-   row then names them.
+   row then names them. Exception, decided by the maintainers: a user who picks the Codex CLI as
+   the assistant's provider in Settings › AI sends the AI request through their own Codex CLI,
+   signed in as them, to OpenAI; it is off until chosen, carries only what the AI request row
+   lists, is sent only when the user sends a question, runs through `tarn-cli-bridge` with its
+   tools off as for the Claude Code CLI (outside the all-access mode of hard rule 7), and its row
+   then names OpenAI.
 9. **No unsafe shortcuts.** Do not add `unsafe` to a crate that forbids it or remove
    `#![forbid(unsafe_code)]`; every new `unsafe` block states its invariant (threat model S21). Do
    not write your own cryptography; use what `crates/sync` and the platform already use.
