@@ -50,7 +50,7 @@ pub fn parse(css: &str) -> Result<Parsed, EffectError> {
         Vec::new()
     });
     let mut meta = [String::new(), String::new(), String::new()];
-    let mut tokens = Tokens::DARK;
+    let (mut tokens, mut named) = (Tokens::DARK, theme::EffectNamed::default());
     for item in theme::items(&nodes) {
         let Item::Rule(prelude, body) = item else {
             warnings.push("Text outside a rule was ignored.".to_owned());
@@ -58,7 +58,9 @@ pub fn parse(css: &str) -> Result<Parsed, EffectError> {
         };
         match prelude {
             [Node::Tok(Token::AtKeyword(k))] if k.eq_ignore_ascii_case("tarn-effect") => read_meta(body, &mut meta, &mut warnings),
-            [Node::Tok(Token::Colon), Node::Tok(Token::Ident(r))] if r.eq_ignore_ascii_case("root") => read_tokens(body, &mut tokens, &mut warnings),
+            [Node::Tok(Token::Colon), Node::Tok(Token::Ident(r))] if r.eq_ignore_ascii_case("root") => {
+                read_tokens(body, &mut tokens, &mut named, &mut warnings)
+            }
             _ => warnings.push("Only :root and @tarn-effect are read; another rule was ignored.".to_owned()),
         }
     }
@@ -81,8 +83,7 @@ fn read_meta(body: &[Node], meta: &mut [String; 3], warnings: &mut Vec<String>) 
     }
 }
 
-fn read_tokens(body: &[Node], tokens: &mut Tokens, warnings: &mut Vec<String>) {
-    let mut named = theme::EffectNamed::default();
+fn read_tokens(body: &[Node], tokens: &mut Tokens, named: &mut theme::EffectNamed, warnings: &mut Vec<String>) {
     for decl in theme::declarations(body) {
         let Some((name, value)) = decl else {
             warnings.push(":root: a malformed declaration was ignored.".to_owned());
@@ -92,7 +93,7 @@ fn read_tokens(body: &[Node], tokens: &mut Tokens, warnings: &mut Vec<String>) {
             warnings.push(":root: a declaration that is not an effect token was ignored.".to_owned());
             continue;
         };
-        match theme::read_effect_token(key, value, tokens, &mut named) {
+        match theme::read_effect_token(key, value, tokens, named) {
             Some(true) => {}
             Some(false) => warnings.push(format!("--tarn-{key} has a value Tarn cannot use; the default was kept.")),
             None => warnings.push(format!("--tarn-{key} is not an effect token.")),
@@ -146,6 +147,10 @@ mod tests {
         assert_eq!((style.kind, style.colors()), (crate::effects::Effect::Aurora, &[0x112233ff][..]));
         let legacy = parse("@tarn-effect { name: A; } :root { --tarn-search-effect: glow; --tarn-search-color: #ff000000 }").unwrap().style;
         assert_eq!((legacy.kind, legacy.colors()), (crate::effects::Effect::Glow, &[0xff0000ff][..]), "alpha is ignored");
+        let split = parse(":root { --tarn-effect: aurora; --tarn-effect-colors: #112233 } :root { --tarn-search-effect: glow; --tarn-search-color: #ff0000 }")
+            .unwrap()
+            .style;
+        assert_eq!((split.kind, split.colors()), (crate::effects::Effect::Aurora, &[0x112233ff][..]), "across :root rules too");
     }
 
     #[test]

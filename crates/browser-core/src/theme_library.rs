@@ -51,8 +51,12 @@ pub fn remember_withdrawn_repos(store: &Store) {
 
 pub fn withdrawn(store: &Store, sha256: &str, repo_id: Option<u64>) -> bool {
     remember_withdrawn_repos(store);
-    let repos = store.setting(REVOKED_REPOS_SETTING).ok().flatten().unwrap_or_default();
-    shield::revocations::contains(&revoked(store), sha256) || repo_id.is_some_and(|id| repos.lines().any(|l| l == id.to_string()))
+    withdrawal_check(store)(sha256, repo_id)
+}
+
+fn withdrawal_check(store: &Store) -> impl Fn(&str, Option<u64>) -> bool {
+    let (revoked, repos) = (revoked(store), store.setting(REVOKED_REPOS_SETTING).ok().flatten().unwrap_or_default());
+    move |sha256, repo_id| shield::revocations::contains(&revoked, sha256) || repo_id.is_some_and(|id| repos.lines().any(|l| l == id.to_string()))
 }
 
 pub fn github_source(source: &str) -> Option<(u64, &str)> {
@@ -98,8 +102,12 @@ impl EffectChoice {
 /// The choice in Settings. An effect stored by its name, as Settings once kept it, becomes its
 /// official copy here, installed from the compiled-in file when it is not installed yet.
 pub fn effect_choice(store: &Store) -> EffectChoice {
-    let Some(value) = store.setting(SEARCH_EFFECT_SETTING).ok().flatten() else { return EffectChoice::Theme };
-    EffectChoice::parse(&value).or_else(|| adopt_retired_effect(store, &value)).unwrap_or(EffectChoice::Theme)
+    chosen(store).unwrap_or(EffectChoice::Theme)
+}
+
+fn chosen(store: &Store) -> Result<EffectChoice, String> {
+    let Some(value) = store.setting(SEARCH_EFFECT_SETTING).ok().flatten() else { return Ok(EffectChoice::Theme) };
+    EffectChoice::parse(&value).map_or_else(|| adopt_retired_effect(store, &value), Ok)
 }
 
 pub fn set_effect_choice(store: &Store, choice: EffectChoice) -> Result<(), String> {
@@ -127,21 +135,21 @@ pub fn add_effect(store: &Store, css: &str, now: i64) -> Result<Id, String> {
     Ok(id)
 }
 
-fn adopt_retired_effect(store: &Store, value: &str) -> Option<EffectChoice> {
-    let (name, css) = crate::effects::RETIRED.iter().find(|(name, _)| name.eq_ignore_ascii_case(value))?;
+fn adopt_retired_effect(store: &Store, value: &str) -> Result<EffectChoice, String> {
+    let Some((name, css)) = crate::effects::RETIRED.iter().find(|(name, _)| name.eq_ignore_ascii_case(value)) else { return Ok(EffectChoice::Theme) };
     let id = match crate::theme_fetch::installed_official_effect(store, name) {
         Some(id) => id,
         None => {
             let origin = Origin { sha256: sha256(css.as_bytes()), ..Default::default() };
             if withdrawn(store, &origin.sha256, None) {
-                return None;
+                return Err(withdrawn_notice(&crate::effect_file::parse(css).map_or_else(|_| name.to_string(), |p| p.name)));
             }
-            crate::effect_file::save(store, 0, &format!("official:{name}"), css, origin, crate::now()).ok()?
+            let Ok(id) = crate::effect_file::save(store, 0, &format!("official:{name}"), css, origin, crate::now()) else { return Ok(EffectChoice::Theme) };
+            id
         }
     };
     let adopted = EffectChoice::Installed(id);
-    set_effect_choice(store, adopted).ok()?;
-    Some(adopted)
+    Ok(if set_effect_choice(store, adopted).is_ok() { adopted } else { EffectChoice::Theme })
 }
 
 /// What the search bar draws, and why it may differ from the choice.
@@ -155,34 +163,40 @@ pub struct SearchEffect {
 /// withdrawn effect falls back to the theme's with a notice, and its row is kept.
 pub fn search_effect(store: &Store, active: &Active) -> SearchEffect {
     let theme = Style::from_theme(&crate::prefs::accented(active.parsed.tokens, store));
-    match effect_choice(store) {
-        EffectChoice::Theme => SearchEffect { style: theme, notice: None },
-        EffectChoice::None => SearchEffect { style: Style { kind: Effect::None, ..theme }, notice: None },
-        EffectChoice::Installed(id) => match installed_style(store, id) {
-            Ok(style) => SearchEffect { style: style.or_colors(&theme), notice: None },
-            Err(notice) => SearchEffect { style: theme, notice: Some(notice) },
-        },
+    let drawn = chosen(store).and_then(|choice| match choice {
+        EffectChoice::Theme => Ok(theme),
+        EffectChoice::None => Ok(Style { kind: Effect::None, ..theme }),
+        EffectChoice::Installed(id) => installed_style(store, id).map(|style| style.or_colors(&theme)),
+    });
+    match drawn {
+        Ok(style) => SearchEffect { style, notice: None },
+        Err(notice) => SearchEffect { style: theme, notice: Some(notice) },
     }
 }
 
 /// Why the chosen effect is not drawn, without loading the theme.
 pub fn effect_notice(store: &Store) -> Option<String> {
-    match effect_choice(store) {
-        EffectChoice::Installed(id) => installed_style(store, id).err(),
-        EffectChoice::Theme | EffectChoice::None => None,
+    match chosen(store) {
+        Ok(EffectChoice::Installed(id)) => installed_style(store, id).err(),
+        Ok(EffectChoice::Theme | EffectChoice::None) => None,
+        Err(notice) => Some(notice),
     }
 }
 
 fn installed_style(store: &Store, id: Id) -> Result<Style, String> {
     let row = store.effect(id).ok().flatten().ok_or_else(|| "The chosen search bar effect was removed.".to_owned())?;
-    if effect_withdrawn(store, &row) {
-        return Err(format!("\u{201C}{}\u{201D} was withdrawn as unsafe and is no longer used.", shown(&row.name)));
+    if withdrawn(store, &row.sha256, effect_repo(&row)) {
+        return Err(withdrawn_notice(&row.name));
     }
     crate::effect_file::parse(&row.css).map(|p| p.style).map_err(|e| format!("\u{201C}{}\u{201D} could not be used: {e}", shown(&row.name)))
 }
 
-fn effect_withdrawn(store: &Store, row: &store::InstalledEffect) -> bool {
-    withdrawn(store, &row.sha256, u64::try_from(row.repo_id).ok().filter(|r| *r > 0))
+fn withdrawn_notice(name: &str) -> String {
+    format!("\u{201C}{}\u{201D} was withdrawn as unsafe and is no longer used.", shown(name))
+}
+
+fn effect_repo(row: &store::InstalledEffect) -> Option<u64> {
+    u64::try_from(row.repo_id).ok().filter(|r| *r > 0)
 }
 
 /// An installed effect as Settings lists it; a withdrawn one can be removed but not chosen.
@@ -195,9 +209,11 @@ pub struct EffectRow {
 }
 
 pub fn effect_rows(store: &Store) -> Vec<EffectRow> {
+    remember_withdrawn_repos(store);
+    let is_withdrawn = withdrawal_check(store);
     let rows = store.effects().unwrap_or_default().into_iter();
     rows.map(|e| {
-        let withdrawn = effect_withdrawn(store, &e);
+        let withdrawn = is_withdrawn(&e.sha256, effect_repo(&e));
         let badge = if withdrawn { "Withdrawn as unsafe".to_owned() } else { badge(&e.source) };
         EffectRow { id: e.id, name: shown(&e.name), badge, withdrawn }
     })
@@ -617,6 +633,9 @@ mod tests {
         merge_revocations(&fresh, &Revocations { sha256: vec![sha256(crate::effects::RETIRED[0].1.as_bytes())] });
         fresh.set_setting(SEARCH_EFFECT_SETTING, crate::effects::RETIRED[0].0).unwrap();
         assert_eq!((effect_choice(&fresh), fresh.effects().unwrap().len()), (EffectChoice::Theme, 0), "a withdrawn copy is not installed");
+        let notice = "\u{201C}Glow\u{201D} was withdrawn as unsafe and is no longer used.".to_owned();
+        assert_eq!(search_effect(&fresh, &active), SearchEffect { style: theme, notice: Some(notice.clone()) }, "and says why");
+        assert_eq!(effect_notice(&fresh), Some(notice));
         s.set_setting(SEARCH_EFFECT_SETTING, "fire").unwrap();
         assert_eq!(effect_choice(&s), EffectChoice::Theme);
         assert_eq!(s.effects().unwrap().len(), 4);

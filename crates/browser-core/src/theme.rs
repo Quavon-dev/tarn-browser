@@ -389,9 +389,9 @@ fn parse_inner(css: &str, source: Source, readable: bool) -> Result<Parsed, Them
         }
     }
     let mut tokens = Tokens::of(meta.scheme);
-    let mut font = None;
+    let (mut font, mut named) = (None, EffectNamed::default());
     for body in root {
-        read_tokens(body, &mut tokens, &mut font, &mut warnings);
+        read_tokens(body, &mut tokens, &mut font, &mut named, &mut warnings);
     }
     let adjusted = if readable { enforce_contrast(&mut tokens, meta.scheme) } else { Vec::new() };
     let mut sheets = Vec::new();
@@ -442,8 +442,7 @@ fn read_meta(body: &[Node], meta: &mut Meta, warnings: &mut Vec<String>) {
     }
 }
 
-fn read_tokens(body: &[Node], tokens: &mut Tokens, font: &mut Option<String>, warnings: &mut Vec<String>) {
-    let mut named = EffectNamed::default();
+fn read_tokens(body: &[Node], tokens: &mut Tokens, font: &mut Option<String>, named: &mut EffectNamed, warnings: &mut Vec<String>) {
     for decl in declarations(body) {
         let Some((name, value)) = decl else {
             warnings.push(":root: a malformed declaration was ignored.".to_owned());
@@ -473,7 +472,7 @@ fn read_tokens(body: &[Node], tokens: &mut Tokens, font: &mut Option<String>, wa
             }
             .map(|f| tokens.fog_mode = f)
             .is_some()
-        } else if let Some(ok) = read_effect_token(key, value, tokens, &mut named) {
+        } else if let Some(ok) = read_effect_token(key, value, tokens, named) {
             ok
         } else if key == "font" {
             text_value(value).filter(|f| f.chars().all(|c| c.is_ascii_alphanumeric() || " -_".contains(c))).map(|f| *font = Some(f)).is_some()
@@ -490,7 +489,7 @@ fn read_tokens(body: &[Node], tokens: &mut Tokens, font: &mut Option<String>, wa
     }
 }
 
-/// Which of the newer effect tokens a block named, so the legacy ones never override them.
+/// Which of the newer effect tokens a file named, so the legacy ones never override them.
 #[derive(Default)]
 pub(crate) struct EffectNamed {
     effect: bool,
@@ -2000,6 +1999,13 @@ mod tests {
         assert_eq!((t.radius[5], t.radius[0], t.shadow, t.fog_mode), (24., 0., 1.5, Fog::Still));
         assert_eq!((t.search_effect, t.search_color), (Effect::Aurora, Some(0x00ff88ff)));
         assert_eq!(p.font.as_deref(), Some("SF Pro"));
+    }
+
+    #[test]
+    fn newer_effect_tokens_win_across_root_rules() {
+        let css = ":root { --tarn-effect: aurora; --tarn-effect-colors: #112233 } :root { --tarn-search-effect: glow; --tarn-search-color: #ff0000 }";
+        let t = parse(css, Source::BuiltIn).unwrap().tokens;
+        assert_eq!((t.search_effect, t.search_color), (Effect::Aurora, Some(0x112233ff)));
     }
 
     #[test]
