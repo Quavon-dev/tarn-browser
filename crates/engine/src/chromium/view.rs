@@ -1048,6 +1048,49 @@ wrap_request_handler! {
     }
 }
 
+// A browser Chrome makes on its own (its new tab and new window commands, a second launch) has no
+// Tarn host and would open as a Chrome window with Chrome's toolbar. It is closed as soon as it
+// exists and loads nothing; it is not adopted into a tab, since no page and no user asked for it.
+wrap_client! {
+    pub(super) struct ChromeMadeClient;
+
+    impl Client {
+        fn life_span_handler(&self) -> Option<LifeSpanHandler> {
+            Some(CloseAtOnce::new())
+        }
+
+        fn request_handler(&self) -> Option<RequestHandler> {
+            Some(NoBrowsing::new())
+        }
+
+        fn download_handler(&self) -> Option<DownloadHandler> {
+            Some(NoDownloads::new())
+        }
+    }
+}
+
+wrap_life_span_handler! {
+    struct CloseAtOnce;
+
+    impl LifeSpanHandler {
+        fn on_after_created(&self, browser: Option<&mut Browser>) {
+            if let Some(host) = browser.and_then(|b| b.host()) {
+                host.close_browser(1);
+            }
+        }
+    }
+}
+
+wrap_request_handler! {
+    struct NoBrowsing;
+
+    impl RequestHandler {
+        fn on_before_browse(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>, _request: Option<&mut Request>, _user_gesture: i32, _is_redirect: i32) -> i32 {
+            1
+        }
+    }
+}
+
 // The DevTools window of the tab `id` shows DevTools' own pages only and sends no request to the
 // web; a link it opens is offered in the tab, as a page's pop-up is, and nothing downloads.
 wrap_client! {

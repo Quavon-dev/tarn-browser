@@ -263,6 +263,10 @@ wrap_browser_process_handler! {
             schedule_pump(delay_ms);
         }
 
+        fn default_client(&self) -> Option<Client> {
+            Some(super::view::ChromeMadeClient::new())
+        }
+
     }
 }
 
