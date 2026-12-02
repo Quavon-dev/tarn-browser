@@ -587,7 +587,7 @@ Reference: [Apple build uploads](https://developer.apple.com/help/app-store-conn
 
 Applied by hand in the repository and organisation settings; no workflow changes them. Check them again after any change to the workflows or runners.
 
-- [ ] Ruleset on `main`: require a pull request (two approvals, review from Code Owners,
+- [ ] Ruleset on `main`: require a pull request (one approval, review from Code Owners,
       approval of the most recent reviewable push, dismiss stale approvals when new commits are
       pushed, every review conversation resolved,
       CodeRabbit's included), require the status checks `check`, `macos`, `windows`, `nsh-shared`,

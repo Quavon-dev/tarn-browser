@@ -191,8 +191,8 @@ with before and after screenshots, motion or timing with a short recording, atta
 request.
 
 Every pull request to `main` needs to be up to date with `main`, every CI check green, every review
-conversation resolved (CodeRabbit's included) and two approvals from people who did not author it,
-one of them a Code Owner:
+conversation resolved (CodeRabbit's included) and the approval of a Code Owner who did not author
+it:
 `@Quavon-dev/tarn-maintainer`, and `@Quavon-dev/maintainers` for the protected paths. A commit
 pushed after an approval needs a new approval from someone other than its pusher. The ruleset
 has no bypass, for people or automation: the update app's Chromium update pull requests also

@@ -27,8 +27,8 @@ for their contribution and its licence terms.
 
 **Maintainer** (write access or above, member of `@Quavon-dev/maintainers`):
 - votes on issues (`CONTRIBUTING.md`, "Voting") and reviews pull requests; a pull request needs
-  two approvals from people who did not write it, one of them a Code Owner
-  (`@Quavon-dev/tarn-maintainer`, and for protected paths `@Quavon-dev/maintainers`);
+  the approval of a Code Owner who did not write it (`@Quavon-dev/tarn-maintainer`, and for
+  protected paths `@Quavon-dev/maintainers`);
 - keeps `main` releasable: CI green, advisories and code scanning alerts handled within the
   thresholds in [`SECURITY.md`](SECURITY.md);
 - triages security reports sent through GitHub private vulnerability reporting, coordinates the fix
