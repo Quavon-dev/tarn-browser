@@ -251,6 +251,12 @@ mod tests {
         assert!(b.sleeping(pinned));
         assert_eq!(b.model.active, Some(other));
         assert!(b.toast.is_none() && b.model.closed_tabs.newest().is_none(), "nothing to reopen");
+        b.activate(pinned);
+        b.close_tab(other);
+        b.close_tab(pinned);
+        assert!(b.sleeping(pinned), "the last pinned tab stays asleep");
+        assert!(b.model.active.is_some_and(|k| k != pinned), "a new tab takes its place");
+        assert_eq!(b.model.tabs.len(), 2, "the sleeping pinned tab and the new tab");
     }
 
     #[test]

@@ -616,7 +616,10 @@ impl Browser {
         self.model.reload_space(&self.core);
         // A tab still open and still the next one stays active, with its Reader.
         self.model.active = self.model.active.filter(|a| next == Some(*a) && self.model.tab(*a).is_some());
-        match next.filter(|k| self.model.tab(*k).is_some() && !self.elsewhere.contains(k)).or_else(|| self.model.pick(|k| self.elsewhere.contains(&k))) {
+        match next
+            .filter(|k| self.model.tab(*k).is_some() && !self.elsewhere.contains(k))
+            .or_else(|| self.model.pick(|k| keys.contains(&k) || self.elsewhere.contains(&k)))
+        {
             Some(next) => self.activate(next),
             None => {
                 self.new_tab(START_URL);
