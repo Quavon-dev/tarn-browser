@@ -435,7 +435,7 @@ shortcut after it ran from the command bar (`Throttle::hint`, text `hints::text`
 `MAX_SHOWS` times per command, never in a profile's first day, at least `QUIET` (two days) after the
 profile's last tip, never while the user is typing (on macOS and Windows: while a text field has the
 keyboard), and never once Settings turns off
-`prefs::FEATURE_HINTS` (Settings › Appearance › Tips on every client, explained by `hints::NOTE`).
+`prefs::FEATURE_HINTS` (Settings › Appearance, Shortcut tips, on every client, explained by `hints::NOTE`).
 Counters live in the profile's `feature_hints` rows, which go with the profile; a private space or
 burner tab offers none (`Core::feature_hint` takes the space's `(private, id)`, and the store
 refuses to count for a private profile). macOS and Windows offer one after a command bar command, Linux after a

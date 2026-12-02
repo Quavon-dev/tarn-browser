@@ -3,6 +3,7 @@ use std::time::Duration;
 use store::Store;
 
 pub const SUGGESTIONS: &str = "suggestions";
+pub const SUGGESTIONS_NOTE: &str = "Shown under the address field as you type. Nothing you type leaves this device before you open it.";
 pub const SEARCH_SHORTCUTS: &str = "search_shortcuts";
 pub const SEARCH_SHORTCUTS_NOTE: &str = "Type !g, !yt, !w, !gh, !a and others before or after your words to search that site instead of your search engine.";
 pub const PASSKEYS: &str = "passkeys";
@@ -96,9 +97,39 @@ pub fn words_match(query: &str, text: &str) -> bool {
     query.to_lowercase().split_whitespace().all(|q| text.split_whitespace().any(|w| w.starts_with(q)))
 }
 
+pub const TEAR_OFF_NOTE: &str = "Its temporary space closes with the window.";
+pub const TEAR_OFF_MORE: &str = "A temporary window lists only its own space; a full window lists every space and profile. Pinned tabs and tiles open in a full window, except from a temporary one.";
+pub const LOCALHOST_MORE: &str = "Localhost and 127.0.0.1, from a terminal, editor or other app. Off guards against a link in a mail reaching services running here; Open Anyway on the notice still opens it. Links to other addresses on your network are refused; Open Anyway on the notice opens them.";
+pub const DESIGN_NOTE: (&str, &str) = (
+    "Where the address field sits.",
+    "In the sidebar, in a bar above the page, or in a slimmer bar. Back, Forward and Reload stay at the top of the sidebar in all three; with tabs on top, or the sidebar hidden, they join the bar and Sidebar shows as Compact.",
+);
+pub const GROUPS_NOTE: (&str, &str) =
+    ("Cards show a folder with its first sites.", "Closed, a card also shows how many tabs it holds; Classic keeps the coloured badges.");
+pub const PREVIEWS_NOTE: (&str, &str) = (
+    "While the pointer rests on a tab.",
+    "Page shows a snapshot of it with its title, Title the title alone. Snapshots stay on this computer and are dropped when the pointer leaves.",
+);
+pub const UNREAD_NOTE: (&str, &str) = ("A dot when a tab's title changes in the background.", "For example, a new message count.");
+pub const HISTORY_TEXT_MORE: &str =
+    "So history suggestions match what a page said. Never for the private space or Lockdown pages; cleared with history, and when you turn this off.";
+
+pub fn in_menu<'a>(names: impl IntoIterator<Item = &'a str>) -> bool {
+    names.into_iter().map(|name| name.chars().count() + 2).sum::<usize>() > 28
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_choices_go_in_a_menu() {
+        assert!(!in_menu(LIVE_TABS));
+        assert!(!in_menu(["Sidebar", "Classic", "Compact"]));
+        assert!(in_menu(sleep_after_options()));
+        assert!(in_menu(["Temporary window", "Full window"]));
+        assert!(in_menu(crate::command::ENGINES.iter().map(|e| e.name)));
+    }
 
     #[test]
     fn words_match_from_word_starts_ignoring_case() {

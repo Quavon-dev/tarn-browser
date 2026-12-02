@@ -11,7 +11,7 @@ use gpui::{
     Subscription, Window, div, prelude::FluentBuilder, px, rgba,
 };
 use store::Id;
-use ui::controls::{button, field, group, note, row, section, secure_button, segment, segmented, swatch, switch_row, tab_stop, wide_row};
+use ui::controls::{button, field, group, note, row, section, secure_button, swatch, switch_row, tab_stop, wide_row};
 use ui::motion::hover_fill;
 use ui::text::bounded_title;
 use ui::text_input::{TextInput, TextInputEvent};
@@ -494,18 +494,18 @@ impl SettingsWindow {
         self.report(saved, "Appearance reset to Tarn.", cx);
     }
 
-    pub(super) fn design_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn design_rows(&self, first: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let core = crate::shared::core(cx);
         let on = library::glass_on(&core.disk);
         let glass = library::glass_settings(&core.disk);
         let (reached, safe) = (core.themes.borrow().reached, core.themes.borrow().safe);
         let mut rows = vec![
             wide_row(
-                false,
+                first,
                 text_block(
-                    "Window",
+                    "Style",
                     if cfg!(target_os = "macos") {
-                        "Glass makes the window translucent over your desktop, with rounder, softer panels."
+                        "Glass is translucent over your desktop, with softer panels."
                     } else {
                         "Glass gives rounder, softer panels."
                     },
@@ -518,7 +518,7 @@ impl SettingsWindow {
         let corners = browser_core::theme::Corners::ALL.map(|c| (c.label(), c));
         let corners = wide_row(
             false,
-            text_block("Corners", "How round panels, cards and tiles are. Theme keeps the theme's own."),
+            text_block("Corners", "Panels, cards and tiles. Theme keeps the theme's own."),
             Self::picks("corners", picked, corners, if on { library::set_corners } else { library::set_classic_corners }, cx),
         )
         .into_any_element();
@@ -579,31 +579,26 @@ impl SettingsWindow {
         choices: [(impl Into<SharedString>, T); N],
         set: fn(&store::Store, T) -> Result<(), String>,
         cx: &mut Context<Self>,
-    ) -> gpui::Div {
-        segmented().children(choices.into_iter().enumerate().map(|(ix, (label, value))| {
-            tab_stop(segment((key, ix), label, value == current)).on_click(cx.listener(move |this, _, _, cx| {
-                let saved = set(&crate::shared::core(cx).disk, value);
-                this.report(saved, "", cx);
-                this.appearance.message = this.appearance.message.take().filter(|(error, _)| *error);
-            }))
-        }))
+    ) -> AnyElement {
+        let choices = choices.map(|(label, value)| (label.into(), value));
+        let pick = move |this: &mut Self, value: T, cx: &mut Context<Self>| {
+            let saved = set(&crate::shared::core(cx).disk, value);
+            this.report(saved, "", cx);
+            this.appearance.message = this.appearance.message.take().filter(|(error, _)| *error);
+        };
+        Self::choices(key, choices.to_vec(), current, pick, cx)
     }
 
     pub(super) fn search_effect_row(&self, first: bool, cx: &mut Context<Self>) -> gpui::Div {
         use browser_core::effects::Effect;
         let stored = library::chosen_effect(&crate::shared::core(cx).disk);
-        let choices = std::iter::once((None, "Theme")).chain(Effect::ALL.map(|e| (Some(e), e.label())));
-        wide_row(
-            first,
-            text_block("Search bar effect", "Around the search field on the start page and in the command bar."),
-            segmented().children(choices.enumerate().map(|(ix, (effect, label))| {
-                tab_stop(segment(("search-effect", ix), label, effect == stored)).on_click(cx.listener(move |this, _, _, cx| {
-                    let saved = library::set_effect(&crate::shared::core(cx).disk, effect);
-                    this.report(saved, "", cx);
-                    this.appearance.message = this.appearance.message.take().filter(|(error, _)| *error);
-                }))
-            })),
-        )
+        let choices = std::iter::once((SharedString::from("Theme"), None)).chain(Effect::ALL.map(|e| (e.label().into(), Some(e)))).collect();
+        let pick = |this: &mut Self, effect, cx: &mut Context<Self>| {
+            let saved = library::set_effect(&crate::shared::core(cx).disk, effect);
+            this.report(saved, "", cx);
+            this.appearance.message = this.appearance.message.take().filter(|(error, _)| *error);
+        };
+        wide_row(first, text_block("Search bar effect", "On the start page and in the command bar."), Self::choices("search-effect", choices, stored, pick, cx))
     }
 
     pub(super) fn theme_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -634,23 +629,18 @@ impl SettingsWindow {
             rows.push(
                 row(false)
                     .child(text_block(title, detail))
-                    .child(tab_stop(button(id, shown, false)).child(ui::icon::icon(ui::icon::Icon::ChevronsUpDown, 12., Theme::muted())).on_click(cx.listener(
-                        move |_, _, window, cx| {
-                            let Some(host) = engine::Host::from_window(window) else { return };
-                            let items = menu
-                                .iter()
-                                .enumerate()
-                                .map(|(ix, (id, name, _))| engine::menu::Item::action(name.clone(), ix).checked(*id == current))
-                                .collect();
-                            let menu = menu.clone();
-                            cx.spawn_in(window, async move |this, cx| {
-                                let Some(ix) = ui::menu::show(&host, items, None, false, cx).await else { return };
-                                let Some((id, _, scheme)) = menu.get(ix).cloned() else { return };
-                                this.update(cx, |this, cx| this.select_theme(id, scheme, cx)).ok();
-                            })
-                            .detach();
-                        },
-                    )))
+                    .child(ui::controls::select_button(id, shown).on_click(cx.listener(move |_, _, window, cx| {
+                        let Some(host) = engine::Host::from_window(window) else { return };
+                        let items =
+                            menu.iter().enumerate().map(|(ix, (id, name, _))| engine::menu::Item::action(name.clone(), ix).checked(*id == current)).collect();
+                        let menu = menu.clone();
+                        cx.spawn_in(window, async move |this, cx| {
+                            let Some(ix) = ui::menu::show(&host, items, None, false, cx).await else { return };
+                            let Some((id, _, scheme)) = menu.get(ix).cloned() else { return };
+                            this.update(cx, |this, cx| this.select_theme(id, scheme, cx)).ok();
+                        })
+                        .detach();
+                    })))
                     .into_any_element(),
             );
         }

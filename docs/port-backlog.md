@@ -177,7 +177,7 @@ Reference: `crates/app/src/spaces.rs` (`SpaceCard::color`, `CUSTOM`, `Field::Cus
 
 ### Toolbar in the sidebar and auto-hide on tablets (2026-11-28)
 
-What it does: Settings › Appearance › Design › Design puts the address field at the top of the
+What it does: Settings › Appearance › Layout › Design puts the address field at the top of the
 sidebar (Sidebar), in a bar above the page (Classic) or in a slimmer bar (Compact); the sidebar
 toggle, Back, Forward and Reload stay at the top of the shown sidebar in all three. Hide sidebar
 automatically slides the hidden sidebar in at the window's edge.
@@ -195,7 +195,7 @@ Reference: `crates/app/src/sidebar.rs` (`content`), `crates/app/src/toolbar.rs` 
 ### Tab previews setting (2026-11-28)
 
 What it does: resting the pointer on a tab shows a snapshot of its page without holding Alt (not
-for private-space tabs), and Settings › Appearance › Design › Tab previews picks Page, Title or Off.
+for private-space tabs), and Settings › Appearance › Sidebar › Tab previews picks Page, Title or Off.
 Shared API: `browser_core::prefs::{HOVER_CARDS, PAGE_PREVIEWS}`.
 Reference: `crates/app/src/hover_card.rs` (`schedule_hover_card`, `request_shot`), `crates/app/src/settings.rs`.
 
@@ -330,7 +330,7 @@ Reference: `crates/app/src/browser/views.rs` (`activate`) and the `find_after_lo
 
 ### See-through window for the Glass design (2026-11-25)
 
-What it does: with Settings › Appearance › Design › Window on Glass, the window lets the desktop show
+What it does: with Settings › Appearance › Window › Style on Glass, the window lets the desktop show
 through behind the sidebar and toolbar, as far as text stays readable.
 Shared API: `browser_core::theme_library::look` with the `Backing` the window can have.
 Reference: `crates/app/src/themes.rs` (`window_background`), `linux/src/browser/themes.rs`.
@@ -541,7 +541,7 @@ Reference: `crates/app/src/browser/views.rs` (`notify_download`), `crates/app/sr
 What it does: Settings › Privacy › Passkeys and security keys (on by default) turns WebAuthn sign-in
 on or off for pages; off, `PublicKeyCredential` is gone from pages once they reload.
 Shared API: `browser_core::settings::{PASSKEYS, PASSKEYS_NOTE, passkeys}`; `engine::WebView::set_passkeys`.
-Reference: `crates/app/src/browser/context.rs` (`view_prefs`), `crates/app/src/settings/privacy.rs` (Sign-in),
+Reference: `crates/app/src/browser/context.rs` (`view_prefs`), `crates/app/src/settings/privacy.rs` (Sign-in and links),
 `crates/engine/src/webview.rs` (`set_passkeys`).
 
 - [ ] Windows and macOS Chromium tabs — CEF has no per-view WebAuthn switch; Chromium's
