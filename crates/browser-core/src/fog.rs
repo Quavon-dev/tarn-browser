@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The ASCII cloud bank behind the start card, drawn by `backdrop`'s glyph layers.
 
 pub(crate) const RAMP: &[u8] = b" .,:;i+*?%S";

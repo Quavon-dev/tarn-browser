@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 import gi
 gi.require_version("Atspi", "2.0")
 from gi.repository import Atspi

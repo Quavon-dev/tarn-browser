@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Writes packaging/third-party-licenses.txt (macOS: app and Chromium helper, normal dependencies on
 # aarch64-apple-darwin), packaging/third-party-licenses-windows.txt (app on x86_64-pc-windows-msvc),
 # -linux.txt (linux/ on x86_64-unknown-linux-gnu), -ios.txt and -android.txt (mobile/ on aarch64):

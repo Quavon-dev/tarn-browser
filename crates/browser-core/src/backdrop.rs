@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Backdrops: up to four declarative layers drawn behind the start card, rendered here into a few
 //! primitives every shell can paint. Pure and deterministic; untrusted files are read by
 //! `backdrop_file`. Rules and limits: `docs/themes.md`, threat model S29.

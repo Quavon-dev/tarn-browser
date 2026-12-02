@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Runs jobs on the main thread from GPUI's message loop through a message-only window: the
 //! Windows counterpart of the main dispatch queue.
 

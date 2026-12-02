@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The engine side of Tarn extensions on Android WebView (`docs/mobile-plan.md`, Android). The
 //! shell registers its gate, worlds, rule lists and `tarn-extension://` handler here; the Java
 //! component reaches them through `Native`. The shell runs on NSH's engine thread, not on the

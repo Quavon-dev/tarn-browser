@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Themes: one CSS file whose `:root` custom properties set the shell's tokens and whose
 //! `@tarn-site` blocks style web pages. Pure and shared; the shells only apply the result.
 //! Rules and limits: `docs/themes.md`, threat model S29.

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! First-run setup: the steps each client shows, the presets for the browser someone comes from,
 //! and writing each choice through the setting that already holds it. Nothing here makes a
 //! request: pinned apps are sleeping tiles until opened, and import reads local files only.

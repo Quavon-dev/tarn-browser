@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use nsh_core::JsonValue;
 use nsh_platform_linux::gtk4 as gtk;
 use nsh_platform_linux::gtk4::prelude::*;

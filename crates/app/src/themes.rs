@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use browser_core::theme::{Active, Selection};
 use std::sync::atomic::{AtomicU8, Ordering};
 

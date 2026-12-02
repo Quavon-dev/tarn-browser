@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Builds the RPM from the repository at /work inside a Fedora image.
 set -e
 dnf -y -q install rpm-build gcc pkgconf-pkg-config gtk4-devel webkitgtk6.0-devel gstreamer1-devel \

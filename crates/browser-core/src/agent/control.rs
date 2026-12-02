@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The agent session every shell runs: the user's approval, questions held until answered, the
 //! one tool call in flight, timeouts and the bar's text. The shell opens and closes the agent's
 //! window, runs each `Op` on it and reports what came back.

@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Fails unless every commit in BASE..HEAD carries "Signed-off-by:" with its author's email; a merge
 # is exempt only when it adds nothing beyond combining its parents
 # (Developer Certificate of Origin, CONTRIBUTING.md "Contribution terms").

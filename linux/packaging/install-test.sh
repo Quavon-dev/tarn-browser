@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Installs a built package in a clean container of its distribution, starts Tarn under Xvfb and
 # records the dependencies, the WebKitGTK it links and a screenshot in evidence/install-<distro>.*
 # usage: install-test.sh debian|ubuntu|fedora|arch <package file in linux/dist>

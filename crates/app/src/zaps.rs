@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Zap Element: elements the user hid on a site, per profile and host, as a content rule list in
 //! WebKit and a style sheet in Chromium on Windows.
 //! Private and burner spaces keep none.

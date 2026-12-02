@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Search bar effects as files: an `@tarn-effect` header and the effect tokens in `:root`, read with
 //! the theme parser's strict tokenizer. Untrusted input, never code; rules and limits:
 //! `docs/themes.md`, threat model S29.

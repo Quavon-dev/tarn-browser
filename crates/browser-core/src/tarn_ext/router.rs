@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Messages between an extension's content-script worlds, its pages and the shell. The sender is
 //! what the engine and shell say it is (`Sender`), never what a message claims; every decision on
 //! who receives what is made here so all clients behave alike.

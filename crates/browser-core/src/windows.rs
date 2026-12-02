@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use store::{Id, SavedWindow, Store};
 
 /// `[x, y, width, height]` in global screen points, origin top-left.

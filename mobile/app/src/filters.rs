@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use browser_core::site::{set_categories, warning_heading, warning_reason};
 use browser_core::tabs::TabKey;
 use shield::Category;

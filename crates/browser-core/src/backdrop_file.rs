@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Backdrops as files: an `@tarn-backdrop` header and up to four `@tarn-layer <type>` blocks, read
 //! with the theme parser's strict tokenizer. Untrusted input, never code; rules and limits:
 //! `docs/themes.md`, threat model S29.

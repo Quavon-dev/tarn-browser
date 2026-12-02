@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Runs the YouTube page script against player data in Node's `vm` sandbox, one fresh context per
 //! host. Needs Node, so it runs only when asked: `cargo test -p shield --test youtube -- --ignored`.
 

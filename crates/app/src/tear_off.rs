@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use engine::Host;
 use gpui::{AppContext, Bounds, Context, IntoElement, ParentElement, Pixels, Point, Render, SharedString, Styled, Window, WindowHandle, div, point, px, size};
 use ui::motion::rise_in;

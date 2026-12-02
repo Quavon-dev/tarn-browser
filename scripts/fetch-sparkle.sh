@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Downloads the Sparkle release pinned in packaging/sparkle.lock, checks its SHA-256 and unpacks it
 # into target/sparkle/<version>. The lock is read as data, never sourced.
 set -euo pipefail

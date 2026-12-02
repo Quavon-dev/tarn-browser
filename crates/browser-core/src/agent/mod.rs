@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Agent control: an AI agent on this machine drives a window of Tarn over MCP (S31). The core
 //! decides what the agent may do; the shell runs the tools, asks the user and shows the session.
 

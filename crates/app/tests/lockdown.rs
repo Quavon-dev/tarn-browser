@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! A Lockdown profile keeps no website data: a cookie set before switching to Lockdown is gone
 //! after a Lockdown session. Opens windows, so it runs only when asked:
 //! `cargo test -p app --test lockdown -- --ignored`.
