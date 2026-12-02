@@ -1439,7 +1439,8 @@ define_class!(
         }
 
         /// A download the shell started follows only a redirect it could have been started at
-        /// itself, never one into the private network (S10, S18); a page's follows as before.
+        /// itself, never one into the private network or to a site at Lockdown (S10, S18); a
+        /// page's follows as before.
         #[unsafe(method(download:willPerformHTTPRedirection:newRequest:decisionHandler:))]
         fn redirected(
             &self,
@@ -1450,10 +1451,9 @@ define_class!(
         ) {
             let key = download_key(download);
             let shells = self.ivars().requested.borrow().get(&key).map(|(_, https_only)| *https_only);
-            let strict = |u: &Url| self.ivars().sources.borrow().get(&key).is_some_and(|s| (s.site_for)(u).level.policy().https_only);
-            let allowed = shells.is_none_or(|https_only| {
-                to_url(request.URL()).is_some_and(|u| crate::tarn_ext::opens_as_tab(&u) && !((https_only || strict(&u)) && u.scheme() == "http"))
-            });
+            let level = |u: &Url| self.ivars().sources.borrow().get(&key).map(|s| (s.site_for)(u).level);
+            let allowed =
+                shells.is_none_or(|https_only| to_url(request.URL()).is_some_and(|u| crate::tarn_ext::download_redirect_allowed(&u, https_only, level(&u))));
             handler.call((if allowed { WKDownloadRedirectPolicy::Allow } else { WKDownloadRedirectPolicy::Cancel },));
         }
 

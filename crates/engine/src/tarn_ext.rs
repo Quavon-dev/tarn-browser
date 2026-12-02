@@ -179,6 +179,15 @@ pub fn opens_as_tab(url: &Url) -> bool {
         && !shield::rules::is_local(url, true)
 }
 
+/// Whether a download the shell started may follow a redirect to `url`, whose site is at `level`:
+/// only to an address it could have started at itself, over https where its level asks for it,
+/// never to a site at Lockdown.
+pub fn download_redirect_allowed(url: &Url, https_only: bool, level: Option<shield::ShieldLevel>) -> bool {
+    opens_as_tab(url)
+        && level != Some(shield::ShieldLevel::Lockdown)
+        && !((https_only || level.is_some_and(|l| l.policy().https_only)) && url.scheme() == "http")
+}
+
 pub fn store_install(url: &Url) -> Option<String> {
     if url.scheme() != "https" || url.host_str() != Some(STORE_HOST) || url.port().is_some() || !url.username().is_empty() || url.password().is_some() {
         return None;
@@ -359,6 +368,17 @@ pub fn receive(json: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_download_redirect_never_reaches_lockdown_or_the_private_network() {
+        use shield::ShieldLevel::{Lockdown, Standard};
+        let page = Url::parse("https://files.example/a.zip").unwrap();
+        assert!(download_redirect_allowed(&page, false, Some(Standard)));
+        assert!(download_redirect_allowed(&page, false, None));
+        assert!(!download_redirect_allowed(&page, false, Some(Lockdown)), "a site at Lockdown");
+        assert!(!download_redirect_allowed(&Url::parse("http://127.0.0.1/a").unwrap(), false, Some(Standard)), "the private network");
+        assert!(!download_redirect_allowed(&Url::parse("http://files.example/a").unwrap(), true, Some(Standard)), "http when https is asked for");
+    }
 
     #[test]
     fn only_the_store_install_address_names_a_catalog_id() {
