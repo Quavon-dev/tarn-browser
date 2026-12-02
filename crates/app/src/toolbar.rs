@@ -202,7 +202,7 @@ pub(crate) fn sidebar_address(b: &Browser, cx: &mut Context<Browser>) -> Div {
         .gap(px(FIELD_GAP))
         .rounded(px(PILL / 2.))
         .font_family(SYSTEM_FONT)
-        .bg(Secure::chip())
+        .bg(Theme::address_fill())
         .border_1()
         .border_color(Secure::hairline())
         .whitespace_nowrap()
@@ -482,7 +482,7 @@ fn origin_chip(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
         .items_center()
         .gap_2()
         .rounded(px(Theme::radius_row()))
-        .bg(Secure::chip())
+        .bg(Theme::address_fill())
         .border_1()
         .border_color(Secure::hairline())
         .font_family(SYSTEM_FONT)
@@ -671,8 +671,9 @@ mod tests {
             for name in functions {
                 let start = source.find(name).unwrap_or_else(|| panic!("{name} not found"));
                 let body = &source[start..start + source[start..].find("\n}\n").unwrap()];
+                let field: &[&str] = if matches!(*name, "fn origin_chip(" | "fn sidebar_address(") { &["address_fill("] } else { &[] };
                 for call in body.split("Theme::").skip(1) {
-                    assert!(allowed.iter().any(|a| call.starts_with(a)), "{name} calls Theme::{}", &call[..call.len().min(24)]);
+                    assert!(allowed.iter().chain(field).any(|a| call.starts_with(a)), "{name} calls Theme::{}", &call[..call.len().min(24)]);
                     checked += 1;
                 }
                 assert!(!body.contains(" surface(") && !body.contains(" button("), "{name} uses a themable control");

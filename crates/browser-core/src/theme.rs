@@ -998,6 +998,22 @@ pub fn over(fg: u32, bg: u32) -> u32 {
     (mix(24) << 24) | (mix(16) << 16) | (mix(8) << 8) | 0xff
 }
 
+/// The fixed "Not Secure" colour of each scheme, which no theme reaches.
+pub const WARNING_DARK: u32 = 0xffb340ff;
+pub const WARNING_LIGHT: u32 = 0xa05a00ff;
+
+/// The address field's fill: the theme's own only while it is opaque and Tarn's fixed address
+/// text, "Not Secure" warning, icons and placeholder stay at least as readable on it, also under
+/// the fixed hover and pressed tints, as on Tarn's own fill (4.5:1 suffices), so a theme can
+/// recolour the field but never hide what it says.
+pub fn address_fill(tokens: &Tokens, light: bool) -> u32 {
+    let (base, warning) = if light { (&Tokens::LIGHT, WARNING_LIGHT) } else { (&Tokens::DARK, WARNING_DARK) };
+    let fill = tokens.panel_nav;
+    let states = |fill: u32| [fill, over(base.hover, fill), over(base.pressed, fill)];
+    let readable = |fg: u32| states(fill).into_iter().zip(states(base.panel_nav)).all(|(on, own)| contrast(fg, on) >= contrast(fg, own).min(4.5));
+    if fill & 0xff == 0xff && [base.text, warning, base.muted, base.faint].into_iter().all(readable) { fill } else { base.panel_nav }
+}
+
 /// WCAG contrast ratio of two colours; `fg`'s alpha is composited over `bg`.
 pub fn contrast(fg: u32, bg: u32) -> f32 {
     let bg = bg | 0xff;
@@ -1904,6 +1920,26 @@ mod tests {
         assert_eq!(Selection::load(&store).dark, s.dark, "an installed copy is reused");
         assert_eq!(store.themes().unwrap().len(), 2);
         assert_eq!(ThemeRef::parse("builtin:graphite"), None, "no longer built in");
+    }
+
+    #[test]
+    fn the_address_field_takes_a_theme_fill_only_where_its_fixed_text_stays_readable() {
+        let graphite = built_in_tokens("graphite");
+        assert_eq!(address_fill(&graphite, false), graphite.panel_nav);
+        assert_eq!(address_fill(&Tokens::DARK, false), Tokens::DARK.panel_nav);
+        assert_eq!(address_fill(&Tokens { panel_nav: 0xffffffff, ..graphite }, false), Tokens::DARK.panel_nav, "white text on white");
+        assert_eq!(address_fill(&Tokens { panel_nav: WARNING_DARK, ..graphite }, false), Tokens::DARK.panel_nav, "Not Secure on its own colour");
+        assert_eq!(address_fill(&Tokens { panel_nav: graphite.panel_nav & 0xffffff00 | 0x80, ..graphite }, false), Tokens::DARK.panel_nav, "see-through");
+        let edge =
+            (0..=255u32).map(|v| v << 24 | v << 16 | v << 8 | 0xff).filter(|&f| address_fill(&Tokens { panel_nav: f, ..graphite }, false) == f).max().unwrap();
+        assert!(contrast(Tokens::DARK.text, over(Tokens::DARK.pressed, edge)) >= 4.5, "the lightest grey accepted still reads when pressed");
+        let light = built_in_tokens("tarn-light");
+        assert_eq!(address_fill(&light, true), light.panel_nav);
+        assert_eq!(address_fill(&Tokens { panel_nav: 0x000000ff, ..light }, true), Tokens::LIGHT.panel_nav);
+        for (id, css) in BUILT_IN.iter().chain(&RETIRED) {
+            let p = parse(css, Source::BuiltIn).unwrap();
+            assert_eq!(address_fill(&p.tokens, p.meta.scheme == Scheme::Light), p.tokens.panel_nav, "{id} keeps its own field");
+        }
     }
 
     #[test]
