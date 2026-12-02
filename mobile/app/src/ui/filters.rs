@@ -127,14 +127,14 @@ impl update::Steps for Mobile {
     }
 
     async fn install(&self, bundle: Arc<VerifiedBundle>) -> Result<(), String> {
-        let mut wanted = self.ui.read(|s| s.set_categories());
+        let (mut wanted, mut switches) = self.ui.read(|s| (s.set_categories(), s.set_switches()));
         loop {
             let (asked, shared) = (wanted.clone(), bundle.clone());
             let sets = self.blocking(move || Ok(Sets::from_bundle(&shared, &asked))).await?;
             lists::install_sets(sets, &self.ui.read(|s| s.set_categories()));
             self.blocking(lists::sets_live).await?;
-            match self.ui.read(|s| s.sets_to_decode(&wanted)) {
-                Some(more) => wanted = more,
+            match self.ui.read(|s| s.sets_to_decode(&wanted, switches).map(|more| (more, s.set_switches()))) {
+                Some((more, now)) => (wanted, switches) = (more, now),
                 None => break,
             }
         }
@@ -178,12 +178,26 @@ pub(super) fn sets_switched(ui: Ui, change: crate::filters::SetsChange) {
     let wanted = change.keep;
     Owner::detached().run(|| {
         drop(spawn(async move {
-            let read = blocking(move || cache::read(&dir, &public_key()).map(|b| (b.version, Sets::from_bundle(&b, &wanted)))).await;
-            if let Ok(Ok((version, sets))) = read
-                && let Some(keep) = ui.read(|s| s.cached_sets_keep(version))
-            {
-                lists::install_sets(sets, &keep);
-            }
+            let read = blocking(move || {
+                let read = || cache::read(&dir, &public_key()).map(|b| (b.version, Sets::from_bundle(&b, &wanted)));
+                read().or_else(|_| read())
+            })
+            .await;
+            let error = match read {
+                Ok(Ok((version, sets))) => {
+                    if let Some(keep) = ui.read(|s| s.cached_sets_keep(version)) {
+                        lists::install_sets(sets, &keep);
+                    }
+                    return;
+                }
+                Ok(Err(shield::bundle::BundleError::Missing(_))) => return,
+                Ok(Err(e)) => update::describe(&e),
+                Err(e) => e.to_string(),
+            };
+            ui.act(|s| {
+                s.sets_unread(&error);
+                Vec::new()
+            });
         }));
     });
 }

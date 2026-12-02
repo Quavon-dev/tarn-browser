@@ -793,16 +793,10 @@ pub(super) fn layout_rows(ui: Ui) -> Vec<AnyElement> {
 
 /// Settings › Appearance › Design, below Corners: the Mac layout's sidebar; the address stays in the toolbar on touch.
 pub(super) fn sidebar_rows(ui: Ui) -> Vec<AnyElement> {
-    use browser_core::prefs::{DIM_SLEEPING, SIDEBAR_CARDS, SIDEBAR_CHATS, SMALL_TILES, UNREAD_DOTS};
+    use browser_core::prefs::{DIM_SLEEPING, SIDEBAR_CARDS, SIDEBAR_CHATS, TileShape, UNREAD_DOTS};
     use browser_core::settings::{GROUPS_NOTE, UNREAD_NOTE};
     vec![
-        mac_only(ui, move || {
-            choice_row(
-                "Pinned sites",
-                "The tiles at the top of the sidebar: large, or a compact row that fits more.",
-                switch_choice(ui, SMALL_TILES, [("Large", false), ("Compact", true)]),
-            )
-        }),
+        mac_only(ui, move || choice_row("Pinned sites", TileShape::NOTE, tile_shape_choice(ui))),
         mac_only(ui, move || {
             choice_row(
                 "Groups and folders",
@@ -833,6 +827,31 @@ fn switch_choice(ui: Ui, switch: browser_core::prefs::Switch, choices: [(&str, b
                     Box::new(move || {
                         ui.act(|s| {
                             s.set_switch(switch, on);
+                            Vec::new()
+                        })
+                    }),
+                )
+            })
+            .collect(),
+    )
+}
+
+fn tile_shape_choice(ui: Ui) -> View {
+    use browser_core::prefs::{SMALL_TILES, TileShape, WIDE_TILES};
+    let shape = move || ui.read_data(|s| TileShape::new(s.switch_on(SMALL_TILES), s.switch_on(WIDE_TILES)));
+    segmented(
+        TileShape::NAMES
+            .iter()
+            .enumerate()
+            .map(|(ix, name)| -> Segment {
+                (
+                    (*name).to_owned(),
+                    Box::new(move || shape().index() == ix),
+                    Box::new(move || {
+                        ui.act(|s| {
+                            for (switch, on) in TileShape::from_index(ix).switches() {
+                                s.set_switch(switch, on);
+                            }
                             Vec::new()
                         })
                     }),
