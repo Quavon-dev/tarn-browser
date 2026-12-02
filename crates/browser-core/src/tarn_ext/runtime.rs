@@ -177,6 +177,15 @@ pub enum Effect<P> {
         url: Url,
         redirect: String,
     },
+    /// `ExtensionView::run_extension_script` in the persistent tab `tab`'s view; the shell hands
+    /// its answer, or `None` when the tab has no view, to `Runtime::script_done`.
+    RunScript {
+        profile: Id,
+        install_id: String,
+        tab: u64,
+        run: engine::tarn_ext::ScriptRun,
+        request: u64,
+    },
 }
 
 struct Profile<P, I> {
@@ -529,6 +538,7 @@ impl<P, I: Clone> Runtime<P, I> {
                 Out::CloseTab(tab) => Some(Effect::CloseTab { profile, tab }),
                 Out::ReloadTab(tab) => Some(Effect::ReloadTab { profile, tab }),
                 Out::ActionChanged(_) => Some(Effect::ActionChanged(profile)),
+                Out::RunScript { install_id, tab, run, request } => Some(Effect::RunScript { profile, install_id, tab, run, request }),
                 Out::ScriptsChanged(install_id) => {
                     let p = self.profiles.get_mut(&profile)?;
                     let l = p.loaded.get_mut(&install_id)?;
@@ -595,6 +605,11 @@ impl<P, I: Clone> Runtime<P, I> {
             return Vec::new();
         }
         self.route(profile, call, |router, env| router.handle(sender, json, env))
+    }
+
+    /// The engine's answer to `Effect::RunScript` `request` of the install of `world`.
+    pub fn script_done(&mut self, profile: Id, world: &World, request: u64, result: Option<String>, now: Instant) -> Vec<Effect<P>> {
+        self.route_last(profile, Some(now), |router, _| router.script_done(world.install_id(), request, result))
     }
 
     /// The user chose the install's action with `tab` in front. The shell opens its popup, if it

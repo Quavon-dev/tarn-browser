@@ -135,6 +135,34 @@ pub trait ExtensionView {
     fn remove_extension_scripts(&self, world: &World);
     /// `None`: every frame of the view where the world runs.
     fn post_extension_message(&self, world: &World, frame: Option<FrameId>, json: &str);
+    /// Runs `run` now in the view's top frame (`run_scripts`). A view with a gate answers every
+    /// call once with `Event::ExtensionScriptDone` for `request`, also when it has no page.
+    fn run_extension_script(&self, world: &World, run: &ScriptRun, request: u64);
+}
+
+/// What `scripting.executeScript` runs in a tab's top frame: `sources` in order, in the install's
+/// world, each only while the frame shows `origin`; `bootstrap` runs first where the world has no
+/// shim yet. Never the page's own world, where a script's function declarations would take effect
+/// before its check.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScriptRun {
+    pub origin: String,
+    pub bootstrap: Option<String>,
+    pub sources: Vec<String>,
+}
+
+/// The scripts an engine evaluates for `run`, in order, with its `setup` (as for
+/// `gate_injection`). The last one's completion value is the answer: its text when it is a
+/// string, empty otherwise, `None` when it threw.
+pub fn run_scripts(run: &ScriptRun, setup: &str) -> Vec<String> {
+    let origin = js_string(&run.origin);
+    let guard = format!("if (location.origin !== {origin}) throw 'Tarn: the page changed.';");
+    let boot = run.bootstrap.as_ref().map(|bootstrap| {
+        format!(
+            "(() => {{ if (location.origin !== {origin} || Object.prototype.hasOwnProperty.call(globalThis, '{RECEIVE}')) return;\n{setup}\n{bootstrap}}})();"
+        )
+    });
+    boot.into_iter().chain(run.sources.iter().map(|s| prefixed(&guard, s))).collect()
 }
 
 /// Whether an extension page view of `origin` may load `url` into a frame: its own origin, or a
@@ -273,7 +301,10 @@ pub fn content_injections(scripts: &WorldScripts) -> Vec<Injection> {
 /// script that throws runs nothing after the throw; its file keeps its own top level, so it shares
 /// globals with the entry's other files as in Chrome. A leading `'use strict'` stays a directive.
 fn guarded(ix: usize, source: &str) -> String {
-    let guard = format!("if (!(globalThis.{RUN} || []).includes({ix})) throw new Error('Tarn: not granted here.');");
+    prefixed(&format!("if (!(globalThis.{RUN} || []).includes({ix})) throw 'Tarn: not granted here.';"), source)
+}
+
+fn prefixed(guard: &str, source: &str) -> String {
     let start = skip_comments(source);
     let rest = &source[start..];
     match ["'use strict'", "\"use strict\""].iter().find(|d| rest.starts_with(**d)) {
@@ -291,10 +322,10 @@ fn skip_comments(source: &str) -> usize {
     let mut at = 0;
     loop {
         let rest = &source[at..];
-        let trimmed = rest.trim_start();
+        let trimmed = rest.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
         at += rest.len() - trimmed.len();
         if let Some(line) = trimmed.strip_prefix("//") {
-            at += 2 + line.find('\n').unwrap_or(line.len());
+            at += 2 + line.find(['\n', '\r', '\u{2028}', '\u{2029}']).unwrap_or(line.len());
         } else if let Some(block) = trimmed.strip_prefix("/*") {
             match block.find("*/") {
                 Some(end) => at += 2 + end + 2,
@@ -312,8 +343,17 @@ pub fn split_document(text: &str) -> Option<(&str, &str)> {
 }
 
 pub fn reply(doc: Option<&str>, json: &str) -> String {
-    let only = doc.map(|d| format!("globalThis.{DOCUMENT} === {} && ", js_string(d))).unwrap_or_default();
-    format!("if ({only}typeof globalThis.{RECEIVE} === 'function') globalThis.{RECEIVE}({});", js_string(json))
+    let only = doc.map(|d| format!("if (globalThis.{DOCUMENT} === {}) ", js_string(d))).unwrap_or_default();
+    format!("{only}{}", receive(json))
+}
+
+/// Calls the receiver the shim defined (read-only) with `json`, never a function a script declared
+/// under its name, which exists before the script's first statement runs.
+pub fn receive(json: &str) -> String {
+    format!(
+        "(d => {{ if (d && d.writable === false && typeof d.value === 'function') d.value({}); }})(Object.getOwnPropertyDescriptor(globalThis, '{RECEIVE}'));",
+        js_string(json)
+    )
 }
 
 #[cfg(test)]
@@ -416,14 +456,11 @@ mod tests {
         assert_eq!(split_document("0123456789abcdef0123456789abcdeg{}"), None, "not hex");
         assert_eq!(split_document("0123"), None, "too short");
         assert_eq!(split_document("0123456789abcdef0123456789abcd\u{e9}{}"), None, "not on a character boundary");
-        assert_eq!(reply(None, "{}"), format!("if (typeof globalThis.{RECEIVE} === 'function') globalThis.{RECEIVE}(\"{{}}\");"));
-        assert_eq!(
-            reply(Some("ab"), "{\"a\":\"</script>\"}"),
-            format!(
-                "if (globalThis.{DOCUMENT} === \"ab\" && typeof globalThis.{RECEIVE} === 'function') globalThis.{RECEIVE}({});",
-                js_string("{\"a\":\"</script>\"}")
-            )
+        assert_eq!(reply(None, "{}"), receive("{}"));
+        assert!(
+            receive("{}").contains("d.writable === false") && receive("{}").ends_with("(Object.getOwnPropertyDescriptor(globalThis, '__tarnExtReceive'));")
         );
+        assert_eq!(reply(Some("ab"), "{\"a\":\"</script>\"}"), format!("if (globalThis.{DOCUMENT} === \"ab\") {}", receive("{\"a\":\"</script>\"}")));
     }
 
     #[test]
@@ -439,13 +476,35 @@ mod tests {
         let (setup, boot, run) = (gate.source.find("SETUP;").unwrap(), gate.source.find("BOOT;").unwrap(), gate.source.find("if (!run) return;").unwrap());
         assert!(run < setup && setup < boot);
         assert!(gate.source.contains(r#"const css = [["p{}"],[]]"#));
-        assert_eq!(out[1].source, "'use strict';if (!(globalThis.__tarnExtRun || []).includes(0)) throw new Error('Tarn: not granted here.');\nlet a = 1;");
+        assert_eq!(out[1].source, "'use strict';if (!(globalThis.__tarnExtRun || []).includes(0)) throw 'Tarn: not granted here.';\nlet a = 1;");
         assert!(out[2].source.starts_with("if (!(globalThis.__tarnExtRun || []).includes(0)) throw") && out[2].source.ends_with("// c\nwindow.b = 2;"));
         assert!(out[3].source.starts_with("/* x */ \"use strict\";if (!(globalThis.__tarnExtRun || []).includes(1)) throw"));
         assert_eq!((out[3].run_at, out[3].all_frames), (RunAt::DocumentIdle, true));
         assert_eq!((out[1].run_at, out[1].all_frames), (RunAt::DocumentStart, false));
         assert!(injections(&scripts(), &Decisions::default(), "").first().unwrap().source.contains("new Map([])"));
         assert_eq!(skip_comments("/* open"), 0);
+        assert!(
+            guarded(0, "\u{feff}'use strict';f();").starts_with("\u{feff}'use strict';if (!(globalThis.__tarnExtRun"),
+            "a BOM is space before the directive"
+        );
+        for end in ['\r', '\u{2028}', '\u{2029}'] {
+            let source = format!("// x{end}f();\n'use strict';g();");
+            assert!(guarded(0, &source).starts_with("if (!(globalThis.__tarnExtRun"), "a line comment ends at {end:?}, so the guard comes first");
+        }
+    }
+
+    #[test]
+    fn a_script_run_holds_to_its_origin_and_boots_only_the_isolated_world() {
+        let run = ScriptRun { origin: "https://a.test".into(), bootstrap: Some("BOOT;".into()), sources: vec!["'use strict';\nf();".into(), "g()".into()] };
+        let out = run_scripts(&run, "SETUP;");
+        assert_eq!(out.len(), 3);
+        assert!(out[0].contains(r#"location.origin !== "https://a.test" || Object.prototype.hasOwnProperty.call(globalThis, '__tarnExtReceive')) return;"#));
+        assert!(out[0].find("SETUP;").unwrap() < out[0].find("BOOT;").unwrap());
+        assert_eq!(out[1], "'use strict';if (location.origin !== \"https://a.test\") throw 'Tarn: the page changed.';\nf();");
+        assert!(out[2].starts_with("if (location.origin !== \"https://a.test\") throw") && out[2].ends_with("g()"));
+        assert_eq!(run_scripts(&ScriptRun { bootstrap: None, ..run.clone() }, "SETUP;").len(), 2);
+        let odd = run_scripts(&ScriptRun { origin: "\"x</script>".into(), ..run }, "");
+        assert!(odd.iter().all(|s| !s.contains("\"x</script>\"")), "the origin stays a string");
     }
 
     #[test]

@@ -214,6 +214,13 @@ pub enum Out {
         url: Url,
         redirect: String,
     },
+    /// `ExtensionView::run_extension_script` in the tab's view; its answer goes to `Router::script_done`.
+    RunScript {
+        install_id: String,
+        tab: TabId,
+        run: engine::tarn_ext::ScriptRun,
+        request: u64,
+    },
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -249,6 +256,9 @@ struct Installed {
     side_panel: Option<String>,
     panel_enabled: bool,
     panel_on_click: bool,
+    bootstrap: String,
+    /// The package's script files, read once for `executeScript`'s `func` check.
+    script_text: std::cell::OnceCell<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -379,6 +389,8 @@ pub struct Router {
     gesture: HashMap<String, Instant>,
     /// Tabs whose main frame committed a document since the listing last showed it.
     committed: HashSet<TabId>,
+    runs: HashMap<u64, extras::Run>,
+    next_run: u64,
 }
 
 fn target(from: From) -> Target {
@@ -465,6 +477,8 @@ impl Router {
                 side_panel: m.side_panel.clone(),
                 panel_enabled: true,
                 panel_on_click: false,
+                bootstrap: package.scripts.bootstrap.clone(),
+                script_text: std::cell::OnceCell::new(),
             },
         );
     }
@@ -483,6 +497,7 @@ impl Router {
         self.menus.remove(install_id);
         self.registered.remove(install_id);
         self.forget_requests(install_id);
+        self.runs.retain(|_, r| r.install_id != install_id);
         self.installs.remove(install_id);
         self.deliveries.retain(|_, d| d.install_id != install_id);
         for area in Area::KEPT {
@@ -534,7 +549,8 @@ impl Router {
         self.actions.retain(|(_, t), _| *t != Some(tab));
         self.stale_titles.remove(&tab);
         self.committed.remove(&tab);
-        let mut out = self.end_ports(|e| in_tab(e.from, tab), None, None);
+        let mut out = self.runs_closed(tab);
+        out.extend(self.end_ports(|e| in_tab(e.from, tab), None, None));
         out.extend(self.unanswered(|w| matches!(w, Waiter::Tab(t) | Waiter::Frame(t, _) if t == tab), None, Ok(Value::Null)));
         out
     }
@@ -620,6 +636,7 @@ impl Router {
                 out.extend(self.unanswered(|w| w == Waiter::Page(PageKind::Background), Some(&install_id), Err(NOT_STARTED.to_owned())));
             }
         }
+        out.extend(self.runs_expired(now));
         let expired: Vec<u64> = self.deliveries.iter().filter(|(_, d)| d.deadline <= now).map(|(id, _)| *id).collect();
         for id in expired {
             let Some(d) = self.deliveries.remove(&id) else { continue };
@@ -732,7 +749,7 @@ impl Router {
             c if c.starts_with("alarms.") && page && alarms_allowed => self.alarm_call(&sender.install_id, c, &arg(0), &arg(1), env.now),
             c if c.starts_with("storage.") && storage_allowed => return self.storage_call(sender, id, c, &arg(0), env),
             c if c.starts_with("contextMenus.") && page && menus_allowed => self.menu_call(&sender.install_id, c, &arg(0), &arg(1)),
-            c if c.starts_with("scripting.") && page && scripting_allowed => return self.scripting_call(sender, id, c, &arg(0)),
+            c if c.starts_with("scripting.") && page && scripting_allowed => return self.scripting_call(sender, id, c, &arg(0), env),
             "commands.getAll" if page => Ok(self.commands_json(&sender.install_id)),
             c if page && apis::api_of(c).is_some() => return self.api_call(sender, id, c, args, env),
             _ => Err(format!("{call} is not available here.")),

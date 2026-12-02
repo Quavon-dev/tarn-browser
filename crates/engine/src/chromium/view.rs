@@ -19,7 +19,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use crate::handover::{self, Storage, js_string};
 use crate::nav_policy::{self, Decision, GateAction, Source};
-use crate::tarn_ext::{ExtensionView, FrameId, Gate, PageSpec, World, WorldScripts};
+use crate::tarn_ext::{ExtensionView, FrameId, Gate, PageSpec, ScriptRun, World, WorldScripts};
 use crate::{Event, Host, Protection};
 
 type Found = Box<dyn Fn(usize, Option<usize>)>;
@@ -3444,6 +3444,10 @@ impl ExtensionView for WebView {
 
     fn post_extension_message(&self, world: &World, frame: Option<FrameId>, json: &str) {
         tarn::post(&self.0.tab, world, frame, json);
+    }
+
+    fn run_extension_script(&self, world: &World, run: &ScriptRun, request: u64) {
+        tarn::run(&self.0.tab, world, run, request);
     }
 }
 

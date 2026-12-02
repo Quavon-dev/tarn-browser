@@ -341,4 +341,8 @@ impl crate::tarn_ext::ExtensionView for WebView {
     fn post_extension_message(&self, world: &crate::tarn_ext::World, frame: Option<crate::tarn_ext::FrameId>, json: &str) {
         self.view.post_extension_message(world, frame, json);
     }
+
+    fn run_extension_script(&self, world: &crate::tarn_ext::World, run: &crate::tarn_ext::ScriptRun, request: u64) {
+        self.view.run_extension_script(world, run, request);
+    }
 }

@@ -1207,6 +1207,10 @@ impl crate::tarn_ext::ExtensionView for WebView {
     fn post_extension_message(&self, world: &crate::tarn_ext::World, frame: Option<crate::tarn_ext::FrameId>, json: &str) {
         crate::tarn_webkit::post(&self.view, world, frame, json);
     }
+
+    fn run_extension_script(&self, world: &crate::tarn_ext::World, run: &crate::tarn_ext::ScriptRun, request: u64) {
+        crate::tarn_webkit::run(&self.view, world, run, request);
+    }
 }
 
 /// Whether ⌥ is down now, wherever the key events go.

@@ -156,4 +156,10 @@ pub enum Event {
         origin: Option<url::Url>,
         json: String,
     },
+    /// The answer to `ExtensionView::run_extension_script` for `request`.
+    ExtensionScriptDone {
+        world: crate::tarn_ext::World,
+        request: u64,
+        result: Option<String>,
+    },
 }

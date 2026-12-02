@@ -70,6 +70,17 @@ All notable changes to Tarn are documented in this file. The format is based on
   next page load. Commands are in the command bar on every client and on their suggested keys on
   macOS and Windows, where Tarn's own shortcuts always win. Context menu items are kept but not shown
   in a page's menu yet. Each has its own switch in Settings › Extensions and starts on.
+- Tarn extensions may run a script or style sheet in a tab now (`chrome.scripting.executeScript`,
+  `insertCSS` and `removeCSS`), only in the top frame of a tab on a site you allowed the extension,
+  and only code that comes with the extension (a `func` without arguments), on macOS and Windows;
+  Linux, iOS and Android answer that the script could not run. Extensions whose manifest has a
+  page-world content script, `web_accessible_resources`, its own page policy, `storage.managed_schema`
+  or the `fontSettings`, `offscreen` or `userScripts` permissions now install on Tarn's runtime;
+  those parts are kept and give them nothing (an empty font list, no page-world script). On macOS
+  such a package added from now on runs on Tarn's runtime in WebKit and Chromium tabs instead of as
+  a WebKit extension. Dark Reader from the Chrome Web Store installs this way and darkens pages
+  (checked in macOS WebKit tabs). uBlock Origin Lite does not fit Tarn's runtime: it enables more
+  network rule files and rule kinds than the subset allows.
 - Settings › Extensions shows a switch for each permission a Tarn extension uses that does
   something (storage, activeTab, alarms, network rules). Each starts on, as the install prompt now
   says; turned off, the extension runs as if it had never asked for it, as Chrome runs an extension

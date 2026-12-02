@@ -1,11 +1,14 @@
 //! `contextMenus`, `commands` and the content scripts `scripting` registers: the items and
 //! scripts an install keeps here, checked as they arrive, and the events the shell raises for them.
 
-use engine::tarn_ext::{PageKind, RunAt};
+use std::path::Path;
+use std::time::Instant;
+
+use engine::tarn_ext::{MAX_MESSAGE_BYTES, PageKind, RunAt, ScriptRun};
 use serde_json::{Map, Value, json};
 use url::Url;
 
-use super::{Env, Out, Router, Sender, TabInfo};
+use super::{Env, From, Out, Router, Sender, TabId, TabInfo};
 use crate::tarn_ext::manifest::{self, Command, Platform, package_path};
 use crate::tarn_ext::patterns::Pattern;
 use crate::tarn_ext::resources::read_inside;
@@ -20,6 +23,33 @@ const CONTEXTS: &[&str] =
 const MENU_KEYS: &[&str] = &["id", "parentId", "title", "type", "checked", "contexts", "documentUrlPatterns", "targetUrlPatterns", "enabled", "visible"];
 const SCRIPT_KEYS: &[&str] = &["id", "matches", "excludeMatches", "js", "css", "allFrames", "runAt", "world", "persistAcrossSessions", "matchOriginAsFallback"];
 pub const UNSUPPORTED: &str = "is not supported by Tarn yet.";
+const EXECUTE_KEYS: &[&str] = &["target", "files", "func", "function", "args", "world", "injectImmediately"];
+const CSS_KEYS: &[&str] = &["target", "css", "files", "origin"];
+const TARGET_KEYS: &[&str] = &["tabId", "frameIds", "allFrames", "documentIds"];
+/// How much of the package's scripts `executeScript` reads once to find a `func` in.
+const MAX_SEARCHED: u64 = 16 << 20;
+const NO_ACCESS: &str = "Cannot access contents of the page. Extension manifest must request permission to access the respective host.";
+const TOP_FRAME_ONLY: &str = "Tarn runs an extension's scripts only in a tab's top frame (frame 0).";
+const NOT_RUN: &str = "The script could not run in the tab's page.";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RunKind {
+    Files,
+    Func,
+    Css,
+}
+
+/// A `scripting.executeScript`, `insertCSS` or `removeCSS` waiting for the engine's answer.
+pub(super) struct Run {
+    pub(super) install_id: String,
+    pub(super) tab: TabId,
+    /// Ended by the timeout; it keeps its slot until the engine answers or the tab closes.
+    pub(super) replied: bool,
+    reply_to: From,
+    id: Option<u64>,
+    kind: RunKind,
+    deadline: Instant,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuKind {
@@ -355,11 +385,12 @@ impl Router {
         self.registered.get(install_id).map_or(&[], Vec::as_slice)
     }
 
-    /// `scripting.*`: registered content scripts change for the next documents; running code or
-    /// style sheets in a page now is not supported yet.
-    pub(super) fn scripting_call(&mut self, sender: &Sender, id: Option<u64>, call: &str, arg: &Value) -> Vec<Out> {
+    /// `scripting.*`: registered content scripts change for the next documents; `executeScript`,
+    /// `insertCSS` and `removeCSS` run now in a tab's top frame.
+    pub(super) fn scripting_call(&mut self, sender: &Sender, id: Option<u64>, call: &str, arg: &Value, env: &Env) -> Vec<Out> {
         let install_id = sender.install_id.as_str();
         let done = match call {
+            "scripting.executeScript" | "scripting.insertCSS" | "scripting.removeCSS" => return self.inject(sender, id, call, arg, env),
             "scripting.registerContentScripts" => self.register(install_id, arg, false),
             "scripting.updateContentScripts" => self.register(install_id, arg, true),
             "scripting.getRegisteredContentScripts" => {
@@ -400,9 +431,6 @@ impl Router {
                 (Some(at), true) => Some(list[at].script.clone()),
                 (None, false) => None,
             };
-            if map.get("world").is_some_and(|w| w.as_str() != Some("ISOLATED")) {
-                return Err("A registered script's \"world\" must be ISOLATED.".to_owned());
-            }
             for name in ["persistAcrossSessions", "matchOriginAsFallback"] {
                 flag(map, name)?;
             }
@@ -418,12 +446,20 @@ impl Router {
                 css: Vec::new(),
                 run_at: RunAt::DocumentIdle,
                 all_frames: false,
+                main_world: false,
             });
             script.matches = patterns(map.get("matches"), "matches")?.unwrap_or(script.matches);
             script.exclude = patterns(map.get("excludeMatches"), "excludeMatches")?.unwrap_or(script.exclude);
             script.js = paths("js")?.unwrap_or(script.js);
             script.css = paths("css")?.unwrap_or(script.css);
             script.all_frames = flag(map, "allFrames")?.unwrap_or(script.all_frames);
+            if let Some(world) = map.get("world") {
+                script.main_world = match world.as_str() {
+                    Some("ISOLATED") => false,
+                    Some("MAIN") => true,
+                    _ => return Err("A registered script's \"world\" must be ISOLATED or MAIN.".to_owned()),
+                };
+            }
             if let Some(run_at) = map.get("runAt") {
                 script.run_at = match run_at.as_str() {
                     Some("document_start") => RunAt::DocumentStart,
@@ -452,13 +488,185 @@ impl Router {
                 budget -= bytes.len() as u64;
                 String::from_utf8(bytes).map_err(|_| format!("'{path}' is not UTF-8."))
             };
-            let js = r.script.js.iter().map(&mut read).collect::<Result<_, _>>()?;
-            let css = r.script.css.iter().map(&mut read).collect::<Result<_, _>>()?;
+            let kept = if r.script.main_world { (&[][..], &[][..]) } else { (r.script.js.as_slice(), r.script.css.as_slice()) };
+            let js = kept.0.iter().map(&mut read).collect::<Result<_, _>>()?;
+            let css = kept.1.iter().map(&mut read).collect::<Result<_, _>>()?;
             r.sources = engine::tarn_ext::Script { run_at: r.script.run_at, all_frames: r.script.all_frames, js, css };
         }
         self.registered.insert(install_id.to_owned(), list);
         Ok((Value::Null, vec![Out::ScriptsChanged(install_id.to_owned())]))
     }
+
+    fn inject(&mut self, sender: &Sender, id: Option<u64>, call: &str, arg: &Value, env: &Env) -> Vec<Out> {
+        let install_id = sender.install_id.clone();
+        let made = if self.runs.values().filter(|r| r.install_id == install_id).count() >= super::MAX_DELIVERIES {
+            Err(super::TOO_MANY.to_owned())
+        } else {
+            self.injection(&install_id, call, arg, env)
+        };
+        let (tab, kind, run) = match made {
+            Ok(made) => made,
+            Err(e) => return self.finish(sender, id, Err(e)),
+        };
+        self.next_run += 1;
+        let request = self.next_run;
+        let run_entry = Run { install_id: install_id.clone(), tab, replied: false, reply_to: sender.from, id, kind, deadline: env.now + super::REPLY_TIMEOUT };
+        self.runs.insert(request, run_entry);
+        vec![Out::RunScript { install_id, tab, run, request }]
+    }
+
+    /// What `executeScript`, `insertCSS` or `removeCSS` runs: only in the top frame of a tab whose
+    /// host the install holds a grant for, files from the package, and a `func` only when its
+    /// source is part of one of the package's scripts (extension pages cannot make code from text).
+    fn injection(&self, install_id: &str, call: &str, arg: &Value, env: &Env) -> Result<(TabId, RunKind, ScriptRun), String> {
+        let installed = self.installs.get(install_id).ok_or("The extension is not running.")?;
+        let css_call = call != "scripting.executeScript";
+        let map = object(arg, call, if css_call { CSS_KEYS } else { EXECUTE_KEYS })?;
+        let target = object(map.get("target").unwrap_or(&Value::Null), call, TARGET_KEYS)?;
+        let tab = target.get("tabId").and_then(Value::as_u64).ok_or_else(|| format!("{call}: \"target.tabId\" must name a tab."))?;
+        if target.contains_key("documentIds") {
+            return Err(format!("{call}: \"documentIds\" {UNSUPPORTED}"));
+        }
+        flag(target, "allFrames")?;
+        flag(map, "injectImmediately")?;
+        if target.get("frameIds").is_some_and(|f| !f.as_array().is_some_and(|ids| !ids.is_empty() && ids.iter().all(|i| i.as_u64() == Some(0)))) {
+            return Err(TOP_FRAME_ONLY.to_owned());
+        }
+        let info = env.listed().find(|t| t.id == tab).ok_or_else(|| format!("No tab with id: {tab}."))?;
+        let url = info.url.as_ref().filter(|u| self.granted(install_id, u, env)).ok_or(NO_ACCESS)?;
+        let mut budget = MAX_REGISTERED_BYTES;
+        let mut read = |path: &String| -> Result<String, String> {
+            let path = package_path(path).ok_or("\"files\" names an unsafe path.")?;
+            let bytes = read_inside(&installed.dir, &path, budget).ok_or_else(|| format!("Could not load file: '{path}'."))?;
+            budget -= bytes.len() as u64;
+            String::from_utf8(bytes).map_err(|_| format!("'{path}' is not UTF-8."))
+        };
+        let files = list_of(map.get("files"), "files")?.filter(|f| !f.is_empty());
+        match map.get("world").map(Value::as_str) {
+            None | Some(Some("ISOLATED")) => {}
+            Some(Some("MAIN")) => return Err(format!("{call}: \"world\": \"MAIN\" {UNSUPPORTED}")),
+            Some(_) => return Err("\"world\" must be ISOLATED.".to_owned()),
+        }
+        let (kind, sources) = if css_call {
+            let css = match (map.get("css"), files) {
+                (Some(Value::String(css)), None) => css.clone(),
+                (None, Some(files)) => files.iter().map(&mut read).collect::<Result<Vec<_>, _>>()?.join("\n"),
+                _ => return Err(format!("{call}: exactly one of \"css\" and \"files\" is needed.")),
+            };
+            if map.get("origin").is_some_and(|o| !matches!(o.as_str(), Some("AUTHOR" | "USER"))) {
+                return Err("\"origin\" must be AUTHOR or USER.".to_owned());
+            }
+            (RunKind::Css, vec![style_script(&css, call == "scripting.insertCSS")])
+        } else {
+            match (map.get("func").or(map.get("function")), files) {
+                (Some(Value::String(func)), None) => {
+                    // An argument would let a packaged callable such as `eval` run text from elsewhere.
+                    if map.get("args").is_some_and(|a| a.as_array().is_none_or(|a| !a.is_empty())) {
+                        return Err(format!("executeScript: \"args\" {UNSUPPORTED}"));
+                    }
+                    let start = func.trim_start();
+                    let shaped = (start.starts_with("function") || start.starts_with('(') || func.contains("=>")) && !func.contains('\0');
+                    let text = installed.script_text.get_or_init(|| packaged_scripts(&installed.dir));
+                    if !shaped || !text.contains(func.as_str()) {
+                        return Err("executeScript: \"func\" must be a function of the extension's own scripts.".to_owned());
+                    }
+                    let most = MAX_MESSAGE_BYTES;
+                    let settled = "v => { if (v && typeof v.then === 'function') throw new Error('Tarn: a promise is not awaited.'); return v; }";
+                    (
+                        RunKind::Func,
+                        vec![format!(
+                            "(r => {{ if (r.length > {most}) throw new Error('Tarn: the result is too large.'); return r; }})(JSON.stringify([({settled})(({func})())]))"
+                        )],
+                    )
+                }
+                (None, Some(files)) => (RunKind::Files, files.iter().map(|f| read(f).map(|s| s + "\n;void 0;")).collect::<Result<_, _>>()?),
+                _ => return Err("executeScript: exactly one of \"func\" and \"files\" is needed.".to_owned()),
+            }
+        };
+        let bootstrap = (!css_call).then(|| installed.bootstrap.clone());
+        Ok((tab, kind, ScriptRun { origin: url.origin().ascii_serialization(), bootstrap, sources }))
+    }
+
+    /// The engine's answer to `Out::RunScript` `request`: the waiting call ends.
+    pub fn script_done(&mut self, install_id: &str, request: u64, result: Option<String>) -> Vec<Out> {
+        if !self.runs.get(&request).is_some_and(|r| r.install_id == install_id) {
+            return Vec::new();
+        }
+        let Some(run) = self.runs.remove(&request).filter(|r| !r.replied) else { return Vec::new() };
+        let value = match (run.kind, result) {
+            (_, None) => Err(NOT_RUN.to_owned()),
+            (_, Some(text)) if text.len() > MAX_MESSAGE_BYTES => Err("The script's result is larger than 1 MiB.".to_owned()),
+            (RunKind::Css, Some(_)) => Ok(Value::Null),
+            (RunKind::Files, Some(_)) => Ok(json!([{"frameId": 0, "result": null}])),
+            (RunKind::Func, Some(text)) => {
+                let result = serde_json::from_str::<Value>(&text).ok().and_then(|v| v.get(0).cloned()).unwrap_or(Value::Null);
+                Ok(json!([{"frameId": 0, "result": result}]))
+            }
+        };
+        let to = Sender { install_id: install_id.to_owned(), from: run.reply_to, origin: None };
+        run.id.map(|id| vec![self.reply(&to, id, value)]).unwrap_or_default()
+    }
+
+    /// The runs in a closed tab never get an answer: they end now and free their slots.
+    pub(super) fn runs_closed(&mut self, tab: TabId) -> Vec<Out> {
+        let gone: Vec<(u64, String)> = self.runs.iter().filter(|(_, r)| r.tab == tab).map(|(k, r)| (*k, r.install_id.clone())).collect();
+        let mut out = Vec::new();
+        for (request, install_id) in gone {
+            out.extend(self.script_done(&install_id, request, None));
+        }
+        out
+    }
+
+    pub(super) fn runs_expired(&mut self, now: Instant) -> Vec<Out> {
+        let due: Vec<(u64, String)> = self.runs.iter().filter(|(_, r)| !r.replied && r.deadline <= now).map(|(k, r)| (*k, r.install_id.clone())).collect();
+        let mut out = Vec::new();
+        for (request, install_id) in due {
+            let Some(run) = self.runs.get(&request) else { continue };
+            let kept = Run {
+                install_id: run.install_id.clone(),
+                tab: run.tab,
+                replied: true,
+                reply_to: run.reply_to,
+                id: None,
+                kind: run.kind,
+                deadline: run.deadline,
+            };
+            out.extend(self.script_done(&install_id, request, None));
+            self.runs.insert(request, kept);
+        }
+        out
+    }
+}
+
+/// Adds `css` to the document as a style element of the install's world, or removes the last one
+/// it added with the same text.
+fn style_script(css: &str, insert: bool) -> String {
+    let body = if insert {
+        "const s = document.createElement('style'); s.textContent = css; (document.head || document.documentElement).append(s); kept.set(css, (kept.get(css) || []).concat([s]));"
+    } else {
+        "const l = kept.get(css); if (l && l.length) l.pop().remove();"
+    };
+    format!(
+        "(() => {{ const css = {}; const kept = globalThis.__tarnExtCss || (globalThis.__tarnExtCss = new Map()); {body} }})();\nvoid 0;",
+        engine::handover::js_string(css)
+    )
+}
+
+/// The package's script files, each closed by a NUL so no `func` spans two of them.
+fn packaged_scripts(dir: &Path) -> String {
+    let mut files = Vec::new();
+    if crate::ext_package::walk(dir, dir, &mut files).is_err() {
+        return String::new();
+    }
+    let mut budget = MAX_SEARCHED;
+    let mut text = String::new();
+    for f in files.iter().filter(|f| f.ends_with(".js") || f.ends_with(".mjs")) {
+        let Some(bytes) = read_inside(dir, f, budget) else { continue };
+        budget = budget.saturating_sub(bytes.len() as u64);
+        text.push_str(&String::from_utf8_lossy(&bytes));
+        text.push('\0');
+    }
+    text
 }
 
 fn registered_json(r: &Registered) -> Value {
@@ -475,7 +683,7 @@ fn registered_json(r: &Registered) -> Value {
         "css": r.script.css,
         "allFrames": r.script.all_frames,
         "runAt": run_at,
-        "world": "ISOLATED",
+        "world": if r.script.main_world { "MAIN" } else { "ISOLATED" },
         "persistAcrossSessions": false,
     })
 }

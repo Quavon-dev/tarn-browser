@@ -15,7 +15,7 @@ use browser_core::tarn_ext::load_hold::{self, LoadHolds};
 use browser_core::tarn_ext::router::{From, NOT_ON_CLIENT, Sender, TabInfo, Target};
 use browser_core::tarn_ext::runtime::{self, Action, Call, CookieOp, Effect, Policy, Reason, Runtime};
 use browser_core::tarn_ext::{self as core_ext, LoadError, Package};
-use engine::tarn_ext::{ExtensionView, FrameId, FrameNav, Gate, PageKind, PageSpec, World};
+use engine::tarn_ext::{ExtensionView, FrameId, FrameNav, Gate, PageKind, PageSpec, ScriptRun, World};
 use engine::{Event, ExtensionPage, Host, Prompt};
 use futures::channel::mpsc::UnboundedSender;
 use gpui::{
@@ -48,6 +48,7 @@ const GROUP: &str = "tarn-ext";
 /// What reaches the shell from the engine and the UI, handled outside any window's update.
 pub(crate) enum Msg {
     Tab { profile: Id, tab: u64, world: World, frame: FrameId, origin: Option<Url>, json: String },
+    ScriptDone { profile: Id, world: World, request: u64, result: Option<String> },
     Page { profile: Id, install: String, kind: PageKind, event: Event },
     PageClosed { profile: Id, install: String, kind: PageKind },
     Answered(Answer),
@@ -457,6 +458,10 @@ pub(crate) fn on_msg(msg: Msg, cx: &mut App) {
         Msg::Tab { profile, tab, world, frame, origin, json } => {
             handle(&core, profile, Sender { install_id: world.install_id().to_owned(), from: From::Tab { tab, frame }, origin }, &json, cx)
         }
+        Msg::ScriptDone { profile, world, request, result } => {
+            let effects = core.tarn.borrow_mut().rt.script_done(profile, &world, request, result, Instant::now());
+            run(&core, effects, cx);
+        }
         Msg::Page { profile, install, kind, event } => match event {
             Event::ExtensionMessage { json, .. } => handle(&core, profile, Sender { install_id: install, from: From::Page(kind), origin: None }, &json, cx),
             Event::OpenTab { url, .. } => {
@@ -703,6 +708,7 @@ fn run(core: &Rc<AppCore>, effects: Effects, cx: &mut App) {
                 let effects = core.tarn.borrow_mut().rt.request_failed(profile, request, &format!("identity.launchWebAuthFlow {NOT_ON_CLIENT}"));
                 run(core, effects, cx);
             }
+            Effect::RunScript { profile, install_id, tab, run: script, request } => run_script(core, profile, &install_id, tab, &script, request, cx),
         }
     }
 }
@@ -772,6 +778,22 @@ fn in_tab_window(cx: &mut App, tab: u64, f: impl FnOnce(&mut Browser, TabKey, &m
                 f(b, key, window, cx);
             }
         });
+    }
+}
+
+/// Runs an install's script in the live view of the persistent tab `tab`; without one the call ends at once.
+fn run_script(core: &Rc<AppCore>, profile: Id, install: &str, tab: u64, script: &ScriptRun, request: u64, cx: &mut App) {
+    let Some(world) = World::for_install(install) else { return };
+    let mut sent = false;
+    crate::shared::each(cx, |b, _, _| {
+        if let Some((_, view)) = b.profile_views_keyed(profile).into_iter().find(|(key, _)| !sent && key.id as u64 == tab) {
+            view.run_extension_script(&world, script, request);
+            sent = true;
+        }
+    });
+    if !sent {
+        let effects = core.tarn.borrow_mut().rt.script_done(profile, &world, request, None, Instant::now());
+        run(core, effects, cx);
     }
 }
 

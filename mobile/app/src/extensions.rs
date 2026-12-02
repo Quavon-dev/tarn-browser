@@ -359,6 +359,12 @@ impl<D: Platform> Shell<D> {
                         ext::set_scripts(&store_id, self.ext.rt.scripts(profile));
                     }
                 }
+                runtime::Effect::RunScript { profile, install_id, request, .. } => {
+                    if let Some(world) = World::for_install(&install_id) {
+                        let done = self.ext.rt.script_done(profile, &world, request, None, now);
+                        effects.extend(self.carry(done, now));
+                    }
+                }
                 runtime::Effect::Close(_) | runtime::Effect::ActionChanged(_) | runtime::Effect::Unnotify { .. } => {}
             }
         }

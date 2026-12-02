@@ -309,6 +309,12 @@ impl Browser {
                 }
                 return;
             }
+            Event::ExtensionScriptDone { world, request, result } => {
+                if let Some(profile) = self.profile_of(key).filter(|_| !key.private) {
+                    self.core.tarn.borrow().send(crate::tarn_ext::Msg::ScriptDone { profile, world, request, result });
+                }
+                return;
+            }
             Event::ContentProcessTerminated => {
                 self.link_hovered(key, None, cx);
                 if self.model.active == Some(key) {

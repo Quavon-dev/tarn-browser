@@ -200,6 +200,14 @@ adds:
   own (Chromium) attaches it, with the same scripts, before its first document.
 - `post_extension_message(&World, Option<FrameId>, &str)`: calls `__tarnExtReceive(json)` in that
   world of one frame, or of every frame where the world runs (`None`).
+- `run_extension_script(&World, &ScriptRun, request)` (not yet on Linux, iOS and Android, whose
+  shells end every run as not run; `docs/port-backlog.md`): runs `tarn_ext::run_scripts` now in the
+  view's top frame, in the install's world (made there, with the engine's transport and the
+  bootstrap, where no content script made it), never the page's own world; every script first
+  checks that the frame still shows `ScriptRun::origin`. A view with a gate answers each call once
+  with the event `ExtensionScriptDone { world, request, result }`: the last script's string
+  completion value (empty for another value), `None` when it threw or nothing ran (no page, a
+  Lockdown view, a view without the install's world). The shell hands it to `Runtime::script_done`.
 - Event `ExtensionMessage { world, frame, origin, json }`: the world called `__tarnExtPost(json)`.
   The engine defines `__tarnExtPost` only in that world (or in an extension page's main world) and
   fills `world`, `frame` and, for a subframe, `origin` (the frame document's web origin) from where

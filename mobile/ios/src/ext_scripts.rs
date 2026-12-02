@@ -55,9 +55,6 @@ mod tests {
     fn pages_get_the_transport_only_on_their_own_origin() {
         let script = page_script("abc", "BOOT();");
         assert!(script.contains("location.host !== \"abc\"") && script.contains("window.top !== window") && script.ends_with("BOOT();\n})();"));
-        assert_eq!(
-            engine::tarn_ext::reply(None, "{\"a\":\"</script>\"}"),
-            format!("if (typeof globalThis.__tarnExtReceive === 'function') globalThis.__tarnExtReceive({});", js_string("{\"a\":\"</script>\"}"))
-        );
+        assert_eq!(engine::tarn_ext::reply(None, "{\"a\":\"</script>\"}"), engine::tarn_ext::receive("{\"a\":\"</script>\"}"));
     }
 }

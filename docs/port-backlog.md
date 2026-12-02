@@ -231,14 +231,33 @@ that runs as a worker rather than a page. `webNavigation`, `notifications`, `sid
 `downloads` and `identity` are in the subset; what their shells still lack is the entry above.
 Each is a new surface and goes through `docs/threat-model.md` S18 first, on every client.
 
+`commands`, each behind its switch in Settings › Extensions; `fontSettings` (an empty font list),
+`offscreen`, `userScripts`, `web_accessible_resources`, `content_security_policy`,
+`storage.managed_schema` and `world: "MAIN"` content scripts are accepted and grant nothing.
+`scripting.executeScript`, `insertCSS` and `removeCSS` run in a tab's top frame through the web view
+operation `run_extension_script` (`docs/shared-core.md` §1) on macOS and Windows. Dark Reader 4.9 from
+the Chrome Web Store installs and darkens pages in macOS WebKit tabs. Still missing everywhere:
+running a `world: "MAIN"` content script or `executeScript` in that world (refused as unsafe until an
+engine can bind a run to the document it checked), scripts in subframes, `webNavigation`, `notifications`,
+`offscreen`, `sidePanel`, `permissions`, `windows` and a background that runs as a worker rather
+than a page. uBlock Origin Lite is refused by its network rules: it enables 6 rule files (at most 5)
+whose rules use `priority`, `redirect`, `modifyHeaders`, `excludedRequestDomains`, `requestMethods`
+and `responseHeaders`, which the subset refuses; that is a decision for the maintainers (S18). Each
+is a new surface and goes through `docs/threat-model.md` S18 first, on every client.
+
 - [ ] macOS — the page context menu shows no `contextMenus` items yet (`Runtime::menu` and
   `menu_clicked` from the WebKit and Chromium context menus); commands are in the command bar and on
-  their suggested keys
+  their suggested keys; `executeScript` checked at run time in WebKit, not yet in Chromium
 - [ ] Windows — as macOS (Chromium's context menu)
 - [ ] Linux — `contextMenus` items in the page context menu; commands are in the command bar but
-  their suggested keys are not bound
-- [ ] iOS — `contextMenus` items in the long-press menu; commands are in the command bar
-- [ ] Android — as iOS
+  their suggested keys are not bound; `run_extension_script` in `linux/src/webview`
+  (`evaluate_javascript` in the install's script world), until then every run ends as
+  not run (`carry_out`)
+- [ ] iOS — `contextMenus` items in the long-press menu; commands are in the command bar;
+  `run_extension_script` in `mobile/ios` (`evaluateJavaScript:inFrame:inContentWorld:`), until then
+  every run ends as not run (`Shell::carry`)
+- [ ] Android — as iOS; `run_extension_script` through the top frame's `JavaScriptReplyProxy` in the
+  install's world
 
 ### Shared command bar rows of extension commands (2026-12-02)
 

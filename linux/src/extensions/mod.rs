@@ -250,6 +250,11 @@ fn carry_out(effects: Effects) {
             Effect::AuthFlow { profile, request, .. } => {
                 carry_out(with(|rt| rt.rt.request_failed(profile, request, &format!("identity.launchWebAuthFlow {NOT_ON_CLIENT}"))));
             }
+            Effect::RunScript { profile, install_id, request, .. } => {
+                if let Some(world) = World::for_install(&install_id) {
+                    carry_out(with(|rt| rt.rt.script_done(profile, &world, request, None, Instant::now())));
+                }
+            }
         }
     }
 }

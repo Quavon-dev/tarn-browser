@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 use browser_core::tarn_ext::load_hold::{self, LoadHolds};
-use engine::tarn_ext::{FrameId, MAX_MESSAGE_BYTES, RECEIVE, Resources, RunAt, SCHEME, World, WorldScripts, page_loads};
+use engine::tarn_ext::{FrameId, MAX_MESSAGE_BYTES, Resources, RunAt, SCHEME, World, WorldScripts, page_loads};
 use futures_channel::mpsc::UnboundedSender;
 use nsh_platform_linux::gtk4 as gtk;
 use serde_json::json;
@@ -473,7 +473,7 @@ fn refresh(store: &str) {
 }
 
 fn receive(json: &str) -> String {
-    format!("if (typeof globalThis.{RECEIVE} === 'function') globalThis.{RECEIVE}({});", serde_json::to_string(json).unwrap_or_default())
+    engine::tarn_ext::receive(json)
 }
 
 /// Calls `__tarnExtReceive(json)` in `world` of the main frame of the views of `tab` (every

@@ -133,8 +133,9 @@ fn parse(dir: &Path, install_id: &str, seed: &str, ui_locales: &[String]) -> Res
     };
     let mut scripts = Vec::new();
     for c in &manifest.content_scripts {
-        let js = c.js.iter().map(|p| read(p)).collect::<Result<_, _>>()?;
-        let css = c.css.iter().map(|p| read(p)).collect::<Result<_, _>>()?;
+        let kept = if c.main_world { (&[][..], &[][..]) } else { (c.js.as_slice(), c.css.as_slice()) };
+        let js = kept.0.iter().map(|p| read(p)).collect::<Result<_, _>>()?;
+        let css = kept.1.iter().map(|p| read(p)).collect::<Result<_, _>>()?;
         scripts.push(Script { run_at: c.run_at, all_frames: c.all_frames, js, css });
     }
     let mut rule_files = Vec::new();
@@ -221,6 +222,7 @@ impl Package {
             "scripting": self.manifest.scripting,
             "contextMenus": self.manifest.context_menus,
             "apis": self.manifest.apis,
+            "fontSettings": self.manifest.font_settings,
             "page": page,
         }))
     }
@@ -304,7 +306,8 @@ pub fn frame_decision(package: &Package, context: &Context, frame: &FrameNav, ac
     }
     let Some(host) = frame.url.host_str() else { return out };
     for (ix, script) in package.manifest.content_scripts.iter().chain(&package.registered).enumerate() {
-        let wanted = (frame.main_frame || script.all_frames)
+        let wanted = !script.main_world
+            && (frame.main_frame || script.all_frames)
             && script.matches.iter().any(|p| p.matches(frame.url))
             && !script.exclude.iter().any(|p| p.matches(frame.url));
         if !wanted {

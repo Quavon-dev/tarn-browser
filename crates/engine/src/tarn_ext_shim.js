@@ -13,6 +13,7 @@
     const menuClicks = new Map();
     const areaChanged = new Map(['local', 'sync', 'session', 'managed'].map(area => [area, new Set()]));
     const NO_RECEIVER = 'Could not establish connection. Receiving end does not exist.';
+    const source = Function.prototype.call.bind(Function.prototype.toString);
     let next = 1, lastError;
 
     const send = (call, args) => new Promise((resolve, reject) => {
@@ -241,9 +242,18 @@
             };
         }
         if (config.scripting) {
-            const ops = ['registerContentScripts', 'getRegisteredContentScripts', 'unregisterContentScripts', 'updateContentScripts', 'executeScript', 'insertCSS', 'removeCSS'];
+            const ops = ['registerContentScripts', 'getRegisteredContentScripts', 'unregisterContentScripts', 'updateContentScripts', 'insertCSS', 'removeCSS'];
             chrome.scripting = Object.fromEntries(ops.map(op => [op, api('scripting.' + op)]));
+            const execute = api('scripting.executeScript');
+            chrome.scripting.executeScript = (details, ...rest) => {
+                const d = Object.assign({}, details);
+                const func = d.func || d.function;
+                delete d.function;
+                if (typeof func === 'function') d.func = source(func);
+                return execute(d, ...rest);
+            };
         }
+        if (config.fontSettings) chrome.fontSettings = { getFontList: resolved([]) };
         if (config.alarms) {
             chrome.alarms = Object.fromEntries(['create', 'get', 'getAll', 'clear', 'clearAll'].map(op => [op, api('alarms.' + op)]));
             chrome.alarms.onAlarm = event(alarmEvents.get('alarms.onAlarm'));
