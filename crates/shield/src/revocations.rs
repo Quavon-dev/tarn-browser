@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Themes withdrawn as unsafe, delivered in the signed filter bundle (threat model S29). The list
 //! names each theme file by its sha256; Tarn keeps every hash it has seen, so an older bundle
 //! cannot bring a withdrawn theme back.

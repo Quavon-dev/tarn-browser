@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use engine::nav_policy::{StoreNav, store_link_asks};
 
 pub fn asks(shell_load: bool, link_activated: bool) -> bool {

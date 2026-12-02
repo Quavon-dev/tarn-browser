@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Builds a filter bundle signed with a throwaway key for the filter-list exit check; prints the
 # public key in hex for TARN_TEST_FILTER_KEY (debug builds only read it).
 set -e

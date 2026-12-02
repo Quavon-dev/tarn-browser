@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use browser_core::command::{ENGINES, engine_key};
 use browser_core::suggest::rank_history;
 use store::{HistoryEntry, Id, Store};

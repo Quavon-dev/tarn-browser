@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use serde_json::{Value, json};
 use shield::ShieldLevel;
 use tarn_mobile::data::{Memory, Platform};

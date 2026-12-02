@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! A still of the page that the shell draws in place of the web view, so the user can drag out a
 //! rectangle on it without any script of Tarn's running on the page.
 

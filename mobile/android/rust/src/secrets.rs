@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use ai::{AiError, Secrets};
 
 /// Secrets sealed with an AES key that never leaves the Android Keystore (`Secrets.java`).

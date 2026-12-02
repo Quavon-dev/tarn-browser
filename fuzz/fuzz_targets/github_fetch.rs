@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #![no_main]
 
 use browser_core::github::{Fetch, FetchError, hop, parse_github};

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Signed filter-list bundles (S20): `manifest.json`, the list files it names and `manifest.sig`.
 
 use ed25519_dalek::{Signature, VerifyingKey};

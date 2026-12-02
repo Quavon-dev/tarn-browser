@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Open File: a local file the user picked, shown in a tab (S6: `file:` only by explicit user action).
 
 use std::io;

@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Builds each package in a clean container of its distribution: build-all.sh deb-debian|deb-ubuntu|rpm|arch
 # TARN_PKG_PLATFORM picks the Debian, Ubuntu and Fedora architecture (default linux/arm64).
 set -e

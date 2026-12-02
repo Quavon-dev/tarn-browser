@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use browser_core::notes::{Draft, EMPTY, INTRO, NO_MATCH, PRIVATE, Sort, markdown, sorted};
 use nsh_core::prelude::*;
 use store::{Id, Note, Store};

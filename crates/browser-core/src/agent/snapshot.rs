@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! A tab's snapshot as only what changed since the agent's last snapshot of the same document.
 
 const DOCUMENT: &str = "Document: ";

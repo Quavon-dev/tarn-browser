@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use nsh_core::prelude::*;
 use tarn_nsh_shared::mini_player::{every, mini_player};
 

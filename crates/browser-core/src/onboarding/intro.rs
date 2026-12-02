@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The first-launch intro, the same on every client: a shell draws each layer at the pose `pose`
 //! gives it for the progress `t` from 0 to 1.
 

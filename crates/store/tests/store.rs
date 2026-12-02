@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use shield::ShieldLevel;
 use store::WebEngine::{Chromium, WebKit};
 use store::{Store, TabKind, WebEngine};

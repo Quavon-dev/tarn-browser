@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The categories Clean Up sorts into, in the order their groups are shown.
 //!
 //! A `sites` entry is a host, which also covers its subdomains, optionally followed by `/` and the

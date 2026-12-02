@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use serde_json::json;
 use shield::bundle::{Kind, VerifiedBundle, VerifiedList};
 use shield::update::{configured, now};

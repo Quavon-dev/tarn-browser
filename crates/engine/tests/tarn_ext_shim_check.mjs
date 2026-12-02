@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 import fs from 'fs';
 import vm from 'vm';
 const src = fs.readFileSync(process.argv[2], 'utf8');

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #[cfg(any(target_os = "macos", windows))]
 use std::cell::RefCell;
 #[cfg(any(target_os = "macos", windows))]

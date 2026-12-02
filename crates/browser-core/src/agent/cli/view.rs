@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Shaping Tarn's answers for a shell: element lookup, filters and pages of long text.
 
 use super::Target;

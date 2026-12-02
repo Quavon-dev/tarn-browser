@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Prints which CI jobs a change needs, as GitHub step outputs (code, shared, nsh, mobile, linux).
 # With --classify it reads changed paths from stdin; otherwise it diffs a pull request's merge commit
 # against its base. A push skips every job only when its tree is exactly the head of a merged pull

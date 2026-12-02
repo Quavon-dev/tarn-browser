@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Section {
     pub title: String,
