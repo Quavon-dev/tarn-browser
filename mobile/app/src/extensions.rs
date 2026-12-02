@@ -17,7 +17,7 @@ use url::Url;
 
 use crate::data::Platform;
 use crate::platform::ext;
-use crate::shell::{Effect, Shell};
+use crate::shell::{Effect, Load, Shell};
 
 pub const TICK: std::time::Duration = std::time::Duration::from_secs(5);
 pub const POST: &str = "extensionPost";
@@ -59,6 +59,18 @@ pub struct Ask {
     pub host: String,
 }
 
+/// An extension's `identity.launchWebAuthFlow` sheet: the sign-in page in a view of the profile's
+/// persistent store, which stops at the extension's redirect (`router::auth_stops`) without loading it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AuthSheet {
+    pub profile: Id,
+    pub request: u64,
+    pub redirect: String,
+    pub url: String,
+    pub title: String,
+    pub load: crate::shell::Load,
+}
+
 pub type ActionItem = Action<()>;
 type Effects = Vec<runtime::Effect<PageView>>;
 
@@ -78,6 +90,7 @@ pub struct Runtime {
     pub next_download: u64,
     /// `DOWNLOAD`s a view has not answered yet: the number the shell gave it, the profile and the router's request.
     pub download_requests: Vec<(u64, Id, u64)>,
+    pub auth: Option<AuthSheet>,
 }
 
 pub fn world(install_id: &str) -> String {
@@ -397,9 +410,23 @@ impl<D: Platform> Shell<D> {
                         effects.extend(self.carry(outs, now));
                     }
                 },
-                runtime::Effect::AuthFlow { profile, request, .. } => {
-                    let outs = self.ext.rt.request_failed(profile, request, &format!("identity.launchWebAuthFlow {NOT_ON_CLIENT}"));
-                    effects.extend(self.carry(outs, now));
+                runtime::Effect::AuthFlow { profile, request, url, redirect } => {
+                    let busy = self.ext.auth.is_some();
+                    if busy || self.extension_profile() != Some(profile) {
+                        let why = if busy { "another sign-in window is open." } else { "no window shows this profile." };
+                        let outs = self.ext.rt.request_failed(profile, request, &format!("identity.launchWebAuthFlow: {why}"));
+                        effects.extend(self.carry(outs, now));
+                        continue;
+                    }
+                    self.seq += 1;
+                    // Loaded as the extension's link (S10): its redirects never reach the private network.
+                    let load = Load { url: url.to_string(), seq: self.seq, opener: Some(redirect.clone()), file: false };
+                    self.ext.auth = Some(AuthSheet { profile, request, redirect, url: url.to_string(), title: String::new(), load });
+                }
+                runtime::Effect::EndAuthFlow { profile, request } => {
+                    if self.ext.auth.as_ref().is_some_and(|a| (a.profile, a.request) == (profile, request)) {
+                        self.ext.auth = None;
+                    }
                 }
                 runtime::Effect::CloseTab { profile, tab } => {
                     let key = TabKey { private: false, id: tab as Id };
@@ -441,7 +468,7 @@ impl<D: Platform> Shell<D> {
                         self.ext.notification = None;
                     }
                 }
-                runtime::Effect::Close(_) | runtime::Effect::ActionChanged(_) | runtime::Effect::EndAuthFlow { .. } => {}
+                runtime::Effect::Close(_) | runtime::Effect::ActionChanged(_) => {}
             }
         }
         effects
@@ -532,6 +559,45 @@ impl<D: Platform> Shell<D> {
         self.carry(outs, now)
     }
 
+    /// An event of the sign-in sheet's view: it ends at the extension's redirect or a warned site,
+    /// and a level its view cannot change loads the page again in a fresh one.
+    pub fn auth_event(&mut self, name: &str, data: &Value, now: Instant) -> Vec<Effect> {
+        let text = |k: &str| data.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
+        match name {
+            engine::tarn_ext::AUTH_STOP_EVENT => return self.finish_auth(Url::parse(&text("url")).ok(), now),
+            "blocked" if text("reason") == "listed" && shield::Category::parse(&text("category")).is_some_and(shield::Category::warns) => {
+                return self.finish_auth(None, now);
+            }
+            _ => {}
+        }
+        let Some(auth) = self.ext.auth.as_mut() else { return Vec::new() };
+        match name {
+            "blocked" if text("reason") == "rebuild" => {
+                self.seq += 1;
+                auth.load = Load { url: text("url"), seq: self.seq, opener: Some(auth.url.clone()), file: false };
+            }
+            "committed" | "finished" if !text("url").is_empty() => (auth.url, auth.title) = (text("url"), text("title")),
+            "title" => auth.title = text("title"),
+            _ => {}
+        }
+        Vec::new()
+    }
+
+    /// Closes the sign-in sheet: the extension hears `redirect`, or that the user did not approve.
+    pub fn finish_auth(&mut self, redirect: Option<Url>, now: Instant) -> Vec<Effect> {
+        let Some(auth) = self.ext.auth.take() else { return Vec::new() };
+        let outs = self.ext.rt.auth_flow_done(auth.profile, auth.request, redirect.as_ref());
+        self.carry(outs, now)
+    }
+
+    /// Closes the sign-in sheet of `profile`, whose data or level is about to change.
+    pub fn close_auth_of(&mut self, profile: Id) {
+        if self.ext.auth.as_ref().is_some_and(|a| a.profile == profile) {
+            let effects = self.finish_auth(None, Instant::now());
+            self.ext.queued.extend(effects);
+        }
+    }
+
     /// The user cancelled the transfer `id`; an extension that started it hears so.
     pub(crate) fn extension_download_cancelled(&mut self, id: &str, now: Instant) -> Vec<Effect> {
         let Some(at) = self.ext.downloads.iter().position(|(t, ..)| t == id) else { return Vec::new() };
@@ -552,9 +618,12 @@ impl<D: Platform> Shell<D> {
         page.filter(|u| !u.is_empty()).or_else(|| self.model.tab(key).map(|t| t.url.clone()).filter(|u| !u.is_empty()))
     }
 
-    /// The profile's Shield level changed: at Lockdown its extension pages close.
+    /// The profile's Shield level changed: at Lockdown its extension pages and sign-in sheet close.
     pub fn extension_level_changed(&mut self, profile: Id) {
         let policy = self.policy(profile);
+        if policy.level == ShieldLevel::Lockdown {
+            self.close_auth_of(profile);
+        }
         let outs = self.ext.rt.level_changed(profile, &policy);
         let effects = self.carry(outs, Instant::now());
         self.ext.queued.extend(effects);

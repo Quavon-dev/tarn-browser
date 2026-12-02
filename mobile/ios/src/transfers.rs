@@ -286,6 +286,10 @@ fn destination(download: &WKDownload, suggested: &str, handler: &DestinationHand
     let ext_request = asked.as_ref().map(|a| a.request);
     let name = asked.and_then(|a| a.name).unwrap_or_else(|| sanitize_filename(suggested));
     let Some(view) = live(&origin) else { return handler.call((std::ptr::null_mut(),)) };
+    if view.props.borrow().auth_redirect.is_some() {
+        refuse(download, origin, &name, "A sign-in window does not download.", ext_request);
+        return handler.call((std::ptr::null_mut(),));
+    }
     if !view.admit_download(Instant::now()) {
         refuse(download, origin, &name, "Too many downloads at once.", ext_request);
         return handler.call((std::ptr::null_mut(),));

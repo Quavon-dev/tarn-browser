@@ -177,6 +177,13 @@ pub extern "system" fn Java_dev_tarn_android_Native_storeInstall(mut env: JNIEnv
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_authStops(mut env: JNIEnv, _: JClass, redirect: JString, url: JString) -> jboolean {
+    let redirect = string(&mut env, &redirect);
+    let url = string(&mut env, &url).and_then(|u| url::Url::parse(&u).ok());
+    redirect.zip(url).is_some_and(|(r, u)| browser_core::tarn_ext::router::auth_stops(&r, &u)).into()
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_tarn_android_Native_extensionDownloadUrl(mut env: JNIEnv, _: JClass, url: JString, site: jint) -> jstring {
     let url = string(&mut env, &url).and_then(|u| policy::extension_download_url(&u, site));
     java_string(&mut env, url)

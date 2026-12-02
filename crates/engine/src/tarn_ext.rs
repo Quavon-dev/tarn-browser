@@ -21,6 +21,8 @@ pub const MAX_MESSAGE_BYTES: usize = 1 << 20;
 pub const STORE_HOST: &str = "extensions.tarnbrowser.com";
 pub const STORE_URL: &str = "https://extensions.tarnbrowser.com/";
 pub const STORE_EVENT: &str = "storeInstall";
+/// A sign-in view stopped at the extension's redirect host without loading it (`router::auth_stops`).
+pub const AUTH_STOP_EVENT: &str = "authStop";
 /// Starts the messages an engine's own setup code sends; the shim only sends JSON objects.
 pub const HELLO: char = '\u{1}';
 pub const DOCUMENT: &str = "__tarnExtDoc";

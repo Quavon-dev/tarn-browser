@@ -37,7 +37,7 @@ reports `download_changed`), `engine::WebView::download`, `linux/src/extensions/
 
 Every client has `webNavigation`, notifications as a toast whose Open button and dismissal reach
 the extension, and the side panel (docked beside the sidebar on desktop, a sheet on mobile).
-macOS, Windows and Linux have the sign-in window. Still missing:
+Every client has the sign-in window. Still missing:
 
 - [x] macOS
 - [x] Windows
@@ -45,11 +45,8 @@ macOS, Windows and Linux have the sign-in window. Still missing:
   refuses `SameSite=None`); and `downloads.download` (a `download` command on `tarn.webview` that
   `session::track` takes up under the asked name, answered with the download's id, and its
   states passed to `download_changed`)
-- [ ] iOS — the auth window (a sheet with a `tarn.webview` of the profile loading the address as
-  a link, whose navigation policy cancels what `auth_stops` names before requesting it and reports
-  it for `auth_flow_done`; Cancel answers `None`) (`mobile/ios`)
-- [ ] Android — the auth window, a sheet with the same stop as on iOS (`mobile/android`); `cookies`
-  is a documented gap (`docs/mobile-plan.md`)
+- [x] iOS
+- [x] Android — `cookies` is a documented gap (`docs/mobile-plan.md`)
 
 ### Mini window for links from other apps (2026-12-02)
 

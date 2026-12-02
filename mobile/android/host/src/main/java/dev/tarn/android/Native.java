@@ -85,6 +85,9 @@ final class Native {
 
     static native String storeInstall(String url);
 
+    /** Whether a sign-in sheet waiting for {@code redirect} stops at {@code url} without requesting it. */
+    static native boolean authStops(String redirect, String url);
+
     static native boolean mayAskCredentials(String challenge, String page, int failures);
 
     static native boolean certAllowed(String url, int primary, byte[] leaf, String exceptions, int level);

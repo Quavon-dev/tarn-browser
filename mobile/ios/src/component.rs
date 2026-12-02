@@ -76,6 +76,8 @@ pub(crate) struct Props {
     pub(crate) assistant_menu: Option<Vec<String>>,
     /// What the tab's extensions add to its long-press and selection menus.
     pub(crate) extension_menu: browser_core::tarn_ext::router::PageMenu,
+    /// The redirect an extension's sign-in sheet stops at; `None` outside one.
+    pub(crate) auth_redirect: Option<String>,
 }
 
 impl Props {
@@ -400,6 +402,9 @@ impl Inner {
             let raw = action.request().URL().and_then(|url| url.absoluteString()).map(|s| s.to_string());
             (main, raw, action.navigationType(), action.shouldPerformDownload())
         };
+        if raw.as_deref().and_then(|s| Url::parse(s).ok()).is_some_and(|url| self.auth_stopped(&url, main)) {
+            return WKNavigationActionPolicy::Cancel;
+        }
         if !main {
             let frame = raw.as_deref().and_then(|s| Url::parse(s).ok());
             let listed = frame.is_some_and(|url| matches!(url.scheme(), "http" | "https") && self.listed(&url, false, false, download));
@@ -470,6 +475,17 @@ impl Inner {
                 WKNavigationActionPolicy::Cancel
             }
         }
+    }
+
+    /// A sign-in sheet cancels every navigation to its extension's redirect host before it is
+    /// requested (`router::auth_stops`), its frames' too; a main-frame one is reported (`authStop`)
+    /// for the core to judge.
+    fn auth_stopped(&self, url: &Url, main: bool) -> bool {
+        let stops = self.props.borrow().auth_redirect.as_deref().is_some_and(|r| browser_core::tarn_ext::router::auth_stops(r, url));
+        if stops && main {
+            self.emit(engine::tarn_ext::AUTH_STOP_EVENT, json!({ "url": url.as_str() }));
+        }
+        stops
     }
 
     pub fn committed(&self) {
@@ -716,6 +732,10 @@ impl NativeComponent for TarnWebView {
                 }
                 "extensionMenu" => {
                     props.extension_menu = value.map(browser_core::tarn_ext::router::PageMenu::from_json).unwrap_or_default();
+                    return;
+                }
+                "authRedirect" => {
+                    props.auth_redirect = value.and_then(Value::as_str).map(str::to_owned);
                     return;
                 }
                 "lists" => props.lists = crate::filter_lists::groups(value),

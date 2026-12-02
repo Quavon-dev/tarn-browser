@@ -1026,6 +1026,9 @@ impl<D: Platform> Shell<D> {
 
     pub fn clear_data(&mut self) {
         let Some((private, id)) = self.model.profile() else { return };
+        if !private {
+            self.close_auth_of(id);
+        }
         let store = self.core.store(private);
         store.clear_history(id).ok();
         store.clear_downloads(id).ok();

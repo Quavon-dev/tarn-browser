@@ -30,15 +30,14 @@ All notable changes to Tarn are documented in this file. The format is based on
   beside the sidebar of the window on macOS, Windows and Linux, with the extension's name and a
   close button (also Close Side Panel in the command bar; on macOS and Windows its edge drags it
   wider or narrower), and shows as a sheet on iOS and Android; it opens only from the extension's
-  popup or right after you click its button, run its command or choose its menu entry. Sign-in
-  windows open on macOS, Windows and Linux: a Tarn window of the extension's profile that shows the
-  page's address and closes, without loading it, once the sign-in reaches the extension's own
-  redirect address; Cancel, closing it, or turning the extension off, removing or updating it
-  ends the sign-in. One opens at a time, never for a
-  Lockdown site. Cookies work on macOS, Windows, Linux and iOS; Android's web view lists no cookies
+  popup or right after you click its button, run its command or choose its menu entry. A sign-in
+  window opens on every client, as a Tarn window on macOS, Windows and Linux and as a sheet on iOS
+  and Android: it shows the page in the extension's profile with its address, and closes, without
+  loading it, once the sign-in reaches the extension's own redirect address; Cancel, closing it,
+  or turning the extension off, removing or updating it ends the sign-in. One opens at a time,
+  never for a Lockdown site. Cookies work on macOS, Windows, Linux and iOS; Android's web view lists no cookies
   with their attributes, so there they are not available. Downloads work on macOS, in WebKit and
   Chromium tabs, on Windows, on iOS and on Android, through the download manager and its checks.
-  Sign-in windows on iOS and Android answer that they are not available yet.
 - Protected video and music (DRM) on Android: a site that plays Widevine-protected streams now
   asks first ("wants to play protected content") instead of being refused, since the site may
   receive an identifier for the device. The answer is kept per site. A private space, a burner tab

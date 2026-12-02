@@ -134,6 +134,8 @@ final class TarnWebView implements NshComponent {
     private Extensions extensions;
     private volatile String ruleStore;
     private volatile String certExceptions = "[]";
+    /** The redirect an extension's sign-in sheet stops at; null outside one. */
+    private volatile String authRedirect;
     // WebView remembers a proceeded certificate per profile; it forgets on the first apply and
     // whenever the exceptions or the levels change, so a removed exception or Lockdown asks again.
     private boolean sslStale = true;
@@ -187,6 +189,10 @@ final class TarnWebView implements NshComponent {
             case "dark" -> dark = Boolean.TRUE.equals(value);
             case "splitLinks" -> {
                 splitLinks = Boolean.TRUE.equals(value);
+                return;
+            }
+            case "authRedirect" -> {
+                authRedirect = value instanceof String s ? s : null;
                 return;
             }
             case "assistantMenu" -> {
@@ -1250,6 +1256,7 @@ final class TarnWebView implements NshComponent {
     }
 
     private void download(String url, String userAgent, String disposition, String mime, long length) {
+        if (authRedirect != null) return;
         Page next = pending;
         if (next != null && url.equals(next.url())) endNavigation();
         Page page = top;
@@ -1318,6 +1325,17 @@ final class TarnWebView implements NshComponent {
         refusedUrl = url;
         emit("blocked", "url", url, "reason", reason);
         emit("stopped");
+    }
+
+    /**
+     * A sign-in sheet cancels every request to its extension's redirect host before it is made
+     * ({@code router::auth_stops}); a main-frame one is reported ({@code authStop}) for the core to judge.
+     */
+    private boolean authStopped(String url, boolean mainFrame) {
+        String redirect = authRedirect;
+        if (redirect == null || !Native.authStops(redirect, url)) return false;
+        if (mainFrame) emit("authStop", "url", url);
+        return true;
     }
 
     private void emit(String event, Object... pairs) {
@@ -1426,6 +1444,7 @@ final class TarnWebView implements NshComponent {
         @Override
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
             String target = request.getUrl().toString();
+            if (authStopped(target, request.isForMainFrame())) return true;
             if (!request.isForMainFrame()) return isWeb(target) && Native.listed(target, false) != null;
             if (!request.isRedirect() && request.hasGesture() && storeLink(target)) return true;
             return !pageNavigation(target, request.isRedirect());
@@ -1437,6 +1456,7 @@ final class TarnWebView implements NshComponent {
             if (isFile(target)) return inFileFolder(target) ? null : refused();
             if (!isWeb(target)) return null;
             int kind = kind(request);
+            if (authStopped(target, kind == Native.MAIN_FRAME)) return refused();
             if (kind == Native.MAIN_FRAME) {
                 synchronized (navigation) {
                     return mainFrame(target);

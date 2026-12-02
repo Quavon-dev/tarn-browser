@@ -1538,3 +1538,36 @@ fn a_listed_site_in_the_mini_window_moves_to_a_tab_that_shows_the_warning() {
     shell.mini_event("crashed", &json!({}));
     assert!(shell.mini.is_none() && shell.views().into_iter().filter_map(|v| v.load).any(|l| l.url == "https://docs.test/"), "a tab reloads a crashed page");
 }
+
+#[test]
+fn an_extension_sign_in_sheet_stops_at_its_redirect_and_loads_a_new_level_afresh() {
+    use tarn_mobile::extensions::AuthSheet;
+    use tarn_mobile::shell::Load;
+    let (_dir, mut shell) = open();
+    let profile = shell.model.profile().unwrap().1;
+    let now = std::time::Instant::now();
+    let redirect = "https://abc.chromiumapp.org/".to_owned();
+    let load = Load { url: "https://login.test/".into(), seq: 0, opener: Some(redirect.clone()), file: false };
+    let sheet = AuthSheet { profile, request: 7, redirect, url: "https://login.test/".into(), title: String::new(), load };
+    shell.ext.auth = Some(sheet.clone());
+    shell.auth_event("committed", &json!({ "url": "https://login.test/form", "title": "Sign in" }), now);
+    let auth = shell.ext.auth.clone().unwrap();
+    assert_eq!((auth.url.as_str(), auth.title.as_str()), ("https://login.test/form", "Sign in"));
+    shell.auth_event("blocked", &json!({ "url": "https://strict.test/", "reason": "rebuild" }), now);
+    let load = shell.ext.auth.clone().unwrap().load;
+    assert!(load.url == "https://strict.test/" && load.seq > 0, "a new view loads it: {load:?}");
+    assert_eq!(load.opener.as_deref(), Some("https://login.test/form"), "as a link of the page it left (S10)");
+    shell.auth_event("authStop", &json!({ "url": "https://abc.chromiumapp.org/cb?code=1" }), now);
+    assert!(shell.ext.auth.is_none(), "it closes at the redirect");
+    shell.ext.auth = Some(sheet.clone());
+    shell.auth_event("blocked", &json!({ "url": "https://bad.test/", "reason": "listed", "category": "malware" }), now);
+    assert!(shell.ext.auth.is_none(), "a warned site ends it");
+    shell.ext.auth = Some(sheet.clone());
+    shell.close_auth_of(profile + 1);
+    assert!(shell.ext.auth.is_some(), "another profile's change leaves it");
+    shell.clear_data();
+    assert!(shell.ext.auth.is_none(), "clearing its profile's data ends it");
+    shell.ext.auth = Some(sheet);
+    assert!(shell.set_default_level(ShieldLevel::Lockdown));
+    assert!(shell.ext.auth.is_none(), "its profile moving to Lockdown ends it");
+}

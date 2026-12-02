@@ -11,6 +11,7 @@ use engine::tarn_ext::PageKind;
 use nsh_base::button;
 use nsh_core::prelude::*;
 use serde_json::{Value, json};
+use shield::ShieldLevel;
 use store::{Id, Store};
 use tarn_nsh_shared::controls::{secure_button, secure_surface};
 use tarn_nsh_shared::extensions::{CommandRow, Host, extensions};
@@ -254,6 +255,70 @@ pub(super) fn popup(ui: Ui) -> impl IntoElement {
                 .into_element(),
         )
     })
+}
+
+/// An extension's sign-in sheet over the window: the page's site and title with Cancel, and the
+/// page in a view of the extension's profile that stops at its redirect without loading it.
+pub(super) fn sign_in(ui: Ui) -> impl IntoElement {
+    let open = computed(move || ui.read(|s| s.ext.auth.as_ref().map(|a| (a.profile, a.request))));
+    dynamic(move || open.get().map(|(profile, _)| untracked(|| sign_in_sheet(ui, profile))))
+}
+
+fn sign_in_sheet(ui: Ui, profile: Id) -> View {
+    let auth = computed(move || ui.read(|s| s.ext.auth.clone()));
+    let props = computed(move || ui.read_data(|s| s.profile_props_of(false, profile)));
+    let handle = element_ref();
+    let site = move || {
+        let url = auth.get().and_then(|a| url::Url::parse(&a.url).ok());
+        let (host, insecure) = url.map(|u| browser_core::command::address(&u)).unwrap_or_default();
+        if insecure { format!("Not Secure \u{2014} {host}") } else { host }
+    };
+    let title = move || auth.get().map(|a| browser_core::text::bounded_title(&a.title)).unwrap_or_default();
+    let page = native("tarn.webview")
+        .element_ref(&handle)
+        .prop("tab", json!("signIn"))
+        .prop("profile", move || json!(props.get().map(|p| p.profile)))
+        .prop("level", move || json!(props.get().map_or(ShieldLevel::Lockdown, |p| p.level).as_str()))
+        .prop("levels", move || json!(props.get().map(|p| p.levels)))
+        .prop("lists", move || json!(props.get().map(|p| p.lists).unwrap_or_default()))
+        .prop("safeBrowsing", move || json!(props.get().is_none_or(|p| p.safe_browsing)))
+        .prop("dark", move || json!(!Theme::is_light()))
+        .prop("authRedirect", move || json!(auth.get().map(|a| a.redirect)))
+        .prop("load", move || auth.get().map_or(Value::Null, |a| json!({ "url": a.load.url, "seq": a.load.seq, "opener": a.load.opener })))
+        .prop("active", json!(true))
+        .on_native_event(move |e: &NativeEvent| match (&*e.name, e.data.get("id").and_then(Value::as_u64)) {
+            ("prompt", Some(id)) => handle.command("answer", json!({ "id": id, "accept": false })),
+            _ => ui.act(|s| s.auth_event(&e.name, &e.data, Instant::now())),
+        })
+        .flex_1();
+    view()
+        .test_id("sign-in")
+        .absolute()
+        .inset_0()
+        .z_index(4)
+        .pt_safe_area()
+        .pb_safe_area()
+        .bg(Theme::surface)
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .pl_4()
+                .pr_2()
+                .min_h(px(TOUCH_TARGET))
+                .child(view().flex_1().child(label(site).font_weight(FontWeight::SEMIBOLD).number_of_lines(1)).child(super::caption(title).number_of_lines(1)))
+                .child(
+                    button()
+                        .accessibility_label("Cancel")
+                        .h(px(TOUCH_TARGET))
+                        .px_3()
+                        .justify_center()
+                        .on_press(move || ui.act(|s| s.finish_auth(None, Instant::now())))
+                        .child(text("Cancel").text_size(px(TEXT_TITLE)).text_color(Theme::accent_text)),
+                ),
+        )
+        .child(page)
 }
 
 pub(super) fn close(ui: Ui) {

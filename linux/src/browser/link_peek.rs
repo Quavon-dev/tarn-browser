@@ -7,7 +7,7 @@ use url::Url;
 use super::Browser;
 
 pub const PEEK_EVENT: &str = "peek";
-pub const AUTH_STOP_EVENT: &str = "authStop";
+pub use engine::tarn_ext::AUTH_STOP_EVENT;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct LinkPeek {
