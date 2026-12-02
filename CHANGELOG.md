@@ -71,6 +71,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
+- Windows gets each automatic Chromium update in the same release as macOS, instead of waiting for
+  the next full release.
 - Graphite and Ember are official themes now, installed from
   [themes.tarnbrowser.com](https://themes.tarnbrowser.com): Install in Tarn there opens a
   confirmation in Settings › Appearance, built from Tarn's signed copy of the
