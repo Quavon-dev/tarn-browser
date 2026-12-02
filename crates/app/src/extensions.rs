@@ -29,6 +29,8 @@ use browser_core::extensions::install::{self, CATALOG_SEEN_SETTING, Slot, StoreC
 pub use browser_core::extensions::install::{StoreToken, UNREVIEWED};
 use browser_core::extensions::{Step, Unpacked, badge, every_site, fetch_and_unpack, grew, may_use_all_sites, png_icon};
 use browser_core::tarn_ext::runtime::Reason;
+use browser_core::theme_fetch;
+use engine::tarn_ext::StoreLink;
 
 pub use browser_core::theme_fetch::DOWNLOADS_SETTING;
 const NOTICE_SETTING: &str = "extension_all_sites_notice";
@@ -1053,10 +1055,15 @@ impl Browser {
         }
     }
 
-    pub(crate) fn store_link(&mut self, key: TabKey, id: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn store_link(&mut self, key: TabKey, payload: String, window: &mut Window, cx: &mut Context<Self>) {
         if !self.core.admit_store_link(std::time::Instant::now()) {
             return;
         }
+        let id = match StoreLink::parse(&payload) {
+            Some(StoreLink::Extension(id)) => id,
+            Some(StoreLink::Theme(id)) => return self.offer_theme(key, &id, window, cx),
+            None => return,
+        };
         let (mut sheet, busy) = {
             let ext = self.core.extensions.borrow();
             (ext.store_sheet.clone(), ext.busy.is_some() || ext.pending.is_some() || ext.choice.is_some())
@@ -1074,11 +1081,58 @@ impl Browser {
     fn store_check<R>(&self, key: TabKey, busy: bool, step: impl FnOnce(StoreContext, StoreCatalog) -> R) -> R {
         let page = self.views.get(&key).and_then(|v| v.url());
         let profile = self.model.profile_of(&self.core, key).filter(|p| self.current_profile_id() == Some(*p));
-        let allowed = self.extensions_allowed() && profile.is_some_and(|p| self.core.store_link_allowed(key.private, p, page.as_ref()));
+        let allowed =
+            self.extensions_allowed() && profile.is_some_and(|p| self.core.store_link_allowed(key.private, p, page.as_ref(), engine::tarn_ext::STORE_URL));
         let rows = profile.map(|p| self.core.disk.extensions(p).unwrap_or_default()).unwrap_or_default();
         let (catalog, revoked) = (self.core.extensions.borrow().catalog.clone(), install::revoked(&self.core.disk));
         let context = StoreContext { allowed, configured: catalog_configured(), downloads: self.extension_downloads(), busy };
         step(context, StoreCatalog { index: catalog.as_ref(), now: now(), revoked: &revoked, installed: &rows })
+    }
+
+    fn theme_store_context(&self, key: TabKey) -> StoreContext {
+        let page = self.views.get(&key).and_then(|v| v.url());
+        let profile = self.model.profile_of(&self.core, key).filter(|p| self.current_profile_id() == Some(*p));
+        let allowed = profile.is_some_and(|p| self.core.store_link_allowed(key.private, p, page.as_ref(), engine::tarn_ext::THEME_STORE_URL));
+        let busy = self.core.themes.borrow().store_busy;
+        StoreContext { allowed, configured: theme_fetch::catalog_configured(), downloads: theme_fetch::downloads_on(&self.core.disk), busy }
+    }
+
+    pub(crate) fn offer_theme(&mut self, key: TabKey, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        match self.show_theme_offer(key, id) {
+            Ok(()) => self.open_settings_pane(crate::settings::SettingsPane::Appearance, window, cx),
+            Err(why) => self.notify_offer(key, why, None),
+        }
+        cx.notify();
+    }
+
+    pub fn show_theme_offer(&mut self, key: TabKey, id: &str) -> Result<(), String> {
+        let context = self.theme_store_context(key);
+        let index = crate::themes::cached_catalog();
+        let offer = theme_fetch::store_step(&self.core.disk, id, context, index.as_ref(), now())?;
+        self.core.themes.borrow_mut().store_sheet.show(key, offer, std::time::Instant::now());
+        Ok(())
+    }
+
+    pub fn theme_store_sheet(&self) -> Option<(install::StoreToken, String, Vec<String>, &'static str)> {
+        let themes = self.core.themes.borrow();
+        let offer = themes.store_sheet.shown()?;
+        let (title, lines, button) = theme_fetch::store_sheet(&offer.entry);
+        Some((offer.token.clone(), title, lines, button))
+    }
+
+    pub fn cancel_theme_offer(&mut self, cx: &mut Context<Self>) {
+        self.core.themes.borrow_mut().store_sheet.clear();
+        cx.notify();
+    }
+
+    pub fn take_theme_offer(&mut self, token: &install::StoreToken) -> Option<Result<(TabKey, theme_fetch::StoreOffer), String>> {
+        if !self.layout_stable() {
+            return None;
+        }
+        let offer = self.core.themes.borrow_mut().store_sheet.take(token, std::time::Instant::now())?;
+        let context = self.theme_store_context(offer.tab);
+        let index = crate::themes::cached_catalog();
+        Some(theme_fetch::store_confirm(&self.core.disk, &offer.entry, context, index.as_ref(), now()).map(|entry| (offer.tab, entry)))
     }
 
     pub fn store_sheet(&self) -> Option<(install::StoreToken, String, Vec<String>)> {

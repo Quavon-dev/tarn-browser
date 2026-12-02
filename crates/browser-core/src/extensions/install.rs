@@ -414,30 +414,53 @@ pub struct StoreToken {
     sha256: String,
 }
 
+pub trait Listed: Clone {
+    fn listed(&self) -> (&str, &str);
+}
+
+impl Listed for Entry {
+    fn listed(&self) -> (&str, &str) {
+        (&self.id, &self.sha256)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
-pub struct StoreOffer {
+pub struct StoreOffer<E = Entry> {
     pub tab: crate::tabs::TabKey,
-    pub entry: Entry,
+    pub entry: E,
     pub token: StoreToken,
     shown: std::time::Instant,
 }
 
-#[derive(Clone, Debug, Default)]
-pub struct StoreSheet {
+#[derive(Clone, Debug)]
+pub struct StoreSheet<E = Entry> {
     seq: u64,
-    offer: Option<StoreOffer>,
+    offer: Option<StoreOffer<E>>,
+}
+
+impl<E> Default for StoreSheet<E> {
+    fn default() -> Self {
+        StoreSheet { seq: 0, offer: None }
+    }
 }
 
 impl StoreSheet {
     pub fn offer(&mut self, tab: crate::tabs::TabKey, id: &str, context: StoreContext, catalog: StoreCatalog, now: std::time::Instant) -> Result<(), String> {
         let entry = *store_step(id, context, catalog)?;
-        self.seq += 1;
-        let token = StoreToken { seq: self.seq, id: entry.id.clone(), sha256: entry.sha256.clone() };
-        self.offer = Some(StoreOffer { tab, entry, token, shown: now });
+        self.show(tab, entry, now);
         Ok(())
     }
+}
 
-    pub fn shown(&self) -> Option<&StoreOffer> {
+impl<E: Listed> StoreSheet<E> {
+    pub fn show(&mut self, tab: crate::tabs::TabKey, entry: E, now: std::time::Instant) {
+        self.seq += 1;
+        let (id, sha256) = entry.listed();
+        let token = StoreToken { seq: self.seq, id: id.to_owned(), sha256: sha256.to_owned() };
+        self.offer = Some(StoreOffer { tab, entry, token, shown: now });
+    }
+
+    pub fn shown(&self) -> Option<&StoreOffer<E>> {
         self.offer.as_ref()
     }
 
@@ -445,7 +468,7 @@ impl StoreSheet {
         self.offer = None;
     }
 
-    pub fn take(&mut self, token: &StoreToken, now: std::time::Instant) -> Option<StoreOffer> {
+    pub fn take(&mut self, token: &StoreToken, now: std::time::Instant) -> Option<StoreOffer<E>> {
         let ready = self.offer.as_ref().is_some_and(|o| o.token == *token && now.saturating_duration_since(o.shown) >= STORE_CONFIRM_DELAY);
         if ready { self.offer.take() } else { None }
     }

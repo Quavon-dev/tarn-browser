@@ -50,12 +50,14 @@ fn typed_addresses_load_with_a_new_sequence_and_the_site_level() {
 fn store_links_install_only_from_a_profile_tab_outside_lockdown() {
     let (_dir, mut b) = browser();
     let key = active(&b);
+    let ext = browser_core::extensions::STORE_URL;
     b.on_event(key, "committed", &json!({ "url": "https://example.com/", "title": "" }));
-    assert!(b.store_link_allowed(key));
+    assert!(b.store_link_allowed(key, ext));
     b.set_site_level(Some(ShieldLevel::Lockdown));
-    assert!(!b.store_link_allowed(key), "from a Lockdown site");
+    assert!(!b.store_link_allowed(key, ext), "from a Lockdown site");
     b.set_site_level(None);
-    assert!(b.store_link_allowed(key));
+    assert!(b.store_link_allowed(key, ext));
+    assert!(b.store_link_allowed(key, browser_core::extensions::THEME_STORE_URL));
     b.navigate_in("https://extensions.tarnbrowser.com/install/helper", false);
     assert!(b.pages[&key].loading);
     b.on_event(key, browser_core::extensions::STORE_EVENT, &json!({ "id": "helper" }));
@@ -71,10 +73,10 @@ fn store_links_install_only_from_a_profile_tab_outside_lockdown() {
     b.activate(key);
     b.private_space();
     let private = active(&b);
-    assert!(!b.store_link_allowed(private), "never from the private space");
-    assert!(!b.store_link_allowed(key), "only from the space shown");
+    assert!(!b.store_link_allowed(private, ext), "never from the private space");
+    assert!(!b.store_link_allowed(key, ext), "only from the space shown");
     b.open_burner();
-    assert!(!b.store_link_allowed(active(&b)), "never from a burner tab");
+    assert!(!b.store_link_allowed(active(&b), ext), "never from a burner tab");
 }
 
 #[test]

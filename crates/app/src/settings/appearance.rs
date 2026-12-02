@@ -41,12 +41,17 @@ pub(super) struct Pane {
     /// The user's theme open in a text editor, its file and the time it was last read.
     watch: Option<(Id, PathBuf, Option<SystemTime>)>,
     message: Option<(bool, String)>,
+    awaiting: Option<(crate::browser::TabKey, String)>,
     revision: u32,
     cards: RefCell<Option<Cards>>,
     _repo_submit: Subscription,
 }
 
 impl Pane {
+    pub(super) fn drop_awaiting(&mut self) {
+        self.awaiting = None;
+    }
+
     pub(super) fn new(cx: &mut Context<SettingsWindow>) -> Pane {
         let repo = cx.new(|cx| TextInput::new("owner/repository or a github.com address", cx));
         let repo_submit = cx.subscribe(&repo, |this: &mut SettingsWindow, repo, event, cx| {
@@ -64,6 +69,7 @@ impl Pane {
             colors: None,
             watch: None,
             message: None,
+            awaiting: None,
             revision: 0,
             cards: RefCell::default(),
             _repo_submit: repo_submit,
@@ -165,7 +171,7 @@ impl SettingsWindow {
         if self.appearance.busy || !self.downloads_allowed(cx) {
             return;
         }
-        self.appearance.busy = true;
+        self.set_busy(true, cx);
         self.appearance.pending = None;
         self.appearance.message = Some((false, "Asking GitHub\u{2026}".to_owned()));
         cx.notify();
@@ -185,7 +191,7 @@ impl SettingsWindow {
     }
 
     fn fetched(&mut self, result: Result<fetch::Download, String>, existing: Option<Id>, cx: &mut Context<Self>) {
-        self.appearance.busy = false;
+        self.set_busy(false, cx);
         let core = crate::shared::core(cx);
         match fetch::pending(&core.disk, result, existing) {
             Ok(pending) => {
@@ -214,7 +220,7 @@ impl SettingsWindow {
         let core = crate::shared::core(cx);
         let last = fetch::last_catalog(&core.disk);
         let now = (browser_core::now() / 1000) as u64;
-        self.appearance.busy = true;
+        self.set_busy(true, cx);
         self.appearance.message = Some((false, "Asking GitHub\u{2026}".to_owned()));
         cx.notify();
         let task =
@@ -222,8 +228,9 @@ impl SettingsWindow {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
-                this.appearance.busy = false;
+                this.set_busy(false, cx);
                 let core = crate::shared::core(cx);
+                let awaiting = this.appearance.awaiting.take();
                 match result {
                     Ok(index) => {
                         let grew = fetch::catalog_fetched(&core.disk, &index);
@@ -231,6 +238,11 @@ impl SettingsWindow {
                         this.appearance.message = None;
                         if grew {
                             this.theme_changed(cx);
+                        }
+                        if let Some((tab, id)) = awaiting
+                            && let Some(Err(why)) = this.browser.upgrade().map(|b| b.update(cx, |b, _| b.show_theme_offer(tab, &id)))
+                        {
+                            this.appearance.message = Some((true, why));
                         }
                     }
                     Err(e) => this.appearance.message = Some((true, e)),
@@ -246,14 +258,14 @@ impl SettingsWindow {
         if self.appearance.busy || !self.downloads_allowed(cx) {
             return;
         }
-        self.appearance.busy = true;
+        self.set_busy(true, cx);
         cx.notify();
         let fetched = entry.clone();
         let task = cx.background_executor().spawn(async move { fetch::fetch_official(&crate::ext_sources::Net::new(), &fetched) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
-                this.appearance.busy = false;
+                this.set_busy(false, cx);
                 let core = crate::shared::core(cx);
                 match fetch::save_official(&core.disk, &entry, existing, result, browser_core::now()) {
                     Ok((id, Some(scheme))) => {
@@ -269,17 +281,89 @@ impl SettingsWindow {
         .detach();
     }
 
+    fn set_busy(&mut self, busy: bool, cx: &mut Context<Self>) {
+        self.appearance.busy = busy;
+        crate::shared::core(cx).themes.borrow_mut().store_busy = busy;
+    }
+
+    fn confirm_theme_offer(&mut self, token: &browser_core::extensions::install::StoreToken, cx: &mut Context<Self>) {
+        if self.appearance.busy {
+            self.appearance.message = Some((true, fetch::STORE_BUSY.to_owned()));
+            return cx.notify();
+        }
+        let Some(result) = self.browser.upgrade().and_then(|b| b.update(cx, |b, _| b.take_theme_offer(token))) else { return };
+        match result {
+            Ok((_, fetch::StoreOffer::Listed(entry))) => {
+                let existing = fetch::installed_official(&crate::shared::core(cx).disk, &entry.id);
+                self.install_official(entry, existing, cx);
+            }
+            Ok((tab, fetch::StoreOffer::Unlisted(id))) => {
+                self.appearance.awaiting = Some((tab, id));
+                self.fetch_official_catalog(cx);
+                if !self.appearance.busy {
+                    self.appearance.awaiting = None;
+                }
+            }
+            Err(why) => {
+                self.appearance.message = Some((true, why));
+                cx.notify();
+            }
+        }
+    }
+
+    fn store_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (token, title, lines, label) = self.browser.upgrade()?.read(cx).theme_store_sheet()?;
+        let mut card = ui::controls::secure_surface(Theme::radius_group())
+            .p_3()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(title));
+        for line in lines {
+            card = card.child(div().text_size(px(TEXT_SMALL)).text_color(Secure::muted()).child(SharedString::from(line)));
+        }
+        card = card.child(
+            div()
+                .flex()
+                .gap_2()
+                .child(secure_button("theme-store-confirm", label, true).on_click(cx.listener(move |this, _, _, cx| this.confirm_theme_offer(&token, cx))))
+                .child(
+                    secure_button("theme-store-cancel", "Cancel", false)
+                        .on_click(cx.listener(|this, _, _, cx| this.with_browser(cx, |b, _, cx| b.cancel_theme_offer(cx)))),
+                ),
+        );
+        Some(div().child(section("Confirm")).child(card).into_any_element())
+    }
+
     fn official_section(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !crate::themes::catalog_configured() {
             return None;
         }
         let core = crate::shared::core(cx);
-        let mut list = group().child(
-            row(true)
-                .child(text_block("Reviewed and signed by Tarn", "Tarn asks GitHub for the list only when you click."))
-                .child(button("theme-catalog", "Show Official Themes", false).on_click(cx.listener(|this, _, _, cx| this.fetch_official_catalog(cx)))),
-        );
-        let rows = self.appearance.catalog.as_ref().map(|c| fetch::official_rows(&core.disk, c)).unwrap_or_default();
+        let rows: Vec<_> = self
+            .appearance
+            .catalog
+            .as_ref()
+            .map(|c| fetch::official_rows(&core.disk, c))
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|r| r.existing.is_some())
+            .collect();
+        let official_installed = fetch::any_official(&core.disk);
+        let mut list = group().child(self.link_row(
+            "theme-store",
+            "Reviewed and signed by Tarn",
+            "Browse them at themes.tarnbrowser.com and press Install in Tarn there.",
+            engine::tarn_ext::THEME_STORE_URL,
+            cx,
+        ));
+        if official_installed {
+            list = list.child(
+                row(false)
+                    .child(text_block("Updates", "Tarn asks GitHub for the official list only when you click."))
+                    .child(button("theme-catalog", "Check for Updates", false).on_click(cx.listener(|this, _, _, cx| this.fetch_official_catalog(cx)))),
+            );
+        }
         for (ix, official) in rows.into_iter().enumerate() {
             let (entry, existing) = (official.entry, official.existing);
             list = list.child(
@@ -792,6 +876,9 @@ impl SettingsWindow {
     }
 
     pub(super) fn theme_sections(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(card) = self.store_card(cx) {
+            return card;
+        }
         let core = crate::shared::core(cx);
         let selection = Selection::load(&core.disk);
         let cards = self.cards(cx);

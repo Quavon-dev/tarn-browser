@@ -5,8 +5,10 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use browser_core::effects::Effect;
+use browser_core::extensions::install::{StoreContext, StoreSheet, StoreToken};
 use browser_core::github::Hop;
 use browser_core::prefs::{self, ACCENTS, COMPACT, FEATURE_HINTS, REDUCE_MOTION, THEME_ACCENT};
+use browser_core::tabs::TabKey;
 use browser_core::theme::{self, Backing, Corners, Origin, Scheme, Selection, Source, ThemeRef};
 use browser_core::theme_fetch::{self as fetch, Pending, Release};
 use browser_core::theme_library::{self as library, Card};
@@ -40,6 +42,8 @@ pub trait Host: Copy + 'static {
     fn layout(self) -> Option<Layout> {
         None
     }
+    fn open_link(self, url: &'static str);
+    fn store_link_allowed(self, tab: TabKey, store_url: &str) -> bool;
 }
 
 /// A shell's layout rows in the Design group: `lead` before Window, `sidebar` after Corners, then
@@ -59,6 +63,8 @@ struct State {
     busy: bool,
     pending: Option<Pending>,
     catalog: Option<shield::catalog::Index>,
+    sheet: StoreSheet<fetch::StoreOffer>,
+    awaiting: Option<(TabKey, String)>,
 }
 
 #[derive(Clone, Copy)]
@@ -292,9 +298,54 @@ impl<H: Host> Pane<H> {
                         self.host.changed();
                     }
                 }
-                Err(e) => self.say(Some((true, e))),
+                Err(e) => {
+                    self.set(|s| s.awaiting = None);
+                    self.say(Some((true, e)));
+                }
+            }
+            if let Some((tab, id)) = self.state.with_untracked(|s| s.awaiting.clone()) {
+                self.set(|s| s.awaiting = None);
+                if let Err(why) = self.offer(tab, &id) {
+                    self.say(Some((true, why)));
+                }
             }
         });
+    }
+
+    fn store_context(self, tab: TabKey) -> StoreContext {
+        let allowed = self.host.profile().is_some() && self.host.store_link_allowed(tab, browser_core::extensions::THEME_STORE_URL);
+        let busy = self.state.with_untracked(|s| s.busy);
+        StoreContext { allowed, configured: fetch::catalog_configured(), downloads: self.host.with_store(fetch::downloads_on), busy }
+    }
+
+    fn offer(self, tab: TabKey, id: &str) -> Result<(), String> {
+        let context = self.store_context(tab);
+        let index = self.state.with_untracked(|s| s.catalog.clone());
+        let offer = self.host.with_store(|s| fetch::store_step(s, id, context, index.as_ref(), now_secs()))?;
+        self.set(|s| s.sheet.show(tab, offer, std::time::Instant::now()));
+        Ok(())
+    }
+
+    fn confirm_offer(self, token: &StoreToken) {
+        let mut sheet = self.state.with_untracked(|s| s.sheet.clone());
+        let Some(offer) = sheet.take(token, std::time::Instant::now()) else { return };
+        self.set(|s| s.sheet = sheet);
+        let context = self.store_context(offer.tab);
+        let index = self.state.with_untracked(|s| s.catalog.clone());
+        match self.host.with_store(|s| fetch::store_confirm(s, &offer.entry, context, index.as_ref(), now_secs())) {
+            Ok(fetch::StoreOffer::Listed(entry)) => {
+                let existing = self.host.with_store(|s| fetch::installed_official(s, &entry.id));
+                self.install_official(entry, existing);
+            }
+            Ok(fetch::StoreOffer::Unlisted(id)) => {
+                self.set(|s| s.awaiting = Some((offer.tab, id)));
+                self.show_official();
+                if !self.state.with_untracked(|s| s.busy) {
+                    self.set(|s| s.awaiting = None);
+                }
+            }
+            Err(why) => self.say(Some((true, why))),
+        }
     }
 
     fn install_official(self, entry: shield::catalog::ThemeEntry, existing: Option<Id>) {
@@ -574,11 +625,39 @@ fn pending_card<H: Host>(pane: Pane<H>) -> Option<View> {
     )
 }
 
+fn store_card<H: Host>(pane: Pane<H>) -> Option<View> {
+    let (token, (title, lines, label)) = pane.get(|s| s.sheet.shown().map(|o| (o.token.clone(), fetch::store_sheet(&o.entry))))?;
+    let lines = lines.into_iter().map(|l| text(l).text_size(px(TEXT_SMALL)).text_color(Secure::muted()).into_element());
+    Some(
+        view().flex_col().child(section("Confirm")).child(
+            crate::controls::secure_surface(Theme::radius_group())
+                .p_3()
+                .flex_col()
+                .gap_2()
+                .child(text(title).font_weight(FontWeight::SEMIBOLD))
+                .children(lines)
+                .child(view().flex_row().gap_2().child(secure_button(label, move || pane.confirm_offer(&token), true)).child(secure_button(
+                    "Cancel",
+                    move || pane.set(|s| s.sheet.clear()),
+                    false,
+                ))),
+        ),
+    )
+}
+
 fn official_section<H: Host>(pane: Pane<H>) -> Option<View> {
     if !fetch::catalog_configured() {
         return None;
     }
-    let rows = pane.get(|s| s.catalog.clone()).map(|c| pane.host.with_store(|s| fetch::official_rows(s, &c))).unwrap_or_default();
+    let rows: Vec<_> = pane
+        .get(|s| s.catalog.clone())
+        .map(|c| pane.host.with_store(|s| fetch::official_rows(s, &c)))
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|r| r.existing.is_some())
+        .collect();
+    let installed = pane.host.with_store(fetch::any_official);
+    let host = pane.host;
     let list = group()
         .child(
             row()
@@ -587,10 +666,16 @@ fn official_section<H: Host>(pane: Pane<H>) -> Option<View> {
                         .flex_col()
                         .flex_1()
                         .child(label("Reviewed and signed by Tarn"))
-                        .child(small("Tarn asks GitHub for the list only when you press Show.")),
+                        .child(small("Browse them at themes.tarnbrowser.com and press Install in Tarn there.")),
                 )
-                .child(pill("Show Official Themes", move || pane.show_official())),
+                .child(pill("Browse Themes", move || host.open_link(browser_core::extensions::THEME_STORE_URL))),
         )
+        .children(installed.then(|| {
+            row()
+                .child(view().flex_col().flex_1().child(label("Updates")).child(small("Tarn asks GitHub for the official list only when you press Check.")))
+                .child(pill("Check for Updates", move || pane.show_official()))
+                .into_element()
+        }))
         .children(rows.into_iter().map(|r| {
             let (entry, existing) = (r.entry, r.existing);
             row()
@@ -638,6 +723,9 @@ fn github_row<H: Host>(pane: Pane<H>) -> View {
 }
 
 fn body<H: Host>(pane: Pane<H>) -> View {
+    if let Some(card) = store_card(pane) {
+        return card;
+    }
     let host = pane.host;
     let selection = host.with_store(Selection::load);
     let cards = host.with_store(library::cards);
@@ -764,6 +852,29 @@ fn body<H: Host>(pane: Pane<H>) -> View {
                 .child(secure_button("Reset Appearance", move || pane.report(host.with_store(library::reset), "Appearance reset to Tarn."), false))
                 .child(text(reset_note).text_size(px(TEXT_SMALL)).font_family(SYSTEM_FONT).text_color(Secure::muted()).flex_1()),
         )
+}
+
+fn now_secs() -> u64 {
+    (browser_core::now() / 1000) as u64
+}
+
+pub fn store_link<H: Host>(host: H, tab: TabKey, id: &str) -> Result<(), String> {
+    let pane = Pane { host, state: global::<State>(), repo: global::<Repo>() };
+    if fetch::catalog_configured() && pane.state.with_untracked(|s| s.catalog.is_none()) {
+        let cached = fetch::cached_catalog(&host.catalog_dir());
+        pane.set(|s| s.catalog = cached);
+    }
+    pane.offer(tab, id)
+}
+
+pub fn close_store_sheet() {
+    let state = global::<State>();
+    if state.with_untracked(|s| s.sheet.shown().is_some() || s.awaiting.is_some()) {
+        state.update(|s| {
+            s.sheet.clear();
+            s.awaiting = None;
+        });
+    }
 }
 
 pub fn appearance<H: Host>(host: H) -> AnyElement {

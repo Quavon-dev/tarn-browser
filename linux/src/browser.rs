@@ -1076,10 +1076,13 @@ impl Browser {
         self.model.active.is_some_and(|key| prompt.remembered_at(self.level_for(key, &prompt.origin)))
     }
 
-    pub fn store_link_allowed(&self, key: TabKey) -> bool {
+    pub fn store_link_allowed(&self, key: TabKey, store_url: &str) -> bool {
         let page = self.pages.get(&key).and_then(|p| Url::parse(&p.url).ok());
         let current = self.model.current_space().filter(|s| !s.private).map(|s| s.space.profile_id);
-        self.model.profile_of(&self.core, key).filter(|p| current == Some(*p)).is_some_and(|p| self.core.store_link_allowed(key.private, p, page.as_ref()))
+        self.model
+            .profile_of(&self.core, key)
+            .filter(|p| current == Some(*p))
+            .is_some_and(|p| self.core.store_link_allowed(key.private, p, page.as_ref(), store_url))
     }
 
     pub fn on_event(&mut self, key: TabKey, name: &str, data: &Value) {

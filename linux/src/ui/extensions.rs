@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use browser_core::extensions::StoreLink;
 use std::path::PathBuf;
 use std::rc::Rc;
 use tarn_nsh_shared::motion::Smooth;
@@ -226,8 +227,8 @@ impl tarn_nsh_shared::extensions::Host for Installs {
     fn notice(self) -> Option<String> {
         None
     }
-    fn store_link_allowed(self, tab: TabKey) -> bool {
-        read(self.0, |b| b.store_link_allowed(tab)) == Some(true)
+    fn store_link_allowed(self, tab: TabKey, store_url: &str) -> bool {
+        read(self.0, |b| b.store_link_allowed(tab, store_url)) == Some(true)
     }
     fn open_link(self, url: &'static str) {
         self.0.panel.set(Panel::None);
@@ -237,11 +238,16 @@ impl tarn_nsh_shared::extensions::Host for Installs {
     }
 }
 
-pub(super) fn store_link(ui: Ui, key: TabKey, id: &str) {
+pub(super) fn store_link(ui: Ui, key: TabKey, payload: &str) {
     if read(ui, |b| b.core.admit_store_link(std::time::Instant::now())) != Some(true) {
         return;
     }
-    match tarn_nsh_shared::extensions::store_link(Installs(ui), key, id) {
+    let id = match StoreLink::parse(payload) {
+        Some(StoreLink::Extension(id)) => id,
+        Some(StoreLink::Theme(id)) => return super::appearance::store_link(ui, key, &id),
+        None => return,
+    };
+    match tarn_nsh_shared::extensions::store_link(Installs(ui), key, &id) {
         Ok(()) => {
             ui.ext_pane.set(true);
             ui.panel.set(Panel::Settings);

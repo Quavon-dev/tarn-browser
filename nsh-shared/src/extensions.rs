@@ -44,7 +44,7 @@ pub trait Host: Copy + 'static {
     /// A line the client wants shown above the list, such as a missing engine feature.
     fn notice(self) -> Option<String>;
     fn open_link(self, url: &'static str);
-    fn store_link_allowed(self, tab: TabKey) -> bool;
+    fn store_link_allowed(self, tab: TabKey, store_url: &str) -> bool;
 }
 
 #[derive(Clone, Default)]
@@ -235,7 +235,7 @@ impl<H: Host> Pane<H> {
     }
 
     fn store_check<R>(self, tab: TabKey, busy: bool, step: impl FnOnce(StoreContext, StoreCatalog) -> R) -> R {
-        let allowed = self.host.profile().is_some() && self.host.store_link_allowed(tab);
+        let allowed = self.host.profile().is_some() && self.host.store_link_allowed(tab, browser_core::extensions::STORE_URL);
         let context = StoreContext { allowed, configured: install::catalog_configured(), downloads: self.host.with_store(fetch::downloads_on), busy };
         let (catalog, installed) = (self.state.with_untracked(|s| s.catalog.clone()), self.rows());
         let revoked = self.host.with_store(install::revoked);

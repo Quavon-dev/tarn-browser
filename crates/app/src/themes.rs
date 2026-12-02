@@ -18,6 +18,8 @@ pub(crate) struct State {
     pub system_light: bool,
     pub reached: u8,
     pub glass: bool,
+    pub store_sheet: browser_core::extensions::install::StoreSheet<browser_core::theme_fetch::StoreOffer>,
+    pub store_busy: bool,
 }
 
 pub(crate) fn merge_revocations(core: &AppCore, list: &shield::revocations::Revocations) -> bool {

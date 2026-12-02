@@ -46,6 +46,15 @@ impl Host for Looks {
     fn system_light(self) -> bool {
         !dark()
     }
+    fn open_link(self, url: &'static str) {
+        self.0.panel.set(super::Panel::None);
+        super::act(self.0, |b| {
+            b.new_tab(url);
+        });
+    }
+    fn store_link_allowed(self, tab: browser_core::tabs::TabKey, store_url: &str) -> bool {
+        read(self.0, |b| b.store_link_allowed(tab, store_url)) == Some(true)
+    }
     fn themes_dir(self) -> PathBuf {
         crate::data::root().join("themes")
     }
@@ -60,6 +69,13 @@ impl Host for Looks {
     }
     fn layout(self) -> Option<Layout> {
         Some(layout(self.0))
+    }
+}
+
+pub(super) fn store_link(ui: Ui, key: browser_core::tabs::TabKey, id: &str) {
+    match tarn_nsh_shared::appearance::store_link(Looks(ui), key, id) {
+        Ok(()) => super::open_settings(ui, tarn_nsh_shared::panes::Pane::Appearance),
+        Err(why) => super::act(ui, |b| b.notice = Some(super::Notice::Message(why))),
     }
 }
 
