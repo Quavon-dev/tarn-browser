@@ -160,6 +160,7 @@ impl Browser {
         let input = cx.new(|cx| {
             let mut input = TextInput::new(if icon { "Emoji" } else { "Name" }, cx);
             input.set_text(name, cx);
+            input.select_all_from_start(cx);
             input
         });
         let events = cx.subscribe_in(&input, window, |b, _, event, window, cx| match event {

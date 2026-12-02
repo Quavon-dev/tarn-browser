@@ -354,6 +354,7 @@ impl Browser {
                 self.find(false, cx);
             }
         }
+        let find_shown = self.find_open && self.active_json().is_none();
         if let Some(view) = view {
             if fading {
                 view.raise();
@@ -363,7 +364,10 @@ impl Browser {
             }
             view.set_visible(!self.overlay_open());
             if !self.overlay_open() {
-                view.focus();
+                match &self.host {
+                    Some(host) if find_shown => host.focus(),
+                    _ => view.focus(),
+                }
             }
         }
         if !partners.is_empty() {
@@ -380,7 +384,7 @@ impl Browser {
         }
         self.model.touch(&self.core, key, now());
         if !self.overlay_open() {
-            window.focus(&self.focus);
+            window.focus(&if find_shown { self.find_input.focus_handle(cx) } else { self.focus.clone() });
         }
         if switched {
             self.layout_changed();

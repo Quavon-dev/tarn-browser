@@ -31,6 +31,10 @@ impl Browser {
                     self.pages.entry(key).or_default().retry = None;
                 }
                 self.drop_prompts(key, cx);
+                if self.find_open && self.model.active == Some(key) {
+                    self.find_count = None;
+                    self.find_after_load = Some(key);
+                }
                 self.tarn_committed(key, &url, window, cx);
                 self.json_pages.remove(&key);
                 let previous = self.store(key.private).tab(key.id).ok().and_then(|t| tab_host(&t.url));

@@ -64,6 +64,11 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- On macOS and Windows, renaming a folder, group, space or tab in the sidebar shows the whole name
+  from its start in a field that takes the row's width; clicking, double-clicking or dragging inside
+  the field edits the name instead of folding the folder, starting the rename again or moving it.
+- On macOS and Windows, the find bar keeps the keyboard when you switch tabs, so Esc closes it and
+  Return finds the next match on the new tab; on a new page in the same tab it searches again.
 - On macOS, an arrow, Home, End, Page Up, Page Down or Forward Delete key press in a WebKit tab
   reaches the page once. On pages that leave the key to the browser, such as a YouTube video, it
   used to repeat without end and skip through the whole video.
