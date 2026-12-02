@@ -94,9 +94,73 @@ impl Effect {
     }
 }
 
-/// The effect a user's Settings choice (`theme` or an effect name) leaves of the theme's.
-pub fn chosen(theme: Effect, setting: Option<&str>) -> Effect {
-    setting.and_then(Effect::parse).unwrap_or(theme)
+pub const MAX_COLORS: usize = 3;
+
+/// The effects Settings once offered by name, as their official catalog files byte for byte, so a
+/// choice of one becomes its official copy without a download.
+pub const RETIRED: [(&str, &str); 4] = [
+    ("glow", include_str!("../effects/glow.css")),
+    ("flames", include_str!("../effects/flames.css")),
+    ("aurora", include_str!("../effects/aurora.css")),
+    ("sparkle", include_str!("../effects/sparkle.css")),
+];
+
+/// What the shells draw: an effect, its colours (`0xRRGGBBAA`, used in turn by successive
+/// particles), and its intensity and speed in 0..1. Intensity 1 and speed 0.5 are the original look.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Style {
+    pub kind: Effect,
+    pub(crate) colors: [u32; MAX_COLORS],
+    pub(crate) count: usize,
+    pub intensity: f32,
+    pub speed: f32,
+}
+
+impl From<Effect> for Style {
+    fn from(kind: Effect) -> Style {
+        Style::new(kind, &[], 100, 50)
+    }
+}
+
+impl Style {
+    /// `intensity` and `speed` are percentages; colours past `MAX_COLORS` are left out.
+    pub fn new(kind: Effect, colors: &[u32], intensity: u8, speed: u8) -> Style {
+        let mut own = [0; MAX_COLORS];
+        let count = colors.len().min(MAX_COLORS);
+        own[..count].copy_from_slice(&colors[..count]);
+        Style { kind, colors: own, count, intensity: f32::from(intensity.min(100)) / 100., speed: f32::from(speed.min(100)) / 100. }
+    }
+
+    /// The theme's own effect, in the theme's effect colours.
+    pub fn from_theme(tokens: &crate::theme::Tokens) -> Style {
+        let colors: Vec<u32> = std::iter::once(tokens.search_color()).chain(tokens.search_colors.iter().flatten().copied()).collect();
+        Style::new(tokens.search_effect, &colors, tokens.search_intensity, tokens.search_speed)
+    }
+
+    pub fn colors(&self) -> &[u32] {
+        &self.colors[..self.count]
+    }
+
+    /// The colour of the `i`th particle of a frame.
+    pub fn color(&self, i: usize) -> Option<u32> {
+        self.colors().get(i % self.count.max(1)).copied()
+    }
+
+    /// This style, in `fallback`'s colours when it has none of its own.
+    pub fn or_colors(self, fallback: &Style) -> Style {
+        if self.count > 0 { self } else { Style { colors: fallback.colors, count: fallback.count, ..self } }
+    }
+
+    /// The time `frame` and `pulse` take after `elapsed` of animation: the still frame first, then
+    /// running at this style's speed, wrapped so `f32` keeps sub-frame precision on long uptimes.
+    pub fn clock(&self, elapsed: std::time::Duration) -> f32 {
+        STILL + ((elapsed.as_secs_f64() * f64::from(0.25 + 1.5 * self.speed)) % 600.) as f32
+    }
+
+    /// The glow ring's strength at `t`.
+    pub fn pulse(&self, t: f32) -> f32 {
+        pulse(t) * self.intensity
+    }
 }
 
 /// The colour of a particle of `heat` for an effect colour `(r, g, b)` in 0..1: warm colours burn
@@ -113,11 +177,6 @@ pub fn shade(p: &Particle, color: (f32, f32, f32)) -> (Paint, Option<Paint>) {
     let glow = tint(color, p.heat);
     let glint = (p.glint > 0.05).then(|| (tint(glow, 0.7), p.alpha * p.glint));
     ((glow, (p.alpha * 1.25).min(1.)), glint)
-}
-
-/// Seconds since an effect started, wrapped so `f32` keeps sub-frame precision on long uptimes.
-pub fn clock(elapsed: std::time::Duration) -> f32 {
-    (elapsed.as_secs_f64() % 600.) as f32
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -219,7 +278,16 @@ fn hash(i: u32, k: u32) -> f32 {
     (h & 0xffff) as f32 / 65_535.
 }
 
-pub fn frame(effect: Effect, width: f32, height: f32, corner: f32, t: f32) -> Vec<Particle> {
+/// The particles of `style` at `t` seconds; `STILL` is the one frame drawn with Reduce Motion.
+pub fn frame(style: &Style, width: f32, height: f32, corner: f32, t: f32) -> Vec<Particle> {
+    let mut particles = particles(style.kind, width, height, corner, t);
+    for p in &mut particles {
+        p.alpha *= style.intensity;
+    }
+    particles
+}
+
+fn particles(effect: Effect, width: f32, height: f32, corner: f32, t: f32) -> Vec<Particle> {
     if !(width.is_finite() && height.is_finite() && t.is_finite()) || width <= 0. || height <= 0. {
         return Vec::new();
     }
@@ -327,15 +395,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn settings_override_the_theme_and_colours_heat_by_warmth() {
-        assert_eq!(chosen(Effect::Flames, None), Effect::Flames);
-        assert_eq!(chosen(Effect::Flames, Some("theme")), Effect::Flames);
-        assert_eq!(chosen(Effect::Flames, Some("none")), Effect::None);
-        assert_eq!(chosen(Effect::None, Some("aurora")), Effect::Aurora);
+    fn colours_heat_by_warmth() {
         assert_eq!(tint((1., 0.4, 0.), 1.), (1., 0.82, 0.32), "warm burns gold");
         assert_eq!(tint((0.1, 0.4, 0.8), 1.), (0.94, 0.98, 1.), "cool burns white");
         assert_eq!(tint((0.2, 0.3, 0.4), 0.), (0.2, 0.3, 0.4));
-        assert!(clock(std::time::Duration::from_secs(3 * 86_400)) < 600.);
+        assert!(Style::from(Effect::Glow).clock(std::time::Duration::from_secs(3 * 86_400)) < 600. + STILL);
         assert_eq!((Effect::None.fps(), Effect::Glow.fps(), Effect::Flames.fps()), (0., FPS, FPS));
     }
 
@@ -370,7 +434,7 @@ mod tests {
         }
         assert_eq!(Effect::parse("FLAMES"), Some(Effect::Flames));
         assert_eq!(Effect::parse("fire"), None);
-        assert!(frame(Effect::None, 500., 40., 16., 1.).is_empty());
+        assert!(particles(Effect::None, 500., 40., 16., 1.).is_empty());
         assert!((0..100).all(|i| (0.35..=1.).contains(&pulse(i as f32 * 0.1))));
     }
 
@@ -390,7 +454,7 @@ mod tests {
                 let (side, rise) = reach(effect, h);
                 for step in 0..200 {
                     let t = step as f32 / FPS;
-                    let frame = frame(effect, w, h, 16., t);
+                    let frame = particles(effect, w, h, 16., t);
                     assert!(!frame.is_empty() && frame.len() <= MAX_PARTICLES, "{effect:?}");
                     for p in &frame {
                         let halo = p.radius * HALO;
@@ -399,16 +463,16 @@ mod tests {
                         assert!([p.alpha, p.heat, p.glint].iter().all(|v| (0. ..=1.).contains(v)) && p.radius >= 0., "{effect:?} {p:?}");
                     }
                 }
-                assert_eq!(super::frame(effect, w, h, 16., 1.25), super::frame(effect, w, h, 16., 1.25));
+                assert_eq!(particles(effect, w, h, 16., 1.25), particles(effect, w, h, 16., 1.25));
             }
         }
-        assert!(frame(Effect::Flames, f32::NAN, 40., 16., 1.).is_empty());
-        assert!(frame(Effect::Flames, 400., 0., 16., 1.).is_empty());
+        assert!(particles(Effect::Flames, f32::NAN, 40., 16., 1.).is_empty());
+        assert!(particles(Effect::Flames, 400., 0., 16., 1.).is_empty());
     }
 
     #[test]
     fn flames_flicker_and_their_embers_rise() {
-        let (a, b) = (frame(Effect::Flames, 400., 40., 16., 0.), frame(Effect::Flames, 400., 40., 16., 0.05));
+        let (a, b) = (particles(Effect::Flames, 400., 40., 16., 0.), particles(Effect::Flames, 400., 40., 16., 0.05));
         assert_eq!(a.len(), b.len());
         assert!(a.iter().zip(&b).filter(|(a, b)| a != b).count() > a.len() * 3 / 4, "most of the fire moves between frames");
         let embers = (400. / 12.) as usize;
@@ -424,13 +488,13 @@ mod tests {
             let (qx, qy) = ((p.x - w / 2.).abs() - (w / 2. - r), (p.y - h / 2.).abs() - (h / 2. - r));
             qx.max(0.).hypot(qy.max(0.)) + qx.max(qy).min(0.) - r
         };
-        let at = |t: f32| frame(Effect::Glow, w, h, r, t);
+        let at = |t: f32| particles(Effect::Glow, w, h, r, t);
         let head = |t: f32| at(t)[0];
         for step in 0..60 {
             assert!(at(step as f32 * 0.1).iter().all(|p| (outside(p) - GLOW_OUT).abs() < 0.01), "hugs the rounded outline");
         }
         assert!(head(0.5).x > head(0.).x, "runs clockwise along the top");
-        assert!(frame(Effect::Glow, w, h, r, STILL).is_empty(), "a still glow is only its ring");
+        assert!(particles(Effect::Glow, w, h, r, STILL).is_empty(), "a still glow is only its ring");
         assert!(at(0.5).windows(2).all(|p| p[0].alpha >= p[1].alpha), "brightest at the head");
         let lap = Edge::new(w, h, r, GLOW_OUT).length / GLOW_SPEED;
         let (a, b) = (head(0.3), head(0.3 + lap));
@@ -439,18 +503,18 @@ mod tests {
 
     #[test]
     fn aurora_waves_in_bands_that_fade_at_the_ends() {
-        let a = frame(Effect::Aurora, 600., 50., 16., 2.);
+        let a = particles(Effect::Aurora, 600., 50., 16., 2.);
         assert_eq!(a.len() % AURORA_BANDS, 0);
         let band = &a[..a.len() / AURORA_BANDS];
         let brightest = band.iter().map(|p| p.alpha).fold(0., f32::max);
         assert!(band[0].alpha < brightest * 0.3 && band[band.len() - 1].alpha < brightest * 0.3, "ends fade");
-        let b = frame(Effect::Aurora, 600., 50., 16., 3.);
+        let b = particles(Effect::Aurora, 600., 50., 16., 3.);
         assert!(a.iter().zip(&b).filter(|(a, b)| (a.y - b.y).abs() > 0.5).count() > a.len() / 2, "the curtains wave");
     }
 
     #[test]
     fn sparkle_flashes_and_glides() {
-        let frames: Vec<Vec<Particle>> = (0..48).map(|i| frame(Effect::Sparkle, 400., 50., 16., i as f32 / FPS)).collect();
+        let frames: Vec<Vec<Particle>> = (0..48).map(|i| particles(Effect::Sparkle, 400., 50., 16., i as f32 / FPS)).collect();
         assert!(frames.iter().flatten().any(|p| p.alpha > 0.95) && frames.iter().flatten().any(|p| p.alpha < 0.05), "flashes on and off");
         assert!(frames[0].iter().zip(&frames[47]).filter(|(a, b)| a.x != b.x || a.y != b.y).count() > frames[0].len() / 2, "glides");
     }
@@ -481,10 +545,62 @@ mod tests {
     }
 
     #[test]
+    fn the_original_style_draws_the_original_frames() {
+        for kind in Effect::ALL {
+            let style = Style::new(kind, &[0x1f75b0ff], 100, 50);
+            assert_eq!(style, Style::from(kind).or_colors(&style));
+            for step in 0..120 {
+                let t = step as f32 / FPS;
+                assert_eq!(frame(&style, 480., 48., 16., t), particles(kind, 480., 48., 16., t), "{kind:?} at {t}");
+                assert_eq!(style.pulse(t), pulse(t));
+            }
+            assert_eq!(frame(&style, 480., 48., 16., STILL), particles(kind, 480., 48., 16., STILL));
+        }
+    }
+
+    #[test]
+    fn speed_scales_time_and_intensity_scales_alpha() {
+        let fast = Style::new(Effect::Flames, &[], 100, 100);
+        let faint = Style::new(Effect::Flames, &[], 40, 50);
+        let normal = Style::new(Effect::Flames, &[], 100, 50);
+        for step in 1..60u32 {
+            let elapsed = std::time::Duration::from_secs_f32(step as f32 / FPS);
+            assert!((fast.clock(elapsed) - STILL - (normal.clock(elapsed) - STILL) * 1.75).abs() < 1e-4, "speed 100 runs 1.75 times as fast");
+            let t = normal.clock(elapsed);
+            assert_eq!(frame(&normal, 400., 40., 16., t), particles(Effect::Flames, 400., 40., 16., t), "speed 50 and intensity 100 are today's look");
+            let (a, b) = (frame(&faint, 400., 40., 16., t), particles(Effect::Flames, 400., 40., 16., t));
+            assert!(a.iter().zip(&b).all(|(a, b)| (a.alpha - b.alpha * 0.4).abs() < 1e-6 && a.x == b.x && a.glint == b.glint));
+        }
+        let slow = Style::new(Effect::Aurora, &[], 100, 0);
+        assert!((slow.clock(std::time::Duration::from_secs(4)) - STILL - 1.).abs() < 1e-4, "speed 0 runs at a quarter");
+        for speed in [0, 50, 100] {
+            let style = Style::new(Effect::Glow, &[], 100, speed);
+            assert_eq!(style.clock(std::time::Duration::ZERO), STILL, "every speed starts on the still frame");
+            assert_eq!(style.pulse(STILL), pulse(STILL), "the still frame does not depend on the speed");
+        }
+        assert!(frame(&Style::new(Effect::Sparkle, &[], 0, 50), 400., 40., 16., 1.).iter().all(|p| p.alpha == 0.));
+        assert_eq!(Style::new(Effect::Glow, &[], 50, 50).pulse(1.), pulse(1.) * 0.5);
+        assert_eq!(Style::new(Effect::Glow, &[], 250, 250), Style::new(Effect::Glow, &[], 100, 100), "percentages cap at 100");
+    }
+
+    #[test]
+    fn colours_cycle_over_the_particles() {
+        let style = Style::new(Effect::Sparkle, &[1, 2, 3, 4], 100, 50);
+        assert_eq!(style.colors(), [1, 2, 3], "at most three");
+        assert_eq!((0..7).map(|i| style.color(i).unwrap()).collect::<Vec<_>>(), [1, 2, 3, 1, 2, 3, 1]);
+        let one = Style::new(Effect::Sparkle, &[9], 100, 50);
+        assert!((0..5).all(|i| one.color(i) == Some(9)));
+        assert_eq!(Style::from(Effect::Glow).color(0), None);
+        assert_eq!(Style::from(Effect::Glow).or_colors(&style).colors(), [1, 2, 3]);
+        assert_eq!(one.or_colors(&style).colors(), [9], "its own colours win");
+    }
+
+    #[test]
     fn a_frame_is_cheap() {
         let start = std::time::Instant::now();
+        let style = Style::from(Effect::Flames);
         for step in 0..1_000 {
-            frame(Effect::Flames, 1200., 48., 16., step as f32 / FPS);
+            frame(&style, 1200., 48., 16., step as f32 / FPS);
         }
         if !cfg!(debug_assertions) {
             assert!(start.elapsed().as_millis() < 20, "{:?} for 1 000 frames", start.elapsed());

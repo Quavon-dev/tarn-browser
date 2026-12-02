@@ -1,14 +1,13 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use browser_core::effects::Effect;
 use browser_core::extensions::install::{StoreContext, StoreSheet, StoreToken};
 use browser_core::github::Hop;
 use browser_core::prefs::{self, ACCENTS, COMPACT, FEATURE_HINTS, REDUCE_MOTION, THEME_ACCENT};
 use browser_core::tabs::TabKey;
 use browser_core::theme::{self, Backing, Corners, Origin, Scheme, Selection, Source, ThemeRef};
 use browser_core::theme_fetch::{self as fetch, Pending, Release};
-use browser_core::theme_library::{self as library, Card};
+use browser_core::theme_library::{self as library, Card, EffectChoice};
 use nsh_base::input;
 use nsh_core::file_dialog::{FileFilter, SaveDialog};
 use nsh_core::picker::FilePickRequest;
@@ -122,6 +121,21 @@ impl<H: Host> Pane<H> {
                 self.add(library::read_bytes(&file.name, file.data.bytes().to_vec()));
             }
         });
+    }
+
+    fn import_effect(self) {
+        let request = FilePickRequest::new(false, 1).filter(FileFilter::new("Search bar effect", ["css"]));
+        detached(async move {
+            let Some(file) = pick_files(request).await.into_iter().next() else { return };
+            let added = library::read_bytes(&file.name, file.data.bytes().to_vec())
+                .and_then(|css| self.host.with_store(|s| library::add_effect(s, &css, browser_core::now()).map(drop)));
+            self.report(added, "Added and chosen.");
+        });
+    }
+
+    fn remove_effect(self, id: Id) {
+        let removed = self.host.with_store(|s| library::remove_effect(s, id));
+        self.report(removed, "Removed.");
     }
 
     fn paste(self) {
@@ -331,7 +345,7 @@ impl<H: Host> Pane<H> {
         let index = self.state.with_untracked(|s| s.catalog.clone());
         match self.host.with_store(|s| fetch::store_confirm(s, &offer.entry, context, index.as_ref(), now_secs())) {
             Ok(fetch::StoreOffer::Listed(entry)) => {
-                let existing = self.host.with_store(|s| fetch::installed_official(s, &entry.id));
+                let existing = self.host.with_store(|s| fetch::installed_official(s, &entry));
                 self.install_official(entry, existing);
             }
             Ok(fetch::StoreOffer::Unlisted(id)) => {
@@ -345,7 +359,7 @@ impl<H: Host> Pane<H> {
         }
     }
 
-    fn install_official(self, entry: shield::catalog::ThemeEntry, existing: Option<Id>) {
+    fn install_official(self, entry: fetch::Item, existing: Option<Id>) {
         if !self.begin() {
             return;
         }
@@ -354,7 +368,10 @@ impl<H: Host> Pane<H> {
             let result = Self::off_thread(move |net| fetch::fetch_official(net, &fetched)).await;
             self.set(|s| s.busy = false);
             let saved = self.host.with_store(|s| fetch::save_official(s, &entry, existing, result, browser_core::now()));
-            self.installed(saved, "Installed.");
+            match (&entry, existing) {
+                (fetch::Item::Effect(_), None) => self.report(saved.map(drop), "Installed."),
+                _ => self.installed(saved, "Installed."),
+            }
         });
     }
 }
@@ -539,10 +556,36 @@ fn reduce_motion_row<H: Host>(pane: Pane<H>) -> View {
 
 const MOTION_NOTE: &str = "Pop-ups, cards, tabs and the sidebar appear without animation, and the search bar effect holds still.";
 
-fn effect_row<H: Host>(pane: Pane<H>) -> View {
-    let stored = pane.host.with_store(library::chosen_effect);
-    let choices: Vec<(&str, Option<Effect>)> = std::iter::once(("Theme", None)).chain(Effect::ALL.map(|e| (e.label(), Some(e)))).collect();
-    choice_row("Search bar effect", "Around the search field on the start page.", picks(pane, "Search bar effect", stored, &choices, library::set_effect))
+fn effect_rows<H: Host>(pane: Pane<H>) -> Vec<View> {
+    let host = pane.host;
+    let (chosen, installed, notice) = host.with_store(|s| (library::effect_choice(s), library::effect_rows(s), library::effect_notice(s)));
+    let choices = [("From theme", EffectChoice::Theme), ("None", EffectChoice::None)];
+    let mut rows = vec![choice_row(
+        "Search Bar Effect",
+        "Around the search field on the start page, or one of your effects below.",
+        picks(pane, "Search Bar Effect", chosen, &choices, library::set_effect_choice),
+    )];
+    rows.extend(notice.map(|n| view().px_3().pb_2().child(note(n, true))));
+    rows.extend(installed.into_iter().map(|e| {
+        let question = format!("Remove the effect \u{201C}{}\u{201D}?", e.name);
+        let choice = EffectChoice::Installed(e.id);
+        let usable = !e.withdrawn;
+        row()
+            .child(view().flex_col().flex_1().min_w(px(0.)).child(label(e.name).truncate()).child(badge(e.badge)))
+            .children((usable && chosen == choice).then(|| small("In use").into_element()))
+            .children(
+                (usable && chosen != choice)
+                    .then(|| pill("Use", move || pane.quietly(pane.host.with_store(|s| library::set_effect_choice(s, choice)))).into_element()),
+            )
+            .child(pill("Remove\u{2026}", move || confirm(question.clone(), "Its file is deleted.", "Remove", move || pane.remove_effect(e.id))))
+    }));
+    rows.push(
+        row()
+            .child(view().flex_col().flex_1().child(label("More effects")).child(small("Official effects at themes.tarnbrowser.com, or a .css effect file.")))
+            .child(pill("Add Effects\u{2026}", move || host.open_link(browser_core::extensions::THEME_STORE_URL)))
+            .child(pill("Add Effect from File\u{2026}", move || pane.import_effect())),
+    );
+    rows
 }
 
 pub fn choice_row(title: &'static str, about: impl Into<SharedString>, choices: View) -> View {
@@ -785,7 +828,7 @@ fn body<H: Host>(pane: Pane<H>) -> View {
         ))));
     }
     let motion = if host.accent_and_motion() { group().child(reduce_motion_row(pane)) } else { group() };
-    page = page.child(view().pt_4().pb_2().child(caps_label("Motion"))).child(motion.child(effect_row(pane)));
+    page = page.child(view().pt_4().pb_2().child(caps_label("Motion"))).child(motion.children(effect_rows(pane)));
     if let Some(density) = density {
         page =
             page.child(view().pt_4().pb_2().child(caps_label("Density"))).child(group().child(density)).child(view().pt_1().child(small(prefs::COMPACT_NOTE)));

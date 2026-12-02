@@ -1063,12 +1063,13 @@ pub struct SearchFx {
 impl gpui::Render for SearchFx {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         use browser_core::effects::{self, Effect};
-        let effect = Theme::search_effect();
+        let style = Theme::search_effect();
+        let effect = style.kind;
         let animate = !self.reduce && effect.fps() > 0.;
         let elapsed = self.motion.elapsed(animate, std::time::Duration::from_secs_f32(1. / effect.fps().max(1.)), window, cx);
-        let t = if animate { effects::clock(elapsed + std::time::Duration::from_secs_f32(effects::STILL)) } else { effects::STILL };
+        let t = if animate { style.clock(elapsed) } else { effects::STILL };
         let (side, rise) = effects::reach(effect, SEARCH_ROW);
-        let color = Theme::search_color();
+        let color = style.color(0).map_or_else(Theme::accent, gpui::rgba);
         let layer = div().absolute().top(px(-rise)).left(px(-side)).right(px(-side)).bottom(px(-side)).overflow_hidden();
         // The card sits on an opaque copy of the page colour, so the effect never shows through a
         // translucent card behind its text.
@@ -1086,8 +1087,15 @@ impl gpui::Render for SearchFx {
                     let at = gpui::point(bounds.origin.x + px(side + x - radius), bounds.origin.y + px(rise + y - radius));
                     gpui::Bounds::new(at, gpui::size(px(radius * 2.), px(radius * 2.)))
                 };
-                let frame: Vec<_> = effects::frame(effect, w, h, Theme::radius_card(), t).into_iter().filter(|p| p.alpha > 0.01).collect();
-                let shaded: Vec<_> = frame.iter().map(|p| (p, effects::shade(p, (color.r, color.g, color.b)))).collect();
+                let shaded: Vec<_> = effects::frame(&style, w, h, Theme::radius_card(), t)
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(_, p)| p.alpha > 0.01)
+                    .map(|(i, p)| {
+                        let c = style.color(i).map_or(color, gpui::rgba);
+                        (p, effects::shade(&p, (c.r, c.g, c.b)))
+                    })
+                    .collect();
                 for (p, (((r, g, b), a), _)) in &shaded {
                     let (core, blur) = (p.radius * effects::GLOW_CORE, p.radius * effects::GLOW_SIGMA);
                     let glow = gpui::BoxShadow {
@@ -1110,7 +1118,7 @@ impl gpui::Render for SearchFx {
         layer
             .when(effect == Effect::Glow, |l| {
                 l.child(card().shadow(vec![gpui::BoxShadow {
-                    color: Rgba { a: 0.55 * effects::pulse(t), ..color }.into(),
+                    color: Rgba { a: 0.55 * style.pulse(t), ..color }.into(),
                     offset: gpui::point(px(0.), px(0.)),
                     blur_radius: px(effects::GLOW_BLUR),
                     spread_radius: px(effects::GLOW_SPREAD),

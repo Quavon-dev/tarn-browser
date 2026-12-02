@@ -29,8 +29,8 @@ impl<D: Platform> Shell<D> {
         let store = &self.core.disk;
         let active = library::current(store, self.themes.light, false);
         let p = &active.parsed;
-        Theme::set_tokens(library::look(store, &active, false, Backing::Opaque).tokens, p.meta.scheme, p.font.clone());
-        Theme::set_search_effect(library::search_effect(store, &active));
+        Theme::set_tokens(browser_core::prefs::accented(library::look(store, &active, false, Backing::Opaque).tokens, store), p.meta.scheme, p.font.clone());
+        Theme::set_search_effect(library::search_effect(store, &active).style);
         Theme::set_compact(browser_core::prefs::COMPACT.on(store));
         self.themes.appearance = match p.meta.scheme {
             _ if Selection::load(store).match_system => Appearance::System,

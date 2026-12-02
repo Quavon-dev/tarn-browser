@@ -114,6 +114,7 @@ actions!(
         ToggleSidebarToolbar,
         ToggleSidebarChats,
         ToggleGlassDesign,
+        NextSearchEffect,
         OpenAppMenu
     ]
 );
@@ -146,6 +147,7 @@ pub(crate) fn command_action(command: browser_core::palette::Command) -> Option<
         C::SidebarToolbar => &ToggleSidebarToolbar,
         C::SidebarChats => &ToggleSidebarChats,
         C::GlassDesign => &ToggleGlassDesign,
+        C::NextSearchEffect => &NextSearchEffect,
         C::CloseAllTabs => &CloseAllTabs,
         C::ShowLibrary => &ToggleLibrary,
         C::SaveSnapshot => &library::SaveSnapshot,
@@ -497,6 +499,12 @@ impl Browser {
             }))
             .on_action(cx.listener(|b, _: &ToggleSidebarToolbar, _, cx| b.set_pref(prefs::Pref::SidebarToolbar, !b.pref(prefs::Pref::SidebarToolbar), cx)))
             .on_action(cx.listener(|b, _: &ToggleSidebarChats, _, cx| b.set_pref(prefs::Pref::SidebarChats, !b.pref(prefs::Pref::SidebarChats), cx)))
+            .on_action(cx.listener(|b, _: &NextSearchEffect, _, cx| {
+                if let Err(e) = browser_core::theme_library::next_effect(&b.core.disk) {
+                    b.show_toast_as(browser_core::toast::Tone::Warning, e, None, cx);
+                }
+                cx.defer(themes::changed);
+            }))
             .on_action(cx.listener(|b, _: &ToggleGlassDesign, _, cx| {
                 let on = browser_core::theme_library::glass_on(&b.core.disk);
                 if let Err(e) = browser_core::theme_library::set_glass_on(&b.core.disk, !on) {

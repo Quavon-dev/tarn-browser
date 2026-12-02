@@ -8,6 +8,13 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- Search bar effects can be installed like themes. themes.tarnbrowser.com lists themes, effects and
+  themes that carry an effect, and Install in Tarn opens the same confirmation as for themes. An
+  effect sets one of the built-in animations with up to three colours, its strength and its speed.
+  Settings › Appearance › Search Bar Effect chooses the theme's effect, none or an installed one, and
+  adds effects from the store or a file; Next Search Bar Effect in the command palette goes through
+  them. Glow, Flames, Aurora and Sparkle are official effects now, and if you use one it stays as it
+  is, with no download. On every client.
 - A pinned tab's row shows × while the tab is on its pinned page (it unloads the tab, as closing a
   pinned tab always has), and − once it has moved to another page; − takes it back to the pinned
   URL. This replaces the ↩ button on macOS and Windows

@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{PoisonError, RwLock};
 
-use browser_core::effects::Effect;
+use browser_core::effects::Style;
 use browser_core::theme::{Fog, Scheme, Tokens};
 use gpui::{Background, BoxShadow, Rgba, SharedString, linear_color_stop, linear_gradient, point, px, rgb, rgba};
 
@@ -46,6 +46,7 @@ pub const PROFILE_COLORS: [(&str, u32); 8] = [
 
 /// The active theme's tokens, shared by every window on the main thread.
 static TOKENS: RwLock<Tokens> = RwLock::new(Tokens::DARK);
+static SEARCH_EFFECT: RwLock<Option<Style>> = RwLock::new(None);
 static FONT: RwLock<Option<SharedString>> = RwLock::new(None);
 static LIGHT: AtomicBool = AtomicBool::new(false);
 static COMPACT: AtomicBool = AtomicBool::new(false);
@@ -231,16 +232,12 @@ impl Theme {
     pub fn fog_mode() -> Fog {
         get(|t| t.fog_mode)
     }
-    pub fn search_effect() -> Effect {
-        get(|t| t.search_effect)
+    /// The search bar effect to draw, `browser_core::theme_library::search_effect`.
+    pub fn search_effect() -> Style {
+        SEARCH_EFFECT.read().unwrap_or_else(PoisonError::into_inner).unwrap_or_else(|| Style::from_theme(&Self::tokens()))
     }
-    /// The search effect's colour, the accent unless the theme sets one.
-    pub fn search_color() -> Rgba {
-        get(|t| rgba(t.search_color()))
-    }
-    /// The user's choice in Settings over the theme's search bar effect.
-    pub fn set_search_effect(effect: Effect) {
-        TOKENS.write().unwrap_or_else(PoisonError::into_inner).search_effect = effect;
+    pub fn set_search_effect(style: Style) {
+        *SEARCH_EFFECT.write().unwrap_or_else(PoisonError::into_inner) = Some(style);
         GENERATION.fetch_add(1, Ordering::Relaxed);
     }
     pub fn radius_small() -> f32 {

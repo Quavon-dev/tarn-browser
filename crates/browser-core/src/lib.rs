@@ -24,6 +24,7 @@ pub mod command;
 #[cfg(target_os = "macos")]
 pub mod container;
 pub mod data;
+pub mod effect_file;
 pub mod effects;
 pub mod ext_package;
 pub mod extensions;

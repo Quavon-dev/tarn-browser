@@ -1,0 +1,7 @@
+@tarn-effect { name: "Northern Lights"; author: "Tarn"; version: "1"; }
+:root {
+  --tarn-effect: aurora;
+  --tarn-effect-colors: #3ddc97, rgb(76 111 255), hsl(0 100% 50%);
+  --tarn-effect-intensity: 70;
+  --tarn-effect-speed: 40;
+}

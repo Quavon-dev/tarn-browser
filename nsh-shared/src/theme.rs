@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{PoisonError, RwLock};
 
-use browser_core::effects::Effect;
+use browser_core::effects::Style;
 use browser_core::theme::{Fog, Scheme, Tokens};
 use nsh_core::element::{BoxShadow, Color};
 use nsh_core::prelude::*;
@@ -39,6 +39,7 @@ pub const PROFILE_COLORS: [(&str, u32); 8] = [
 const MONOGRAM: [u32; 10] = [0xff453a, 0xff9f0a, 0xe6b800, 0x30d158, 0x40c8e0, 0x0a84ff, 0x5e5ce6, 0xbf5af2, 0xff375f, 0x8e8e93];
 
 static TOKENS: RwLock<Tokens> = RwLock::new(Tokens::DARK);
+static SEARCH: RwLock<Option<Style>> = RwLock::new(None);
 pub const SYSTEM_FONT: &str = "system-ui";
 static FONT: RwLock<Option<String>> = RwLock::new(None);
 static LIGHT: AtomicBool = AtomicBool::new(false);
@@ -250,14 +251,13 @@ impl Theme {
     pub fn fog_mode() -> Fog {
         get(|t| t.fog_mode)
     }
-    pub fn search_effect() -> Effect {
-        get(|t| t.search_effect)
+    /// The search bar effect to draw, in the theme's effect colours when it names none.
+    pub fn search_effect() -> Style {
+        track();
+        SEARCH.read().unwrap_or_else(PoisonError::into_inner).unwrap_or_else(|| get(Style::from_theme))
     }
-    pub fn search_color() -> Rgba {
-        get(|t| rgba(t.search_color()))
-    }
-    pub fn set_search_effect(effect: Effect) {
-        if update(|t| t.search_effect = effect) {
+    pub fn set_search_effect(style: Style) {
+        if SEARCH.write().unwrap_or_else(PoisonError::into_inner).replace(style) != Some(style) {
             changed();
         }
     }
@@ -383,6 +383,7 @@ impl<T: Styled + Sized> Paint for T {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use browser_core::effects::Effect;
     use browser_core::theme::contrast;
 
     fn hex(c: Rgba) -> u32 {
@@ -449,7 +450,7 @@ mod tests {
         Theme::set_tokens(hostile.tokens, Scheme::Dark, None);
         assert_eq!([Secure::text(), Secure::chip(), Secure::warning(), Secure::danger(), Secure::shield_raised(), Secure::muted()], dark);
         assert_eq!(Theme::warning(), dark[2]);
-        assert_eq!((hex(Theme::accent()), Theme::radius_card(), Theme::search_effect()), (0xd9ecfaff, 3., Effect::Flames));
+        assert_eq!((hex(Theme::accent()), Theme::radius_card(), Theme::search_effect().kind), (0xd9ecfaff, 3., Effect::Flames));
         assert_eq!(hex(Theme::on_fill(Theme::accent())), Tokens::LIGHT.text, "a pale accent takes a dark label");
         assert_eq!(Theme::on_fill(Secure::accent()), Theme::on_accent(), "the secure accent keeps white");
         for bg in [Secure::chip(), Secure::surface()] {
@@ -468,9 +469,12 @@ mod tests {
         }
         Theme::set_accent(0x0a7aff);
         assert_eq!((hex(Theme::accent()), hex(Theme::selected()), hex(Theme::accent_soft())), (0x0a7affff, 0x0a7aff52, 0x0a7aff47));
-        Theme::set_search_effect(Effect::Glow);
-        assert_eq!(Theme::search_effect(), Effect::Glow);
-        assert_eq!(hex(Theme::search_color()), 0x0a7affff);
+        assert_eq!(Theme::search_effect().colors(), [0x0a7affff], "before the core chooses, the theme's effect in the accent");
+        Theme::set_search_effect(Effect::Glow.into());
+        assert_eq!(Theme::search_effect(), Effect::Glow.into(), "afterwards the style the core chose, unchanged");
+        let own = Style::new(Effect::Aurora, &[0xff0000ff, 0x00ff00ff], 40, 70);
+        Theme::set_search_effect(own);
+        assert_eq!(Theme::search_effect(), own);
         Theme::set_tokens(Tokens::DARK, Scheme::Dark, None);
         assert_eq!((Theme::font(), Theme::fog(4), Theme::elevation(2., 4.).len()), (None, rgba(0x8ed1f7ff), 3));
         assert!(Theme::profile_color("indigo").is_some() && Theme::profile_color("").is_none());

@@ -82,7 +82,7 @@ const PANES: [(SettingsPane, Icon, &str, &str, &str); 14] = [
         Icon::Palette,
         "Appearance",
         "Theme, accent colour, motion and layout.",
-        "theme dark light match system accent colour color motion reduce style layout toolbar compact density sidebar search bar effect tips design glass liquid transparency translucent blur corners round square wide frame margin edge thickness colours tint pinned sites tiles favorites groups folders cards rows chats assistant changed unread dots sleeping dim hover preview snapshot window solid toolbar",
+        "theme dark light match system accent colour color motion reduce style layout toolbar compact density sidebar search bar effect effects tips design glass liquid transparency translucent blur corners round square wide frame margin edge thickness colours tint pinned sites tiles favorites groups folders cards rows chats assistant changed unread dots sleeping dim hover preview snapshot window solid toolbar",
     ),
     (
         SettingsPane::Tabs,
@@ -1272,7 +1272,7 @@ impl SettingsWindow {
                     )),
             )
             .child(section("Motion and tips"))
-            .child(group().child(reduce_motion).child(self.search_effect_row(false, cx)).child(self.pref_row(
+            .child(group().child(reduce_motion).child(self.pref_row(
                 false,
                 Pref::FeatureHints,
                 "Shortcut tips",

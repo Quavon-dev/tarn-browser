@@ -42,8 +42,9 @@ Tokens (defaults are Tarn's dark theme; a missing or invalid one keeps its defau
 | `--tarn-radius-small`, `--tarn-radius-row`, `--tarn-radius-group`, `--tarn-radius-tile`, `--tarn-radius-panel`, `--tarn-radius-card` | `0` to `24px` |
 | `--tarn-shadow` | `0` to `1.5` |
 | `--tarn-fog` | `on`, `still` or `off` |
-| `--tarn-search-effect` | `none`, `glow`, `flames`, `aurora` or `sparkle`: drawn around the search field on the start page and in the command bar (one still frame with Reduce Motion); Settings › Appearance › Search bar effect overrides it |
+| `--tarn-search-effect` | `none`, `glow`, `flames`, `aurora` or `sparkle`: drawn around the search field on the start page and in the command bar (one still frame with Reduce Motion); Settings › Appearance › Search Bar Effect overrides it |
 | `--tarn-search-color` | a colour for the effect (its alpha is ignored); unset means the accent |
+| `--tarn-effect`, `--tarn-effect-colors`, `--tarn-effect-intensity`, `--tarn-effect-speed` | the effect a theme carries, as in an effect file (below); `--tarn-effect` names the same four kinds as `--tarn-search-effect` and wins over it |
 | `--tarn-font` | an installed font family |
 
 No theme token makes the window see-through. The Glass design (Settings › Appearance › Window)
@@ -84,3 +85,35 @@ GitHub, attach the file as `theme.css` to each release.
   scheme and shows a notice; the stored theme is kept.
 - **Withdrawn themes:** a theme on the revocation list is switched to the default and cannot be
   selected again.
+
+## Search bar effects
+
+An effect is one UTF-8 `.css` file of at most 16 KiB, never code: it picks one of the effects drawn
+into Tarn and sets its colours, strength and speed.
+
+```css
+@tarn-effect { name: "Northern Lights"; author: "You"; version: "1"; }
+:root {
+  --tarn-effect: aurora;
+  --tarn-effect-colors: #3ddc97, #4c6fff;
+  --tarn-effect-intensity: 70;
+  --tarn-effect-speed: 40;
+}
+```
+
+`--tarn-effect` is `glow`, `flames`, `aurora` or `sparkle` and a file without a usable one is refused.
+`--tarn-effect-colors` takes one to three colours (alpha ignored) that the particles use in turn;
+without it the effect takes the theme's effect colour, or the accent. `--tarn-effect-intensity` (0 to
+100, default 100) scales how strongly it shows and `--tarn-effect-speed` (0 to 100, default 50) how
+fast it moves. Anything else is ignored. Parsing lives in `browser_core::effect_file`, drawing in
+`browser_core::effects`, the same on every client.
+
+Settings › Appearance › Search Bar Effect chooses the theme's effect (the default), none, or an
+installed effect; the command palette's Next Search Bar Effect goes through them in turn. Official
+effects come from the same signed catalog as official themes (`effects` beside `themes`, installed
+from themes.tarnbrowser.com or updated with Check for Updates); an effect from a file is Unverified.
+Glow, Flames, Aurora and Sparkle are official effects with the catalog ids `glow`, `flames`,
+`aurora` and `sparkle`; a pick of one made before effects could be installed becomes its official
+copy, installed from the file compiled into Tarn (`effects::RETIRED`), which is byte for byte the
+catalog's, so catalog updates and withdrawals reach it as long as those ids stay. A withdrawn effect is no longer drawn and the theme's shows instead, with a
+notice; Reduce Motion draws every effect as one still frame.

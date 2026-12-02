@@ -364,6 +364,28 @@ pub struct InstalledTheme {
     pub installed_at: i64,
 }
 
+/// A search bar effect kept by the app, for every profile. `source` is `file`, `official:<id>` or
+/// `github:<repo id>:<owner>/<repo>`; trust follows it, never the CSS.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct InstalledEffect {
+    pub id: Id,
+    pub source: String,
+    /// GitHub's numeric ids at install; 0 for other sources.
+    pub repo_id: i64,
+    pub owner_id: i64,
+    /// The GitHub release tag installed; empty for other sources.
+    pub tag: String,
+    pub name: String,
+    pub author: String,
+    pub version: String,
+    /// `glow`, `flames`, `aurora` or `sparkle`, from the file.
+    pub kind: String,
+    pub css: String,
+    pub sha256: String,
+    pub installed_at: i64,
+    pub updated_at: i64,
+}
+
 /// One extension installed in a profile. `source` is `appex`, `official:<id>`,
 /// `github:<repo id>:<owner>/<repo>` or `file`; trust follows it, never the manifest.
 #[derive(Debug, Clone, Default, PartialEq)]

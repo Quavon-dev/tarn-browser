@@ -10,7 +10,7 @@ use crate::effects::Effect;
 pub const MAX_THEME_BYTES: usize = 256 * 1024;
 pub const MAX_ANY_SITE_BYTES: usize = 16 * 1024;
 pub const MAX_RULES: usize = 2_000;
-const MAX_DEPTH: u8 = 12;
+pub(crate) const MAX_DEPTH: u8 = 12;
 const MAX_TEXT: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,9 +73,13 @@ pub struct Tokens {
     pub shadow: f32,
     pub fog_mode: Fog,
     /// The decoration around the search field (`crate::effects`) and its colour; `None` means the
-    /// accent.
+    /// accent. `search_colors` adds up to two more colours.
     pub search_effect: Effect,
     pub search_color: Option<u32>,
+    pub search_colors: [Option<u32>; 2],
+    /// Percentages; 100 and 50 are the effect's original look.
+    pub search_intensity: u8,
+    pub search_speed: u8,
     /// Set by `glass` only: the backgrounds above are translucent and sit over the desktop.
     pub see_through: bool,
 }
@@ -109,6 +113,9 @@ impl Tokens {
         fog_mode: Fog::On,
         search_effect: Effect::None,
         search_color: None,
+        search_colors: [None; 2],
+        search_intensity: 100,
+        search_speed: 50,
         see_through: false,
     };
 
@@ -140,6 +147,9 @@ impl Tokens {
         fog_mode: Fog::On,
         search_effect: Effect::None,
         search_color: None,
+        search_colors: [None; 2],
+        search_intensity: 100,
+        search_speed: 50,
         see_through: false,
     };
 
@@ -236,12 +246,12 @@ impl std::fmt::Display for ThemeError {
 }
 
 #[derive(Clone, Debug)]
-enum Node<'i> {
+pub(crate) enum Node<'i> {
     Tok(Token<'i>),
     Block(Token<'i>, Vec<Node<'i>>),
 }
 
-fn tree<'i>(p: &mut Parser<'i>) -> Result<Vec<Node<'i>>, ParseError<()>> {
+pub(crate) fn tree<'i>(p: &mut Parser<'i>) -> Result<Vec<Node<'i>>, ParseError<()>> {
     let mut out = Vec::new();
     while let Ok(token) = p.next_including_whitespace_and_comments() {
         let token = token.clone();
@@ -274,13 +284,13 @@ fn split<'a, 'i>(nodes: &'a [Node<'i>], at: fn(&Token) -> bool) -> Vec<&'a [Node
     nodes.split(|n| matches!(n, Node::Tok(t) if at(t))).map(trim).collect()
 }
 
-enum Item<'a, 'i> {
+pub(crate) enum Item<'a, 'i> {
     Rule(&'a [Node<'i>], &'a [Node<'i>]),
     Stray,
 }
 
 /// Rules (`prelude { body }`) and anything else ended by `;` or the input.
-fn items<'a, 'i>(nodes: &'a [Node<'i>]) -> Vec<Item<'a, 'i>> {
+pub(crate) fn items<'a, 'i>(nodes: &'a [Node<'i>]) -> Vec<Item<'a, 'i>> {
     let (mut out, mut start) = (Vec::new(), 0);
     for (i, n) in nodes.iter().enumerate() {
         match n {
@@ -304,7 +314,7 @@ fn items<'a, 'i>(nodes: &'a [Node<'i>]) -> Vec<Item<'a, 'i>> {
 }
 
 /// `name: value` pairs of a declaration block; nested rules and malformed parts are `None`.
-fn declarations<'a, 'i>(body: &'a [Node<'i>]) -> Vec<Option<(String, &'a [Node<'i>])>> {
+pub(crate) fn declarations<'a, 'i>(body: &'a [Node<'i>]) -> Vec<Option<(String, &'a [Node<'i>])>> {
     split(body, |t| matches!(t, Token::Semicolon))
         .into_iter()
         .filter(|d| !d.is_empty())
@@ -411,7 +421,7 @@ fn parse_inner(css: &str, source: Source, readable: bool) -> Result<Parsed, Them
     Ok(Parsed { meta, tokens, font, adjusted, warnings, sites: sheets })
 }
 
-fn text_value(value: &[Node]) -> Option<String> {
+pub(crate) fn text_value(value: &[Node]) -> Option<String> {
     let [Node::Tok(Token::QuotedString(s) | Token::Ident(s))] = value else { return None };
     let clean: String = s.chars().filter(|c| !c.is_control() && !crate::text::is_bidi(*c)).take(MAX_TEXT).collect();
     let clean = clean.trim().to_owned();
@@ -433,6 +443,7 @@ fn read_meta(body: &[Node], meta: &mut Meta, warnings: &mut Vec<String>) {
 }
 
 fn read_tokens(body: &[Node], tokens: &mut Tokens, font: &mut Option<String>, warnings: &mut Vec<String>) {
+    let mut named = EffectNamed::default();
     for decl in declarations(body) {
         let Some((name, value)) = decl else {
             warnings.push(":root: a malformed declaration was ignored.".to_owned());
@@ -462,10 +473,8 @@ fn read_tokens(body: &[Node], tokens: &mut Tokens, font: &mut Option<String>, wa
             }
             .map(|f| tokens.fog_mode = f)
             .is_some()
-        } else if key == "search-color" {
-            color(value).map(|c| tokens.search_color = Some(c)).is_some()
-        } else if key == "search-effect" {
-            text_value(value).and_then(|e| Effect::parse(&e)).map(|e| tokens.search_effect = e).is_some()
+        } else if let Some(ok) = read_effect_token(key, value, tokens, &mut named) {
+            ok
         } else if key == "font" {
             text_value(value).filter(|f| f.chars().all(|c| c.is_ascii_alphanumeric() || " -_".contains(c))).map(|f| *font = Some(f)).is_some()
         } else if FIXED.contains(&key) {
@@ -479,6 +488,58 @@ fn read_tokens(body: &[Node], tokens: &mut Tokens, font: &mut Option<String>, wa
             warnings.push(format!("--tarn-{key} has a value Tarn cannot use; the default was kept."));
         }
     }
+}
+
+/// Which of the newer effect tokens a block named, so the legacy ones never override them.
+#[derive(Default)]
+pub(crate) struct EffectNamed {
+    effect: bool,
+    colors: bool,
+}
+
+/// Reads one of the search effect's tokens into `tokens`: `None` when `key` is not one, else
+/// whether its value could be used. Colours lose their alpha; `--tarn-effect` and
+/// `--tarn-effect-colors` win over `--tarn-search-effect` and `--tarn-search-color` in any order.
+pub(crate) fn read_effect_token(key: &str, value: &[Node], tokens: &mut Tokens, named: &mut EffectNamed) -> Option<bool> {
+    let percent = |value: &[Node]| number(value).filter(|v| (0. ..=100.).contains(v)).map(|v| v.round() as u8);
+    let effect = |value: &[Node]| text_value(value).and_then(|e| Effect::parse(&e));
+    Some(match key {
+        "search-color" => color(value)
+            .map(|c| {
+                if !named.colors {
+                    tokens.search_color = Some(c | 0xff)
+                }
+            })
+            .is_some(),
+        "search-effect" => effect(value)
+            .map(|e| {
+                if !named.effect {
+                    tokens.search_effect = e
+                }
+            })
+            .is_some(),
+        "effect" => effect(value)
+            .map(|e| {
+                tokens.search_effect = e;
+                named.effect = true;
+            })
+            .is_some(),
+        "effect-colors" => {
+            let colors: Option<Vec<u32>> = split(value, |t| matches!(t, Token::Comma)).into_iter().map(|c| color(c).map(|c| c | 0xff)).collect();
+            match colors.as_deref() {
+                Some([first, rest @ ..]) if rest.len() < crate::effects::MAX_COLORS => {
+                    named.colors = true;
+                    tokens.search_color = Some(*first);
+                    tokens.search_colors = [rest.first().copied(), rest.get(1).copied()];
+                    true
+                }
+                _ => false,
+            }
+        }
+        "effect-intensity" => percent(value).map(|v| tokens.search_intensity = v).is_some(),
+        "effect-speed" => percent(value).map(|v| tokens.search_speed = v).is_some(),
+        _ => return None,
+    })
 }
 
 fn number(value: &[Node]) -> Option<f32> {
@@ -1240,8 +1301,16 @@ fn tokens_css(meta: &Meta, tokens: &Tokens, font: Option<&str>) -> String {
     };
     out.push_str(&format!("  --tarn-fog: {fog};\n"));
     out.push_str(&format!("  --tarn-search-effect: {};\n", tokens.search_effect.name()));
-    if let Some(c) = tokens.search_color {
+    if tokens.search_colors.iter().any(Option::is_some) {
+        let colors: Vec<String> = std::iter::once(tokens.search_color()).chain(tokens.search_colors.iter().flatten().copied()).map(hex).collect();
+        out.push_str(&format!("  --tarn-effect-colors: {};\n", colors.join(", ")));
+    } else if let Some(c) = tokens.search_color {
         out.push_str(&format!("  --tarn-search-color: {};\n", hex(c)));
+    }
+    for (name, value, default) in [("intensity", tokens.search_intensity, 100), ("speed", tokens.search_speed, 50)] {
+        if value != default {
+            out.push_str(&format!("  --tarn-effect-{name}: {value};\n"));
+        }
     }
     if let Some(f) = font {
         out.push_str("  --tarn-font: ");
@@ -1577,11 +1646,10 @@ mod tests {
     fn the_authoring_reference_lists_every_token() {
         let reference = include_str!("../../../docs/themes.md");
         let reference = &reference[reference.find("## Authoring reference").unwrap()..];
-        let names = COLORS
-            .iter()
-            .map(|(n, _)| (*n).to_owned())
-            .chain(RADII.iter().map(|r| format!("radius-{r}")))
-            .chain(["backdrop", "sidebar", "shadow", "fog", "font", "search-effect", "search-color"].map(String::from));
+        let names = COLORS.iter().map(|(n, _)| (*n).to_owned()).chain(RADII.iter().map(|r| format!("radius-{r}"))).chain(
+            ["backdrop", "sidebar", "shadow", "fog", "font", "search-effect", "search-color", "effect", "effect-colors", "effect-intensity", "effect-speed"]
+                .map(String::from),
+        );
         for name in names {
             assert!(reference.contains(&format!("`--tarn-{name}`")), "--tarn-{name} is missing from the authoring reference");
         }

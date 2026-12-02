@@ -70,6 +70,7 @@ pub enum Command {
     SleepOthers,
     StopLoading,
     GlassDesign,
+    NextSearchEffect,
     Pref(browser_core::prefs::Switch),
     ToastAction,
     Ask,
@@ -140,6 +141,7 @@ fn command_for(command: palette::Command) -> Option<Command> {
         C::FullScreen => Command::FullScreen,
         C::StopLoading => Command::StopLoading,
         C::GlassDesign => Command::GlassDesign,
+        C::NextSearchEffect => Command::NextSearchEffect,
         C::SidebarToolbar => Command::Pref(browser_core::prefs::SIDEBAR_TOOLBAR),
         C::SidebarChats => Command::Pref(browser_core::prefs::SIDEBAR_CHATS),
         C::ReloadFromOrigin => Command::Key(Action::ReloadFromOrigin),
@@ -307,6 +309,14 @@ pub fn run(ui: Ui, command: Command) {
         Command::StopLoading => act(ui, Browser::stop),
         Command::GlassDesign => {
             act(ui, Browser::toggle_glass_design);
+            super::themes_changed();
+        }
+        Command::NextSearchEffect => {
+            act(ui, |b| {
+                if let Err(e) = browser_core::theme_library::next_effect(&b.core.disk) {
+                    b.notice = Some(crate::browser::Notice::Message(e));
+                }
+            });
             super::themes_changed();
         }
         Command::Pref(switch) => super::set_pref(switch, !read(ui, |b| b.pref(switch)).unwrap_or(switch.default)),
