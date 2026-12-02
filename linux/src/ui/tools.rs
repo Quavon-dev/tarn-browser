@@ -78,6 +78,7 @@ pub enum Command {
     ToastAction,
     Ask,
     AskPage,
+    OpenInTarn,
 }
 
 fn command_for(command: palette::Command) -> Option<Command> {
@@ -161,8 +162,8 @@ fn command_for(command: palette::Command) -> Option<Command> {
         | C::PictureInPicture
         | C::ToggleInspector
         | C::MoveInspector
-        | C::Share
-        | C::OpenInTarn => return None,
+        | C::Share => return None,
+        C::OpenInTarn => Command::OpenInTarn,
         C::SyncSettings => Command::SyncSettings,
         C::SyncNow => Command::SyncNow,
         C::Ask => Command::Ask,
@@ -237,7 +238,7 @@ fn offered(c: palette::Command) -> bool {
 
 fn state(ui: Ui) -> Option<(palette::State, Vec<(String, SpaceCommand)>)> {
     let toast = ui.snap.with_untracked(|s| s.toast.as_ref().and_then(|t| Some(format!("{} \u{2014} {}", t.action.as_ref()?.label(), t.text))));
-    let (spaces, pinned, split, reopenable, duplicates, private, tab, developer, assistant) = read(ui, |b| {
+    let (spaces, pinned, split, reopenable, duplicates, private, tab, developer, assistant, mini_window) = read(ui, |b| {
         let active = b.model.active;
         (
             b.space_commands(),
@@ -249,6 +250,7 @@ fn state(ui: Ui) -> Option<(palette::State, Vec<(String, SpaceCommand)>)> {
             ActiveTab::of(b),
             b.devtools_on(),
             b.model.assistant_offered(&b.core, b.model.active.and_then(|k| b.pages.get(&k)).map(|p| p.url.as_str())),
+            b.mini_window(),
         )
     })?;
     let state = palette::State {
@@ -271,6 +273,7 @@ fn state(ui: Ui) -> Option<(palette::State, Vec<(String, SpaceCommand)>)> {
         toast,
         developer,
         assistant,
+        mini_window,
         ..palette::State::default()
     };
     Some((state, spaces))
@@ -285,6 +288,7 @@ pub fn run(ui: Ui, command: Command) {
         }
         Command::CloseDuplicates => act(ui, Browser::close_duplicates),
         Command::ZapElement => act(ui, Browser::zap_element),
+        Command::OpenInTarn => super::link_peek::to_tab(ui),
         Command::CaptureArea => super::capture::open(ui, tarn_nsh_shared::page_overlay::Purpose::Area),
         Command::CaptureElement => super::capture::capture_element(ui),
         Command::CaptureFullPage => act(ui, Browser::capture_full_page),

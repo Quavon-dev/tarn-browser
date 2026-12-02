@@ -85,8 +85,12 @@ impl Browser {
     }
 
     pub fn theme_styles(&self, key: TabKey) -> Value {
-        let Some(profile) = self.model.profile_of(&self.core, key) else { return json!([]) };
-        let sheets = library::profile_sheets(&self.core.disk, &self.themes.active, self.themes.safe, key.private, profile);
+        self.theme_styles_in(key.private, self.model.profile_of(&self.core, key))
+    }
+
+    pub fn theme_styles_in(&self, private: bool, profile: Option<store::Id>) -> Value {
+        let Some(profile) = profile else { return json!([]) };
+        let sheets = library::profile_sheets(&self.core.disk, &self.themes.active, self.themes.safe, private, profile);
         Value::Array(sheets.into_iter().map(|(hosts, css)| json!([hosts, css])).collect())
     }
 }

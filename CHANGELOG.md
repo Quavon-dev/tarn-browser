@@ -19,14 +19,15 @@ All notable changes to Tarn are documented in this file. The format is based on
 - Each space can have its own theme: Edit Space › Theme picks one of your installed themes, or
   Default for the one chosen in Settings. Switching spaces switches the browser's look; website
   styles stay those of the theme chosen in Settings. On every client.
-- A link opened from another app (Mail, a chat, Finder) shows in a mini window on macOS and
-  Windows: a small floating Tarn window with the page, its site and title. Open in Tarn (⌘O, Ctrl+O
-  on Windows, or the command bar's Open Mini Window in Tarn) moves the page with its history into a
+- A link opened from another app (Mail, a chat, Finder) shows in a mini window on macOS, Windows
+  and Linux: a small floating Tarn window with the page, its site and title. Open in Tarn (⌘O, Ctrl+O
+  on Windows and Linux, or the command bar's Open Mini Window in Tarn) moves the page with its history into a
   tab of the space it belongs to, routing rules included; Esc or ⌘W closes it. Settings › General ›
   Open links from other apps in switches between Mini Window, the default, and New Tab; several
   links at once still open as tabs. It is on by default because it reveals nothing new: the page
   loads in the same space, profile and Shield level, with the same checks, as the tab it would have
-  opened in. Linux, iOS and Android still open such links as tabs.
+  opened in. On Linux, Open in Tarn loads the page again in the tab, so its back history stays
+  behind. iOS and Android still open such links as tabs.
 - Share Space… saves a space's name, icon, colour, pinned folders and pinned tabs (addresses and
   titles only) as a `.tarnspace` file, and Import Space… adds such a file as a new space of the
   current profile after showing its name and what it holds. Importing a newer file of the same space

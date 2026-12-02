@@ -689,6 +689,7 @@ fn web_views(ui: Ui) -> View {
         ))
         .child(link_bubble(ui))
         .child(link_peek::layer(ui))
+        .child(link_peek::mini_window(ui))
         .child(capture::layer(ui))
 }
 
@@ -3124,10 +3125,15 @@ fn route_downloads() {
     let mut downloads = webview::session::route();
     drop(spawn(async move {
         while let Some((tab, data)) = downloads.next().await {
-            let Some(key) = snapshot::tab_key(&tab) else { continue };
+            let (key, mini) = (snapshot::tab_key(&tab), snapshot::mini_owner(&tab));
+            let Some(private) = key.map(|k| k.private).or(mini.map(|(private, _)| private)) else { continue };
+            let owner = move |b: &Browser| match key {
+                Some(key) => b.model.profile_of(&b.core, key),
+                None => mini.filter(|m| b.model.spaces.iter().any(|s| (s.private, s.space.profile_id) == *m)).map(|(_, profile)| profile),
+            };
             let mut recorded = false;
             for ui in WINDOWS.with_borrow(Vec::clone) {
-                act(ui, |b| recorded |= b.on_download(key, &data, !recorded));
+                act(ui, |b| recorded |= b.on_download_of(private, owner, &data, !recorded));
             }
         }
     }));
@@ -3540,18 +3546,19 @@ fn link_window(usable: &[u64], focused: u64) -> Option<u64> {
 }
 
 fn deliver_links(ui: Ui, urls: &[String], dropped: usize) {
+    let mut mini = false;
     if !urls.is_empty() {
         if ui.editing.get_untracked() {
             close_palette(ui);
         }
         act(ui, |b| {
-            b.open_app_links(urls);
+            mini = b.open_app_links(urls);
             if dropped > 0 {
                 b.show_toast(browser_core::incoming::dropped_notice(dropped), None);
             }
         });
     }
-    if let Some(here) = WINDOW_REFS.with_borrow(|refs| refs.get(&ui.window).cloned()) {
+    if let Some(here) = WINDOW_REFS.with_borrow(|refs| refs.get(&ui.window).cloned()).filter(|_| !mini) {
         here.show();
         here.focus();
     }

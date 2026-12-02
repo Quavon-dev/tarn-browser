@@ -35,9 +35,7 @@ Reference: `crates/app/src/link_peek.rs` (`open_mini_window`, `link_peek_to_tab`
 
 - [x] macOS
 - [x] Windows
-- [ ] Linux — a small window from `linux/src/ui.rs` `open_app_links` showing the link peek's card
-  (`linux/src/ui/link_peek.rs`), whose Open in Tab moves the page into the routed space
-  (`linux/src/browser/link_peek.rs`), and the setting in `linux/src/ui/settings.rs`
+- [x] Linux
 - [ ] iOS — iPad only (phones: gap in `docs/mobile-plan.md`): opening `http(s)` links handed to the
   app at all, then a second scene for the mini window
 - [ ] Android — an `ACTION_VIEW` intent filter for `http(s)` so other apps can hand Tarn a link;

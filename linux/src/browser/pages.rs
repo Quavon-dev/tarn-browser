@@ -347,11 +347,21 @@ impl Browser {
         }
     }
 
+    #[cfg(test)]
     pub fn on_download(&mut self, key: TabKey, data: &Value, record: bool) -> bool {
+        self.on_download_of(key.private, |b| b.model.profile_of(&b.core, key), data, record)
+    }
+
+    /// `owner` names the profile of the view that downloads, read once per download.
+    pub fn on_download_of(&mut self, private: bool, owner: impl FnOnce(&Self) -> Option<Id>, data: &Value, record: bool) -> bool {
         let text = |k: &str| data[k].as_str().unwrap_or_default().to_owned();
         let id = text("id");
         let state = text("state");
-        let (owner, started) = *self.download_owners.entry(id.clone()).or_insert_with(|| (self.model.profile_of(&self.core, key), now()));
+        if !self.download_owners.contains_key(&id) {
+            let first = (owner(self), now());
+            self.download_owners.insert(id.clone(), first);
+        }
+        let (owner, started) = self.download_owners[&id];
         if state == "finished" || state == "failed" {
             self.download_owners.remove(&id);
         }
@@ -382,13 +392,13 @@ impl Browser {
             done: old.as_ref().map_or(0, |o| o.done),
             total: old.as_ref().and_then(|o| o.total),
         };
-        let wiped = |p: Id| self.core.wiped_at.borrow().get(&(key.private, p)).is_some_and(|at| started < *at);
-        let keeps = owner.filter(|p| self.core.keeps_records(key.private, *p) && !wiped(*p));
+        let wiped = |p: Id| self.core.wiped_at.borrow().get(&(private, p)).is_some_and(|at| started < *at);
+        let keeps = owner.filter(|p| self.core.keeps_records(private, *p) && !wiped(*p));
         if record && let Some(profile) = keeps {
             let ended = if data["cancelled"].as_bool() == Some(true) { "cancelled" } else { "failed" };
             match item.state.as_str() {
-                "finished" => self.core.store(key.private).add_download(profile, &text("url"), &item.path, "finished", now()).ok(),
-                "failed" if !item.path.is_empty() => self.core.store(key.private).add_download(profile, &text("url"), &item.path, ended, started).ok(),
+                "finished" => self.core.store(private).add_download(profile, &text("url"), &item.path, "finished", now()).ok(),
+                "failed" if !item.path.is_empty() => self.core.store(private).add_download(profile, &text("url"), &item.path, ended, started).ok(),
                 _ => None,
             };
         }

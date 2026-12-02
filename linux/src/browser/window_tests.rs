@@ -43,6 +43,21 @@ fn a_tab_dragged_out_opens_alone_in_a_temporary_window_that_takes_it_along() {
 }
 
 #[test]
+fn a_mini_window_closes_with_its_space_deleted_elsewhere_and_with_its_window() {
+    let (_dir, mut a, mut b) = two_windows();
+    a.save_space(&a.new_space_draft());
+    let space = a.model.current_space().map(|s| (s.private, s.space.id)).unwrap();
+    assert!(a.open_app_links(&["https://mini.test/".to_owned()]));
+    b.sync_shared();
+    b.delete_space(space);
+    a.sync_shared();
+    assert!(!a.mini_window(), "its space is gone");
+    assert!(a.open_app_links(&["https://mini.test/".to_owned()]));
+    a.close_window();
+    assert!(a.link_peek.is_none());
+}
+
+#[test]
 fn a_tab_closed_in_one_window_leaves_the_other_on_sync() {
     let (_dir, mut a, mut b) = two_windows();
     let shared = b.new_tab("https://both.test/").unwrap();

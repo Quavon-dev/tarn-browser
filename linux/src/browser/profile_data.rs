@@ -91,6 +91,9 @@ impl Browser {
     }
 
     pub fn forget_profile(&mut self, private: bool, profile: Id) {
+        if self.link_peek.as_ref().is_some_and(|p| p.profile == (private, profile)) {
+            self.close_link_peek();
+        }
         self.favicons.forget(&(private, profile));
         self.text_found.clear();
         self.model.closed_tabs.clear_profile(private, profile);

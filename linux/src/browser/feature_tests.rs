@@ -1501,8 +1501,72 @@ fn links_from_other_apps_open_in_new_tabs_and_load_as_a_pages_link() {
     assert_eq!(link(&b, "http://localhost:3000/"), Some(false), "localhost opens as typed by default");
     assert_eq!(link(&b, "http://192.168.1.1/"), Some(true));
     b.toggle_setting(browser_core::incoming::LOCALHOST_FROM_APPS);
+    b.set_pref(browser_core::prefs::MINI_WINDOW, false);
     b.open_app_links(&["http://localhost:4000/".to_owned()]);
     assert_eq!(link(&b, "http://localhost:4000/"), Some(true));
+}
+
+#[test]
+fn a_single_link_from_another_app_opens_in_a_mini_window_that_moves_into_its_routed_space() {
+    let (_dir, mut b) = browser();
+    let home = b.model.space_ix;
+    b.save_space(&SpaceDraft { profile: None, profile_name: "Work".into(), ..b.new_space_draft() });
+    let work = b.model.space_ix;
+    let (work_id, profile) = (b.model.spaces[work].space.id, b.model.spaces[work].space.profile_id);
+    b.switch_space_by_user(home);
+    b.core.profiles.borrow_mut().remove(&(false, profile));
+    b.route_site("docs.test", Some(work_id));
+    let links = |urls: &[&str]| urls.iter().map(|u| (*u).to_owned()).collect::<Vec<_>>();
+    let before = b.model.tabs.len();
+    assert!(b.open_app_links(&links(&["https://docs.test/a?utm_source=x"])), "Mini Window is the default");
+    assert_eq!((b.model.space_ix, b.model.tabs.len()), (home, before), "no tab and no space switch");
+    let shown = crate::snapshot::snapshot(&b, false);
+    assert!(shown.link_peek.is_none(), "not the peek over the page");
+    let mini = shown.mini_window.expect("the mini window shows, also while a panel covers the page");
+    assert_eq!(mini.view.load.as_ref().map(|(u, _)| u.as_str()), Some("https://docs.test/a"), "tracking parameters go");
+    assert!(mini.view.link, "S10 judges it as a page's link");
+    assert_eq!(crate::snapshot::tab_key(&mini.tab), None, "it belongs to no tab");
+    assert_eq!(crate::snapshot::mini_owner(&mini.tab), Some((false, profile)), "its downloads belong to its profile");
+    assert!(!mini.view.profile.is_empty(), "the routed space's profile opens though no window showed it yet");
+
+    assert!(!b.open_app_links(&links(&["https://b.test/"])), "a second link while one shows opens as a tab");
+    assert_eq!(b.model.tabs.len(), before + 1);
+    assert!(b.mini_window(), "switching tabs leaves the mini window");
+
+    b.on_peek_event("committed", &json!({ "url": "https://docs.test/b", "title": "B" }));
+    b.link_peek_to_tab();
+    assert!(!b.mini_window());
+    assert_eq!(b.model.space_ix, work, "Open in Tarn moves the page into the space it would open in");
+    let tab = b.model.active.unwrap();
+    assert_eq!(b.pages[&tab].load.as_ref().map(|(u, _)| u.as_str()), Some("https://docs.test/b"));
+    assert!(b.pages[&tab].link);
+
+    assert!(!b.open_app_links(&links(&["https://c.test/", "https://d.test/"])), "several links open as tabs");
+    assert!(!b.mini_window());
+
+    assert!(b.open_app_links(&links(&["http://localhost:3000/"])));
+    assert!(!crate::snapshot::snapshot(&b, true).mini_window.unwrap().view.link, "localhost loads as typed, as its tab would");
+    b.on_peek_event("blocked", &json!({ "url": "http://localhost:3000/", "reason": "rebuild" }));
+    assert!(!crate::snapshot::snapshot(&b, true).mini_window.unwrap().view.link, "and again in a rebuilt view");
+    b.close_link_peek();
+
+    b.set_pref(browser_core::prefs::MINI_WINDOW, false);
+    assert!(!b.open_app_links(&links(&["https://e.test/"])), "New Tab");
+    assert!(!b.mini_window());
+
+    b.set_pref(browser_core::prefs::MINI_WINDOW, true);
+    b.switch_space_by_user(home);
+    assert!(b.open_app_links(&links(&["https://docs.test/start"])));
+    b.on_peek_event("committed", &json!({ "url": "https://docs.test/start", "title": "Start" }));
+    b.on_peek_event("blocked", &json!({ "url": "https://docs.test/malware", "reason": "listed", "category": "malware" }));
+    assert!(!b.mini_window(), "a warned site leaves the mini window");
+    let tab = b.model.active.unwrap();
+    assert_eq!((b.model.space_ix, b.pages[&tab].load.as_ref().map(|(u, _)| u.as_str())), (work, Some("https://docs.test/malware")), "for the tab that warns");
+
+    b.switch_space_by_user(home);
+    assert!(b.open_app_links(&links(&["https://docs.test/again"])));
+    b.delete_space_or_profile((false, work_id), Some(profile));
+    assert!(!b.mini_window(), "a mini window whose space and profile are gone closes");
 }
 
 #[test]

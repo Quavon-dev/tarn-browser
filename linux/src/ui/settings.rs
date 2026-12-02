@@ -19,7 +19,7 @@ use crate::webview;
 use browser_core::closed::ARCHIVE_AFTER;
 use browser_core::command::ENGINES;
 use browser_core::incoming::LOCALHOST_FROM_APPS;
-use browser_core::prefs::{CLOSE_SELECTS_PREVIOUS, GESTURES, NEW_TAB_START_PAGE, SHIELD_SITES, TEAR_OFF_TEMPORARY};
+use browser_core::prefs::{CLOSE_SELECTS_PREVIOUS, GESTURES, MINI_WINDOW, MINI_WINDOW_CHOICES, NEW_TAB_START_PAGE, SHIELD_SITES, TEAR_OFF_TEMPORARY};
 use browser_core::settings::{self as prefs, LIVE_TABS, LIVE_TABS_KEY, SEARCH_SHORTCUTS, SLEEP_AFTER_DEFAULT, SLEEP_AFTER_KEY, SUGGESTIONS};
 
 const NAV_WIDTH: f32 = 180.;
@@ -636,6 +636,20 @@ fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
             None => body.child(note("No profile is open.")),
         },
         Pane::General => body
+            .child(section_with("Links from other apps", ""))
+            .child(group().child(described_more(
+                setting_row(
+                    "Open links from other apps in",
+                    choices(
+                        "Open links from other apps in",
+                        vec![(true, MINI_WINDOW_CHOICES[0].to_owned()), (false, MINI_WINDOW_CHOICES[1].to_owned())],
+                        read(ui, |b| b.pref(MINI_WINDOW)).unwrap_or(MINI_WINDOW.default),
+                        move |on| act(ui, move |b| b.set_pref(MINI_WINDOW, on)),
+                    ),
+                ),
+                "A small window shows a link from mail, a chat or another app; Open in Tarn moves it into a tab.",
+                "Several links at once open as tabs. The page opens in the space it would open in as a tab, with that space's Shield and privacy.",
+            )))
             .child(section_with("Downloads and import", ""))
             .child(
                 group()

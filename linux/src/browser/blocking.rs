@@ -47,8 +47,12 @@ impl Browser {
     /// What a tab's web view needs to judge each navigation: its profile's per-site choices and the
     /// switched-on domain sets.
     pub fn blocking(&self, key: TabKey) -> Value {
+        self.blocking_in(key.private, self.model.profile_of(&self.core, key))
+    }
+
+    pub fn blocking_in(&self, private: bool, profile: Option<store::Id>) -> Value {
         let sets: Vec<&str> = self.set_categories().into_iter().map(Category::as_str).collect();
-        let Some(rules) = self.model.profile_of(&self.core, key).and_then(|p| self.rules_of(key.private, p)) else { return json!({ "sets": sets }) };
+        let Some(rules) = profile.and_then(|p| self.rules_of(private, p)) else { return json!({ "sets": sets }) };
         let sorted = |hosts: &std::collections::HashSet<String>| {
             let mut list: Vec<String> = hosts.iter().cloned().collect();
             list.sort();

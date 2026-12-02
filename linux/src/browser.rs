@@ -446,7 +446,7 @@ impl Browser {
             self.close_reader();
             self.leave_page_fullscreen();
         }
-        if self.link_peek.as_ref().is_some_and(|p| p.opener != key) {
+        if self.link_peek.as_ref().is_some_and(|p| p.opener.is_some_and(|o| o != key)) {
             self.link_peek = None;
         }
         let at = std::time::Instant::now();
@@ -641,7 +641,7 @@ impl Browser {
         self.used.remove(&key);
         self.forget_devtools(key);
         self.withdraw_icons(|k| k == key);
-        if self.link_peek.as_ref().is_some_and(|p| p.opener == key) {
+        if self.link_peek.as_ref().is_some_and(|p| p.opener == Some(key)) {
             self.link_peek = None;
         }
         if self.reader.as_ref().is_some_and(|r| r.key == key) {
@@ -1401,6 +1401,7 @@ impl Browser {
     }
 
     pub fn close_window(&mut self) {
+        self.link_peek = None;
         self.burn();
         self.burn_agent();
         self.model.release_confined(&self.core);
@@ -1498,6 +1499,7 @@ impl Browser {
         let profile = self.model.profile();
         self.model.reload_spaces(&self.core);
         self.model.closed_tabs.retain(&self.model.spaces);
+        self.close_orphan_mini_window();
         if self.model.current_space().is_none() {
             let ix = self.model.spaces.iter().position(|s| Some((s.private, s.space.profile_id)) == profile).unwrap_or(0);
             return self.switch_space(ix);
@@ -1515,22 +1517,26 @@ impl Browser {
     }
 
     pub fn levels(&self, key: TabKey) -> Value {
-        let Some(profile) = self.model.profile_of(&self.core, key) else { return json!({}) };
+        self.levels_in(key.private, self.model.profile_of(&self.core, key))
+    }
+
+    pub fn levels_in(&self, private: bool, profile: Option<Id>) -> Value {
+        let Some(profile) = profile else { return json!({}) };
         let profiles = self.core.profiles.borrow();
-        let Some(rt) = profiles.get(&(key.private, profile)) else { return json!({}) };
+        let Some(rt) = profiles.get(&(private, profile)) else { return json!({}) };
         let mut map: serde_json::Map<String, Value> = rt.overrides.borrow().iter().map(|(h, l)| (h.clone(), Value::from(l.as_str()))).collect();
         map.insert(DEFAULT_LEVEL_KEY.to_owned(), Value::from(rt.profile.shield_level.as_str()));
         Value::Object(map)
     }
 
     pub fn store_prop(&self, key: TabKey) -> String {
-        let profile = self.model.profile_of(&self.core, key);
+        self.store_prop_in(key.private, self.model.profile_of(&self.core, key))
+    }
+
+    pub fn store_prop_in(&self, private: bool, profile: Option<Id>) -> String {
         let profiles = self.core.profiles.borrow();
-        let burner = profile.is_some_and(|p| key.private && self.core.burners.borrow().contains(&p));
-        profile
-            .and_then(|p| profiles.get(&(key.private, p)))
-            .map(|rt| if burner { rt.data.key.burner().prop() } else { rt.data.key.prop() })
-            .unwrap_or_default()
+        let burner = profile.is_some_and(|p| private && self.core.burners.borrow().contains(&p));
+        profile.and_then(|p| profiles.get(&(private, p))).map(|rt| if burner { rt.data.key.burner().prop() } else { rt.data.key.prop() }).unwrap_or_default()
     }
 }
 

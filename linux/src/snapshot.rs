@@ -181,6 +181,7 @@ pub struct Snapshot {
     pub cleanable: bool,
     pub compact: bool,
     pub link_peek: Option<PeekItem>,
+    pub mini_window: Option<PeekItem>,
     /// The recent-tab switcher's cards (host and title) and the selected one.
     pub switcher: Option<(Vec<(String, String)>, usize)>,
     pub fullscreen: bool,
@@ -460,6 +461,14 @@ pub fn views(b: &Browser, shown: bool) -> Vec<ViewItem> {
 }
 
 const PEEK_TAB: &str = "-peek";
+/// A mini window's view belongs to no tab, so `tab_key` reads none from it; its downloads belong
+/// to the profile it names (`mini_owner`).
+const MINI_TAB: &str = "-mini-";
+
+pub fn mini_owner(tab: &str) -> Option<(bool, store::Id)> {
+    let (private, profile) = tab.split_once(MINI_TAB)?;
+    Some((private.parse().ok()?, profile.parse().ok()?))
+}
 
 pub fn tab_key(tab: &str) -> Option<TabKey> {
     let (private, id) = tab.strip_suffix(PEEK_TAB).unwrap_or(tab).split_once('-')?;
@@ -468,34 +477,34 @@ pub fn tab_key(tab: &str) -> Option<TabKey> {
 
 fn peek_item(b: &Browser) -> Option<PeekItem> {
     let peek = b.link_peek.as_ref()?;
-    let key = peek.opener;
+    let (private, profile) = (peek.profile.0, Some(peek.profile.1));
     let (host, insecure) = url::Url::parse(&peek.url).ok().map(|u| browser_core::command::address(&u)).unwrap_or_default();
     let view = ViewItem {
-        key,
+        key: peek.opener.unwrap_or(TabKey { private, id: 0 }),
         born: 0,
-        profile: b.store_prop(key),
+        profile: b.store_prop_in(private, profile),
         level: peek.level.as_str().to_owned(),
-        levels: b.levels(key),
+        levels: b.levels_in(private, profile),
         lists: b.lists(),
-        filtered: !b.pages.get(&key).is_some_and(|p| p.paused),
-        blocking: b.blocking(key),
-        styles: b.styles(key),
-        theme_styles: b.theme_styles(key),
-        zaps: b.zaps(key),
+        filtered: !peek.opener.and_then(|k| b.pages.get(&k)).is_some_and(|p| p.paused),
+        blocking: b.blocking_in(private, profile),
+        styles: b.styles_in(private, profile),
+        theme_styles: b.theme_styles_in(private, profile),
+        zaps: b.zaps_in(private, profile),
         sort_downloads: !b.setting_off(crate::browser::pages::SORT_DOWNLOADS),
         youtube: b.setting_on(shield::groups::YOUTUBE_SETTING),
-        inspectable: b.developer() || b.is_dev_tab(key),
+        inspectable: b.developer() || b.is_dev_profile(private, profile),
         load: Some(peek.load.clone()),
-        link: true,
+        link: peek.link,
         file: false,
         muted: false,
         assistant: Value::Null,
         agent_sites: b.agent_sites.clone().map_or(Value::Null, Value::from),
-        opener: format!("{}-{}", key.private, key.id),
+        opener: peek.opener.map(|k| format!("{}-{}", k.private, k.id)).unwrap_or_default(),
         active: true,
         pane: None,
     };
-    let tab = format!("{}{PEEK_TAB}", view.opener);
+    let tab = if peek.opener.is_some() { format!("{}{PEEK_TAB}", view.opener) } else { format!("{private}{MINI_TAB}{}", peek.profile.1) };
     Some(PeekItem { view, tab, title: browser_core::text::bounded_title(&peek.title), host, insecure })
 }
 
@@ -508,6 +517,10 @@ pub fn snapshot_with(b: &Browser, web_shown: bool, heavy: &HashSet<TabKey>) -> S
     let key = b.model.active;
     let page = b.active_page().cloned().unwrap_or_default();
     let host = b.site_host().unwrap_or_default();
+    let (link_peek, mini_window) = match peek_item(b) {
+        Some(peek) if b.mini_window() => (None, Some(peek)),
+        peek => (peek.filter(|_| web_shown), None),
+    };
     let profile_id = b.model.profile().map(|p| p.1);
     let private = b.model.private();
     let profile_row = b.model.current_space().filter(|s| !s.private).and_then(|s| b.core.disk.profile(s.space.profile_id).ok());
@@ -578,7 +591,8 @@ pub fn snapshot_with(b: &Browser, web_shown: bool, heavy: &HashSet<TabKey>) -> S
         downloading: downloading(b),
         cleanable: browser_core::sidebar::cleanable(&b.model),
         compact: b.compact_toolbar() || b.pref(browser_core::prefs::SIDEBAR_TOOLBAR),
-        link_peek: peek_item(b).filter(|_| web_shown),
+        link_peek,
+        mini_window,
         switcher: b.switcher.as_ref().filter(|open| open.shown).map(|open| {
             let card = |key: &TabKey| {
                 b.model.tab(*key).map(|t| (crate::ui::host_of(&t.url), browser_core::text::bounded_title(&tab_label(t, b, *key)))).unwrap_or_default()

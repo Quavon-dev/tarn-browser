@@ -109,6 +109,7 @@ impl Browser {
     }
 
     fn after_removal(&mut self, fallback: usize) {
+        self.close_orphan_mini_window();
         if self.model.current_space().is_some() {
             self.model.reload_space(&self.core);
         } else {
