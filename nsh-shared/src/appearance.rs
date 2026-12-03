@@ -30,7 +30,10 @@ pub trait Host: Copy + 'static {
     fn system_light(self) -> bool;
     fn themes_dir(self) -> PathBuf;
     fn desktop(self) -> bool;
-    fn accent_and_motion(self) -> bool {
+    fn accent(self) -> bool {
+        false
+    }
+    fn motion(self) -> bool {
         false
     }
     fn backing(self) -> Backing {
@@ -675,7 +678,7 @@ fn body<H: Host>(pane: Pane<H>) -> View {
         None => (design_group(pane, Vec::new()), density),
     };
     page = page.child(view().pt_4().pb_2().child(caps_label("Design"))).child(design);
-    if host.accent_and_motion() {
+    if host.accent() {
         page = page.child(view().pt_3().child(group().child(accent_row(pane))));
     }
     if let Some((profile, name)) = host.profile() {
@@ -690,7 +693,7 @@ fn body<H: Host>(pane: Pane<H>) -> View {
             library::shown(&name)
         ))));
     }
-    let motion = if host.accent_and_motion() { group().child(reduce_motion_row(pane)) } else { group() };
+    let motion = if host.motion() { group().child(reduce_motion_row(pane)) } else { group() };
     page = page.child(view().pt_4().pb_2().child(caps_label("Motion"))).child(motion.child(effect_row(pane)));
     if let Some(density) = density {
         page =

@@ -259,7 +259,7 @@ impl Ui {
                 Vec::new()
             });
         }
-        if screen != self.screen.get_untracked() && !untracked(reduce_motion) {
+        if screen != self.screen.get_untracked() && !untracked(tarn_nsh_shared::motion::reduced) {
             let fade = LayoutTransition::new(LayoutCurve::EaseOut, tarn_nsh_shared::motion::FADE.as_secs_f32() * 1000.);
             animate_layout(LayoutAnimation { create: Some(fade), ..LayoutAnimation::default() });
         }
@@ -298,7 +298,7 @@ impl Ui {
     pub fn shaking<E: Element>(self, field: E) -> E {
         let shake = motion();
         effect(move || {
-            if self.rejected.get() > 0 && !reduce_motion() {
+            if self.rejected.get() > 0 && !tarn_nsh_shared::motion::reduced() {
                 let spec = MotionSpec::new(KeyframeTiming::new(tarn_nsh_shared::motion::ms(tarn_nsh_shared::motion::SHAKE)).easing(Easing::Linear))
                     .values(MotionChannel::TranslateX, (0..=12).map(|i| browser_core::palette::shake(i as f32 / 12.)));
                 drop(untracked(|| shake.play(spec)));
@@ -310,7 +310,7 @@ impl Ui {
     /// The note that replaces the shake when motion is reduced.
     pub fn invalid_note(self) -> impl IntoElement {
         dynamic(move || {
-            (self.rejected.get() > 0 && reduce_motion())
+            (self.rejected.get() > 0 && tarn_nsh_shared::motion::reduced())
                 .then(|| text(browser_core::palette::INVALID_ADDRESS).text_size(px(crate::theme::TEXT)).text_color(Theme::danger()).px_3().py_1())
         })
     }

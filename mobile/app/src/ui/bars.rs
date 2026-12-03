@@ -179,7 +179,7 @@ pub(super) fn reload(ui: Ui) -> impl IntoElement {
             }
         };
         let name = if loading { "Stop Loading" } else { "Reload" };
-        if reduce_motion() {
+        if tarn_nsh_shared::motion::reduced() {
             return icon_button(icons::CLOSE, name, press).into_element();
         }
         tarn_nsh_shared::controls::icon_button(tarn_nsh_shared::motion::spinner(20., icon(icons::RELOAD, Theme::text)), name, press).into_element()

@@ -8,6 +8,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- Settings › Appearance › Reduce motion on iOS and Android, as on macOS, Windows and Linux: pop-ups,
+  cards, tabs and the sidebar appear without animation even while the system setting is off.
 - Setup asks What may Tarn do? after the Shield step, in Quick start too: one page of the switches
   that decide what leaves the device (update checks, filter-list updates, Safe Browsing), what can
   reach in (extensions on every site, localhost links from other apps, passkeys) and what is kept

@@ -47,7 +47,10 @@ impl Host for Looks {
     fn desktop(self) -> bool {
         true
     }
-    fn accent_and_motion(self) -> bool {
+    fn accent(self) -> bool {
+        true
+    }
+    fn motion(self) -> bool {
         true
     }
     fn backing(self) -> browser_core::theme::Backing {

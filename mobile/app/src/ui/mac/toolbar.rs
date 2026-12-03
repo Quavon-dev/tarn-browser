@@ -96,7 +96,7 @@ fn reload_button(ui: Ui) -> impl IntoElement {
             }
         };
         let name = if loading { "Stop Loading" } else { "Reload" };
-        if reduce_motion() {
+        if tarn_nsh_shared::motion::reduced() {
             return tool_button(glyphs::CLOSE, name, Placement::Right, press).into_element();
         }
         tarn_nsh_shared::controls::icon_button(tarn_nsh_shared::motion::spinner(16., glyphs::icon(glyphs::RELOAD, 16.)), name, press)

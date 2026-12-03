@@ -49,6 +49,9 @@ impl Host for Looks {
     fn desktop(self) -> bool {
         false
     }
+    fn motion(self) -> bool {
+        true
+    }
     fn layout(self) -> Option<Layout> {
         let wrap = |rows: Vec<AnyElement>| rows.into_iter().map(|row| view().child(row)).collect();
         Some(Layout { lead: wrap(super::panels::layout_rows(self.0)), sidebar: wrap(super::panels::sidebar_rows(self.0)), tail: Vec::new() })

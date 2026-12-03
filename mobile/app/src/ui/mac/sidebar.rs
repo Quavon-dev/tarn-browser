@@ -118,7 +118,7 @@ fn tab_icon(ui: Ui, key: TabKey, size: f32, spin: f32) -> AnyElement {
     });
     let built = Cell::new(false);
     dynamic(move || {
-        let glyph = if loading.get() && !untracked(reduce_motion) {
+        let glyph = if loading.get() && !untracked(tarn_nsh_shared::motion::reduced) {
             view().text_color(Theme::space_label).child(spinner(spin, glyphs::icon(glyphs::RELOAD, spin)))
         } else {
             view().child(dynamic(move || {

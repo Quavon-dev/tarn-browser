@@ -32,6 +32,7 @@ impl<D: Platform> Shell<D> {
         Theme::set_tokens(library::look(store, &active, false, Backing::Opaque).tokens, p.meta.scheme, p.font.clone());
         Theme::set_search_effect(library::search_effect(store, &active));
         Theme::set_compact(browser_core::prefs::COMPACT.on(store));
+        tarn_nsh_shared::motion::set_reduced(browser_core::prefs::REDUCE_MOTION.on(store));
         self.themes.appearance = match p.meta.scheme {
             _ if Selection::load(store).match_system => Appearance::System,
             Scheme::Light => Appearance::Light,
