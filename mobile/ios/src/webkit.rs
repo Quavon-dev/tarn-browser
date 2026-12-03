@@ -6,10 +6,10 @@ use std::ptr::NonNull;
 use block2::DynBlock;
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyObject, ProtocolObject};
-use objc2::{MainThreadOnly, extern_class, extern_methods};
+use objc2::{MainThreadMarker, MainThreadOnly, extern_class, extern_methods};
 use objc2_core_foundation::CGRect;
 use objc2_foundation::{NSData, NSError, NSObject, NSString, NSURL, NSURLRequest};
-use objc2_ui_kit::{UIImage, UIResponder, UIScrollView, UIView};
+use objc2_ui_kit::{UIDevice, UIImage, UIResponder, UIScrollView, UIUserInterfaceIdiom, UIView};
 use objc2_web_kit::{
     WKContentWorld, WKDownload, WKFrameInfo, WKNavigation, WKNavigationDelegate, WKSnapshotConfiguration, WKUIDelegate, WKWebViewConfiguration,
 };
@@ -99,4 +99,14 @@ impl WebView {
     pub fn current_url(&self) -> Option<url::Url> {
         self.url().and_then(|u| u.absoluteString()).and_then(|s| url::Url::parse(&s.to_string()).ok())
     }
+}
+
+/// Matches Safari's user agent (S15). WebKit appends the name in both content modes, so the iPad,
+/// which loads desktop pages, gets Safari's desktop suffix.
+pub fn safari_application_name(mtm: MainThreadMarker) -> Retained<NSString> {
+    let device = UIDevice::currentDevice(mtm);
+    let system = device.systemVersion().to_string();
+    let version = system.split('.').take(2).collect::<Vec<_>>().join(".");
+    let suffix = if device.userInterfaceIdiom() == UIUserInterfaceIdiom::Pad { "Safari/605.1.15" } else { "Mobile/15E148 Safari/604.1" };
+    NSString::from_str(&format!("Version/{version} {suffix}"))
 }

@@ -240,6 +240,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- On iPad and iPhone, Tarn identifies itself as Safari, as it does on macOS. Google and other
+  sites that saw an unknown browser served their outdated pages, most visibly Google Search on iPad.
 - On macOS and Windows the address field in the sidebar ends level with the tiles and buttons
   around it, instead of leaving room for extension buttons when there are none.
 - On macOS, signing in to an app's Safari extension through its website works: Proton Pass no
