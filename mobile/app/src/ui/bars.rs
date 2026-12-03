@@ -499,6 +499,7 @@ pub fn bottom_bar(ui: Ui) -> impl IntoElement {
                         .flex_row()
                         .justify_around()
                         .items_center()
+                        .style_when(move || ui.editing.get(), |s| s.hidden())
                         .child(back(ui))
                         .child(forward(ui))
                         .child(reload(ui))

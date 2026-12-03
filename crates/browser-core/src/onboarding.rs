@@ -174,6 +174,7 @@ fn applies(step: Step, client: Client, importable: bool, side_tabs: bool) -> boo
         Step::Tabs | Step::Frame => client != Client::Phone,
         Step::CtrlTab | Step::Archive => client == Client::Desktop,
         Step::Address => client == Client::Desktop && side_tabs,
+        Step::Habits => habits(client).next().is_some(),
         _ => true,
     }
 }
@@ -199,12 +200,7 @@ pub const HABITS: [Habit; 5] = [
     Habit { switch: crate::prefs::HOVER_CARDS, title: "Show a card over a tab you point at", note: "Its title and address", clients: DESKTOP },
     Habit { switch: crate::prefs::DIM_SLEEPING, title: "Fade tabs that are asleep", note: "See at a glance what is loaded", clients: SIDEBAR },
     Habit { switch: crate::prefs::UNREAD_DOTS, title: "Mark tabs with something new", note: "A dot when a tab in the background changes", clients: SIDEBAR },
-    Habit {
-        switch: crate::prefs::COMPACT,
-        title: "Tighter rows",
-        note: crate::prefs::COMPACT_NOTE,
-        clients: &[Client::Desktop, Client::Tablet, Client::Phone],
-    },
+    Habit { switch: crate::prefs::COMPACT, title: "Tighter rows", note: crate::prefs::COMPACT_NOTE, clients: SIDEBAR },
 ];
 
 /// The habits `client` offers, by their place in `HABITS`.
@@ -1113,11 +1109,14 @@ mod tests {
         let tablet = steps(Client::Tablet, Pace::Full, true, true);
         assert!(tablet.contains(&Step::Frame) && ![Step::CtrlTab, Step::Archive, Step::Address].iter().any(|s| tablet.contains(s)));
         let phone = steps(Client::Phone, Pace::Full, true, true);
-        assert!(![Step::Import, Step::Tabs, Step::CtrlTab, Step::Frame].iter().any(|s| phone.contains(s)));
+        assert!(
+            ![Step::Import, Step::Tabs, Step::CtrlTab, Step::Frame, Step::Habits].iter().any(|s| phone.contains(s)),
+            "a phone skips what it has no use for"
+        );
         assert_eq!((phone[0], phone[1], *phone.last().unwrap()), (Step::Welcome, Step::Source, Step::Ready));
         let quick = steps(Client::Desktop, Pace::Quick, true, true);
         assert_eq!(quick, [Step::Welcome, Step::Source, Step::Import, Step::Search, Step::Shield, Step::Privacy, Step::Apps, Step::Ready]);
-        assert_eq!((habits(Client::Tablet).count(), habits(Client::Phone).count()), (3, 1), "each client offers the habits it has");
+        assert_eq!((habits(Client::Tablet).count(), habits(Client::Phone).count()), (3, 0), "each client offers the habits it has");
     }
 
     fn flow(store: &Store) -> (Target<'_, Keys>, Flow) {

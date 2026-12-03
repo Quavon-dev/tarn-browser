@@ -257,6 +257,11 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- On iPhone and Android phones, the toolbar's buttons step aside while you type an address, so the
+  field sits on the keyboard and more suggestions show. Setup on a phone no longer offers Tighter rows,
+  which only changes the sidebar and tab strip of larger screens.
+- On iOS and Android, the first-launch intro plays over the whole setup card instead of behind its
+  questions (and, on iPad and tablets, its preview).
 - The downloads button in the sidebar is the same round button as the profile button again, so its
   hover and open fill match its outline.
 - With Liquid Glass on, the toolbar's sidebar button and extension buttons have a hover and pressed
