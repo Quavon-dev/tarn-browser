@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 pub use engine::view_policy::zoom_factor as clamp;
 
 pub fn is_actual_size(factor: f64) -> bool {

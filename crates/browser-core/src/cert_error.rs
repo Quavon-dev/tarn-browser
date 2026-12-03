@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The certificate error page and the exceptions a user confirms on it (threat model S7, AGENTS.md
 //! hard rule 7, "Certificate exceptions"). The engines report the failure and honour the
 //! exceptions; what the page says, when it offers a way through and what is kept is decided here.

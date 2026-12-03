@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The YouTube page-world script: removes ad fields from YouTube's player data
 //! before the player reads them. The logic is compiled in; the signed bundle may only change which
 //! keys it removes, within the limits `parse` enforces.

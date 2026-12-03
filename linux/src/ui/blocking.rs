@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use browser_core::cert_error::{CertDetails, CertError, CertPage, Problem};
 use browser_core::shield_card::date;
 use browser_core::site::{warning_heading, warning_reason, warning_source};

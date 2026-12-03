@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Builds the signed apt and dnf repositories from release packages inside a Debian image:
 # build.sh <packages-dir> <site-dir>. The key is TARN_REPO_GPG_KEY (armored secret key) with
 # TARN_REPO_GPG_PASSPHRASE and must match tarn.asc next to this script.

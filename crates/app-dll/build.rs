@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 /// Chromium's sandboxed children load this DLL too, where some system libraries must not load at
 /// all (user32 and gdi32 under win32k lockdown). They load on first use instead, which a child
 /// never reaches: CEF's list for client DLLs (CEF_DELAYLOAD_FLAGS in cmake/cef_variables.cmake)

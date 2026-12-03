@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Extension installs every client shares: trust follows the install source, never the manifest;
 //! packages come from GitHub, the official catalog or a file and unpack into read-only directories.
 

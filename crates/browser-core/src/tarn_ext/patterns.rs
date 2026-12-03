@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use url::Url;
 
 /// A WebExtension match pattern limited to web pages: `<all_urls>` or `scheme://host/path` with

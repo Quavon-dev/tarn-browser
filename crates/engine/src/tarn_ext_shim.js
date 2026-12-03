@@ -1,4 +1,6 @@
 (function (config) {
+    // SPDX-FileCopyrightText: The Tarn contributors
+    // SPDX-License-Identifier: GPL-3.0-or-later
     'use strict';
     const post = globalThis.__tarnExtPost;
     try { delete globalThis.__tarnExtPost; } catch (e) {}

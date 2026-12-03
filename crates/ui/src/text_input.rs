@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // Adapted from GPUI's `examples/input.rs` (Zed Industries, Apache-2.0).
 
 use std::ops::Range;

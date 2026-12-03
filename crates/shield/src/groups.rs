@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The rule-list groups built from a filter-list bundle, shared by every shell.
 
 use crate::bundle::{FILTER_BUNDLE_PUBLIC_KEY, Kind, VerifiedBundle};

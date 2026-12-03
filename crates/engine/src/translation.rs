@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! On-device page translation with Apple's Translation framework (macOS 26 and later), through
 //! the Swift shim in `translation.swift`. Only language packs already installed in System Settings
 //! are used; the session cannot download one, so translating never leaves the Mac.

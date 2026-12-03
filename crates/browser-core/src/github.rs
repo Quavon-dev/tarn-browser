@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Where extension packages and themes come from: GitHub releases and the signed
 //! catalog. Every request goes through `follow`, to a fixed host list, after a click.
 

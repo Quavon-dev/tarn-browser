@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # usage: scenario.sh <name> <address> [x y]... ; loads the address, clicks each point, saves the event log and HTTP log lines
 d=$(dirname "$0")
 name=$1; address=$2; shift 2

@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Usage: scripts/appcast.sh <notarised Tarn-<tag>.zip> <tag> [--critical]
 # Writes appcast.xml next to the archive: one item for it, the archive's EdDSA signature and the
 # feed signature (generate_appcast signs the feed because Info.plist requires it), made with the

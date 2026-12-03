@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # The rendered cask and homebrew-cask.sh's refusals of bad arguments; no network.
 set -euo pipefail
 script="$(cd "$(dirname "$0")" && pwd)/homebrew-cask.sh"

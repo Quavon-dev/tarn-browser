@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Web extensions run in WebKit only; on Windows none load, and the shell's extension surfaces
 //! stay empty.
 

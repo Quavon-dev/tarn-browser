@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 <#
 .SYNOPSIS
 Signs a Windows release of Tarn on the maintainer's machine and checks its update feed (docs/release.md).

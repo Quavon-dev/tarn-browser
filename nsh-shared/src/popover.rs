@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use crate::motion::Smooth;
 use nsh_base::{ButtonElement, button};
 use nsh_core::prelude::*;

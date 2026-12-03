@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! `tarn <command>`: agent control (S31) from a shell. Each run is one connection to the agent
 //! socket that gives the session token kept in the data folder, so the session the user approved
 //! carries over from one command to the next.

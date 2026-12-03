@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! A plain Manifest V3 package that uses the `chrome.*` namespace the way Chrome extensions do
 //! runs in a real WebKit view, under Tarn's protections. It opens a window, so it runs only when
 //! asked: `cargo test -p engine --test chrome_extension_webkit -- --ignored`.

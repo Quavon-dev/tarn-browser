@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 <#
 .SYNOPSIS
 Installs Tarn @TAG@ for the current user, or with -Portable unpacks the build that runs without

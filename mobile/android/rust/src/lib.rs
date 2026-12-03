@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Android pieces of the Tarn mobile app: the JNI calls `tarn.webview` makes for navigation and
 //! Shield decisions, the bridge back to the Java host, and `Data`, the `WebsiteData` for Android.
 
