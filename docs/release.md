@@ -104,10 +104,11 @@ The macOS binaries, `tarn` and `tarn-chromium-helper`, build to the same bytes f
 wherever the checkout is, as long as its path, Cargo's home, the Rust sysroot and CEF contain no
 whitespace or commas (`scripts/bundle.sh` refuses such paths). For a release build,
 `scripts/bundle.sh` keeps every build path out of them: `--remap-path-prefix` for the checkout,
-Cargo's home, the Rust sysroot and CEF, and the linker's `-oso_prefix` for the object paths that
-otherwise feed the Mach-O UUID. `.github/workflows/reproducible.yml` builds them weekly from two
-checkouts at different paths, the second with its own Cargo home, and fails if they differ. The rest
-of the bundle and the zip are not compared.
+Cargo's home, the Rust sysroot and CEF, `-ffile-prefix-map` for the C code that crates build, and
+the linker's `-oso_prefix` for the object paths that otherwise feed the Mach-O UUID.
+`.github/workflows/reproducible.yml` builds them weekly from two checkouts at different paths, the
+second with its own Cargo home, and fails if they differ. The rest of the bundle and the zip are not
+compared.
 
 To rebuild a release yourself (one built since `scripts/bundle.sh` sets these flags), check out its
 tag on macOS with the Xcode and Rust versions `release.yml` names, set the environment of its
