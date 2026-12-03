@@ -257,6 +257,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- On iOS and Android with a hardware keyboard, the address field you type into stays clear of the
+  system's home indicator instead of sitting under it.
 - Opening a note or snippet in Settings puts the cursor in its first field, so on iOS and Android the
   editor scrolls into view above the keyboard; a snippet's name and a GitHub repository field no longer
   capitalise or autocorrect what you type. The Sync card lines up its title with its fields on Linux,

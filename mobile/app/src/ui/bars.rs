@@ -492,7 +492,7 @@ pub fn bottom_bar(ui: Ui) -> impl IntoElement {
                 .gap_1()
                 .border_t_1()
                 .border_color(Theme::hairline)
-                .style_with(move |s| if ui.editing.get() { s.pb_keyboard_plus(px(8.)) } else { s.pb_safe_area() })
+                .style_with(move |s| if ui.editing.get() { super::above_keyboard(s) } else { s.pb_safe_area() })
                 .child(view().flex_row().items_center().gap_1().child(view().flex_1().child(address_pill(ui))).child(cancel_button(ui)))
                 .child(themed(move || {
                     view()

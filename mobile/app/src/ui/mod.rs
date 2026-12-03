@@ -28,6 +28,7 @@ use std::time::{Duration, Instant};
 
 use browser_core::settings::Pressure;
 use browser_core::tabs::TabKey;
+use nsh_core::element::StyleRefinement;
 use nsh_core::prelude::*;
 use nsh_core::{LayoutAnimation, LayoutCurve, LayoutTransition};
 use serde_json::{Value, json};
@@ -366,6 +367,12 @@ impl Ui {
             && (!self.mac.get() || !self.switcher.with(|s| s.as_ref().is_some_and(|s| s.shown)))
             && self.read(|s| s.active_prompt().is_none() && s.external.is_none())
     }
+}
+
+/// A bar's bottom padding while text is typed into it: clear of an on-screen keyboard, or of the
+/// system's home indicator when a hardware keyboard leaves none.
+pub(super) fn above_keyboard(s: StyleRefinement) -> StyleRefinement {
+    if keyboard_height().0 > 0. { s.pb_keyboard_plus(px(8.)) } else { s.pb_safe_area_plus(px(8.)) }
 }
 
 /// A field's text after a `;name` expanded, with the caret after it.

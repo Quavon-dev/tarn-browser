@@ -10,7 +10,7 @@ use nsh_core::prelude::*;
 use tarn_nsh_shared::icons as glyphs;
 use tarn_nsh_shared::motion as m;
 
-use super::super::{Screen, Ui, bars, small};
+use super::super::{Screen, Ui, above_keyboard, bars, small};
 use super::{PressStyle, held, light, page_shown, remember, round, settle};
 use crate::theme::{ICON, Secure, TEXT_SMALL, TEXT_TITLE, TOUCH_TARGET, Theme, themed};
 
@@ -51,7 +51,7 @@ fn typing(ui: Ui) -> View {
     view()
         .px_2()
         .pt_2()
-        .pb_keyboard_plus(px(8.))
+        .style_with(above_keyboard)
         .bg(Theme::surface)
         .border_t_1()
         .border_color(Theme::hairline)
