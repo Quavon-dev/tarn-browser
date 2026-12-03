@@ -14,7 +14,7 @@ use super::tools::note;
 use super::{Panel, Ui, WINDOWS, act, confirmed, in_other_windows, read};
 use crate::browser::pages::{HISTORY_TEXT, SORT_DOWNLOADS};
 use crate::browser::{Browser, Notice};
-use crate::controls::{accent_pill, choices, group, group_row, icon_pill, label, pill, pill_grid, segmented, small, switch, title};
+use crate::controls::{accent_pill, choices, group, group_row, icon_pill, label, pill, pill_grid, segmented, small, switch};
 use crate::icons;
 use crate::shortcuts;
 use crate::theme::Theme;
@@ -27,7 +27,8 @@ use browser_core::prefs::{
 };
 use browser_core::settings::{self as prefs, LIVE_TABS, LIVE_TABS_KEY, SEARCH_SHORTCUTS, SLEEP_AFTER_DEFAULT, SLEEP_AFTER_KEY, SUGGESTIONS};
 
-const NAV_WIDTH: f32 = 180.;
+const SEARCH_WIDTH: f32 = 180.;
+const CONTENT_WIDTH: f32 = 720.;
 const CARD_SCALE: u32 = 3;
 
 #[derive(Clone, Copy)]
@@ -536,38 +537,90 @@ fn found(ui: Ui, query: &str) -> Vec<Hit> {
     panes::search(query).into_iter().filter(|h| (ai || h.pane != Pane::Ai) && h.fold.is_none_or(shown)).collect()
 }
 
-fn nav(ui: Ui, current: Pane) -> View {
-    let field = super::text_field(ui.library_query, "Search", NAV_WIDTH - 16.).on_submit(move |q: &str| {
+fn tab_button(name: String, glyph: &'static str, selected: bool, dimmed: bool, open: impl Fn() + 'static) -> nsh_base::ButtonElement {
+    let tint = if selected { Theme::accent_text() } else { Theme::muted() };
+    crate::controls::pressable(name.clone(), open)
+        .flex_col()
+        .items_center()
+        .gap_1()
+        .min_w(px(76.))
+        .max_w(px(140.))
+        .px(px(10.))
+        .pt(px(6.))
+        .pb(px(4.))
+        .rounded(px(Theme::radius_row()))
+        .bg(if selected { Theme::selected() } else { rgba(0) })
+        .smooth()
+        .hover(|s| s.bg(Theme::hover()))
+        .when(dimmed, |r| r.opacity(0.4))
+        .text_color(tint)
+        .child(crate::icons::icon(glyph, 20.))
+        .child(small(name).text_color(tint).truncate())
+}
+
+fn bar(ui: Ui, current: Pane) -> View {
+    let field = super::text_field(ui.library_query, "Search", SEARCH_WIDTH).on_submit(move |q: &str| {
         if let Some(hit) = found(ui, q).first() {
             open_hit(ui, *hit);
         }
     });
     let profile = read(ui, profile_name).flatten().unwrap_or_else(|| "You".to_owned());
-    let rows = dynamic(move || {
+    let tabs = dynamic(move || {
         let query = ui.library_query.get();
         let found = found(ui, &query);
-        let mut out = view().flex_col().gap(px(2.));
         let searching = !query.trim().is_empty();
-        for (ix, tab) in TABS.iter().enumerate() {
+        let buttons = TABS.iter().enumerate().map(|(ix, tab)| {
             let name = if ix == 0 { profile.clone() } else { tab.name.to_owned() };
             let dimmed = searching && !found.iter().any(|h| panes::tab_of(h.pane) == ix);
-            out = out.child(nav_row(name, panes::TAB_ICONS[ix], panes::tab_of(current) == ix, dimmed, move || open_pane(ui, panes::first(ix))));
+            tab_button(name, panes::TAB_ICONS[ix], panes::tab_of(current) == ix, dimmed, move || open_pane(ui, panes::first(ix)))
+        });
+        Some(view().flex_row().gap_1().children(buttons.collect::<Vec<_>>()))
+    });
+    view()
+        .flex_col()
+        .gap_1()
+        .pb_2()
+        .border_b_1()
+        .border_color(Theme::hairline())
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .justify_end()
+                .gap_2()
+                .child(field)
+                .child(crate::controls::icon_button(icons::CLOSE, "Close", move || super::show(ui, Panel::None))),
+        )
+        .child(view().flex_row().justify_center().child(tabs))
+}
+
+/// The search results, listed above the tab's settings while the field holds a query.
+fn results(ui: Ui, current: Pane) -> AnyElement {
+    dynamic(move || {
+        let query = ui.library_query.get();
+        if query.trim().is_empty() {
+            return None;
         }
-        if !searching {
-            return Some(out);
-        }
-        out = out.child(view().pt_2().pb_1().px_1().child(tarn_nsh_shared::controls::caps_label("Found")));
+        let found = found(ui, &query);
         if found.is_empty() {
-            return Some(out.child(note("No settings match.").px_1()));
+            return Some(view().pt_4().child(note("No settings match.")));
         }
-        for hit in found {
+        let rows = found.into_iter().map(|hit| {
             let name = hit.fold.map_or_else(|| panes::name(hit.pane), |f| panes::fold_info(f).title);
             let selected = hit.pane == current && hit.fold.is_none_or(|f| ui.settings_folds.with(|open| open.contains(&f)));
-            out = out.child(nav_row(name.to_owned(), panes::icon(hit.pane), selected, false, move || open_hit(ui, hit)));
-        }
-        Some(out)
-    });
-    view().flex_col().gap(px(2.)).w(px(NAV_WIDTH)).flex_none().p_2().rounded(px(Theme::radius_group())).bg(Theme::panel_nav()).child(field).child(rows)
+            nav_row(name.to_owned(), panes::icon(hit.pane), selected, false, move || open_hit(ui, hit))
+        });
+        Some(
+            view()
+                .flex_col()
+                .gap(px(2.))
+                .pt_4()
+                .pb_4()
+                .child(tarn_nsh_shared::controls::caps_label("Found"))
+                .child(group().p_1().children(rows.collect::<Vec<_>>())),
+        )
+    })
+    .into_element()
 }
 
 fn disclosure(name: &'static str, glyph: &'static str, summary: String, open: bool, toggle: impl Fn() + 'static) -> View {
@@ -598,10 +651,9 @@ pub fn settings_panel(ui: Ui) -> AnyElement {
     let current = ui.settings_pane.get_untracked();
     let tab = &TABS[panes::tab_of(current)];
     let ai = tarn_nsh_shared::assistant::offered(super::assistant::Host(ui));
-    let mut body = view().flex_col();
+    let mut body = view().flex_col().child(results(ui, current));
     for (ix, &pane) in tab.main.iter().filter(|p| ai || **p != Pane::Ai).enumerate() {
-        let name = if ix == 0 && !tab.name.is_empty() { tab.name } else { panes::name(pane) };
-        let head = if ix == 0 { super::panels::heading(ui, title(name)).pb_2() } else { captioned(name, "").pt_5() };
+        let head = if ix == 0 { view() } else { captioned(panes::name(pane), "").pt_5() };
         body = body.children(pane_body(ui, pane, head));
     }
     if !tab.more.is_empty() && !matches!(tab.main[0], Pane::Search | Pane::General) {
@@ -614,17 +666,21 @@ pub fn settings_panel(ui: Ui) -> AnyElement {
         }
     }
     view()
-        .flex_row()
+        .flex_col()
         .flex_1()
-        .gap_4()
+        .gap_2()
         .p_4()
         .rounded(px(Theme::radius_card()))
         .bg(Theme::panel())
         .border_1()
         .border_color(Theme::surface_edge())
         .shadow(Theme::elevation(18., 48.))
-        .child(nav(ui, current))
-        .child(scroll().flex_1().child(body.child(view().h(px(12.)))))
+        .child(bar(ui, current))
+        .child(
+            scroll().flex_1().child(
+                view().flex_row().justify_center().px_4().child(view().flex_col().flex_1().max_w(px(CONTENT_WIDTH)).child(body.child(view().h(px(12.))))),
+            ),
+        )
         .into_element()
 }
 
@@ -679,7 +735,7 @@ fn pane_body(ui: Ui, pane: Pane, head: View) -> Option<View> {
                 view()
                     .flex_col()
                     .gap_4()
-                    .child(super::panels::heading(ui, view().flex_row().items_center().flex_1().child(title("Profile")).child(view().flex_1()).child(chip)))
+                    .child(view().flex_row().child(view().flex_1()).child(chip))
                     .child(hero(ui, card.clone(), level, private))
                     .child(panes::fold(ui.settings_folds, Fold::Week, icons::GAUGE, None, move || week(ui, &card)))
                     .child(overview(ui))
