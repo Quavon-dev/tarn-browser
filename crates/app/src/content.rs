@@ -23,7 +23,7 @@ use engine::{PromptKind, WebView};
 
 use browser_core::command::Section;
 
-mod backdrop;
+pub(crate) mod backdrop;
 
 pub use backdrop::StartBackdrop;
 
@@ -704,21 +704,23 @@ pub fn suggestion_rows(b: &Browser, more: impl Fn(usize, Stateful<gpui::Div>) ->
         .collect()
 }
 
-pub(crate) static MARK_IMAGE: LazyLock<Option<Arc<RenderImage>>> = LazyLock::new(|| {
-    let svg = ui::icon::Assets.load(MARK).ok()??;
-    pixmap_image(crate::shield_card::rasterize(std::str::from_utf8(&svg).ok()?, 192, false)?)
-});
+pub(crate) static MARK_IMAGE: LazyLock<Option<Arc<RenderImage>>> = LazyLock::new(|| mark_image(192));
 
-/// The mark as contours without its sky, set on Liquid Glass, which takes the sky's place: light
+pub(crate) fn mark_image(side: u32) -> Option<Arc<RenderImage>> {
+    let svg = ui::icon::Assets.load(MARK).ok()??;
+    pixmap_image(crate::shield_card::rasterize(std::str::from_utf8(&svg).ok()?, side, false)?)
+}
+
+/// The mark as contours without its tile, set on Liquid Glass, which takes the tile's place: light
 /// lines on dark glass, dark lines on light glass.
 static GLASS_MARK_IMAGES: LazyLock<[Option<Arc<RenderImage>>; 2]> = LazyLock::new(|| [glass_mark(255.), glass_mark(40.)]);
 
 fn glass_mark(ink: f32) -> Option<Arc<RenderImage>> {
     let svg = ui::icon::Assets.load(MARK).ok()??;
     let svg = std::str::from_utf8(&svg).ok()?;
-    let sky = r##"<path d="M0 0L1024 0L1024 1024L0 1024L0 0Z" fill="#ECE3DF"/>"##;
-    svg.contains(sky).then_some(())?;
-    let pixmap = crate::shield_card::rasterize(&svg.replace(sky, ""), 192, false)?;
+    let tile = r##"<rect id="tile" width="100" height="100" fill="url(#tileG)"/>"##;
+    svg.contains(tile).then_some(())?;
+    let pixmap = crate::shield_card::rasterize(&svg.replace(tile, ""), 192, false)?;
     pixmap_image(contours(&pixmap, ink)?)
 }
 
@@ -1180,4 +1182,9 @@ impl gpui::Render for SearchFx {
 fn the_start_page_mark_is_drawn_ready() {
     let mark = MARK_IMAGE.as_ref().expect("the bundled mark rasterizes");
     assert_eq!(mark.size(0), gpui::size(gpui::DevicePixels(192), gpui::DevicePixels(192)));
+}
+
+#[test]
+fn the_glass_mark_is_drawn_from_the_brand_mark() {
+    assert!(glass_mark(255.).is_some() && glass_mark(40.).is_some(), "the mark's tile is found and left out");
 }

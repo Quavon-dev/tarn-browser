@@ -22,7 +22,7 @@ const ASCII: std::ops::Range<u8> = 0x20..0x7f;
 
 /// The printable ASCII glyphs of the mono font at one size, shaped once a frame, so glyph runs that
 /// change every frame are painted glyph by glyph instead of shaped again.
-struct Alphabet {
+pub(crate) struct Alphabet {
     size: f32,
     glyphs: [Option<(FontId, GlyphId)>; ASCII.end as usize - ASCII.start as usize],
     baseline: Pixels,
@@ -155,7 +155,7 @@ fn listen(
     });
 }
 
-fn paint(prim: &Prim, origin: Point<Pixels>, alphabet: &mut Option<Alphabet>, window: &mut Window, cx: &mut App) {
+pub(crate) fn paint(prim: &Prim, origin: Point<Pixels>, alphabet: &mut Option<Alphabet>, window: &mut Window, cx: &mut App) {
     let at = |(x, y): (f32, f32)| origin + point(px(x), px(y));
     let area = |r: Rect| Bounds::new(at((r.x, r.y)), size(px(r.w), px(r.h)));
     match prim {

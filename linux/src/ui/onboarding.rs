@@ -3,13 +3,13 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use browser_core::command::ENGINES;
 use browser_core::frame::Preset;
 use browser_core::layout::TabPlacement;
-use browser_core::onboarding::intro::{self, DUSK, LAKE, Layer, NIGHT};
-use browser_core::onboarding::{self as setup, ANGLES, APPS, Bar, Choices, Client, Flow, Follow, Pace, SAMPLE_TABS, Source, Step, Target, privacy};
+use browser_core::onboarding::glide;
+use browser_core::onboarding::{self as setup, ANGLES, APPS, Bar, Choices, Client, Flow, Follow, LAKE, Pace, SAMPLE_TABS, Source, Step, Target, privacy};
 use browser_core::shortcuts::CtrlTab;
 use browser_core::theme_library::Tint;
 use nsh_core::prelude::*;
@@ -24,7 +24,6 @@ use crate::icons;
 use crate::theme::{Paint, Theme};
 
 const LOOP: f32 = 2400.;
-const INTRO: f32 = intro::DURATION.as_millis() as f32;
 
 thread_local! {
     static FOCUSED_BAR: Cell<Option<Bar>> = const { Cell::new(None) };
@@ -35,7 +34,7 @@ pub struct Setup {
     flow: Flow,
     error: Option<String>,
     /// The first-launch intro plays over the card.
-    intro: bool,
+    intro: Option<Instant>,
     /// Installed app icon files: `Source::ALL`, then `APPS`.
     icons: Vec<Option<String>>,
 }
@@ -90,7 +89,7 @@ pub fn open(ui: Ui) -> bool {
         return false;
     };
     let icons = Source::ALL.iter().map(|s| installed_icon(s.desktop_icons())).chain((0..APPS.len()).map(|ix| installed_icon(setup::app_icons(ix).1))).collect();
-    ui.setup.set(Some(Setup { flow, error: None, intro: false, icons }));
+    ui.setup.set(Some(Setup { flow, error: None, intro: None, icons }));
     let start = ui.snap.with_untracked(|s| !s.tab || s.blank);
     if start && ui.panel.get_untracked() != Panel::Setup {
         show(ui, Panel::Setup);
@@ -105,13 +104,13 @@ pub fn reopen(ui: Ui) {
     }
 }
 
-/// The first launch opens setup behind a short intro: the lake rises and becomes the card.
+/// The first launch opens setup behind the glide over the lake to the mark.
 pub fn play_intro(ui: Ui) {
     if reduced() {
         return;
     }
-    ui.setup.update(|s| s.iter_mut().for_each(|s| s.intro = true));
-    drop(set_timeout(Duration::from_secs_f32(INTRO / 1000.), move || end_intro(ui)));
+    std::thread::spawn(glide::warm);
+    ui.setup.update(|s| s.iter_mut().for_each(|s| s.intro = Some(Instant::now())));
 }
 
 /// Runs `action` on the flow with this window's target, then does what it asks of the shell.
@@ -167,7 +166,7 @@ fn choose(ui: Ui, change: impl FnOnce(&mut Choices)) {
 
 /// Close and Esc end setup; in a private space, where nothing else of it is written, too.
 pub fn close(ui: Ui) {
-    if ui.setup.with_untracked(|s| s.as_ref().is_some_and(|s| s.intro)) {
+    if ui.setup.with_untracked(|s| s.as_ref().is_some_and(|s| s.intro.is_some())) {
         return end_intro(ui);
     }
     if target(ui, |_| ()).is_some() {
@@ -1022,11 +1021,6 @@ fn from_to(s: &Setup, source: Option<Source>) -> View {
     view().flex_row().items_center().gap_3().children(from).child(tarn)
 }
 
-/// `f` at evenly spaced moments of one run, as keyframes.
-fn sampled(f: impl Fn(f32) -> f32) -> Vec<f32> {
-    (0..=64).map(|i| f(i as f32 / 64.)).collect()
-}
-
 /// A logo on a raised glass tile, so logos of every shape sit alike.
 fn chip(logo: AnyElement, size: f32) -> View {
     view()
@@ -1082,111 +1076,13 @@ fn constellation(ui: Ui, s: &Setup) -> View {
         .child(centre)
 }
 
-fn once(element: View, channels: Vec<(MotionChannel, Vec<f32>)>) -> View {
-    let spec =
-        channels.into_iter().fold(MotionSpec::new(KeyframeTiming::new(INTRO).easing(Easing::Linear)), |spec, (channel, values)| spec.values(channel, values));
-    element.bind_motion(&motion().entering(spec))
-}
-
 fn end_intro(ui: Ui) {
-    ui.setup.update(|s| s.iter_mut().for_each(|s| s.intro = false));
+    ui.setup.update(|s| s.iter_mut().for_each(|s| s.intro = None));
 }
 
-/// The first-launch intro over the card, as `browser_core::onboarding::intro` choreographs it.
-/// A click, Return or Esc ends it early.
-fn intro(ui: Ui) -> View {
-    const W: f32 = 640.;
-    const H: f32 = 470.;
-    const HORIZON: f32 = 228.;
-    const C: f32 = W / 2.;
-    let white = |a: f32| alpha(rgb(0xffffff), a);
-    let posed = |layer: Layer, size: MotionChannel, element: View| {
-        once(
-            element,
-            vec![
-                (MotionChannel::Opacity, sampled(move |t| intro::pose(layer, t).opacity)),
-                (MotionChannel::TranslateY, sampled(move |t| intro::pose(layer, t).rise)),
-                (size, sampled(move |t| intro::pose(layer, t).scale)),
-            ],
-        )
-    };
-    let stars = (0..intro::STARS).map(|ix| {
-        let (x, y, size, bright) = intro::star(ix);
-        view().absolute().left(px(x * W)).top(px(y * (HORIZON - 20.))).w(px(size)).h(px(size)).rounded_full().bg(white(bright))
-    });
-    let stars = posed(Layer::Stars, MotionChannel::Scale, view().absolute().inset_0().children(stars));
-    let half = |from: f32, to: f32| view().flex_1().h_full().bg_linear(deg(90.)).gradient_from(alpha(rgb(LAKE), from)).gradient_to(alpha(rgb(LAKE), to));
-    let beam = |height: f32, a: f32| view().absolute().left(px(0.)).w(px(W * 1.1)).h(px(height)).flex_row().child(half(0., a)).child(half(a, 0.));
-    let horizon = posed(
-        Layer::Horizon,
-        MotionChannel::ScaleX,
-        view().absolute().left(px(-W * 0.05)).top(px(HORIZON - 13.)).w(px(W * 1.1)).h(px(26.)).justify_center().child(beam(26., 0.08)).child(beam(2., 1.)),
-    );
-    let disc = |size: f32| view().absolute().left(px(C - size / 2.)).top(px(-size / 2.)).w(px(size)).h(px(size)).rounded_full();
-    let glow = (1..=12usize).map(|ix| posed(Layer::Glow, MotionChannel::Scale, disc(44. * ix as f32).bg(alpha(rgb(LAKE), 0.035))));
-    let ripples = (0..intro::RIPPLES).map(|ix| posed(Layer::Ripple(ix), MotionChannel::Scale, disc(620.).border_1().border_color(rgb(LAKE))));
-    let water = view().absolute().left(px(0.)).top(px(HORIZON + 1.)).w(px(W)).h(px(330.)).overflow_hidden().children(glow).children(ripples);
-    let mark = posed(
-        Layer::Mark,
-        MotionChannel::Scale,
-        view().absolute().left(px(C - 60.)).top(px(HORIZON - 150.)).rounded(px(28.)).shadow(Theme::elevation(8., 24.)).child(icons::mark(120.)),
-    );
-    let letters = intro::NAME.chars().enumerate().map(|(ix, letter)| {
-        posed(
-            Layer::Letter(ix),
-            MotionChannel::Scale,
-            view().child(text(letter.to_string()).text_size(px(58.)).font_weight(FontWeight::SEMIBOLD).text_color(white(1.))),
-        )
-    });
-    let name = view().absolute().left(px(0.)).w(px(W)).top(px(HORIZON + 44.)).flex_row().justify_center().gap(px(3.)).children(letters);
-    let promises = intro::PROMISES.iter().enumerate().map(|(ix, promise)| {
-        let chip = view()
-            .flex_row()
-            .items_center()
-            .gap(px(6.))
-            .px(px(12.))
-            .py(px(4.))
-            .rounded_full()
-            .bg(white(0.06))
-            .border_1()
-            .border_color(white(0.1))
-            .child(icons::icon(icons::CHECK, 12.).text_color(rgb(LAKE)))
-            .child(text(promise.to_string()).text_size(px(12.)).text_color(white(0.75)));
-        posed(Layer::Promise(ix), MotionChannel::Scale, chip)
-    });
-    let words = view()
-        .absolute()
-        .left(px(0.))
-        .w(px(W))
-        .top(px(HORIZON + 126.))
-        .items_center()
-        .gap_4()
-        .child(posed(Layer::Tagline, MotionChannel::Scale, view().child(text(intro::TAGLINE).text_size(px(17.)).text_color(white(0.82)))))
-        .child(view().flex_row().gap_2().children(promises));
-    let scene = view().relative().w(px(W)).h(px(H)).child(stars).child(water).child(horizon).child(mark).child(name).child(words);
-    let hint = posed(
-        Layer::Hint,
-        MotionChannel::Scale,
-        view()
-            .absolute()
-            .left(px(0.))
-            .right(px(0.))
-            .bottom(px(24.))
-            .items_center()
-            .child(text("Click or press Enter to skip").text_size(px(12.)).text_color(white(0.6))),
-    );
-    let veil = view()
-        .absolute()
-        .inset_0()
-        .bg_linear(deg(180.))
-        .gradient_from(rgb(NIGHT))
-        .gradient_to(rgb(DUSK))
-        .items_center()
-        .justify_center()
-        .on_press(move || end_intro(ui))
-        .child(scene)
-        .child(hint);
-    once(veil, vec![(MotionChannel::Opacity, sampled(|t| intro::pose(Layer::Veil, t).opacity))])
+/// The first-launch glide over the card. A click, Return or Esc ends it early.
+fn intro(ui: Ui, start: Instant) -> View {
+    tarn_nsh_shared::glide::glide(start, "Click or press Enter to skip", move || end_intro(ui)).on_press(move || end_intro(ui))
 }
 
 /// Rings that keep spreading out from the shield, as if it pushed trackers away.
@@ -1384,7 +1280,11 @@ fn up_next(step: Step) -> View {
 pub fn panel(ui: Ui) -> AnyElement {
     let Some(s) = ui.setup.get() else { return view().into_element() };
     let not_editing = KeyOptions { when: nsh_core::keymap::When::NotEditing, ..KeyOptions::default() };
-    on_key_with("enter", not_editing, move |_| if ui.setup.with_untracked(|s| s.as_ref().is_some_and(|s| s.intro)) { end_intro(ui) } else { next(ui) });
+    on_key_with(
+        "enter",
+        not_editing,
+        move |_| if ui.setup.with_untracked(|s| s.as_ref().is_some_and(|s| s.intro.is_some())) { end_intro(ui) } else { next(ui) },
+    );
     on_key_with("left", KeyOptions { pass_through: true, ..not_editing }, move |_| nudge(ui, -1.));
     on_key_with("right", KeyOptions { pass_through: true, ..not_editing }, move |_| nudge(ui, 1.));
     let step = s.flow.step();
@@ -1441,5 +1341,12 @@ pub fn panel(ui: Ui) -> AnyElement {
         .border_color(Theme::surface_edge())
         .overflow_hidden()
         .child(preview(ui, &s));
-    tarn_nsh_shared::controls::card().relative().flex_row().flex_1().child(questions).child(stage).children(s.intro.then(|| intro(ui))).into_element()
+    tarn_nsh_shared::controls::card()
+        .relative()
+        .flex_row()
+        .flex_1()
+        .child(questions)
+        .child(stage)
+        .children(s.intro.map(|start| intro(ui, start)))
+        .into_element()
 }

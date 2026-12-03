@@ -3,13 +3,14 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::Instant;
 
 use browser_core::command::ENGINES;
 use browser_core::frame::Preset;
 use browser_core::layout::TabPlacement;
-use browser_core::onboarding::intro::{self, DUSK, LAKE, Layer, NIGHT};
+use browser_core::onboarding::glide;
 use browser_core::onboarding::privacy::{self, Choice, Group};
-use browser_core::onboarding::{self as setup, ANGLES, APPS, Bar, Client, Flow, Follow, Pace, SAMPLE_TABS, Source, Step, Target};
+use browser_core::onboarding::{self as setup, ANGLES, APPS, Bar, Client, Flow, Follow, LAKE, Pace, SAMPLE_TABS, Source, Step, Target};
 use browser_core::theme_library::Tint;
 use nsh_core::prelude::*;
 use shield::ShieldLevel;
@@ -22,14 +23,13 @@ use crate::shell::Shell;
 use crate::theme::{Paint, TEXT_HEADING, TOUCH_TARGET, Theme};
 
 const KNOB: f32 = 22.;
-const INTRO: std::time::Duration = intro::DURATION;
 
 #[derive(Clone)]
 pub struct State {
     flow: Flow,
     error: Option<String>,
     /// The first-launch intro plays over the card.
-    intro: bool,
+    intro: Option<Instant>,
 }
 
 impl PartialEq for State {
@@ -80,7 +80,7 @@ pub fn open(ui: Ui) {
     }) else {
         return;
     };
-    ui.setup.set(Some(State { flow, error: None, intro: false }));
+    ui.setup.set(Some(State { flow, error: None, intro: None }));
     ui.show(Screen::Setup);
 }
 
@@ -107,17 +107,17 @@ pub fn watch(ui: Ui) {
         untracked(|| open(ui));
         let first = untracked(|| ui.read_data(|s| setup::take_intro(&s.core.disk)));
         if first && !tarn_nsh_shared::motion::reduced() {
-            set_intro(ui, true);
-            drop(set_timeout(INTRO, move || set_intro(ui, false)));
+            std::thread::spawn(glide::warm);
+            set_intro(ui, Some(Instant::now()));
         }
     }
 }
 
 /// The system's back during the intro ends only the intro.
 pub fn end_intro(ui: Ui) -> bool {
-    let playing = ui.screen.get_untracked() == Screen::Setup && ui.setup.with_untracked(|s| s.as_ref().is_some_and(|s| s.intro));
+    let playing = ui.screen.get_untracked() == Screen::Setup && ui.setup.with_untracked(|s| s.as_ref().is_some_and(|s| s.intro.is_some()));
     if playing {
-        set_intro(ui, false);
+        set_intro(ui, None);
     }
     playing
 }
@@ -140,8 +140,8 @@ pub fn close(ui: Ui) {
     }
 }
 
-fn set_intro(ui: Ui, on: bool) {
-    ui.setup.update(|s| s.iter_mut().for_each(|s| s.intro = on));
+fn set_intro(ui: Ui, start: Option<Instant>) {
+    ui.setup.update(|s| s.iter_mut().for_each(|s| s.intro = start));
 }
 
 /// Runs a setup action against the shell's store, then follows what it wrote.
@@ -861,117 +861,12 @@ fn mini_window(ui: Ui, c: &setup::Choices, width: f32, active: usize) -> View {
         .child(body)
 }
 
-type Track = Box<dyn Fn(f32) -> f32>;
-
-/// A motion sampled from each track over `0..=1` in tenths of a second, once or looping.
-fn keyed(duration: std::time::Duration, repeat: bool, channels: Vec<(MotionChannel, Track)>) -> Motion {
-    let steps = (duration.as_millis() / 100).max(1) as usize;
-    let timing = KeyframeTiming::new(tarn_nsh_shared::motion::ms(duration)).easing(Easing::Linear);
-    let mut spec = MotionSpec::new(if repeat { timing.infinite() } else { timing });
-    for (channel, f) in channels {
-        spec = spec.values(channel, (0..=steps).map(|i| f(i as f32 / steps as f32)));
-    }
-    if tarn_nsh_shared::motion::reduced() { motion() } else { motion().entering(spec) }
-}
-
-/// The first-launch intro over the card, as `browser_core::onboarding::intro` choreographs it,
-/// sized for a phone. A tap ends it.
-fn intro_veil(ui: Ui) -> AnyElement {
-    const W: f32 = 340.;
-    const H: f32 = 440.;
-    const HORIZON: f32 = 196.;
-    const C: f32 = W / 2.;
-    let white = |a: f32| move || alpha(hex(0xffffff), a);
-    let lake = |a: f32| move || alpha(hex(LAKE), a);
-    let posed = |layer: Layer, size: MotionChannel, element: View| {
-        element.bind_motion(&keyed(
-            INTRO,
-            false,
-            vec![
-                (MotionChannel::Opacity, Box::new(move |t| intro::pose(layer, t).opacity) as Track),
-                (MotionChannel::TranslateY, Box::new(move |t| intro::pose(layer, t).rise)),
-                (size, Box::new(move |t| intro::pose(layer, t).scale)),
-            ],
-        ))
-    };
-    let stars = (0..intro::STARS).map(|ix| {
-        let (x, y, size, bright) = intro::star(ix);
-        view().absolute().left(px(x * W)).top(px(y * (HORIZON - 20.))).w(px(size)).h(px(size)).rounded_full().bg(white(bright))
-    });
-    let stars = posed(Layer::Stars, MotionChannel::Scale, view().absolute().inset_0().children(stars));
-    let half = |from: f32, to: f32| view().flex_1().h_full().bg_linear(deg(90.)).gradient_from(lake(from)).gradient_to(lake(to));
-    let beam = |height: f32, a: f32| view().absolute().left(px(0.)).w(px(W * 1.1)).h(px(height)).flex_row().child(half(0., a)).child(half(a, 0.));
-    let horizon = posed(
-        Layer::Horizon,
-        MotionChannel::ScaleX,
-        view().absolute().left(px(-W * 0.05)).top(px(HORIZON - 13.)).w(px(W * 1.1)).h(px(26.)).justify_center().child(beam(26., 0.08)).child(beam(2., 1.)),
-    );
-    let disc = |size: f32| view().absolute().left(px(C - size / 2.)).top(px(-size / 2.)).w(px(size)).h(px(size)).rounded_full();
-    let glow = (1..=12usize).map(|ix| posed(Layer::Glow, MotionChannel::Scale, disc(28. * ix as f32).bg(lake(0.035))));
-    let ripples = (0..intro::RIPPLES).map(|ix| posed(Layer::Ripple(ix), MotionChannel::Scale, disc(400.).border_1().border_color(lake(1.))));
-    let water = view().absolute().left(px(0.)).top(px(HORIZON + 1.)).w(px(W)).h(px(H - HORIZON)).overflow_hidden().children(glow).children(ripples);
-    let mark = posed(
-        Layer::Mark,
-        MotionChannel::Scale,
-        view().absolute().left(px(C - 48.)).top(px(HORIZON - 124.)).shadow(Theme::elevation(8., 24.)).child(mark(96.)),
-    );
-    let letters = intro::NAME.chars().enumerate().map(|(ix, letter)| {
-        posed(
-            Layer::Letter(ix),
-            MotionChannel::Scale,
-            view().child(text(letter.to_string()).text_size(px(46.)).font_weight(FontWeight::SEMIBOLD).text_color(white(1.))),
-        )
-    });
-    let name = view().absolute().left(px(0.)).w(px(W)).top(px(HORIZON + 34.)).flex_row().justify_center().gap(px(2.)).children(letters);
-    let promises = intro::PROMISES.iter().enumerate().map(|(ix, promise)| {
-        let chip = view()
-            .flex_row()
-            .items_center()
-            .gap(px(4.))
-            .px(px(9.))
-            .py(px(4.))
-            .rounded_full()
-            .bg(white(0.06))
-            .border_1()
-            .border_color(white(0.1))
-            .child(image(icons::CHECK).w(px(11.)).h(px(11.)).tint_color(lake(1.)))
-            .child(text(promise.to_string()).text_size(px(11.)).text_color(white(0.75)));
-        posed(Layer::Promise(ix), MotionChannel::Scale, chip)
-    });
-    let words = view()
-        .absolute()
-        .left(px(0.))
-        .w(px(W))
-        .top(px(HORIZON + 104.))
-        .items_center()
-        .gap_3()
-        .child(posed(Layer::Tagline, MotionChannel::Scale, view().child(text(intro::TAGLINE).text_size(px(16.)).text_color(white(0.82)))))
-        .child(view().flex_row().gap(px(6.)).children(promises));
-    let scene =
-        view().relative().w(px(W)).h(px(H)).pointer_events(PointerEvents::None).child(stars).child(water).child(horizon).child(mark).child(name).child(words);
-    let hint = posed(
-        Layer::Hint,
-        MotionChannel::Scale,
-        view()
-            .absolute()
-            .left(px(0.))
-            .right(px(0.))
-            .bottom(px(24.))
-            .items_center()
-            .pointer_events(PointerEvents::None)
-            .child(text("Tap to skip").text_size(px(12.)).text_color(white(0.6))),
-    );
-    pressable("Skip Intro", move || set_intro(ui, false))
+/// The first-launch glide over the card. A tap ends it.
+fn intro_veil(ui: Ui, start: Instant) -> AnyElement {
+    pressable("Skip Intro", move || set_intro(ui, None))
         .absolute()
         .inset_0()
-        .items_center()
-        .justify_center()
-        .bg_linear(deg(180.))
-        .gradient_from(move || hex(NIGHT))
-        .gradient_to(move || hex(DUSK))
-        .child(scene)
-        .child(hint)
-        .bind_motion(&keyed(INTRO, false, vec![(MotionChannel::Opacity, Box::new(|t| intro::pose(Layer::Veil, t).opacity))]))
+        .child(tarn_nsh_shared::glide::glide(start, "Tap to skip", move || set_intro(ui, None)))
         .into_element()
 }
 
@@ -1298,7 +1193,10 @@ pub fn page(ui: Ui) -> impl IntoElement {
         } else {
             card.child(column)
         };
-        Some(if intro { card.relative().child(intro_veil(ui)) } else { card })
+        Some(match intro {
+            Some(start) => card.relative().child(intro_veil(ui, start)),
+            None => card,
+        })
     })
 }
 

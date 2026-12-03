@@ -7,7 +7,7 @@ pub(crate) const RAMP: &[u8] = b" .,:;i+*?%S";
 /// Seconds per frame while the start page animates.
 pub const FRAME: f32 = 0.12;
 
-fn hash(x: i32, y: i32) -> f32 {
+pub(crate) fn hash(x: i32, y: i32) -> f32 {
     let h = (x.wrapping_mul(374_761_393)).wrapping_add(y.wrapping_mul(668_265_263)) as u32;
     let h = (h ^ (h >> 13)).wrapping_mul(1_274_126_177);
     (h ^ (h >> 16)) as f32 / u32::MAX as f32
@@ -22,7 +22,7 @@ fn noise(x: f32, y: f32) -> f32 {
     a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v
 }
 
-fn fbm(x: f32, y: f32) -> f32 {
+pub(crate) fn fbm(x: f32, y: f32) -> f32 {
     let (mut sum, mut amp, mut freq, mut norm) = (0., 0.5, 1., 0.);
     for _ in 0..5 {
         sum += amp * noise(x * freq, y * freq);
