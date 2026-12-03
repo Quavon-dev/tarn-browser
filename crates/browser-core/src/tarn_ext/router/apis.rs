@@ -25,7 +25,6 @@ const MAX_COOKIE_BYTES: usize = 4096;
 const MAX_FILENAME: usize = 255;
 const NOTIFY_KEYS: &[&str] = &["type", "iconUrl", "title", "message", "contextMessage", "priority", "eventTime", "silent", "requireInteraction", "isClickable"];
 const NO_PRIVATE: &str = "is not available in a private profile.";
-pub const NOT_ON_CLIENT: &str = "is not available in Tarn on this device yet.";
 
 /// The `SWITCHED_APIS` permission a call belongs to.
 pub(super) fn api_of(call: &str) -> Option<&'static str> {

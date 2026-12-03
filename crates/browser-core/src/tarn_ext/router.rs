@@ -15,7 +15,7 @@ use super::{Access, Package};
 
 mod apis;
 mod extras;
-pub use apis::{CookieOp, DOWNLOAD_START, MAX_NOTIFY, NOT_ON_CLIENT, auth_redirect, auth_stops};
+pub use apis::{CookieOp, DOWNLOAD_START, MAX_NOTIFY, auth_redirect, auth_stops};
 pub use engine::tarn_ext::{MenuContext, MenuEntry, MenuGroup, MenuKind};
 pub use extras::{MAX_MENU_ITEMS, MAX_REGISTERED_BYTES, PageMenu, Registered};
 

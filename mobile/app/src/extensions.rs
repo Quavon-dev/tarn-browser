@@ -6,7 +6,7 @@ use browser_core::tabs::TabKey;
 use browser_core::tarn_ext::LoadError;
 use browser_core::tarn_ext::grants::Answer;
 use browser_core::tarn_ext::load_hold;
-use browser_core::tarn_ext::router::{From, NOT_ON_CLIENT, Sender, TabInfo, Target};
+use browser_core::tarn_ext::router::{From, Sender, TabInfo, Target};
 use browser_core::tarn_ext::runtime::{self, Action, Call, CookieOp, Policy};
 use browser_core::theme_fetch::shown;
 use engine::tarn_ext::{FrameId, FrameNav, PageKind, World};
@@ -384,7 +384,7 @@ impl<D: Platform> Shell<D> {
                         effects.push(Effect::Command(key, COOKIES, json!({ "request": request, "op": op, "cookie": cookie })));
                     }
                     None => {
-                        let why = if ext::COOKIES { "cookies: no tab of this profile is open." } else { NOT_ON_CLIENT };
+                        let why = if ext::COOKIES { "cookies: no tab of this profile is open." } else { "is not available in Tarn on Android." };
                         let outs = self.ext.rt.request_failed(profile, request, &format!("cookies {why}"));
                         effects.extend(self.carry(outs, now));
                     }
