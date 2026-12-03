@@ -5,7 +5,7 @@ use super::*;
 use browser_core::settings_layout::Fold;
 use ui::controls::{empty_state, leading_icon, row_action};
 
-const OFF: &str = "Extension downloads are off in Privacy settings.";
+const OFF: &str = "Extension downloads are off in Protection › Connections Tarn makes.";
 
 impl SettingsWindow {
     pub(super) fn extensions(&self, s: Snapshot, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {

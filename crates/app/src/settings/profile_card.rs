@@ -113,7 +113,54 @@ impl SettingsWindow {
     }
 
     pub(super) fn profile_tab(&mut self, s: &Snapshot, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let Some(card) = s.card.clone() else { return note("No profile is open.").into_any_element() };
+        let level = s.profile.as_ref().map(|p| p.shield_level).unwrap_or_default();
+        let name = s.profile.as_ref().map(|p| bounded_title(&p.name)).unwrap_or_default();
+        let picker = segmented().children(ShieldLevel::ALL.into_iter().enumerate().map(|(ix, l)| {
+            let name = name.clone();
+            tab_stop(segment(("shield-level", ix), shield_badge(l), l == level)).on_click(cx.listener(move |this, _, window, cx| {
+                if l != level {
+                    this.set_level(l, &name, window, cx);
+                }
+            }))
+        }));
+        let default_browser = s.default_browser.map(|is_default| {
+            let state = if is_default {
+                value("Yes").into_any_element()
+            } else {
+                button("make-default", "Make Default", true).on_click(cx.listener(|this, _, _, cx| this.make_default(cx))).into_any_element()
+            };
+            row(false).child(text_block("Default browser", "Links from other apps open in Tarn.")).child(state)
+        });
+        let side = group().child(wide_row(true, text_block("Shield level", level_description(level)), picker)).children(default_browser);
+        let import = browser_core::import::available().then(|| {
+            div().pt_2().child(
+                group().child(
+                    row(true)
+                        .gap_3()
+                        .child(icon(Icon::Download, 16., Theme::muted()))
+                        .child(
+                            text_block(
+                                "Import browser data",
+                                if cfg!(windows) {
+                                    "History and bookmarks from Chrome, Edge, Brave, Arc or Firefox."
+                                } else {
+                                    "Sign-ins, history and bookmarks from Chrome, Edge, Brave, Arc, Dia or Firefox."
+                                },
+                            )
+                            .flex_1(),
+                        )
+                        .child(button("import-browser-data", "Import…", false).on_click(
+                            cx.listener(|this, _, _, cx| this.with_browser(cx, |b, w, cx| b.open_library(crate::library::Page::Import, None, w, cx))),
+                        )),
+                ),
+            )
+        });
+        let Some(card) = s.card.clone() else {
+            if s.profile.is_none() {
+                return note("No profile is open.").into_any_element();
+            }
+            return div().child(side).children(import).into_any_element();
+        };
         let target = s.profile.as_ref().map(|p| (s.private, p.id));
         let frame = self.card_frame(&card, s.reduce, window, cx);
         let [_, _, glow, flip, _] = self.motion.at;
@@ -161,25 +208,6 @@ impl SettingsWindow {
                 this.motion.flipped ^= true;
                 cx.notify();
             }));
-        let level = s.profile.as_ref().map(|p| p.shield_level).unwrap_or_default();
-        let name = s.profile.as_ref().map(|p| bounded_title(&p.name)).unwrap_or_default();
-        let picker = segmented().children(ShieldLevel::ALL.into_iter().enumerate().map(|(ix, l)| {
-            let name = name.clone();
-            tab_stop(segment(("shield-level", ix), shield_badge(l), l == level)).on_click(cx.listener(move |this, _, window, cx| {
-                if l != level {
-                    this.set_level(l, &name, window, cx);
-                }
-            }))
-        }));
-        let default_browser = s.default_browser.map(|is_default| {
-            let state = if is_default {
-                value("Yes").into_any_element()
-            } else {
-                button("make-default", "Make Default", true).on_click(cx.listener(|this, _, _, cx| this.make_default(cx))).into_any_element()
-            };
-            row(false).child(text_block("Default browser", "Links from other apps open in Tarn.")).child(state)
-        });
-        let side = group().child(wide_row(true, text_block("Shield level", level_description(level)), picker)).children(default_browser);
         let counted = {
             let kept = if s.private {
                 "Counts stay in memory and are gone once the private space closes.".to_owned()
@@ -199,29 +227,6 @@ impl SettingsWindow {
                 .child(div().pt_3().flex().gap_4().child(week_chart(&card).flex_1()).when(!card.sites.is_empty(), |d| d.child(protected_sites(&card).flex_1())))
                 .child(note(counted))
                 .into_any_element()
-        });
-        let import = browser_core::import::available().then(|| {
-            div().pt_2().child(
-                group().child(
-                    row(true)
-                        .gap_3()
-                        .child(icon(Icon::Download, 16., Theme::muted()))
-                        .child(
-                            text_block(
-                                "Import browser data",
-                                if cfg!(windows) {
-                                    "History and bookmarks from Chrome, Edge, Brave, Arc or Firefox."
-                                } else {
-                                    "Sign-ins, history and bookmarks from Chrome, Edge, Brave, Arc, Dia or Firefox."
-                                },
-                            )
-                            .flex_1(),
-                        )
-                        .child(button("import-browser-data", "Import…", false).on_click(
-                            cx.listener(|this, _, _, cx| this.with_browser(cx, |b, w, cx| b.open_library(crate::library::Page::Import, None, w, cx))),
-                        )),
-                ),
-            )
         });
         div()
             .child(self.hero(&card, face, target, side, cx))

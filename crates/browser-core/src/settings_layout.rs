@@ -180,7 +180,7 @@ pub const FOLDS: [FoldInfo; 19] = [
         pane: Pane::Appearance,
         title: "Themes",
         summary: "Pick, add or edit a theme.",
-        words: "themes gallery install github file clipboard paste colours edit official reset website styles",
+        words: "themes gallery install github file import clipboard paste colours edit official reset website styles effect backdrop",
     },
     FoldInfo {
         fold: Fold::Effects,
@@ -228,7 +228,7 @@ pub const FOLDS: [FoldInfo; 19] = [
         fold: Fold::Connections,
         pane: Pane::Privacy,
         title: "Connections Tarn makes",
-        summary: "Filter lists, downloads, site icons and update checks. Nothing else.",
+        summary: "Requests Tarn makes on its own.",
         words: "connections filter lists updates extension theme downloads site icons requests telemetry",
     },
     FoldInfo {
@@ -351,6 +351,7 @@ mod tests {
     fn search_opens_the_fold_that_holds_a_setting() {
         assert!(search("youtube").contains(&Hit { pane: Pane::Privacy, fold: Some(Fold::Blocking) }));
         assert!(search("backdrop").contains(&Hit { pane: Pane::Appearance, fold: Some(Fold::Effects) }));
+        assert!(search("backdrop file").contains(&Hit { pane: Pane::Appearance, fold: Some(Fold::Themes) }));
         assert!(search("camera").contains(&Hit { pane: Pane::Privacy, fold: Some(Fold::Sites) }));
         assert_eq!(search("tabs sleep").first(), Some(&Hit { pane: Pane::Tabs, fold: None }));
         assert!(search("zzzz").is_empty());

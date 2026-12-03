@@ -131,7 +131,7 @@ impl<H: Host> Pane<H> {
         }
         let Some((profile, seed)) = self.host.profile() else { return drop_temp() };
         if what.needs_network() && !self.host.with_store(fetch::downloads_on) {
-            return self.say(true, "Theme and extension downloads are off in Privacy settings.");
+            return self.say(true, "Theme and extension downloads are off.");
         }
         let host = self.host;
         let slot = match host.with_store(|s| install::slot(s, profile, &host.root(), update_of.as_deref(), || host.new_id())) {
@@ -221,7 +221,7 @@ impl<H: Host> Pane<H> {
             return;
         }
         if !self.host.with_store(fetch::downloads_on) {
-            return self.say(true, "Theme and extension downloads are off in Privacy settings.");
+            return self.say(true, "Theme and extension downloads are off.");
         }
         let last = self.host.with_store(|s| s.setting(install::CATALOG_SEEN_SETTING).ok().flatten().and_then(|v| v.parse().ok()));
         let dir = self.host.catalog_dir();

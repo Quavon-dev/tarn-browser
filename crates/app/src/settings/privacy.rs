@@ -281,7 +281,7 @@ impl SettingsWindow {
             .when(cfg!(feature = "translation"), |d| {
                 d.child(connection(false, "Translation", "None. Pages are translated on this Mac with the language packs installed in System Settings; Tarn never downloads them.".into()))
             })
-            .child(connection(false, "AI requests", "Anthropic (with your API key or through your Claude Code CLI), OpenAI through your Codex CLI, or Ollama on this computer, only when you press Send, Retry, a command or Group with Assistant in a profile whose assistant is on in Settings › AI; never from a private space, a burner tab or a Lockdown page.".into()));
+            .child(connection(false, "AI requests", "Anthropic (with your API key or through your Claude Code CLI), OpenAI through your Codex CLI, or Ollama on this computer, only when you press Send, Retry, a command or Group with Assistant in a profile whose assistant is on in Settings › Extensions & AI; never from a private space, a burner tab or a Lockdown page.".into()));
 
         let mut data = group();
         if !s.private {

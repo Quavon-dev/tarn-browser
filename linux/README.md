@@ -75,7 +75,7 @@ Same store schema and setting keys as macOS (`block_annoyances`, `history_text`,
 - tab groups: a card per group with its colour, collapse and close, New Tab Group in the New Tab row
   (`Ctrl+Alt+G`), Add to Group and Remove from Group in the tab panel, rename, colour, Ungroup and
   Close Group in the group's panel, a dropped tab joins the group it lands in; Clean Up in the New
-  Tab row (`browser_core::cleanup`); Settings › Tabs closes unused tabs into the `Archived Tabs`
+  Tab row (`browser_core::cleanup`); Settings › Browsing › Tabs closes unused tabs into the `Archived Tabs`
   bookmark folder (`Model::archive_unused`, every 10 minutes and on launch), listed in the
   Archived Tabs panel next to the Reading List and as a folder in the Bookmarks panel;
 - spaces: schedules by weekday and hour with the one-hour manual hold, snapshots (save, restore in a
@@ -85,7 +85,7 @@ Same store schema and setting keys as macOS (`block_annoyances`, `history_text`,
   Rename, Edit, New and Delete, and `Alt+1` … `Alt+9` for spaces 1–9 (macOS's ⌃1 … ⌃9, as on Windows);
 - profiles (`browser_core::profiles`): Create Profile (name, colour, first space, Shield level, search
   engine, shared data) and Edit Profile, the switcher with colour dots, New Profile… and Manage
-  Profiles… in the Space panel, and the Settings › Profiles list with Edit…, Delete… (asks once
+  Profiles… in the Space panel, and the Settings › your profile › Profiles list with Edit…, Delete… (asks once
   more) and the Developer badge. Deleting retires the profile's own store like macOS: its
   `NetworkSession` is released, the folder is listed in `retired_stores` and removed three seconds
   later or at the next launch;

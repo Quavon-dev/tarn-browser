@@ -83,7 +83,7 @@ pub struct Consent {
     pub unreviewed: bool,
     /// For an update: what changed since the confirmed version.
     pub changes: Vec<String>,
-    /// Whether Settings › Extensions can switch its APIs off (Tarn's runtime).
+    /// Whether Settings › Extensions & AI can switch its APIs off (Tarn's runtime).
     pub switches: bool,
 }
 
@@ -721,7 +721,7 @@ impl Browser {
             cx.notify();
         };
         if what.needs_network() && !self.extension_downloads() {
-            return fail(self, "Extension downloads are off in Privacy settings.".into(), cx);
+            return fail(self, "Extension downloads are off in Protection › Connections Tarn makes.".into(), cx);
         }
         let slot = match install::slot(&self.core.disk, profile_id, &root(), update_of.as_deref(), || uuid::Uuid::new_v4().simple().to_string()) {
             Ok(slot) => slot,

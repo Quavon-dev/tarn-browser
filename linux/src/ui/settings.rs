@@ -521,10 +521,44 @@ fn open_pane(ui: Ui, pane: Pane) {
 }
 
 fn open_hit(ui: Ui, hit: Hit) {
+    ui.settings_hit.set(Some(hit));
+    ui.settings_refocus.set(true);
+    if let Some(earlier) = ui.settings_search_fold.get_untracked().filter(|f| hit.fold != Some(*f)) {
+        ui.settings_folds.update(|open| open.retain(|f| *f != earlier));
+        ui.settings_search_fold.set(None);
+    }
     if let Some(fold) = hit.fold.filter(|f| !ui.settings_folds.with_untracked(|open| open.contains(f))) {
         ui.settings_folds.update(|open| open.push(fold));
+        ui.settings_search_fold.set(Some(fold));
     }
     open_pane(ui, hit.pane);
+}
+
+/// The position of the result shown now, or of the pane on screen.
+fn hit_at(ui: Ui, found: &[Hit]) -> Option<usize> {
+    let pane = ui.settings_pane.get_untracked();
+    ui.settings_hit.get_untracked().and_then(|h| found.iter().position(|f| *f == h)).or_else(|| found.iter().position(|h| h.pane == pane && h.fold.is_none()))
+}
+
+fn step_hit(ui: Ui, down: bool) {
+    let query = ui.library_query.get_untracked();
+    if query.trim().is_empty() {
+        return;
+    }
+    let found = found(ui, &query);
+    let at = hit_at(ui, &found);
+    let next = if down { at.map_or(Some(0), |ix| Some(ix + 1)) } else { at.and_then(|ix| ix.checked_sub(1)) };
+    if let Some(hit) = next.and_then(|ix| found.get(ix)) {
+        open_hit(ui, *hit);
+    }
+}
+
+fn search_changed(ui: Ui, query: String) {
+    if query.trim().is_empty() {
+        ui.settings_hit.set(None);
+        ui.settings_search_fold.set(None);
+    }
+    ui.library_query.set(query);
 }
 
 /// Groups other clients fold that Linux has no settings for.
@@ -559,11 +593,31 @@ fn tab_button(name: String, glyph: &'static str, selected: bool, dimmed: bool, o
 }
 
 fn bar(ui: Ui, current: Pane) -> View {
-    let field = super::text_field(ui.library_query, "Search", SEARCH_WIDTH).on_submit(move |q: &str| {
-        if let Some(hit) = found(ui, q).first() {
-            open_hit(ui, *hit);
-        }
-    });
+    let focused = signal(false);
+    let field_ref = element_ref();
+    if ui.settings_refocus.get_untracked() {
+        ui.settings_refocus.set(false);
+        focused.set(true);
+        super::peek::later(ui, std::time::Duration::ZERO, move || field_ref.focus());
+    }
+    let field = super::bound_field(move || ui.library_query.get(), move |q| search_changed(ui, q), "Search", SEARCH_WIDTH)
+        .element_ref(&field_ref)
+        .on_focus(move |_: &()| focused.set(true))
+        .on_blur(move |_: &()| focused.set(false))
+        .on_submit(move |q: &str| {
+            let found = found(ui, q);
+            if let Some(hit) = found.get(hit_at(ui, &found).unwrap_or(0)) {
+                open_hit(ui, *hit);
+            }
+        });
+    for key in ["up", "down"] {
+        let options = KeyOptions { when: nsh_core::keymap::When::Always, repeat: true, pass_through: true };
+        on_key_with(key, options, move |_| {
+            if focused.get_untracked() {
+                step_hit(ui, key == "down");
+            }
+        });
+    }
     let profile = read(ui, profile_name).flatten().unwrap_or_else(|| "You".to_owned());
     let tabs = dynamic(move || {
         let query = ui.library_query.get();
@@ -572,7 +626,11 @@ fn bar(ui: Ui, current: Pane) -> View {
         let buttons = TABS.iter().enumerate().map(|(ix, tab)| {
             let name = if ix == 0 { profile.clone() } else { tab.name.to_owned() };
             let dimmed = searching && !found.iter().any(|h| panes::tab_of(h.pane) == ix);
-            tab_button(name, panes::TAB_ICONS[ix], panes::tab_of(current) == ix, dimmed, move || open_pane(ui, panes::first(ix)))
+            tab_button(name, panes::TAB_ICONS[ix], panes::tab_of(current) == ix, dimmed, move || {
+                ui.settings_hit.set(None);
+                ui.settings_search_fold.set(None);
+                open_pane(ui, panes::first(ix));
+            })
         });
         Some(view().flex_row().gap_1().children(buttons.collect::<Vec<_>>()))
     });
@@ -607,7 +665,10 @@ fn results(ui: Ui, current: Pane) -> AnyElement {
         }
         let rows = found.into_iter().map(|hit| {
             let name = hit.fold.map_or_else(|| panes::name(hit.pane), |f| panes::fold_info(f).title);
-            let selected = hit.pane == current && hit.fold.is_none_or(|f| ui.settings_folds.with(|open| open.contains(&f)));
+            let selected = ui
+                .settings_hit
+                .get()
+                .map_or_else(|| hit.pane == current && hit.fold.is_none_or(|f| ui.settings_folds.with(|open| open.contains(&f))), |chosen| chosen == hit);
             nav_row(name.to_owned(), panes::icon(hit.pane), selected, false, move || open_hit(ui, hit))
         });
         Some(
@@ -644,7 +705,10 @@ fn more_row(ui: Ui, pane: Pane, current: Pane) -> View {
     let info = panes::info(pane);
     let open = pane == current;
     let main = panes::first(panes::tab_of(pane));
-    disclosure(info.name, panes::icon(pane), info.summary.to_owned(), open, move || open_pane(ui, if open { main } else { pane }))
+    disclosure(info.name, panes::icon(pane), info.summary.to_owned(), open, move || {
+        ui.settings_hit.set(None);
+        open_pane(ui, if open { main } else { pane })
+    })
 }
 
 pub fn settings_panel(ui: Ui) -> AnyElement {

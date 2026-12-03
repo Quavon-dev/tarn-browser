@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The assistant on Linux, iOS and Android: Settings › AI, the chat panel that draws
+//! The assistant on Linux, iOS and Android: Settings › Extensions & AI, the chat panel that draws
 //! `browser_core::assistant::view` and Clean Up's grouping. The core decides what a request
 //! carries; this module only runs a provider off the main thread and draws the answers.
 
@@ -37,7 +37,7 @@ pub use browser_core::assistant::{NOT_CONNECTED, NOT_HERE, SENT};
 pub const CLAUDE: &str =
     "Claude API sends each request over HTTPS to Anthropic (api.anthropic.com) with your API key; Anthropic's terms apply to what it receives.";
 pub const OLLAMA: &str = "Ollama answers on this computer: requests go to 127.0.0.1 and never leave the device. Models that run in Ollama's cloud are refused.";
-pub const OFF: &str = "Turn on the assistant for this profile in Settings › AI.";
+pub const OFF: &str = "Turn on the assistant for this profile in Settings › Extensions & AI.";
 const FRAME: Duration = Duration::from_millis(33);
 
 /// What a client brings: its secret store, its transport and whether Ollama on loopback works.
@@ -589,7 +589,7 @@ impl CommandDraft {
     }
 }
 
-/// Settings › AI › Commands: the built-in commands, and the profile's own to add, edit and delete.
+/// Settings › Extensions & AI › Commands: the built-in commands, and the profile's own to add, edit and delete.
 fn commands_section<H: Host>(host: H, profile: Id) -> AnyElement {
     let rev = signal(0u64);
     let draft: Signal<Option<CommandDraft>> = signal(None);
@@ -681,7 +681,7 @@ fn commands_section<H: Host>(host: H, profile: Id) -> AnyElement {
     .into_element()
 }
 
-/// Settings › AI › Chats: how many chats the profile keeps, and Delete All Chats.
+/// Settings › Extensions & AI › Chats: how many chats the profile keeps, and Delete All Chats.
 fn chats_section<H: Host>(host: H, profile: Id, rev: Signal<u64>) -> AnyElement {
     let failed: Signal<Option<String>> = signal(None);
     dynamic(move || {
@@ -731,7 +731,7 @@ fn size(bytes: usize) -> String {
     if bytes < 1024 { format!("{bytes} bytes") } else { format!("{} KB", bytes.div_ceil(1024)) }
 }
 
-/// Settings › AI for the current profile: the switch, the provider, Connect and Disconnect, and
+/// Settings › Extensions & AI for the current profile: the switch, the provider, Connect and Disconnect, and
 /// what is sent where, then the Commands and Chats folds under More.
 pub fn settings_pane<H: Host>(host: H, chat: Chat, folds: Signal<Vec<Fold>>) -> AnyElement {
     let rev = signal(0u64);
@@ -1126,7 +1126,7 @@ fn chat_list<H: Host>(host: H, chat: Chat, open: Signal<bool>) -> AnyElement {
     .into_element()
 }
 
-/// The provider and, for Claude, the model, as Settings › AI offers them.
+/// The provider and, for Claude, the model, as Settings › Extensions & AI offers them.
 fn model_picker<H: Host>(host: H, rev: Signal<u64>) -> View {
     rev.get();
     let bump = move || rev.update(|r| *r += 1);

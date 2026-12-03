@@ -227,7 +227,7 @@ impl SettingsWindow {
         let core = crate::shared::core(cx);
         let on = fetch::downloads_on(&core.disk);
         if !on {
-            self.appearance.message = Some((true, "Theme and extension downloads are off in Privacy settings.".to_owned()));
+            self.appearance.message = Some((true, "Theme and extension downloads are off in Protection › Connections Tarn makes.".to_owned()));
             cx.notify();
         }
         on
@@ -1088,6 +1088,11 @@ impl SettingsWindow {
         div().child(self.search_effect_section(cx)).child(self.backdrop_section(cx)).into_any_element()
     }
 
+    pub(super) fn appearance_message(&self) -> Option<gpui::Div> {
+        let (error, message) = self.appearance.message.clone().filter(|(_, m)| !m.is_empty())?;
+        Some(div().pt_2().text_color(if error { Secure::warning() } else { Theme::muted() }).child(SharedString::from(message)))
+    }
+
     pub(super) fn theme_sections(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let core = crate::shared::core(cx);
         let selection = Selection::load(&core.disk);
@@ -1150,9 +1155,7 @@ impl SettingsWindow {
         if let Some(notice) = notice {
             page = page.child(div().pt_2().text_color(Secure::warning()).child(notice));
         }
-        if let Some((error, message)) = self.appearance.message.clone().filter(|(_, m)| !m.is_empty()) {
-            page = page.child(div().pt_2().text_color(if error { Secure::warning() } else { Theme::muted() }).child(SharedString::from(message)));
-        }
+        page = page.children(self.appearance_message());
         if let Some(card) = focused {
             page = page.child(div().pt_3().child(self.theme_details(card, cx)));
         }

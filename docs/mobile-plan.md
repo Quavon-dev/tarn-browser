@@ -354,7 +354,7 @@ decisions come from `browser_core::tarn_ext`.
   (`Fetch.post` is HTTPS only), so Android has no local model and `ai::local::route` answers
   Unavailable for a local choice there.
 - **Gap: Ollama on iOS.** Ollama does not run on iOS, so nothing answers on `127.0.0.1` there;
-  Settings › AI offers the Claude API only and names this reason (`mobile/app/src/platform.rs`
+  Settings › Extensions & AI offers the Claude API only and names this reason (`mobile/app/src/platform.rs`
   `ASSISTANT`).
 - **Gap: the Claude Code and Codex CLIs.** Neither iOS nor Android lets an app start a program the user
   installed, so there is no CLI for `tarn-cli-bridge` to run; `assistant::settings::Provider::offered`
@@ -447,7 +447,7 @@ decisions come from `browser_core::tarn_ext`.
   held catalog entry; the shell takes at most one store link per 10 s (`Core::admit_store_link`, on every
   client), and nothing is requested or installed until the user presses Install on it. Android in `shouldOverrideUrlLoading` (main frame, `hasGesture`, not `isRedirect`) and
   in its shell load (`Native.storeInstall`); both emit `storeInstall`, and the shared shell checks
-  `Shell::store_link_allowed` and opens Settings › Extensions on the confirmation, or shows the notice on
+  `Shell::store_link_allowed` and opens Settings › Extensions & AI on the confirmation, or shows the notice on
   the tab (`tarn_nsh_shared::extensions::store_link`). A routed pop-up to the install address keeps its
   opener, so it never asks. Not yet run in the simulator or the emulator.
 - **Context menus.** Each tab's view keeps `Runtime::page_menu` as its `extensionMenu` prop; iOS lists
@@ -468,7 +468,7 @@ decisions come from `browser_core::tarn_ext`.
   commands, page posts, background start/stop, new tabs. A 5 s timer runs `Router::tick` (an idle background
   page stops after 30 s). Closing a tab ends its Once grants and pending replies; a main-frame commit ends an
   `activeTab` grant. The menu lists each extension with an action, its title and badge; choosing it opens the
-  popup in a sheet or sends `action.onClicked`. Settings › Extensions is `tarn_nsh_shared::extensions`
+  popup in a sheet or sends `action.onClicked`. Settings › Extensions & AI is `tarn_nsh_shared::extensions`
   (shared with Linux): install from a file (the system document picker), a GitHub repository or the official
   catalog (shown only in builds with a catalog key), the consent sheet from `manifest.consent()` with the
   source's trust label, on/off per profile, "every site it lists" for App and Official installs, forget site
@@ -602,7 +602,7 @@ them. The background tab memory budget is a gap: neither iOS nor
 Android lets an app read the memory of the web content or renderer process, and both reclaim it
 themselves under pressure. For the same reason a phone keeps six tabs live by default
 (`shell::LIVE_TABS_DEFAULT`), not the desktop default of ten from `browser_core::settings`, to stay within a
-phone's memory; Settings › Tabs chooses three, six, ten or sixteen, and how long a temporary tab off screen
+phone's memory; Settings › Browsing › Tabs chooses three, six, ten or sixteen, and how long a temporary tab off screen
 waits before it sleeps (`Shell::sleep_idle_tabs`, once a minute). While the app is in front, every five seconds the shell asks the
 platform for the system's state (`platform::device_state`): iOS reports its memory warning
 (`UIApplicationDidReceiveMemoryWarningNotification`, one level, so `Pressure::Critical`) and Low Power Mode;
@@ -1003,7 +1003,7 @@ there is no motion yet, no tooltips (touch) and no accent picker (the stored mac
 macOS icon set has no share or ellipsis glyph, so Share uses `arrow-up-right` and Menu uses `sidebar`.
 Permission prompts offer Allow Once, Deny and Always Allow instead of the Mac's Allow and Deny with a Remember
 toggle, which would be a second tap target on a phone; Always Allow is what Remember saves.
-Settings › Search › Suggestions turns the history rows and the address field's inline completion off, as on macOS;
+Settings › Browsing › Suggestions turns the history rows and the address field's inline completion off, as on macOS;
 both are computed on the device from local history.
 Screenshots: `mobile/ios/evidence/design/` (phone and iPad).
 
@@ -1062,7 +1062,7 @@ well, so the sidebar tells a held trackpad click from a held finger by whether t
 a hovered row opens its tab on a long press, an unhovered one opens the menu. A hovering Apple Pencil
 therefore also opens the tab. The Settings window is a card inside the app's surface, since separate OS
 windows are desktop-only in NSH. For the same reason a tab dragged out of the window does not open a window
-of its own (a temporary or a full one, Settings › Tabs on the desktop clients), and the mobile Settings have
+of its own (a temporary or a full one, Settings › Browsing › Tabs on the desktop clients), and the mobile Settings have
 no such row.
 The Profile pane's Shield card offers Flip, Change Design and Share Card but no Save as Image: NSH
 0.5.0's save dialog answers at once with no path on iOS and Android (`nsh_core::file_dialog`), and the

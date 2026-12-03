@@ -89,7 +89,7 @@ pub(super) fn init() {
     }
 }
 
-/// Settings › AI turned agent control on or off. Off ends a session and closes the socket.
+/// Settings › Extensions & AI turned agent control on or off. Off ends a session and closes the socket.
 fn set_enabled(on: bool) {
     with(|a| a.enabled = on);
     if on {
@@ -425,7 +425,7 @@ pub(super) fn bar(ui: Ui) -> AnyElement {
     .into_element()
 }
 
-/// Settings › AI › Agent control, for every profile: the switch, how to connect an agent and what it did.
+/// Settings › Extensions & AI › Agent control, for every profile: the switch, how to connect an agent and what it did.
 pub(super) fn settings(ui: Ui) -> View {
     let on = SWITCH.on(&super::core().disk);
     let toggle = move || {

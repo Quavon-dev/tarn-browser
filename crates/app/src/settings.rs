@@ -5,9 +5,9 @@ use browser_core::library::HistoryRange;
 use browser_core::prefs::TileShape;
 use gpui::{
     AnyElement, App, AppContext, Bounds, Context, Div, FocusHandle, Focusable, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
-    MouseMoveEvent, ParentElement, Pixels, PromptLevel, Render, RenderImage, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement, Styled,
-    Subscription, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions, canvas, div, img, point, prelude::FluentBuilder, px, rgb,
-    size,
+    MouseMoveEvent, ParentElement, Pixels, PromptLevel, Render, RenderImage, ScrollAnchor, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement,
+    Styled, Subscription, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions, canvas, div, img, point, prelude::FluentBuilder, px,
+    rgb, size,
 };
 use shield::ShieldLevel;
 use std::cell::Cell;
@@ -273,6 +273,9 @@ pub struct SettingsWindow {
     scroll: ScrollHandle,
     /// The fold search opened, closed again when search moves on.
     search_fold: Option<Fold>,
+    /// The fold of the search result, which the next frame scrolls to.
+    anchor: Option<(Fold, ScrollAnchor)>,
+    scroll_to_anchor: bool,
     appearance: appearance::Pane,
     snippets: snippets::Pane,
     notes: notes::Pane,
@@ -356,6 +359,8 @@ impl SettingsWindow {
                     hit: None,
                     scroll: ScrollHandle::new(),
                     search_fold: None,
+                    anchor: None,
+                    scroll_to_anchor: false,
                     appearance: appearance::Pane::new(cx),
                     snippets: snippets::Pane::new(cx),
                     notes: notes::Pane::new(cx),
@@ -602,6 +607,8 @@ impl SettingsWindow {
 
     fn set_tab(&mut self, tab: usize, cx: &mut Context<Self>) {
         if tab < TABS.len() {
+            self.hit = None;
+            self.scroll.set_offset(point(px(0.), px(0.)));
             self.set_pane(layout::first(tab), cx);
         }
     }
@@ -631,7 +638,7 @@ impl SettingsWindow {
     }
 
     /// A row that opens what it summarises below it; `content` is `None` while it is closed.
-    fn fold(&self, fold: Fold, glyph: Icon, summary: Option<String>, content: Option<AnyElement>, cx: &mut Context<Self>) -> Div {
+    fn fold(&self, fold: Fold, glyph: Icon, summary: Option<String>, content: Option<AnyElement>, cx: &mut Context<Self>) -> Stateful<Div> {
         let open = content.is_some();
         let info = layout::fold_info(fold);
         let head = tab_stop(row(true).id(info.title))
@@ -641,7 +648,7 @@ impl SettingsWindow {
             .child(text_block(info.title, summary.unwrap_or_else(|| info.summary.to_owned())).flex_1())
             .child(icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 14., Theme::faint()))
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.search_fold = None;
+                this.search_fold = this.search_fold.filter(|f| *f != fold);
                 this.folds = if this.folds.contains(&fold) {
                     this.folds.iter().copied().filter(|f| *f != fold).collect()
                 } else {
@@ -649,7 +656,13 @@ impl SettingsWindow {
                 };
                 cx.notify();
             }));
-        div().pt_2().child(group().child(head)).children(content.map(|c| div().pl_3().child(c)))
+        let anchor = self.anchor.as_ref().filter(|(f, _)| *f == fold).map(|(_, a)| a.clone());
+        div()
+            .id(SharedString::from(format!("fold-{}", info.title)))
+            .pt_2()
+            .anchor_scroll(anchor)
+            .child(group().child(head))
+            .children(content.map(|c| div().pl_3().child(c)))
     }
 
     /// A pane kept under More: its row opens it below, and a second click closes it.
@@ -663,14 +676,25 @@ impl SettingsWindow {
             .child(icon(pane_icon(pane), 16., Theme::muted()))
             .child(text_block(info.name, info.summary).flex_1())
             .child(icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 14., Theme::faint()))
-            .on_click(cx.listener(move |this, _, _, cx| this.set_pane(if open { main } else { pane }, cx)))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.hit = None;
+                this.set_pane(if open { main } else { pane }, cx)
+            }))
     }
 
     fn found(&self, cx: &App) -> Vec<layout::Hit> {
+        let browser = self.browser.upgrade();
+        let b = browser.as_ref().map(|b| b.read(cx));
+        let personal = b.and_then(|b| b.current_profile().filter(|_| !b.model.current_space().is_some_and(|s| s.private) && !b.model.burner_shown()));
+        let extensions = b.is_some_and(|b| b.extensions_allowed());
         let shown = |fold: Fold| match fold {
             Fold::Passkeys => !cfg!(windows),
+            Fold::Week => !matches!(self.card, Some((_, None))),
             Fold::Engine => cfg!(windows) || cfg!(feature = "chromium"),
-            Fold::OfficialExtensions => crate::extensions::catalog_configured(),
+            Fold::OfficialExtensions => extensions && crate::extensions::catalog_configured(),
+            Fold::ExtensionAccess => extensions,
+            Fold::Chats => personal.is_some(),
+            Fold::Commands => personal.as_ref().is_some_and(|p| p.ai_enabled && p.shield_level != ShieldLevel::Lockdown),
             _ => true,
         };
         layout::search(self.search.read(cx).text()).into_iter().filter(|h| h.fold.is_none_or(shown)).collect()
@@ -682,6 +706,8 @@ impl SettingsWindow {
         let row = |ix| tab.main.len() + usize::from(!headed(tab.main[0])) + ix;
         let item = tab.main.iter().position(|p| *p == hit.pane).or_else(|| tab.more.iter().position(|p| *p == hit.pane).map(row));
         self.scroll.scroll_to_top_of_item(item.unwrap_or(0));
+        self.anchor = hit.fold.map(|f| (f, ScrollAnchor::for_handle(self.scroll.clone())));
+        self.scroll_to_anchor = self.anchor.is_some();
         if let Some(earlier) = self.search_fold.filter(|f| hit.fold != Some(*f)) {
             self.folds = self.folds.iter().copied().filter(|f| *f != earlier).collect();
             self.search_fold = None;
@@ -832,6 +858,12 @@ impl Render for SettingsWindow {
             let b = b.read(cx);
             (b.pref(Pref::ReduceMotion), b.current_profile().map(|p| p.name))
         });
+        if std::mem::take(&mut self.scroll_to_anchor)
+            && let Some((_, anchor)) = &self.anchor
+        {
+            anchor.scroll_to(window, cx);
+            window.on_next_frame(|window, _| window.refresh());
+        }
         let found = self.found(cx);
         let searching = !self.search.read(cx).text().trim().is_empty();
         let search_focused = self.search.focus_handle(cx).is_focused(window);
@@ -1223,6 +1255,7 @@ impl SettingsWindow {
                     )),
             )
             .child(section("More"))
+            .children(self.folded(Fold::Themes).then(|| self.appearance_message()).flatten())
             .child(self.fold(Fold::Themes, Icon::Palette, None, (!self.folded(Fold::Themes)).then(|| self.theme_sections(window, cx).into_any_element()), cx))
             .child(self.fold(Fold::Effects, Icon::Zap, None, (!self.folded(Fold::Effects)).then(|| self.effect_sections(cx)), cx))
             .child(self.fold(

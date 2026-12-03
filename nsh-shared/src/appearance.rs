@@ -232,7 +232,7 @@ impl<H: Host> Pane<H> {
             return false;
         }
         if !self.host.with_store(fetch::downloads_on) {
-            self.say(Some((true, "Theme and extension downloads are off in Privacy settings.".to_owned())));
+            self.say(Some((true, "Theme and extension downloads are off.".to_owned())));
             return false;
         }
         self.set(|s| {

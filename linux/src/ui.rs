@@ -214,6 +214,12 @@ pub struct Ui {
     reloaded: Signal<u64>,
     settings_pane: Signal<tarn_nsh_shared::panes::Pane>,
     settings_folds: Signal<Vec<tarn_nsh_shared::panes::Fold>>,
+    /// The settings search result shown now, which Up and Down move from.
+    settings_hit: Signal<Option<tarn_nsh_shared::panes::Hit>>,
+    /// The fold settings search opened, closed again when search moves on.
+    settings_search_fold: Signal<Option<tarn_nsh_shared::panes::Fold>>,
+    /// A search result was opened, so the rebuilt settings search field takes the focus back.
+    settings_refocus: Signal<bool>,
     ext_popup: Signal<Option<(store::Id, String, u64, engine::tarn_ext::PageKind)>>,
     /// The extension side panel docked beside the sidebar: profile, install and page.
     ext_side: Signal<Option<(store::Id, String, u64)>>,
@@ -472,6 +478,8 @@ pub fn show(ui: Ui, panel: Panel) {
     ui.mark_query.set(String::new());
     ui.mark_edit.set(None);
     ui.library_query.set(String::new());
+    ui.settings_hit.set(None);
+    ui.settings_search_fold.set(None);
     ui.emoji_for.set(String::new());
     ui.live_source.set(String::new());
     ui.space_draft.set(None);
@@ -3274,6 +3282,9 @@ fn ui_for(window: u64, mut browser: Browser) -> Ui {
         reloaded: signal(0),
         settings_pane: signal(tarn_nsh_shared::panes::Pane::Profile),
         settings_folds: signal(Vec::new()),
+        settings_hit: signal(None),
+        settings_search_fold: signal(None),
+        settings_refocus: signal(false),
         ext_popup: signal(None),
         ext_side: signal(None),
         remember: signal(false),
