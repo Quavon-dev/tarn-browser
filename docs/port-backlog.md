@@ -58,7 +58,9 @@ Reference: `crates/app/src/link_peek.rs` (`open_mini_window`, `link_peek_to_tab`
   shows once links arrive (`platform::RECEIVES_LINKS`); still
   missing is receiving `http(s)` links at all, which iOS hands only to a browser holding Apple's
   default-browser entitlement (`com.apple.developer.web-browser`) and which NSH's link handler
-  passes on only for schemes an app claims, then handing them to `platform::take_links`
+  passes on only for schemes an app claims, then handing them to `platform::take_links`; and a
+  second scene, which needs `UIApplicationSupportsMultipleScenes` in the scene manifest NSH writes
+  (`nsh.json` may not set `UIApplicationSceneManifest`)
 - [x] Android
 
 ### Warning page, Visit Anyway and the adult and pop-up switches for listed sites (2026-12-01)

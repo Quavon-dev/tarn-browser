@@ -65,8 +65,7 @@ All notable changes to Tarn are documented in this file. The format is based on
   a mini window of its own, in a free-form window where the tablet has them and over Tarn
   otherwise, with Open in Tarn and close, and the same setting in Settings › General; Open in Tarn
   loads the page again in the tab, so its back history stays behind. Android phones open the link
-  in a new tab. iPad has the same mini window and setting for when iOS hands Tarn links from other
-  apps, which it does not yet.
+  in a new tab.
 - Share Space… saves a space's name, icon, colour, pinned folders and pinned tabs (addresses and
   titles only) as a `.tarnspace` file, and Import Space… adds such a file as a new space of the
   current profile after showing its name and what it holds. Importing a newer file of the same space
