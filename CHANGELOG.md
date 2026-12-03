@@ -8,6 +8,9 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- On Android, Settings › Links from other apps has Open localhost links from other apps, on by
+  default as on the desktop. The mini window choice shows only on Android tablets, where other apps
+  hand Tarn links.
 - Menu entries of extensions on Tarn's runtime (`contextMenus`) show in a page's context menu on
   every client: below Tarn's own entries, in a submenu named after the extension, only on sites the
   extension may use and never in a private space, a burner tab or at Lockdown. Choosing one tells

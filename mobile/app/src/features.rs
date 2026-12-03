@@ -395,7 +395,7 @@ impl<D: Platform> Shell<D> {
     /// `nav_policy::app_link_typed` lets through; a flood is capped.
     pub fn open_app_links(&mut self, urls: Vec<String>, now: std::time::Instant) {
         let (urls, dropped) = browser_core::incoming::admit_links(&mut self.incoming, now, urls);
-        let localhost = self.setting_on(browser_core::incoming::LOCALHOST_FROM_APPS);
+        let localhost = self.switch_on(browser_core::prefs::LOCALHOST_FROM_APPS);
         let links: Vec<(Url, bool)> = urls.iter().filter_map(|u| browser_core::incoming::app_link(u, localhost)).collect();
         let mini = browser_core::incoming::in_mini_window(self.switch_on(browser_core::prefs::MINI_WINDOW), links.len());
         for (url, typed) in links {

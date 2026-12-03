@@ -1007,14 +1007,26 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                     .collect(),
             ))
             .child(when(
-                move || ui.read_data(|s| s.mini_windows),
+                move || crate::platform::RECEIVES_LINKS,
                 move || {
-                    use browser_core::prefs::{MINI_WINDOW, MINI_WINDOW_CHOICES, MINI_WINDOW_NOTE};
-                    view().gap_2().child(section("Links from other apps")).child(framed(group().child(choice_row(
-                        "Open links from other apps in",
-                        format!("{} {}", MINI_WINDOW_NOTE.0, MINI_WINDOW_NOTE.1),
-                        switch_choice(ui, MINI_WINDOW, [(MINI_WINDOW_CHOICES[0], true), (MINI_WINDOW_CHOICES[1], false)]),
-                    ))))
+                    use browser_core::prefs::{LOCALHOST_FROM_APPS, MINI_WINDOW, MINI_WINDOW_CHOICES, MINI_WINDOW_NOTE};
+                    let mini = when(
+                        move || ui.read_data(|s| s.mini_windows),
+                        move || {
+                            choice_row(
+                                "Open links from other apps in",
+                                format!("{} {}", MINI_WINDOW_NOTE.0, MINI_WINDOW_NOTE.1),
+                                switch_choice(ui, MINI_WINDOW, [(MINI_WINDOW_CHOICES[0], true), (MINI_WINDOW_CHOICES[1], false)]),
+                            )
+                        },
+                    );
+                    let localhost = switch_line(
+                        ui,
+                        LOCALHOST_FROM_APPS,
+                        "Open localhost links from other apps",
+                        "A link to this device opens like a typed address and may lead elsewhere on your network. Off: Tarn refuses it. Applies to every profile.",
+                    );
+                    view().gap_2().child(section("Links from other apps")).child(framed(group().child(mini).child(localhost)))
                 },
             ))
             .child(section("Downloads"))

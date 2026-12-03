@@ -259,6 +259,9 @@ pub fn stop_speaking() {
     drop(run_on_main_thread(system::stop_speaking));
 }
 
+/// Whether other apps hand Tarn web links: only on Android.
+pub const RECEIVES_LINKS: bool = cfg!(target_os = "android");
+
 /// The links other apps handed Tarn since the last call; only Android receives web links.
 pub fn take_links() -> Vec<String> {
     #[cfg(target_os = "android")]

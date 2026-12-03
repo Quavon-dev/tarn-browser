@@ -36,6 +36,9 @@ pub const MINI_WINDOW_NOTE: (&str, &str) = (
     "A small window shows a link from mail, a chat or another app; Open in Tarn moves it into a tab.",
     "Several links at once open as tabs. The page opens in the space it would open in as a tab, with that space's Shield and privacy.",
 );
+/// A loopback link from another app opens as typed (`incoming::app_link`), on every client that
+/// receives links.
+pub const LOCALHOST_FROM_APPS: Switch = Switch { key: crate::incoming::LOCALHOST_FROM_APPS, default: true };
 pub const COMPACT_NOTE: &str = "Shorter rows and gaps in the sidebar and the tab strip.";
 
 /// The address field in a slimmer bar, for the Classic and Compact toolbar choice.

@@ -1475,6 +1475,18 @@ fn links_from_other_apps_open_as_links_of_an_opaque_page_and_a_flood_is_capped()
 }
 
 #[test]
+fn a_localhost_link_from_another_app_loads_as_typed_until_settings_turns_it_off() {
+    let (_dir, mut shell) = open();
+    let now = std::time::Instant::now();
+    let opener = |shell: &TestShell, url: &str| shell.views().into_iter().filter_map(|v| v.load).find(|l| l.url == url).map(|l| l.opener);
+    shell.open_app_links(vec!["http://localhost:3000/".into()], now);
+    assert_eq!(opener(&shell, "http://localhost:3000/"), Some(None), "on by default, as on the desktop");
+    shell.set_switch(browser_core::prefs::LOCALHOST_FROM_APPS, false);
+    shell.open_app_links(vec!["http://localhost:3001/".into()], now);
+    assert_eq!(opener(&shell, "http://localhost:3001/"), Some(Some("about:blank".to_owned())), "a link S10 judges");
+}
+
+#[test]
 fn a_single_link_from_another_app_opens_in_a_mini_window_on_a_tablet_and_open_in_tarn_moves_it_to_a_tab() {
     let (_dir, mut shell) = open();
     let now = std::time::Instant::now();
