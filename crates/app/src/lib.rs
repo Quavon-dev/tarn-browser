@@ -624,6 +624,13 @@ pub(crate) fn bind_keys(cx: &mut App, keymap: &[(String, &'static dyn gpui::Acti
         KeyBinding::new(&shortcuts::platform("cmd-7"), Tab7, None),
         KeyBinding::new(&shortcuts::platform("cmd-8"), Tab8, None),
     ]);
+    if cfg!(windows) {
+        cx.bind_keys([
+            KeyBinding::new("f5", Reload, None),
+            KeyBinding::new("ctrl-h", menubar::ShowHistory, None),
+            KeyBinding::new("ctrl-j", ToggleDownloads, None),
+        ]);
+    }
 }
 
 fn set_menus(cx: &mut App, dynamic: menubar::Dynamic) {

@@ -257,6 +257,10 @@ All notable changes to Tarn are documented in this file. The format is based on
 - First-run setup offers only browsers that exist for your system: Safari only on macOS and iOS,
   Dia only on macOS, Zen only on computers and Arc everywhere but Linux. On Windows and Linux its
   window previews no longer draw macOS's window buttons.
+- On Windows, Ctrl+H shows history and Ctrl+J shows downloads, as in other Windows browsers, also
+  while a page has the keyboard, where Ctrl+Y stays the page's Redo; F5 reloads also when the
+  sidebar or the address field has the keyboard. Tarn's own keys still work; a custom shortcut
+  you had set to Ctrl+H or Ctrl+J goes back to its default.
 - With tabs on top, a new tab opens at the end of the strip, after the tabs you have, as in other
   browsers, and a strip too full to show every tab scrolls to the tab you switch to. With tabs at
   the side, and on a phone, a new tab still opens at the top of the list.
