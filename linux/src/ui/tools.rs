@@ -80,6 +80,8 @@ pub enum Command {
     SleepOthers,
     StopLoading,
     GlassDesign,
+    NextSearchEffect,
+    NextBackdrop,
     Pref(browser_core::prefs::Switch),
     ToastAction,
     Ask,
@@ -154,6 +156,8 @@ fn command_for(command: palette::Command) -> Option<Command> {
         C::FullScreen => Command::FullScreen,
         C::StopLoading => Command::StopLoading,
         C::GlassDesign => Command::GlassDesign,
+        C::NextSearchEffect => Command::NextSearchEffect,
+        C::NextBackdrop => Command::NextBackdrop,
         C::SidebarToolbar => Command::Pref(browser_core::prefs::SIDEBAR_TOOLBAR),
         C::SidebarChats => Command::Pref(browser_core::prefs::SIDEBAR_CHATS),
         C::ReloadFromOrigin => Command::Key(Action::ReloadFromOrigin),
@@ -367,6 +371,22 @@ pub fn run(ui: Ui, command: Command) {
             act(ui, Browser::toggle_glass_design);
             super::themes_changed();
         }
+        Command::NextSearchEffect => {
+            act(ui, |b| {
+                if let Err(e) = browser_core::theme_library::next_effect(&b.core.disk) {
+                    b.notice = Some(crate::browser::Notice::Message(e));
+                }
+            });
+            super::themes_changed();
+        }
+        Command::NextBackdrop => {
+            act(ui, |b| {
+                if let Err(e) = browser_core::theme_library::next_backdrop(&b.core.disk) {
+                    b.notice = Some(crate::browser::Notice::Message(e));
+                }
+            });
+            super::themes_changed();
+        }
         Command::Pref(switch) => super::set_pref(switch, !read(ui, |b| b.pref(switch)).unwrap_or(switch.default)),
         Command::ToastAction => take_toast_action(ui),
         Command::Ask => super::assistant::open(ui, false),
@@ -508,8 +528,10 @@ fn toast_timer(ui: Ui, serial: u64, time: Duration) {
 
 /// The toast's button, from the toast or its command row.
 fn take_toast_action(ui: Ui) {
-    if let Some(ToastAction::Reveal(path)) = ui.snap.with_untracked(|s| s.toast.as_ref().and_then(|t| t.action.clone())) {
-        drop(reveal_path(std::path::PathBuf::from(&path)));
+    match ui.snap.with_untracked(|s| s.toast.as_ref().and_then(|t| t.action.clone())) {
+        Some(ToastAction::Reveal(path)) => drop(reveal_path(std::path::PathBuf::from(&path))),
+        Some(ToastAction::UndoSort(_)) => tarn_nsh_shared::motion::resort(),
+        _ => {}
     }
     act(ui, Browser::take_toast_action);
 }

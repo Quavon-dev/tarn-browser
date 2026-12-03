@@ -1207,7 +1207,6 @@ fn sidebar(ui: Ui, card: bool) -> View {
         .gap(px(2.))
         .px_1()
         .pb_2()
-        .child(when(move || ui.snap.with(|s| !s.tiles.is_empty()), move || tiles(ui)))
         .child(chrome::chats(ui))
         .child(sidebar_rows(ui, true))
         .child(when(move || !empty(), move || chrome::tidy(ui)))
@@ -1227,6 +1226,7 @@ fn sidebar(ui: Ui, card: bool) -> View {
         .child(header)
         .child(
             over_tabs(ui, view())
+                .flex_col()
                 .flex_1()
                 .min_h(px(0.))
                 .on_wheel(move |e: &WheelEvent| {
@@ -1238,7 +1238,9 @@ fn sidebar(ui: Ui, card: bool) -> View {
                         }
                     }
                 })
-                .child(scroll().flex_1().child(list)),
+                // The tiles stay put above the list, which scrolls beneath them.
+                .child(view().flex_none().px_1().child(when(move || ui.snap.with(|s| !s.tiles.is_empty()), move || tiles(ui).pb(px(2.)))))
+                .child(scroll().flex_1().min_h(px(0.)).child(list)),
         )
         .child(mini_player(ui))
         .child(chrome::pills(ui))
@@ -2384,28 +2386,29 @@ fn start_card(ui: Ui) -> AnyElement {
                     move || view().mb_1().border_t_1().border_color(Theme::hairline()).child(actions::rows(ui, false)),
                 ))
                 .child(footer);
+            let placed = signal(browser_core::backdrop::Rect::default());
             let column = view()
                 .flex_col()
                 .flex_1()
                 .items_center()
                 .px_4()
+                .pointer_events(PointerEvents::BoxNone)
                 .child(view().flex_grow(0.22_f32))
-                .child(icons::mark(64.))
-                .child(view().relative().mt(px(28.)).child(tarn_nsh_shared::search_fx::search_fx(54.)).child(card))
-                .child(view().w(px(CARD_WIDTH)).child(devtools::server_strip(ui)))
+                .child(
+                    view()
+                        .flex_col()
+                        .items_center()
+                        .pointer_events(PointerEvents::BoxNone)
+                        .on_layout(move |b: &Bounds<Points>| placed.set(tarn_nsh_shared::backdrop::rect(b)))
+                        .child(icons::mark(64.))
+                        .child(view().relative().mt(px(28.)).child(tarn_nsh_shared::search_fx::search_fx(54.)).child(card))
+                        .child(view().w(px(CARD_WIDTH)).child(devtools::server_strip(ui))),
+                )
                 .child(view().flex_grow(0.78_f32));
-            view().flex_col().flex_1().relative().child(fog()).child(column)
+            view().flex_col().flex_1().relative().child(tarn_nsh_shared::backdrop::backdrop(move || placed.get())).child(column)
         },
     )
     .into_element()
-}
-
-fn fog() -> View {
-    use browser_core::fog::{FRAME, frame, step};
-    tarn_nsh_shared::fog::fog(
-        |cols, rows, t| frame(cols, rows, step(t)).into_iter().map(|row| (row.text, row.shades)).collect(),
-        std::time::Duration::from_secs_f32(FRAME),
-    )
 }
 
 pub fn bar() -> View {
@@ -2963,7 +2966,12 @@ fn bind_fixed(ui: Ui) {
             move_row_focus(ui, down)
         });
     }
-    on_key_with("mod+z", KeyOptions { when: nsh_core::keymap::When::NotEditing, ..KeyOptions::default() }, move |_| act(ui, Browser::undo));
+    on_key_with("mod+z", KeyOptions { when: nsh_core::keymap::When::NotEditing, ..KeyOptions::default() }, move |_| {
+        if read(ui, |b| b.model.next_undo_is_sort(&b.core)).unwrap_or(false) {
+            tarn_nsh_shared::motion::resort();
+        }
+        act(ui, Browser::undo);
+    });
     on_key(crate::shortcuts::ZOOM_IN_SHIFTED, move |_| run_action(ui, Action::ZoomIn));
     on_key_with("escape", KeyOptions { when: nsh_core::keymap::When::Always, pass_through: true, ..KeyOptions::default() }, move |_| escape(ui));
     for (keys, backwards) in [(crate::shortcuts::FIND_NEXT, false), (crate::shortcuts::FIND_PREVIOUS, true)] {

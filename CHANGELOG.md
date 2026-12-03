@@ -8,6 +8,24 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- Settings › Appearance › Liquid Glass, off by default, on macOS 26 and later: buttons, switches,
+  menus, text fields, the address field, the active tab, pinned sites, group cards, tooltips, the find
+  bar, the command bar and every pop-up use the system's Liquid Glass; pop-ups and the command bar
+  float over the page as glass. Clearness sets how much of what sits behind shows through, from
+  tinted with the theme's colours to clear. The window and the sidebar look as before.
+- Settings › Appearance › Liquid Glass on iOS 26 and later, off by default: toolbar buttons, the
+  address field, pills, segmented controls, the selected tab, pinned sites and group cards use the
+  system's Liquid Glass, with the same Clearness as on macOS.
+- Backdrops can hold creatures: animals that Tarn simulates as a flock and draws on the start
+  page's cell grid, built from parts and animated by short maths formulas, so anyone can write new
+  ones as a file. They can shy away from your pointer or come to a click. On every client.
+- The start page's fog is now one backdrop among many. A backdrop is a small file of up to four
+  layers (gradients, particles, waves, blobs, grids, the fog's glyphs or tiled sprites) that Tarn
+  draws behind the start card and that can react to your pointer there; a theme can carry one.
+  Settings › Appearance › Backdrop chooses the theme's, none or an installed one, and Next Backdrop
+  in the command palette goes through them. Backdrops install from themes.tarnbrowser.com or a file
+  like effects. Nothing changes until you pick one: a theme without a backdrop still draws today's
+  fog. On every client.
 - Settings › AI › Claude Code CLI and Codex CLI on macOS, Windows and Linux: the assistant and every AI command can
   answer through your own `claude` or `codex` program, signed in as you, instead of an API key.
   Tarn runs it with its tools off in an empty folder, so it can only answer, and Cancel stops it.
@@ -124,6 +142,13 @@ All notable changes to Tarn are documented in this file. The format is based on
   the package, one of them by the key its Chrome extension id names. A file the Chrome Web Store
   signed shows "Unverified · Chrome Web Store" with its extension id; it still asks on every site,
   like any file. On every client.
+- Search bar effects can be installed like themes. themes.tarnbrowser.com lists themes, effects and
+  themes that carry an effect, and Install in Tarn opens the same confirmation as for themes. An
+  effect sets one of the built-in animations with up to three colours, its strength and its speed.
+  Settings › Appearance › Search Bar Effect chooses the theme's effect, none or an installed one, and
+  adds effects from the store or a file; Next Search Bar Effect in the command palette goes through
+  them. Glow, Flames, Aurora and Sparkle are official effects now, and if you use one it stays as it
+  is, with no download. On every client.
 - A pinned tab's row shows × while the tab is on its pinned page (it unloads the tab, as closing a
   pinned tab always has), and − once it has moved to another page; − takes it back to the pinned
   URL. This replaces the ↩ button on macOS and Windows
@@ -182,6 +207,11 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
+- Pinned sites stay at the top of the sidebar while the tabs below them scroll. On macOS, Windows,
+  Linux and the iPad's Mac layout.
+- Tidy, the assistant's grouping and their Undo move each tab to its new place with an animation
+  instead of jumping, on every client; on Linux, iOS and Android a group Tidy makes fades in with
+  its tabs. Reduce Motion turns it off.
 - The address field takes the theme's colour for its fill, so Graphite's field is grey instead of
   Tarn's blue. The address, "Not Secure", the placeholder, the Shield button and the field's edge
   keep their fixed colours, and a theme whose fill would make them hard to read keeps Tarn's. On
@@ -210,6 +240,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- On macOS and Windows the address field in the sidebar ends level with the tiles and buttons
+  around it, instead of leaving room for extension buttons when there are none.
 - On macOS, signing in to an app's Safari extension through its website works: Proton Pass no
   longer stops with "An error occurred while communicating with the extension". Tarn names an app
   extension as Safari does, so the sites it lists can reach it; what it stored moves along.

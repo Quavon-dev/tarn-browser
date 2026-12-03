@@ -265,7 +265,7 @@ impl Browser {
 /// or a dot when no size is known.
 pub fn header_button(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
     let share = saved_share(b.transfers().iter().map(|(_, t)| t));
-    icon_button("downloads", Icon::Download, true)
+    ui::glass::control(icon_button("downloads", Icon::Download, true).when(Theme::liquid().is_some(), |d| d.size(px(30.))), 15.)
         .relative()
         .child(crate::address::measure(b.downloads_popover.button.clone()))
         .when(!b.downloads_popover.is_open(), |d| d.tooltip(crate::shortcuts::tip("Downloads", &crate::ToggleDownloads)))

@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{PoisonError, RwLock};
+use std::sync::{Arc, PoisonError, RwLock};
 
-use browser_core::effects::Effect;
-use browser_core::theme::{Fog, Scheme, Tokens};
+use browser_core::backdrop::Scene;
+use browser_core::effects::Style;
+use browser_core::theme::{Scheme, Tokens};
 use gpui::{Background, BoxShadow, Rgba, SharedString, linear_color_stop, linear_gradient, point, px, rgb, rgba};
 
 pub struct Theme;
@@ -49,6 +50,8 @@ pub const PROFILE_COLORS: [(&str, u32); 8] = [
 
 /// The active theme's tokens, shared by every window on the main thread.
 static TOKENS: RwLock<Tokens> = RwLock::new(Tokens::DARK);
+static SEARCH_EFFECT: RwLock<Option<Style>> = RwLock::new(None);
+static SCENE: RwLock<Option<Arc<Scene>>> = RwLock::new(None);
 static FONT: RwLock<Option<SharedString>> = RwLock::new(None);
 static LIGHT: AtomicBool = AtomicBool::new(false);
 static COMPACT: AtomicBool = AtomicBool::new(false);
@@ -59,8 +62,16 @@ static ADDRESS_FILL: AtomicU32 = AtomicU32::new(Tokens::DARK.panel_nav);
 
 const MONOGRAM: [u32; 10] = [0xff453a, 0xff9f0a, 0xe6b800, 0x30d158, 0x40c8e0, 0x0a84ff, 0x5e5ce6, 0xbf5af2, 0xff375f, 0x8e8e93];
 
+static LIQUID: AtomicU32 = AtomicU32::new(u32::MAX);
+
 fn get<T>(f: impl FnOnce(&Tokens) -> T) -> T {
     f(&TOKENS.read().unwrap_or_else(PoisonError::into_inner))
+}
+
+/// `c` as `0xRRGGBBAA`.
+pub fn pack(c: Rgba) -> u32 {
+    let byte = |v: f32| (v.clamp(0., 1.) * 255.).round() as u32;
+    byte(c.r) << 24 | byte(c.g) << 16 | byte(c.b) << 8 | byte(c.a)
 }
 
 fn gradient(g: browser_core::theme::Gradient) -> Background {
@@ -110,6 +121,30 @@ impl Theme {
     pub fn backdrop() -> Background {
         get(|t| gradient(t.backdrop))
     }
+    /// Liquid Glass's clearness, 0 to 100, while it is on.
+    pub fn liquid() -> Option<u8> {
+        u8::try_from(LIQUID.load(Ordering::Relaxed)).ok().filter(|v| *v <= 100)
+    }
+    pub fn set_liquid(clearness: Option<u8>) {
+        LIQUID.store(clearness.map_or(u32::MAX, |v| u32::from(v.min(100))), Ordering::Relaxed);
+    }
+    /// The theme's surface, as strong as Liquid Glass is tinted.
+    pub fn liquid_tint() -> Option<Rgba> {
+        Theme::liquid_tint_of(Theme::surface())
+    }
+    /// `color` as strong as Liquid Glass is tinted.
+    pub fn liquid_tint_of(color: Rgba) -> Option<Rgba> {
+        Theme::liquid().map(|clear| Rgba { a: color.a * (100 - clear) as f32 / 100. * 0.9, ..color })
+    }
+    pub fn surface_gradient() -> browser_core::theme::Gradient {
+        get(|t| browser_core::theme::Gradient { angle: 180., from: t.surface, to: t.surface })
+    }
+    pub fn backdrop_gradient() -> browser_core::theme::Gradient {
+        get(|t| t.backdrop)
+    }
+    pub fn sidebar_gradient(card: bool) -> browser_core::theme::Gradient {
+        get(|t| if card { t.sidebar_card() } else { t.sidebar })
+    }
     pub fn sidebar() -> Background {
         get(|t| gradient(t.sidebar))
     }
@@ -124,8 +159,18 @@ impl Theme {
             let (base, t) = (rgba(base), t * tint.a);
             Rgba { r: base.r + (tint.r - base.r) * t, g: base.g + (tint.g - base.g) * t, b: base.b + (tint.b - base.b) * t, a: base.a }
         };
-        let g = get(|t| if solid_card { t.sidebar_card() } else { t.sidebar });
+        let g = Theme::sidebar_gradient(solid_card);
         linear_gradient(g.angle, linear_color_stop(mix(g.from, 0.12), 0.), linear_color_stop(mix(g.to, 0.2), 1.))
+    }
+    /// The sidebar's gradient, washed with `tint` as `sidebar_tinted` draws it.
+    pub fn sidebar_tinted_gradient(tint: Option<Rgba>, solid_card: bool) -> browser_core::theme::Gradient {
+        let g = Theme::sidebar_gradient(solid_card);
+        let Some(tint) = tint else { return g };
+        let mix = |base: u32, t: f32| {
+            let (base, t) = (rgba(base), t * tint.a);
+            pack(Rgba { r: base.r + (tint.r - base.r) * t, g: base.g + (tint.g - base.g) * t, b: base.b + (tint.b - base.b) * t, a: base.a })
+        };
+        browser_core::theme::Gradient { from: mix(g.from, 0.12), to: mix(g.to, 0.2), ..g }
     }
     pub fn sidebar_edge() -> Rgba {
         get(|t| rgba(t.sidebar_edge))
@@ -231,24 +276,20 @@ impl Theme {
         drop(tokens);
         GENERATION.fetch_add(1, Ordering::Relaxed);
     }
-    /// Colours of `browser_core::fog` shades 1 to 4: faint, mid and peak cloud, and the lit edges
-    /// between mid and peak.
-    pub fn fog(shade: u8) -> Rgba {
-        get(|t| rgba(t.fog[usize::from(shade.clamp(1, 4)) - 1]))
+    /// The search bar effect to draw, `browser_core::theme_library::search_effect`.
+    pub fn search_effect() -> Style {
+        SEARCH_EFFECT.read().unwrap_or_else(PoisonError::into_inner).unwrap_or_else(|| Style::from_theme(&Self::tokens()))
     }
-    pub fn fog_mode() -> Fog {
-        get(|t| t.fog_mode)
+    pub fn set_search_effect(style: Style) {
+        *SEARCH_EFFECT.write().unwrap_or_else(PoisonError::into_inner) = Some(style);
+        GENERATION.fetch_add(1, Ordering::Relaxed);
     }
-    pub fn search_effect() -> Effect {
-        get(|t| t.search_effect)
+    /// The start page backdrop to draw, `browser_core::theme_library::scene`.
+    pub fn scene() -> Arc<Scene> {
+        SCENE.read().unwrap_or_else(PoisonError::into_inner).clone().unwrap_or_else(|| Arc::new(Scene::fog(&Self::tokens())))
     }
-    /// The search effect's colour, the accent unless the theme sets one.
-    pub fn search_color() -> Rgba {
-        get(|t| rgba(t.search_color()))
-    }
-    /// The user's choice in Settings over the theme's search bar effect.
-    pub fn set_search_effect(effect: Effect) {
-        TOKENS.write().unwrap_or_else(PoisonError::into_inner).search_effect = effect;
+    pub fn set_scene(scene: Scene) {
+        *SCENE.write().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(scene));
         GENERATION.fetch_add(1, Ordering::Relaxed);
     }
     pub fn radius_small() -> f32 {

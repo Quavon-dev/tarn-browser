@@ -32,7 +32,7 @@ mod windows {
     use std::rc::Rc;
     use std::sync::Arc;
 
-    use crate::controls::{popup_options, surface};
+    use crate::controls::popup_options;
     use crate::icon::{Icon, icon};
     use crate::text::OneLine;
     use crate::theme::{Elevation, TEXT, TEXT_SMALL, Theme};
@@ -456,7 +456,7 @@ mod windows {
                     }
                 }
             });
-            let panel = surface(Theme::radius_card())
+            let panel = crate::glass::control(crate::controls::glass_surface(Theme::radius_card()), Theme::radius_card())
                 .id("menu")
                 .size_full()
                 .p(px(PAD))
@@ -464,7 +464,7 @@ mod windows {
                 .flex_col()
                 .overflow_y_scroll()
                 .track_scroll(&level.scroll)
-                .shadow(Elevation::Floating.shadow())
+                .when(Theme::liquid().is_none(), |d| d.shadow(Elevation::Floating.shadow()))
                 .text_size(px(TEXT))
                 .text_color(Theme::text())
                 .children(rows);

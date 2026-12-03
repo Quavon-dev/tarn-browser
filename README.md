@@ -87,7 +87,7 @@ that Tarn checks before it installs anything:
 
 | | Browse | Repository |
 |---|---|---|
-| **Themes** | [themes.tarnbrowser.com](https://themes.tarnbrowser.com) | [Quavon-dev/tarn-themes](https://github.com/Quavon-dev/tarn-themes) |
+| **Themes** and search bar effects | [themes.tarnbrowser.com](https://themes.tarnbrowser.com) | [Quavon-dev/tarn-themes](https://github.com/Quavon-dev/tarn-themes) |
 | **Extensions** | [extensions.tarnbrowser.com](https://extensions.tarnbrowser.com) | [Quavon-dev/tarn-extensions](https://github.com/Quavon-dev/tarn-extensions) |
 
 Install in Tarn on either site opens Tarn's own confirmation; nothing is downloaded until you
@@ -145,7 +145,7 @@ link peek and a mini window for links from other apps (desktop and Android table
 
 ### 🎨 Yours to restyle
 Built-in themes, a colour editor and themes from a file, the clipboard, GitHub or the official
-[catalog](https://themes.tarnbrowser.com). A first-run setup picks tabs, colours, Glass or Classic, frame, ⌃Tab, search, Shield, the
+[catalog](https://themes.tarnbrowser.com), and Liquid Glass controls on macOS and iOS 26 and later. A first-run setup picks tabs, colours, Glass or Classic, frame, ⌃Tab, search, Shield, the
 privacy switches and pinned apps, all on this device. Reader view, per-site zoom, dark mode and CSS, Picture in Picture and extensions.
 
 </td>

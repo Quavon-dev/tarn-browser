@@ -5,6 +5,7 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Instant;
+use tarn_nsh_shared::glass::{Liquid, backdrop};
 use tarn_nsh_shared::motion::Smooth;
 
 use browser_core::prefs::{DIM_SLEEPING, SIDEBAR_CARDS, SIDEBAR_CHATS, SMALL_TILES, TileShape, UNREAD_DOTS, WIDE_TILES};
@@ -476,7 +477,10 @@ fn organize_items(bar: Bar) -> Vec<AnyElement> {
                 bar::Organize::NewFolder => act(ui, |s| {
                     bar::new_folder(&mut s.model, &s.core, None);
                 }),
-                bar::Organize::CleanUp => act(ui, |s| s.clean_up()),
+                bar::Organize::CleanUp => {
+                    tarn_nsh_shared::motion::resort();
+                    act(ui, |s| s.clean_up());
+                }
                 bar::Organize::GroupWithAssistant => super::super::assistant::group_tabs(ui),
             })
         })
@@ -652,7 +656,9 @@ fn tab_row(bar: Bar, key: TabKey, depth: usize) -> View {
         .border_1()
         .border_color(Theme::clear)
         .bind_motion(&sweep)
-        .child(motion::highlight(active, Theme::selected, Theme::surface_edge, Theme::radius_row()))
+        // Glass behind the row, not around it, so its buttons are not drawn as glass of their own.
+        .child(view().absolute().inset_0().rounded(px(Theme::radius_row())).liquid_when(active))
+        .child(motion::highlight(move || active() && Theme::liquid().is_none(), Theme::selected, Theme::surface_edge, Theme::radius_row()))
         // Over the highlight, so a press shows on the selected tab too.
         .child(view().absolute().inset_0().rounded(px(Theme::radius_row())).group_active(|s| s.bg(Theme::pressed())))
         .child(dynamic(move || {
@@ -958,7 +964,12 @@ fn tiles(bar: Bar) -> View {
                 .items_center()
                 .justify_center()
                 .rounded(px(radius))
-                .bg(move || if active() { Theme::lifted() } else { Theme::raised() })
+                .bg(move || match (Theme::liquid(), active()) {
+                    (Some(_), _) => Theme::clear(),
+                    (None, true) => Theme::lifted(),
+                    (None, false) => Theme::raised(),
+                })
+                .child(backdrop(radius, move || if active() { Theme::lifted() } else { Theme::surface() }))
                 .smooth()
                 .hover(move |s| if active() { s } else { s.bg(Theme::hover()) })
                 .active(|s| s.bg(Theme::pressed()))
@@ -1089,6 +1100,7 @@ fn tidy(bar: Bar) -> View {
         .label("Tidy")
         .on_press(move || {
             if ui.read(|s| bar::cleanable(&s.model)) {
+                tarn_nsh_shared::motion::resort();
                 act(ui, |s| s.clean_up());
             }
         })
@@ -1164,6 +1176,9 @@ fn group_card(bar: Bar, id: Id) -> View {
         .bg(move || if cards && group().2 { Rgba { a: 0.2, ..color() } } else { Theme::group() })
         .border_1()
         .border_color(Theme::hairline)
+        .map(|v| {
+            tarn_nsh_shared::glass::behind(v, Theme::radius_tile(), move || if cards && group().2 { Rgba { a: 0.5, ..color() } } else { Theme::surface() })
+        })
         .child(with_menu(bar, Target::Group(id), header).child(menu_anchor(bar, Target::GroupIcon(id))))
         .child(when(
             move || !tabs().is_empty(),
@@ -1431,6 +1446,16 @@ pub(super) fn sidebar(ui: Ui) -> impl IntoElement {
             o.prune();
         });
     });
+    // The tiles stay put above the list, which scrolls beneath them.
+    let tile_row = dynamic(move || {
+        bar.look.get();
+        Some(
+            view()
+                .flex_none()
+                .px(px(TILE_GAP))
+                .child(when(move || ui.read(|s| s.model.tabs.iter().any(|t| t.kind == TabKind::Tile)), move || tiles(bar).pb_1())),
+        )
+    });
     let swipe = Rc::new(Cell::new(Swipe::default()));
     // A change of a sidebar option builds the list again.
     let list = dynamic(move || {
@@ -1441,7 +1466,6 @@ pub(super) fn sidebar(ui: Ui) -> impl IntoElement {
                 .px(px(TILE_GAP))
                 .pb_2()
                 .text_size(px(TEXT))
-                .child(when(move || ui.read(|s| s.model.tabs.iter().any(|t| t.kind == TabKind::Tile)), move || tiles(bar).pb_1()))
                 .child(look.chats.then(|| chats(bar)))
                 .child(pinned(bar))
                 .child(dynamic(move || ui.read(|s| s.model.top_group()).map(|id| group_card(bar, id))))
@@ -1463,6 +1487,7 @@ pub(super) fn sidebar(ui: Ui) -> impl IntoElement {
         .child(view().h(px(TILE_GAP)).flex_none())
         .child(
             over_tabs(ui, view())
+                .flex_col()
                 .flex_1()
                 .min_h(px(0.))
                 .on_wheel(move |e: &WheelEvent| {
@@ -1479,7 +1504,8 @@ pub(super) fn sidebar(ui: Ui) -> impl IntoElement {
                         });
                     }
                 })
-                .child(scroll().flex_1().child(list)),
+                .child(tile_row)
+                .child(scroll().flex_1().min_h(px(0.)).child(list)),
         )
         .child(super::super::media::bar(ui, true))
         .child(footer(bar))

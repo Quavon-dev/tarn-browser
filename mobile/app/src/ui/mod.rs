@@ -38,8 +38,8 @@ use crate::data::{Data, Platform};
 use crate::shell::{Effect, Shell, ViewProps};
 use crate::theme::{MARK_SIZE, Paint, Secure, Theme, WIDE_LAYOUT, themed};
 pub use controls::{
-    accent_pill, address_caption, caption, command_glyph, command_row, detail_row, framed, glyph_icon, glyph_row, heading, icon_button, icons, label, pill,
-    row, section, segmented, small, surface, switch_row, text_field,
+    accent_pill, address_caption, caption, command_glyph, command_row, detail_row, framed, glass_icon_button, glyph_icon, glyph_row, heading, icon_button,
+    icons, label, pill, row, section, segmented, small, surface, switch_row, text_field,
 };
 
 pub type AppShell = Shell<Data>;
@@ -49,6 +49,7 @@ type PaneMove = (Shares<TabKey>, Shares<TabKey>);
 const DEVICE_POLL: Duration = Duration::from_secs(5);
 const SEARCH_ROW: f32 = 48.;
 const SEARCH_WIDTH: f32 = 520.;
+const SEARCH_SIDE: f32 = browser_core::effects::MAX_SIDE + 8.;
 const PANE_HEADER: f32 = 40.;
 const PANE_GAP: f32 = 2.;
 
@@ -644,6 +645,7 @@ fn notice(ui: Ui) -> impl IntoElement {
                         .child(dynamic(move || {
                             ui.read(|s| s.can_undo_sort()).then(|| {
                                 tarn_nsh_shared::controls::toast_action("Undo Sort", move || {
+                                    tarn_nsh_shared::motion::resort();
                                     ui.act(|s| {
                                         s.undo_sort();
                                         Vec::new()
@@ -691,21 +693,22 @@ fn start(ui: Ui) -> impl IntoElement {
     when(
         move || start_shown(ui) && !ui.gesture.get(),
         move || {
-            use browser_core::fog::{FRAME, frame, step};
-            let fog = tarn_nsh_shared::fog::fog(
-                |cols, rows, t| frame(cols, rows, step(t)).into_iter().map(|row| (row.text, row.shades)).collect(),
-                Duration::from_secs_f32(FRAME),
-            );
-            view()
-                .flex_1()
-                .relative()
-                .items_center()
-                .justify_center()
-                .gap_3()
-                .child(fog)
-                .child(image(icons::MARK).w(px(MARK_SIZE)).h(px(MARK_SIZE)))
-                .child(themed(move || bars::private_badge(ui)))
-                .child(themed(move || search_card(ui)))
+            let placed = signal(browser_core::backdrop::Rect::default());
+            view().flex_1().relative().items_center().justify_center().gap_3().child(tarn_nsh_shared::backdrop::backdrop(move || placed.get())).child(
+                view()
+                    .w_full()
+                    .max_w(px(SEARCH_WIDTH))
+                    .items_center()
+                    .gap_3()
+                    .pointer_events(PointerEvents::BoxNone)
+                    .on_layout(move |b: &Bounds<Points>| {
+                        let r = tarn_nsh_shared::backdrop::rect(b);
+                        placed.set(browser_core::backdrop::Rect::new(r.x + SEARCH_SIDE, r.y, r.w - 2. * SEARCH_SIDE, r.h));
+                    })
+                    .child(image(icons::MARK).w(px(MARK_SIZE)).h(px(MARK_SIZE)))
+                    .child(themed(move || bars::private_badge(ui)))
+                    .child(themed(move || search_card(ui))),
+            )
         },
     )
 }
@@ -727,7 +730,7 @@ fn search_card(ui: Ui) -> impl IntoElement {
         .relative()
         .w_full()
         .max_w(px(SEARCH_WIDTH))
-        .px(px(browser_core::effects::MAX_SIDE + 8.))
+        .px(px(SEARCH_SIDE))
         .child(view().relative().child(tarn_nsh_shared::search_fx::search_fx(SEARCH_ROW)).child(field))
         .child(when(move || ui.mac.get(), move || mac::popovers::start_pills(ui)))
 }
@@ -768,6 +771,8 @@ fn back(ui: Ui) -> bool {
 
 #[component]
 pub fn App() -> impl IntoElement {
+    // Before the shell opens, so its first theme already knows whether glass can be drawn.
+    tarn_nsh_shared::glass::set_available(cfg!(target_os = "ios") && os_version().0 >= 26);
     open_shell();
     let ui = Ui {
         rev: signal(0),

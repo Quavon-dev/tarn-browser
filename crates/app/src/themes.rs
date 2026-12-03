@@ -22,6 +22,8 @@ pub(crate) struct State {
     pub space: Option<ThemeRef>,
     pub store_sheet: browser_core::extensions::install::StoreSheet<browser_core::theme_fetch::StoreOffer>,
     pub store_busy: bool,
+    pub effect_notice: Option<String>,
+    pub backdrop_notice: Option<String>,
 }
 
 pub(crate) fn merge_revocations(core: &AppCore, list: &shield::revocations::Revocations) -> bool {
@@ -46,7 +48,12 @@ pub(crate) fn apply(core: &AppCore, system_light: bool) {
     let look = browser_core::theme_library::look(&core.disk, shown, state.safe, can);
     Theme::set_tokens(look.tokens, p.meta.scheme, p.font.clone());
     Theme::set_frame(browser_core::frame::margin(&core.disk));
+    let liquid = liquid_available() && browser_core::theme_library::LIQUID_GLASS.on(&core.disk);
+    Theme::set_liquid(liquid.then(|| browser_core::theme_library::liquid_clearness(&core.disk)));
+    // Liquid Glass sits below GPUI's layer, which an opaque window would hide; its window is
+    // opaque through the platform fills instead.
     let backing = match look.window {
+        browser_core::theme::Backing::Opaque if liquid => CLEAR,
         browser_core::theme::Backing::Opaque => OPAQUE,
         browser_core::theme::Backing::Clear => CLEAR,
         browser_core::theme::Backing::Blurred => BLURRED,
@@ -55,7 +62,11 @@ pub(crate) fn apply(core: &AppCore, system_light: bool) {
     state.reached = look.transparency;
     state.glass = browser_core::theme_library::glass_on(&core.disk);
     crate::prefs::apply_accent(&core.disk);
-    Theme::set_search_effect(browser_core::theme_library::search_effect(&core.disk, shown));
+    let effect = browser_core::theme_library::search_effect(&core.disk, shown);
+    Theme::set_search_effect(effect.style);
+    Theme::set_scene(browser_core::theme_library::scene(&core.disk, shown));
+    state.backdrop_notice = browser_core::theme_library::backdrop_notice(&core.disk);
+    state.effect_notice = effect.notice;
     state.active = Some(active);
 }
 
@@ -69,6 +80,11 @@ pub(crate) fn follow_space(pick: Option<ThemeRef>, cx: &mut App) {
     core.themes.borrow_mut().space = pick;
     apply(&core, system_light(cx));
     refresh(cx);
+}
+
+/// Liquid Glass needs the system's glass material, which macOS has from version 26.
+pub(crate) fn liquid_available() -> bool {
+    cfg!(target_os = "macos") && gpui::glass_available()
 }
 
 static BACKING: AtomicU8 = AtomicU8::new(OPAQUE);

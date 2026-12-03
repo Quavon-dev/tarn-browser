@@ -25,7 +25,7 @@ use url::Url;
 use super::super::{Screen, Ui, bars};
 use crate::theme::{TEXT_TITLE, TOOLBAR_HEIGHT, Theme, themed};
 
-const OFFERED: [Command; 37] = [
+const OFFERED: [Command; 39] = [
     Command::ReturnToPinned,
     Command::OpenFile,
     Command::ReopenClosedTab,
@@ -52,6 +52,8 @@ const OFFERED: [Command; 37] = [
     Command::CloseSplit,
     Command::TabsOnTop,
     Command::GlassDesign,
+    Command::NextSearchEffect,
+    Command::NextBackdrop,
     Command::SidebarChats,
     Command::Ask,
     Command::AskPage,
@@ -107,7 +109,7 @@ fn reload_button(ui: Ui) -> impl IntoElement {
         if reduce_motion() {
             return tool_button(glyphs::CLOSE, name, Placement::Right, press).into_element();
         }
-        tarn_nsh_shared::controls::icon_button(tarn_nsh_shared::motion::spinner(16., glyphs::icon(glyphs::RELOAD, 16.)), name, press)
+        tarn_nsh_shared::controls::glass_icon_button(tarn_nsh_shared::motion::spinner(16., glyphs::icon(glyphs::RELOAD, 16.)), name, press)
             .text_color(Theme::text())
             .into_element()
     })
@@ -532,6 +534,20 @@ fn run(ui: Ui, command: Command) {
         }),
         Command::GlassDesign => ui.act(|s| {
             s.toggle_glass_design();
+            Vec::new()
+        }),
+        Command::NextSearchEffect => ui.act(|s| {
+            if let Err(e) = browser_core::theme_library::next_effect(&s.core.disk) {
+                s.notice = Some(e);
+            }
+            s.apply_theme();
+            Vec::new()
+        }),
+        Command::NextBackdrop => ui.act(|s| {
+            if let Err(e) = browser_core::theme_library::next_backdrop(&s.core.disk) {
+                s.notice = Some(e);
+            }
+            s.apply_theme();
             Vec::new()
         }),
         Command::SidebarChats => ui.act(|s| {

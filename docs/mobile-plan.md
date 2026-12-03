@@ -946,6 +946,10 @@ Mac layout) gives rounder corners and softer edges only: the core is asked for `
 Settings offers Corners but no Transparency or Blur. Gap on iOS: a full-screen app has nothing of the
 home screen behind it, and the web views draw above the NSH views, so there is nothing to see through.
 Android could show the wallpaper instead (port backlog).
+Liquid Glass on iOS 26 and later uses NSH's `glassEffect` (`UIGlassEffect`) through
+`tarn_nsh_shared::glass`; a button takes it as a `backdrop` child, as glass set on a button itself
+shows on every other button. Gap on Android: it has no glass material, so Settings does not offer
+Liquid Glass there.
 
 ### Install script and portable build
 
@@ -982,8 +986,8 @@ showing, and creates the tab only when a result is picked, so Cancel creates not
 Settings › New tab opens › Empty tab, opens an empty tab first as before);
 surface cards for the prompt card, notices and the find bar; pill buttons with a pressed fill; segmented
 controls for the Shield level and search engine; switches with the accent track; tiles with radius 14 and an
-accent ring for the active tab; the brand mark on an empty tab over the drifting ASCII fog
-(`tarn_nsh_shared::fog`, one still frame under the system's reduced motion).
+accent ring for the active tab; the brand mark on an empty tab over the theme's backdrop, the drifting
+ASCII fog by default (`tarn_nsh_shared::backdrop`, one still frame under the system's reduced motion).
 
 Mobile conventions instead of desktop ones:
 - the toolbar sits at the bottom on phones (Back, Forward, New Tab, Tabs, Menu) and moves into the top bar

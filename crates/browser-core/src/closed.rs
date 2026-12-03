@@ -259,11 +259,12 @@ impl Model {
     /// whose space or moved tab is gone, is skipped.
     pub fn pop_undo<D: WebsiteData>(&mut self, core: &Core<D>) -> Option<Step> {
         let (closed, spaces) = (&self.closed_tabs, &self.spaces);
-        self.undo.pop(|step| match step {
-            Step::Closed(serial) => closed.reopenable(*serial, spaces),
-            Step::CleanUp(undo) => spaces.iter().any(|s| !s.private && s.space.id == undo.space_id()),
-            Step::Moved(from) => core.store(from.key.private).tab(from.key.id).is_ok(),
-        })
+        self.undo.pop(|step| undoable(closed, spaces, core, step))
+    }
+
+    /// Whether Undo would take back a Clean Up, so the shell can let its rows move back.
+    pub fn next_undo_is_sort<D: WebsiteData>(&self, core: &Core<D>) -> bool {
+        matches!(self.undo.next(|step| undoable(&self.closed_tabs, &self.spaces, core, step)), Some(Step::CleanUp(_)))
     }
 
     /// The spaces with unpinned tabs unused for `max_age`, so they outlive a restart as bookmarks;
@@ -290,6 +291,14 @@ impl Model {
 fn archive_folder(store: &Store, profile_id: Id, now: i64) -> Option<Id> {
     let marks = store.bookmarks(profile_id).ok()?;
     top_folder(&marks, ARCHIVE_FOLDER).or_else(|| store.add_bookmark(profile_id, None, None, ARCHIVE_FOLDER, now).ok().map(|b| b.id))
+}
+
+fn undoable<D: WebsiteData>(closed: &ClosedTabs, spaces: &[SpaceRef], core: &Core<D>, step: &Step) -> bool {
+    match step {
+        Step::Closed(serial) => closed.reopenable(*serial, spaces),
+        Step::CleanUp(undo) => spaces.iter().any(|s| !s.private && s.space.id == undo.space_id()),
+        Step::Moved(from) => core.store(from.key.private).tab(from.key.id).is_ok(),
+    }
 }
 
 #[cfg(test)]

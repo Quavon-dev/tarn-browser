@@ -713,11 +713,19 @@ impl Browser {
             self.model.undo.push(Step::CleanUp(undo.clone()), private);
         }
         if sort.changed {
+            self.arm_reflow();
             self.reload_space();
             Self::sync_other_windows(cx);
         }
         self.show_toast_as(tone, text, undo.map(|undo| crate::toast::Action::UndoSort(Box::new((private, undo)))), cx);
         cx.notify();
+    }
+
+    /// The rows Tidy or its Undo move glide to their new places.
+    fn arm_reflow(&self) {
+        if !self.pref(Pref::ReduceMotion) {
+            self.motion.reflow.borrow_mut().arm(std::time::Instant::now());
+        }
     }
 
     /// Undo that no text field took: the page's own while it has the focus, else the window's
@@ -757,6 +765,7 @@ impl Browser {
                 self.show_toast_as(browser_core::toast::Tone::Warning, "Could not undo the sort", None, cx);
             }
         }
+        self.arm_reflow();
         self.reload_space();
         Self::sync_other_windows(cx);
     }

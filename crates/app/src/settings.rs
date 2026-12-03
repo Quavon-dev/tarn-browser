@@ -87,7 +87,7 @@ const PANES: [(SettingsPane, Icon, &str, &str, &str); 15] = [
         Icon::Palette,
         "Appearance",
         "Theme, accent colour, motion and layout.",
-        "theme dark light match system accent colour color motion reduce style layout toolbar compact density sidebar search bar effect tips design glass liquid transparency translucent blur corners round square wide frame margin edge thickness colours tint pinned sites tiles favorites groups folders cards rows chats assistant changed unread dots sleeping dim hover preview snapshot window solid toolbar",
+        "theme dark light match system accent colour color motion reduce style layout toolbar compact density sidebar search bar effect effects backdrop backdrops background start page tips design glass liquid transparency translucent blur corners round square wide frame margin edge thickness colours tint pinned sites tiles favorites groups folders cards rows chats assistant changed unread dots sleeping dim hover preview snapshot window solid toolbar",
     ),
     (
         SettingsPane::Tabs,
@@ -811,7 +811,7 @@ impl Render for SettingsWindow {
             .flex()
             .flex_col()
             .gap(px(2.))
-            .bg(Theme::panel_nav())
+            .map(|d| ui::glass::GlassExt::panel(d, 0., Theme::panel_nav()))
             .border_r_1()
             .border_color(Theme::separator())
             .window_control_area(gpui::WindowControlArea::Drag)
@@ -847,6 +847,7 @@ impl Render for SettingsWindow {
                     .rounded(px(Theme::radius_small()))
                     .cursor_pointer()
                     .relative()
+                    .map(|d| if selected { ui::glass::control(d, Theme::radius_small()) } else { d })
                     .child(ui::motion::state_fill(selected, Theme::selected(), Theme::radius_small()))
                     .when(selected, |d| d.font_weight(FontWeight::MEDIUM))
                     .when(!selected, |d| d.child(hover_fill(Theme::radius_small())))
@@ -947,7 +948,7 @@ impl Render for SettingsWindow {
             }))
             .size_full()
             .flex()
-            .bg(Theme::panel())
+            .map(|d| ui::glass::GlassExt::panel(d, 0., Theme::panel()))
             .text_size(px(TEXT))
             .text_color(Theme::text())
             .font_family(Theme::font())
@@ -1170,7 +1171,7 @@ impl SettingsWindow {
         }));
         let toolbar = if s.prefs.get(Pref::SidebarToolbar) { 0 } else { 1 + s.prefs.get(Pref::CompactToolbar) as usize };
         let top = self.browser.upgrade().is_some_and(|b| b.read(cx).tab_placement == browser_core::layout::TabPlacement::Top) as usize;
-        let motion = "Pop-ups, cards, tabs and the sidebar appear without animation, and the search bar effect holds still.";
+        let motion = "Pop-ups, cards, tabs and the sidebar appear without animation, and the search bar effect and the backdrop hold still.";
         let reduce_motion = if s.reduce && !s.prefs.get(Pref::ReduceMotion) {
             let system = if cfg!(windows) {
                 "On while animations are off in Windows settings."
@@ -1315,7 +1316,7 @@ impl SettingsWindow {
                     )),
             )
             .child(section("Motion and tips"))
-            .child(group().child(reduce_motion).child(self.search_effect_row(false, cx)).child(self.pref_row(
+            .child(group().child(reduce_motion).child(self.pref_row(
                 false,
                 Pref::FeatureHints,
                 "Shortcut tips",

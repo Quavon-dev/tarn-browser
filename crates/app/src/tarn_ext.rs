@@ -1165,6 +1165,7 @@ pub(crate) fn buttons(b: &Browser, cx: &mut gpui::Context<Browser>) -> Vec<gpui:
                     .child(img(icon).w(px(16.)).h(px(16.))),
                 None => icon_button(("tarn-extension", ix), Icon::Braces, true),
             };
+            let element = ui::glass::control(element, 14.);
             let badge = button.state.badge_text.clone();
             let color = button.state.badge_color.map_or(Theme::accent(), |[r, g, bl, a]| Rgba {
                 r: f32::from(r) / 255.,

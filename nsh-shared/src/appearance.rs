@@ -4,14 +4,13 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use browser_core::effects::Effect;
 use browser_core::extensions::install::{StoreContext, StoreSheet, StoreToken};
 use browser_core::github::Hop;
 use browser_core::prefs::{self, ACCENTS, COMPACT, FEATURE_HINTS, REDUCE_MOTION, THEME_ACCENT};
 use browser_core::tabs::TabKey;
 use browser_core::theme::{self, Backing, Corners, Origin, Scheme, Selection, Source, ThemeRef};
 use browser_core::theme_fetch::{self as fetch, Pending, Release};
-use browser_core::theme_library::{self as library, Card};
+use browser_core::theme_library::{self as library, BackdropChoice, Card, EffectChoice};
 use nsh_base::input;
 use nsh_core::file_dialog::{FileFilter, SaveDialog};
 use nsh_core::picker::FilePickRequest;
@@ -41,6 +40,10 @@ pub trait Host: Copy + 'static {
     }
     fn layout(self) -> Option<Layout> {
         None
+    }
+    /// Whether Settings offers Liquid Glass: only where the system draws it.
+    fn liquid_glass(self) -> bool {
+        crate::glass::available()
     }
     fn open_link(self, url: &'static str);
     fn store_link_allowed(self, tab: TabKey, store_url: &str) -> bool;
@@ -124,6 +127,16 @@ impl<H: Host> Pane<H> {
             if let Some(file) = pick_files(request).await.into_iter().next() {
                 self.add(library::read_bytes(&file.name, file.data.bytes().to_vec()));
             }
+        });
+    }
+
+    fn import_installable(self, kind: &str, add: fn(&Store, &str, i64) -> Result<Id, String>) {
+        let request = FilePickRequest::new(false, 1).filter(FileFilter::new(kind, ["css"]));
+        detached(async move {
+            let Some(file) = pick_files(request).await.into_iter().next() else { return };
+            let added = library::read_bytes(&file.name, file.data.bytes().to_vec())
+                .and_then(|css| self.host.with_store(|s| add(s, &css, browser_core::now()).map(drop)));
+            self.report(added, "Added and chosen.");
         });
     }
 
@@ -334,7 +347,7 @@ impl<H: Host> Pane<H> {
         let index = self.state.with_untracked(|s| s.catalog.clone());
         match self.host.with_store(|s| fetch::store_confirm(s, &offer.entry, context, index.as_ref(), now_secs())) {
             Ok(fetch::StoreOffer::Listed(entry)) => {
-                let existing = self.host.with_store(|s| fetch::installed_official(s, &entry.id));
+                let existing = self.host.with_store(|s| fetch::installed_official(s, &entry));
                 self.install_official(entry, existing);
             }
             Ok(fetch::StoreOffer::Unlisted(id)) => {
@@ -348,7 +361,7 @@ impl<H: Host> Pane<H> {
         }
     }
 
-    fn install_official(self, entry: shield::catalog::ThemeEntry, existing: Option<Id>) {
+    fn install_official(self, entry: fetch::Item, existing: Option<Id>) {
         if !self.begin() {
             return;
         }
@@ -357,7 +370,10 @@ impl<H: Host> Pane<H> {
             let result = Self::off_thread(move |net| fetch::fetch_official(net, &fetched)).await;
             self.set(|s| s.busy = false);
             let saved = self.host.with_store(|s| fetch::save_official(s, &entry, existing, result, browser_core::now()));
-            self.installed(saved, "Installed.");
+            match (&entry, existing) {
+                (fetch::Item::Effect(_) | fetch::Item::Backdrop(_), None) => self.report(saved.map(drop), "Installed."),
+                _ => self.installed(saved, "Installed."),
+            }
         });
     }
 }
@@ -540,12 +556,101 @@ fn reduce_motion_row<H: Host>(pane: Pane<H>) -> View {
         .child(view().px_3().child(small(format!("{MOTION_NOTE} Always on while {system}."))))
 }
 
-const MOTION_NOTE: &str = "Pop-ups, cards, tabs and the sidebar appear without animation, and the search bar effect holds still.";
+const MOTION_NOTE: &str = "Pop-ups, cards, tabs and the sidebar appear without animation, and the search bar effect and the backdrop hold still.";
 
-fn effect_row<H: Host>(pane: Pane<H>) -> View {
-    let stored = pane.host.with_store(library::chosen_effect);
-    let choices: Vec<(&str, Option<Effect>)> = std::iter::once(("Theme", None)).chain(Effect::ALL.map(|e| (e.label(), Some(e)))).collect();
-    choice_row("Search bar effect", "Around the search field on the start page.", picks(pane, "Search bar effect", stored, &choices, library::set_effect))
+struct Installable<C> {
+    title: &'static str,
+    about: &'static str,
+    noun: &'static str,
+    file: &'static str,
+    more: &'static str,
+    more_about: &'static str,
+    add_many: &'static str,
+    add_file: &'static str,
+    chosen: C,
+    choices: [(&'static str, C); 2],
+    installed: fn(Id) -> C,
+    rows: Vec<library::EffectRow>,
+    notice: Option<String>,
+    set: fn(&Store, C) -> Result<(), String>,
+    add: fn(&Store, &str, i64) -> Result<Id, String>,
+    remove: fn(&Store, Id) -> Result<(), String>,
+}
+
+fn effect_rows<H: Host>(pane: Pane<H>) -> Vec<View> {
+    let (chosen, rows, notice) = pane.host.with_store(|s| (library::effect_choice(s), library::effect_rows(s), library::effect_notice(s)));
+    installable_rows(
+        pane,
+        Installable {
+            title: "Search Bar Effect",
+            about: "Around the search field on the start page, or one of your effects below.",
+            noun: "effect",
+            file: "Search bar effect",
+            more: "More effects",
+            more_about: "Official effects at themes.tarnbrowser.com, or a .css effect file.",
+            add_many: "Add Effects\u{2026}",
+            add_file: "Add Effect from File\u{2026}",
+            chosen,
+            choices: [("From theme", EffectChoice::Theme), ("None", EffectChoice::None)],
+            installed: EffectChoice::Installed,
+            rows,
+            notice,
+            set: library::set_effect_choice,
+            add: library::add_effect,
+            remove: library::remove_effect,
+        },
+    )
+}
+
+fn backdrop_rows<H: Host>(pane: Pane<H>) -> Vec<View> {
+    let (chosen, rows, notice) = pane.host.with_store(|s| (library::backdrop_choice(s), library::backdrop_rows(s), library::backdrop_notice(s)));
+    installable_rows(
+        pane,
+        Installable {
+            title: "Backdrop",
+            about: "Behind the start page, or one of your backdrops below. A backdrop that reacts to the pointer sees it there only.",
+            noun: "backdrop",
+            file: "Backdrop",
+            more: "More backdrops",
+            more_about: "Official backdrops at themes.tarnbrowser.com, or a .css backdrop file.",
+            add_many: "Add Backdrops\u{2026}",
+            add_file: "Add Backdrop from File\u{2026}",
+            chosen,
+            choices: [("From theme", BackdropChoice::Theme), ("None", BackdropChoice::None)],
+            installed: BackdropChoice::Installed,
+            rows,
+            notice,
+            set: library::set_backdrop_choice,
+            add: library::add_backdrop,
+            remove: library::remove_backdrop,
+        },
+    )
+}
+
+fn installable_rows<H: Host, C: Copy + PartialEq + 'static>(pane: Pane<H>, k: Installable<C>) -> Vec<View> {
+    let Installable { chosen, set, add, remove, file, noun, .. } = k;
+    let mut rows = vec![choice_row(k.title, k.about, picks(pane, k.title, chosen, &k.choices, set))];
+    rows.extend(k.notice.map(|n| view().px_3().pb_2().child(note(n, true))));
+    rows.extend(k.rows.into_iter().map(|e| {
+        let question = format!("Remove the {noun} \u{201C}{}\u{201D}?", e.name);
+        let choice = (k.installed)(e.id);
+        let usable = !e.withdrawn;
+        row()
+            .child(view().flex_col().flex_1().min_w(px(0.)).child(label(e.name).truncate()).child(badge(e.badge)))
+            .children((usable && chosen == choice).then(|| small("In use").into_element()))
+            .children((usable && chosen != choice).then(|| pill("Use", move || pane.quietly(pane.host.with_store(|s| set(s, choice)))).into_element()))
+            .child(pill("Remove\u{2026}", move || {
+                confirm(question.clone(), "Its file is deleted.", "Remove", move || pane.report(pane.host.with_store(|s| remove(s, e.id)), "Removed."))
+            }))
+    }));
+    let host = pane.host;
+    rows.push(
+        row()
+            .child(view().flex_col().flex_1().child(label(k.more)).child(small(k.more_about)))
+            .child(pill(k.add_many, move || host.open_link(browser_core::extensions::THEME_STORE_URL)))
+            .child(pill(k.add_file, move || pane.import_installable(file, add))),
+    );
+    rows
 }
 
 pub fn choice_row(title: &'static str, about: impl Into<SharedString>, choices: View) -> View {
@@ -570,6 +675,10 @@ fn picks<H: Host, T: Copy + PartialEq + 'static>(
     )
 }
 
+/// Steps of Liquid Glass's clearness on touch, where the desktop has a slider.
+const CLEARNESS_STEPS: [u8; 5] = [0, 30, 50, 70, 100];
+const CLEARNESS_NOTE: &str = "How much of what sits behind the glass shows through.";
+
 fn design_group<H: Host>(pane: Pane<H>, lead: Vec<View>) -> View {
     let host = pane.host;
     let backing = host.backing();
@@ -584,6 +693,16 @@ fn design_group<H: Host>(pane: Pane<H>, lead: Vec<View>) -> View {
     };
     let mut rows =
         group().children(lead).child(choice_row("Window", about, picks(pane, "Window", on, &[("Solid", false), ("Glass", true)], library::set_glass_on)));
+    if host.liquid_glass() {
+        let liquid = host.with_store(|s| library::LIQUID_GLASS.on(s));
+        rows = rows.child(switch_row("Liquid Glass", move || liquid, move || pane.quietly(saved(host.with_store(|s| library::LIQUID_GLASS.set(s, !liquid))))));
+        if liquid {
+            let clearness = host.with_store(library::liquid_clearness);
+            let labels = CLEARNESS_STEPS.map(|v| format!("{v} %"));
+            let steps: Vec<(&str, u8)> = labels.iter().map(String::as_str).zip(CLEARNESS_STEPS).collect();
+            rows = rows.child(choice_row("Clearness", CLEARNESS_NOTE, picks(pane, "Clearness", clearness, &steps, library::set_liquid_clearness)));
+        }
+    }
     let corners = Corners::ALL.map(|c| (c.label(), c));
     if !on {
         let picked = host.with_store(library::classic_corners);
@@ -788,7 +907,7 @@ fn body<H: Host>(pane: Pane<H>) -> View {
         ))));
     }
     let motion = if host.accent_and_motion() { group().child(reduce_motion_row(pane)) } else { group() };
-    page = page.child(view().pt_4().pb_2().child(caps_label("Motion"))).child(motion.child(effect_row(pane)));
+    page = page.child(view().pt_4().pb_2().child(caps_label("Motion"))).child(motion.children(effect_rows(pane)).children(backdrop_rows(pane)));
     if let Some(density) = density {
         page =
             page.child(view().pt_4().pb_2().child(caps_label("Density"))).child(group().child(density)).child(view().pt_1().child(small(prefs::COMPACT_NOTE)));

@@ -7,10 +7,11 @@ use std::sync::{Arc, LazyLock};
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, AssetSource, Context, Focusable, FontWeight, HighlightStyle, InteractiveElement, IntoElement, ParentElement, RenderImage, Rgba, SharedString,
-    Stateful, StatefulInteractiveElement, Styled, StyledText, Window, canvas, div, img, prelude::FluentBuilder, px, relative,
+    AnyElement, AssetSource, Context, Focusable, FontWeight, InteractiveElement, IntoElement, ParentElement, RenderImage, Rgba, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, Window, canvas, div, img, prelude::FluentBuilder, px, relative,
 };
-use ui::controls::{button, field, icon_button, list_row, secure_button, secure_ghost_button, secure_surface, surface, tab_stop, tooltip};
+use ui::controls::{button, field, icon_button, list_row, secure_button, secure_ghost_button, surface, tab_stop, tooltip};
+use ui::glass::GlassExt;
 use ui::icon::{ICON_MEDIUM, ICON_SMALL, Icon, MARK, icon};
 use ui::motion::{EXIT, FADE, SLIDE, pop_in, pop_out, progress};
 use ui::motion::{hover_fill, hover_fill_with};
@@ -22,6 +23,10 @@ use engine::{PromptKind, WebView};
 
 use browser_core::command::Section;
 
+mod backdrop;
+
+pub use backdrop::StartBackdrop;
+
 use crate::browser::{Browser, CommandMode, Suggestion, Target};
 use crate::prefs::Pref;
 use crate::profiles::profile_dot;
@@ -29,7 +34,7 @@ use crate::sidebar::site_icon;
 use crate::toolbar::shield_badge;
 
 fn floating() -> gpui::Div {
-    secure_surface(Theme::radius_panel()).mb_2().flex_none().shadow(Elevation::Floating.shadow()).text_size(px(TEXT))
+    ui::controls::raised_secure_surface(Theme::radius_panel(), Elevation::Floating.offset_blur()).mb_2().flex_none().text_size(px(TEXT))
 }
 
 const BANNER_HEIGHT: f32 = 42.;
@@ -265,10 +270,10 @@ fn page_banners(
 
 fn find_bar(b: &Browser, window: &mut Window, cx: &mut Context<Browser>) -> gpui::Div {
     let focused = b.find_input.focus_handle(cx).is_focused(window);
-    surface(Theme::radius_panel())
+    ui::glass::control(ui::controls::glass_surface(Theme::radius_panel()), Theme::radius_panel())
         .mb_2()
         .flex_none()
-        .shadow(Elevation::Floating.shadow())
+        .when(Theme::liquid().is_none(), |d| d.shadow(Elevation::Floating.shadow()))
         .when(focused, |d| d.border_color(Theme::accent()))
         .text_size(px(TEXT))
         .h(px(40.))
@@ -733,6 +738,7 @@ fn start(b: &Browser, reduce: bool, cx: &mut Context<Browser>) -> AnyElement {
             .border_color(Theme::surface_edge())
             .text_size(px(TEXT_SMALL))
             .text_color(Theme::muted())
+            .map(|d| ui::glass::control(d, 14.))
     };
     let suggestions = div()
         .id("start-suggestions")
@@ -755,14 +761,14 @@ fn start(b: &Browser, reduce: bool, cx: &mut Context<Browser>) -> AnyElement {
             .map(|(ix, row)| row.on_click(cx.listener(move |b, _, window, cx| b.submit_command(ix, window, cx)))),
         );
     let (space_at, shield_at) = (std::rc::Rc::<std::cell::Cell<_>>::default(), std::rc::Rc::<std::cell::Cell<_>>::default());
-    let card = surface(Theme::radius_card())
+    let card = ui::controls::glass_surface(Theme::radius_card())
         .id("start-card")
         .border_color(Theme::accent_soft())
         .w_full()
         .min_h_0()
         .flex()
         .flex_col()
-        .shadow(Elevation::Modal.shadow())
+        .panel_fill(Theme::radius_card(), Theme::surface(), Some(Elevation::Modal.offset_blur()), Theme::surface_gradient())
         .text_size(px(TEXT))
         .when(!typing, |d| d.cursor_pointer().on_click(cx.listener(|b, _, w, cx| b.open_command(CommandMode::NewTab, w, cx))))
         .child(
@@ -843,6 +849,10 @@ fn start(b: &Browser, reduce: bool, cx: &mut Context<Browser>) -> AnyElement {
             }))
             .child(button("servers-refresh", "Refresh", false).on_click(cx.listener(|b, _, _, cx| b.refresh_local_servers(cx))))
     });
+    let card_at = b.start_backdrop.update(cx, |backdrop, _| {
+        backdrop.reduce = reduce;
+        backdrop.card.clone()
+    });
     let column = div()
         .size_full()
         .flex()
@@ -854,33 +864,30 @@ fn start(b: &Browser, reduce: bool, cx: &mut Context<Browser>) -> AnyElement {
         .gap_7()
         .child(MARK_IMAGE.clone().map_or_else(|| img(MARK), img).w(px(64.)).h(px(64.)).flex_none())
         .child(pop_in(
-            div().relative().w(px(680.)).max_w_full().min_h_0().flex().flex_col().child(b.search_fx.clone()).child(card.occlude()),
+            div()
+                .relative()
+                .w(px(680.))
+                .max_w_full()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .child(b.search_fx.clone())
+                .child(card.occlude())
+                .child(crate::address::measure(card_at)),
             ("start-card", typing as usize),
             reduce,
         ))
         .children(servers);
-    let left = (b.sidebar_width + crate::sidebar::SIDEBAR_MARGIN) * b.sidebar_shown();
-    b.fog.update(cx, |fog, _| (fog.reduce, fog.left) = (reduce, left));
     b.search_fx.update(cx, |fx, _| fx.reduce = reduce);
     div()
         .flex_1()
         .min_h_0()
         .relative()
         .when(typing, |d| d.on_mouse_down(gpui::MouseButton::Left, cx.listener(|b, _, w, cx| b.dismiss_overlay(w, cx))))
-        .child(b.fog.clone())
+        .child(b.start_backdrop.clone())
         .child(column)
         .into_any_element()
 }
-
-#[cfg(target_os = "macos")]
-const FOG_FONT: (&str, f32) = ("Menlo", 6.02);
-#[cfg(windows)]
-const FOG_FONT: (&str, f32) = ("Consolas", 5.5);
-const FOG_LINE: f32 = 11.;
-
-type FogLine = (SharedString, Vec<(std::ops::Range<usize>, HighlightStyle)>);
-/// Columns, rows, animation step and theme generation of a cached frame.
-type FogKey = (usize, usize, u32, u32);
 
 type Input = Rc<std::cell::Cell<Option<Instant>>>;
 
@@ -893,8 +900,8 @@ pub(crate) struct Watch {
 }
 
 impl Watch {
-    pub(crate) fn fog(&self) -> Fog {
-        Fog { reduce: false, left: 0., motion: Motion::new(self.input.clone()), frame: None }
+    pub(crate) fn start_backdrop(&self) -> StartBackdrop {
+        StartBackdrop::new(Motion::new(self.input.clone()))
     }
 
     pub(crate) fn search_fx(&self) -> SearchFx {
@@ -978,56 +985,6 @@ impl Motion {
     }
 }
 
-/// The ASCII cloud bank behind the start card, redrawn every `fog::FRAME`; its own view, so
-/// windows that observe the `Browser` are not notified. One still frame while motion is reduced
-/// or the theme asks for it; none when the theme turns it off. Paused unless its window is the
-/// active one of the active app, so a frame redraws one window only, and held after
-/// `effects::IDLE` without input.
-pub struct Fog {
-    pub(crate) reduce: bool,
-    /// The window's width left of the content area, which the fog does not cover.
-    pub(crate) left: f32,
-    motion: Motion,
-    frame: Option<(FogKey, Vec<FogLine>)>,
-}
-
-impl gpui::Render for Fog {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        use browser_core::fog;
-        let size = window.viewport_size();
-        let (cols, rows) = (((f32::from(size.width) - self.left).max(0.) / FOG_FONT.1) as usize, (f32::from(size.height) / FOG_LINE) as usize);
-        let mode = Theme::fog_mode();
-        let still = self.reduce || mode != browser_core::theme::Fog::On;
-        let elapsed = self.motion.elapsed(!still, std::time::Duration::from_secs_f32(fog::FRAME), window, cx);
-        let step = if still { 0 } else { fog::step(elapsed) };
-        let key = (cols, rows, step, Theme::generation());
-        if mode == browser_core::theme::Fog::Off {
-            self.frame = None;
-        } else if self.frame.as_ref().is_none_or(|(k, _)| *k != key) {
-            let rows = fog::frame(cols, rows, step).into_iter().map(|row| {
-                let shades =
-                    row.shades.into_iter().map(|(range, shade)| (range, HighlightStyle { color: Some(Theme::fog(shade).into()), ..Default::default() }));
-                (SharedString::from(row.text), shades.collect())
-            });
-            self.frame = Some((key, rows.collect()));
-        }
-        let lines = self.frame.iter().flat_map(|(_, rows)| rows).map(|(text, shades)| StyledText::new(text.clone()).with_highlights(shades.clone()));
-        div()
-            .absolute()
-            .inset_0()
-            .overflow_hidden()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .whitespace_nowrap()
-            .font_family(FOG_FONT.0)
-            .text_size(px(10.))
-            .line_height(px(FOG_LINE))
-            .children(lines)
-    }
-}
-
 /// The start card's Shield level, in the fixed security palette (threat model S29).
 fn start_shield(level: shield::ShieldLevel) -> Stateful<gpui::Div> {
     div()
@@ -1041,6 +998,7 @@ fn start_shield(level: shield::ShieldLevel) -> Stateful<gpui::Div> {
         .border_1()
         .border_color(Secure::hairline())
         .bg(Secure::chip())
+        .map(|d| ui::glass::control(d, 14.))
         .cursor_pointer()
         .relative()
         .child(hover_fill_with(999., Secure::hover(), Secure::pressed()))
@@ -1057,7 +1015,7 @@ const SEARCH_ROW: f32 = 54.;
 
 /// The theme's search bar effect behind the start and command card (`browser_core::effects`),
 /// redrawn at `effects::FPS` while its window is the active one of the active app; its own view,
-/// like `Fog`, and held like it. One still frame while motion is reduced.
+/// like `StartBackdrop`, and held like it. One still frame while motion is reduced.
 pub struct SearchFx {
     pub(crate) reduce: bool,
     motion: Motion,
@@ -1066,12 +1024,13 @@ pub struct SearchFx {
 impl gpui::Render for SearchFx {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         use browser_core::effects::{self, Effect};
-        let effect = Theme::search_effect();
+        let style = Theme::search_effect();
+        let effect = style.kind;
         let animate = !self.reduce && effect.fps() > 0.;
         let elapsed = self.motion.elapsed(animate, std::time::Duration::from_secs_f32(1. / effect.fps().max(1.)), window, cx);
-        let t = if animate { effects::clock(elapsed + std::time::Duration::from_secs_f32(effects::STILL)) } else { effects::STILL };
+        let t = if animate { style.clock(elapsed) } else { effects::STILL };
         let (side, rise) = effects::reach(effect, SEARCH_ROW);
-        let color = Theme::search_color();
+        let color = style.color(0).map_or_else(Theme::accent, gpui::rgba);
         let layer = div().absolute().top(px(-rise)).left(px(-side)).right(px(-side)).bottom(px(-side)).overflow_hidden();
         // The card sits on an opaque copy of the page colour, so the effect never shows through a
         // translucent card behind its text.
@@ -1089,8 +1048,15 @@ impl gpui::Render for SearchFx {
                     let at = gpui::point(bounds.origin.x + px(side + x - radius), bounds.origin.y + px(rise + y - radius));
                     gpui::Bounds::new(at, gpui::size(px(radius * 2.), px(radius * 2.)))
                 };
-                let frame: Vec<_> = effects::frame(effect, w, h, Theme::radius_card(), t).into_iter().filter(|p| p.alpha > 0.01).collect();
-                let shaded: Vec<_> = frame.iter().map(|p| (p, effects::shade(p, (color.r, color.g, color.b)))).collect();
+                let shaded: Vec<_> = effects::frame(&style, w, h, Theme::radius_card(), t)
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(_, p)| p.alpha > 0.01)
+                    .map(|(i, p)| {
+                        let c = style.color(i).map_or(color, gpui::rgba);
+                        (p, effects::shade(&p, (c.r, c.g, c.b)))
+                    })
+                    .collect();
                 for (p, (((r, g, b), a), _)) in &shaded {
                     let (core, blur) = (p.radius * effects::GLOW_CORE, p.radius * effects::GLOW_SIGMA);
                     let glow = gpui::BoxShadow {
@@ -1113,7 +1079,7 @@ impl gpui::Render for SearchFx {
         layer
             .when(effect == Effect::Glow, |l| {
                 l.child(card().shadow(vec![gpui::BoxShadow {
-                    color: Rgba { a: 0.55 * effects::pulse(t), ..color }.into(),
+                    color: Rgba { a: 0.55 * style.pulse(t), ..color }.into(),
                     offset: gpui::point(px(0.), px(0.)),
                     blur_radius: px(effects::GLOW_BLUR),
                     spread_radius: px(effects::GLOW_SPREAD),

@@ -120,6 +120,8 @@ actions!(
         ToggleSidebarToolbar,
         ToggleSidebarChats,
         ToggleGlassDesign,
+        NextSearchEffect,
+        NextBackdrop,
         OpenAppMenu
     ]
 );
@@ -157,6 +159,8 @@ pub(crate) fn command_action(command: browser_core::palette::Command) -> Option<
         C::SidebarToolbar => &ToggleSidebarToolbar,
         C::SidebarChats => &ToggleSidebarChats,
         C::GlassDesign => &ToggleGlassDesign,
+        C::NextSearchEffect => &NextSearchEffect,
+        C::NextBackdrop => &NextBackdrop,
         C::CloseAllTabs => &CloseAllTabs,
         C::ShowLibrary => &ToggleLibrary,
         C::SaveSnapshot => &library::SaveSnapshot,
@@ -262,7 +266,7 @@ impl Browser {
             window.focus(&self.focus_handle(cx));
         }
         let start = (self.command_mode.is_some() && !self.inline_editing()) || self.model.active.is_none();
-        let watch = self.watch.element(start, [self.fog.entity_id(), self.search_fx.entity_id()], window, cx);
+        let watch = self.watch.element(start, [self.start_backdrop.entity_id(), self.search_fx.entity_id()], window, cx);
         let mut root = self.root_shell(cx);
         root = self.root_tab_actions(root, cx);
         root = self.root_listeners(root, cx);
@@ -327,7 +331,10 @@ impl Browser {
             .size_full()
             .flex()
             .flex_row()
-            .bg(Theme::backdrop())
+            .map(|d| match Theme::liquid() {
+                Some(_) => d.child(ui::glass::native_fill(Theme::backdrop_gradient(), 0., None)),
+                None => d.bg(Theme::backdrop()),
+            })
             .text_color(Theme::text())
             .font_family(Theme::font())
             .text_size(px(ui::theme::TEXT))
@@ -523,6 +530,18 @@ impl Browser {
             }))
             .on_action(cx.listener(|b, _: &ToggleSidebarToolbar, _, cx| b.set_pref(prefs::Pref::SidebarToolbar, !b.pref(prefs::Pref::SidebarToolbar), cx)))
             .on_action(cx.listener(|b, _: &ToggleSidebarChats, _, cx| b.set_pref(prefs::Pref::SidebarChats, !b.pref(prefs::Pref::SidebarChats), cx)))
+            .on_action(cx.listener(|b, _: &NextSearchEffect, _, cx| {
+                if let Err(e) = browser_core::theme_library::next_effect(&b.core.disk) {
+                    b.show_toast_as(browser_core::toast::Tone::Warning, e, None, cx);
+                }
+                cx.defer(themes::changed);
+            }))
+            .on_action(cx.listener(|b, _: &NextBackdrop, _, cx| {
+                if let Err(e) = browser_core::theme_library::next_backdrop(&b.core.disk) {
+                    b.show_toast_as(browser_core::toast::Tone::Warning, e, None, cx);
+                }
+                cx.defer(themes::changed);
+            }))
             .on_action(cx.listener(|b, _: &ToggleGlassDesign, _, cx| {
                 let on = browser_core::theme_library::glass_on(&b.core.disk);
                 if let Err(e) = browser_core::theme_library::set_glass_on(&b.core.disk, !on) {

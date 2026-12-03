@@ -6,7 +6,7 @@ use nsh_base::ButtonElement;
 use nsh_core::element::IntoProp;
 use nsh_core::prelude::*;
 
-use crate::controls::{glyph_tile, icon_button, key_hint, pressable, site_tile, tip};
+use crate::controls::{glass_icon_button, glyph_tile, key_hint, pressable, site_tile, tip};
 use crate::icons;
 use crate::motion::{fading, popping};
 use crate::theme::{Paint, SYSTEM_FONT, Secure, TEXT, TEXT_SMALL, Theme};
@@ -41,7 +41,7 @@ pub fn small(content: impl IntoReactive<SharedString>) -> Text {
 
 pub fn tool_button(glyph: &str, name: &str, side: Placement, press: impl Fn() + 'static) -> ButtonElement {
     let shown = view().size_full().items_center().justify_center().tooltip(tip(name, side)).child(icons::icon(glyph, TOOL_GLYPH));
-    icon_button(shown, name.to_owned(), press)
+    glass_icon_button(shown, name.to_owned(), press)
 }
 
 pub fn tools() -> View {
@@ -62,6 +62,7 @@ pub fn capsule(open: impl Fn() -> bool + Copy + 'static) -> View {
         .border_color(Secure::hairline)
         .font_family(SYSTEM_FONT)
         .text_color(Secure::faint)
+        .map(|v| crate::glass::behind(v, Theme::radius_row(), move || if open() { Secure::pressed() } else { Theme::address_fill() }))
 }
 
 pub fn address_text(name: &'static str, host: impl Fn() -> (String, bool) + Copy + 'static, press: impl Fn() + 'static) -> ButtonElement {
