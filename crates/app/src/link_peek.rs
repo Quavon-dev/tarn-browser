@@ -467,14 +467,12 @@ impl LinkPeekWindow {
             size(screen.right() - at.x, screen.bottom() - at.y)
         });
         let target = resized(start, from, to, edges, max);
-        if target != window.viewport_size() {
-            cx.spawn(async move |this, _| {
-                if this.upgrade().is_some() {
-                    host.resize_keeping_top(f32::from(target.width).into(), f32::from(target.height).into());
-                }
-            })
-            .detach();
-        }
+        cx.spawn(async move |this, _| {
+            if this.upgrade().is_some() {
+                host.resize_keeping_top(f32::from(target.width).into(), f32::from(target.height).into());
+            }
+        })
+        .detach();
     }
 
     fn resize_edge(&self, id: &'static str, edges: (bool, bool), cursor: CursorStyle, cx: &mut Context<Self>) -> impl IntoElement {
