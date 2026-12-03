@@ -28,6 +28,7 @@ use std::time::{Duration, Instant};
 
 use browser_core::settings::Pressure;
 use browser_core::tabs::TabKey;
+use nsh_core::element::StyleRefinement;
 use nsh_core::prelude::*;
 use nsh_core::{LayoutAnimation, LayoutCurve, LayoutTransition};
 use serde_json::{Value, json};
@@ -369,6 +370,12 @@ impl Ui {
     }
 }
 
+/// A bar's bottom padding while text is typed into it: clear of an on-screen keyboard, or of the
+/// system's home indicator when a hardware keyboard leaves none.
+pub(super) fn above_keyboard(s: StyleRefinement) -> StyleRefinement {
+    if keyboard_height().0 > 0. { s.pb_keyboard_plus(px(8.)) } else { s.pb_safe_area_plus(px(8.)) }
+}
+
 /// A field's text after a `;name` expanded, with the caret after it.
 pub(super) fn caret_at_end(text: Signal<String>, field: ElementRef, full: String) {
     let end = full.encode_utf16().count() as u32;
@@ -611,7 +618,7 @@ fn notice(ui: Ui) -> impl IntoElement {
                 let (m, local, tone) = shown.get();
                 Some({
                     let base = if local {
-                        tarn_nsh_shared::controls::secure_surface(Theme::radius_panel()).flex_row().items_center().gap_2().pl_4().pr_1().py_1()
+                        tarn_nsh_shared::controls::secure_surface(Theme::radius_panel()).flex_row().items_center().gap_2().pl_4().pr_2().py_2()
                     } else {
                         tarn_nsh_shared::controls::toast(tone).self_center()
                     };

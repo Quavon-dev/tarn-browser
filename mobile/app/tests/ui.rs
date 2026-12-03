@@ -65,7 +65,7 @@ fn the_phone_shell_opens_tabs_spaces_and_settings() {
     app.wait_for("label:Share").unwrap();
     app.press("label:New Tab").unwrap();
     app.wait_for("label:Cancel").unwrap();
-    assert!(app.screen().matches("label:Tabs 1").unwrap(), "New Tab opens the address field without a tab");
+    assert!(!app.screen().matches("label:Tabs 1").unwrap(), "the bar's buttons step aside while the field is open");
     app.wait_for("QUICK ACTIONS").unwrap();
     assert!(app.screen().matches("label:Show History").unwrap(), "the empty field lists its sections");
     app.press("label:Actions for Show History").unwrap();

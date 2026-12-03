@@ -545,15 +545,9 @@ fn body(ui: Ui, s: &Setup) -> View {
             c.address_in_sidebar,
             |c, v| c.address_in_sidebar = v,
         ),
-        Step::NewTab => options(
-            ui,
-            vec![
-                (false, "Straight to typing".into(), "The command bar opens, ready for a search or an address".into()),
-                (true, "The start page".into(), "Your pinned apps and recent pages first".into()),
-            ],
-            c.start_page,
-            |c, v| c.start_page = v,
-        ),
+        Step::NewTab => {
+            options(ui, setup::NEW_TAB.iter().map(|(v, title, note)| (*v, (*title).into(), (*note).into())).collect(), c.start_page, |c, v| c.start_page = v)
+        }
         Step::Archive => options(
             ui,
             (0..browser_core::closed::ARCHIVE_AFTER.len()).map(|ix| (ix, setup::archive_label(ix).into(), String::new())).collect(),
@@ -1243,7 +1237,7 @@ fn preview(ui: Ui, s: &Setup) -> View {
         }
         Step::NewTab => {
             let overlay = if c.start_page { start_overlay(ui, s) } else { command_overlay() };
-            centre.child(mini_window(ui, s, 1, Some(overlay))).child(pill_label(if c.start_page { "New tab · start page" } else { "New tab · command bar" }))
+            centre.child(mini_window(ui, s, 1, Some(overlay))).child(pill_label(format!("New tab · {}", setup::new_tab_label(c.start_page))))
         }
         Step::Archive => {
             let kept = c.archive == 0;

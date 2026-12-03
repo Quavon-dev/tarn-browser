@@ -224,39 +224,47 @@ pub fn qr(ui: Ui) -> impl IntoElement {
 }
 
 pub fn reading_list(ui: Ui) -> impl IntoElement {
-    let rows = move || ui.read_data(|s| s.reading_list());
-    view().gap_2().child(caption("Pages you saved for later, kept as bookmarks in the Reading List folder.")).child(framed(view().child(each(
-        rows,
-        |b: &store::Bookmark| b.id,
-        move |b, _| {
-            let b = b.get_untracked();
-            let (id, url) = (b.id, b.url.clone().unwrap_or_default());
-            let title = browser_core::text::bounded_title(&b.title);
-            view()
-                .flex_row()
-                .items_center()
-                .child(
-                    detail_row(None, browser_core::command::display_title("", &b.title, &url), Some(address_caption(&url, 2, true)), move || {
-                        ui.show(Screen::Browse);
-                        ui.act(|s| s.navigate(&url));
-                    })
-                    .flex_1(),
-                )
-                .child(icon_button(icons::TRASH, "Remove", move || {
-                    super::panels::confirm(
-                        format!("Remove \u{201C}{title}\u{201D} from the Reading List?"),
-                        "The page is no longer saved for later.",
-                        "Remove",
-                        move || {
-                            ui.act(|s| {
-                                s.remove_from_reading_list(id);
-                                Vec::new()
+    let rows = computed(move || ui.read_data(|s| s.reading_list()));
+    view().gap_2().child(caption("Pages you saved for later, kept as bookmarks in the Reading List folder.")).child(
+        when(
+            move || rows.with(Vec::is_empty),
+            || framed(group().child(tarn_nsh_shared::controls::empty(glyphs::BOOKMARK, "Nothing saved yet. Pages you save for later show here.", None))),
+        )
+        .otherwise(move || {
+            framed(view().child(each(
+                move || rows.get(),
+                |b: &store::Bookmark| b.id,
+                move |b, _| {
+                    let b = b.get_untracked();
+                    let (id, url) = (b.id, b.url.clone().unwrap_or_default());
+                    let title = browser_core::text::bounded_title(&b.title);
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .child(
+                            detail_row(None, browser_core::command::display_title("", &b.title, &url), Some(address_caption(&url, 2, true)), move || {
+                                ui.show(Screen::Browse);
+                                ui.act(|s| s.navigate(&url));
                             })
-                        },
-                    )
-                }))
-        },
-    ))))
+                            .flex_1(),
+                        )
+                        .child(icon_button(icons::TRASH, "Remove", move || {
+                            super::panels::confirm(
+                                format!("Remove \u{201C}{title}\u{201D} from the Reading List?"),
+                                "The page is no longer saved for later.",
+                                "Remove",
+                                move || {
+                                    ui.act(|s| {
+                                        s.remove_from_reading_list(id);
+                                        Vec::new()
+                                    })
+                                },
+                            )
+                        }))
+                },
+            )))
+        }),
+    )
 }
 
 pub fn site(ui: Ui) -> impl IntoElement {
@@ -291,6 +299,10 @@ pub fn site(ui: Ui) -> impl IntoElement {
                     .value(move || css.get())
                     .on_change(move |v: &str| css.set(v.to_owned()))
                     .auto_capitalize(AutoCapitalize::None)
+                    .auto_correct(false)
+                    .multiline(true)
+                    .h(px(96.))
+                    .py_2()
                     .test_id("Site CSS"),
             )
             .child(view().flex_row().gap_2().child(pill("Save CSS", move || {
@@ -303,7 +315,7 @@ pub fn site(ui: Ui) -> impl IntoElement {
                 })
             })))
             .child(section("Hidden elements"))
-            .child(label(move || match ui.read(|s| s.site_zaps()) {
+            .child(caption(move || match ui.read(|s| s.site_zaps()) {
                 0 => "No hidden elements on this site.".to_owned(),
                 1 => "1 element hidden on this site.".to_owned(),
                 n => format!("{n} elements hidden on this site."),
@@ -840,7 +852,7 @@ fn numbers(card: &Card) -> View {
             .min_w(px(NUMBER_WIDTH))
             .test_id("profile-number")
             .child(text(thousands((*n).max(0) as u64)).text_size(px(TEXT_HEADING)).font_weight(FontWeight::BOLD).text_color(Theme::text))
-            .child(small(caption).number_of_lines(2))
+            .child(small(caption).number_of_lines(2).max_font_size_multiplier(1.6))
             .into_element()
     });
     view().flex_row().flex_wrap().gap_x(px(20.)).gap_y(px(8.)).children(cells)
@@ -1046,8 +1058,8 @@ pub fn picking_banner(ui: Ui) -> impl IntoElement {
                 .mx_3()
                 .my_1()
                 .pl_4()
-                .pr_1()
-                .py_1()
+                .pr_2()
+                .py_2()
                 .shadow(Theme::elevation(4., 14.))
                 .child(label(hint).flex_1())
                 .child(pill("Cancel", move || ui.act(|s| s.cancel_pick())))

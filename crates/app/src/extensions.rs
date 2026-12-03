@@ -8,15 +8,13 @@ use std::sync::Arc;
 use engine::extensions::{Enabled, Extension, HostDecision};
 use engine::nav_policy::{self, Decision, Source};
 use gpui::{
-    App, AsyncApp, Context, Image, ImageFormat, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, img,
-    prelude::FluentBuilder, px,
+    App, AsyncApp, Context, Image, ImageFormat, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, img, prelude::FluentBuilder, px,
 };
 use shield::ShieldLevel;
 use shield::catalog::{self, Index};
 use store::{Id, InstalledExtension};
 use ui::controls::{icon_button, tooltip};
 use ui::icon::Icon;
-use ui::motion::hover_fill;
 use ui::theme::Theme;
 
 use crate::browser::{Browser, TabKey};
@@ -1312,22 +1310,10 @@ pub fn buttons(b: &Browser, cx: &mut Context<Browser>) -> Option<impl IntoElemen
             name
         };
         let button = match icon {
-            Some(icon) => div()
-                .id(("extension", ix))
-                .w(px(28.))
-                .h(px(28.))
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .rounded(px(Theme::radius_row()))
-                .cursor_pointer()
-                .relative()
-                .child(hover_fill(Theme::radius_row()))
-                .child(img(icon).w(px(16.)).h(px(16.))),
+            Some(icon) => ui::controls::icon_frame(("extension", ix), true).child(img(icon).w(px(16.)).h(px(16.))),
             None => icon_button(("extension", ix), Icon::Braces, true),
         };
-        ui::glass::control(button, 14.)
+        ui::glass::control(button, Theme::radius_row())
             .relative()
             .when(denied, |d| d.child(div().absolute().top(px(3.)).right(px(3.)).w(px(6.)).h(px(6.)).rounded_full().bg(Theme::warning())))
             .when(b.extension_clicked != Some(ix), |d| d.tooltip(tooltip(name, None)))

@@ -543,7 +543,7 @@ fn accent_row<H: Host>(pane: Pane<H>) -> View {
             .into_element()
     });
     row()
-        .child(view().flex_col().flex_1().child(label("Accent")).child(small("Buttons, selection and focus.")))
+        .child(view().flex_col().flex_1().min_w(px(200.)).child(label("Accent")).child(small("Buttons, selection and focus.")))
         .child(view().flex_row().flex_wrap().gap_2().children(swatches))
 }
 
@@ -758,14 +758,21 @@ fn official_section<H: Host>(pane: Pane<H>) -> Option<View> {
     let list = group()
         .children(installed.then(|| {
             row()
-                .child(view().flex_col().flex_1().child(label("Updates")).child(small("Tarn asks GitHub for the official list only when you press Check.")))
+                .child(
+                    view()
+                        .flex_col()
+                        .flex_1()
+                        .min_w(px(200.))
+                        .child(label("Updates"))
+                        .child(small("Tarn asks GitHub for the official list only when you press Check.")),
+                )
                 .child(pill("Check for Updates", move || pane.show_official()))
                 .into_element()
         }))
         .children(rows.into_iter().map(|r| {
             let (entry, existing) = (r.entry, r.existing);
             row()
-                .child(view().flex_col().flex_1().child(label(r.name)).child(small(r.detail)))
+                .child(view().flex_col().flex_1().min_w(px(200.)).child(label(r.name)).child(small(r.detail)))
                 .child(match r.action {
                     Some(action) => pill(action, move || pane.install_official(entry.clone(), existing)).into_element(),
                     None => small("Installed").into_element(),
@@ -785,6 +792,8 @@ fn github_row<H: Host>(pane: Pane<H>) -> View {
         .value(move || pane.repo.with(|r| r.0.clone()))
         .on_change(move |v: &str| pane.repo.set(Repo(v.to_owned())))
         .on_submit(move |_: &str| install())
+        .auto_capitalize(AutoCapitalize::None)
+        .auto_correct(false)
         .placeholder("owner/repository")
         .label("GitHub repository")
         .min_w(px(180.))
@@ -905,7 +914,7 @@ fn themes<H: Host>(pane: Pane<H>) -> View {
             group()
                 .child(
                     row()
-                        .child(view().flex_col().flex_1().child(label("Tarn's theme gallery")).child(small(
+                        .child(view().flex_col().flex_1().min_w(px(200.)).child(label("Tarn's theme gallery")).child(small(
                             "Themes, search bar effects and backdrops at themes.tarnbrowser.com, reviewed and signed by Tarn. Press Install there.",
                         )))
                         .child(pill("Browse Themes", move || host.open_link(browser_core::extensions::THEME_STORE_URL))),
@@ -913,7 +922,7 @@ fn themes<H: Host>(pane: Pane<H>) -> View {
                 .child(github_row(pane))
                 .child(
                     row()
-                        .child(view().flex_col().flex_1().child(label("From a file")).child(small(
+                        .child(view().flex_col().flex_1().min_w(px(200.)).child(label("From a file")).child(small(
                             "A theme, effect or backdrop .css from someone else, marked Unverified. A theme's website styles stay off until you turn them on.",
                         )))
                         .child(pill("Theme\u{2026}", move || pane.import_file()))
@@ -922,7 +931,7 @@ fn themes<H: Host>(pane: Pane<H>) -> View {
                 )
                 .child(
                     row()
-                        .child(view().flex_col().flex_1().child(label("From the clipboard")).child(small("Paste a theme you copied.")))
+                        .child(view().flex_col().flex_1().min_w(px(200.)).child(label("From the clipboard")).child(small("Paste a theme you copied.")))
                         .child(accent_pill("Paste Theme", move || pane.paste())),
                 ),
         )
