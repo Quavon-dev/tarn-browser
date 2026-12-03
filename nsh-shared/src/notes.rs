@@ -99,11 +99,14 @@ pub fn pane<H: Host>(host: H) -> AnyElement {
             let set = move |f: &dyn Fn(&mut Draft)| draft.update(|d| d.iter_mut().for_each(f));
             Some(
                 editor(title)
-                    .child(field(
-                        "Title",
-                        move || draft.with(|d| d.as_ref().map(|d| d.title.clone()).unwrap_or_default()),
-                        move |v| set(&|d| d.title = v.to_owned()),
-                    ))
+                    .child(
+                        field(
+                            "Title",
+                            move || draft.with(|d| d.as_ref().map(|d| d.title.clone()).unwrap_or_default()),
+                            move |v| set(&|d| d.title = v.to_owned()),
+                        )
+                        .auto_focus(true),
+                    )
                     .child(
                         field("Note", move || draft.with(|d| d.as_ref().map(|d| d.body.clone()).unwrap_or_default()), move |v| set(&|d| d.body = v.to_owned()))
                             .multiline(true)

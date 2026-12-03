@@ -825,6 +825,8 @@ fn github_row<H: Host>(pane: Pane<H>) -> View {
         .value(move || pane.repo.with(|r| r.0.clone()))
         .on_change(move |v: &str| pane.repo.set(Repo(v.to_owned())))
         .on_submit(move |_: &str| install())
+        .auto_capitalize(AutoCapitalize::None)
+        .auto_correct(false)
         .placeholder("owner/repository")
         .label("GitHub repository")
         .min_w(px(180.))

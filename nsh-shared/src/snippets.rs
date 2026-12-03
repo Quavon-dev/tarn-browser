@@ -126,11 +126,12 @@ pub fn pane<H: Host>(host: H) -> AnyElement {
             let set = move |f: &dyn Fn(&mut Draft)| draft.update(|d| d.iter_mut().for_each(f));
             Some(
                 editor(title)
-                    .child(field(
-                        "Name",
-                        move || draft.with(|d| d.as_ref().map(|d| d.name.clone()).unwrap_or_default()),
-                        move |v| set(&|d| d.name = v.to_owned()),
-                    ))
+                    .child(
+                        field("Name", move || draft.with(|d| d.as_ref().map(|d| d.name.clone()).unwrap_or_default()), move |v| set(&|d| d.name = v.to_owned()))
+                            .auto_focus(true)
+                            .auto_capitalize(AutoCapitalize::None)
+                            .auto_correct(false),
+                    )
                     .child(hint(NAME_RULE))
                     .child(
                         field("Text", move || draft.with(|d| d.as_ref().map(|d| d.body.clone()).unwrap_or_default()), move |v| set(&|d| d.body = v.to_owned()))

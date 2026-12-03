@@ -299,6 +299,10 @@ pub fn site(ui: Ui) -> impl IntoElement {
                     .value(move || css.get())
                     .on_change(move |v: &str| css.set(v.to_owned()))
                     .auto_capitalize(AutoCapitalize::None)
+                    .auto_correct(false)
+                    .multiline(true)
+                    .h(px(96.))
+                    .py_2()
                     .test_id("Site CSS"),
             )
             .child(view().flex_row().gap_2().child(pill("Save CSS", move || {
@@ -311,7 +315,7 @@ pub fn site(ui: Ui) -> impl IntoElement {
                 })
             })))
             .child(section("Hidden elements"))
-            .child(label(move || match ui.read(|s| s.site_zaps()) {
+            .child(caption(move || match ui.read(|s| s.site_zaps()) {
                 0 => "No hidden elements on this site.".to_owned(),
                 1 => "1 element hidden on this site.".to_owned(),
                 n => format!("{n} elements hidden on this site."),

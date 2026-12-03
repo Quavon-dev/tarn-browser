@@ -257,6 +257,11 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- Opening a note or snippet in Settings puts the cursor in its first field, so on iOS and Android the
+  editor scrolls into view above the keyboard; a snippet's name and a GitHub repository field no longer
+  capitalise or autocorrect what you type. The Sync card lines up its title with its fields on Linux,
+  iOS and Android. On iOS and Android, Site CSS is a multi-line field and the Shield sheet's
+  hidden-elements line matches the notes around it.
 - On iPhone and Android phones, the toolbar's buttons step aside while you type an address, so the
   field sits on the keyboard and more suggestions show. Setup on a phone no longer offers Tighter rows,
   which only changes the sidebar and tab strip of larger screens.
