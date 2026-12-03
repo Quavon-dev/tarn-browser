@@ -44,6 +44,15 @@ pub(crate) fn on_main(work: impl FnOnce() + Send + 'static) {
     unsafe { NSOperationQueue::mainQueue().addOperationWithBlock(&block) };
 }
 
+/// `cookies` calls reach the profile's `WKHTTPCookieStore` through a view of the profile.
+pub const COOKIES: bool = true;
+
+/// What a view evaluates for `scripting.executeScript`, `insertCSS` and `removeCSS`, in order, in
+/// the install's content world and the top frame (`ext_view::Inner::ext_run`).
+pub fn run_scripts(run: &engine::tarn_ext::ScriptRun) -> Vec<String> {
+    engine::tarn_ext::run_scripts(run, crate::ext_scripts::SETUP)
+}
+
 /// Registered on the shell's thread, where `frame_event` asks it.
 pub fn set_gate(gate: Gate) {
     GATE.with(|g| *g.borrow_mut() = Some(gate));

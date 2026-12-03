@@ -29,12 +29,27 @@ fi
 sparkle="$(scripts/fetch-sparkle.sh)"
 CEF_PATH="$(scripts/fetch-cef.sh)"
 export CEF_PATH
-cargo build "${build[@]}" -p app -p chromium-helper --features "app/chromium,chromium-helper/chromium${TARN_EXTRA_FEATURES:+,$TARN_EXTRA_FEATURES}"
+if [[ "$profile" == release ]]; then
+  # Keeps the build's paths out of the binaries so the same commit builds the same bytes anywhere (docs/release.md).
+  [[ -z "${CARGO_ENCODED_RUSTFLAGS+set}" ]] || { echo "unset CARGO_ENCODED_RUSTFLAGS: even empty, it would replace the path remapping in RUSTFLAGS" >&2; exit 1; }
+  paths=("$root" "${CARGO_HOME:-$HOME/.cargo}" "$(rustc --print sysroot)" "$CEF_PATH")
+  for path in "${paths[@]}"; do
+    [[ "$path" != *[[:space:],]* ]] || { echo "a release build needs paths without whitespace or commas: $path" >&2; exit 1; }
+  done
+  RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }--remap-path-prefix=${paths[0]}=/tarn --remap-path-prefix=${paths[1]}=/cargo"
+  RUSTFLAGS+=" --remap-path-prefix=${paths[2]}=/rustc --remap-path-prefix=${paths[3]}=/cef -Clink-arg=-Wl,-oso_prefix,${paths[0]}/"
+  maps="-ffile-prefix-map=${paths[0]}=/tarn -ffile-prefix-map=${paths[1]}=/cargo -ffile-prefix-map=${paths[3]}=/cef"
+  CFLAGS="${CFLAGS:+$CFLAGS }$maps"
+  CXXFLAGS="${CXXFLAGS:+$CXXFLAGS }$maps"
+  export RUSTFLAGS CFLAGS CXXFLAGS
+fi
+cargo build "${build[@]}" -p app -p chromium-helper -p cli-bridge --features "app/chromium,chromium-helper/chromium${TARN_EXTRA_FEATURES:+,$TARN_EXTRA_FEATURES}"
 
 app="target/$profile/Tarn.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "target/$profile/tarn" "$app/Contents/MacOS/tarn"
+cp "target/$profile/tarn-cli-bridge" "$app/Contents/MacOS/tarn-cli-bridge"
 cp packaging/Tarn.icns "$app/Contents/Resources/Tarn.icns"
 cp "$sparkle/LICENSE" "$app/Contents/Resources/Sparkle-LICENSE.txt"
 cp "$CEF_PATH/CREDITS.html" "$app/Contents/Resources/Chromium-CREDITS.html"

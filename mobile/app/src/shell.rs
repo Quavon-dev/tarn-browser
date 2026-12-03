@@ -85,6 +85,8 @@ pub struct ViewProps {
     pub load: Option<Load>,
     /// The selection menu's assistant commands; none where the assistant may not see the page.
     pub assistant: Option<Vec<String>>,
+    /// What the tab's extensions add to its page's menu (`PageMenu::to_json`), or null.
+    pub extension_menu: serde_json::Value,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -155,6 +157,12 @@ pub struct Shell<D: Platform> {
     pub undo: Option<(String, u64)>,
     pub(crate) download_notices: Vec<(String, bool)>,
     pub(crate) cleared_downloads: Option<(String, (bool, Id), Vec<Download>)>,
+    /// When links from other apps came, for `browser_core::incoming::admit_links`.
+    pub(crate) incoming: Vec<std::time::Instant>,
+    /// Whether the device shows a link from another app in a window of its own: an iPad, or an
+    /// Android tablet.
+    pub mini_windows: bool,
+    pub mini: Option<crate::mini_window::MiniWindow>,
     pub sort_undo: Option<(String, (bool, browser_core::cleanup::Undo))>,
     /// Pages, tabs and selections read for the assistant, with the command a selection runs, for
     /// the chat to attach.
@@ -205,7 +213,7 @@ pub struct Shell<D: Platform> {
     pub(crate) cert_seen: std::cell::RefCell<HashMap<Id, engine::cert::Exceptions>>,
 }
 
-fn downloads_sink() -> Rc<dyn Fn(engine::Event)> {
+pub(crate) fn downloads_sink() -> Rc<dyn Fn(engine::Event)> {
     Rc::new(|_| {})
 }
 
@@ -244,6 +252,9 @@ impl<D: Platform> Shell<D> {
             undo: None,
             download_notices: Vec::new(),
             cleared_downloads: None,
+            incoming: Vec::new(),
+            mini_windows: false,
+            mini: None,
             sort_undo: None,
             assistant_pages: Vec::new(),
             transfers: Vec::new(),
@@ -337,6 +348,12 @@ impl<D: Platform> Shell<D> {
     /// What every view of the current profile shares, read from its stores.
     pub fn profile_props(&self) -> Option<ProfileProps> {
         let (private, profile_id) = self.model.profile()?;
+        let props = self.profile_props_of(private, profile_id)?;
+        Some(ProfileProps { assistant: self.model.assistant_commands(&self.core), ..props })
+    }
+
+    /// `profile_props` of any open profile, without the assistant's commands.
+    pub(crate) fn profile_props_of(&self, private: bool, profile_id: Id) -> Option<ProfileProps> {
         let profile = self.store_id(private, profile_id)?;
         let profiles = self.core.profiles.borrow();
         let rt = profiles.get(&(private, profile_id))?;
@@ -362,8 +379,8 @@ impl<D: Platform> Shell<D> {
             zaps,
             sort_downloads: self.setting_on(crate::scripts::SORT_DOWNLOADS),
             safe_browsing: browser_core::onboarding::privacy::BLOCK_DANGEROUS.on(&self.core.disk),
-            cert_exceptions: self.cert_exceptions(),
-            assistant: self.model.assistant_commands(&self.core),
+            cert_exceptions: self.cert_exceptions_of(private, profile_id),
+            assistant: None,
         })
     }
 
@@ -394,6 +411,7 @@ impl<D: Platform> Shell<D> {
                 cert_exceptions: props.cert_exceptions.clone(),
                 load: self.loads.get(&key).filter(|_| !self.filters_held).cloned(),
                 assistant: self.model.assistant_menu_for(&self.core, props.assistant.as_ref(), &self.tab_url(key)),
+                extension_menu: self.extension_menu(key),
             })
             .collect()
     }
@@ -524,7 +542,7 @@ impl<D: Platform> Shell<D> {
 
     /// Whether typed `text` names an address Tarn does not open; the field says so instead of opening it.
     pub fn rejects(&self, text: &str) -> bool {
-        matches!(classify_input(text, &ENGINES[self.search_engine()], self.search_shortcuts()), Some(Input::Rejected))
+        matches!(classify_input(text, &ENGINES[self.search_engine()], self.search_shortcuts(), self.model.private()), Some(Input::Rejected))
     }
 
     /// Opens what was typed in a new tab: the address field opened by New Tab creates the tab
@@ -535,7 +553,7 @@ impl<D: Platform> Shell<D> {
 
     fn open_input(&mut self, text: &str, shortcuts: bool, new_tab: bool) -> Vec<Effect> {
         let engine = &ENGINES[self.search_engine()];
-        let input = match classify_input(text, engine, shortcuts) {
+        let input = match classify_input(text, engine, shortcuts, self.model.private()) {
             Some(Input::Navigate(url)) => Some(Input::Navigate(self.core.clean_counted_url(self.model.profile(), url))),
             input => input,
         };
@@ -752,6 +770,7 @@ impl<D: Platform> Shell<D> {
         if leaving_burner {
             self.drop_burner();
         }
+        self.follow_space_theme();
         let hidden: Vec<TabKey> = self.model.lifecycle.live().filter(|k| self.model.tab(*k).is_none()).collect();
         for key in hidden {
             self.unmount(key);
@@ -788,6 +807,7 @@ impl<D: Platform> Shell<D> {
             Ok(id) if draft.editing.is_none() => self.show_space(draft.private, id),
             Ok(_) => {
                 self.model.reload_spaces(&self.core);
+                self.follow_space_theme();
                 true
             }
             Err(Unsaved::Invalid) => false,
@@ -816,6 +836,62 @@ impl<D: Platform> Shell<D> {
         if let Some(next) = next {
             self.switch_space(next);
         }
+    }
+
+    /// Adds or updates a shared space (`Core::import_space`) and shows it; the tabs an update
+    /// removed are let go.
+    pub fn import_space(&mut self, profile: Id, shared: &browser_core::space_share::Shared, update: Option<Id>) {
+        let id = match self.core.import_space(profile, shared, update) {
+            Ok(id) => id,
+            Err(e) => return self.toast_as(browser_core::toast::Tone::Warning, e.into()),
+        };
+        for key in self.tabs_gone() {
+            self.forget(key);
+        }
+        self.show_space(false, id);
+    }
+
+    /// Shows what a sync round applied: spaces and tabs it `changed`, and the profile whose
+    /// `levels` it wrote, which reach its pages and extensions at once.
+    pub fn synced(&mut self, changed: bool, levels: Option<Id>) {
+        if let Some(id) = levels {
+            self.core.refresh_levels(id);
+            self.extension_level_changed(id);
+            self.push_rules(id, std::time::Instant::now());
+        }
+        if !changed {
+            return;
+        }
+        let gone = self.tabs_gone();
+        for key in &gone {
+            self.forget(*key);
+        }
+        let store = &self.core;
+        self.splits.retain(|k| store.store(k.private).tab(k.id).is_ok());
+        let profile = self.model.profile();
+        self.model.reload_spaces(&self.core);
+        self.model.closed_tabs.retain(&self.model.spaces);
+        if self.model.current_space().is_none() {
+            let ix = self.model.spaces.iter().position(|s| Some((s.private, s.space.profile_id)) == profile).unwrap_or(0);
+            return self.switch_space(ix);
+        }
+        self.model.reload_space(&self.core);
+        if self.model.active.is_some_and(|k| gone.contains(&k)) {
+            self.model.active = None;
+            match self.model.pick(|_| false) {
+                Some(key) => self.activate(key),
+                None => {
+                    self.new_tab(None);
+                }
+            }
+        }
+    }
+
+    /// Tabs live or asleep whose row another change deleted.
+    fn tabs_gone(&self) -> HashSet<TabKey> {
+        let asleep = self.scroll_back.keys().chain(self.opened_files.keys()).chain(self.visits.keys()).chain(self.shielded.keys());
+        let asleep = asleep.chain(self.by_page.iter()).chain(self.crashed.iter()).copied();
+        self.model.lifecycle.live().chain(asleep).filter(|k| self.core.store(k.private).tab(k.id).is_err()).collect()
     }
 
     fn show_space(&mut self, private: bool, id: Id) -> bool {
@@ -953,6 +1029,9 @@ impl<D: Platform> Shell<D> {
 
     pub fn clear_data(&mut self) {
         let Some((private, id)) = self.model.profile() else { return };
+        if !private {
+            self.close_auth_of(id);
+        }
         let store = self.core.store(private);
         store.clear_history(id).ok();
         store.clear_downloads(id).ok();
@@ -961,6 +1040,9 @@ impl<D: Platform> Shell<D> {
         self.cleared_downloads = None;
         self.model.closed_tabs.clear_profile(private, id);
         self.forget_icons((private, id));
+        if !private && self.mini.as_ref().is_some_and(|m| m.profile == id) {
+            self.mini = None;
+        }
         let before = self.store_id(private, id);
         if let Some(rt) = self.core.profiles.borrow_mut().remove(&(private, id)) {
             D::wipe_persistent(&rt.own_store);

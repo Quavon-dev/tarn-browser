@@ -42,6 +42,7 @@ SolidCompression=yes
 CloseApplications=force
 RestartApplications=no
 SetupMutex=Tarn.Setup
+ChangesAssociations=yes
 #ifdef Sign
 SignTool=tarn
 SignedUninstaller=yes
@@ -66,6 +67,13 @@ Source: "tarn.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\Tarn"; Filename: "{app}\tarn.exe"; IconFilename: "{app}\tarn.ico"
+
+[Registry]
+Root: HKCU; Subkey: "Software\Classes\.tarnspace"; ValueType: string; ValueName: ""; ValueData: "Tarn.Space"; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.tarnspace\OpenWithProgids"; ValueType: string; ValueName: "Tarn.Space"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\Tarn.Space"; ValueType: string; ValueName: ""; ValueData: "Tarn Space"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\Tarn.Space\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\tarn.ico"
+Root: HKCU; Subkey: "Software\Classes\Tarn.Space\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\tarn.exe"" --single-argument ""%1"""
 
 [Run]
 Filename: "{app}\tarn.exe"; Description: "Open Tarn"; Flags: nowait postinstall skipifsilent

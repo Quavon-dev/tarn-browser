@@ -9,7 +9,7 @@ use std::rc::{Rc, Weak};
 use block2::{DynBlock, RcBlock};
 use engine::tarn_ext::{Decisions, FrameId, FrameNav, RunAt, World, WorldScripts, injections};
 use objc2::rc::Retained;
-use objc2::runtime::{NSObjectProtocol, ProtocolObject};
+use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
 use objc2_foundation::{NSError, NSObject, NSString};
 use objc2_web_kit::{
@@ -170,7 +170,7 @@ pub(crate) fn compile(store_id: &str, rules: &[(String, String)], mtm: MainThrea
 }
 
 impl Inner {
-    fn extensions_allowed(&self, built: &Built) -> bool {
+    pub(crate) fn extensions_allowed(&self, built: &Built) -> bool {
         matches!(store_kind(&self.profile()), StoreKind::Persistent(_)) && built.level != ShieldLevel::Lockdown
     }
 
@@ -345,6 +345,41 @@ impl Inner {
         if let Some(built) = self.built.borrow_mut().as_mut() {
             built.ext.frames.clear();
             built.ext.main.clear();
+        }
+    }
+
+    /// Evaluates the shell's `scripts` for `scripting.executeScript`, `insertCSS` or `removeCSS`
+    /// in the install's content world and the top frame, each behind its origin check; the last
+    /// one's string value is the answer, `null` when nothing ran or a script threw.
+    pub(crate) fn ext_run(self: &Rc<Self>, args: &Value) {
+        let world = args.get("world").and_then(Value::as_str).and_then(World::parse);
+        let scripts: Vec<String> = args.get("scripts").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect();
+        let answer = {
+            let (inner, request, name) = (Rc::downgrade(self), args.get("request").cloned(), world.as_ref().map(|w| w.name().to_owned()));
+            move |result: Option<String>| {
+                if let Some(inner) = inner.upgrade() {
+                    inner.emit(crate::ext_scripts::RUN_DONE, json!({ "world": name, "request": request, "result": result }));
+                }
+            }
+        };
+        let web = world.as_ref().and_then(|world| {
+            let built = self.built.borrow();
+            built.as_ref().filter(|b| self.extensions_allowed(b) && b.ext.worlds.iter().any(|w| w.world == *world)).map(|b| b.web.clone())
+        });
+        let (Some(world), Some(web), Some(last)) = (world, web.filter(|w| w.current_url().is_some()), scripts.len().checked_sub(1)) else {
+            return answer(None);
+        };
+        let content = content_world(&world, self.mtm);
+        let mut answer = Some(answer);
+        for (ix, script) in scripts.iter().enumerate() {
+            let done = answer.take_if(|_| ix == last).map(|answer| {
+                RcBlock::new(move |result: *mut AnyObject, error: *mut NSError| {
+                    // SAFETY: WebKit passes the result or null for the duration of the call, read only as an NSString after a class check.
+                    let text = unsafe { result.as_ref() }.and_then(|r| r.downcast_ref::<NSString>()).map(|s| s.to_string());
+                    answer(error.is_null().then(|| text.unwrap_or_default()));
+                })
+            });
+            web.evaluate(&NSString::from_str(script), None, &content, done.as_deref());
         }
     }
 

@@ -33,14 +33,29 @@ const TOP_KEYS: &[&str] = &[
     "offline_enabled",
     "version_name",
     "incognito",
+    "commands",
+    "side_panel",
     "$schema",
+    "content_security_policy",
+    "web_accessible_resources",
+    "storage",
 ];
 const INERT_TEXT: &[&str] = &["update_url", "key", "minimum_chrome_version", "version_name", "$schema"];
 const SCRIPT_KEYS: &[&str] = &["matches", "exclude_matches", "js", "css", "run_at", "all_frames", "world", "match_about_blank", "match_origin_as_fallback"];
 const ACTION_KEYS: &[&str] = &["default_popup", "default_icon", "default_title"];
 const BACKGROUND_KEYS: &[&str] = &["service_worker", "type", "scripts"];
-const MAX_CONTENT_SCRIPTS: usize = 64;
+pub const MAX_CONTENT_SCRIPTS: usize = 64;
+pub const MAX_COMMANDS: usize = 16;
+const COMMAND_KEYS: &[&str] = &["suggested_key", "description", "global"];
+const SUGGESTED_KEYS: &[&str] = &["default", "mac", "windows", "linux", "chromeos"];
+const NAMED_KEYS: &[&str] = &["comma", "period", "home", "end", "pageup", "pagedown", "space", "insert", "delete", "up", "down", "left", "right"];
+const MEDIA_KEYS: &[&str] = &["medianexttrack", "mediaplaypause", "mediaprevtrack", "mediastop"];
 const MAX_LIST: usize = 256;
+/// The permissions of the newer APIs: each has its switch and, switched off, its calls fail
+/// rather than its namespace going missing.
+pub const SWITCHED_APIS: &[&str] = &["webNavigation", "notifications", "sidePanel", "cookies", "downloads", "identity"];
+const CSP_KEYS: &[&str] = &["extension_pages", "sandbox"];
+const RESOURCE_KEYS: &[&str] = &["resources", "matches", "extension_ids", "use_dynamic_url"];
 
 /// Whether `manifest` asks for Tarn's runtime by name: `manifest_version` 3 and
 /// `browser_specific_settings.tarn.runtime` 1.
@@ -60,6 +75,8 @@ pub struct ContentScript {
     pub css: Vec<String>,
     pub run_at: RunAt,
     pub all_frames: bool,
+    /// `world: "MAIN"`: kept, never run (`docs/threat-model.md` S18).
+    pub main_world: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -67,6 +84,124 @@ pub struct Action {
     pub popup: Option<String>,
     pub title: Option<String>,
     pub icons: Vec<(u32, String)>,
+}
+
+/// A key combination of a command: `primary` is Command on macOS and Ctrl elsewhere, `control`
+/// is Control on macOS only. `key` is a lowercase letter or digit or a name of `NAMED_KEYS`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Shortcut {
+    pub primary: bool,
+    pub control: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub key: String,
+}
+
+impl Shortcut {
+    /// How the shortcut is written on macOS (`⌥⇧D`) or elsewhere (`Alt+Shift+D`).
+    pub fn label(&self, mac: bool) -> String {
+        let key = if self.key.len() == 1 { self.key.to_ascii_uppercase() } else { self.key[..1].to_ascii_uppercase() + &self.key[1..] };
+        if mac {
+            let marks = [(self.control, "\u{2303}"), (self.alt, "\u{2325}"), (self.shift, "\u{21e7}"), (self.primary, "\u{2318}")];
+            marks.iter().filter(|(on, _)| *on).map(|(_, m)| *m).collect::<String>() + &key
+        } else {
+            let names = [(self.primary, "Ctrl"), (self.alt, "Alt"), (self.shift, "Shift")];
+            names.iter().filter(|(on, _)| *on).map(|(_, n)| format!("{n}+")).collect::<String>() + &key
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Platform {
+    Mac,
+    Windows,
+    Linux,
+}
+
+/// The platform whose suggested keys apply here; iOS takes the Mac's, Android the Linux ones.
+pub fn platform() -> Platform {
+    if cfg!(any(target_os = "macos", target_os = "ios")) {
+        Platform::Mac
+    } else if cfg!(windows) {
+        Platform::Windows
+    } else {
+        Platform::Linux
+    }
+}
+
+/// A manifest command: `_execute_action` clicks the toolbar button, any other name is
+/// `commands.onCommand`. `keys` holds the suggested key per manifest platform name.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Command {
+    pub name: String,
+    pub description: String,
+    keys: Vec<(String, Option<Shortcut>)>,
+}
+
+impl Command {
+    /// The suggested shortcut on `platform`, its own entry or else `default`; `None` for none or a media key.
+    pub fn shortcut(&self, platform: Platform) -> Option<&Shortcut> {
+        let name = match platform {
+            Platform::Mac => "mac",
+            Platform::Windows => "windows",
+            Platform::Linux => "linux",
+        };
+        let entry = self.keys.iter().find(|(k, _)| k == name).or_else(|| self.keys.iter().find(|(k, _)| k == "default"));
+        entry.and_then(|(_, s)| s.as_ref())
+    }
+}
+
+/// A suggested key such as `Ctrl+Shift+Y`, as Chrome takes it: one key after modifiers of which
+/// at least one is Ctrl, Alt, Command or MacCtrl. A media key parses as `None`, never bound.
+fn shortcut(text: &str, platform: &str) -> Result<Option<Shortcut>, String> {
+    let bad = || refuse(format!("the command key \"{text}\" is not valid"));
+    let mut parts: Vec<&str> = text.split('+').map(str::trim).collect();
+    let Some(key) = parts.pop().map(str::to_ascii_lowercase) else { return bad() };
+    let mut s = Shortcut::default();
+    for part in parts {
+        match part {
+            "Ctrl" | "Command" if !s.primary => s.primary = true,
+            "MacCtrl" if platform == "mac" && !s.control => s.control = true,
+            "Alt" if !s.alt => s.alt = true,
+            "Shift" if !s.shift => s.shift = true,
+            _ => return bad(),
+        }
+    }
+    if MEDIA_KEYS.contains(&key.as_str()) {
+        return Ok(None);
+    }
+    let plain = key.len() == 1 && key.bytes().all(|b| b.is_ascii_alphanumeric());
+    if !(plain || NAMED_KEYS.contains(&key.as_str())) || !(s.primary || s.control || s.alt) {
+        return bad();
+    }
+    s.key = key;
+    Ok(Some(s))
+}
+
+fn commands(v: &Value) -> Result<Vec<Command>, String> {
+    let Some(map) = v.as_object().filter(|m| m.len() <= MAX_COMMANDS) else {
+        return refuse(format!("\"commands\" must be an object of at most {MAX_COMMANDS} commands"));
+    };
+    let mut out = Vec::new();
+    for (name, entry) in map {
+        if name.is_empty() || name.chars().count() > 64 || name.chars().any(char::is_control) {
+            return refuse("a command name must be 1 to 64 characters");
+        }
+        let entry = object(entry, "commands", COMMAND_KEYS)?;
+        if entry.get("global").is_some_and(|g| !g.is_boolean()) {
+            return refuse("a command's \"global\" must be true or false");
+        }
+        let description = entry.get("description").map(|d| string(d, "description")).transpose()?.unwrap_or_default();
+        let mut keys = Vec::new();
+        if let Some(suggested) = entry.get("suggested_key") {
+            let suggested = object(suggested, "commands.suggested_key", SUGGESTED_KEYS)?;
+            for (platform, text) in suggested {
+                keys.push((platform.clone(), shortcut(&string(text, "suggested_key")?, platform)?));
+            }
+        }
+        out.push(Command { name: name.clone(), description, keys });
+    }
+    Ok(out)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -88,6 +223,15 @@ pub struct Manifest {
     pub tabs: bool,
     pub active_tab: bool,
     pub alarms: bool,
+    pub scripting: bool,
+    pub context_menus: bool,
+    /// `fontSettings`: its font list is empty, it grants nothing else.
+    pub font_settings: bool,
+    pub commands: Vec<Command>,
+    /// The permissions of `SWITCHED_APIS` the manifest asks for.
+    pub apis: Vec<&'static str>,
+    /// `side_panel.default_path`, with the `sidePanel` permission.
+    pub side_panel: Option<String>,
     /// Site patterns it lists as optional; nothing in Tarn grants them.
     pub optional_hosts: Vec<String>,
     pub rule_files: Vec<String>,
@@ -208,7 +352,9 @@ pub fn parse(manifest: &Value) -> Result<Manifest, String> {
         .filter(|v| !v.is_empty() && v.len() <= 64 && v.split('.').all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())))
         .ok_or("This extension cannot be installed: \"version\" must be dotted numbers.")?;
     let (mut storage, mut unlimited_storage, mut tabs, mut active_tab, mut alarms) = (false, false, false, false, false);
+    let (mut scripting, mut context_menus, mut font_settings) = (false, false, false);
     let mut dnr: Option<&'static str> = None;
+    let mut apis: Vec<&'static str> = Vec::new();
     let optional_apis = field("optional_permissions").map(|v| strings(v, "optional_permissions")).transpose()?.unwrap_or_default();
     let required = field("permissions").map(|v| strings(v, "permissions")).transpose()?.unwrap_or_default();
     for p in required.iter().chain(&optional_apis) {
@@ -218,9 +364,17 @@ pub fn parse(manifest: &Value) -> Result<Manifest, String> {
             "tabs" => tabs = true,
             "activeTab" => active_tab = true,
             "alarms" => alarms = true,
+            "scripting" => scripting = true,
+            "contextMenus" => context_menus = true,
+            "fontSettings" => font_settings = true,
+            "offscreen" | "userScripts" => {}
             "declarativeNetRequest" => dnr = Some("declarativeNetRequest"),
             "declarativeNetRequestWithHostAccess" => dnr = dnr.or(Some("declarativeNetRequestWithHostAccess")),
-            other => return refuse(format!("the permission \"{other}\" is not supported")),
+            other => match SWITCHED_APIS.iter().find(|a| **a == other) {
+                Some(api) if !apis.contains(api) => apis.push(api),
+                Some(_) => {}
+                None => return refuse(format!("the permission \"{other}\" is not supported")),
+            },
         }
     }
     let optional_hosts: Vec<String> = field("optional_host_permissions")
@@ -256,10 +410,12 @@ pub fn parse(manifest: &Value) -> Result<Manifest, String> {
                     Some(Value::Bool(b)) => *b,
                     Some(_) => return refuse("\"all_frames\" must be true or false"),
                 },
+                main_world: match get("world").map(Value::as_str) {
+                    None | Some(Some("ISOLATED")) => false,
+                    Some(Some("MAIN")) => true,
+                    Some(_) => return refuse("a content script's \"world\" must be ISOLATED or MAIN"),
+                },
             };
-            if get("world").is_some_and(|w| w.as_str() != Some("ISOLATED")) {
-                return refuse("a content script's \"world\" must be ISOLATED");
-            }
             if ["match_about_blank", "match_origin_as_fallback"].iter().any(|k| get(k).is_some_and(|v| !v.is_boolean())) {
                 return refuse("\"match_about_blank\" and \"match_origin_as_fallback\" must be true or false");
             }
@@ -319,6 +475,29 @@ pub fn parse(manifest: &Value) -> Result<Manifest, String> {
         (None, Some(v)) => Some(v.as_str().and_then(package_path).ok_or(unsafe_options)?),
         (None, None) => None,
     };
+    if let Some(v) = field("content_security_policy") {
+        for (key, policy) in object(v, "content_security_policy", CSP_KEYS)? {
+            string(policy, key)?;
+        }
+    }
+    if let Some(v) = field("web_accessible_resources") {
+        let Some(list) = v.as_array().filter(|l| l.len() <= MAX_LIST) else { return refuse("\"web_accessible_resources\" must be a short list") };
+        for entry in list {
+            let entry = object(entry, "web_accessible_resources", RESOURCE_KEYS)?;
+            for key in ["resources", "matches", "extension_ids"] {
+                entry.get(key).map(|v| strings(v, key)).transpose()?;
+            }
+            if entry.get("use_dynamic_url").is_some_and(|v| !v.is_boolean()) {
+                return refuse("\"use_dynamic_url\" must be true or false");
+            }
+        }
+    }
+    if let Some(v) = field("storage") {
+        let managed = object(v, "storage", &["managed_schema"])?.get("managed_schema");
+        if managed.is_some_and(|p| p.as_str().and_then(package_path).is_none()) {
+            return refuse("\"storage.managed_schema\" names an unsafe path");
+        }
+    }
     let background = field("background")
         .map(|v| -> Result<Background, String> {
             let b = object(v, "background", BACKGROUND_KEYS)?;
@@ -338,6 +517,21 @@ pub fn parse(manifest: &Value) -> Result<Manifest, String> {
             Ok(Background { script, module })
         })
         .transpose()?;
+    let side_panel = match field("side_panel") {
+        Some(v) => {
+            let panel = object(v, "side_panel", &["default_path"])?;
+            if !apis.contains(&"sidePanel") {
+                return refuse("\"side_panel\" needs the \"sidePanel\" permission");
+            }
+            let path = panel.get("default_path").map(|p| p.as_str().and_then(package_path));
+            match path {
+                None => None,
+                Some(Some(path)) => Some(path),
+                Some(None) => return refuse("\"side_panel.default_path\" names an unsafe path"),
+            }
+        }
+        None => None,
+    };
     Ok(Manifest {
         name,
         version,
@@ -350,6 +544,12 @@ pub fn parse(manifest: &Value) -> Result<Manifest, String> {
         tabs,
         active_tab,
         alarms,
+        scripting,
+        context_menus,
+        font_settings,
+        commands: field("commands").map(commands).transpose()?.unwrap_or_default(),
+        apis,
+        side_panel,
         optional_hosts,
         rule_files,
         dnr,
@@ -363,7 +563,8 @@ pub fn parse(manifest: &Value) -> Result<Manifest, String> {
 impl Manifest {
     /// Every site pattern the extension wants: `host_permissions` and content-script `matches`.
     pub fn wanted(&self) -> Vec<&Pattern> {
-        let mut out: Vec<&Pattern> = self.host_permissions.iter().chain(self.content_scripts.iter().flat_map(|c| &c.matches)).collect();
+        let scripts = self.content_scripts.iter().filter(|c| !c.main_world).flat_map(|c| &c.matches);
+        let mut out: Vec<&Pattern> = self.host_permissions.iter().chain(scripts).collect();
         out.sort_by(|a, b| a.as_str().cmp(b.as_str()));
         out.dedup_by(|a, b| a.as_str() == b.as_str());
         out
@@ -384,8 +585,11 @@ impl Manifest {
             (self.active_tab, "activeTab"),
             (self.alarms, "alarms"),
             (!self.rule_files.is_empty(), self.dnr.unwrap_or("declarativeNetRequest")),
+            (self.scripting, "scripting"),
+            (self.context_menus, "contextMenus"),
+            (!self.commands.is_empty(), "commands"),
         ];
-        let apis = apis.into_iter().filter(|(on, _)| *on).map(|(_, name)| name.to_owned()).collect();
+        let apis = apis.into_iter().filter(|(on, _)| *on).map(|(_, name)| name.to_owned()).chain(self.apis.iter().map(|a| (*a).to_owned())).collect();
         (apis, self.wanted().iter().map(|p| p.as_str().to_owned()).collect())
     }
 }
@@ -422,10 +626,21 @@ mod tests {
     #[test]
     fn refusals_name_the_offending_key() {
         let cases = [
-            (with("web_accessible_resources", json!([])), "\"web_accessible_resources\""),
-            (with("permissions", json!(["storage", "scripting"])), "\"scripting\""),
-            (with("optional_permissions", json!(["scripting"])), "\"scripting\""),
-            (with("content_scripts", json!([{"matches": ["<all_urls>"], "js": ["a.js"], "world": "MAIN"}])), "\"world\""),
+            (with("permissions", json!(["storage", "history"])), "\"history\""),
+            (with("optional_permissions", json!(["bookmarks"])), "\"bookmarks\""),
+            (with("web_accessible_resources", json!([{"resources": ["a.png"], "matches": ["<all_urls>"], "use_dynamic_url": 1}])), "\"use_dynamic_url\""),
+            (with("web_accessible_resources", json!({"resources": []})), "\"web_accessible_resources\""),
+            (with("content_security_policy", json!({"extension_pages": "script-src 'self'", "isolated_world": "x"})), "\"isolated_world\""),
+            (with("content_security_policy", json!("script-src 'self'")), "\"content_security_policy\""),
+            (with("storage", json!({"managed_schema": "../s.json"})), "\"storage.managed_schema\""),
+            (with("storage", json!({"sync": true})), "\"sync\""),
+            (with("permissions", json!(["storage", "offscreen", "fontSettings", "debugger"])), "\"debugger\""),
+            (with("commands", json!({"a": {"suggested_key": {"default": "Shift+Y"}}})), "\"Shift+Y\""),
+            (with("commands", json!({"a": {"suggested_key": {"default": "Ctrl+F13"}}})), "\"Ctrl+F13\""),
+            (with("commands", json!({"a": {"suggested_key": {"windows": "MacCtrl+Y"}}})), "\"MacCtrl+Y\""),
+            (with("commands", json!({"a": {"suggested_key": {"ios": "Ctrl+Y"}}})), "\"ios\""),
+            (with("commands", json!({"a": {"onclick": 1}})), "\"onclick\""),
+            (with("content_scripts", json!([{"matches": ["<all_urls>"], "js": ["a.js"], "world": "USER_SCRIPT"}])), "\"world\""),
             (with("content_scripts", json!([{"matches": ["file:///*"], "js": ["a.js"]}])), "file:///*"),
             (with("content_scripts", json!([{"matches": ["<all_urls>"], "js": ["../a.js"]}])), "\"js\""),
             (with("action", json!({"default_popup": "p.html", "browser_style": true})), "\"browser_style\""),
@@ -478,47 +693,87 @@ mod tests {
     }
 
     #[test]
-    fn world_main_and_web_accessible_resources_still_refuse() {
-        let main = with("content_scripts", json!([{"matches": ["<all_urls>"], "js": ["a.js"], "world": "MAIN"}]));
-        assert!(parse(&main).unwrap_err().contains("ISOLATED"));
-        let war = with("web_accessible_resources", json!([{"resources": ["a.png"], "matches": ["<all_urls>"]}]));
-        assert!(parse(&war).unwrap_err().contains("\"web_accessible_resources\""));
+    fn keys_that_would_widen_access_are_kept_and_grant_nothing() {
+        let mut m = with("content_scripts", json!([{"matches": ["<all_urls>"], "js": ["a.js"], "world": "MAIN"}, {"matches": ["<all_urls>"], "js": ["b.js"]}]));
+        m["web_accessible_resources"] =
+            json!([{"resources": ["a.png"], "matches": ["<all_urls>"], "use_dynamic_url": true}, {"resources": ["b"], "extension_ids": ["x"]}]);
+        m["content_security_policy"] = json!({"extension_pages": "script-src 'self' https://cdn.test; connect-src *", "sandbox": "sandbox"});
+        m["storage"] = json!({"managed_schema": "/schema.json"});
+        m["permissions"] = json!(["offscreen", "userScripts", "fontSettings"]);
+        let parsed = parse(&m).unwrap();
+        assert_eq!(parsed.content_scripts.iter().map(|c| c.main_world).collect::<Vec<_>>(), [true, false]);
+        assert!(parsed.font_settings);
+        assert_eq!(parsed.consent().0, Vec::<String>::new(), "nothing granted, nothing to consent to");
+        let main = with("content_scripts", json!([{"matches": ["https://main.test/*"], "js": ["a.js"], "world": "MAIN"}]));
+        assert!(!parse(&main).unwrap().wants_host("main.test"), "a MAIN-world script asks for no site");
     }
 
     #[test]
-    fn popular_manifest_shapes_refuse_by_the_named_key() {
+    fn popular_manifest_shapes_parse_or_refuse_by_the_named_key() {
         let shapes = [
             (
-                json!({"manifest_version": 3, "name": "Dark Reader", "version": "4.9.1", "permissions": ["alarms", "storage", "tabs", "contextMenus", "commands", "offscreen"],
-                       "host_permissions": ["<all_urls>"], "background": {"service_worker": "background.js"}, "commands": {"toggle": {}}}),
-                "\"commands\"",
+                json!({"manifest_version": 3, "name": "Dark Reader", "version": "4.9.1", "permissions": ["alarms", "storage", "scripting", "fontSettings"],
+                       "optional_permissions": ["contextMenus"], "host_permissions": ["<all_urls>"], "background": {"service_worker": "background.js"},
+                       "commands": {"toggle": {"suggested_key": {"default": "Alt+Shift+D"}}}}),
+                None,
             ),
             (
                 json!({"manifest_version": 3, "name": "Vimium", "version": "2.1", "permissions": ["tabs", "bookmarks", "history", "storage", "sessions", "notifications", "scripting", "webNavigation"],
                        "background": {"service_worker": "bg.js"}, "web_accessible_resources": [{"resources": ["x"], "matches": ["<all_urls>"]}]}),
-                "\"web_accessible_resources\"",
+                Some("\"bookmarks\""),
             ),
             (
                 json!({"manifest_version": 3, "name": "Refined GitHub", "version": "24.1.1", "permissions": ["storage", "scripting", "alarms"], "host_permissions": ["https://github.com/*"],
                        "content_scripts": [{"matches": ["https://github.com/*"], "js": ["a.js"], "run_at": "document_end"}], "options_ui": {"page": "o.html", "open_in_tab": true}}),
-                "\"scripting\"",
+                None,
             ),
             (
                 json!({"manifest_version": 3, "name": "Video Speed Controller", "version": "1.0", "permissions": ["storage"], "commands": {"slower": {}},
                        "content_scripts": [{"matches": ["<all_urls>"], "js": ["inject.js"], "all_frames": true, "match_about_blank": true}]}),
-                "\"commands\"",
+                None,
             ),
             (
-                json!({"manifest_version": 3, "name": "uBlock Origin Lite", "version": "2024.1", "permissions": ["activeTab", "declarativeNetRequest", "scripting", "storage"],
-                       "host_permissions": ["<all_urls>"], "declarative_net_request": {"rule_resources": [{"id": "d", "enabled": true, "path": "d.json"}]},
-                       "content_security_policy": {"extension_pages": "script-src 'self'"}}),
-                "\"content_security_policy\"",
+                json!({"manifest_version": 3, "name": "uBlock Origin Lite", "version": "2024.1", "permissions": ["activeTab", "declarativeNetRequest", "scripting", "storage", "offscreen"],
+                       "host_permissions": ["<all_urls>"], "declarative_net_request": {"rule_resources": [{"id": "d", "enabled": true, "path": "d.json"}]}}),
+                None,
             ),
         ];
         for (manifest, named) in shapes {
-            let why = parse(&manifest).unwrap_err();
-            assert!(why.contains(named), "{named}: {why}");
+            match (parse(&manifest), named) {
+                (Ok(_), None) => {}
+                (Err(why), Some(named)) => assert!(why.contains(named), "{named}: {why}"),
+                (result, named) => panic!("{named:?}: {result:?}"),
+            }
         }
+    }
+
+    #[test]
+    fn commands_keep_their_suggested_keys_per_platform() {
+        let m = with(
+            "commands",
+            json!({
+                "_execute_action": {"suggested_key": {"default": "Ctrl+Shift+Y", "mac": "MacCtrl+Shift+Y"}},
+                "toggle": {"suggested_key": {"default": "Alt+Shift+D"}, "description": "__MSG_toggle__", "global": true},
+                "next": {"suggested_key": {"linux": "Ctrl+Period", "default": "MediaNextTrack"}},
+                "quiet": {}
+            }),
+        );
+        let mut m = m;
+        m["permissions"] = json!(["contextMenus", "scripting"]);
+        let parsed = parse(&m).unwrap();
+        assert!(parsed.context_menus && parsed.scripting);
+        assert_eq!(parsed.consent().0, ["scripting", "contextMenus", "commands"]);
+        let get = |name: &str| parsed.commands.iter().find(|c| c.name == name).unwrap();
+        let action = get("_execute_action");
+        assert_eq!(action.shortcut(Platform::Mac).unwrap().label(true), "\u{2303}\u{21e7}Y");
+        assert_eq!(action.shortcut(Platform::Windows).unwrap().label(false), "Ctrl+Shift+Y");
+        assert_eq!(get("toggle").shortcut(Platform::Mac).unwrap().label(true), "\u{2325}\u{21e7}D");
+        assert_eq!(get("toggle").description, "__MSG_toggle__");
+        assert_eq!(get("next").shortcut(Platform::Linux).unwrap().label(false), "Ctrl+Period");
+        assert!(get("next").shortcut(Platform::Windows).is_none(), "a media key is never bound");
+        assert!(get("quiet").shortcut(Platform::Linux).is_none());
+        let many: serde_json::Map<String, Value> = (0..=MAX_COMMANDS).map(|i| (format!("c{i}"), json!({}))).collect();
+        assert!(parse(&with("commands", Value::Object(many))).is_err());
     }
 
     #[test]

@@ -40,6 +40,9 @@ pub struct Space {
     pub id: SyncId,
     pub name: String,
     pub icon: String,
+    /// A name from the UI's colour list; empty for the default look.
+    #[serde(default)]
+    pub color: String,
     pub position: i64,
     pub meta: Meta,
 }
@@ -50,6 +53,9 @@ pub struct Folder {
     pub space: SyncId,
     pub parent: Option<SyncId>,
     pub name: String,
+    /// The address a live folder fills from; empty for a plain folder. Its items never sync.
+    #[serde(default)]
+    pub live_source: String,
     pub position: i64,
     pub meta: Meta,
 }
@@ -73,6 +79,17 @@ pub struct Tab {
     pub meta: Meta,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Bookmark {
+    pub id: SyncId,
+    pub parent: Option<SyncId>,
+    /// `None` for a bookmark folder.
+    pub url: Option<String>,
+    pub title: String,
+    pub position: i64,
+    pub meta: Meta,
+}
+
 /// Keys: `shield_level`, `site_override:<host>`; values: Shield level names.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Setting {
@@ -91,4 +108,6 @@ pub struct Snapshot {
     pub folders: Vec<Folder>,
     pub tabs: Vec<Tab>,
     pub settings: Vec<Setting>,
+    #[serde(default)]
+    pub bookmarks: Vec<Bookmark>,
 }

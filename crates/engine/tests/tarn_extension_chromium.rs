@@ -5,7 +5,8 @@
 //! content script runs only in its own world and only where the gate lets it, the page's main
 //! world sees no bridge and cannot load the extension's files, messages go both ways with the
 //! sender's frame and origin taken from DevTools, in same-site and cross-site frames and after
-//! reloads and navigations, and its network rule blocks only where granted.
+//! reloads and navigations, and its network rule blocks only where granted. A download the shell
+//! starts saves into Downloads under its name and follows no redirect into the private network.
 //!
 //! CEF starts only from an app bundle with its framework and helpers, so the test runs itself
 //! again from a temporary bundle that holds a copy of a signed bundle's `Frameworks`:
@@ -22,7 +23,7 @@ mod window {
     use std::rc::Rc;
     use std::sync::{Arc, Mutex};
 
-    use engine::tarn_ext::{ExtensionView, FrameId, RunAt, Script, World, WorldScripts, bootstrap};
+    use engine::tarn_ext::{ExtensionView, FrameId, RunAt, Script, ScriptRun, World, WorldScripts, bootstrap};
     use engine::{DataStore, Event, Host, WebView};
     use objc2::rc::Retained;
     use objc2::{ClassType, MainThreadMarker, MainThreadOnly, define_class, msg_send};
@@ -47,6 +48,10 @@ mod window {
         // SAFETY: the shared application is made once, of the class CEF's protocols are added to.
         let _app: Retained<NSApplication> = unsafe { msg_send![TestApplication::class(), sharedApplication] };
         let window = window(mtm);
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir(home.path().join("Downloads")).unwrap();
+        // SAFETY: no other thread runs yet; downloads go to this home's Downloads, not the user's.
+        unsafe { std::env::set_var("HOME", home.path()) };
         let seen = Arc::new(Mutex::new(Vec::new()));
         let port = serve(seen.clone());
         let dir = fixture();
@@ -85,11 +90,16 @@ mod window {
         let messages: Rc<RefCell<Vec<Heard>>> = Rc::default();
         let views: Rc<RefCell<Vec<Rc<WebView>>>> = Rc::default();
         let webkit_asked: Rc<RefCell<Vec<Url>>> = Rc::default();
+        type Ran = (World, u64, Option<String>);
+        let done: Rc<RefCell<Vec<Ran>>> = Rc::default();
         let sink = {
-            let (messages, views, webkit_asked) = (messages.clone(), views.clone(), webkit_asked.clone());
+            let (messages, views, webkit_asked, done) = (messages.clone(), views.clone(), webkit_asked.clone(), done.clone());
             Rc::new(move |e: Event| {
                 if let Event::WebEngineRequired(url) = &e {
                     webkit_asked.borrow_mut().push(url.clone());
+                }
+                if let Event::ExtensionScriptDone { world, request, result } = e {
+                    return done.borrow_mut().push((world, request, result));
                 }
                 let Event::ExtensionMessage { world, frame, origin, json } = e else { return };
                 let message: Value = serde_json::from_str(&json).unwrap();
@@ -128,6 +138,44 @@ mod window {
         let other = open(&here("localhost", "/other"), true);
         spin(30.0, &|| other.title().contains("|main:"));
         assert_eq!(other.title(), "PAGE|main:objectundefinedundefinedundefinedundefined", "a host the gate keeps out runs nothing");
+
+        let next = std::cell::Cell::new(0);
+        let run_in = |view: &WebView, run: ScriptRun| -> Option<String> {
+            next.set(next.get() + 1);
+            let request = next.get();
+            view.run_extension_script(&world, &run, request);
+            spin(8.0, &|| done.borrow().iter().any(|(_, r, _)| *r == request));
+            spin(0.2, &|| false);
+            let got: Vec<_> = done.borrow().iter().filter(|(_, r, _)| *r == request).cloned().collect();
+            assert!(got.len() == 1 && got[0].0 == world, "every run is answered once, for its world: {got:?}");
+            got[0].2.clone()
+        };
+        let origin_of = |host: &str| Url::parse(&here(host, "/")).unwrap().origin().ascii_serialization();
+        let sources = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let isolated = |host: &str, list: &[&str]| ScriptRun { origin: origin_of(host), bootstrap: Some(bootstrap(&config)), sources: sources(list) };
+        let quiet = |list: &[&str]| ScriptRun { origin: origin_of("localhost"), bootstrap: None, sources: sources(list) };
+        messages.borrow_mut().clear();
+        let ran = run_in(
+            &other,
+            isolated(
+                "localhost",
+                &["document.documentElement.dataset.ext = 'yes';", "chrome.runtime.sendMessage({ ran: location.pathname }); 'done:' + typeof chrome.runtime"],
+            ),
+        );
+        assert_eq!(ran.as_deref(), Some("done:object"), "a run makes the install's world where no content script ran");
+        spin(8.0, &|| messages.borrow().iter().any(|(_, _, _, m)| m["args"][0]["ran"] == "/other"));
+        assert!(
+            messages.borrow().iter().any(|(w, f, _, m)| *w == world && *f == FrameId::MAIN && m["args"][0]["ran"] == "/other"),
+            "the made world sends as the tab's main frame: {:?}",
+            messages.borrow()
+        );
+        assert_eq!(run_in(&other, quiet(&["document.documentElement.dataset.ext"])).as_deref(), Some("yes"), "the world shares the page's document");
+        assert_eq!(run_in(&other, quiet(&["({ a: 1 })"])).as_deref(), Some(""), "a value other than a string answers empty");
+        assert_eq!(run_in(&other, isolated("127.0.0.1", &["'ran'"])), None, "nothing runs once the frame shows another origin");
+        assert_eq!(run_in(&other, quiet(&["throw new Error('x')"])), None, "a script that throws answers None");
+        let plain = open(&here("localhost", "/other"), false);
+        spin(30.0, &|| plain.title().contains("|main:"));
+        assert_eq!(run_in(&plain, quiet(&["'ran'"])), None, "a view without the install's world runs nothing");
 
         let granted = open(&here("127.0.0.1", "/page"), true);
         spin(8.0, &|| granted.title().contains("|reply:") && granted.title().contains("|main:"));
@@ -262,6 +310,45 @@ mod window {
             "an install removed and added again is heard from the next document of a cross-site frame that stayed attached: {:?}",
             messages.borrow()
         );
+
+        type Started = Rc<RefCell<Option<Result<u64, String>>>>;
+        let download = |url: &str, name: &str| -> Started {
+            let started: Started = Rc::default();
+            let slot = started.clone();
+            plain.download(&Url::parse(url).unwrap(), Some(name), move |r| *slot.borrow_mut() = Some(r));
+            spin(10.0, &|| started.borrow().is_some());
+            started
+        };
+        let saved = download(&here("127.0.0.1", "/beacon"), "tarn-extension.txt");
+        assert!(saved.borrow().as_ref().is_some_and(Result::is_ok), "the shell's download saved: {:?}", saved.borrow());
+        let file = home.path().join("Downloads/tarn-extension.txt");
+        spin(10.0, &|| file.exists());
+        assert!(file.exists(), "under the name the shell asked for");
+        download(&here("127.0.0.1", "/beacon"), "../escape.txt");
+        assert!(!home.path().join("escape.txt").exists(), "a name never leaves Downloads");
+        let redirected = download(&here("127.0.0.1", "/local-redirect"), "tarn-redirected.txt");
+        assert!(redirected.borrow().as_ref().is_some_and(Result::is_err), "no redirect into the private network: {:?}", redirected.borrow());
+        assert_eq!(requested(&format!("localhost:{port} /beacon")), 0, "the redirect target was never requested");
+        assert!(!home.path().join("Downloads/tarn-redirected.txt").exists());
+        let slow = here("127.0.0.1", "/local-redirect?slow");
+        plain.load(&Url::parse(&slow).unwrap());
+        let pending = download(&slow, "tarn-pending.txt");
+        assert!(
+            pending.borrow().as_ref().is_some_and(Result::is_err),
+            "a download stops at its redirect while its tab loads the same address: {:?}",
+            pending.borrow()
+        );
+        spin(10.0, &|| requested(&format!("localhost:{port} /beacon")) == 1);
+        assert_eq!(requested(&format!("localhost:{port} /beacon")), 1, "the tab's own load of that address is not taken for the download");
+        download(&here("127.0.0.1", "/drop"), "tarn-dropped.bin");
+        spin(10.0, &|| requested(&format!("127.0.0.1:{port} /drop")) > 1);
+        spin(2.0, &|| false);
+        assert_eq!(
+            requested(&format!("localhost:{port} /dropped")),
+            0,
+            "a download Chromium requests again after its connection dropped follows no redirect into the private network"
+        );
+        assert!(!home.path().join("Downloads/tarn-dropped.bin").exists(), "nor finishes");
 
         drop(views.borrow_mut().drain(..));
         drop((other, granted, ungated, probe, locked, frames, late, readded));

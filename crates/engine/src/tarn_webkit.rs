@@ -26,8 +26,8 @@ use url::Url;
 use crate::delegates::{Delegate, to_url};
 use crate::handover::js_string;
 use crate::tarn_ext::{
-    Decisions, FrameId, FrameNav, Gate, HELLO, Injection, MAX_DECISIONS, PageSpec, RECEIVE, Resources, RunAt, SCHEME, World, WorldScripts, content_injections,
-    frame_key, gate_injection, opens_as_tab, page_loads,
+    Decisions, FrameId, FrameNav, Gate, HELLO, Injection, MAX_DECISIONS, PageSpec, RECEIVE, Resources, RunAt, SCHEME, ScriptRun, World, WorldScripts,
+    content_injections, frame_key, gate_injection, opens_as_tab, page_loads, run_scripts,
 };
 use crate::webview::Host;
 use crate::{DataStore, Event};
@@ -344,6 +344,39 @@ pub(crate) fn post(view: &WKWebView, world: &World, frame: Option<FrameId>, json
         let script = NSString::from_str(&crate::tarn_ext::reply(doc.as_deref(), json));
         // SAFETY: main-thread call on a live web view; the script only calls the shim's receiver in the install's world.
         unsafe { view.evaluateJavaScript_inFrame_inContentWorld_completionHandler(&script, target.as_deref(), &content, None) };
+    }
+}
+
+/// Runs `run` in the view's main frame; the answer goes out through the view's delegate. A view
+/// whose profile runs no extensions (Lockdown) runs nothing and answers `None`.
+pub(crate) fn run(view: &WKWebView, world: &World, run: &ScriptRun, request: u64) {
+    let Some(delegate) = state(view).and_then(|s| s.delegate.load()) else { return };
+    let answer = {
+        let (delegate, world) = (ObjcWeak::new(&*delegate), world.clone());
+        move |result: Option<String>| {
+            if let Some(delegate) = delegate.load() {
+                delegate.emit(Event::ExtensionScriptDone { world: world.clone(), request, result });
+            }
+        }
+    };
+    let scripts = run_scripts(run, SETUP);
+    if !worlds_of(view).is_some_and(|w| w.worlds.borrow().contains_key(world)) || scripts.is_empty() {
+        return answer(None);
+    }
+    let content = content_world(view.mtm(), world);
+    let last = scripts.len().saturating_sub(1);
+    for (ix, script) in scripts.iter().enumerate() {
+        let script = NSString::from_str(script);
+        let done = (ix == last).then(|| {
+            let answer = answer.clone();
+            RcBlock::new(move |result: *mut AnyObject, error: *mut NSError| {
+                // SAFETY: WebKit passes a retained result or null, read only as an NSString after a class check.
+                let text = unsafe { result.as_ref() }.and_then(|r| r.downcast_ref::<NSString>()).map(|s| s.to_string());
+                answer(error.is_null().then(|| text.unwrap_or_default()));
+            })
+        });
+        // SAFETY: main-thread call on a live web view; WebKit copies the block and calls it once.
+        unsafe { view.evaluateJavaScript_inFrame_inContentWorld_completionHandler(&script, None, &content, done.as_deref()) };
     }
 }
 
@@ -665,6 +698,22 @@ impl ExtensionPage {
         let edge = if host.view.isFlipped() { NSRectEdge::MaxY } else { NSRectEdge::MinY };
         popover.showRelativeToRect_ofView_preferredEdge(host.rect(x, y, 1.0, 1.0), &host.view, edge);
         POPOVERS.with_borrow_mut(|p| p.insert(address(&*self.view), popover));
+    }
+
+    /// Shows the page at `frame` (shell points, origin top-left) inside `host`, as a side panel
+    /// beside the page; `None` hides it there.
+    pub fn dock(&self, host: &Host, frame: Option<(f64, f64, f64, f64)>) {
+        let Some((x, y, width, height)) = frame else { return self.view.setHidden(true) };
+        // SAFETY: main-thread read of the live page view's superview.
+        let parent = unsafe { self.view.superview() };
+        if parent.is_none_or(|s| !std::ptr::eq(&*s, &*host.view)) {
+            host.view.addSubview(&self.view);
+        }
+        let rect = host.rect(x, y, width, height);
+        if self.view.frame() != rect {
+            self.view.setFrame(rect);
+        }
+        self.view.setHidden(false);
     }
 
     pub fn close_popup(&self) {

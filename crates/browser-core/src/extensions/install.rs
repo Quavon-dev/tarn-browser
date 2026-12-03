@@ -185,7 +185,10 @@ impl Pending {
         }
         out.push(format!("Source: {}", self.badge()));
         if !self.apis.is_empty() {
-            out.push(format!("Uses: {}", self.apis.join(", ")));
+            out.push(format!("Uses: {}", self.apis.iter().map(|a| tarn_ext::starting(a)).collect::<Vec<_>>().join(", ")));
+            if self.apis.iter().any(|a| tarn_ext::grants::has_switch(a)) {
+                out.push(tarn_ext::SWITCH_NOTE.to_owned());
+            }
         }
         if !self.optional.is_empty() {
             out.push(format!("Lists as optional, which Tarn never grants: {}", self.optional.join(", ")));
@@ -247,17 +250,18 @@ impl Unpacked {
             asset: self.asset.clone(),
             release_tag: self.release_tag.clone(),
             tarn_runtime,
+            api_switches: String::new(),
         }
     }
 }
 
-/// An update keeps its on switch, keeps "every site" unless it asks for more sites, and keeps
-/// only the site answers its patterns still cover.
+/// An update keeps its on switch and API switches, keeps "every site" unless it asks for more
+/// sites, and keeps only the site answers its patterns still cover.
 pub fn carry_over(store: &Store, row: InstalledExtension, prev: &InstalledExtension, hosts: &[String], optional_hosts: &[String]) -> InstalledExtension {
     let all_sites = prev.all_sites && !grew(prev, hosts, optional_hosts) && may_use_all_sites(&row.source);
     let asked: Vec<&String> = hosts.iter().chain(optional_hosts).collect();
     store.retain_extension_hosts(row.profile_id, &row.install_id, |host| asked.iter().any(|pattern| pattern_covers(pattern, host))).ok();
-    InstalledExtension { all_sites, enabled: prev.enabled, ..row }
+    InstalledExtension { all_sites, enabled: prev.enabled, api_switches: prev.api_switches.clone(), ..row }
 }
 
 /// Checks an offer against its catalog entry and the installed version.
@@ -312,6 +316,12 @@ pub fn set_all_sites(store: &Store, row: &InstalledExtension, on: bool) -> Resul
         return Err("Only App and Official extensions may use every site they list.".to_owned());
     }
     store.put_extension(&InstalledExtension { all_sites: on, ..row.clone() }).map_err(|e| e.to_string())
+}
+
+/// Turns one API of a Tarn extension on or off (`tarn_ext::APIS`); the shell reloads the install.
+pub fn set_api_switch(store: &Store, row: &InstalledExtension, api: &str, on: bool) -> Result<(), String> {
+    let api_switches = tarn_ext::set_api(&row.api_switches, api, on);
+    store.put_extension(&InstalledExtension { api_switches, ..row.clone() }).map_err(|e| e.to_string())
 }
 
 /// What an update check of `row` installs: its GitHub repository's newest release, or the
@@ -630,12 +640,15 @@ mod tests {
         );
         let p = pending(slot, offer).unwrap();
         assert!(p.unverified() && p.lines().iter().any(|l| l.contains("never grants")));
+        assert!(p.lines().iter().any(|l| l == tarn_ext::SWITCH_NOTE) && p.lines().iter().any(|l| l.contains("storage (on), tabs")));
+        let tabs_only = Pending { apis: vec!["tabs".to_owned()], ..p.clone() };
+        assert!(!tabs_only.lines().iter().any(|l| l == tarn_ext::SWITCH_NOTE), "tabs has no switch to point to");
         assert!(confirm(&store, &p).unwrap());
         assert!(!store.extensions(profile).unwrap()[0].all_sites);
         remove(&store, &root.path().join("Extensions"), &store.extensions(profile).unwrap()[0]).unwrap();
 
-        let (err, slot) = fetch_zip(r#"{"manifest_version":3,"name":"Chrome","version":"1","permissions":["scripting"]}"#);
-        assert!(err.unwrap_err().contains("\"scripting\""));
+        let (err, slot) = fetch_zip(r#"{"manifest_version":3,"name":"Chrome","version":"1","permissions":["history"]}"#);
+        assert!(err.unwrap_err().contains("\"history\""));
         assert!(!slot.new_install.unwrap().exists());
         let (err, _) = fetch_zip(r#"{"manifest_version":2,"name":"Old","version":"1"}"#);
         assert!(err.unwrap_err().contains("Manifest V3"));

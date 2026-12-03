@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use browser_core::extensions::install::{self, Fetched, Pending, Slot, StoreCatalog, StoreContext};
-use browser_core::extensions::{EVERY_SITE_SETTING, Install, badge, every_site_setting, may_use_all_sites};
+use browser_core::extensions::{EVERY_SITE_SETTING, Install, badge, every_site_setting, may_use_all_sites, updatable};
 use browser_core::github::{Asset, Hop};
 use browser_core::tabs::TabKey;
 use browser_core::theme_fetch::{self as fetch, shown};
@@ -43,8 +43,19 @@ pub trait Host: Copy + 'static {
     fn open_options(self, profile: Id, install_id: &str);
     /// A line the client wants shown above the list, such as a missing engine feature.
     fn notice(self) -> Option<String>;
-    fn open_link(self, url: &'static str);
+    fn open_link(self, url: &str);
     fn store_link_allowed(self, tab: TabKey, store_url: &str) -> bool;
+    /// The commands of the profile's running installs: install id, extension name and command.
+    fn commands(self, profile: Id) -> Vec<(String, String, browser_core::tarn_ext::manifest::Command)>;
+}
+
+/// A command bar row of the Extensions section.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CommandRow {
+    Install,
+    Options(Id, String),
+    /// An install's manifest command: profile, install id and command name.
+    Command(Id, String, String),
 }
 
 #[derive(Clone, Default)]
@@ -309,6 +320,14 @@ fn installed<H: Host>(pane: Pane<H>, r: InstalledExtension) -> View {
             move || pane.report(Some(r.profile_id), host.with_store(|s| install::set_all_sites(s, &r, !every)), ""),
         ));
     }
+    for (api, api_on) in browser_core::tarn_ext::switches(&r) {
+        let r = r.clone();
+        out = out.child(switch_row(
+            format!("API: {api}"),
+            move || api_on,
+            move || pane.report(Some(r.profile_id), host.with_store(|s| install::set_api_switch(s, &r, api, !api_on)), ""),
+        ));
+    }
     let (forget, update, remove) = (r.clone(), r.clone(), r.clone());
     let mut buttons = row();
     if host.has_options(r.profile_id, &r.install_id) {
@@ -319,7 +338,7 @@ fn installed<H: Host>(pane: Pane<H>, r: InstalledExtension) -> View {
         let cleared = host.forget_answers(forget.profile_id, &forget.install_id);
         pane.report(Some(forget.profile_id), cleared, "It asks again on every site.");
     }));
-    if r.source != "file" {
+    if updatable(&r.source) {
         buttons = buttons.child(pill("Check for Update", move || pane.update(&update)));
     }
     let question = format!("Remove the extension \u{201C}{}\u{201D}?", browser_core::text::bounded_title(&r.name));
@@ -387,6 +406,11 @@ fn github_row<H: Host>(pane: Pane<H>) -> View {
         if input.is_empty() {
             return pane.say(true, "Enter a repository.");
         }
+        if let Some(page) = browser_core::extensions::web_store_page(&input) {
+            pane.repo.set(Repo::default());
+            pane.say(false, browser_core::extensions::WEB_STORE_NOTE);
+            return pane.host.open_link(&page);
+        }
         pane.install(Install::Github(input), None);
     };
     let field = input()
@@ -411,7 +435,7 @@ fn github_row<H: Host>(pane: Pane<H>) -> View {
                 .flex_col()
                 .w_full()
                 .child(label("From GitHub"))
-                .child(small("An extension from a repository's release. Tarn asks GitHub only when you press Install.")),
+                .child(small("An extension from a repository's release. Tarn asks GitHub only when you press Install. A Chrome Web Store link or extension id opens its store page.")),
         )
         .child(field)
         .child(pill(if busy { "Working\u{2026}" } else { "Install" }, install))
@@ -518,14 +542,18 @@ pub fn extensions<H: Host>(host: H) -> AnyElement {
 /// What a command bar searches an extension row by, besides its label.
 pub const COMMAND_KEYWORDS: &str = "extension add-on install options settings";
 
-/// The command bar's extension rows: install one, and the options page of each install that has
-/// one; `None` installs. None where extensions may not be managed.
-pub fn command_rows<H: Host>(host: H) -> Vec<(String, Option<(Id, String)>)> {
+/// The command bar's extension rows: install one, the options page of each install that has
+/// one, and the installs' commands. None where extensions may not be managed.
+pub fn command_rows<H: Host>(host: H) -> Vec<(String, CommandRow)> {
     let Some((profile, _)) = host.profile() else { return Vec::new() };
     let installed = host.with_store(|s| s.extensions(profile).unwrap_or_default());
     let options = installed.into_iter().filter(|r| host.has_options(profile, &r.install_id));
-    let rows = options.map(|r| (format!("Extension Options: {}", browser_core::text::bounded_title(&r.name)), Some((profile, r.install_id))));
-    std::iter::once(("Install Extension\u{2026}".to_owned(), None)).chain(rows).collect()
+    let rows = options.map(|r| (format!("Extension Options: {}", browser_core::text::bounded_title(&r.name)), CommandRow::Options(profile, r.install_id)));
+    let commands = host
+        .commands(profile)
+        .into_iter()
+        .map(|(install, name, command)| (browser_core::tarn_ext::command_label(&name, &command), CommandRow::Command(profile, install, command.name)));
+    std::iter::once(("Install Extension\u{2026}".to_owned(), CommandRow::Install)).chain(rows).chain(commands).collect()
 }
 
 /// Asks for a package file and starts its install, as the Choose File button does.

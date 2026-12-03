@@ -15,8 +15,8 @@ feeds ("Signing in CI") and publishes a GitHub release with:
   notarised; the disk image is the download, the zip what Sparkle installs. `appcast.xml`, the
   signed Sparkle feed.
 - `Tarn-<tag>-unsigned.zip`: the same app as `scripts/bundle.sh` built it, before signing.
-- `Tarn-<tag>-windows-x64-unsigned.zip`: `tarn.exe` (CEF's sandbox launcher) and `tarn.dll` (Tarn,
-  `crates/app-dll`) with the CEF runtime and the licence texts (`scripts/package-windows.sh`,
+- `Tarn-<tag>-windows-x64-unsigned.zip`: `tarn.exe` (CEF's sandbox launcher), `tarn.dll` (Tarn,
+  `crates/app-dll`) and `tarn-cli-bridge.exe` with the CEF runtime and the licence texts (`scripts/package-windows.sh`,
   `packaging/third-party-licenses-windows.txt`); `tarn.exe` and `tarn.dll` must carry the same
   certificate, or the launcher refuses the DLL; and
   `Tarn-<tag>-windows-x64-setup-unsigned.exe`, the Inno Setup installer of the same folder
@@ -37,9 +37,10 @@ feeds ("Signing in CI") and publishes a GitHub release with:
   `sign-android` job ("Signing in CI"). Only Quavon UG
   (haftungsbeschränkt) may submit them to the app stores (`LICENSE-APP-STORE.md`).
 - CycloneDX SBOMs, one per client, each listing the crates built into it for that client's target
-  (`cargo cyclonedx`): `Tarn-<tag>.cdx.json` (macOS app, plus the embedded Sparkle framework and
-  CEF), `Tarn-<tag>-windows-x64.cdx.json` (`crates/app-dll`, plus CEF), `Tarn-<tag>-linux.cdx.json`
-  (the `linux/` workspace; WebKitGTK and the other system libraries come from the distribution or
+  (`cargo cyclonedx`): `Tarn-<tag>.cdx.json` (macOS app and `tarn-cli-bridge`, plus the embedded
+  Sparkle framework and CEF), `Tarn-<tag>-windows-x64.cdx.json` (`crates/app-dll` and
+  `tarn-cli-bridge`, plus CEF), `Tarn-<tag>-linux.cdx.json` (the `linux/` workspace and
+  `tarn-cli-bridge`; WebKitGTK and the other system libraries come from the distribution or
   runtime), `Tarn-<tag>-ios.cdx.json` and `Tarn-<tag>-android.cdx.json` (`mobile/app`; NSH's own
   platform crates, which `nsh package` adds in its generated workspace, are not listed), and
   `Tarn-<tag>-android-java.cdx.json`, the APK's and AAB's Java dependencies from Gradle's
@@ -90,13 +91,35 @@ install's container.
 ### Reading a macOS crash report
 
 Release and nightly binaries ship stripped, so a crash report lists Tarn's frames only as
-`tarn + <offset>`. The macOS `build` job keeps `tarn.dSYM` and `tarn-chromium-helper.dSYM` as the
+`tarn + <offset>`. The macOS `build` job keeps `tarn.dSYM`, `tarn-chromium-helper.dSYM` and `tarn-cli-bridge.dSYM` as the
 run's `dsym` artifact: not attached to the release, but downloadable from the run until its
 artifacts expire. Frames of `tarn` resolve against `tarn.dSYM`, frames of the `tarn Helper`
-processes (GPU, Renderer and the others) against `tarn-chromium-helper.dSYM`. Take the artifact from
+processes (GPU, Renderer and the others) against `tarn-chromium-helper.dSYM`, frames of
+`tarn-cli-bridge` against its own. Take the artifact from
 the run that built the version in the report, check that `dwarfdump --uuid` on the dSYM shows the
 UUID in the report's Binary Images line for that image, then resolve each frame with
 `atos -o <dSYM> -arch arm64 -l <load address> <frame address>`.
+
+## Reproducible builds
+
+The macOS binaries, `tarn`, `tarn-chromium-helper` and `tarn-cli-bridge`, build to the same bytes from the same commit
+wherever the checkout is, as long as its path, Cargo's home, the Rust sysroot and CEF contain no
+whitespace or commas (`scripts/bundle.sh` refuses such paths). For a release build,
+`scripts/bundle.sh` keeps every build path out of them: `--remap-path-prefix` for the checkout,
+Cargo's home, the Rust sysroot and CEF, `-ffile-prefix-map` for the C code that crates build, and
+the linker's `-oso_prefix` for the object paths that otherwise feed the Mach-O UUID.
+`.github/workflows/reproducible.yml` builds them weekly from two checkouts at different paths, the
+second with its own Cargo home, and fails if they differ. The rest of the bundle and the zip are not
+compared.
+
+To rebuild a release yourself (one built since `scripts/bundle.sh` sets these flags), check out its
+tag on macOS with the Xcode and Rust versions `release.yml` names, set the environment of its
+`build` job (`TARN_SIGN_IDENTITY=none`, `TARN_RELEASE_BUILD=1`,
+`CARGO_PROFILE_RELEASE_DEBUG=line-tables-only`, `CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO=packed`), run
+`scripts/bundle.sh` and compare `target/release/Tarn.app/Contents/MacOS/tarn` and
+`Contents/Frameworks/tarn Helper.app/Contents/MacOS/tarn Helper` with the same files in
+`Tarn-<tag>-unsigned.zip`. The signed `Tarn-<tag>.zip` differs only by the code signature. The
+Windows, Linux, iOS and Android builds are not checked for this yet.
 
 ## Nightly builds
 
@@ -791,7 +814,7 @@ build. Renovate leaves `cef` and `cef-dll-sys` to this pipeline.
 `bundle.sh` copies Chromium's credits (`CREDITS.html` of the CEF archive), CEF's `LICENSE.txt`,
 Sparkle's licence and `packaging/third-party-licenses.txt` into `Contents/Resources`; Settings ›
 General › About shows them in Finder. `scripts/third-party-licenses.sh` writes that file from
-`cargo metadata` (every crate compiled into the app and the Chromium helper on
+`cargo metadata` (every crate compiled into the app, the Chromium helper and the CLI bridge on
 `aarch64-apple-darwin`, with its licence expression and the licence files it ships); the `check`
 CI job runs it with `--check`, so a dependency change must regenerate it.
 
