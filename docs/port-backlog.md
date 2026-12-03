@@ -34,6 +34,21 @@ Reference: `nsh-shared/src/haptics.rs`, the `play` call sites in `mobile/app/src
 - [x] iOS
 - [x] Android
 
+### Shield card fades in (2026-12-03)
+
+What it does: the Shield card in Settings fades in when it first appears instead of showing at
+once; Reduce Motion keeps it still.
+Shared API: `tarn_nsh_shared::motion::fading`.
+Reference: `crates/app/src/settings/profile_card.rs`, `mobile/app/src/ui/sheets.rs`.
+
+- [x] macOS
+- [x] Windows — same code in `crates/app`
+- [ ] Linux — `linux/src/ui/settings.rs` (`shield_card`): every `act` rebuilds the pane (`ui.rev` in
+  `linux/src/ui/panels.rs`), so a fade bound to the card replays on each flip; bind it to the pane
+  opening instead
+- [x] iOS
+- [x] Android
+
 ### Capture selection fade-in (2026-12-03)
 
 What it does: the selection a user drags out to capture or measure part of a page fades in instead

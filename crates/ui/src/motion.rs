@@ -4,8 +4,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 pub use browser_core::motion::{
-    CONFIRM, EXIT, FADE, GROW, HOVER_IN, HOVER_OUT, POP, POPUP_TRAVEL, PRESS, PRESS_SCALE, RELOAD_SPIN, ROLL, SETTLE, SLIDE, SLIDE_TO, SPIN_TURN, STAGGER,
-    SWEEP, TAB_IN, TAB_OUT, TILE_RISE, Tween, arrive, bounce, press_scale, spring,
+    CONFIRM, EXIT, FADE, GROW, HOVER_IN, HOVER_OUT, POP, POPUP_TRAVEL, PRESS, RELOAD_SPIN, ROLL, SETTLE, SLIDE, SLIDE_TO, SPIN_TURN, STAGGER, SWEEP, TAB_IN,
+    TAB_OUT, TILE_RISE, Tween, arrive, bounce, press_scale, spring,
 };
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Bounds, DispatchPhase, Element, ElementId, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId,

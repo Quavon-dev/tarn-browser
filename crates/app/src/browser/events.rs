@@ -695,6 +695,10 @@ impl Browser {
             self.toggle_reader(window, cx);
         }
         let reopened = !std::mem::replace(&mut self.find_open, true);
+        if reopened {
+            self.find_missed = 0;
+            self.find_was_miss = false;
+        }
         self.find_count = None;
         let text = self.find_input.read(cx).text().to_owned();
         self.find_input.update(cx, |i, cx| i.set_text(text, cx));
@@ -754,6 +758,7 @@ impl Browser {
             TextInputEvent::Changed => {
                 self.find_count = None;
                 if self.find_input.read(cx).text().is_empty() {
+                    self.find_was_miss = false;
                     self.find_typing = None;
                     if let Some(view) = self.active_view() {
                         view.clear_find();

@@ -52,7 +52,7 @@ All notable changes to Tarn are documented in this file. The format is based on
   turns it off.
 - More of Tarn moves instead of snapping: on macOS and Windows an in-window question fades its
   backdrop in and rises into place, and a screenshot or measuring selection fades in under its
-  hint; on macOS, Windows and Linux the Shield card fades in, as it already did on iOS and Android;
+  hint; on macOS and Windows the Shield card fades in, as it already did on iOS and Android;
   on every client the find bar shakes when the page has no match. Reduce Motion keeps all of it
   still.
 

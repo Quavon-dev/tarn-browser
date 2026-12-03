@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use nsh_base::button;
 use nsh_core::prelude::*;
 use tarn_nsh_shared::controls::group;
@@ -12,7 +10,6 @@ use crate::theme::{ICON, SHEET_WIDTH, TEXT_SMALL, TOUCH_TARGET, Theme};
 const TARGET: f32 = 52.;
 const TILE: f32 = 40.;
 const TRAVEL: f32 = 420.;
-const COPIED: Duration = Duration::from_millis(1200);
 
 fn glyph(source: &'static str, size: f32) -> View {
     view().items_center().justify_center().child(glyphs::icon(source, size))
@@ -34,7 +31,7 @@ fn round_target(name: &'static str, source: impl Fn() -> &'static str + 'static,
                 .justify_center()
                 .bg(move || if primary { Theme::accent() } else { Theme::control() })
                 .text_color(move || if primary { Theme::on_fill(Theme::accent()) } else { Theme::text() })
-                .active(|s| s.opacity(0.75))
+                .active(|s| tarn_nsh_shared::motion::pressed(s.opacity(0.75)))
                 .child({
                     let source = computed(source);
                     dynamic(move || glyph(source.get(), ICON).bind_motion(&tarn_nsh_shared::motion::fade_in()))
@@ -53,7 +50,7 @@ fn action_row(name: &'static str, source: &'static str, press: impl Fn() + 'stat
         .px_4()
         .border_b_1()
         .border_color(Theme::separator)
-        .active(|s| s.bg(Theme::pressed()))
+        .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed())))
         .child(label(name).flex_1())
         .child(view().text_color(Theme::muted).child(glyphs::icon(source, ICON)))
 }
@@ -86,7 +83,7 @@ fn sheet(ui: Ui) -> impl IntoElement {
             set_clipboard(url);
             tarn_nsh_shared::haptics::play(browser_core::haptics::Event::Copied);
             copied.set(true);
-            drop(set_timeout(COPIED, move || copied.set(false)));
+            drop(set_timeout(tarn_nsh_shared::motion::CONFIRM, move || copied.set(false)));
         }
     };
     let actions = view()

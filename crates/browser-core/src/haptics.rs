@@ -19,7 +19,6 @@ pub enum Kind {
     Light,
     Medium,
     Success,
-    Warning,
     Error,
 }
 

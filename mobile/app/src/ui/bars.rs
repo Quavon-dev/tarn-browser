@@ -49,7 +49,7 @@ fn tabs(ui: Ui) -> impl IntoElement {
         .items_center()
         .justify_center()
         .rounded_full()
-        .active(|s| s.bg(Theme::pressed))
+        .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed)))
         .on_press(move || ui.toggle(Screen::Tabs))
         .child(
             view()
@@ -104,7 +104,7 @@ fn shield_button(ui: Ui) -> impl IntoElement {
         .items_center()
         .justify_center()
         .rounded(px(Theme::radius_row()))
-        .active(|s| s.bg(Theme::pressed))
+        .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed)))
         .on_press(move || ui.show(Screen::Shield))
         .child(dynamic(move || {
             let (glyph, tint, _) = shield_look(ui);
@@ -426,7 +426,7 @@ fn shield_chip(ui: Ui) -> impl IntoElement {
         .justify_center()
         .rounded(px(PILL_RADIUS - 1. - CHIP_INSET))
         .bg(Secure::control)
-        .active(|s| s.bg(Secure::pressed()))
+        .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Secure::pressed())))
         .element_ref(&ui.popovers.shield)
         .on_press(move || ui.show(Screen::Shield))
         .child(dynamic(move || {
@@ -545,7 +545,7 @@ fn with_more(ui: Ui, row: impl IntoElement, item: browser_core::palette::Item, n
         .items_center()
         .justify_center()
         .rounded(px(Theme::radius_row()))
-        .active(|s| s.bg(Theme::pressed))
+        .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed)))
         .on_press(move || {
             ui.picked.set(None);
             ui.actions.set(Some((item.clone(), name.clone(), None)));
@@ -563,7 +563,7 @@ fn action_rows(ui: Ui, item: browser_core::palette::Item, name: String) -> View 
         .gap_2()
         .min_h(px(TOUCH_TARGET))
         .px_3()
-        .active(|s| s.bg(Theme::pressed))
+        .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed)))
         .on_press(move || ui.actions.set(None))
         .child(view().text_color(Theme::accent_text).child(glyphs::icon(glyphs::CHEVRON_LEFT, ICON)))
         .child(label(name).number_of_lines(1).flex_1());
@@ -578,7 +578,7 @@ fn action_rows(ui: Ui, item: browser_core::palette::Item, name: String) -> View 
             .min_h(px(TOUCH_TARGET))
             .px_3()
             .rounded(px(Theme::radius_row()))
-            .active(|s| s.bg(Theme::pressed))
+            .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed)))
             .on_press(move || super::mac::run_action(ui, item.clone(), action))
             .child(view().text_color(Theme::muted).child(glyphs::icon(glyph, ICON)))
             .child(label(name).number_of_lines(1).flex_1())
@@ -609,7 +609,7 @@ fn section_rows(ui: Ui, sectioned: &super::mac::Sectioned, rise: impl Fn(usize) 
             .min_h(px(TOUCH_TARGET))
             .px_3()
             .rounded(px(Theme::radius_row()))
-            .active(|s| s.bg(Theme::pressed))
+            .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed)))
             .on_press(move || super::mac::open_entry(ui, item.clone()))
             .child(view().text_color(Theme::muted).child(glyphs::icon(glyph, ICON)))
             .child(

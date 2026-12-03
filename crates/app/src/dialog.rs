@@ -106,6 +106,9 @@ impl Render for Dialog {
             .justify_center()
             .p_4()
             .child(popover_motion(card.relative(), "dialog", false, reduce));
-        animate(scrim, "dialog-scrim", FADE, reduce, |el, t| el.bg(hsla(0., 0., 0., 0.3 * t)))
+        if reduce {
+            return scrim.bg(hsla(0., 0., 0., 0.3)).into_any_element();
+        }
+        animate(scrim, "dialog-scrim", FADE, false, |el, t| el.bg(hsla(0., 0., 0., 0.3 * t)))
     }
 }

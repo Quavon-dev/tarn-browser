@@ -399,7 +399,7 @@ fn tab_card(ui: Ui, key: TabKey, title: String, url: String) -> View {
                 .overflow_hidden()
                 .rounded(px(Theme::radius_row()))
                 .bg(Theme::page)
-                .active(|s| s.bg(Theme::panel_row))
+                .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::panel_row)))
                 .selected(current)
                 .on_press(move || {
                     ui.act(|s| {
@@ -1398,7 +1398,7 @@ fn spaces(ui: Ui) -> impl IntoElement {
                     .border_color(Theme::separator)
                     .bg(move || if current() == ix { Theme::selected() } else { Theme::clear() })
                     .selected(move || current() == ix)
-                    .active(|s| s.bg(Theme::pressed))
+                    .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed)))
                     .on_press(move || {
                         tarn_nsh_shared::motion::space_switch();
                         ui.act(|s| {

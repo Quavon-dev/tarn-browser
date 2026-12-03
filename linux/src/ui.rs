@@ -2305,7 +2305,7 @@ fn start_card(ui: Ui) -> AnyElement {
                     .bg(Secure::chip())
                     .smooth()
                     .hover(|s| s.bg(Secure::hover()))
-                    .active(|s| s.bg(Secure::pressed()))
+                    .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Secure::pressed())))
                     .border_color(Secure::hairline())
                     .text_color(Secure::muted())
                     .font_family(SYSTEM_FONT)

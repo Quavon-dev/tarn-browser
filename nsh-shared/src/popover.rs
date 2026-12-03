@@ -45,23 +45,23 @@ pub fn fit(placed: Option<OverlayPosition>, window: Size<Points>, keyboard: Poin
 }
 
 pub fn fitted(anchor: Anchor, width: f32, close: impl Fn() + Copy + 'static, body: impl IntoElement, footer: Option<AnyElement>) -> View {
-    fitted_live(anchor, width, close, body, footer, crate::motion::fade_in(), || true)
+    fitted_live(anchor, width, close, body, footer, (crate::motion::fade_in(), false), || true)
 }
 
 /// `fitted` whose card fades by `shown`'s opacity and takes no taps while `live` does not hold: a
 /// pop-up fading out after it closed (`motion::presence_with`). The card springs into place as it
-/// comes.
+/// comes, unless `shown` says it comes at once.
 pub fn fitted_live(
     anchor: Anchor,
     width: f32,
     close: impl Fn() + Copy + 'static,
     body: impl IntoElement,
     footer: Option<AnyElement>,
-    shown: Motion,
+    (shown, instant): (Motion, bool),
     live: impl Fn() -> bool + Copy + 'static,
 ) -> View {
     let pointer = move || if live() { PointerEvents::Auto } else { PointerEvents::None };
-    let rise = crate::motion::popup_in();
+    let rise = if instant { motion() } else { crate::motion::popup_in() };
     let placed = signal(None::<OverlayPosition>);
     let fitting = move || fit(placed.get(), window(), keyboard_height());
     let backdrop = overlay().inset_0().focusable(false).pointer_events(pointer).on_press(close);
@@ -113,7 +113,7 @@ pub fn row(height: f32, glyph: Option<&'static str>, name: &str, keys: Option<St
         .rounded(px(Theme::radius_row()))
         .smooth()
         .hover(|s| s.bg(Theme::hover()))
-        .active(|s| s.bg(Theme::pressed()))
+        .active(|s| crate::motion::pressed(s.bg(Theme::pressed())))
         .children(glyph.map(|g| view().text_color(Theme::muted).child(icons::icon(g, GLYPH))))
         .child(label(name.to_owned()).flex_1().number_of_lines(1))
         .children(keys.map(|k| text(k).text_size(px(TEXT_SMALL)).text_color(Theme::faint)))

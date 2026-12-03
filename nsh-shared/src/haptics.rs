@@ -17,7 +17,6 @@ pub fn play(event: Event) {
             Kind::Light => Haptic::Impact(HapticImpact::Light),
             Kind::Medium => Haptic::Impact(HapticImpact::Medium),
             Kind::Success => Haptic::Notification(HapticNotification::Success),
-            Kind::Warning => Haptic::Notification(HapticNotification::Warning),
             Kind::Error => Haptic::Notification(HapticNotification::Error),
         });
     }

@@ -137,12 +137,16 @@ pub fn shake_on<E: Element>(missed: impl Fn() -> bool + 'static, element: E) -> 
     let motion = motion();
     let was = Cell::new(false);
     effect(move || {
-        let now = missed();
-        if now && !was.replace(now) && !reduced() {
+        if turned_on(&was, missed()) && !reduced() {
             drop(untracked(|| motion.play(shake())));
         }
     });
     element.bind_motion(&motion)
+}
+
+fn turned_on(was: &Cell<bool>, now: bool) -> bool {
+    let before = was.replace(now);
+    now && !before
 }
 
 pub fn fading<E: Element>(element: E) -> E {
@@ -483,14 +487,15 @@ impl Tween {
 pub fn rolling<K: PartialEq + 'static>(site: impl Fn() -> K + 'static, count: impl Fn() -> u64 + 'static) -> impl Fn() -> u64 + Copy + 'static {
     let tween = Tween::new(0.);
     let last = stored(None::<K>);
+    let target = stored(None::<f32>);
     effect(move || {
         let (key, n) = (site(), count() as f32);
         let same = last.with(|l| l.replace(key)).is_some_and(|k| last.with(|l| l.as_ref() == Some(&k)));
-        let from = tween.get_untracked();
+        let moved = target.with(|t| t.replace(n)) != Some(n);
         if !same {
             tween.from_to(n, n, Duration::ZERO);
-        } else if from != n || tween.moving() {
-            tween.from_to(from, n, ROLL);
+        } else if moved {
+            tween.from_to(tween.get_untracked(), n, ROLL);
         }
     });
     move || browser_core::motion::rolled(tween.get())
@@ -500,13 +505,13 @@ pub fn rolling<K: PartialEq + 'static>(site: impl Fn() -> K + 'static, count: im
 /// never runs backwards; Reduce Motion jumps.
 pub fn progressing(share: impl Fn() -> f32 + 'static) -> impl Fn() -> f32 + Copy + 'static {
     let tween = Tween::new(0.);
-    let started = stored(false);
+    let target = stored(None::<f32>);
     effect(move || {
         let (to, from) = (share(), tween.get_untracked());
-        if !started.with(|s| std::mem::replace(s, true)) || to < from {
-            tween.from_to(to, to, Duration::ZERO);
-        } else if to != from || tween.moving() {
-            tween.from_to(from, to, SLIDE);
+        match target.with(|t| t.replace(to)) {
+            Some(last) if last == to => {}
+            Some(_) if to >= from => tween.from_to(from, to, SLIDE),
+            _ => tween.from_to(to, to, Duration::ZERO),
         }
     });
     move || tween.get()
@@ -766,6 +771,13 @@ pub fn transition_ms(duration: Duration) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_miss_after_a_match_shakes_again() {
+        let was = Cell::new(false);
+        let seen: Vec<bool> = [true, true, false, true, false, false, true].iter().map(|&now| turned_on(&was, now)).collect();
+        assert_eq!(seen, [true, false, false, true, false, false, true]);
+    }
 
     #[test]
     fn motion_runs_only_in_the_foreground_without_reduce_motion() {

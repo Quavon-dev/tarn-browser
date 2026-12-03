@@ -105,7 +105,7 @@ pub fn shield_chip(
         .bg(Secure::control)
         .smooth()
         .hover(|s| s.bg(Secure::hover()))
-        .active(|s| s.bg(Secure::pressed()))
+        .active(|s| crate::motion::pressed(s.bg(Secure::pressed())))
         .text_color(color)
         .child(dynamic(move || popping(view().child(icons::icon(if raised().is_some() { icons::SHIELD_CHECK } else { icons::SHIELD }, CHIP_GLYPH)))))
         .child(dynamic(move || raised().map(|level| small(level).text_color(color()).font_family(SYSTEM_FONT).font_weight(FontWeight::MEDIUM))))
@@ -123,7 +123,7 @@ pub fn chip_button(glyph: &str, name: &str, on: impl Fn() -> bool + 'static, pre
         .rounded(px(chip_radius()))
         .smooth()
         .hover(|s| s.bg(Secure::hover()))
-        .active(|s| s.bg(Secure::pressed()))
+        .active(|s| crate::motion::pressed(s.bg(Secure::pressed())))
         .text_color(move || if on() { Theme::accent() } else { Secure::muted() })
         .child(view().h_full().justify_center().tooltip(tip(name, Placement::Bottom)).child(icons::icon(glyph, CHIP_GLYPH)))
 }
