@@ -8,6 +8,7 @@ use shield::ShieldLevel;
 use crate::profiles::NewProfile;
 use crate::tabs::SpaceRef;
 use crate::text::is_bidi;
+use crate::theme::ThemeRef;
 
 pub const MAX_NAME: usize = 48;
 pub const DEFAULT_PROFILE_COLOR: &str = "blue";
@@ -78,6 +79,8 @@ pub struct SpaceDraft {
     pub color: String,
     pub icon: String,
     pub schedule: Schedule,
+    /// `None` shows the theme chosen in Settings; a private space never has its own.
+    pub theme: Option<ThemeRef>,
     pub profile_name: String,
     pub profile_color: String,
 }
@@ -99,6 +102,7 @@ impl SpaceDraft {
             color: String::new(),
             icon: DEFAULT_SPACE_ICON.into(),
             schedule: DEFAULT_SCHEDULE,
+            theme: None,
             profile_name: String::new(),
             profile_color: DEFAULT_PROFILE_COLOR.into(),
         }
@@ -113,6 +117,7 @@ impl SpaceDraft {
             color: space.space.color.clone(),
             icon: space.space.icon.clone(),
             schedule: Some(space.space.schedule).filter(|s| s.days != 0).unwrap_or(DEFAULT_SCHEDULE),
+            theme: crate::theme_library::space_pick(Some(space)),
             profile_name: String::new(),
             profile_color: String::new(),
         }
@@ -131,19 +136,29 @@ impl SpaceDraft {
         Some((name, profile_name))
     }
 
+    /// The theme to store: a theme the space could not show is saved as Default, the choice the
+    /// card showed.
+    pub fn theme_key(&self, disk: &Store) -> Option<String> {
+        self.theme.as_ref().filter(|t| !self.private && crate::theme_library::for_space(disk, Some(t), false).is_some()).map(ThemeRef::key)
+    }
+
     pub fn save(&self, disk: &Store, store: &Store, spaces: &[SpaceRef], profiles: &[Profile]) -> Result<Id, Unsaved> {
         let (name, profile_name) = self.ready(spaces, profiles).ok_or(Unsaved::Invalid)?;
+        let theme = self.theme_key(disk);
+        let theme = theme.as_deref();
         let written = match (self.editing, self.profile, profile_name) {
             (Some(id), _, _) => store.batch(|store| {
                 store.update_space(id, &name, &self.color, &self.icon)?;
                 if !self.private {
                     store.set_space_schedule(id, self.schedule)?;
                 }
+                store.set_space_theme(id, theme)?;
                 Ok(id)
             }),
             (None, Some(profile), _) => store.batch(|store| {
                 let id = store.create_space(profile, &name, &self.icon)?.id;
                 store.update_space(id, &name, &self.color, &self.icon)?;
+                store.set_space_theme(id, theme)?;
                 Ok(id)
             }),
             (None, None, Some(profile_name)) => {
@@ -155,7 +170,8 @@ impl SpaceDraft {
                     share: None,
                     space: [&name, &self.color, &self.icon],
                 };
-                crate::profiles::create(disk, &profile, &uuid::Uuid::new_v4().to_string()).map(|(_, space)| space)
+                let space = crate::profiles::create(disk, &profile, &uuid::Uuid::new_v4().to_string()).map(|(_, space)| space);
+                space.and_then(|space| disk.set_space_theme(space, theme).map(|()| space))
             }
             (None, None, None) => return Err(Unsaved::Invalid),
         };
@@ -194,6 +210,7 @@ mod tests {
                 color: String::new(),
                 schedule: Schedule::default(),
                 hidden: false,
+                theme_id: None,
             },
         }
     }
@@ -288,8 +305,20 @@ mod tests {
         assert!(matches!(SpaceDraft { editing: Some(999), ..edit.clone() }.save(&disk, &disk, &refs(&disk), &profiles), Err(Unsaved::Invalid)));
         (edit.color, edit.icon) = (String::new(), "star".into());
         edit.schedule.days = 0b011_1110;
+        edit.theme = Some(ThemeRef::BuiltIn("high-contrast"));
         edit.save(&disk, &disk, &refs(&disk), &profiles).unwrap();
         let saved = refs(&disk).into_iter().find(|s| s.space.id == id).unwrap();
+        assert_eq!(SpaceDraft::edit(&saved).theme, Some(ThemeRef::BuiltIn("high-contrast")));
+        edit.theme = Some(ThemeRef::Stored(999));
+        edit.save(&disk, &disk, &refs(&disk), &profiles).unwrap();
+        let saved = refs(&disk).into_iter().find(|s| s.space.id == id).unwrap();
+        assert_eq!(saved.space.theme_id, None, "a theme the space could not show is saved as Default");
+        edit.theme = Some(ThemeRef::BuiltIn("high-contrast"));
+        edit.save(&disk, &disk, &refs(&disk), &profiles).unwrap();
+        edit.theme = None;
+        edit.save(&disk, &disk, &refs(&disk), &profiles).unwrap();
+        let saved = refs(&disk).into_iter().find(|s| s.space.id == id).unwrap();
+        assert_eq!(saved.space.theme_id, None);
         assert_eq!(
             (saved.space.name.as_str(), saved.space.color.as_str(), saved.space.icon.as_str(), saved.space.schedule),
             ("Code", "", "star", Schedule { days: 0b011_1110, start: 9, end: 17 })
@@ -301,7 +330,9 @@ mod tests {
         assert!(matches!(fresh.save(&disk, &disk, &refs(&disk), &profiles), Err(Unsaved::Invalid)));
         fresh.profile_name = "Work".into();
         fresh.profile_color = "green".into();
+        fresh.theme = Some(ThemeRef::BuiltIn("tarn-light"));
         let id = fresh.save(&disk, &disk, &refs(&disk), &profiles).unwrap();
+        assert_eq!(refs(&disk).into_iter().find(|s| s.space.id == id).unwrap().space.theme_id.as_deref(), Some("builtin:tarn-light"));
         let work = disk.profiles().unwrap().into_iter().find(|p| p.name == "Work").unwrap();
         assert_eq!(work.color, "green");
         assert_eq!(disk.spaces(work.id).unwrap().iter().map(|s| s.id).collect::<Vec<_>>(), [id]);

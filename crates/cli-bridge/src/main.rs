@@ -3,15 +3,11 @@
 
 #![forbid(unsafe_code)]
 
-#[cfg(unix)]
-mod unix;
+mod bridge;
+#[cfg_attr(unix, path = "unix.rs")]
+#[cfg_attr(windows, path = "windows.rs")]
+mod platform;
 
-#[cfg(unix)]
 fn main() -> std::process::ExitCode {
-    unix::main()
-}
-
-#[cfg(not(unix))]
-fn main() -> std::process::ExitCode {
-    std::process::ExitCode::FAILURE
+    bridge::main()
 }

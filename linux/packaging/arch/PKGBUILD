@@ -14,6 +14,7 @@ sha256sums=('SKIP')
 build() {
   cd "tarn-browser-$pkgver/linux"
   cargo build --release --locked
+  cargo build --release --locked --manifest-path ../crates/cli-bridge/Cargo.toml --target-dir "${CARGO_TARGET_DIR:-target}"
 }
 
 package() {

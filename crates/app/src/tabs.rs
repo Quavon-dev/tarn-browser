@@ -85,9 +85,7 @@ impl Browser {
             self.discard_tab(key, cx);
         }
         let Some(profile) = self.model.burn(&self.core) else { return };
-        if self.link_peek_profile() == Some((true, profile)) {
-            self.close_link_peek(cx);
-        }
+        self.close_link_peek_of((true, profile), cx);
         self.forget_favicons((true, profile));
     }
 

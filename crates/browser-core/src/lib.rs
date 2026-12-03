@@ -47,6 +47,7 @@ pub mod layout;
 pub mod library;
 pub mod licences;
 pub mod link_status;
+pub mod live_folder;
 pub mod measure;
 pub mod media;
 pub mod motion;
@@ -70,11 +71,13 @@ pub mod site;
 pub mod snapshot;
 pub mod snippets;
 pub mod space_card;
+pub mod space_share;
 pub mod split;
 #[cfg(any(target_os = "macos", windows))]
 pub mod staleness;
 pub mod suggest;
 pub mod switcher;
+pub mod sync;
 pub mod tab_menu;
 pub mod tabs;
 pub mod tarn_ext;
@@ -207,6 +210,16 @@ pub struct Core<D: WebsiteData> {
 }
 
 impl<D: WebsiteData> Core<D> {
+    /// Rereads a disk profile's Shield level and per-site levels after sync wrote them.
+    pub fn refresh_levels(&self, profile_id: Id) {
+        if let Some(rt) = self.profiles.borrow_mut().get_mut(&(false, profile_id)) {
+            if let Ok(profile) = self.disk.profile(profile_id) {
+                rt.profile.shield_level = profile.shield_level;
+            }
+            *rt.overrides.borrow_mut() = self.disk.site_overrides(profile_id).unwrap_or_default().into_iter().collect();
+        }
+    }
+
     /// `chromium` says whether this build can run Chromium; without it the default stays WebKit.
     pub fn open(dir: &Path, chromium: bool) -> Self {
         let (disk, storage_warning) = match Store::open(dir) {

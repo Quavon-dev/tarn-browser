@@ -25,7 +25,7 @@ use ui::text_input::{TextInput, TextInputEvent};
 use ui::theme::{Secure, TEXT, TEXT_HEADING, TEXT_SMALL, TEXT_TINY, Theme};
 use url::Url;
 
-use browser_core::permissions::{DECISIONS, PermissionRow, permission_rows};
+use browser_core::permissions::{DECISIONS, PermissionRow};
 
 use crate::address::measure;
 use crate::browser::{Browser, TabKey};
@@ -86,8 +86,7 @@ impl Browser {
 
     fn site_permissions(&self, key: TabKey, url: &Url) -> Vec<PermissionRow> {
         let Some(profile_id) = self.profile_of(key) else { return Vec::new() };
-        let stored = self.store(key.private).permissions(profile_id).unwrap_or_default();
-        permission_rows(stored.into_iter().filter(|(_, kind, _)| kind != crate::blocking::POPUPS).collect(), &url.origin().ascii_serialization())
+        browser_core::permissions::site_rows(self.store(key.private), profile_id, url)
     }
 
     /// The current profile's remembered permissions, for Settings › Permissions.

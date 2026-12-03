@@ -601,6 +601,25 @@ fn the_space_card_creates_edits_and_adds_a_profile() {
 }
 
 #[test]
+fn a_space_shows_its_theme_until_it_is_left_or_deleted() {
+    let (_dir, mut b) = browser();
+    let home = b.model.space_ix;
+    let shown = || super::themes::SHOWN.with_borrow(Clone::clone);
+    let mut draft = b.new_space_draft();
+    draft.name = "Work".into();
+    draft.theme = Some(browser_core::theme::ThemeRef::BuiltIn("high-contrast"));
+    assert!(b.save_space(&draft));
+    assert_eq!(shown(), draft.theme, "the new space shows its theme");
+    let work = b.model.current_space().map(|s| (s.private, s.space.id)).unwrap();
+    b.switch_space_by_user(home);
+    assert_eq!(shown(), None, "back on Default");
+    b.switch_space_by_user(b.model.spaces.iter().position(|s| (s.private, s.space.id) == work).unwrap());
+    assert_eq!(shown(), draft.theme);
+    b.delete_space_or_profile(work, None);
+    assert_eq!(shown(), None, "deleting the space in use leaves its theme too");
+}
+
+#[test]
 fn spaces_and_folders_are_renamed_and_folders_nest() {
     let (_dir, mut b) = browser();
     let mut draft = SpaceDraft::edit(b.model.current_space().unwrap());
@@ -1485,8 +1504,72 @@ fn links_from_other_apps_open_in_new_tabs_and_load_as_a_pages_link() {
     assert_eq!(link(&b, "http://localhost:3000/"), Some(false), "localhost opens as typed by default");
     assert_eq!(link(&b, "http://192.168.1.1/"), Some(true));
     b.toggle_setting(browser_core::incoming::LOCALHOST_FROM_APPS);
+    b.set_pref(browser_core::prefs::MINI_WINDOW, false);
     b.open_app_links(&["http://localhost:4000/".to_owned()]);
     assert_eq!(link(&b, "http://localhost:4000/"), Some(true));
+}
+
+#[test]
+fn a_single_link_from_another_app_opens_in_a_mini_window_that_moves_into_its_routed_space() {
+    let (_dir, mut b) = browser();
+    let home = b.model.space_ix;
+    b.save_space(&SpaceDraft { profile: None, profile_name: "Work".into(), ..b.new_space_draft() });
+    let work = b.model.space_ix;
+    let (work_id, profile) = (b.model.spaces[work].space.id, b.model.spaces[work].space.profile_id);
+    b.switch_space_by_user(home);
+    b.core.profiles.borrow_mut().remove(&(false, profile));
+    b.route_site("docs.test", Some(work_id));
+    let links = |urls: &[&str]| urls.iter().map(|u| (*u).to_owned()).collect::<Vec<_>>();
+    let before = b.model.tabs.len();
+    assert!(b.open_app_links(&links(&["https://docs.test/a?utm_source=x"])), "Mini Window is the default");
+    assert_eq!((b.model.space_ix, b.model.tabs.len()), (home, before), "no tab and no space switch");
+    let shown = crate::snapshot::snapshot(&b, false);
+    assert!(shown.link_peek.is_none(), "not the peek over the page");
+    let mini = shown.mini_window.expect("the mini window shows, also while a panel covers the page");
+    assert_eq!(mini.view.load.as_ref().map(|(u, _)| u.as_str()), Some("https://docs.test/a"), "tracking parameters go");
+    assert!(mini.view.link, "S10 judges it as a page's link");
+    assert_eq!(crate::snapshot::tab_key(&mini.tab), None, "it belongs to no tab");
+    assert_eq!(crate::snapshot::mini_owner(&mini.tab), Some((false, profile)), "its downloads belong to its profile");
+    assert!(!mini.view.profile.is_empty(), "the routed space's profile opens though no window showed it yet");
+
+    assert!(!b.open_app_links(&links(&["https://b.test/"])), "a second link while one shows opens as a tab");
+    assert_eq!(b.model.tabs.len(), before + 1);
+    assert!(b.mini_window(), "switching tabs leaves the mini window");
+
+    b.on_peek_event("committed", &json!({ "url": "https://docs.test/b", "title": "B" }));
+    b.link_peek_to_tab();
+    assert!(!b.mini_window());
+    assert_eq!(b.model.space_ix, work, "Open in Tarn moves the page into the space it would open in");
+    let tab = b.model.active.unwrap();
+    assert_eq!(b.pages[&tab].load.as_ref().map(|(u, _)| u.as_str()), Some("https://docs.test/b"));
+    assert!(b.pages[&tab].link);
+
+    assert!(!b.open_app_links(&links(&["https://c.test/", "https://d.test/"])), "several links open as tabs");
+    assert!(!b.mini_window());
+
+    assert!(b.open_app_links(&links(&["http://localhost:3000/"])));
+    assert!(!crate::snapshot::snapshot(&b, true).mini_window.unwrap().view.link, "localhost loads as typed, as its tab would");
+    b.on_peek_event("blocked", &json!({ "url": "http://localhost:3000/", "reason": "rebuild" }));
+    assert!(!crate::snapshot::snapshot(&b, true).mini_window.unwrap().view.link, "and again in a rebuilt view");
+    b.close_link_peek();
+
+    b.set_pref(browser_core::prefs::MINI_WINDOW, false);
+    assert!(!b.open_app_links(&links(&["https://e.test/"])), "New Tab");
+    assert!(!b.mini_window());
+
+    b.set_pref(browser_core::prefs::MINI_WINDOW, true);
+    b.switch_space_by_user(home);
+    assert!(b.open_app_links(&links(&["https://docs.test/start"])));
+    b.on_peek_event("committed", &json!({ "url": "https://docs.test/start", "title": "Start" }));
+    b.on_peek_event("blocked", &json!({ "url": "https://docs.test/malware", "reason": "listed", "category": "malware" }));
+    assert!(!b.mini_window(), "a warned site leaves the mini window");
+    let tab = b.model.active.unwrap();
+    assert_eq!((b.model.space_ix, b.pages[&tab].load.as_ref().map(|(u, _)| u.as_str())), (work, Some("https://docs.test/malware")), "for the tab that warns");
+
+    b.switch_space_by_user(home);
+    assert!(b.open_app_links(&links(&["https://docs.test/again"])));
+    b.delete_space_or_profile((false, work_id), Some(profile));
+    assert!(!b.mini_window(), "a mini window whose space and profile are gone closes");
 }
 
 #[test]
@@ -2249,4 +2332,117 @@ fn onboarding_applies_choices_and_finishes() {
     assert!(tiles.iter().all(|url| b.pages.values().all(|p| p.url != *url)), "pinned apps stay asleep");
     assert!(flow.next(&target(&b, space)).finished);
     assert!(!setup::needed(&b.core.disk));
+}
+
+#[test]
+fn a_live_folder_fills_from_its_source_page_and_marks_items_read() {
+    let (_dir, mut b) = browser();
+    let key = b.model.active.unwrap();
+    b.new_folder(None);
+    let folder = b.model.folders[0].id;
+    b.make_live_folder(folder, "javascript:alert(1)");
+    assert!(browser_core::live_folder::source_of(&b.model, folder).is_none(), "only a web address");
+    b.make_live_folder(folder, "https://news.test/feed.xml");
+    visit(&mut b, key, "https://news.test/other");
+    assert!(asked(&b, "readLiveItems").is_empty(), "only the source page is read");
+    visit(&mut b, key, "https://news.test/feed.xml");
+    let seq = asked(&b, "readLiveItems").last().and_then(|a| a["seq"].as_u64()).expect("the source page is read");
+    let text = "feed\nhttps://news.test/1\tFirst\njavascript:alert(1)\tBad\nhttps://news.test/2\tSecond";
+    b.on_event(key, "liveItems", &json!({ "seq": seq, "url": "https://news.test/feed.xml", "text": text }));
+    let items: Vec<_> = b.model.tabs.iter().filter(|t| t.folder_id == Some(folder)).map(|t| (t.url.clone(), b.model.key(t))).collect();
+    assert_eq!(items.iter().map(|(u, _)| u.as_str()).collect::<Vec<_>>(), ["https://news.test/1", "https://news.test/2"]);
+    assert!(b.model.unread(items[0].1), "new items come unread");
+    b.activate(items[0].1);
+    b.model.active = Some(key);
+    assert!(!b.model.unread(items[0].1) && b.model.unread(items[1].1), "an opened item is read");
+    b.activate(items[1].1);
+    visit(&mut b, key, "https://news.test/feed.xml");
+    let seq = asked(&b, "readLiveItems").last().and_then(|a| a["seq"].as_u64()).unwrap();
+    b.on_event(key, "liveItems", &json!({ "seq": seq, "url": "https://news.test/feed.xml", "text": "feed\nhttps://news.test/1\tFirst" }));
+    assert!(b.model.tab(items[1].1).is_none() && b.model.active.is_some_and(|a| a != items[1].1), "a dropped item that was shown is let go");
+    let again = "feed\nhttps://news.test/1\tFirst\nhttps://news.test/2\tSecond";
+    visit(&mut b, key, "https://news.test/feed.xml");
+    let seq = asked(&b, "readLiveItems").last().and_then(|a| a["seq"].as_u64()).unwrap();
+    b.on_event(key, "liveItems", &json!({ "seq": seq, "url": "https://news.test/feed.xml", "text": again }));
+    let second = b.model.tabs.iter().find(|t| t.url == "https://news.test/2").map(|t| b.model.key(t)).unwrap();
+    b.stop_live_folder(folder);
+    assert!(!b.model.unread(second) && b.model.tab(second).is_some(), "stopping keeps the items as tabs");
+    b.outbox.clear();
+    visit(&mut b, key, "https://news.test/feed.xml");
+    assert!(asked(&b, "readLiveItems").is_empty());
+}
+
+#[test]
+fn an_extension_sign_in_window_stops_at_its_redirect_and_never_moves_into_a_tab() {
+    let (_dir, mut b) = browser();
+    let profile = b.model.current_space().unwrap().space.profile_id;
+    let redirect = "https://abc.chromiumapp.org/";
+    let url = Url::parse("https://login.test/start").unwrap();
+    assert!(b.open_auth_window(profile, 7, &url, redirect));
+    let shown = crate::snapshot::snapshot(&b, false).mini_window.expect("the sign-in window shows, also while a panel covers the page");
+    assert_eq!(shown.auth_redirect, json!(redirect));
+    assert!(shown.view.link, "S10 judges it and its redirects as the extension's link");
+    assert!(!b.open_auth_window(profile, 8, &url, redirect), "one sign-in window at a time");
+    assert!(!b.open_app_links(&["https://docs.test/".to_owned()]), "a link from another app opens as a tab meanwhile");
+    let tabs = b.model.tabs.len();
+    b.link_peek_to_tab();
+    assert!(b.mini_window() && b.model.tabs.len() == tabs, "it never moves into a tab");
+    b.on_peek_event("blocked", &json!({ "url": "https://other.test/", "reason": "rebuild" }));
+    assert_eq!(crate::snapshot::snapshot(&b, true).mini_window.map(|p| p.auth_redirect), Some(json!(redirect)), "a rebuilt view still stops");
+    b.on_peek_event("authStop", &json!({ "url": "https://abc.chromiumapp.org/cb?code=1" }));
+    assert!(!b.mini_window(), "it closes at the redirect");
+    assert!(b.open_auth_window(profile, 9, &url, redirect));
+    b.on_peek_event("blocked", &json!({ "url": "https://login.test/malware", "reason": "listed", "category": "malware" }));
+    assert!(!b.mini_window() && b.model.tabs.len() == tabs, "a warned site ends it without a tab");
+    assert!(b.open_auth_window(profile, 10, &url, redirect));
+    b.close_auth_of(profile + 1);
+    assert!(b.mini_window(), "another profile's Lockdown leaves it");
+    b.close_auth_of(profile);
+    assert!(!b.mini_window(), "its profile's Lockdown ends it");
+    assert!(b.open_auth_window(profile, 11, &url, redirect));
+    b.close_link_peek();
+    assert!(!b.mini_window(), "Cancel, Esc and closing its window end it");
+    assert!(b.open_auth_window(profile, 12, &url, redirect));
+    assert!(!b.on_extension_note(&crate::extensions::Note::EndAuthFlow { profile, request: 11 }) && b.mini_window(), "another request's end leaves it");
+    b.on_extension_note(&crate::extensions::Note::EndAuthFlow { profile, request: 12 });
+    assert!(!b.mini_window(), "its install turned off, removed or updated ends it");
+    assert!(b.open_auth_window(profile, 13, &url, redirect));
+    b.open_link_peek(b.model.active.unwrap(), "https://peek.test/");
+    assert_eq!(crate::snapshot::snapshot(&b, true).mini_window.map(|p| p.auth_redirect), Some(json!(redirect)), "a peek waits until it ends");
+}
+
+#[test]
+fn deleting_a_profile_ends_its_extension_sign_in_window() {
+    let (_dir, mut b) = browser();
+    let new = browser_core::profiles::NewProfile {
+        name: "Work",
+        color: "red",
+        level: ShieldLevel::Standard,
+        engine: browser_core::command::ENGINES[0].name,
+        share: None,
+        space: ["Desk", "green", "code"],
+    };
+    b.create_profile(&new).unwrap();
+    let work = b.current_profile().unwrap();
+    assert!(b.open_auth_window(work, 1, &Url::parse("https://login.test/").unwrap(), "https://abc.chromiumapp.org/"));
+    assert!(b.delete_profile(work));
+    assert!(!b.mini_window());
+}
+
+#[test]
+fn an_extension_download_goes_to_the_live_tab_in_front_of_its_profile() {
+    use crate::extensions::Note;
+    let (_dir, mut b) = browser();
+    let profile = b.model.current_space().unwrap().space.profile_id;
+    let key = b.model.active.unwrap();
+    b.load(key, "https://page.test/");
+    visit(&mut b, key, "https://page.test/");
+    b.outbox.clear();
+    let url = Url::parse("https://files.test/a.zip").unwrap();
+    assert!(
+        !b.on_extension_note(&Note::Download { profile: profile + 1, asked: 3, url: url.clone(), name: None }),
+        "another profile's waits for its own window"
+    );
+    assert!(b.on_extension_note(&Note::Download { profile, asked: 4, url, name: Some("a.zip".into()) }));
+    assert_eq!(asked(&b, "download"), [json!({ "request": 4, "url": "https://files.test/a.zip", "name": "a.zip" })]);
 }

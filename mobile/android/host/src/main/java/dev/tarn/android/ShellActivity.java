@@ -28,6 +28,7 @@ abstract class ShellActivity extends Activity {
         if (storage != null) nsh.setStorageDirectory(storage);
         nsh.registerComponent("tarn.webview", context -> new TarnWebView(context, noPersonalizedLearning));
         nsh.registerComponent("tarn.extpage", ExtensionPage::new);
+        nsh.registerComponent("tarn.miniwebview", MiniActivity::create);
         setContentView(nsh);
         nsh.runRustApp("nsh");
     }
@@ -73,6 +74,10 @@ abstract class ShellActivity extends Activity {
             Host.ownerScreenAnswered(requestCode, resultCode == RESULT_OK);
             return;
         }
+        if (requestCode == Folders.PICK) {
+            Folders.answered(resultCode == RESULT_OK ? data : null);
+            return;
+        }
         if (requestCode != CHOOSE_FILES || chosen == null) {
             super.onActivityResult(requestCode, resultCode, data);
             return;
@@ -96,6 +101,7 @@ abstract class ShellActivity extends Activity {
         if (Host.activity == this) {
             Host.activity = null;
             Host.ownerPromptGone();
+            Folders.answered(null);
         }
         destroyShell();
         super.onDestroy();

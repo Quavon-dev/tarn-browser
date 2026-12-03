@@ -21,6 +21,48 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### Chrome extension APIs no client has yet (2026-12-03)
+
+What it does: extensions that need them install and work: content scripts and `executeScript` in
+subframes, `chrome.offscreen`, the `permissions` and `windows` permissions, and a background that
+runs as a worker rather than a page. Each is a new surface and goes through `docs/threat-model.md`
+S18 first, on every client; `world: "MAIN"` scripts and uBlock Origin Lite's rules stay as S18
+records them.
+Shared API: `browser_core::tarn_ext::manifest` (the subset) and `browser_core::tarn_ext::router` (the
+`chrome.*` calls), `engine::tarn_ext` for engine hooks.
+Reference: none yet; the top-frame `run_extension_script` (`docs/shared-core.md` §1) is the pattern.
+
+- [ ] macOS — WebKit and Chromium hooks in `crates/engine`
+- [ ] Windows — Chromium hooks in `crates/engine`
+- [ ] Linux — `linux/src/webview`
+- [ ] iOS — `mobile/ios`
+- [ ] Android — `mobile/android`
+
+### Mini window for links from other apps (2026-12-02)
+
+What it does: a single link from another app opens in a small floating window with the page, its
+site and title; Open in Tarn moves it with its history into a tab of the space it would open in,
+and close dismisses it. Settings › General › Open links from other apps in: Mini Window (default) or
+New Tab.
+Shared API: `browser_core::prefs::{MINI_WINDOW, MINI_WINDOW_CHOICES}`,
+`browser_core::incoming::in_mini_window`, `browser_core::palette::Command::OpenInTarn` with
+`State::mini_window`.
+Reference: `crates/app/src/link_peek.rs` (`open_mini_window`, `link_peek_to_tab`),
+`crates/app/src/browser.rs` (`open_urls`), `crates/app/src/settings.rs` (`general`).
+
+- [x] macOS
+- [x] Windows
+- [x] Linux
+- [ ] iOS — iPad only (phones: gap in `docs/mobile-plan.md`): the mini window's scene and the
+  routing are built (`mobile/ios/src/mini_window.rs`, `Shell::open_app_links`), and the setting
+  shows once links arrive (`platform::RECEIVES_LINKS`); still
+  missing is receiving `http(s)` links at all, which iOS hands only to a browser holding Apple's
+  default-browser entitlement (`com.apple.developer.web-browser`) and which NSH's link handler
+  passes on only for schemes an app claims, then handing them to `platform::take_links`; and a
+  second scene, which needs `UIApplicationSupportsMultipleScenes` in the scene manifest NSH writes
+  (`nsh.json` may not set `UIApplicationSceneManifest`)
+- [x] Android
+
 ### Warning page, Visit Anyway and the adult and pop-up switches for listed sites (2026-12-01)
 
 What it does: a site on the malware or adult list gets a full warning page in place of the tab's
@@ -143,24 +185,6 @@ Reference: `crates/app/src/settings/extensions.rs` (macOS and Windows).
 - [ ] Linux — a folder choice beside the file choice in `nsh-shared/src/extensions.rs`; the dialog returns bytes today
 - [ ] iOS — as Linux, through the platform's folder picker
 - [ ] Android — as Linux, through the platform's folder picker
-
-### What popular Chrome extensions still need from Tarn's runtime (2026-11-28)
-
-What it does: extensions such as Dark Reader, Vimium, Refined GitHub and Video Speed Controller
-install once they use only the supported subset; today each of them is refused by the key it needs.
-Shared API: `browser_core::tarn_ext::manifest` (the subset) and `browser_core::tarn_ext::router` (the
-`chrome.*` calls), `engine::tarn_ext` for engine hooks.
-Reference: `crates/browser-core/src/tarn_ext`, `crates/engine/src/tarn_ext_shim.js`.
-
-Missing: `scripting`, `contextMenus`, `commands`, `webNavigation`, `notifications`, `offscreen`,
-`sidePanel` and a background that runs as a worker rather than a page. Each is a new surface and goes
-through `docs/threat-model.md` S18 first, on every client.
-
-- [ ] macOS — all of the above
-- [ ] Windows — all of the above
-- [ ] Linux — all of the above
-- [ ] iOS — all of the above
-- [ ] Android — all of the above
 
 ### Custom space colour (2026-11-28)
 

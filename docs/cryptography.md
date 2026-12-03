@@ -54,7 +54,7 @@ a smaller one, so smaller key lengths are always off.
 | macOS updates | Sparkle EdDSA (Ed25519) signed feed and archive (`SURequireSignedFeed`, `SUVerifyUpdateBeforeExtraction`) | Sparkle 2 | `packaging/Info.plist`, `release.md` |
 | Filter signing key | Ed25519 seed from the OS random number generator | `getrandom` | `crates/filter-bundle/src/main.rs` |
 | Release files | SHA-256 (`SHA256SUMS`), GitHub artifact attestations | coreutils, GitHub | `.github/workflows/release.yml` |
-| Sync file format (experimental, not built into any client) | Argon2id, at least 64 MiB, 3 passes (password hashing), into a 256-bit key; XChaCha20-Poly1305 with a random 192-bit nonce; weaker KDF headers are refused | `argon2`, `chacha20poly1305` | `crates/sync/src/file.rs` |
+| Sync file, Settings › Sync on every client (off until the user turns it on); the derived key, with its salt and KDF parameters, is kept in the platform secret store | Argon2id, at least 64 MiB, 3 passes (password hashing), into a 256-bit key; XChaCha20-Poly1305 with a random 192-bit nonce; weaker KDF headers are refused | `argon2`, `chacha20poly1305` | `crates/sync/src/file.rs` |
 
 ## TLS
 

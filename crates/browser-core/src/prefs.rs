@@ -31,6 +31,20 @@ pub const CHROMIUM_NETWORK_TIME: Switch = Switch { key: "chromium_network_time",
 /// Chromium may ask Google (`www.google.com`), with the user's language and country, whether Google
 /// Search's AI Mode is available when it starts; off by default.
 pub const CHROMIUM_AI_MODE_CHECK: Switch = Switch { key: "chromium_ai_mode_check", default: false };
+/// A link from another app opens in a small window of its own, from which Open in Tarn moves it
+/// into a tab; off opens it in a new tab, as before.
+pub const MINI_WINDOW: Switch = Switch { key: "app_links_mini_window", default: true };
+pub const MINI_WINDOW_CHOICES: [&str; 2] = ["Mini Window", "New Tab"];
+pub const MINI_WINDOW_NOTE: (&str, &str) = (
+    "A small window shows a link from mail, a chat or another app; Open in Tarn moves it into a tab.",
+    "Several links at once open as tabs. The page opens in the space it would open in as a tab, with that space's Shield and privacy.",
+);
+/// A loopback link from another app opens as typed (`incoming::app_link`), on every client that
+/// receives links.
+pub const LOCALHOST_FROM_APPS: Switch = Switch { key: crate::incoming::LOCALHOST_FROM_APPS, default: true };
+/// The same switch on iOS and Android, off until the user turns it on: there any installed app
+/// can hand Tarn a link, not only a terminal or editor the user runs.
+pub const LOCALHOST_FROM_APPS_MOBILE: Switch = Switch { default: false, ..LOCALHOST_FROM_APPS };
 pub const COMPACT_NOTE: &str = "Shorter rows and gaps in the sidebar and the tab strip.";
 
 /// The address field in a slimmer bar, for the Classic and Compact toolbar choice.
