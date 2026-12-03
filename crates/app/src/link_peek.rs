@@ -91,12 +91,12 @@ fn page_frame(window: Size<Pixels>) -> Frame {
 }
 
 /// The window size a resize that started at `from` with the window `start` big reaches at
-/// `to`, along the axes that `edges` (right, bottom) name, never below the smallest card or the
-/// start, whichever is smaller.
-fn resized(start: Size<Pixels>, from: Point<Pixels>, to: Point<Pixels>, (right, bottom): (bool, bool)) -> Size<Pixels> {
+/// `to`, along the axes that `edges` (right, bottom) name: at most `max` unless it started larger,
+/// and never below the smallest card or the start, whichever is smaller.
+fn resized(start: Size<Pixels>, from: Point<Pixels>, to: Point<Pixels>, (right, bottom): (bool, bool), max: Size<Pixels>) -> Size<Pixels> {
     let min = size(px(MIN_CARD.0 + 2. * SHADOW).min(start.width), px(MIN_CARD.1 + 1.5 * SHADOW).min(start.height));
-    let width = if right { (start.width + to.x - from.x).max(min.width) } else { start.width };
-    let height = if bottom { (start.height + to.y - from.y).max(min.height) } else { start.height };
+    let width = if right { (start.width + to.x - from.x).min(max.width.max(start.width)).max(min.width) } else { start.width };
+    let height = if bottom { (start.height + to.y - from.y).min(max.height.max(start.height)).max(min.height) } else { start.height };
     size(width, height)
 }
 
@@ -396,6 +396,7 @@ pub struct LinkPeekWindow {
     /// The page, its frame and since when, while the card fades out with it.
     leaving: Option<(Rc<WebView>, Frame, Instant)>,
     resizing: Option<(Point<Pixels>, Size<Pixels>)>,
+    host: Option<Host>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -431,20 +432,21 @@ impl LinkPeekWindow {
         let weak = browser.clone();
         window.on_window_should_close(cx, move |window, cx| {
             let peek = window.window_handle().window_id();
-            weak.update(cx, |b, cx| {
-                if b.link_peek.window.is_some_and(|w| w.window_id() == peek) {
+            let current = weak.update(cx, |b, cx| {
+                let current = b.link_peek.window.is_some_and(|w| w.window_id() == peek);
+                if current {
                     b.close_link_peek(cx);
                 }
-            })
-            .ok();
-            false
+                current
+            });
+            !current.unwrap_or(false)
         });
         let resized = cx.observe_window_bounds(window, |this, window, cx| {
             let peek = window.window_handle().window_id();
             let page = page_frame(window.viewport_size());
             this.browser
                 .update(cx, |b, _| {
-                    if b.link_peek.window.is_some_and(|w| w.window_id() == peek) {
+                    if b.link_peek.window.is_some_and(|w| w.window_id() == peek) && b.link_peek.page != page {
                         b.link_peek.page = page;
                         if let Some(view) = &b.link_peek.view {
                             view.set_frame(page.0, page.1, page.2, page.3);
@@ -454,18 +456,24 @@ impl LinkPeekWindow {
                 .ok();
         });
         let subscriptions = closes.into_iter().chain([resized]).chain(browser.upgrade().map(|b| cx.observe(&b, |_, _, cx| cx.notify()))).collect();
-        LinkPeekWindow { browser, reduce, mini, focus, header: Default::default(), leaving: None, resizing: None, _subscriptions: subscriptions }
-    }
-
-    fn host(&self, cx: &Context<Self>) -> Option<Host> {
-        self.browser.upgrade().and_then(|b| b.read(cx).link_peek.host.clone())
+        let host = Host::from_window(window);
+        LinkPeekWindow { browser, reduce, mini, focus, header: Default::default(), leaving: None, resizing: None, host, _subscriptions: subscriptions }
     }
 
     fn resize_to(&mut self, to: Point<Pixels>, edges: (bool, bool), window: &Window, cx: &mut Context<Self>) {
-        let (Some((from, start)), Some(host)) = (self.resizing, self.host(cx)) else { return };
-        let target = resized(start, from, to, edges);
+        let (Some((from, start)), Some(host)) = (self.resizing, self.host.clone()) else { return };
+        let max = window.display(cx).map_or(size(Pixels::MAX, Pixels::MAX), |display| {
+            let (screen, at) = (crate::shared::usable_bounds(&*display), window.bounds().origin);
+            size(screen.right() - at.x, screen.bottom() - at.y)
+        });
+        let target = resized(start, from, to, edges, max);
         if target != window.viewport_size() {
-            cx.spawn(async move |_, _| host.resize_keeping_top(f32::from(target.width).into(), f32::from(target.height).into())).detach();
+            cx.spawn(async move |this, _| {
+                if this.upgrade().is_some() {
+                    host.resize_keeping_top(f32::from(target.width).into(), f32::from(target.height).into());
+                }
+            })
+            .detach();
         }
     }
 
@@ -539,7 +547,7 @@ impl Render for LinkPeekWindow {
             .flex()
             .items_center()
             .gap_2()
-            .child(drag_title(self.host(cx), host, insecure, title))
+            .child(drag_title(self.host.clone(), host, insecure, title))
             .child(
                 button("peek-open", if self.mini { "Open in Tarn" } else { "Open in Tab" }, true)
                     .tooltip(crate::shortcuts::tip(if self.mini { "Open in Tarn" } else { "Open in Tab" }, &crate::OpenFile))
@@ -641,13 +649,21 @@ mod tests {
 
     #[test]
     fn a_resize_moves_only_the_dragged_edges_and_keeps_the_smallest_card() {
+        const NONE: Size<Pixels> = size(Pixels::MAX, Pixels::MAX);
         let start = size(px(800.), px(600.));
         let from = point(px(790.), px(590.));
-        assert_eq!(resized(start, from, point(px(890.), px(640.)), (true, true)), size(px(900.), px(650.)));
-        assert_eq!(resized(start, from, point(px(890.), px(640.)), (true, false)), size(px(900.), px(600.)));
-        assert_eq!(resized(start, from, point(px(0.), px(0.)), (true, true)), size(px(MIN_CARD.0 + 2. * SHADOW), px(MIN_CARD.1 + 1.5 * SHADOW)));
+        assert_eq!(resized(start, from, point(px(890.), px(640.)), (true, true), NONE), size(px(900.), px(650.)));
+        assert_eq!(resized(start, from, point(px(890.), px(640.)), (true, false), NONE), size(px(900.), px(600.)));
+        assert_eq!(resized(start, from, point(px(0.), px(0.)), (true, true), NONE), size(px(MIN_CARD.0 + 2. * SHADOW), px(MIN_CARD.1 + 1.5 * SHADOW)));
         let small = size(px(300.), px(200.));
-        assert_eq!(resized(small, from, point(px(789.), px(589.)), (true, true)), small);
+        assert_eq!(resized(small, from, point(px(789.), px(589.)), (true, true), NONE), small);
+        let room = size(px(850.), px(500.));
+        assert_eq!(resized(start, from, point(px(990.), px(790.)), (true, false), room), size(px(850.), px(600.)), "only the dragged edge stops at the screen");
+        assert_eq!(
+            resized(start, from, point(px(990.), px(790.)), (false, true), room),
+            size(px(800.), px(600.)),
+            "a window already past the screen keeps its size"
+        );
         let (_, (_, _, w, h)) = card_frame(point(px(0.), px(0.)), 500., 400.);
         assert_eq!((w, h), (f64::from(500. - 2. * PAD), f64::from(400. - HEADER - PAD)));
     }

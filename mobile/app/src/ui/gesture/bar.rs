@@ -318,6 +318,7 @@ fn inner(name: impl IntoReactive<SharedString>, press: impl Fn() + 'static) -> V
 }
 
 fn page_pill(ui: Ui) -> impl IntoElement {
+    let excepted = super::super::cert::excepted(ui);
     let host = bars::resting(ui);
     let loading = move || ui.read(|s| s.active_page().is_some_and(|p| p.loading));
     let address = held(move || SharedString::from(format!("Address: {}", host())))
@@ -343,7 +344,7 @@ fn page_pill(ui: Ui) -> impl IntoElement {
                     .text_center()
                     .number_of_lines(1)
                     .text_size(px(TEXT_TITLE))
-                    .text_color(move || if host().starts_with("Not Secure") { Secure::warning() } else { Secure::text() })
+                    .text_color(move || if excepted() { Secure::warning() } else { Secure::text() })
                     .opacity(move || if loading() { 0.6_f32 } else { 1. }),
             ),
         );

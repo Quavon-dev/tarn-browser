@@ -171,13 +171,11 @@ impl Host {
     }
 
     /// Moves this movable pop-up window with the pointer from the mouse-down being handled; GPUI
-    /// cannot move a window on macOS. The drag starts on the next turn of the run loop, since its
-    /// tracking loop would otherwise run inside GPUI's event dispatch.
+    /// cannot move a window on macOS. The window server runs the drag, so this returns at once.
     pub fn drag_window(&self) {
         let (Some(mtm), Some(window)) = (MainThreadMarker::new(), self.view.window()) else { return };
         if let Some(event) = objc2_app_kit::NSApplication::sharedApplication(mtm).currentEvent() {
-            // SAFETY: `performWindowDragWithEvent:` takes one NSEvent, which the delayed perform retains until it runs.
-            let _: () = unsafe { msg_send![&*window, performSelector: sel!(performWindowDragWithEvent:), withObject: &*event, afterDelay: 0.0f64] };
+            window.performWindowDragWithEvent(&event);
         }
     }
 

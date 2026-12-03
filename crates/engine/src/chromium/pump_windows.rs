@@ -248,8 +248,8 @@ unsafe extern "system" fn keep_popups_inactive(code: i32, wparam: WPARAM, lparam
 /// on a GPUI window takes keyboard focus back from a page, which GPUI does not do itself. GPUI marks
 /// every mouse press handled, so Windows never moves a window by its drag areas; a press there
 /// starts the system move instead, and a double click maximizes or restores a window that can be
-/// maximized. GPUI also gets
-/// a move just outside its window when the pointer leaves it, which clears its hover.
+/// maximized. GPUI also gets a move just outside its window when the pointer leaves it, which
+/// clears its hover.
 unsafe extern "system" fn translate_keys(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     // SAFETY: for HC_ACTION, `lparam` points to the message being retrieved.
     unsafe {

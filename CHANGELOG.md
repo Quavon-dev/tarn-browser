@@ -280,8 +280,8 @@ All notable changes to Tarn are documented in this file. The format is based on
   and Notes show their name once, the Reading List says when it is empty, and a new tab in the tab
   list shows Tarn's mark instead of an empty square. With large text, the Zoom row, the Share sheet
   and the Shield card stay readable.
-- On iOS and Android, "Not Secure" has the warning colour in the gesture layout's address bar and its
-  folded handle, and in an extension's sign-in sheet, as in the regular address bar.
+- On iOS and Android, "Not Secure" has the warning colour in the gesture layout's folded handle and in
+  an extension's sign-in sheet, as in the address bar.
 - Setup names the new-tab choices the same way in its preview and summary as where you pick them, and
   its colour step no longer mentions a sidebar on phones. On iOS and Android, Share and the menu use
   the same names for Find in Page and Save to Reading List.
