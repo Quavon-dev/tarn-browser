@@ -29,7 +29,6 @@ use shield::ShieldLevel;
 use store::{Id, InstalledExtension};
 use ui::controls::{icon_button, tooltip};
 use ui::icon::Icon;
-use ui::motion::hover_fill;
 use ui::theme::{TEXT_TINY, Theme};
 use url::Url;
 
@@ -1234,22 +1233,10 @@ pub(crate) fn buttons(b: &Browser, cx: &mut gpui::Context<Browser>) -> Vec<gpui:
         .enumerate()
         .map(|(ix, button)| {
             let element = match button.icon {
-                Some(icon) => div()
-                    .id(("tarn-extension", ix))
-                    .w(px(28.))
-                    .h(px(28.))
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(Theme::radius_row()))
-                    .cursor_pointer()
-                    .relative()
-                    .child(hover_fill(Theme::radius_row()))
-                    .child(img(icon).w(px(16.)).h(px(16.))),
+                Some(icon) => ui::controls::icon_frame(("tarn-extension", ix), true).child(img(icon).w(px(16.)).h(px(16.))),
                 None => icon_button(("tarn-extension", ix), Icon::Braces, true),
             };
-            let element = ui::glass::control(element, 14.);
+            let element = ui::glass::control(element, Theme::radius_row());
             let badge = button.state.badge_text.clone();
             let color = button.state.badge_color.map_or(Theme::accent(), |[r, g, bl, a]| Rgba {
                 r: f32::from(r) / 255.,

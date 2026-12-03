@@ -502,6 +502,7 @@ fn github_row<H: Host>(pane: Pane<H>) -> View {
         .on_change(move |v: &str| pane.repo.set(Repo(v.to_owned())))
         .on_submit(move |_: &str| install())
         .auto_capitalize(AutoCapitalize::None)
+        .auto_correct(false)
         .placeholder("owner/repository")
         .label("GitHub repository")
         .min_w(px(180.))
@@ -537,8 +538,9 @@ fn official<H: Host>(pane: Pane<H>, rows: &[InstalledExtension]) -> View {
                     view()
                         .flex_col()
                         .flex_1()
+                        .min_w(px(200.))
                         .child(label("Reviewed and signed by Tarn"))
-                        .child(small("Tarn asks GitHub for the list only when you press Show.")),
+                        .child(small("Tarn asks GitHub for the list only when you ask for it.")),
                 )
                 .child(pill("Show Official Extensions", move || pane.show_official())),
         )
@@ -548,6 +550,7 @@ fn official<H: Host>(pane: Pane<H>, rows: &[InstalledExtension]) -> View {
                     view()
                         .flex_col()
                         .flex_1()
+                        .min_w(px(200.))
                         .child(label("Browse the store"))
                         .child(small("Official extensions with screenshots and search; Install in Tarn asks here first.")),
                 )
@@ -555,7 +558,7 @@ fn official<H: Host>(pane: Pane<H>, rows: &[InstalledExtension]) -> View {
         )
         .children(listed.into_iter().map(|(id, name, description, version, installed)| {
             row()
-                .child(view().flex_col().flex_1().child(label(name)).child(small(format!("{version} · {description}"))))
+                .child(view().flex_col().flex_1().min_w(px(200.)).child(label(name)).child(small(format!("{version} · {description}"))))
                 .child(if installed { small("Installed").into_element() } else { pill("Install", move || pane.install_official(&id)).into_element() })
                 .into_element()
         }))
@@ -601,7 +604,14 @@ fn body<H: Host>(pane: Pane<H>) -> View {
     .child(
         group().child(github_row(pane)).child(
             row()
-                .child(view().flex_col().flex_1().child(label("A package file")).child(small("A .zip or .crx extension package. Nobody reviewed it.")))
+                .child(
+                    view()
+                        .flex_col()
+                        .flex_1()
+                        .min_w(px(200.))
+                        .child(label("A package file"))
+                        .child(small("A .zip or .crx extension package. Nobody reviewed it.")),
+                )
                 .child(accent_pill("Choose File\u{2026}", move || pane.pick_file())),
         ),
     )
