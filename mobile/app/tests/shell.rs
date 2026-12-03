@@ -1520,6 +1520,24 @@ fn a_single_link_from_another_app_opens_in_a_mini_window_on_a_tablet_and_open_in
 }
 
 #[test]
+fn a_download_in_the_mini_window_is_kept_in_its_own_profile() {
+    let (_dir, mut shell) = open();
+    shell.mini_windows = true;
+    shell.open_app_links(vec!["https://docs.test/".into()], std::time::Instant::now());
+    assert!(add_profile(&mut shell, "Banking"));
+    let banking = shell.model.profile();
+    shell.model.active = None;
+    let started = json!({ "id": "9", "state": "started", "name": "a.pdf" });
+    shell.mini_event("download", &started);
+    assert_eq!(shell.transfers.len(), 1, "it shows without a tab on screen, in another profile");
+    shell.mini_event("download", &json!({ "id": "9", "state": "finished", "name": "a.pdf", "path": "/Documents/Downloads/a.pdf" }));
+    assert!(shell.transfers.is_empty() && shell.downloads().is_empty(), "the profile on screen keeps no record of it");
+    shell.switch_space(0);
+    assert_ne!(shell.model.profile(), banking);
+    assert_eq!(shell.downloads().iter().map(|d| d.path.as_str()).collect::<Vec<_>>(), ["/Documents/Downloads/a.pdf"]);
+}
+
+#[test]
 fn a_listed_site_in_the_mini_window_moves_to_a_tab_that_shows_the_warning() {
     let (_dir, mut shell) = open();
     shell.mini_windows = true;

@@ -46,7 +46,7 @@ impl<D: Platform> Shell<D> {
     fn page_event_of(&mut self, key: TabKey, name: &str, data: &Value, now: i64) -> Vec<Effect> {
         if name == "download" {
             let effects = self.extension_download(data, std::time::Instant::now());
-            self.download(key, data, now);
+            self.download(key, self.model.profile(), data, now);
             return effects;
         }
         // Answers an extension waits for, also from a tab of a space no longer on screen.

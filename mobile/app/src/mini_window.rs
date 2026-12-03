@@ -11,6 +11,9 @@ pub const COMPONENT: &str = "tarn.miniwebview";
 /// What the mini window's buttons report: `{"action": "open"}` or `{"action": "close"}`.
 pub const EVENT: &str = "mini";
 
+/// The mini window's view, which no tab has.
+const MINI_KEY: browser_core::tabs::TabKey = browser_core::tabs::TabKey { private: false, id: 0 };
+
 /// A link from another app shown in a window of its own (`browser_core::incoming::in_mini_window`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct MiniWindow {
@@ -46,7 +49,7 @@ impl<D: Platform> Shell<D> {
         let mini = self.mini.as_ref().filter(|m| self.mini_space(m).is_some())?;
         let props = self.profile_props_of(false, mini.profile)?;
         Some(ViewProps {
-            key: browser_core::tabs::TabKey { private: false, id: 0 },
+            key: MINI_KEY,
             born: 0,
             tab: "mini".to_owned(),
             profile: props.profile,
@@ -88,9 +91,8 @@ impl<D: Platform> Shell<D> {
                 self.mini_to_tab();
             }
             "download" => {
-                if let Some(key) = self.model.active {
-                    self.download(key, data, browser_core::now());
-                }
+                let profile = self.mini.as_ref().map(|m| (false, m.profile));
+                self.download(MINI_KEY, profile, data, browser_core::now());
             }
             "prompt" => return data["id"].as_u64().map(|id| ("answer", json!({ "id": id, "accept": false }))).into_iter().collect(),
             "committed" | "finished" if !text("url").is_empty() => {

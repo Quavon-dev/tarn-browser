@@ -538,7 +538,9 @@ impl<D: Platform> Shell<D> {
         }
     }
 
-    pub(crate) fn download(&mut self, key: TabKey, data: &Value, now: i64) {
+    /// A download event of `key`'s view, whose download a new record files under `profile`.
+    pub(crate) fn download(&mut self, key: TabKey, profile: Option<(bool, store::Id)>, data: &Value, now: i64) {
+        let records = profile.filter(|(private, id)| self.core.keeps_records(*private, *id));
         let id = text(data, "id");
         let name = text(data, "name");
         let state = text(data, "state");
@@ -556,7 +558,6 @@ impl<D: Platform> Shell<D> {
                 self.download_notice(format!("Downloading {name}…"), false);
                 if !id.is_empty() && at.is_none() {
                     let pausable = data.get("pausable").and_then(Value::as_bool).unwrap_or(false);
-                    let records = self.model.profile().filter(|_| self.records());
                     let path = text(data, "path");
                     self.transfers.push(Transfer {
                         id,
@@ -600,7 +601,7 @@ impl<D: Platform> Shell<D> {
                         let t = self.transfers.remove(at);
                         (t.records, t.started, t.path)
                     }
-                    None => (self.model.profile().filter(|_| self.records()), now, String::new()),
+                    None => (records, now, String::new()),
                 };
                 let path = Some(text(data, "path")).filter(|p| !p.is_empty()).unwrap_or(kept_path);
                 if state == "finished" {
