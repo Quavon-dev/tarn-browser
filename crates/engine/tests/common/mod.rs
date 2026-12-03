@@ -145,6 +145,7 @@ pub fn serve(seen: Arc<Mutex<Vec<String>>>) -> u16 {
                     "/held" => ("text/html", HELD),
                     "/sub" => ("text/html", SUB),
                     "/late" => ("text/html", LATE),
+                    "/beacon" if path.ends_with("?granted") => ("text/plain", "vault"),
                     "/beacon" => ("text/plain", ""),
                     _ => ("text/html", PAGE),
                 };
@@ -183,6 +184,13 @@ pub fn fixture() -> tempfile::TempDir {
              chrome.runtime.onMessage.addListener(m => { if (m === 'report') chrome.runtime.sendMessage('framed:' + frames.map(at).join()); });",
         ),
         ("inner.html", "<!doctype html><p>inner</p>"),
+        ("fetch.html", "<!doctype html><script src=\"fetch.js\"></script>"),
+        (
+            "fetch.js",
+            "const port = new URLSearchParams(location.search).get('port');\n\
+             const read = u => fetch(u).then(r => r.text()).then(t => 'read:' + t, () => 'refused');\n\
+             Promise.all(['http://127.0.0.1:' + port + '/beacon?granted', 'http://localhost:' + port + '/beacon?other'].map(read)).then(r => chrome.runtime.sendMessage('fetched:' + r.join()));",
+        ),
     ];
     for (name, text) in files {
         std::fs::write(dir.path().join(name), text).unwrap();

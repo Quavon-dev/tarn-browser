@@ -121,10 +121,26 @@ impl Servers {
         out
     }
 
-    /// The page's built-in content rules.
-    pub fn rules(&self) -> String {
-        shield::rules::extension_page_rules(&self.level.policy(), self.every, &self.granted, &self.blocked)
+    /// The page's content rules in place of the profile's built-in list; `None` while nothing is
+    /// granted, when the built-in list applies.
+    pub fn rules(&self) -> Option<String> {
+        (self.every || !self.granted.is_empty()).then(|| shield::rules::extension_page_rules(&self.level.policy(), self.every, &self.granted, &self.blocked))
     }
+}
+
+/// The question and its detail for the prompt asking whether the pages of the extension `name`
+/// (as shown) may reach `servers` (stored form): it names each one and says which are on the
+/// user's own network.
+pub fn question(name: &str, servers: &[String]) -> (String, String) {
+    if servers.iter().any(|s| s == EVERY) {
+        return (
+            format!("Allow \u{201C}{name}\u{201D} to reach every server?"),
+            "Its own pages could read what any site sends them, including servers and devices on your own network.".to_owned(),
+        );
+    }
+    let lines: Vec<String> = servers.iter().map(|s| if on_network(s) { format!("{s} (on your own network)") } else { s.clone() }).collect();
+    let what = if servers.len() == 1 { "this server" } else { "these servers" };
+    (format!("Allow \u{201C}{name}\u{201D} to reach {what}?"), format!("{}\n\nIts own pages could read what {what} sends them.", lines.join("\n")))
 }
 
 #[cfg(test)]
@@ -210,6 +226,15 @@ mod tests {
     }
 
     #[test]
+    fn the_prompt_names_each_server_and_says_which_are_on_the_network() {
+        let (title, detail) = question("Vault", &stored(&["https://vault.example", "http://192.168.1.10:8080"]));
+        assert_eq!(title, "Allow \u{201C}Vault\u{201D} to reach these servers?");
+        assert!(detail.starts_with("https://vault.example\nhttp://192.168.1.10:8080 (on your own network)\n"), "{detail}");
+        let (title, detail) = question("Vault", &stored(&[EVERY]));
+        assert!(title.ends_with("every server?") && detail.contains("your own network"));
+    }
+
+    #[test]
     fn an_update_keeps_the_grants_it_still_asks_for() {
         let hosts = ["https://vault.example/*".to_owned()];
         assert!(still_asked(&hosts, "https://vault.example:8443"));
@@ -230,6 +255,8 @@ mod tests {
         assert!(every.every && every.granted.is_empty());
         assert_eq!(every.blocked, ["locked.example"]);
         assert_eq!(every.cors_patterns(), ["http://*/*", "https://*/*"]);
+        assert!(every.rules().is_some());
+        assert_eq!(nothing.rules(), None, "with nothing granted the built-in list applies");
         assert!(!servers(&manifest(&["https://*/*"]), &stored(&[EVERY]), &level).every, "only <all_urls> may be granted every site");
     }
 

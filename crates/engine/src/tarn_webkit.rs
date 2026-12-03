@@ -14,7 +14,9 @@ use objc2::rc::{Retained, Weak as ObjcWeak};
 use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
 use objc2::{AllocAnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{NSPopover, NSPopoverBehavior, NSPopoverDelegate, NSViewController};
-use objc2_foundation::{NSData, NSDictionary, NSError, NSHTTPURLResponse, NSNotification, NSObject, NSPoint, NSRect, NSRectEdge, NSSize, NSString, NSURL};
+use objc2_foundation::{
+    NSArray, NSData, NSDictionary, NSError, NSHTTPURLResponse, NSNotification, NSObject, NSPoint, NSRect, NSRectEdge, NSSize, NSString, NSURL,
+};
 use objc2_web_kit::{
     WKContentWorld, WKFrameInfo, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationType, WKScriptMessage,
     WKScriptMessageHandler, WKUIDelegate, WKURLSchemeHandler, WKURLSchemeTask, WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView,
@@ -597,6 +599,38 @@ fn fit_popover(view: &WKWebView) {
     unsafe { view.evaluateJavaScript_completionHandler(&script, Some(&done)) };
 }
 
+/// An extension page's rules: the profile's built-in list, or its own (`PageSpec::rules`)
+/// compiled under its origin; the gate opens once they are ready.
+fn page_rules(data: &DataStore, level: ShieldLevel, origin: &str, rules: Option<String>) -> (crate::load_gate::LoadGate, crate::data_store::BuiltinList) {
+    let group = format!("page.{origin}");
+    let Some(json) = rules else {
+        crate::FilterLists::remove(&group);
+        return (data.builtin(level), data.builtin_list(level));
+    };
+    let (gate, list) = (crate::load_gate::LoadGate::default(), crate::data_store::BuiltinList::default());
+    let key = shield::groups::hex(shield::lists::fingerprint(&[&json]))[..16].to_owned();
+    let (settle, store) = (gate.clone(), list.clone());
+    let done = move |result: Result<crate::FilterLists, String>| {
+        let result = result.and_then(|lists| lists.0.first().cloned().ok_or_else(|| "no rule list".to_owned()));
+        *store.borrow_mut() = result.as_ref().ok().cloned();
+        settle.settle(result.map(drop));
+    };
+    crate::FilterLists::look_up(&group.clone(), &key.clone(), 1, move |found| match found {
+        Ok(lists) => done(Ok(lists)),
+        Err(_) => crate::FilterLists::compile(&group, &key, vec![json], done),
+    });
+    (gate, list)
+}
+
+fn set_cors(view: &WKWebView, cors: &[String]) {
+    if view.respondsToSelector(sel!(_setCORSDisablingPatterns:)) {
+        let patterns: Vec<_> = cors.iter().map(|p| NSString::from_str(p)).collect();
+        let patterns = NSArray::from_retained_slice(&patterns);
+        // SAFETY: main thread; the view answers the selector, which takes an NSArray of NSString.
+        let _: () = unsafe { msg_send![view, _setCORSDisablingPatterns: &*patterns] };
+    }
+}
+
 thread_local! {
     static POPOVERS: RefCell<HashMap<usize, Retained<NSPopover>>> = RefCell::new(HashMap::new());
 }
@@ -607,7 +641,15 @@ thread_local! {
 pub struct ExtensionPage {
     view: Retained<WKWebView>,
     delegate: Retained<PageDelegate>,
-    builtin: crate::load_gate::LoadGate,
+    rules: crate::data_store::BuiltinList,
+    /// Counts `attach` calls, so rules compiled for an older change never replace newer ones.
+    changes: Rc<std::cell::Cell<u64>>,
+    /// The change whose rules are attached; a page loads only while it is the latest.
+    attached: Rc<std::cell::Cell<u64>>,
+    /// What to load once the latest change's rules are attached.
+    pending: Rc<RefCell<Option<Retained<NSURL>>>>,
+    /// The rules and CORS patterns given last.
+    servers: RefCell<(Option<String>, Vec<String>)>,
 }
 
 impl ExtensionPage {
@@ -615,7 +657,9 @@ impl ExtensionPage {
     /// `host` is where a popup shows later; macOS needs none to make the page.
     pub fn new(_host: &Host, data: &DataStore, level: ShieldLevel, spec: PageSpec, sink: Rc<dyn Fn(Event)>, closed: Rc<dyn Fn()>) -> Option<Self> {
         let mtm = MainThreadMarker::new()?;
-        let PageSpec { world, origin, bootstrap, resources, inspectable } = spec;
+        let PageSpec { world, origin, bootstrap, resources, inspectable, rules, cors } = spec;
+        let servers = RefCell::new((rules.clone(), cors.clone()));
+        let (builtin, list) = page_rules(data, level, &origin, rules);
         let state = PageState { world, origin, resources, sink: RefCell::new(sink), closed };
         let this = PageDelegate::alloc(mtm).set_ivars(state);
         // SAFETY: NSObject's designated initialiser on a freshly allocated instance.
@@ -646,33 +690,81 @@ impl ExtensionPage {
             view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate)));
             view.setUIDelegate(Some(ProtocolObject::from_ref(&*delegate)));
             view.setInspectable(inspectable);
-            let page = ExtensionPage { view, delegate, builtin: data.builtin(level) };
-            let list = data.builtin_list(level);
-            let weak = ObjcWeak::from_retained(&page.view);
-            page.builtin.then(move |result| {
-                let Some(view) = weak.load() else { return };
-                match (result, list.borrow().clone()) {
-                    (Ok(()), Some(list)) => view.configuration().userContentController().addContentRuleList(&list),
-                    _ => view.stopLoading(),
-                }
-            });
+            let page = ExtensionPage { view, delegate, rules: Rc::default(), changes: Rc::default(), attached: Rc::default(), pending: Rc::default(), servers };
+            page.attach(&builtin, list, Some(cors));
             Some(page)
         }
     }
 
-    /// Loads one of the install's pages once the built-in rules are attached; nothing else loads.
+    /// Gives the open page new rules and CORS patterns (`PageSpec::rules`, `cors`). Until its new
+    /// rules are ready it reads nothing across origins and has the built-in rules; if they fail,
+    /// the page closes.
+    pub fn set_servers(&self, data: &DataStore, level: ShieldLevel, rules: Option<String>, cors: &[String]) {
+        let given = (rules.clone(), cors.to_vec());
+        if *self.servers.borrow() == given && rules.is_some() {
+            return;
+        }
+        *self.servers.borrow_mut() = given;
+        set_cors(&self.view, &[]);
+        if rules.is_some() {
+            self.attach(&data.builtin(level), data.builtin_list(level), None);
+        }
+        let (gate, list) = page_rules(data, level, &self.delegate.ivars().origin, rules);
+        self.attach(&gate, list, Some(cors.to_vec()));
+    }
+
+    /// Puts `list` in place of the page's rules once `gate` opens, unless a later change came first;
+    /// with `cors`, the change's own rules, it then sets them and loads what waits. Without the
+    /// list nothing loads, and a page that had rules closes.
+    fn attach(&self, gate: &crate::load_gate::LoadGate, list: crate::data_store::BuiltinList, cors: Option<Vec<String>>) {
+        let (weak, current, closed) = (ObjcWeak::from_retained(&self.view), self.rules.clone(), self.delegate.ivars().closed.clone());
+        let (changes, change, attached, pending) = (self.changes.clone(), self.changes.get() + 1, self.attached.clone(), self.pending.clone());
+        self.changes.set(change);
+        gate.then(move |result| {
+            let Some(view) = weak.load().filter(|_| changes.get() == change) else { return };
+            // SAFETY: main-thread changes to the live view's own content controller.
+            unsafe {
+                let controller = view.configuration().userContentController();
+                match (result, list.borrow().clone()) {
+                    (Ok(()), Some(list)) => {
+                        let same = current.borrow().as_ref().is_some_and(|old| old.identifier() == list.identifier());
+                        if !same {
+                            controller.addContentRuleList(&list);
+                            if let Some(old) = current.replace(Some(list)) {
+                                controller.removeContentRuleList(&old);
+                            }
+                        }
+                        attached.set(change);
+                        if let Some(cors) = cors {
+                            set_cors(&view, &cors);
+                            if let Some(url) = pending.take() {
+                                view.loadRequest(&objc2_foundation::NSURLRequest::requestWithURL(&url));
+                            }
+                        }
+                    }
+                    _ => {
+                        view.stopLoading();
+                        if current.take().is_some() {
+                            closed();
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    /// Loads one of the install's pages once its rules are attached; nothing else loads.
     pub fn load(&self, url: &Url) {
         if url.scheme() != SCHEME || url.host_str() != Some(self.delegate.ivars().origin.as_str()) {
             return;
         }
         let Some(ns_url) = NSURL::URLWithString(&NSString::from_str(url.as_str())) else { return };
-        let view = ObjcWeak::from_retained(&self.view);
-        self.builtin.then(move |result| {
-            if let (Ok(()), Some(view)) = (result, view.load()) {
-                // SAFETY: main-thread load of the extension's own page into a live view.
-                unsafe { view.loadRequest(&objc2_foundation::NSURLRequest::requestWithURL(&ns_url)) };
-            }
-        });
+        if self.attached.get() == self.changes.get() {
+            // SAFETY: main-thread load of the extension's own page into a live view with its rules.
+            unsafe { self.view.loadRequest(&objc2_foundation::NSURLRequest::requestWithURL(&ns_url)) };
+        } else {
+            *self.pending.borrow_mut() = Some(ns_url);
+        }
     }
 
     pub fn post(&self, json: &str) {

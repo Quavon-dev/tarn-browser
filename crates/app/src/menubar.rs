@@ -54,6 +54,12 @@ pub struct ExtensionOptions {
 
 #[derive(Clone, PartialEq, Debug, Action)]
 #[action(namespace = tarn, no_json)]
+pub struct ExtensionServer {
+    pub install_id: String,
+}
+
+#[derive(Clone, PartialEq, Debug, Action)]
+#[action(namespace = tarn, no_json)]
 pub struct ExtensionCommand {
     pub install_id: String,
     pub name: String,
@@ -200,6 +206,7 @@ pub fn listen(root: Div, b: &Browser, cx: &mut Context<Browser>) -> Div {
             b.choose_extension_package(false, cx);
         }))
         .on_action(cx.listener(|b, a: &ExtensionOptions, _, _| b.open_extension_options(a.install_id.clone())))
+        .on_action(cx.listener(|b, a: &ExtensionServer, w, cx| b.open_extension_servers(a.install_id.clone(), w, cx)))
         .on_action(cx.listener(|b, a: &ExtensionCommand, window, cx| {
             if !b.extension_command(a.install_id.clone(), a.name.clone(), window) {
                 cx.propagate();

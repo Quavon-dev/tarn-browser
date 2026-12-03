@@ -70,6 +70,7 @@ pub(crate) enum Msg {
     DownloadStarted { profile: Id, request: u64, result: Result<u64, String> },
     DownloadChanged { profile: Id, download: u64, state: &'static str, filename: Option<String> },
     AuthDone { profile: Id, request: u64, redirect: Option<Url> },
+    ServersAnswered { profile: Id, request: u64, allow: bool },
 }
 
 type Effects = Vec<Effect<ExtensionPage>>;
@@ -112,6 +113,10 @@ impl Tarn {
 
     pub(crate) fn commands_of(&self, profile: Id) -> Vec<(String, String, core_ext::manifest::Command)> {
         self.rt.commands(profile)
+    }
+
+    pub(crate) fn server_grants(&self, profile: Id, install: &str, store: &store::Store) -> Option<(Vec<String>, bool)> {
+        self.rt.server_grants(profile, install, store)
     }
 
     pub(crate) fn loaded(&self, profile: Id, install: &str) -> Option<(String, String)> {
@@ -299,10 +304,12 @@ fn sync_views(core: &Rc<AppCore>, profile: Id, cx: &mut App) {
 }
 
 /// The installs' network rules for the hosts they hold grants for now: a content rule list per
-/// install in WebKit, the same lists evaluated per request in Chromium.
+/// install in WebKit, the same lists evaluated per request in Chromium. Their own pages get the
+/// servers they may reach under the sites' levels now.
 pub(crate) fn apply_rules(core: &Rc<AppCore>, profile: Id) {
     attach_rules(core, profile);
     release_if_ready(core, profile);
+    refresh_servers(core, profile, None);
 }
 
 fn attach_rules(core: &Rc<AppCore>, profile: Id) {
@@ -522,6 +529,10 @@ pub(crate) fn on_msg(msg: Msg, cx: &mut App) {
             let effects = core.tarn.borrow_mut().rt.auth_flow_done(profile, request, redirect.as_ref());
             run(&core, effects, cx);
         }
+        Msg::ServersAnswered { profile, request, allow } => {
+            let effects = core.tarn.borrow_mut().rt.servers_answered(profile, request, allow, &core.disk, Instant::now());
+            run(&core, effects, cx);
+        }
         Msg::Notification { profile, install, id, clicked } => {
             let tabs = tab_infos(&core, profile, cx);
             let policy = policy(&core, profile);
@@ -583,6 +594,14 @@ pub(crate) fn level_changed(core: &Rc<AppCore>, profile: Id, cx: &mut App) {
     }
     let effects = core.tarn.borrow_mut().rt.level_changed(profile, &policy);
     run(core, effects, cx);
+    refresh_servers(core, profile, None);
+}
+
+/// Grants or removes a server for the install's own pages; its open pages get the change at once.
+pub(crate) fn set_server(core: &Rc<AppCore>, profile: Id, install: &str, server: &str, grant: bool, cx: &mut App) -> Result<(), String> {
+    let effects = core.tarn.borrow_mut().rt.set_server(profile, install, server, grant, &core.disk)?;
+    run(core, effects, cx);
+    Ok(())
 }
 
 /// Forgets the install's site answers, stored and of this session: it asks again on every site.
@@ -797,9 +816,68 @@ fn dock(core: &AppCore, profile: Id, install: &str, host: &Host, frame: Option<(
     }
 }
 
-/// One of the install's own pages, with the profile's built-in rules.
+/// The rules and CORS patterns of the install's own pages, from the servers the user granted them.
+fn page_servers(core: &AppCore, profile: Id, install: &str) -> (Option<String>, Vec<String>) {
+    let servers = core.tarn.borrow().rt.page_servers(profile, install, &core.disk, &policy(core, profile));
+    servers.map_or_else(Default::default, |s| (s.rules(), s.cors_patterns()))
+}
+
+/// Gives the profile's open extension pages, or only those of `install`, the servers they may reach now.
+#[cfg(target_os = "macos")]
+fn refresh_servers(core: &Rc<AppCore>, profile: Id, install: Option<&str>) {
+    let level = policy(core, profile).level;
+    let mut installs: Vec<String> =
+        core.tarn.borrow().rt.pages().filter(|(p, i, ..)| *p == profile && install.is_none_or(|x| x == *i)).map(|(_, i, ..)| i.to_owned()).collect();
+    installs.sort();
+    installs.dedup();
+    let profiles = core.profiles.borrow();
+    let Some(rt) = profiles.get(&(false, profile)) else { return };
+    for install in installs {
+        let (rules, cors) = page_servers(core, profile, &install);
+        for (_, _, _, page) in core.tarn.borrow().rt.pages().filter(|(p, i, ..)| *p == profile && *i == install) {
+            page.set_servers(&rt.data, level, rules.clone(), &cors);
+        }
+    }
+}
+
+#[cfg(windows)]
+fn refresh_servers(_: &Rc<AppCore>, _: Id, _: Option<&str>) {}
+
+/// Asks in a window showing the profile's persistent space whether the install's pages may reach
+/// `servers`; the call fails without one.
+#[cfg(target_os = "macos")]
+fn ask_servers(core: &Rc<AppCore>, profile: Id, request: u64, (name, servers): (&str, &[String]), cx: &mut App) {
+    let (title, detail) = core_ext::servers::question(&crate::extensions::shown(name), servers);
+    let sender = core.tarn.borrow().sender.clone();
+    let mut asked = false;
+    crate::shared::each(cx, |b, window, cx| {
+        let shows = b.model.agent_profile.is_none() && b.model.current_space().is_some_and(|s| !s.private && s.space.profile_id == profile);
+        let Some(sender) = sender.clone().filter(|_| shows && !asked) else { return };
+        asked = true;
+        let answers = [gpui::PromptButton::new("Allow"), gpui::PromptButton::cancel("Don\u{2019}t Allow")];
+        let answer = window.prompt(gpui::PromptLevel::Warning, &title, Some(&detail), &answers, cx);
+        cx.spawn(async move |_, _| {
+            let allow = answer.await == Ok(0);
+            sender.unbounded_send(Msg::ServersAnswered { profile, request, allow }).ok();
+        })
+        .detach();
+    });
+    if !asked {
+        let effects = core.tarn.borrow_mut().rt.request_failed(profile, request, "permissions.request: no window shows this profile.");
+        run(core, effects, cx);
+    }
+}
+
+#[cfg(windows)]
+fn ask_servers(core: &Rc<AppCore>, profile: Id, request: u64, _: (&str, &[String]), cx: &mut App) {
+    let effects = core.tarn.borrow_mut().rt.request_failed(profile, request, "permissions.request: this client cannot ask for servers yet.");
+    run(core, effects, cx);
+}
+
+/// One of the install's own pages, with the profile's built-in rules or those of its servers.
 fn open_page(core: &Rc<AppCore>, profile: Id, install: &str, kind: PageKind, host: &Host) -> Option<ExtensionPage> {
     let level = policy(core, profile).level;
+    let (rules, cors) = page_servers(core, profile, install);
     let (spec, sender) = {
         let tarn = core.tarn.borrow();
         let l = tarn.rt.loaded(profile, install)?;
@@ -810,6 +888,8 @@ fn open_page(core: &Rc<AppCore>, profile: Id, install: &str, kind: PageKind, hos
             bootstrap: l.package.bootstrap(true),
             resources: tarn.rt.resolver(profile)?.handler(),
             inspectable,
+            rules,
+            cors,
         };
         (spec, tarn.sender.clone()?)
     };
@@ -875,11 +955,9 @@ fn run(core: &Rc<AppCore>, effects: Effects, cx: &mut App) {
             }
             Effect::AuthFlow { profile, request, url, redirect } => auth_flow(core, profile, request, (url, redirect), cx),
             Effect::EndAuthFlow { profile, request } => crate::shared::each(cx, |b, _, cx| b.end_auth(profile, request, cx)),
-            Effect::AskServers { profile, request, .. } => {
-                let effects = core.tarn.borrow_mut().rt.request_failed(profile, request, "permissions.request: this client cannot ask for servers yet.");
-                run(core, effects, cx);
-            }
-            Effect::EndAskServers { .. } | Effect::ServersChanged { .. } => {}
+            Effect::AskServers { profile, request, name, servers, .. } => ask_servers(core, profile, request, (&name, &servers), cx),
+            Effect::EndAskServers { .. } => {}
+            Effect::ServersChanged { profile, install_id } => refresh_servers(core, profile, Some(&install_id)),
             Effect::RunScript { profile, install_id, tab, run: script, request } => run_script(core, profile, &install_id, tab, &script, request, cx),
         }
     }

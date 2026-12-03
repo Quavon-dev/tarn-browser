@@ -189,6 +189,9 @@ pub struct Row {
     pub options: bool,
     /// The switch of each API a Tarn extension was granted (`tarn_ext::APIS`).
     pub apis: Vec<(&'static str, bool)>,
+    /// The servers its own pages may reach, and whether it may be given every server; `None`
+    /// where they cannot be granted any.
+    pub servers: Option<(Vec<String>, bool)>,
 }
 
 pub struct CatalogRow {
@@ -568,6 +571,7 @@ impl Browser {
                     options: tarn.has_options(id, &r.install_id)
                         || (r.source != "appex" && loaded.is_some_and(|e| e.has_options() && running.contains(&e.key))),
                     apis: if r.tarn_runtime || tarn.loaded(id, &r.install_id).is_some() { browser_core::tarn_ext::switches(r) } else { Vec::new() },
+                    servers: if cfg!(target_os = "macos") { tarn.server_grants(id, &r.install_id, &self.core.disk) } else { None },
                 }
             })
             .collect();
@@ -582,6 +586,7 @@ impl Browser {
                 all_sites: None,
                 options: false,
                 apis: Vec::new(),
+                servers: None,
             });
         }
         out
@@ -1231,9 +1236,14 @@ impl Browser {
             return Vec::new();
         }
         let mut rows: Vec<(String, Box<dyn gpui::Action>)> = vec![("Install Extension\u{2026}".to_owned(), Box::new(crate::menubar::InstallExtension))];
-        for row in self.extension_rows().into_iter().filter(|r| r.options) {
-            if let Some(install_id) = row.install_id {
-                rows.push((format!("Extension Options: {}", ui::text::bounded_title(&row.name)), Box::new(crate::menubar::ExtensionOptions { install_id })));
+        for row in self.extension_rows() {
+            let Some(install_id) = row.install_id else { continue };
+            let name = ui::text::bounded_title(&row.name);
+            if row.options {
+                rows.push((format!("Extension Options: {name}"), Box::new(crate::menubar::ExtensionOptions { install_id: install_id.clone() })));
+            }
+            if row.servers.is_some() {
+                rows.push((format!("Add Server: {name}\u{2026}"), Box::new(crate::menubar::ExtensionServer { install_id })));
             }
         }
         let commands = self.current_profile_id().map(|p| self.core.tarn.borrow().commands_of(p)).unwrap_or_default();
@@ -1245,6 +1255,34 @@ impl Browser {
             .into_iter()
             .map(|ix| (rows[ix].0.clone(), rows[ix].1.boxed_clone()))
             .collect()
+    }
+
+    /// Grants or removes a server for the install's own pages (Settings › Extensions); a refusal
+    /// shows among the extension notices.
+    pub fn set_extension_server(&mut self, install_id: &str, server: &str, grant: bool, cx: &mut Context<Self>) {
+        let Some(profile) = self.current_profile_id().filter(|_| self.extensions_allowed()) else { return };
+        let (core, install, server) = (self.core.clone(), install_id.to_owned(), server.to_owned());
+        cx.defer(move |cx| {
+            if let Err(why) = crate::tarn_ext::set_server(&core, profile, &install, &server, grant, cx) {
+                core.extensions.borrow_mut().notices.push(why);
+            }
+            cx.refresh_windows();
+        });
+    }
+
+    /// Opens Settings › Extensions with the field that adds a server for the install.
+    pub fn open_extension_servers(&mut self, install_id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let id = install_id.clone();
+        if self.in_main(window, cx, move |b, window, cx| b.open_extension_servers(id, window, cx)) {
+            return;
+        }
+        self.open_settings_pane(crate::settings::SettingsPane::Extensions, window, cx);
+        let browser = cx.entity().downgrade();
+        cx.defer(move |cx| {
+            if let Some(handle) = browser.upgrade().and_then(|b| b.read(cx).settings_window) {
+                handle.update(cx, |settings, window, cx| settings.show_server_field(install_id, window, cx)).ok();
+            }
+        });
     }
 
     /// The Options control in Settings: the options page of a Tarn install or of a WebKit one.

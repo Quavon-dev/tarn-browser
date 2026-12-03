@@ -196,7 +196,7 @@ pub enum Effect<P> {
         servers: Vec<String>,
     },
     /// The install of the `AskServers` prompt of `request` stopped: the shell closes that prompt
-    /// without answering it.
+    /// where it can; an answer that still comes is ignored.
     EndAskServers {
         profile: Id,
         request: u64,
@@ -745,6 +745,16 @@ impl<P, I: Clone> Runtime<P, I> {
         Some(super::servers::servers(&loaded.package.manifest, &stored, policy))
     }
 
+    /// What Settings › Extensions lists for the install: its stored server grants, and whether it
+    /// may be granted every server; `None` when it is not loaded or asks for no sites.
+    pub fn server_grants(&self, profile: Id, install_id: &str, store: &Store) -> Option<(Vec<String>, bool)> {
+        let manifest = &self.profiles.get(&profile)?.loaded.get(install_id)?.package.manifest;
+        if manifest.host_permissions.is_empty() {
+            return None;
+        }
+        Some((store.extension_page_origins(profile, install_id).unwrap_or_default(), super::servers::wants_every(manifest)))
+    }
+
     /// Grants or removes a server (stored form) from Settings › Extensions; only one the
     /// install's `host_permissions` reach may be granted.
     pub fn set_server(&mut self, profile: Id, install_id: &str, server: &str, grant: bool, store: &Store) -> Result<Vec<Effect<P>>, String> {
@@ -1050,6 +1060,7 @@ mod tests {
         assert!(rt.set_server(profile, "vv", "https://other.test", true, &store).is_err());
         let effects = rt.set_server(profile, "vv", "https://vault.test:8443", true, &store).unwrap();
         assert!(matches!(effects.as_slice(), [Effect::ServersChanged { install_id, .. }] if install_id == "vv"));
+        assert_eq!(rt.server_grants(profile, "vv", &store), Some((vec!["https://vault.test:8443".to_owned()], false)));
         let servers = rt.page_servers(profile, "vv", &store, &policy()).unwrap();
         assert_eq!(servers.cors_patterns(), ["https://vault.test/*"]);
         let locked = Policy { level: ShieldLevel::Lockdown, ..policy() };
