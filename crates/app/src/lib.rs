@@ -36,6 +36,7 @@ mod peek;
 mod prefs;
 mod profiles;
 mod qr;
+mod quick_links;
 mod reader;
 mod settings;
 mod share;
@@ -221,6 +222,8 @@ pub(crate) fn command_action(command: browser_core::palette::Command) -> Option<
         C::MakeLiveFolder => &MakeLiveFolder,
         C::OpenLiveSource => &OpenLiveSource,
         C::StopLiveFolder => &StopLiveFolder,
+        C::AddQuickLink => &quick_links::AddQuickLink,
+        C::ToggleQuickLinks => &quick_links::ToggleQuickLinks,
         C::ManageBookmarks => &menubar::ManageBookmarks,
         C::ImportBrowserData => &menubar::ImportBrowserData,
         C::Ask => &assistant::Ask,
@@ -497,7 +500,7 @@ impl Browser {
 
     fn root_listeners(&self, mut root: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
         root = assistant::listen(menubar::listen(root, self, cx), cx);
-        root = tabs::listen(root, cx);
+        root = quick_links::listen(tabs::listen(root, cx), cx);
         let page = self.model.active.is_some();
         root = toast::listen(root.when(page, |r| qr::listen(reader::listen(r, cx), cx)), cx);
         root = find_tabs::listen(shortcuts::listen(root, cx).when(page, |r| snippets::listen(capture::listen(split::listen(r, cx), cx), cx)), cx);

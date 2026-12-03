@@ -24,7 +24,7 @@ use url::Url;
 use super::super::{Screen, Ui, bars};
 use crate::theme::{TEXT_TITLE, TOOLBAR_HEIGHT, Theme, themed};
 
-const OFFERED: [Command; 39] = [
+const OFFERED: [Command; 41] = [
     Command::ReturnToPinned,
     Command::OpenFile,
     Command::ReopenClosedTab,
@@ -64,6 +64,8 @@ const OFFERED: [Command; 39] = [
     Command::SetUpTarn,
     Command::ShareSpace,
     Command::ImportSpace,
+    Command::AddQuickLink,
+    Command::ToggleQuickLinks,
 ];
 
 fn host(ui: Ui, excepted: impl Fn() -> bool) -> (String, bool) {
@@ -290,6 +292,7 @@ fn state(ui: Ui) -> State {
         private: s.model.private(),
         assistant: s.model.assistant_offered(&s.core, Some(&s.active_url()).filter(|u| !u.is_empty()).map(String::as_str)),
         returns: s.model.active.and_then(|k| s.return_url(k)).is_some(),
+        quick_links: s.switch_on(browser_core::quick_links::SHOW),
         ..State::default()
     })
 }
@@ -546,6 +549,11 @@ fn run(ui: Ui, command: Command) {
         }),
         Command::SidebarChats => ui.act(|s| {
             s.set_switch(browser_core::prefs::SIDEBAR_CHATS, !s.switch_on(browser_core::prefs::SIDEBAR_CHATS));
+            Vec::new()
+        }),
+        Command::AddQuickLink => ui.show(Screen::QuickLink(None)),
+        Command::ToggleQuickLinks => ui.act(|s| {
+            s.set_switch(browser_core::quick_links::SHOW, !s.switch_on(browser_core::quick_links::SHOW));
             Vec::new()
         }),
         Command::Ask => super::super::assistant::open(ui, false),

@@ -354,7 +354,7 @@ fn page_body(b: &mut Browser, window: &mut Window, blocked: Option<&crate::block
     } else if let Some(reader) = crate::reader::render(b, cx) {
         leaving(pop_in(div().flex_1().min_h_0().flex().flex_col().child(reader), "reader", reduce))
     } else if (b.command_mode.is_some() && !b.inline_editing()) || b.model.active.is_none() {
-        leaving(start(b, reduce, cx))
+        leaving(start(b, window, reduce, cx))
     } else if let Some(split) = crate::split::render(b, window, cx) {
         split
     } else if let Some(blocked) = blocked {
@@ -894,7 +894,7 @@ pub(crate) fn pixmap_image(pixmap: resvg::tiny_skia::Pixmap) -> Option<Arc<Rende
     Some(Arc::new(RenderImage::new([image::Frame::new(image::RgbaImage::from_raw(width, height, bgra)?)])))
 }
 
-fn start(b: &Browser, reduce: bool, cx: &mut Context<Browser>) -> AnyElement {
+fn start(b: &Browser, window: &Window, reduce: bool, cx: &mut Context<Browser>) -> AnyElement {
     let typing = b.command_mode.is_some() && !b.inline_editing();
     let input: AnyElement =
         if typing { b.command.clone().into_any_element() } else { div().text_color(Theme::faint()).child("Search or enter address").into_any_element() };
@@ -1061,6 +1061,7 @@ fn start(b: &Browser, reduce: bool, cx: &mut Context<Browser>) -> AnyElement {
             reduce,
         ))
         .children((!typing).then(|| pinned_tiles(b, cx)).flatten())
+        .children(crate::quick_links::row(b, typing, cx))
         .children(servers);
     b.search_fx.update(cx, |fx, _| fx.reduce = reduce);
     div()
@@ -1072,6 +1073,7 @@ fn start(b: &Browser, reduce: bool, cx: &mut Context<Browser>) -> AnyElement {
         })
         .child(b.start_backdrop.clone())
         .child(column)
+        .children(crate::quick_links::card(b, window, cx))
         .into_any_element()
 }
 

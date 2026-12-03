@@ -239,7 +239,7 @@ impl Browser {
 
     /// `clean_user_url` for a load the user starts now; removed parameters count on the current
     /// profile's Shield card.
-    pub(super) fn clean_user_load(&mut self, url: Url, cx: &mut Context<Self>) -> Url {
+    pub(crate) fn clean_user_load(&mut self, url: Url, cx: &mut Context<Self>) -> Url {
         let clean = self.clean_user_url(url.clone());
         if let Some((private, profile_id)) = self.model.current_space().map(|s| (s.private, s.space.profile_id)) {
             self.count_shield(private, profile_id, Counter::TrackingParams, shield::url_clean::removed_params(&url, &clean), clean.host_str(), cx);

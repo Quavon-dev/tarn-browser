@@ -71,6 +71,7 @@ pub mod prefs;
 pub mod profile_data;
 pub mod profiles;
 pub mod prompts;
+pub mod quick_links;
 pub mod routing;
 pub mod schedule;
 pub mod settings;

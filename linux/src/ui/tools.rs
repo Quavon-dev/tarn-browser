@@ -96,6 +96,8 @@ pub enum Command {
     AutoHideSidebar,
     CompactToolbar,
     Share,
+    AddQuickLink,
+    ToggleQuickLinks,
 }
 
 fn command_for(command: palette::Command) -> Option<Command> {
@@ -179,6 +181,8 @@ fn command_for(command: palette::Command) -> Option<Command> {
         C::ShowLibrary => Command::Key(Action::ToggleLibrary),
         C::Share => Command::Share,
         C::ReloadInChromium | C::ReloadInWebKit | C::PictureInPicture | C::ToggleInspector | C::MoveInspector | C::ViewSource => return None,
+        C::AddQuickLink => Command::AddQuickLink,
+        C::ToggleQuickLinks => Command::ToggleQuickLinks,
         C::OpenInTarn => Command::OpenInTarn,
         C::CloseSidePanel => Command::CloseSidePanel,
         C::SyncSettings => Command::SyncSettings,
@@ -296,6 +300,7 @@ fn state(ui: Ui) -> Option<(palette::State, Vec<(String, SpaceCommand)>)> {
         mini_window,
         side_panel: ui.ext_side.with_untracked(Option::is_some),
         live_folder: active_folder(ui).map(|(_, live)| live),
+        quick_links: ui.snap.with_untracked(|s| s.quick_links.is_some()),
         ..palette::State::default()
     };
     Some((state, spaces))
@@ -422,6 +427,8 @@ pub fn run(ui: Ui, command: Command) {
             super::set_pref(browser_core::prefs::COMPACT_TOOLBAR, !compact);
         }
         Command::Share => show(ui, Panel::Share),
+        Command::AddQuickLink => super::quick_links::open_card(ui, None),
+        Command::ToggleQuickLinks => super::set_pref(browser_core::quick_links::SHOW, ui.snap.with_untracked(|s| s.quick_links.is_none())),
     }
 }
 

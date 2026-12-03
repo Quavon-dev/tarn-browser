@@ -28,7 +28,7 @@ use crate::settings::SettingsWindow;
 use engine::favicon;
 
 mod command_bar;
-mod context;
+pub(crate) mod context;
 mod events;
 mod profile;
 mod views;
@@ -414,6 +414,8 @@ pub struct Browser {
     pub(crate) samples: crate::memory::Samples,
     pub(crate) new_tab_group: Option<Id>,
     pub(crate) launcher_from: Option<TabKey>,
+    pub(crate) quick_link_card: Option<crate::quick_links::LinkCard>,
+    pub(crate) quick_links_hovered: bool,
     /// Menus open from this window; a second can open before the first has closed.
     pub(crate) menu_open: usize,
     pub(crate) seen: HashMap<TabKey, Instant>,
@@ -674,6 +676,8 @@ impl Browser {
             samples: Default::default(),
             new_tab_group: None,
             launcher_from: None,
+            quick_link_card: None,
+            quick_links_hovered: false,
             menu_open: 0,
             seen: HashMap::new(),
             back_forward: Default::default(),

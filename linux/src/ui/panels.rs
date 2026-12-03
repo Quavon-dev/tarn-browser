@@ -985,6 +985,7 @@ pub fn panel_view(ui: Ui) -> AnyElement {
             Panel::Profile(id) => super::chrome::profile_menu(ui, id),
             Panel::Toolbar => toolbar_menu(ui),
             Panel::ShieldLevel => shield_menu(ui),
+            Panel::QuickLink(ix) => super::quick_links::card_panel(ui, ix),
         };
         let panel = ui.panel.get_untracked();
         let (width, side) = match panel {

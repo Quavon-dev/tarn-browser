@@ -16,6 +16,7 @@ mod menu;
 mod onboarding;
 mod panels;
 mod prompt;
+mod quick_links;
 mod share;
 mod sheets;
 mod space_share;
@@ -75,6 +76,7 @@ pub enum Screen {
     Move(TabKey),
     SpaceNew,
     SpaceEdit(usize),
+    QuickLink(Option<usize>),
     Licences,
     Licence(usize),
     Extensions,
@@ -802,7 +804,8 @@ fn start(ui: Ui) -> impl IntoElement {
                         .child(image(logo(ui)).w(px(START_MARK)).h(px(START_MARK)))
                         .child(themed(move || bars::private_badge(ui)))
                         .child(themed(move || search_card(ui)))
-                        .child(themed(move || view().w_full().px(px(SEARCH_SIDE)).children(start_pins(ui)))),
+                        .child(themed(move || view().w_full().px(px(SEARCH_SIDE)).children(start_pins(ui))))
+                        .child(themed(move || view().w_full().px(px(SEARCH_SIDE)).child(quick_links::row(ui)))),
                 )
         },
     )

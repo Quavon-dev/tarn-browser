@@ -1120,6 +1120,8 @@ pub fn heading_for(screen: Screen) -> Option<&'static str> {
         Screen::Move(_) => "Move Tab",
         Screen::SpaceNew => "New Space",
         Screen::SpaceEdit(_) => "Edit Space",
+        Screen::QuickLink(None) => browser_core::quick_links::ADD,
+        Screen::QuickLink(Some(_)) => browser_core::quick_links::EDIT,
         Screen::Licences => "Open-Source Licences",
         Screen::Licence(_) => "Licence",
         _ => return None,

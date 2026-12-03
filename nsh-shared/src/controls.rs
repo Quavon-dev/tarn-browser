@@ -634,6 +634,7 @@ pub fn site_tile(icon: Option<String>, host: &str, size: f32) -> View {
 
 pub const START_MARK: f32 = 40.;
 const PIN_TILE: f32 = 40.;
+const QUICK_CELL: f32 = 72.;
 
 /// A pinned tab under the start card: its name, its site, its icon and what opens it.
 pub type Pin = (String, String, Option<String>, Box<dyn Fn()>);
@@ -659,6 +660,62 @@ pub fn start_pins(pins: Vec<Pin>) -> Option<View> {
         })
         .collect();
     (!tiles.is_empty()).then(|| view().w_full().flex_row().gap(px(10.)).children(tiles))
+}
+
+pub type QuickTile = (String, String, Option<String>, Rc<dyn Fn()>, Option<Rc<dyn Fn()>>);
+
+pub fn quick_links(read: impl Fn() -> Option<(Vec<QuickTile>, Option<Rc<dyn Fn()>>)> + 'static) -> View {
+    let hovered = signal(false);
+    let cell = |name: String, tile: View, press: Rc<dyn Fn()>| {
+        pressable(name.clone(), move || press())
+            .w(px(QUICK_CELL))
+            .items_center()
+            .gap(px(7.))
+            .px_1()
+            .pt(px(10.))
+            .pb(px(8.))
+            .rounded(px(Theme::radius_group()))
+            .child(tile)
+            .child(typeset(name, type_scale::DETAIL).text_color(Theme::muted).number_of_lines(1_u32))
+    };
+    view().w_full().on_mouse_enter(move |_: &MouseEvent| hovered.set(true)).on_mouse_leave(move |_: &MouseEvent| hovered.set(false)).child(dynamic(move || {
+        let (tiles, add) = read()?;
+        let mut cells: Vec<AnyElement> = tiles
+            .into_iter()
+            .map(|(name, host, icon, open, menu)| {
+                let tile = view().rounded(px(PIN_TILE * 0.28)).raised().child(site_tile(icon, &host, PIN_TILE));
+                let held = view();
+                let held = match menu {
+                    Some(menu) => {
+                        let context = menu.clone();
+                        held.on_long_press(move || menu()).on_context_menu(move |_: &ContextMenuEvent| context())
+                    }
+                    None => held,
+                };
+                held.child(cell(name, tile, open)).into_element()
+            })
+            .collect();
+        cells.extend(add.map(|add| {
+            let tile = view()
+                .w(px(PIN_TILE))
+                .h(px(PIN_TILE))
+                .items_center()
+                .justify_center()
+                .rounded(px(PIN_TILE * 0.28))
+                .raised()
+                .text_color(Theme::muted)
+                .child(icons::icon(icons::PLUS, 18.));
+            cell(browser_core::quick_links::ADD.to_owned(), tile, add)
+                .opacity(move || if hovered.get() { 1_f32 } else { 0_f32 })
+                .translate_y(move || px(if hovered.get() { 0. } else { crate::motion::RISE }))
+                .transition()
+                .duration(|| transition_ms(POP))
+                .ease_out()
+                .pointer_events(move || if hovered.get() { PointerEvents::Auto } else { PointerEvents::None })
+                .into_element()
+        }));
+        (!cells.is_empty()).then(|| view().w_full().flex_row().flex_wrap().justify_center().gap(px(10.)).children(cells))
+    }))
 }
 
 pub fn section(name: impl IntoReactive<SharedString>) -> Text {

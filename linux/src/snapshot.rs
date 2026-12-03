@@ -190,6 +190,7 @@ pub struct Snapshot {
     pub cleanable: bool,
     pub compact: bool,
     pub original_logo: bool,
+    pub quick_links: Option<(Vec<browser_core::quick_links::QuickLink>, bool)>,
     pub link_peek: Option<PeekItem>,
     pub mini_window: Option<PeekItem>,
     /// The recent-tab switcher's cards (host and title) and the selected one.
@@ -611,6 +612,7 @@ pub fn snapshot_with(b: &Browser, web_shown: bool, heavy: &HashSet<TabKey>) -> S
         cleanable: browser_core::sidebar::cleanable(&b.model),
         compact: b.compact_toolbar() || b.pref(browser_core::prefs::SIDEBAR_TOOLBAR),
         original_logo: b.pref(browser_core::prefs::ORIGINAL_LOGO),
+        quick_links: b.pref(browser_core::quick_links::SHOW).then(|| (b.core.quick_links(b.model.profile()), b.core.quick_links_editable(b.model.profile()))),
         link_peek,
         mini_window,
         switcher: b.switcher.as_ref().filter(|open| open.shown).map(|open| {

@@ -65,6 +65,12 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- Quick links under the start page's search card: up to eight sites you choose, kept per profile
+  on this device, shown as tiles you click to open (⌘ or Ctrl-click and middle-click open a
+  background tab on macOS and Windows). Point at the row, use Add Quick Link in the command bar, or
+  on touch Settings › Appearance to add one; right-click, long-press or ⇧F10 a tile to edit, move
+  or remove it. Settings › Appearance and the command bar show or hide the row. A private space
+  shows none and saves nothing. Tarn makes no request for them.
 - A new first run: after the opening glide, five short scenes ask what most people set once. Bring
   your bookmarks, history and sign-ins over from the browser you used, which is read only once you
   press Continue and then counts up what came over; pick a look (Night, Daylight or Dusk) with
@@ -134,6 +140,14 @@ All notable changes to Tarn are documented in this file. The format is based on
   Solid, existing installs that never picked one included: toolbar buttons, pills, segmented
   controls, the selected tab, pinned sites and group cards use the system's Liquid Glass, with the
   same Clearness as on macOS. The address field keeps its solid fill.
+- Settings › Appearance › Liquid Glass, off by default, on macOS 26 and later: buttons, switches,
+  menus, text fields, the address field, the active tab, pinned sites, group cards, tooltips, the find
+  bar, the command bar and every pop-up use the system's Liquid Glass; pop-ups and the command bar
+  float over the page as glass. Clearness sets how much of what sits behind shows through, from
+  tinted with the theme's colours to clear. The window and the sidebar look as before.
+- Settings › Appearance › Liquid Glass on iOS 26 and later, off by default: toolbar buttons, the
+  address field, pills, segmented controls, the selected tab, pinned sites and group cards use the
+  system's Liquid Glass, with the same Clearness as on macOS.
 - Backdrops can hold creatures: animals that Tarn simulates as a flock and draws on the start
   page's cell grid, built from parts and animated by short maths formulas, so anyone can write new
   ones as a file. They can shy away from your pointer or come to a click. On every client.

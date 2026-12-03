@@ -151,6 +151,7 @@ fn layout(ui: Ui) -> Layout {
                 segmented("tabs-on-top", [(false, "Sidebar".to_owned()), (true, "Top".to_owned())].to_vec(), top, super::set_tabs_on_top),
             ),
             frame_row(ui),
+            toggle(browser_core::quick_links::SHOW, browser_core::quick_links::SHOW_LABEL, browser_core::quick_links::SHOW_NOTE, None),
         ],
         sidebar: vec![
             choice(

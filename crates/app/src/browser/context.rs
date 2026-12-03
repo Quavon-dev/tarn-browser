@@ -82,6 +82,7 @@ pub enum Cmd {
     SwitchWebEngine(TabKey, WebEngine),
     ProfileShield(shield::ShieldLevel),
     Organize(browser_core::sidebar::Organize),
+    QuickLink(browser_core::quick_links::MenuCommand, usize),
 }
 
 impl Browser {
@@ -371,7 +372,7 @@ impl Browser {
         }
     }
 
-    fn show_menu(&mut self, items: Vec<Item<Cmd>>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn show_menu(&mut self, items: Vec<Item<Cmd>>, window: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
         // A button in the window's lower half, such as the sidebar's bottom edge, opens its menu upwards.
         let anchor = self.menu_at.take().filter(|b| b.size.width > px(0.));
@@ -514,6 +515,7 @@ impl Browser {
             Cmd::SidebarChats(on) => self.set_pref(Pref::SidebarChats, on, cx),
             Cmd::SidebarBookmarks(on) => self.set_pref(Pref::SidebarBookmarks, on, cx),
             Cmd::ManageBookmarks => self.open_library(crate::library::Page::Bookmarks(None), None, window, cx),
+            Cmd::QuickLink(command, ix) => self.quick_link_command(command, ix, window, cx),
             Cmd::Settings => self.open_settings_pane(SettingsPane::Appearance, window, cx),
             Cmd::Rename(target) => self.begin_rename(target, window, cx),
             Cmd::ChangeIcon(target) => self.begin_icon(target, window, cx),

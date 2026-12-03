@@ -101,6 +101,7 @@ fn sheet_body(ui: Ui, screen: Screen) -> Option<AnyElement> {
         Screen::Move(key) => sheets::move_tab(ui, key).into_element(),
         Screen::SpaceNew => sheets::space_card(ui, None).into_element(),
         Screen::SpaceEdit(ix) => sheets::space_card(ui, Some(ix)).into_element(),
+        Screen::QuickLink(ix) => super::quick_links::sheet(ui, ix).into_element(),
         Screen::Licences => sheets::licences(ui).into_element(),
         Screen::Licence(ix) => sheets::licence(ix).into_element(),
         Screen::Extensions => super::extensions::pane(ui),
@@ -701,6 +702,8 @@ pub(super) fn layout_rows(ui: Ui) -> Vec<AnyElement> {
         )
     };
     vec![
+        switch_line(ui, browser_core::quick_links::SHOW, browser_core::quick_links::SHOW_LABEL, browser_core::quick_links::SHOW_NOTE),
+        super::quick_links::settings_row(ui),
         mac_only(ui, move || choice_row("Tabs", "In the sidebar, or in a strip across the top with the sidebar hidden.", tabs())),
         mac_only(ui, move || choice_row("Frame", "The room between the page and the window.", presets())),
         when(move || ui.mac.get() && margin() > 0, move || choice_row("Thickness", "How wide the frame is.", thickness())).into_element(),
