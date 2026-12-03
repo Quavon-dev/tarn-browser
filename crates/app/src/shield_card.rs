@@ -93,7 +93,7 @@ mod tests {
             since: Some("2026-01-02".into()),
             days: Some(316),
             counters: [("Tracking parameters removed", 12), ("Pages upgraded to HTTPS", 3), ("Local network visits blocked", 0)],
-            stamps: stamps(Some(2025), 2026, 150),
+            stamps: stamps(Some("2025-01-02"), "2026-11-14", 150),
             week: Vec::new(),
             sites: Vec::new(),
         }
@@ -121,12 +121,16 @@ mod tests {
 
     #[test]
     fn the_card_fits_a_private_profile_and_every_milestone() {
-        let private = Card { since: None, days: None, stamps: stamps(None, 2026, 0), ..card("Private") };
+        let private = Card { since: None, days: None, stamps: stamps(None, "2026-11-14", 0), ..card("Private") };
         assert!(!back_svg(&private).contains("Since") && faces(&private).is_some());
-        let old = Card { stamps: stamps(Some(2012), 2026, 20_000), counters: [("", 1_234_567), ("", 0), ("", 0)], ..card("A name far too long for the card") };
+        let old = Card {
+            stamps: stamps(Some("2012-01-02"), "2026-11-14", 20_000),
+            counters: [("", 1_234_567), ("", 0), ("", 0)],
+            ..card("A name far too long for the card")
+        };
         let back = back_svg(&old);
         assert_eq!(back.matches("<g transform=\"rotate").count(), 4);
-        assert!(back.contains(">15<") && back.contains(">YEARS<") && back.contains("Every milestone reached"));
+        assert!(back.contains(">14<") && back.contains(">YEARS<") && back.contains("Every milestone reached"));
         assert!(faces(&old).is_some());
     }
 

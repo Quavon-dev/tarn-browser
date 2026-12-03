@@ -78,8 +78,7 @@ pub fn read(store: &store::Store, profile_id: store::Id, private: bool, name: St
     let profile = store.profile(profile_id).ok()?;
     let stats = store.shield_stats(profile_id).ok()?;
     let created = (!private && stats.created_at > 0).then_some(stats.created_at);
-    let year = |ms: i64| date(ms).get(..4).and_then(|y| y.parse::<i64>().ok());
-    let total = stats.tracking_params + stats.https_upgrades + stats.local_blocked;
+    let total = [stats.tracking_params, stats.https_upgrades, stats.local_blocked].iter().map(|n| (*n).max(0)).sum();
     Some(Card {
         name,
         level: profile.shield_level,
@@ -91,7 +90,7 @@ pub fn read(store: &store::Store, profile_id: store::Id, private: bool, name: St
             ("Pages upgraded to HTTPS", stats.https_upgrades),
             ("Local network visits blocked", stats.local_blocked),
         ],
-        stamps: stamps(created.and_then(year), year(now).unwrap_or_default(), total),
+        stamps: stamps(created.map(date).as_deref(), &date(now), total),
         week: store.shield_week(profile_id).unwrap_or_default(),
         sites: store.shield_sites(profile_id, 5).unwrap_or_default(),
     })
@@ -118,9 +117,13 @@ pub fn day_totals(week: &[store::ShieldDay]) -> Vec<(&'static str, i64)> {
         .collect()
 }
 
-fn weekday(iso: &str) -> Option<usize> {
+fn ymd(iso: &str) -> Option<(i64, i64, i64)> {
     let mut parts = iso.splitn(3, '-').map(|p| p.parse::<i64>().ok());
-    let (y, m, d) = (parts.next()??, parts.next()??, parts.next()??);
+    Some((parts.next()??, parts.next()??, parts.next()??))
+}
+
+fn weekday(iso: &str) -> Option<usize> {
+    let (y, m, d) = ymd(iso)?;
     let (y, m) = if m <= 2 { (y - 1, m + 12) } else { (y, m) };
     let days = 365 * y + y / 4 - y / 100 + y / 400 + (153 * (m - 3) + 2) / 5 + d - 307;
     Some(days.rem_euclid(7) as usize)
@@ -169,11 +172,15 @@ pub fn site_level_line(site: Option<ShieldLevel>, profile: ShieldLevel) -> Strin
 
 pub const MILESTONES: [(i64, &str); 3] = [(100, "100"), (1_000, "1K"), (10_000, "10K")];
 
-pub fn stamps(created_year: Option<i64>, this_year: i64, total: i64) -> [Stamp; 4] {
-    let first = match created_year {
-        Some(year) if this_year > year => Stamp { text: (this_year - year + 1).to_string(), caption: Some("YEARS"), earned: true },
-        Some(year) => Stamp { text: year.to_string(), caption: None, earned: true },
-        None => Stamp { text: this_year.to_string(), caption: None, earned: false },
+pub fn stamps(created: Option<&str>, today: &str, total: i64) -> [Stamp; 4] {
+    let today = ymd(today).unwrap_or_default();
+    let first = match created.and_then(ymd) {
+        Some((year, month, day)) => match today.0 - year - i64::from((today.1, today.2) < (month, day)) {
+            1 => Stamp { text: "1".to_owned(), caption: Some("YEAR"), earned: true },
+            full if full > 1 => Stamp { text: full.to_string(), caption: Some("YEARS"), earned: true },
+            _ => Stamp { text: year.to_string(), caption: None, earned: true },
+        },
+        None => Stamp { text: today.0.to_string(), caption: None, earned: false },
     };
     let [hundred, thousand, ten_thousand] = MILESTONES.map(|(n, label)| Stamp { text: label.to_owned(), caption: None, earned: total >= n });
     [first, hundred, thousand, ten_thousand]
@@ -183,11 +190,12 @@ pub fn stamps_text(stamps: &[Stamp]) -> String {
     stamps
         .iter()
         .enumerate()
-        .map(|(ix, s)| match (ix, s.caption, s.earned) {
-            (0, Some(_), _) => format!("{} years", s.text),
-            (0, None, _) => s.text.clone(),
-            (_, _, true) => format!("{} stopped", s.text),
-            (_, _, false) => format!("{} not reached yet", s.text),
+        .filter_map(|(ix, s)| match (ix, s.caption, s.earned) {
+            (0, Some(caption), _) => Some(format!("{} {}", s.text, caption.to_lowercase())),
+            (0, None, true) => Some(s.text.clone()),
+            (0, None, false) => None,
+            (_, _, true) => Some(format!("{} stopped", s.text)),
+            (_, _, false) => Some(format!("{} not reached yet", s.text)),
         })
         .collect::<Vec<_>>()
         .join(", ")
@@ -342,8 +350,6 @@ const STAMP_ROW: u32 = 96;
 const STAMP_GAP: u32 = 85;
 const TILTS: [i32; 4] = [-8, 6, -4, 9];
 
-pub const COUNTER_NAMES: [&str; 3] = ["Parameters", "HTTPS", "Local visits"];
-
 fn pill_width(level: ShieldLevel) -> u32 {
     match level {
         ShieldLevel::Standard => 60,
@@ -356,7 +362,8 @@ fn count_size(count: &str) -> f32 {
     match count.len() {
         ..=7 => 26.,
         8..=9 => 20.,
-        _ => 16.,
+        10..=12 => 16.,
+        _ => 12.,
     }
 }
 
@@ -391,7 +398,7 @@ pub fn front(card: &Card, engraved: bool) -> (&'static str, String, Vec<Label>) 
     text(&mut labels, (INSET, 38), ("start", 20., 700, INK, 1.), &name);
     let _ = write!(out, r#"<rect x="{INSET}" y="49" width="{pill}" height="18" rx="9" fill="{INK}" fill-opacity="0.2"/>"#);
     text(&mut labels, (INSET + pill / 2, 62), ("middle", 11., 600, INK, 1.), motto(card.level).0);
-    for (ix, ((_, n), name)) in card.counters.iter().zip(COUNTER_NAMES).enumerate() {
+    for (ix, ((_, n), name)) in card.counters.iter().zip(SHORT.map(|(name, _)| name)).enumerate() {
         let x = INSET + ix as u32 * 107;
         let count = thousands((*n).max(0) as u64);
         text(&mut labels, (x, 160), ("start", count_size(&count), 700, INK, if *n > 0 { 1. } else { 0.45 }), &count);
@@ -492,10 +499,10 @@ mod tests {
             name: name.to_owned(),
             level: ShieldLevel::Strict,
             seed: 42,
-            since: Some("2 Jan 2026".into()),
+            since: Some("2 Jan 2024".into()),
             days: Some(316),
             counters: [("Tracking parameters removed", 120), ("Pages upgraded to HTTPS", 30), ("Local network visits blocked", 0)],
-            stamps: stamps(Some(2025), 2026, 150),
+            stamps: stamps(Some("2024-01-02"), "2026-11-14", 150),
             week: Vec::new(),
             sites: Vec::new(),
         }
@@ -526,7 +533,8 @@ mod tests {
         assert!(labels.iter().filter(|l| l.text.chars().all(|c| c.is_ascii_digit())).all(|l| l.size == 26.));
         let big = Card { counters: [("", 1_234_567), ("", 12_345_678_901), ("", 0)], ..card("Personal") };
         let sizes: Vec<f32> = front(&big, true).2.iter().filter(|l| l.text.starts_with('1')).map(|l| l.size).collect();
-        assert_eq!(sizes, [20., 16.]);
+        assert_eq!(sizes, [20., 12.]);
+        assert_eq!((count_size("999,999,999"), count_size("1,000,000,000")), (16., 12.));
         for l in labels {
             assert!(l.x <= W && l.y <= H, "{l:?}");
         }
@@ -536,7 +544,7 @@ mod tests {
     fn the_back_holds_four_stamps_the_date_and_the_way_to_the_next_milestone() {
         let (_, shapes, labels) = back(&card("Personal"));
         assert_eq!(shapes.matches(r#"<g transform="rotate("#).count(), 4);
-        assert_eq!(texts(&labels), ["Stamps", "Since 2 Jan 2026", "2", "YEARS", "100", "1K", "10K", "850 more to 1K", "150 STOPPED"]);
+        assert_eq!(texts(&labels), ["Stamps", "Since 2 Jan 2024", "2", "YEARS", "100", "1K", "10K", "850 more to 1K", "150 STOPPED"]);
         let at = |text: &str| labels.iter().find(|l| l.text == text).unwrap().clone();
         assert!((at("2").rotate, at("100").rotate, at("1K").rotate, at("10K").rotate) == (-8, 6, -4, 9));
         assert!(at("100").opacity == 1. && at("1K").opacity < 0.5, "an earned stamp is bright, one still to come faint");
@@ -547,12 +555,12 @@ mod tests {
         }
         let caption = at("YEARS");
         assert!(caption.y > at("2").y && caption.y < STAMP_ROW + 23, "the caption sits inside the inner ring: {caption:?}");
-        let private = Card { since: None, days: None, stamps: stamps(None, 2026, 0), ..card("Private") };
+        let private = Card { since: None, days: None, stamps: stamps(None, "2026-11-14", 0), ..card("Private") };
         let labels = back(&private).2;
         assert!(!texts(&labels).iter().any(|t| t.starts_with("Since")) && texts(&labels).contains(&"2026"));
-        let done = Card { counters: [("", 20_000), ("", 0), ("", 0)], stamps: stamps(Some(2012), 2026, 20_000), ..card("Old") };
+        let done = Card { counters: [("", 20_000), ("", 0), ("", 0)], stamps: stamps(Some("2012-01-02"), "2026-11-14", 20_000), ..card("Old") };
         let labels = texts(&back(&done).2).join("|");
-        assert!(labels.contains("15|YEARS") && labels.contains("Every milestone reached") && labels.contains("20,000 STOPPED"));
+        assert!(labels.contains("14|YEARS") && labels.contains("Every milestone reached") && labels.contains("20,000 STOPPED"));
     }
 
     #[test]
@@ -574,6 +582,10 @@ mod tests {
         assert!(card.since.is_some() && card.stamps[0] == Stamp { text: year.clone(), caption: None, earned: true });
         let private = read(&store, profile.id, true, "Private".into(), crate::now()).unwrap();
         assert!(private.since.is_none() && private.days.is_none() && !private.stamps[0].earned && private.stamps[0].text == year);
+        store.count(profile.id, store::Counter::TrackingParams, 150, None).unwrap();
+        store.count(profile.id, store::Counter::HttpsUpgrades, -500, None).unwrap();
+        let card = read(&store, profile.id, false, "Personal".into(), crate::now()).unwrap();
+        assert!(card.stamps[1].earned, "a negative counter does not cancel what another one counted");
         assert_eq!(date(0), "1970-01-01");
         assert_eq!(date(951_782_400_000), "2000-02-29");
         assert_eq!(date(1_794_441_600_000), "2026-11-12");
@@ -604,10 +616,21 @@ mod tests {
         assert_eq!(long_date("2025-03-02"), "2 Mar 2025");
         assert_eq!(long_date("bad"), "bad");
         let stamp = |text: &str, caption, earned| Stamp { text: text.to_owned(), caption, earned };
-        assert_eq!(stamps(Some(2026), 2026, 99), [stamp("2026", None, true), stamp("100", None, false), stamp("1K", None, false), stamp("10K", None, false)]);
-        assert_eq!(stamps(Some(2024), 2026, 1_000)[..3], [stamp("3", Some("YEARS"), true), stamp("100", None, true), stamp("1K", None, true)]);
-        assert_eq!(stamps(None, 2026, 1_500)[0], stamp("2026", None, false));
-        assert_eq!(stamps_text(&stamps(Some(2024), 2026, 150)), "3 years, 100 stopped, 1K not reached yet, 10K not reached yet");
+        assert_eq!(
+            stamps(Some("2026-01-05"), "2026-11-14", 99),
+            [stamp("2026", None, true), stamp("100", None, false), stamp("1K", None, false), stamp("10K", None, false)]
+        );
+        assert_eq!(stamps(Some("2025-12-31"), "2026-01-01", 0)[0], stamp("2025", None, true), "a day is not a year");
+        assert_eq!(stamps(Some("2025-12-31"), "2026-12-31", 0)[0], stamp("1", Some("YEAR"), true));
+        assert_eq!(stamps(Some("2024-12-03"), "2026-12-02", 1_000)[..3], [stamp("1", Some("YEAR"), true), stamp("100", None, true), stamp("1K", None, true)]);
+        assert_eq!(stamps(Some("2023-12-03"), "2026-12-03", 0)[0], stamp("3", Some("YEARS"), true));
+        assert_eq!(stamps(None, "2026-11-14", 1_500)[0], stamp("2026", None, false));
+        assert_eq!(stamps(Some("2024-02-29"), "2025-02-28", 0)[0], stamp("2024", None, true));
+        assert_eq!(stamps(Some("2024-02-29"), "2025-03-01", 0)[0], stamp("1", Some("YEAR"), true));
+        assert_eq!(stamps(Some("2026-12-05"), "2026-12-03", 0)[0], stamp("2026", None, true), "a clock behind the creation date shows no years");
+        assert_eq!(stamps_text(&stamps(Some("2025-01-02"), "2026-11-14", 0))[..6], *"1 year");
+        assert_eq!(stamps_text(&stamps(Some("2023-03-01"), "2026-11-14", 150)), "3 years, 100 stopped, 1K not reached yet, 10K not reached yet");
+        assert_eq!(stamps_text(&stamps(None, "2026-11-14", 0)), "100 not reached yet, 1K not reached yet, 10K not reached yet");
         assert_eq!(next_milestone(1_240), ("8,760 more to 10K".to_owned(), 0.124));
         assert_eq!(next_milestone(0).0, "100 more to 100");
         assert_eq!(next_milestone(10_000).0, "Every milestone reached");
