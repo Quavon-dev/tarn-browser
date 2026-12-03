@@ -370,12 +370,11 @@ pub fn parse(manifest: &Value) -> Result<Manifest, String> {
             "offscreen" | "userScripts" => {}
             "declarativeNetRequest" => dnr = Some("declarativeNetRequest"),
             "declarativeNetRequestWithHostAccess" => dnr = dnr.or(Some("declarativeNetRequestWithHostAccess")),
-            other if let Some(api) = SWITCHED_APIS.iter().find(|a| **a == other) => {
-                if !apis.contains(api) {
-                    apis.push(api);
-                }
-            }
-            other => return refuse(format!("the permission \"{other}\" is not supported")),
+            other => match SWITCHED_APIS.iter().find(|a| **a == other) {
+                Some(api) if !apis.contains(api) => apis.push(api),
+                Some(_) => {}
+                None => return refuse(format!("the permission \"{other}\" is not supported")),
+            },
         }
     }
     let optional_hosts: Vec<String> = field("optional_host_permissions")
