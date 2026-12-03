@@ -47,6 +47,11 @@ pub trait Host: Copy + 'static {
     fn store_link_allowed(self, tab: TabKey, store_url: &str) -> bool;
     /// The commands of the profile's running installs: install id, extension name and command.
     fn commands(self, profile: Id) -> Vec<(String, String, browser_core::tarn_ext::manifest::Command)>;
+    /// The servers the install's own pages may reach and whether it may be given every server
+    /// (`Runtime::server_grants`); `None` where it cannot be granted any.
+    fn server_grants(self, profile: Id, install_id: &str) -> Option<(Vec<String>, bool)>;
+    /// Grants or removes a server for the install's own pages; the error is shown to the user.
+    fn set_server(self, profile: Id, install_id: &str, server: &str, grant: bool) -> Result<(), String>;
 }
 
 /// A command bar row of the Extensions section.
@@ -56,6 +61,8 @@ pub enum CommandRow {
     Options(Id, String),
     /// An install's manifest command: profile, install id and command name.
     Command(Id, String, String),
+    /// The field that adds a server for an install's own pages.
+    Server(Id, String),
 }
 
 #[derive(Clone, Default)]
@@ -67,16 +74,22 @@ struct State {
     catalog: Option<Index>,
     sheet: install::StoreSheet,
     confirmed: Option<String>,
+    /// The install whose field for adding a server is open.
+    server_for: Option<String>,
 }
 
 #[derive(Clone, Default)]
 struct Repo(String);
+
+#[derive(Clone, Default)]
+struct Server(String);
 
 #[derive(Clone, Copy)]
 struct Pane<H: Host> {
     host: H,
     state: Signal<State>,
     repo: Signal<Repo>,
+    server: Signal<Server>,
 }
 
 fn detached(future: impl Future<Output = ()> + 'static) {
@@ -282,6 +295,21 @@ impl<H: Host> Pane<H> {
         }
     }
 
+    fn set_server(self, row: &InstalledExtension, server: &str, grant: bool) {
+        if let Err(why) = self.host.set_server(row.profile_id, &row.install_id, server, grant) {
+            self.say(true, why);
+        }
+    }
+
+    fn add_server(self, row: &InstalledExtension) {
+        let server = self.server.with_untracked(|s| s.0.trim().to_owned());
+        if server.is_empty() {
+            return;
+        }
+        self.set(|s| s.server_for = None);
+        self.set_server(row, &server, true);
+    }
+
     fn remove(self, row: &InstalledExtension) {
         let root = self.host.root();
         self.report(Some(row.profile_id), self.host.with_store(|s| install::remove(s, &root, row)), "Removed.");
@@ -328,6 +356,9 @@ fn installed<H: Host>(pane: Pane<H>, r: InstalledExtension) -> View {
             move || pane.report(Some(r.profile_id), host.with_store(|s| install::set_api_switch(s, &r, api, !api_on)), ""),
         ));
     }
+    if let Some(grants) = host.server_grants(r.profile_id, &r.install_id) {
+        out = out.child(servers(pane, &r, grants));
+    }
     let (forget, update, remove) = (r.clone(), r.clone(), r.clone());
     let mut buttons = row();
     if host.has_options(r.profile_id, &r.install_id) {
@@ -347,6 +378,59 @@ fn installed<H: Host>(pane: Pane<H>, r: InstalledExtension) -> View {
         confirm(question.clone(), "Its files and the data it stored are deleted.", "Remove", move || pane.remove(&remove));
     }));
     out.child(buttons)
+}
+
+/// The servers the install's own pages may reach, each with Remove, and the controls that add one.
+fn servers<H: Host>(pane: Pane<H>, r: &InstalledExtension, (granted, every): (Vec<String>, bool)) -> View {
+    use browser_core::tarn_ext::servers::{EVERY, question};
+    let mut out = view().flex_col().child(row().child(small(if granted.is_empty() {
+        "Its own pages reach no server beyond what sites allow them."
+    } else {
+        "Servers its own pages may reach:"
+    })));
+    for server in &granted {
+        let shown = if server == EVERY { "Every server, including those on your network".to_owned() } else { server.clone() };
+        let (r, server) = (r.clone(), server.clone());
+        out = out.child(row().child(label(shown).flex_1()).child(pill("Remove", move || pane.set_server(&r, &server, false))));
+    }
+    let open = pane.get(|s| s.server_for.as_deref() == Some(r.install_id.as_str()));
+    let mut controls = row();
+    if open {
+        let (add, submit) = (r.clone(), r.clone());
+        let field = input()
+            .value(move || pane.server.with(|s| s.0.clone()))
+            .on_change(move |v: &str| pane.server.set(Server(v.to_owned())))
+            .on_submit(move |_: &str| pane.add_server(&submit))
+            .auto_capitalize(AutoCapitalize::None)
+            .placeholder("https://vault.example or http://192.168.1.10:8080")
+            .label("Server address")
+            .min_w(px(180.))
+            .flex_1()
+            .h(px(target_size()))
+            .px(px(8.))
+            .rounded(px(Theme::radius_row()))
+            .bg(Theme::raised())
+            .border_1()
+            .border_color(Theme::hairline())
+            .text_color(Theme::text());
+        controls =
+            controls.child(field).child(accent_pill("Add", move || pane.add_server(&add))).child(pill("Cancel", move || pane.set(|s| s.server_for = None)));
+    } else {
+        let install = r.install_id.clone();
+        controls = controls.child(pill("Add Server\u{2026}", move || {
+            pane.server.set(Server::default());
+            pane.set(|s| s.server_for = Some(install.clone()));
+        }));
+    }
+    if every && !open && !granted.iter().any(|s| s == EVERY) {
+        let (title, detail) = question(&shown(&r.name), &[EVERY.to_owned()]);
+        let r = r.clone();
+        controls = controls.child(pill("Allow Every Server\u{2026}", move || {
+            let r = r.clone();
+            confirm(title.clone(), detail.clone(), "Allow", move || pane.set_server(&r, EVERY, true));
+        }));
+    }
+    out.child(controls)
 }
 
 fn consent<H: Host>(pane: Pane<H>) -> Option<View> {
@@ -526,7 +610,7 @@ fn body<H: Host>(pane: Pane<H>) -> View {
 }
 
 fn opened<H: Host>(host: H) -> Pane<H> {
-    let pane = Pane { host, state: global::<State>(), repo: global::<Repo>() };
+    let pane = Pane { host, state: global::<State>(), repo: global::<Repo>(), server: global::<Server>() };
     if install::catalog_configured() && pane.state.with_untracked(|s| s.catalog.is_none()) {
         let cached = install::cached_catalog(&host.catalog_dir(), &install::catalog_key());
         pane.set(|s| s.catalog = cached);
@@ -547,13 +631,25 @@ pub const COMMAND_KEYWORDS: &str = "extension add-on install options settings";
 pub fn command_rows<H: Host>(host: H) -> Vec<(String, CommandRow)> {
     let Some((profile, _)) = host.profile() else { return Vec::new() };
     let installed = host.with_store(|s| s.extensions(profile).unwrap_or_default());
-    let options = installed.into_iter().filter(|r| host.has_options(profile, &r.install_id));
-    let rows = options.map(|r| (format!("Extension Options: {}", browser_core::text::bounded_title(&r.name)), CommandRow::Options(profile, r.install_id)));
+    let options = installed.iter().filter(|r| host.has_options(profile, &r.install_id));
+    let rows =
+        options.map(|r| (format!("Extension Options: {}", browser_core::text::bounded_title(&r.name)), CommandRow::Options(profile, r.install_id.clone())));
+    let servers = installed
+        .iter()
+        .filter(|r| host.server_grants(profile, &r.install_id).is_some())
+        .map(|r| (format!("Add Server: {}\u{2026}", browser_core::text::bounded_title(&r.name)), CommandRow::Server(profile, r.install_id.clone())));
     let commands = host
         .commands(profile)
         .into_iter()
         .map(|(install, name, command)| (browser_core::tarn_ext::command_label(&name, &command), CommandRow::Command(profile, install, command.name)));
-    std::iter::once(("Install Extension\u{2026}".to_owned(), CommandRow::Install)).chain(rows).chain(commands).collect()
+    std::iter::once(("Install Extension\u{2026}".to_owned(), CommandRow::Install)).chain(rows).chain(servers).chain(commands).collect()
+}
+
+/// Opens the field that adds a server for `install`, as its Add Server button does.
+pub fn add_server_for<H: Host>(host: H, install: &str) {
+    let pane = opened(host);
+    pane.server.set(Server::default());
+    pane.set(|s| s.server_for = Some(install.to_owned()));
 }
 
 /// Asks for a package file and starts its install, as the Choose File button does.

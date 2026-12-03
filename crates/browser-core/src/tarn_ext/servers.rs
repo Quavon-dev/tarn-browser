@@ -42,7 +42,7 @@ pub fn may_grant(manifest: &Manifest, server: &Url) -> bool {
     grantable(&manifest.host_permissions, &key(server))
 }
 
-/// Whether an update whose site patterns are `hosts` still covers the stored grant `origin`.
+/// Whether an update whose `host_permissions` are `hosts` still covers the stored grant `origin`.
 pub fn still_asked(hosts: &[String], origin: &str) -> bool {
     grantable(&hosts.iter().filter_map(|h| Pattern::parse(h).ok()).collect::<Vec<_>>(), origin)
 }

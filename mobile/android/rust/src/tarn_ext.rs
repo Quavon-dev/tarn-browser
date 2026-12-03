@@ -11,7 +11,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{RwLock, RwLockReadGuard};
+use std::sync::{Arc, RwLock, RwLockReadGuard};
 
 use engine::content_rules::{self, Request, RuleList, Verdict};
 use engine::handover::js_string;
@@ -43,6 +43,9 @@ static NAMES: RwLock<Option<HashMap<String, Vec<String>>>> = RwLock::new(None);
 static RULES: RwLock<Option<Lists>> = RwLock::new(None);
 static RESOURCES: RwLock<Option<HashMap<String, Resources>>> = RwLock::new(None);
 static WORLDS_SUPPORTED: AtomicBool = AtomicBool::new(false);
+/// The parsed rules of extension pages that may reach servers, by their JSON.
+static PAGE_RULES: RwLock<Option<HashMap<String, Arc<RuleList>>>> = RwLock::new(None);
+const PAGE_RULES_KEPT: usize = 16;
 
 fn read<T>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
     lock.read().unwrap_or_else(|e| e.into_inner())
@@ -258,6 +261,25 @@ fn page_verdict(store_id: &str, url: &str, top: Option<&str>, kind: i32, level: 
     }
 }
 
+/// The verdict for a request of an install's own page: the rules of the servers it may reach
+/// (`rules`, `servers::Servers::rules`) in place of the built-in list of `level`; every request
+/// is refused while they do not parse.
+pub fn page_verdict_with(rules: Option<&str>, url: &str, kind: i32, level: i32) -> i32 {
+    let Some(json) = rules else { return policy::verdict(url, None, kind, level) };
+    let found = read(&PAGE_RULES).as_ref().and_then(|t| t.get(json).cloned());
+    let list = found.or_else(|| {
+        let list = Arc::new(RuleList::parse(json).ok()?);
+        let mut table = PAGE_RULES.write().unwrap_or_else(|e| e.into_inner());
+        let table = table.get_or_insert_with(HashMap::new);
+        if table.len() >= PAGE_RULES_KEPT {
+            table.clear();
+        }
+        table.insert(json.to_owned(), list.clone());
+        Some(list)
+    });
+    list.map_or(policy::VERDICT_BLOCK, |list| policy::verdict_with(&list, url, None, kind))
+}
+
 /// `store_id`'s `tarn-extension://` resource at `url`; 404 without a handler. WebView parses the
 /// custom scheme without a host and gives its documents an opaque origin, which neither `'self'`
 /// nor a host source matches, so the policy names the scheme; the page view refuses every
@@ -436,6 +458,19 @@ mod tests {
         assert_eq!(verdict("s1", "https://ads.test/x.js", 4, &[]), policy::VERDICT_ALLOW);
         set_rule_lists("s1", Vec::new());
         assert_eq!(verdict("s1", "https://ads.test/x.js", 4, &page("https://page.test/", 0)), policy::VERDICT_ALLOW);
+    }
+
+    #[test]
+    fn an_extension_page_reaches_only_the_servers_it_was_granted() {
+        let level = shield::ShieldLevel::ALL.iter().position(|l| *l == shield::ShieldLevel::Standard).unwrap() as i32;
+        let server = Url::parse("http://192.168.1.10:8080").unwrap();
+        let rules = shield::rules::extension_page_rules(&shield::ShieldLevel::Standard.policy(), false, &[server], &[]);
+        let fetch = |rules: Option<&str>, url: &str| page_verdict_with(rules, url, 7, level);
+        assert_eq!(fetch(None, "http://192.168.1.10:8080/api"), policy::VERDICT_BLOCK, "the built-in rules keep the network out");
+        assert_eq!(fetch(Some(&rules), "http://192.168.1.10:8080/api"), policy::VERDICT_ALLOW);
+        assert_eq!(fetch(Some(&rules), "http://192.168.1.10:9090/api"), policy::VERDICT_BLOCK, "another port stays out");
+        assert_eq!(fetch(Some(&rules), "http://192.168.1.11:8080/api"), policy::VERDICT_BLOCK, "another host stays out");
+        assert_eq!(fetch(Some("not json"), "https://example.test/"), policy::VERDICT_BLOCK, "rules that do not parse refuse everything");
     }
 
     #[test]

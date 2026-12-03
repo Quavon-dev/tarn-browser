@@ -63,6 +63,14 @@ pub(super) fn route(core: Rc<Core<Data>>) {
                 }
                 continue;
             }
+            if let Note::AskServers { profile, request, title, detail } = note {
+                if windows.iter().any(|ui| read(*ui, |b| b.shows_profile(profile)) == Some(true)) {
+                    ask_servers(profile, request, title, detail);
+                } else {
+                    extensions::servers_failed(profile, request);
+                }
+                continue;
+            }
             let mut handled = false;
             for ui in windows {
                 act(ui, |b| handled = handled || b.on_extension_note(&note));
@@ -77,6 +85,19 @@ pub(super) fn route(core: Rc<Core<Data>>) {
             }
         }
     }));
+}
+
+/// Asks whether an install's own pages may reach the servers `title` and `detail` name; Escape
+/// and Don't Allow answer no.
+fn ask_servers(profile: Id, request: u64, title: String, detail: String) {
+    let answer =
+        nsh_base::alert_dialog().title(title).description(detail).cancel("deny", "Don\u{2019}t Allow").action("allow", "Allow").close_on_escape(true).show();
+    Owner::detached().run(|| {
+        drop(spawn(async move {
+            let allow = answer.await.is_ok_and(|a| a.action.as_deref() == Some("allow"));
+            extensions::servers_answered(profile, request, allow);
+        }));
+    });
 }
 
 fn badge_color(color: Option<[u8; 4]>) -> Rgba {
@@ -283,6 +304,14 @@ impl tarn_nsh_shared::extensions::Host for Installs {
     fn commands(self, profile: Id) -> Vec<(String, String, browser_core::tarn_ext::manifest::Command)> {
         crate::extensions::commands(profile)
     }
+    fn server_grants(self, profile: Id, install_id: &str) -> Option<(Vec<String>, bool)> {
+        extensions::server_grants(profile, install_id)
+    }
+    fn set_server(self, profile: Id, install_id: &str, server: &str, grant: bool) -> Result<(), String> {
+        extensions::set_server(profile, install_id, server, grant)?;
+        act(self.0, |_| {});
+        Ok(())
+    }
     fn open_link(self, url: &str) {
         self.0.panel.set(Panel::None);
         act(self.0, |b| {
@@ -329,6 +358,12 @@ pub(super) fn run_row(ui: Ui, row: CommandRow) {
             ui.panel.set(Panel::Settings);
             act(ui, |_| {});
             tarn_nsh_shared::extensions::choose_file(Installs(ui));
+        }
+        CommandRow::Server(_, install) => {
+            ui.ext_pane.set(true);
+            ui.panel.set(Panel::Settings);
+            act(ui, |_| {});
+            tarn_nsh_shared::extensions::add_server_for(Installs(ui), &install);
         }
     }
 }

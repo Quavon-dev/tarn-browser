@@ -714,14 +714,16 @@ impl ExtensionPage {
     }
 
     /// Puts `list` in place of the page's rules once `gate` opens, unless a later change came first;
-    /// with `cors`, the change's own rules, it then sets them and loads what waits. Without the
+    /// without `cors`, the built-in list in the meantime, only until a later change's list is
+    /// attached. With `cors`, the change's own rules, it then sets them and loads what waits. Without the
     /// list nothing loads, and a page that had rules closes.
     fn attach(&self, gate: &crate::load_gate::LoadGate, list: crate::data_store::BuiltinList, cors: Option<Vec<String>>) {
         let (weak, current, closed) = (ObjcWeak::from_retained(&self.view), self.rules.clone(), self.delegate.ivars().closed.clone());
         let (changes, change, attached, pending) = (self.changes.clone(), self.changes.get() + 1, self.attached.clone(), self.pending.clone());
         self.changes.set(change);
         gate.then(move |result| {
-            let Some(view) = weak.load().filter(|_| changes.get() == change) else { return };
+            let latest = if cors.is_some() { changes.get() == change } else { attached.get() < change };
+            let Some(view) = weak.load().filter(|_| latest) else { return };
             // SAFETY: main-thread changes to the live view's own content controller.
             unsafe {
                 let controller = view.configuration().userContentController();

@@ -450,6 +450,19 @@ pub extern "system" fn Java_dev_tarn_android_Native_extensionVerdict(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_extensionPageVerdict(
+    mut env: JNIEnv,
+    _: JClass,
+    rules: JString,
+    url: JString,
+    kind: jint,
+    level: jint,
+) -> jint {
+    let rules = string(&mut env, &rules);
+    string(&mut env, &url).map_or(policy::VERDICT_BLOCK, |url| tarn_ext::page_verdict_with(rules.as_deref(), &url, kind, level))
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_tarn_android_Native_extensionResource(mut env: JNIEnv, _: JClass, store: JString, url: JString) -> jobjectArray {
     let resource = match (string(&mut env, &store), string(&mut env, &url)) {
         (Some(store), Some(url)) => tarn_ext::resource(&store, &url),

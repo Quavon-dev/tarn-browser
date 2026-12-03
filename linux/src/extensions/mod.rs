@@ -69,6 +69,14 @@ pub enum Note {
         url: Url,
         name: Option<String>,
     },
+    /// Whether the install's own pages may reach the servers the question names; the answer goes
+    /// to `servers_answered`.
+    AskServers {
+        profile: Id,
+        request: u64,
+        title: String,
+        detail: String,
+    },
     /// The install of the sign-in window of `request` stopped: that window closes.
     EndAuthFlow {
         profile: Id,
@@ -264,6 +272,7 @@ impl State {
         let url = self.rt.page_url(profile, install_id, kind, &policy)?;
         let l = self.rt.loaded(profile, install_id)?;
         let key = core.profiles.borrow().get(&(false, profile)).map(|rt| rt.data.key.clone());
+        let (rules, cors) = self.page_servers(&core, profile, install_id);
         Some(PageSpec {
             key: key.or_else(|| Some(StoreKey::Persistent(self.uuids.get(&profile)?.clone())))?,
             level: policy.level,
@@ -272,7 +281,30 @@ impl State {
             url,
             bootstrap: l.package.bootstrap(true),
             resources: self.rt.resolver(profile)?.handler(),
+            rules,
+            cors,
         })
+    }
+
+    /// The rules and CORS patterns of the install's own pages, from the servers the user granted them.
+    fn page_servers(&self, core: &Core<Data>, profile: Id, install_id: &str) -> (Option<String>, Vec<String>) {
+        let servers = self.rt.page_servers(profile, install_id, &core.disk, &policy(core, profile));
+        servers.map_or_else(Default::default, |s| (s.rules(), s.cors_patterns()))
+    }
+
+    /// Gives the profile's open extension pages, or only those of `install`, the servers they may reach now.
+    fn refresh_servers(&self, profile: Id, install: Option<&str>) {
+        let Some(core) = self.core() else { return };
+        let level = policy(&core, profile).level;
+        let mut installs: Vec<&str> = self.rt.pages().filter(|(p, i, ..)| *p == profile && install.is_none_or(|x| x == *i)).map(|(_, i, ..)| i).collect();
+        installs.sort_unstable();
+        installs.dedup();
+        for install in installs {
+            let (rules, cors) = self.page_servers(&core, profile, install);
+            for (_, _, _, page) in self.rt.pages().filter(|(p, i, ..)| *p == profile && *i == install) {
+                view::set_servers(page.0, level, self.lists(), rules.clone(), cors.clone());
+            }
+        }
     }
 }
 
@@ -318,10 +350,13 @@ fn carry_out(effects: Effects) {
             }),
             Effect::AuthFlow { profile, request, url, redirect } => with(|rt| note(rt, Note::AuthFlow { profile, request, url, redirect })),
             Effect::EndAuthFlow { profile, request } => with(|rt| note(rt, Note::EndAuthFlow { profile, request })),
-            Effect::AskServers { profile, request, .. } => {
-                carry_out(with(|rt| rt.rt.request_failed(profile, request, "permissions.request: this client cannot ask for servers yet.")))
+            Effect::AskServers { profile, request, name, servers, .. } => {
+                let (title, detail) = browser_core::tarn_ext::servers::question(&browser_core::theme_fetch::shown(&name), &servers);
+                with(|rt| note(rt, Note::AskServers { profile, request, title, detail }));
             }
-            Effect::EndAskServers { .. } | Effect::ServersChanged { .. } => {}
+            // The platform alert cannot be closed from here; the runtime ignores its late answer.
+            Effect::EndAskServers { .. } => {}
+            Effect::ServersChanged { profile, install_id } => with(|rt| rt.refresh_servers(profile, Some(&install_id))),
             Effect::RunScript { profile, install_id, tab, run, request } => {
                 if let Some(world) = World::for_install(&install_id) {
                     view::run(profile, tab_prop(tab), world, run, request);
@@ -623,6 +658,16 @@ pub fn auth_failed(profile: Id, request: u64) {
     carry_out(with(|rt| rt.rt.request_failed(profile, request, why)));
 }
 
+/// The user answered a `Note::AskServers`; closing the question without an answer is `allow` false.
+pub fn servers_answered(profile: Id, request: u64, allow: bool) {
+    carry_out(with(|rt| rt.core().map(|core| rt.rt.servers_answered(profile, request, allow, &core.disk, Instant::now())).unwrap_or_default()));
+}
+
+/// No window shows the profile to ask a `Note::AskServers` in.
+pub fn servers_failed(profile: Id, request: u64) {
+    carry_out(with(|rt| rt.rt.request_failed(profile, request, "permissions.request: no window shows this profile.")));
+}
+
 /// The user clicked (`clicked`) the notification `id` of an install, or it went away unclicked.
 pub fn notification_event(profile: Id, install_id: &str, id: &str, clicked: bool) {
     carry_out(with(|rt| rt.call(profile, |rt, call| rt.notification_event(profile, install_id, id, clicked, call))));
@@ -689,8 +734,24 @@ pub fn forget_answers(profile: Id, install_id: &str) -> Result<(), String> {
     })
 }
 
+/// The servers the install's own pages may reach, for Settings, and whether every server may be offered.
+pub fn server_grants(profile: Id, install_id: &str) -> Option<(Vec<String>, bool)> {
+    with(|rt| rt.rt.server_grants(profile, install_id, &rt.core()?.disk))
+}
+
+/// Grants or removes a server for the install's own pages; its open pages get the change at once.
+pub fn set_server(profile: Id, install_id: &str, server: &str, grant: bool) -> Result<(), String> {
+    let effects = with(|rt| {
+        let core = rt.core().ok_or("Extensions are not running.")?;
+        rt.rt.set_server(profile, install_id, server, grant, &core.disk)
+    })?;
+    carry_out(effects);
+    Ok(())
+}
+
 /// The profile's Shield level or a site's level changed: its installs' rules are worked out
-/// again, and at a Lockdown profile its extension pages close.
+/// again, at a Lockdown profile its extension pages close, and the others get the servers they
+/// may reach now.
 pub fn levels_changed(profile: Id) {
     carry_out(with(|rt| {
         rt.push_rules(profile);
@@ -701,6 +762,7 @@ pub fn levels_changed(profile: Id) {
         }
         rt.rt.level_changed(profile, &policy)
     }));
+    with(|rt| rt.refresh_servers(profile, None));
 }
 
 pub fn asking(profile: Id, install_id: &str) -> Option<Asking> {

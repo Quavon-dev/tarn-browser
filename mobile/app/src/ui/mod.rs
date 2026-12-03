@@ -1021,6 +1021,7 @@ pub fn App() -> impl IntoElement {
         ))
         .child(share::share_sheet(ui))
         .child(extensions::sign_in(ui))
+        .child(extensions::servers_prompt(ui))
         .child(extensions::backgrounds(ui))
         .child(mini_window(ui))
 }

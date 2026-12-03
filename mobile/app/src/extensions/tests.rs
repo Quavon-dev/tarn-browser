@@ -16,13 +16,14 @@ use crate::data::Memory;
 type TestShell = Shell<Memory>;
 const ID: &str = "0123456789abcdef0123456789abcdef";
 
-fn fixture(dir: &Path, extra: &[&str]) {
+fn fixture(dir: &Path, extra: &[&str], hosts: &[&str]) {
     let mut permissions = vec!["storage", "alarms", "declarativeNetRequest", "contextMenus"];
     permissions.extend(extra);
     let manifest = json!({
         "manifest_version": 3, "name": "Shop Helper", "version": "1.0",
         "browser_specific_settings": {"tarn": {"runtime": 1}},
         "permissions": permissions,
+        "host_permissions": hosts,
         "content_scripts": [{"matches": ["*://*.shop.test/*"], "js": ["c.js"], "css": ["c.css"]}],
         "declarative_net_request": {"rule_resources": [{"id": "r", "enabled": true, "path": "rules.json"}]},
         "background": {"service_worker": "bg.js"},
@@ -63,11 +64,16 @@ fn setup_from(source: &str) -> Setup {
 
 /// An install that asks for `apis` too, each switched on.
 fn setup_with(source: &str, apis: &[&str]) -> Setup {
+    setup_in(source, apis, &[])
+}
+
+/// An install whose `host_permissions` are `hosts`.
+fn setup_in(source: &str, apis: &[&str], hosts: &[&str]) -> Setup {
     let dir = tempfile::tempdir().unwrap();
     let mut shell = TestShell::open(dir.path());
     let profile = shell.extension_profile().unwrap();
     let path = shell.ext.root.join(profile.to_string()).join(ID).join("1");
-    fixture(&path, apis);
+    fixture(&path, apis, hosts);
     let row = InstalledExtension {
         profile_id: profile,
         install_id: ID.into(),
@@ -644,4 +650,44 @@ fn a_fragment_change_is_no_new_document_for_web_navigation() {
         .filter_map(|e| e["event"].as_str().filter(|n| n.starts_with("webNavigation.")).map(str::to_owned))
         .collect();
     assert_eq!(names, ["webNavigation.onReferenceFragmentUpdated"]);
+}
+
+#[test]
+fn a_page_asks_for_a_server_and_its_open_pages_get_it_until_it_is_removed() {
+    let mut s = setup_in("file", &[], &["http://192.168.1.10/*"]);
+    let now = Instant::now();
+    s.shell.click_action(ID, now);
+    assert_eq!(s.shell.page_servers_prop(s.profile, ID), json!({"rules": null, "cors": []}), "the built-in rules until a grant");
+    let ask = json!({"id": 1, "call": "permissions.request", "args": [{"origins": ["http://192.168.1.10:8080/*"]}]});
+    let body = json!({"world": world().name(), "json": ask.to_string()});
+    let out = s.shell.page_message(s.profile, ID, PageKind::Popup, &body, now);
+    let asked = s.shell.servers_ask().cloned().unwrap_or_else(|| panic!("{out:?}"));
+    assert!(asked.title.contains("Shop Helper") && asked.detail.contains("http://192.168.1.10:8080 (on your own network)"), "{asked:?}");
+    s.shell.answer_servers(s.profile, asked.request, true, now);
+    assert!(s.shell.servers_ask().is_none());
+    assert!(s.shell.answer_servers(s.profile, asked.request, false, now).is_empty(), "an answer counts once");
+    let prop = s.shell.page_servers_prop(s.profile, ID);
+    assert!(prop["rules"].as_str().is_some_and(|r| r.contains("ignore-previous-rules")), "{prop}");
+    assert_eq!(prop["cors"], json!(["http://192.168.1.10/*"]));
+    assert_eq!(s.shell.server_grants(s.profile, ID), Some((vec!["http://192.168.1.10:8080".to_owned()], false)));
+    assert!(s.shell.set_extension_server(s.profile, ID, "https://other.test", true).is_err(), "only a server it asks for");
+    s.shell.set_extension_server(s.profile, ID, "http://192.168.1.10:8080", false).unwrap();
+    assert_eq!(s.shell.page_servers_prop(s.profile, ID), json!({"rules": null, "cors": []}), "open pages lose it at once");
+}
+
+#[test]
+fn a_server_prompt_ends_with_its_install() {
+    let mut s = setup_in("file", &[], &["https://vault.test/*"]);
+    let now = Instant::now();
+    s.shell.click_action(ID, now);
+    let ask = json!({"id": 1, "call": "permissions.request", "args": [{"origins": ["https://vault.test/*"]}]});
+    let body = json!({"world": world().name(), "json": ask.to_string()});
+    s.shell.page_message(s.profile, ID, PageKind::Popup, &body, now);
+    let asked = s.shell.servers_ask().cloned().unwrap();
+    let row = s.shell.core.disk.extensions(s.profile).unwrap().pop().unwrap();
+    browser_core::extensions::install::set_enabled(&s.shell.core.disk, &row, false).unwrap();
+    s.shell.load_extensions(s.profile);
+    assert!(s.shell.servers_ask().is_none(), "the prompt of a stopped install goes");
+    assert!(s.shell.answer_servers(s.profile, asked.request, true, now).is_empty());
+    assert!(s.shell.core.disk.extension_page_origins(s.profile, ID).unwrap().is_empty(), "a late answer grants nothing");
 }

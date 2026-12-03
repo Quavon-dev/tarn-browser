@@ -128,6 +128,13 @@ impl Candidate {
         (hosts, if matches!(self, Candidate::Tarn(_)) { Vec::new() } else { optional })
     }
 
+    fn server_patterns(&self) -> Vec<String> {
+        match self {
+            Candidate::Classic(_) => Vec::new(),
+            Candidate::Tarn(p) => p.manifest.server_patterns(),
+        }
+    }
+
     /// What the row records as confirmed: a Tarn package's optional sites are never granted, so
     /// they are not part of it.
     fn confirmed_lines(&self) -> String {
@@ -914,7 +921,7 @@ impl Browser {
         let row = match &p.slot.previous {
             Some(prev) => {
                 let (hosts, optional) = p.extension.carried_patterns();
-                install::carry_over(&self.core.disk, p.row.clone(), prev, &hosts, &optional)
+                install::carry_over(&self.core.disk, p.row.clone(), prev, &hosts, &optional, &p.extension.server_patterns())
             }
             None => p.row.clone(),
         };
@@ -1428,8 +1435,30 @@ mod tests {
         let row = store::InstalledExtension { profile_id: profile, install_id: "aa".into(), ..Default::default() };
         store.set_extension_host(profile, "aa", "b.test", true).unwrap();
         let (hosts, optional) = candidate.carried_patterns();
-        install::carry_over(&store, row.clone(), &row, &hosts, &optional);
+        install::carry_over(&store, row.clone(), &row, &hosts, &optional, &candidate.server_patterns());
         assert!(store.extension_hosts(profile, "aa").unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_update_keeps_only_the_server_grants_its_host_permissions_still_cover() {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest = serde_json::json!({
+            "manifest_version": 3, "name": "Helper", "version": "2", "browser_specific_settings": {"tarn": {"runtime": 1}},
+            "host_permissions": ["https://vault.test/*"],
+            "content_scripts": [{"matches": ["<all_urls>"], "js": ["c.js"]}],
+        });
+        std::fs::write(dir.path().join("manifest.json"), manifest.to_string()).unwrap();
+        std::fs::write(dir.path().join("c.js"), "").unwrap();
+        let candidate = Candidate::Tarn(Box::new(browser_core::tarn_ext::load(dir.path(), None, "aa", "SEED", &[]).unwrap()));
+        let store = store::Store::open_in_memory().unwrap();
+        let profile = store.create_profile("P", "SEED", false).unwrap().id;
+        let row = store::InstalledExtension { profile_id: profile, install_id: "aa".into(), ..Default::default() };
+        for origin in [browser_core::tarn_ext::servers::EVERY, "https://vault.test", "https://other.test"] {
+            store.set_extension_page_origin(profile, "aa", origin, true).unwrap();
+        }
+        let (hosts, optional) = candidate.carried_patterns();
+        install::carry_over(&store, row.clone(), &row, &hosts, &optional, &candidate.server_patterns());
+        assert_eq!(store.extension_page_origins(profile, "aa").unwrap(), ["https://vault.test"], "content-script matches grant no server");
     }
 
     #[test]

@@ -21,6 +21,24 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### Extension servers (2026-12-03)
+
+What it does: an extension's own pages read across origins from, and reach on the user's network, the
+servers the user granted that extension, through `permissions.request` or Settings › Extensions.
+Shared API: `browser_core::tarn_ext::servers` (`Servers::rules`, `cors_patterns`, `question`) and
+`Runtime::{page_servers, server_grants, set_server, servers_answered}`.
+Reference: `crates/engine/src/tarn_webkit.rs` (`ExtensionPage::set_servers`), `crates/app/src/tarn_ext.rs`
+(`refresh_servers`, `ask_servers`), `crates/app/src/settings/extensions.rs` (`extension_servers`).
+
+- [x] macOS
+- [ ] Windows — CEF: `cef_add_cross_origin_whitelist_entry` per granted server for the page's origin,
+  removed on revoke, and the install's rules (`Servers::rules`) for the page's requests in
+  `crates/engine/src/chromium`; then drop the `cfg(windows)` refusals in `crates/app/src/tarn_ext.rs`
+  and show the Settings list
+- [x] Linux
+- [x] iOS
+- [x] Android — private network only; cross-origin reads are a gap (`docs/mobile-plan.md`)
+
 ### Liquid Glass start page (2026-12-03)
 
 What it does: with Liquid Glass on, the start page's search card is glass and the logo is drawn as

@@ -196,7 +196,7 @@ impl Browser {
                 self.end_auth(*profile, *request);
                 false
             }
-            Note::Changed | Note::PageClosed(_) | Note::OpenOptions { .. } | Note::OpenSidePanel { .. } => false,
+            Note::Changed | Note::PageClosed(_) | Note::OpenOptions { .. } | Note::OpenSidePanel { .. } | Note::AskServers { .. } => false,
         }
     }
 

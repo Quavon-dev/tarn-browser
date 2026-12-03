@@ -34,6 +34,8 @@ pub const DOWNLOAD: &str = "extensionDownload";
 /// A `cookies` call on the jar of a tab's profile, answered with an event of the same name.
 pub const COOKIES: &str = "extensionCookies";
 pub const MENU: &str = "extensionMenu";
+/// An install's page closed itself: its rules for the servers it may reach could not be compiled.
+pub const PAGE_FAILED: &str = "extensionPageFailed";
 
 /// An extension page the shell shows: a hidden background page or the action popup.
 #[derive(Clone, Debug, PartialEq)]
@@ -72,6 +74,23 @@ pub struct AuthSheet {
     pub load: crate::shell::Load,
 }
 
+/// What an install's own pages may reach: their content rules in place of the built-in list, and
+/// the CORS patterns of their servers (`servers::Servers`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PageServers {
+    pub rules: Option<String>,
+    pub cors: Vec<String>,
+}
+
+/// An extension's `permissions.request` for servers, worded by `servers::question`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ServersAsk {
+    pub profile: Id,
+    pub request: u64,
+    pub title: String,
+    pub detail: String,
+}
+
 pub type ActionItem = Action<()>;
 type Effects = Vec<runtime::Effect<PageView>>;
 
@@ -89,6 +108,9 @@ pub struct Runtime {
     /// Downloads an extension started, as `DOWNLOAD`s and the transfers they became.
     pub transfers: runtime::Transfers,
     pub auth: Option<AuthSheet>,
+    /// The servers of the installs with open pages, by profile and install.
+    pub servers: std::collections::HashMap<(Id, String), PageServers>,
+    pub servers_asks: Vec<ServersAsk>,
 }
 
 pub fn world(install_id: &str) -> String {
@@ -168,6 +190,7 @@ impl<D: Platform> Shell<D> {
 
     /// The installs' network rules where they hold grants now; sent again only when they change.
     pub fn push_rules(&mut self, profile: Id, now: Instant) {
+        self.refresh_servers(profile, None);
         let Some(store_id) = self.persistent_store(profile) else { return };
         let policy = self.policy(profile);
         if self.ext.rt.update_rules(profile, &policy, now).is_some() {
@@ -296,6 +319,8 @@ impl<D: Platform> Shell<D> {
         let package = self.ext.rt.loaded(profile, install_id)?.package.clone();
         let level = policy.level;
         let title = self.ext.rt.action(profile, install_id, None).map_or_else(|| package.name.clone(), |a| a.title);
+        let servers = self.page_servers(profile, install_id, &policy);
+        self.ext.servers.insert((profile, install_id.to_owned()), servers);
         Some(PageView {
             profile,
             install_id: install_id.to_owned(),
@@ -307,6 +332,63 @@ impl<D: Platform> Shell<D> {
             level: level.as_str().to_owned(),
             title,
         })
+    }
+
+    fn page_servers(&self, profile: Id, install_id: &str, policy: &Policy) -> PageServers {
+        let servers = self.ext.rt.page_servers(profile, install_id, &self.core.disk, policy);
+        servers.map_or_else(PageServers::default, |s| PageServers { rules: s.rules(), cors: s.cors_patterns() })
+    }
+
+    /// Gives the profile's open extension pages, or only those of `install`, the servers they may reach now.
+    fn refresh_servers(&mut self, profile: Id, install: Option<&str>) {
+        let open: std::collections::HashSet<(Id, String)> = self.ext.rt.pages().map(|(p, i, ..)| (p, i.to_owned())).collect();
+        self.ext.servers.retain(|key, _| open.contains(key));
+        let policy = self.policy(profile);
+        for (p, i) in open.into_iter().filter(|(p, i)| *p == profile && install.is_none_or(|x| x == i)) {
+            let servers = self.page_servers(p, &i, &policy);
+            self.ext.servers.insert((p, i), servers);
+        }
+    }
+
+    /// The page's `servers` prop: its rules (`null` for the built-in list) and CORS patterns.
+    pub fn page_servers_prop(&self, profile: Id, install_id: &str) -> Value {
+        let servers = self.ext.servers.get(&(profile, install_id.to_owned())).cloned().unwrap_or_default();
+        json!({ "rules": servers.rules, "cors": servers.cors })
+    }
+
+    /// The servers prompt to show: the oldest of the profile on screen.
+    pub fn servers_ask(&self) -> Option<&ServersAsk> {
+        let profile = self.extension_profile()?;
+        self.ext.servers_asks.iter().find(|a| a.profile == profile)
+    }
+
+    /// The user answered a servers prompt; an answer to one that ended meanwhile is dropped.
+    pub fn answer_servers(&mut self, profile: Id, request: u64, allow: bool, now: Instant) -> Vec<Effect> {
+        let Some(at) = self.ext.servers_asks.iter().position(|a| (a.profile, a.request) == (profile, request)) else { return Vec::new() };
+        self.ext.servers_asks.remove(at);
+        let outs = self.ext.rt.servers_answered(profile, request, allow, &self.core.disk, now);
+        let mut effects = self.carry(outs, now);
+        effects.extend(std::mem::take(&mut self.ext.queued));
+        effects
+    }
+
+    /// What Settings › Extensions lists for the install (`Runtime::server_grants`).
+    pub fn server_grants(&self, profile: Id, install_id: &str) -> Option<(Vec<String>, bool)> {
+        self.ext.rt.server_grants(profile, install_id, &self.core.disk)
+    }
+
+    /// Grants or removes a server for the install's own pages; its open pages get the change at once.
+    pub fn set_extension_server(&mut self, profile: Id, install_id: &str, server: &str, grant: bool) -> Result<Vec<Effect>, String> {
+        let outs = self.ext.rt.set_server(profile, install_id, server, grant, &self.core.disk)?;
+        let mut effects = self.carry(outs, Instant::now());
+        effects.extend(std::mem::take(&mut self.ext.queued));
+        Ok(effects)
+    }
+
+    /// One of the install's pages closed itself: its rules could not be compiled.
+    pub fn extension_page_failed(&mut self, profile: Id, install_id: &str, kind: PageKind, now: Instant) -> Vec<Effect> {
+        let outs = self.ext.rt.page_closed(profile, install_id, kind);
+        self.carry(outs, now)
     }
 
     fn carry(&mut self, outs: Effects, now: Instant) -> Vec<Effect> {
@@ -416,11 +498,17 @@ impl<D: Platform> Shell<D> {
                     let load = Load { url: url.to_string(), seq: self.seq, opener: Some(redirect.clone()), file: false };
                     self.ext.auth = Some(AuthSheet { profile, request, redirect, url: url.to_string(), title: String::new(), load });
                 }
-                runtime::Effect::AskServers { profile, request, .. } => {
-                    let outs = self.ext.rt.request_failed(profile, request, "permissions.request: this client cannot ask for servers yet.");
-                    effects.extend(self.carry(outs, now));
+                runtime::Effect::AskServers { profile, request, name, servers, .. } => {
+                    if self.extension_profile() == Some(profile) {
+                        let (title, detail) = browser_core::tarn_ext::servers::question(&shown(&name), &servers);
+                        self.ext.servers_asks.push(ServersAsk { profile, request, title, detail });
+                    } else {
+                        let outs = self.ext.rt.request_failed(profile, request, "permissions.request: no window shows this profile.");
+                        effects.extend(self.carry(outs, now));
+                    }
                 }
-                runtime::Effect::EndAskServers { .. } | runtime::Effect::ServersChanged { .. } => {}
+                runtime::Effect::EndAskServers { profile, request } => self.ext.servers_asks.retain(|a| (a.profile, a.request) != (profile, request)),
+                runtime::Effect::ServersChanged { profile, install_id } => self.refresh_servers(profile, Some(&install_id)),
                 runtime::Effect::EndAuthFlow { profile, request } => {
                     if self.ext.auth.as_ref().is_some_and(|a| (a.profile, a.request) == (profile, request)) {
                         self.ext.auth = None;
@@ -587,6 +675,7 @@ impl<D: Platform> Shell<D> {
         let outs = self.ext.rt.level_changed(profile, &policy);
         let effects = self.carry(outs, Instant::now());
         self.ext.queued.extend(effects);
+        self.refresh_servers(profile, None);
     }
 
     /// Forgets the install's site answers, stored and of this session: it asks again on every site.
