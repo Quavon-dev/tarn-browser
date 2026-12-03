@@ -483,6 +483,7 @@ fn resumer(profile: &str, mtm: MainThreadMarker) -> Retained<WebView> {
         let configuration = WKWebViewConfiguration::new(mtm);
         configuration.setWebsiteDataStore(&store);
         configuration.setDefaultWebpagePreferences(Some(&preferences));
+        configuration.setApplicationNameForUserAgent(Some(&crate::webkit::safari_application_name(mtm)));
         configuration
     };
     WebView::init_with(WebView::alloc(mtm), CGRect::default(), &configuration)
