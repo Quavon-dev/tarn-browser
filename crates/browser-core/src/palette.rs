@@ -59,6 +59,8 @@ pub enum Command {
     ManageBookmarks,
     NewSpace,
     EditSpace,
+    ShareSpace,
+    ImportSpace,
     PrivateSpace,
     BurnerTab,
     NewProfile,
@@ -131,9 +133,16 @@ pub enum Command {
     Ask,
     AskPage,
     SetUpTarn,
+    OpenInTarn,
+    CloseSidePanel,
+    SyncSettings,
+    SyncNow,
+    MakeLiveFolder,
+    OpenLiveSource,
+    StopLiveFolder,
 }
 
-pub const COMMANDS: [(&str, &str, Command); 80] = [
+pub const COMMANDS: [(&str, &str, Command); 89] = [
     ("Settings", "preferences options", Command::Settings),
     ("Open File\u{2026}", "local disk html pdf image text document view", Command::OpenFile),
     ("New Tab Group", "group", Command::NewGroup),
@@ -142,6 +151,8 @@ pub const COMMANDS: [(&str, &str, Command); 80] = [
     ("Manage Bookmarks", "favorites library folders edit", Command::ManageBookmarks),
     ("New Space", "workspace profile", Command::NewSpace),
     ("Edit Space", "workspace rename color icon", Command::EditSpace),
+    ("Share Space\u{2026}", "workspace export send file tarnspace", Command::ShareSpace),
+    ("Import Space\u{2026}", "workspace open file tarnspace shared", Command::ImportSpace),
     ("Private Space", "incognito", Command::PrivateSpace),
     ("Burner Tab", "throwaway incognito temporary private", Command::BurnerTab),
     ("New Profile", "account", Command::NewProfile),
@@ -214,6 +225,13 @@ pub const COMMANDS: [(&str, &str, Command); 80] = [
     ("Ask Assistant", "ai chat question help", Command::Ask),
     ("Ask About This Page", "ai chat summarize explain page", Command::AskPage),
     ("Set Up Tarn Again\u{2026}", "onboarding welcome first run setup tour", Command::SetUpTarn),
+    ("Open Mini Window in Tarn", "link other app small float move tab", Command::OpenInTarn),
+    ("Close Side Panel", "extension panel hide dock", Command::CloseSidePanel),
+    ("Sync Settings", "devices icloud drive google dropbox onedrive folder passphrase", Command::SyncSettings),
+    ("Sync Now", "devices update spaces bookmarks", Command::SyncNow),
+    (crate::live_folder::MAKE_LIVE, "folder feed rss atom github pull requests issues", Command::MakeLiveFolder),
+    (crate::live_folder::OPEN_SOURCE, "live folder feed refresh update", Command::OpenLiveSource),
+    (crate::live_folder::STOP, "live folder feed stop", Command::StopLiveFolder),
 ];
 
 impl Command {
@@ -249,6 +267,12 @@ pub struct State {
     pub loading: bool,
     pub toast: Option<String>,
     pub developer: bool,
+    /// A mini window shows a link from another app.
+    pub mini_window: bool,
+    /// The window shows an extension's side panel beside the sidebar.
+    pub side_panel: bool,
+    /// Whether the folder of the active tab is live (`live_folder::active_folder`).
+    pub live_folder: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -271,7 +295,11 @@ impl State {
             TogglePin => tab && !self.pin_blocked,
             ToggleSplitView => tab && !self.split,
             CloseSplit | FocusNextPane | FocusPreviousPane | SwapPanes | RotateSplitLayout | RemoveFromSplitView => self.split,
-            SaveSnapshot | Snapshots | SetUpTarn => !self.private,
+            SaveSnapshot | Snapshots | SetUpTarn | ShareSpace | ImportSpace => !self.private,
+            OpenInTarn => self.mini_window,
+            CloseSidePanel => self.side_panel,
+            MakeLiveFolder => self.live_folder == Some(false),
+            OpenLiveSource | StopLiveFolder => self.live_folder == Some(true),
             Ask => self.assistant,
             AskPage => tab && !self.no_page && self.assistant,
             ToggleMute => tab && self.muted.is_some(),
@@ -554,6 +582,14 @@ mod tests {
         for state in [State { no_page: true, ..on.clone() }, State { no_tab: true, ..on }] {
             assert_eq!(names("ask a", state), ["Ask Assistant"]);
         }
+    }
+
+    #[test]
+    fn open_in_tarn_is_offered_only_while_a_mini_window_shows() {
+        assert!(names("> mini window", State::default()).is_empty());
+        assert_eq!(names("> mini window", State { mini_window: true, ..State::default() }), ["Open Mini Window in Tarn"]);
+        let close = |state: State| names("> close side panel", state).iter().any(|n| n == "Close Side Panel");
+        assert!(!close(State::default()) && close(State { side_panel: true, ..State::default() }), "only while a side panel shows");
     }
 
     #[test]

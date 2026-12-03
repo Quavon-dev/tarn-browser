@@ -5,6 +5,7 @@
 //! Shield decisions, the bridge back to the Java host, and `Data`, the `WebsiteData` for Android.
 
 mod data;
+pub mod folders;
 mod host;
 mod policy;
 mod secrets;
@@ -178,6 +179,24 @@ pub extern "system" fn Java_dev_tarn_android_Native_storeInstall(mut env: JNIEnv
     java_string(&mut env, id)
 }
 
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_authStops(mut env: JNIEnv, _: JClass, redirect: JString, url: JString) -> jboolean {
+    let redirect = string(&mut env, &redirect);
+    let url = string(&mut env, &url).and_then(|u| url::Url::parse(&u).ok());
+    redirect.zip(url).is_some_and(|(r, u)| browser_core::tarn_ext::router::auth_stops(&r, &u)).into()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_extensionDownloadUrl(mut env: JNIEnv, _: JClass, url: JString, site: jint) -> jstring {
+    let url = string(&mut env, &url).and_then(|u| policy::extension_download_url(&u, site));
+    java_string(&mut env, url)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_extensionDownloadAllowed(mut env: JNIEnv, _: JClass, url: JString, start: jint, site: jint) -> jboolean {
+    string(&mut env, &url).is_some_and(|u| policy::extension_download_allowed(&u, start, site)).into()
+}
+
 fn java_string(env: &mut JNIEnv, value: Option<String>) -> jstring {
     value.and_then(|v| env.new_string(v).ok()).map_or(std::ptr::null_mut(), |s| s.into_raw())
 }
@@ -267,6 +286,14 @@ pub extern "system" fn Java_dev_tarn_android_Native_maxMenuCommands(_: JNIEnv, _
     jint::try_from(engine::view_policy::MAX_MENU_COMMANDS).unwrap_or(jint::MAX)
 }
 
+/// `tarn_ext::menu_rows` of a tab's `extensionMenu` and a menu's context, both JSON.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_extensionMenu(mut env: JNIEnv, _: JClass, menu: JString, ctx: JString) -> jstring {
+    let menu = string(&mut env, &menu).and_then(|m| serde_json::from_str(&m).ok()).unwrap_or_default();
+    let ctx = string(&mut env, &ctx).and_then(|c| serde_json::from_str(&c).ok()).unwrap_or_default();
+    java_string(&mut env, Some(tarn_ext::menu_rows(&menu, &ctx).to_string()))
+}
+
 /// `browser_core::page_ops::selection_answer` of a page-world answer, which the page may have forged.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_tarn_android_Native_selectionAnswer(mut env: JNIEnv, _: JClass, answer: JString) -> jstring {
@@ -289,6 +316,12 @@ pub extern "system" fn Java_dev_tarn_android_Native_mediaStateScript(mut env: JN
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_tarn_android_Native_keepScript(mut env: JNIEnv, _: JClass) -> jstring {
     java_string(&mut env, Some(engine::page_scripts::PAGE_KEEP.to_owned()))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_liveItemsScript(mut env: JNIEnv, _: JClass, page: JString) -> jstring {
+    let script = string(&mut env, &page).and_then(|p| url::Url::parse(&p).ok()).and_then(|u| engine::page_scripts::live_items_script(&u));
+    java_string(&mut env, script)
 }
 
 #[unsafe(no_mangle)]

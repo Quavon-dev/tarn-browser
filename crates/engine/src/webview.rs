@@ -366,6 +366,35 @@ impl WebView {
         });
     }
 
+    /// Downloads `url` in this view's data store, through its download checks into Downloads, as
+    /// a link the user saved; `started` gets the download's id once it saves, or why it did not.
+    pub fn download(&self, url: &Url, name: Option<&str>, started: impl FnOnce(Result<u64, String>) + 'static) {
+        let site_for = objc2::DefinedClass::ivars(&*self._delegate).site_for.clone();
+        let https_only = site_for(url).level.policy().https_only;
+        let mut url = url.clone();
+        if nav_policy::upgrades_to_https(&url, https_only) {
+            let _ = url.set_scheme("https");
+        }
+        if !crate::tarn_ext::download_hop_allowed(&url, https_only, site_for(&url)) {
+            return started(Err("This address cannot be downloaded.".into()));
+        }
+        let requested = std::cell::RefCell::new(Some(crate::downloads::Requested::new(name, started)));
+        let Some(ns_url) = NSURL::URLWithString(&NSString::from_str(url.as_str())) else { return };
+        let request = NSURLRequest::requestWithURL(&ns_url);
+        let delegate = Weak::from_retained(&self._delegate);
+        let adopt = RcBlock::new(move |download: std::ptr::NonNull<objc2_web_kit::WKDownload>| {
+            // SAFETY: WebKit passes a live download for the duration of the call.
+            let download = unsafe { download.as_ref() };
+            match (delegate.load(), requested.take()) {
+                (Some(delegate), Some(requested)) => delegate.adopt_requested(download, requested, https_only),
+                // SAFETY: cancelling a live download; no completion handler needed.
+                _ => unsafe { download.cancel(None) },
+            }
+        });
+        // SAFETY: main-thread call with a valid request; WebKit copies the block.
+        unsafe { self.view.startDownloadUsingRequest_completionHandler(&request, &adopt) };
+    }
+
     /// Runs `load` once the profile's built-in rule list for this view's level is attached; that
     /// list carries the private-network and HTTPS rules, so if it failed nothing is loaded. It also
     /// waits while the filter lists attach, and then while the profile holds loads for its extensions'
@@ -712,6 +741,13 @@ impl WebView {
     /// pause or seek lends the page one too (`docs/threat-model.md` S23).
     pub fn media_command(&self, command: crate::page_scripts::MediaCommand) {
         self.read_isolated(&crate::page_scripts::media_command_script(command), |_| {});
+    }
+
+    pub fn live_items(&self, origin: &Url, done: impl Fn(String, String) + 'static) {
+        match crate::page_scripts::live_items_script(origin) {
+            Some(script) => self.read_isolated(&crate::page_scripts::with_address(&script), crate::page_scripts::split_address(done)),
+            None => done(String::new(), String::new()),
+        }
     }
 
     /// The text of a JSON document WebKit shows at `origin`, if it is at most `max_bytes` in UTF-8;
@@ -1167,6 +1203,10 @@ impl crate::tarn_ext::ExtensionView for WebView {
         crate::tarn_webkit::set_gate(&self.view, &self._delegate, gate);
     }
 
+    fn set_extension_menu(&self, menu: crate::tarn_ext::ExtensionMenu) {
+        self._delegate.set_extension_menu(menu);
+    }
+
     fn add_extension_scripts(&self, scripts: Rc<crate::tarn_ext::WorldScripts>) {
         crate::tarn_webkit::add_scripts(&self.view, scripts);
     }
@@ -1177,6 +1217,10 @@ impl crate::tarn_ext::ExtensionView for WebView {
 
     fn post_extension_message(&self, world: &crate::tarn_ext::World, frame: Option<crate::tarn_ext::FrameId>, json: &str) {
         crate::tarn_webkit::post(&self.view, world, frame, json);
+    }
+
+    fn run_extension_script(&self, world: &crate::tarn_ext::World, run: &crate::tarn_ext::ScriptRun, request: u64) {
+        crate::tarn_webkit::run(&self.view, world, run, request);
     }
 }
 

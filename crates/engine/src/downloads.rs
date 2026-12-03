@@ -15,6 +15,43 @@ const MAX_NAME_BYTES: usize = 240;
 #[cfg(any(target_os = "macos", windows))]
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
+/// A download the shell started (`WebView::download`): the file name it asked for, and who
+/// learns the download's id once it saves, or why it did not.
+#[cfg(any(target_os = "macos", windows))]
+pub(crate) struct Requested {
+    name: Option<String>,
+    started: Option<Started>,
+}
+
+#[cfg(any(target_os = "macos", windows))]
+type Started = Box<dyn FnOnce(Result<u64, String>)>;
+
+#[cfg(any(target_os = "macos", windows))]
+impl Requested {
+    pub(crate) fn new(name: Option<&str>, started: impl FnOnce(Result<u64, String>) + 'static) -> Self {
+        Requested { name: name.map(str::to_owned), started: Some(Box::new(started)) }
+    }
+
+    pub(crate) fn name(&self) -> Option<&str> {
+        self.name.as_deref()
+    }
+
+    pub(crate) fn saved(mut self, id: u64) {
+        if let Some(started) = self.started.take() {
+            started(Ok(id));
+        }
+    }
+}
+
+#[cfg(any(target_os = "macos", windows))]
+impl Drop for Requested {
+    fn drop(&mut self) {
+        if let Some(started) = self.started.take() {
+            started(Err("The download did not start.".into()));
+        }
+    }
+}
+
 /// A download id unique in the process, so a WebKit and a Chromium download never share one.
 #[cfg(any(target_os = "macos", windows))]
 pub(crate) fn next_id() -> u64 {

@@ -7,6 +7,6 @@ Exec=tarn %U
 Icon=de.quavon.tarn
 Terminal=false
 Categories=Network;WebBrowser;
-MimeType=text/html;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;
+MimeType=text/html;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;application/x-tarnspace;
 StartupNotify=true
 StartupWMClass=de.quavon.tarn

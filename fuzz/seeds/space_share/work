@@ -1,0 +1,26 @@
+{
+  "format": "tarn-space",
+  "version": 1,
+  "id": "0123456789abcdef0123456789abcdef",
+  "name": "Work",
+  "icon": "code",
+  "color": "blue",
+  "items": [
+    {
+      "type": "folder",
+      "name": "Docs",
+      "items": [
+        {
+          "type": "tab",
+          "title": "Docs",
+          "url": "https://docs.example/"
+        }
+      ]
+    },
+    {
+      "type": "tab",
+      "title": "Mail",
+      "url": "https://mail.example/"
+    }
+  ]
+}

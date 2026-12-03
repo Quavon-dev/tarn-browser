@@ -77,6 +77,10 @@ pub(crate) struct Props {
     pub(crate) cert_exceptions: engine::cert::Exceptions,
     /// The commands a selection's edit menu offers after Ask Assistant about Selection; none hides both.
     pub(crate) assistant_menu: Option<Vec<String>>,
+    /// What the tab's extensions add to its long-press and selection menus.
+    pub(crate) extension_menu: browser_core::tarn_ext::router::PageMenu,
+    /// The redirect an extension's sign-in sheet stops at; `None` outside one.
+    pub(crate) auth_redirect: Option<String>,
 }
 
 impl Props {
@@ -107,7 +111,7 @@ pub(crate) struct Built {
 pub struct Inner {
     pub(crate) mtm: MainThreadMarker,
     pub context: ComponentContext,
-    root: Retained<UIView>,
+    pub(crate) root: Retained<UIView>,
     pub(crate) props: RefCell<Props>,
     pub(crate) built: RefCell<Option<Built>>,
     level_dirty: Cell<bool>,
@@ -401,6 +405,9 @@ impl Inner {
             let raw = action.request().URL().and_then(|url| url.absoluteString()).map(|s| s.to_string());
             (main, raw, action.navigationType(), action.shouldPerformDownload())
         };
+        if raw.as_deref().and_then(|s| Url::parse(s).ok()).is_some_and(|url| self.auth_stopped(&url, main)) {
+            return WKNavigationActionPolicy::Cancel;
+        }
         if !main {
             let frame = raw.as_deref().and_then(|s| Url::parse(s).ok());
             let listed = frame.is_some_and(|url| matches!(url.scheme(), "http" | "https") && self.listed(&url, false, false, download));
@@ -473,6 +480,17 @@ impl Inner {
         }
     }
 
+    /// A sign-in sheet cancels every navigation to its extension's redirect host before it is
+    /// requested (`router::auth_stops`), its frames' too; a main-frame one is reported (`authStop`)
+    /// for the core to judge.
+    fn auth_stopped(&self, url: &Url, main: bool) -> bool {
+        let stops = self.props.borrow().auth_redirect.as_deref().is_some_and(|r| browser_core::tarn_ext::router::auth_stops(r, url));
+        if stops && main {
+            self.emit(engine::tarn_ext::AUTH_STOP_EVENT, json!({ "url": url.as_str() }));
+        }
+        stops
+    }
+
     pub fn committed(&self) {
         self.dialogs.set(0);
         if let Some(web) = self.web()
@@ -542,8 +560,12 @@ impl Inner {
         if self.script_command(name, args) || crate::transfers::command(name, args, self.mtm) {
             return;
         }
-        if name == crate::ext_scripts::POST {
-            return self.ext_post(args);
+        match name {
+            crate::ext_scripts::POST => return self.ext_post(args),
+            crate::ext_scripts::RUN => return self.ext_run(args),
+            crate::ext_scripts::COOKIES => return crate::cookies::command(self, args),
+            crate::ext_scripts::DOWNLOAD => return crate::transfers::start(self, args),
+            _ => {}
         }
         if name == "answer" {
             let pending = args.get("id").and_then(Value::as_u64).and_then(|id| self.pending.borrow_mut().remove(&id));
@@ -668,7 +690,7 @@ pub fn settle(pending: Pending, accept: bool, args: &Value) {
     }
 }
 
-struct TarnWebView(Rc<Inner>);
+pub(crate) struct TarnWebView(pub(crate) Rc<Inner>);
 
 impl NativeComponent for TarnWebView {
     fn view(&self) -> &UIView {
@@ -711,6 +733,14 @@ impl NativeComponent for TarnWebView {
                     props.assistant_menu = value.and_then(engine::view_policy::menu_commands);
                     return;
                 }
+                "extensionMenu" => {
+                    props.extension_menu = value.map(browser_core::tarn_ext::router::PageMenu::from_json).unwrap_or_default();
+                    return;
+                }
+                "authRedirect" => {
+                    props.auth_redirect = value.and_then(Value::as_str).map(str::to_owned);
+                    return;
+                }
                 "lists" => props.lists = crate::filter_lists::groups(value),
                 "styles" => props.styles = crate::scripts::host_map(value).into_iter().filter_map(|(h, v)| Some((h, v.as_str()?.to_owned()))).collect(),
                 "themeStyles" => props.theme_styles = value.map(engine::page_scripts::theme_sheets).unwrap_or_default(),
@@ -749,38 +779,41 @@ impl Drop for TarnWebView {
 
 pub fn register(components: &Components) {
     crate::extpage::register(components);
+    components.register("tarn.webview", Rc::new(|context: ComponentContext| -> Box<dyn NativeComponent> { Box::new(TarnWebView(inner(context))) }));
     components.register(
-        "tarn.webview",
-        Rc::new(|context: ComponentContext| -> Box<dyn NativeComponent> {
-            let mtm = MainThreadMarker::new().expect("components are made on the main thread");
-            let inner = Rc::new_cyclic(|weak| Inner {
-                mtm,
-                context,
-                root: crate::page_root::PageRoot::view(mtm, weak.clone()),
-                props: RefCell::new(Props::default()),
-                built: RefCell::new(None),
-                level_dirty: Cell::new(false),
-                safe_browsing_dirty: Cell::new(false),
-                loaded_seq: Cell::new(0),
-                scheduled: Cell::new(false),
-                compiling: Cell::new(false),
-                shell_load: RefCell::new(None),
-                shell_file: Cell::new(false),
-                opened_files: RefCell::default(),
-                opener: RefCell::new(None),
-                shell_history: Cell::new(false),
-                resend_credit: Cell::new(false),
-                find: Rc::default(),
-                popups: RefCell::default(),
-                downloads: RefCell::default(),
-                zoom: Cell::new(1.0),
-                pending: RefCell::new(HashMap::new()),
-                closed: Cell::new(false),
-                dialogs: Cell::new(0),
-            });
-            crate::transfers::register(&inner);
-            crate::tarn_ext::register(&inner);
-            Box::new(TarnWebView(inner))
-        }),
+        "tarn.miniwebview",
+        Rc::new(|context: ComponentContext| -> Box<dyn NativeComponent> { Box::new(crate::mini_window::MiniWebView::new(context)) }),
     );
+}
+
+pub(crate) fn inner(context: ComponentContext) -> Rc<Inner> {
+    let mtm = MainThreadMarker::new().expect("components are made on the main thread");
+    let inner = Rc::new_cyclic(|weak| Inner {
+        mtm,
+        context,
+        root: crate::page_root::PageRoot::view(mtm, weak.clone()),
+        props: RefCell::new(Props::default()),
+        built: RefCell::new(None),
+        level_dirty: Cell::new(false),
+        safe_browsing_dirty: Cell::new(false),
+        loaded_seq: Cell::new(0),
+        scheduled: Cell::new(false),
+        compiling: Cell::new(false),
+        shell_load: RefCell::new(None),
+        shell_file: Cell::new(false),
+        opened_files: RefCell::default(),
+        opener: RefCell::new(None),
+        shell_history: Cell::new(false),
+        resend_credit: Cell::new(false),
+        find: Rc::default(),
+        popups: RefCell::default(),
+        downloads: RefCell::default(),
+        zoom: Cell::new(1.0),
+        pending: RefCell::new(HashMap::new()),
+        closed: Cell::new(false),
+        dialogs: Cell::new(0),
+    });
+    crate::transfers::register(&inner);
+    crate::tarn_ext::register(&inner);
+    inner
 }

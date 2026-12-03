@@ -351,6 +351,23 @@ fn an_extension_opens_tabs_only_in_its_own_profiles_persistent_space() {
 }
 
 #[test]
+fn a_cleared_extension_notification_takes_its_toast_away() {
+    use crate::extensions::Note;
+    let (_dir, mut b) = browser();
+    let profile = b.model.profile().unwrap().1;
+    let note = |id: &str| (profile, "ext".to_owned(), id.to_owned());
+    let (p, install, id) = note("n1");
+    assert!(b.on_extension_note(&Note::Notify { profile: p, install, id, text: "Ext: hi".into() }));
+    assert!(b.toast.is_some());
+    let (p, install, id) = note("n2");
+    assert!(!b.on_extension_note(&Note::Unnotify { profile: p, install, id }), "another notification's id");
+    assert!(b.toast.is_some());
+    let (p, install, id) = note("n1");
+    assert!(b.on_extension_note(&Note::Unnotify { profile: p, install, id }));
+    assert!(b.toast.is_none());
+}
+
+#[test]
 fn an_extension_changes_only_tabs_the_space_shows_for_its_own_profile() {
     let (_dir, mut b) = browser();
     let profile = b.model.profile().unwrap().1;

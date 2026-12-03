@@ -67,7 +67,26 @@ final class Host {
 
     private static final AtomicInteger trim = new AtomicInteger();
 
+    private static final int MAX_LINKS = 16;
+    private static final java.util.ArrayDeque<String> LINKS = new java.util.ArrayDeque<>();
+
     private Host() {}
+
+    /** A web link another app handed Tarn; the shell takes it once it is active ({@code takeLink}). */
+    static synchronized void linkOpened(String url) {
+        if (LINKS.size() == MAX_LINKS) LINKS.removeFirst();
+        LINKS.addLast(url);
+    }
+
+    /** 1 on a tablet, where a link from another app may open in a mini window ({@link MiniActivity}). */
+    static int miniWindows() {
+        return app != null && app.getResources().getConfiguration().smallestScreenWidthDp >= 600 ? 1 : 0;
+    }
+
+    /** Called by the shell on its own thread: the oldest link waiting, or null. */
+    static synchronized String takeLink() {
+        return LINKS.pollFirst();
+    }
 
     /**
      * Records the system's memory pressure for the shell: 1 is a warning, 2 critical. Leaving the
@@ -354,6 +373,34 @@ final class Host {
 
     static void secretDelete(String name) throws GeneralSecurityException {
         Secrets.delete(app, name);
+    }
+
+    static int folderPick() {
+        return Folders.pick();
+    }
+
+    static String folderPicked(int request) {
+        return Folders.picked(request);
+    }
+
+    static void folderRelease(String tree) {
+        Folders.release(tree);
+    }
+
+    static String folderName(String tree) throws IOException {
+        return Folders.name(tree);
+    }
+
+    static String[] folderList(String tree) throws IOException {
+        return Folders.list(tree);
+    }
+
+    static byte[] folderRead(String tree, String name, int max) throws IOException {
+        return Folders.read(tree, name, max);
+    }
+
+    static void folderWrite(String tree, String name, byte[] bytes) throws IOException {
+        Folders.write(tree, name, bytes);
     }
 
     static void onMain(Runnable task) {

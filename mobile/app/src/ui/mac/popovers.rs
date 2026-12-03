@@ -62,6 +62,16 @@ pub(in crate::ui) fn start_pills(ui: Ui) -> impl IntoElement {
                                 ui.show(Screen::SpaceNew);
                             })
                             .into_element(),
+                            menu_item("Share Space…", !private, move || {
+                                open.set(None);
+                                crate::ui::space_share::share(ui, ui.read(|s| s.model.space_ix));
+                            })
+                            .into_element(),
+                            menu_item("Import Space…", !private && ui.read(|s| s.can_add_space()), move || {
+                                open.set(None);
+                                crate::ui::space_share::import(ui);
+                            })
+                            .into_element(),
                         ]
                     } else {
                         let current = ui.read_data(|s| s.default_level());

@@ -142,3 +142,24 @@ path = "fuzz_targets/json_view.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "space_share"
+path = "fuzz_targets/space_share.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "live_folder"
+path = "fuzz_targets/live_folder.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ext_package"
+path = "fuzz_targets/ext_package.rs"
+test = false
+doc = false
+bench = false
