@@ -82,9 +82,15 @@ fn phone_sheets_go_back_to_their_opener_and_show_what_applies() {
     app.wait_for("label:Extensions").unwrap();
     app.press("label:Extensions").unwrap();
     app.wait_for("label:Back to Settings").unwrap();
+    assert!(!app.screen().matches("label:Search settings").unwrap(), "a search result opens its tab");
+    app.wait_for("Extensions & AI").unwrap();
+    app.press("label:Extensions").unwrap();
+    app.wait_for_gone("Extensions & AI", WAIT).unwrap();
+    app.press("label:Back to Settings").unwrap();
+    app.wait_for("Extensions & AI").expect("going back returns to the tab it was opened from");
     app.press("label:Back to Settings").unwrap();
     app.wait_for("label:Search settings").unwrap();
-    assert_eq!(app.screen().input_text("label:Search settings").unwrap(), Some("extensions"), "going back keeps the search");
+    assert_eq!(app.screen().input_text("label:Search settings").unwrap(), Some(""), "the search ends once a result opens");
     done(&mut app, "label:Search settings");
 
     from_menu(&mut app, "Show QR Code");

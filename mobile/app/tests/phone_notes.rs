@@ -27,7 +27,9 @@ fn a_note_is_written_edited_and_deleted_from_phone_settings() {
     });
     app.press("label:Settings").unwrap();
     app.type_text("label:Search settings", "Notes").unwrap();
-    assert!(passes.load(std::sync::atomic::Ordering::Relaxed), "with the keyboard up, a tap on New Note reaches it instead of only closing the keyboard");
+    assert!(passes.load(std::sync::atomic::Ordering::Relaxed), "with the keyboard up, a tap on a result reaches it instead of only closing the keyboard");
+    app.wait_for("label:Notes").unwrap();
+    app.press("label:Notes").unwrap();
     app.wait_for("No notes yet.").unwrap();
     app.press("label:New Note").unwrap();
     app.wait_for("label:Title").expect("New Note opens the editor");

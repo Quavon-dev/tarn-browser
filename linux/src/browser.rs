@@ -738,7 +738,7 @@ impl Browser {
         self.forgotten.push(key);
     }
 
-    /// The current profile's remembered permissions, for Settings › Permissions.
+    /// The current profile's remembered permissions, for Settings › Protection › Sites.
     pub fn permissions(&self) -> Vec<browser_core::permissions::SitePermission> {
         self.profile_of_space().map(|(private, profile)| browser_core::permissions::list(self.core.store(private), profile)).unwrap_or_default()
     }

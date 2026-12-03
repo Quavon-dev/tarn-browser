@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
+use browser_core::settings_layout::Fold;
 
 fn week_chart(card: &Card) -> Div {
     const BARS: f32 = 92.;
@@ -160,77 +161,78 @@ impl SettingsWindow {
                 this.motion.flipped ^= true;
                 cx.notify();
             }));
-        let hero = self.hero(&card, face, target, cx);
-        let mut page = div()
-            .child(hero)
-            .children(self.card_notice.clone().map(|n| note(n).pt_2()))
-            .child(div().pt_5().flex().gap_4().child(week_chart(&card).flex_1()).when(!card.sites.is_empty(), |d| d.child(protected_sites(&card).flex_1())));
-        if s.default_browser == Some(false) {
-            page = page.child(section("Default browser")).child(
-                group().child(
-                    row(true)
-                        .child(text_block("Tarn isn't your default browser", "Links from other apps open in another browser."))
-                        .child(button("make-default", "Make Default", true).on_click(cx.listener(|this, _, _, cx| this.make_default(cx)))),
-                ),
-            );
-        }
-        let levels = self.shield_levels(s, cx);
-        let to_privacy =
-            |id: &'static str, text: &'static str| button(id, text, false).on_click(cx.listener(|this, _, _, cx| this.set_pane(SettingsPane::Privacy, cx)));
-        let overrides = match s.overrides.len() {
-            0 => "None".to_owned(),
-            1 => "1 site".to_owned(),
-            n => format!("{n} sites"),
-        };
-        page = page
-            .child(note({
-                let kept = if s.private { "Counts stay in memory and are gone once the private space closes.".to_owned() } else { format!("Counted on {} only and never sent anywhere.", ui::controls::THIS_DEVICE) };
-                if cfg!(windows) {
-                    format!("{kept} Only what Tarn stops itself counts.")
-                } else {
-                    format!("{kept} Only what Tarn stops itself counts: ad and tracker blocks in WebKit tabs are not counted, because WebKit does not report what its blocking rules stop.")
+        let level = s.profile.as_ref().map(|p| p.shield_level).unwrap_or_default();
+        let name = s.profile.as_ref().map(|p| bounded_title(&p.name)).unwrap_or_default();
+        let picker = segmented().children(ShieldLevel::ALL.into_iter().enumerate().map(|(ix, l)| {
+            let name = name.clone();
+            tab_stop(segment(("shield-level", ix), shield_badge(l), l == level)).on_click(cx.listener(move |this, _, window, cx| {
+                if l != level {
+                    this.set_level(l, &name, window, cx);
                 }
             }))
-            .child(section("Shield level"))
-            .child(levels)
-            .child(note("Applies to this profile. Open pages reload with the new level."))
-            .child(section("Shield"))
-            .child(
-                group()
-                    .child(row(true).child(label("Site overrides")).child(value(overrides)).child(to_privacy("shield-change", "Change…")))
-                    .child(row(false).child(text_block("Filter lists", s.filters.summary()))),
-            );
-        let filter_lists = match (filters::configured(), s.filters.updates) {
-            (false, _) => "Not set up",
-            (true, true) => "GitHub, once a day",
-            (true, false) => "Off",
+        }));
+        let default_browser = s.default_browser.map(|is_default| {
+            let state = if is_default {
+                value("Yes").into_any_element()
+            } else {
+                button("make-default", "Make Default", true).on_click(cx.listener(|this, _, _, cx| this.make_default(cx))).into_any_element()
+            };
+            row(false).child(text_block("Default browser", "Links from other apps open in Tarn.")).child(state)
+        });
+        let side = group().child(wide_row(true, text_block("Shield level", level_description(level)), picker)).children(default_browser);
+        let counted = {
+            let kept = if s.private {
+                "Counts stay in memory and are gone once the private space closes.".to_owned()
+            } else {
+                format!("Counted on {} only and never sent anywhere.", ui::controls::THIS_DEVICE)
+            };
+            if cfg!(windows) {
+                format!("{kept} Only what Tarn stops itself counts.")
+            } else {
+                format!(
+                    "{kept} Only what Tarn stops itself counts: ad and tracker blocks in WebKit tabs are not counted, because WebKit does not report what its blocking rules stop."
+                )
+            }
         };
-        let updates = match (s.updater, s.update_checks) {
-            (false, _) => "Not set up",
-            (true, true) => "GitHub, once a day",
-            (true, false) => "Only when you ask",
-        };
-        page.child(section("Connections Tarn makes"))
-            .child(
-                group()
-                    .child(row(true).child(label("Filter-list updates")).child(value(filter_lists)))
-                    .child(row(false).child(label("Extensions and themes")).child(value(if s.extension_downloads {
-                        "GitHub, when you install"
-                    } else {
-                        "Off"
-                    })))
-                    .child(row(false).child(label("Site icons")).child(value("The site you are on or its CDN")))
-                    .child(row(false).child(label("Update checks")).child(value(updates)))
-                    .child(
-                        row(false)
-                            .child(text_block("Nothing else", "No accounts and no telemetry. The assistant sends only when you ask it to."))
-                            .child(to_privacy("connections-details", "Details…")),
-                    ),
+        let week = (!self.folded(Fold::Week)).then(|| {
+            div()
+                .child(div().pt_3().flex().gap_4().child(week_chart(&card).flex_1()).when(!card.sites.is_empty(), |d| d.child(protected_sites(&card).flex_1())))
+                .child(note(counted))
+                .into_any_element()
+        });
+        let import = browser_core::import::available().then(|| {
+            div().pt_2().child(
+                group().child(
+                    row(true)
+                        .gap_3()
+                        .child(icon(Icon::Download, 16., Theme::muted()))
+                        .child(
+                            text_block(
+                                "Import browser data",
+                                if cfg!(windows) {
+                                    "History and bookmarks from Chrome, Edge, Brave, Arc or Firefox."
+                                } else {
+                                    "Sign-ins, history and bookmarks from Chrome, Edge, Brave, Arc, Dia or Firefox."
+                                },
+                            )
+                            .flex_1(),
+                        )
+                        .child(button("import-browser-data", "Import…", false).on_click(
+                            cx.listener(|this, _, _, cx| this.with_browser(cx, |b, w, cx| b.open_library(crate::library::Page::Import, None, w, cx))),
+                        )),
+                ),
             )
+        });
+        div()
+            .child(self.hero(&card, face, target, side, cx))
+            .children(self.card_notice.clone().map(|n| note(n).pt_2()))
+            .child(section("More"))
+            .child(self.fold(Fold::Week, Icon::Gauge, None, week, cx))
+            .children(import)
             .into_any_element()
     }
 
-    fn hero(&self, card: &Card, face: impl IntoElement, target: Option<(bool, Id)>, cx: &mut Context<Self>) -> Div {
+    fn hero(&self, card: &Card, face: impl IntoElement, target: Option<(bool, Id)>, side: Div, cx: &mut Context<Self>) -> Div {
         let private = target.is_some_and(|(private, _)| private);
         let since = match (card.days, &card.since) {
             (Some(days), Some(since)) => browser_core::shield_card::protected_text(days, since),
@@ -241,11 +243,12 @@ impl SettingsWindow {
         let shared = card.clone();
         let system = cfg!(target_os = "macos");
         let share = if system { "Share Card" } else { "Save as Image" };
-        let action = |id: &'static str, glyph, text: &'static str| tab_stop(icon_text_button(id, glyph, text)).justify_center();
+        let action =
+            |id: &'static str, glyph, text: &'static str| tab_stop(ui::controls::icon_button(id, glyph, true)).tooltip(ui::controls::tooltip(text, None));
         let actions = div()
-            .grid()
-            .grid_cols(2)
-            .gap_2()
+            .flex()
+            .justify_center()
+            .gap_3()
             .child(action("flip-card", Icon::Reload, "Flip").on_click(cx.listener(|this, _, _, cx| {
                 this.motion.flipped ^= true;
                 cx.notify();
@@ -270,7 +273,7 @@ impl SettingsWindow {
             .when(system && !private, |d| {
                 d.child(action("save-card", Icon::FileImage, "Save as Image").on_click(cx.listener(move |this, _, _, cx| this.save_card(saved.clone(), cx))))
             });
-        div().pt_4().flex().flex_wrap().items_start().gap_6().child(face).child(
+        div().pt_5().flex().flex_wrap().items_start().gap_6().child(div().flex().flex_col().gap_3().child(face).child(actions)).child(
             div()
                 .flex_1()
                 .min_w(px(300.))
@@ -282,7 +285,7 @@ impl SettingsWindow {
                         .child(div().text_size(px(TEXT_HEADING)).font_weight(FontWeight::BOLD).one_line(card.name.clone()))
                         .child(value(since).text_size(px(TEXT_SMALL))),
                 )
-                .child(actions),
+                .child(side),
         )
     }
 

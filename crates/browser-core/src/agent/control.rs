@@ -29,7 +29,7 @@ pub struct Page<K> {
 pub struct Ctx<'a, K> {
     /// Settings › AI › Let AI agents control Tarn.
     pub enabled: bool,
-    /// Settings › Privacy › Open localhost links from other apps.
+    /// Settings › Browsing › Links from other apps › Open localhost links from other apps.
     pub localhost: bool,
     pub now: i64,
     pub tabs: &'a [Page<K>],

@@ -130,8 +130,9 @@ pub struct Ui {
     pub popovers: mac::popovers::Anchors,
     pub switcher: Signal<Option<browser_core::switcher::Switcher>>,
     pub chat: tarn_nsh_shared::assistant::Chat,
-    /// The pane the Mac layout's Settings window shows.
+    /// The Settings pane open now; its tab is the one Settings shows.
     pub settings_pane: Signal<tarn_nsh_shared::panes::Pane>,
+    pub settings_folds: Signal<Vec<tarn_nsh_shared::panes::Fold>>,
     pub opener: Signal<Screen>,
     pub settings_query: Signal<String>,
     pub setup: Signal<Option<onboarding::State>>,
@@ -249,8 +250,8 @@ impl Ui {
             self.opener.set(current);
         }
         let in_settings = std::iter::successors(Some(screen), |&s| panels::parent(self, s)).any(|s| s == Screen::Settings);
-        if !in_settings && self.settings_query.with_untracked(|q| !q.is_empty()) {
-            self.settings_query.set(String::new());
+        if !in_settings {
+            panels::leave_settings(self);
         }
         let within = |up: Screen, down: Screen| up == Screen::Tabs && panels::parent(self, down) == Some(Screen::Tabs);
         if !within(current, screen) && !within(screen, current) {
@@ -758,6 +759,7 @@ fn back(ui: Ui) -> bool {
             }
             can
         }
+        Screen::Settings if panels::settings_back(ui) => true,
         screen if ui.mac.get_untracked() && mac::owns(screen) => {
             ui.show(mac::back_from(screen));
             true
@@ -807,6 +809,7 @@ pub fn App() -> impl IntoElement {
         switcher: signal(None),
         chat: tarn_nsh_shared::assistant::Chat::new(),
         settings_pane: signal(tarn_nsh_shared::panes::Pane::Profile),
+        settings_folds: signal(Vec::new()),
         opener: signal(Screen::Browse),
         settings_query: signal(String::new()),
         setup: signal(None),
@@ -814,14 +817,17 @@ pub fn App() -> impl IntoElement {
     };
     let extensions_open = std::cell::Cell::new(false);
     effect(move || {
-        let open = ui.screen.get() == Screen::Extensions;
+        let open = ui.screen.get() == Screen::Extensions
+            || (ui.mac.get()
+                && ui.screen.get() == Screen::Settings
+                && tarn_nsh_shared::panes::visible(ui.settings_pane.get(), tarn_nsh_shared::panes::Pane::Extensions));
         if extensions_open.replace(open) && !open {
             untracked(tarn_nsh_shared::extensions::close_store_sheet);
         }
     });
     let settings_open = std::cell::Cell::new(false);
     effect(move || {
-        let open = ui.screen.get() == Screen::Settings && (!ui.mac.get() || ui.settings_pane.get() == tarn_nsh_shared::panes::Pane::Appearance);
+        let open = ui.screen.get() == Screen::Settings && ui.settings_pane.get() == tarn_nsh_shared::panes::Pane::Appearance;
         if settings_open.replace(open) && !open {
             untracked(tarn_nsh_shared::appearance::close_store_sheet);
         }

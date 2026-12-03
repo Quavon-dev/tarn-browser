@@ -158,7 +158,7 @@ impl CertError {
     /// The text of the confirmation before an exception is kept.
     pub fn confirm_message(&self) -> String {
         format!(
-            "Tarn will trust this certificate for {} in this profile and open the site without asking again. Only do this for a site you control or know, such as a device on your own network. You can remove it in Settings › Permissions.",
+            "Tarn will trust this certificate for {} in this profile and open the site without asking again. Only do this for a site you control or know, such as a device on your own network. You can remove it in Settings › Protection › Sites.",
             self.site()
         )
     }

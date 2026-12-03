@@ -25,21 +25,28 @@ fn the_mac_settings_window_shows_one_pane_at_a_time() {
     app.press("label:Menu").unwrap();
     app.wait_for("label:Settings").unwrap();
     app.press("label:Settings").unwrap();
+    app.press("label:Appearance").unwrap();
     app.wait_for("label:Mac").unwrap();
     app.press("label:Mac").unwrap();
     app.wait_for("label:Close Settings").unwrap();
     app.wait_for("label:Touch").unwrap();
     assert!(!app.screen().shows("Search the text of visited pages"), "only the Appearance pane shows");
+    app.press("label:Window and sidebar").unwrap();
     app.wait_for("label:Compact density: Off").unwrap();
     app.set_viewport(Size::new(Points(400.), Points(800.))).unwrap();
     app.wait_for("label:Match system appearance: Off").unwrap();
     assert_eq!(app.screen().count("label:Compact density: Off"), Ok(0), "the pane narrowed to touch drops the Mac-only switch");
     app.set_viewport(Size::new(Points(1376.), Points(1032.))).unwrap();
 
-    app.press("label:Search").unwrap();
-    app.wait_for("Search the text of visited pages").unwrap();
+    app.press("label:Browsing").unwrap();
+    app.wait_for("label:Shortcuts and page text").unwrap();
     app.wait_for_gone("label:Touch", WAIT).unwrap();
+    assert!(!app.screen().shows("Search the text of visited pages"), "the setting waits in its fold");
+    app.press("label:Shortcuts and page text").unwrap();
+    app.wait_for("Search the text of visited pages").unwrap();
 
+    app.press("label:Advanced").unwrap();
+    app.wait_for("label:Shortcuts").unwrap();
     app.press("label:Shortcuts").unwrap();
     app.wait_for("Open location").unwrap();
     for row in ["Pin or unpin tab", "Toggle sidebar", "Select tab 1–8", "Switch to space 1–9", "Close command bar, popover or Settings"] {
@@ -47,7 +54,7 @@ fn the_mac_settings_window_shows_one_pane_at_a_time() {
     }
     assert!(app.screen().shows("⌘D") || app.screen().shows("Ctrl+D"), "rows show the shared table's keys");
 
-    app.press("label:Protection").unwrap();
+    app.press("label:Personal").unwrap();
     app.wait_for("label:Change Design").unwrap();
     for part in ["label:Flip", "label:Share Card", "parameters removed", "HTTPS upgrades", "local visits blocked"] {
         app.wait_for(part).unwrap();
@@ -76,6 +83,7 @@ fn the_mac_settings_window_shows_one_pane_at_a_time() {
     app.press("label:Strict").unwrap();
     app.wait_until("Strict is the profile's level", WAIT, |s| s.selected("label:Strict").unwrap_or(false)).unwrap();
     app.press("label:Standard").unwrap();
+    app.press("label:Last 7 days").unwrap();
     app.wait_for("Most protected sites").unwrap();
     app.wait_for("Sites show here once Shield has stopped something on them.").unwrap();
     let stats = |s: &nsh_testing::Screen, id: &str| s.layout_nodes().into_iter().find(|n| n.test_id.as_deref() == Some(id) && !n.hidden).map(|n| n.bounds);
@@ -98,24 +106,26 @@ fn the_mac_settings_window_shows_one_pane_at_a_time() {
     .unwrap();
     app.set_viewport(Size::new(Points(1376.), Points(1032.))).unwrap();
 
-    app.press("label:Privacy").unwrap();
+    app.press("label:Protection").unwrap();
     app.wait_for("Clear Browsing Data…").unwrap();
 
-    app.press("label:General").unwrap();
+    app.press("label:Advanced").unwrap();
+    app.wait_for("label:About Tarn").unwrap();
+    app.press("label:About Tarn").unwrap();
     app.wait_for("Open-source licences").unwrap();
     app.press("Open-source licences").unwrap();
     app.wait_for("Open-Source Licences").unwrap();
     assert!(app.screen().matches("label:Close Settings").unwrap(), "licences open inside the Settings window");
     app.back().unwrap();
-    app.wait_for("Sort downloads into folders").unwrap();
+    app.wait_for("Open-source licences").unwrap();
     assert!(app.screen().matches("label:Close Settings").unwrap(), "Back steps from the licences to the pane, not out of Settings");
     app.press("Open-source licences").unwrap();
     app.wait_for("Open-Source Licences").unwrap();
     app.press("label:Back").unwrap();
-    app.wait_for("Sort downloads into folders").unwrap();
+    app.wait_for("Open-source licences").unwrap();
 
-    app.press("label:Extensions").unwrap();
-    app.wait_for_gone("Sort downloads into folders", WAIT).unwrap();
+    app.press("label:Extensions & AI").unwrap();
+    app.wait_for_gone("Open-source licences", WAIT).unwrap();
     assert!(app.screen().matches("label:Close Settings").unwrap(), "Extensions is a pane of the Settings window");
 
     app.press_key("escape").unwrap();
@@ -127,6 +137,10 @@ fn the_mac_settings_window_shows_one_pane_at_a_time() {
     app.press("label:Touch").unwrap();
     app.wait_for("label:Tabs 1").unwrap();
     assert!(!app.screen().matches("label:Close Settings").unwrap(), "Touch goes back to the settings sheet");
+    app.wait_for("label:Back to Settings").unwrap();
+    app.press("label:Back to Settings").unwrap();
     app.wait_until("the touch Profile shows the level's meaning under it", WAIT, motto).unwrap();
+    app.press("label:Browsing").unwrap();
+    app.press("label:Shortcuts and page text").unwrap();
     app.wait_for("Search the text of visited pages").unwrap();
 }

@@ -20,16 +20,20 @@ fn a_tablet_switches_to_the_mac_layout_and_back() {
     app.press("label:Menu").unwrap();
     app.wait_for("label:Settings").unwrap();
     app.press("label:Settings").unwrap();
-    app.wait_for("Search the text of visited pages").unwrap();
+    app.wait_for("label:Appearance").unwrap();
+    app.scroll("label:Appearance", Points(800.)).unwrap();
+    app.press("label:Appearance").unwrap();
+    app.wait_for("label:Match system appearance: Off").unwrap();
     assert!(!app.screen().matches("label:Mac").unwrap(), "a phone offers no layout choice");
     app.press("Done").unwrap();
-    app.wait_for_gone("Search the text of visited pages", WAIT).unwrap();
+    app.wait_for_gone("label:Match system appearance: Off", WAIT).unwrap();
 
     app.set_viewport(Size::new(Points(1032.), Points(1376.))).unwrap();
     app.wait_for("label:Menu").unwrap();
     app.press("label:Menu").unwrap();
     app.wait_for("label:Settings").unwrap();
     app.press("label:Settings").unwrap();
+    app.press("label:Appearance").unwrap();
     app.wait_for("label:Mac").unwrap();
     app.press("label:Mac").unwrap();
     app.wait_for("label:Close Settings").unwrap();
@@ -60,12 +64,14 @@ fn a_tablet_switches_to_the_mac_layout_and_back() {
     app.wait_for("label:Tabs 1").unwrap();
     assert_eq!(density(), Density::Touch);
     assert!(!app.screen().matches("label:Close Settings").unwrap());
+    app.wait_for("label:Mac").unwrap();
     app.press("Done").unwrap();
-    app.wait_for_gone("Search the text of visited pages", WAIT).unwrap();
+    app.wait_for_gone("label:Mac", WAIT).unwrap();
 
     app.press("label:Menu").unwrap();
     app.wait_for("label:Settings").unwrap();
     app.press("label:Settings").unwrap();
+    app.press("label:Appearance").unwrap();
     app.wait_for("label:Mac").unwrap();
     app.press("label:Mac").unwrap();
     app.wait_for("label:Close Settings").unwrap();

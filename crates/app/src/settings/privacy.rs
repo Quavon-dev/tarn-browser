@@ -2,19 +2,24 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
+use browser_core::settings_layout::Fold;
 use ui::controls::{empty_state, row_action};
-use ui::motion::hover_fill;
 
 impl SettingsWindow {
-    pub(super) fn permissions(&self, s: Snapshot, cx: &mut Context<Self>) -> AnyElement {
-        let body = if s.permissions.is_empty() {
+    fn site_answers(
+        &self,
+        permissions: Vec<browser_core::permissions::SitePermission>,
+        cert_exceptions: Vec<(String, u16, String)>,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let body = if permissions.is_empty() {
             empty_state(
                 Icon::Camera,
                 "No site has asked yet. When a site asks for the camera, microphone, location or pop-ups and you choose Remember, the answer shows here.",
             )
         } else {
             let mut list = group();
-            for (ix, p) in s.permissions.into_iter().enumerate() {
+            for (ix, p) in permissions.into_iter().enumerate() {
                 let set = |allow: Option<bool>, origin: String, kind: String| {
                     cx.listener(move |this: &mut Self, _, _, cx| {
                         let (origin, kind) = (origin.clone(), kind.clone());
@@ -34,8 +39,8 @@ impl SettingsWindow {
             }
             list
         };
-        let certificates = (!s.cert_exceptions.is_empty()).then(|| {
-            s.cert_exceptions.into_iter().enumerate().fold(group(), |list, (ix, (host, port, fingerprint))| {
+        let certificates = (!cert_exceptions.is_empty()).then(|| {
+            cert_exceptions.into_iter().enumerate().fold(group(), |list, (ix, (host, port, fingerprint))| {
                 let site = if port == 443 { host.clone() } else { format!("{host}:{port}") };
                 let short = format!("SHA-256 {}…", fingerprint.get(..16).unwrap_or(&fingerprint).to_ascii_uppercase());
                 list.child(row(ix == 0).child(text_block(bounded_title(&site), short)).child(row_action(("forget-cert", ix), Icon::Trash, "Remove").on_click(
@@ -51,7 +56,7 @@ impl SettingsWindow {
             })
         });
         div()
-            .child(section("Sites"))
+            .child(section("Camera, microphone, location and pop-ups"))
             .child(body)
             .child(note("This profile's answers to sites. A site you forget asks again next time; Lockdown sites never ask."))
             .when_some(certificates, |d, list| {
@@ -59,33 +64,13 @@ impl SettingsWindow {
                     "Certificates you trusted on a certificate error page. These sites show as not secure; one you remove shows the error page again.",
                 ))
             })
-            .into_any_element()
-    }
-
-    pub(super) fn shield_levels(&self, s: &Snapshot, cx: &mut Context<Self>) -> Div {
-        let level = s.profile.as_ref().map(|p| p.shield_level).unwrap_or_default();
-        let name = s.profile.as_ref().map(|p| bounded_title(&p.name)).unwrap_or_default();
-        ShieldLevel::ALL.into_iter().enumerate().fold(group(), |levels, (ix, l)| {
-            let name = name.clone();
-            levels.child(
-                tab_stop(row(ix == 0).id(l.as_str()))
-                    .cursor_pointer()
-                    .relative()
-                    .child(hover_fill(0.))
-                    .child(radio(l == level))
-                    .child(text_block(shield_badge(l), level_description(l)))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        if l != level {
-                            this.set_level(l, &name, window, cx);
-                        }
-                    })),
-            )
-        })
     }
 
     pub(super) fn privacy(&self, s: Snapshot, cx: &mut Context<Self>) -> AnyElement {
         let target = s.profile.as_ref().map(|p| (s.private, p.id));
         let profile_name = s.profile.as_ref().map(|p| bounded_title(&p.name)).unwrap_or_default();
+        let site_count = s.overrides.len() + s.zooms.len() + s.muted.len() + s.zapped.len() + s.paused.len() + s.permissions.len() + s.cert_exceptions.len();
+        let answers = (!self.folded(Fold::Sites)).then(|| self.site_answers(s.permissions, s.cert_exceptions, cx));
 
         let sites = if s.overrides.is_empty() {
             empty_state(Icon::Shield, "No site overrides. Use the Shield button in the address bar to set one for a site.")
@@ -342,32 +327,73 @@ impl SettingsWindow {
         let shield_sites = browser_core::onboarding::privacy::choice(browser_core::prefs::SHIELD_SITES)
             .map(|c| group().child(self.pref_row(true, Pref::ShieldSites, c.name, c.note, on(Pref::ShieldSites), cx)));
 
+        let lists = [Pref::BlockAds, Pref::BlockTrackers, Pref::BlockAnnoyances, Pref::YouTubeAds, Pref::BlockPopups, Pref::BlockMalware, Pref::BlockAdult];
+        let lists_on = lists.iter().filter(|p| on(**p)).count();
+        let sites_summary = browser_core::settings_layout::sites_summary(site_count);
         div()
-            .child(section("Blocking"))
-            .child(blocking)
-            .child(note("Applies to every profile. Malware, phishing and adult lists stop whole sites with a warning page; ad, tracker and cookie-banner lists act inside pages."))
-            .when_some(shield_sites, |d, list| d.child(section("Shield card")).child(list))
-            .child(section("Sites without ad, tracker and cookie-banner blocking"))
-            .child(paused)
-            .child(section(if cfg!(windows) { "Links from other apps" } else { "Sign-in and links" }))
-            .child(
-                group()
-                    .when(!cfg!(windows), |g| {
-                        g.child(self.pref_row(true, Pref::Passkeys, "Passkeys and security keys", browser_core::settings::PASSKEYS_NOTE, on(Pref::Passkeys), cx))
-                    })
-                    .child(self.pref_row(cfg!(windows), Pref::LocalhostFromApps, "Open localhost links from other apps", (format!("A link to {} opens like a typed address and may lead elsewhere on your network. Off: Tarn refuses it.", ui::controls::THIS_DEVICE), format!("{} Applies to every profile.", browser_core::settings::LOCALHOST_MORE)), on(Pref::LocalhostFromApps), cx)),
-            )
-            .child(section("Site overrides"))
-            .child(sites)
-            .child(heading("Site zoom levels", div().children(reset_zooms)))
-            .child(zooms)
-            .child(section("Muted sites"))
-            .child(muted)
-            .child(section("Hidden elements"))
-            .child(zapped)
-            .child(section("Connections Tarn makes"))
-            .child(connections)
-            .child(note("Pages you open connect wherever they link to; this list covers Tarn itself. GitHub sees your IP address when Tarn checks for filter lists; turning updates off keeps the installed lists."))
+            .child(section("Protection"))
+            .child(self.fold(
+                Fold::Blocking,
+                Icon::ShieldCheck,
+                Some(browser_core::settings_layout::blocking_summary(lists_on, lists.len())),
+                (!self.folded(Fold::Blocking)).then(|| {
+                    div()
+                        .pt_2()
+                        .child(blocking)
+                        .child(note("Applies to every profile. Malware, phishing and adult lists stop whole sites with a warning page; ad, tracker and cookie-banner lists act inside pages."))
+                        .when_some(shield_sites, |d, list| d.child(section("Shield card")).child(list))
+                        .into_any_element()
+                }),
+                cx,
+            ))
+            .child(self.fold(
+                Fold::Sites,
+                Icon::Globe,
+                Some(sites_summary),
+                (!self.folded(Fold::Sites)).then(|| {
+                    div()
+                        .child(section("Shield overrides"))
+                        .child(sites)
+                        .child(section("Without ad, tracker and cookie-banner blocking"))
+                        .child(paused)
+                        .child(heading("Zoom levels", div().children(reset_zooms)))
+                        .child(zooms)
+                        .child(section("Muted"))
+                        .child(muted)
+                        .child(section("Hidden elements"))
+                        .child(zapped)
+                        .children(answers)
+                        .into_any_element()
+                }),
+                cx,
+            ))
+            .when(!cfg!(windows), |d| {
+                d.child(self.fold(
+                    Fold::Passkeys,
+                    Icon::KeyRound,
+                    None,
+                    (!self.folded(Fold::Passkeys)).then(|| {
+                        group()
+                            .mt_2()
+                            .child(self.pref_row(true, Pref::Passkeys, "Passkeys and security keys", browser_core::settings::PASSKEYS_NOTE, on(Pref::Passkeys), cx))
+                            .into_any_element()
+                    }),
+                    cx,
+                ))
+            })
+            .child(self.fold(
+                Fold::Connections,
+                Icon::Link,
+                None,
+                (!self.folded(Fold::Connections)).then(|| {
+                    div()
+                        .pt_2()
+                        .child(connections)
+                        .child(note("Pages you open connect wherever they link to; this list covers Tarn itself. GitHub sees your IP address when Tarn checks for filter lists; turning updates off keeps the installed lists."))
+                        .into_any_element()
+                }),
+                cx,
+            ))
             .child(section("Your data"))
             .child(data)
             .child(note(s.notice.clone().unwrap_or_else(|| {

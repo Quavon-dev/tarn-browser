@@ -94,7 +94,7 @@ pub fn sites_empty(store: &store::Store) -> &'static str {
     if crate::prefs::SHIELD_SITES.on(store) {
         "Sites show here once Shield has stopped something on them."
     } else {
-        "Remember which sites Shield protected is off in Settings › Privacy."
+        "Remember which sites Shield protected is off in Settings › Protection › Blocking."
     }
 }
 

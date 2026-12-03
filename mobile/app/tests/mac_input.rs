@@ -31,6 +31,7 @@ fn the_mac_layout_answers_the_macos_keys() {
     app.press("label:Menu").unwrap();
     app.wait_for("label:Settings").unwrap();
     app.press("label:Settings").unwrap();
+    app.press("label:Appearance").unwrap();
     app.wait_for("label:Mac").unwrap();
     app.press("label:Mac").unwrap();
     app.wait_for("label:Close Settings").unwrap();

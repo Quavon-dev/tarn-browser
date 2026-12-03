@@ -54,7 +54,7 @@ Reference: none yet; the top-frame `run_extension_script` (`docs/shared-core.md`
 
 What it does: a single link from another app opens in a small floating window with the page, its
 site and title; Open in Tarn moves it with its history into a tab of the space it would open in,
-and close dismisses it. Settings › General › Open links from other apps in: Mini Window (default) or
+and close dismisses it. Settings › Browsing › Links from other apps › Open links from other apps in: Mini Window (default) or
 New Tab.
 Shared API: `browser_core::prefs::{MINI_WINDOW, MINI_WINDOW_CHOICES}`,
 `browser_core::incoming::in_mini_window`, `browser_core::palette::Command::OpenInTarn` with
@@ -78,7 +78,7 @@ Reference: `crates/app/src/link_peek.rs` (`open_mini_window`, `link_peek_to_tab`
 ### Warning page, Visit Anyway and the adult and pop-up switches for listed sites (2026-12-01)
 
 What it does: a site on the malware or adult list gets a full warning page in place of the tab's
-page (malware with Visit Anyway, remembered until quit), and Settings › Privacy switches adult
+page (malware with Visit Anyway, remembered until quit), and Settings › Protection switches adult
 content and pop-up sites on and off. iOS and Android stop such loads now with a notice and use the
 default categories (malware and pop-ups on, adult off).
 Shared API: `browser_core::site::{warning_heading, warning_reason, warning_source, SET_SWITCHES,
@@ -564,7 +564,7 @@ Reference: `crates/app/src/browser/views.rs` (`notify_download`), `crates/app/sr
 
 ### Passkeys and security keys switch (2026-11-20)
 
-What it does: Settings › Privacy › Passkeys and security keys (on by default) turns WebAuthn sign-in
+What it does: Settings › Protection › Passkeys and security keys (on by default) turns WebAuthn sign-in
 on or off for pages; off, `PublicKeyCredential` is gone from pages once they reload.
 Shared API: `browser_core::settings::{PASSKEYS, PASSKEYS_NOTE, passkeys}`; `engine::WebView::set_passkeys`.
 Reference: `crates/app/src/browser/context.rs` (`view_prefs`), `crates/app/src/settings/privacy.rs` (Sign-in and links),
@@ -641,7 +641,7 @@ macOS reference: `crates/app/src/library.rs` (`Page::Bookmarks`), `crates/app/sr
 ### Tab actions and Mute Site (2026-11-17)
 
 What it does: Mute Site (saved per profile, a Lockdown mute lasts while the tab stays on the host;
-a mark on the tab and a Muted sites list in Settings › Privacy), Rename Tab and Reset Title,
+a mark on the tab and a Muted sites list in Settings › Protection), Rename Tab and Reset Title,
 Return to Pinned URL and Set Pinned URL to Current Page, Duplicate Tab, Close All, Other and Below,
 Sleep Tab, Other and All Inactive Tabs, reopening a chosen recently closed tab, Delete Folder,
 the sidebar menu, and closing a pinned tab unloads it.
@@ -747,7 +747,7 @@ macOS reference: `crates/app/src/sidebar.rs` (`tiles`), `crates/app/src/browser/
 ### YouTube ad script and Netflix visibility script (2026-11-15)
 
 What it does: on YouTube the ad placements are stripped from the page's own data before the
-player reads them (Settings › Privacy, block YouTube ads); on Netflix the page always reports
+player reads them (Settings › Protection, block YouTube ads); on Netflix the page always reports
 itself visible, so playback does not pause when the window loses focus.
 Shared API: `browser_core` `youtube_script` (the script the app builds), `engine::page_scripts::ALWAYS_VISIBLE`;
 both run at document start in the page world, the YouTube one only where blocking is not paused

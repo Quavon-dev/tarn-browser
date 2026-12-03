@@ -53,7 +53,7 @@ struct Agent {
     listening: Option<engine::agent_socket::Server>,
     ticking: bool,
     enabled: bool,
-    /// Settings › Privacy › Open localhost links from other apps, read again for each tool call.
+    /// Settings › Browsing › Links from other apps › Open localhost links from other apps, read again for each tool call.
     localhost: bool,
     ctl: Controller<TabKey, Reply>,
     window: Option<Ui>,
@@ -433,8 +433,7 @@ pub(super) fn settings(ui: Ui) -> View {
         act(ui, |b| b.set_pref(SWITCH, on));
         set_enabled(on);
     };
-    let mut out =
-        view().child(section_with("Agent control", "")).child(group().child(described(switch(on, "Let AI agents control Tarn", toggle), agent::DETAIL)));
+    let mut out = view().pt_2().child(group().child(described(switch(on, "Let AI agents control Tarn", toggle), agent::DETAIL)));
     if on {
         out = out.child(note(setup()));
         let entries = with(|a| a.ctl.log());

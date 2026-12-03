@@ -135,7 +135,7 @@ grants `RESOURCE_PROTECTED_MEDIA_ID`, which may give the site an identifier for 
 `TarnWebView` turns that request into a `protected media` prompt; the shell declines it without asking in
 the private space, a burner tab and at Lockdown (`browser_core::prompts::Prompt::refused`), and otherwise
 asks per site and remembers the answer like any other permission, listed with Allow, Ask and Deny under
-the site sheet's Permissions and in Settings › Permissions. Before its first licence for a site,
+the site sheet's Permissions and in Settings › Protection › Sites. Before its first licence for a site,
 Widevine may provision the device with Google's provisioning service; the WebView does that, not the
 shell (when, and whether only after the user allowed the site, is not checked on a device). WKWebView on iOS asks nothing: FairPlay comes with WebKit, as in Safari,
 including in the private space. Not checked: EME in the iOS app (simulator or device), and whether a
@@ -561,7 +561,7 @@ same buttons sit in the top bar; Share sits at the right end of the address caps
 search engine, filter-list switches, clear data), history, downloads, spaces and profiles, private space, reopen
 closed tab, find bar and zoom. Share copies the link (NSH has no share sheet). Filter lists: the switches are
 stored with the desktop keys, and while updates are on and the app is active the shell checks once a day for
-a newer signed bundle, which it downloads, verifies and installs as the desktop clients do (`ui/filters.rs`, Settings › Privacy › Filter-list updates). Tests: `cargo test` in `mobile/` runs 14 shell tests on in-memory website data
+a newer signed bundle, which it downloads, verifies and installs as the desktop clients do (`ui/filters.rs`, Settings › Protection › Filter-list updates). Tests: `cargo test` in `mobile/` runs 14 shell tests on in-memory website data
 (`data::Memory`) and one headless NSH UI test (`tests/ui.rs`).
 
 **macOS features on mobile:** the shell (`app/src/features.rs`,

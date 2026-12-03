@@ -41,9 +41,11 @@ fn the_mac_sidebar_has_tidy_cards_and_a_footer_with_the_space_and_profile_menus(
     app.press("label:Menu").unwrap();
     app.wait_for("label:Settings").unwrap();
     app.press("label:Settings").unwrap();
+    app.press("label:Appearance").unwrap();
     app.wait_for("label:Mac").unwrap();
     app.press("label:Mac").unwrap();
     app.wait_for("label:Close Settings").unwrap();
+    app.press("label:Window and sidebar").unwrap();
     for option in ["Pinned sites", "Groups and folders", "label:Chats: On", "label:Mark changed tabs: On", "label:Dim sleeping tabs: Off"] {
         app.wait_for(option).unwrap();
     }

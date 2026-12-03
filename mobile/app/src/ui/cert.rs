@@ -196,7 +196,7 @@ pub fn trusted(ui: Ui) -> impl IntoElement {
     })
 }
 
-/// Settings › Permissions: every certificate the profile trusts, each with Remove.
+/// Settings › Protection › Sites: every certificate the profile trusts, each with Remove.
 pub fn settings(ui: Ui) -> impl IntoElement {
     dynamic(move || {
         let list = ui.read_data(|s| s.cert_exceptions());

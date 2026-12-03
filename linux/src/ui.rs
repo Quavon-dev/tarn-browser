@@ -213,10 +213,10 @@ pub struct Ui {
     toast_hovered: Signal<bool>,
     reloaded: Signal<u64>,
     settings_pane: Signal<tarn_nsh_shared::panes::Pane>,
+    settings_folds: Signal<Vec<tarn_nsh_shared::panes::Fold>>,
     ext_popup: Signal<Option<(store::Id, String, u64, engine::tarn_ext::PageKind)>>,
     /// The extension side panel docked beside the sidebar: profile, install and page.
     ext_side: Signal<Option<(store::Id, String, u64)>>,
-    ext_pane: Signal<bool>,
     remember: Signal<bool>,
     /// The suggestion row the arrow keys chose; 0 is what was typed.
     picked: Signal<usize>,
@@ -3040,7 +3040,6 @@ fn apply_color_scheme(ui: Ui, light: bool) {
 
 fn open_settings(ui: Ui, pane: tarn_nsh_shared::panes::Pane) {
     ui.settings_pane.set(pane);
-    ui.ext_pane.set(false);
     if ui.panel.get_untracked() == Panel::Settings {
         act(ui, |_| {});
     } else {
@@ -3274,9 +3273,9 @@ fn ui_for(window: u64, mut browser: Browser) -> Ui {
         toast_hovered: signal(false),
         reloaded: signal(0),
         settings_pane: signal(tarn_nsh_shared::panes::Pane::Profile),
+        settings_folds: signal(Vec::new()),
         ext_popup: signal(None),
         ext_side: signal(None),
-        ext_pane: signal(false),
         remember: signal(false),
         picked: signal(0),
         history: signal(Default::default()),
@@ -3325,14 +3324,14 @@ fn ui_for(window: u64, mut browser: Browser) -> Ui {
     });
     let extensions_open = std::cell::Cell::new(false);
     effect(move || {
-        let open = ui.panel.get() == Panel::Settings && ui.ext_pane.get();
+        let open = ui.panel.get() == Panel::Settings && tarn_nsh_shared::panes::visible(ui.settings_pane.get(), tarn_nsh_shared::panes::Pane::Extensions);
         if extensions_open.replace(open) && !open {
             untracked(tarn_nsh_shared::extensions::close_store_sheet);
         }
     });
     let appearance_open = std::cell::Cell::new(false);
     effect(move || {
-        let open = ui.panel.get() == Panel::Settings && !ui.ext_pane.get() && ui.settings_pane.get() == tarn_nsh_shared::panes::Pane::Appearance;
+        let open = ui.panel.get() == Panel::Settings && ui.settings_pane.get() == tarn_nsh_shared::panes::Pane::Appearance;
         if appearance_open.replace(open) && !open {
             untracked(tarn_nsh_shared::appearance::close_store_sheet);
         }

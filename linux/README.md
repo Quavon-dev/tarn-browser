@@ -54,7 +54,7 @@ Same store schema and setting keys as macOS (`block_annoyances`, `history_text`,
 `keymap.tarn::<Action>`):
 - tabs: Mute Site (`muted` prop, WebKitGTK `is-muted`; saved per profile, a Lockdown mute lasts
   while the tab stays on the host; a speaker mark on the tab row, the site panel's switch and the
-  Muted sites list in Settings › Privacy), Rename Tab and Reset Title, Return to Pinned URL and Set
+  Muted sites list in Settings › Protection), Rename Tab and Reset Title, Return to Pinned URL and Set
   Pinned URL to Current Page, Duplicate Tab, Close All Tabs (`Ctrl+Shift+K`), Close Other Tabs and
   Close Tabs Below, Sleep Tab, Sleep Other Tabs and Sleep All Inactive Tabs (Memory panel), closing
   a pinned tab unloads it (Unload Tab), reopening a chosen tab from Recently Closed in the History
@@ -125,11 +125,11 @@ Same store schema and setting keys as macOS (`block_annoyances`, `history_text`,
   with, and those of a later launch once the window is open (`docs/nsh-plan.md` has the gap), which NSH's single instance hands the running Tarn over D-Bus
   (GApplication `command-line`; not while `TARN_DATA_DIR` is set, so a throwaway profile never
   hands its links to the running Tarn), open as new tabs in the focused window that shows no burner tab,
-  or a single one in a mini window while Settings › General › Open links from other apps in says Mini
+  or a single one in a mini window while Settings › Browsing › Links from other apps › Open links from other apps in says Mini
   Window (the default): Ctrl+O or Open in Tarn loads it in a tab of the space it would open in, Esc or
   Ctrl+W closes it;
   only what `nav_policy` allows from another app, at most 10 in 10 s, each loaded as a page's link
-  (S10) unless it is a loopback link and Settings › Privacy › Open localhost links from other apps
+  (S10) unless it is a loopback link and Settings › Browsing › Links from other apps › Open localhost links from other apps
   is on (the default). A desktop launch cannot be told from a terminal one, so every argument counts
   as another app's link;
 - address field: open tabs as "Switch to Tab" rows under a Tabs header (also tabs of the profile's

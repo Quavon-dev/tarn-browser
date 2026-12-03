@@ -557,7 +557,7 @@ user's own Anthropic API key; it is not needed to review the app.
 4. External services: the websites the user opens (site icons come from those sites too); the
 fraudulent-website check WebKit performs through Apple, which relays Google Safe Browsing and
 sees only shortened hashes of addresses; GitHub (Releases of github.com/Quavon-dev/tarn-browser)
-once a day for the signed filter lists while Settings › Privacy › Download filter-list updates is
+once a day for the signed filter lists while Settings › Protection › Download filter-list updates is
 on (the default), and GitHub (that repository or one the user names) when the user installs, or
 checks for updates of, a theme or extension; Anthropic only if the user enables the AI assistant with their own key. There are
 no data providers, authentication services, payment processors or analytics.

@@ -913,16 +913,46 @@ fn share_card(ui: Ui, card: &Card, dark: bool) {
     });
 }
 
+fn read_card(ui: Ui) -> Option<(Card, bool)> {
+    ui.read(|s| {
+        let (private, id) = s.model.profile()?;
+        let store = s.core.store(private);
+        let name = if private { "Private".to_owned() } else { engine::view_policy::title(&store.profile(id).ok()?.name) };
+        browser_core::shield_card::read(store, id, private, name, browser_core::now()).map(|c| (c, private))
+    })
+}
+
+pub fn shield_week(ui: Ui) -> impl IntoElement {
+    let card = computed(move || read_card(ui));
+    themed(move || {
+        dynamic(move || {
+            let (card, private) = card.get()?;
+            let kept = if private {
+                "Counts stay in memory and are gone once the private space closes."
+            } else {
+                "Counted on this device only and never sent anywhere."
+            };
+            let stats = if ui.mac.get() {
+                view()
+                    .flex_row()
+                    .flex_wrap()
+                    .gap_3()
+                    .child(last_week(&card).flex_1().min_w(px(STATS_WIDTH)).test_id("profile-week"))
+                    .child(top_sites(ui, &card).flex_1().min_w(px(STATS_WIDTH)).test_id("profile-sites"))
+            } else {
+                view()
+                    .gap_3()
+                    .child(last_week(&card))
+                    .children((!card.sites.is_empty() || !ui.read_data(|s| browser_core::prefs::SHIELD_SITES.on(&s.core.disk))).then(|| top_sites(ui, &card)))
+            };
+            Some(view().gap_3().child(stats).child((!ui.mac.get()).then(|| caption(kept).number_of_lines(0))).into_element())
+        })
+    })
+}
+
 pub fn shield_card(ui: Ui) -> impl IntoElement {
     let flipped = signal(false);
-    let card = computed(move || {
-        ui.read(|s| {
-            let (private, id) = s.model.profile()?;
-            let store = s.core.store(private);
-            let name = if private { "Private".to_owned() } else { engine::view_policy::title(&store.profile(id).ok()?.name) };
-            browser_core::shield_card::read(store, id, private, name, browser_core::now()).map(|c| (c, private))
-        })
-    });
+    let card = computed(move || read_card(ui));
     // The face fades in when it shows and when it turns, not when its counts or the room change.
     let shown_side = stored(None::<bool>);
     themed(move || {
@@ -940,11 +970,6 @@ pub fn shield_card(ui: Ui) -> impl IntoElement {
                 format!("Shield card, stamps side: {}. Tap to turn.", card.stamps.join(", "))
             } else {
                 format!("Shield card of {}: {counts}. Tap to turn.", card.name)
-            };
-            let kept = if private {
-                "Counts stay in memory and are gone once the private space closes."
-            } else {
-                "Counted on this device only and never sent anywhere."
             };
             let flip = move || flipped.update(|b| *b = !*b);
             let shared = card.clone();
@@ -1001,25 +1026,7 @@ pub fn shield_card(ui: Ui) -> impl IntoElement {
             } else {
                 view().gap_3().child(view().items_center().child(face)).child(column)
             };
-            Some(
-                view()
-                    .gap_3()
-                    .child(hero.test_id("profile-hero"))
-                    .child((!ui.mac.get()).then(|| caption(kept).number_of_lines(0)))
-                    .child(if ui.mac.get() {
-                        view()
-                            .flex_row()
-                            .flex_wrap()
-                            .gap_3()
-                            .child(last_week(&card).flex_1().min_w(px(STATS_WIDTH)).test_id("profile-week"))
-                            .child(top_sites(ui, &card).flex_1().min_w(px(STATS_WIDTH)).test_id("profile-sites"))
-                    } else {
-                        view().gap_3().child(last_week(&card)).children(
-                            (!card.sites.is_empty() || !ui.read_data(|s| browser_core::prefs::SHIELD_SITES.on(&s.core.disk))).then(|| top_sites(ui, &card)),
-                        )
-                    })
-                    .into_element(),
-            )
+            Some(hero.test_id("profile-hero").into_element())
         })
     })
 }
