@@ -12,6 +12,7 @@ sh /work/linux/packaging/rustup.sh
 export PATH="$HOME/.cargo/bin:$PATH"
 cd /work/linux
 cargo build --release --locked
+cargo build --release --locked --manifest-path ../crates/cli-bridge/Cargo.toml --target-dir "${CARGO_TARGET_DIR:-target}"
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 arch=$(dpkg --print-architecture)
 root=$(mktemp -d)/tarn

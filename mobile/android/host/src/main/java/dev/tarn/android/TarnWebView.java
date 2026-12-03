@@ -13,6 +13,7 @@ import android.os.Message;
 import android.os.SystemClock;
 import android.view.ContextMenu;
 import android.view.ContextThemeWrapper;
+import android.view.MenuItem;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -63,6 +64,7 @@ import java.util.function.Consumer;
 
 import org.json.JSONArray;
 import org.json.JSONException;
+import org.json.JSONObject;
 import org.json.JSONTokener;
 
 final class TarnWebView implements NshComponent {
@@ -123,6 +125,8 @@ final class TarnWebView implements NshComponent {
     private boolean dark;
     private boolean splitLinks;
     private List<String> assistantMenu;
+    /** What the tab's extensions add to its menus (`PageMenu` JSON), read through `Native.extensionMenu`. */
+    private String extensionMenu = "null";
     private boolean builtDark;
     private String appliedContent;
     private final List<ScriptHandler> contentScripts = new ArrayList<>();
@@ -133,6 +137,8 @@ final class TarnWebView implements NshComponent {
     private Extensions extensions;
     private volatile String ruleStore;
     private volatile String certExceptions = "[]";
+    /** The redirect an extension's sign-in sheet stops at; null outside one. */
+    private volatile String authRedirect;
     // WebView remembers a proceeded certificate per profile; it forgets on the first apply and
     // whenever the exceptions or the levels change, so a removed exception or Lockdown asks again.
     private boolean sslStale = true;
@@ -145,6 +151,7 @@ final class TarnWebView implements NshComponent {
     private volatile boolean shellNavigation;
     private volatile boolean shellLoaded;
     private volatile boolean pendingStarted;
+    private boolean documentStarted;
     private volatile boolean javaScriptOn;
     private boolean skipCache;
 
@@ -187,8 +194,16 @@ final class TarnWebView implements NshComponent {
                 splitLinks = Boolean.TRUE.equals(value);
                 return;
             }
+            case "authRedirect" -> {
+                authRedirect = value instanceof String s ? s : null;
+                return;
+            }
             case "assistantMenu" -> {
                 assistantMenu = parseCommands(value);
+                return;
+            }
+            case "extensionMenu" -> {
+                extensionMenu = value instanceof Map<?, ?> map ? new JSONObject(map).toString() : "null";
                 return;
             }
             case "certExceptions" -> {
@@ -226,6 +241,14 @@ final class TarnWebView implements NshComponent {
             if (extensions != null) {
                 extensions.post(Prompts.text(map, "world"), map.get("frame") instanceof Number n ? n.longValue() : null, Prompts.text(map, "json"));
             }
+            return;
+        }
+        if ("extensionRun".equals(name)) {
+            runExtension(map);
+            return;
+        }
+        if ("extensionDownload".equals(name)) {
+            extensionDownload(map);
             return;
         }
         if (web == null) {
@@ -448,6 +471,7 @@ final class TarnWebView implements NshComponent {
             case "ping" -> runSync(page == null ? null : Native.pingScript(), answer -> emit("pong", "seq", seq));
             case "readSelection" -> runAsync(page == null ? null : Native.selectedTextScript(), SCRIPT_WAIT_MS, text -> emit("selection", "seq", seq, "url", url, "text", Native.selectionAnswer(text)));
             case "readMedia" -> runAsync(page == null ? null : Native.mediaStateScript(), SCRIPT_WAIT_MS, text -> emit("mediaState", "seq", seq, "url", url, "text", Native.mediaAnswer(text)));
+            case "readLiveItems" -> runSync(page == null ? null : Native.liveItemsScript(url), text -> emit("liveItems", "seq", seq, "url", url, "text", text));
             case "readKeep" -> runAsync(page == null ? null : Native.keepScript(), SCRIPT_WAIT_MS, text -> emit("pageKeep", "seq", seq, "url", url, "text", text));
             case "scrollTo" -> {
                 double x = args.get("x") instanceof Number n ? n.doubleValue() : 0;
@@ -660,6 +684,20 @@ final class TarnWebView implements NshComponent {
         int theme = dark ? android.R.style.Theme_Material_NoActionBar : android.R.style.Theme_Material_Light_NoActionBar;
         PageView view = new PageView(new ContextThemeWrapper(context.getContext(), theme), noPersonalizedLearning);
         view.setAssistantMenu(() -> assistantMenu, this::askSelection);
+        view.setExtensionMenu(new PageView.ExtensionMenu() {
+            private Map<String, Object> ctx;
+
+            @Override
+            public JSONArray groups() {
+                ctx = menuContext(null, null, view.getHitTestResult().getType() == WebView.HitTestResult.EDIT_TEXT_TYPE, true);
+                return extensionGroups(ctx);
+            }
+
+            @Override
+            public void choose(String install, String id) {
+                if (ctx != null) chooseExtension(install, id, ctx);
+            }
+        });
         builtDark = dark;
         Stores.attach(view, name);
         configure(view, name);
@@ -727,7 +765,10 @@ final class TarnWebView implements NshComponent {
             WebSettingsCompat.setDownloadFaviconsEnabled(settings, false);
         }
         view.setDownloadListener(this::download);
-        view.setOnCreateContextMenuListener((menu, target, info) -> linkMenu(menu, view));
+        view.setOnCreateContextMenuListener((menu, target, info) -> {
+            linkMenu(menu, view);
+            extensionMenu(menu, view);
+        });
         view.setOnTouchListener((touched, event) -> {
             if (event.getActionMasked() == MotionEvent.ACTION_DOWN) emit("pressed");
             return false;
@@ -800,6 +841,77 @@ final class TarnWebView implements NshComponent {
         if (url == null || url.isEmpty()) return;
         menu.add("Open Link in New Tab").setOnMenuItemClickListener(item -> openLink(url, false));
         if (splitLinks) menu.add("Open Link in Split View").setOnMenuItemClickListener(item -> openLink(url, true));
+    }
+
+    /** Where a menu opened, as `MenuContext::from_json` reads it; the selection's text is read once an entry is chosen. */
+    private Map<String, Object> menuContext(String link, String src, boolean editable, boolean selection) {
+        Page page = top;
+        Map<String, Object> ctx = new LinkedHashMap<>();
+        ctx.put("page", page == null ? null : page.url());
+        ctx.put("link", link);
+        ctx.put("src", src);
+        ctx.put("media", src == null ? null : "image");
+        ctx.put("selection", selection ? "" : null);
+        ctx.put("editable", editable);
+        return ctx;
+    }
+
+    private JSONArray extensionGroups(Map<String, Object> ctx) {
+        if (locked()) return new JSONArray();
+        try {
+            return new JSONArray(Native.extensionMenu(extensionMenu, new JSONObject(ctx).toString()));
+        } catch (JSONException e) {
+            return new JSONArray();
+        }
+    }
+
+    /** The long-press menu's extension entries: a submenu per extension, its entries indented below their parents. */
+    private void extensionMenu(ContextMenu menu, WebView view) {
+        if (profileName == null) return;
+        WebView.HitTestResult hit = view.getHitTestResult();
+        int type = hit.getType();
+        String link = type == WebView.HitTestResult.SRC_ANCHOR_TYPE ? hit.getExtra() : null;
+        boolean image = type == WebView.HitTestResult.IMAGE_TYPE || type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE;
+        if (type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE) {
+            Message reply = Host.MAIN.obtainMessage();
+            view.requestFocusNodeHref(reply);
+            link = reply.getData().getString("url");
+        }
+        Map<String, Object> ctx = menuContext(link, image ? hit.getExtra() : null, type == WebView.HitTestResult.EDIT_TEXT_TYPE, false);
+        JSONArray groups = extensionGroups(ctx);
+        for (int g = 0; g < groups.length(); g++) {
+            JSONObject group = groups.optJSONObject(g);
+            JSONArray rows = group == null ? null : group.optJSONArray("rows");
+            if (rows == null) continue;
+            android.view.SubMenu sub = menu.addSubMenu(group.optString("title"));
+            for (int r = 0; r < rows.length(); r++) {
+                JSONObject row = rows.optJSONObject(r);
+                if (row == null) continue;
+                MenuItem item = sub.add(row.optString("title"));
+                item.setEnabled(row.optBoolean("enabled"));
+                if (row.optBoolean("checkable")) item.setCheckable(true).setChecked(row.optBoolean("checked"));
+                String install = row.optString("install");
+                String id = row.isNull("id") ? null : row.optString("id");
+                if (id != null) item.setOnMenuItemClickListener(chosen -> chooseExtension(install, id, ctx));
+            }
+        }
+    }
+
+    /** The shell hears the chosen entry; over a selection, with its text and the page it was read from. */
+    private boolean chooseExtension(String install, String id, Map<String, Object> ctx) {
+        Page page = top;
+        if (locked()) return true;
+        if (ctx.get("selection") == null) {
+            emit("extensionMenu", "install", install, "id", id, "ctx", ctx);
+            return true;
+        }
+        String url = page == null ? "" : page.url();
+        runAsync(page == null ? null : Native.selectedTextScript(), SCRIPT_WAIT_MS, text -> {
+            Map<String, Object> read = new LinkedHashMap<>(ctx);
+            read.put("selection", Native.selectionAnswer(text));
+            emit("extensionMenu", "install", install, "id", id, "ctx", read, "url", url);
+        });
+        return true;
     }
 
     private boolean openLink(String url, boolean split) {
@@ -1089,9 +1201,67 @@ final class TarnWebView implements NshComponent {
         web.getSettings().setTextZoom(textZoom);
     }
 
+    /** Runs the shell's scripts in the install's world in the top frame; the answer is {@code extensionScriptDone}, once. */
+    private void runExtension(Map<?, ?> map) {
+        String world = Prompts.text(map, "world");
+        Object request = map.get("request");
+        List<String> scripts = new ArrayList<>();
+        if (map.get("scripts") instanceof List<?> list) for (Object item : list) if (item instanceof String script) scripts.add(script);
+        Consumer<String> done = result -> emit("extensionScriptDone", "world", world, "request", request, "result", result);
+        Page page = top;
+        boolean runs = web != null && extensions != null && page != null && javaScriptOn
+                && Math.max(levelFor(page.url()), viewLevel) != Native.LOCKDOWN && level != Native.LOCKDOWN;
+        if (!runs) {
+            done.accept(null);
+            return;
+        }
+        extensions.run(world, scripts, done);
+    }
+
+    /**
+     * {@code downloads.download} of an extension, through the checks of a link the user saved; every hop
+     * also as {@code Native.extensionDownloadAllowed} says. Its {@code download} events carry the request.
+     */
+    private void extensionDownload(Map<?, ?> map) {
+        Object request = map.get("request");
+        String asked = Prompts.text(map, "url");
+        String name = Prompts.text(map, "name");
+        Page page = top;
+        int start = asked == null ? Native.LOCKDOWN : levelFor(asked);
+        String url = asked == null ? null : Native.extensionDownloadUrl(asked, start);
+        Consumer<Map<String, Object>> answer = data -> {
+            data.put("request", request);
+            deliver(this, data);
+        };
+        if (web == null || url == null) {
+            Map<String, Object> failed = new LinkedHashMap<>();
+            failed.put("id", "x" + SystemClock.elapsedRealtimeNanos());
+            failed.put("state", "failed");
+            failed.put("name", name == null ? "" : name);
+            failed.put("message", "this address cannot be downloaded.");
+            Host.onMain(() -> answer.accept(failed));
+            return;
+        }
+        String cookies = null;
+        CookieManager manager = profileName == null ? null : Stores.cookies(profileName);
+        String host = Uri.parse(url).getHost();
+        boolean sameHost = page != null && host != null && host.equalsIgnoreCase(Uri.parse(page.url()).getHost());
+        if (manager != null && sameHost) cookies = manager.getCookie(url);
+        Downloads.Request download = new Downloads.Request(url, web.getSettings().getUserAgentString(), null, null,
+                page == null ? null : page.url(), page == null ? level : page.level(), cookies, name, start, this::levelFor);
+        Downloads.start(context.getContext(), admit(downloads, DOWNLOAD_BURST, SystemClock.elapsedRealtime()), download, sortDownloads, data -> {
+            if ("finished".equals(data.get("state"))) {
+                data.put("url", withoutCredentials(url));
+                data.put("quarantined", false);
+            }
+            answer.accept(data);
+        });
+    }
+
     private void download(String url, String userAgent, String disposition, String mime, long length) {
         Page next = pending;
         if (next != null && url.equals(next.url())) endNavigation();
+        if (authRedirect != null) return;
         Page page = top;
         String cookies = null;
         CookieManager manager = profileName == null ? null : Stores.cookies(profileName);
@@ -1099,7 +1269,7 @@ final class TarnWebView implements NshComponent {
         boolean sameHost = page != null && host != null && host.equalsIgnoreCase(Uri.parse(page.url()).getHost());
         if (manager != null && isWeb(url) && sameHost) cookies = manager.getCookie(url);
         Downloads.Request request = new Downloads.Request(url, userAgent, disposition, mime,
-                page == null ? null : page.url(), page == null ? level : page.level(), cookies);
+                page == null ? null : page.url(), page == null ? level : page.level(), cookies, null, 0, null);
         // Refused non-web downloads fail in Downloads.start without using the tab's budget.
         boolean admitted = !isWeb(url) || admit(downloads, DOWNLOAD_BURST, SystemClock.elapsedRealtime());
         Downloads.start(context.getContext(), admitted, request, sortDownloads, data -> {
@@ -1160,6 +1330,17 @@ final class TarnWebView implements NshComponent {
         emit("stopped");
     }
 
+    /**
+     * A sign-in sheet cancels every request to its extension's redirect host before it is made
+     * ({@code router::auth_stops}); a main-frame one is reported ({@code authStop}) for the core to judge.
+     */
+    private boolean authStopped(String url, boolean mainFrame) {
+        String redirect = authRedirect;
+        if (redirect == null || !Native.authStops(redirect, url)) return false;
+        if (mainFrame) emit("authStop", "url", url);
+        return true;
+    }
+
     private void emit(String event, Object... pairs) {
         Map<String, Object> data = new LinkedHashMap<>();
         for (int i = 0; i + 1 < pairs.length; i += 2) data.put((String) pairs[i], pairs[i + 1]);
@@ -1177,6 +1358,11 @@ final class TarnWebView implements NshComponent {
     private void emitPage(String event, WebView view, String url) {
         emit(event, "url", url, "title", String.valueOf(view.getTitle()),
                 "canGoBack", view.canGoBack(), "canGoForward", view.canGoForward());
+    }
+
+    private void emitSameDocument(WebView view, String url) {
+        emit("committed", "url", url, "title", String.valueOf(view.getTitle()),
+                "canGoBack", view.canGoBack(), "canGoForward", view.canGoForward(), "sameDocument", true);
     }
 
     private static byte[] leafDer(SslCertificate certificate) {
@@ -1261,6 +1447,7 @@ final class TarnWebView implements NshComponent {
         @Override
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
             String target = request.getUrl().toString();
+            if (authStopped(target, request.isForMainFrame())) return true;
             if (!request.isForMainFrame()) return isWeb(target) && Native.listed(target, false) != null;
             if (!request.isRedirect() && request.hasGesture() && storeLink(target)) return true;
             return !pageNavigation(target, request.isRedirect());
@@ -1272,6 +1459,7 @@ final class TarnWebView implements NshComponent {
             if (isFile(target)) return inFileFolder(target) ? null : refused();
             if (!isWeb(target)) return null;
             int kind = kind(request);
+            if (authStopped(target, kind == Native.MAIN_FRAME)) return refused();
             if (kind == Native.MAIN_FRAME) {
                 synchronized (navigation) {
                     return mainFrame(target);
@@ -1335,6 +1523,7 @@ final class TarnWebView implements NshComponent {
         @Override
         public void onPageStarted(WebView view, String url, Bitmap favicon) {
             Hooks.log("started " + url);
+            documentStarted = true;
             String answered = refusedFrame;
             refusedFrame = null;
             Page started = pending;
@@ -1380,6 +1569,7 @@ final class TarnWebView implements NshComponent {
             findCache = null;
             prompts.newPage();
             endPick();
+            documentStarted = false;
             emitPage("committed", view, url);
         }
 
@@ -1392,7 +1582,7 @@ final class TarnWebView implements NshComponent {
                 if (!isReload && !pendingStarted && current != null && !url.equals(current.url()) && withoutFragment(url).equals(withoutFragment(current.url()))) {
                     endNavigation();
                     top = new Page(url, current.level(), null);
-                    emitPage("committed", view, url);
+                    emitSameDocument(view, url);
                 } else {
                     commit(view, url);
                 }
@@ -1401,12 +1591,19 @@ final class TarnWebView implements NshComponent {
             if (next == null && current != null && url != null && !url.equals(current.url())
                     && !url.equals(refusedUrl)) {
                 top = new Page(url, current.level(), null);
-                emitPage("committed", view, url);
+                // No load started since the last commit: a fragment or history.pushState change.
+                if (documentStarted) {
+                    documentStarted = false;
+                    emitPage("committed", view, url);
+                } else {
+                    emitSameDocument(view, url);
+                }
             }
         }
 
         @Override
         public void onPageFinished(WebView view, String url) {
+            documentStarted = false;
             view.getSettings().setCacheMode(WebSettings.LOAD_DEFAULT);
             if (url != null && url.equals(refusedUrl)) return;
             emitPage("finished", view, url);
@@ -1417,6 +1614,7 @@ final class TarnWebView implements NshComponent {
             String message = String.valueOf(error.getDescription());
             if (request.isForMainFrame()) {
                 endNavigation();
+                documentStarted = false;
                 refusedFrame = null;
                 view.getSettings().setCacheMode(WebSettings.LOAD_DEFAULT);
             }
@@ -1557,13 +1755,16 @@ final class TarnWebView implements NshComponent {
                     granted.add(resource);
                 }
             }
+            boolean drm = granted.isEmpty() && request.getResources().length == 1
+                    && PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID.equals(request.getResources()[0]);
+            if (drm) granted.add(PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID);
             if (granted.isEmpty()) {
                 request.deny();
                 return;
             }
             boolean camera = granted.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE);
             Map<String, Object> data = new LinkedHashMap<>();
-            data.put("kind", camera ? "camera" : "microphone");
+            data.put("kind", drm ? "protected media" : camera ? "camera" : "microphone");
             data.put("origin", origin(request.getOrigin().toString()));
             Page page = top;
             if (page != null) data.put("topOrigin", origin(page.url()));

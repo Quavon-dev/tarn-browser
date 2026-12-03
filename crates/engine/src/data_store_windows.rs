@@ -281,6 +281,39 @@ impl DataStore {
         });
     }
 
+    /// This store's Chromium jar, for an extension's `cookies` calls; empty when Chromium cannot
+    /// run or the jar cannot be read.
+    pub fn cookies(&self, done: impl FnOnce(Vec<crate::cookies::Cookie>) + 'static) {
+        let answer = Answer(Some(Box::new(done)));
+        self.with_jar(move |manager| jar::visit(manager, HashSet::new(), move |jar| answer.give(jar.unwrap_or_default())));
+    }
+
+    /// Writes one cookie into this store's Chromium jar; `done` learns whether Chromium took it.
+    pub fn set_cookie(&self, cookie: &crate::cookies::Cookie, done: impl FnOnce(bool) + 'static) {
+        let answer = Answer(Some(Box::new(done)));
+        let (url, cookie) = (jar::url(cookie), jar::to_cef(cookie));
+        self.with_jar(move |manager| {
+            let tally = Rc::new(Tally { total: 1, written: Cell::new(0), done: Some(Box::new(move |written, _| answer.give(written == 1))) });
+            if let Some(manager) = manager {
+                manager.set_cookie(Some(&url), Some(&cookie), Some(&mut Written::new(tally)));
+            }
+        });
+    }
+
+    pub fn delete_cookie(&self, cookie: &crate::cookies::Cookie, done: impl FnOnce() + 'static) {
+        let answer = Answer(Some(Box::new(move |()| done())));
+        let key = cookie.key();
+        self.with_jar(move |manager| jar::visit(manager, HashSet::from([key]), move |_| answer.give(())));
+    }
+
+    /// Runs `then` with the store's cookie manager once Chromium runs; never when it cannot start.
+    fn with_jar(&self, then: impl FnOnce(Option<CookieManager>) + 'static) {
+        if self.uuid.is_none() || !runtime::root().is_some_and(|root| runtime::ensure_started(&root)) {
+            return;
+        }
+        runtime::with_store_context(self.key.clone(), self.shield_key().to_owned(), self.cache_dir(), move |context| then(context.cookie_manager(None)));
+    }
+
     /// Deletes the store's folder now when no view uses it. A live profile is emptied of what
     /// Chromium can clear at run time, and its folder goes before CEF starts at the next launch.
     pub fn wipe_persistent(uuid: &str) {
@@ -389,6 +422,25 @@ fn empty(context: RequestContext) {
     context.clear_http_auth_credentials(Some(&mut runtime::ignored()));
     context.clear_certificate_exceptions(None);
     context.close_all_connections(Some(&mut runtime::ignored()));
+}
+
+/// An answer given once: with the value, or with its default when it is dropped unanswered.
+struct Answer<T: Default>(Option<Box<dyn FnOnce(T)>>);
+
+impl<T: Default> Answer<T> {
+    fn give(mut self, value: T) {
+        if let Some(done) = self.0.take() {
+            done(value);
+        }
+    }
+}
+
+impl<T: Default> Drop for Answer<T> {
+    fn drop(&mut self) {
+        if let Some(done) = self.0.take() {
+            done(T::default());
+        }
+    }
 }
 
 /// Reports an import once Chromium has released every write's callback; an unanswered write

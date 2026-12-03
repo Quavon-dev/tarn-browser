@@ -100,9 +100,9 @@ pub const CHOICES: [Choice; 10] = [
         reach: Reach::Every,
     },
     Choice {
-        switch: on(crate::incoming::LOCALHOST_FROM_APPS),
+        switch: crate::prefs::LOCALHOST_FROM_APPS,
         name: "Open localhost links from other apps",
-        note: "A link to this computer from a terminal or editor opens directly. Off: Tarn asks first, since a link in a mail could reach services running here.",
+        note: "A link to this computer from a terminal or editor opens directly. Off: Tarn refuses it, since a link in a mail could reach services running here.",
         group: Group::Reaches,
         reach: Reach::Desktop,
     },

@@ -976,8 +976,19 @@ impl tarn_nsh_shared::notes::Host for Notes {
     }
 }
 
-const TOUCH_PANES: [Pane; 10] =
-    [Pane::Profile, Pane::General, Pane::Appearance, Pane::Tabs, Pane::Search, Pane::Privacy, Pane::Permissions, Pane::Snippets, Pane::Notes, Pane::Ai];
+const TOUCH_PANES: [Pane; 11] = [
+    Pane::Profile,
+    Pane::General,
+    Pane::Appearance,
+    Pane::Tabs,
+    Pane::Search,
+    Pane::Privacy,
+    Pane::Permissions,
+    Pane::Snippets,
+    Pane::Notes,
+    Pane::Ai,
+    Pane::Sync,
+];
 
 pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
     let body = view().gap_2();
@@ -997,6 +1008,29 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                         )
                     })
                     .collect(),
+            ))
+            .child(when(
+                move || crate::platform::RECEIVES_LINKS,
+                move || {
+                    use browser_core::prefs::{LOCALHOST_FROM_APPS_MOBILE, MINI_WINDOW, MINI_WINDOW_CHOICES, MINI_WINDOW_NOTE};
+                    let mini = when(
+                        move || ui.read_data(|s| s.mini_windows),
+                        move || {
+                            choice_row(
+                                "Open links from other apps in",
+                                format!("{} {}", MINI_WINDOW_NOTE.0, MINI_WINDOW_NOTE.1),
+                                switch_choice(ui, MINI_WINDOW, [(MINI_WINDOW_CHOICES[0], true), (MINI_WINDOW_CHOICES[1], false)]),
+                            )
+                        },
+                    );
+                    let localhost = switch_line(
+                        ui,
+                        LOCALHOST_FROM_APPS_MOBILE,
+                        "Open localhost links from other apps",
+                        "A link to this device opens like a typed address and may lead elsewhere on your network. Off: Tarn refuses it. Applies to every profile.",
+                    );
+                    view().gap_2().child(section("Links from other apps")).child(framed(group().child(mini).child(localhost)))
+                },
             ))
             .child(section("Downloads"))
             .child(framed(group().child(described(
@@ -1166,6 +1200,7 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
         Pane::Ai if !tarn_nsh_shared::assistant::offered(super::assistant::Host(ui)) => return None,
         Pane::Ai => body.child(tarn_nsh_shared::assistant::settings_pane(super::assistant::Host(ui), ui.chat)),
         Pane::Profiles => body.child(spaces(ui)),
+        Pane::Sync => body.child(super::sync::pane(ui)),
         Pane::Developer | Pane::Shortcuts => return None,
     })
 }
@@ -1467,7 +1502,13 @@ fn spaces(ui: Ui) -> impl IntoElement {
                     .child(icon_button(icons::PENCIL, "Edit Space", move || ui.show(Screen::SpaceEdit(ix))))
             },
         ))))
-        .child(ui.read(|s| s.can_add_space()).then(|| framed(group().child(row(icons::PLUS, "New Space", move || ui.show(Screen::SpaceNew))))))
+        .child(ui.read(|s| s.can_add_space()).then(|| {
+            framed(group().child(row(icons::PLUS, "New Space", move || ui.show(Screen::SpaceNew))).child(row(
+                icons::FOLDER_OPEN,
+                "Import Space\u{2026}",
+                move || super::space_share::import(ui),
+            )))
+        }))
         .child(caption("A profile keeps its own cookies and website data; its spaces share them."))
         .child(dynamic(move || (!ui.read(|s| s.model.private())).then(|| sheets::snapshots(ui))))
 }

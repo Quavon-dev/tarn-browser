@@ -310,6 +310,7 @@ mod tests {
                 color: String::new(),
                 schedule: Default::default(),
                 hidden: false,
+                theme_id: None,
             },
         }
     }

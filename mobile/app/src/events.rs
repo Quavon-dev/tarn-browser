@@ -48,8 +48,16 @@ impl<D: Platform> Shell<D> {
 
     fn page_event_of(&mut self, key: TabKey, name: &str, data: &Value, now: i64) -> Vec<Effect> {
         if name == "download" {
-            self.download(key, data, now);
-            return Vec::new();
+            let effects = self.extension_download(data, std::time::Instant::now());
+            let profile = self.model.profile_of(&self.core, key).map(|id| (key.private, id)).or(self.model.profile());
+            self.download(key, profile, data, now);
+            return effects;
+        }
+        // Answers an extension waits for, also from a tab of a space no longer on screen.
+        match name {
+            crate::extensions::RUN_DONE => return self.extension_script_done(key, data, std::time::Instant::now()),
+            crate::extensions::COOKIES => return self.extension_cookies(key, data, std::time::Instant::now()),
+            _ => {}
         }
         if self.model.tab(key).is_none() {
             return Vec::new();
@@ -122,7 +130,8 @@ impl<D: Platform> Shell<D> {
             "textInserted" => self.text_inserted(key, data),
             "prompt" => return self.prompt(key, data),
             crate::extensions::MESSAGE => return self.extension_message(key, data, std::time::Instant::now()),
-            "article" | "pageText" | "iconLinks" | "iconData" | "textFound" | "picked" | "shielded" | "mediaState" | "pageKeep" => {
+            crate::extensions::MENU => return self.extension_menu_clicked(key, data, std::time::Instant::now()),
+            "article" | "pageText" | "iconLinks" | "iconData" | "textFound" | "picked" | "shielded" | "mediaState" | "pageKeep" | "liveItems" => {
                 return self.script_event(key, name, data);
             }
             "found" if self.model.active == Some(key) => {
@@ -157,7 +166,10 @@ impl<D: Platform> Shell<D> {
             }
             self.open_offer = None;
         }
-        if committed {
+        // A fragment or `history.pushState` change keeps the document: nothing loads, and
+        // `webNavigation` reports it as such.
+        let same_document = committed && data.get("sameDocument") == Some(&Value::Bool(true));
+        if committed && !same_document {
             self.extension_navigated(key);
         }
         let Some(page) = self.pages.get_mut(&key) else { return Vec::new() };
@@ -210,7 +222,7 @@ impl<D: Platform> Shell<D> {
             }
             page.back = data.get("canGoBack").and_then(Value::as_bool).unwrap_or(false);
             page.forward = data.get("canGoForward").and_then(Value::as_bool).unwrap_or(false);
-            page.loading = committed;
+            page.loading = if same_document { page.loading } else { committed };
             page.error = None;
             page.cert = None;
             page.engine_error_page = false;
@@ -226,12 +238,13 @@ impl<D: Platform> Shell<D> {
         let Some(prompt) = Prompt::from_event(data) else { return Vec::new() };
         let id = prompt.id;
         let request = PromptRequest { tab: key, prompt };
-        if self.prompts.iter().filter(|p| p.tab == key).count() >= MAX_QUEUED_PROMPTS {
+        if self.prompts.iter().filter(|p| p.tab == key).count() >= MAX_QUEUED_PROMPTS || request.refused(key.private, self.prompt_level(&request)) {
             return vec![Effect::Command(key, "answer", json!({ "id": id, "accept": false }))];
         }
         if self.remembers(&request)
             && let Some(profile) = self.model.profile_of(&self.core, key)
             && let Ok(Some(decision)) = self.core.store(key.private).permission(profile, &request.origin, &request.kind)
+            && decision != "ask"
         {
             return vec![Effect::Command(key, "answer", json!({ "id": id, "accept": decision == "allow" }))];
         }
@@ -242,18 +255,30 @@ impl<D: Platform> Shell<D> {
     pub fn answer(&mut self, answer: Answer) -> Vec<Effect> {
         let Some(at) = self.prompts.iter().position(|p| Some(p.tab) == self.model.active) else { return Vec::new() };
         let prompt = self.prompts.remove(at);
+        let accept = answer.accept && !prompt.refused(prompt.tab.private, self.prompt_level(&prompt));
         if answer.remember
             && self.remembers(&prompt)
             && let Some(profile) = self.model.profile_of(&self.core, prompt.tab)
         {
-            self.core.store(prompt.tab.private).set_permission(profile, &prompt.origin, &prompt.kind, if answer.accept { "allow" } else { "deny" }).ok();
+            self.core.store(prompt.tab.private).set_permission(profile, &prompt.origin, &prompt.kind, if accept { "allow" } else { "deny" }).ok();
         }
-        let args = prompt.answer(answer.accept, answer.text, answer.user, answer.password);
+        let args = prompt.answer(accept, answer.text, answer.user, answer.password);
         vec![Effect::Command(prompt.tab, "answer", args)]
     }
 
     pub fn remembers(&self, prompt: &PromptRequest) -> bool {
-        prompt.remembered_at(self.model.level_for(&self.core, prompt.tab, &prompt.origin))
+        prompt.remembered_at(self.prompt_level(prompt))
+    }
+
+    /// The stricter of the asking origin's level and its top page's, as macOS judges a prompt;
+    /// Lockdown while the profile's levels are unknown.
+    fn prompt_level(&self, prompt: &PromptRequest) -> shield::ShieldLevel {
+        let page = prompt.top_origin.as_deref().filter(|top| !top.is_empty()).unwrap_or(&prompt.origin);
+        let level = |url: &str| {
+            let profile = self.model.profile_of(&self.core, prompt.tab)?;
+            self.core.level(prompt.tab.private, profile, url::Url::parse(url).ok().as_ref())
+        };
+        level(page).zip(level(&prompt.origin)).map_or(shield::ShieldLevel::Lockdown, |(a, b)| a.max(b))
     }
 
     fn crashed(&mut self, key: TabKey) -> Vec<Effect> {

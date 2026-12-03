@@ -205,6 +205,10 @@ impl WebView {
         self.view.article(origin, probe, done);
     }
 
+    pub fn live_items(&self, origin: &Url, done: impl Fn(String, String) + 'static) {
+        self.view.live_items(origin, done);
+    }
+
     pub fn json_text(&self, origin: &Url, max_bytes: usize, done: impl Fn(String) + 'static) {
         self.view.json_text(origin, max_bytes, done);
     }
@@ -286,6 +290,12 @@ impl WebView {
         self.view.stop();
     }
 
+    /// Downloads `url` in the view's profile through its download checks into Downloads, as a
+    /// link the user saved; `started` gets the download's id once it saves, or why it did not.
+    pub fn download(&self, url: &Url, name: Option<&str>, started: impl FnOnce(Result<u64, String>) + 'static) {
+        self.view.download(url, name, started);
+    }
+
     pub fn edit(&self, command: crate::chromium::EditCommand) {
         self.view.edit(command);
     }
@@ -323,6 +333,10 @@ impl crate::tarn_ext::ExtensionView for WebView {
         self.view.set_extension_gate(gate);
     }
 
+    fn set_extension_menu(&self, menu: crate::tarn_ext::ExtensionMenu) {
+        self.view.set_extension_menu(menu);
+    }
+
     fn add_extension_scripts(&self, scripts: Rc<crate::tarn_ext::WorldScripts>) {
         self.view.add_extension_scripts(scripts);
     }
@@ -333,5 +347,9 @@ impl crate::tarn_ext::ExtensionView for WebView {
 
     fn post_extension_message(&self, world: &crate::tarn_ext::World, frame: Option<crate::tarn_ext::FrameId>, json: &str) {
         self.view.post_extension_message(world, frame, json);
+    }
+
+    fn run_extension_script(&self, world: &crate::tarn_ext::World, run: &crate::tarn_ext::ScriptRun, request: u64) {
+        self.view.run_extension_script(world, run, request);
     }
 }

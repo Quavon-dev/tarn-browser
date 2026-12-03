@@ -9,6 +9,7 @@ use store::{Counter, Id, SavedWindow, Tab, WebEngine};
 use url::Url;
 
 use browser_core::closed::{Closed, ClosedGroup, ClosedTab};
+use browser_core::live_folder;
 use browser_core::tab_menu;
 use browser_core::undo::Step;
 
@@ -37,6 +38,9 @@ pub enum Cmd {
     AutoHideSidebar,
     CloseAll,
     DeleteFolder(Id),
+    MakeLive(Id),
+    OpenLiveSource(Id),
+    StopLive(Id),
     NewSpace,
     DeleteSpace(usize),
     HideSpace(usize, bool),
@@ -49,6 +53,8 @@ pub enum Cmd {
     Rename(RenameTarget),
     ChangeIcon(RenameTarget),
     EditSpace(usize),
+    ShareSpace(usize),
+    ImportSpace,
     NewGroup(Option<TabKey>),
     SetGroup(TabKey, Option<Id>),
     NewTabInGroup(Id),
@@ -155,13 +161,18 @@ impl Browser {
     }
 
     pub fn folder_menu(&mut self, id: Id, window: &mut Window, cx: &mut Context<Self>) {
-        let items = vec![
+        let mut items = vec![
             Item::action("Rename", Cmd::Rename(RenameTarget::Folder(id))),
             Item::action("Change Icon…", Cmd::ChangeIcon(RenameTarget::Folder(id))),
             Item::action("New Subfolder", Cmd::NewFolder(Some(id))),
             Item::Separator,
-            Item::action("Delete Folder…", Cmd::DeleteFolder(id)),
         ];
+        if live_folder::source_of(&self.model, id).is_some() {
+            items.extend([Item::action(live_folder::OPEN_SOURCE, Cmd::OpenLiveSource(id)), Item::action(live_folder::STOP, Cmd::StopLive(id))]);
+        } else if live_folder::offered(&self.model) {
+            items.push(Item::action(live_folder::MAKE_LIVE, Cmd::MakeLive(id)));
+        }
+        items.extend([Item::Separator, Item::action("Delete Folder…", Cmd::DeleteFolder(id))]);
         self.show_menu(items, window, cx);
     }
 
@@ -244,6 +255,8 @@ impl Browser {
         items.extend([
             Item::action("Edit Space…", Cmd::EditSpace(ix)),
             Item::action("New Space…", Cmd::NewSpace).key(crate::shortcuts::keys(&crate::NewSpace, cx)),
+            Item::action("Share Space…", Cmd::ShareSpace(ix)).enabled(!self.model.spaces[ix].private),
+            Item::action("Import Space…", Cmd::ImportSpace).enabled(!self.model.private()),
             match self.model.spaces[ix].space.hidden {
                 true => Item::action("Show Space", Cmd::HideSpace(ix, false)),
                 false => Item::action("Hide Space", Cmd::HideSpace(ix, true)).enabled(self.model.can_hide_space(ix)),
@@ -402,6 +415,18 @@ impl Browser {
         .detach();
     }
 
+    /// Runs a live folder command of the command bar on the active tab's folder.
+    pub(crate) fn on_active_folder(&mut self, command: browser_core::palette::Command, window: &mut Window, cx: &mut Context<Self>) {
+        use browser_core::palette::Command as C;
+        let Some((folder, _)) = live_folder::active_folder(&self.model) else { return };
+        match command {
+            C::MakeLiveFolder => self.run(Cmd::MakeLive(folder), window, cx),
+            C::OpenLiveSource => self.run(Cmd::OpenLiveSource(folder), window, cx),
+            C::StopLiveFolder => self.run(Cmd::StopLive(folder), window, cx),
+            _ => {}
+        }
+    }
+
     fn run(&mut self, cmd: Cmd, window: &mut Window, cx: &mut Context<Self>) {
         match cmd {
             Cmd::Open(key) => self.switch_to(key, window, cx),
@@ -444,6 +469,17 @@ impl Browser {
             Cmd::AutoHideSidebar => self.set_pref(Pref::AutoHideSidebar, !self.pref(Pref::AutoHideSidebar), cx),
             Cmd::CloseAll => self.close_all_tabs(window, cx),
             Cmd::DeleteFolder(id) => self.confirm_delete_folder(id, window, cx),
+            Cmd::MakeLive(id) => self.begin_rename(RenameTarget::LiveSource(id), window, cx),
+            Cmd::OpenLiveSource(id) => {
+                if let Some(source) = live_folder::source_of(&self.model, id) {
+                    self.open_link_tab(source.url(), true, window, cx);
+                }
+            }
+            Cmd::StopLive(id) => {
+                if live_folder::stop(&mut self.model, &self.core, id) {
+                    Self::sync_other_windows(cx);
+                }
+            }
             Cmd::NewSpace => self.new_space(window, cx),
             Cmd::DeleteSpace(ix) => self.confirm_delete_space(ix, window, cx),
             Cmd::HideSpace(ix, hidden) => self.hide_space(ix, hidden, window, cx),
@@ -459,6 +495,8 @@ impl Browser {
             Cmd::Rename(target) => self.begin_rename(target, window, cx),
             Cmd::ChangeIcon(target) => self.begin_icon(target, window, cx),
             Cmd::EditSpace(ix) => self.open_space_card(Some(ix), window, cx),
+            Cmd::ShareSpace(ix) => self.share_space(ix, window, cx),
+            Cmd::ImportSpace => self.import_space(window, cx),
             Cmd::NewGroup(tab) => self.new_group(tab, window, cx),
             Cmd::SetGroup(key, group) => self.set_tab_group(key, group, cx),
             Cmd::NewTabInGroup(id) => self.new_tab_in_group(id, window, cx),

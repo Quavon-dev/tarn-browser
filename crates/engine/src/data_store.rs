@@ -379,6 +379,15 @@ impl DataStore {
         WebKitCookies::new(self).read(done);
     }
 
+    /// Writes one cookie into this profile's WebKit jar; `done` learns whether WebKit took it.
+    pub fn set_cookie(&self, cookie: &Cookie, done: impl FnOnce(bool) + 'static) {
+        WebKitCookies::new(self).set(cookie, done);
+    }
+
+    pub fn delete_cookie(&self, cookie: &Cookie, done: impl FnOnce() + 'static) {
+        WebKitCookies::new(self).delete(cookie, done);
+    }
+
     /// Empties a profile's persistent store without building a full `DataStore` for it.
     pub fn wipe_persistent(uuid: &str) {
         #[cfg(feature = "chromium")]

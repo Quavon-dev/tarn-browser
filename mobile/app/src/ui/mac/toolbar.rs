@@ -25,7 +25,7 @@ use url::Url;
 use super::super::{Screen, Ui, bars};
 use crate::theme::{TEXT_TITLE, TOOLBAR_HEIGHT, Theme, themed};
 
-const OFFERED: [Command; 33] = [
+const OFFERED: [Command; 37] = [
     Command::ReturnToPinned,
     Command::OpenFile,
     Command::ReopenClosedTab,
@@ -58,7 +58,11 @@ const OFFERED: [Command; 33] = [
     Command::ShowHistory,
     Command::ShowDownloads,
     Command::Settings,
+    Command::SyncSettings,
+    Command::SyncNow,
     Command::SetUpTarn,
+    Command::ShareSpace,
+    Command::ImportSpace,
 ];
 
 fn level_name(level: ShieldLevel) -> &'static str {
@@ -304,6 +308,10 @@ fn offered(ui: Ui, command: Command) -> bool {
             Command::TakeScreenshot | Command::CaptureArea | Command::CaptureElement | Command::CaptureFullPage | Command::InsertSnippet => {
                 ui.read(|s| s.offers_capture())
             }
+            Command::SyncNow => {
+                !<crate::data::Data as crate::data::Platform>::private_process() && ui.read_data(|s| browser_core::sync::config(&s.core.disk).is_some())
+            }
+            Command::ImportSpace => ui.read(|s| s.can_add_space()),
             Command::BurnerTab => !ui.read(|s| s.in_burner() || <crate::data::Data as crate::data::Platform>::private_process()),
             Command::CopyLink | Command::CopyCleanLink | Command::ShowQrCode | Command::SaveForLater => ui.read(|s| s.share_url().is_some()),
             _ => true,
@@ -440,7 +448,7 @@ fn close_actions(ui: Ui) -> bool {
 enum Pick {
     Copy(String),
     Run(Command),
-    Extension(Option<(store::Id, String)>),
+    Extension(tarn_nsh_shared::extensions::CommandRow),
 }
 
 /// The answer rows of `query`, then the commands it names.
@@ -503,7 +511,11 @@ fn run(ui: Ui, command: Command) {
         Command::ShowHistory => ui.show(Screen::History),
         Command::ShowDownloads => ui.show(Screen::Downloads),
         Command::Settings => ui.show(Screen::Settings),
+        Command::SyncSettings => super::sidebar::open_settings(ui, tarn_nsh_shared::panes::Pane::Sync),
+        Command::SyncNow => super::super::sync::run(ui),
         Command::SetUpTarn => super::super::onboarding::open(ui),
+        Command::ShareSpace => super::super::space_share::share(ui, ui.read(|s| s.model.space_ix)),
+        Command::ImportSpace => super::super::space_share::import(ui),
         Command::ToggleSplitView => toggle_split(ui),
         Command::RotateSplitLayout => on_active(ui, |s, k| {
             s.splits.rotate(k);
@@ -653,8 +665,8 @@ fn input_row(ui: Ui, completed: Signal<Option<(String, String)>>, opening: Openi
             return None;
         }
         let text = typed_target(ui.address.get(), completed.get());
-        let (engine, shortcuts) = ui.read(|s| (&ENGINES[s.search_engine()], s.search_shortcuts()));
-        let (name, note, glyph, rejected) = match classify_input(&text, engine, shortcuts) {
+        let (engine, shortcuts, private) = ui.read(|s| (&ENGINES[s.search_engine()], s.search_shortcuts(), s.model.private()));
+        let (name, note, glyph, rejected) = match classify_input(&text, engine, shortcuts, private) {
             Some(Input::Navigate(u)) => (u.to_string(), "Open".to_owned(), glyphs::GLOBE, false),
             Some(Input::External(u)) => (u.to_string(), format!("Open in another app ({})", u.scheme()), glyphs::EXTERNAL_LINK, false),
             Some(Input::Rejected) => (text.clone(), "This kind of address cannot be opened".to_owned(), glyphs::TRIANGLE_ALERT, true),

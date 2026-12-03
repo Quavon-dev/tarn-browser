@@ -9,6 +9,7 @@ use store::{Id, Store};
 
 use crate::effects::{Effect, chosen};
 use crate::prefs::Switch;
+use crate::tabs::SpaceRef;
 use crate::theme::{self, Active, Backing, Corners, Glass, Origin, Scheme, Selection, Source, ThemeRef, Tokens};
 
 pub const REVOKED_SETTING: &str = "theme.revoked";
@@ -70,6 +71,34 @@ fn repo_of(row: &store::InstalledTheme) -> Option<u64> {
 pub fn current(store: &Store, system_light: bool, safe: bool) -> Active {
     let wanted = if safe { ThemeRef::DARK } else { Selection::load(store).active(system_light).clone() };
     theme::resolve(store, &wanted, &|sha, repo| withdrawn(store, sha, u64::try_from(repo).ok().filter(|r| *r > 0)))
+}
+
+/// The theme `space` picked: `None` for "Default", a private space, or a key that names no theme.
+pub fn space_pick(space: Option<&SpaceRef>) -> Option<ThemeRef> {
+    space.filter(|s| !s.private).and_then(|s| ThemeRef::parse(s.space.theme_id.as_deref()?))
+}
+
+/// The theme a space shows in place of `current`, which keeps choosing between the dark and the
+/// light theme under Match system. `None` when the space has no pick, in safe mode, or when the
+/// pick is gone, unreadable or withdrawn: the space then shows the chosen theme.
+pub fn for_space(store: &Store, pick: Option<&ThemeRef>, safe: bool) -> Option<Active> {
+    let pick = pick.filter(|_| !safe)?;
+    Some(theme::resolve(store, pick, &|sha, repo| withdrawn(store, sha, u64::try_from(repo).ok().filter(|r| *r > 0)))).filter(|a| a.notice.is_none())
+}
+
+/// What a space can show: "Default" (the theme chosen in Settings), then each theme not withdrawn.
+pub fn space_choices(store: &Store) -> Vec<(Option<ThemeRef>, String)> {
+    let themes = cards(store).into_iter().filter(|c| !c.withdrawn).map(|c| (Some(c.id), c.name));
+    std::iter::once((None, SPACE_DEFAULT.to_owned())).chain(themes).collect()
+}
+
+pub const SPACE_DEFAULT: &str = "Default";
+
+/// The choice `by` steps away from `pick` in `space_choices`, wrapping; a pick not listed shows as
+/// Default. `by` 0 is the choice the card shows.
+pub fn space_choice<'a>(choices: &'a [(Option<ThemeRef>, String)], pick: Option<&ThemeRef>, by: isize) -> Option<&'a (Option<ThemeRef>, String)> {
+    let at = choices.iter().position(|(id, _)| id.as_ref() == pick).unwrap_or(0) as isize;
+    choices.get((at + by).rem_euclid(choices.len().max(1) as isize) as usize)
 }
 
 pub fn search_effect(store: &Store, active: &Active) -> Effect {
@@ -544,6 +573,43 @@ mod tests {
         assert_eq!(shown("a\u{202e}b\n  c\u{7}"), "ab c");
         assert_eq!((hex(0x1f75b0ff), hex(0x1f75b080)), ("#1f75b0".to_owned(), "#1f75b080".to_owned()));
         assert_eq!(badge("official:x"), "Official");
+    }
+
+    #[test]
+    fn a_space_shows_its_own_theme_until_it_is_gone_or_withdrawn() {
+        let (_d, s) = store();
+        let profile = s.create_profile("P", "u", false).unwrap();
+        let mut space = SpaceRef { private: false, space: s.create_space(profile.id, "Work", "").unwrap() };
+        assert_eq!(space_pick(Some(&space)), None, "a new space shows the chosen theme");
+        let mine = add(&s, MINE, 1).unwrap();
+        select(&s, ThemeRef::DARK, Scheme::Dark).unwrap();
+        space.space.theme_id = Some(ThemeRef::Stored(mine).key());
+        let pick = space_pick(Some(&space));
+        assert_eq!(pick, Some(ThemeRef::Stored(mine)));
+        assert_eq!(for_space(&s, pick.as_ref(), false).unwrap().id, ThemeRef::Stored(mine), "whatever the appearance");
+        assert_eq!(for_space(&s, pick.as_ref(), true), None, "safe mode");
+        assert_eq!(space_pick(Some(&SpaceRef { private: true, ..space.clone() })), None, "private spaces keep the chosen theme");
+        space.space.theme_id = Some("builtin:nope".into());
+        assert_eq!(space_pick(Some(&space)), None);
+        assert_eq!(for_space(&s, Some(&ThemeRef::BuiltIn("high-contrast")), false).unwrap().id, ThemeRef::BuiltIn("high-contrast"));
+        assert_eq!(for_space(&s, Some(&ThemeRef::Stored(999)), false), None, "a theme this device does not have");
+
+        let choices = space_choices(&s);
+        assert_eq!(choices[0], (None, SPACE_DEFAULT.to_owned()));
+        let mine_at = choices.iter().position(|(id, _)| *id == Some(ThemeRef::Stored(mine))).unwrap();
+        assert_eq!(space_choice(&choices, None, mine_at as isize).unwrap().0, Some(ThemeRef::Stored(mine)));
+        assert_eq!(space_choice(&choices, None, -1), choices.last(), "steps wrap");
+        assert_eq!(space_choice(&choices, choices.last().unwrap().0.as_ref(), 1).unwrap().0, None);
+        assert_eq!(space_choice(&choices, Some(&ThemeRef::Stored(999)), 0).unwrap().1, SPACE_DEFAULT, "an unlisted pick shows as Default");
+        assert_eq!(space_choice(&[], None, 1), None);
+        assert!(choices.contains(&(Some(ThemeRef::Stored(mine)), "Mine".to_owned())));
+        merge_revocations(&s, &Revocations { sha256: vec![sha256(MINE.as_bytes())] });
+        assert_eq!(for_space(&s, Some(&ThemeRef::Stored(mine)), false), None, "withdrawn");
+        assert!(!space_choices(&s).iter().any(|(id, _)| *id == Some(ThemeRef::Stored(mine))));
+
+        s.set_space_theme(space.space.id, Some(&ThemeRef::Stored(mine).key())).unwrap();
+        remove(&s, mine).unwrap();
+        assert_eq!(s.spaces(profile.id).unwrap()[0].theme_id, None, "removing the theme sends the space back to Default");
     }
 
     #[test]

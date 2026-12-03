@@ -112,6 +112,25 @@ pub fn parse_keys(raw: &str) -> Result<String, &'static str> {
     Ok(keystroke.to_string())
 }
 
+/// Keys `bind_fixed` and the desktop take beside `RESERVED` that an extension's key could name.
+const TAKEN: [&str; 11] = ["alt+1", "alt+2", "alt+3", "alt+4", "alt+5", "alt+6", "alt+7", "alt+8", "alt+9", "ctrl+q", "f11"];
+
+/// An extension command's suggested key as Linux binds it: none where Tarn binds the key itself or
+/// the desktop keeps it, so every key of Tarn's wins.
+pub fn extension_key(shortcut: &browser_core::tarn_ext::manifest::Shortcut, stored: &HashMap<String, String>) -> Option<String> {
+    let mods = [(shortcut.primary || shortcut.control, "ctrl+"), (shortcut.alt, "alt+"), (shortcut.shift, "shift+")];
+    let key = match shortcut.key.as_str() {
+        "comma" => ",",
+        "period" => ".",
+        k => k,
+    };
+    let text = mods.iter().filter(|(on, _)| *on).map(|(_, m)| *m).collect::<String>() + key;
+    let keys = canonical(&text).filter(|k| k.reserved(Os::Linux).is_none())?.to_string();
+    let tarn = keymap(stored).into_iter().map(|(k, _)| k).chain(RESERVED.iter().chain(&TAKEN).map(|k| (*k).to_owned()));
+    let mut tarn = tarn.filter_map(|k| canonical(&k).map(|k| k.to_string()));
+    (!tarn.any(|k| k == keys)).then_some(keys)
+}
+
 pub fn keymap(stored: &HashMap<String, String>) -> Vec<(String, Action)> {
     core::keymap(&Linux, stored)
 }
@@ -248,5 +267,22 @@ mod tests {
         assert!(reset(&disk, Some(Action::NewTab)).unwrap_err().contains("Close tab"));
         reset(&disk, None).unwrap();
         assert!(stored(&disk).is_empty());
+    }
+
+    #[test]
+    fn an_extension_key_binds_only_where_tarn_and_the_desktop_leave_it_free() {
+        let key =
+            |alt: bool, shift: bool, key: &str| browser_core::tarn_ext::manifest::Shortcut { primary: !alt, alt, shift, key: key.into(), ..Default::default() };
+        let canonical = |k: &str| canonical(k).map(|k| k.to_string());
+        let mut stored = HashMap::new();
+        assert_eq!(extension_key(&key(false, true, "y"), &stored), canonical("ctrl+shift+y"));
+        assert_eq!(extension_key(&key(false, true, "comma"), &stored), canonical("ctrl+shift+,"));
+        assert_eq!(extension_key(&key(false, false, "comma"), &stored), None, "Settings keeps Ctrl+,");
+        for taken in [key(false, false, "t"), key(false, false, "c"), key(true, false, "1"), key(false, false, "q")] {
+            assert_eq!(extension_key(&taken, &stored), None, "{taken:?}");
+        }
+        stored.insert("keymap.tarn::NewTab".to_owned(), "ctrl+shift+y".to_owned());
+        assert_eq!(extension_key(&key(false, true, "y"), &stored), None, "a key the user gave Tarn");
+        assert_eq!(extension_key(&key(false, false, "t"), &stored), canonical("ctrl+t"), "and the one it left");
     }
 }

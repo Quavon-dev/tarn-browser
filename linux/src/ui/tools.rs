@@ -47,6 +47,8 @@ pub enum Command {
     CopyTitle,
     SiteSettings,
     EditSpace,
+    ShareSpace,
+    ImportSpace,
     ShowQrCode,
     SavePdf,
     Print,
@@ -58,12 +60,17 @@ pub enum Command {
     Archived,
     ImportBrowserData,
     SetUpTarn,
+    SyncSettings,
+    SyncNow,
+    MakeLiveFolder,
+    OpenLiveSource,
+    StopLiveFolder,
     NewWindow,
     FullScreen,
     Key(Action),
     CloseSplit,
     Space(SpaceCommand),
-    Extension(Option<(store::Id, String)>),
+    Extension(tarn_nsh_shared::extensions::CommandRow),
     DuplicateTab,
     ToggleMute,
     RenameTab,
@@ -77,6 +84,8 @@ pub enum Command {
     ToastAction,
     Ask,
     AskPage,
+    OpenInTarn,
+    CloseSidePanel,
 }
 
 fn command_for(command: palette::Command) -> Option<Command> {
@@ -90,6 +99,8 @@ fn command_for(command: palette::Command) -> Option<Command> {
         C::ManageBookmarks => Command::Key(Action::ManageBookmarks),
         C::NewSpace => Command::Key(Action::NewSpace),
         C::EditSpace => Command::EditSpace,
+        C::ShareSpace => Command::ShareSpace,
+        C::ImportSpace => Command::ImportSpace,
         C::PrivateSpace => Command::Key(Action::PrivateSpace),
         C::BurnerTab => Command::BurnerTab,
         C::ReopenClosedTab => Command::Key(Action::ReopenClosedTab),
@@ -159,6 +170,13 @@ fn command_for(command: palette::Command) -> Option<Command> {
         | C::ToggleInspector
         | C::MoveInspector
         | C::Share => return None,
+        C::OpenInTarn => Command::OpenInTarn,
+        C::CloseSidePanel => Command::CloseSidePanel,
+        C::SyncSettings => Command::SyncSettings,
+        C::SyncNow => Command::SyncNow,
+        C::MakeLiveFolder => Command::MakeLiveFolder,
+        C::OpenLiveSource => Command::OpenLiveSource,
+        C::StopLiveFolder => Command::StopLiveFolder,
         C::Ask => Command::Ask,
         C::AskPage => Command::AskPage,
     })
@@ -231,7 +249,7 @@ fn offered(c: palette::Command) -> bool {
 
 fn state(ui: Ui) -> Option<(palette::State, Vec<(String, SpaceCommand)>)> {
     let toast = ui.snap.with_untracked(|s| s.toast.as_ref().and_then(|t| Some(format!("{} \u{2014} {}", t.action.as_ref()?.label(), t.text))));
-    let (spaces, pinned, split, reopenable, duplicates, private, tab, developer, assistant) = read(ui, |b| {
+    let (spaces, pinned, split, reopenable, duplicates, private, tab, developer, assistant, mini_window) = read(ui, |b| {
         let active = b.model.active;
         (
             b.space_commands(),
@@ -243,6 +261,7 @@ fn state(ui: Ui) -> Option<(palette::State, Vec<(String, SpaceCommand)>)> {
             ActiveTab::of(b),
             b.devtools_on(),
             b.model.assistant_offered(&b.core, b.model.active.and_then(|k| b.pages.get(&k)).map(|p| p.url.as_str())),
+            b.mini_window(),
         )
     })?;
     let state = palette::State {
@@ -265,9 +284,16 @@ fn state(ui: Ui) -> Option<(palette::State, Vec<(String, SpaceCommand)>)> {
         toast,
         developer,
         assistant,
+        mini_window,
+        side_panel: ui.ext_side.with_untracked(Option::is_some),
+        live_folder: active_folder(ui).map(|(_, live)| live),
         ..palette::State::default()
     };
     Some((state, spaces))
+}
+
+fn active_folder(ui: Ui) -> Option<(store::Id, bool)> {
+    read(ui, |b| browser_core::live_folder::active_folder(&b.model)).flatten()
 }
 
 pub fn run(ui: Ui, command: Command) {
@@ -279,6 +305,8 @@ pub fn run(ui: Ui, command: Command) {
         }
         Command::CloseDuplicates => act(ui, Browser::close_duplicates),
         Command::ZapElement => act(ui, Browser::zap_element),
+        Command::OpenInTarn => super::link_peek::to_tab(ui),
+        Command::CloseSidePanel => super::extensions::close_side(ui),
         Command::CaptureArea => super::capture::open(ui, tarn_nsh_shared::page_overlay::Purpose::Area),
         Command::CaptureElement => super::capture::capture_element(ui),
         Command::CaptureFullPage => act(ui, Browser::capture_full_page),
@@ -294,6 +322,12 @@ pub fn run(ui: Ui, command: Command) {
         Command::CopyTitle => copy_page(ui, false),
         Command::SiteSettings => show(ui, Panel::Shield),
         Command::EditSpace => show(ui, Panel::Space),
+        Command::ShareSpace => {
+            if let Some(key) = read(ui, |b| b.model.current_space().map(|s| (s.private, s.space.id))).flatten() {
+                super::profiles::share_space(ui, key);
+            }
+        }
+        Command::ImportSpace => super::profiles::import_space(ui),
         Command::ShowQrCode => show_qr(ui),
         Command::SavePdf => save_pdf(ui),
         Command::Print => act(ui, Browser::print),
@@ -305,6 +339,27 @@ pub fn run(ui: Ui, command: Command) {
         Command::Archived => show(ui, Panel::Archived),
         Command::ImportBrowserData => super::import::open(ui),
         Command::SetUpTarn => super::onboarding::reopen(ui),
+        Command::SyncSettings => {
+            ui.ext_pane.set(false);
+            ui.settings_pane.set(tarn_nsh_shared::panes::Pane::Sync);
+            show(ui, Panel::Settings);
+        }
+        Command::SyncNow => super::sync::run(ui, || {}),
+        Command::MakeLiveFolder => {
+            if let Some((id, _)) = active_folder(ui) {
+                show(ui, Panel::Folder(id));
+            }
+        }
+        Command::OpenLiveSource => {
+            if let Some((id, _)) = active_folder(ui) {
+                act(ui, |b| b.open_live_source(id));
+            }
+        }
+        Command::StopLiveFolder => {
+            if let Some((id, _)) = active_folder(ui) {
+                act(ui, |b| b.stop_live_folder(id));
+            }
+        }
         Command::NewWindow => super::new_window(ui),
         Command::FullScreen => act(ui, Browser::toggle_full_screen),
         Command::StopLoading => act(ui, Browser::stop),
