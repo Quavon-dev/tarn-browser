@@ -70,7 +70,6 @@ pub(crate) enum Msg {
     DownloadStarted { profile: Id, request: u64, result: Result<u64, String> },
     DownloadChanged { profile: Id, download: u64, state: &'static str, filename: Option<String> },
     AuthDone { profile: Id, request: u64, redirect: Option<Url> },
-    ServersAnswered { profile: Id, request: u64, allow: bool },
 }
 
 type Effects = Vec<Effect<ExtensionPage>>;
@@ -529,10 +528,6 @@ pub(crate) fn on_msg(msg: Msg, cx: &mut App) {
             let effects = core.tarn.borrow_mut().rt.auth_flow_done(profile, request, redirect.as_ref());
             run(&core, effects, cx);
         }
-        Msg::ServersAnswered { profile, request, allow } => {
-            let effects = core.tarn.borrow_mut().rt.servers_answered(profile, request, allow, &core.disk, Instant::now());
-            run(&core, effects, cx);
-        }
         Msg::Notification { profile, install, id, clicked } => {
             let tabs = tab_infos(&core, profile, cx);
             let policy = policy(&core, profile);
@@ -848,17 +843,23 @@ fn refresh_servers(_: &Rc<AppCore>, _: Id, _: Option<&str>) {}
 #[cfg(target_os = "macos")]
 fn ask_servers(core: &Rc<AppCore>, profile: Id, request: u64, (name, servers): (&str, &[String]), cx: &mut App) {
     let (title, detail) = core_ext::servers::question(&crate::extensions::shown(name), servers);
-    let sender = core.tarn.borrow().sender.clone();
     let mut asked = false;
     crate::shared::each(cx, |b, window, cx| {
         let shows = b.model.agent_profile.is_none() && b.model.current_space().is_some_and(|s| !s.private && s.space.profile_id == profile);
-        let Some(sender) = sender.clone().filter(|_| shows && !asked) else { return };
+        if !shows || asked {
+            return;
+        }
         asked = true;
         let answers = [gpui::PromptButton::new("Allow"), gpui::PromptButton::cancel("Don\u{2019}t Allow")];
         let answer = window.prompt(gpui::PromptLevel::Warning, &title, Some(&detail), &answers, cx);
-        cx.spawn(async move |_, _| {
+        cx.spawn(async move |_, cx| {
             let allow = answer.await == Ok(0);
-            sender.unbounded_send(Msg::ServersAnswered { profile, request, allow }).ok();
+            cx.update(|cx| {
+                let core = crate::shared::core(cx);
+                let effects = core.tarn.borrow_mut().rt.servers_answered(profile, request, allow, &core.disk, Instant::now());
+                run(&core, effects, cx);
+            })
+            .ok();
         })
         .detach();
     });

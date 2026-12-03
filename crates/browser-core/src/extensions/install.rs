@@ -647,6 +647,7 @@ mod tests {
         for origin in [tarn_ext::servers::EVERY, "https://vault.test"] {
             store.set_extension_page_origin(profile, &id, origin, true).unwrap();
         }
+        assert_eq!(store.extension_page_origins(profile, &id).unwrap().len(), 2);
         let moved = TARN.replace("\"1.0\"", "\"1.1\"").replace("*://*.shop.test/*", "<all_urls>");
         install(&moved.replace("\"permissions\"", r#""host_permissions":["https://vault.test/*"],"permissions""#), Some(&id));
         assert_eq!(store.extension_page_origins(profile, &id).unwrap(), ["https://vault.test"], "content-script matches grant no server");
