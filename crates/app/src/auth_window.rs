@@ -8,17 +8,17 @@ use engine::{Event, Host, WebView};
 use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui::{
-    App, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription,
-    WeakEntity, Window, WindowHandle, div, px,
+    App, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render, StatefulInteractiveElement, Styled, Subscription, WeakEntity, Window,
+    WindowHandle, div, px,
 };
 use store::Id;
-use ui::controls::{button, open_popup};
-use ui::text::{OneLine, bounded_title};
-use ui::theme::{TEXT, TEXT_SMALL, Theme};
+use ui::controls::{button, open_movable_popup};
+use ui::text::bounded_title;
+use ui::theme::{TEXT, Theme};
 use url::Url;
 
 use crate::browser::{Browser, page_corner};
-use crate::link_peek::{Frame, HEADER, PAD, SHADOW, mini_layout, peek_origin};
+use crate::link_peek::{Frame, HEADER, PAD, SHADOW, drag_title, mini_layout};
 use crate::prefs::Pref;
 use crate::tarn_ext::Msg;
 
@@ -50,7 +50,7 @@ impl Browser {
         cx.defer(move |cx| {
             let inset = [SHADOW / 2., SHADOW, SHADOW, SHADOW];
             let (handle, popup) =
-                open_popup(cx, bounds, display, true, inset, Theme::radius_panel(), |window, cx| AuthWindow::new(browser.clone(), window, cx));
+                open_movable_popup(cx, bounds, display, inset, Theme::radius_panel(), |window, cx| AuthWindow::new(browser.clone(), window, cx));
             let attached = match (handle, popup) {
                 (Some(handle), Some(popup)) => browser.update(cx, |b, cx| b.attach_auth(handle, &popup, cx)).unwrap_or(false),
                 (handle, _) => {
@@ -209,8 +209,7 @@ impl Render for AuthWindow {
             .flex()
             .items_center()
             .gap_2()
-            .child(peek_origin(host, insecure))
-            .child(div().flex_1().text_size(px(TEXT_SMALL)).text_color(Theme::muted()).one_line(SharedString::from(bounded_title(&auth.title))))
+            .child(drag_title(auth.host.clone(), host, insecure, bounded_title(&auth.title)))
             .child(
                 button("auth-cancel", "Cancel", true)
                     .tooltip(crate::shortcuts::tip("Cancel", &crate::CloseTab))

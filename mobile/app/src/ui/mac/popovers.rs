@@ -355,7 +355,7 @@ fn share_body(ui: Ui, url: String, title: String) -> impl IntoElement {
         .child(pop::separator())
         .child(pop::rows(vec![row(
             glyphs::BOOKMARK,
-            "Add to Reading List",
+            "Save to Reading List",
             Box::new(move || {
                 ui.act(|s| {
                     s.save_for_later(browser_core::now());

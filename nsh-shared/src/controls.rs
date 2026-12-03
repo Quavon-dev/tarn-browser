@@ -631,7 +631,7 @@ fn row_frame(ix: usize) -> View {
         .when(ix > 0, |v| v.border_t_1().border_color(Theme::separator))
 }
 
-fn row_text(title: String, detail: String) -> View {
+pub fn row_text(title: String, detail: String) -> View {
     view()
         .py_1()
         .child(label(title).font_weight(FontWeight::MEDIUM).number_of_lines(1_u32))

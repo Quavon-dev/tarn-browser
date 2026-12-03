@@ -22,8 +22,8 @@ use windows_sys::Win32::UI::Shell::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GWLP_HWNDPARENT, GetClientRect, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId, HTTRANSPARENT, HWND_TOP, MA_NOACTIVATE, MB_ICONWARNING,
-    MB_OK, MessageBoxW, SPI_GETCLIENTAREAANIMATION, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, SystemParametersInfoW,
-    WM_MOUSEACTIVATE, WM_NCDESTROY, WM_NCHITTEST, WM_SIZE,
+    MB_OK, MessageBoxW, SPI_GETCLIENTAREAANIMATION, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos,
+    SystemParametersInfoW, WM_MOUSEACTIVATE, WM_NCDESTROY, WM_NCHITTEST, WM_SIZE,
 };
 use windows_sys::core::BOOL;
 
@@ -97,6 +97,22 @@ impl Host {
     pub fn ignore_mouse(&self) {
         // SAFETY: a window of this thread; the subclass is removed when the window is destroyed.
         unsafe { SetWindowSubclass(self.hwnd, Some(see_through_window), 2, 0) };
+    }
+
+    /// The caption hit-test of a movable GPUI window drags it on Windows, so nothing more is needed.
+    pub fn drag_window(&self) {}
+
+    /// Sizes this window's client area to `width` by `height` points with its top-left corner in place.
+    pub fn resize_keeping_top(&self, width: f64, height: f64) {
+        let (_, _, width, height) = self.pixels(0.0, 0.0, width, height);
+        let (mut client, mut window) = (RECT { left: 0, top: 0, right: 0, bottom: 0 }, RECT { left: 0, top: 0, right: 0, bottom: 0 });
+        // SAFETY: a window of this thread; valid out-parameters.
+        unsafe {
+            if GetClientRect(self.hwnd, &mut client) != 0 && GetWindowRect(self.hwnd, &mut window) != 0 {
+                let (frame_w, frame_h) = (window.right - window.left - client.right, window.bottom - window.top - client.bottom);
+                SetWindowPos(self.hwnd, HWND_TOP, 0, 0, width + frame_w, height + frame_h, SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOMOVE);
+            }
+        }
     }
 
     /// Keeps this pop-up window from taking focus when clicked, so the window it belongs to keeps

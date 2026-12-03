@@ -154,9 +154,11 @@ fn navigation(b: &Browser, page: &PageState, cx: &mut Context<Browser>) -> Div {
 
 pub(crate) fn sidebar_toggle(b: &Browser, cx: &mut Context<Browser>) -> Stateful<Div> {
     let tip = if b.sidebar_open { "Hide Sidebar" } else { "Show Sidebar" };
-    ui::glass::control(tab_stop(icon_button("toggle-sidebar", Icon::Sidebar, true)).when(Theme::liquid().is_some(), |d| d.size(px(32.))), 16.)
-        .tooltip(crate::shortcuts::tip(tip, &crate::ToggleSidebar))
-        .on_click(cx.listener(|b, _, _, cx| b.toggle_sidebar(cx)))
+    let button = match Theme::liquid() {
+        Some(_) => ui::controls::round_button("toggle-sidebar", 32.).child(ui::icon::icon(Icon::Sidebar, 16., Theme::muted())),
+        None => icon_button("toggle-sidebar", Icon::Sidebar, true),
+    };
+    button.tooltip(crate::shortcuts::tip(tip, &crate::ToggleSidebar)).on_click(cx.listener(|b, _, _, cx| b.toggle_sidebar(cx)))
 }
 
 /// Back, Forward and Reload.

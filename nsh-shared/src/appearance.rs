@@ -547,7 +547,7 @@ fn accent_row<H: Host>(pane: Pane<H>) -> View {
             .into_element()
     });
     row()
-        .child(view().flex_col().flex_1().child(label("Accent")).child(small("Buttons, selection and focus.")))
+        .child(view().flex_col().flex_1().min_w(px(200.)).child(label("Accent")).child(small("Buttons, selection and focus.")))
         .child(view().flex_row().flex_wrap().gap_2().children(swatches))
 }
 
@@ -667,7 +667,7 @@ fn installable_rows<H: Host, C: Copy + PartialEq + 'static>(pane: Pane<H>, k: In
     let host = pane.host;
     rows.push(
         row()
-            .child(view().flex_col().flex_1().child(label(k.more)).child(small(k.more_about)))
+            .child(view().flex_col().flex_1().min_w(px(200.)).child(label(k.more)).child(small(k.more_about)))
             .child(pill(k.add_many, move || host.open_link(browser_core::extensions::THEME_STORE_URL)))
             .child(pill(k.add_file, move || pane.import_installable(file, add))),
     );
@@ -804,6 +804,7 @@ fn official_section<H: Host>(pane: Pane<H>) -> Option<View> {
                     view()
                         .flex_col()
                         .flex_1()
+                        .min_w(px(200.))
                         .child(label("Reviewed and signed by Tarn"))
                         .child(small("Browse them at themes.tarnbrowser.com and press Install in Tarn there.")),
                 )
@@ -811,14 +812,21 @@ fn official_section<H: Host>(pane: Pane<H>) -> Option<View> {
         )
         .children(installed.then(|| {
             row()
-                .child(view().flex_col().flex_1().child(label("Updates")).child(small("Tarn asks GitHub for the official list only when you press Check.")))
+                .child(
+                    view()
+                        .flex_col()
+                        .flex_1()
+                        .min_w(px(200.))
+                        .child(label("Updates"))
+                        .child(small("Tarn asks GitHub for the official list only when you press Check.")),
+                )
                 .child(pill("Check for Updates", move || pane.show_official()))
                 .into_element()
         }))
         .children(rows.into_iter().map(|r| {
             let (entry, existing) = (r.entry, r.existing);
             row()
-                .child(view().flex_col().flex_1().child(label(r.name)).child(small(r.detail)))
+                .child(view().flex_col().flex_1().min_w(px(200.)).child(label(r.name)).child(small(r.detail)))
                 .child(match r.action {
                     Some(action) => pill(action, move || pane.install_official(entry.clone(), existing)).into_element(),
                     None => small("Installed").into_element(),
@@ -838,6 +846,8 @@ fn github_row<H: Host>(pane: Pane<H>) -> View {
         .value(move || pane.repo.with(|r| r.0.clone()))
         .on_change(move |v: &str| pane.repo.set(Repo(v.to_owned())))
         .on_submit(move |_: &str| install())
+        .auto_capitalize(AutoCapitalize::None)
+        .auto_correct(false)
         .placeholder("owner/repository")
         .label("GitHub repository")
         .min_w(px(180.))
@@ -995,6 +1005,7 @@ fn body<H: Host>(pane: Pane<H>) -> View {
                             view()
                                 .flex_col()
                                 .flex_1()
+                                .min_w(px(200.))
                                 .child(label("A theme file"))
                                 .child(small("A .css theme from someone else. Its website styles stay off until you turn them on.")),
                         )
@@ -1002,7 +1013,7 @@ fn body<H: Host>(pane: Pane<H>) -> View {
                 )
                 .child(
                     row()
-                        .child(view().flex_col().flex_1().child(label("From the clipboard")).child(small("Paste a theme you copied.")))
+                        .child(view().flex_col().flex_1().min_w(px(200.)).child(label("From the clipboard")).child(small("Paste a theme you copied.")))
                         .child(accent_pill("Paste Theme", move || pane.paste())),
                 ),
         )

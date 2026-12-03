@@ -321,7 +321,7 @@ fn tile(name: String, logo: View, on: Rc<dyn Fn() -> bool>, press: impl Fn() + '
         .border_1()
         .border_color(move || if edge() { Theme::accent() } else { Theme::control() })
         .child(logo)
-        .child(small(name).text_color(Theme::text).number_of_lines(1u32))
+        .child(small(name).text_color(Theme::text).text_center().number_of_lines(2u32))
         .child(view().absolute().top(px(6.)).right(px(6.)).opacity(move || if badge() { 1_f32 } else { 0. }).child(check_badge(on)))
         .into_element()
 }
@@ -499,16 +499,7 @@ fn body(ui: Ui, step: Step) -> AnyElement {
         Step::Welcome => {
             options(ui, plain(Pace::ALL.map(|p| (p, p.label(), p.note()))), |s| s.flow.choices.pace, |s, v| s.flow.choices.pace = v).into_element()
         }
-        Step::NewTab => options(
-            ui,
-            plain([
-                (false, "Straight to typing", "The command bar opens, ready for a search or an address"),
-                (true, "The start page", "Your pinned apps and recent pages first"),
-            ]),
-            |s| s.flow.choices.start_page,
-            |s, v| s.flow.choices.start_page = v,
-        )
-        .into_element(),
+        Step::NewTab => options(ui, plain(setup::NEW_TAB), |s| s.flow.choices.start_page, |s, v| s.flow.choices.start_page = v).into_element(),
         Step::Habits => group()
             .children(setup::habits(client(ui)).map(|(ix, habit)| {
                 let on = move || ui.setup.with(|s| s.as_ref().is_some_and(|s| s.flow.choices.habits[ix]));
@@ -1163,7 +1154,7 @@ fn preview(ui: Ui, step: Step, big: bool) -> AnyElement {
             } else {
                 search_field(view().child(image(icons::SEARCH).w(px(16.)).h(px(16.)).tint_color(Theme::faint)), "Search or enter an address".to_owned(), big)
             };
-            let note = if c.start_page { "The start page" } else { "Straight to typing" };
+            let note = setup::new_tab_label(c.start_page);
             stage(centre.gap_6().child(subject).child(preview_pill(note.to_owned())), if big { 480. } else { 320. }).into_element()
         }
         Step::Habits => centre
@@ -1290,8 +1281,7 @@ pub fn page(ui: Ui) -> impl IntoElement {
         let column =
             view().flex_1().gap_3().p_4().child(header).child(scroll().key(format!("setup-{at}")).flex_1().child(view().pb_4().child(questions))).child(footer);
         let card = super::surface(Theme::radius_card()).flex_1().mx_2().mt_1().mb_2().overflow_hidden().bind_motion(&tarn_nsh_shared::motion::popup_in());
-        let card = if intro { card.relative().child(intro_veil(ui)) } else { card };
-        Some(if wide {
+        let card = if wide {
             card.flex_row().child(column.max_w(px(520.))).child(
                 view()
                     .flex_1()
@@ -1307,7 +1297,8 @@ pub fn page(ui: Ui) -> impl IntoElement {
             )
         } else {
             card.child(column)
-        })
+        };
+        Some(if intro { card.relative().child(intro_veil(ui)) } else { card })
     })
 }
 
