@@ -38,7 +38,10 @@ if [[ "$profile" == release ]]; then
   done
   RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }--remap-path-prefix=${paths[0]}=/tarn --remap-path-prefix=${paths[1]}=/cargo"
   RUSTFLAGS+=" --remap-path-prefix=${paths[2]}=/rustc --remap-path-prefix=${paths[3]}=/cef -Clink-arg=-Wl,-oso_prefix,${paths[0]}/"
-  export RUSTFLAGS
+  maps="-ffile-prefix-map=${paths[0]}=/tarn -ffile-prefix-map=${paths[1]}=/cargo -ffile-prefix-map=${paths[3]}=/cef"
+  CFLAGS="${CFLAGS:+$CFLAGS }$maps"
+  CXXFLAGS="${CXXFLAGS:+$CXXFLAGS }$maps"
+  export RUSTFLAGS CFLAGS CXXFLAGS
 fi
 cargo build "${build[@]}" -p app -p chromium-helper --features "app/chromium,chromium-helper/chromium${TARN_EXTRA_FEATURES:+,$TARN_EXTRA_FEATURES}"
 
