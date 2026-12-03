@@ -52,11 +52,14 @@ pub fn render(b: &mut Browser, window: &mut Window, cx: &mut Context<Browser>) -
     tabs.sort_by_key(|(slot, _, _)| *slot);
     let separator = !strip.pinned.is_empty() && !strip.tabs.is_empty();
     let growing = b.model.active.is_some_and(|k| b.motion.entering.iter().any(|(id, at)| *id == k.id && at.elapsed() < TAB_IN));
-    if b.strip_revealed != b.model.active || growing {
-        // Until the strip has been laid out once, GPUI drops a scroll request unapplied.
-        if b.strip_scroll.bounds().size.width > px(0.) {
+    let width = b.strip_scroll.bounds().size.width;
+    if b.strip_revealed != b.model.active || growing || b.strip_width != width {
+        // GPUI applies a scroll request against the width measured in the previous frame, so a
+        // reveal repeats until the strip's width has settled.
+        if width > px(0.) && b.strip_width == width {
             b.strip_revealed = b.model.active;
         } else {
+            b.strip_width = width;
             window.on_next_frame(|window, _| window.refresh());
         }
         let keys = pinned.iter().map(|(k, _)| *k).chain(separator.then_some(None)).chain(tabs.iter().map(|(_, k, _)| *k));

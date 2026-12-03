@@ -303,6 +303,8 @@ impl Browser {
                 },
                 |_, _, _, _| {},
             );
+            self.strip_revealed = None;
+            self.strip_width = gpui::px(0.);
             return root.bg(gpui::black()).child(page.size_full()).into_any_element();
         }
         root.children(sidebar)
@@ -320,6 +322,7 @@ impl Browser {
                             d.child(tab_strip::render(self, window, cx))
                         } else {
                             self.strip_revealed = None;
+                            self.strip_width = gpui::px(0.);
                             d
                         }
                     })

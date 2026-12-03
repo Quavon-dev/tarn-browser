@@ -364,6 +364,7 @@ pub struct Browser {
     pub(crate) strip_hovered: Option<TabKey>,
     pub(crate) strip_scroll: gpui::ScrollHandle,
     pub(crate) strip_revealed: Option<TabKey>,
+    pub(crate) strip_width: gpui::Pixels,
     /// Whether the pointer has left the window since it last moved in it.
     pub(crate) pointer_away: bool,
     pub(crate) hang: engine::lifecycle::Hang<TabKey>,
@@ -621,6 +622,7 @@ impl Browser {
             strip_hovered: None,
             strip_scroll: gpui::ScrollHandle::new(),
             strip_revealed: None,
+            strip_width: gpui::px(0.),
             pointer_away: false,
             hang: Default::default(),
             agent_gate: None,
