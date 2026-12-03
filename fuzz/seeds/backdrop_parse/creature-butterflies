@@ -1,0 +1,74 @@
+/* Based on ascii-animals (https://github.com/DesignerStephen1/ascii-animals). Copyright (c) 2026 drewdi, Copyright (c) 2026 Stephen Zhang. MIT License. */
+/* The licence text is in LICENSES/MIT.txt. */
+/* Blue morpho butterflies on migration: flapping, gliding with the wings held flat, shedding
+   scales on the downstroke. A click pushes the ones nearby away and ends their glide. */
+@tarn-backdrop { name: "Blue Morpho"; author: "DesignerStephen1 (ascii-animals, MIT)"; version: "1"; }
+
+@tarn-layer gradient { colors: #06070c, #06070c; speed: 0; }
+
+@tarn-layer creature {
+  seed: 1;
+  area: 48000; density: 1.05; scale: 1; size: 1.25;
+  cruise: 94.5; direction: 49; sway: 0; spread: 0;
+  farthest: 0.18; far-bias: 1.7; fog: 0.75;
+  grip: 5; separation: 700 0.42; max-speed: 2.2;
+  detail: 1.3; shimmer: 0.3; sparkle: 0.12; extent: 0.75;
+  trail: 1.55; trail-fade: 0.15; trail-color: #609cff;
+  grid: #ffffff0f;
+  react: scatter; reach: 30; strength: 50;
+  startle: push flap course;
+
+  --flutter: 0;
+  --beat: "(0.5 + 0.5 * cos(phase)) ^ 0.8";
+  --open: "0.1 + 0.9 * (beat * (1 - glide) + 0.96 * glide)";
+  --stroke: "max(0, -sin(phase)) * (1 - glide)";
+
+  steer: velocity;
+  face: velocity 7;
+  jitter: "flutter * 1.3 * (1 - 0.8 * glide) * (0.5 + 0.5 * depth)";
+  thrust: "stroke * 1.4";
+  phase-rate: "tau * 2.6 * (0.8 + 0.6 * clamp(speed / (cruise * 2), 0, 1)) * (1 - 0.9 * glide)";
+  yaw: "0.06 * sin(phase)";
+  light: "0.6 + 0.4 * open";
+  tilt: "open * 3";
+
+  /* A glide starts with a chance of 0.35 x 2.75 per second while flapping fast enough. */
+  @mode flap { duration: "rexp(1.04)"; next: glide "if(speed > cruise * 0.5, 1, 0)"; }
+  @mode glide { duration: "rand(0.5, 1.4)"; next: flap; ease: 6; }
+
+  @part profile body {
+    axis: along; range: -0.32 0.17; mirror: none;
+    width: "max(if(u > 0.11, sqrt(max(0, 0.0009 - (u - 0.14) ^ 2)), if(u > -0.04, 0.034, 0.03 * (1 - 0.6 * (-0.04 - u) / 0.28))), 0.4 * cell)";
+    ink: body #1e1e2a;
+  }
+
+  @part fan forewing {
+    root: 0.06 0; squash: "max(0.08, open)";
+    from: -0.3; to: 1.0; reach: 0.56; peak: 0.55; round: 0.5;
+    zone: "r > 0.86 and r < 0.95 and abs(fract(a * 5) - 0.5) < 0.14" spot #ecf0ff;
+    zone: "r > 0.86" dark #161c3e;
+    zone: "r < 0.08" dark #1a2c6e;
+    zone: "a > 0.9" dark #1e3278;
+    ink: shimmer mix(#3287ff, #78c3ff, "r");
+  }
+
+  @part fan hindwing {
+    root: -0.02 0; squash: "max(0.08, open)";
+    from: -1.45; to: 0.15; reach: 0.44; peak: 0.48; round: 0.42; scallop: 0.04 7;
+    zone: "r > 0.86" dark #161c3e;
+    zone: "r < 0.08" dark #1a2c6e;
+    ink: shimmer mix(#3287ff, #78c3ff, "r");
+  }
+
+  @part line feeler {
+    from: 0.16 0.012;
+    to: "0.37 + 0.012 * sin(t * 3 + id)" "0.12 + 0.012 * sin(t * 3 + id)";
+    color: #96a0c8; tip: "o" "span > 120";
+  }
+
+  /* Downstrokes shed scales from the forewing tips: the lobe's peak at 0.95 of its reach. */
+  @part shed scales {
+    at: 0.2745 "0.4868 * open";
+    amount: "(0.02 + 0.1 * stroke) * depth";
+  }
+}

@@ -1,0 +1,102 @@
+/* Based on ascii-animals (https://github.com/DesignerStephen1/ascii-animals). Copyright (c) 2026 drewdi, Copyright (c) 2026 Stephen Zhang. MIT License. */
+/* The licence text is in LICENSES/MIT.txt. */
+/* Emerald hawker dragonflies: hover with a little bob, dart off, cruise along the course, hover
+   again. Clear veined wings with an amber leading edge and a glint sweeping along each beat.
+   A click near one sends it darting straight ahead. */
+@tarn-backdrop { name: "Dragonflies"; author: "DesignerStephen1 (ascii-animals, MIT)"; version: "1"; }
+
+@tarn-layer gradient { colors: #06070c, #06070c; speed: 0; }
+
+@tarn-layer creature {
+  seed: 4;
+  area: 150000; density: 2.1; scale: 2.1; size: 1;
+  cruise: 70; direction: 49; sway: 0; spread: 0;
+  farthest: 0.32; far-bias: 3; fog: 0.26;
+  grip: 5; separation: 720 0.42; max-speed: 6;
+  detail: 1.3; sparkle: 0.18; extent: 0.74;
+  trail: 0.6; trail-fade: 1.2; trail-color: #8cffbe;
+  grid: #ffffff0f;
+  react: scatter; reach: 30; strength: 50;
+  startle: none dart course; startle-time: "0.25 + 0.3 * strength";
+
+  /* Fore and hind pairs beat out of step but stay mostly spread; the glint sweeps root to tip. */
+  --fore: "0.86 + 0.14 * cos(phase)";
+  --hind: "0.86 + 0.14 * cos(phase + 1.7)";
+  --glint: "fract(phase / tau)";
+
+  steer: velocity;
+  phase-rate: "tau * 7";
+  light: "0.92 + 0.08 * fore";
+
+  /* Mostly brief hovers, now and then a long one. */
+  @mode hover {
+    duration: "min(3, max(0.15, rexp(0.7))) * 1.3"; next: dart;
+    steer: velocity 20; pace: 0.25; face: aim 2.5;
+    push: "40 * (cos(t * 3 + id) * cos(heading) + sin(t * 4.3 + id * 2) * sin(heading))"
+          "40 * (sin(t * 4.3 + id * 2) * cos(heading) - cos(t * 3 + id) * sin(heading))";
+  }
+  @mode dart {
+    duration: "if(alarm > 0.999, 0.25 + 0.3 * strength, rand(0.15, 0.45))"; next: patrol 0.5, hover 0.5;
+    steer: velocity 10; pace: 6; aim: "rand(-0.08, 0.08)"; face: aim 14;
+  }
+  @mode patrol {
+    duration: "rand(1.2, 4.5)"; next: dart 0.35, hover 0.65;
+    steer: velocity 3; pace: 1.8; aim: "0.07 * noise(t * 0.8, 1)"; face: velocity 4;
+  }
+
+  /* Legs tucked under the thorax, drawn first so the body covers their roots. */
+  @part line hindlegs { from: 0.14 0.03; to: 0.2 0.07; color: #283c2c; }
+  @part line forelegs { from: 0.1 0.03; to: 0.12 0.08; color: #283c2c; }
+
+  @part ellipse thorax {
+    at: 0.12 0; size: 0.07 0.046;
+    zone: "fract((u + v) * 22) < 0.5" lit #60e882 glyphs("#8");
+    ink: lit #1c462c glyphs("#8");
+  }
+
+  /* A long thin abdomen banded emerald at every segment with a pale joint, darkest at the tip. */
+  @part profile abdomen {
+    axis: along; range: -0.74 0.06;
+    width: "max(0.017 - 0.006 * (0.06 - u) / 0.8, 0.38 * cell)";
+    zone: "u < -0.66" dark #12281c;
+    zone: "fract(u * 20) < 0.1" lit #c8ffdc glyphs("-");
+    zone: "fract(u * 20) < 0.45" lit #32dc78 glyphs("=");
+    ink: lit #18482e glyphs(":=");
+  }
+
+  @part profile forewing {
+    axis: across; pivot: 0.11 0.02; turn: -0.08; squash: "fore";
+    range: 0.02 0.52; offset: 0.11;
+    width: "0.062 * sin(pi * (0.1 + 0.9 * s)) ^ 0.45";
+    zone: "s > 0.82 and s < 0.9 and q > 0.35" lit #b04628 glyphs("#");
+    zone: "q > 0.72" glow #eca846 glyphs(line("atan2(side * cos(0.08), sin(0.08))"));
+    zone: "abs(s - glint) < 0.05 and hash(round(u * 60) + floor(t * 24) * 131, round(v * side * 60)) > 0.45" glow #ffffff glyphs("*+");
+    zone: "(abs(q + 0.15) < 0.09 or abs(q - 0.35) < 0.07 or q < -0.85 or s > 0.97) and fract(s * 9) < 0.09" glow #e2ecd6 glyphs("+");
+    zone: "abs(q + 0.15) < 0.09 or abs(q - 0.35) < 0.07 or q < -0.85 or s > 0.97" glow #e2ecd6 glyphs(line("atan2(side * cos(0.08), sin(0.08))"));
+    zone: "fract(s * 9) < 0.09" glow #e2ecd6 glyphs(line("atan2(-side * sin(0.08), cos(0.08))"));
+    zone: "s < 0.18" glass #5adc8c glyphs(".");
+    zone: "hash(round(u * 50), round(v * side * 50)) > 0.6" glow #e2ecd6 glyphs(".");
+    ink: none;
+  }
+
+  /* Hindwings: broader at the base. */
+  @part profile hindwing {
+    axis: across; pivot: 0.06 0.02; turn: 0.05; squash: "hind";
+    range: 0.02 0.5; offset: 0.06;
+    width: "0.07 * sin(pi * (0.1 + 0.9 * s)) ^ 0.45 * (1 + 0.5 * (1 - s) * (1 - s))";
+    zone: "s > 0.82 and s < 0.9 and q > 0.35" lit #b04628 glyphs("#");
+    zone: "q > 0.72" glow #eca846 glyphs(line("atan2(side * cos(0.05), -sin(0.05))"));
+    zone: "abs(s - glint) < 0.05 and hash(round(u * 60) + floor(t * 24) * 131, round(v * side * 60)) > 0.45" glow #ffffff glyphs("*+");
+    zone: "(abs(q + 0.15) < 0.09 or abs(q - 0.35) < 0.07 or q < -0.85 or s > 0.97) and fract(s * 9) < 0.09" glow #e2ecd6 glyphs("+");
+    zone: "abs(q + 0.15) < 0.09 or abs(q - 0.35) < 0.07 or q < -0.85 or s > 0.97" glow #e2ecd6 glyphs(line("atan2(side * cos(0.05), -sin(0.05))"));
+    zone: "fract(s * 9) < 0.09" glow #e2ecd6 glyphs(line("atan2(side * sin(0.05), cos(0.05))"));
+    zone: "s < 0.18" glass #5adc8c glyphs(".");
+    zone: "hash(round(u * 50), round(v * side * 50)) > 0.6" glow #e2ecd6 glyphs(".");
+    ink: none;
+  }
+
+  /* Eyes: one white cell each with a black pupil, on dragonflies big enough for two cells. */
+  @part spot eyes { at: 0.2 0.034; when: "0.068 >= cell"; glyph: "o"; color: #0a0a0c; fill: #f0f0e8; }
+
+  @part shed glints { at: 0 0; mirror: none; amount: "0.06 * depth * dart"; }
+}

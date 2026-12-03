@@ -7,8 +7,11 @@
 
 use std::f32::consts::TAU;
 
+use crate::creature::{Click, Creature};
+use crate::creature_flock::{Flock, MAX_STEPS, Poke, STEP, STEP_NODES};
 use crate::effects::STILL;
 use crate::fog;
+use crate::formula::Budget;
 use crate::theme::{Fog, Tokens};
 
 pub const MAX_LAYERS: usize = 4;
@@ -21,6 +24,8 @@ pub const SCRIM: f32 = 0.5;
 pub const CELL: (f32, f32) = (0.602, 1.1);
 pub const FOG_SIZE: f32 = 10.;
 const SCATTER: f32 = 1.5;
+const WARM_STEPS: usize = 240;
+const WARM_NODES: u64 = 10 * STEP_NODES;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rect {
@@ -151,6 +156,7 @@ pub enum Kind {
     Grid { kind: GridKind, spacing: f32 },
     Glyphs { chars: String, density: f32 },
     Sprite(Sprite),
+    Creature(Box<Creature>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -184,7 +190,7 @@ impl Default for Sprite {
 }
 
 impl Kind {
-    pub const NAMES: [&str; 7] = ["gradient", "particles", "waves", "blobs", "grid", "glyphs", "sprite"];
+    pub const NAMES: [&str; 8] = ["gradient", "particles", "waves", "blobs", "grid", "glyphs", "sprite", "creature"];
 
     /// The layer type named `name`, with its defaults.
     pub fn named(name: &str) -> Option<Kind> {
@@ -196,6 +202,7 @@ impl Kind {
             "grid" => Kind::Grid { kind: GridKind::Flat, spacing: 24. },
             "glyphs" => Kind::Glyphs { chars: String::from_utf8_lossy(fog::RAMP).into_owned(), density: 50. },
             "sprite" => Kind::Sprite(Sprite::default()),
+            "creature" => Kind::Creature(Box::default()),
             _ => return None,
         })
     }
@@ -220,8 +227,9 @@ impl Layer {
         Layer { kind, opacity: 100., speed: 50., colors: Vec::new(), react: React::None, reach: 30., strength: 50., dims: true }
     }
 
+    /// Whether it takes the pointer or clicks: a reaction, or a creature layer that takes clicks as food.
     pub fn reacts(&self) -> bool {
-        self.react != React::None
+        self.react != React::None || matches!(&self.kind, Kind::Creature(c) if c.click == Click::Food)
     }
 }
 
@@ -397,15 +405,26 @@ impl Ctx<'_> {
 }
 
 /// Frame of `scene` for a `size` area at `t` seconds, with the start card at `card`. With Reduce
-/// Motion the shells draw `still` instead.
+/// Motion the shells draw `still` instead. A scene with creatures is drawn by a `Stage` kept from
+/// frame to frame; here each call starts a new one.
 pub fn frame(scene: &Scene, size: (f32, f32), card: Rect, t: f32, input: &Input) -> Vec<Prim> {
+    Stage::new(scene.clone()).frame(size, card, t, input)
+}
+
+type Creatures<'a> = dyn FnMut(usize, &Creature, &Ctx, &mut Vec<(Prim, usize)>) + 'a;
+
+fn valid((w, h): (f32, f32)) -> bool {
+    w.is_finite() && h.is_finite() && w > 0. && h > 0.
+}
+
+fn compose(scene: &Scene, size: (f32, f32), card: Rect, t: f32, input: &Input, creatures: &mut Creatures) -> Vec<Prim> {
     let (w, h) = size;
-    if !(w.is_finite() && h.is_finite() && w > 0. && h > 0.) {
+    if !valid(size) {
         return Vec::new();
     }
     let t = if t.is_finite() { t } else { STILL };
     let mut layers: Vec<(Vec<(Prim, usize)>, bool)> = Vec::new();
-    for layer in scene.layers.iter().take(MAX_LAYERS) {
+    for (i, layer) in scene.layers.iter().take(MAX_LAYERS).enumerate() {
         let palette: &[u32] = if layer.colors.is_empty() { &Tokens::DARK.fog } else { &layer.colors[..layer.colors.len().min(MAX_COLORS)] };
         let ctx = Ctx {
             w,
@@ -419,7 +438,13 @@ pub fn frame(scene: &Scene, size: (f32, f32), card: Rect, t: f32, input: &Input)
             input,
         };
         let mut out = Vec::new();
-        layer_prims(&layer.kind, &ctx, card, &mut out);
+        match &layer.kind {
+            Kind::Creature(c) => {
+                creatures(i, c, &ctx, &mut out);
+                out.retain(|(p, _)| finite(p));
+            }
+            kind => layer_prims(kind, &ctx, card, &mut out),
+        }
         out.truncate(MAX_PRIMS);
         layers.push((out, layer.dims));
     }
@@ -445,6 +470,132 @@ pub fn frame(scene: &Scene, size: (f32, f32), card: Rect, t: f32, input: &Input)
         prims.push(Prim::Scrim { rect: guard, radius: CARD_PAD, alpha: SCRIM });
     }
     prims
+}
+
+fn finite(p: &Prim) -> bool {
+    let b = bounds(p);
+    [b.x, b.y, b.w, b.h].iter().all(|v| v.is_finite())
+}
+
+/// A scene with the state its creature layers keep between frames: the shells keep one per view
+/// and make a new one when the scene changes. The flocks step at a fixed rate on the frame times
+/// they are given, so the same calls give the same frames.
+pub struct Stage {
+    scene: Scene,
+    flocks: Vec<Option<Flock>>,
+    clock: Option<f32>,
+    pending: f64,
+    click: Option<((f32, f32), f32)>,
+    still: Option<((f32, f32), Rect, Vec<Prim>)>,
+}
+
+impl Stage {
+    pub fn new(scene: Scene) -> Stage {
+        Stage { scene, flocks: Vec::new(), clock: None, pending: 0., click: None, still: None }
+    }
+
+    pub fn scene(&self) -> &Scene {
+        &self.scene
+    }
+
+    fn seed(c: &Creature, i: usize) -> u64 {
+        u64::from(c.seed.unwrap_or(i as u32 + 1))
+    }
+
+    fn poke(layer: &Layer, size: (f32, f32), pointer: Option<(f32, f32)>) -> Poke {
+        Poke {
+            react: layer.react,
+            reach: f64::from(layer.reach.clamp(0., 100.) / 100. * size.0.min(size.1)),
+            strength: f64::from(layer.strength.clamp(0., 100.) / 100.),
+            pointer: pointer.map(|(x, y)| (f64::from(x), f64::from(y))),
+        }
+    }
+
+    pub fn frame(&mut self, size: (f32, f32), card: Rect, t: f32, input: &Input) -> Vec<Prim> {
+        if !valid(size) {
+            return Vec::new();
+        }
+        let t = if t.is_finite() { t } else { STILL };
+        let steps = match self.clock.replace(t) {
+            Some(last) if t > last => {
+                self.pending += f64::from(t - last).min(0.1);
+                let n = ((self.pending / STEP) as usize).min(MAX_STEPS);
+                self.pending = if n == MAX_STEPS { 0. } else { self.pending - n as f64 * STEP };
+                n
+            }
+            _ => 0,
+        };
+        let click = input.click.filter(|&(at, since)| (0. ..SCATTER).contains(&since) && self.click.is_none_or(|(last, before)| last != at || since < before));
+        self.click = input.click;
+        let sized = (f64::from(size.0), f64::from(size.1));
+        self.flocks.resize(self.scene.layers.len().min(MAX_LAYERS), None);
+        for (i, layer) in self.scene.layers.iter().take(MAX_LAYERS).enumerate() {
+            let Kind::Creature(c) = &layer.kind else { continue };
+            let rate = f64::from(layer.speed.clamp(0., 100.) / 50.);
+            let flock = self.flocks[i].get_or_insert_with(|| Flock::new(c, Stage::seed(c, i), sized, f64::from(t) * rate));
+            flock.resize(c, sized);
+            let poke = Stage::poke(layer, size, input.pointer);
+            if let Some((at, _)) = click {
+                flock.click(c, &poke, (f64::from(at.0), f64::from(at.1)));
+            }
+            if rate > 0. {
+                for _ in 0..steps {
+                    flock.step(c, STEP * rate, &poke);
+                }
+            }
+        }
+        let flocks = &self.flocks;
+        compose(&self.scene, size, card, t, input, &mut |i, c, ctx, out| {
+            if let Some(Some(f)) = flocks.get(i) {
+                crate::creature_paint::draw(c, f, ctx.palette, ctx.opacity, out);
+            }
+        })
+    }
+
+    /// The one frame drawn with Reduce Motion: no animation and no reactions. Creatures are a new
+    /// flock after four seconds, or fewer when that would cost more than `WARM_NODES` for every
+    /// layer together, so the frame is the same every time for a size; today's fog keeps
+    /// its first frame, as it always did.
+    pub fn still(&mut self, size: (f32, f32), card: Rect) -> Vec<Prim> {
+        if let Some((s, c, prims)) = &self.still
+            && (*s, *c) == (size, card)
+        {
+            return prims.clone();
+        }
+        if !valid(size) {
+            return Vec::new();
+        }
+        let flocks = self.warmed((f64::from(size.0), f64::from(size.1)));
+        let layers = self.scene.layers.iter().map(|l| Layer { speed: if l.dims { l.speed } else { 0. }, ..l.clone() }).collect();
+        let prims = compose(&Scene { layers }, size, card, STILL, &Input::default(), &mut |i, c, ctx, out| {
+            if let Some(Some(f)) = flocks.get(i) {
+                crate::creature_paint::draw(c, f, ctx.palette, ctx.opacity, out);
+            }
+        });
+        self.still = Some((size, card, prims.clone()));
+        prims
+    }
+
+    fn warmed(&self, sized: (f64, f64)) -> Vec<Option<Flock>> {
+        let mut budget = Budget::new(WARM_NODES);
+        self.scene
+            .layers
+            .iter()
+            .take(MAX_LAYERS)
+            .enumerate()
+            .map(|(i, layer)| {
+                let Kind::Creature(c) = &layer.kind else { return None };
+                let mut f = Flock::new(c, Stage::seed(c, i), sized, 0.);
+                for _ in 0..WARM_STEPS {
+                    if budget.left() == 0 {
+                        break;
+                    }
+                    f.step_within(c, STEP, &Poke::default(), &mut budget);
+                }
+                Some(f)
+            })
+            .collect()
+    }
 }
 
 /// How many prims each layer keeps within `budget`: layers under an even share keep all of theirs,
@@ -478,11 +629,9 @@ fn trim(out: &mut Vec<(Prim, usize)>, keep: usize) {
     });
 }
 
-/// The one frame drawn with Reduce Motion: no animation and no reactions. Today's fog keeps its
-/// first frame, as it always did.
-pub fn still(scene: &Scene, size: (f32, f32), card: Rect) -> Vec<Prim> {
-    let layers = scene.layers.iter().map(|l| Layer { speed: if l.dims { l.speed } else { 0. }, ..l.clone() }).collect();
-    frame(&Scene { layers }, size, card, STILL, &Input::default())
+#[cfg(test)]
+fn still(scene: &Scene, size: (f32, f32), card: Rect) -> Vec<Prim> {
+    Stage::new(scene.clone()).still(size, card)
 }
 
 fn layer_prims(kind: &Kind, c: &Ctx, card: Rect, out: &mut Vec<(Prim, usize)>) {
@@ -494,6 +643,7 @@ fn layer_prims(kind: &Kind, c: &Ctx, card: Rect, out: &mut Vec<(Prim, usize)>) {
         Kind::Grid { kind, spacing } => grid(*kind, *spacing, c, out),
         Kind::Glyphs { chars, density } => glyphs(chars.as_bytes(), *density, c, card, out),
         Kind::Sprite(s) => sprite(s, c, out),
+        Kind::Creature(_) => {}
     }
 }
 
@@ -786,6 +936,12 @@ mod tests {
     use super::*;
 
     const SIZE: (f32, f32) = (1000., 600.);
+    const BUTTERFLIES: &str = include_str!("../../../fuzz/seeds/backdrop_parse/creature-butterflies");
+    const KOI: &str = include_str!("../../../fuzz/seeds/backdrop_parse/creature-koi");
+
+    fn creatures(src: &str) -> Scene {
+        crate::backdrop_file::parse(src).unwrap().scene
+    }
     const CARD: Rect = Rect { x: 300., y: 220., w: 400., h: 120. };
 
     fn layer(kind: &str, edit: impl FnOnce(&mut Layer)) -> Layer {
@@ -885,8 +1041,11 @@ mod tests {
     fn frames_are_stable_and_move_over_time() {
         let scene = every_kind();
         for kind in Kind::NAMES {
-            let scene = Scene { layers: vec![layer(kind, |l| l.colors = vec![0xff0000ff])] };
-            let scene = if kind == "sprite" { Scene { layers: vec![sprite(SpriteStyle::Ascii, Motion::Walk, &["<o>"], 3)] } } else { scene };
+            let scene = match kind {
+                "sprite" => Scene { layers: vec![sprite(SpriteStyle::Ascii, Motion::Walk, &["<o>"], 3)] },
+                "creature" => creatures(BUTTERFLIES),
+                _ => Scene { layers: vec![layer(kind, |l| l.colors = vec![0xff0000ff])] },
+            };
             let at = |t| frame(&scene, SIZE, CARD, t, &Input::default());
             assert!(!at(1.).is_empty(), "{kind}");
             assert_eq!(at(1.), at(1.), "{kind}");
@@ -1055,6 +1214,93 @@ mod tests {
         }
         if !cfg!(debug_assertions) {
             assert!(start.elapsed().as_millis() < 200, "{:?} for 100 frames", start.elapsed());
+        }
+    }
+
+    fn run(stage: &mut Stage, size: (f32, f32), frames: usize, input: &Input) -> Vec<Vec<Prim>> {
+        (0..frames).map(|k| stage.frame(size, CARD, 1. + k as f32 / 24., input)).collect()
+    }
+
+    #[test]
+    fn creature_stages_repeat_hold_still_and_start_over() {
+        for src in [BUTTERFLIES, KOI] {
+            let scene = creatures(src);
+            let click = Input { pointer: Some((400., 300.)), click: Some(((420., 310.), 0.1)) };
+            let (mut a, mut b) = (Stage::new(scene.clone()), Stage::new(scene.clone()));
+            let first = run(&mut a, SIZE, 30, &click);
+            assert_eq!(first, run(&mut b, SIZE, 30, &click), "the same calls give the same frames");
+            assert!(first.iter().all(|p| !p.is_empty()));
+            assert_ne!(first[0], first[29], "creatures move over time");
+            let t = 1. + 29. / 24.;
+            assert_eq!(a.frame(SIZE, CARD, t, &click), a.frame(SIZE, CARD, t, &click), "a repeated frame runs no step");
+            assert_eq!(Stage::new(scene.clone()).frame(SIZE, CARD, 1., &click), first[0], "a new stage starts over");
+            let still = a.still(SIZE, CARD);
+            assert!(!still.is_empty());
+            assert_eq!(still, a.still(SIZE, CARD));
+            assert_eq!(still, Stage::new(scene.clone()).still(SIZE, CARD), "the still frame does not depend on what ran before");
+            let wide = a.frame((1600., 900.), CARD, 3., &Input::default());
+            assert!(!wide.is_empty() && wide.iter().all(|p| bounds(p).x < 1600.));
+            assert!(a.frame((f32::NAN, 9.), CARD, 3., &Input::default()).is_empty());
+        }
+    }
+
+    #[test]
+    fn creature_frames_keep_the_budget_and_the_card_readable() {
+        let mut scene = creatures(KOI);
+        scene.layers.extend(creatures(BUTTERFLIES).layers);
+        let mut stage = Stage::new(scene);
+        for prims in run(&mut stage, (2560., 1440.), 12, &Input::default()) {
+            assert!(prims.len() <= MAX_PRIMS + 1, "{}", prims.len());
+            let guard = CARD.pad(CARD_PAD);
+            assert_eq!(prims.last(), Some(&Prim::Scrim { rect: guard, radius: CARD_PAD, alpha: SCRIM }));
+            for p in &prims[..prims.len() - 1] {
+                let b = bounds(p);
+                assert!([b.x, b.y, b.w, b.h].iter().all(|v| v.is_finite()));
+                if b.intersects(guard) && !b.contains(guard) {
+                    assert!(alpha(p) <= CARD_DIM + 0.01, "{p:?}");
+                }
+            }
+        }
+        assert!(creatures(KOI).reacts(), "koi take clicks as food");
+    }
+
+    #[test]
+    fn the_still_warm_up_shares_one_budget() {
+        let steps = |scene: Scene| -> Vec<f64> { Stage::new(scene).warmed((1440., 900.)).iter().flatten().map(|f| (f.time / STEP).round()).collect() };
+        assert_eq!(steps(creatures(KOI)), [WARM_STEPS as f64]);
+        let heavy = crate::creature_flock::tests::heavy_layer();
+        let heavy = steps(creatures(&format!("@tarn-backdrop {{ name: A; }} {heavy} {heavy}")));
+        assert_eq!(heavy.len(), 2);
+        assert!(heavy.iter().sum::<f64>() < 2. * WARM_STEPS as f64 && heavy[1] < WARM_STEPS as f64, "the first layer leaves the second less: {heavy:?}");
+    }
+
+    #[test]
+    fn creatures_react_to_the_pointer_near_it_only() {
+        let mut scene = creatures(BUTTERFLIES);
+        scene.layers[1].react = React::Avoid;
+        let (mut calm, mut poked) = (Stage::new(scene.clone()), Stage::new(scene));
+        let far = Input { pointer: Some((-5000., -5000.)), click: None };
+        let near = Input { pointer: Some((500., 300.)), click: None };
+        assert_eq!(
+            run(&mut calm, SIZE, 24, &Input::default()),
+            run(&mut Stage::new(calm.scene().clone()), SIZE, 24, &far),
+            "a pointer out of reach changes nothing"
+        );
+        assert_ne!(run(&mut Stage::new(calm.scene().clone()), SIZE, 24, &Input::default()), run(&mut poked, SIZE, 24, &near));
+    }
+
+    #[test]
+    fn a_creature_frame_is_cheap() {
+        for src in [BUTTERFLIES, KOI] {
+            let mut stage = Stage::new(creatures(src));
+            let start = std::time::Instant::now();
+            for step in 0..100 {
+                let click = (step == 10).then_some(((1280., 720.), 0.));
+                stage.frame((2560., 1440.), CARD, step as f32 / 24., &Input { pointer: Some((500., 300.)), click });
+            }
+            if !cfg!(debug_assertions) {
+                assert!(start.elapsed().as_millis() < 600, "{:?} for 100 frames", start.elapsed());
+            }
         }
     }
 }

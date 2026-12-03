@@ -103,6 +103,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "creature_formula"
+path = "fuzz_targets/creature_formula.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "github_fetch"
 path = "fuzz_targets/github_fetch.rs"
 test = false

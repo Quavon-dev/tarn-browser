@@ -16,6 +16,9 @@ All notable changes to Tarn are documented in this file. The format is based on
 - Settings › Appearance › Liquid Glass on iOS 26 and later, off by default: toolbar buttons, the
   address field, pills, segmented controls, the selected tab, pinned sites and group cards use the
   system's Liquid Glass, with the same Clearness as on macOS.
+- Backdrops can hold creatures: animals that Tarn simulates as a flock and draws on the start
+  page's cell grid, built from parts and animated by short maths formulas, so anyone can write new
+  ones as a file. They can shy away from your pointer or come to a click. On every client.
 - The start page's fog is now one backdrop among many. A backdrop is a small file of up to four
   layers (gradients, particles, waves, blobs, grids, the fog's glyphs or tiled sprites) that Tarn
   draws behind the start card and that can react to your pointer there; a theme can carry one.

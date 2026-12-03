@@ -324,16 +324,46 @@ pub(crate) fn declarations<'a, 'i>(body: &'a [Node<'i>]) -> Vec<Option<(String, 
     split(body, |t| matches!(t, Token::Semicolon))
         .into_iter()
         .filter(|d| !d.is_empty())
-        .map(|d| {
-            if d.iter().any(|n| matches!(n, Node::Block(Token::CurlyBracketBlock, _))) {
-                return None;
-            }
-            let Some(Node::Tok(Token::Ident(name))) = d.first() else { return None };
-            let rest = trim(&d[1..]);
-            let Some(Node::Tok(Token::Colon)) = rest.first() else { return None };
-            Some((name.to_ascii_lowercase(), trim(&rest[1..])))
-        })
+        .map(|d| if d.iter().any(|n| matches!(n, Node::Block(Token::CurlyBracketBlock, _))) { None } else { declaration(d) })
         .collect()
+}
+
+fn declaration<'a, 'i>(d: &'a [Node<'i>]) -> Option<(String, &'a [Node<'i>])> {
+    let Some(Node::Tok(Token::Ident(name))) = d.first() else { return None };
+    let rest = trim(&d[1..]);
+    let Some(Node::Tok(Token::Colon)) = rest.first() else { return None };
+    Some((name.to_ascii_lowercase(), trim(&rest[1..])))
+}
+
+pub(crate) enum Entry<'a, 'i> {
+    Decl(Option<(String, &'a [Node<'i>])>),
+    Rule(&'a [Node<'i>], &'a [Node<'i>]),
+}
+
+/// Declarations and nested rules of a block, in order; a malformed declaration is `Decl(None)`.
+pub(crate) fn entries<'a, 'i>(body: &'a [Node<'i>]) -> Vec<Entry<'a, 'i>> {
+    let (mut out, mut start) = (Vec::new(), 0);
+    let end = |out: &mut Vec<Entry<'a, 'i>>, d: &'a [Node<'i>]| {
+        let d = trim(d);
+        if !d.is_empty() {
+            out.push(Entry::Decl(declaration(d)));
+        }
+    };
+    for (i, n) in body.iter().enumerate() {
+        match n {
+            Node::Block(Token::CurlyBracketBlock, inner) => {
+                out.push(Entry::Rule(trim(&body[start..i]), inner));
+                start = i + 1;
+            }
+            Node::Tok(Token::Semicolon) => {
+                end(&mut out, &body[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    end(&mut out, &body[start..]);
+    out
 }
 
 fn write(nodes: &[Node], out: &mut String) {
@@ -395,6 +425,7 @@ fn parse_inner(css: &str, source: Source, readable: bool) -> Result<Parsed, Them
                 layer_blocks += 1;
                 if layer_blocks <= crate::backdrop::MAX_LAYERS {
                     layers.extend(crate::backdrop_file::layer(prelude, body, &mut warnings));
+                    crate::backdrop_file::keep_creatures(&mut layers, &mut warnings);
                     layers_css.push('\n');
                     write(prelude, &mut layers_css);
                     layers_css.push_str(" {");

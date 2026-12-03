@@ -5,11 +5,11 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Instant;
 
-use browser_core::backdrop::{self, CELL, Input, Paint, Prim, Rect};
+use browser_core::backdrop::{CELL, Input, Paint, Prim, Rect, Stage};
 use browser_core::effects;
 use gpui::{
-    App, Background, Bounds, BoxShadow, Context, Corners, DispatchPhase, IntoElement, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, Pixels,
-    Point, Rgba, Styled, TextRun, Window, canvas, linear_color_stop, linear_gradient, point, px, rgba, size,
+    App, Background, Bounds, BoxShadow, Context, Corners, DispatchPhase, FontId, GlyphId, IntoElement, MouseButton, MouseDownEvent, MouseExitEvent,
+    MouseMoveEvent, Pixels, Point, Rgba, Styled, TextRun, Window, canvas, linear_color_stop, linear_gradient, point, px, rgba, size,
 };
 use ui::theme::{MONO_FONT, Theme};
 
@@ -17,6 +17,36 @@ use super::Motion;
 
 type Reaction = (Option<(f32, f32)>, Option<((f32, f32), Instant)>);
 type Frame = Option<(((f32, f32), Rect, f32, u32, Input), Vec<Prim>)>;
+
+const ASCII: std::ops::Range<u8> = 0x20..0x7f;
+
+/// The printable ASCII glyphs of the mono font at one size, shaped once a frame, so glyph runs that
+/// change every frame are painted glyph by glyph instead of shaped again.
+struct Alphabet {
+    size: f32,
+    glyphs: [Option<(FontId, GlyphId)>; ASCII.end as usize - ASCII.start as usize],
+    baseline: Pixels,
+}
+
+impl Alphabet {
+    fn new(size: f32, window: &mut Window) -> Alphabet {
+        let text: String = ASCII.map(char::from).collect();
+        let line = window.text_system().shape_line(text.into(), px(size), &[run(ASCII.len(), 0)], Some(px(size * CELL.0)));
+        let mut glyphs = [None; ASCII.end as usize - ASCII.start as usize];
+        for run in &line.runs {
+            for g in &run.glyphs {
+                if let Some(slot) = glyphs.get_mut(g.index) {
+                    *slot = Some((run.font_id, g.id));
+                }
+            }
+        }
+        Alphabet { size, glyphs, baseline: (px(size * CELL.1) - line.ascent - line.descent) / 2. + line.ascent }
+    }
+}
+
+fn run(len: usize, color: u32) -> TextRun {
+    TextRun { len, font: gpui::font(MONO_FONT), color: rgba(color).into(), background_color: None, underline: None, strikethrough: None }
+}
 
 /// The backdrop behind the start card (`browser_core::backdrop`): the theme's fog unless the user
 /// picked another. Its own view, so windows that observe the `Browser` are not notified. One still
@@ -29,11 +59,12 @@ pub struct StartBackdrop {
     motion: Motion,
     input: Rc<Cell<Reaction>>,
     frame: Rc<RefCell<Frame>>,
+    stage: Rc<RefCell<Option<(u32, Stage)>>>,
 }
 
 impl StartBackdrop {
     pub(super) fn new(motion: Motion) -> Self {
-        StartBackdrop { reduce: false, card: Default::default(), motion, input: Default::default(), frame: Default::default() }
+        StartBackdrop { reduce: false, card: Default::default(), motion, input: Default::default(), frame: Default::default(), stage: Default::default() }
     }
 }
 
@@ -47,7 +78,7 @@ impl gpui::Render for StartBackdrop {
         if !reacts {
             self.input.set(Default::default());
         }
-        let (card, input, cache, view) = (self.card.clone(), self.input.clone(), self.frame.clone(), cx.entity_id());
+        let (card, input, cache, stage, view) = (self.card.clone(), self.input.clone(), self.frame.clone(), self.stage.clone(), cx.entity_id());
         canvas(
             move |bounds, window, _| reacts.then(|| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal)),
             move |bounds, hitbox, window, cx| {
@@ -65,14 +96,23 @@ impl gpui::Render for StartBackdrop {
                 let (pointer, click) = input.get();
                 let input = Input { pointer, click: click.map(|(at, when)| (at, when.elapsed().as_secs_f32())) };
                 let area = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-                let key = (area, card, t, Theme::generation(), input);
+                let generation = Theme::generation();
+                let key = (area, card, t, generation, input);
                 let mut cache = cache.borrow_mut();
                 if cache.as_ref().is_none_or(|(k, _)| *k != key) {
-                    let prims = if run { backdrop::frame(&scene, area, card, t, &input) } else { backdrop::still(&scene, area, card) };
-                    *cache = Some((key, prims));
+                    let mut stage = stage.borrow_mut();
+                    match stage.as_mut() {
+                        Some((g, kept)) if *g == generation || kept.scene() == &*scene => *g = generation,
+                        _ => *stage = Some((generation, Stage::new((*scene).clone()))),
+                    }
+                    if let Some((_, stage)) = stage.as_mut() {
+                        let prims = if run { stage.frame(area, card, t, &input) } else { stage.still(area, card) };
+                        *cache = Some((key, prims));
+                    }
                 }
                 let prims = cache.iter().flat_map(|(_, prims)| prims);
-                window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| prims.for_each(|p| paint(p, bounds.origin, window, cx)));
+                let mut alphabet = None;
+                window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| prims.for_each(|p| paint(p, bounds.origin, &mut alphabet, window, cx)));
             },
         )
         .absolute()
@@ -115,7 +155,7 @@ fn listen(
     });
 }
 
-fn paint(prim: &Prim, origin: Point<Pixels>, window: &mut Window, cx: &mut App) {
+fn paint(prim: &Prim, origin: Point<Pixels>, alphabet: &mut Option<Alphabet>, window: &mut Window, cx: &mut App) {
     let at = |(x, y): (f32, f32)| origin + point(px(x), px(y));
     let area = |r: Rect| Bounds::new(at((r.x, r.y)), size(px(r.w), px(r.h)));
     match prim {
@@ -131,16 +171,20 @@ fn paint(prim: &Prim, origin: Point<Pixels>, window: &mut Window, cx: &mut App) 
                 window.paint_path(path, rgba(*color));
             }
         }
+        Prim::Text { origin, text, size, color } if text.bytes().all(|b| ASCII.contains(&b)) => {
+            if alphabet.as_ref().is_none_or(|a| a.size != *size) {
+                *alphabet = Some(Alphabet::new(*size, window));
+            }
+            let Some(a) = alphabet.as_ref() else { return };
+            for (col, b) in text.bytes().enumerate() {
+                if let Some((font, glyph)) = a.glyphs[usize::from(b - ASCII.start)] {
+                    let at = at(*origin) + point(px(col as f32 * size * CELL.0), a.baseline);
+                    let _ = window.paint_glyph(at, font, glyph, px(*size), rgba(*color).into());
+                }
+            }
+        }
         Prim::Text { origin, text, size, color } => {
-            let run = TextRun {
-                len: text.len(),
-                font: gpui::font(MONO_FONT),
-                color: rgba(*color).into(),
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-            };
-            let line = window.text_system().shape_line(text.clone().into(), px(*size), &[run], Some(px(size * CELL.0)));
+            let line = window.text_system().shape_line(text.clone().into(), px(*size), &[run(text.len(), *color)], Some(px(size * CELL.0)));
             let _ = line.paint(at(*origin), px(size * CELL.1), window, cx);
         }
         Prim::Scrim { rect, radius, alpha } => window.paint_quad(gpui::fill(area(*rect), Rgba { a: *alpha, ..Theme::page() }).corner_radii(px(*radius))),
