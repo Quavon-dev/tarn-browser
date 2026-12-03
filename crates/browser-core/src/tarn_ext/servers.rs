@@ -39,15 +39,40 @@ pub fn wants_every(manifest: &Manifest) -> bool {
 
 /// Whether the user may grant `server` to the install: its `host_permissions` reach it.
 pub fn may_grant(manifest: &Manifest, server: &Url) -> bool {
-    manifest.host_permissions.iter().any(|p| reaches(p, server))
+    grantable(&manifest.host_permissions, &key(server))
 }
 
 /// Whether an update whose site patterns are `hosts` still covers the stored grant `origin`.
 pub fn still_asked(hosts: &[String], origin: &str) -> bool {
-    if origin == EVERY {
-        return hosts.iter().any(|h| h == "<all_urls>");
+    grantable(&hosts.iter().filter_map(|h| Pattern::parse(h).ok()).collect::<Vec<_>>(), origin)
+}
+
+/// Whether the prompt must say a stored grant reaches the user's own network: every site does,
+/// and so does a server at a local address or under a home-network name.
+pub fn on_network(stored: &str) -> bool {
+    stored == EVERY || server(stored).is_some_and(|u| shield::rules::is_local(&u, true) || shield::rules::home_network_name(&u))
+}
+
+/// The stored form of an origin a page asks for with `permissions`: `<all_urls>` is `EVERY`, a
+/// match pattern ending in `/*` or a bare origin is its server.
+pub fn requested(origin: &str) -> Option<String> {
+    if origin == "<all_urls>" {
+        return Some(EVERY.to_owned());
     }
-    server(origin).is_some_and(|u| hosts.iter().filter_map(|h| Pattern::parse(h).ok()).any(|p| reaches(&p, &u)))
+    server(origin.strip_suffix("/*").unwrap_or(origin)).map(|u| key(&u))
+}
+
+/// How `permissions` shows a stored grant: a match pattern, or `<all_urls>`.
+pub fn shown(stored: &str) -> String {
+    if stored == EVERY { "<all_urls>".to_owned() } else { format!("{stored}/*") }
+}
+
+/// Whether the stored grant `stored` may be given to an install with these `host_permissions`.
+pub fn grantable(hosts: &[Pattern], stored: &str) -> bool {
+    if stored == EVERY {
+        return hosts.iter().any(|p| p.as_str() == "<all_urls>");
+    }
+    server(stored).is_some_and(|u| hosts.iter().any(|p| reaches(p, &u)))
 }
 
 /// `pattern` covers `server`'s scheme and host, and a subdomain wildcard never covers an address.
@@ -165,6 +190,23 @@ mod tests {
         let m = manifest(&["http://*.10/*", "https://*.example/*"]);
         assert!(!may_grant(&m, &server("http://192.168.1.10").unwrap()));
         assert!(may_grant(&m, &server("https://vault.example").unwrap()));
+    }
+
+    #[test]
+    fn pages_ask_with_match_patterns_or_origins() {
+        assert_eq!(requested("<all_urls>").as_deref(), Some(EVERY));
+        assert_eq!(requested("https://vault.example/*").as_deref(), Some("https://vault.example"));
+        assert_eq!(requested("http://192.168.1.10:8080/*").as_deref(), Some("http://192.168.1.10:8080"));
+        assert_eq!(requested("https://vault.example:8443").as_deref(), Some("https://vault.example:8443"));
+        for bad in ["https://*.example/*", "https://vault.example/api/*", "*://vault.example/*", "file:///*"] {
+            assert_eq!(requested(bad), None, "{bad}");
+        }
+        assert_eq!(shown(EVERY), "<all_urls>");
+        for local in [EVERY, "http://192.168.1.10:8080", "http://[::ffff:c0a8:101]", "http://localhost:3000", "https://nas.local", "http://100.64.0.7"] {
+            assert!(on_network(local), "{local}");
+        }
+        assert!(!on_network("https://vault.example"));
+        assert_eq!(shown("https://vault.example:8443"), "https://vault.example:8443/*");
     }
 
     #[test]

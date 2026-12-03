@@ -318,6 +318,10 @@ fn carry_out(effects: Effects) {
             }),
             Effect::AuthFlow { profile, request, url, redirect } => with(|rt| note(rt, Note::AuthFlow { profile, request, url, redirect })),
             Effect::EndAuthFlow { profile, request } => with(|rt| note(rt, Note::EndAuthFlow { profile, request })),
+            Effect::AskServers { profile, request, .. } => {
+                carry_out(with(|rt| rt.rt.request_failed(profile, request, "permissions.request: this client cannot ask for servers yet.")))
+            }
+            Effect::EndAskServers { .. } | Effect::ServersChanged { .. } => {}
             Effect::RunScript { profile, install_id, tab, run, request } => {
                 if let Some(world) = World::for_install(&install_id) {
                     view::run(profile, tab_prop(tab), world, run, request);

@@ -416,6 +416,11 @@ impl<D: Platform> Shell<D> {
                     let load = Load { url: url.to_string(), seq: self.seq, opener: Some(redirect.clone()), file: false };
                     self.ext.auth = Some(AuthSheet { profile, request, redirect, url: url.to_string(), title: String::new(), load });
                 }
+                runtime::Effect::AskServers { profile, request, .. } => {
+                    let outs = self.ext.rt.request_failed(profile, request, "permissions.request: this client cannot ask for servers yet.");
+                    effects.extend(self.carry(outs, now));
+                }
+                runtime::Effect::EndAskServers { .. } | runtime::Effect::ServersChanged { .. } => {}
                 runtime::Effect::EndAuthFlow { profile, request } => {
                     if self.ext.auth.as_ref().is_some_and(|a| (a.profile, a.request) == (profile, request)) {
                         self.ext.auth = None;

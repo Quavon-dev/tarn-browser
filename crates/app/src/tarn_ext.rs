@@ -875,6 +875,11 @@ fn run(core: &Rc<AppCore>, effects: Effects, cx: &mut App) {
             }
             Effect::AuthFlow { profile, request, url, redirect } => auth_flow(core, profile, request, (url, redirect), cx),
             Effect::EndAuthFlow { profile, request } => crate::shared::each(cx, |b, _, cx| b.end_auth(profile, request, cx)),
+            Effect::AskServers { profile, request, .. } => {
+                let effects = core.tarn.borrow_mut().rt.request_failed(profile, request, "permissions.request: this client cannot ask for servers yet.");
+                run(core, effects, cx);
+            }
+            Effect::EndAskServers { .. } | Effect::ServersChanged { .. } => {}
             Effect::RunScript { profile, install_id, tab, run: script, request } => run_script(core, profile, &install_id, tab, &script, request, cx),
         }
     }

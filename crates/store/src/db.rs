@@ -2348,14 +2348,14 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    pub fn set_extension_page_origin(&self, profile_id: Id, install_id: &str, origin: &str, granted: bool) -> Result<()> {
+    /// Whether the stored grants changed.
+    pub fn set_extension_page_origin(&self, profile_id: Id, install_id: &str, origin: &str, granted: bool) -> Result<bool> {
         let sql = if granted {
             "INSERT OR IGNORE INTO extension_page_origins (profile_id, install_id, origin) VALUES (?1, ?2, ?3)"
         } else {
             "DELETE FROM extension_page_origins WHERE profile_id = ?1 AND install_id = ?2 AND origin = ?3"
         };
-        self.conn.execute(sql, params![profile_id, install_id, origin])?;
-        Ok(())
+        Ok(self.conn.execute(sql, params![profile_id, install_id, origin])? > 0)
     }
 
     /// Keeps only the server grants that pass `keep`, for an update that no longer asks for the others.
@@ -3172,8 +3172,10 @@ mod tests {
         store.retain_extension_hosts(p.id, "i1", |h| h != "b.test").unwrap();
         assert_eq!(store.extension_hosts(p.id, "i1").unwrap(), [("a.test".to_owned(), true)]);
         store.set_extension_page_origin(p.id, "i1", "https://vault.test:443", true).unwrap();
-        store.set_extension_page_origin(p.id, "i1", "*", true).unwrap();
-        store.set_extension_page_origin(p.id, "i1", "*", false).unwrap();
+        assert!(store.set_extension_page_origin(p.id, "i1", "*", true).unwrap());
+        assert!(!store.set_extension_page_origin(p.id, "i1", "*", true).unwrap(), "already granted");
+        assert!(store.set_extension_page_origin(p.id, "i1", "*", false).unwrap());
+        assert!(!store.set_extension_page_origin(p.id, "i1", "*", false).unwrap(), "already gone");
         store.set_extension_page_origin(p.id, "i1", "https://gone.test", true).unwrap();
         store.retain_extension_page_origins(p.id, "i1", |o| o != "https://gone.test").unwrap();
         assert_eq!(store.extension_page_origins(p.id, "i1").unwrap(), ["https://vault.test:443"]);
