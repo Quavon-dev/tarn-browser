@@ -21,19 +21,6 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
-### Liquid Glass controls (2026-12-02)
-
-What it does: Settings › Appearance › Liquid Glass (off by default) puts the system's glass under
-buttons, switches, fields, the address field, the active tab, pinned sites, group cards, pop-ups and
-the command bar; Clearness tints it with the theme's colours.
-Shared API: `browser_core::theme_library::{LIQUID_GLASS, liquid_clearness, set_liquid_clearness}`.
-Reference: `crates/ui/src/glass.rs`, `vendor/gpui/src/platform/mac/window.rs` (`set_glass_regions`).
-
-- [x] macOS
-- [ ] iOS — `UIGlassEffect` (iOS 26) under the NSH controls in `mobile/app`, behind the same setting
-- Windows, Linux and Android have no glass material: documented gaps in `docs/windows-plan.md` §8,
-  `docs/nsh-plan.md` and `docs/mobile-plan.md`.
-
 ### Chrome extension APIs no client has yet (2026-12-03)
 
 What it does: extensions that need them install and work: content scripts and `executeScript` in

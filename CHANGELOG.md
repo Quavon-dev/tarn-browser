@@ -13,6 +13,9 @@ All notable changes to Tarn are documented in this file. The format is based on
   bar, the command bar and every pop-up use the system's Liquid Glass; pop-ups and the command bar
   float over the page as glass. Clearness sets how much of what sits behind shows through, from
   tinted with the theme's colours to clear. The window and the sidebar look as before.
+- Settings › Appearance › Liquid Glass on iOS 26 and later, off by default: toolbar buttons, the
+  address field, pills, segmented controls, the selected tab, pinned sites and group cards use the
+  system's Liquid Glass, with the same Clearness as on macOS.
 - Settings › AI › Claude Code CLI and Codex CLI on macOS, Windows and Linux: the assistant and every AI command can
   answer through your own `claude` or `codex` program, signed in as you, instead of an API key.
   Tarn runs it with its tools off in an empty folder, so it can only answer, and Cancel stops it.

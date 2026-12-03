@@ -946,8 +946,10 @@ Mac layout) gives rounder corners and softer edges only: the core is asked for `
 Settings offers Corners but no Transparency or Blur. Gap on iOS: a full-screen app has nothing of the
 home screen behind it, and the web views draw above the NSH views, so there is nothing to see through.
 Android could show the wallpaper instead (port backlog).
-Liquid Glass controls are on the port backlog for iOS 26 (`UIGlassEffect`). Gap on Android: it has no
-glass material, so Settings does not offer Liquid Glass there.
+Liquid Glass on iOS 26 and later uses NSH's `glassEffect` (`UIGlassEffect`) through
+`tarn_nsh_shared::glass`; a button takes it as a `backdrop` child, as glass set on a button itself
+shows on every other button. Gap on Android: it has no glass material, so Settings does not offer
+Liquid Glass there.
 
 ### Install script and portable build
 

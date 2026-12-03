@@ -9,7 +9,7 @@ use serde_json::Value;
 use shield::ShieldLevel;
 
 use super::controls::icon;
-use super::{Screen, Ui, accent_pill, address_caption, detail_row, icon_button, icons, label, pill, small, surface};
+use super::{Screen, Ui, accent_pill, address_caption, detail_row, glass_icon_button, icons, label, pill, small, surface};
 use crate::shell::Page;
 use tarn_nsh_shared::icons as glyphs;
 
@@ -31,7 +31,7 @@ pub(super) fn level_name(level: Option<ShieldLevel>) -> &'static str {
 }
 
 fn history_button(ui: Ui, asset: ImageAsset, name: &'static str, command: &'static str, can: fn(&Page) -> bool) -> impl IntoElement {
-    icon_button(asset, name, move || ui.act_on_screen(|s| s.active_command(command, Value::Null)))
+    glass_icon_button(asset, name, move || ui.act_on_screen(|s| s.active_command(command, Value::Null)))
         .disabled(move || !ui.read(|s| s.active_page().is_some_and(can)))
         .disabled_style(|s| s.opacity(0.35))
 }
@@ -69,7 +69,7 @@ fn tabs(ui: Ui) -> impl IntoElement {
 }
 
 fn new_tab(ui: Ui) -> impl IntoElement {
-    icon_button(icons::PLUS, "New Tab", move || open_new_tab(ui))
+    glass_icon_button(icons::PLUS, "New Tab", move || open_new_tab(ui))
 }
 
 /// Opens the address field over the current page; the tab is created once the user opens
@@ -169,7 +169,7 @@ pub(super) fn reload(ui: Ui) -> impl IntoElement {
     dynamic(move || {
         let (loading, again_spinning) = state.get();
         if !loading && !again_spinning {
-            return icon_button(icons::RELOAD, "Reload", again)
+            return glass_icon_button(icons::RELOAD, "Reload", again)
                 .disabled(move || ui.read(|s| s.active_url().is_empty()))
                 .disabled_style(|s| s.opacity(0.35))
                 .into_element();
@@ -183,9 +183,9 @@ pub(super) fn reload(ui: Ui) -> impl IntoElement {
         };
         let name = if loading { "Stop Loading" } else { "Reload" };
         if reduce_motion() {
-            return icon_button(icons::CLOSE, name, press).into_element();
+            return glass_icon_button(icons::CLOSE, name, press).into_element();
         }
-        tarn_nsh_shared::controls::icon_button(tarn_nsh_shared::motion::spinner(20., icon(icons::RELOAD, Theme::text)), name, press).into_element()
+        tarn_nsh_shared::controls::glass_icon_button(tarn_nsh_shared::motion::spinner(20., icon(icons::RELOAD, Theme::text)), name, press).into_element()
     })
 }
 
@@ -295,13 +295,13 @@ fn page_actions(ui: Ui) -> impl IntoElement {
         .child(themed(move || {
             dynamic(move || {
                 (!ui.editing.get() && ui.read(|s| s.active_page().is_some_and(|p| p.article)))
-                    .then(|| icon_button(icons::BOOK_OPEN, "Reader", move || ui.act(|s| s.open_reader())))
+                    .then(|| glass_icon_button(icons::BOOK_OPEN, "Reader", move || ui.act(|s| s.open_reader())))
             })
         }))
         .child(themed(move || {
             dynamic(move || {
                 (!ui.editing.get() && !ui.read(|s| s.active_url().is_empty())).then(|| {
-                    tarn_nsh_shared::controls::icon_button(view().text_color(Theme::text).child(glyphs::icon(glyphs::SHARE, ICON)), "Share", move || {
+                    tarn_nsh_shared::controls::glass_icon_button(view().text_color(Theme::text).child(glyphs::icon(glyphs::SHARE, ICON)), "Share", move || {
                         ui.show(Screen::Share)
                     })
                     .element_ref(&ui.popovers.share)
@@ -477,7 +477,9 @@ fn pill_edge(ui: Ui) -> Rgba {
 }
 
 fn menu_button(ui: Ui) -> impl IntoElement {
-    tarn_nsh_shared::controls::icon_button(view().text_color(Theme::text).child(glyphs::icon(glyphs::ELLIPSIS, ICON)), "Menu", move || ui.toggle(Screen::Menu))
+    tarn_nsh_shared::controls::glass_icon_button(view().text_color(Theme::text).child(glyphs::icon(glyphs::ELLIPSIS, ICON)), "Menu", move || {
+        ui.toggle(Screen::Menu)
+    })
 }
 
 pub fn bottom_bar(ui: Ui) -> impl IntoElement {
