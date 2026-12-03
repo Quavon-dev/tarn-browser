@@ -232,6 +232,7 @@ pub fn save_official(
         let source = match item {
             Item::Theme(_) => store.theme(id).ok().flatten().map(|row| row.source),
             Item::Effect(_) => store.effect(id).ok().flatten().map(|row| row.source),
+            Item::Backdrop(_) => store.backdrop(id).ok().flatten().map(|row| row.source),
         };
         if source.as_deref() != Some(format!("official:{}", item.id()).as_str()) {
             return Err("It was removed or replaced while it updated.".to_owned());
@@ -952,6 +953,11 @@ mod tests {
         let withdrawn = shield::catalog::Index { revoked: vec![shield::catalog::Revoked { id: "night-rain".into(), sha256: sha.clone() }], ..index.clone() };
         assert!(super::catalog_fetched(&store, &withdrawn));
         assert_eq!(crate::theme_library::backdrop_rows(&store)[0].badge, "Withdrawn as unsafe");
+        store.delete_backdrop(id).unwrap();
+        let file = crate::theme_library::add_backdrop(&store, "@tarn-backdrop { name: \"F\"; author: \"A\"; version: \"1\"; }", 2).unwrap();
+        assert_eq!(file, id, "a file takes the freed id");
+        assert!(super::save_official(&store, item, Some(id), Ok((RAIN.to_owned(), sha.clone())), 3).unwrap_err().contains("removed or replaced"));
+        assert_eq!(store.backdrop(id).unwrap().unwrap().source, "file", "an update in flight never overwrites another backdrop");
         store.delete_backdrop(id).unwrap();
         assert_eq!(super::store_step(&store, "night-rain", ok, Some(&index), 1000), Err(super::STORE_WITHDRAWN.to_owned()));
         assert!(super::save_official(&store, item, None, Ok((RAIN.to_owned(), sha.clone())), 3).unwrap_err().contains("withdrawn"));
