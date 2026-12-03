@@ -22,8 +22,8 @@ use tarn_nsh_shared::motion::{self, SWEEP, popping, spinner, spring_in};
 use tarn_nsh_shared::panes::Pane;
 use tarn_nsh_shared::popover::{self as pop, Anchor};
 use tarn_nsh_shared::sidebar::{
-    BUTTON, CLOSE_GAP, CLOSE_WIDTH, GLYPH, INDENT, INNER_PAD, MARGIN, MENU_WIDTH, ROW_INSET, STATE_GLYPH, TILE_GAP, WIDTH, chosen_icon, glyph_button,
-    group_avatar, group_color, menu_check, menu_heading, menu_item, menu_separator, progress_ring, tile_grid,
+    BUTTON, CLOSE_GAP, CLOSE_WIDTH, GLYPH, INDENT, INNER_PAD, MARGIN, MENU_WIDTH, ROW_INSET, STATE_GLYPH, TILE_GAP, TILE_SPACING, WIDTH, chosen_icon,
+    glyph_button, group_avatar, group_color, menu_check, menu_heading, menu_item, menu_separator, progress_ring, tile_grid,
 };
 
 use super::super::{AppShell, Screen, Ui, bars, panels};
@@ -948,8 +948,8 @@ fn tiles(bar: Bar) -> View {
     let (side, glyph, min) = (look.tiles.height(side), look.tiles.glyph(), look.tiles.min_width());
     let radius = if look.tiles == TileShape::Compact { Theme::radius_row() } else { Theme::radius_tile() };
     let count = computed(move || bar.layout.with(|l| l.tiles.len()));
-    let width = move || browser_core::tabs::tile_row_sized(WIDTH - 2. - 2. * TILE_GAP, TILE_GAP, count.get(), min).1;
-    let grid = view().flex_row().flex_wrap().gap(px(TILE_GAP)).child(each(
+    let width = move || browser_core::tabs::tile_row_sized(WIDTH - 2. - 2. * TILE_GAP, TILE_SPACING, count.get(), min).1;
+    let grid = view().flex_row().flex_wrap().gap(px(TILE_SPACING)).child(each(
         move || bar.layout.with(|l| l.tiles.clone()),
         |k: &TabKey| *k,
         move |key, _| {

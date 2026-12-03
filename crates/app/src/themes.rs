@@ -50,6 +50,7 @@ pub(crate) fn apply(core: &AppCore, system_light: bool) {
     Theme::set_frame(browser_core::frame::margin(&core.disk));
     let liquid = liquid_available() && browser_core::theme_library::LIQUID_GLASS.on(&core.disk);
     Theme::set_liquid(liquid.then(|| browser_core::theme_library::liquid_clearness(&core.disk)));
+    Theme::set_liquid_clear(browser_core::theme_library::LIQUID_CLEAR.on(&core.disk));
     // Liquid Glass sits below GPUI's layer, which an opaque window would hide; its window is
     // opaque through the platform fills instead.
     let backing = match look.window {

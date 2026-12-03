@@ -675,9 +675,10 @@ fn picks<H: Host, T: Copy + PartialEq + 'static>(
     )
 }
 
-/// Steps of Liquid Glass's clearness on touch, where the desktop has a slider.
+/// Steps of Liquid Glass's tint on touch, as clearness (its reverse) from most tinted to clear.
 const CLEARNESS_STEPS: [u8; 5] = [0, 30, 50, 70, 100];
-const CLEARNESS_NOTE: &str = "How much of what sits behind the glass shows through.";
+const TINT_NOTE: &str = "How strongly the theme's colours tint the glass.";
+const GLASS_NOTE: &str = "Frosted blurs what sits behind; clear lets it show, as in the system's own setting.";
 
 fn design_group<H: Host>(pane: Pane<H>, lead: Vec<View>) -> View {
     let host = pane.host;
@@ -697,10 +698,12 @@ fn design_group<H: Host>(pane: Pane<H>, lead: Vec<View>) -> View {
         let liquid = host.with_store(|s| library::LIQUID_GLASS.on(s));
         rows = rows.child(switch_row("Liquid Glass", move || liquid, move || pane.quietly(saved(host.with_store(|s| library::LIQUID_GLASS.set(s, !liquid))))));
         if liquid {
+            let clear = host.with_store(|s| library::LIQUID_CLEAR.on(s));
+            rows = rows.child(choice_row("Glass", GLASS_NOTE, picks(pane, "Glass", clear, &[("Frosted", false), ("Clear", true)], library::set_liquid_clear)));
             let clearness = host.with_store(library::liquid_clearness);
-            let labels = CLEARNESS_STEPS.map(|v| format!("{v} %"));
+            let labels = CLEARNESS_STEPS.map(|v| format!("{} %", 100 - v));
             let steps: Vec<(&str, u8)> = labels.iter().map(String::as_str).zip(CLEARNESS_STEPS).collect();
-            rows = rows.child(choice_row("Clearness", CLEARNESS_NOTE, picks(pane, "Clearness", clearness, &steps, library::set_liquid_clearness)));
+            rows = rows.child(choice_row("Tint", TINT_NOTE, picks(pane, "Tint", clearness, &steps, library::set_liquid_clearness)));
         }
     }
     let corners = Corners::ALL.map(|c| (c.label(), c));

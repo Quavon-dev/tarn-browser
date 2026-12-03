@@ -63,6 +63,7 @@ static ADDRESS_FILL: AtomicU32 = AtomicU32::new(Tokens::DARK.panel_nav);
 const MONOGRAM: [u32; 10] = [0xff453a, 0xff9f0a, 0xe6b800, 0x30d158, 0x40c8e0, 0x0a84ff, 0x5e5ce6, 0xbf5af2, 0xff375f, 0x8e8e93];
 
 static LIQUID: AtomicU32 = AtomicU32::new(u32::MAX);
+static LIQUID_CLEAR: AtomicBool = AtomicBool::new(false);
 
 fn get<T>(f: impl FnOnce(&Tokens) -> T) -> T {
     f(&TOKENS.read().unwrap_or_else(PoisonError::into_inner))
@@ -124,6 +125,13 @@ impl Theme {
     /// Liquid Glass's clearness, 0 to 100, while it is on.
     pub fn liquid() -> Option<u8> {
         u8::try_from(LIQUID.load(Ordering::Relaxed)).ok().filter(|v| *v <= 100)
+    }
+    /// Liquid Glass in the system's clear style.
+    pub fn liquid_clear() -> bool {
+        LIQUID_CLEAR.load(Ordering::Relaxed)
+    }
+    pub fn set_liquid_clear(on: bool) {
+        LIQUID_CLEAR.store(on, Ordering::Relaxed);
     }
     pub fn set_liquid(clearness: Option<u8>) {
         LIQUID.store(clearness.map_or(u32::MAX, |v| u32::from(v.min(100))), Ordering::Relaxed);
