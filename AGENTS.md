@@ -483,6 +483,23 @@ Security and privacy
      - The engine's own trust evaluation still runs; the exception only answers its failure for
        that certificate. It permits no change to the system's trust store and no new outbound
        request by the shell.
+   - **Extension servers** (threat model S10, S18). On every client, an extension's own pages
+     (popup, options and background worker) may read responses across origins from, and reach a
+     private-network address at, a host the user granted for them, under all of these conditions:
+     - Only the extension's own pages; content scripts and web pages keep the CORS and
+       private-network rules.
+     - The extension requests the host, or `<all_urls>`, in its `host_permissions`. A grant
+       covers one scheme, host and port, or every site when the extension requests `<all_urls>`.
+     - Only the user grants it, in Tarn: through a prompt the extension asks for with
+       `permissions.request`, which names the host and, for a private address, says it is on the
+       user's own network, or in Settings › Extensions. The every-site prompt says it includes servers
+       and devices on the user's network. "Allow extensions on every site" never grants it.
+     - Grants belong to one profile, are listed per extension in Settings › Extensions, where
+       each can be removed, and are deleted with the extension.
+     - Never in a private space, in a profile at Lockdown or for a host at Lockdown. Every host
+       not granted, including every other private address, stays blocked, and the HTTPS rules
+       still apply.
+     - It permits no page-to-shell bridge and no new outbound request by the shell.
    - **Engine updates that move the `cef` crate** (threat model S13). `chromium-update.yml`'s
      `tag` job may tag and release a merged Chromium update whose `cef` crate differs from the
      latest release's, in place of a maintainer starting that release, under all of these
