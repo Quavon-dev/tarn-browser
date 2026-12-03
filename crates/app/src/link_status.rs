@@ -10,7 +10,6 @@ use ui::theme::{TEXT_SMALL, Theme};
 
 use crate::browser::{Browser, TabKey};
 use crate::peek::remove_after_exit;
-use crate::prefs::Pref;
 
 const HEIGHT: f32 = 24.;
 const PAD: f32 = 8.;
@@ -86,7 +85,7 @@ impl Browser {
         let bounds = Bounds::new(point(frame.origin.x + px(x), frame.origin.y + px(y)), size(px(width), px(HEIGHT)));
         let display = window.display(cx).map(|d| d.id());
         let browser = cx.entity().downgrade();
-        let reduce = self.pref(Pref::ReduceMotion) || self.model.active.is_some_and(|k| k.private);
+        let reduce = ui::motion::reduced() || self.model.active.is_some_and(|k| k.private);
         self.link_status.opening = true;
         let leaving = self.link_status.leaving.take();
         cx.defer(move |cx| {

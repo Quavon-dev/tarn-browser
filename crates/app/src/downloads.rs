@@ -431,7 +431,7 @@ impl Render for DownloadsWindow {
             .detach();
         }
         let b = browser.read(cx);
-        let (transfers, reduce) = (b.transfers(), b.pref(Pref::ReduceMotion));
+        let (transfers, reduce) = (b.transfers(), ui::motion::reduced());
         let header = div()
             .h(px(HEADER))
             .flex_none()

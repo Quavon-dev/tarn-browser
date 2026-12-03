@@ -15,7 +15,7 @@ use ui::text_input::{TextInput, TextInputEvent};
 use ui::theme::{Elevation, PROFILE_COLORS, TEXT, TEXT_SMALL, TEXT_TITLE, Theme};
 
 use crate::browser::Browser;
-use crate::prefs::{Pref, option_index};
+use crate::prefs::option_index;
 use crate::settings::level_description;
 use crate::shared::AppCore;
 use crate::spaces::SpaceCard;
@@ -531,7 +531,7 @@ pub fn render_editor(b: &Browser, window: &Window, cx: &mut Context<Browser>) ->
             .items_center()
             .pt(relative(0.12))
             .px_4()
-            .child(pop_in(card, ("profile-editor", editor.protection as usize), b.pref(Pref::ReduceMotion)))
+            .child(pop_in(card, ("profile-editor", editor.protection as usize), ui::motion::reduced()))
             .into_any_element(),
     )
 }

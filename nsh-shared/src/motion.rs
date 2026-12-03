@@ -720,6 +720,26 @@ mod tests {
     }
 
     #[test]
+    fn the_durations_are_the_shared_motion_constants() {
+        use browser_core::motion as core;
+        let source = include_str!("motion.rs").split("#[cfg(test)]").next().unwrap();
+        assert!(!source.contains(": Duration = Duration::from"), "durations have one definition, in browser-core");
+        let timings = [
+            (staggered(0).timing.duration_ms, core::POP),
+            (staggered(1).timing.delay_ms, core::STAGGER),
+            (springing(MotionChannel::TranslateX, 1.).timing.duration_ms, core::TAB_IN),
+            (shake().timing.duration_ms, browser_core::palette::SHAKE),
+            (spin().timing.duration_ms, core::SPIN_TURN),
+            (layout(SLIDE).duration_ms, core::SLIDE),
+            (layout(EXIT).duration_ms, core::EXIT),
+            (layout(FADE).duration_ms, core::FADE),
+        ];
+        for (nsh, shared) in timings {
+            assert_eq!(nsh, shared.as_secs_f32() * 1000.);
+        }
+    }
+
+    #[test]
     fn a_spring_in_starts_away_and_lands_in_place() {
         let spec = springing(MotionChannel::TranslateX, -SWEEP);
         let ends: Vec<_> = spec.tracks.iter().map(|(channel, frames)| (*channel, nsh_core::animation::keyframe_ends(frames, &spec.timing))).collect();
