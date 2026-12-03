@@ -565,6 +565,20 @@ fn pills(b: &Browser, window: &Window, cx: &mut Context<Browser>) -> Vec<Statefu
     agent.into_iter().chain(update).collect()
 }
 
+/// A round button of the sidebar footer, as the downloads and profile buttons are.
+pub(crate) fn footer_button(id: &'static str) -> Stateful<Div> {
+    ui::glass::control(tab_stop(div().id(id)), 15.)
+        .size(px(30.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .cursor_pointer()
+        .relative()
+        .child(hover_fill(999.))
+}
+
 /// Downloads, the space switcher and the profile, under the list.
 fn footer(b: &Browser, titles: Div, cx: &mut Context<Browser>) -> Div {
     // A private space's profile lives in the private store, so it is not edited from here.
@@ -577,16 +591,7 @@ fn footer(b: &Browser, titles: Div, cx: &mut Context<Browser>) -> Div {
         let color = Theme::profile_color(&color).unwrap_or(Theme::faint());
         let initial = SharedString::from(name.trim().chars().next().map(|c| c.to_uppercase().collect::<String>()).unwrap_or_default());
         let at = at.clone();
-        ui::glass::control(tab_stop(div().id("profile-menu")), 15.)
-            .size(px(30.))
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded_full()
-            .cursor_pointer()
-            .relative()
-            .child(hover_fill(999.))
+        footer_button("profile-menu")
             .child(crate::address::measure(at.clone()))
             .tooltip(tooltip(SharedString::from(if name.is_empty() { "Profile".to_owned() } else { bounded_title(&name) }), None))
             .child(avatar(color, 22., initial))
