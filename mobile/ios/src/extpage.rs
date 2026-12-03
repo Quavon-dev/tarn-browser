@@ -154,6 +154,7 @@ impl Page {
             let configuration = WKWebViewConfiguration::new(mtm);
             configuration.setWebsiteDataStore(&stores::store_for(&props.profile, mtm));
             configuration.setUserContentController(&controller);
+            configuration.setApplicationNameForUserAgent(Some(&crate::webkit::safari_application_name(mtm)));
             configuration.setURLSchemeHandler_forURLScheme(Some(ProtocolObject::from_ref(&*scheme)), &NSString::from_str(SCHEME));
             configuration.preferences().setJavaScriptCanOpenWindowsAutomatically(false);
             configuration
