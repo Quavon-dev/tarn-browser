@@ -6,6 +6,7 @@ pub fn glyph(kind: &str) -> &'static str {
         "camera" | "camera and microphone" | "camera+microphone" => "camera",
         "microphone" => "mic",
         "location" | "geolocation" => "map-pin",
+        crate::prompts::PROTECTED_MEDIA => "play",
         "notifications" => "bell",
         "credentials" | "certificate" => "key-round",
         "extension" => "shield",

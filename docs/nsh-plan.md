@@ -116,6 +116,14 @@ added, with the key named.
   the toolbar. Page views may only navigate within their own origin.
 - **Network rules:** each install's rule list compiles through `WebKitUserContentFilterStore`
   into the tab's content manager, for the hosts it holds a grant for.
+- **Context menu:** the shell keeps each tab's `Runtime::page_menu` as the view's `extensionMenu`
+  prop and redraws it when an install's items change; the `context-menu` signal lists
+  `PageMenu::entries` after WebKit's entries, a submenu per extension. Gap: WebKitGTK's hit test
+  names no frame and does not tell audio from video, so `frame` items never show and audio counts
+  as video; it reads no selection as the menu opens, so `%s` in a title stays empty and the text is
+  read in Tarn's world once an entry is chosen.
+- **Commands:** command bar rows, and each suggested key bound after Tarn's own keys unless Tarn
+  or the desktop uses it (`shortcuts::extension_key`).
 - **Not in private spaces, burner tabs or Lockdown.** Files are hash-checked before every load; a
   changed install is turned off and its site grants are dropped.
 
@@ -175,7 +183,7 @@ Gaps, with their reason:
 | **Nightly channel** | Gap: the App Store installs only what Apple reviewed; nightlies go to TestFlight's external `Nightly` group | Gap: the Play Store decides which build installs; nightlies go to its open testing track | Gap: the package manager installs from the repositories the user added; `linux-repo.yml` publishes releases only |
 | **System share** (share menu More…) | `UIActivityViewController` | `ACTION_SEND` chooser | Gap: Linux desktops have no system share sheet: xdg-desktop-portal has no share portal, and neither GTK 4 nor NSH has a share API, so the share menu leaves More… out |
 | **Claude Code and Codex CLI bridge** | Gap: an app cannot start a program the user installed (`docs/mobile-plan.md`) | Gap: as on iOS | `/usr/bin/tarn-cli-bridge` beside `tarn` in the deb, rpm and Arch packages, started as a child with pipes. Gap: not in the Flatpak, whose sandbox cannot start a program outside it |
-| **Sync** (M9) | Encrypted file in iCloud Drive or Files | Storage Access Framework folder | Folder picker |
+| **Sync** (M9) | Built: a folder picked in Files, kept through a security-scoped bookmark, key in the Keychain | Built: a Storage Access Framework tree with a persisted grant, key in the Keystore. Gap: a documents provider that cannot rename gets the file overwritten in place instead of replaced whole (threat model S19) | Built: folder dialog, `browser_core::sync`, key in the Secret Service |
 
 ## 6. Phases
 
@@ -405,6 +413,11 @@ icons and brand mark are `crates/ui`'s own files. Deviations:
   distribution's packages (§5, Updates).
 - Gap: no Picture in Picture. WebKitGTK has no Picture-in-Picture API; WebKit's video presentation
   modes exist only in its Cocoa ports, so Linux has no Picture in Picture command (macOS ⌘⌃P).
+- Gap: no protected media (DRM). WebKitGTK comes with no commercial content decryption module:
+  FairPlay exists only in Apple's ports, and Widevine is Google's, licensed per browser and fetched
+  by Chrome's component updater, which Tarn may not do on its own (`AGENTS.md` hard rule 8). So
+  services that need Widevine or FairPlay, such as Netflix, Disney+, Apple TV+ and Spotify's web
+  player, have nothing to decrypt with on Linux.
 - Not a gap but a design decision: Linux uses only the distribution's WebKitGTK, never a bundled
   Chromium, so the macOS features of the Chromium engine (a site or tab opened in Chromium, the
   default web engine choice, Chromium's update gate) do not exist there.
@@ -435,8 +448,9 @@ text over its SVG landscape since NSH's SVG renderer draws no text) flips and ta
 desktop's image loaders draw the SVG); Settings is a sheet with grouped navigation (You: Profile, Profiles; Browser:
 General, Appearance, Tabs, Search, Privacy, Permissions, Shortcuts) over scrolling panes, without the Mac's cross-fade,
 and the History, Downloads, Reading List and Archived Tabs panels replace the page, so they neither grow in nor slide; memory per tab only where the web
-process can be told apart; Open in Tab of a link peek loads the page again in the new tab, since an NSH
-native component cannot hand its WebKit view to another, so the peek's back history stays behind;
+process can be told apart; Open in Tab of a link peek, and Open in Tarn of the mini window for a link
+from another app, load the page again in the new tab, since an NSH native component cannot hand its
+WebKit view to another, so the page's back history stays behind;
 skipped: translation, startup trace.
 
 **P3: iOS app.**
@@ -451,7 +465,7 @@ skipped: translation, startup trace.
 - Exit: internal-test build on Play.
 
 **P5: sync and parity.**
-- M9 sync between desktop and mobile, extensions on iOS if `WKWebExtensionController` allows it, and Bitwarden through the system AutoFill providers on mobile.
+- M9 sync between desktop and mobile (desktop and Linux built through `browser_core::sync`; iOS and Android wait on folder access, `docs/port-backlog.md`), extensions on iOS if `WKWebExtensionController` allows it, and Bitwarden through the system AutoFill providers on mobile.
 
 ### Themes and search bar effects on Linux
 

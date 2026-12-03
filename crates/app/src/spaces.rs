@@ -20,6 +20,8 @@ use ui::theme::{PROFILE_COLORS, TEXT_SMALL, TOOLBAR_HEIGHT, Theme};
 
 pub use browser_core::space_card::space_name;
 use browser_core::space_card::{SpaceDraft, custom_color};
+use browser_core::theme::ThemeRef;
+use browser_core::theme_library::space_choice;
 
 use crate::browser::Browser;
 use crate::library::SPACE_ROW;
@@ -48,6 +50,9 @@ pub struct SpaceCard {
     custom: Entity<TextInput>,
     icon: usize,
     schedule: Schedule,
+    /// `browser_core::theme_library::space_choices`, and the one picked.
+    themes: Vec<(Option<ThemeRef>, String)>,
+    theme: Option<ThemeRef>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -72,6 +77,7 @@ enum Field {
     Color,
     Custom,
     Icon,
+    Theme,
     Days,
     Start,
     End,
@@ -121,7 +127,8 @@ impl Browser {
             },
             None => SpaceDraft::new(&self.model.spaces, self.model.current_space(), &self.core.disk.profiles().unwrap_or_default()),
         };
-        let SpaceDraft { editing, private, profile, schedule, .. } = draft;
+        let themes = browser_core::theme_library::space_choices(&self.core.disk);
+        let SpaceDraft { editing, private, profile, schedule, theme, .. } = draft;
         let typed = draft.color.starts_with('#').then(|| custom_color(&draft.color)).flatten();
         let color = PROFILE_COLORS.iter().position(|(n, _)| *n == draft.color).or(typed.is_some().then_some(CUSTOM));
         let icon = SPACE_ICONS.iter().position(|(n, _)| *n == draft.icon).unwrap_or(0);
@@ -144,7 +151,8 @@ impl Browser {
         };
         let subscriptions = [cx.subscribe_in(&name, window, events), cx.subscribe_in(&custom, window, events)];
         let Some(editor) = &mut self.profile_editor else { return };
-        editor.space = Some(SpaceCard { editing, private, profile, name: name.clone(), color, custom, icon, schedule, _subscriptions: subscriptions });
+        editor.space =
+            Some(SpaceCard { editing, private, profile, name: name.clone(), color, custom, icon, schedule, themes, theme, _subscriptions: subscriptions });
         editor.field = usize::from(editing.is_none());
         self.show_space_popover(window, cx);
         cx.notify();
@@ -270,6 +278,9 @@ impl Browser {
             }
         }
         fields.push(Field::Icon);
+        if !card.private {
+            fields.push(Field::Theme);
+        }
         if card.editing.is_some() && !card.private {
             fields.extend([Field::Days, Field::Start, Field::End]);
         }
@@ -287,6 +298,7 @@ impl Browser {
             color: card.color(cx),
             icon: SPACE_ICONS[card.icon].0.into(),
             schedule: card.schedule,
+            theme: card.theme.clone(),
             profile_name: editor.name.read(cx).text().to_owned(),
             profile_color: PROFILE_COLORS[editor.color].0.into(),
         })
@@ -343,6 +355,7 @@ impl Browser {
                 Some(Field::ProfileColor) => e.color = wrap(e.color, PROFILE_COLORS.len()),
                 Some(Field::Color) => card.color = wrap(card.color.map_or(0, |c| c + 1), CUSTOM + 2).checked_sub(1),
                 Some(Field::Icon) => card.icon = wrap(card.icon, SPACE_ICONS.len()),
+                Some(Field::Theme) => card.theme = space_choice(&card.themes, card.theme.as_ref(), step).and_then(|(id, _)| id.clone()),
                 Some(Field::Days) => {
                     // A custom set of days steps to the presets next to "none" rather than jumping to it.
                     let ix = wrap(DAY_PRESETS.iter().position(|d| *d == card.schedule.days).unwrap_or(0), DAY_PRESETS.len());
@@ -362,7 +375,14 @@ impl Browser {
             let Some(editor) = self.profile_editor.take() else { return };
             let made = self.create_profile(&editor, &profile_name, &draft.profile_color, [&name, &draft.color, &draft.icon], window, cx);
             self.profile_editor = Some(editor);
-            if made {
+            if let Some(space) = made {
+                if let Some(theme) = draft.theme_key(&self.core.disk) {
+                    if self.core.disk.set_space_theme(space, Some(&theme)).is_err() {
+                        self.warning = Some("The space's theme could not be saved.".into());
+                    }
+                    self.reload_spaces();
+                }
+                crate::themes::follow_space(browser_core::theme_library::space_pick(self.model.current_space()), cx);
                 self.close_space_card(Some(window), cx);
             }
             return;
@@ -382,6 +402,7 @@ impl Browser {
         {
             self.switch_space(ix, window, cx);
         }
+        crate::themes::follow_space(browser_core::theme_library::space_pick(self.model.current_space()), cx);
         cx.notify();
     }
 }
@@ -591,6 +612,16 @@ pub(crate) fn parts(b: &Browser, editor: &ProfileEditor, card: &SpaceCard, windo
             .on_click(cx.listener(move |b, _, _, cx| b.update_card(cx, |c| c.icon = ix)))
     });
     body = body.child(div().pt_1().child(caption("Icon"))).child(focus_ring(div().flex().flex_wrap().gap_1().mx(px(-4.)), ring(Field::Icon)).children(icons));
+    if !card.private {
+        let step = |by: isize| move |c: &mut SpaceCard| c.theme = space_choice(&c.themes, c.theme.as_ref(), by).and_then(|(id, _)| id.clone());
+        let name = space_choice(&card.themes, card.theme.as_ref(), 0).map_or(String::new(), |(_, name)| name.clone());
+        body = body.child(div().pt_1().child(caption("Theme"))).child(
+            focus_ring(div().flex().items_center().gap_1(), ring(Field::Theme))
+                .child(button(("space-theme", 0usize), "‹", false).on_click(cx.listener(move |b, _, _, cx| b.update_card(cx, step(-1)))))
+                .child(div().min_w(px(140.)).flex().justify_center().child(bounded_title(&name)))
+                .child(button(("space-theme", 1usize), "›", false).on_click(cx.listener(move |b, _, _, cx| b.update_card(cx, step(1))))),
+        );
+    }
     if !creating && !card.private {
         body = body.child(div().pt_1().child(caption("Schedule"))).child(schedule_rows(
             card.schedule,
@@ -613,7 +644,7 @@ pub(crate) fn parts(b: &Browser, editor: &ProfileEditor, card: &SpaceCard, windo
             ready,
         )
     } else {
-        ("Edit Space", "Rename the space, give it another colour and icon, or schedule it.", body, leading, "Save", ready)
+        ("Edit Space", "Rename the space, give it another colour, icon or theme, or schedule it.", body, leading, "Save", ready)
     }
 }
 

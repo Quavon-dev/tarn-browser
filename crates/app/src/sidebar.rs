@@ -1328,7 +1328,13 @@ fn folder(b: &Browser, f: &Folder, depth: usize, cx: &mut Context<Browser>) -> A
         .when_some(tree.as_ref().filter(|_| chrome && !renaming), |d, tree| {
             d.child(div().flex_1()).child(summary_row(b, browser_core::sidebar::folder_summary(&b.model, tree)))
         });
-    let col = div().flex().flex_col().gap(px(Theme::row_gap())).child(header).children(icon_picker(b, RenameTarget::Folder(id), &f.icon, cx));
+    let col = div()
+        .flex()
+        .flex_col()
+        .gap(px(Theme::row_gap()))
+        .child(header)
+        .children(icon_picker(b, RenameTarget::Folder(id), &f.icon, cx))
+        .children(live_source_field(b, id, cx));
     let card = |col: Div| {
         if depth > 0 {
             col
@@ -1448,6 +1454,16 @@ fn chosen_icon(stored: &str, size: f32, color: Rgba) -> Option<AnyElement> {
             div().text_size(px(size)).line_height(px(size + 2.)).child(SharedString::from(emoji.to_owned())).into_any_element()
         }
     })
+}
+
+/// The address field Make Live Folder… shows under the folder; Enter makes it live, Esc or a click elsewhere leaves it.
+fn live_source_field(b: &Browser, id: Id, cx: &mut Context<Browser>) -> Option<AnyElement> {
+    let input = b.rename_input(RenameTarget::LiveSource(id))?;
+    let field = field(true)
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_down_out(cx.listener(|b, _, window, cx| b.end_rename(false, window, cx)))
+        .child(input);
+    Some(field.into_any_element())
 }
 
 /// The icon picker under a group's or folder's row while "Change Icon…" is open.

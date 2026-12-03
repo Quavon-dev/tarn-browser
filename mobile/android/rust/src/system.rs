@@ -66,3 +66,26 @@ pub fn fetch(url: &str, max: u64) -> crate::host::Fetched {
     use browser_core::github::{CONNECT_TIMEOUT_SECS, TIMEOUT_SECS, USER_AGENT};
     crate::host::fetch(url, max, USER_AGENT, CONNECT_TIMEOUT_SECS * 1000, TIMEOUT_SECS * 1000)
 }
+
+/// The next link another app handed Tarn (`ACTION_VIEW`), if one waits.
+pub fn take_link() -> Option<String> {
+    let read = |env: &mut jni::JNIEnv<'_>, value: jni::objects::JValueOwned<'_>| -> jni::errors::Result<Option<String>> {
+        let object = value.l()?;
+        if object.is_null() { Ok(None) } else { Ok(Some(env.get_string(&jni::objects::JString::from(object))?.into())) }
+    };
+    crate::host::throwing("takeLink", "()Ljava/lang/String;", |_| Ok(Vec::new()), read).ok().flatten()
+}
+
+/// Reads a `.tarnspace` file another app opened Tarn with: `MainActivity` copied its content into
+/// the app's cache for this one read, so the copy goes.
+pub fn read_opened(path: &std::path::Path) -> Result<browser_core::space_share::Shared, &'static str> {
+    let read = browser_core::space_share::read_file(path);
+    std::fs::remove_file(path).ok();
+    read
+}
+
+/// Whether the device is a tablet, where a link from another app may open in a mini window
+/// (`MiniActivity`).
+pub fn mini_windows() -> bool {
+    crate::host::call_int("miniWindows") == Some(1)
+}

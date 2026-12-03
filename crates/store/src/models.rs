@@ -141,6 +141,8 @@ pub struct Space {
     pub schedule: Schedule,
     /// Left out of the space bar; still listed in the command bar and the Spaces menu.
     pub hidden: bool,
+    /// The theme this space shows (`browser_core::theme::ThemeRef::key`); `None` for the one chosen in Settings.
+    pub theme_id: Option<String>,
 }
 
 /// When a window switches to a space by itself: on `days` (bit 0 Sunday … bit 6 Saturday) from
@@ -174,6 +176,8 @@ pub struct Folder {
     pub position: i64,
     /// Shown in place of the folder glyph: a symbol name or one emoji (`browser_core::icon`); empty for none.
     pub icon: String,
+    /// The feed or list page a live folder fills from (`browser_core::live_folder`); empty for a plain folder.
+    pub live_source: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -368,7 +372,8 @@ pub struct InstalledTheme {
 }
 
 /// One extension installed in a profile. `source` is `appex`, `official:<id>`,
-/// `github:<repo id>:<owner>/<repo>` or `file`; trust follows it, never the manifest.
+/// `github:<repo id>:<owner>/<repo>`, `chrome-web-store:<extension id>` (a file the Chrome Web
+/// Store signed) or `file`; trust follows it, never the manifest.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct InstalledExtension {
     pub profile_id: Id,
@@ -393,6 +398,9 @@ pub struct InstalledExtension {
     /// Runs on Tarn's extension runtime, decided at install and kept by its updates, so a plain
     /// package placed there where WebKit could also run it stays with its storage.
     pub tarn_runtime: bool,
+    /// The API switches the user changed in Settings › Extensions, one `name=on` or `name=off` per
+    /// line; an API not listed has its default (`browser_core::tarn_ext::api_on`).
+    pub api_switches: String,
 }
 
 #[cfg(test)]

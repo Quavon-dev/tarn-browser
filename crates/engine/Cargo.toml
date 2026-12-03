@@ -100,6 +100,10 @@ name = "find"
 harness = false
 
 [[test]]
+name = "extension_menu"
+harness = false
+
+[[test]]
 name = "import_cookies"
 harness = false
 

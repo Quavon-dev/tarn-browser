@@ -53,6 +53,10 @@ pub(crate) fn core(cx: &App) -> Rc<AppCore> {
     cx.global::<Shared>().0.clone()
 }
 
+pub(crate) fn try_core(cx: &App) -> Option<Rc<AppCore>> {
+    cx.try_global::<Shared>().map(|s| s.0.clone())
+}
+
 pub(crate) fn browser_windows(cx: &App) -> usize {
     cx.windows().into_iter().filter(|w| w.downcast::<Browser>().is_some()).count()
 }
@@ -239,6 +243,7 @@ pub(crate) fn start(cx: &mut App) -> bool {
         }
     })
     .detach();
+    crate::sync::start(cx);
     crate::filters::spawn(data_dir().join("filters"), core, cx).detach();
     cx.spawn(async move |cx| {
         loop {
@@ -648,9 +653,10 @@ pub(crate) fn live_elsewhere(key: crate::browser::TabKey, cx: &mut gpui::Context
     found
 }
 
-/// Links from another app open as new tabs in the frontmost browser window that does not show a
-/// burner tab or a temporary space, a new window when every one does, or the windows restored when none is open; a
-/// flood beyond `admit` is dropped with a toast saying so.
+/// Links from another app open in a mini window or as new tabs (`Browser::open_urls`) of the
+/// frontmost browser window that does not show a burner tab or a temporary space, a new window when
+/// every one does, or the windows restored when none is open; a flood beyond `admit` is dropped
+/// with a toast saying so.
 pub(crate) fn open_urls(urls: Vec<String>, cx: &mut App) {
     let (urls, dropped) = INCOMING.with_borrow_mut(|seen| browser_core::incoming::admit_links(seen, std::time::Instant::now(), urls));
     // A flood must not keep restoring windows or stealing focus.
@@ -661,13 +667,17 @@ pub(crate) fn open_urls(urls: Vec<String>, cx: &mut App) {
         restore_windows(cx);
     }
     let Some(handle) = link_window(cx) else { return };
+    let (spaces, urls) = browser_core::space_share::split_opened(urls);
     handle
         .update(cx, |b, window, cx| {
-            b.open_urls(urls, true, window, cx);
+            b.open_space_files(&spaces, window, cx);
+            let mini = b.open_urls(urls, true, window, cx);
             if dropped > 0 {
                 b.show_toast(browser_core::incoming::dropped_notice(dropped), None, cx);
             }
-            window.activate_window();
+            if !mini || dropped > 0 || !spaces.is_empty() {
+                window.activate_window();
+            }
         })
         .ok();
     cx.activate(true);

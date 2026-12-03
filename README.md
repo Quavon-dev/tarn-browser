@@ -112,9 +112,10 @@ nearly everything, most of them rebindable; <kbd>⌘</kbd><kbd>/</kbd> lists the
 <td valign="top">
 
 ### 🗂️ Spaces and profiles
-Each space has its own name, colour and icon; profiles keep cookies, history and site data fully
+Each space has its own name, colour, icon and theme; profiles keep cookies, history and site data fully
 apart. Private spaces and burner tabs live in memory only; the Dock menu (the jump list on Windows)
-opens a New Private Window or a New Burner Window. Hosts can be routed to a space.
+opens a New Private Window or a New Burner Window. Hosts can be routed to a space. Share Space…
+saves a space's pinned tabs and folders as a file; importing a newer file of it updates the copy.
 
 </td>
 </tr>
@@ -122,8 +123,8 @@ opens a New Private Window or a New Burner Window. Hosts can be routed to a spac
 <td valign="top">
 
 ### 🪟 Tabs that stay out of the way
-Vertical tabs, pinned tabs that remember their page, tiles, folders, tab groups, Split View and
-link peek. Unused tabs sleep, and the heaviest background tabs sleep once they use over 1 GB (desktop).
+Vertical tabs, pinned tabs that remember their page, tiles, folders, tab groups, Split View,
+link peek and a mini window for links from other apps (desktop and Android tablets). Unused tabs sleep, and the heaviest background tabs sleep once they use over 1 GB (desktop).
 
 </td>
 <td valign="top">
@@ -147,9 +148,12 @@ agent and site.
 </td>
 <td valign="top">
 
-### 📚 Your library, on your device
+### 📚 Your library, synced only if you choose
 Open tabs, history, bookmarks, Reading List and downloads in one Library, and notes per profile in
-Settings › Notes that are never synced. On desktop, import history and bookmarks from Firefox, Chrome and other Chromium
+Settings › Notes. Settings › Sync, off by default on every client, syncs one profile's spaces,
+pinned tabs, tiles, bookmarks and Shield levels with your other devices through a folder you pick,
+such as one in iCloud Drive or Syncthing, encrypted with your passphrase; Tarn connects to nobody
+for it. History, notes, cookies, passwords and site data never sync. On desktop, import history and bookmarks from Firefox, Chrome and other Chromium
 browsers, and cookies from Firefox everywhere and from Chromium browsers on macOS and Linux.
 
 </td>
@@ -388,7 +392,8 @@ Linux, Reader is <kbd>Ctrl+Alt+E</kbd>, since <kbd>Ctrl+Alt+R</kbd> rotates the 
 | ⇧⌘S | New space: pick a profile or create a new, fully separate one; name, colour and icon |
 | ⇧⌘N | Private space (memory only) |
 | ⌘Z / ⇧⌘Z | Undo / redo |
-| ⇧-click a link | Open it in a peek over the page; Open in Tab keeps its history, Esc or a click outside closes it |
+| ⇧-click a link | Open it in a peek over the page; Open in Tab (⌘O) keeps its history, Esc, ⌘W or a click outside closes it |
+| ⌘O in a mini window | Open in Tarn: the link from another app moves with its history into a tab; Esc or ⌘W closes it |
 
 Trackpad (Settings › Tabs › Trackpad gestures): swipe left or right over the sidebar to switch
 spaces; swipe over the address field to step through tabs; swipe right over the toolbar to show the
@@ -430,6 +435,9 @@ WebKit tabs and Windows).
 - A pinned tab or tile remembers the page it was pinned on. A pinned tab's row shows × while it is
   there and − once it shows another page; − takes it back (Return to &lt;host&gt; in the tab's menu
   and the Tabs menu, next to Set Pinned URL to Current Page).
+- A folder's Make Live Folder… takes a feed or a GitHub pull request or issue list; whenever you
+  open that page, the folder fills with its 25 newest items, marked until you open them. Tarn reads
+  the page you opened and makes no request of its own.
 - Settings › Appearance › Group pull requests (off by default) gathers tabs opened on a pull or
   merge request in a Pull Requests group under the pinned tabs, above Tidy.
 - Rename… (or a double-click on the row) gives a tab its own title until Reset Title.

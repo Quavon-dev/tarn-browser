@@ -37,6 +37,7 @@ enum Target {
     Organize,
     FolderIcon(Id),
     GroupIcon(Id),
+    LiveSource(Id),
     Chats,
     Profile,
 }
@@ -179,6 +180,7 @@ fn menu_items(bar: Bar, target: Target) -> View {
         ],
         Target::Profile => profile_items(bar),
         Target::FolderIcon(_) | Target::GroupIcon(_) => return icon_picker(bar, target),
+        Target::LiveSource(id) => return live_source_field(bar, id),
     };
     view().flex_col().children(items)
 }
@@ -368,15 +370,75 @@ fn folder_items(bar: Bar, id: Id) -> Vec<AnyElement> {
             })
         }),
         menu_separator().into_element(),
-        item(bar, "Delete Folder…", true, move |ui| {
-            let delete = move || act(ui, |s| delete_folder(s, id));
-            if ui.read(|s| s.model.folder_contents(id).0.is_empty()) {
-                delete();
-            } else {
-                panels::confirm("Delete this folder?", "Its tabs and subfolders are deleted too.", "Delete", delete);
-            }
-        }),
     ]
+    .into_iter()
+    .chain(live_items(bar, id))
+    .chain([item(bar, "Delete Folder…", true, move |ui| {
+        let delete = move || act(ui, |s| delete_folder(s, id));
+        if ui.read(|s| s.model.folder_contents(id).0.is_empty()) {
+            delete();
+        } else {
+            panels::confirm("Delete this folder?", "Its tabs and subfolders are deleted too.", "Delete", delete);
+        }
+    })])
+    .collect()
+}
+
+/// Open Source to Refresh and Stop Updating for a live folder, or Make Live Folder…; nothing in a private space.
+fn live_items(bar: Bar, id: Id) -> Vec<AnyElement> {
+    use browser_core::live_folder::{self, MAKE_LIVE, OPEN_SOURCE, STOP};
+    let (offered, source) = bar.ui.read(|s| (live_folder::offered(&s.model), live_folder::source_of(&s.model, id)));
+    let entries = match source {
+        Some(source) => vec![
+            item(bar, OPEN_SOURCE, true, move |ui| {
+                act(ui, |s| {
+                    s.new_tab(Some(source.url().as_str()));
+                });
+                ui.show(Screen::Browse);
+            }),
+            item(bar, STOP, true, move |ui| {
+                act(ui, |s| {
+                    live_folder::stop(&mut s.model, &s.core, id);
+                })
+            }),
+        ],
+        None if offered => vec![item(bar, MAKE_LIVE, true, move |_| open_menu(bar, Target::LiveSource(id), Point::new(Points(0.), Points(Theme::tab_row()))))],
+        None => return Vec::new(),
+    };
+    entries.into_iter().chain([menu_separator().into_element()]).collect()
+}
+
+fn live_source_field(bar: Bar, id: Id) -> View {
+    let typed = signal(String::new());
+    let make = move |v: &str| {
+        bar.menu.set(None);
+        let v = v.to_owned();
+        act(bar.ui, |s| {
+            if !browser_core::live_folder::make_live(&mut s.model, &s.core, id, &v) {
+                s.toast_as(browser_core::toast::Tone::Warning, browser_core::live_folder::REFUSED.to_owned());
+            }
+        });
+    };
+    let field = input()
+        .label(browser_core::live_folder::PROMPT)
+        .placeholder(browser_core::live_folder::PROMPT)
+        .auto_correct(false)
+        .value(move || typed.get())
+        .on_change(move |v: &str| typed.set(v.to_owned()))
+        .on_submit(make)
+        .flex_1()
+        .min_w(px(240.))
+        .h(px(BUTTON))
+        .px_2()
+        .rounded(px(Theme::radius_row()))
+        .bg(Theme::control)
+        .text_size(px(TEXT));
+    view()
+        .flex_row()
+        .items_center()
+        .gap_1()
+        .child(field)
+        .child(menu_item(browser_core::live_folder::MAKE_LIVE.trim_end_matches('…'), true, move || make(&typed.get_untracked())).flex_none())
 }
 
 fn group_items(bar: Bar, id: Id) -> Vec<AnyElement> {
@@ -440,11 +502,13 @@ fn space_items(bar: Bar) -> Vec<AnyElement> {
         .chain([
             item(bar, "Edit Space…", !private, move |ui| ui.show(Screen::SpaceEdit(ix))),
             item(bar, "New Space…", bar.ui.read(|s| s.can_add_space()), |ui| ui.show(Screen::SpaceNew)),
+            item(bar, "Share Space…", !private, move |ui| crate::ui::space_share::share(ui, ix)),
+            item(bar, "Import Space…", !private && bar.ui.read(|s| s.can_add_space()), crate::ui::space_share::import),
         ])
         .collect()
 }
 
-fn open_settings(ui: Ui, pane: Pane) {
+pub(super) fn open_settings(ui: Ui, pane: Pane) {
     ui.settings_pane.set(pane);
     ui.show(Screen::Settings);
 }
@@ -500,7 +564,7 @@ fn press(bar: Bar, target: Target) {
         Target::Group(id) => act(ui, |s| {
             s.model.toggle_group(&s.core, id);
         }),
-        Target::Space | Target::Organize | Target::FolderIcon(_) | Target::GroupIcon(_) | Target::Chats | Target::Profile => {}
+        Target::Space | Target::Organize | Target::FolderIcon(_) | Target::GroupIcon(_) | Target::LiveSource(_) | Target::Chats | Target::Profile => {}
     }
 }
 
@@ -820,7 +884,11 @@ fn folder_row(bar: Bar, id: Id, depth: usize) -> View {
         .child(dynamic(move || {
             (card && !open()).then(|| summary_row(ui, ui.read(|s| bar::folder_summary(&s.model, &browser_core::tabs::folder_tree(&s.model.folders, id)))))
         }));
-    spot(bar, Spot::Folder(id), with_menu(bar, Target::Folder(id), header).child(menu_anchor(bar, Target::FolderIcon(id))))
+    spot(
+        bar,
+        Spot::Folder(id),
+        with_menu(bar, Target::Folder(id), header).child(menu_anchor(bar, Target::FolderIcon(id))).child(menu_anchor(bar, Target::LiveSource(id))),
+    )
 }
 
 fn pinned_block(bar: Bar, block: Vec<Row>) -> View {

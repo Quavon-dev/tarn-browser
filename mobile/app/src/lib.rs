@@ -9,6 +9,7 @@ pub mod extensions;
 pub mod features;
 pub mod filters;
 pub mod media;
+pub mod mini_window;
 pub mod platform;
 pub mod scripts;
 pub mod shell;

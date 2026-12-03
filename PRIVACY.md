@@ -55,6 +55,17 @@ and the part already saved is removed when you quit before resuming.
 Read Aloud in the reader speaks the article with the system's on-device voices on every client;
 nothing is sent.
 
+Protected video and music (DRM): the content decryption module of the engine fetches its licence
+from the site's own licence server, as part of the page's traffic; Tarn makes no request of its own
+for it. In WebKit tabs on macOS and in the iOS app, Apple's FairPlay does this as it does in Safari,
+without asking, also in a private space. On Android, Widevine in the system WebView may give the
+site an identifier for your device, so Tarn asks first, per site; an answer you remember is kept with
+the profile's site permissions, where you can change or remove it. Removing it does not reset the
+identifier a site already got. The WebView may also have your device provisioned with Google's
+Widevine provisioning service before a site's licence request. A private space, a burner tab and a Lockdown site
+are never asked and get no identifier. Chromium tabs and the Linux app play no protected content:
+Tarn downloads no content decryption module.
+
 On macOS and Windows, Settings › Privacy › Your data exports a profile's stored data as a JSON file
 in your Downloads folder and deletes everything in a profile: spaces, tabs, snapshots, history, site
 icons, site settings, Shield counters and WebKit's cookies, cache and storage; deleted rows are
@@ -99,6 +110,23 @@ commands keep the session's token and the number of the tab they use in the file
 Tarn's data folder, readable only by your user account, so the next command continues the same
 session; it holds no page content and is removed by `tarn stop` or once a command finds the
 session stopped.
+
+## Sync
+
+Off by default. When you turn it on in Settings › Sync, Tarn syncs one
+profile's spaces, folders, pinned tabs, tiles, bookmarks, Shield level and per-site Shield levels
+with your other devices through a folder you pick; a live folder syncs with its source address, its
+items do not. Tarn makes no connection for this: it writes one
+file per device into that folder, and whatever app keeps the folder in sync (iCloud Drive, Google
+Drive, Dropbox, OneDrive, Syncthing or another) carries it, under that app's terms. Each file is
+encrypted on your device with a key made from your passphrase, so the folder's provider sees only
+an encrypted file per device, its size, when it changes and how many devices write one. The
+passphrase is not stored; the key is kept in the Keychain, Windows Credential Manager, the Secret
+Service or the Android Keystore. On iOS and Android Tarn keeps a lasting grant to the one folder you
+picked, which Turn Off gives up. History, cookies, passwords, site data, permissions and private spaces never sync, and sync never
+turns Lockdown on or off for the whole profile. Turn Off
+keeps everything on this device and deletes the key; this device's file stays in the folder until
+you delete it.
 
 ## Chromium tabs
 

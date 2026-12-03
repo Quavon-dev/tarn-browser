@@ -37,6 +37,7 @@ mod privacy;
 mod profile_card;
 mod shortcuts;
 mod snippets;
+mod sync;
 use crate::filters;
 use crate::prefs::{Choice, LIVE_TABS, Pref, Prefs};
 use crate::profiles::{EditProfile, NewProfile, profile_dot};
@@ -62,9 +63,10 @@ pub enum SettingsPane {
     Notes,
     Shortcuts,
     Ai,
+    Sync,
 }
 
-const PANES: [(SettingsPane, Icon, &str, &str, &str); 14] = [
+const PANES: [(SettingsPane, Icon, &str, &str, &str); 15] = [
     (
         SettingsPane::Profile,
         Icon::Shield,
@@ -115,6 +117,13 @@ const PANES: [(SettingsPane, Icon, &str, &str, &str); 14] = [
         "AI",
         "The assistant, where questions go, commands and chats.",
         "assistant chat chats claude api key ollama model connect disconnect ask commands prompts",
+    ),
+    (
+        SettingsPane::Sync,
+        Icon::Reload,
+        "Sync",
+        "Spaces, pinned tabs and bookmarks across your devices.",
+        "sync devices icloud drive google drive dropbox onedrive syncthing folder passphrase encrypted",
     ),
     (
         SettingsPane::Developer,
@@ -340,6 +349,7 @@ pub struct SettingsWindow {
     snippets: snippets::Pane,
     notes: notes::Pane,
     ai: ai::Pane,
+    sync: sync::Pane,
     _inputs: [Subscription; 2],
     _observe: Option<Subscription>,
     _activation: Subscription,
@@ -388,7 +398,7 @@ impl SettingsWindow {
                 // The pane list is a tab stop, so Tab and Shift+Tab come back to its Up and Down.
                 let focus = cx.focus_handle().tab_stop(true);
                 window.focus(&focus);
-                let repo_input = cx.new(|cx| TextInput::new("owner/repository or a github.com address", cx));
+                let repo_input = cx.new(|cx| TextInput::new("owner/repository, a github.com or Chrome Web Store address", cx));
                 let search = cx.new(|cx| TextInput::new("Search", cx));
                 let inputs = [
                     cx.subscribe(&repo_input, |this: &mut SettingsWindow, _, event, cx| {
@@ -418,6 +428,7 @@ impl SettingsWindow {
                     snippets: snippets::Pane::new(cx),
                     notes: notes::Pane::new(cx),
                     ai: ai::Pane::new(cx),
+                    sync: sync::Pane::new(cx),
                     _inputs: inputs,
                     _observe: observe,
                     _activation: activation,
@@ -679,7 +690,13 @@ impl SettingsWindow {
 
     fn install_from_github(&mut self, cx: &mut Context<Self>) {
         let repo = self.repo_input.read(cx).text().trim().to_owned();
-        if !repo.is_empty() {
+        if let Some(page) = browser_core::extensions::web_store_page(&repo).and_then(|p| url::Url::parse(&p).ok()) {
+            self.repo_input.update(cx, |input, cx| input.set_text("", cx));
+            self.with_browser(cx, move |b, w, cx| {
+                b.core.extensions.borrow_mut().notices.push(browser_core::extensions::WEB_STORE_NOTE.to_owned());
+                b.new_tab(&page, w, cx);
+            });
+        } else if !repo.is_empty() {
             self.with_browser(cx, move |b, _, cx| b.install_extension(crate::extensions::Install::Github(repo), None, cx));
         }
     }
@@ -859,6 +876,7 @@ impl Render for SettingsWindow {
             (SettingsPane::Notes, Some(s)) => self.notes(&s, window, cx),
             (SettingsPane::Shortcuts, Some(_)) => self.shortcuts(cx),
             (SettingsPane::Ai, Some(s)) => self.ai(&s, window, cx),
+            (SettingsPane::Sync, Some(s)) => self.sync_pane(&s, window, cx),
         };
         let (name, subtitle) = PANES.iter().find(|(p, ..)| *p == current).map_or(("", ""), |(_, _, t, sub, _)| (*t, *sub));
 
@@ -1010,6 +1028,16 @@ impl SettingsWindow {
             .when(cfg!(windows) || (cfg!(feature = "chromium") && s.chromium_allowed), |d| {
                 d.child(section("Chromium and Google")).child(self.google_requests(s, cx))
             })
+            .child(section("Links from other apps"))
+            .child(group().child(self.choice_row(
+                true,
+                "Open links from other apps in",
+                browser_core::prefs::MINI_WINDOW_NOTE,
+                &browser_core::prefs::MINI_WINDOW_CHOICES,
+                if s.prefs.get(Pref::MiniWindow) { 0 } else { 1 },
+                |b, ix, cx| b.set_pref(Pref::MiniWindow, ix == 0, cx),
+                cx,
+            )))
             .child(section("Downloads and import"))
             .child(
                 group()

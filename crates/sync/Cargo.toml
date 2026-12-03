@@ -3,7 +3,7 @@ name = "sync"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Experimental encrypted sync file format and merge core; not wired into the app."
+description = "Encrypted sync file format and merge core for syncing through a folder the user picks."
 repository.workspace = true
 publish.workspace = true
 

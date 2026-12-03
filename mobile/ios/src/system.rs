@@ -37,7 +37,7 @@ thread_local! {
     static SYNTHESIZER: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
 }
 
-fn top_controller() -> Option<Retained<AnyObject>> {
+pub(crate) fn top_controller() -> Option<Retained<AnyObject>> {
     let app_class = AnyClass::get(c"UIApplication")?;
     // SAFETY: main thread (checked by the callers); UIApplication's shared instance and its key window's
     // controllers are plain UIKit getters that return retained objects or nil.
@@ -204,3 +204,23 @@ pub fn device_state() -> (Pressure, bool) {
 }
 
 pub use crate::fetch::fetch;
+
+/// Reads a `.tarnspace` file Files or another app opened Tarn with, inside the security scope the
+/// system granted for it when it lies outside the app's container.
+pub fn read_opened(path: &std::path::Path) -> Result<browser_core::space_share::Shared, &'static str> {
+    let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
+    // SAFETY: a plain call on a valid file URL; it is balanced below whenever it returns true.
+    let scoped = unsafe { url.startAccessingSecurityScopedResource() };
+    let read = browser_core::space_share::read_file(path);
+    if scoped {
+        // SAFETY: balances the successful start above on the same URL.
+        unsafe { url.stopAccessingSecurityScopedResource() };
+    }
+    read
+}
+
+/// Whether this is an iPad, where a link from another app may open in a mini window of its own
+/// scene (`mini_window`).
+pub fn mini_windows() -> bool {
+    MainThreadMarker::new().is_some_and(crate::mini_window::supported)
+}

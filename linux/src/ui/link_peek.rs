@@ -1,11 +1,13 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use nsh_core::JsonValue;
+use nsh_core::desktop::WindowPosition;
+use nsh_core::element::desktop::window;
 use nsh_core::prelude::*;
+use nsh_core::{JsonValue, Points, Size};
 use serde_json::json;
 
-use super::{BROWSERS, PALETTE_DIM, Ui, act, act_quietly};
+use super::{BROWSERS, PALETTE_DIM, Ui, WINDOW_REFS, act, act_quietly};
 use crate::controls::{icon_button, small};
 use crate::icons;
 use crate::snapshot::{PeekItem, ViewItem};
@@ -17,9 +19,46 @@ const MIN_WIDTH: f32 = 320.;
 const MARGIN: f32 = 80.;
 const HEADER: f32 = 44.;
 const PAD: f32 = 8.;
+const MINI: (f32, f32) = (880., 640.);
 
 pub(super) fn close(ui: Ui) {
     act(ui, |b| b.close_link_peek());
+}
+
+pub(super) fn to_tab(ui: Ui) {
+    let mini = super::read(ui, |b| b.mini_window()) == Some(true);
+    act(ui, |b| b.link_peek_to_tab());
+    if let Some(here) = WINDOW_REFS.with_borrow(|refs| refs.get(&ui.window).cloned()).filter(|_| mini) {
+        here.show();
+        here.focus();
+    }
+}
+
+pub(super) fn mini_window(ui: Ui) -> impl IntoElement {
+    let shown = computed(move || ui.snap.with(|s| s.mini_window.clone()));
+    window()
+        .id(format!("mini-window-{}", ui.window))
+        .title(move || shown.with(|p| p.as_ref().map(|p| p.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| "Tarn".to_owned())))
+        .default_size(Size { width: Points(MINI.0), height: Points(MINI.1) })
+        .default_position(WindowPosition::Center)
+        .open(move || shown.with(Option::is_some))
+        .on_open_change(move |_| close(ui))
+        .content(move || {
+            let Some(first) = shown.get_untracked() else { return view() };
+            let peek = signal(first);
+            effect(move || {
+                if let Some(p) = shown.get() {
+                    peek.set(p);
+                }
+            });
+            on_key_with("escape", KeyOptions { when: nsh_core::keymap::When::Always, ..KeyOptions::default() }, move |_| close(ui));
+            on_key("mod+w", move |_| close(ui));
+            on_key("mod+o", move |_| to_tab(ui));
+            let peek = peek.read_only();
+            let auth = peek.with_untracked(|p| !p.auth_redirect.is_null());
+            let header = if auth { header(ui, peek, "Cancel", close) } else { header(ui, peek, "Open in Tarn", to_tab) };
+            view().size_full().flex_col().bg(Theme::panel).child(header).child(page(ui, peek))
+        })
 }
 
 /// The peeked link over the page: it fades in, and fades out when dismissed, except for a link
@@ -28,9 +67,8 @@ pub(super) fn layer(ui: Ui) -> AnyElement {
     tarn_nsh_shared::motion::presence(move || ui.snap.with(|s| s.link_peek.clone()), |p| p.view.key.private, move |peek| card(ui, peek))
 }
 
-fn card(ui: Ui, peek: ReadSignal<PeekItem>) -> View {
-    let width = move || ui.area.with(|(w, _)| (w - 2. * MARGIN).clamp(MIN_WIDTH, MAX_WIDTH));
-    let header = view()
+fn header(ui: Ui, peek: ReadSignal<PeekItem>, open: &'static str, press: fn(Ui)) -> View {
+    view()
         .flex_row()
         .items_center()
         .gap_2()
@@ -40,8 +78,16 @@ fn card(ui: Ui, peek: ReadSignal<PeekItem>) -> View {
         .pr_2()
         .child(dynamic(move || peek.with(origin)))
         .child(small(move || peek.with(|p| p.title.clone())).text_color(Theme::muted()).flex_1().truncate())
-        .child(tarn_nsh_shared::controls::pill("Open in Tab", move || act(ui, |b| b.link_peek_to_tab())))
-        .child(icon_button(icons::CLOSE, "Close (Esc)", move || close(ui)));
+        .child(tarn_nsh_shared::controls::pill(open, move || press(ui)))
+        .child(icon_button(icons::CLOSE, "Close (Esc)", move || close(ui)))
+}
+
+fn page(ui: Ui, peek: ReadSignal<PeekItem>) -> View {
+    view().flex_1().mx(px(PAD)).mb(px(PAD)).rounded(px(Theme::radius_page())).overflow_hidden().bg(Theme::page).child(fresh_view(ui, peek))
+}
+
+fn card(ui: Ui, peek: ReadSignal<PeekItem>) -> View {
+    let width = move || ui.area.with(|(w, _)| (w - 2. * MARGIN).clamp(MIN_WIDTH, MAX_WIDTH));
     let dim = nsh_base::button().accessibility_label("Close").on_press(move || close(ui)).absolute().inset_0().bg(rgba(PALETTE_DIM));
     let card = view()
         .absolute()
@@ -55,8 +101,8 @@ fn card(ui: Ui, peek: ReadSignal<PeekItem>) -> View {
         .border_1()
         .border_color(Theme::surface_edge)
         .shadow(Theme::elevation(18., 48.))
-        .child(header)
-        .child(view().flex_1().mx(px(PAD)).mb(px(PAD)).rounded(px(Theme::radius_page())).overflow_hidden().bg(Theme::page).child(fresh_view(ui, peek)));
+        .child(header(ui, peek, "Open in Tab", to_tab))
+        .child(page(ui, peek));
     // While it fades out after closing it takes no input, so a click reaches the page below.
     let live = move || if ui.snap.with(|s| s.link_peek.is_some()) { PointerEvents::Auto } else { PointerEvents::None };
     view().absolute().inset_0().pointer_events(live).child(dim).child(card)
@@ -103,6 +149,7 @@ fn web_view(ui: Ui, peek: ReadSignal<PeekItem>) -> impl IntoElement {
         .prop("muted", prop(|v| JsonValue::from(v.muted)))
         .prop("inspectable", prop(|v| JsonValue::from(v.inspectable)))
         .prop("load", prop(|v| v.load.as_ref().map_or(JsonValue::Null, |(u, s)| json!({ "url": u, "seq": s, "link": v.link }))))
+        .prop("authRedirect", move || peek.with(|p| p.auth_redirect.clone()))
         .prop("active", JsonValue::from(true))
         .on_native_event(move |event: &NativeEvent| {
             if matches!(&*event.name, "snapshot" | "iconData") {

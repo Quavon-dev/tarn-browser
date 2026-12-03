@@ -13,7 +13,7 @@ use browser_core::Core;
 use browser_core::extensions::{EVERY_SITE_SETTING, every_site_setting};
 use browser_core::tarn_ext::grants::Answer;
 use browser_core::tarn_ext::load_hold;
-use browser_core::tarn_ext::router::{From, Sender, TabInfo, Target};
+use browser_core::tarn_ext::router::{CookieOp, From, Sender, TabInfo, Target};
 use browser_core::tarn_ext::runtime::{self, Action, Call, Effect, Policy};
 use browser_core::tarn_ext::{LoadError, Package};
 use engine::tarn_ext::{FrameId, FrameNav, PageKind, World};
@@ -28,12 +28,71 @@ use crate::webview::ext::{self as view, Event, PageSpec};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Note {
-    Ask { profile: Id, tab: u64, install: String, host: String },
-    OpenTab { profile: Id, url: Url, active: bool },
-    UpdateTab { profile: Id, tab: u64, url: Option<Url>, active: bool },
-    OpenOptions { profile: Id, install: String },
-    CloseTab { profile: Id, tab: u64 },
-    ReloadTab { profile: Id, tab: u64 },
+    Ask {
+        profile: Id,
+        tab: u64,
+        install: String,
+        host: String,
+    },
+    OpenTab {
+        profile: Id,
+        url: Url,
+        active: bool,
+    },
+    UpdateTab {
+        profile: Id,
+        tab: u64,
+        url: Option<Url>,
+        active: bool,
+    },
+    OpenOptions {
+        profile: Id,
+        install: String,
+    },
+    OpenSidePanel {
+        profile: Id,
+        install: String,
+    },
+    AuthFlow {
+        profile: Id,
+        request: u64,
+        url: Url,
+        redirect: String,
+    },
+    /// The profile moved to Lockdown: its sign-in window closes.
+    Lockdown(Id),
+    /// `downloads.download` in the view of a tab of the profile in front; its download events
+    /// carry `asked`.
+    Download {
+        profile: Id,
+        asked: u64,
+        url: Url,
+        name: Option<String>,
+    },
+    /// The install of the sign-in window of `request` stopped: that window closes.
+    EndAuthFlow {
+        profile: Id,
+        request: u64,
+    },
+    Notify {
+        profile: Id,
+        install: String,
+        id: String,
+        text: String,
+    },
+    Unnotify {
+        profile: Id,
+        install: String,
+        id: String,
+    },
+    CloseTab {
+        profile: Id,
+        tab: u64,
+    },
+    ReloadTab {
+        profile: Id,
+        tab: u64,
+    },
     Changed,
     PageClosed(u64),
 }
@@ -63,6 +122,7 @@ struct State {
     shown: HashMap<Id, Id>,
     loading: HashSet<u64>,
     notes: Option<UnboundedSender<Note>>,
+    transfers: runtime::Transfers,
     #[cfg(test)]
     sent: Vec<Note>,
 }
@@ -175,11 +235,18 @@ impl State {
         tabs
     }
 
+    /// Runs `f` with the profile's tabs and policy; a change to the installs' menu items redraws
+    /// the tabs' `extensionMenu`.
     fn call(&mut self, profile: Id, f: impl FnOnce(&mut Runtime, &Call) -> Effects) -> Effects {
         let Some(core) = self.core() else { return Vec::new() };
         let tabs = self.tabs(profile);
         let policy = policy(&core, profile);
-        f(&mut self.rt, &Call { tabs: &tabs, store: Some(&core.disk), policy: &policy, now: Instant::now() })
+        let menus = self.rt.menu_revision();
+        let effects = f(&mut self.rt, &Call { tabs: &tabs, store: Some(&core.disk), policy: &policy, now: Instant::now() });
+        if self.rt.menu_revision() != menus {
+            note(self, Note::Changed);
+        }
+        effects
     }
 
     fn tabs_changed(&mut self) -> Effects {
@@ -238,7 +305,42 @@ fn carry_out(effects: Effects) {
             Effect::CloseTab { profile, tab } => with(|rt| note(rt, Note::CloseTab { profile, tab })),
             Effect::ReloadTab { profile, tab } => with(|rt| note(rt, Note::ReloadTab { profile, tab })),
             Effect::ActionChanged(_) => with(|rt| note(rt, Note::Changed)),
+            Effect::ScriptsChanged(profile) => with(|rt| rt.push(profile)),
+            Effect::OpenSidePanel { profile, install_id } => with(|rt| note(rt, Note::OpenSidePanel { profile, install: install_id })),
+            Effect::Notify { profile, install_id, id, source, title, message } => {
+                with(|rt| note(rt, Note::Notify { profile, install: install_id, id, text: format!("{source}: {title} \u{2014} {message}") }))
+            }
+            Effect::Unnotify { profile, install_id, id } => with(|rt| note(rt, Note::Unnotify { profile, install: install_id, id })),
+            Effect::Cookies { profile, request, op } => cookies(profile, request, op),
+            Effect::Download { profile, request, url, filename } => with(|rt| {
+                let asked = rt.transfers.ask(profile, request);
+                note(rt, Note::Download { profile, asked, url, name: filename });
+            }),
+            Effect::AuthFlow { profile, request, url, redirect } => with(|rt| note(rt, Note::AuthFlow { profile, request, url, redirect })),
+            Effect::EndAuthFlow { profile, request } => with(|rt| note(rt, Note::EndAuthFlow { profile, request })),
+            Effect::RunScript { profile, install_id, tab, run, request } => {
+                if let Some(world) = World::for_install(&install_id) {
+                    view::run(profile, tab_prop(tab), world, run, request);
+                }
+            }
         }
+    }
+}
+
+/// Carries out a `cookies` call on the profile's own WebKitGTK jar.
+fn cookies(profile: Id, request: u64, op: CookieOp) {
+    let Some(key) = with(|rt| rt.uuids.get(&profile).cloned()).map(StoreKey::Persistent) else {
+        return carry_out(with(|rt| rt.rt.request_failed(profile, request, "The profile is not open.")));
+    };
+    let written = move |result: Result<(), String>| carry_out(with(|rt| rt.rt.cookie_written(profile, request, result)));
+    match op {
+        CookieOp::Read => crate::webview::session::cookies(&key, move |jar| {
+            carry_out(with(|rt| rt.call(profile, |rt, call| rt.cookies_read(profile, request, &jar, call))));
+        }),
+        CookieOp::Write(cookie) => crate::webview::session::set_cookie(&key, &cookie, move |ok| {
+            written(if ok { Ok(()) } else { Err("cookies.set: the cookie could not be stored.".to_owned()) });
+        }),
+        CookieOp::Delete(cookie) => crate::webview::session::delete_cookie(&key, &cookie, move || written(Ok(()))),
     }
 }
 
@@ -288,6 +390,9 @@ pub fn on_event(event: Event) {
             let Some((profile, install_id, kind)) = page_of(page) else { return };
             let sender = Sender { install_id, from: From::Page(kind), origin: None };
             carry_out(with(|rt| rt.call(profile, |rt, call| rt.handle(profile, &sender, &json, call))));
+        }
+        Event::ScriptDone { profile, world, request, result } => {
+            carry_out(with(|rt| rt.rt.script_done(profile, &world, request, result, Instant::now())));
         }
         Event::PageFailed { page } => {
             let Some((profile, install_id, kind)) = page_of(page) else { return };
@@ -481,6 +586,67 @@ pub fn buttons(profile: Id, tab: Option<u64>) -> Vec<Button> {
     with(|rt| rt.rt.actions(profile, tab))
 }
 
+pub fn commands(profile: Id) -> Vec<(String, String, browser_core::tarn_ext::manifest::Command)> {
+    with(|rt| rt.rt.commands(profile))
+}
+
+/// The sign-in window of an `AuthFlow` stopped at `redirect`, or closed (`None`).
+pub fn auth_done(profile: Id, request: u64, redirect: Option<&Url>) {
+    carry_out(with(|rt| rt.rt.auth_flow_done(profile, request, redirect)));
+}
+
+/// A view's download event: the answer to `Note::Download` or a change of the download it became.
+pub fn download_event(data: &serde_json::Value) {
+    let text = |k: &str| data[k].as_str();
+    carry_out(with(|rt| {
+        let State { transfers, rt, .. } = rt;
+        transfers.event(rt, text("id").unwrap_or_default(), text("state").unwrap_or_default(), data["request"].as_u64(), text("name"), text("message"))
+    }));
+}
+
+/// No tab of the profile was in front to take a `Note::Download`.
+pub fn download_failed(asked: u64) {
+    let why = Some("no tab of this profile is on screen.");
+    carry_out(with(|rt| {
+        let State { transfers, rt, .. } = rt;
+        transfers.event(rt, "", "failed", Some(asked), None, why)
+    }));
+}
+
+/// No window could show the sign-in window of an `AuthFlow`.
+pub fn auth_failed(profile: Id, request: u64) {
+    let why = "identity.launchWebAuthFlow: no window shows this profile, or another window of it shows a page over it.";
+    carry_out(with(|rt| rt.rt.request_failed(profile, request, why)));
+}
+
+/// The user clicked (`clicked`) the notification `id` of an install, or it went away unclicked.
+pub fn notification_event(profile: Id, install_id: &str, id: &str, clicked: bool) {
+    carry_out(with(|rt| rt.call(profile, |rt, call| rt.notification_event(profile, install_id, id, clicked, call))));
+}
+
+/// The user ran an install's command other than `_execute_action`, with `tab` in front.
+pub fn command(profile: Id, install_id: &str, name: &str, tab: Option<u64>) {
+    let effects = with(|rt| {
+        let info = tab.and_then(|t| rt.tabs(profile).into_iter().find(|i| i.id == t));
+        rt.call(profile, |rt, call| rt.command(profile, install_id, name, info.as_ref(), call))
+    });
+    carry_out(effects);
+}
+
+/// What the installs add to `page`'s context menu, as the tab's `extensionMenu` prop.
+pub fn page_menu(profile: Id, page: &Url) -> serde_json::Value {
+    with(|rt| rt.core().map_or(serde_json::Value::Null, |core| rt.rt.page_menu(profile, page, &policy(&core, profile), Instant::now()).to_json()))
+}
+
+/// The user chose an entry the tab's `extensionMenu` listed.
+pub fn menu_clicked(profile: Id, install_id: &str, id: &str, ctx: &engine::tarn_ext::MenuContext, tab: u64) {
+    let effects = with(|rt| {
+        let Some(info) = rt.tabs(profile).into_iter().find(|t| t.id == tab) else { return Vec::new() };
+        rt.call(profile, |rt, call| rt.menu_clicked(profile, install_id, id, ctx, &info, call))
+    });
+    carry_out(effects);
+}
+
 pub fn clicked(profile: Id, install_id: &str, tab: u64) -> bool {
     let (popup, effects) = with(|rt| {
         let popup = rt.rt.has_popup(profile, install_id);
@@ -502,7 +668,9 @@ pub fn has_options(profile: Id, install_id: &str) -> bool {
 
 pub fn popup_closed(profile: Id, install_id: &str, page: u64) {
     carry_out(with(|rt| {
-        let shown = [PageKind::Popup, PageKind::Options].into_iter().find(|kind| rt.rt.page(profile, install_id, *kind).is_some_and(|p| p.0 == page));
+        let shown = [PageKind::Popup, PageKind::Options, PageKind::SidePanel]
+            .into_iter()
+            .find(|kind| rt.rt.page(profile, install_id, *kind).is_some_and(|p| p.0 == page));
         shown.map(|kind| rt.rt.page_closed(profile, install_id, kind)).unwrap_or_default()
     }));
 }
@@ -523,7 +691,11 @@ pub fn levels_changed(profile: Id) {
     carry_out(with(|rt| {
         rt.push_rules(profile);
         let Some(core) = rt.core() else { return Vec::new() };
-        rt.rt.level_changed(profile, &policy(&core, profile))
+        let policy = policy(&core, profile);
+        if policy.level == ShieldLevel::Lockdown {
+            note(rt, Note::Lockdown(profile));
+        }
+        rt.rt.level_changed(profile, &policy)
     }));
 }
 

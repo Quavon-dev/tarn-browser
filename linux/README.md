@@ -124,7 +124,10 @@ Same store schema and setting keys as macOS (`block_annoyances`, `history_text`,
 - links from other apps (`browser_core::incoming`, as macOS `open_urls`): the URLs `tarn` is started
   with, and those of a later launch once the window is open (`docs/nsh-plan.md` has the gap), which NSH's single instance hands the running Tarn over D-Bus
   (GApplication `command-line`; not while `TARN_DATA_DIR` is set, so a throwaway profile never
-  hands its links to the running Tarn), open as new tabs in the focused window that shows no burner tab;
+  hands its links to the running Tarn), open as new tabs in the focused window that shows no burner tab,
+  or a single one in a mini window while Settings › General › Open links from other apps in says Mini
+  Window (the default): Ctrl+O or Open in Tarn loads it in a tab of the space it would open in, Esc or
+  Ctrl+W closes it;
   only what `nav_policy` allows from another app, at most 10 in 10 s, each loaded as a page's link
   (S10) unless it is a loopback link and Settings › Privacy › Open localhost links from other apps
   is on (the default). A desktop launch cannot be told from a terminal one, so every argument counts
