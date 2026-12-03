@@ -39,6 +39,9 @@ pub const MINI_WINDOW_NOTE: (&str, &str) = (
 /// A loopback link from another app opens as typed (`incoming::app_link`), on every client that
 /// receives links.
 pub const LOCALHOST_FROM_APPS: Switch = Switch { key: crate::incoming::LOCALHOST_FROM_APPS, default: true };
+/// The same switch on iOS and Android, off until the user turns it on: there any installed app
+/// can hand Tarn a link, not only a terminal or editor the user runs.
+pub const LOCALHOST_FROM_APPS_MOBILE: Switch = Switch { default: false, ..LOCALHOST_FROM_APPS };
 pub const COMPACT_NOTE: &str = "Shorter rows and gaps in the sidebar and the tab strip.";
 
 /// The address field in a slimmer bar, for the Classic and Compact toolbar choice.

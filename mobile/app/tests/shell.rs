@@ -1475,15 +1475,15 @@ fn links_from_other_apps_open_as_links_of_an_opaque_page_and_a_flood_is_capped()
 }
 
 #[test]
-fn a_localhost_link_from_another_app_loads_as_typed_until_settings_turns_it_off() {
+fn a_localhost_link_from_another_app_is_judged_as_a_link_until_settings_turns_it_on() {
     let (_dir, mut shell) = open();
     let now = std::time::Instant::now();
     let opener = |shell: &TestShell, url: &str| shell.views().into_iter().filter_map(|v| v.load).find(|l| l.url == url).map(|l| l.opener);
     shell.open_app_links(vec!["http://localhost:3000/".into()], now);
-    assert_eq!(opener(&shell, "http://localhost:3000/"), Some(None), "on by default, as on the desktop");
-    shell.set_switch(browser_core::prefs::LOCALHOST_FROM_APPS, false);
+    assert_eq!(opener(&shell, "http://localhost:3000/"), Some(Some("about:blank".to_owned())), "off by default: a link S10 judges");
+    shell.set_switch(browser_core::prefs::LOCALHOST_FROM_APPS_MOBILE, true);
     shell.open_app_links(vec!["http://localhost:3001/".into()], now);
-    assert_eq!(opener(&shell, "http://localhost:3001/"), Some(Some("about:blank".to_owned())), "a link S10 judges");
+    assert_eq!(opener(&shell, "http://localhost:3001/"), Some(None), "turned on, it loads as typed");
 }
 
 #[test]

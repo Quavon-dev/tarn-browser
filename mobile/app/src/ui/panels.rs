@@ -1009,7 +1009,7 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
             .child(when(
                 move || crate::platform::RECEIVES_LINKS,
                 move || {
-                    use browser_core::prefs::{LOCALHOST_FROM_APPS, MINI_WINDOW, MINI_WINDOW_CHOICES, MINI_WINDOW_NOTE};
+                    use browser_core::prefs::{LOCALHOST_FROM_APPS_MOBILE, MINI_WINDOW, MINI_WINDOW_CHOICES, MINI_WINDOW_NOTE};
                     let mini = when(
                         move || ui.read_data(|s| s.mini_windows),
                         move || {
@@ -1022,7 +1022,7 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                     );
                     let localhost = switch_line(
                         ui,
-                        LOCALHOST_FROM_APPS,
+                        LOCALHOST_FROM_APPS_MOBILE,
                         "Open localhost links from other apps",
                         "A link to this device opens like a typed address and may lead elsewhere on your network. Off: Tarn refuses it. Applies to every profile.",
                     );
