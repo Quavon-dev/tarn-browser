@@ -49,6 +49,8 @@ pub enum Cmd {
     Library,
     SwitchSpace(usize),
     SidebarChats(bool),
+    SidebarBookmarks(bool),
+    ManageBookmarks,
     Settings,
     Rename(RenameTarget),
     ChangeIcon(RenameTarget),
@@ -276,6 +278,16 @@ impl Browser {
         self.show_menu(items, window, cx);
     }
 
+    pub fn bookmarks_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let items = vec![
+            Item::action("Manage Bookmarks", Cmd::ManageBookmarks),
+            Item::action("Hide Bookmarks in Sidebar", Cmd::SidebarBookmarks(false)),
+            Item::Separator,
+            Item::action("Customize in Settings…", Cmd::Settings).key(crate::shortcuts::keys(&crate::Settings, cx)),
+        ];
+        self.show_menu(items, window, cx);
+    }
+
     /// `id` is `None` for a private space's profile, which cannot be edited.
     pub fn profile_menu(&mut self, id: Option<Id>, window: &mut Window, cx: &mut Context<Self>) {
         let mut items = vec![
@@ -491,6 +503,8 @@ impl Browser {
             Cmd::Library => self.toggle_library(window, cx),
             Cmd::SwitchSpace(ix) => self.switch_space(ix, window, cx),
             Cmd::SidebarChats(on) => self.set_pref(Pref::SidebarChats, on, cx),
+            Cmd::SidebarBookmarks(on) => self.set_pref(Pref::SidebarBookmarks, on, cx),
+            Cmd::ManageBookmarks => self.open_library(crate::library::Page::Bookmarks(None), None, window, cx),
             Cmd::Settings => self.open_settings_pane(SettingsPane::Appearance, window, cx),
             Cmd::Rename(target) => self.begin_rename(target, window, cx),
             Cmd::ChangeIcon(target) => self.begin_icon(target, window, cx),

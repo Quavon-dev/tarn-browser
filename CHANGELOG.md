@@ -17,6 +17,12 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- Bookmarks in the sidebar, on by default and folded until you open them: every bookmark and
+  folder of the profile, folders opening in place and pages opening in a tab. View › Bookmarks in
+  Sidebar, the command palette, the section's menu and Settings › Appearance hide them. A profile
+  without bookmarks shows no section. On macOS, Windows and Linux.
+- In the Library, Ctrl-click or Ctrl-Enter (Command on macOS) opens a page or tab and keeps the
+  Library open, so you can open several bookmarks in a row. On macOS and Windows.
 - Settings › Appearance › Reduce motion on iOS and Android, as on macOS, Windows and Linux: pop-ups,
   cards, tabs and the sidebar appear without animation even while the system setting is off.
 - Small moments of feedback: the number of things Shield stopped on a site rolls up to its new
@@ -241,6 +247,9 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
+- With Chromium on macOS and Windows, the switch in Settings › Advanced that lets Chromium check the
+  time with Google is now called Let Chromium check the time with Google and says that Tarn blocks
+  the request while it is off. It is still off by default.
 - Pop-ups, the address palette, prompts, toasts, the find bar and switches spring into place on
   Linux, iOS and Android as on macOS and Windows, pop-ups with a small overshoot. Reduce Motion
   turns it off.
@@ -293,6 +302,12 @@ All notable changes to Tarn are documented in this file. The format is based on
   shadow in light themes) in place of an accent fill and outline; resting tiles lose their
   outline in dark themes. Settings › Appearance › Pinned sites now picks Square, Wide (the
   earlier shorter tiles) or Compact. On every client with the tile sidebar.
+
+### Removed
+
+- The Ask Google about AI Mode switch. Tarn never used the answer, so Chromium's check whether
+  Google Search's AI Mode is available to you, which sent your language and country, is now always
+  blocked. On macOS and Windows.
 
 ### Fixed
 

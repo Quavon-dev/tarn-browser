@@ -137,6 +137,9 @@ pub struct Toast {
 
 pub use pages::{FindRow, ReaderView, Request};
 
+type SidebarMarks = ((bool, Id), (i64, i64), Vec<store::Bookmark>);
+pub(crate) type OpenFolders = (Option<(bool, Id)>, std::collections::HashSet<Id>);
+
 pub struct Browser {
     pub core: Rc<Core<Data>>,
     pub model: Model,
@@ -211,6 +214,9 @@ pub struct Browser {
     pub agent_sites: Option<Vec<String>>,
     pub agent_banner: Option<browser_core::agent::control::Banner>,
     chat_rows: std::cell::RefCell<browser_core::sidebar::ChatList>,
+    pub bookmarks_open: bool,
+    bookmark_folders_open: std::cell::RefCell<OpenFolders>,
+    sidebar_marks: std::cell::RefCell<Option<SidebarMarks>>,
     window: SavedWindow,
     seq: u64,
     toast_serial: u64,
@@ -327,6 +333,9 @@ impl Browser {
             agent_sites: None,
             agent_banner: None,
             chat_rows: Default::default(),
+            bookmarks_open: false,
+            bookmark_folders_open: Default::default(),
+            sidebar_marks: Default::default(),
             window,
             seq: 0,
             toast_serial: 0,

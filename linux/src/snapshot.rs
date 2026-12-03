@@ -209,6 +209,8 @@ pub struct Snapshot {
     /// Sleeping tabs greyed out with a moon.
     pub dim: bool,
     pub chats: Option<Vec<browser_core::sidebar::ChatRow>>,
+    pub bookmarks: Option<Vec<browser_core::bookmarks::SidebarRow>>,
+    pub bookmarks_open: bool,
     /// The footer's profile: its id while it can be edited, name and colour.
     pub avatar: Option<(Option<Id>, String, String)>,
 }
@@ -622,6 +624,8 @@ pub fn snapshot_with(b: &Browser, web_shown: bool, heavy: &HashSet<TabKey>) -> S
         empty: browser_core::sidebar::space_empty(&b.model),
         dim: b.pref(browser_core::prefs::DIM_SLEEPING),
         chats: b.sidebar_chats(),
+        bookmarks: b.sidebar_bookmarks(),
+        bookmarks_open: b.bookmarks_open,
         avatar: b.model.current_space().and_then(|s| {
             let profile = b.core.store(s.private).profile(s.space.profile_id).ok()?;
             Some(((!s.private).then_some(profile.id), profile.name, profile.color))

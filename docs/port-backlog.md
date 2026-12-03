@@ -21,6 +21,24 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### Bookmarks in the sidebar and a Library that stays open (2026-12-03)
+
+What it does: the sidebar lists the profile's bookmarks under a folded Bookmarks header, folders
+open in place and a page opens in a tab; Ctrl-click or Ctrl-Enter in the Library opens an item and
+keeps the Library open.
+Shared API: `browser_core::bookmarks::{sidebar_rows, SidebarRow}`, `browser_core::prefs::SIDEBAR_BOOKMARKS`,
+`palette::Command::SidebarBookmarks`, `store::Store::bookmarks_signature`.
+Reference: `crates/app/src/sidebar.rs` (`bookmarks`), `crates/app/src/library.rs` (`open_and_stay`),
+`linux/src/ui/chrome.rs` (`bookmarks`), `linux/src/browser/sidebar.rs` (`sidebar_bookmarks`).
+
+- [x] macOS
+- [x] Windows
+- [ ] Linux — sidebar done; the Library panel (`linux/src/ui/library.rs`, `mark_row`) still closes on
+  every open and needs a modifier-aware row press
+- [ ] iOS — after the open "Bookmarks manager" entry: the section in `mobile/app/src/ui/mac/sidebar.rs`
+  and `Command::SidebarBookmarks` in `OFFERED`
+- [ ] Android — the same in `mobile/app`
+
 ### Haptics on desktop trackpads (2026-12-03)
 
 What it does: a haptic trackpad answers a toggle, a closed tab, Reload, a copy or a rejected

@@ -921,6 +921,7 @@ pub fn panel_view(ui: Ui) -> AnyElement {
             Panel::Card(card) => super::profiles::card_panel(ui, card),
             Panel::SpaceMenu(key) => super::profiles::space_menu(ui, key),
             Panel::Chats => super::chrome::chats_menu(ui),
+            Panel::SidebarBookmarks => super::chrome::bookmarks_menu(ui),
             Panel::Profile(id) => super::chrome::profile_menu(ui, id),
         };
         let panel = ui.panel.get_untracked();
@@ -931,7 +932,7 @@ pub fn panel_view(ui: Ui) -> AnyElement {
             Panel::Shield => (SITE_WIDTH, Side::Centre),
             Panel::NewSpace => (SPACE_CARD_WIDTH, Side::Centre),
             Panel::Downloads => (380., Side::Start),
-            Panel::Sidebar | Panel::Organize | Panel::Chats | Panel::Profile(_) | Panel::SpaceMenu(_) => (320., Side::Start),
+            Panel::Sidebar | Panel::Organize | Panel::Chats | Panel::SidebarBookmarks | Panel::Profile(_) | Panel::SpaceMenu(_) => (320., Side::Start),
             Panel::Settings => (PANEL_WIDTH + 200., Side::Centre),
             _ => (PANEL_WIDTH, Side::Centre),
         };

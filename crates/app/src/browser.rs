@@ -474,6 +474,8 @@ pub struct Browser {
     /// The sidebar's chats, read again once the store or the profile changes.
     pub(crate) chat_rows: std::cell::RefCell<browser_core::sidebar::ChatList>,
     pub(crate) chats_open: bool,
+    pub(crate) bookmarks_open: bool,
+    pub(crate) bookmark_folders_open: std::collections::HashSet<store::Id>,
     pub reader: Option<crate::reader::Reader>,
     pub reader_layout: crate::reader::Layout,
     /// This window's row; its engine is the window engine.
@@ -716,6 +718,8 @@ impl Browser {
             shortcuts_scroll: gpui::ScrollHandle::new(),
             chat_rows: Default::default(),
             chats_open: true,
+            bookmarks_open: false,
+            bookmark_folders_open: Default::default(),
             reader: None,
             reader_layout: Default::default(),
             saved,

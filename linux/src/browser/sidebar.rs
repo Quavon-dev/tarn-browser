@@ -1,8 +1,12 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use std::collections::HashSet;
+
+use browser_core::bookmarks::{SidebarRow, sidebar_rows};
 use browser_core::prefs;
 use browser_core::sidebar::ChatRow;
+use store::Id;
 
 use super::Browser;
 
@@ -18,6 +22,43 @@ impl Browser {
             return None;
         }
         self.chat_rows.borrow_mut().rows(&self.model, &self.core, browser_core::now()).map(<[_]>::to_vec)
+    }
+
+    pub fn sidebar_bookmarks(&self) -> Option<Vec<SidebarRow>> {
+        drop(self.open_bookmark_folders());
+        let rows = self.read_sidebar_bookmarks();
+        if rows.as_ref().is_none_or(Vec::is_empty) {
+            self.sidebar_marks.take();
+        }
+        rows
+    }
+
+    fn read_sidebar_bookmarks(&self) -> Option<Vec<SidebarRow>> {
+        let (private, profile) = self.model.profile().filter(|_| self.pref(prefs::SIDEBAR_BOOKMARKS))?;
+        let signature = self.core.store(private).bookmarks_signature(profile).ok().filter(|(count, _)| *count > 0)?;
+        if !self.bookmarks_open {
+            return Some(Vec::new());
+        }
+        let mut cache = self.sidebar_marks.borrow_mut();
+        if cache.as_ref().is_none_or(|(of, seen, _)| *of != (private, profile) || *seen != signature) {
+            *cache = Some(((private, profile), signature, self.bookmarks()));
+        }
+        cache.as_ref().map(|(_, _, marks)| sidebar_rows(marks, &self.open_bookmark_folders().1))
+    }
+
+    fn open_bookmark_folders(&self) -> std::cell::RefMut<'_, super::OpenFolders> {
+        let mut folders = self.bookmark_folders_open.borrow_mut();
+        if folders.0 != self.model.profile() {
+            *folders = (self.model.profile(), HashSet::new());
+        }
+        folders
+    }
+
+    pub fn toggle_bookmark_folder(&mut self, id: Id) {
+        let mut folders = self.open_bookmark_folders();
+        if !folders.1.remove(&id) {
+            folders.1.insert(id);
+        }
     }
 }
 
@@ -47,6 +88,26 @@ mod tests {
         b.core.disk.set_setting(prefs::COMPACT_TOOLBAR.key, "on").unwrap();
         assert!(!b.sidebar_chrome());
         assert!(b.pref(prefs::SIDEBAR_CARDS) && b.pref(prefs::SIDEBAR_CHATS), "the sidebar is the same with every toolbar");
+    }
+
+    #[test]
+    fn bookmarks_show_folded_until_opened_and_go_with_their_switch() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut b = Browser::open(dir.path());
+        assert_eq!(b.sidebar_bookmarks(), None, "a profile without bookmarks shows no section");
+        let (_, profile) = b.model.profile().unwrap();
+        let folder = b.core.disk.add_bookmark(profile, None, None, "Work", 1).unwrap().id;
+        b.core.disk.add_bookmark(profile, Some(folder), Some("https://a.test/"), "A", 1).unwrap();
+        assert_eq!(b.sidebar_bookmarks(), Some(Vec::new()), "the section starts folded");
+        b.bookmarks_open = true;
+        assert_eq!(b.sidebar_bookmarks().unwrap().len(), 1);
+        b.toggle_bookmark_folder(folder);
+        assert_eq!(b.sidebar_bookmarks().unwrap().len(), 2);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        b.core.disk.add_bookmark(profile, None, Some("https://b.test/"), "B", 2).unwrap();
+        assert_eq!(b.sidebar_bookmarks().unwrap().len(), 3, "a new bookmark shows without reopening the section");
+        b.set_pref(prefs::SIDEBAR_BOOKMARKS, false);
+        assert_eq!(b.sidebar_bookmarks(), None);
     }
 
     #[test]

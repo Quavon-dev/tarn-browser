@@ -145,6 +145,89 @@ pub(super) fn chats(ui: Ui) -> AnyElement {
     })
 }
 
+pub(super) fn bookmarks(ui: Ui) -> AnyElement {
+    use browser_core::bookmarks::{SidebarRow, title_or_host};
+    themed(move || {
+        let (rows, open) = ui.snap.with(|s| (s.bookmarks.clone(), s.bookmarks_open));
+        let rows = rows?;
+        let header = controls::row("Bookmarks", move || act(ui, |b| b.bookmarks_open = !b.bookmarks_open))
+            .h(move || px(Theme::tab_row()))
+            .pl(px(10.))
+            .pr(px(2.))
+            .gap_1()
+            .text_color(Theme::muted())
+            .child(body("Bookmarks").text_color(Theme::muted()))
+            .child(view().text_color(Theme::faint()).child(icons::icon(if open { icons::CHEVRON_DOWN } else { icons::CHEVRON_RIGHT }, 12.)))
+            .child(view().flex_1())
+            .child(icon_button(icons::LIBRARY, "Manage Bookmarks", move || super::library::open_bookmarks(ui, None, None)));
+        let header = super::keyboard_row(ui, "bookmarks".to_owned(), header);
+        let rows = rows.into_iter().enumerate().map(|(ix, row)| {
+            let (depth, leading, name, key): (usize, AnyElement, String, String) = match &row {
+                SidebarRow::Mark { bookmark, depth, open } => match &bookmark.url {
+                    Some(url) => {
+                        let host = url::Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_owned)).unwrap_or_default();
+                        (*depth, site_tile(ui, &host, 16.).into_element(), title_or_host(&bookmark.title, url), bookmark_key(ix, &row))
+                    }
+                    None => {
+                        let glyph = icons::icon(if *open { icons::FOLDER_OPEN } else { icons::FOLDER }, 14.);
+                        (*depth, view().text_color(Theme::muted()).child(glyph).into_element(), bookmark.title.clone(), bookmark_key(ix, &row))
+                    }
+                },
+                SidebarRow::More { depth, hidden, .. } => {
+                    let glyph = view().text_color(Theme::faint()).child(icons::icon(icons::LIBRARY, 14.)).into_element();
+                    (*depth, glyph, format!("{hidden} more in the Library"), bookmark_key(ix, &row))
+                }
+            };
+            let button = controls::row(name.clone(), move || match &row {
+                SidebarRow::Mark { bookmark, .. } => match bookmark.url.clone() {
+                    Some(url) => act(ui, move |b| b.open_bookmark(&url)),
+                    None => {
+                        let id = bookmark.id;
+                        act(ui, move |b| b.toggle_bookmark_folder(id));
+                    }
+                },
+                SidebarRow::More { folder, .. } => super::library::open_bookmarks(ui, *folder, None),
+            })
+            .h(move || px(Theme::tab_row()))
+            .pl(px(10. + 14. * depth as f32))
+            .gap(px(10.))
+            .child(view().w(px(16.)).items_center().child(leading))
+            .child(body(browser_core::text::bounded_title(&name)).flex_1().truncate());
+            view().on_context_menu(move |_: &ContextMenuEvent| show(ui, Panel::SidebarBookmarks)).child(super::keyboard_row(ui, key, button)).into_element()
+        });
+        Some(
+            view()
+                .flex_col()
+                .gap(px(2.))
+                .mt_1()
+                .child(view().on_context_menu(move |_: &ContextMenuEvent| show(ui, Panel::SidebarBookmarks)).child(header))
+                .children(rows.collect::<Vec<_>>()),
+        )
+    })
+}
+
+pub(super) fn bookmark_key(ix: usize, row: &browser_core::bookmarks::SidebarRow) -> String {
+    match row {
+        browser_core::bookmarks::SidebarRow::Mark { bookmark, .. } => format!("bookmark-{}", bookmark.id),
+        browser_core::bookmarks::SidebarRow::More { .. } => format!("bookmark-more-{ix}"),
+    }
+}
+
+pub(super) fn bookmarks_menu(ui: Ui) -> AnyElement {
+    popover()
+        .child(heading(ui, title("Bookmarks")))
+        .child(
+            group()
+                .child(menu_row("Manage Bookmarks", None, move || super::library::open_bookmarks(ui, None, None)))
+                .child(menu_row("Hide Bookmarks in Sidebar", None, move || {
+                    ui.panel.set(Panel::None);
+                    super::set_pref(browser_core::prefs::SIDEBAR_BOOKMARKS, false);
+                }))
+                .child(menu_row("Customize in Settings…", None, move || super::open_settings(ui, tarn_nsh_shared::panes::Pane::Appearance))),
+        )
+        .into_element()
+}
+
 fn new_chat(ui: Ui) {
     ui.chat.finish(assistant::Host(ui));
     ui.chat.close();

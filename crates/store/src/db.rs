@@ -1419,6 +1419,12 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    pub fn bookmarks_signature(&self, profile_id: Id) -> Result<(i64, i64)> {
+        Ok(self
+            .conn
+            .query_row("SELECT COUNT(*), COALESCE(SUM(updated_at), 0) FROM bookmarks WHERE profile_id = ?1", [profile_id], |r| Ok((r.get(0)?, r.get(1)?)))?)
+    }
+
     pub fn rename_bookmark(&self, id: Id, title: &str) -> Result<()> {
         self.conn.execute("UPDATE bookmarks SET title = ?2 WHERE id = ?1", params![id, title])?;
         Ok(())
@@ -3442,6 +3448,32 @@ mod tests {
         store.count_hint(2, "Reader", 1).unwrap();
         store.delete_profile(2).unwrap();
         assert_eq!(store.conn.query_row("SELECT COUNT(*) FROM feature_hints", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    }
+
+    #[test]
+    fn the_bookmarks_signature_moves_with_every_add_edit_and_delete_of_that_profile_only() {
+        let store = Store::open_in_memory().unwrap();
+        let one = store.create_profile("One", "uuid-1", false).unwrap().id;
+        let two = store.create_profile("Two", "uuid-2", false).unwrap().id;
+        let tick = || std::thread::sleep(std::time::Duration::from_millis(2));
+        assert_eq!(store.bookmarks_signature(one).unwrap().0, 0);
+        let mark = store.add_bookmark(one, None, Some("https://a.test/"), "A", 1).unwrap().id;
+        let folder = store.add_bookmark(one, None, None, "F", 1).unwrap().id;
+        let mut seen = store.bookmarks_signature(one).unwrap();
+        assert_eq!(seen.0, 2);
+        tick();
+        store.add_bookmark(two, None, Some("https://b.test/"), "B", 1).unwrap();
+        assert_eq!(store.bookmarks_signature(one).unwrap(), seen, "another profile's bookmarks leave it");
+        let mut moved_on = |change: &dyn Fn(&Store)| {
+            tick();
+            change(&store);
+            let now = store.bookmarks_signature(one).unwrap();
+            assert_ne!(now, seen);
+            seen = now;
+        };
+        moved_on(&|s| s.rename_bookmark(mark, "AA").unwrap());
+        moved_on(&|s| s.move_bookmark(mark, Some(folder)).unwrap());
+        moved_on(&|s| s.delete_bookmark(mark).unwrap());
     }
 
     #[test]
