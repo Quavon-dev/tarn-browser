@@ -82,7 +82,7 @@ Generate a new key as above, replace the secret, update `FILTER_BUNDLE_PUBLIC_KE
 
 ## In the app
 
-`shield::update` checks once a day while **Settings › Privacy › Filter-list updates** is on (the
+`shield::update` checks once a day while the filter-list update switch in **Settings › Privacy** is on (the
 default), on macOS, Windows (`app::filters`), Linux (`linux/src/filter_updates.rs`), iOS and Android
 (`mobile/app/src/ui/filters.rs`, only while the app is in the foreground; a day missed while it was
 closed is checked at the next launch). It downloads `manifest.json` and `manifest.sig`, verifies them, then downloads every list,

@@ -810,10 +810,12 @@ fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                             "Block adult content",
                             "Adult sites get a warning page with no way past it.",
                             Box::new(toggle_set(Category::Adult)),
-                        )),
+                        ))
+                        .children(filter_updates.map(|on| {
+                            described(switch(on, "Download filter-list updates", toggle(shield::update::SETTING)), format!("GitHub, once a day. {filter_status}"))
+                        })),
                 )
-                .child(section_with("Filter-list updates", format!("GitHub, once a day. {filter_status}")).when(filter_updates.is_some(), |v| v.pb_2()))
-                .children(filter_updates.map(|on| group().child(switch(on, "Download filter-list updates", toggle(shield::update::SETTING)))))
+                .children(filter_updates.is_none().then(|| section_with("Filter-list updates", format!("GitHub, once a day. {filter_status}"))))
                 .child(section_with("Shield card", ""))
                 .children(browser_core::onboarding::privacy::choice(SHIELD_SITES).map(|c| {
                     group().child(described(switch(shield_sites, c.name, move || act(ui, |b| b.set_choice(SHIELD_SITES, !b.pref(SHIELD_SITES)))), c.note))

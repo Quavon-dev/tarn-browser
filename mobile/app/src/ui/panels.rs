@@ -998,22 +998,28 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                     })
                     .collect(),
             ))
-            .child(section("Downloads"))
-            .child(framed(group().child(described(
-                switch_row(
-                    "Sort downloads into folders",
-                    move || ui.read_data(|s| s.setting_on(crate::scripts::SORT_DOWNLOADS)),
-                    move || {
-                        ui.act(|s| {
-                            let on = s.setting_on(crate::scripts::SORT_DOWNLOADS);
-                            s.set_setting_on(crate::scripts::SORT_DOWNLOADS, !on)
-                        })
-                    },
-                ),
-                "Images, Videos, Audio, Documents, Archives and Installers inside Downloads.",
-            ))))
-            .child(section("Setup"))
-            .child(framed(group().child(row(icons::SPARKLES, "Set Up Tarn Again…", move || super::onboarding::open(ui)))))
+            .child(section("Downloads and setup"))
+            .child(framed(
+                group()
+                    .child(
+                        described(
+                            switch_row(
+                                "Sort downloads into folders",
+                                move || ui.read_data(|s| s.setting_on(crate::scripts::SORT_DOWNLOADS)),
+                                move || {
+                                    ui.act(|s| {
+                                        let on = s.setting_on(crate::scripts::SORT_DOWNLOADS);
+                                        s.set_setting_on(crate::scripts::SORT_DOWNLOADS, !on)
+                                    })
+                                },
+                            ),
+                            "Images, Videos, Audio, Documents, Archives and Installers inside Downloads.",
+                        )
+                        .border_b_1()
+                        .border_color(Theme::separator),
+                    )
+                    .child(row(icons::SPARKLES, "Set Up Tarn Again…", move || super::onboarding::open(ui))),
+            ))
             .child(section("About"))
             .child(
                 view()
@@ -1027,14 +1033,25 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                     .child(pill("Open-source licences", move || ui.show(Screen::Licences))),
             ),
         Pane::Appearance => body.child(layout_choice(ui)).child(super::appearance::pane(ui)),
-        Pane::Tabs => body
-            .child(section_with("Memory", "Sleeping tabs reload when you return; pinned tabs, tiles and tabs playing media stay awake."))
-            .child(section("Tabs kept awake"))
-            .child(tab_choices(ui, "Tabs kept awake", LIVE_TABS_KEY, LIVE_TABS.to_vec(), LIVE_TABS_DEFAULT))
-            .child(caption("Fewer saves memory."))
-            .child(section("Sleep background tabs after"))
-            .child(tab_choices(ui, "Sleep background tabs after", SLEEP_AFTER_KEY, sleep_after_options(), SLEEP_AFTER_DEFAULT))
-            .child(caption("Sooner when memory is short or the device saves power.").number_of_lines(0)),
+        Pane::Tabs => {
+            body.child(section_with("Memory", "Sleeping tabs reload when you return; pinned tabs, tiles and tabs playing media stay awake.")).child(framed(
+                group()
+                    .child(
+                        choice_row(
+                            "Tabs kept awake",
+                            "Fewer saves memory.",
+                            tab_choices(ui, "Tabs kept awake", LIVE_TABS_KEY, LIVE_TABS.to_vec(), LIVE_TABS_DEFAULT),
+                        )
+                        .border_b_1()
+                        .border_color(Theme::separator),
+                    )
+                    .child(choice_row(
+                        "Sleep background tabs after",
+                        "Sooner when memory is short or the device saves power.",
+                        tab_choices(ui, "Sleep background tabs after", SLEEP_AFTER_KEY, sleep_after_options(), SLEEP_AFTER_DEFAULT),
+                    )),
+            ))
+        }
         Pane::Search => body
             .child(section("Search engine"))
             .child(choices(
@@ -1056,48 +1073,57 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                     })
                     .collect(),
             ))
-            .child(section("Suggestions"))
-            .child(framed(group().child(described(
-                switch_row(
-                    "Suggest open tabs and history",
-                    move || ui.read_data(|s| s.suggesting()),
-                    move || {
-                        ui.act(|s| {
-                            let on = s.suggesting();
-                            s.set_setting_on(SUGGESTIONS, !on)
-                        })
-                    },
-                ),
-                browser_core::settings::SUGGESTIONS_NOTE,
-            ))))
-            .child(section("History"))
-            .child(framed(group().child(described(
-                switch_row(
-                    "Search the text of visited pages",
-                    move || ui.read_data(|s| s.setting_on(crate::scripts::HISTORY_TEXT)),
-                    move || {
-                        ui.act(|s| {
-                            let on = s.setting_on(crate::scripts::HISTORY_TEXT);
-                            s.set_setting_on(crate::scripts::HISTORY_TEXT, !on)
-                        })
-                    },
-                ),
-                "Keeps up to 4 KB of each page's text on this device for History search. Never in a private space; turning it off deletes it.",
-            ))))
-            .child(section("Shortcuts"))
-            .child(framed(group().child(described(
-                switch_row(
-                    "Search shortcuts",
-                    move || ui.read_data(|s| s.search_shortcuts()),
-                    move || {
-                        ui.act(|s| {
-                            let on = s.search_shortcuts();
-                            s.set_setting_on(SEARCH_SHORTCUTS, !on)
-                        })
-                    },
-                ),
-                SEARCH_SHORTCUTS_NOTE,
-            )))),
+            .child(section("Suggestions and history"))
+            .child(framed(
+                group()
+                    .child(
+                        described(
+                            switch_row(
+                                "Suggest open tabs and history",
+                                move || ui.read_data(|s| s.suggesting()),
+                                move || {
+                                    ui.act(|s| {
+                                        let on = s.suggesting();
+                                        s.set_setting_on(SUGGESTIONS, !on)
+                                    })
+                                },
+                            ),
+                            browser_core::settings::SUGGESTIONS_NOTE,
+                        )
+                        .border_b_1()
+                        .border_color(Theme::separator),
+                    )
+                    .child(
+                        described(
+                            switch_row(
+                                "Search the text of visited pages",
+                                move || ui.read_data(|s| s.setting_on(crate::scripts::HISTORY_TEXT)),
+                                move || {
+                                    ui.act(|s| {
+                                        let on = s.setting_on(crate::scripts::HISTORY_TEXT);
+                                        s.set_setting_on(crate::scripts::HISTORY_TEXT, !on)
+                                    })
+                                },
+                            ),
+                            "Keeps up to 4 KB of each page's text on this device for History search. Never in a private space; turning it off deletes it.",
+                        )
+                        .border_b_1()
+                        .border_color(Theme::separator),
+                    )
+                    .child(described(
+                        switch_row(
+                            "Search shortcuts",
+                            move || ui.read_data(|s| s.search_shortcuts()),
+                            move || {
+                                ui.act(|s| {
+                                    let on = s.search_shortcuts();
+                                    s.set_setting_on(SEARCH_SHORTCUTS, !on)
+                                })
+                            },
+                        ),
+                        SEARCH_SHORTCUTS_NOTE,
+                    )),
+            )),
         Pane::Privacy => body
             .child(section_with("Filter lists", "Shield's built-in rules always apply. Nothing is accepted or refused for you."))
             .child(framed(

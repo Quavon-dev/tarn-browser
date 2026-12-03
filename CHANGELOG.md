@@ -66,6 +66,11 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
+- Settings on Linux, iOS and Android are grouped more simply. Linux splits Appearance into Layout,
+  Window and Sidebar, puts motion and shortcut tips in one section, and moves the filter-list
+  update switch into the Shield group. iOS and Android show the two tab memory choices in one card,
+  Sort downloads and Set Up Tarn Again together, and the three suggestion and history switches in
+  one group. On all three the Glass row is called Style, with shorter notes for it and Corners.
 - The address field takes the theme's colour for its fill, so Graphite's field is grey instead of
   Tarn's blue. The address, "Not Secure", the placeholder, the Shield button and the field's edge
   keep their fixed colours, and a theme whose fill would make them hard to read keeps Tarn's. On
