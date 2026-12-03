@@ -25,6 +25,8 @@ pub const CLASSIC_CORNERS_SETTING: &str = "design.classic_corners";
 pub const GLASS_BLUR: Switch = Switch { key: "design.blur", default: true };
 pub const LIQUID_GLASS: Switch = Switch { key: "design.liquid", default: false };
 pub const LIQUID_CLEARNESS_SETTING: &str = "design.liquid.clearness";
+/// Liquid Glass in the system's clear style instead of frosted.
+pub const LIQUID_CLEAR: Switch = Switch { key: "design.liquid.clear", default: false };
 const LIQUID_CLEARNESS_DEFAULT: u8 = 70;
 
 pub fn revoked(store: &Store) -> String {
@@ -435,6 +437,10 @@ pub fn liquid_clearness(store: &Store) -> u8 {
     store.setting(LIQUID_CLEARNESS_SETTING).ok().flatten().and_then(|v| v.parse::<u8>().ok()).map_or(LIQUID_CLEARNESS_DEFAULT, |v| v.min(100))
 }
 
+pub fn set_liquid_clear(store: &Store, on: bool) -> Result<(), String> {
+    if LIQUID_CLEAR.set(store, on) { Ok(()) } else { Err("The setting could not be saved.".to_owned()) }
+}
+
 pub fn set_liquid_clearness(store: &Store, percent: u8) -> Result<(), String> {
     store.set_setting(LIQUID_CLEARNESS_SETTING, &percent.min(100).to_string()).map_err(|e| e.to_string())
 }
@@ -755,6 +761,9 @@ mod tests {
     fn liquid_glass_starts_off_and_keeps_its_clearness_in_range() {
         let (_d, s) = store();
         assert!(!LIQUID_GLASS.on(&s));
+        assert!(!LIQUID_CLEAR.on(&s), "frosted until the user picks clear");
+        set_liquid_clear(&s, true).unwrap();
+        assert!(LIQUID_CLEAR.on(&s));
         assert_eq!(liquid_clearness(&s), 70);
         set_liquid_clearness(&s, 250).unwrap();
         assert_eq!(liquid_clearness(&s), 100);

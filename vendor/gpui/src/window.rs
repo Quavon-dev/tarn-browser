@@ -712,6 +712,8 @@ pub struct GlassRegion {
     pub clip: Bounds<Pixels>,
     /// Glass drawn for a light interface, whatever the system's appearance.
     pub light: bool,
+    /// The platform's clear glass, which takes less from what is behind it, in place of frosted.
+    pub clear: bool,
     /// The fill drawn instead when the glass sits inside other glass, which glass cannot show.
     pub fallback: Option<crate::Rgba>,
     /// The opacity it was painted at. The platform's glass cannot be made translucent, so glass
@@ -2928,16 +2930,16 @@ impl Window {
     }
 
     /// Places the platform's own glass material behind `bounds`, where the window supports it.
-    pub fn paint_glass(&mut self, bounds: Bounds<Pixels>, corner_radius: Pixels, tint: Option<crate::Rgba>, light: bool, fallback: crate::Rgba) {
+    pub fn paint_glass(&mut self, bounds: Bounds<Pixels>, corner_radius: Pixels, tint: Option<crate::Rgba>, light: bool, clear: bool, fallback: crate::Rgba) {
         let (clip, opacity) = (self.content_mask().bounds, self.element_opacity());
-        self.next_frame.glass.push(GlassRegion { bounds, corner_radius, fill: None, shadow: None, tint, clip, light, fallback: Some(fallback), opacity });
+        self.next_frame.glass.push(GlassRegion { bounds, corner_radius, fill: None, shadow: None, tint, clip, light, clear, fallback: Some(fallback), opacity });
     }
 
     /// Fills `bounds` with a gradient in a platform layer under the platform's glass, so glass
     /// painted above it shows what it is drawn over.
     pub fn paint_glass_backing(&mut self, bounds: Bounds<Pixels>, corner_radius: Pixels, from: crate::Rgba, to: crate::Rgba, angle: f32, shadow: Option<(f32, f32, f32)>) {
         let clip = self.content_mask().bounds;
-        self.next_frame.glass.push(GlassRegion { bounds, corner_radius, fill: Some((from, to, angle)), shadow, tint: None, clip, light: false, fallback: None, opacity: self.element_opacity() });
+        self.next_frame.glass.push(GlassRegion { bounds, corner_radius, fill: Some((from, to, angle)), shadow, tint: None, clip, light: false, clear: false, fallback: None, opacity: self.element_opacity() });
     }
 
     /// Paint one or more quads into the scene for the next frame at the current stacking context.

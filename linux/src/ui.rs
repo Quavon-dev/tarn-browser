@@ -63,7 +63,7 @@ const COMPACT_FIELD: f32 = 28.;
 const COMPACT_TITLE: f32 = 360.;
 const CLOSE_WIDTH: f32 = 28.;
 const CLOSE_GAP: f32 = 10.;
-const TILE_GAP: f32 = 6.;
+const TILE_SPACING: f32 = tarn_nsh_shared::sidebar::TILE_SPACING;
 const FIELD: f32 = 30.;
 const CHIP_INSET: f32 = 3.;
 const CHIP: f32 = FIELD - 2. - 2. * CHIP_INSET;
@@ -755,16 +755,16 @@ pub(crate) fn host_of(url: &str) -> String {
 }
 
 fn tiles(ui: Ui) -> View {
-    let side = browser_core::tabs::tile_grid(LIST_WIDTH, TILE_GAP).1;
+    let side = browser_core::tabs::tile_grid(LIST_WIDTH, TILE_SPACING).1;
     let look = computed(move || ui.snap.with(|s| (s.tiles.len(), s.tile_shape, s.dim)));
     let width = move || {
         let (count, shape, _) = look.get();
-        px(browser_core::tabs::tile_row_sized(LIST_WIDTH, TILE_GAP, count, shape.min_width()).1)
+        px(browser_core::tabs::tile_row_sized(LIST_WIDTH, TILE_SPACING, count, shape.min_width()).1)
     };
     let border = 2.;
     let height = move || look.get().1.height(side) - border;
     let radius = move || px(if look.get().1 == browser_core::prefs::TileShape::Compact { Theme::radius_row() } else { Theme::radius_tile() });
-    view().flex_row().flex_wrap().gap(px(TILE_GAP)).mb_1().child(each(
+    view().flex_row().flex_wrap().gap(px(TILE_SPACING)).mb_1().child(each(
         move || ui.snap.with(|s| s.tiles.clone()),
         |r| r.id(),
         move |item, _| {

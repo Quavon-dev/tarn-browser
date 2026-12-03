@@ -212,6 +212,13 @@ All notable changes to Tarn are documented in this file. The format is based on
   update switch into the Shield group. iOS and Android show the two tab memory choices in one card,
   Sort downloads and Set Up Tarn Again together, and the three suggestion and history switches in
   one group. On all three the Glass row is called Style, with shorter notes for it and Corners.
+- Liquid Glass (macOS and iOS 26 and later) offers Frosted or Clear glass under Settings ›
+  Appearance, as the system's own setting does; the slider beside it is now Tint, how strongly the
+  theme's colours tint the glass. On macOS the start page's search card is glass too, and its logo
+  becomes an outline of its mountains and lake on glass.
+- Pinned sites sit closer together in the sidebar on macOS, Windows, Linux and the iPad's Mac
+  layout; on macOS, Windows and Linux the shield in the sidebar's round address field is a circle
+  set evenly into it.
 - Pinned sites stay at the top of the sidebar while the tabs below them scroll. On macOS, Windows,
   Linux and the iPad's Mac layout.
 - Tidy, the assistant's grouping and their Undo move each tab to its new place with an animation

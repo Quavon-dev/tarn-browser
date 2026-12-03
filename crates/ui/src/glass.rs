@@ -6,7 +6,9 @@ use gpui::{IntoElement, ParentElement, Rgba, Styled, px};
 use crate::theme::Theme;
 
 fn glass_backing(radius: f32, tint: Option<Rgba>, fallback: Rgba) -> impl IntoElement {
-    gpui::canvas(|_, _, _| {}, move |bounds, _, window, _| window.paint_glass(bounds, px(radius), tint, Theme::is_light(), fallback)).absolute().inset_0()
+    gpui::canvas(|_, _, _| {}, move |bounds, _, window, _| window.paint_glass(bounds, px(radius), tint, Theme::is_light(), Theme::liquid_clear(), fallback))
+        .absolute()
+        .inset_0()
 }
 
 pub fn native_fill(g: browser_core::theme::Gradient, radius: f32, shadow: Option<(f32, f32)>) -> impl IntoElement {
