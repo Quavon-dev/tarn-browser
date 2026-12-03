@@ -884,8 +884,8 @@ fn switch_line(ui: Ui, switch: browser_core::prefs::Switch, name: &'static str, 
     described(switch_row(name, move || ui.read_data(|s| s.switch_on(switch)), flip), about.into()).into_element()
 }
 
-fn pane_heading(pane: Pane) -> impl IntoElement {
-    label(panes::name(pane)).text_size(px(TEXT_TITLE)).font_weight(FontWeight::BOLD).px_1().pt_4()
+fn pane_heading(name: &'static str) -> impl IntoElement {
+    label(name).text_size(px(TEXT_TITLE)).font_weight(FontWeight::BOLD).pt_4()
 }
 
 type Part = (Box<dyn Fn(&str) -> bool>, Box<dyn Fn() -> AnyElement>);
@@ -896,7 +896,9 @@ pub(super) fn settings(ui: Ui) -> impl IntoElement {
         .map(|&pane| -> Part {
             (
                 Box::new(move |q: &str| panes::matches(pane, q)),
-                Box::new(move || view().children(pane_body(ui, pane).map(|body| view().gap_2().child(pane_heading(pane)).child(body))).into_element()),
+                Box::new(move || {
+                    view().children(pane_body(ui, pane).map(|body| view().gap_2().child(pane_heading(panes::name(pane))).child(body))).into_element()
+                }),
             )
         })
         .collect();
@@ -905,12 +907,13 @@ pub(super) fn settings(ui: Ui) -> impl IntoElement {
         Box::new(move || {
             view()
                 .gap_2()
-                .child(section("Extensions"))
+                .child(pane_heading(panes::EXTENSIONS.0))
                 .child(framed(group().child(command_row("Extensions", glyphs::BRACES, move || ui.show(Screen::Extensions)))))
                 .into_element()
         }),
     ));
-    parts.push((Box::new(|q: &str| panes::matches(Pane::Privacy, q)), Box::new(move || your_data(ui).into_element())));
+    let after_privacy = TOUCH_PANES.iter().position(|&p| p == Pane::Privacy).map_or(parts.len(), |at| at + 1);
+    parts.insert(after_privacy, (Box::new(|q: &str| panes::matches(Pane::Privacy, q)), Box::new(move || your_data(ui).into_element())));
     let query = ui.settings_query;
     let (shown, blocks): (Vec<Memo<bool>>, Vec<AnyElement>) = parts
         .into_iter()

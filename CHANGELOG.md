@@ -261,6 +261,8 @@ All notable changes to Tarn are documented in this file. The format is based on
   hover and open fill match its outline.
 - With Liquid Glass on, the toolbar's sidebar button and extension buttons have a hover and pressed
   fill in the same shape as their glass.
+- On iOS and Android, settings headings line up with what they head and Extensions has a heading
+  like the others, and the banners above the page keep their buttons clear of the edge.
 - With tabs on top, a new tab opens at the end of the strip, after the tabs you have, as in other
   browsers, and a strip too full to show every tab scrolls to the tab you switch to. With tabs at
   the side, and on a phone, a new tab still opens at the top of the list.

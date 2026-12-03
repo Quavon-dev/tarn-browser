@@ -610,7 +610,7 @@ fn notice(ui: Ui) -> impl IntoElement {
                 let (m, local, tone) = shown.get();
                 Some({
                     let base = if local {
-                        tarn_nsh_shared::controls::secure_surface(Theme::radius_panel()).flex_row().items_center().gap_2().pl_4().pr_1().py_1()
+                        tarn_nsh_shared::controls::secure_surface(Theme::radius_panel()).flex_row().items_center().gap_2().pl_4().pr_2().py_2()
                     } else {
                         tarn_nsh_shared::controls::toast(tone).self_center()
                     };
