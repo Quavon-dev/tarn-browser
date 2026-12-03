@@ -228,6 +228,15 @@ pub fn save_official(
     fetched: Result<(String, String), String>,
     now: i64,
 ) -> Result<(Id, Option<Scheme>), String> {
+    if let Some(id) = existing {
+        let source = match item {
+            Item::Theme(_) => store.theme(id).ok().flatten().map(|row| row.source),
+            Item::Effect(_) => store.effect(id).ok().flatten().map(|row| row.source),
+        };
+        if source.as_deref() != Some(format!("official:{}", item.id()).as_str()) {
+            return Err("It was removed or replaced while it updated.".to_owned());
+        }
+    }
     match item {
         Item::Theme(entry) => save_official_theme(store, entry, existing, fetched, now),
         Item::Effect(entry) => save_official_effect(store, entry, existing, fetched, now).map(|id| (id, None)),
@@ -840,6 +849,12 @@ mod tests {
         super::save_official(&store, item, Some(id), Ok((css.to_owned(), sha.clone())), 2).unwrap();
         assert_eq!(crate::theme_library::effect_choice(&store), crate::theme_library::EffectChoice::None, "an update leaves the choice alone");
         assert_eq!(store.effect(id).unwrap().unwrap().installed_at, 1);
+        store.delete_effect(id).unwrap();
+        let file = crate::theme_library::add_effect(&store, ":root { --tarn-effect: glow }", 2).unwrap();
+        assert_eq!(file, id, "a file takes the freed id");
+        assert!(super::save_official(&store, item, Some(id), Ok((css.to_owned(), sha.clone())), 3).unwrap_err().contains("removed or replaced"));
+        assert_eq!(store.effect(id).unwrap().unwrap().source, "file", "an update in flight never overwrites another effect");
+        store.delete_effect(id).unwrap();
         let withdrawn =
             shield::catalog::Index { revoked: vec![shield::catalog::Revoked { id: "northern-lights".into(), sha256: sha.clone() }], ..index.clone() };
         assert!(super::catalog_fetched(&store, &withdrawn));
