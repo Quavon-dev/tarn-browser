@@ -38,6 +38,9 @@ const SWITCHES: &[&str] = &[
     // CEF is no official Chrome build, so Chromium would run its stack-sampling profiler after each
     // start; it only feeds metrics, which Tarn never uploads.
     "disable-stack-profiler",
+    // Tarn's runtime is the only extension runtime in Chromium tabs (S18); component extensions
+    // such as the PDF viewer still load.
+    "disable-extensions",
 ];
 /// Switches on Tarn's own argv that would turn off a sandbox, site isolation or web security, run
 /// another program in front of a child, or open a debugging channel; Chromium passes some of the
@@ -264,6 +267,10 @@ wrap_browser_process_handler! {
 
         fn on_schedule_message_pump_work(&self, delay_ms: i64) {
             schedule_pump(delay_ms);
+        }
+
+        fn default_client(&self) -> Option<Client> {
+            Some(super::view::ChromeMadeClient::new())
         }
 
     }
@@ -943,6 +950,11 @@ mod tests {
     fn tarn_never_adds_a_switch_it_refuses() {
         assert!(SWITCHES.iter().all(|switch| !REFUSED.contains(switch)));
         assert!(REFUSED.iter().all(|switch| !switch.starts_with('-') && *switch == switch.to_ascii_lowercase()));
+    }
+
+    #[test]
+    fn chromes_own_extension_system_stays_off() {
+        assert!(SWITCHES.contains(&"disable-extensions"), "Tarn's runtime must stay the only extension runtime in Chromium tabs (S18)");
     }
 
     fn parsed(s: &str) -> serde_json::Value {

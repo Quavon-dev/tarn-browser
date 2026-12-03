@@ -139,6 +139,8 @@ pub(crate) enum Msg {
     IconData(IconKey, String),
     PageText(Id, Id, String, String),
     Json(TabKey, Url, String),
+    /// A live folder source's items: the tab, the address they were read from and the lines.
+    LiveItems(TabKey, String, String),
     Zap(TabKey, Url, String),
     Peek(u64, Event),
     Handover(TabKey, std::rc::Weak<WebView>, Option<engine::handover::Storage>),
@@ -208,7 +210,17 @@ pub(crate) fn prepare_chromium(core: &Core) {
 }
 /// Records a finished download once and shows the outcome in every window.
 pub(crate) fn on_download(private: bool, profile_id: Id, event: Event, cx: &mut App) {
+    let change = match &event {
+        Event::DownloadProgress { id, .. } => Some((*id, "in_progress", None)),
+        Event::DownloadFinished { id, path, .. } => Some((*id, "complete", path.file_name().map(|n| n.to_string_lossy().into_owned()))),
+        Event::DownloadFailed { id: Some(id), .. } | Event::DownloadCancelled(id) => Some((*id, "interrupted", None)),
+        _ => None,
+    };
     let core = crate::shared::core(cx);
+    // Through the extensions' own channel, behind the download manager's answer with the id.
+    if let Some((download, state, filename)) = change.filter(|_| !private) {
+        core.tarn.borrow().send(crate::tarn_ext::Msg::DownloadChanged { profile: profile_id, download, state, filename });
+    }
     let (id, result) = match event {
         Event::DownloadFinished { id, url, path, started, quarantined } => {
             let url = url
@@ -431,6 +443,10 @@ pub struct Browser {
     /// The button the next menu drops from; without one it opens at the pointer.
     pub(crate) menu_at: Option<Bounds<Pixels>>,
     pub(crate) link_peek: crate::link_peek::LinkPeek,
+    pub(crate) auth: Option<crate::auth_window::AuthFlow>,
+    /// The extension whose side panel this window shows beside the sidebar, and its width.
+    pub(crate) side_panel: Option<(Id, String)>,
+    pub(crate) side_panel_width: f32,
     pub(crate) assistant: crate::assistant::Assistant,
     pub(crate) splits: browser_core::split::Splits<TabKey>,
     pub(crate) split_shown: crate::split::Shown,
@@ -515,9 +531,10 @@ impl Browser {
                     Msg::IconData(icon, data) => b.store_favicon(icon, data, cx),
                     Msg::PageText(profile_id, visit, url, text) => b.store_page_text(profile_id, visit, &url, text),
                     Msg::Json(key, url, text) => b.show_json(key, url, text, cx),
+                    Msg::LiveItems(key, page, text) => b.fill_live_folders(key, &page, &text, cx),
                     Msg::Zap(key, page, selector) => b.zap_picked(key, page, selector, cx),
                     Msg::Article(key, url, probe, text) => b.on_article(key, url, probe, text, window, cx),
-                    Msg::Peek(generation, event) => b.on_peek_event(generation, event, cx),
+                    Msg::Peek(generation, event) => b.on_peek_event(generation, event, window, cx),
                     Msg::AssistantPill(key, origin, pill) => b.add_read_pill(key, origin, pill, cx),
                     Msg::AssistantSelection(key, origin, url, raw, command) => {
                         if browser_core::assistant::read_here(&url, b.tab_url(key).as_deref()) {
@@ -665,6 +682,9 @@ impl Browser {
             app_menu_anchor: Default::default(),
             menu_at: None,
             link_peek: Default::default(),
+            auth: None,
+            side_panel: None,
+            side_panel_width: browser_core::layout::SIDE_PANEL_WIDTH,
             assistant,
             splits: Default::default(),
             split_shown: Default::default(),
@@ -703,6 +723,7 @@ impl Browser {
                 b.layout_changed();
                 b.menu.reset();
                 b.sync_shared(window, cx);
+                b.follow_space_theme(window, cx);
             } else if b.inline_editing() && !b.command.read(cx).menu_open() {
                 b.close_command(window, cx);
             }
@@ -771,25 +792,35 @@ impl Browser {
         browser
     }
 
-    /// Opens the URLs the app was launched with, each in a new tab.
+    /// Opens the URLs the app was launched with, as `open_urls` does.
     pub(crate) fn open_args(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let args: Vec<String> = std::env::args().skip(1).collect();
         // Windows hands a link from another app to a starting Tarn as `--single-argument <url>`.
         let from_app = args.first().is_some_and(|a| a == "--single-argument");
-        self.open_urls(launch_urls(args.into_iter()), from_app, window, cx);
+        let (spaces, urls) = browser_core::space_share::split_opened(launch_urls(args.into_iter()));
+        self.open_space_files(&spaces, window, cx);
+        self.open_urls(urls, from_app, window, cx);
     }
 
     /// URLs from the command line or another app, each in a new tab; other schemes are refused.
     /// A link from another app (`from_app`) loads as a page's link, so S10 refuses it, or any
     /// redirect hop of it, into the local network; typing the address or Open Anyway opens it.
     /// A loopback link loads as typed while Settings allows it (`nav_policy::app_link_typed`).
-    pub(crate) fn open_urls(&mut self, urls: impl IntoIterator<Item = String>, from_app: bool, window: &mut Window, cx: &mut Context<Self>) {
-        for arg in urls {
-            let Some((url, typed)) = browser_core::incoming::app_link(&arg, self.pref(crate::prefs::Pref::LocalhostFromApps)) else { continue };
+    /// A single link from another app opens in a mini window while Settings says so; true then.
+    pub(crate) fn open_urls(&mut self, urls: impl IntoIterator<Item = String>, from_app: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let localhost = self.pref(crate::prefs::Pref::LocalhostFromApps);
+        let links: Vec<(Url, bool)> = urls.into_iter().filter_map(|arg| browser_core::incoming::app_link(&arg, localhost)).collect();
+        let mini = from_app && browser_core::incoming::in_mini_window(self.pref(crate::prefs::Pref::MiniWindow), links.len());
+        let mut shown = false;
+        for (url, typed) in links {
             if self.command_mode.is_some() {
                 self.close_command(window, cx);
             }
             let url = self.clean_user_load(url, cx);
+            if mini && self.open_mini_window(&url, typed, window, cx) {
+                shown = true;
+                continue;
+            }
             if let Some(ix) = self.routed_space(&url) {
                 self.switch_space(ix, window, cx);
             }
@@ -799,6 +830,7 @@ impl Browser {
                 self.open_link_tab(&url, false, window, cx);
             }
         }
+        shown
     }
 
     /// A new tab whose first load counts as a link, so Shield judges every hop of it (S10), or as
@@ -928,6 +960,7 @@ impl Browser {
         let lost_active = self.drop_gone_views(cx);
         let profile = self.model.current_space().map(|s| (s.private, s.space.profile_id));
         self.reload_spaces();
+        self.close_orphan_mini_window(cx);
         self.model.closed_tabs.retain(&self.model.spaces);
         if self.model.current_space().is_none() {
             let ix = self.model.spaces.iter().position(|s| Some((s.private, s.space.profile_id)) == profile).unwrap_or(0);

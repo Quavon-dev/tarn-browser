@@ -19,6 +19,7 @@ pub mod qr;
 pub mod search_fx;
 pub mod sidebar;
 pub mod snippets;
+pub mod space_share;
 pub mod switcher;
 pub mod theme;
 pub mod toolbar;

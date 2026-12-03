@@ -63,7 +63,7 @@ after the device owner's check, and there is no remote debugging.
 | event | `blocked` | `{url, reason, popup?}` | `nav_policy`, `https_only`, `local_network` (S10 refused a main-frame navigation of this tab into the local network; with `listed` `popups`, the only reasons that may offer Open Anyway), `shield` (any other Shield block: rules, filter lists, Android subresources), `rebuild` (the level needs a new view) or `listed` (`nav_policy::gate` stopped it before the request; adds `category`; on Linux `malware` and `adult` get the shell's warning page, on iOS and Android a notice that says why, and `popups` a notice that offers to open it). `popup` is true when the page's pop-up was refused, also when iOS and Android refuse a page's window onto a listed site (`nav_policy::popup_allowed`) before a tab opens; the opener keeps loading and gets no Open Anyway |
 | event | `external` | `{url, origin}` | Another app's scheme; the shell asks before handing it off. `origin` is the page that asked, empty for the shell's own loads |
 | event | `popup` | `{url, link?, split?, page?}` | A user-gesture popup allowed by `nav_policy`; the shell opens it as a new tab, whose load counts as the user's for `nav_policy::gate`. `page` is true for a window the page asked for (not Open Link in New Tab): until the user loads something in that tab, a `listed` stop in it is a refused pop-up with no Open Anyway. `split` is true for Open Link in Split View, which puts the tab beside its opener while the layout shows splits. `link` (v3) is true for a link that opens a new window (iOS: `WKNavigationTypeLinkActivated`; Android: the tap's hit test is an anchor). As on macOS, only a link pop-up goes to the space a rule names, as a fresh tab without an opener; a script's `window.open` opens in the opener's space with `load.opener` |
-| event | `prompt` | `{id, kind, origin, topOrigin?, message?, default?, realm?, insecure?}` | `kind`: alert, confirm, text, camera, microphone, location, credentials |
+| event | `prompt` | `{id, kind, origin, topOrigin?, message?, default?, realm?, insecure?}` | `kind`: alert, confirm, text, camera, microphone, location, protected media (Android), credentials |
 | event | `download` | `{state, name, path?, message?, url?, quarantined?}` | `state`: started, finished, failed; `finished` carries the download's `url` (without user name and password; empty for `blob:` and `data:` on iOS and Linux, which Android sends unchanged) and whether the file was marked with its origin (`quarantined`). Names are sanitised (`engine::downloads`); downloads are never opened automatically |
 | event | `found` | `{matched, current?}` | The number of matches, 0 for none; `current` (from 1) is the highlighted match, on iOS and Android (`browser_core::find::count_label` shows "1 of 2") |
 | event | `history` | `{canGoBack, canGoForward}` | The back/forward list changed without a commit: a same-document navigation (`pushState`, a fragment). iOS observes `canGoBack`/`canGoForward`, Android sends it from `doUpdateVisitedHistory` |
@@ -130,6 +130,17 @@ Platform differences left in the contract, and why:
 Permission answers are per request and never saved by the engine (no `SavesInProfile`); the shell remembers
 decisions in `store` per profile, as on macOS.
 
+Protected media (DRM). Android System WebView plays Widevine-protected streams only after the app
+grants `RESOURCE_PROTECTED_MEDIA_ID`, which may give the site an identifier for the device.
+`TarnWebView` turns that request into a `protected media` prompt; the shell declines it without asking in
+the private space, a burner tab and at Lockdown (`browser_core::prompts::Prompt::refused`), and otherwise
+asks per site and remembers the answer like any other permission, listed with Allow, Ask and Deny under
+the site sheet's Permissions and in Settings › Permissions. Before its first licence for a site,
+Widevine may provision the device with Google's provisioning service; the WebView does that, not the
+shell (when, and whether only after the user allowed the site, is not checked on a device). WKWebView on iOS asks nothing: FairPlay comes with WebKit, as in Safari,
+including in the private space. Not checked: EME in the iOS app (simulator or device), and whether a
+streaming service plays in either app; Netflix and Disney+ may send phone browsers to their apps.
+
 ### Contract v3
 
 v3 keeps every v2 row above and adds what the macOS features of `777ee6a..413105d` need. A component that does not have v3 yet ignores the new props and commands, so shell and component
@@ -188,6 +199,8 @@ its own text and a selector hiding part of itself.
 | event | `mediaState` | `{seq, url, text}` | The component emits only `browser_core::page_ops::media_answer` of the answer (in Rust on Android); the shell keeps only `browser_core::page_ops::MediaState::parse(text)`; empty means none |
 | command | `readKeep` | `{seq}` | What sleeping the tab would lose: runs `engine::page_scripts::PAGE_KEEP` (answers empty under Lockdown). The shell asks a tab with a committed http(s) page as it leaves the screen, since a background tab takes no input |
 | event | `pageKeep` | `{seq, url, text}` | The shell keeps `engine::page_scripts::page_keep(text)` (at most 256 bytes, else dropped) for that `url`: whether the user typed input into the page, and its scroll offset. A tab with typed input is spared by the live-tab limit (at most four beyond it) and the idle timer, never by Sleep Tab |
+| command | `readLiveItems` | `{seq}` | Runs `engine::page_scripts::live_items_script` (page world on Android, answers empty under Lockdown). The shell asks only once a page the user opened at a live folder's source has finished (`browser_core::live_folder::wanted`) |
+| event | `liveItems` | `{seq, url, text}` | The shell hands the answer for the page it still shows to `browser_core::live_folder::apply`, which keeps at most 25 checked items and lets go of the tabs a refresh deleted |
 | command | `scrollTo` | `{x, y}` | Runs `engine::page_scripts::scroll_script`, which retries while the page grows toward the offset until the user scrolls. The shell sends it after the first `finished` of a slept tab's page at the address it slept on; nothing runs under Lockdown |
 | command | `media` | `{action, seconds?}` | `play`, `pause` or `seekBy` on that element, checked with `browser_core::page_ops::media_command` and run as `engine::page_scripts::media_command_script`; no answer. WebKit runs it as the user's gesture; Android runs it in the page world without one, so `play` works only where the page has allowed playback |
 | command | `snapshotRect` | `{seq, fullPage: true}` or `{seq, x, y, width, height}` | Checked with `browser_core::page_ops::snapshot_area` (CSS pixels of the visible page, sides cut to `engine::view_policy::SNAPSHOT_MAX_SIDE` and the height to `SNAPSHOT_MAX_PIXELS` at the component's device scale). iOS and Android draw only the visible page, so a full page is the visible one there (gap below) |
@@ -210,7 +223,7 @@ link; iOS and Android need a native share sheet from their host).
 
 v3 platform differences:
 - Android runs the picker, reader and page-text scripts, and also `insertText`, `readSelection`,
-  the assistant's selection read, `readMedia`, `media`, `ping`, `readKeep` and `scrollTo`, in the page world: Android WebView
+  the assistant's selection read, `readMedia`, `media`, `ping`, `readKeep`, `readLiveItems` and `scrollTo`, in the page world: Android WebView
   offers no isolated world (`evaluateJavascript` always runs in the page's own world) and Tarn keeps no
   bridge. So the page can see a snippet as it is typed, forge any answer (Rust checks every one:
   `selection_answer`, `media_answer`, `snippets::inserted`, `capture::element_area`), and `play` runs
@@ -288,6 +301,12 @@ decisions come from `browser_core::tarn_ext`.
   `DOMContentLoaded`, `document_idle` a task later). The sender of `extensionMessage` is the world whose listener received it and the frame its
   reply proxy belongs to (main frame 0, others numbered per view); messages of a frame the gate gave
   nothing are dropped, and the page's main world has no port at all.
+- **Context menus.** The long-press menu lists the tab's `extensionMenu` (`tarn_ext::menu_rows`) after
+  Tarn's entries, a submenu per extension; Android menus nest once, so entries are indented below their
+  parent, which cannot be chosen, and separators are left out. A selection's toolbar lists the entries that
+  can be chosen in its overflow, each named with its extension. Gap: WebView's hit test names a link, an
+  image or an editable field only, so `frame`, `video` and `audio` items never show; a selection's text is
+  read once an entry is chosen, so `%s` in a title stays empty.
 - **Difference: when the gate is asked.** WebView has no synchronous per-frame hook before commit, so the
   gate is asked when the frame's loader reports at document start (a round trip through the shell's
   thread). Scripts and CSS for `document_start` therefore run shortly after the document starts parsing; a
@@ -337,6 +356,34 @@ decisions come from `browser_core::tarn_ext`.
 - **Gap: Ollama on iOS.** Ollama does not run on iOS, so nothing answers on `127.0.0.1` there;
   Settings › AI offers the Claude API only and names this reason (`mobile/app/src/platform.rs`
   `ASSISTANT`).
+- **Gap: the Claude Code and Codex CLIs.** Neither iOS nor Android lets an app start a program the user
+  installed, so there is no CLI for `tarn-cli-bridge` to run; `assistant::settings::Provider::offered`
+  leaves both CLIs, and so all-access mode, out there.
+- **Mini window on tablets.** A single link from another app opens in a window of its own while
+  `browser_core::prefs::MINI_WINDOW` is on (`Shell::open_mini_window`): on an Android tablet
+  (smallest width 600 dp) `MiniActivity`, at launch bounds where the system has free-form windows
+  and floating over Tarn otherwise; on an iPad a scene of its own that Tarn asks for as a prominent
+  window (`mobile/ios/src/mini_window.rs`). The page is a web view the shell drives as
+  `tarn.miniwebview`, so it has a tab's profile, Shield level and S10 link check; the window shows
+  its title and site, Open in Tarn and close. Open in Tarn loads the page's address in a new tab of
+  its space, so its back history stays behind. The window has no room for a warning, error or
+  certificate page, a notice or a new window, so a blocked address, a page that needs one of them
+  or a `target=_blank` link opens in a tab instead; a download goes to Downloads. On Android the
+  window closes once it is out of sight, so no page runs where the user cannot reach it. A private space never shows one: its pages stay in
+  its own window (on Android, its own process). With several scenes allowed, any iPad scene other
+  than Tarn's window and the mini window's is closed as it connects, since NSH runs the app in
+  one window.
+- **Gap: mini window on phones.** iOS gives an app on a phone one full-screen window, with no
+  window of its own over other apps. Android allows one only with the Display over other apps
+  permission (`SYSTEM_ALERT_WINDOW`), which lets an app draw over every app at any time; Tarn does
+  not ask for that to show a link. On an Android phone a link from another app opens as a tab;
+  iOS hands web links only to a browser with Apple's default-browser entitlement
+  (`docs/port-backlog.md`), so the iPad mini window opens only once it does.
+- **Gap: extension `cookies` on Android.** `CookieManager` reads cookies only by address, as
+  `name=value` pairs without domain, path or flags, and has no call that lists the jar, so the
+  router cannot tell whose host a cookie belongs to or whether it is secure, and a deletion cannot
+  name the cookie it means. Every `cookies` call fails there (`tarn_ext::COOKIES`); iOS reads and
+  writes the profile's `WKHTTPCookieStore`.
 - **Gap: Picture in Picture on Android.** Android System WebView does not support Picture in
   Picture for a page's video; Android's own picture-in-picture mode
   shrinks the whole activity, not one tab's video, so neither the command nor its automatic move on
@@ -403,6 +450,13 @@ decisions come from `browser_core::tarn_ext`.
   `Shell::store_link_allowed` and opens Settings › Extensions on the confirmation, or shows the notice on
   the tab (`tarn_nsh_shared::extensions::store_link`). A routed pop-up to the install address keeps its
   opener, so it never asks. Not yet run in the simulator or the emulator.
+- **Context menus.** Each tab's view keeps `Runtime::page_menu` as its `extensionMenu` prop; iOS lists
+  `PageMenu::entries` in a link's long-press menu and in a selection's edit menu, a submenu per extension,
+  and a choice is the `extensionMenu` event, which the shell hands to `Runtime::menu_clicked`. Gap: WebKit
+  on iOS names only the link of a long-pressed element (`WKContextMenuElementInfo.linkURL`), shows no menu
+  for the page itself and reads no selection as the menu opens, so `image`, `video`, `audio`, `frame` and
+  `editable` items never show, `%s` in a title stays empty and the text is read once an entry is chosen;
+  UIKit menus have no separators.
 - **Shared shell** (`app/src/extensions.rs`, `app/src/ui/extensions.rs`). For the persistent profile on
   screen it loads each enabled install with `tarn_ext::load`, so the tree is hashed against the stored hash
   before anything runs (a mismatch turns the install off and drops its site answers, as on desktop); a
@@ -523,7 +577,8 @@ v3, with host tests in `app/tests/features.rs` and `site_ui.rs`:
   at launch and each minute while browsing, held for an hour after a switch by hand, never from the
   private space);
 - the site sheet (Shield and Settings for This Site): dark mode, Site CSS (64 KiB, line breaks become
-  spaces), hidden elements with Zap Element and Show All, "Open new tabs of this site in";
+  spaces), hidden elements with Zap Element and Show All, "Open new tabs of this site in", and the
+  site's remembered permissions with Allow, Ask and Deny;
 - Share opens the system share sheet (`UIActivityViewController`; Android `ACTION_SEND` chooser) and falls
   back to copying; Show QR Code draws `engine::qr::encode` on an NSH canvas; Copy Clean Link counts removed
   parameters on the Shield card;

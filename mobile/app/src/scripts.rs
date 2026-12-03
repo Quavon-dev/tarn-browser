@@ -31,6 +31,7 @@ pub enum Script {
     Keep,
     Assistant,
     AssistantTab,
+    Live,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -159,8 +160,30 @@ impl<D: Platform> Shell<D> {
         if !self.model.private() && self.records() && self.setting_on(HISTORY_TEXT) && self.visits.contains_key(&key) {
             effects.extend(self.ask(key, Script::Text, "readText", json!({ "maxChars": store::MAX_HISTORY_TEXT })));
         }
+        let page = self.pages.get(&key).and_then(|p| p.committed.as_deref()).and_then(|u| Url::parse(u).ok());
+        if page.is_some_and(|u| browser_core::live_folder::wanted(&self.model, &self.core, key, &u)) {
+            effects.extend(self.ask(key, Script::Live, "readLiveItems", json!({})));
+        }
         effects.extend(self.request_icon(key));
         effects
+    }
+
+    fn live_answered(&mut self, key: TabKey, data: &Value) {
+        let Some(url) = self.answer_for(key, data, Script::Live) else { return };
+        let Some(gone) = browser_core::live_folder::apply(&mut self.model, &self.core, key, &url, &text(data, "text")) else { return };
+        let active = self.model.active.is_some_and(|a| gone.contains(&a));
+        for key in &gone {
+            self.forget(*key);
+        }
+        if active {
+            self.model.active = None;
+            match self.model.pick(|k| gone.contains(&k)) {
+                Some(next) => self.activate(next),
+                None => {
+                    self.new_tab(None);
+                }
+            }
+        }
     }
 
     fn icon_key(&self, key: TabKey, url: &str) -> Option<((bool, Id), String)> {
@@ -314,6 +337,7 @@ impl<D: Platform> Shell<D> {
             "textFound" => self.text_found(key, data),
             "mediaState" => self.media_answered(key, data),
             "pageKeep" => self.keep_answered(key, data),
+            "liveItems" => self.live_answered(key, data),
             "picked" if self.capturing.is_some_and(|(k, ..)| k == key) => return self.capture_picked(key, data),
             "picked" => self.picked(key, data),
             "shielded" => self.shielded_event(key, data),
@@ -517,7 +541,9 @@ impl<D: Platform> Shell<D> {
         }
     }
 
-    pub(crate) fn download(&mut self, key: TabKey, data: &Value, now: i64) {
+    /// A download event of `key`'s view, whose download a new record files under `profile`.
+    pub(crate) fn download(&mut self, key: TabKey, profile: Option<(bool, store::Id)>, data: &Value, now: i64) {
+        let records = profile.filter(|(private, id)| self.core.keeps_records(*private, *id));
         let id = text(data, "id");
         let name = text(data, "name");
         let state = text(data, "state");
@@ -535,7 +561,6 @@ impl<D: Platform> Shell<D> {
                 self.download_notice(format!("Downloading {name}…"), false);
                 if !id.is_empty() && at.is_none() {
                     let pausable = data.get("pausable").and_then(Value::as_bool).unwrap_or(false);
-                    let records = self.model.profile().filter(|_| self.records());
                     let path = text(data, "path");
                     self.transfers.push(Transfer {
                         id,
@@ -579,7 +604,7 @@ impl<D: Platform> Shell<D> {
                         let t = self.transfers.remove(at);
                         (t.records, t.started, t.path)
                     }
-                    None => (self.model.profile().filter(|_| self.records()), now, String::new()),
+                    None => (records, now, String::new()),
                 };
                 let path = Some(text(data, "path")).filter(|p| !p.is_empty()).unwrap_or(kept_path);
                 if state == "finished" {
@@ -605,19 +630,22 @@ impl<D: Platform> Shell<D> {
         let live = |k: &TabKey| self.model.lifecycle.live().any(|l| l == *k);
         let Some(tab) = Some(t.tab).filter(live).or(self.model.active).or_else(|| self.model.lifecycle.live().next()) else { return Vec::new() };
         let args = if command == "downloadKeep" { json!({ "id": id, "keep": keep }) } else { json!({ "id": id }) };
+        let mut effects = Vec::new();
         if command == "downloadCancel" || (command == "downloadKeep" && !keep) {
             if let Some((private, profile)) = t.records {
                 self.core.store(private).add_download(profile, &t.name, &t.path, "cancelled", t.started).ok();
             }
             self.transfers.retain(|t| t.id != id);
             browser_core::prompts::restart(&mut self.transfers_moved, std::time::Instant::now());
+            effects = self.extension_download_cancelled(id, std::time::Instant::now());
         } else if command == "downloadKeep"
             && let Some(t) = self.transfers.iter_mut().find(|t| t.id == id)
         {
             t.state = TransferState::Saving;
             browser_core::prompts::restart(&mut self.transfers_moved, std::time::Instant::now());
         }
-        vec![Effect::Command(tab, command, args)]
+        effects.insert(0, Effect::Command(tab, command, args));
+        effects
     }
 
     pub fn filter_history(&self, query: &str) -> Vec<store::HistoryEntry> {

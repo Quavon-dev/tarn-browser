@@ -16,9 +16,9 @@ use std::time::{Duration, Instant};
 use browser_core::tarn_ext::grants::Answer;
 use browser_core::tarn_ext::load_hold::{self, LoadHolds};
 use browser_core::tarn_ext::router::{From, Sender, TabInfo, Target};
-use browser_core::tarn_ext::runtime::{self, Action, Call, Effect, Policy, Reason, Runtime};
+use browser_core::tarn_ext::runtime::{self, Action, Call, CookieOp, Effect, Policy, Reason, Runtime};
 use browser_core::tarn_ext::{self as core_ext, LoadError, Package};
-use engine::tarn_ext::{ExtensionView, FrameId, FrameNav, Gate, PageKind, PageSpec, World};
+use engine::tarn_ext::{ExtensionMenu, ExtensionView, FrameId, FrameNav, Gate, MenuContext, PageKind, PageSpec, ScriptRun, World};
 use engine::{Event, ExtensionPage, Host, Prompt};
 use futures::channel::mpsc::UnboundedSender;
 use gpui::{
@@ -44,20 +44,32 @@ const IDLE_TICK: Duration = Duration::from_secs(30);
 const OPTIONS_INSET: f64 = 16.;
 const OPTIONS_TOP: f64 = 48.;
 const OPTIONS_NEEDS_WINDOW: &str = "Open a window of this profile to see the extension's options.";
+const PANEL_NEEDS_WINDOW: &str = "Open a window of this profile to see the extension's side panel.";
 #[cfg(target_os = "macos")]
 const GROUP: &str = "tarn-ext";
+
+gpui::actions!(tarn, [CloseSidePanel]);
 
 /// What reaches the shell from the engine and the UI, handled outside any window's update.
 pub(crate) enum Msg {
     Tab { profile: Id, tab: u64, world: World, frame: FrameId, origin: Option<Url>, json: String },
+    ScriptDone { profile: Id, world: World, request: u64, result: Option<String> },
     Page { profile: Id, install: String, kind: PageKind, event: Event },
     PageClosed { profile: Id, install: String, kind: PageKind },
     Answered(Answer),
     Clicked { profile: Id, install: String, tab: Option<u64>, host: Host, x: f64, y: f64 },
     Options { profile: Id, install: String },
+    Command { profile: Id, install: String, name: String, tab: Option<u64> },
+    Menu { profile: Id, install: String, id: String, ctx: Box<MenuContext>, tab: u64 },
     TabsChanged(Id),
     TabClosed(u64),
     Held(Id, u64),
+    CookiesRead { profile: Id, request: u64, jar: Vec<engine::cookies::Cookie> },
+    CookieWritten { profile: Id, request: u64, result: Result<(), String> },
+    Notification { profile: Id, install: String, id: String, clicked: bool },
+    DownloadStarted { profile: Id, request: u64, result: Result<u64, String> },
+    DownloadChanged { profile: Id, download: u64, state: &'static str, filename: Option<String> },
+    AuthDone { profile: Id, request: u64, redirect: Option<Url> },
 }
 
 type Effects = Vec<Effect<ExtensionPage>>;
@@ -74,6 +86,8 @@ pub(crate) struct Tarn {
     chromium_rules: HashSet<Id>,
     /// Profiles whose tab loads wait for their installs' rules.
     holds: LoadHolds<Id>,
+    /// The commands whose shortcuts are bound now.
+    bound: Vec<(String, String, String)>,
 }
 
 impl Tarn {
@@ -89,6 +103,15 @@ impl Tarn {
 
     pub(crate) fn has_options(&self, profile: Id, install: &str) -> bool {
         self.rt.has_options(profile, install)
+    }
+
+    /// Every running install's commands: install id, extension name and command.
+    pub(crate) fn commands(&self) -> Vec<(String, String, core_ext::manifest::Command)> {
+        self.rt.profiles().into_iter().flat_map(|p| self.rt.commands(p)).collect()
+    }
+
+    pub(crate) fn commands_of(&self, profile: Id) -> Vec<(String, String, core_ext::manifest::Command)> {
+        self.rt.commands(profile)
     }
 
     pub(crate) fn loaded(&self, profile: Id, install: &str) -> Option<(String, String)> {
@@ -128,12 +151,26 @@ fn gate(core: &Rc<AppCore>, profile: Id, tab: u64, view_level: ShieldLevel) -> G
     })
 }
 
-/// Gives a tab's new view the gate and the profile's extensions; never in a private space.
+/// What the profile's installs add to a page's context menu, asked as it opens; nothing in a view
+/// at Lockdown.
+fn menu(core: &Rc<AppCore>, profile: Id, view_level: ShieldLevel) -> ExtensionMenu {
+    let weak = Rc::downgrade(core);
+    Rc::new(move |ctx: &MenuContext| {
+        let Some(core) = weak.upgrade().filter(|_| view_level != ShieldLevel::Lockdown) else { return Vec::new() };
+        let policy = policy(&core, profile);
+        let Ok(tarn) = core.tarn.try_borrow() else { return Vec::new() };
+        tarn.rt.menu(profile, ctx, &Call { tabs: &[], store: None, policy: &policy, now: Instant::now() })
+    })
+}
+
+/// Gives a tab's new view the gate, the context menu and the profile's extensions; never in a
+/// private space.
 pub(crate) fn attach(core: &Rc<AppCore>, key: TabKey, profile: Id, view: &dyn ExtensionView, view_level: ShieldLevel) {
     if key.private {
         return;
     }
     view.set_extension_gate(gate(core, profile, key.id as u64, view_level));
+    view.set_extension_menu(menu(core, profile, view_level));
     let scripts = core.tarn.borrow().rt.scripts(profile);
     for scripts in scripts {
         view.add_extension_scripts(scripts);
@@ -182,7 +219,43 @@ pub(crate) fn add(core: &Rc<AppCore>, row: InstalledExtension, package: Package,
     let call = Call { tabs: &[], store: Some(&core.disk), policy: &policy, now: Instant::now() };
     let effects = core.tarn.borrow_mut().rt.insert(row, package, stored, icon, reason, &call);
     let core = core.clone();
-    cx.defer(move |cx| run(&core, effects, cx));
+    cx.defer(move |cx| {
+        run(&core, effects, cx);
+        rebind_commands(&core, cx);
+    });
+}
+
+/// Binds the running installs' command shortcuts again when they changed.
+fn rebind_commands(core: &Rc<AppCore>, cx: &mut App) {
+    let now: Vec<(String, String, String)> =
+        core.tarn.borrow().commands().into_iter().map(|(id, _, c)| (id, format!("{:?}", c.shortcut(core_ext::manifest::platform())), c.name)).collect();
+    let changed = core.tarn.borrow().bound != now;
+    if changed {
+        core.tarn.borrow_mut().bound = now;
+        crate::shortcuts::rebind(cx);
+    }
+}
+
+/// The key bindings of the running installs' commands, in GPUI's notation.
+pub(crate) fn command_bindings(cx: &App) -> Vec<gpui::KeyBinding> {
+    let Some(core) = crate::shared::try_core(cx) else { return Vec::new() };
+    let platform = core_ext::manifest::platform();
+    let commands = core.tarn.borrow().commands();
+    commands
+        .into_iter()
+        .filter_map(|(install_id, _, c)| {
+            let s = c.shortcut(platform)?;
+            let primary = if platform == core_ext::manifest::Platform::Mac { "cmd" } else { "ctrl" };
+            let key = match s.key.as_str() {
+                "comma" => ",",
+                "period" => ".",
+                k => k,
+            };
+            let mods = [(s.control, "ctrl"), (s.alt, "alt"), (s.shift, "shift"), (s.primary, primary)];
+            let keys = mods.iter().filter(|(on, _)| *on).map(|(_, m)| format!("{m}-")).collect::<String>() + key;
+            Some(gpui::KeyBinding::new(&keys, crate::menubar::ExtensionCommand { install_id, name: c.name }, Some("Browser")))
+        })
+        .collect()
 }
 
 /// Brings the profile's views, pages and rules in line with its rows: an install turned off or
@@ -201,6 +274,7 @@ pub(crate) fn reconcile(profile: Id, cx: &mut App) {
     run(&core, effects, cx);
     sync_views(&core, profile, cx);
     apply_rules(&core, profile);
+    rebind_commands(&core, cx);
 }
 
 /// Every view of the profile in every window gets the running installs' scripts and loses the others.
@@ -405,6 +479,10 @@ pub(crate) fn on_msg(msg: Msg, cx: &mut App) {
         Msg::Tab { profile, tab, world, frame, origin, json } => {
             handle(&core, profile, Sender { install_id: world.install_id().to_owned(), from: From::Tab { tab, frame }, origin }, &json, cx)
         }
+        Msg::ScriptDone { profile, world, request, result } => {
+            let effects = core.tarn.borrow_mut().rt.script_done(profile, &world, request, result, Instant::now());
+            run(&core, effects, cx);
+        }
         Msg::Page { profile, install, kind, event } => match event {
             Event::ExtensionMessage { json, .. } => handle(&core, profile, Sender { install_id: install, from: From::Page(kind), origin: None }, &json, cx),
             Event::OpenTab { url, .. } => {
@@ -420,7 +498,53 @@ pub(crate) fn on_msg(msg: Msg, cx: &mut App) {
         }
         Msg::Answered(answer) => answered(&core, answer, cx),
         Msg::Clicked { profile, install, tab, host, x, y } => clicked(&core, profile, &install, tab, (&host, x, y), cx),
-        Msg::Options { profile, install } => open_options(&core, profile, &install, true, cx),
+        Msg::Options { profile, install } => open_options(&core, profile, &install, PageKind::Options, true, cx),
+        Msg::CookiesRead { profile, request, jar } => {
+            let tabs = tab_infos(&core, profile, cx);
+            let policy = policy(&core, profile);
+            let call = Call { tabs: &tabs, store: Some(&core.disk), policy: &policy, now: Instant::now() };
+            let effects = core.tarn.borrow_mut().rt.cookies_read(profile, request, &jar, &call);
+            run(&core, effects, cx);
+        }
+        Msg::CookieWritten { profile, request, result } => {
+            let effects = core.tarn.borrow_mut().rt.cookie_written(profile, request, result);
+            run(&core, effects, cx);
+        }
+        Msg::DownloadStarted { profile, request, result } => {
+            let effects = core.tarn.borrow_mut().rt.download_started(profile, request, result);
+            run(&core, effects, cx);
+        }
+        Msg::DownloadChanged { profile, download, state, filename } => {
+            let effects = core.tarn.borrow_mut().rt.download_changed(profile, download, state, filename.as_deref());
+            run(&core, effects, cx);
+        }
+        Msg::AuthDone { profile, request, redirect } => {
+            let effects = core.tarn.borrow_mut().rt.auth_flow_done(profile, request, redirect.as_ref());
+            run(&core, effects, cx);
+        }
+        Msg::Notification { profile, install, id, clicked } => {
+            let tabs = tab_infos(&core, profile, cx);
+            let policy = policy(&core, profile);
+            let call = Call { tabs: &tabs, store: Some(&core.disk), policy: &policy, now: Instant::now() };
+            let effects = core.tarn.borrow_mut().rt.notification_event(profile, &install, &id, clicked, &call);
+            run(&core, effects, cx);
+        }
+        Msg::Command { profile, install, name, tab } => {
+            let tabs = tab_infos(&core, profile, cx);
+            let info = tab.and_then(|t| tabs.iter().find(|i| i.id == t)).cloned();
+            let policy = policy(&core, profile);
+            let call = Call { tabs: &tabs, store: Some(&core.disk), policy: &policy, now: Instant::now() };
+            let effects = core.tarn.borrow_mut().rt.command(profile, &install, &name, info.as_ref(), &call);
+            run(&core, effects, cx);
+        }
+        Msg::Menu { profile, install, id, ctx, tab } => {
+            let tabs = tab_infos(&core, profile, cx);
+            let Some(info) = tabs.iter().find(|i| i.id == tab).cloned() else { return };
+            let policy = policy(&core, profile);
+            let call = Call { tabs: &tabs, store: Some(&core.disk), policy: &policy, now: Instant::now() };
+            let effects = core.tarn.borrow_mut().rt.menu_clicked(profile, &install, &id, &ctx, &info, &call);
+            run(&core, effects, cx);
+        }
         Msg::TabsChanged(profile) => sync_tabs(&core, profile, cx),
         Msg::Held(profile, hold) => cx
             .spawn(async move |cx: &mut AsyncApp| {
@@ -451,9 +575,12 @@ pub(crate) fn on_msg(msg: Msg, cx: &mut App) {
     }
 }
 
-/// The profile's Shield level changed: at Lockdown its extension pages close.
+/// The profile's Shield level changed: at Lockdown its extension pages and sign-in window close.
 pub(crate) fn level_changed(core: &Rc<AppCore>, profile: Id, cx: &mut App) {
     let policy = policy(core, profile);
+    if policy.level == ShieldLevel::Lockdown {
+        crate::shared::each(cx, |b, _, cx| b.close_auth_of(profile, cx));
+    }
     let effects = core.tarn.borrow_mut().rt.level_changed(profile, &policy);
     run(core, effects, cx);
 }
@@ -507,11 +634,14 @@ fn show_page(core: &Rc<AppCore>, profile: Id, install: &str, kind: PageKind, (ho
     }
 }
 
-/// Opens the install's options page at the top right of a window showing the profile's persistent
-/// space, and nowhere else; with `toggle` an open one closes.
-fn open_options(core: &Rc<AppCore>, profile: Id, install: &str, toggle: bool, cx: &mut App) {
-    if core.tarn.borrow().rt.page(profile, install, PageKind::Options).is_some() {
-        if toggle && let Some(page) = core.tarn.borrow_mut().rt.take_page(profile, install, PageKind::Options) {
+/// Opens the install's options page at the top right, or its side panel beside the sidebar, of a
+/// window showing the profile's persistent space, and nowhere else; with `toggle` an open one closes.
+fn open_options(core: &Rc<AppCore>, profile: Id, install: &str, kind: PageKind, toggle: bool, cx: &mut App) {
+    if kind == PageKind::SidePanel {
+        return open_side_panel(core, profile, install, cx);
+    }
+    if core.tarn.borrow().rt.page(profile, install, kind).is_some() {
+        if toggle && let Some(page) = core.tarn.borrow_mut().rt.take_page(profile, install, kind) {
             page.close_popup();
         }
         return;
@@ -527,11 +657,143 @@ fn open_options(core: &Rc<AppCore>, profile: Id, install: &str, toggle: bool, cx
         }
     });
     match anchor {
-        Some((host, x, y)) => show_page(core, profile, install, PageKind::Options, (&host, x, y)),
+        Some((host, x, y)) => show_page(core, profile, install, kind, (&host, x, y)),
         None => {
             core.extensions.borrow_mut().notices.push(OPTIONS_NEEDS_WINDOW.to_owned());
             cx.refresh_windows();
         }
+    }
+}
+
+/// Docks the install's side panel beside the sidebar of a window showing the profile's persistent
+/// space, in place of the panel that window showed. One shown already stays; one hidden in a window
+/// showing another space closes and opens here.
+fn open_side_panel(core: &Rc<AppCore>, profile: Id, install: &str, cx: &mut App) {
+    let Some(url) = core.tarn.borrow().rt.page_url(profile, install, PageKind::SidePanel, &policy(core, profile)) else { return };
+    let target = Some((profile, install.to_owned()));
+    let shows = |b: &Browser| b.model.agent_profile.is_none() && b.model.current_space().is_some_and(|s| !s.private && s.space.profile_id == profile);
+    let open = core.tarn.borrow().rt.page(profile, install, PageKind::SidePanel).is_some();
+    let mut shown = false;
+    crate::shared::each(cx, |b, _, _| {
+        if b.side_panel == target {
+            shown = open && shows(b);
+            b.side_panel = b.side_panel.take().filter(|_| shown);
+        }
+    });
+    if shown {
+        return;
+    }
+    if open {
+        let effects = core.tarn.borrow_mut().rt.page_closed(profile, install, PageKind::SidePanel);
+        run(core, effects, cx);
+    }
+    crate::shared::each(cx, |b, _, cx| {
+        let Some(host) = b.host.clone().filter(|_| shows(b) && !shown) else { return };
+        let Some(page) = open_page(core, profile, install, PageKind::SidePanel, &host) else { return };
+        page.load(&url);
+        b.close_side_panel();
+        drop(core.tarn.borrow_mut().rt.page_opened(profile, install, PageKind::SidePanel, page, Instant::now()));
+        b.side_panel = target.clone();
+        shown = true;
+        cx.notify();
+    });
+    if !shown {
+        core.extensions.borrow_mut().notices.push(PANEL_NEEDS_WINDOW.to_owned());
+        cx.refresh_windows();
+    }
+}
+
+#[derive(Clone)]
+struct PanelResize;
+
+impl gpui::Render for PanelResize {
+    fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        gpui::Empty
+    }
+}
+
+/// The docked side panel of this window: a column beside the sidebar with the extension's name,
+/// a close button and its page, which a drag on its right edge resizes. Hidden while the window
+/// shows another profile or a private space, or a card covers the page.
+pub(crate) fn side_panel(b: &mut Browser, window: &gpui::Window, cx: &mut gpui::Context<Browser>) -> Option<gpui::AnyElement> {
+    let (profile, install) = b.side_panel.clone()?;
+    let name = {
+        let tarn = b.core.tarn.borrow();
+        tarn.rt.page(profile, &install, PageKind::SidePanel).map(|_| tarn.loaded(profile, &install).map(|(name, _)| name).unwrap_or_default())
+    };
+    let Some(name) = name else {
+        b.side_panel = None;
+        return None;
+    };
+    if !b.model.current_space().is_some_and(|s| !s.private && s.space.profile_id == profile) {
+        b.dock_side_panel(None);
+        return None;
+    }
+    let width = browser_core::layout::side_panel_width(b.side_panel_width, f32::from(window.viewport_size().width));
+    let margin = crate::sidebar::SIDEBAR_MARGIN;
+    let header = div()
+        .h(px(crate::sidebar::HEADER_HEIGHT))
+        .flex_none()
+        .pl_4()
+        .pr_1p5()
+        .flex()
+        .items_center()
+        .child(div().flex_1().min_w_0().text_size(px(ui::theme::TEXT)).font_weight(gpui::FontWeight::SEMIBOLD).child(ui::text::bounded_title(&name)))
+        .child(
+            ui::controls::tab_stop(icon_button("side-panel-close", Icon::Close, true))
+                .tooltip(crate::shortcuts::tip("Close Side Panel", &CloseSidePanel))
+                .on_click(cx.listener(|b, _, _, cx| {
+                    b.close_side_panel();
+                    cx.notify();
+                })),
+        );
+    let (core, host, covered) = (b.core.clone(), b.host.clone()?, b.card_open());
+    let page = gpui::canvas(
+        move |bounds, _, _| {
+            let frame = (
+                f32::from(bounds.origin.x).into(),
+                f32::from(bounds.origin.y).into(),
+                f32::from(bounds.size.width).into(),
+                f32::from(bounds.size.height).into(),
+            );
+            dock(&core, profile, &install, &host, (!covered).then_some(frame));
+        },
+        |_, _, _, _| {},
+    );
+    let resize = div()
+        .id("side-panel-resize")
+        .absolute()
+        .top(px(Theme::radius_tile()))
+        .bottom(px(Theme::radius_tile()))
+        .right(px(-margin))
+        .w(px(margin + 3.))
+        .cursor_col_resize()
+        .on_drag(PanelResize, |d, _, _, cx| gpui::AppContext::new(cx, |_| d.clone()))
+        .on_drag_move(cx.listener(move |b, e: &gpui::DragMoveEvent<PanelResize>, w, cx| {
+            let left = f32::from(e.bounds.origin.x) + 3. - width;
+            b.side_panel_width = browser_core::layout::side_panel_width(f32::from(e.event.position.x) - left, f32::from(w.viewport_size().width));
+            cx.notify();
+        }));
+    let column = div()
+        .id("side-panel")
+        .size_full()
+        .flex()
+        .flex_col()
+        .overflow_hidden()
+        .rounded(px(Theme::radius_tile()))
+        .border_1()
+        .border_color(Theme::sidebar_edge())
+        .bg(crate::sidebar::background(b, false))
+        .child(header)
+        .child(page.flex_1().w_full());
+    Some(div().flex_none().h_full().py(px(margin)).pr(px(margin)).child(div().relative().w(px(width)).h_full().child(column).child(resize)).into_any_element())
+}
+
+fn dock(core: &AppCore, profile: Id, install: &str, host: &Host, frame: Option<(f64, f64, f64, f64)>) {
+    if let Ok(tarn) = core.tarn.try_borrow()
+        && let Some(page) = tarn.rt.page(profile, install, PageKind::SidePanel)
+    {
+        page.dock(host, frame);
     }
 }
 
@@ -589,12 +851,101 @@ fn run(core: &Rc<AppCore>, effects: Effects, cx: &mut App) {
                     b.activate(key, window, cx);
                 }
             }),
-            Effect::OpenOptions { profile, install_id } => open_options(core, profile, &install_id, false, cx),
+            Effect::OpenOptions { profile, install_id } => open_options(core, profile, &install_id, PageKind::Options, false, cx),
+            Effect::OpenSidePanel { profile, install_id } => open_options(core, profile, &install_id, PageKind::SidePanel, false, cx),
             Effect::CloseTab { tab, .. } => in_tab_window(cx, tab, |b, key, window, cx| b.close_tab(key, window, cx)),
             Effect::ReloadTab { tab, .. } => in_tab_window(cx, tab, |b, key, window, cx| b.reload_as_link(key, window, cx)),
             Effect::ActionChanged(_) => cx.refresh_windows(),
+            Effect::ScriptsChanged(profile) => sync_views(core, profile, cx),
+            Effect::Notify { profile, install_id, id, source, title, message } => {
+                let action = crate::toast::Action::Notification(Box::new((profile, install_id, id)));
+                notify(profile, &format!("{source}: {title} \u{2014} {message}"), action, cx)
+            }
+            Effect::Unnotify { profile, install_id, id } => {
+                let action = crate::toast::Action::Notification(Box::new((profile, install_id, id)));
+                crate::shared::each(cx, |b, _, cx| b.withdraw_toast(&action, cx));
+            }
+            Effect::Cookies { profile, request, op } => {
+                let effects = cookies(core, profile, request, op);
+                run(core, effects, cx);
+            }
+            Effect::Download { profile, request, url, filename } => {
+                let effects = download(core, profile, request, (&url, filename.as_deref()), cx);
+                run(core, effects, cx);
+            }
+            Effect::AuthFlow { profile, request, url, redirect } => auth_flow(core, profile, request, (url, redirect), cx),
+            Effect::EndAuthFlow { profile, request } => crate::shared::each(cx, |b, _, cx| b.end_auth(profile, request, cx)),
+            Effect::RunScript { profile, install_id, tab, run: script, request } => run_script(core, profile, &install_id, tab, &script, request, cx),
         }
     }
+}
+
+/// Opens the sign-in window from a window showing the profile's persistent space, one at a time;
+/// the call fails without one.
+fn auth_flow(core: &Rc<AppCore>, profile: Id, request: u64, flow: (Url, String), cx: &mut App) {
+    let (mut busy, mut opened) = (false, false);
+    crate::shared::each(cx, |b, _, _| busy |= b.auth.is_some());
+    crate::shared::each(cx, |b, window, cx| {
+        if !busy && !opened && b.model.agent_profile.is_none() && b.model.current_space().is_some_and(|s| !s.private && s.space.profile_id == profile) {
+            opened = b.open_auth_window(profile, request, flow.clone(), window, cx);
+        }
+    });
+    if !opened {
+        let why = if busy { "another sign-in window is open." } else { "no window shows this profile." };
+        let effects = core.tarn.borrow_mut().rt.request_failed(profile, request, &format!("identity.launchWebAuthFlow: {why}"));
+        run(core, effects, cx);
+    }
+}
+
+/// Downloads `url` for an extension through the view of a tab the profile's persistent space
+/// shows in front, with that tab's download checks; the download manager answers with its id.
+fn download(core: &AppCore, profile: Id, request: u64, (url, name): (&Url, Option<&str>), cx: &mut App) -> Effects {
+    let sender = core.tarn.borrow().sender.clone();
+    let mut handed = false;
+    crate::shared::each(cx, |b, _, _| {
+        let front = b.model.active.filter(|k| !k.private && !handed && b.profile_of(*k) == Some(profile));
+        if let (Some(view), Some(sender)) = (front.and_then(|k| b.views.get(&k)), sender.clone()) {
+            handed = true;
+            view.download(url, name, move |result| drop(sender.unbounded_send(Msg::DownloadStarted { profile, request, result })));
+        }
+    });
+    if handed {
+        return Vec::new();
+    }
+    core.tarn.borrow_mut().rt.request_failed(profile, request, "downloads.download: no window shows a tab of this profile.")
+}
+
+/// An extension's notification, as a toast in a window showing the profile's persistent space.
+fn notify(profile: Id, text: &str, action: crate::toast::Action, cx: &mut App) {
+    let mut shown = false;
+    crate::shared::each(cx, |b, _, cx| {
+        if !shown && b.model.current_space().is_some_and(|s| !s.private && s.space.profile_id == profile) {
+            shown = true;
+            b.show_toast(text.to_owned(), Some(action.clone()), cx);
+        }
+    });
+}
+
+/// Carries out a `cookies` call on the profile's jar (on macOS WebKit's, which the cookie bridge
+/// shares with its Chromium tabs; on Windows Chromium's); the answer comes back as a `Msg`.
+fn cookies(core: &AppCore, profile: Id, request: u64, op: CookieOp) -> Effects {
+    let sender = core.tarn.borrow().sender.clone();
+    let profiles = core.profiles.borrow();
+    let (Some(rt), Some(sender)) = (profiles.get(&(false, profile)), sender) else {
+        drop(profiles);
+        return core.tarn.borrow_mut().rt.request_failed(profile, request, "The profile is not open.");
+    };
+    match op {
+        CookieOp::Read => rt.data.cookies(move |jar| drop(sender.unbounded_send(Msg::CookiesRead { profile, request, jar }))),
+        CookieOp::Write(cookie) => rt.data.set_cookie(&cookie, move |ok| {
+            let result = if ok { Ok(()) } else { Err("cookies.set: the cookie could not be stored.".to_owned()) };
+            drop(sender.unbounded_send(Msg::CookieWritten { profile, request, result }));
+        }),
+        CookieOp::Delete(cookie) => {
+            rt.data.delete_cookie(&cookie, move || drop(sender.unbounded_send(Msg::CookieWritten { profile, request, result: Ok(()) })))
+        }
+    }
+    Vec::new()
 }
 
 /// Runs `f` in the window that holds the persistent tab `tab`'s live view, else in the first one
@@ -611,6 +962,22 @@ fn in_tab_window(cx: &mut App, tab: u64, f: impl FnOnce(&mut Browser, TabKey, &m
                 f(b, key, window, cx);
             }
         });
+    }
+}
+
+/// Runs an install's script in the live view of the persistent tab `tab`; without one the call ends at once.
+fn run_script(core: &Rc<AppCore>, profile: Id, install: &str, tab: u64, script: &ScriptRun, request: u64, cx: &mut App) {
+    let Some(world) = World::for_install(install) else { return };
+    let mut sent = false;
+    crate::shared::each(cx, |b, _, _| {
+        if let Some((_, view)) = b.profile_views_keyed(profile).into_iter().find(|(key, _)| !sent && key.id as u64 == tab) {
+            view.run_extension_script(&world, script, request);
+            sent = true;
+        }
+    });
+    if !sent {
+        let effects = core.tarn.borrow_mut().rt.script_done(profile, &world, request, None, Instant::now());
+        run(core, effects, cx);
     }
 }
 
@@ -709,6 +1076,24 @@ impl Browser {
         }
     }
 
+    /// An install's command from its shortcut or the command bar: `_execute_action` is a click
+    /// on its toolbar button, any other reaches its background. False where the space shown does
+    /// not run the install, so the key goes on to the page.
+    pub(crate) fn extension_command(&mut self, install: String, name: String, window: &mut gpui::Window) -> bool {
+        let Some(profile) = self.model.current_space().filter(|s| !s.private).map(|s| s.space.profile_id) else { return false };
+        if self.core.tarn.borrow().loaded(profile, &install).is_none() {
+            return false;
+        }
+        if name == "_execute_action" {
+            let size = window.viewport_size();
+            self.tarn_clicked(install, f64::from(size.width) - 48., 44.);
+            return true;
+        }
+        let tab = self.model.active.filter(|k| !k.private).map(|k| k.id as u64);
+        self.core.tarn.borrow().send(Msg::Command { profile, install, name, tab });
+        true
+    }
+
     pub(crate) fn tarn_clicked(&mut self, install: String, x: f64, y: f64) {
         let (Some(host), Some(profile)) = (self.host.clone(), self.model.current_space().filter(|s| !s.private).map(|s| s.space.profile_id)) else { return };
         let tab = self.model.active.filter(|k| !k.private).map(|k| k.id as u64);
@@ -717,6 +1102,22 @@ impl Browser {
 }
 
 impl Browser {
+    /// Closes this window's side panel; the extension hears it closed.
+    pub(crate) fn close_side_panel(&mut self) {
+        let Some((profile, install)) = self.side_panel.take() else { return };
+        let page = self.core.tarn.borrow_mut().rt.take_page(profile, &install, PageKind::SidePanel);
+        if page.is_some() {
+            drop(page);
+            self.core.tarn.borrow().send(Msg::PageClosed { profile, install, kind: PageKind::SidePanel });
+        }
+    }
+
+    pub(crate) fn dock_side_panel(&self, frame: Option<(f64, f64, f64, f64)>) {
+        if let (Some((profile, install)), Some(host)) = (&self.side_panel, &self.host) {
+            dock(&self.core, *profile, install, host, frame);
+        }
+    }
+
     /// This window's live views of the profile's persistent tabs.
     pub(crate) fn profile_views(&self, profile: Id) -> Vec<Rc<engine::WebView>> {
         self.profile_views_keyed(profile).into_iter().map(|(_, v)| v).collect()

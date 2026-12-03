@@ -21,6 +21,7 @@ mod profiles;
 mod settings;
 mod split;
 mod switcher;
+mod sync;
 mod tools;
 
 use std::cell::{Cell, RefCell};
@@ -213,6 +214,8 @@ pub struct Ui {
     reloaded: Signal<u64>,
     settings_pane: Signal<tarn_nsh_shared::panes::Pane>,
     ext_popup: Signal<Option<(store::Id, String, u64, engine::tarn_ext::PageKind)>>,
+    /// The extension side panel docked beside the sidebar: profile, install and page.
+    ext_side: Signal<Option<(store::Id, String, u64)>>,
     ext_pane: Signal<bool>,
     remember: Signal<bool>,
     /// The suggestion row the arrow keys chose; 0 is what was typed.
@@ -232,6 +235,8 @@ pub struct Ui {
     /// The emoji field of the folder panel and the folder it belongs to.
     emoji: Signal<String>,
     emoji_for: Signal<String>,
+    /// The address field of the folder panel's Make Live Folder.
+    live_source: Signal<String>,
     space_draft: Signal<Option<browser_core::space_card::SpaceDraft>>,
     open: Signal<bool>,
     /// The page area's size, which places the panes of a split.
@@ -277,6 +282,7 @@ fn act_dyn(ui: Ui, f: &mut dyn FnMut(&mut Browser), rebuild: bool) {
         let elsewhere = live_elsewhere(windows, ui.window);
         let b = windows.get_mut(&ui.window)?;
         b.elsewhere = elsewhere;
+        let backing = b.themes.window;
         let (before, on_screen) = (b.model.active, browser_core::split::on_screen(b.shown_split(), b.model.active));
         let tabs = |b: &Browser| (b.model.current_space().map(|s| (s.private, s.space.id)), b.model.tabs.iter().map(|t| t.id).collect::<Vec<_>>());
         let known = tabs(b);
@@ -321,14 +327,18 @@ fn act_dyn(ui: Ui, f: &mut dyn FnMut(&mut Browser), rebuild: bool) {
             b.window_request.take(),
         );
         let pages = std::mem::take(&mut b.assistant_pages);
+        let rebacked = b.themes.window != backing;
         for (_, other) in windows.iter_mut().filter(|(w, _)| **w != ui.window) {
             groups.iter().for_each(|(private, id)| other.model.closed_tabs.forget_group(*private, *id));
         }
-        Some((done, regrouped, pages, panes_move, gone))
+        Some((done, regrouped, pages, panes_move, gone, rebacked))
     });
-    let Some(((icons, commands, released, retired, cancelled, kept, snap, moved, forgotten, mode), regrouped, pages, panes_move, gone)) = done else {
+    let Some(((icons, commands, released, retired, cancelled, kept, snap, moved, forgotten, mode), regrouped, pages, panes_move, gone, rebacked)) = done else {
         return;
     };
+    if rebacked {
+        match_backing(ui);
+    }
     if let Some(mode) = mode
         && let Some(here) = WINDOW_REFS.with_borrow(|refs| refs.get(&ui.window).cloned())
     {
@@ -463,6 +473,7 @@ pub fn show(ui: Ui, panel: Panel) {
     ui.mark_edit.set(None);
     ui.library_query.set(String::new());
     ui.emoji_for.set(String::new());
+    ui.live_source.set(String::new());
     ui.space_draft.set(None);
     ui.panel.set(next);
     act(ui, move |b| {
@@ -634,6 +645,7 @@ fn web_views(ui: Ui) -> View {
                     .prop("sortDownloads", move || JsonValue::from(item.with(|v| v.sort_downloads)))
                     .prop("muted", move || JsonValue::from(item.with(|v| v.muted)))
                     .prop("assistantMenu", move || item.with(|v| v.assistant.clone()))
+                    .prop("extensionMenu", move || item.with(|v| v.extension_menu.clone()))
                     .prop("agentSites", move || item.with(|v| v.agent_sites.clone()))
                     .prop("inspectable", move || JsonValue::from(item.with(|v| v.inspectable)))
                     .prop("load", move || {
@@ -683,6 +695,7 @@ fn web_views(ui: Ui) -> View {
         ))
         .child(link_bubble(ui))
         .child(link_peek::layer(ui))
+        .child(link_peek::mini_window(ui))
         .child(capture::layer(ui))
 }
 
@@ -1971,8 +1984,8 @@ fn input_row(ui: Ui, query: Signal<String>, opening: motion::Opening) -> AnyElem
         if tools::listing(&text) {
             return None;
         }
-        let (engine, shortcuts) = read(ui, |b| (b.search_engine(), b.search_shortcuts())).unwrap_or_default();
-        let (name, note, glyph, rejected) = match classify_input(&text, &ENGINES[engine], shortcuts) {
+        let (engine, shortcuts, private) = read(ui, |b| (b.search_engine(), b.search_shortcuts(), b.model.private())).unwrap_or_default();
+        let (name, note, glyph, rejected) = match classify_input(&text, &ENGINES[engine], shortcuts, private) {
             Some(Input::Navigate(u)) => (u.to_string(), "Open".to_owned(), icons::GLOBE, false),
             Some(Input::External(u)) => (u.to_string(), format!("Open in another app ({})", u.scheme()), icons::EXTERNAL_LINK, false),
             Some(Input::Rejected) => (text.clone(), "This kind of address cannot be opened".to_owned(), icons::TRIANGLE_ALERT, true),
@@ -2849,6 +2862,21 @@ fn bound_keys(ui: Ui) -> AnyElement {
     })
 }
 
+/// The suggested keys of the extensions of the window's profile, bound after Tarn's own.
+fn extension_keys(ui: Ui) -> AnyElement {
+    let bound = computed(move || {
+        ui.rev.get();
+        ui.keys_rev.get();
+        untracked(|| read(ui, Browser::extension_keys)).unwrap_or_default()
+    });
+    dynamic(move || {
+        for (keys, row) in bound.get() {
+            on_key(&keys, move |_| extensions::run_row(ui, row.clone()));
+        }
+        Some(view())
+    })
+}
+
 fn escape(ui: Ui) {
     if capture::cancel(ui) || actions::close(ui) {
         return;
@@ -2972,8 +3000,15 @@ pub fn refresh_panels() {
 }
 
 pub fn themes_changed() {
-    for ui in WINDOWS.with_borrow(Vec::clone) {
-        act(ui, Browser::apply_theme);
+    let mut windows = WINDOWS.with_borrow(Vec::clone);
+    // The window in front applies its space's theme last, so its tokens are the ones shown.
+    windows.sort_by_key(|ui| FOCUSED.with(Cell::get) == ui.window);
+    for ui in windows {
+        act(ui, |b| {
+            // A removed theme's spaces are back on Default, and a later theme may take its id.
+            b.model.reload_spaces(&b.core);
+            b.apply_theme();
+        });
         match_backing(ui);
     }
     if let Some(ui) = WINDOWS.with_borrow(|w| w.first().copied()) {
@@ -3085,6 +3120,7 @@ fn close_agent_window(ui: Ui, here: &WindowRef) {
 
 fn retire_window(ui: Ui, here: &WindowRef) {
     extensions::show_popup(ui, None);
+    extensions::close_side(ui);
     act(ui, Browser::close_window);
     BROWSERS.with_borrow_mut(|windows| windows.remove(&ui.window));
     WINDOWS.with_borrow_mut(|windows| windows.retain(|w| w.window != ui.window));
@@ -3112,10 +3148,16 @@ fn route_downloads() {
     let mut downloads = webview::session::route();
     drop(spawn(async move {
         while let Some((tab, data)) = downloads.next().await {
-            let Some(key) = snapshot::tab_key(&tab) else { continue };
+            crate::extensions::download_event(&data);
+            let (key, mini) = (snapshot::tab_key(&tab), snapshot::mini_owner(&tab));
+            let Some(private) = key.map(|k| k.private).or(mini.map(|(private, _)| private)) else { continue };
+            let owner = move |b: &Browser| match key {
+                Some(key) => b.model.profile_of(&b.core, key),
+                None => mini.filter(|m| b.model.spaces.iter().any(|s| (s.private, s.space.profile_id) == *m)).map(|(_, profile)| profile),
+            };
             let mut recorded = false;
             for ui in WINDOWS.with_borrow(Vec::clone) {
-                act(ui, |b| recorded |= b.on_download(key, &data, !recorded));
+                act(ui, |b| recorded |= b.on_download_of(private, owner, &data, !recorded));
             }
         }
     }));
@@ -3226,6 +3268,7 @@ fn ui_for(window: u64, mut browser: Browser) -> Ui {
         reloaded: signal(0),
         settings_pane: signal(tarn_nsh_shared::panes::Pane::Profile),
         ext_popup: signal(None),
+        ext_side: signal(None),
         ext_pane: signal(false),
         remember: signal(false),
         picked: signal(0),
@@ -3239,6 +3282,7 @@ fn ui_for(window: u64, mut browser: Browser) -> Ui {
         library_query: signal(String::new()),
         emoji: signal(String::new()),
         emoji_for: signal(String::new()),
+        live_source: signal(String::new()),
         space_draft: signal(None),
         area: signal((0., 0.)),
         dragging: signal(None),
@@ -3330,6 +3374,7 @@ fn browser_window(ui: Ui) -> AnyElement {
             act(ui, |b| {
                 b.sync_shared();
                 b.settle_downloads();
+                b.follow_space_theme();
             });
         }
     });
@@ -3340,6 +3385,7 @@ fn browser_window(ui: Ui) -> AnyElement {
         devtools::refresh_servers(ui);
     }
     let live_before = Cell::new(0);
+    sync::start(ui);
     drop(set_interval(SCHEDULE_TICK, move || {
         let windows = WINDOWS.with_borrow(|windows| windows.len());
         let active = untracked(lifecycle) == nsh_core::platform::Lifecycle::Active;
@@ -3389,8 +3435,17 @@ fn browser_window(ui: Ui) -> AnyElement {
     effect(move || {
         let light = !dark();
         untracked(|| {
+            let changed = read(ui, |b| b.themes.light != light) == Some(true);
             act(ui, |b| b.follow_appearance(light));
             match_backing(ui);
+            // Each window follows the change; the one in front applies its space's theme last.
+            let front = FOCUSED.with(Cell::get);
+            if changed
+                && front != ui.window
+                && let Some(front) = WINDOWS.with_borrow(|w| w.iter().find(|o| o.window == front).copied())
+            {
+                act(front, Browser::apply_theme);
+            }
         });
     });
     effect(move || {
@@ -3421,6 +3476,7 @@ fn browser_window(ui: Ui) -> AnyElement {
             peek::window_height(ui, b.size.height.0);
         })
         .child(when(move || sidebar_out.get() && !full.get(), move || sliding_sidebar(ui)))
+        .child(when(move || !full.get(), move || themed(move || extensions::side_pane(ui))))
         .child(
             view()
                 .flex_col()
@@ -3443,6 +3499,7 @@ fn browser_window(ui: Ui) -> AnyElement {
         .child(peek::floating(ui))
         .child(peek::card(ui))
         .child(bound_keys(ui))
+        .child(extension_keys(ui))
         .child(split::edge_layer(ui))
         .on_mouse_up(move |_: &MouseEvent| split::release(ui))
         .on_mouse_leave(move |e: &MouseEvent| {
@@ -3523,18 +3580,19 @@ fn link_window(usable: &[u64], focused: u64) -> Option<u64> {
 }
 
 fn deliver_links(ui: Ui, urls: &[String], dropped: usize) {
+    let (spaces, urls) = browser_core::space_share::split_opened(urls.to_vec());
+    profiles::open_space_files(ui, &spaces);
+    let mut mini = false;
     if !urls.is_empty() {
         if ui.editing.get_untracked() {
             close_palette(ui);
         }
-        act(ui, |b| {
-            b.open_app_links(urls);
-            if dropped > 0 {
-                b.show_toast(browser_core::incoming::dropped_notice(dropped), None);
-            }
-        });
+        act(ui, |b| mini = b.open_app_links(&urls));
     }
-    if let Some(here) = WINDOW_REFS.with_borrow(|refs| refs.get(&ui.window).cloned()) {
+    if dropped > 0 {
+        act(ui, |b| b.show_toast(browser_core::incoming::dropped_notice(dropped), None));
+    }
+    if let Some(here) = WINDOW_REFS.with_borrow(|refs| refs.get(&ui.window).cloned()).filter(|_| !mini) {
         here.show();
         here.focus();
     }

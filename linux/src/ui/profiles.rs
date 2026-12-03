@@ -4,6 +4,8 @@
 use browser_core::command::ENGINES;
 use browser_core::profiles::NewProfile;
 use browser_core::space_card::name_too_long;
+use browser_core::space_share;
+use nsh_core::file_dialog::{FileFilter, SaveDialog};
 use nsh_core::prelude::*;
 use shield::ShieldLevel;
 use store::Id;
@@ -234,8 +236,70 @@ fn space_actions_with(ui: Ui, key: SpaceKey, deletable: bool) -> View {
     let rows = group()
         .child(menu_row("Edit Space…", None, move || edit_space(ui, key)))
         .child(menu_row("New Space…", super::shortcut_of(ui, crate::shortcuts::Action::NewSpace), move || show(ui, Panel::NewSpace)))
+        .children((!key.0).then(|| menu_row("Share Space…", None, move || share_space(ui, key))))
+        .child(menu_row("Import Space…", None, move || import_space(ui)))
         .children(hide);
     view().flex_col().gap_2().child(rows).children(deletable.then(|| delete_row(ui, key)))
+}
+
+#[derive(Clone, Copy)]
+struct SharedSpaces(Ui);
+
+impl tarn_nsh_shared::space_share::Host for SharedSpaces {
+    fn target(self) -> Option<(Id, String)> {
+        read(self.0, |b| space_share::target(&b.model, &b.core.disk)).flatten()
+    }
+    fn with_store<R>(self, f: impl FnOnce(&store::Store) -> R) -> R {
+        f(&super::core().disk)
+    }
+    fn import(self, profile: Id, shared: space_share::Shared, update: Option<Id>) {
+        act(self.0, |b| b.import_space(profile, &shared, update));
+        super::sync_others(self.0);
+    }
+    fn say(self, text: &str) {
+        act(self.0, |b| b.show_toast(text, None));
+    }
+}
+
+pub fn open_space_files(ui: Ui, paths: &[std::path::PathBuf]) {
+    match space_share::single(paths) {
+        Ok(Some(path)) => tarn_nsh_shared::space_share::open(SharedSpaces(ui), path),
+        Ok(None) => {}
+        Err(notice) => act(ui, |b| b.show_toast(notice, None)),
+    }
+}
+
+pub fn import_space(ui: Ui) {
+    ui.panel.set(Panel::None);
+    tarn_nsh_shared::space_share::pick(SharedSpaces(ui));
+}
+
+/// Saves the space as a `.tarnspace` file where the person picks; private spaces are refused.
+pub fn share_space(ui: Ui, key: SpaceKey) {
+    ui.panel.set(Panel::None);
+    let Some((json, name)) = read(ui, |b| {
+        let space = b.model.spaces.iter().find(|s| (s.private, s.space.id) == key)?;
+        Some((space_share::export(b.core.store(space.private), space), space_share::file_name(&space.space.name)))
+    })
+    .flatten() else {
+        return;
+    };
+    let json = match json {
+        Ok(json) => json,
+        Err(e) => return act(ui, |b| b.show_toast(e, None)),
+    };
+    let dialog =
+        SaveDialog::new().file_name(name).filter(FileFilter::new("Tarn Space", [space_share::EXTENSION])).directory(crate::webview::session::downloads_dir());
+    ui.root.run(|| {
+        drop(spawn(async move {
+            let said = match pick_save_path(dialog).await {
+                Ok(None) => return,
+                Ok(Some(path)) if std::fs::write(&path, json).is_ok() => "Space saved. Whoever opens the file in Tarn can add it, and a newer file updates it.",
+                _ => "The space could not be saved.",
+            };
+            act(ui, |b| b.show_toast(said, None));
+        }))
+    });
 }
 
 fn edit_space(ui: Ui, key: SpaceKey) {
@@ -324,8 +388,10 @@ pub fn profiles_pane(ui: Ui) -> View {
             if !p.is_private && deletable {
                 row = row.child(confirmed(ui, format!("profile {id}"), "Delete", move || {
                     let mut deleted = false;
+                    super::in_other_windows(ui, move |b| b.close_auth_of(id));
                     act(ui, |b| deleted = b.delete_profile(id));
                     if deleted {
+                        super::sync::forget_stale_key(ui);
                         super::forget_chats();
                         browser_core::ext_package::remove_tree(&crate::data::root().join("extensions").join(id.to_string())).ok();
                         super::sync_others(ui);

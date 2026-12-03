@@ -6,7 +6,7 @@
 //! them itself. One from a host on the malware list gets no path until the user keeps it.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{BuildHasher, RandomState};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -16,7 +16,7 @@ use std::time::{Duration, Instant, SystemTime};
 use cef::*;
 use url::Url;
 
-use crate::downloads::{flagged_source, folder_for, malware_warning, release, reserve, sanitize_filename, sorted_dir};
+use crate::downloads::{Requested, flagged_source, folder_for, malware_warning, release, reserve, sanitize_filename, sorted_dir};
 use crate::page::serialized_origin;
 use crate::prompts::Answer;
 use crate::{Event, Prompt, PromptKind};
@@ -50,6 +50,7 @@ struct Held {
     name: String,
     callback: BeforeDownloadCallback,
     control: Option<DownloadItemCallback>,
+    requested: Option<Requested>,
 }
 
 /// The tab a download starts in, which asks about one from a host on the malware list.
@@ -75,7 +76,7 @@ struct FrameLoads {
     keys: RandomState,
 }
 
-fn without_fragment(url: &str) -> &str {
+pub(crate) fn without_fragment(url: &str) -> &str {
     url.split_once('#').map_or(url, |(u, _)| u)
 }
 
@@ -99,6 +100,162 @@ pub(crate) fn forget_frames(tab: u64) {
     if let Some(all) = FRAME_LOADS.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
         all.remove(&tab);
     }
+    let running = SHELL_RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
+    if running.iter().any(|(t, _)| *t == tab) {
+        SHELL_CLOSED.lock().unwrap_or_else(PoisonError::into_inner).get_or_insert_with(HashSet::new).insert(tab);
+    } else {
+        SHELL_STARTED.lock().unwrap_or_else(PoisonError::into_inner).retain(|s| s.tab != tab);
+    }
+}
+
+/// A download the shell started (`WebView::download`): its tab, its URL as Chromium spells it
+/// without a fragment, whether its profile asks for https there, whether the request filter saw
+/// its request and whether Chromium began it. That request and each of its redirects must pass
+/// `tarn_ext::download_hop_allowed` (S10, S18). It is kept, with a begun record for every
+/// redirect it was let through, until its tab closes and none of the tab's shell downloads runs,
+/// so a page download of the same URL that began in its place, or a request Chromium makes again
+/// from a later URL of the chain, cannot go unchecked.
+struct ShellStarted {
+    tab: u64,
+    url: String,
+    https_only: bool,
+    seen: bool,
+    begun: bool,
+}
+
+static SHELL_STARTED: Mutex<Vec<ShellStarted>> = Mutex::new(Vec::new());
+
+/// The shell downloads Chromium is running, by tab and item id.
+static SHELL_RUNNING: Mutex<Vec<(u64, u32)>> = Mutex::new(Vec::new());
+
+/// Closed tabs whose records stay until their last shell download ends.
+static SHELL_CLOSED: Mutex<Option<HashSet<u64>>> = Mutex::new(None);
+
+/// Records a tab keeps; past it, its shell downloads follow no redirect to a new URL until it
+/// closes, as no record may be evicted.
+const SHELL_KEPT: usize = 1024;
+
+/// Keeps `url` of `tab` as begun, in the one begun record of that URL, with the stricter https rule.
+fn keep_begun(all: &mut Vec<ShellStarted>, tab: u64, url: &str, https_only: bool) {
+    match all.iter_mut().find(|s| s.tab == tab && s.url == url && s.begun) {
+        Some(kept) => kept.https_only |= https_only,
+        None => all.push(ShellStarted { tab, url: url.to_owned(), https_only, seen: true, begun: true }),
+    }
+}
+
+pub(crate) fn shell_started(tab: u64, url: &str, https_only: bool) {
+    SHELL_STARTED.lock().unwrap_or_else(PoisonError::into_inner).push(ShellStarted {
+        tab,
+        url: without_fragment(url).to_owned(),
+        https_only,
+        seen: false,
+        begun: false,
+    });
+}
+
+/// From any thread, for the request filter of a download request of tab `tab`, or of any tab for
+/// one without a browser: the tab and https rule of the shell download whose request or redirect
+/// is `url`, which the filter checks from then on, and whether this is the first request of a
+/// download that has yet to begin.
+pub(crate) fn shell_request(tab: Option<u64>, url: &str) -> Option<(u64, bool, bool)> {
+    let url = without_fragment(url);
+    let mut all = SHELL_STARTED.lock().unwrap_or_else(PoisonError::into_inner);
+    let started = all.iter_mut().filter(|s| tab.is_none_or(|t| s.tab == t) && s.url == url).min_by_key(|s| (s.begun, s.seen))?;
+    let first = !started.begun && !started.seen;
+    started.seen = true;
+    Some((started.tab, started.https_only, first))
+}
+
+/// From any thread, for the request filter: whether a shell download of `tab` may follow a
+/// redirect to `url`, spelled `spelled` by Chromium, whose site the shell judged `site`; one it
+/// may follow is kept, so a request Chromium makes again from there is checked as well.
+pub(crate) fn shell_redirect(tab: u64, https_only: bool, spelled: &str, url: &Url, site: Option<crate::nav_policy::Site>) -> bool {
+    if !site.is_some_and(|site| crate::tarn_ext::download_hop_allowed(url, https_only, site)) {
+        return false;
+    }
+    let spelled = without_fragment(spelled);
+    let mut all = SHELL_STARTED.lock().unwrap_or_else(PoisonError::into_inner);
+    let kept = all.iter().any(|s| s.tab == tab && s.url == spelled && s.begun);
+    if !kept && all.iter().filter(|s| s.tab == tab).count() >= SHELL_KEPT {
+        return false;
+    }
+    keep_begun(&mut all, tab, spelled, https_only);
+    true
+}
+
+/// Where a shell download's refused redirect is sent: not http or https, so no hop allows it.
+pub(crate) const REFUSED_HOP: &str = "tarn-refused:redirect";
+
+/// From any thread, for the request filter: whether the shell download of `tab` that started at
+/// `first` may load `spelled`, its request or a redirect, whose site the shell judged `site`.
+pub(crate) fn shell_hop_allowed(tab: u64, https_only: bool, first: &str, spelled: &str, url: &Url, site: Option<crate::nav_policy::Site>) -> bool {
+    without_fragment(spelled) == first || shell_redirect(tab, https_only, spelled, url, site)
+}
+
+/// From any thread: whether a shell download of tab `tab`, or of any tab, is running.
+pub(crate) fn shell_running(tab: Option<u64>) -> bool {
+    SHELL_RUNNING.lock().unwrap_or_else(PoisonError::into_inner).iter().any(|(t, _)| tab.is_none_or(|tab| *t == tab))
+}
+
+/// Chromium began item `item` of tab `tab` as a shell download.
+pub(crate) fn shell_item_began(tab: u64, item: u32) {
+    SHELL_RUNNING.lock().unwrap_or_else(PoisonError::into_inner).push((tab, item));
+}
+
+/// Item `item` of tab `tab` ended; whether it was a shell download. The last one of a closed tab
+/// takes the tab's records with it.
+pub(crate) fn shell_item_ended(tab: u64, item: u32) -> bool {
+    let mut running = SHELL_RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some(at) = running.iter().position(|r| *r == (tab, item)) else { return false };
+    running.remove(at);
+    if !running.iter().any(|(t, _)| *t == tab) && SHELL_CLOSED.lock().unwrap_or_else(PoisonError::into_inner).as_mut().is_some_and(|c| c.remove(&tab)) {
+        SHELL_STARTED.lock().unwrap_or_else(PoisonError::into_inner).retain(|s| s.tab != tab);
+    }
+    true
+}
+
+/// The items of one tab that reached `on_before_download`, until Chromium reports them final.
+/// The last few final ones stay known, so a repeated final report is not taken for an item that
+/// never got there.
+#[derive(Default)]
+pub(crate) struct Asked {
+    live: HashSet<u32>,
+    ended: VecDeque<u32>,
+}
+
+const ENDED_KEPT: usize = 16;
+
+impl Asked {
+    pub(crate) fn insert(&mut self, item: u32) {
+        self.live.insert(item);
+    }
+
+    pub(crate) fn contains(&self, item: u32) -> bool {
+        self.live.contains(&item) || self.ended.contains(&item)
+    }
+
+    /// Item `item` is final: complete, cancelled or interrupted, which Tarn cancels.
+    pub(crate) fn end(&mut self, item: u32) {
+        self.live.remove(&item);
+        if !self.ended.contains(&item) {
+            if self.ended.len() == ENDED_KEPT {
+                self.ended.pop_front();
+            }
+            self.ended.push_back(item);
+        }
+    }
+}
+
+/// Marks begun the shell download of `tab` whose first URL is `url`; whether the request filter
+/// checked its request and redirects.
+pub(crate) fn shell_begun(tab: u64, url: &str) -> bool {
+    let url = without_fragment(url);
+    let mut all = SHELL_STARTED.lock().unwrap_or_else(PoisonError::into_inner);
+    let mine = |s: &ShellStarted| s.tab == tab && s.url == url;
+    let Some(at) = all.iter().position(|s| mine(s) && !s.begun && s.seen).or_else(|| all.iter().position(|s| mine(s) && !s.begun)) else { return false };
+    let ShellStarted { https_only, seen, .. } = all.remove(at);
+    keep_begun(&mut all, tab, url, https_only);
+    seen
 }
 
 /// Whether a download of tab `tab` whose first URL is `url` may have come from a frame inside
@@ -141,9 +298,18 @@ pub(crate) fn set_sort(store: &str, on: bool) {
 
 /// Chooses where a new download goes and starts it there without a dialog, sorted by type when the
 /// store asks for it. One whose URL, first URL or page is on the malware list first waits for the
-/// user to keep it. Returning without continuing `callback` cancels it.
-pub(crate) fn begin(sink: Rc<dyn Fn(Event)>, store: &str, item: &DownloadItem, suggested: &str, callback: &BeforeDownloadCallback, tab: Asker) {
-    let name = sanitize_filename(suggested);
+/// user to keep it. Returning without continuing `callback` cancels it. One the shell started
+/// takes the name it asked for, and learns its id once it saves.
+pub(crate) fn begin(
+    sink: Rc<dyn Fn(Event)>,
+    store: &str,
+    item: &DownloadItem,
+    suggested: &str,
+    callback: &BeforeDownloadCallback,
+    tab: Asker,
+    requested: Option<Requested>,
+) {
+    let name = sanitize_filename(requested.as_ref().and_then(Requested::name).unwrap_or(suggested));
     let parse = |s: CefStringUserfree| Url::parse(&CefString::from(&s).to_string()).ok();
     let url = parse(item.url());
     let Some(shield) = super::filter::shield_for(&tab.profile) else { return };
@@ -154,9 +320,9 @@ pub(crate) fn begin(sink: Rc<dyn Fn(Event)>, store: &str, item: &DownloadItem, s
         u
     });
     let key = (store.to_owned(), item.id());
-    let Some(from) = flagged else { return start(sink, key, url, &name, callback, None) };
+    let Some(from) = flagged else { return start(sink, key, url, &name, callback, None, requested) };
     let Some(origin) = serialized_origin(&from).filter(|_| !tab.silenced.get()) else { return };
-    HELD.with_borrow_mut(|h| h.insert(key.clone(), Held { sink, url, name: name.clone(), callback: callback.clone(), control: None }));
+    HELD.with_borrow_mut(|h| h.insert(key.clone(), Held { sink, url, name: name.clone(), callback: callback.clone(), control: None, requested }));
     let reply: Answer = Box::new(move |answer: Option<_>| decide(key, answer.is_some()));
     let kind = PromptKind::MaliciousDownload { file: name };
     (tab.sink)(Event::Prompt(Prompt::answered(origin, None, false, malware_warning(&from), kind, reply, tab.silenced)));
@@ -167,7 +333,7 @@ fn decide(key: Key, keep: bool) {
     let Some(held) = HELD.with_borrow_mut(|h| h.remove(&key)) else { return };
     if keep {
         let control = held.control.clone();
-        start(held.sink, key, held.url, &held.name, &held.callback, held.control);
+        start(held.sink, key, held.url, &held.name, &held.callback, held.control, held.requested);
         if let Some(control) = control {
             control.resume();
         }
@@ -176,7 +342,15 @@ fn decide(key: Key, keep: bool) {
     }
 }
 
-fn start(sink: Rc<dyn Fn(Event)>, key: Key, url: Option<Url>, name: &str, callback: &BeforeDownloadCallback, control: Option<DownloadItemCallback>) {
+fn start(
+    sink: Rc<dyn Fn(Event)>,
+    key: Key,
+    url: Option<Url>,
+    name: &str,
+    callback: &BeforeDownloadCallback,
+    control: Option<DownloadItemCallback>,
+    requested: Option<Requested>,
+) {
     let Some(downloads) = std::env::home_dir().map(|home| home.join("Downloads")) else {
         sink(Event::DownloadFailed { id: None, message: "Tarn could not find the Downloads folder.".into() });
         return;
@@ -203,6 +377,9 @@ fn start(sink: Rc<dyn Fn(Event)>, key: Key, url: Option<Url>, name: &str, callba
     callback.cont(Some(&CefString::from(path.to_string_lossy().as_ref())), 0);
     sink(event);
     report(&sink, &store);
+    if let Some(requested) = requested {
+        requested.saved(id);
+    }
 }
 
 /// Follows a download Tarn started: its progress at most twice a second and whenever it pauses
@@ -342,8 +519,123 @@ fn mark_of_the_web(path: &Path, from: Option<&Url>) -> bool {
 
 #[cfg(test)]
 mod frame_tests {
-    use super::{FRAME_LOADS_KEPT, forget_frames, from_inner_frame, inner_frame_request};
+    use super::{
+        Asked, ENDED_KEPT, FRAME_LOADS_KEPT, REFUSED_HOP, SHELL_KEPT, forget_frames, from_inner_frame, inner_frame_request, shell_begun, shell_hop_allowed,
+        shell_item_began, shell_item_ended, shell_redirect, shell_request, shell_running, shell_started,
+    };
+    use crate::nav_policy::Site;
     use url::Url;
+
+    #[test]
+    fn a_shell_download_begins_only_once_the_filter_checked_it() {
+        let (tab, other) = (u64::MAX - 4, u64::MAX - 5);
+        let (checked, unchecked) = ("https://files.test/checked.zip", "https://files.test/unchecked.zip");
+        shell_started(tab, checked, true);
+        shell_started(tab, unchecked, false);
+        assert_eq!(shell_request(Some(other), checked), None, "another tab's download request");
+        assert_eq!(shell_request(Some(tab), "https://files.test/checked.zip#part"), Some((tab, true, true)), "without its fragment");
+        assert_eq!(shell_request(Some(tab), "https://files.test/page.zip"), None, "a page's own download");
+        assert!(!shell_begun(other, checked), "another tab's download");
+        assert!(shell_begun(tab, checked));
+        assert!(!shell_begun(tab, checked), "once");
+        assert_eq!(shell_request(Some(tab), checked), Some((tab, true, false)), "a later request of a URL whose download began is still checked");
+        assert!(!shell_begun(tab, unchecked), "a request the filter never saw does not begin");
+        shell_started(tab, checked, false);
+        forget_frames(tab);
+        assert_eq!(shell_request(Some(tab), checked), None, "a closed tab's downloads are forgotten");
+    }
+
+    #[test]
+    fn a_request_made_again_from_a_redirect_is_checked() {
+        let tab = u64::MAX - 7;
+        let (first, hop) = ("https://files.test/get", "https://cdn.test/file.zip");
+        let public = Some(Site::new(shield::ShieldLevel::Standard));
+        shell_started(tab, first, false);
+        assert_eq!(shell_request(Some(tab), first), Some((tab, false, true)));
+        assert!(shell_redirect(tab, false, hop, &Url::parse(hop).unwrap(), public));
+        assert!(shell_begun(tab, first));
+        shell_item_began(tab, 7);
+        assert!(shell_running(Some(tab)) && shell_running(None));
+        assert_eq!(shell_request(Some(tab), hop), Some((tab, false, false)), "a retry from the redirect is the shell's");
+        assert_eq!(shell_request(None, hop), Some((tab, false, false)), "also without a browser");
+        let local = Url::parse("http://127.0.0.1/file.zip").unwrap();
+        assert!(!shell_redirect(tab, false, local.as_str(), &local, public), "its new redirect into the private network is refused");
+        assert_eq!(shell_request(Some(tab), local.as_str()), None, "and not kept");
+        forget_frames(tab);
+        assert_eq!(shell_request(Some(tab), hop), Some((tab, false, false)), "kept while the download runs after its tab closed");
+        assert!(shell_item_ended(tab, 7) && !shell_item_ended(tab, 7));
+        assert!(!shell_running(Some(tab)));
+        assert_eq!(shell_request(Some(tab), hop), None, "the closed tab's last shell download takes its records");
+    }
+
+    #[test]
+    fn every_hop_of_a_shell_download_is_judged_and_a_refused_one_goes_nowhere() {
+        let tab = u64::MAX - 8;
+        let first = "https://files.test/get";
+        let public = Some(Site::new(shield::ShieldLevel::Standard));
+        let hop = |spelled: &str, level| Url::parse(spelled).is_ok_and(|u| shell_hop_allowed(tab, true, first, spelled, &u, level));
+        shell_started(tab, first, true);
+        assert!(hop("https://files.test/get#part", None), "its first URL, which the shell chose");
+        assert!(hop("https://cdn.test/a.zip", public));
+        assert!(!hop("http://cdn.test/a.zip", public), "plain http where its profile asks for https");
+        assert!(!hop("https://192.168.1.1/a.zip", public), "the private network");
+        assert!(!hop("https://locked.test/a.zip", Some(Site::new(shield::ShieldLevel::Lockdown))));
+        assert!(!hop("https://cdn.test/a.zip", Some(Site { malware: true, ..Site::new(shield::ShieldLevel::Standard) })), "the malware list");
+        assert!(!hop(REFUSED_HOP, public), "where a refused redirect is sent");
+        forget_frames(tab);
+    }
+
+    #[test]
+    fn a_tab_keeps_a_bounded_number_of_hops() {
+        let tab = u64::MAX - 9;
+        let public = Some(Site::new(shield::ShieldLevel::Standard));
+        let mut redirect = |n: usize| {
+            let spelled = format!("https://cdn.test/{n}");
+            shell_redirect(tab, false, &spelled, &Url::parse(&spelled).unwrap(), public)
+        };
+        assert!((0..SHELL_KEPT).all(&mut redirect));
+        assert!(!redirect(SHELL_KEPT), "a new hop past the bound is refused");
+        assert!(redirect(0), "a kept one is still followed");
+        forget_frames(tab);
+        assert!(redirect(SHELL_KEPT), "a closed tab's bound goes with it");
+        forget_frames(tab);
+    }
+
+    #[test]
+    fn a_final_download_leaves_the_asked_items_once_and_its_repeats_stay_known() {
+        let mut asked = Asked::default();
+        asked.insert(1);
+        assert!(asked.contains(1));
+        asked.end(1);
+        asked.end(1);
+        assert!(asked.contains(1) && asked.live.is_empty(), "a repeated cancel is not taken for an item that never got there");
+        assert!(!asked.contains(2));
+        asked.end(2);
+        assert!(asked.contains(2), "nor is a repeat of one that never got there");
+        (3..3 + ENDED_KEPT as u32).for_each(|item| asked.end(item));
+        assert_eq!(asked.ended.len(), ENDED_KEPT);
+        assert!(!asked.contains(1), "only the last few stay");
+    }
+
+    #[test]
+    fn two_shell_downloads_of_one_url_are_each_checked() {
+        let tab = u64::MAX - 6;
+        let url = "https://files.test/twice.zip";
+        shell_started(tab, url, true);
+        shell_started(tab, url, false);
+        assert_eq!(shell_request(Some(tab), url), Some((tab, true, true)));
+        assert_eq!(shell_request(Some(tab), url), Some((tab, false, true)), "the second request takes the download not yet seen");
+        assert_eq!(shell_request(Some(tab), url), Some((tab, true, false)), "a third request of the URL is checked but cannot refuse a waiting download");
+        assert!(shell_begun(tab, url) && shell_begun(tab, url), "both begin");
+        assert_eq!(shell_request(Some(tab), url), Some((tab, true, false)), "begun downloads of one URL are kept once, with the stricter https rule");
+        shell_started(tab, url, false);
+        shell_started(tab, url, false);
+        assert_eq!(shell_request(Some(tab), url), Some((tab, false, true)));
+        assert!(shell_begun(tab, url), "the one the filter saw begins first");
+        assert!(!shell_begun(tab, url), "the other was never requested");
+        assert_eq!(shell_request(Some(tab), url), Some((tab, true, false)));
+        forget_frames(tab);
+    }
 
     #[test]
     fn only_main_frame_downloads_are_let_through() {

@@ -17,7 +17,9 @@ mod panels;
 mod prompt;
 mod share;
 mod sheets;
+mod space_share;
 mod split;
+mod sync;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -133,6 +135,8 @@ pub struct Ui {
     pub opener: Signal<Screen>,
     pub settings_query: Signal<String>,
     pub setup: Signal<Option<onboarding::State>>,
+    /// Moves when sync's state changes: a round ended, or sync was turned on or off.
+    pub synced: Signal<u64>,
     pub root: Owner,
 }
 
@@ -380,7 +384,9 @@ fn open_shell() {
         if s.borrow().is_none() {
             let dir = shell_dir();
             std::fs::create_dir_all(&dir).ok();
-            *s.borrow_mut() = Some(AppShell::open(&dir));
+            let mut shell = AppShell::open(&dir);
+            shell.mini_windows = !Data::private_process() && crate::platform::mini_windows();
+            *s.borrow_mut() = Some(shell);
         }
     });
 }
@@ -428,23 +434,8 @@ fn web_view(ui: Ui, item: ReadSignal<ViewProps>) -> impl IntoElement {
     let key = item.get_untracked().key;
     let handle = element_ref();
     VIEWS.with(|v| v.borrow_mut().insert(key, handle));
-    let page = native("tarn.webview")
+    let page = page_props(native("tarn.webview"), ui, move || item.get())
         .element_ref(&handle)
-        .prop("tab", move || json!(item.get().tab))
-        .prop("profile", move || json!(item.get().profile))
-        .prop("level", move || json!(item.get().level.as_str()))
-        .prop("levels", move || json!(item.get().levels))
-        .prop("lists", move || json!(item.get().lists))
-        .prop("styles", move || json!(item.get().styles))
-        .prop("themeStyles", move || json!(item.get().theme_styles))
-        .prop("zaps", move || json!(item.get().zaps))
-        .prop("sortDownloads", move || json!(item.get().sort_downloads))
-        .prop("safeBrowsing", move || json!(item.get().safe_browsing))
-        .prop("certExceptions", move || engine::cert::Exception::list_to_json(&item.get().cert_exceptions))
-        .prop("dark", move || json!(!Theme::is_light()))
-        .prop("splitLinks", move || json!(ui.wide()))
-        .prop("assistantMenu", move || json!(item.get().assistant))
-        .prop("load", move || item.get().load.map_or(Value::Null, |l| json!({ "url": l.url, "seq": l.seq, "opener": l.opener, "file": l.file })))
         .prop("active", move || {
             let shown = ui.pane(key).is_some();
             json!(ui.read(|s| (shown || s.model.active == Some(key)) && s.active_prompt().is_none() && s.external.is_none()))
@@ -482,6 +473,66 @@ fn web_view(ui: Ui, item: ReadSignal<ViewProps>) -> impl IntoElement {
         )
         .child(dynamic(move || ui.pane(key).is_some().then(|| pane_header(ui, key))))
         .child(page)
+}
+
+fn page_props(page: NativeView, ui: Ui, item: impl Fn() -> ViewProps + Copy + 'static) -> NativeView {
+    page.prop("tab", move || json!(item().tab))
+        .prop("profile", move || json!(item().profile))
+        .prop("level", move || json!(item().level.as_str()))
+        .prop("levels", move || json!(item().levels))
+        .prop("lists", move || json!(item().lists))
+        .prop("styles", move || json!(item().styles))
+        .prop("themeStyles", move || json!(item().theme_styles))
+        .prop("zaps", move || json!(item().zaps))
+        .prop("sortDownloads", move || json!(item().sort_downloads))
+        .prop("safeBrowsing", move || json!(item().safe_browsing))
+        .prop("certExceptions", move || engine::cert::Exception::list_to_json(&item().cert_exceptions))
+        .prop("dark", move || json!(!Theme::is_light()))
+        .prop("splitLinks", move || json!(ui.wide()))
+        .prop("assistantMenu", move || json!(item().assistant))
+        .prop("extensionMenu", move || item().extension_menu)
+        .prop("load", move || item().load.map_or(Value::Null, |l| json!({ "url": l.url, "seq": l.seq, "opener": l.opener, "file": l.file })))
+}
+
+/// The page of a link from another app, which the platform shows in a window of its own with its
+/// title, its site, Open in Tarn and close.
+fn mini_window(ui: Ui) -> impl IntoElement {
+    let props = computed(move || ui.read(|s| s.mini_view()));
+    when(
+        move || props.with(Option::is_some),
+        move || {
+            let handle = element_ref();
+            let page = signal(props.get_untracked().expect("built once the mini window shows"));
+            effect(move || {
+                if let Some(next) = props.get() {
+                    page.set(next);
+                }
+            });
+            let heading = computed(move || ui.read(|s| s.mini_heading()).unwrap_or_default());
+            page_props(native(crate::mini_window::COMPONENT), ui, move || page.get())
+                .element_ref(&handle)
+                .prop("active", || json!(true))
+                .prop("miniTitle", move || json!(heading.get().0))
+                .prop("miniSite", move || json!(heading.get().1))
+                .on_native_event(move |e: &NativeEvent| {
+                    let mut commands = Vec::new();
+                    let moves = matches!(&*e.name, crate::mini_window::EVENT | "blocked");
+                    ui.run(
+                        |s| {
+                            commands = s.mini_event(&e.name, &e.data);
+                            Vec::new()
+                        },
+                        moves,
+                    );
+                    for (name, args) in commands {
+                        handle.command(name, args);
+                    }
+                })
+                .absolute()
+                .w(px(0.))
+                .h(px(0.))
+        },
+    )
 }
 
 fn pane_header(ui: Ui, key: TabKey) -> impl IntoElement {
@@ -544,7 +595,7 @@ fn notice(ui: Ui) -> impl IntoElement {
                     if s.notice.as_ref() == Some(&shown) {
                         s.dismiss_notice();
                     }
-                    Vec::new()
+                    std::mem::take(&mut s.ext.queued)
                 })
             }));
         }
@@ -588,6 +639,10 @@ fn notice(ui: Ui) -> impl IntoElement {
                             )
                         }))
                         .child(dynamic(move || {
+                            ui.read(|s| s.can_open_notification())
+                                .then(|| tarn_nsh_shared::controls::toast_action("Open", move || ui.act(|s| s.open_notification())))
+                        }))
+                        .child(dynamic(move || {
                             ui.read(|s| s.can_undo_sort()).then(|| {
                                 tarn_nsh_shared::controls::toast_action("Undo Sort", move || {
                                     ui.act(|s| {
@@ -620,7 +675,7 @@ fn notice(ui: Ui) -> impl IntoElement {
                         .child(icon_button(icons::CLOSE, "Dismiss", move || {
                             ui.act(|s| {
                                 s.dismiss_notice();
-                                Vec::new()
+                                std::mem::take(&mut s.ext.queued)
                             })
                         }))
                 })
@@ -752,6 +807,7 @@ pub fn App() -> impl IntoElement {
         opener: signal(Screen::Browse),
         settings_query: signal(String::new()),
         setup: signal(None),
+        synced: signal(0),
     };
     let extensions_open = std::cell::Cell::new(false);
     effect(move || {
@@ -845,6 +901,7 @@ pub fn App() -> impl IntoElement {
     };
     follow();
     set_interval(Duration::from_secs(60), follow);
+    sync::start(ui);
     let (live_before, was_active) = (std::cell::Cell::new(0), std::cell::Cell::new(true));
     set_interval(Duration::from_secs(60), move || {
         let (mut slept, mut live) = (false, 0);
@@ -858,6 +915,9 @@ pub fn App() -> impl IntoElement {
         if engine::lifecycle::release_memory(live < live_before.replace(live), was_active.replace(active), active) {
             crate::platform::release_free();
         }
+        if active {
+            sync::run(ui);
+        }
         if slept {
             ui.act_on_screen(|_| Vec::new());
         }
@@ -867,6 +927,15 @@ pub fn App() -> impl IntoElement {
             spawn(async {
                 crate::platform::device_state().await;
             });
+            let links = crate::platform::take_links();
+            if !links.is_empty() {
+                untracked(|| {
+                    ui.act_on_screen(|s| {
+                        s.open_app_links(links, Instant::now());
+                        Vec::new()
+                    })
+                });
+            }
             set_interval(engine::lifecycle::PING_EVERY, move || ui.run_quietly(|s| s.ping_page(Instant::now(), true)));
         } else {
             untracked(|| ui.run_quietly(|s| s.ping_page(Instant::now(), false)));
@@ -892,6 +961,7 @@ pub fn App() -> impl IntoElement {
     media::poll(ui);
     extensions::start(ui);
     filters::start(ui);
+    space_share::opened(ui);
     tarn_nsh_shared::motion::watching(view())
         .flex_1()
         .pt_safe_area()
@@ -947,5 +1017,7 @@ pub fn App() -> impl IntoElement {
             },
         ))
         .child(share::share_sheet(ui))
+        .child(extensions::sign_in(ui))
         .child(extensions::backgrounds(ui))
+        .child(mini_window(ui))
 }
