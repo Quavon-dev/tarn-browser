@@ -21,6 +21,18 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### Liquid Glass start page (2026-12-03)
+
+What it does: with Liquid Glass on, the start page's search card is glass and the logo is drawn as
+light contours on a glass tile (`GLASS_MARK_IMAGE`, the brand mark without its sky).
+Shared API: `browser_core::theme_library::{LIQUID_GLASS, LIQUID_CLEAR}`.
+Reference: `crates/app/src/content.rs` (`start_mark`, `contours`, the start card).
+
+- [x] macOS
+- [ ] iOS — the start card and logo in `mobile/app` through `tarn_nsh_shared::glass`
+- Windows, Linux and Android have no glass material: documented gaps in `docs/windows-plan.md` §8,
+  `docs/nsh-plan.md` and `docs/mobile-plan.md`.
+
 ### Chrome extension APIs no client has yet (2026-12-03)
 
 What it does: extensions that need them install and work: content scripts and `executeScript` in
