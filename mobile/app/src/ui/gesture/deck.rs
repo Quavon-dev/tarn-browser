@@ -3,8 +3,10 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use browser_core::gesture::{self as moves, DECK_GAP, DECK_REACH};
+use browser_core::haptics::Event;
 use browser_core::tabs::TabKey;
 use nsh_core::prelude::*;
+use tarn_nsh_shared::haptics::play;
 use tarn_nsh_shared::motion as m;
 
 use super::super::{Screen, Ui, icons, label};
@@ -107,7 +109,7 @@ fn swipeable(deck: Deck, area: View) -> View {
         };
         let target = if e.cancelled { from } else { moves::settle_on(position, -e.velocity_x / step, deck.len) };
         if target != from {
-            haptic(Haptic::Selection);
+            play(Event::Snap);
         }
         deck.at.set(Some(target));
         if reduced {
@@ -161,7 +163,7 @@ fn card(deck: Deck, ix: usize, key: TabKey) -> View {
                 .on_press({
                     let deck = deck.clone();
                     move || {
-                        haptic(Haptic::Impact(HapticImpact::Medium));
+                        play(Event::TabClosed);
                         close(deck.clone(), ix, key);
                     }
                 })
@@ -183,7 +185,7 @@ fn card(deck: Deck, ix: usize, key: TabKey) -> View {
             move || open(deck.clone(), ix, key, grow)
         })
         .on_long_press(move || {
-            haptic(Haptic::Impact(HapticImpact::Medium));
+            play(Event::LongPress);
             ui.listing.set(true);
         })
         .child(face.shadow(Theme::elevation(10., 28.)));
@@ -288,7 +290,7 @@ fn closable(deck: Deck, ix: usize, key: TabKey, lift: AnimatedValue, card: View)
         if e.cancelled || !moves::closes(e.translation.y.0, e.velocity_y, height) {
             return settle(lift);
         }
-        haptic(Haptic::Impact(HapticImpact::Medium));
+        play(Event::TabClosed);
         let deck = deck.clone();
         if reduced {
             return close(deck, ix, key);

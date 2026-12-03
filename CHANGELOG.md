@@ -15,6 +15,10 @@ All notable changes to Tarn are documented in this file. The format is based on
   back. On macOS and Windows, bookmarking the shown tab briefly turns its star into a check mark, as
   Copy Link in the share menu already did. With Reduce Motion the count and progress jump and the
   check mark simply appears.
+- Haptics on iOS and Android: a tap under the finger for a switch, a closed tab, Reload, a long
+  press, a copied link and an address Tarn does not open, on top of the Gestures layout's own.
+  Settings › Appearance › Motion › Haptics turns them off; they also follow the system's setting.
+  Nothing leaves the device.
 - Setup asks What may Tarn do? after the Shield step, in Quick start too: one page of the switches
   that decide what leaves the device (update checks, filter-list updates, Safe Browsing), what can
   reach in (extensions on every site, localhost links from other apps, passkeys) and what is kept

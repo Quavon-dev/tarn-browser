@@ -383,6 +383,7 @@ fn tab_card(ui: Ui, key: TabKey, title: String, url: String) -> View {
                     })
                 }))
                 .child(icon_button(icons::CLOSE, "Close Tab", move || {
+                    tarn_nsh_shared::haptics::play(browser_core::haptics::Event::TabClosed);
                     ui.act(|s| {
                         s.close_tab(key);
                         Vec::new()
@@ -675,6 +676,7 @@ pub fn share(ui: Ui, url: String) {
     spawn(async move {
         if !crate::platform::share(url.clone()).await {
             set_clipboard(url);
+            tarn_nsh_shared::haptics::play(browser_core::haptics::Event::Copied);
             ui.act(|s| {
                 s.toast_as(browser_core::toast::Tone::Success, "Link copied".into());
                 Vec::new()

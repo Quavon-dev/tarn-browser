@@ -21,6 +21,19 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### Haptics on desktop trackpads (2026-12-03)
+
+What it does: a haptic trackpad answers a toggle, a closed tab, a copy or a rejected address with a
+tap, as iOS and Android do; Settings › Appearance › Haptics switches it off.
+Shared API: `browser_core::haptics` (events and their kind), `browser_core::prefs::HAPTICS`.
+Reference: `nsh-shared/src/haptics.rs`, the `play` call sites in `mobile/app/src/ui`.
+
+- [ ] macOS — `NSHapticFeedbackManager` through `crates/platform`, and the Haptics row in
+  `crates/app/src/settings.rs`
+- [ ] Windows — haptic touchpads through `Windows.Devices.Haptics`, with the same row
+- [x] iOS
+- [x] Android
+
 ### Capture selection fade-in (2026-12-03)
 
 What it does: the selection a user drags out to capture or measure part of a page fades in instead

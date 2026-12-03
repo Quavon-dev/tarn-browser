@@ -3,7 +3,7 @@ use std::time::{Duration, SystemTime};
 
 use browser_core::effects::Effect;
 use browser_core::github::Hop;
-use browser_core::prefs::{self, ACCENTS, COMPACT, FEATURE_HINTS, REDUCE_MOTION, THEME_ACCENT};
+use browser_core::prefs::{self, ACCENTS, COMPACT, FEATURE_HINTS, HAPTICS, REDUCE_MOTION, THEME_ACCENT};
 use browser_core::theme::{self, Backing, Corners, Origin, Scheme, Selection, Source, ThemeRef};
 use browser_core::theme_fetch::{self as fetch, Pending, Release};
 use browser_core::theme_library::{self as library, Card};
@@ -34,6 +34,9 @@ pub trait Host: Copy + 'static {
         false
     }
     fn motion(self) -> bool {
+        false
+    }
+    fn haptics(self) -> bool {
         false
     }
     fn backing(self) -> Backing {
@@ -491,6 +494,21 @@ fn reduce_motion_row<H: Host>(pane: Pane<H>) -> View {
         .child(view().px_3().child(small(format!("{MOTION_NOTE} Always on while {system}."))))
 }
 
+fn haptics_row<H: Host>(pane: Pane<H>) -> View {
+    let host = pane.host;
+    let on = host.with_store(|s| HAPTICS.on(s));
+    let toggle = move || {
+        let ok = host.with_store(|s| HAPTICS.set(s, !on));
+        if ok {
+            crate::haptics::set_on(!on);
+        }
+        pane.quietly(saved(ok));
+    };
+    view().flex_col().pb_2().child(switch_row("Haptics", move || on, toggle)).child(view().px_3().child(small(
+        "A tap under your finger for toggles, closed tabs, copies and addresses Tarn does not open. Also off while the system turns haptics off.",
+    )))
+}
+
 const MOTION_NOTE: &str = "Pop-ups, cards, tabs and the sidebar appear without animation, and the search bar effect holds still.";
 
 fn effect_row<H: Host>(pane: Pane<H>) -> View {
@@ -694,6 +712,7 @@ fn body<H: Host>(pane: Pane<H>) -> View {
         ))));
     }
     let motion = if host.motion() { group().child(reduce_motion_row(pane)) } else { group() };
+    let motion = if host.haptics() { motion.child(haptics_row(pane)) } else { motion };
     page = page.child(view().pt_4().pb_2().child(caps_label("Motion"))).child(motion.child(effect_row(pane)));
     if let Some(density) = density {
         page =

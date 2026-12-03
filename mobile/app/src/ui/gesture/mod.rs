@@ -6,10 +6,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use browser_core::gesture::Stills;
+use browser_core::haptics::Event;
 use browser_core::tabs::TabKey;
 use nsh_base::button;
 use nsh_core::prelude::*;
 use serde_json::{Value, json};
+use tarn_nsh_shared::haptics::play;
 use tarn_nsh_shared::motion as m;
 
 use super::{Screen, Ui, bars, icons};
@@ -31,7 +33,7 @@ pub(super) fn spring() -> Spring {
 }
 
 pub(super) fn light() {
-    haptic(Haptic::Impact(HapticImpact::Light));
+    play(Event::Press);
 }
 
 pub(super) fn page_shown(ui: Ui) -> bool {

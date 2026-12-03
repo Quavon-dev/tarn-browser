@@ -261,6 +261,7 @@ fn switch_with(glyph: Option<&'static str>, name: String, on: impl Fn() -> bool 
         .active(|s| s.bg(Theme::pressed()))
         .on_press(move || {
             crate::motion::animate_next(crate::motion::POP);
+            crate::haptics::play(browser_core::haptics::Event::Toggle);
             toggle();
         })
         .gap(px(10.))

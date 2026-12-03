@@ -84,6 +84,7 @@ fn sheet(ui: Ui) -> impl IntoElement {
     let copy = move || {
         if let Some(url) = link.clone() {
             set_clipboard(url);
+            tarn_nsh_shared::haptics::play(browser_core::haptics::Event::Copied);
             copied.set(true);
             drop(set_timeout(COPIED, move || copied.set(false)));
         }

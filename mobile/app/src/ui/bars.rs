@@ -153,6 +153,7 @@ pub(super) fn private_label(ui: Ui) -> impl IntoElement {
 pub(super) fn reload(ui: Ui) -> impl IntoElement {
     let reloaded = signal(0u64);
     let again = move || {
+        tarn_nsh_shared::haptics::play(browser_core::haptics::Event::Refresh);
         ui.act(|s| s.active_command("reload", Value::Null));
         reloaded.update(|n| *n += 1);
         let serial = reloaded.get_untracked();

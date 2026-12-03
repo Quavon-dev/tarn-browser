@@ -508,7 +508,14 @@ fn with_menu(bar: Bar, target: Target, element: View) -> View {
         .on_mouse_enter(move |_: &MouseEvent| pointer.set(true))
         .on_mouse_leave(move |_: &MouseEvent| pointer.set(false))
         .on_context_menu(move |e: &ContextMenuEvent| open_menu(bar, target, e.position))
-        .on_long_press(move |e: &PressEvent| if pointer.get_untracked() { press(bar, target) } else { open_menu(bar, target, e.position) })
+        .on_long_press(move |e: &PressEvent| {
+            if pointer.get_untracked() {
+                press(bar, target)
+            } else {
+                tarn_nsh_shared::haptics::play(browser_core::haptics::Event::LongPress);
+                open_menu(bar, target, e.position)
+            }
+        })
         .child(menu_anchor(bar, target))
 }
 

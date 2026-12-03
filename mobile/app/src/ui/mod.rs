@@ -281,6 +281,7 @@ impl Ui {
         });
         if let Some(link) = link {
             set_clipboard(link);
+            tarn_nsh_shared::haptics::play(browser_core::haptics::Event::Copied);
         }
     }
 
@@ -289,6 +290,7 @@ impl Ui {
     pub fn rejects(self, text: &str) -> bool {
         let rejected = untracked(|| self.read(|s| s.rejects(text)));
         if rejected {
+            tarn_nsh_shared::haptics::play(browser_core::haptics::Event::Rejected);
             self.rejected.update(|n| *n += 1);
         }
         rejected
@@ -324,6 +326,7 @@ impl Ui {
 
     pub fn copy_answer(self, text: String) {
         set_clipboard(text);
+        tarn_nsh_shared::haptics::play(browser_core::haptics::Event::Copied);
         self.act(|s| {
             s.toast_as(browser_core::toast::Tone::Success, "Copied".into());
             Vec::new()
@@ -509,6 +512,7 @@ fn pane_header(ui: Ui, key: TabKey) -> impl IntoElement {
             })
         }))
         .child(icon_button(icons::CLOSE, "Close Tab", move || {
+            tarn_nsh_shared::haptics::play(browser_core::haptics::Event::TabClosed);
             let mac = ui.mac.get_untracked();
             ui.act(|s| {
                 if mac {
