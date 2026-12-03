@@ -29,7 +29,7 @@ pub(crate) use browser_core::site::{POPUPS, Sets, SiteRules, popup_origin, site_
 #[cfg(target_os = "macos")]
 const OWNER_CHECK_HINT: &str = "Tarn asks for Touch ID or your password next.";
 #[cfg(windows)]
-const OWNER_CHECK_HINT: &str = "Tarn asks for Windows Hello next.";
+const OWNER_CHECK_HINT: &str = "Tarn asks for Windows Hello or your Windows password next.";
 
 /// Rule-list groups: the switch that turns each on, and whether pausing a site turns it off.
 pub const GROUPS: [(&str, Pref, bool); 6] = [
