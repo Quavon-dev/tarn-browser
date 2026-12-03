@@ -263,6 +263,16 @@ All notable changes to Tarn are documented in this file. The format is based on
   fill in the same shape as their glass.
 - On iOS and Android, settings headings line up with what they head and Extensions has a heading
   like the others, and the banners above the page keep their buttons clear of the edge.
+- On iOS and Android, rows that put buttons beside a description (More effects, the official
+  extensions and themes, a package file) no longer squeeze the text into one letter per line, Snippets
+  and Notes show their name once, the Reading List says when it is empty, and a new tab in the tab
+  list shows Tarn's mark instead of an empty square. With large text, the Zoom row, the Share sheet
+  and the Shield card stay readable.
+- On iOS and Android, "Not Secure" has the warning colour in the gesture layout's address bar and its
+  folded handle, and in an extension's sign-in sheet, as in the regular address bar.
+- Setup names the new-tab choices the same way in its preview and summary as where you pick them, and
+  its colour step no longer mentions a sidebar on phones. On iOS and Android, Share and the menu use
+  the same names for Find in Page and Save to Reading List.
 - With tabs on top, a new tab opens at the end of the strip, after the tabs you have, as in other
   browsers, and a strip too full to show every tab scrolls to the tab you switch to. With tabs at
   the side, and on a phone, a new tab still opens at the top of the list.

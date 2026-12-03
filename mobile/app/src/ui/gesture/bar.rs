@@ -181,7 +181,7 @@ fn full(ui: Ui) -> View {
 }
 
 fn handle(ui: Ui) -> View {
-    let host = move || ui.read(|s| browser_core::command::display_host(&s.active_url()));
+    let host = bars::resting(ui);
     let bar = held("Show Toolbar")
         .on_press(move || fold(ui, false))
         .min_h(px(TOUCH_TARGET))
@@ -192,11 +192,12 @@ fn handle(ui: Ui) -> View {
         .border_color(Theme::hairline)
         .bind_motion(&m::fade_in())
         .child(
-            view()
-                .h(px(HANDLE))
-                .items_center()
-                .justify_center()
-                .child(small(host).number_of_lines(1).text_color(Secure::muted).font_family(crate::theme::SYSTEM_FONT)),
+            view().h(px(HANDLE)).items_center().justify_center().child(
+                small(host)
+                    .number_of_lines(1)
+                    .text_color(move || if host().starts_with("Not Secure") { Secure::warning() } else { Secure::muted() })
+                    .font_family(crate::theme::SYSTEM_FONT),
+            ),
         );
     upright(ui, bar, animated_value(0.), true)
 }
@@ -317,7 +318,6 @@ fn inner(name: impl IntoReactive<SharedString>, press: impl Fn() + 'static) -> V
 }
 
 fn page_pill(ui: Ui) -> impl IntoElement {
-    let excepted = super::super::cert::excepted(ui);
     let host = bars::resting(ui);
     let loading = move || ui.read(|s| s.active_page().is_some_and(|p| p.loading));
     let address = held(move || SharedString::from(format!("Address: {}", host())))
@@ -343,7 +343,7 @@ fn page_pill(ui: Ui) -> impl IntoElement {
                     .text_center()
                     .number_of_lines(1)
                     .text_size(px(TEXT_TITLE))
-                    .text_color(move || if excepted() { Secure::warning() } else { Secure::text() })
+                    .text_color(move || if host().starts_with("Not Secure") { Secure::warning() } else { Secure::text() })
                     .opacity(move || if loading() { 0.6_f32 } else { 1. }),
             ),
         );

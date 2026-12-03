@@ -43,7 +43,7 @@ fn round_target(name: &'static str, source: impl Fn() -> &'static str + 'static,
                     dynamic(move || glyph(source.get(), ICON).bind_motion(&tarn_nsh_shared::motion::fade_in()))
                 }),
         )
-        .child(text(name).text_size(px(TEXT_SMALL)).text_color(Theme::muted).number_of_lines(1))
+        .child(text(name).text_size(px(TEXT_SMALL)).text_color(Theme::muted).text_center().number_of_lines(2).max_font_size_multiplier(1.6))
 }
 
 fn action_row(name: &'static str, source: &'static str, press: impl Fn() + 'static) -> impl IntoElement {
@@ -92,7 +92,7 @@ fn sheet(ui: Ui) -> impl IntoElement {
         }
     };
     let actions = view()
-        .child(action_row("Add to Reading List", glyphs::BOOKMARK, move || {
+        .child(action_row("Save to Reading List", glyphs::BOOKMARK, move || {
             ui.act(|s| {
                 s.save_for_later(browser_core::now());
                 Vec::new()
@@ -107,7 +107,7 @@ fn sheet(ui: Ui) -> impl IntoElement {
                 })
             })
         }))
-        .child(action_row("Find on Page", glyphs::SEARCH, move || close(Screen::Find)));
+        .child(action_row("Find in Page", glyphs::SEARCH, move || close(Screen::Find)));
     view()
         .absolute()
         .inset_0()

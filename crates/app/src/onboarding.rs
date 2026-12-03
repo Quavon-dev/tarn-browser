@@ -581,16 +581,7 @@ fn body(b: &Browser, s: &Setup, step: Step, cx: &mut Context<Browser>) -> AnyEle
             |s, v| s.flow.choices.address_in_sidebar = v,
             cx,
         ),
-        Step::NewTab => choices(
-            [
-                (false, "Straight to typing", "The command bar opens, ready for a search or an address"),
-                (true, "The start page", "Your pinned apps and recent pages first"),
-            ],
-            c.start_page,
-            "setup-new-tab",
-            |s, v| s.flow.choices.start_page = v,
-            cx,
-        ),
+        Step::NewTab => choices(browser_core::onboarding::NEW_TAB, c.start_page, "setup-new-tab", |s, v| s.flow.choices.start_page = v, cx),
         Step::Archive => {
             let count = browser_core::closed::ARCHIVE_AFTER.len();
             list()
@@ -1573,8 +1564,8 @@ fn preview(b: &Browser, s: &Setup, reduce: bool) -> AnyElement {
             .child(pill(if c.address_in_sidebar { "Address in the sidebar" } else { "Address above the page" }))
             .into_any_element(),
         Step::NewTab => {
-            let (active, overlay, label) =
-                if c.start_page { (None, None, "New tab · start page") } else { (Some(1), Some(command_overlay()), "New tab · command bar") };
+            let (active, overlay) = if c.start_page { (None, None) } else { (Some(1), Some(command_overlay())) };
+            let label = format!("New tab · {}", browser_core::onboarding::new_tab_label(c.start_page));
             centre.child(mini_window(b, s, active, overlay)).child(pill(label)).into_any_element()
         }
         Step::Archive => {

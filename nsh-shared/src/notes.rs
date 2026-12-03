@@ -40,7 +40,7 @@ pub fn pane<H: Host>(host: H) -> AnyElement {
     dynamic(move || {
         rev.get();
         let Some(profile) = host.profile() else {
-            return Some(view().gap_2().child(section_with("Notes", INTRO)).child(group().child(empty(icons::LOCK, PRIVATE, None))));
+            return Some(view().gap_2().child(section_with("Your notes", INTRO)).child(group().child(empty(icons::LOCK, PRIVATE, None))));
         };
         let saved = host.with_store(|s| s.notes(profile).unwrap_or_default());
         let sort = host.with_store(Sort::load);
@@ -113,7 +113,7 @@ pub fn pane<H: Host>(host: H) -> AnyElement {
                     .child(editor_actions(save, move || edit(None))),
             )
         });
-        let top = view().flex_row().items_end().gap_2().child(section_with("Notes", INTRO).flex_1()).when(has_notes, |v| {
+        let top = view().flex_row().items_end().gap_2().child(section_with("Your notes", INTRO).flex_1()).when(has_notes, |v| {
             v.child(row_action(icons::FILE_DOWN, "Export Notes as Markdown", move || {
                 host.export(markdown(&host.with_store(|s| s.notes(profile).unwrap_or_default())))
             }))

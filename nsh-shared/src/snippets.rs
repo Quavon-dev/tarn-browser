@@ -71,7 +71,7 @@ pub fn pane<H: Host>(host: H) -> AnyElement {
     dynamic(move || {
         rev.get();
         let Some(profile) = host.profile() else {
-            return Some(view().gap_2().child(section_with("Snippets", NOTE)).child(group().child(empty(
+            return Some(view().gap_2().child(section_with("Your snippets", NOTE)).child(group().child(empty(
                 icons::LOCK,
                 "Snippets belong to a profile. Edit them outside a private space.",
                 None,
@@ -145,7 +145,7 @@ pub fn pane<H: Host>(host: H) -> AnyElement {
             view()
                 .gap_2()
                 .child(group().child(described(switch_row("Expand ;name in the address bar", move || expands, toggle), EXPAND_NOTE)))
-                .child(section_with("Snippets", NOTE))
+                .child(section_with("Your snippets", NOTE))
                 .when(has_snippets, |v| v.child(signal_field("Search snippets", query)))
                 .child(rows)
                 .child(dynamic(move || (has_snippets && !editing.get()).then(|| view().flex_row().child(add()))))

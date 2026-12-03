@@ -116,7 +116,7 @@ impl Step {
             Step::NewTab => "What you see the moment you open one.",
             Step::Archive => "Tarn can tuck them into Archived Tabs, so the sidebar stays short. Nothing is deleted.",
             Step::Habits => "Each of these is a switch in Settings too.",
-            Step::Colour => "It tints the sidebar and the window.",
+            Step::Colour => "It tints Tarn around the page.",
             Step::Design => "Change it any time in Settings › Appearance.",
             Step::CtrlTab => "How you switch tabs from the keyboard.",
             Step::Frame => "The room between the page and the window. Change it any time in Settings › Appearance.",
@@ -210,6 +210,16 @@ pub const HABITS: [Habit; 5] = [
 /// The habits `client` offers, by their place in `HABITS`.
 pub fn habits(client: Client) -> impl Iterator<Item = (usize, &'static Habit)> {
     HABITS.iter().enumerate().filter(move |(_, h)| h.clients.contains(&client))
+}
+
+/// What a new tab shows, keyed by `Choices::start_page`: its title and note.
+pub const NEW_TAB: [(bool, &str, &str); 2] = [
+    (false, "Straight to typing", "The command bar opens, ready for a search or an address"),
+    (true, "The start page", "Your pinned apps and recent pages first"),
+];
+
+pub fn new_tab_label(start_page: bool) -> &'static str {
+    NEW_TAB[usize::from(start_page)].1
 }
 
 /// The labels of `closed::ARCHIVE_AFTER`, as setup offers them.
@@ -597,7 +607,7 @@ impl Choices {
             lines.push(format!("Address field: {}", if self.address_in_sidebar { "in the sidebar" } else { "above the page" }));
         }
         if has(Step::NewTab) {
-            lines.push(format!("New tab: {}", if self.start_page { "start page" } else { "command bar" }));
+            lines.push(format!("New tab: {}", new_tab_label(self.start_page)));
         }
         if has(Step::Archive) {
             lines.push(format!(
@@ -1299,6 +1309,7 @@ mod tests {
                 .iter()
                 .any(|l| l.starts_with("Tabs") || l.starts_with("Frame") || l.starts_with(CTRL_TAB))
         );
+        assert_eq!(NEW_TAB.map(|(start_page, title, _)| (start_page, new_tab_label(start_page) == title)), [(false, true), (true, true)]);
         assert_eq!(pin_label(5), "Pin 5 Tabs");
         assert!(shield_rows(ShieldLevel::Standard)[2..].iter().all(|(_, on)| !on));
         assert!(shield_rows(ShieldLevel::Lockdown).iter().all(|(_, on)| *on));

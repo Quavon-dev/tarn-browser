@@ -353,7 +353,10 @@ fn tab_card(ui: Ui, key: TabKey, title: String, url: String) -> View {
                     let url = url.clone();
                     move || {
                         let host = browser_core::command::host_of(&url).unwrap_or_default();
-                        tarn_nsh_shared::controls::site_tile(ui.read(|s| s.site_icon(&url)), &host, TAB_ICON).mr_2()
+                        if host.is_empty() {
+                            return image(icons::MARK).w(px(TAB_ICON)).h(px(TAB_ICON)).mr_2().into_element();
+                        }
+                        tarn_nsh_shared::controls::site_tile(ui.read(|s| s.site_icon(&url)), &host, TAB_ICON).mr_2().into_element()
                     }
                 }))
                 .child(
@@ -497,17 +500,25 @@ fn menu(ui: Ui) -> impl IntoElement {
                     move || {
                         view()
                             .flex_row()
+                            .flex_wrap()
                             .items_center()
                             .gap_3()
                             .px_3()
-                            .h(px(TOUCH_TARGET))
+                            .py_1()
+                            .min_h(px(TOUCH_TARGET))
                             .border_b_1()
                             .border_color(Theme::separator)
                             .child(glyph_icon(glyphs::ZOOM_IN))
-                            .child(label("Zoom").flex_1())
-                            .child(pill("−", move || zoom(-0.1)).accessibility_label("Zoom Out"))
-                            .child(dynamic(move || Some(pill(format!("{}%", level.get()), move || zoom(0.0)).accessibility_label("Actual Size"))))
-                            .child(pill("+", move || zoom(0.1)).accessibility_label("Zoom In"))
+                            .child(label("Zoom").number_of_lines(1).flex_1().min_w(px(96.)))
+                            .child(
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_3()
+                                    .child(pill("−", move || zoom(-0.1)).accessibility_label("Zoom Out"))
+                                    .child(dynamic(move || Some(pill(format!("{}%", level.get()), move || zoom(0.0)).accessibility_label("Actual Size"))))
+                                    .child(pill("+", move || zoom(0.1)).accessibility_label("Zoom In")),
+                            )
                     },
                 ))
                 .child(command_row("Shield and Settings for This Site", glyphs::SHIELD, move || ui.show(Screen::Shield)))
@@ -1437,7 +1448,7 @@ fn downloads(ui: Ui) -> impl IntoElement {
         .child(dynamic(move || (rows.with(Vec::is_empty) && idle.get()).then(|| empty_state("No downloads yet"))))
         .child(dynamic(move || {
             (!rows.with(Vec::is_empty)).then(|| {
-                view().flex_row().items_center().px_1().child(section("Finished").flex_1()).child(
+                view().flex_row().items_center().pt_2().child(label("Finished").font_weight(FontWeight::SEMIBOLD).flex_1()).child(
                     button()
                         .accessibility_label("Clear Downloads List")
                         .min_h(px(TOUCH_TARGET))
