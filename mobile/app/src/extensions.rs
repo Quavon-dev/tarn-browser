@@ -335,7 +335,7 @@ impl<D: Platform> Shell<D> {
                 }
                 runtime::Effect::OpenTab { profile, url, active } => {
                     if self.extension_profile() == Some(profile)
-                        && let Some(key) = self.model.new_tab(&self.core, url.as_str(), None)
+                        && let Some(key) = self.model.new_tab(&self.core, url.as_str(), None, self.new_tab_placement())
                     {
                         self.model.reload_space(&self.core);
                         if active {

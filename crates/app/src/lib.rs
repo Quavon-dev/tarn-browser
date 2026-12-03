@@ -315,7 +315,14 @@ impl Browser {
                     .flex()
                     .flex_col()
                     .child(timed("toolbar", || toolbar::render(self, cx)))
-                    .when(self.tab_placement == TabPlacement::Top, |d| d.child(tab_strip::render(self, cx)))
+                    .map(|d| {
+                        if self.tab_placement == TabPlacement::Top {
+                            d.child(tab_strip::render(self, cx))
+                        } else {
+                            self.strip_revealed = None;
+                            d
+                        }
+                    })
                     .child(timed("content", || content::render(self, window, cx))),
             )
             .children(assistant::render(self, window, cx))

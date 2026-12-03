@@ -148,7 +148,7 @@ impl Browser {
                 }
                 if *active {
                     self.new_tab(url.as_str());
-                } else if self.model.new_tab(&self.core, url.as_str(), None).is_some() {
+                } else if self.model.new_tab(&self.core, url.as_str(), None, self.tab_placement).is_some() {
                     self.model.reload_space(&self.core);
                 }
                 true

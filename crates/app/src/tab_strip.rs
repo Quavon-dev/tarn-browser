@@ -23,10 +23,11 @@ const GAP: f32 = 8.;
 /// Tabs on top: the pinned tabs as icons, then the others, in a strip above the page.
 pub fn render(b: &mut Browser, cx: &mut Context<Browser>) -> AnyElement {
     let strip = browser_core::sidebar::strip(&b.model);
-    let pinned: Vec<AnyElement> = strip.pinned.iter().filter_map(|k| chip(b, *k, true, cx)).collect();
+    let pinned: Vec<(Option<TabKey>, AnyElement)> = strip.pinned.iter().filter_map(|k| Some((Some(*k), chip(b, *k, true, cx)?))).collect();
     // Open tabs take the odd slots; a closed tab folds shut in the even slot after the open tab
     // that came before it, so several closing at once each keep their place.
-    let mut tabs: Vec<(usize, AnyElement)> = strip.tabs.iter().enumerate().filter_map(|(ix, k)| Some((2 * ix + 1, chip(b, *k, false, cx)?))).collect();
+    let mut tabs: Vec<(usize, Option<TabKey>, AnyElement)> =
+        strip.tabs.iter().enumerate().filter_map(|(ix, k)| Some((2 * ix + 1, Some(*k), chip(b, *k, false, cx)?))).collect();
     let group_of = |k: &TabKey| b.model.tab(*k).map(|o| (o.group_id, o.position));
     for t in b.strip_leaving() {
         let after = strip.tabs.iter().rposition(|k| group_of(k).is_some_and(|(g, p)| g == t.group_id && p < t.position));
@@ -46,12 +47,23 @@ pub fn render(b: &mut Browser, cx: &mut Context<Browser>) -> AnyElement {
             (None, Some(ix)) => 2 * ix,
             (None, None) => strip.tabs.iter().rposition(|k| group_of(k).is_some_and(|(g, _)| earlier(g))).map_or(0, |ix| 2 * ix + 2),
         };
-        tabs.push((slot, leaving_chip(b, t)));
+        tabs.push((slot, None, leaving_chip(b, t)));
     }
-    tabs.sort_by_key(|(slot, _)| *slot);
-    let tabs = tabs.into_iter().map(|(_, tab)| tab);
+    tabs.sort_by_key(|(slot, _, _)| *slot);
+    let separator = !strip.pinned.is_empty() && !strip.tabs.is_empty();
+    let growing = b.model.active.is_some_and(|k| b.motion.entering.iter().any(|(id, at)| *id == k.id && at.elapsed() < TAB_IN));
+    if b.strip_revealed != b.model.active || growing {
+        b.strip_revealed = b.model.active;
+        let keys = pinned.iter().map(|(k, _)| *k).chain(separator.then_some(None)).chain(tabs.iter().map(|(_, k, _)| *k));
+        if let Some(ix) = keys.into_iter().position(|k| k.is_some() && k == b.model.active) {
+            b.strip_scroll.scroll_to_item(ix);
+        }
+    }
+    let pinned = pinned.into_iter().map(|(_, chip)| chip);
+    let tabs = tabs.into_iter().map(|(_, _, tab)| tab);
     div()
         .id("tab-strip")
+        .track_scroll(&b.strip_scroll)
         .flex_none()
         .flex()
         .items_center()
@@ -61,9 +73,7 @@ pub fn render(b: &mut Browser, cx: &mut Context<Browser>) -> AnyElement {
         .overflow_x_scroll()
         .text_size(px(TEXT))
         .children(pinned)
-        .when(!strip.pinned.is_empty() && !strip.tabs.is_empty(), |d| {
-            d.child(div().flex_none().w(px(1.)).h(px(Theme::tab_row() - 10.)).mx_1().bg(Theme::separator()))
-        })
+        .when(separator, |d| d.child(div().flex_none().w(px(1.)).h(px(Theme::tab_row() - 10.)).mx_1().bg(Theme::separator())))
         .children(tabs)
         .child(
             tab_stop(icon_button("strip-new-tab", Icon::Plus, true))

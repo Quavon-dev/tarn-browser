@@ -254,6 +254,12 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- With tabs on top, a new tab opens at the end of the strip, after the tabs you have, as in other
+  browsers, and a strip too full to show every tab scrolls to the tab you switch to. With tabs at
+  the side, and on a phone, a new tab still opens at the top of the list.
+- On macOS, Windows and Linux, the new-tab box (⌘T, or Ctrl+T) stays open when you click elsewhere,
+  instead of closing and leaving you on the tab you were on. Esc, closing the tab or choosing a tab
+  closes it.
 - On iPad and iPhone, Tarn identifies itself as Safari, as it does on macOS. Google and other
   sites that saw an unknown browser served their outdated pages, most visibly Google Search on iPad.
 - On macOS and Windows the address field in the sidebar ends level with the tiles and buttons

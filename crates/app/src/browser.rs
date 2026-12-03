@@ -362,6 +362,8 @@ pub struct Browser {
     pub(crate) pane_hovered: Option<TabKey>,
     /// The tab in the tab strip under the pointer, which shows its Close button.
     pub(crate) strip_hovered: Option<TabKey>,
+    pub(crate) strip_scroll: gpui::ScrollHandle,
+    pub(crate) strip_revealed: Option<TabKey>,
     /// Whether the pointer has left the window since it last moved in it.
     pub(crate) pointer_away: bool,
     pub(crate) hang: engine::lifecycle::Hang<TabKey>,
@@ -617,6 +619,8 @@ impl Browser {
             address_hovered: None,
             pane_hovered: None,
             strip_hovered: None,
+            strip_scroll: gpui::ScrollHandle::new(),
+            strip_revealed: None,
             pointer_away: false,
             hang: Default::default(),
             agent_gate: None,
@@ -836,7 +840,7 @@ impl Browser {
     /// A new tab whose first load counts as a link, so Shield judges every hop of it (S10), or as
     /// typed for a loopback address `nav_policy::app_link_typed` lets through.
     pub(crate) fn open_link_tab(&mut self, url: &Url, typed: bool, window: &mut Window, cx: &mut Context<Self>) -> Option<TabKey> {
-        let key = self.model.new_tab(&self.core, url.as_str(), self.saved.web_engine)?;
+        let key = self.model.new_tab(&self.core, url.as_str(), self.saved.web_engine, self.tab_placement)?;
         if !typed {
             self.link_loads.insert(key, None);
         }
@@ -910,7 +914,7 @@ impl Browser {
 
     /// A new tab showing a file the user opened, which `wake` loads with `load_file`.
     pub(crate) fn new_file_tab(&mut self, url: &Url, web_engine: Option<WebEngine>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(key) = self.model.new_tab(&self.core, url.as_str(), web_engine.or(self.saved.web_engine)) else { return };
+        let Some(key) = self.model.new_tab(&self.core, url.as_str(), web_engine.or(self.saved.web_engine), self.tab_placement) else { return };
         self.pages.entry(key).or_default().opened_file = Some(url.clone());
         self.reload_space();
         self.activate(key, window, cx);
