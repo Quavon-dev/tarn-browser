@@ -52,6 +52,7 @@ static ADDRESS_FILL: AtomicU32 = AtomicU32::new(browser_core::theme::Tokens::DAR
 static COMPACT: AtomicBool = AtomicBool::new(false);
 static FRAME: AtomicU8 = AtomicU8::new(browser_core::frame::DEFAULT);
 static LIQUID: AtomicU32 = AtomicU32::new(u32::MAX);
+static LIQUID_CLEAR: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Copy, Default)]
 struct Revision;
@@ -122,6 +123,16 @@ impl Theme {
     pub fn set_liquid(clearness: Option<u8>) {
         let value = clearness.map_or(u32::MAX, |v| u32::from(v.min(100)));
         if LIQUID.swap(value, Ordering::Relaxed) != value {
+            changed();
+        }
+    }
+    /// Liquid Glass in the system's clear style.
+    pub fn liquid_clear() -> bool {
+        track();
+        LIQUID_CLEAR.load(Ordering::Relaxed)
+    }
+    pub fn set_liquid_clear(on: bool) {
+        if LIQUID_CLEAR.swap(on, Ordering::Relaxed) != on {
             changed();
         }
     }

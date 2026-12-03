@@ -56,7 +56,7 @@ pub trait Liquid: Styled + Sized {
     fn glass(self, color: impl Fn() -> Option<Rgba> + 'static) -> Self {
         self.style_with(move |s| match color().and_then(Theme::liquid_tint_of) {
             Some(tint) => s
-                .glass_effect(GlassEffect::Regular)
+                .glass_effect(if Theme::liquid_clear() { GlassEffect::Clear } else { GlassEffect::Regular })
                 .glass_tint_color(Some(AdaptiveColor::from(tint)))
                 .bg(Rgba { a: 0., ..tint })
                 .border_color(Rgba { a: 0., ..tint }),

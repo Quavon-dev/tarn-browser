@@ -685,11 +685,20 @@ impl SettingsWindow {
                 .into_any_element(),
         ];
         if on {
+            let clear = library::LIQUID_CLEAR.on(disk);
+            rows.push(
+                wide_row(
+                    false,
+                    text_block("Glass", "Frosted blurs what sits behind; clear lets it show, as in the system's own setting."),
+                    Self::picks("liquid-glass-style", clear, [("Frosted", false), ("Clear", true)], library::set_liquid_clear, cx),
+                )
+                .into_any_element(),
+            );
             let value = library::liquid_clearness(disk);
             rows.push(
                 wide_row(
                     false,
-                    text_block("Clearness", format!("{value} %: how much of what sits behind the glass shows through.")),
+                    text_block("Tint", format!("{} %: how strongly the theme's colours tint the glass.", 100 - value)),
                     self.clearness_slider(value, cx),
                 )
                 .into_any_element(),
@@ -711,13 +720,15 @@ impl SettingsWindow {
         cx.refresh_windows();
     }
 
+    /// Shown as the tint, which rises to the right; stored as the clearness, its reverse.
     fn clearness_slider(&self, value: u8, cx: &mut Context<Self>) -> impl IntoElement {
         let track = self.appearance.clearness_track.clone();
         let at = move |x: gpui::Pixels| {
             let b = track.get();
             let t = if b.size.width > gpui::px(0.) { f32::from(x - b.origin.x) / f32::from(b.size.width) } else { 0. };
-            (t.clamp(0., 1.) * 20.).round() as u8 * 5
+            100 - (t.clamp(0., 1.) * 20.).round() as u8 * 5
         };
+        let tint = f32::from(100 - value) / 100.;
         let measure = self.appearance.clearness_track.clone();
         tab_stop(div().id("liquid-clearness"))
             .relative()
@@ -725,13 +736,13 @@ impl SettingsWindow {
             .h(px(24.))
             .cursor_pointer()
             .child(div().absolute().left_0().right_0().top(px(10.)).h(px(4.)).rounded_full().bg(Theme::hairline()))
-            .child(div().absolute().left_0().top(px(10.)).h(px(4.)).w(gpui::relative(f32::from(value) / 100.)).rounded_full().bg(Theme::accent()))
+            .child(div().absolute().left_0().top(px(10.)).h(px(4.)).w(gpui::relative(tint)).rounded_full().bg(Theme::accent()))
             .child(gpui::canvas(move |b, _, _| measure.set(b), |_, _, _, _| {}).absolute().inset_0())
             .child(
                 div()
                     .absolute()
                     .top(px(2.))
-                    .left(gpui::relative(f32::from(value) / 100.))
+                    .left(gpui::relative(tint))
                     .ml(px(-10.))
                     .size(px(20.))
                     .rounded_full()
@@ -749,8 +760,8 @@ impl SettingsWindow {
             .on_drag_move(cx.listener(move |this, e: &gpui::DragMoveEvent<ClearnessDrag>, _, cx| this.set_clearness(at(e.event.position.x), cx)))
             .on_key_down(cx.listener(move |this, e: &gpui::KeyDownEvent, _, cx| {
                 let next = match e.keystroke.key.as_str() {
-                    "left" | "down" => value.saturating_sub(5),
-                    "right" | "up" => (value + 5).min(100),
+                    "left" | "down" => (value + 5).min(100),
+                    "right" | "up" => value.saturating_sub(5),
                     _ => return,
                 };
                 this.set_clearness(next, cx);

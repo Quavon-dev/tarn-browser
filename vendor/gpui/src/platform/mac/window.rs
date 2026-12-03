@@ -1570,7 +1570,7 @@ impl PlatformWindow for MacWindow {
             let content_view = this.native_window.contentView();
             let same_look = ordered.len() == previous.len()
                 && ordered.iter().zip(&previous).all(|((ka, a), (kb, b))| {
-                    (ka, a.fill, a.shadow, a.tint, a.corner_radius, a.light) == (kb, b.fill, b.shadow, b.tint, b.corner_radius, b.light)
+                    (ka, a.fill, a.shadow, a.tint, a.corner_radius, a.light, a.clear) == (kb, b.fill, b.shadow, b.tint, b.corner_radius, b.light, b.clear)
                 });
             if same_look && this.glass_views.len() == ordered.len() {
                 for (clip, (_, region)) in this.glass_views.iter().zip(&ordered) {
@@ -1624,7 +1624,7 @@ impl PlatformWindow for MacWindow {
                 let radius = f64::from(region.corner_radius);
                 let view = match region.fill {
                     Some((from, to, angle)) => fill_view(frame, radius, from, to, angle, region.shadow),
-                    None => glass_view(glass_class, frame, radius, region.tint, region.light),
+                    None => glass_view(glass_class, frame, radius, region.tint, region.light, region.clear),
                 };
                 let clip: id = msg_send![class!(NSView), alloc];
                 let clip = NSView::initWithFrame_(clip, outer);
@@ -2757,10 +2757,14 @@ unsafe fn ns_color(c: crate::Rgba) -> id {
     unsafe { NSColor::colorWithSRGBRed_green_blue_alpha_(nil, c.r as f64, c.g as f64, c.b as f64, c.a as f64) }
 }
 
-unsafe fn glass_view(class: &Class, frame: NSRect, radius: f64, tint: Option<crate::Rgba>, light: bool) -> id {
+unsafe fn glass_view(class: &Class, frame: NSRect, radius: f64, tint: Option<crate::Rgba>, light: bool, clear: bool) -> id {
     unsafe {
         let view: id = msg_send![class, alloc];
         let view = NSView::initWithFrame_(view, frame);
+        // NSGlassEffectViewStyleClear.
+        if clear {
+            let _: () = msg_send![view, setStyle: 1 as NSInteger];
+        }
         let name = ns_string(if light { "NSAppearanceNameAqua" } else { "NSAppearanceNameDarkAqua" });
         let appearance: id = msg_send![class!(NSAppearance), appearanceNamed: name];
         let _: () = msg_send![view, setAppearance: appearance];

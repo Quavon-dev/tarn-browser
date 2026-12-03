@@ -207,6 +207,10 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
+- Liquid Glass (macOS and iOS 26 and later) offers Frosted or Clear glass under Settings ›
+  Appearance, as the system's own setting does; the slider beside it is now Tint, how strongly the
+  theme's colours tint the glass. On macOS the start page's search card is glass too, and its logo
+  becomes an outline of its mountains and lake on glass.
 - Pinned sites sit closer together in the sidebar on macOS, Windows, Linux and the iPad's Mac
   layout; on macOS, Windows and Linux the shield in the sidebar's round address field is a circle
   set evenly into it.
