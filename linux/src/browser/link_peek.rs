@@ -29,7 +29,11 @@ pub struct LinkPeek {
 }
 
 impl Browser {
+    /// Peeks `url` of `opener`'s page; nothing while an extension's sign-in window shows.
     pub fn open_link_peek(&mut self, opener: TabKey, url: &str) {
+        if self.link_peek.as_ref().is_some_and(|p| p.auth.is_some()) {
+            return;
+        }
         let Some(profile) = self.model.profile_of(&self.core, opener) else { return };
         self.show_peek(Some(opener), (opener.private, profile), None, url, true);
     }

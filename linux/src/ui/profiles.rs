@@ -385,6 +385,7 @@ pub fn profiles_pane(ui: Ui) -> View {
             if !p.is_private && deletable {
                 row = row.child(confirmed(ui, format!("profile {id}"), "Delete", move || {
                     let mut deleted = false;
+                    super::in_other_windows(ui, move |b| b.close_auth_of(id));
                     act(ui, |b| deleted = b.delete_profile(id));
                     if deleted {
                         super::sync::forget_stale_key(ui);

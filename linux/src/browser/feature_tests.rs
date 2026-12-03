@@ -2403,6 +2403,27 @@ fn an_extension_sign_in_window_stops_at_its_redirect_and_never_moves_into_a_tab(
     assert!(!b.on_extension_note(&crate::extensions::Note::EndAuthFlow { profile, request: 11 }) && b.mini_window(), "another request's end leaves it");
     b.on_extension_note(&crate::extensions::Note::EndAuthFlow { profile, request: 12 });
     assert!(!b.mini_window(), "its install turned off, removed or updated ends it");
+    assert!(b.open_auth_window(profile, 13, &url, redirect));
+    b.open_link_peek(b.model.active.unwrap(), "https://peek.test/");
+    assert_eq!(crate::snapshot::snapshot(&b, true).mini_window.map(|p| p.auth_redirect), Some(json!(redirect)), "a peek waits until it ends");
+}
+
+#[test]
+fn deleting_a_profile_ends_its_extension_sign_in_window() {
+    let (_dir, mut b) = browser();
+    let new = browser_core::profiles::NewProfile {
+        name: "Work",
+        color: "red",
+        level: ShieldLevel::Standard,
+        engine: browser_core::command::ENGINES[0].name,
+        share: None,
+        space: ["Desk", "green", "code"],
+    };
+    b.create_profile(&new).unwrap();
+    let work = b.current_profile().unwrap();
+    assert!(b.open_auth_window(work, 1, &Url::parse("https://login.test/").unwrap(), "https://abc.chromiumapp.org/"));
+    assert!(b.delete_profile(work));
+    assert!(!b.mini_window());
 }
 
 #[test]
