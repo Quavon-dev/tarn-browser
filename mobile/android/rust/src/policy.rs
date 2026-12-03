@@ -195,19 +195,23 @@ pub fn verdict(url: &str, top: Option<&str>, kind: i32, level_index: i32) -> i32
 }
 
 /// The address an extension's download starts at: on https where its site's level asks for it;
-/// `None` where `engine::tarn_ext::download_redirect_allowed` refuses it (S10, S18).
+/// `None` where `engine::tarn_ext::download_hop_allowed` refuses it (S10, S18).
 pub fn extension_download_url(url: &str, site: i32) -> Option<String> {
     let (mut url, level) = (Url::parse(url).ok()?, level(site));
     let https_only = level.policy().https_only;
     if nav_policy::upgrades_to_https(&url, https_only) {
         url.set_scheme("https").ok()?;
     }
-    engine::tarn_ext::download_redirect_allowed(&url, https_only, Some(level)).then(|| url.to_string())
+    hop_allowed(&url, https_only, level).then(|| url.to_string())
 }
 
 /// Whether an extension's download that started at a site of level `start` may go on to `url`, whose site is at `site`.
 pub fn extension_download_allowed(url: &str, start: i32, site: i32) -> bool {
-    Url::parse(url).is_ok_and(|u| engine::tarn_ext::download_redirect_allowed(&u, level(start).policy().https_only, Some(level(site))))
+    Url::parse(url).is_ok_and(|u| hop_allowed(&u, level(start).policy().https_only, level(site)))
+}
+
+fn hop_allowed(url: &Url, https_only: bool, level: ShieldLevel) -> bool {
+    engine::tarn_ext::download_hop_allowed(url, https_only, Site { level, ..site(url) })
 }
 
 #[cfg(test)]
@@ -361,6 +365,9 @@ mod tests {
         assert_eq!(malware("not a url"), None);
         assert_eq!(verdict("https://evil.test/frame", Some("https://ok.test/"), SUB_FRAME, 0), VERDICT_BLOCK);
         assert_eq!(verdict("https://evil.test/a.png", Some("https://ok.test/"), IMAGE, 0), VERDICT_ALLOW, "lists judge other requests");
+        let standard = ShieldLevel::ALL.iter().position(|l| *l == ShieldLevel::Standard).unwrap() as i32;
+        assert_eq!(extension_download_url("https://evil.test/a.zip", standard), None, "an extension's download never starts on a list");
+        assert!(!extension_download_allowed("https://popup.test/a.zip", standard, standard), "nor follows a hop onto one");
         install_sets(sets, &[]);
         assert_eq!(listed("https://evil.test/x", true), None);
     }

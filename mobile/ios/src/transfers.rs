@@ -84,7 +84,7 @@ define_class!(
 
         /// A download the shell started follows only a redirect it could have been started at
         /// itself, never one into the private network, to a site at Lockdown or to a host on a
-        /// domain set (S10, S18); a page's follows as before.
+        /// domain set or the malware list (S10, S18); a page's follows every redirect.
         #[unsafe(method(download:willPerformHTTPRedirection:newRequest:decisionHandler:))]
         fn redirected(
             &self,
@@ -233,12 +233,12 @@ pub(crate) fn start(view: &Rc<Inner>, args: &Value) {
     };
     let url = args.get("url").and_then(Value::as_str).and_then(|u| Url::parse(u).ok());
     let (Some(request), Some(mut url), Some(web)) = (request, url, view.web()) else { return fail("the tab cannot download now.") };
-    let level = view.props.borrow().site(&url);
-    let https_only = level.policy().https_only;
+    let props = view.props.borrow().clone();
+    let https_only = props.site(&url).policy().https_only;
     if engine::nav_policy::upgrades_to_https(&url, https_only) {
         let _ = url.set_scheme("https");
     }
-    if !engine::tarn_ext::download_redirect_allowed(&url, https_only, Some(level)) {
+    if !engine::tarn_ext::download_hop_allowed(&url, https_only, props.verdict(&url)) {
         return fail("this address cannot be downloaded.");
     }
     let Some(ns_url) = NSURL::URLWithString(&NSString::from_str(url.as_str())) else { return fail("this address cannot be downloaded.") };

@@ -108,7 +108,7 @@ pub(crate) fn forget_frames(tab: u64) {
 /// A download the shell started (`WebView::download`): its tab, its URL as Chromium spells it
 /// without a fragment, whether its profile asks for https there, whether the request filter saw
 /// its request and whether Chromium began it. That request and each of its redirects must pass
-/// `tarn_ext::download_redirect_allowed` (S10, S18). It is kept, with a begun record for every
+/// `tarn_ext::download_hop_allowed` (S10, S18). It is kept, with a begun record for every
 /// redirect it was let through, until its tab closes and none of the tab's shell downloads runs,
 /// so a page download of the same URL that began in its place, or a request Chromium makes again
 /// from a later URL of the chain, cannot go unchecked.
@@ -128,8 +128,8 @@ static SHELL_RUNNING: Mutex<Vec<(u64, u32)>> = Mutex::new(Vec::new());
 /// Closed tabs whose records stay until their last shell download ends.
 static SHELL_CLOSED: Mutex<Option<HashSet<u64>>> = Mutex::new(None);
 
-/// Begun records a tab keeps; past it, its shell downloads follow no redirect to a new URL until
-/// it closes, as no record may be evicted.
+/// Records a tab keeps; past it, its shell downloads follow no redirect to a new URL until it
+/// closes, as no record may be evicted.
 const SHELL_KEPT: usize = 1024;
 
 /// Keeps `url` of `tab` as begun, in the one begun record of that URL, with the stricter https rule.
@@ -164,10 +164,10 @@ pub(crate) fn shell_request(tab: Option<u64>, url: &str) -> Option<(u64, bool, b
 }
 
 /// From any thread, for the request filter: whether a shell download of `tab` may follow a
-/// redirect to `url`, spelled `spelled` by Chromium, at site level `level`; one it may follow is
-/// kept, so a request Chromium makes again from there is checked as well.
-pub(crate) fn shell_redirect(tab: u64, https_only: bool, spelled: &str, url: &Url, level: Option<shield::ShieldLevel>) -> bool {
-    if !crate::tarn_ext::download_redirect_allowed(url, https_only, level) {
+/// redirect to `url`, spelled `spelled` by Chromium, whose site the shell judged `site`; one it
+/// may follow is kept, so a request Chromium makes again from there is checked as well.
+pub(crate) fn shell_redirect(tab: u64, https_only: bool, spelled: &str, url: &Url, site: Option<crate::nav_policy::Site>) -> bool {
+    if !site.is_some_and(|site| crate::tarn_ext::download_hop_allowed(url, https_only, site)) {
         return false;
     }
     let spelled = without_fragment(spelled);
@@ -184,9 +184,9 @@ pub(crate) fn shell_redirect(tab: u64, https_only: bool, spelled: &str, url: &Ur
 pub(crate) const REFUSED_HOP: &str = "tarn-refused:redirect";
 
 /// From any thread, for the request filter: whether the shell download of `tab` that started at
-/// `first` may load `spelled`, its request or a redirect, at `url`'s site level `level`.
-pub(crate) fn shell_hop_allowed(tab: u64, https_only: bool, first: &str, spelled: &str, url: &Url, level: Option<shield::ShieldLevel>) -> bool {
-    without_fragment(spelled) == first || shell_redirect(tab, https_only, spelled, url, level)
+/// `first` may load `spelled`, its request or a redirect, whose site the shell judged `site`.
+pub(crate) fn shell_hop_allowed(tab: u64, https_only: bool, first: &str, spelled: &str, url: &Url, site: Option<crate::nav_policy::Site>) -> bool {
+    without_fragment(spelled) == first || shell_redirect(tab, https_only, spelled, url, site)
 }
 
 /// From any thread: whether a shell download of tab `tab`, or of any tab, is running.
@@ -520,6 +520,7 @@ mod frame_tests {
         Asked, ENDED_KEPT, FRAME_LOADS_KEPT, REFUSED_HOP, SHELL_KEPT, forget_frames, from_inner_frame, inner_frame_request, shell_begun, shell_hop_allowed,
         shell_item_began, shell_item_ended, shell_redirect, shell_request, shell_running, shell_started,
     };
+    use crate::nav_policy::Site;
     use url::Url;
 
     #[test]
@@ -545,7 +546,7 @@ mod frame_tests {
     fn a_request_made_again_from_a_redirect_is_checked() {
         let tab = u64::MAX - 7;
         let (first, hop) = ("https://files.test/get", "https://cdn.test/file.zip");
-        let public = Some(shield::ShieldLevel::Standard);
+        let public = Some(Site::new(shield::ShieldLevel::Standard));
         shell_started(tab, first, false);
         assert_eq!(shell_request(Some(tab), first), Some((tab, false, true)));
         assert!(shell_redirect(tab, false, hop, &Url::parse(hop).unwrap(), public));
@@ -568,14 +569,15 @@ mod frame_tests {
     fn every_hop_of_a_shell_download_is_judged_and_a_refused_one_goes_nowhere() {
         let tab = u64::MAX - 8;
         let first = "https://files.test/get";
-        let public = Some(shield::ShieldLevel::Standard);
+        let public = Some(Site::new(shield::ShieldLevel::Standard));
         let hop = |spelled: &str, level| Url::parse(spelled).is_ok_and(|u| shell_hop_allowed(tab, true, first, spelled, &u, level));
         shell_started(tab, first, true);
         assert!(hop("https://files.test/get#part", None), "its first URL, which the shell chose");
         assert!(hop("https://cdn.test/a.zip", public));
         assert!(!hop("http://cdn.test/a.zip", public), "plain http where its profile asks for https");
         assert!(!hop("https://192.168.1.1/a.zip", public), "the private network");
-        assert!(!hop("https://locked.test/a.zip", Some(shield::ShieldLevel::Lockdown)));
+        assert!(!hop("https://locked.test/a.zip", Some(Site::new(shield::ShieldLevel::Lockdown))));
+        assert!(!hop("https://cdn.test/a.zip", Some(Site { malware: true, ..Site::new(shield::ShieldLevel::Standard) })), "the malware list");
         assert!(!hop(REFUSED_HOP, public), "where a refused redirect is sent");
         forget_frames(tab);
     }
@@ -583,7 +585,7 @@ mod frame_tests {
     #[test]
     fn a_tab_keeps_a_bounded_number_of_hops() {
         let tab = u64::MAX - 9;
-        let public = Some(shield::ShieldLevel::Standard);
+        let public = Some(Site::new(shield::ShieldLevel::Standard));
         let mut redirect = |n: usize| {
             let spelled = format!("https://cdn.test/{n}");
             shell_redirect(tab, false, &spelled, &Url::parse(&spelled).unwrap(), public)
@@ -592,7 +594,7 @@ mod frame_tests {
         assert!(!redirect(SHELL_KEPT), "a new hop past the bound is refused");
         assert!(redirect(0), "a kept one is still followed");
         forget_frames(tab);
-        assert!(redirect(SHELL_KEPT), "a new tab starts afresh");
+        assert!(redirect(SHELL_KEPT), "a closed tab's bound goes with it");
         forget_frames(tab);
     }
 

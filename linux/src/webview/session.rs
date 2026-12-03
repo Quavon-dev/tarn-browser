@@ -478,7 +478,7 @@ fn fail_asked(tab: &str, asked: &Asked, message: &str) {
 
 /// `downloads.download` of an extension in `state`'s data store, with the download checks of a
 /// link the user saved there: a hidden view follows the address and each redirect only where
-/// `download_redirect_allowed` lets it, so a refused one is never requested, and its response
+/// `download_hop_allowed` lets it, so a refused one is never requested, and its response
 /// becomes a download `track` takes up under the asked name. Every event before the transfer has
 /// its own id carries the shell's `request`, a `failed` one when it never started.
 pub(super) fn download_for_extension(state: &Rc<super::State>, args: &serde_json::Value) {
@@ -539,7 +539,8 @@ pub(super) fn download_for_extension(state: &Rc<super::State>, args: &serde_json
 }
 
 /// A hidden view's navigation or redirect may be requested: an address the download could have
-/// started at, judged at its own site's level in the tab's profile, and on no domain set.
+/// started at, judged at its own site's level in the tab's profile, and on no domain set or the
+/// malware list.
 fn fetch_may_follow(view: &webkit6::WebView, decision: &webkit6::PolicyDecision) -> bool {
     let url = super::navigation_uri(decision).and_then(|(_, uri)| Url::parse(&uri).ok());
     FETCHES.with_borrow(|f| {

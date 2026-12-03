@@ -128,7 +128,7 @@ Every shell's web view offers the same operations and reports the same events. T
 - `download`: an extension's `downloads.download` (S18) saved through the view's profile and its
   download checks as a link the user saved there, under the name it asked for, kept in Downloads;
   it answers with the download's id once it saves, or why it did not, and its `Download*` events
-  follow. Every redirect must pass `tarn_ext::download_redirect_allowed` before it is requested.
+  follow. Its address and every redirect must pass `tarn_ext::download_hop_allowed` before they are requested.
   NSH: the `extensionDownload` command on iOS and Android, `download` on Linux, whose `download`
   events carry the shell's `request` until the download has its own id;
 - `filtered`: whether the view applies Shield's rules;

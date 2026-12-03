@@ -1602,9 +1602,10 @@ define_class!(
         ) {
             let key = download_key(download);
             let shells = self.ivars().requested.borrow().get(&key).map(|(_, https_only)| *https_only);
-            let level = |u: &Url| self.ivars().sources.borrow().get(&key).map(|s| (s.site_for)(u).level);
-            let allowed =
-                shells.is_none_or(|https_only| to_url(request.URL()).is_some_and(|u| crate::tarn_ext::download_redirect_allowed(&u, https_only, level(&u))));
+            let site = |u: &Url| self.ivars().sources.borrow().get(&key).map(|s| (s.site_for)(u));
+            let allowed = shells.is_none_or(|https_only| {
+                to_url(request.URL()).is_some_and(|u| site(&u).is_some_and(|site| crate::tarn_ext::download_hop_allowed(&u, https_only, site)))
+            });
             handler.call((if allowed { WKDownloadRedirectPolicy::Allow } else { WKDownloadRedirectPolicy::Cancel },));
         }
 

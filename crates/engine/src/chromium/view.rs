@@ -3386,6 +3386,9 @@ impl WebView {
         if nav_policy::upgrades_to_https(&url, https_only) {
             let _ = url.set_scheme("https");
         }
+        if !crate::tarn_ext::download_hop_allowed(&url, https_only, (shield.site_for)(&url)) {
+            return started(Err("This address cannot be downloaded.".into()));
+        }
         let Some(request) = request_create() else {
             return started(Err("The tab is not ready to download.".into()));
         };

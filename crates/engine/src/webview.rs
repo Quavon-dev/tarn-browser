@@ -366,12 +366,16 @@ impl WebView {
     /// Downloads `url` in this view's data store, through its download checks into Downloads, as
     /// a link the user saved; `started` gets the download's id once it saves, or why it did not.
     pub fn download(&self, url: &Url, name: Option<&str>, started: impl FnOnce(Result<u64, String>) + 'static) {
-        let requested = std::cell::RefCell::new(Some(crate::downloads::Requested::new(name, started)));
-        let https_only = (objc2::DefinedClass::ivars(&*self._delegate).site_for)(url).level.policy().https_only;
+        let site_for = objc2::DefinedClass::ivars(&*self._delegate).site_for.clone();
+        let https_only = site_for(url).level.policy().https_only;
         let mut url = url.clone();
         if nav_policy::upgrades_to_https(&url, https_only) {
             let _ = url.set_scheme("https");
         }
+        if !crate::tarn_ext::download_hop_allowed(&url, https_only, site_for(&url)) {
+            return started(Err("This address cannot be downloaded.".into()));
+        }
+        let requested = std::cell::RefCell::new(Some(crate::downloads::Requested::new(name, started)));
         let Some(ns_url) = NSURL::URLWithString(&NSString::from_str(url.as_str())) else { return };
         let request = NSURLRequest::requestWithURL(&ns_url);
         let delegate = Weak::from_retained(&self._delegate);
