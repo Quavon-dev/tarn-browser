@@ -206,10 +206,10 @@ pub(crate) fn sidebar_address(b: &Browser, cx: &mut Context<Browser>) -> Div {
         .gap(px(FIELD_GAP))
         .rounded(px(PILL / 2.))
         .font_family(SYSTEM_FONT)
-        .bg(Theme::address_fill())
+        .bg(Secure::chip())
         .border_1()
         .border_color(Secure::hairline())
-        .map(|d| ui::glass::tinted(d, PILL / 2., Theme::address_fill()))
+        .map(|d| ui::glass::tinted(d, PILL / 2., Secure::chip()))
         .whitespace_nowrap()
         .cursor_pointer()
         .relative()
@@ -501,10 +501,10 @@ fn origin_chip(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
         .items_center()
         .gap_2()
         .rounded(px(Theme::radius_row()))
-        .bg(Theme::address_fill())
+        .bg(Secure::chip())
         .border_1()
         .border_color(Secure::hairline())
-        .map(|d| ui::glass::tinted(d, Theme::radius_row(), Theme::address_fill()))
+        .map(|d| ui::glass::tinted(d, Theme::radius_row(), Secure::chip()))
         .font_family(SYSTEM_FONT)
         .cursor_pointer()
         .relative()
@@ -558,7 +558,7 @@ fn render_compact(b: &Browser, cx: &mut Context<Browser>) -> Div {
                     .items_center()
                     .gap_2p5()
                     .rounded(px(Theme::radius_row()))
-                    .map(|d| ui::glass::tinted(d, Theme::radius_row(), Theme::address_fill()))
+                    .map(|d| ui::glass::tinted(d, Theme::radius_row(), Secure::chip()))
                     .whitespace_nowrap()
                     .cursor_pointer()
                     .relative()
@@ -674,7 +674,8 @@ mod tests {
     use url::Url;
 
     /// Security UI draws only from `Secure` and the colours that delegate to it (threat model
-    /// S29), so no theme reaches it; layout values from `Theme` are fine.
+    /// S29), so a theme reaches only its fills, through `secure_fill`; layout values from `Theme`
+    /// are fine.
     #[test]
     fn security_ui_uses_no_themable_colour() {
         let allowed = ["radius_", "elevation(", "warning(", "danger(", "success(", "on_accent("];
@@ -692,9 +693,8 @@ mod tests {
             for name in functions {
                 let start = source.find(name).unwrap_or_else(|| panic!("{name} not found"));
                 let body = &source[start..start + source[start..].find("\n}\n").unwrap()];
-                let field: &[&str] = if matches!(*name, "fn origin_chip(" | "fn sidebar_address(") { &["address_fill("] } else { &[] };
                 for call in body.split("Theme::").skip(1) {
-                    assert!(allowed.iter().chain(field).any(|a| call.starts_with(a)), "{name} calls Theme::{}", &call[..call.len().min(24)]);
+                    assert!(allowed.iter().any(|a| call.starts_with(a)), "{name} calls Theme::{}", &call[..call.len().min(24)]);
                     checked += 1;
                 }
                 assert!(!body.contains(" surface(") && !body.contains(" button("), "{name} uses a themable control");

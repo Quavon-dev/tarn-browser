@@ -483,6 +483,23 @@ Security and privacy
      - The engine's own trust evaluation still runs; the exception only answers its failure for
        that certificate. It permits no change to the system's trust store and no new outbound
        request by the shell.
+   - **Extension servers** (threat model S10, S18). On every client, an extension's own pages
+     (popup, options and background worker) may read responses across origins from, and reach a
+     private-network address at, a host the user granted for them, under all of these conditions:
+     - Only the extension's own pages; content scripts and web pages keep the CORS and
+       private-network rules.
+     - The extension requests the host, or `<all_urls>`, in its `host_permissions`. A grant
+       covers one scheme, host and port, or every site when the extension requests `<all_urls>`.
+     - Only the user grants it, in Tarn: through a prompt the extension asks for with
+       `permissions.request`, which names the host and, for a private address, says it is on the
+       user's own network, or in Settings › Extensions. The every-site prompt says it includes servers
+       and devices on the user's network. "Allow extensions on every site" never grants it.
+     - Grants belong to one profile, are listed per extension in Settings › Extensions, where
+       each can be removed, and are deleted with the extension.
+     - Never in a private space, in a profile at Lockdown or for a host at Lockdown. Every host
+       not granted, including every other private address, stays blocked, and the HTTPS rules
+       still apply.
+     - It permits no page-to-shell bridge and no new outbound request by the shell.
    - **Engine updates that move the `cef` crate** (threat model S13). `chromium-update.yml`'s
      `tag` job may tag and release a merged Chromium update whose `cef` crate differs from the
      latest release's, in place of a maintainer starting that release, under all of these
@@ -497,15 +514,19 @@ Security and privacy
        changes code is still released by a maintainer.
      - The release is still signed and published only after a maintainer approves its
        `release-signing` deployment.
-   - **Themed address field** (threat model S29). On every client, the address field's fill may
-     take the active theme's colour, under all of these conditions:
-     - Only the fill. The address, "Not Secure", the placeholder, the Shield button, the field's
-       edge, hover and pressed states and every other piece of security UI keep the fixed colours
-       of the scheme.
-     - The theme's fill is used only while it is opaque and the fixed address text, the "Not
-       Secure" colour and the placeholder stay at least as readable on it as on Tarn's own fill,
-       or 4.5:1; otherwise the field keeps Tarn's fill. One shared function decides
-       (`browser_core::theme::address_fill`), so every client decides alike.
+   - **Themed security surfaces** (threat model S29). On every client, the fill of security UI
+     may take the active theme's colour, under all of these conditions:
+     - Only the fill: the address field, banners (the agent-control banner among them), prompts,
+       toasts and notifications, the site settings card, blocking and certificate pages, download
+       warnings, the link peek's origin chip, the private and Shield chips and theme badges. Their
+       text, the warning, danger and success colours, icons, edges and hairlines, buttons and
+       hover and pressed states keep the fixed colours of the scheme.
+     - The theme's fill is used only while it is opaque and every fixed colour drawn on it stays
+       at least as readable on it as on Tarn's own fill, or 4.5:1, also under the fixed hover,
+       pressed and button tints; otherwise the surface keeps Tarn's fill. One shared function
+       decides (`browser_core::theme::secure_fill`), so every client decides alike.
+     - The agent-control indicator keeps every requirement of S22 and S31: its text and its stop
+       control stay readable under the same check.
    - **CLI all-access mode** (threat model S17). On desktop, the Claude Code or Codex CLI the user
      chose as the assistant's provider may run with its own tools on, so it can read, change and
      delete files and run commands as the user, under all of these conditions:

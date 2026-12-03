@@ -84,7 +84,7 @@ fn address(ui: Ui) -> View {
         .pl(px(PILL_INSET - 1.))
         .pr(px(4.))
         .rounded(px(PILL / 2.))
-        .bg(Theme::address_fill)
+        .bg(Secure::chip)
         .border_1()
         .border_color(move || if ui.editing.get() { Theme::accent_text() } else { Secure::hairline() })
         .font_family(SYSTEM_FONT)
