@@ -65,6 +65,10 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- The sidebar's bottom bar shows your spaces as dots beside the space name, the current one a
+  wider pill in the space's colour. Click a dot to go to that space; past eight spaces the rest
+  show as "+N", which opens the space menu. With one space only the name shows. On macOS, Windows,
+  Linux and in the sidebar layout on iPad and Android tablets.
 - A new first run: after the opening glide, five short scenes ask what most people set once. Bring
   your bookmarks, history and sign-ins over from the browser you used, which is read only once you
   press Continue and then counts up what came over; pick a look (Night, Daylight or Dusk) with

@@ -1375,8 +1375,7 @@ fn footer(bar: Bar) -> View {
         }))
         .child(
             text(move || SharedString::from(ui.read(|s| s.model.current_space().map(|c| c.space.name.clone()).unwrap_or_default())))
-                .text_size(px(14.))
-                .font_weight(FontWeight::BOLD)
+                .text_size(px(TEXT))
                 .text_color(Theme::text)
                 .truncate(),
         )
@@ -1428,10 +1427,39 @@ fn footer(bar: Bar) -> View {
                 .flex_1()
                 .min_w(px(0.))
                 .flex_row()
+                .items_center()
                 .justify_center()
+                .child(themed(move || space_dots(bar)))
                 .child(view().relative().min_w(px(0.)).child(space).child(menu_anchor(bar, Target::Space))),
         )
         .child(view().w(px(BUTTON)).flex_none().relative().child(profile).child(menu_anchor(bar, Target::Profile)))
+}
+
+fn space_dots(bar: Bar) -> View {
+    let ui = bar.ui;
+    let (shown, dots) = ui.read(|s| {
+        let shown = bar::space_dots(&s.model);
+        let dots = shown
+            .dots
+            .iter()
+            .filter_map(|&ix| {
+                let space = s.model.spaces.get(ix)?;
+                Some(tarn_nsh_shared::sidebar::SpaceDot {
+                    ix,
+                    name: space.space.name.clone(),
+                    color: space.space.color.clone(),
+                    private: space.private,
+                    current: ix == s.model.space_ix,
+                })
+            })
+            .collect();
+        (shown, dots)
+    });
+    let pick = move |ix| {
+        motion::space_switch();
+        act(ui, move |s| s.choose_space(ix, browser_core::now()));
+    };
+    tarn_nsh_shared::sidebar::space_dots(dots, shown.more, pick, move || open_menu(bar, Target::Space, Point::new(Points(0.), Points(0.))))
 }
 
 fn background(ui: Ui) -> AnyElement {

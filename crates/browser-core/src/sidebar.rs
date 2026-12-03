@@ -495,6 +495,36 @@ pub fn neighbour_space(model: &Model, step: Step, allowed: impl Fn(&SpaceRef) ->
     }
 }
 
+/// How many dots the sidebar's bottom bar shows before the rest become "+N".
+pub const SPACE_DOTS: usize = 8;
+
+/// The dots of the sidebar's bottom bar: `dots` are `model.spaces` indices in order, `current`
+/// is where the current space sits among them, and `more` counts the spaces left out.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SpaceDots {
+    pub dots: Vec<usize>,
+    pub current: Option<usize>,
+    pub more: usize,
+}
+
+/// One dot per space the switcher lists, none while there is only one, the current always among them.
+pub fn space_dots(model: &Model) -> SpaceDots {
+    let shown: Vec<usize> = (0..model.spaces.len()).filter(|&ix| model.space_shown(ix)).collect();
+    dots_for(&shown, model.space_ix, SPACE_DOTS)
+}
+
+fn dots_for(shown: &[usize], current: usize, cap: usize) -> SpaceDots {
+    if shown.len() < 2 || cap == 0 {
+        return SpaceDots::default();
+    }
+    let mut dots: Vec<usize> = shown.iter().copied().take(cap).collect();
+    if !dots.contains(&current) && shown.contains(&current) {
+        dots.pop();
+        dots.push(current);
+    }
+    SpaceDots { current: dots.iter().position(|&ix| ix == current), more: shown.len() - dots.len(), dots }
+}
+
 /// How many of a profile's latest chats the sidebar lists.
 pub const CHATS_SHOWN: usize = 4;
 
@@ -1097,5 +1127,33 @@ mod tests {
         let not_work = |s: &SpaceRef| s.space.name != "Work";
         assert_eq!(neighbour_space(&model, Step::Next, not_work), Some(2), "a space the process may not show is stepped over");
         assert_eq!(neighbour_space(&model, Step::Next, |_| false), None);
+    }
+
+    #[test]
+    fn space_dots_list_shown_spaces_up_to_the_cap() {
+        assert_eq!(dots_for(&[0], 0, 8), SpaceDots::default(), "one space shows only its name");
+        assert_eq!(dots_for(&[], 0, 8), SpaceDots::default());
+        assert_eq!(dots_for(&[0, 2, 3], 2, 8), SpaceDots { dots: vec![0, 2, 3], current: Some(1), more: 0 });
+        let many: Vec<usize> = (0..11).collect();
+        assert_eq!(dots_for(&many, 3, 8), SpaceDots { dots: (0..8).collect(), current: Some(3), more: 3 });
+        let far = dots_for(&many, 10, 8);
+        assert_eq!(far.dots, vec![0, 1, 2, 3, 4, 5, 6, 10], "the current space keeps its dot past the cap");
+        assert_eq!((far.current, far.more), (Some(7), 3));
+        assert_eq!(dots_for(&(0..8).collect::<Vec<_>>(), 7, 8).more, 0);
+    }
+
+    #[test]
+    fn space_dots_skip_hidden_spaces_but_not_the_current_one() {
+        let (_dir, core, mut model) = opened();
+        assert_eq!(space_dots(&model), SpaceDots::default());
+        let profile = model.spaces[0].space.profile_id;
+        core.disk.create_space(profile, "Work", "").unwrap();
+        core.disk.create_space(profile, "Play", "").unwrap();
+        model.reload_spaces(&core);
+        assert_eq!(space_dots(&model), SpaceDots { dots: vec![0, 1, 2], current: Some(0), more: 0 });
+        model.spaces[1].space.hidden = true;
+        assert_eq!(space_dots(&model).dots, vec![0, 2]);
+        model.space_ix = 1;
+        assert_eq!(space_dots(&model), SpaceDots { dots: vec![0, 1, 2], current: Some(1), more: 0 });
     }
 }

@@ -227,3 +227,46 @@ mod tests {
         assert_eq!(group_color("nope", -9), rgb(PROFILE_COLORS[9 % PROFILE_COLORS.len()].1));
     }
 }
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SpaceDot {
+    pub ix: usize,
+    pub name: String,
+    pub color: String,
+    pub private: bool,
+    pub current: bool,
+}
+
+/// The spaces as dots beside the space switcher, the current one a pill; `more` spaces left out
+/// show as "+N", which opens the space menu like the switcher.
+pub fn space_dots(dots: Vec<SpaceDot>, more: usize, pick: impl Fn(usize) + Clone + 'static, open: impl Fn() + 'static) -> View {
+    let dot = move |d: SpaceDot| {
+        let color = match (d.private, d.current) {
+            (true, _) => Theme::warning(),
+            (false, true) => Theme::profile_color(&d.color).unwrap_or(Theme::space_label()),
+            (false, false) => Theme::faint(),
+        };
+        let name = browser_core::text::bounded_title(&d.name);
+        let pick = pick.clone();
+        let ix = d.ix;
+        view().tooltip(tip(&name, Placement::Top)).child(
+            crate::controls::pressable(format!("Space {name}"), move || pick(ix))
+                .h(px(20.))
+                .px(px(3.))
+                .items_center()
+                .justify_center()
+                .rounded(px(Theme::radius_small()))
+                .child(view().w(px(if d.current { 16. } else { 6. })).h(px(6.)).rounded(px(3.)).bg(color)),
+        )
+    };
+    let more = (more > 0).then(|| {
+        crate::controls::pressable("More spaces".to_owned(), open)
+            .h(px(20.))
+            .px_1()
+            .items_center()
+            .justify_center()
+            .rounded(px(Theme::radius_small()))
+            .child(text(format!("+{more}")).text_size(px(TEXT_SMALL)).text_color(Theme::faint))
+    });
+    view().flex_row().flex_none().items_center().children(dots.into_iter().map(dot)).children(more)
+}

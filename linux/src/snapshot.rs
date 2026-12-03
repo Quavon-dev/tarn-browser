@@ -138,6 +138,7 @@ pub struct SplitView {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Snapshot {
     pub spaces: Vec<SpaceItem>,
+    pub space_dots: browser_core::sidebar::SpaceDots,
     pub profile: String,
     pub profile_color: String,
     pub space_name: String,
@@ -562,6 +563,7 @@ pub fn snapshot_with(b: &Browser, web_shown: bool, heavy: &HashSet<TabKey>) -> S
                 }
             })
             .collect(),
+        space_dots: browser_core::sidebar::space_dots(&b.model),
         profile: b.model.current_space().map(|_| space_label(b, b.model.space_ix)).unwrap_or_default(),
         profile_color: profile_row.map(|p| p.color).unwrap_or_default(),
         space_name: b.model.current_space().map(|s| if s.private { space_label(b, b.model.space_ix) } else { s.space.name.clone() }).unwrap_or_default(),
