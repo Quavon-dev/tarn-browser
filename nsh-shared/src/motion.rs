@@ -117,6 +117,10 @@ pub trait Smooth: Styled + Sized {
 
 impl<S: Styled> Smooth for S {}
 
+pub fn pressed<S: Styled>(style: S) -> S {
+    style.scale(|| browser_core::motion::press_scale(1., reduced()))
+}
+
 /// A right chevron that turns down while `open`, and back from wherever it is when it changes again.
 pub fn chevron(open: impl Fn() -> bool + 'static, size: f32) -> View {
     view().child(crate::icons::icon(crate::icons::CHEVRON_RIGHT, size)).rotate(move || radians(if open() { std::f32::consts::FRAC_PI_2 } else { 0. })).smooth()

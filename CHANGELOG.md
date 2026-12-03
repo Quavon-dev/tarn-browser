@@ -33,6 +33,8 @@ All notable changes to Tarn are documented in this file. The format is based on
   tabs arrives with them and their folders, nested as in Arc, and Arc's Favorites join the bookmarks
   under Imported from Arc › Favorites. A space or folder of the same name is reused, so importing
   again adds nothing twice. On macOS and Windows.
+- Buttons, icon buttons, segments and list rows shrink a little while held down, on every client;
+  Reduce Motion keeps them still and shows the press in their fill.
 
 ### Changed
 

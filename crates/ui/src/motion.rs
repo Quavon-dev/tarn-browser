@@ -4,8 +4,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 pub use browser_core::motion::{
-    EXIT, FADE, GROW, HOVER_IN, HOVER_OUT, POP, POPUP_TRAVEL, PRESS, RELOAD_SPIN, SETTLE, SLIDE, SLIDE_TO, SPIN_TURN, STAGGER, SWEEP, TAB_IN, TAB_OUT,
-    TILE_RISE, Tween, arrive, bounce, spring,
+    EXIT, FADE, GROW, HOVER_IN, HOVER_OUT, POP, POPUP_TRAVEL, PRESS, PRESS_SCALE, RELOAD_SPIN, SETTLE, SLIDE, SLIDE_TO, SPIN_TURN, STAGGER, SWEEP, TAB_IN,
+    TAB_OUT, TILE_RISE, Tween, arrive, bounce, press_scale, spring,
 };
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Bounds, DispatchPhase, Element, ElementId, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId,
@@ -219,6 +219,26 @@ pub fn hover_fill_with(radius: f32, hover: Rgba, pressed: Rgba) -> Hover<gpui::D
 pub fn hover_fill_in(fill: gpui::Div, hover: Rgba, pressed: Rgba) -> Hover<gpui::Div> {
     let clear = Rgba { a: 0., ..hover };
     on_pointer("hover-fill", fill.absolute().inset_0(), move |d, hovered, held| d.bg(mix(mix(clear, hover, hovered), pressed, held)))
+}
+
+pub fn press_fill(radius: f32) -> Hover<gpui::Div> {
+    press_fill_with(radius, crate::theme::Theme::hover(), crate::theme::Theme::pressed())
+}
+
+pub fn press_fill_with(radius: f32, hover: Rgba, pressed: Rgba) -> Hover<gpui::Div> {
+    let clear = Rgba { a: 0., ..hover };
+    on_pointer("hover-fill", div().rounded(px(radius)).absolute().inset_0(), move |d, hovered, held| {
+        pressed_in(d.bg(mix(mix(clear, hover, hovered), pressed, held)), held)
+    })
+}
+
+pub fn press_body(body: gpui::Div) -> Hover<gpui::Div> {
+    on_pointer("press-body", body.absolute().inset_0(), |d, _, held| pressed_in(d, held))
+}
+
+fn pressed_in<E: Styled>(element: E, held: f32) -> E {
+    let inset = gpui::relative((1. - press_scale(held, reduced())) / 2.);
+    element.top(inset).bottom(inset).left(inset).right(inset)
 }
 
 /// `element`'s text colour eases from `rest` to `hover` while the pointer is on it.

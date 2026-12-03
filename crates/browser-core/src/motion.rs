@@ -26,6 +26,7 @@ pub const TILE_RISE: f32 = 8.;
 pub const STAGGER: Duration = Duration::from_millis(22);
 /// A press deepening under the pointer.
 pub const PRESS: Duration = Duration::from_millis(40);
+pub const PRESS_SCALE: f32 = 0.97;
 /// One turn of a spinner, and how long Reload's arrow turns at least.
 pub const SPIN_TURN: Duration = Duration::from_millis(900);
 pub const RELOAD_SPIN: Duration = Duration::from_millis(600);
@@ -37,6 +38,10 @@ pub const POPUP_TRAVEL: f32 = 6.;
 pub fn spring(t: f32) -> f32 {
     let curve = |t: f32| 1. - (1. + 9. * t) * (-9. * t).exp();
     (curve(t.clamp(0., 1.)) / curve(1.)).clamp(0., 1.)
+}
+
+pub fn press_scale(held: f32, reduced: bool) -> f32 {
+    if reduced { 1. } else { 1. - (1. - PRESS_SCALE) * held.clamp(0., 1.) }
 }
 
 /// A spring that overshoots a little before it settles at 1.
@@ -126,6 +131,14 @@ mod tests {
         assert_eq!((frames[0], frames[100]), ((0., 1.), (1., 0.)));
         assert!(frames.windows(2).all(|w| w[0].0 <= w[1].0 && w[1].0 <= 1.));
         assert!(frames.iter().any(|f| f.1 < 0.), "it swings past its place");
+    }
+
+    #[test]
+    fn a_press_shrinks_a_little_unless_motion_is_reduced() {
+        assert_eq!((press_scale(0., false), press_scale(1., false)), (1., PRESS_SCALE));
+        assert!((0.95..1.).contains(&PRESS_SCALE));
+        assert!((press_scale(0.5, false) - (1. + PRESS_SCALE) / 2.).abs() < 1e-6);
+        assert_eq!((press_scale(1., true), press_scale(2., false), press_scale(-1., false)), (1., PRESS_SCALE, 1.));
     }
 
     #[test]

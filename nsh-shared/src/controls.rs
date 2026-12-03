@@ -8,7 +8,7 @@ use nsh_core::element::IntoProp;
 use nsh_core::prelude::*;
 
 use crate::icons;
-use crate::motion::{POP, SLIDE_TO, SPRING_DAMPING, ms, reduced, transition_ms};
+use crate::motion::{POP, SLIDE_TO, SPRING_DAMPING, ms, pressed, reduced, transition_ms};
 use crate::theme::{Paint, RADIUS_GROUP, SYSTEM_FONT, Secure, TEXT, TEXT_SMALL, TEXT_TITLE, Theme};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,7 +79,7 @@ pub fn label(content: impl IntoReactive<SharedString>) -> Text {
 }
 
 pub fn pressable<M>(name: impl IntoProp<Option<SharedString>, M>, press: impl Fn() + 'static) -> ButtonElement {
-    tab_stop(button().accessibility_label(name).on_press(press).smooth().hover(|s| s.bg(Theme::hover())).active(|s| s.bg(Theme::pressed())))
+    tab_stop(button().accessibility_label(name).on_press(press).smooth().hover(|s| s.bg(Theme::hover())).active(|s| pressed(s.bg(Theme::pressed()))))
 }
 
 /// A button reached with Tab: ringed while the keyboard focus shows on it, dimmed while disabled.
@@ -100,7 +100,7 @@ pub fn icon_button<M>(icon: impl IntoElement, name: impl IntoProp<Option<SharedS
 fn pill_button(name: String, glyph: Option<&str>, press: impl Fn() + 'static, primary: bool) -> ButtonElement {
     let m = metrics();
     let button = if primary {
-        tab_stop(button().accessibility_label(name.clone()).on_press(press).smooth().hover(|s| s.opacity(0.88)).active(|s| s.opacity(0.7)))
+        tab_stop(button().accessibility_label(name.clone()).on_press(press).smooth().hover(|s| s.opacity(0.88)).active(|s| pressed(s.opacity(0.7))))
     } else {
         pressable(name.clone(), press)
     }
@@ -135,7 +135,7 @@ pub fn secure_button(name: impl Into<String>, press: impl Fn() + 'static, primar
         .bg(fill)
         .smooth()
         .hover(move |s| if primary { s.opacity(0.88) } else { s.bg(Secure::hover()) })
-        .active(move |s| if primary { s.opacity(0.7) } else { s.bg(Secure::pressed()) });
+        .active(move |s| pressed(if primary { s.opacity(0.7) } else { s.bg(Secure::pressed()) }));
     let button = tab_stop(button);
     let text = text(name).text_size(px(m.text)).font_family(SYSTEM_FONT).text_color(if primary { Theme::on_fill(Secure::accent()) } else { Secure::text() });
     match density() {
@@ -159,7 +159,7 @@ pub fn secure_ghost(name: impl Into<String>, press: impl Fn() + 'static) -> Butt
             .rounded(px(m.pill_height / 2.))
             .smooth()
             .hover(|s| s.bg(Secure::hover()))
-            .active(|s| s.bg(Secure::pressed())),
+            .active(|s| pressed(s.bg(Secure::pressed()))),
     )
     .child(text(name).text_size(px(m.text)).font_family(SYSTEM_FONT).font_weight(FontWeight::MEDIUM).text_color(Secure::text()))
 }
