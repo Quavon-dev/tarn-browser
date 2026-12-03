@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The official catalogs of extensions and of themes and search bar effects.
+//! The official catalogs of extensions and of themes, search bar effects and backdrops.
 //! Each is `index.json` and `index.sig` on a release of its own repository, signed with a key of
 //! its own and a context of its own, so neither catalog's signature verifies as the other.
 
@@ -29,6 +29,10 @@ pub const THEME_CATALOG_PUBLIC_KEY: [u8; 32] =
 pub const MAX_THEME_BYTES: u64 = 256 * 1024;
 /// The largest effect an official entry may name (`browser_core::effect_file::MAX_EFFECT_BYTES`).
 pub const MAX_EFFECT_BYTES: u64 = 16 * 1024;
+/// The largest backdrop an official entry may name (`browser_core::backdrop_file::MAX_BACKDROP_BYTES`).
+pub const MAX_BACKDROP_BYTES: u64 = 256 * 1024;
+/// The most layers a backdrop draws (`browser_core::backdrop::MAX_LAYERS`).
+pub const MAX_BACKDROP_LAYERS: u8 = 4;
 pub const EFFECT_KINDS: [&str; 4] = ["glow", "flames", "aurora", "sparkle"];
 
 /// One catalog: what its index declares, what is signed before it, and where its files live.
@@ -81,6 +85,8 @@ pub struct Index {
     #[serde(default)]
     pub effects: Vec<EffectEntry>,
     #[serde(default)]
+    pub backdrops: Vec<BackdropEntry>,
+    #[serde(default)]
     pub revoked: Vec<Revoked>,
 }
 
@@ -94,6 +100,24 @@ pub struct EffectEntry {
     pub version: String,
     /// One of `EFFECT_KINDS`; a file that draws another is refused.
     pub kind: String,
+    pub url: String,
+    pub sha256: String,
+    pub size: u64,
+}
+
+/// An official start page backdrop: a `backdrop.css` mirrored in the theme catalog's repository,
+/// at `<id>-<version>/backdrop.css`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct BackdropEntry {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub author: String,
+    pub version: String,
+    /// How many layers it draws and whether one reacts to the pointer; a file that differs is refused.
+    pub layers: u8,
+    #[serde(default)]
+    pub reacts: bool,
     pub url: String,
     pub sha256: String,
     pub size: u64,
@@ -208,9 +232,18 @@ pub fn verify_catalog(catalog: &Catalog, index: &[u8], signature: &[u8], public_
             && parsed.effects.iter().all(|e| {
                 valid_id(&e.id) && valid_sha256(&e.sha256) && catalog.valid_url(&e.url) && e.size <= MAX_EFFECT_BYTES && EFFECT_KINDS.contains(&e.kind.as_str())
             })
+            && parsed.backdrops.iter().all(|e| {
+                valid_id(&e.id)
+                    && valid_sha256(&e.sha256)
+                    && catalog.valid_url(&e.url)
+                    && e.url.ends_with(&format!("/download/{}-{}/backdrop.css", e.id, e.version))
+                    && e.size <= MAX_BACKDROP_BYTES
+                    && e.layers <= MAX_BACKDROP_LAYERS
+            })
     } else {
         parsed.themes.is_empty()
             && parsed.effects.is_empty()
+            && parsed.backdrops.is_empty()
             && parsed.extensions.iter().all(|e| valid_id(&e.id) && valid_sha256(&e.sha256) && catalog.valid_url(&e.url))
     };
     let mut ids = BTreeSet::new();
@@ -220,6 +253,7 @@ pub fn verify_catalog(catalog: &Catalog, index: &[u8], signature: &[u8], public_
         .map(|e| e.id.as_str())
         .chain(parsed.themes.iter().map(|e| e.id.as_str()))
         .chain(parsed.effects.iter().map(|e| e.id.as_str()))
+        .chain(parsed.backdrops.iter().map(|e| e.id.as_str()))
         .all(|id| ids.insert(id));
     if parsed.kind != catalog.kind || !entries_ok || !unique || !parsed.revoked.iter().all(|r| valid_id(&r.id) && valid_sha256(&r.sha256)) {
         return Err(CatalogError::BadIndex);
@@ -444,6 +478,57 @@ mod tests {
         extensions["effects"] = serde_json::json!([effect_entry()]);
         let bytes = extensions.to_string().into_bytes();
         assert_eq!(verify(&bytes, &signed(&bytes), &public()).unwrap_err(), CatalogError::BadIndex, "no effects in the extension catalog");
+    }
+
+    fn backdrop_entry() -> serde_json::Value {
+        serde_json::json!({
+            "id": "night-rain", "name": "Night Rain", "author": "Tarn", "version": "2", "size": 4000, "layers": 3, "reacts": true,
+            "url": format!("https://github.com/{}/releases/download/night-rain-2/backdrop.css", THEMES.repo),
+            "sha256": "f".repeat(64)
+        })
+    }
+
+    fn backdrop_index(backdrops: serde_json::Value) -> Vec<u8> {
+        serde_json::json!({ "kind": THEMES.kind, "version": 4, "created": NOW, "themes": [theme_entry()], "effects": [effect_entry()], "backdrops": backdrops })
+            .to_string()
+            .into_bytes()
+    }
+
+    #[test]
+    fn backdrop_entries_are_checked_and_ids_are_unique_across_kinds() {
+        let parsed = verify_themes(&backdrop_index(serde_json::json!([backdrop_entry()]))).unwrap();
+        let b = &parsed.backdrops[0];
+        assert_eq!((b.id.as_str(), b.size, b.layers, b.reacts, parsed.effects.len()), ("night-rain", 4000, 3, true, 1));
+        assert!(verify_themes(&effect_index(serde_json::json!([effect_entry()]))).unwrap().backdrops.is_empty(), "an index without backdrops still verifies");
+        let mut largest = backdrop_entry();
+        largest["size"] = serde_json::json!(262_144);
+        assert!(verify_themes(&backdrop_index(serde_json::json!([largest]))).is_ok(), "the limit itself is allowed");
+        for (field, value) in [
+            ("id", serde_json::json!("Night Rain")),
+            ("url", serde_json::json!(format!("https://github.com/{CATALOG_REPO}/releases/download/night-rain-2/backdrop.css"))),
+            ("url", serde_json::json!(format!("https://github.com/{}/releases/download/night-rain-1/backdrop.css", THEMES.repo))),
+            ("url", serde_json::json!(format!("https://github.com/{}/releases/download/night-rain-2/theme.css", THEMES.repo))),
+            ("url", serde_json::json!("https://example.org/night-rain-2/backdrop.css")),
+            ("size", serde_json::json!(MAX_BACKDROP_BYTES + 1)),
+            ("sha256", serde_json::json!("x")),
+            ("layers", serde_json::json!(MAX_BACKDROP_LAYERS + 1)),
+            ("layers", serde_json::json!(null)),
+        ] {
+            let mut entry = backdrop_entry();
+            entry[field] = value;
+            assert_eq!(verify_themes(&backdrop_index(serde_json::json!([entry]))).unwrap_err(), CatalogError::BadIndex, "{field}");
+        }
+        for taken in ["glacier", "northern-lights"] {
+            let mut entry = backdrop_entry();
+            entry["id"] = serde_json::json!(taken);
+            entry["url"] = serde_json::json!(format!("https://github.com/{}/releases/download/{taken}-2/backdrop.css", THEMES.repo));
+            assert_eq!(verify_themes(&backdrop_index(serde_json::json!([entry]))).unwrap_err(), CatalogError::BadIndex, "{taken}");
+        }
+        assert_eq!(verify_themes(&backdrop_index(serde_json::json!([backdrop_entry(), backdrop_entry()]))).unwrap_err(), CatalogError::BadIndex, "twice");
+        let mut extensions: serde_json::Value = serde_json::from_slice(&index(2, NOW)).unwrap();
+        extensions["backdrops"] = serde_json::json!([backdrop_entry()]);
+        let bytes = extensions.to_string().into_bytes();
+        assert_eq!(verify(&bytes, &signed(&bytes), &public()).unwrap_err(), CatalogError::BadIndex, "no backdrops in the extension catalog");
     }
 
     #[test]

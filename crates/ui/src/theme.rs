@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{PoisonError, RwLock};
+use std::sync::{Arc, PoisonError, RwLock};
 
+use browser_core::backdrop::Scene;
 use browser_core::effects::Style;
-use browser_core::theme::{Fog, Scheme, Tokens};
+use browser_core::theme::{Scheme, Tokens};
 use gpui::{Background, BoxShadow, Rgba, SharedString, linear_color_stop, linear_gradient, point, px, rgb, rgba};
 
 pub struct Theme;
@@ -50,6 +51,7 @@ pub const PROFILE_COLORS: [(&str, u32); 8] = [
 /// The active theme's tokens, shared by every window on the main thread.
 static TOKENS: RwLock<Tokens> = RwLock::new(Tokens::DARK);
 static SEARCH_EFFECT: RwLock<Option<Style>> = RwLock::new(None);
+static SCENE: RwLock<Option<Arc<Scene>>> = RwLock::new(None);
 static FONT: RwLock<Option<SharedString>> = RwLock::new(None);
 static LIGHT: AtomicBool = AtomicBool::new(false);
 static COMPACT: AtomicBool = AtomicBool::new(false);
@@ -232,20 +234,20 @@ impl Theme {
         drop(tokens);
         GENERATION.fetch_add(1, Ordering::Relaxed);
     }
-    /// Colours of `browser_core::fog` shades 1 to 4: faint, mid and peak cloud, and the lit edges
-    /// between mid and peak.
-    pub fn fog(shade: u8) -> Rgba {
-        get(|t| rgba(t.fog[usize::from(shade.clamp(1, 4)) - 1]))
-    }
-    pub fn fog_mode() -> Fog {
-        get(|t| t.fog_mode)
-    }
     /// The search bar effect to draw, `browser_core::theme_library::search_effect`.
     pub fn search_effect() -> Style {
         SEARCH_EFFECT.read().unwrap_or_else(PoisonError::into_inner).unwrap_or_else(|| Style::from_theme(&Self::tokens()))
     }
     pub fn set_search_effect(style: Style) {
         *SEARCH_EFFECT.write().unwrap_or_else(PoisonError::into_inner) = Some(style);
+        GENERATION.fetch_add(1, Ordering::Relaxed);
+    }
+    /// The start page backdrop to draw, `browser_core::theme_library::scene`.
+    pub fn scene() -> Arc<Scene> {
+        SCENE.read().unwrap_or_else(PoisonError::into_inner).clone().unwrap_or_else(|| Arc::new(Scene::fog(&Self::tokens())))
+    }
+    pub fn set_scene(scene: Scene) {
+        *SCENE.write().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(scene));
         GENERATION.fetch_add(1, Ordering::Relaxed);
     }
     pub fn radius_small() -> f32 {

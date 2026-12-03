@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime};
 
 use browser_core::theme::{self, Origin, Scheme, Selection, Source, ThemeRef};
 use browser_core::theme_fetch::{self as fetch, Pending, Release};
-use browser_core::theme_library::{self as library, Card, EffectChoice, hex, read_file as read_theme_file};
+use browser_core::theme_library::{self as library, BackdropChoice, Card, EffectChoice, hex, read_file as read_theme_file};
 use gpui::{
     AnyElement, AppContext, Context, Entity, Focusable, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled,
     Subscription, Window, div, prelude::FluentBuilder, px, rgba,
@@ -24,6 +24,27 @@ use ui::controls::text_block;
 use ui::text::OneLine;
 
 use super::{SettingsWindow, label};
+
+type Add = fn(&store::Store, &str, i64) -> Result<Id, String>;
+
+/// A list of installable files of one kind, as Settings › Appearance shows effects and backdrops.
+struct Installable<C> {
+    key: &'static str,
+    title: &'static str,
+    noun: &'static str,
+    theme: (C, &'static str),
+    none: (C, &'static str),
+    installed: fn(Id) -> C,
+    chosen: C,
+    rows: Vec<library::EffectRow>,
+    notice: Option<String>,
+    store: (&'static str, &'static str),
+    file: (&'static str, &'static str),
+    note: &'static str,
+    choose: fn(&store::Store, C) -> Result<(), String>,
+    remove: fn(&store::Store, Id) -> Result<(), String>,
+    add: Add,
+}
 
 /// The colour editor's theme, one field per colour, and their subscriptions.
 type ColorEditor = (Id, Vec<(&'static str, Entity<TextInput>)>, Vec<Subscription>);
@@ -683,82 +704,110 @@ impl SettingsWindow {
         Self::choices(key, choices.to_vec(), current, pick, cx)
     }
 
-    fn choose_effect(&mut self, choice: EffectChoice, cx: &mut Context<Self>) {
-        let saved = library::set_effect_choice(&crate::shared::core(cx).disk, choice);
-        self.report(saved, "", cx);
-        self.appearance.message = self.appearance.message.take().filter(|(error, _)| *error);
-    }
-
-    fn add_effect(&mut self, css: Result<String, String>, cx: &mut Context<Self>) {
+    fn add_installable(&mut self, css: Result<String, String>, add: Add, cx: &mut Context<Self>) {
         let disk = &crate::shared::core(cx).disk;
-        let added = css.and_then(|css| library::add_effect(disk, &css, browser_core::now()).map(drop));
+        let added = css.and_then(|css| add(disk, &css, browser_core::now()).map(drop));
         self.report(added, "Added.", cx);
     }
 
-    fn import_effect_file(&mut self, cx: &mut Context<Self>) {
+    fn import_installable(&mut self, add: Add, cx: &mut Context<Self>) {
         let paths = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: None });
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = paths.await else { return };
             let Some(path) = paths.into_iter().next() else { return };
             let css = read_theme_file(&path);
-            this.update(cx, |this, cx| this.add_effect(css, cx)).ok();
+            this.update(cx, |this, cx| this.add_installable(css, add, cx)).ok();
         })
         .detach();
     }
 
-    fn remove_effect(&mut self, id: Id, cx: &mut Context<Self>) {
-        let removed = library::remove_effect(&crate::shared::core(cx).disk, id);
-        self.report(removed, "Removed.", cx);
-    }
-
     fn search_effect_section(&self, cx: &mut Context<Self>) -> AnyElement {
         let core = crate::shared::core(cx);
-        let chosen = library::effect_choice(&core.disk);
-        let notice = core.themes.borrow().effect_notice.clone();
-        let mut choices = vec![
-            (EffectChoice::Theme, text_block("From theme", "The theme's own effect, if it has one.")),
-            (EffectChoice::None, text_block("None", "No effect around the search field.")),
-        ];
+        let section = Installable {
+            key: "search-effect",
+            title: "Search Bar Effect",
+            noun: "effect",
+            theme: (EffectChoice::Theme, "The theme's own effect, if it has one."),
+            none: (EffectChoice::None, "No effect around the search field."),
+            installed: EffectChoice::Installed,
+            chosen: library::effect_choice(&core.disk),
+            rows: library::effect_rows(&core.disk),
+            notice: core.themes.borrow().effect_notice.clone(),
+            store: ("Add Effects\u{2026}", "Browse effects at themes.tarnbrowser.com and press Install in Tarn there."),
+            file: ("Add Effect from File\u{2026}", "An effect.css from someone else, marked Unverified."),
+            note: "On the start page and in the command bar.",
+            choose: library::set_effect_choice,
+            remove: library::remove_effect,
+            add: library::add_effect,
+        };
+        self.installable_section(section, cx)
+    }
+
+    fn backdrop_section(&self, cx: &mut Context<Self>) -> AnyElement {
+        let core = crate::shared::core(cx);
+        let section = Installable {
+            key: "backdrop",
+            title: "Backdrop",
+            noun: "backdrop",
+            theme: (BackdropChoice::Theme, "The theme's own backdrop, or its fog."),
+            none: (BackdropChoice::None, "Nothing behind the start card."),
+            installed: BackdropChoice::Installed,
+            chosen: library::backdrop_choice(&core.disk),
+            rows: library::backdrop_rows(&core.disk),
+            notice: core.themes.borrow().backdrop_notice.clone(),
+            store: ("Add Backdrops\u{2026}", "Browse backdrops at themes.tarnbrowser.com and press Install in Tarn there."),
+            file: ("Add Backdrop from File\u{2026}", "A backdrop.css from someone else, marked Unverified."),
+            note: "Behind the start page. A backdrop that reacts to the pointer sees it there only.",
+            choose: library::set_backdrop_choice,
+            remove: library::remove_backdrop,
+            add: library::add_backdrop,
+        };
+        self.installable_section(section, cx)
+    }
+
+    fn installable_section<C: Copy + PartialEq + 'static>(&self, s: Installable<C>, cx: &mut Context<Self>) -> AnyElement {
+        let mut choices = vec![(s.theme.0, text_block("From theme", s.theme.1)), (s.none.0, text_block("None", s.none.1))];
         let mut removable = vec![None, None];
         let mut usable = vec![true, true];
-        for effect in library::effect_rows(&core.disk) {
-            let body = div().flex_1().min_w_0().flex().flex_col().child(div().one_line(effect.name.clone())).child(badge_line(effect.badge));
-            choices.push((EffectChoice::Installed(effect.id), body));
-            removable.push(Some((effect.id, format!("Remove the effect \u{201C}{}\u{201D}?", effect.name))));
-            usable.push(!effect.withdrawn);
+        for item in s.rows {
+            let body = div().flex_1().min_w_0().flex().flex_col().child(div().one_line(item.name.clone())).child(badge_line(item.badge));
+            choices.push(((s.installed)(item.id), body));
+            removable.push(Some((item.id, format!("Remove the {} \u{201C}{}\u{201D}?", s.noun, item.name))));
+            usable.push(!item.withdrawn);
         }
+        let (choose, remove, add) = (s.choose, s.remove, s.add);
         let mut list = group();
-        for (ix, (((choice, body), remove), usable)) in choices.into_iter().zip(removable).zip(usable).enumerate() {
-            let mut item = row(ix == 0).id(("search-effect", ix)).child(radio(usable && choice == chosen)).child(body);
+        for (ix, (((choice, body), removal), usable)) in choices.into_iter().zip(removable).zip(usable).enumerate() {
+            let mut item = row(ix == 0).id(("choice", ix)).child(radio(usable && choice == s.chosen)).child(body);
             if usable {
-                item = tab_stop(item.cursor_pointer().child(hover_fill(0.)).on_click(cx.listener(move |this, _, _, cx| this.choose_effect(choice, cx))));
+                item = tab_stop(item.cursor_pointer().child(hover_fill(0.)).on_click(cx.listener(move |this, _, _, cx| {
+                    let saved = choose(&crate::shared::core(cx).disk, choice);
+                    this.report(saved, "", cx);
+                    this.appearance.message = this.appearance.message.take().filter(|(error, _)| *error);
+                })));
             }
-            if let Some((id, question)) = remove {
-                item = item.child(button(("search-effect-remove", ix), "Remove\u{2026}", false).on_click(cx.listener(move |this, _, window, cx| {
+            if let Some((id, question)) = removal {
+                item = item.child(button(("remove", ix), "Remove\u{2026}", false).on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
-                    this.ask(&question, None, &["Remove"], window, cx, move |this, _, cx| this.remove_effect(id, cx));
+                    this.ask(&question, None, &["Remove"], window, cx, move |this, _, cx| {
+                        let removed = remove(&crate::shared::core(cx).disk, id);
+                        this.report(removed, "Removed.", cx);
+                    });
                 })));
             }
             list = list.child(item);
         }
-        list = list
-            .child(self.link_row(
-                "effect-store",
-                "Add Effects\u{2026}",
-                "Browse effects at themes.tarnbrowser.com and press Install in Tarn there.",
-                engine::tarn_ext::THEME_STORE_URL,
-                cx,
-            ))
-            .child(
-                row(false)
-                    .child(text_block("Add Effect from File\u{2026}", "An effect.css from someone else, marked Unverified."))
-                    .child(button("effect-import", "Choose File\u{2026}", false).on_click(cx.listener(|this, _, _, cx| this.import_effect_file(cx)))),
-            );
+        list = list.child(self.link_row("store", s.store.0, s.store.1, engine::tarn_ext::THEME_STORE_URL, cx)).child(
+            row(false)
+                .child(text_block(s.file.0, s.file.1))
+                .child(button("import", "Choose File\u{2026}", false).on_click(cx.listener(move |this, _, _, cx| this.import_installable(add, cx)))),
+        );
         div()
-            .child(section("Search Bar Effect"))
+            .id(s.key)
+            .child(section(s.title))
             .child(list)
-            .when_some(notice, |d, notice| d.child(div().pt_2().text_color(Secure::warning()).child(notice)))
-            .child(note("On the start page and in the command bar."))
+            .when_some(s.notice, |d, notice| d.child(div().pt_2().text_color(Secure::warning()).child(notice)))
+            .child(note(s.note))
             .into_any_element()
     }
 
@@ -1028,7 +1077,7 @@ impl SettingsWindow {
         }
         let repo = self.appearance.repo.clone();
         let busy = self.appearance.busy;
-        page = page.child(self.search_effect_section(cx));
+        page = page.child(self.search_effect_section(cx)).child(self.backdrop_section(cx));
         if let Some(official) = self.official_section(cx) {
             page = page.child(official);
         }

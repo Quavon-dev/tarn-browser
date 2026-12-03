@@ -96,6 +96,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "backdrop_parse"
+path = "fuzz_targets/backdrop_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "github_fetch"
 path = "fuzz_targets/github_fetch.rs"
 test = false

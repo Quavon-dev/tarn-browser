@@ -18,6 +18,8 @@ use url::Url;
 
 pub mod agent;
 pub mod assistant;
+pub mod backdrop;
+pub mod backdrop_file;
 pub mod bookmarks;
 pub mod capture;
 pub mod cert_error;

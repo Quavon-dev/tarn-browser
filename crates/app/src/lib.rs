@@ -121,6 +121,7 @@ actions!(
         ToggleSidebarChats,
         ToggleGlassDesign,
         NextSearchEffect,
+        NextBackdrop,
         OpenAppMenu
     ]
 );
@@ -159,6 +160,7 @@ pub(crate) fn command_action(command: browser_core::palette::Command) -> Option<
         C::SidebarChats => &ToggleSidebarChats,
         C::GlassDesign => &ToggleGlassDesign,
         C::NextSearchEffect => &NextSearchEffect,
+        C::NextBackdrop => &NextBackdrop,
         C::CloseAllTabs => &CloseAllTabs,
         C::ShowLibrary => &ToggleLibrary,
         C::SaveSnapshot => &library::SaveSnapshot,
@@ -264,7 +266,7 @@ impl Browser {
             window.focus(&self.focus_handle(cx));
         }
         let start = (self.command_mode.is_some() && !self.inline_editing()) || self.model.active.is_none();
-        let watch = self.watch.element(start, [self.fog.entity_id(), self.search_fx.entity_id()], window, cx);
+        let watch = self.watch.element(start, [self.start_backdrop.entity_id(), self.search_fx.entity_id()], window, cx);
         let mut root = self.root_shell(cx);
         root = self.root_tab_actions(root, cx);
         root = self.root_listeners(root, cx);
@@ -527,6 +529,12 @@ impl Browser {
             .on_action(cx.listener(|b, _: &ToggleSidebarChats, _, cx| b.set_pref(prefs::Pref::SidebarChats, !b.pref(prefs::Pref::SidebarChats), cx)))
             .on_action(cx.listener(|b, _: &NextSearchEffect, _, cx| {
                 if let Err(e) = browser_core::theme_library::next_effect(&b.core.disk) {
+                    b.show_toast_as(browser_core::toast::Tone::Warning, e, None, cx);
+                }
+                cx.defer(themes::changed);
+            }))
+            .on_action(cx.listener(|b, _: &NextBackdrop, _, cx| {
+                if let Err(e) = browser_core::theme_library::next_backdrop(&b.core.disk) {
                     b.show_toast_as(browser_core::toast::Tone::Warning, e, None, cx);
                 }
                 cx.defer(themes::changed);

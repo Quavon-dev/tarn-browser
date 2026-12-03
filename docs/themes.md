@@ -132,3 +132,59 @@ Glow, Flames, Aurora and Sparkle are official effects with the catalog ids `glow
 copy, installed from the file compiled into Tarn (`effects::RETIRED`), which is byte for byte the
 catalog's, so catalog updates and withdrawals reach it as long as those ids stay. A withdrawn effect is no longer drawn and the theme's shows instead, with a
 notice; Reduce Motion draws every effect as one still frame.
+
+## Backdrops
+
+A backdrop is what the start page draws behind its card, where the ASCII fog has always been, and
+never behind web content, settings or security UI. It is one UTF-8 `.css` file of at most 256 KiB,
+never code: no images, no `url()`, no `var()`, nothing fetched. Tarn's own renderer draws it from up
+to four declared layers.
+
+```css
+@tarn-backdrop { name: "Night Rain"; author: "You"; version: "1"; }
+@tarn-layer gradient  { kind: radial; colors: #0b1022, #1b2a55; speed: 10; }
+@tarn-layer particles { shape: line; count: 300; motion: fall; angle: 100; size: 1 3; colors: #8ab4ff80; react: avoid; }
+```
+
+A file needs exactly one `@tarn-backdrop` block (name, author and version, cleaned like a theme's)
+and at most four `@tarn-layer <type>` blocks, drawn in order, the first at the back; a file without
+the block or with more layers is refused, and one with no layers draws nothing. Every layer takes
+`opacity` (0 to 100, default 100), `speed` (0 to 100, 50 is normal, 0 holds still), `colors` (one to
+four colours, alpha allowed; without them the theme's fog colours) and the pointer properties below.
+
+| Layer | Its own properties |
+|---|---|
+| `gradient` | `kind: linear \| radial \| conic`, `angle` 0–360 |
+| `particles` | `shape: dot \| star \| square \| line \| glyph`, `glyph: "x"` (one printable ASCII character), `count` 1–400, `size: <min> <max>` 1–32 px, `motion: fall \| rise \| drift \| twinkle \| orbit`, `angle` 0–360 |
+| `waves` | `count` 1–8, `amplitude` 0–100, `thickness` 1–32 |
+| `blobs` | `count` 1–8, `softness` 0–100, `size` 0–100 |
+| `grid` | `kind: flat \| perspective`, `spacing` 4–64 px |
+| `glyphs` | the fog's cloud field: `chars` (2 to 16 printable ASCII characters, dark to bright), `density` 0–100 |
+| `sprite` | `frame: "<row>" "<row>" …;` once per frame (1 to 32 frames, each at most 120 columns × 60 rows of printable ASCII), `style: ascii \| tiles`, `tile` 2–24 px, `frame-rate` 1–24, `motion: walk \| float \| bounce \| orbit \| flutter \| still`, `position` (`center`, `top`, `bottom`, `left`, `right`, `top-left`, `top-right`, `bottom-left`, `bottom-right`; for `still`), `count` 1–12, `depth` 1–3, `scale` 1–4 |
+
+In the `tiles` style the digits `1` to `4` are tile shades, `.` and space are empty and any other
+character is drawn on a faint tile; the `ascii` style draws the characters as text. Counts outside
+their range are clamped; any other value Tarn cannot use, an unknown property or an unknown layer
+type is ignored with a warning and keeps the default.
+
+`react: avoid | follow | scatter` (default `none`) makes a layer move away from or towards the
+pointer, or scatter from the latest click or tap for about a second and a half; `reach` is the radius
+as a percentage of the shorter side and `strength` how far things move (both 0 to 100). The pointer
+is read only while it is over the start page, kept in memory for the next frame and never stored
+or sent. Reduce Motion draws one still frame without reactions, and the backdrop stops animating
+while the window is inactive or idle, as the fog does.
+
+Whatever a backdrop file draws, what overlaps the start card is dimmed and a scrim is drawn behind the
+card, so the card stays readable (today's fog thins around the card by itself and is left as it is); a
+frame has at most 6 000 primitives, the deepest dropped first.
+Parsing lives in `browser_core::backdrop_file`, drawing in `browser_core::backdrop`, the same on
+every client.
+
+A theme carries a backdrop with the same `@tarn-layer` blocks in its file. Settings › Appearance ›
+Backdrop chooses the theme's (the default), none, or an installed backdrop; the command palette's
+Next Backdrop goes through them in turn. The theme's backdrop is its own layers, or today's fog drawn
+from its `--tarn-fog` tokens when it has none, so nothing changes until a user picks or installs
+one. Official backdrops come from the same signed catalog as official themes (`backdrops` beside
+`themes` and `effects`, each pinned by size, sha256, layer count and whether it reacts, installed
+from themes.tarnbrowser.com or updated with Check for Updates); a backdrop from a file is
+Unverified. A withdrawn backdrop is no longer drawn and the theme's shows instead, with a notice.
