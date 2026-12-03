@@ -61,6 +61,8 @@ struct Tab {
     /// private address (S10).
     shell_chain: Cell<bool>,
     last_find: RefCell<String>,
+    /// A new search only highlights its matches; its result then selects the first, forward or not.
+    select_first: Cell<Option<bool>>,
     /// Web Inspector may open from the page's menu, as in WebKit tabs (S10).
     inspectable: Cell<bool>,
     /// The commands a selection's menu offers after Ask Assistant about Selection; none hides both.
@@ -1920,7 +1922,18 @@ wrap_find_handler! {
     impl FindHandler {
         fn on_find_result(&self, browser: Option<&mut Browser>, _identifier: i32, count: i32, _selection_rect: Option<&Rect>, active_match_ordinal: i32, final_update: i32) {
             let Some(tab) = tab(self.id) else { return };
-            if final_update == 1 && let Some(found) = tab.found.borrow().as_ref() {
+            if final_update != 1 {
+                return;
+            }
+            if count > 0
+                && active_match_ordinal < 1
+                && let Some(forward) = tab.select_first.take()
+                && let Some(host) = browser.and_then(|b| b.host())
+            {
+                host.find(Some(&CefString::from(tab.last_find.borrow().as_str())), i32::from(forward), 0, 1);
+                return;
+            }
+            if let Some(found) = tab.found.borrow().as_ref() {
                 let count = usize::try_from(count).unwrap_or(0).min(crate::page_scripts::FIND_COUNT_MAX);
                 found(count, usize::try_from(active_match_ordinal).ok().filter(|at| (1..=count).contains(at)));
             }
@@ -2328,6 +2341,7 @@ impl WebView {
             agent_gate: RefCell::default(),
             shell_chain: Cell::new(false),
             last_find: RefCell::new(String::new()),
+            select_first: Cell::new(None),
             inspectable: Cell::new(false),
             assistant_menu: RefCell::default(),
             shown_commands: RefCell::default(),
@@ -3196,6 +3210,7 @@ impl WebView {
         let Some(host) = self.browser_host() else { return found(0, None) };
         *self.0.tab.found.borrow_mut() = Some(Box::new(found));
         let next = self.0.tab.last_find.replace(text.to_owned()) == text;
+        self.0.tab.select_first.set((!next).then_some(!backwards));
         host.find(Some(&CefString::from(text)), i32::from(!backwards), 0, i32::from(next));
     }
 

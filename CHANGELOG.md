@@ -263,6 +263,8 @@ All notable changes to Tarn are documented in this file. The format is based on
   you had set to Ctrl+H or Ctrl+J goes back to its default.
 - On Windows and in Chromium tabs on macOS, Chrome's own download bubble no longer opens over the
   page when a download starts; Tarn's download notice and list show it, as in WebKit tabs.
+- Find in page in Chromium tabs selects the first match as you type and shows "1 of 3", as in
+  WebKit tabs, instead of only highlighting the matches until you press Enter.
 - With tabs on top, a new tab opens at the end of the strip, after the tabs you have, as in other
   browsers, and a strip too full to show every tab scrolls to the tab you switch to. With tabs at
   the side, and on a phone, a new tab still opens at the top of the list.
