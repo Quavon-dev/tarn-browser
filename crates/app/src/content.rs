@@ -963,7 +963,9 @@ fn start(b: &Browser, reduce: bool, cx: &mut Context<Browser>) -> AnyElement {
         .flex_1()
         .min_h_0()
         .relative()
-        .when(typing, |d| d.on_mouse_down(gpui::MouseButton::Left, cx.listener(|b, _, w, cx| b.dismiss_overlay(w, cx))))
+        .when(typing && b.command_mode != Some(CommandMode::NewTab), |d| {
+            d.on_mouse_down(gpui::MouseButton::Left, cx.listener(|b, _, w, cx| b.dismiss_overlay(w, cx)))
+        })
         .child(b.start_backdrop.clone())
         .child(column)
         .into_any_element()

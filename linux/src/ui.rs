@@ -2268,7 +2268,16 @@ fn palette(ui: Ui) -> AnyElement {
                 .child(invalid_note(ui))
                 .child(rows)
                 .child(footer);
-            let dim = nsh_base::button().accessibility_label("Close").on_press(move || close_palette(ui)).absolute().inset_0().bg(rgba(PALETTE_DIM));
+            let dim = nsh_base::button()
+                .accessibility_label(move || (!ui.new_tab_card.get()).then(|| SharedString::from("Close")))
+                .on_press(move || {
+                    if !ui.new_tab_card.get_untracked() {
+                        close_palette(ui);
+                    }
+                })
+                .absolute()
+                .inset_0()
+                .bg(rgba(PALETTE_DIM));
             view()
                 .flex_col()
                 .flex_1()

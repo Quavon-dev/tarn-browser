@@ -499,7 +499,7 @@ impl Browser {
             self.activate(key, window, cx);
             return self.navigate(url, window, cx);
         }
-        let Some(key) = self.model.open_tab(&self.core, url.as_str(), web_engine.or(self.saved.web_engine), opened) else { return };
+        let Some(key) = self.model.open_tab(&self.core, url.as_str(), web_engine.or(self.saved.web_engine), opened, self.tab_placement) else { return };
         self.reload_space();
         self.activate(key, window, cx);
     }
