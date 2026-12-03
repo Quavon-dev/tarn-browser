@@ -199,7 +199,7 @@ pub(crate) fn sidebar_address(b: &Browser, cx: &mut Context<Browser>) -> Div {
         .flex_1()
         .min_w_0()
         .h(px(PILL))
-        .pl(px(if site.controls { CHIP_INSET + 2. } else { 12. }))
+        .pl(px(if site.controls { PILL_INSET - 1. } else { 12. }))
         .pr(px(CHIP_INSET + 2.))
         .flex()
         .items_center()
@@ -219,7 +219,15 @@ pub(crate) fn sidebar_address(b: &Browser, cx: &mut Context<Browser>) -> Div {
         .child(measure(b.address.field.clone()))
         .child(address_hover(b, "sidebar", cx))
         // Round, to sit inside the round field.
-        .map(|d| if site.controls { d.child(shield_button(b, &site, 999., cx)) } else { d.child(icon(Icon::Search, 16., Secure::muted())) })
+        .map(
+            |d| {
+                if site.controls {
+                    d.child(shield_button(b, &site, 999., PILL - 2. * PILL_INSET, cx))
+                } else {
+                    d.child(icon(Icon::Search, 16., Secure::muted()))
+                }
+            },
+        )
         // Row-reversed, so a host too wide for the pill loses its start, not its registrable domain.
         .child(
             div().flex_1().min_w_0().overflow_hidden().flex().flex_row_reverse().child(div().flex_1()).child(div().flex_none().text_color(color).child(text)),
@@ -245,6 +253,9 @@ pub(crate) fn sidebar_address(b: &Browser, cx: &mut Context<Browser>) -> Div {
 }
 
 const PILL: f32 = 36.;
+/// How far the shield sits from the pill's edge on every side, so their curves run parallel.
+const PILL_INSET: f32 = 4.;
+const SHIELD_GLYPH: f32 = 14.;
 const FIELD_GAP: f32 = 8.;
 
 fn page_actions(b: &Browser) -> Div {
@@ -324,18 +335,21 @@ fn site_count(b: &Browser, site: &Site) -> Option<i64> {
 }
 
 /// The shield chip, with corners of `radius`: round inside the round sidebar field.
-fn shield_button(b: &Browser, site: &Site, radius: f32, cx: &mut Context<Browser>) -> Stateful<Div> {
+/// `size` is the chip's height and the least width, so the shield alone is round in a round field.
+fn shield_button(b: &Browser, site: &Site, radius: f32, size: f32, cx: &mut Context<Browser>) -> Stateful<Div> {
     let level = site.url.as_ref().map(|u| b.level_for(u.as_str())).unwrap_or_default();
     let overridden = site.host.as_deref().is_some_and(|h| b.has_override(h));
     let shield_color = if level == ShieldLevel::Standard { Secure::muted() } else { Secure::shield_raised() };
     let open = b.site_popover.window.is_some();
     let count = site_count(b, site);
     tab_stop(div().id("shield"))
-        .h(px(CHIP))
-        .px_1p5()
+        .h(px(size))
+        .min_w(px(size))
+        .px(px(if size > CHIP { (size - SHIELD_GLYPH) / 2. } else { 6. }))
         .flex()
         .flex_none()
         .items_center()
+        .justify_center()
         .gap_1()
         .rounded(px(radius))
         .bg(if open || overridden { Secure::pressed() } else { Secure::control() })
@@ -349,7 +363,7 @@ fn shield_button(b: &Browser, site: &Site, radius: f32, cx: &mut Context<Browser
             let stopped = count.map(|n| format!(" · {} stopped on this site", browser_core::shield_card::thousands(n.unsigned_abs()))).unwrap_or_default();
             d.tooltip(tooltip(format!("Shield: {}{stopped} — Site Settings", shield_badge(level)), None))
         })
-        .child(icon(if level == ShieldLevel::Standard { Icon::Shield } else { Icon::ShieldCheck }, 14., shield_color))
+        .child(icon(if level == ShieldLevel::Standard { Icon::Shield } else { Icon::ShieldCheck }, SHIELD_GLYPH, shield_color))
         .when(level != ShieldLevel::Standard, |d| d.child(div().font_weight(FontWeight::MEDIUM).child(shield_badge(level))))
         .when_some(count, |d, n| d.child(browser_core::shield_card::thousands(n.unsigned_abs())))
         .on_click(cx.listener(|b, _, window, cx| {
@@ -503,7 +517,7 @@ fn origin_chip(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
         .child(address_hover(b, "origin", cx))
         // Both sides share the spare room equally, so the host stays centred in the chip.
         .child(div().flex_1().flex().items_center().map(|d| match site.controls {
-            true => d.child(shield_button(b, &site, chip_radius(), cx)),
+            true => d.child(shield_button(b, &site, chip_radius(), CHIP, cx)),
             false => d.child(div().w(px(28.)).flex().justify_center().child(icon(Icon::Search, ICON, Secure::faint()))),
         }))
         .child(tail_first(div(), text, color))
@@ -555,7 +569,7 @@ fn render_compact(b: &Browser, cx: &mut Context<Browser>) -> Div {
                     .relative()
                     .child(measure(b.address.field.clone()))
                     .child(address_hover(b, "compact", cx))
-                    .when(site.controls, |d| d.child(shield_button(b, &site, chip_radius(), cx)))
+                    .when(site.controls, |d| d.child(shield_button(b, &site, chip_radius(), CHIP, cx)))
                     .child(tail_first(div(), text, color))
                     .when_some(title, |d, title| {
                         d.child(div().flex_none().text_color(Theme::faint()).child("—")).child(

@@ -207,6 +207,9 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
+- Pinned sites sit closer together in the sidebar on macOS, Windows, Linux and the iPad's Mac
+  layout; on macOS, Windows and Linux the shield in the sidebar's round address field is a circle
+  set evenly into it.
 - Pinned sites stay at the top of the sidebar while the tabs below them scroll. On macOS, Windows,
   Linux and the iPad's Mac layout.
 - Tidy, the assistant's grouping and their Undo move each tab to its new place with an animation

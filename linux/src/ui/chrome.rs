@@ -16,6 +16,9 @@ use crate::icons;
 use crate::theme::{SYSTEM_FONT, Secure, TOOLBAR_HEIGHT, Theme, themed};
 
 const PILL: f32 = 36.;
+/// How far the shield sits from the pill's edge on every side, so their curves run parallel.
+const PILL_INSET: f32 = 4.;
+const SHIELD: f32 = PILL - 2. * PILL_INSET;
 
 /// Back, Forward and Reload, their tooltips on `side`, away from the page.
 pub(super) fn history(ui: Ui, side: Placement) -> View {
@@ -78,7 +81,7 @@ fn address(ui: Ui) -> View {
         .items_center()
         .gap_2()
         .h(px(PILL))
-        .pl(px(4.))
+        .pl(px(PILL_INSET - 1.))
         .pr(px(4.))
         .rounded(px(PILL / 2.))
         .bg(Theme::address_fill)
@@ -92,7 +95,7 @@ fn address(ui: Ui) -> View {
             if ui.snap.with(|s| s.host.is_empty()) {
                 view().w(px(28.)).items_center().text_color(Secure::muted()).child(icons::icon(icons::SEARCH, 16.)).into_element()
             } else {
-                super::shield_chip(ui).rounded_full().into_element()
+                super::shield_chip(ui).rounded_full().h(px(SHIELD)).min_w(px(SHIELD)).px(px((SHIELD - super::CHIP_GLYPH) / 2.)).justify_center().into_element()
             }
         }))
         .child(shown)

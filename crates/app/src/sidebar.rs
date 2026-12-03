@@ -36,6 +36,8 @@ pub(crate) const HEADER_HEIGHT: f32 = TOOLBAR_HEIGHT - SIDEBAR_MARGIN;
 /// Where the header starts, clear of the window's traffic lights.
 const NOTCH_WIDTH: f32 = TRAFFIC_LIGHT_INSET - SIDEBAR_MARGIN - 4.;
 pub(crate) const TILE_GAP: f32 = 8.;
+/// The room between pinned sites, tighter than the sidebar's margins.
+const TILE_SPACING: f32 = 5.;
 pub(crate) const CLOSE_WIDTH: f32 = 28.;
 /// The row's `gap_2p5`.
 const CLOSE_GAP: f32 = 10.;
@@ -224,8 +226,8 @@ fn tile_grid(sidebar: f32, count: usize, shape: TileShape) -> (u16, f32) {
     use browser_core::tabs::tile_row_sized;
     let width = sidebar - 2. - 2. * TILE_GAP;
     let min = shape.min_width();
-    let columns = tile_row_sized(width, TILE_GAP, count, min).0;
-    (u16::try_from(columns).unwrap_or(u16::MAX), tile_row_sized(width, TILE_GAP, usize::MAX, min).1)
+    let columns = tile_row_sized(width, TILE_SPACING, count, min).0;
+    (u16::try_from(columns).unwrap_or(u16::MAX), tile_row_sized(width, TILE_SPACING, usize::MAX, min).1)
 }
 
 fn space_tint(s: &SpaceRef) -> Option<Rgba> {
@@ -862,7 +864,7 @@ fn tiles(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
         .id("tiles")
         .grid()
         .grid_cols(columns)
-        .gap(px(TILE_GAP))
+        .gap(px(TILE_SPACING))
         .when(!tiles.is_empty(), |d| d.pb_1())
         .min_h(px(if tiles.is_empty() && cx.has_active_drag() { 46. } else { 6. }))
         .rounded(px(Theme::radius_tile()))
@@ -1748,10 +1750,10 @@ mod tests {
 
     #[test]
     fn tiles_are_four_squares_a_row_at_the_default_width() {
-        assert_eq!(tile_grid(SIDEBAR_WIDTH, 9, TileShape::Square), (4, 53.));
+        assert_eq!(tile_grid(SIDEBAR_WIDTH, 9, TileShape::Square), (4, 55.));
         assert_eq!(tile_grid(420., 9, TileShape::Square).0, 7, "a wider sidebar fits more in a row");
         assert_eq!(tile_grid(SIDEBAR_WIDTH, 9, TileShape::Compact).0, 6, "the compact row fits more");
-        assert_eq!(tile_grid(SIDEBAR_WIDTH, 2, TileShape::Square), (2, 53.), "two tiles share the row and keep their height");
+        assert_eq!(tile_grid(SIDEBAR_WIDTH, 2, TileShape::Square), (2, 55.), "two tiles share the row and keep their height");
     }
 
     #[test]
