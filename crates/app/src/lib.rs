@@ -317,7 +317,7 @@ impl Browser {
                     .child(timed("toolbar", || toolbar::render(self, cx)))
                     .map(|d| {
                         if self.tab_placement == TabPlacement::Top {
-                            d.child(tab_strip::render(self, cx))
+                            d.child(tab_strip::render(self, window, cx))
                         } else {
                             self.strip_revealed = None;
                             d

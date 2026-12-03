@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use gpui::{
-    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled, div,
-    prelude::FluentBuilder, px,
+    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window,
+    div, prelude::FluentBuilder, px,
 };
 use ui::controls::{icon_button, tab_stop, tooltip};
 use ui::icon::Icon;
@@ -21,7 +21,7 @@ const MIN_TAB_WIDTH: f32 = 148.;
 const GAP: f32 = 8.;
 
 /// Tabs on top: the pinned tabs as icons, then the others, in a strip above the page.
-pub fn render(b: &mut Browser, cx: &mut Context<Browser>) -> AnyElement {
+pub fn render(b: &mut Browser, window: &mut Window, cx: &mut Context<Browser>) -> AnyElement {
     let strip = browser_core::sidebar::strip(&b.model);
     let pinned: Vec<(Option<TabKey>, AnyElement)> = strip.pinned.iter().filter_map(|k| Some((Some(*k), chip(b, *k, true, cx)?))).collect();
     // Open tabs take the odd slots; a closed tab folds shut in the even slot after the open tab
@@ -53,7 +53,12 @@ pub fn render(b: &mut Browser, cx: &mut Context<Browser>) -> AnyElement {
     let separator = !strip.pinned.is_empty() && !strip.tabs.is_empty();
     let growing = b.model.active.is_some_and(|k| b.motion.entering.iter().any(|(id, at)| *id == k.id && at.elapsed() < TAB_IN));
     if b.strip_revealed != b.model.active || growing {
-        b.strip_revealed = b.model.active;
+        // Until the strip has been laid out once, GPUI drops a scroll request unapplied.
+        if b.strip_scroll.bounds().size.width > px(0.) {
+            b.strip_revealed = b.model.active;
+        } else {
+            window.on_next_frame(|window, _| window.refresh());
+        }
         let keys = pinned.iter().map(|(k, _)| *k).chain(separator.then_some(None)).chain(tabs.iter().map(|(_, k, _)| *k));
         if let Some(ix) = keys.into_iter().position(|k| k.is_some() && k == b.model.active) {
             b.strip_scroll.scroll_to_item(ix);
