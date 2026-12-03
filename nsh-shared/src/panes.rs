@@ -65,9 +65,9 @@ pub fn name(pane: Pane) -> &'static str {
 pub fn words(pane: Pane) -> &'static str {
     match pane {
         Pane::Profile => "shield level standard strict lockdown card filter lists site overrides connections default browser",
-        Pane::General => "downloads folders import about version licence source privacy imprint",
+        Pane::General => "downloads folders import setup first-run about version licence source privacy imprint",
         Pane::Appearance => {
-            "layout touch gestures theme dark light match system accent colour color motion reduce toolbar compact density sidebar search bar effect effects backdrop backdrops background start page tips design glass liquid transparency translucent blur corners round pinned sites tiles square wide"
+            "layout touch gestures theme dark light match system accent colour color motion reduce toolbar compact density sidebar search bar effect effects backdrop backdrops background start page tips design glass liquid style window transparency translucent blur corners round pinned sites tiles square wide"
         }
         Pane::Tabs => "awake sleep memory new tab start page close archive gestures swipe drag tear off temporary full window",
         Pane::Search => "search engine suggestions history text shortcuts bangs",
@@ -134,6 +134,8 @@ mod tests {
         assert_eq!(found("density"), ["Appearance"]);
         assert_eq!(found("layout"), ["Appearance"]);
         assert_eq!(found("pinned sites wide"), ["Appearance"]);
+        assert_eq!(found("first-run"), ["General"]);
+        assert_eq!(found("style"), ["Appearance"]);
         assert_eq!(found("").len(), PANES.len());
         assert!(found("ock").is_empty());
     }

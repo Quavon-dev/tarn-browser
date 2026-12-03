@@ -207,6 +207,11 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
+- Settings on Linux, iOS and Android are grouped more simply. Linux splits Appearance into Layout,
+  Window and Sidebar, puts motion and shortcut tips in one section, and moves the filter-list
+  update switch into the Shield group. iOS and Android show the two tab memory choices in one card,
+  Sort downloads and Set Up Tarn Again together, and the three suggestion and history switches in
+  one group. On all three the Glass row is called Style, with shorter notes for it and Corners.
 - Liquid Glass (macOS and iOS 26 and later) offers Frosted or Clear glass under Settings ›
   Appearance, as the system's own setting does; the slider beside it is now Tint, how strongly the
   theme's colours tint the glass. On macOS the start page's search card is glass too, and its logo

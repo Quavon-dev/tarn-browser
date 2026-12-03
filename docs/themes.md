@@ -47,7 +47,7 @@ Tokens (defaults are Tarn's dark theme; a missing or invalid one keeps its defau
 | `--tarn-effect`, `--tarn-effect-colors`, `--tarn-effect-intensity`, `--tarn-effect-speed` | the effect a theme carries, as in an effect file (below); `--tarn-effect` names the same four kinds as `--tarn-search-effect` and wins over it |
 | `--tarn-font` | an installed font family |
 
-No theme token makes the window see-through. The Glass design (Settings › Appearance › Window)
+No theme token makes the window see-through. The Glass design (Settings › Appearance › Style: under Window on desktop, under Design on iOS and Android)
 does that for any theme, in `browser_core::theme::glass`, holding transparency back until every
 text colour stays readable over a white and a black desktop.
 
