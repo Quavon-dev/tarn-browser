@@ -687,13 +687,9 @@ fn design_group<H: Host>(pane: Pane<H>, lead: Vec<View>) -> View {
         let active = library::current(s, host.system_light(), host.safe());
         (library::glass_on(s), library::glass_settings(s), library::look(s, &active, host.safe(), backing).transparency)
     });
-    let about = if backing == Backing::Opaque {
-        "Glass gives rounder, softer panels."
-    } else {
-        "Glass makes the window translucent over your desktop, with rounder, softer panels."
-    };
+    let about = if backing == Backing::Opaque { "Glass gives rounder, softer panels." } else { "Glass is translucent over your desktop, with softer panels." };
     let mut rows =
-        group().children(lead).child(choice_row("Window", about, picks(pane, "Window", on, &[("Solid", false), ("Glass", true)], library::set_glass_on)));
+        group().children(lead).child(choice_row("Style", about, picks(pane, "Style", on, &[("Solid", false), ("Glass", true)], library::set_glass_on)));
     if host.liquid_glass() {
         let liquid = host.with_store(|s| library::LIQUID_GLASS.on(s));
         rows = rows.child(switch_row("Liquid Glass", move || liquid, move || pane.quietly(saved(host.with_store(|s| library::LIQUID_GLASS.set(s, !liquid))))));
@@ -724,7 +720,7 @@ fn design_group<H: Host>(pane: Pane<H>, lead: Vec<View>) -> View {
     rows.child(choice_row("Corners", CORNERS_NOTE, picks(pane, "Corners", glass.corners, &corners, library::set_corners)))
 }
 
-const CORNERS_NOTE: &str = "How round panels, cards and tiles are. Theme keeps the theme's own.";
+const CORNERS_NOTE: &str = "Panels, cards and tiles. Theme keeps the theme's own.";
 
 fn pending_card<H: Host>(pane: Pane<H>) -> Option<View> {
     let p = pane.get(|s| s.pending.clone())?;
@@ -886,41 +882,62 @@ fn body<H: Host>(pane: Pane<H>) -> View {
     };
     let desktop = density() == Density::Desktop;
     let density = desktop.then(|| switch_row("Compact density", move || compact, set_compact));
-    let (design, density) = match host.layout() {
-        Some(l) => {
-            let density = density.map(|d| view().flex_col().pb_2().child(d).child(view().px_3().child(small(prefs::COMPACT_NOTE))));
-            (design_group(pane, l.lead).children(l.sidebar).children(density).children(l.tail), None)
-        }
-        None => (design_group(pane, Vec::new()), density),
-    };
-    page = page.child(view().pt_4().pb_2().child(caps_label("Design"))).child(design);
+    let heading = |name: &str| view().pt_4().pb_2().child(caps_label(name));
+    let sectioned = host.desktop();
+    let mut look = Vec::new();
     if host.accent_and_motion() {
-        page = page.child(view().pt_3().child(group().child(accent_row(pane))));
+        look.push(view().pt_3().child(group().child(accent_row(pane))));
     }
     if let Some((profile, name)) = host.profile() {
         let on = host.with_store(|s| library::pages_on(s, profile));
-        page = page.child(view().pt_3().child(group().child(switch_row(
+        look.push(view().pt_3().child(group().child(switch_row(
             "Theme styles on websites",
             move || on,
             move || pane.quietly(host.with_store(|s| library::set_pages(s, profile, !on))),
         ))));
-        page = page.child(view().pt_1().child(small(format!(
+        look.push(view().pt_1().child(small(format!(
             "In the {} profile, for themes that bring them. Never in private spaces, burner tabs or Lockdown; pages pick up changes as they load.",
             library::shown(&name)
         ))));
     }
+    let density = match host.layout() {
+        Some(l) => {
+            let density = density.map(|d| view().flex_col().pb_2().child(d).child(view().px_3().child(small(prefs::COMPACT_NOTE))));
+            if sectioned {
+                page = page
+                    .children(look.drain(..))
+                    .child(heading("Layout"))
+                    .child(group().children(l.lead).children(density).children(l.tail))
+                    .child(heading("Window"))
+                    .child(design_group(pane, Vec::new()))
+                    .child(heading("Sidebar"))
+                    .child(group().children(l.sidebar));
+            } else {
+                page = page.child(heading("Design")).child(design_group(pane, l.lead).children(l.sidebar).children(density).children(l.tail));
+            }
+            None
+        }
+        None => {
+            page = page.child(heading("Design")).child(design_group(pane, Vec::new()));
+            density
+        }
+    };
+    page = page.children(look);
     let motion = if host.accent_and_motion() { group().child(reduce_motion_row(pane)) } else { group() };
-    page = page.child(view().pt_4().pb_2().child(caps_label("Motion"))).child(motion.children(effect_rows(pane)).children(backdrop_rows(pane)));
-    if let Some(density) = density {
-        page =
-            page.child(view().pt_4().pb_2().child(caps_label("Density"))).child(group().child(density)).child(view().pt_1().child(small(prefs::COMPACT_NOTE)));
-    }
-    if desktop {
-        let hints = host.with_store(|s| FEATURE_HINTS.on(s));
-        page = page
-            .child(view().pt_4().pb_2().child(caps_label("Tips")))
-            .child(group().child(switch_row("Shortcut tips", move || hints, move || pane.quietly(saved(host.with_store(|s| FEATURE_HINTS.set(s, !hints)))))))
-            .child(view().pt_1().child(small(browser_core::hints::NOTE)));
+    let motion = motion.children(effect_rows(pane)).children(backdrop_rows(pane));
+    let hints = host.with_store(|s| FEATURE_HINTS.on(s));
+    let tips = move || switch_row("Shortcut tips", move || hints, move || pane.quietly(saved(host.with_store(|s| FEATURE_HINTS.set(s, !hints)))));
+    if sectioned {
+        let tips = desktop.then(|| view().flex_col().pb_2().child(tips()).child(view().px_3().child(small(browser_core::hints::NOTE))));
+        page = page.child(heading(if desktop { "Motion and tips" } else { "Motion" })).child(motion.children(tips));
+    } else {
+        page = page.child(heading("Motion")).child(motion);
+        if let Some(density) = density {
+            page = page.child(heading("Density")).child(group().child(density)).child(view().pt_1().child(small(prefs::COMPACT_NOTE)));
+        }
+        if desktop {
+            page = page.child(heading("Tips")).child(group().child(tips())).child(view().pt_1().child(small(browser_core::hints::NOTE)));
+        }
     }
     if host.safe() {
         let how = if host.desktop() { "Shift was held" } else { "safe mode was on" };
