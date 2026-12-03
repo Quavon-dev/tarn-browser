@@ -174,7 +174,7 @@ Gaps, with their reason:
 | **Updates** | App Store | Play Store, plus a signed APK on GitHub | Distribution packages; engine updates come from the distribution |
 | **Nightly channel** | Gap: the App Store installs only what Apple reviewed; nightlies go to TestFlight's external `Nightly` group | Gap: the Play Store decides which build installs; nightlies go to its open testing track | Gap: the package manager installs from the repositories the user added; `linux-repo.yml` publishes releases only |
 | **System share** (share menu More…) | `UIActivityViewController` | `ACTION_SEND` chooser | Gap: Linux desktops have no system share sheet: xdg-desktop-portal has no share portal, and neither GTK 4 nor NSH has a share API, so the share menu leaves More… out |
-| **Claude CLI bridge** | No | No | Unix socket in `$XDG_RUNTIME_DIR`, peer checked with `SO_PEERCRED` (later) |
+| **Claude Code and Codex CLI bridge** | Gap: an app cannot start a program the user installed (`docs/mobile-plan.md`) | Gap: as on iOS | `/usr/bin/tarn-cli-bridge` beside `tarn` in the deb, rpm and Arch packages, started as a child with pipes. Gap: not in the Flatpak, whose sandbox cannot start a program outside it |
 | **Sync** (M9) | Encrypted file in iCloud Drive or Files | Storage Access Framework folder | Folder picker |
 
 ## 6. Phases

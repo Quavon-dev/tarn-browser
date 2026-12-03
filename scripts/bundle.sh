@@ -43,12 +43,13 @@ if [[ "$profile" == release ]]; then
   CXXFLAGS="${CXXFLAGS:+$CXXFLAGS }$maps"
   export RUSTFLAGS CFLAGS CXXFLAGS
 fi
-cargo build "${build[@]}" -p app -p chromium-helper --features "app/chromium,chromium-helper/chromium${TARN_EXTRA_FEATURES:+,$TARN_EXTRA_FEATURES}"
+cargo build "${build[@]}" -p app -p chromium-helper -p cli-bridge --features "app/chromium,chromium-helper/chromium${TARN_EXTRA_FEATURES:+,$TARN_EXTRA_FEATURES}"
 
 app="target/$profile/Tarn.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "target/$profile/tarn" "$app/Contents/MacOS/tarn"
+cp "target/$profile/tarn-cli-bridge" "$app/Contents/MacOS/tarn-cli-bridge"
 cp packaging/Tarn.icns "$app/Contents/Resources/Tarn.icns"
 cp "$sparkle/LICENSE" "$app/Contents/Resources/Sparkle-LICENSE.txt"
 cp "$CEF_PATH/CREDITS.html" "$app/Contents/Resources/Chromium-CREDITS.html"
