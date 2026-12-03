@@ -1547,6 +1547,13 @@ fn a_download_in_the_mini_window_is_kept_in_its_own_profile() {
     shell.switch_space(0);
     assert_ne!(shell.model.profile(), banking);
     assert_eq!(shell.downloads().iter().map(|d| d.path.as_str()).collect::<Vec<_>>(), ["/Documents/Downloads/a.pdf"]);
+    let personal = active(&shell);
+    shell.switch_space(1);
+    assert_eq!(shell.model.profile(), banking);
+    shell.event(personal, "download", &json!({ "id": "10", "state": "finished", "name": "b.pdf", "path": "/Documents/Downloads/b.pdf" }), 5);
+    assert!(shell.downloads().is_empty(), "a tab's download is kept in its own profile too");
+    shell.switch_space(0);
+    assert_eq!(shell.downloads().len(), 2);
 }
 
 #[test]
