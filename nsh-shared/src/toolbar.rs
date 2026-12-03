@@ -57,12 +57,12 @@ pub fn capsule(open: impl Fn() -> bool + Copy + 'static) -> View {
         .px(px(CHIP_INSET))
         .h(px(FIELD))
         .rounded(px(Theme::radius_row()))
-        .bg(move || if open() { Secure::pressed() } else { Theme::address_fill() })
+        .bg(move || if open() { Secure::pressed() } else { Secure::chip() })
         .border_1()
         .border_color(Secure::hairline)
         .font_family(SYSTEM_FONT)
         .text_color(Secure::faint)
-        .map(|v| crate::glass::behind(v, Theme::radius_row(), move || if open() { Secure::pressed() } else { Theme::address_fill() }))
+        .map(|v| crate::glass::behind(v, Theme::radius_row(), move || if open() { Secure::pressed() } else { Secure::chip() }))
 }
 
 pub fn address_text(name: &'static str, host: impl Fn() -> (String, bool) + Copy + 'static, press: impl Fn() + 'static) -> ButtonElement {

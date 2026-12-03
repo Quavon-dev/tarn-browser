@@ -224,10 +224,12 @@ All notable changes to Tarn are documented in this file. The format is based on
 - Tidy, the assistant's grouping and their Undo move each tab to its new place with an animation
   instead of jumping, on every client; on Linux, iOS and Android a group Tidy makes fades in with
   its tabs. Reduce Motion turns it off.
-- The address field takes the theme's colour for its fill, so Graphite's field is grey instead of
-  Tarn's blue. The address, "Not Secure", the placeholder, the Shield button and the field's edge
-  keep their fixed colours, and a theme whose fill would make them hard to read keeps Tarn's. On
-  every client.
+- The address field and Tarn's security surfaces take the theme's colour for their fill: banners
+  such as the agent-control banner, prompts, notifications, the site settings card, blocking and
+  certificate pages, download warnings, the link peek's origin, the private and Shield chips and
+  theme badges, so under Graphite they are grey instead of Tarn's blue. Their text, warning and
+  danger colours, icons, edges, buttons and hover states keep their fixed colours, and a theme
+  whose fill would make any of them hard to read keeps Tarn's. On every client.
 - Windows gets each automatic Chromium update in the same release as macOS, instead of waiting for
   the next full release.
 - Graphite and Ember are official themes now, installed from
