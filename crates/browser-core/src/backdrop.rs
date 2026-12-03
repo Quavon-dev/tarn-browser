@@ -328,6 +328,21 @@ fn dim(prim: Prim, k: f32) -> Prim {
     }
 }
 
+/// An axis-aligned line crossing `guard`, dimmed only where it runs through it.
+fn split_line(from: (f32, f32), to: (f32, f32), width: f32, color: u32, guard: Rect) -> Vec<Prim> {
+    let vertical = from.0 == to.0;
+    let (a, b) = if vertical { (from.1.min(to.1), from.1.max(to.1)) } else { (from.0.min(to.0), from.0.max(to.0)) };
+    let (lo, hi) = if vertical { (guard.y, guard.y + guard.h) } else { (guard.x, guard.x + guard.w) };
+    let (lo, hi) = (lo - width / 2., hi + width / 2.);
+    let at = |v: f32| if vertical { (from.0, v) } else { (v, from.1) };
+    let piece = |s: f32, e: f32, color: u32| Prim::Line { from: at(s), to: at(e), width, color };
+    let (s, e) = (a.max(lo), b.min(hi));
+    [(a < lo).then(|| piece(a, lo.min(b), color)), (s < e).then(|| piece(s, e, fade(color, CARD_DIM))), (b > hi).then(|| piece(hi.max(a), b, color))]
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
 /// The box a prim may paint in.
 pub fn bounds(prim: &Prim) -> Rect {
     match prim {
@@ -457,15 +472,20 @@ fn compose(scene: &Scene, size: (f32, f32), card: Rect, t: f32, input: &Input, c
     let mut prims: Vec<Prim> = layers
         .into_iter()
         .flat_map(|(out, dims)| out.into_iter().map(move |(p, _)| (p, dims)))
-        .map(|(p, dims)| {
+        .flat_map(|(p, dims)| {
             let b = bounds(&p);
             if !dims || card.is_empty() || !b.intersects(guard) {
-                return p;
+                return vec![p];
             }
             covered = true;
-            if b.contains(guard) { p } else { dim(p, CARD_DIM) }
+            match p {
+                p if b.contains(guard) => vec![p],
+                Prim::Line { from, to, width, color } if from.0 == to.0 || from.1 == to.1 => split_line(from, to, width, color, guard),
+                p => vec![dim(p, CARD_DIM)],
+            }
         })
         .collect();
+    prims.truncate(MAX_PRIMS);
     if covered {
         prims.push(Prim::Scrim { rect: guard, radius: CARD_PAD, alpha: SCRIM });
     }
@@ -1100,6 +1120,21 @@ mod tests {
         let still = Scene { layers: vec![layer("waves", |l| l.speed = 0.)] };
         assert!(!still.moves() && !Scene::fog(&Tokens { fog_mode: Fog::Still, ..Tokens::DARK }).moves());
         assert!(Scene { layers: vec![layer("waves", |l| (l.speed, l.react) = (0., React::Avoid))] }.moves(), "a reacting scene follows the pointer");
+    }
+
+    #[test]
+    fn grid_lines_dim_only_where_they_cross_the_card() {
+        let scene = Scene { layers: vec![layer("grid", |_| {})] };
+        let prims = frame(&scene, SIZE, CARD, 3., &Input::default());
+        let guard = CARD.pad(CARD_PAD);
+        let lines: Vec<&Prim> = prims.iter().filter(|p| matches!(p, Prim::Line { .. })).collect();
+        let full = lines.iter().map(|p| alpha(p)).fold(0., f32::max);
+        for p in &lines {
+            let near = bounds(p).intersects(guard);
+            assert!(if near { alpha(p) <= CARD_DIM * full + 0.01 } else { (alpha(p) - full).abs() < 0.01 }, "{p:?}");
+        }
+        let beside = |p: &&Prim| matches!(p, Prim::Line { from, to, .. } if from.1 == to.1 && from.1 > guard.y && from.1 < guard.y + guard.h && from.0.max(to.0) <= guard.x);
+        assert!(lines.iter().any(|p| beside(p) && (alpha(p) - full).abs() < 0.01), "a line at the card's height is full beside it");
     }
 
     #[test]
