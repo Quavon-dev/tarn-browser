@@ -494,7 +494,7 @@ pub(super) fn download_for_extension(state: &Rc<super::State>, args: &serde_json
     if engine::nav_policy::upgrades_to_https(&url, https_only) {
         let _ = url.set_scheme("https");
     }
-    if !engine::tarn_ext::download_redirect_allowed(&url, https_only, Some(level)) {
+    if !engine::tarn_ext::download_hop_allowed(&url, https_only, state.site(&url)) {
         return fail_asked(&tab, &asked, "this address cannot be downloaded.");
     }
     let view = webkit6::WebView::builder().network_session(&session).build();
