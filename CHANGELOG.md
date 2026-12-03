@@ -168,9 +168,28 @@ All notable changes to Tarn are documented in this file. The format is based on
   tabs arrives with them and their folders, nested as in Arc, and Arc's Favorites join the bookmarks
   under Imported from Arc › Favorites. A space or folder of the same name is reused, so importing
   again adds nothing twice. On macOS and Windows.
+- The macOS app's binaries build to the same bytes from the same commit with the same Xcode and
+  Rust, so a release's can be rebuilt and compared with the published ones (`docs/release.md`, "Reproducible builds").
+- Every release and nightly carries `Tarn-<tag>.intoto.jsonl`, SLSA build provenance for the
+  files its `SHA256SUMS` lists, so they can be checked with `gh attestation verify --bundle`
+  (`SECURITY.md`).
 
 ### Changed
 
+- The address field takes the theme's colour for its fill, so Graphite's field is grey instead of
+  Tarn's blue. The address, "Not Secure", the placeholder, the Shield button and the field's edge
+  keep their fixed colours, and a theme whose fill would make them hard to read keeps Tarn's. On
+  every client.
+- Windows gets each automatic Chromium update in the same release as macOS, instead of waiting for
+  the next full release.
+- Graphite and Ember are official themes now, installed from
+  [themes.tarnbrowser.com](https://themes.tarnbrowser.com): Install in Tarn there opens a
+  confirmation in Settings › Appearance, built from Tarn's signed copy of the
+  [tarn-themes](https://github.com/Quavon-dev/tarn-themes) catalog, and nothing is downloaded
+  until you press Install. Settings › Appearance › Browse Themes opens the site, and Check for
+  Updates updates the official themes you installed. Tarn, Tarn Light and High Contrast stay
+  built in. If you use Graphite or Ember, Tarn installs its official copy from the
+  file it already has, with no download, and keeps showing it. On every client.
 - Settings are easier to read. Choices with long names, such as when tabs sleep or the search
   engine, open in a menu behind a button with a clearer pop-up arrow; on iOS and Android only a row
   of more choices than fit the width does. On macOS, Windows and Linux a long description keeps one

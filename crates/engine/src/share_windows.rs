@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The Windows share sheet for a link, and QR codes.
 
 use std::cell::RefCell;

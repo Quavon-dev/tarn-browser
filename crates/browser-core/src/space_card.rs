@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use store::{Id, Profile, Schedule, Store};
 
 use shield::ShieldLevel;
@@ -302,15 +305,15 @@ mod tests {
         assert!(matches!(SpaceDraft { editing: Some(999), ..edit.clone() }.save(&disk, &disk, &refs(&disk), &profiles), Err(Unsaved::Invalid)));
         (edit.color, edit.icon) = (String::new(), "star".into());
         edit.schedule.days = 0b011_1110;
-        edit.theme = Some(ThemeRef::BuiltIn("ember"));
+        edit.theme = Some(ThemeRef::BuiltIn("high-contrast"));
         edit.save(&disk, &disk, &refs(&disk), &profiles).unwrap();
         let saved = refs(&disk).into_iter().find(|s| s.space.id == id).unwrap();
-        assert_eq!(SpaceDraft::edit(&saved).theme, Some(ThemeRef::BuiltIn("ember")));
+        assert_eq!(SpaceDraft::edit(&saved).theme, Some(ThemeRef::BuiltIn("high-contrast")));
         edit.theme = Some(ThemeRef::Stored(999));
         edit.save(&disk, &disk, &refs(&disk), &profiles).unwrap();
         let saved = refs(&disk).into_iter().find(|s| s.space.id == id).unwrap();
         assert_eq!(saved.space.theme_id, None, "a theme the space could not show is saved as Default");
-        edit.theme = Some(ThemeRef::BuiltIn("ember"));
+        edit.theme = Some(ThemeRef::BuiltIn("high-contrast"));
         edit.save(&disk, &disk, &refs(&disk), &profiles).unwrap();
         edit.theme = None;
         edit.save(&disk, &disk, &refs(&disk), &profiles).unwrap();
@@ -327,9 +330,9 @@ mod tests {
         assert!(matches!(fresh.save(&disk, &disk, &refs(&disk), &profiles), Err(Unsaved::Invalid)));
         fresh.profile_name = "Work".into();
         fresh.profile_color = "green".into();
-        fresh.theme = Some(ThemeRef::BuiltIn("graphite"));
+        fresh.theme = Some(ThemeRef::BuiltIn("tarn-light"));
         let id = fresh.save(&disk, &disk, &refs(&disk), &profiles).unwrap();
-        assert_eq!(refs(&disk).into_iter().find(|s| s.space.id == id).unwrap().space.theme_id.as_deref(), Some("builtin:graphite"));
+        assert_eq!(refs(&disk).into_iter().find(|s| s.space.id == id).unwrap().space.theme_id.as_deref(), Some("builtin:tarn-light"));
         let work = disk.profiles().unwrap().into_iter().find(|p| p.name == "Work").unwrap();
         assert_eq!(work.color, "green");
         assert_eq!(disk.spaces(work.id).unwrap().iter().map(|s| s.id).collect::<Vec<_>>(), [id]);

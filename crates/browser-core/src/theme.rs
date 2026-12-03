@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Themes: one CSS file whose `:root` custom properties set the shell's tokens and whose
 //! `@tarn-site` blocks style web pages. Pure and shared; the shells only apply the result.
 //! Rules and limits: `docs/themes.md`, threat model S29.
@@ -920,6 +923,22 @@ pub fn over(fg: u32, bg: u32) -> u32 {
     (mix(24) << 24) | (mix(16) << 16) | (mix(8) << 8) | 0xff
 }
 
+/// The fixed "Not Secure" colour of each scheme, which no theme reaches.
+pub const WARNING_DARK: u32 = 0xffb340ff;
+pub const WARNING_LIGHT: u32 = 0xa05a00ff;
+
+/// The address field's fill: the theme's own only while it is opaque and Tarn's fixed address
+/// text, "Not Secure" warning, icons and placeholder stay at least as readable on it, also under
+/// the fixed hover and pressed tints, as on Tarn's own fill (4.5:1 suffices), so a theme can
+/// recolour the field but never hide what it says.
+pub fn address_fill(tokens: &Tokens, light: bool) -> u32 {
+    let (base, warning) = if light { (&Tokens::LIGHT, WARNING_LIGHT) } else { (&Tokens::DARK, WARNING_DARK) };
+    let fill = tokens.panel_nav;
+    let states = |fill: u32| [fill, over(base.hover, fill), over(base.pressed, fill)];
+    let readable = |fg: u32| states(fill).into_iter().zip(states(base.panel_nav)).all(|(on, own)| contrast(fg, on) >= contrast(fg, own).min(4.5));
+    if fill & 0xff == 0xff && [base.text, warning, base.muted, base.faint].into_iter().all(readable) { fill } else { base.panel_nav }
+}
+
 /// WCAG contrast ratio of two colours; `fg`'s alpha is composited over `bg`.
 pub fn contrast(fg: u32, bg: u32) -> f32 {
     let bg = bg | 0xff;
@@ -1254,13 +1273,15 @@ fn tokens_css(meta: &Meta, tokens: &Tokens, font: Option<&str>) -> String {
 
 /// Themes compiled into the app: id, CSS. The first is the default dark theme, the second the
 /// default light one.
-pub const BUILT_IN: [(&str, &str); 5] = [
+pub const BUILT_IN: [(&str, &str); 3] = [
     ("tarn", include_str!("../themes/tarn.css")),
     ("tarn-light", include_str!("../themes/tarn-light.css")),
-    ("graphite", include_str!("../themes/graphite.css")),
     ("high-contrast", include_str!("../themes/high-contrast.css")),
-    ("ember", include_str!("../themes/ember.css")),
 ];
+
+/// Themes that moved to the official catalog, byte for byte as published there, so a pick of one
+/// becomes its official copy without a download. Graphite is also the base of tinted dark themes.
+pub const RETIRED: [(&str, &str); 2] = [("graphite", include_str!("../themes/graphite.css")), ("ember", include_str!("../themes/ember.css"))];
 
 pub const DARK_SETTING: &str = "theme.dark";
 pub const LIGHT_SETTING: &str = "theme.light";
@@ -1308,7 +1329,9 @@ pub struct Selection {
 
 impl Selection {
     pub fn load(store: &Store) -> Selection {
-        let get = |key: &str, default: ThemeRef| store.setting(key).ok().flatten().and_then(|v| ThemeRef::parse(&v)).unwrap_or(default);
+        let get = |key: &str, default: ThemeRef| {
+            store.setting(key).ok().flatten().and_then(|v| ThemeRef::parse(&v).or_else(|| adopt_retired(store, key, &v))).unwrap_or(default)
+        };
         Selection {
             dark: get(DARK_SETTING, ThemeRef::DARK),
             light: get(LIGHT_SETTING, ThemeRef::LIGHT),
@@ -1335,6 +1358,22 @@ impl Selection {
     pub fn active(&self, system_light: bool) -> &ThemeRef {
         if self.match_system && system_light { &self.light } else { &self.dark }
     }
+}
+
+/// Points the setting `key`, set to the retired built-in `value`, at that theme's official copy,
+/// installing it from the compiled-in file when it is not installed yet.
+fn adopt_retired(store: &Store, key: &str, value: &str) -> Option<ThemeRef> {
+    let (name, css) = RETIRED.iter().find(|(name, _)| value.strip_prefix("builtin:") == Some(name))?;
+    let source = format!("official:{name}");
+    let installed = store.themes().ok()?.into_iter().find(|t| t.source == source).map(|t| t.id);
+    let origin = Origin { sha256: crate::theme_library::sha256(css.as_bytes()), ..Default::default() };
+    let id = match installed {
+        Some(id) => id,
+        None => save(store, 0, &source, css, origin, crate::now()).ok()?,
+    };
+    let adopted = ThemeRef::Stored(id);
+    store.set_setting(key, &adopted.key()).ok()?;
+    Some(adopted)
 }
 
 /// How much a stored theme's `source` is trusted.
@@ -1575,7 +1614,7 @@ mod tests {
 
     #[test]
     fn built_in_themes_parse_cleanly_and_tarn_is_todays_look() {
-        for (id, css) in BUILT_IN {
+        for (id, css) in BUILT_IN.iter().chain(&RETIRED) {
             let p = parse(css, Source::BuiltIn).unwrap();
             assert!(p.warnings.is_empty() && p.adjusted.is_empty(), "{id}: {:?} {:?}", p.warnings, p.adjusted);
             assert!(!p.meta.name.is_empty(), "{id}");
@@ -1587,12 +1626,12 @@ mod tests {
     }
 
     fn built_in_tokens(id: &str) -> Tokens {
-        parse(BUILT_IN.iter().find(|(b, _)| *b == id).unwrap().1, Source::BuiltIn).unwrap().tokens
+        parse(BUILT_IN.iter().chain(&RETIRED).find(|(b, _)| *b == id).unwrap().1, Source::BuiltIn).unwrap().tokens
     }
 
     #[test]
     fn glass_keeps_text_readable_over_any_desktop_at_every_transparency() {
-        for (id, _) in BUILT_IN {
+        for (id, _) in BUILT_IN.iter().chain(&RETIRED) {
             assert_glass_readable(&built_in_tokens(id), id);
         }
     }
@@ -1728,7 +1767,7 @@ mod tests {
 
     #[test]
     fn parsing_never_makes_a_theme_see_through() {
-        for (id, _) in BUILT_IN {
+        for (id, _) in BUILT_IN.iter().chain(&RETIRED) {
             assert!(!built_in_tokens(id).see_through, "{id}");
         }
         let p = parse("@tarn-theme { scheme: dark; } :root { --tarn-backdrop: #00000000; --tarn-see-through: true }", Source::Yours).unwrap();
@@ -1737,7 +1776,7 @@ mod tests {
 
     #[test]
     fn accent_text_is_readable_on_every_background_with_any_accent() {
-        for (id, css) in BUILT_IN {
+        for (id, css) in BUILT_IN.iter().chain(&RETIRED) {
             let tokens = parse(css, Source::BuiltIn).unwrap().tokens;
             for accent in std::iter::once(tokens.accent).chain(crate::prefs::ACCENTS.map(|(_, c)| c << 8 | 0xff)) {
                 let t = Tokens { accent, ..tokens };
@@ -1777,18 +1816,57 @@ mod tests {
         assert_eq!((s.active(false), s.active(true)), (&ThemeRef::Stored(7), &ThemeRef::LIGHT));
         store.set_setting(DARK_SETTING, "builtin:nope").unwrap();
         assert_eq!(Selection::load(&store).dark, ThemeRef::DARK, "an unknown id falls back");
-        for r in [ThemeRef::DARK, ThemeRef::BuiltIn("graphite"), ThemeRef::Stored(3)] {
+        for r in [ThemeRef::DARK, ThemeRef::BuiltIn("high-contrast"), ThemeRef::Stored(3)] {
             assert_eq!(ThemeRef::parse(&r.key()), Some(r));
         }
         assert_eq!(ThemeRef::parse("theme:x"), None);
     }
 
     #[test]
+    fn a_retired_built_in_pick_becomes_its_official_copy_once() {
+        let store = Store::open_in_memory().unwrap();
+        store.set_setting(DARK_SETTING, "builtin:graphite").unwrap();
+        store.set_setting(LIGHT_SETTING, "builtin:ember").unwrap();
+        let s = Selection::load(&store);
+        let rows = store.themes().unwrap();
+        let row = |r: &ThemeRef| rows.iter().find(|t| ThemeRef::Stored(t.id) == *r).unwrap().clone();
+        let (graphite, ember) = (row(&s.dark), row(&s.light));
+        assert_eq!((graphite.source.as_str(), ember.source.as_str()), ("official:graphite", "official:ember"));
+        assert_eq!((graphite.css.as_str(), graphite.sha256), (RETIRED[0].1, crate::theme_library::sha256(RETIRED[0].1.as_bytes())));
+        assert_eq!(store.setting(DARK_SETTING).unwrap(), Some(s.dark.key()));
+        assert_eq!(Selection::load(&store), s, "it runs once");
+        store.set_setting(DARK_SETTING, "builtin:graphite").unwrap();
+        assert_eq!(Selection::load(&store).dark, s.dark, "an installed copy is reused");
+        assert_eq!(store.themes().unwrap().len(), 2);
+        assert_eq!(ThemeRef::parse("builtin:graphite"), None, "no longer built in");
+    }
+
+    #[test]
+    fn the_address_field_takes_a_theme_fill_only_where_its_fixed_text_stays_readable() {
+        let graphite = built_in_tokens("graphite");
+        assert_eq!(address_fill(&graphite, false), graphite.panel_nav);
+        assert_eq!(address_fill(&Tokens::DARK, false), Tokens::DARK.panel_nav);
+        assert_eq!(address_fill(&Tokens { panel_nav: 0xffffffff, ..graphite }, false), Tokens::DARK.panel_nav, "white text on white");
+        assert_eq!(address_fill(&Tokens { panel_nav: WARNING_DARK, ..graphite }, false), Tokens::DARK.panel_nav, "Not Secure on its own colour");
+        assert_eq!(address_fill(&Tokens { panel_nav: graphite.panel_nav & 0xffffff00 | 0x80, ..graphite }, false), Tokens::DARK.panel_nav, "see-through");
+        let edge =
+            (0..=255u32).map(|v| v << 24 | v << 16 | v << 8 | 0xff).filter(|&f| address_fill(&Tokens { panel_nav: f, ..graphite }, false) == f).max().unwrap();
+        assert!(contrast(Tokens::DARK.text, over(Tokens::DARK.pressed, edge)) >= 4.5, "the lightest grey accepted still reads when pressed");
+        let light = built_in_tokens("tarn-light");
+        assert_eq!(address_fill(&light, true), light.panel_nav);
+        assert_eq!(address_fill(&Tokens { panel_nav: 0x000000ff, ..light }, true), Tokens::LIGHT.panel_nav);
+        for (id, css) in BUILT_IN.iter().chain(&RETIRED) {
+            let p = parse(css, Source::BuiltIn).unwrap();
+            assert_eq!(address_fill(&p.tokens, p.meta.scheme == Scheme::Light), p.tokens.panel_nav, "{id} keeps its own field");
+        }
+    }
+
+    #[test]
     fn duplicates_edits_and_removal() {
         let store = Store::open_in_memory().unwrap();
-        let copy = duplicate(&store, &ThemeRef::BuiltIn("graphite"), 1).unwrap();
+        let copy = duplicate(&store, &ThemeRef::BuiltIn("high-contrast"), 1).unwrap();
         let row = store.theme(copy).unwrap().unwrap();
-        assert_eq!((row.source.as_str(), row.name.as_str(), row.page_css), ("yours", "Graphite Copy", true));
+        assert_eq!((row.source.as_str(), row.name.as_str(), row.page_css), ("yours", "High Contrast Copy", true));
         assert_eq!(parse(&row.css, Source::Yours).unwrap().tokens, parse(BUILT_IN[2].1, Source::BuiltIn).unwrap().tokens);
         set_color(&store, copy, "accent", "#123456", 2).unwrap();
         set_color(&store, copy, "sidebar-to", "#000000aa", 2).unwrap();

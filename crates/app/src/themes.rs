@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use browser_core::theme::{Active, Selection, ThemeRef};
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -17,6 +20,8 @@ pub(crate) struct State {
     pub glass: bool,
     /// The theme of the space in the window in front, if it picked one; tokens are process-wide.
     pub space: Option<ThemeRef>,
+    pub store_sheet: browser_core::extensions::install::StoreSheet<browser_core::theme_fetch::StoreOffer>,
+    pub store_busy: bool,
 }
 
 pub(crate) fn merge_revocations(core: &AppCore, list: &shield::revocations::Revocations) -> bool {

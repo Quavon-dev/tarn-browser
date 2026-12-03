@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! What each tab's web content process costs, measured per process: WebKit may run several tabs
 //! in one process, and then each of them shows that process's total.
 

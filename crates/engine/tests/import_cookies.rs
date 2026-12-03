@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Writes imported cookies into a real WebKit jar and reads them back. Needs the main thread, so
 //! it has its own `main`: `cargo test -p engine --test import_cookies`.
 

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use engine::menu::{Image, Mark};

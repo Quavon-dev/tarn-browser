@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Models that answer on this device: the platform's on-device model, or Ollama on loopback with a
 //! model that runs on this machine. A local model that cannot answer says why; nothing here ever
 //! hands a request to a cloud provider.

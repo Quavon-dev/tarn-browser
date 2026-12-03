@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! A Tarn extension in real Chromium views, over the in-process DevTools channel only: its
 //! content script runs only in its own world and only where the gate lets it, the page's main
 //! world sees no bridge and cannot load the extension's files, messages go both ways with the

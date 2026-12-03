@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -102,8 +105,8 @@ impl Host for Exts {
     fn notice(self) -> Option<String> {
         (!ext::worlds_supported()).then(|| NO_WORLDS.to_owned())
     }
-    fn store_link_allowed(self, tab: TabKey) -> bool {
-        self.0.read(|s| s.store_link_allowed(tab))
+    fn store_link_allowed(self, tab: TabKey, store_url: &str) -> bool {
+        self.0.read(|s| s.store_link_allowed(tab, store_url))
     }
     fn commands(self, profile: Id) -> Vec<(String, String, browser_core::tarn_ext::manifest::Command)> {
         self.0.read(|s| s.ext.rt.commands(profile))
@@ -118,11 +121,16 @@ impl Host for Exts {
     }
 }
 
-pub(super) fn store_link(ui: Ui, key: TabKey, id: &str) {
+pub(super) fn store_link(ui: Ui, key: TabKey, payload: &str) {
     if !ui.read(|s| s.core.admit_store_link(Instant::now())) {
         return;
     }
-    match tarn_nsh_shared::extensions::store_link(Exts(ui), key, id) {
+    let id = match browser_core::extensions::StoreLink::parse(payload) {
+        Some(browser_core::extensions::StoreLink::Extension(id)) => id,
+        Some(browser_core::extensions::StoreLink::Theme(id)) => return super::appearance::store_link(ui, key, &id),
+        None => return,
+    };
+    match tarn_nsh_shared::extensions::store_link(Exts(ui), key, &id) {
         Ok(()) => ui.show(Screen::Extensions),
         Err(why) => ui.act_on_screen(|s| {
             s.notice = Some(why);

@@ -483,6 +483,29 @@ Security and privacy
      - The engine's own trust evaluation still runs; the exception only answers its failure for
        that certificate. It permits no change to the system's trust store and no new outbound
        request by the shell.
+   - **Engine updates that move the `cef` crate** (threat model S13). `chromium-update.yml`'s
+     `tag` job may tag and release a merged Chromium update whose `cef` crate differs from the
+     latest release's, in place of a maintainer starting that release, under all of these
+     conditions:
+     - The commit is the merge of the update app's own `chromium-update/` pull request, which a
+       maintainer approved and on which every required check passed, the licence list and Flatpak
+       sources checks and `deny` included.
+     - Against `main` before the merge it changes only `packaging/cef.lock`, `Cargo.toml`, the
+       lockfiles, `crates/*/Cargo.toml`, the licence lists and the Flatpak sources; in
+       `crates/*/Cargo.toml` only the version of each `cef` pin changes, in `Cargo.toml` only the
+       version line, and `packaging/cef.lock` names the build of its branch. A merge that also
+       changes code is still released by a maintainer.
+     - The release is still signed and published only after a maintainer approves its
+       `release-signing` deployment.
+   - **Themed address field** (threat model S29). On every client, the address field's fill may
+     take the active theme's colour, under all of these conditions:
+     - Only the fill. The address, "Not Secure", the placeholder, the Shield button, the field's
+       edge, hover and pressed states and every other piece of security UI keep the fixed colours
+       of the scheme.
+     - The theme's fill is used only while it is opaque and the fixed address text, the "Not
+       Secure" colour and the placeholder stay at least as readable on it as on Tarn's own fill,
+       or 4.5:1; otherwise the field keeps Tarn's fill. One shared function decides
+       (`browser_core::theme::address_fill`), so every client decides alike.
 8. **No new or changed connections.** Do not add a request the shell makes, or change the
    receiver, content or frequency of one listed in `PRIVACY.md` ("Connections the browser itself
    makes"). No telemetry, analytics, accounts or crash upload. Exception, decided by the

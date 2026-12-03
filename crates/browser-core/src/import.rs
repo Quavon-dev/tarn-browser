@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Brings another browser's data into a profile (browser-import plan): history, bookmarks and
 //! the sidebar's spaces through the store, cookies into the profile's WebKit jar, which the cookie bridge carries to
 //! Chromium on each site's next load; on Windows straight into its Chromium jar. Only a normal

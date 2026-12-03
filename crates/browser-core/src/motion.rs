@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Motion shared by every shell: how long a change of state takes, the curves it follows, and
 //! `Tween`, which carries a change on from where it is when the next one arrives.
 

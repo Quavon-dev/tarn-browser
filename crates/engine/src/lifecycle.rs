@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Decides which tabs keep a live web view. The active tab and the most recently used ones stay
 //! live up to `max_live`; the rest are hibernated to their saved interaction state.
 

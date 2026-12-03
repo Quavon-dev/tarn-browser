@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use browser_core::shield_card::{Card, H, Label, W, back, day_totals, face, front, front_svg, thousands};
 use browser_core::space_card::SpaceDraft;
 use browser_core::tabs::TabKey;

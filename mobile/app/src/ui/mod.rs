@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 mod appearance;
 mod assistant;
 mod bars;
@@ -809,6 +812,13 @@ pub fn App() -> impl IntoElement {
         let open = ui.screen.get() == Screen::Extensions;
         if extensions_open.replace(open) && !open {
             untracked(tarn_nsh_shared::extensions::close_store_sheet);
+        }
+    });
+    let settings_open = std::cell::Cell::new(false);
+    effect(move || {
+        let open = ui.screen.get() == Screen::Settings && (!ui.mac.get() || ui.settings_pane.get() == tarn_nsh_shared::panes::Pane::Appearance);
+        if settings_open.replace(open) && !open {
+            untracked(tarn_nsh_shared::appearance::close_store_sheet);
         }
     });
     effect(move || {

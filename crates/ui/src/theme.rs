@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{PoisonError, RwLock};
 
@@ -52,6 +55,7 @@ static COMPACT: AtomicBool = AtomicBool::new(false);
 static FRAME: AtomicU32 = AtomicU32::new(browser_core::frame::DEFAULT as u32);
 static GENERATION: AtomicU32 = AtomicU32::new(0);
 static ACCENT_TEXT: AtomicU32 = AtomicU32::new(0);
+static ADDRESS_FILL: AtomicU32 = AtomicU32::new(Tokens::DARK.panel_nav);
 
 const MONOGRAM: [u32; 10] = [0xff453a, 0xff9f0a, 0xe6b800, 0x30d158, 0x40c8e0, 0x0a84ff, 0x5e5ce6, 0xbf5af2, 0xff375f, 0x8e8e93];
 
@@ -68,6 +72,7 @@ impl Theme {
     pub fn set_tokens(tokens: Tokens, scheme: Scheme, font: Option<String>) {
         *TOKENS.write().unwrap_or_else(PoisonError::into_inner) = tokens;
         ACCENT_TEXT.store(tokens.accent_text(), Ordering::Relaxed);
+        ADDRESS_FILL.store(browser_core::theme::address_fill(&tokens, scheme == Scheme::Light), Ordering::Relaxed);
         *FONT.write().unwrap_or_else(PoisonError::into_inner) = font.map(SharedString::from);
         LIGHT.store(scheme == Scheme::Light, Ordering::Relaxed);
         GENERATION.fetch_add(1, Ordering::Relaxed);
@@ -139,6 +144,9 @@ impl Theme {
     }
     pub fn panel() -> Rgba {
         get(|t| rgba(t.panel))
+    }
+    pub fn address_fill() -> Rgba {
+        rgba(ADDRESS_FILL.load(Ordering::Relaxed))
     }
     pub fn panel_nav() -> Rgba {
         get(|t| rgba(t.panel_nav))
@@ -348,7 +356,7 @@ impl Secure {
     pub fn surface_edge() -> Rgba {
         rgba(Self::base().surface_edge)
     }
-    /// The origin chip's opaque fill, independent of the toolbar behind it.
+    /// Tarn's own opaque chip fill, independent of the toolbar behind it.
     pub fn chip() -> Rgba {
         rgba(Self::base().panel_nav)
     }
@@ -385,7 +393,7 @@ impl Secure {
         Self::pick(0xff9a92, 0xd70015)
     }
     pub fn warning() -> Rgba {
-        Self::pick(0xffb340, 0xa05a00)
+        rgba(if Theme::is_light() { browser_core::theme::WARNING_LIGHT } else { browser_core::theme::WARNING_DARK })
     }
     pub fn success() -> Rgba {
         Self::pick(0x30d158, 0x248a3d)

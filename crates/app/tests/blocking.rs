@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! A page cannot open a window without the user's click. Opens a window, so it runs only when
 //! asked: `cargo test -p app --test blocking -- --ignored`.
 

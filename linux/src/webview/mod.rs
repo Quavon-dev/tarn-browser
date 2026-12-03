@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 pub mod ext;
 pub mod filters;
 pub use engine::view_policy as policy;

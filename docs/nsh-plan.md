@@ -138,7 +138,7 @@ Gaps, with their reason:
 - **Store links in frames.** WebKitGTK's navigation policy decision names no frame: the pinned
   `webkit6` 0.6.1 `NavigationAction` has only `frame_name`, the target name a page may give, and
   no main-frame flag. So the user's own click (with a gesture) on an install link inside a frame
-  also opens the consent for that catalog id. Frames a page loads and script navigations without
+  also opens the consent for that catalog id, from either store. Frames a page loads and script navigations without
   a gesture never do (`linux/src/webview/display_tests.rs`), and the consent still shows only
   Tarn's verified catalog entry and waits for the user.
 

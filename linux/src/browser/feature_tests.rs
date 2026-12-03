@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use super::*;
 use crate::browser::pages::HISTORY_TEXT;
 use crate::browser::spaces::SpaceCommand;
@@ -604,7 +607,7 @@ fn a_space_shows_its_theme_until_it_is_left_or_deleted() {
     let shown = || super::themes::SHOWN.with_borrow(Clone::clone);
     let mut draft = b.new_space_draft();
     draft.name = "Work".into();
-    draft.theme = Some(browser_core::theme::ThemeRef::BuiltIn("ember"));
+    draft.theme = Some(browser_core::theme::ThemeRef::BuiltIn("high-contrast"));
     assert!(b.save_space(&draft));
     assert_eq!(shown(), draft.theme, "the new space shows its theme");
     let work = b.model.current_space().map(|s| (s.private, s.space.id)).unwrap();

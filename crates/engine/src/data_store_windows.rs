@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! A profile's website data on Windows: its own Chromium profile below the Chromium root, or an
 //! in-memory one for private and Lockdown stores.
 

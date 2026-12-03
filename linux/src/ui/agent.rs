@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Agent control (S31) in the Linux shell: listens for agents, runs the core's `agent::control`
 //! effects on the agent's window and draws its bar.
 

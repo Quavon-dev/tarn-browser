@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Reader mode: the page's article, read as plain text in the engine's isolated world and bounded
 //! again here, so the shell renders only short plain strings (S14).
 

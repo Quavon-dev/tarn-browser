@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The local site, extension files and window the Tarn extension tests share; every page is
 //! served by one listener on 127.0.0.1, reached as `127.0.0.1` and as `localhost`, two sites.
 

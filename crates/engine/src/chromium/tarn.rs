@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Chromium's side of Tarn extensions (`tarn_ext`), over the in-process DevTools channel only
 //! (S22): each install's scripts are new-document scripts in an isolated world named after it, its
 //! messages arrive through a binding that exists only in that world, and replies are evaluated in

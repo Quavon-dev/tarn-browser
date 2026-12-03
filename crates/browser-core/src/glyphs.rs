@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 pub fn glyph(kind: &str) -> &'static str {
     match kind {
         "camera" | "camera and microphone" | "camera+microphone" => "camera",

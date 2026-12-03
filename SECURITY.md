@@ -77,7 +77,10 @@ gh attestation verify <file> --repo Quavon-dev/tarn-browser --deny-self-hosted-r
 The attestation proves the file was built by `release.yml` of `Quavon-dev/tarn-browser` as it is on
 `main` or on a release tag, on GitHub's own runners, so a file uploaded by anyone else or built from
 another branch fails it; the command prints the tag it was built for, which must be the release you
-meant to download (nightly builds print `nightly`). `SHA256SUMS` and the SBOMs are attested too. On
+meant to download (nightly builds print `nightly`). `SHA256SUMS` and the SBOMs are attested too.
+`Tarn-<tag>.intoto.jsonl` holds the SLSA build provenance for the files its `SHA256SUMS` lists;
+passed to the same command as `--bundle`, without `--predicate-type` and `--jq`, it proves a file was
+built by `release.yml`, but not for which release, so the command above stays the check of the tag. On
 macOS, the app is also signed by Quavon UG (haftungsbeschränkt) and notarised by Apple: `codesign
 --verify --deep --strict /Applications/Tarn.app` must succeed, `codesign -dv /Applications/Tarn.app`
 must show `TeamIdentifier=CFV35FGSHF`, and `spctl -a -vv /Applications/Tarn.app` must say
@@ -114,8 +117,10 @@ it fails.
 - **Vulnerable dependencies:** any advisory against a dependency, whatever its severity, blocks
   merging and releasing. It is fixed by updating or removing the dependency, normally within 7
   days and before the next release. Only an advisory that cannot affect Tarn may be suppressed:
-  in the workspace's `deny.toml` with the reason, and with a `not_affected` statement in the VEX
-  document [`docs/vex.json`](docs/vex.json); CI fails when a suppression has no statement.
+  in the workspace's `deny.toml` or `osv-scanner.toml` with the reason, and with a `not_affected`
+  statement in the VEX document [`docs/vex.json`](docs/vex.json); CI fails when a suppression has
+  no statement. An `osv-scanner.toml` entry for a RustSec unmaintained notice, which names no
+  vulnerability, needs its reason only.
 - **Licences:** a dependency whose licence is not on the allow list in `deny.toml` blocks merging
   and releasing. It is removed or replaced; the list changes only in a reviewed pull request.
 - **Malicious or unknown sources:** crates come only from crates.io; a crate from another registry

@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Compiles packaging/windows/tarn.iss into OUT/Tarn-v<version>-windows-x64-setup.exe from the folder
 # scripts/package-windows.sh made (Git Bash on Windows). Unsigned: scripts/sign-windows.ps1 builds the
 # signed one. ISCC names Inno Setup's compiler when it is not in a default place.

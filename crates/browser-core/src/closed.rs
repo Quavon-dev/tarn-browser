@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Tabs a window closed, which "Reopen Closed Tab" brings back, and the archive of unused tabs.
 
 use store::{Id, Store, Tab, TabKind, WebEngine};

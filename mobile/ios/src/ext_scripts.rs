@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The pieces of Tarn extensions only WKWebView on iOS needs: its message handler names and the
 //! setup for `engine::tarn_ext::injections`. WebKit gives iOS no frame id, so each document of a
 //! world draws a random token, says it first, and starts every message with it.

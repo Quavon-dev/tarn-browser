@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Generic credentials of the current user in the Windows Credential Manager, which protects
 //! them with DPAPI for that user.
 

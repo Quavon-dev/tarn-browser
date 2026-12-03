@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #![forbid(unsafe_code)]
 
 use std::cell::{Cell, RefCell};
@@ -315,8 +318,8 @@ impl<D: WebsiteData> Core<D> {
         admitted
     }
 
-    pub fn store_link_allowed(&self, private: bool, profile_id: Id, page: Option<&Url>) -> bool {
-        let store = Url::parse(engine::tarn_ext::STORE_URL).ok();
+    pub fn store_link_allowed(&self, private: bool, profile_id: Id, page: Option<&Url>, store_url: &str) -> bool {
+        let store = Url::parse(store_url).ok();
         !private && [None, page, store.as_ref()].into_iter().all(|url| self.level(false, profile_id, url).is_some_and(|l| l != ShieldLevel::Lockdown))
     }
 
@@ -621,18 +624,22 @@ mod tests {
         let core = TestCore::open(dir.path(), true);
         let p = core.disk.profiles().unwrap().remove(0).id;
         let (page, locked) = (Url::parse("https://a.test/").unwrap(), Url::parse("https://locked.test/").unwrap());
-        assert!(!core.store_link_allowed(false, p, Some(&page)), "not opened yet");
+        let (ext, theme) = (engine::tarn_ext::STORE_URL, engine::tarn_ext::THEME_STORE_URL);
+        assert!(!core.store_link_allowed(false, p, Some(&page), ext), "not opened yet");
         core.disk.set_site_override(p, "locked.test", Some(ShieldLevel::Lockdown)).unwrap();
         core.open_profile(false, p, downloads).unwrap();
-        assert!(core.store_link_allowed(false, p, Some(&page)) && core.store_link_allowed(false, p, None));
-        assert!(!core.store_link_allowed(true, p, Some(&page)), "private spaces and burner tabs");
-        assert!(!core.store_link_allowed(false, p, Some(&locked)), "from a Lockdown site");
+        assert!(core.store_link_allowed(false, p, Some(&page), ext) && core.store_link_allowed(false, p, None, ext));
+        assert!(!core.store_link_allowed(true, p, Some(&page), ext), "private spaces and burner tabs");
+        assert!(!core.store_link_allowed(false, p, Some(&locked), ext), "from a Lockdown site");
         core.profiles.borrow()[&(false, p)].overrides.borrow_mut().insert(engine::tarn_ext::STORE_HOST.to_owned(), ShieldLevel::Lockdown);
-        assert!(!core.store_link_allowed(false, p, Some(&page)), "the store set to Lockdown");
+        assert!(!core.store_link_allowed(false, p, Some(&page), ext), "the store set to Lockdown");
+        assert!(core.store_link_allowed(false, p, Some(&page), theme), "the other store is not");
+        core.profiles.borrow()[&(false, p)].overrides.borrow_mut().insert(engine::tarn_ext::THEME_STORE_HOST.to_owned(), ShieldLevel::Lockdown);
+        assert!(!core.store_link_allowed(false, p, Some(&page), theme), "the theme store set to Lockdown");
         let q = core.disk.create_profile("Q", "uuid-q", false).unwrap().id;
         core.disk.set_profile_shield_level(q, ShieldLevel::Lockdown).unwrap();
         core.open_profile(false, q, downloads).unwrap();
-        assert!(!core.store_link_allowed(false, q, Some(&page)), "a Lockdown profile");
+        assert!(!core.store_link_allowed(false, q, Some(&page), ext), "a Lockdown profile");
     }
 
     #[test]

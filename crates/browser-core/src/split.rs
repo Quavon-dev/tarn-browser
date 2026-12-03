@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Split view: two to four tabs of a space shown at once, and every split of a window.
 
 pub const MAX_PANES: usize = 4;

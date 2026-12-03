@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Storage handover on an engine switch: the top-level origin's
 //! `localStorage` and `sessionStorage`, read in an isolated world of the old view and written
 //! by a one-shot, start-of-document script in an isolated world of the new one.

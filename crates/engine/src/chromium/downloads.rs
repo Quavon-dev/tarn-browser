@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Downloads of Chromium tabs: saved to the user's Downloads folder under a cleaned, unused
 //! name, marked as coming from the internet, never opened. Chromium pauses and resumes
 //! them itself. One from a host on the malware list gets no path until the user keeps it.

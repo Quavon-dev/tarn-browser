@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::time::Instant;
 
 use browser_core::extensions::install::installed_dir;
@@ -106,10 +109,10 @@ impl<D: Platform> Shell<D> {
         self.model.profile().filter(|(private, _)| !private).map(|(_, id)| id)
     }
 
-    pub fn store_link_allowed(&self, key: TabKey) -> bool {
+    pub fn store_link_allowed(&self, key: TabKey, store_url: &str) -> bool {
         let page = self.pages.get(&key).and_then(|p| p.committed.as_deref()).and_then(|u| Url::parse(u).ok());
         let profile = self.model.profile_of(&self.core, key).filter(|p| self.extension_profile() == Some(*p));
-        profile.is_some_and(|p| self.core.store_link_allowed(key.private, p, page.as_ref()))
+        profile.is_some_and(|p| self.core.store_link_allowed(key.private, p, page.as_ref(), store_url))
     }
 
     fn policy(&self, profile: Id) -> Policy {

@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Builds the unsigned drag-to-install disk image: Tarn.app beside an Applications link in a Finder
 # window with packaging/dmg-background.tiff and the Tarn volume icon. dmg.sh signs and notarises it.
 #

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Extension installs every client shares: trust follows the install source, never the manifest;
 //! packages come from GitHub, the official catalog or a file and unpack into read-only directories.
 
@@ -12,7 +15,7 @@ use crate::github::{self, Fetch, Resolved};
 
 pub mod install;
 
-pub use engine::tarn_ext::{STORE_EVENT, STORE_URL, store_install};
+pub use engine::tarn_ext::{STORE_EVENT, STORE_URL, StoreLink, THEME_STORE_URL, store_install};
 
 pub const MAX_ICON_BYTES: u64 = 1 << 20;
 pub const MAX_ICON_SIDE: u32 = 512;

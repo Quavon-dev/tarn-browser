@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The web view contract for Tarn extensions (`docs/shared-core.md` §1). Every engine supplies
 //! only the transport: a `__tarnExtPost(string)` function in the extension's isolated world (or
 //! in the main world of its own pages) that delivers to the shell as `Event::ExtensionMessage`,
@@ -23,6 +26,9 @@ pub const STORE_URL: &str = "https://extensions.tarnbrowser.com/";
 pub const STORE_EVENT: &str = "storeInstall";
 /// A sign-in view stopped at the extension's redirect host without loading it (`router::auth_stops`).
 pub const AUTH_STOP_EVENT: &str = "authStop";
+pub const THEME_STORE_HOST: &str = "themes.tarnbrowser.com";
+pub const THEME_STORE_URL: &str = "https://themes.tarnbrowser.com/";
+const THEME_LINK: &str = "theme:";
 /// Starts the messages an engine's own setup code sends; the shim only sends JSON objects.
 pub const HELLO: char = '\u{1}';
 pub const DOCUMENT: &str = "__tarnExtDoc";
@@ -302,13 +308,42 @@ pub fn download_hop_allowed(url: &Url, https_only: bool, site: crate::nav_policy
     download_redirect_allowed(url, https_only, Some(site.level)) && site.blocked.is_none() && !site.malware
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StoreLink {
+    Extension(String),
+    Theme(String),
+}
+
+impl StoreLink {
+    pub fn parse(payload: &str) -> Option<StoreLink> {
+        let link = match payload.strip_prefix(THEME_LINK) {
+            Some(id) => StoreLink::Theme(id.to_owned()),
+            None => StoreLink::Extension(payload.to_owned()),
+        };
+        shield::catalog::valid_id(link.id()).then_some(link)
+    }
+
+    pub fn id(&self) -> &str {
+        match self {
+            StoreLink::Extension(id) | StoreLink::Theme(id) => id,
+        }
+    }
+}
+
+/// The `STORE_EVENT` payload for a user's click on a store's `/install/<id>` address: the id,
+/// prefixed for the theme store (`StoreLink::parse` reads it back).
 pub fn store_install(url: &Url) -> Option<String> {
-    if url.scheme() != "https" || url.host_str() != Some(STORE_HOST) || url.port().is_some() || !url.username().is_empty() || url.password().is_some() {
+    if url.scheme() != "https" || url.port().is_some() || !url.username().is_empty() || url.password().is_some() {
         return None;
     }
+    let prefix = match url.host_str()? {
+        STORE_HOST => "",
+        THEME_STORE_HOST => THEME_LINK,
+        _ => return None,
+    };
     let id = url.path().strip_prefix("/install/")?;
     let id = id.strip_suffix('/').unwrap_or(id);
-    shield::catalog::valid_id(id).then(|| id.to_owned())
+    shield::catalog::valid_id(id).then(|| format!("{prefix}{id}"))
 }
 
 /// The shim that defines `chrome.*` and `browser.*` from `config`, made by the core.
@@ -532,6 +567,25 @@ mod tests {
         assert!(!download_hop_allowed(&page, false, Site { malware: true, ..site }), "the malware list, also when the user let the site through");
         assert!(!download_hop_allowed(&page, false, Site::new(shield::ShieldLevel::Lockdown)));
         assert!(!download_hop_allowed(&Url::parse("http://127.0.0.1/a").unwrap(), false, site));
+    }
+
+    #[test]
+    fn the_theme_store_install_address_names_a_theme() {
+        let link = |s: &str| store_install(&Url::parse(s).unwrap()).and_then(|p| StoreLink::parse(&p));
+        assert_eq!(link("https://themes.tarnbrowser.com/install/graphite/"), Some(StoreLink::Theme("graphite".into())));
+        assert_eq!(link("https://extensions.tarnbrowser.com/install/graphite"), Some(StoreLink::Extension("graphite".into())));
+        for refused in [
+            "http://themes.tarnbrowser.com/install/graphite",
+            "https://evil.themes.tarnbrowser.com/install/graphite",
+            "https://themes.tarnbrowser.com:8443/install/graphite",
+            "https://user@themes.tarnbrowser.com/install/graphite",
+            "https://themes.tarnbrowser.com/theme/graphite/",
+            "https://themes.tarnbrowser.com/install/Graphite",
+        ] {
+            assert_eq!(link(refused), None, "{refused}");
+        }
+        assert_eq!(StoreLink::parse("theme:"), None);
+        assert_eq!(StoreLink::parse("theme:a:b"), None);
     }
 
     #[test]

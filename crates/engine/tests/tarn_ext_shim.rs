@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Runs the extension shim against a fake bridge in Node's `vm` sandbox. Skips, with a line on
 //! stderr, where Node is not installed; any other failure to run it fails the test.
 

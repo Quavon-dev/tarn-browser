@@ -1,0 +1,14 @@
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0371"
+ignoreUntil = 2027-06-02
+reason = "Unmaintained notice, no known vulnerability. zbus_names comes from zbus, the D-Bus crate used by oo7, gpui and the nsh-* crates."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0370"
+ignoreUntil = 2027-06-02
+reason = "Unmaintained notice, no known vulnerability. zvariant comes from zbus, the D-Bus crate used by oo7, gpui and the nsh-* crates."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0372"
+ignoreUntil = 2027-06-02
+reason = "Unmaintained notice, no known vulnerability. zvariant_derive is a proc macro of zbus; it runs only at build time."

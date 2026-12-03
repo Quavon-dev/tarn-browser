@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! A profile's website data as each platform's engine keeps it (`docs/shared-core.md` §1).
 
 use std::rc::Rc;

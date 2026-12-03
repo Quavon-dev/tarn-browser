@@ -183,8 +183,8 @@ jobs:
         run: scripts/check-vex.sh
 
   windows:
-    # Engine updates (chromium-update.yml) and manual runs ship the macOS bundle alone, without waiting for the rest.
-    if: (github.event_name == 'push' && inputs.commit == '' || inputs.nightly || inputs.full) && github.triggering_actor != format('{0}[bot]', vars.CHROMIUM_UPDATE_APP_SLUG)
+    # Engine updates (chromium-update.yml) ship macOS and Windows, the two clients on Chromium; manual runs ship macOS alone.
+    if: inputs.commit != '' || github.event_name == 'push' && github.triggering_actor != format('{0}[bot]', vars.CHROMIUM_UPDATE_APP_SLUG)
     outputs:
       artifact: ${{ steps.upload.outputs.artifact-id }}
     runs-on: windows-2025
@@ -204,7 +204,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: "1.99.1"
-      - if: ${{ !inputs.nightly }}
+      - if: inputs.commit == '' || inputs.full
         run: scripts/check-version.sh "$TAG"
       - if: inputs.nightly
         env:
@@ -237,7 +237,7 @@ jobs:
           if-no-files-found: error
 
   linux:
-    # Engine updates (chromium-update.yml) and manual runs ship the macOS bundle alone, without waiting for the rest.
+    # Engine updates (chromium-update.yml) and manual runs ship no Linux or mobile files, without waiting for them.
     if: (github.event_name == 'push' && inputs.commit == '' || inputs.nightly || inputs.full) && github.triggering_actor != format('{0}[bot]', vars.CHROMIUM_UPDATE_APP_SLUG)
     runs-on: ubuntu-24.04
     permissions:
@@ -263,7 +263,7 @@ jobs:
           if-no-files-found: error
 
   ios:
-    # Engine updates (chromium-update.yml) and manual runs ship the macOS bundle alone, without waiting for the rest.
+    # Engine updates (chromium-update.yml) and manual runs ship no Linux or mobile files, without waiting for them.
     if: (github.event_name == 'push' && inputs.commit == '' || inputs.nightly || inputs.full) && github.triggering_actor != format('{0}[bot]', vars.CHROMIUM_UPDATE_APP_SLUG)
     outputs:
       artifact: ${{ steps.ios.outputs.artifact-id }}
@@ -640,6 +640,7 @@ jobs:
           persist-credentials: false
       - env:
           CLIENTS: ${{ github.event_name == 'push' && inputs.commit == '' || inputs.nightly || inputs.full }}
+          WINDOWS: ${{ inputs.commit != '' || github.event_name == 'push' }}
         run: |
           set -euo pipefail
           sbom() { cargo cyclonedx --format json --spec-version 1.5 --override-filename "$@"; }
@@ -656,12 +657,13 @@ jobs:
           jq --arg v "$sparkle" --arg h "$hash" '.components += [{type: "framework", name: "Sparkle", version: $v,
             purl: "pkg:github/sparkle-project/Sparkle@\($v)", hashes: [{alg: "SHA-256", content: $h}]}]' \
             crates/app/tarn.cdx.json | with_cef > "$RUNNER_TEMP/sbom/Tarn-${TAG}.cdx.json"
-          [[ "$CLIENTS" == true ]] || exit 0
+          [[ "$WINDOWS" == true ]] || exit 0
+          mkdir "$RUNNER_TEMP/sbom-clients"
           sbom tarn-windows.cdx --target x86_64-pc-windows-msvc
+          with_cef < crates/app-dll/tarn-windows.cdx.json > "$RUNNER_TEMP/sbom-clients/Tarn-${TAG}-windows-x64.cdx.json"
+          [[ "$CLIENTS" == true ]] || exit 0
           (cd linux && sbom tarn-linux.cdx --target x86_64-unknown-linux-gnu)
           (cd mobile && sbom tarn-ios.cdx --target aarch64-apple-ios && sbom tarn-android.cdx --target aarch64-linux-android)
-          mkdir "$RUNNER_TEMP/sbom-clients"
-          with_cef < crates/app-dll/tarn-windows.cdx.json > "$RUNNER_TEMP/sbom-clients/Tarn-${TAG}-windows-x64.cdx.json"
           cp linux/tarn-linux.cdx.json "$RUNNER_TEMP/sbom-clients/Tarn-${TAG}-linux.cdx.json"
           cp mobile/app/tarn-ios.cdx.json "$RUNNER_TEMP/sbom-clients/Tarn-${TAG}-ios.cdx.json"
           cp mobile/app/tarn-android.cdx.json "$RUNNER_TEMP/sbom-clients/Tarn-${TAG}-android.cdx.json"
@@ -672,7 +674,7 @@ jobs:
           path: ${{ runner.temp }}/sbom/
           if-no-files-found: error
       - id: clients
-        if: github.event_name == 'push' && inputs.commit == '' || inputs.nightly || inputs.full
+        if: inputs.commit != '' || github.event_name == 'push'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sbom-clients
@@ -682,11 +684,11 @@ jobs:
   # Runs no build code: it takes each build job's files by their fixed names, so no job can replace
   # another platform's file, fills install.ps1's template with the Windows files it took, then writes
   # SHA256SUMS and attests it with the binaries, the SBOMs and install.ps1.
-  # Engine updates (chromium-update.yml) and manual runs ship the macOS bundle alone, without
+  # Engine updates (chromium-update.yml) ship macOS and Windows and manual runs macOS alone, without
   # waiting for the rest.
   assets:
     needs: [build, sign, sbom, windows, linux, ios, android, sign-android]
-    if: ${{ !cancelled() && needs.build.result == 'success' && needs.sign.result == 'success' && needs.sbom.result == 'success' && ((github.event_name != 'push' || inputs.commit != '') && !inputs.nightly && !inputs.full || (needs.windows.result == 'success' && needs.linux.result == 'success' && needs.ios.result == 'success' && needs.android.result == 'success' && (needs.sign-android.result == 'success' || needs.android.outputs.sign != 'true' && needs.sign-android.result == 'skipped'))) }}
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.sign.result == 'success' && needs.sbom.result == 'success' && (github.event_name != 'push' && inputs.commit == '' || inputs.commit != '' && !inputs.nightly && !inputs.full && needs.windows.result == 'success' || (needs.windows.result == 'success' && needs.linux.result == 'success' && needs.ios.result == 'success' && needs.android.result == 'success' && (needs.sign-android.result == 'success' || needs.android.outputs.sign != 'true' && needs.sign-android.result == 'skipped'))) }}
     outputs:
       dist: ${{ steps.dist.outputs.artifact-id }}
     runs-on: ubuntu-24.04
@@ -718,13 +720,13 @@ jobs:
           path: artifacts/signed
           merge-multiple: true
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: github.event_name == 'push' && inputs.commit == '' || inputs.nightly || inputs.full
+        if: inputs.commit != '' || github.event_name == 'push'
         with:
           artifact-ids: ${{ needs.sbom.outputs.clients }}
           path: artifacts/sbom-clients
           merge-multiple: true
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: github.event_name == 'push' && inputs.commit == '' || inputs.nightly || inputs.full
+        if: inputs.commit != '' || github.event_name == 'push'
         with:
           artifact-ids: ${{ needs.windows.outputs.artifact }}
           path: artifacts/windows
@@ -761,7 +763,8 @@ jobs:
           merge-multiple: true
       - name: Collect assets
         env:
-          MACOS_ONLY: ${{ (github.event_name != 'push' || inputs.commit != '') && !inputs.nightly && !inputs.full }}
+          MACOS_ONLY: ${{ github.event_name != 'push' && inputs.commit == '' }}
+          ENGINE_UPDATE: ${{ inputs.commit != '' && !inputs.nightly && !inputs.full }}
           NIGHTLY: ${{ inputs.nightly }}
           ANDROID_APK: ${{ env.ANDROID_SIDELOAD_CERT_SHA256 != '' }}
         run: |
@@ -788,8 +791,12 @@ jobs:
             take signed "Tarn-${TAG}.zip" "Tarn-${TAG}.dmg" appcast.xml
           else
             take signed "Tarn-${TAG}.zip" "Tarn-${TAG}.dmg" appcast.xml windows-update.json windows-update.json.sig
-            take sbom-clients "Tarn-${TAG}-windows-x64.cdx.json" "Tarn-${TAG}-linux.cdx.json" "Tarn-${TAG}-ios.cdx.json" "Tarn-${TAG}-android.cdx.json"
             take windows "Tarn-${TAG}-windows-x64-unsigned.zip" "Tarn-${TAG}-windows-x64-portable-unsigned.zip" "Tarn-${TAG}-windows-x64-setup-unsigned.exe"
+          fi
+          if [[ "$ENGINE_UPDATE" == true ]]; then
+            take sbom-clients "Tarn-${TAG}-windows-x64.cdx.json"
+          elif [[ "$MACOS_ONLY" != true ]]; then
+            take sbom-clients "Tarn-${TAG}-windows-x64.cdx.json" "Tarn-${TAG}-linux.cdx.json" "Tarn-${TAG}-ios.cdx.json" "Tarn-${TAG}-android.cdx.json"
             take linux "tarn_${version}_debian*_amd64.deb" "tarn_${version}_ubuntu*_amd64.deb" \
               "tarn-${version}-*.x86_64.rpm" "tarn-${version}-*-x86_64.pkg.tar.zst"
             take ios "Tarn-${TAG}-ios-unsigned.zip"
@@ -831,6 +838,14 @@ jobs:
             dist/SHA256SUMS
           predicate-type: https://github.com/Quavon-dev/tarn-browser/attestations/release/v1
           predicate: ${{ steps.predicate.outputs.json }}
+      # SLSA provenance for every file in dist, published beside them so verifiers find it with the release.
+      - id: provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/*
+      - env:
+          BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+        run: cp "$BUNDLE" "dist/Tarn-${TAG}.intoto.jsonl"
       - id: dist
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -860,9 +875,11 @@ jobs:
           set -euo pipefail
           gh attestation verify dist/SHA256SUMS --repo "$GH_REPO" --signer-workflow "$GH_REPO/.github/workflows/release.yml" \
             --predicate-type https://github.com/Quavon-dev/tarn-browser/attestations/release/v1 >/dev/null
+          gh attestation verify dist/SHA256SUMS --bundle "dist/Tarn-${TAG}.intoto.jsonl" --repo "$GH_REPO" \
+            --signer-workflow "$GH_REPO/.github/workflows/release.yml" >/dev/null
           cd dist
           sha256sum --strict -c SHA256SUMS
-          extra="$(comm -23 <(find . -maxdepth 1 -type f ! -name SHA256SUMS | sort) <(awk '{print $2}' SHA256SUMS | sort))"
+          extra="$(comm -23 <(find . -maxdepth 1 -type f ! -name SHA256SUMS ! -name "Tarn-${TAG}.intoto.jsonl" | sort) <(awk '{print $2}' SHA256SUMS | sort))"
           [[ -z "$extra" ]] || { echo "dist holds files SHA256SUMS does not list: $extra" >&2; exit 1; }
       - if: ${{ !inputs.nightly }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -879,7 +896,7 @@ jobs:
       # Windows checks windows-update.json in the latest release; a macOS-only release carries the last
       # signed one over unchanged, so its signature still holds and Windows keeps a verified feed, and
       # the last install.ps1, so the install command keeps working.
-      - if: (github.event_name != 'push' || inputs.commit != '') && !inputs.nightly && !inputs.full
+      - if: github.event_name != 'push' && inputs.commit == ''
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -1113,7 +1130,7 @@ jobs:
               chromium="$(sed -n 's/^chromium_version=//p' source/packaging/cef.lock)"
               cef="$(sed -n 's/^cef_version=//p' source/packaging/cef.lock)"
               [[ -n "$chromium" && -n "$cef" ]] || { echo "packaging/cef.lock names no Chromium version" >&2; exit 1; }
-              printf '### Security\n\n- Chromium %s (CEF %s) with its security fixes, on macOS.\n' "$chromium" "$cef" > notes.md
+              printf '### Security\n\n- Chromium %s (CEF %s) with its security fixes, on macOS and Windows.\n' "$chromium" "$cef" > notes.md
               awk 'index($0, "## [Unreleased]") == 1 { found = 1; next } /^## \[/ { found = 0 } found && !/^\[[^]]+\]: /' source/CHANGELOG.md > unreleased.md
               if grep -q '[^[:space:]]' unreleased.md; then
                 printf '\nAlso in this build, from main since the last release:\n' >> notes.md

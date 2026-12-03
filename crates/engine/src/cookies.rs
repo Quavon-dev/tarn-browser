@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The cookie bridge's rules: which cookies belong to a site, and the
 //! three-way merge between WebKit, Chromium and what the bridge last confirmed on both sides.
 

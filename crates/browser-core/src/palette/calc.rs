@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 pub const MAX_INPUT: usize = 200;
 const MAX_DEPTH: usize = 32;
 

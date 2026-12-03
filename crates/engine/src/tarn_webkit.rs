@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! WebKit's side of Tarn extensions (`tarn_ext`): each install's content scripts in a content world
 //! of its own, let through per frame navigation, a message handler that only that world sees, and
 //! the install's own pages served from `tarn-extension://`.

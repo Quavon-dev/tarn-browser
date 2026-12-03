@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The part of running Tarn extensions every shell shares: the checked installs of each profile,
 //! the session's site answers, the router and the install pages the shell opened. A shell reads
 //! its state, forwards what the engine reports and carries out the returned `Effect`s.

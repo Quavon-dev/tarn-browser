@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Fails when cargo-sources.json no longer matches linux/Cargo.lock; regenerate it with
 # update-cargo-sources.sh.
 set -e

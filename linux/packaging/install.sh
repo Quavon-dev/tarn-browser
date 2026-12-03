@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Installs a built release binary, the desktop entry, its MIME type and the icon under $1 (a package root).
 set -e
 dest=$1

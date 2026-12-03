@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use browser_core::library::HistoryRange;
 use browser_core::prefs::TileShape;
 use gpui::{
@@ -429,7 +432,13 @@ impl SettingsWindow {
                     _activation: activation,
                     _window_buttons: crate::shared::keep_window_buttons((18., 10.), window, cx),
                     _release: cx.on_release(|this: &mut SettingsWindow, cx| {
-                        this.main.update(cx, |b, _, cx| b.cancel_store_offer(cx)).ok();
+                        crate::shared::core(cx).themes.borrow_mut().store_busy = false;
+                        this.main
+                            .update(cx, |b, _, cx| {
+                                b.cancel_store_offer(cx);
+                                b.cancel_theme_offer(cx);
+                            })
+                            .ok();
                     }),
                 }
             })
@@ -624,6 +633,10 @@ impl SettingsWindow {
     pub(crate) fn set_pane(&mut self, pane: SettingsPane, cx: &mut Context<Self>) {
         if self.pane == SettingsPane::Extensions && pane != SettingsPane::Extensions {
             self.with_browser(cx, |b, _, cx| b.cancel_store_offer(cx));
+        }
+        if self.pane == SettingsPane::Appearance && pane != SettingsPane::Appearance {
+            self.appearance.drop_awaiting();
+            self.with_browser(cx, |b, _, cx| b.cancel_theme_offer(cx));
         }
         if pane == SettingsPane::Developer {
             self.with_browser(cx, |b, _, cx| b.refresh_local_servers(cx));

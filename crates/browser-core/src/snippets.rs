@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Per-profile text snippets (`store::Snippet`). Typing `;name` in a shell field (address or
 //! command bar) puts the snippet there; the page gets one only through the explicit Insert
 //! Snippet command, which types it into the focused field with `engine::page_scripts::

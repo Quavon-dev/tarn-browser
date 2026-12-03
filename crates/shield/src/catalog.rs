@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The official catalogs of extensions and themes.
 //! Each is `index.json` and `index.sig` on a release of its own repository, signed with a key of
 //! its own and a context of its own, so neither catalog's signature verifies as the other.
@@ -20,7 +23,8 @@ const MAX_SKEW_SECS: u64 = 86_400;
 /// Signed before the index bytes, so no filter-bundle signature over the same bytes verifies.
 const CONTEXT: &[u8] = b"tarn-extension-catalog\n";
 /// Set by the maintainer; all zeros hides the official themes.
-pub const THEME_CATALOG_PUBLIC_KEY: [u8; 32] = [0; 32];
+pub const THEME_CATALOG_PUBLIC_KEY: [u8; 32] =
+    [101, 141, 245, 71, 44, 138, 133, 2, 217, 72, 160, 41, 181, 215, 9, 200, 154, 190, 59, 68, 243, 253, 209, 192, 158, 60, 55, 213, 178, 142, 132, 40];
 /// The largest theme an official entry may name (`browser_core::theme::MAX_THEME_BYTES`).
 pub const MAX_THEME_BYTES: u64 = 256 * 1024;
 

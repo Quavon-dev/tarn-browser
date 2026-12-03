@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! A Tarn extension installed through the shared install path, with its site answer stored as
 //! the site prompt stores it, running in the real app: its content script runs on the granted
 //! host only, talks to its background page, keeps storage and blocks with its rule, the page sees

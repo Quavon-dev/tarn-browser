@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use browser_core::cert_error::{self, CertError, CertPage, Exception, Problem, Step};
 use browser_core::suggest;
 use browser_core::tabs::TabKey;

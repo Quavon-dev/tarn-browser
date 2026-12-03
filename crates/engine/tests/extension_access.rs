@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! An unpacked extension in a real WebKit view reaches only the hosts the
 //! user allowed. It opens a window, so it runs only when asked:
 //! `cargo test -p engine --test extension_access -- --ignored`.

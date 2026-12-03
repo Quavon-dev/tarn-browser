@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! A flat card seen in perspective: it leans away under the pointer, a layer on it rises off its
 //! face and it turns over. GPUI cannot transform an element, so the card is projected pixel by pixel.
 

@@ -45,18 +45,23 @@ feeds ("Signing in CI") and publishes a GitHub release with:
   `Tarn-<tag>-android-java.cdx.json`, the APK's and AAB's Java dependencies from Gradle's
   `releaseRuntimeClasspath` plus the pinned `nsh-embed-android` classes, written by the CycloneDX
   Gradle plugin (`-Psbom`) only after the APK and AAB are uploaded; the plugin is resolved but not
-  applied in their build. A macOS-only release carries the macOS SBOM alone.
-- `SHA256SUMS` for every file.
+  applied in their build. A macOS-only release carries the macOS SBOM alone, an engine update the
+  macOS and Windows SBOMs.
+- `SHA256SUMS` for every file above.
+- `Tarn-<tag>.intoto.jsonl`, SLSA build provenance for the files `SHA256SUMS` lists.
 
 Nothing is published until a maintainer approves the run's `release-signing` deployments (`sign`,
 and `sign-android` when the run built Android with a pinned fingerprint). Every build
-job first runs `scripts/check-version.sh <tag>` (the macOS build skips it for engine updates, every
-job for nightly builds), so a release tag needs the same version in the root, `linux/` and `mobile/`
-manifests, `mobile/app/nsh.json`, the Android Gradle file, the RPM spec and the PKGBUILD. Engine
-updates from `chromium-update.yml` build the macOS bundle alone, so a failing Windows, Linux or
-mobile build never holds back a Chromium security fix; the `fuzz` and `deny` gates still apply to
-them. A manual run, `gh workflow run release.yml --ref v1.2.3`, does the same for a macOS-only
-release. It fails unless started on a `v*` tag whose `release.yml` has the `workflow_dispatch`
+job first runs `scripts/check-version.sh <tag>` (the macOS and Windows builds skip it for engine
+updates, every job for nightly builds), so a release tag needs the same version in the root, `linux/`
+and `mobile/` manifests, `mobile/app/nsh.json`, the Android Gradle file, the RPM spec and the
+PKGBUILD. Engine updates from `chromium-update.yml` build the macOS bundle and the Windows files,
+the two clients on Chromium, so a failing Linux or mobile build never holds back a Chromium security
+fix; the `fuzz` and `deny` gates still apply to them, and a failing Windows build stops the release.
+A manual run, `gh workflow run release.yml --ref v1.2.3`, builds the macOS bundle alone for a
+macOS-only release. It runs `check-version.sh`, so it cannot ship an engine update's tag: when an
+engine update's Windows build keeps failing, the macOS fix waits too, until Windows builds again on
+`main` and a new engine update or a release from GitHub ships both. It fails unless started on a `v*` tag whose `release.yml` has the `workflow_dispatch`
 trigger (older tags cannot use it), and it publishes nothing while a release for that tag exists.
 
 The build jobs hold no `id-token` permission. The macOS `build` job installs nothing unpinned (Ninja
@@ -75,6 +80,9 @@ installer and portable zip it took and their SHA-256 (`sed`, no script from the 
 
 The archives are attested (`actions/attest`, predicate type
 `https://github.com/Quavon-dev/tarn-browser/attestations/release/v1`, predicate `{commit, tag}`).
+A second attestation, SLSA build provenance over every file in `dist`, is published as
+`Tarn-<tag>.intoto.jsonl`; it is the one file `assets` adds outside `SHA256SUMS`, and `publish`
+verifies it before anything is uploaded.
 A tag push, a manual macOS-only run and a call from `chromium-update.yml` build the same
 unsandboxed bundle with `TARN_RELEASE_BUILD=1`, which turns on the one-time move out of a sandboxed
 install's container.
@@ -89,6 +97,26 @@ processes (GPU, Renderer and the others) against `tarn-chromium-helper.dSYM`. Ta
 the run that built the version in the report, check that `dwarfdump --uuid` on the dSYM shows the
 UUID in the report's Binary Images line for that image, then resolve each frame with
 `atos -o <dSYM> -arch arm64 -l <load address> <frame address>`.
+
+## Reproducible builds
+
+The macOS binaries, `tarn` and `tarn-chromium-helper`, build to the same bytes from the same commit
+wherever the checkout is, as long as its path, Cargo's home, the Rust sysroot and CEF contain no
+whitespace or commas (`scripts/bundle.sh` refuses such paths). For a release build,
+`scripts/bundle.sh` keeps every build path out of them: `--remap-path-prefix` for the checkout,
+Cargo's home, the Rust sysroot and CEF, and the linker's `-oso_prefix` for the object paths that
+otherwise feed the Mach-O UUID. `.github/workflows/reproducible.yml` builds them weekly from two
+checkouts at different paths, the second with its own Cargo home, and fails if they differ. The rest
+of the bundle and the zip are not compared.
+
+To rebuild a release yourself (one built since `scripts/bundle.sh` sets these flags), check out its
+tag on macOS with the Xcode and Rust versions `release.yml` names, set the environment of its
+`build` job (`TARN_SIGN_IDENTITY=none`, `TARN_RELEASE_BUILD=1`,
+`CARGO_PROFILE_RELEASE_DEBUG=line-tables-only`, `CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO=packed`), run
+`scripts/bundle.sh` and compare `target/release/Tarn.app/Contents/MacOS/tarn` and
+`Contents/Frameworks/tarn Helper.app/Contents/MacOS/tarn Helper` with the same files in
+`Tarn-<tag>-unsigned.zip`. The signed `Tarn-<tag>.zip` differs only by the code signature. The
+Windows, Linux, iOS and Android builds are not checked for this yet.
 
 ## Nightly builds
 
@@ -323,8 +351,8 @@ but a feed for its signed installer needs the update key, which only the signing
 
 Windows builds read the feed from the latest published release
 (`https://github.com/Quavon-dev/tarn-browser/releases/latest/download/windows-update.json`), so
-every release carries all three files. An engine update (`chromium-update.yml`) or a
-macOS-only run builds no Windows files; its `publish` job carries the latest release's
+every release carries all three files; an engine update (`chromium-update.yml`) builds and signs
+its own. A macOS-only run builds no Windows files; its `publish` job carries the latest release's
 `windows-update.json` and `.sig` over unchanged (they are not in that release's `SHA256SUMS`, which the `assets` job wrote before; their Ed25519 signature covers them), which stay valid, so Windows keeps a verified feed; without them Windows checks
 fail: new installs open no page, and existing ones close Chromium seven days after their last
 verified check. The same step carries the latest release's `install.ps1` over, which still names
@@ -333,8 +361,9 @@ attested with that release, not in this release's `SHA256SUMS`); when
 `publish` gives the latest release a newer Windows feed, it copies that release's `install.ps1`
 along, unless the latest release's names a newer tag. Either way the script must first match the
 `SHA256SUMS` attested for the tag it names, by `release.yml` run from that tag or `main` on a
-GitHub-hosted runner (`scripts/attestation.sh`). Windows still needs its own release within 28 days of
-each Chromium update, since the staleness gate also closes Chromium by its age.
+GitHub-hosted runner (`scripts/attestation.sh`). Windows still needs a release with its own files
+within 28 days of each Chromium update, since the staleness gate also closes Chromium by its age;
+an engine update is one.
 `scripts/sign-windows.ps1 -Check` checks a release feed by hand; the authority is the client's own verification (`crates/platform/src/updater/windows.rs`). `scripts/sign-windows.test.ps1` (run by the
 `windows` CI job) checks the Ed25519 verification against RFC 8032's test vectors and the feed
 format.
@@ -722,13 +751,19 @@ runs again when a merge to `main` changes `packaging/cef.lock`:
    crate moves, it sets the `cef = { version = "=…" }` pins in `crates/*/Cargo.toml`, runs
    `cargo update -p cef --precise` in every workspace (failing unless `cef-dll-sys` lands on the
    same version), regenerates `linux/packaging/flatpak/cargo-sources.json` with
-   `update-cargo-sources.sh` and rewrites the licence lists. It refreshes every workspace's `Cargo.lock` and pushes
-   `chromium-update/<CEF version>`.
-3. `open`, with the update app's token, opens its pull request. CI runs on it like on any other,
-   and like any other it needs a maintainer's approval to merge. If `main` moved since the branch
-   was cut, update the branch first, so the merged tree is the tested one. A maintainer reviews the
-   `packaging/cef.lock` change (version, host, hashes) and, when the `cef` crate moves, its pins,
-   the `cef` crates in the lockfiles, the licence lists and the Flatpak sources, and merges it.
+   `update-cargo-sources.sh` and rewrites the licence lists. It refreshes every workspace's
+   `Cargo.lock` and commits on `chromium-update/<CEF version>`, signed off, but pushes nothing: it
+   holds only read access and hands the commit to `open` as a git bundle.
+3. `open` checks that the bundle holds one commit on the run's `main` that changes only those
+   files, then, with the update app's token, pushes the branch and opens its pull request, so CI runs on
+   it like on any other (the workflow token's pushes start no workflows), and like any other it
+   needs a maintainer's approval to merge. A maintainer reviews the `packaging/cef.lock` change
+   (version, host, hashes) and, when the `cef` crate moves, its pins, the `cef` crates in the
+   lockfiles, the licence lists and the Flatpak sources, and approves it. `open` turns on
+   auto-merge, so the pull request merges itself once it is approved and every required check
+   passes; while the repository's "Allow auto-merge" setting (which lets any pull request use
+   auto-merge, each still behind its approval and checks) is off it warns instead, and a
+   maintainer merges it.
 4. The merge's push to `main` changes `packaging/cef.lock` and starts the workflow again: `tag`
    checks that the commit is the merge of the app's own `chromium-update/` pull request, tags it
    `v<version>` with the app, and `build` calls `release.yml` with it. Against `main` before the
@@ -736,17 +771,23 @@ runs again when a merge to `main` changes `packaging/cef.lock`:
    any changed line in those other than a `version = "…"` line, a `cef.lock` that names another
    CEF build than its branch or a mismatched Chromium version, and a version that is already
    tagged (two update pull requests cut from the same `main`): those are released by hand after
-   raising the version. Otherwise `build` makes the macOS bundle, which is signed and
-   published as a macOS-only release once a maintainer approves its `release-signing` deployment.
+   raising the version. Otherwise `build` makes the macOS bundle and the Windows files, which are
+   signed and published once a maintainer approves its `release-signing` deployment.
    Any other change to `packaging/cef.lock` is released by hand.
 
 Any failure, and a Chrome stable release whose Chromium is not on `main` seven days later (no usable
 CEF build yet, or its update pull request still unmerged), opens an issue labelled `security`. To retry a failed `tag` or `build`, re-run the failed jobs of that
-run: `tag` accepts an existing tag on the same commit. To retry a failed `open`, re-run it. To retry
-a failed `propose`, delete the branch `chromium-update/<CEF version>`. To reject an update, close its pull request and keep the
-branch: `watch` then proposes nothing for that CEF build. If `main` moved after the branch was cut,
-update the branch from the pull request page and wait for CI before merging; the ruleset does
-not require it.
+run: `tag` accepts an existing tag on the same commit. To retry a failed `open`, re-run it. A failed
+`propose` pushes nothing, so the next scheduled run tries again. To reject an update, close its pull request and keep the
+branch: `watch` then proposes nothing for that CEF build. When it has nothing new to propose, `watch`
+takes the first open update pull request that `main` has moved past and cuts it again: `propose`
+makes the same build's commit on the current `main` (with the crate its branch locks, which must
+be a released one no older than the pinned one), and `open` replaces the branch's head with it only if that head is still the
+one `watch` read, so CI tests the tree that merges. A new push dismisses the approval, so a
+maintainer approves again. A branch that holds more than the workflow's one commit, such as a fix
+for a new crate, or whose build `main` has overtaken, is left alone: update the first by hand with
+signed-off commits (`git merge --signoff` or a rebase), which the `dco` check requires, and close
+the second.
 
 The pipeline moves the `cef` crate with the CEF build, a new Chromium milestone included; the
 pull request's CI shows whether the new crate still builds, and one that needs code changes is

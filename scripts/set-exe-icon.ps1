@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 # Writes an .ico file into a Windows executable's icon resources: as group icon 1, which GPUI loads
 # for the window and taskbar, and over every group icon the executable already has, which Explorer
 # shows. scripts/package-windows.sh uses it on tarn.exe, CEF's launcher, which carries CEF's icon.

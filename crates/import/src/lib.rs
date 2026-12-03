@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Reads another browser's cookies, history, bookmarks and sidebar into plain structs (browser-import
 //! plan). Source databases are untrusted: they are opened read-only and immutable, without a
 //! copy, and decrypted values stay in memory.

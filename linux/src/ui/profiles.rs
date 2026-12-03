@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use browser_core::command::ENGINES;
 use browser_core::profiles::NewProfile;
 use browser_core::space_card::name_too_long;
