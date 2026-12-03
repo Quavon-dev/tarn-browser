@@ -1,0 +1,68 @@
+/* Based on ascii-animals (https://github.com/DesignerStephen1/ascii-animals). Copyright (c) 2026 drewdi, Copyright (c) 2026 Stephen Zhang. MIT License. */
+/* The licence text is in LICENSES/MIT.txt. */
+/* Red-crowned cranes, each flying the course at its own wingbeat and gliding on its own clock:
+   long neck white to black, trailing legs, broad white wings with splayed fingers and black
+   secondaries, a one-cell red crown. A click nearby pushes them aside. */
+@tarn-backdrop { name: "Red-crowned Cranes"; author: "DesignerStephen1 (ascii-animals, MIT)"; version: "1"; }
+
+@tarn-layer gradient { colors: #06070c, #06070c; speed: 0; }
+
+@tarn-layer creature {
+  seed: 6;
+  area: 55000; density: 0.8; scale: 1.45; size: 1;
+  cruise: 127.5; direction: 49; sway: 0; spread: 0;
+  farthest: 0.35; far-bias: 1.3; fog: 0.75;
+  grip: 3; separation: 150 0.45; max-speed: 1.6;
+  detail: 1.7; shimmer: 0.1; sparkle: 0.04; extent: 0.66;
+  trail: 0; trail-color: #c8cce2;
+  grid: #ffffff0f;
+  react: scatter; reach: 30; strength: 50;
+
+  /* The even flap: the whole wing foreshortens toward the body as it rises. */
+  --open: "max(0.12, 0.25 + 0.75 * ((0.5 + 0.5 * cos(phase)) ^ 0.8 * (1 - glide) + glide))";
+
+  steer: velocity;
+  face: course 2;
+  phase-rate: "tau * 1.25 * (0.8 + 0.4 * hash(id, 5)) * (1 - 0.92 * glide)";
+  light: "0.82 + 0.18 * open";
+
+  @mode flap { duration: "rexp(4)"; next: glide; }
+  @mode glide { duration: "rand(1, 2.5)"; next: flap; ease: 3; }
+
+  @part line legs { from: -0.2 0.014; to: -0.62 0.022; color: #3c3c42; }
+  @part line bill { from: 0.47 0; to: 0.6 0; mirror: none; color: #c4c496; }
+
+  @part ellipse head { at: 0.44 0; size: "max(0.032, 0.6 * cell)" "max(0.032, 0.6 * cell)"; ink: dark #202026; }
+
+  /* Never thinner than about a cell, so the neck does not flicker. */
+  @part profile neck {
+    axis: along; range: 0.12 0.43;
+    width: "max(0.018, 0.45 * cell)";
+    zone: "u > 0.28" dark #4e4e5c;
+    ink: scale #eceef2;
+  }
+
+  @part profile tail {
+    axis: along; range: -0.27 -0.11;
+    width: "(0.045 + 0.4 * max(0, -0.12 - u) ^ 1.2) * sqrt(max(0, 1 - ((u + 0.19) / 0.08) ^ 2))";
+    ink: scale #eceef2;
+  }
+
+  @part ellipse torso { at: 0 0; size: 0.16 0.055; ink: scale #eceef2; }
+
+  /* Wings: a broad chord closing over the primaries, a ragged trailing edge, six fingers. */
+  @part profile wing {
+    axis: across; range: 0.045 0.5; pivot: 0 0.045; squash: "open";
+    --le: "0.12 + 0.03 * s - 0.09 * s * s";
+    --te: "(-0.075 + 0.03 * s) * 1.2 + if(s < 0.78, 0.012 * (0.5 + 0.5 * cos(s * tau * 9)), 0)";
+    high: "le";
+    low: "if(s > 0.72, mix(te, le - 0.015, ((s - 0.72) / 0.28) ^ 1.4), te)";
+    zone: "s > 0.78 and q < 0.92 and fract(q * 6) < 0.24" none;
+    zone: "q < 0.42 and s < 0.7" dark #202026;
+    ink: scale #eceef2 light("0.9 + 0.1 * q");
+  }
+
+  /* The red crown is exactly one cell; bigger cranes get a glossy eye either side of it. */
+  @part spot crown { at: 0.445 0; mirror: none; glyph: "@"; color: #ffd6c8; fill: #e22424; }
+  @part spot eyes { at: 0.44 "max(0.032, cell)"; when: "0.064 >= cell * 1.2"; glyph: "o"; color: #fffcf6; fill: #0e0c10; }
+}

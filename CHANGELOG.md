@@ -16,6 +16,16 @@ All notable changes to Tarn are documented in this file. The format is based on
 - Settings › Appearance › Liquid Glass on iOS 26 and later, off by default: toolbar buttons, the
   address field, pills, segmented controls, the selected tab, pinned sites and group cards use the
   system's Liquid Glass, with the same Clearness as on macOS.
+- Backdrops can hold creatures: animals that Tarn simulates as a flock and draws on the start
+  page's cell grid, built from parts and animated by short maths formulas, so anyone can write new
+  ones as a file. They can shy away from your pointer or come to a click. On every client.
+- The start page's fog is now one backdrop among many. A backdrop is a small file of up to four
+  layers (gradients, particles, waves, blobs, grids, the fog's glyphs or tiled sprites) that Tarn
+  draws behind the start card and that can react to your pointer there; a theme can carry one.
+  Settings › Appearance › Backdrop chooses the theme's, none or an installed one, and Next Backdrop
+  in the command palette goes through them. Backdrops install from themes.tarnbrowser.com or a file
+  like effects. Nothing changes until you pick one: a theme without a backdrop still draws today's
+  fog. On every client.
 - Settings › AI › Claude Code CLI and Codex CLI on macOS, Windows and Linux: the assistant and every AI command can
   answer through your own `claude` or `codex` program, signed in as you, instead of an API key.
   Tarn runs it with its tools off in an empty folder, so it can only answer, and Cancel stops it.
@@ -132,6 +142,13 @@ All notable changes to Tarn are documented in this file. The format is based on
   the package, one of them by the key its Chrome extension id names. A file the Chrome Web Store
   signed shows "Unverified · Chrome Web Store" with its extension id; it still asks on every site,
   like any file. On every client.
+- Search bar effects can be installed like themes. themes.tarnbrowser.com lists themes, effects and
+  themes that carry an effect, and Install in Tarn opens the same confirmation as for themes. An
+  effect sets one of the built-in animations with up to three colours, its strength and its speed.
+  Settings › Appearance › Search Bar Effect chooses the theme's effect, none or an installed one, and
+  adds effects from the store or a file; Next Search Bar Effect in the command palette goes through
+  them. Glow, Flames, Aurora and Sparkle are official effects now, and if you use one it stays as it
+  is, with no download. On every client.
 - A pinned tab's row shows × while the tab is on its pinned page (it unloads the tab, as closing a
   pinned tab always has), and − once it has moved to another page; − takes it back to the pinned
   URL. This replaces the ↩ button on macOS and Windows

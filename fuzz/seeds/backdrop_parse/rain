@@ -1,0 +1,5 @@
+@tarn-backdrop { name: "Night Rain"; author: "Tarn"; version: "1"; }
+
+@tarn-layer gradient { kind: radial; colors: #0b1022, #1b2a55; speed: 10; }
+@tarn-layer particles { shape: line; count: 300; motion: fall; angle: 100; size: 1 3; colors: #8ab4ff80; speed: 70; }
+@tarn-layer glyphs { chars: " .:*"; density: 40; }

@@ -1,0 +1,7 @@
+@tarn-effect { name: "Aurora"; author: "Tarn"; version: "1"; }
+
+:root {
+  --tarn-effect: aurora;
+  --tarn-effect-intensity: 100;
+  --tarn-effect-speed: 50;
+}

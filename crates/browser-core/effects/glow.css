@@ -1,0 +1,10 @@
+/* SPDX-FileCopyrightText: The Tarn contributors */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+
+@tarn-effect { name: "Glow"; author: "Tarn"; version: "1"; }
+
+:root {
+  --tarn-effect: glow;
+  --tarn-effect-intensity: 100;
+  --tarn-effect-speed: 50;
+}

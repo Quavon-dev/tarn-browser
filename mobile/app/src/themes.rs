@@ -39,8 +39,9 @@ impl<D: Platform> Shell<D> {
         let space = library::for_space(store, pick.as_ref(), false);
         let shown = space.as_ref().unwrap_or(&active);
         let p = &shown.parsed;
-        Theme::set_tokens(library::look(store, shown, false, Backing::Opaque).tokens, p.meta.scheme, p.font.clone());
-        Theme::set_search_effect(library::search_effect(store, shown));
+        Theme::set_tokens(browser_core::prefs::accented(library::look(store, shown, false, Backing::Opaque).tokens, store), p.meta.scheme, p.font.clone());
+        Theme::set_search_effect(library::search_effect(store, shown).style);
+        Theme::set_scene(library::scene(store, shown));
         Theme::set_compact(browser_core::prefs::COMPACT.on(store));
         self.themes.appearance = match p.meta.scheme {
             _ if Selection::load(store).match_system => Appearance::System,
