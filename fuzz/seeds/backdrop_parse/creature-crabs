@@ -1,0 +1,79 @@
+/* Based on ascii-animals (https://github.com/DesignerStephen1/ascii-animals). Copyright (c) 2026 drewdi, Copyright (c) 2026 Stephen Zhang. MIT License. */
+/* The licence text is in LICENSES/MIT.txt. */
+/* Shore crabs scuttling sideways along the course in bursts, legs stepping in alternate sets
+   and leaving footprints. A click scares the ones nearby into bolting away, claws up and open. */
+@tarn-backdrop { name: "Shore Crabs"; author: "DesignerStephen1 (ascii-animals, MIT)"; version: "1"; }
+
+@tarn-layer gradient { colors: #06070c, #06070c; speed: 0; }
+
+@tarn-layer creature {
+  seed: 7;
+  area: 70000; density: 1.8; scale: 0.8; size: 1;
+  cruise: 95; direction: 49; sway: 0; spread: 0;
+  farthest: 0.25; far-bias: 0.7; fog: 0.12;
+  grip: 3; separation: 400 0.42; max-speed: 2;
+  detail: 1.7; shimmer: 0.1; sparkle: 0.03; extent: 0.62;
+  trail: 1.2; trail-fade: 0.35; trail-color: #ceb288;
+  grid: #ffffff0f;
+  react: scatter; reach: 30; strength: 50;
+  startle: push bolt away; startle-time: "(1 + 1.5 * strength) * 0.74";
+
+  /* Sideways: the body faces across the way it walks. */
+  steer: velocity 6;
+  face: velocity 3;
+  face-offset: "-flip * pi / 2";
+  gait-rate: "speed / max(4, span * 0.09)";
+
+  @mode run { duration: "rand(0.5, 1.6)"; next: rest; }
+  @mode rest { duration: "rand(0.3, 1.4)"; next: run; pace: 0; }
+  /* Bolting from a click: fast at first, calming down; whichever side is nearer the run leads. */
+  @mode bolt {
+    duration: "(1 + 1.5 * strength) * 0.74"; next: run;
+    steer: velocity 8; pace: "max(1, (2.5 + 3 * strength) * 0.55 * (1 - mt * mt))";
+    face: velocity 10;
+    face-offset: "if(abs(adiff(heading + flip * pi / 2, travel)) > pi / 2, flip, -flip) * pi / 2";
+  }
+
+  /* Four legs a side with knees, alternate legs stepping together. */
+  @part strand legs {
+    repeat: 4; segments: 2; draw: line; color: #ba482c;
+    path: "pick(k, 0.07, -0.01, -0.08, -0.14) + (k - 1.5) * 0.06 * pick(i, 0, 0.6, 1.4) + (i == 2) * 0.04 * cos(gait + k * 1.5708 + (side > 0) * pi)"
+          "side * pick(i, 0.22, 0.36 - 0.03 * max(0, sin(gait + k * 1.5708 + (side > 0) * pi)), 0.52 + 0.03 * cos(gait + k * 1.5708 + (side > 0) * pi) - 0.06 * max(0, sin(gait + k * 1.5708 + (side > 0) * pi)))";
+  }
+
+  /* Footprints where each foot comes down. */
+  @part shed print0 { at: -0.016 -0.55; mirror: none; when: "sin(gait + 0.0000) < 0.05 and cos(gait + 0.0000) > 0.9"; amount: "0.12 * depth"; }
+  @part shed print1 { at: -0.016 0.55; mirror: none; when: "sin(gait + 3.1416) < 0.05 and cos(gait + 3.1416) > 0.9"; amount: "0.12 * depth"; }
+  @part shed print2 { at: -0.012 -0.55; mirror: none; when: "sin(gait + 1.5708) < 0.05 and cos(gait + 1.5708) > 0.9"; amount: "0.12 * depth"; }
+  @part shed print3 { at: -0.012 0.55; mirror: none; when: "sin(gait + 4.7124) < 0.05 and cos(gait + 4.7124) > 0.9"; amount: "0.12 * depth"; }
+  @part shed print4 { at: 0.002 -0.55; mirror: none; when: "sin(gait + 3.1416) < 0.05 and cos(gait + 3.1416) > 0.9"; amount: "0.12 * depth"; }
+  @part shed print5 { at: 0.002 0.55; mirror: none; when: "sin(gait + 6.2832) < 0.05 and cos(gait + 6.2832) > 0.9"; amount: "0.12 * depth"; }
+  @part shed print6 { at: 0.026 -0.55; mirror: none; when: "sin(gait + 4.7124) < 0.05 and cos(gait + 4.7124) > 0.9"; amount: "0.12 * depth"; }
+  @part shed print7 { at: 0.026 0.55; mirror: none; when: "sin(gait + 7.8540) < 0.05 and cos(gait + 7.8540) > 0.9"; amount: "0.12 * depth"; }
+
+  /* A wide superellipse shell with a toothed front edge, pale centre, flecks and an H groove. */
+  @part ellipse shell {
+    at: 0 0; size: 0.17 0.27; power: 2.2 2.4;
+    edge: "1 - if(u > 0.06, 0.06 * (0.5 + 0.5 * cos(y * pi * 7)), 0)";
+    zone: "spots(u, v * side, 0.05, 0.012)" dark #8c2e20;
+    zone: "abs(v - 0.08) < 0.01 and u > -0.08 and u < 0.05" dark #8c2e20 glyphs("|");
+    zone: "((u - 0.01) / 0.1) ^ 2 + (v / 0.13) ^ 2 <= 1" scale #e8845c;
+    ink: scale #cc5234;
+  }
+
+  /* Claws: an arm out to each side, then a pincer, raised and open while alarmed. */
+  @part chain arm {
+    joints: 0.12 0.17 0.034, "0.26 + 0.07 * alarm" "0.25 + 0.05 * alarm" 0.034;
+    ink: scale #d65c38;
+  }
+  @part ellipse pincer {
+    at: "0.34 + 0.08 * alarm" "0.19 + 0.04 * alarm"; pivot: "0.34 + 0.08 * alarm" "0.19 + 0.04 * alarm";
+    turn: -0.55; size: "0.09 * (1 + 0.15 * alarm)" "0.055 * (1 + 0.15 * alarm)";
+    zone: "x * 0.09 > 0.02 and abs(y * 0.055) < (0.15 + 0.55 * alarm) * (x * 0.09 - 0.02)" none;
+    zone: "x * 0.09 > 0.06" dark #3c1e1e;
+    ink: scale #d65c38;
+  }
+
+  /* Eyes on stalks at the front, about a cell apart so small crabs still get two. */
+  @part spot eyes { at: 0.2 "min(0.14, max(0.06, 0.55 * cell))"; glyph: "o"; color: #fffcf6; fill: #0e0a0a; }
+}

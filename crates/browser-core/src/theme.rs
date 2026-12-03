@@ -13,7 +13,7 @@ use crate::effects::Effect;
 pub const MAX_THEME_BYTES: usize = 256 * 1024;
 pub const MAX_ANY_SITE_BYTES: usize = 16 * 1024;
 pub const MAX_RULES: usize = 2_000;
-const MAX_DEPTH: u8 = 12;
+pub(crate) const MAX_DEPTH: u8 = 12;
 const MAX_TEXT: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,9 +76,13 @@ pub struct Tokens {
     pub shadow: f32,
     pub fog_mode: Fog,
     /// The decoration around the search field (`crate::effects`) and its colour; `None` means the
-    /// accent.
+    /// accent. `search_colors` adds up to two more colours.
     pub search_effect: Effect,
     pub search_color: Option<u32>,
+    pub search_colors: [Option<u32>; 2],
+    /// Percentages; 100 and 50 are the effect's original look.
+    pub search_intensity: u8,
+    pub search_speed: u8,
     /// Set by `glass` only: the backgrounds above are translucent and sit over the desktop.
     pub see_through: bool,
 }
@@ -112,6 +116,9 @@ impl Tokens {
         fog_mode: Fog::On,
         search_effect: Effect::None,
         search_color: None,
+        search_colors: [None; 2],
+        search_intensity: 100,
+        search_speed: 50,
         see_through: false,
     };
 
@@ -143,6 +150,9 @@ impl Tokens {
         fog_mode: Fog::On,
         search_effect: Effect::None,
         search_color: None,
+        search_colors: [None; 2],
+        search_intensity: 100,
+        search_speed: 50,
         see_through: false,
     };
 
@@ -223,6 +233,9 @@ pub struct Parsed {
     pub adjusted: Vec<String>,
     pub warnings: Vec<String>,
     pub sites: Vec<SiteSheet>,
+    /// The backdrop in its `@tarn-layer` blocks, if it has any.
+    pub backdrop: Option<crate::backdrop::Scene>,
+    pub layers_css: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -239,12 +252,12 @@ impl std::fmt::Display for ThemeError {
 }
 
 #[derive(Clone, Debug)]
-enum Node<'i> {
+pub(crate) enum Node<'i> {
     Tok(Token<'i>),
     Block(Token<'i>, Vec<Node<'i>>),
 }
 
-fn tree<'i>(p: &mut Parser<'i>) -> Result<Vec<Node<'i>>, ParseError<()>> {
+pub(crate) fn tree<'i>(p: &mut Parser<'i>) -> Result<Vec<Node<'i>>, ParseError<()>> {
     let mut out = Vec::new();
     while let Ok(token) = p.next_including_whitespace_and_comments() {
         let token = token.clone();
@@ -259,7 +272,7 @@ fn tree<'i>(p: &mut Parser<'i>) -> Result<Vec<Node<'i>>, ParseError<()>> {
     Ok(out)
 }
 
-fn is_trivia(n: &Node) -> bool {
+pub(crate) fn is_trivia(n: &Node) -> bool {
     matches!(n, Node::Tok(Token::WhiteSpace(_) | Token::Comment(_)))
 }
 
@@ -273,17 +286,17 @@ fn trim<'a, 'i>(mut nodes: &'a [Node<'i>]) -> &'a [Node<'i>] {
     nodes
 }
 
-fn split<'a, 'i>(nodes: &'a [Node<'i>], at: fn(&Token) -> bool) -> Vec<&'a [Node<'i>]> {
+pub(crate) fn split<'a, 'i>(nodes: &'a [Node<'i>], at: fn(&Token) -> bool) -> Vec<&'a [Node<'i>]> {
     nodes.split(|n| matches!(n, Node::Tok(t) if at(t))).map(trim).collect()
 }
 
-enum Item<'a, 'i> {
+pub(crate) enum Item<'a, 'i> {
     Rule(&'a [Node<'i>], &'a [Node<'i>]),
     Stray,
 }
 
 /// Rules (`prelude { body }`) and anything else ended by `;` or the input.
-fn items<'a, 'i>(nodes: &'a [Node<'i>]) -> Vec<Item<'a, 'i>> {
+pub(crate) fn items<'a, 'i>(nodes: &'a [Node<'i>]) -> Vec<Item<'a, 'i>> {
     let (mut out, mut start) = (Vec::new(), 0);
     for (i, n) in nodes.iter().enumerate() {
         match n {
@@ -307,20 +320,50 @@ fn items<'a, 'i>(nodes: &'a [Node<'i>]) -> Vec<Item<'a, 'i>> {
 }
 
 /// `name: value` pairs of a declaration block; nested rules and malformed parts are `None`.
-fn declarations<'a, 'i>(body: &'a [Node<'i>]) -> Vec<Option<(String, &'a [Node<'i>])>> {
+pub(crate) fn declarations<'a, 'i>(body: &'a [Node<'i>]) -> Vec<Option<(String, &'a [Node<'i>])>> {
     split(body, |t| matches!(t, Token::Semicolon))
         .into_iter()
         .filter(|d| !d.is_empty())
-        .map(|d| {
-            if d.iter().any(|n| matches!(n, Node::Block(Token::CurlyBracketBlock, _))) {
-                return None;
-            }
-            let Some(Node::Tok(Token::Ident(name))) = d.first() else { return None };
-            let rest = trim(&d[1..]);
-            let Some(Node::Tok(Token::Colon)) = rest.first() else { return None };
-            Some((name.to_ascii_lowercase(), trim(&rest[1..])))
-        })
+        .map(|d| if d.iter().any(|n| matches!(n, Node::Block(Token::CurlyBracketBlock, _))) { None } else { declaration(d) })
         .collect()
+}
+
+fn declaration<'a, 'i>(d: &'a [Node<'i>]) -> Option<(String, &'a [Node<'i>])> {
+    let Some(Node::Tok(Token::Ident(name))) = d.first() else { return None };
+    let rest = trim(&d[1..]);
+    let Some(Node::Tok(Token::Colon)) = rest.first() else { return None };
+    Some((name.to_ascii_lowercase(), trim(&rest[1..])))
+}
+
+pub(crate) enum Entry<'a, 'i> {
+    Decl(Option<(String, &'a [Node<'i>])>),
+    Rule(&'a [Node<'i>], &'a [Node<'i>]),
+}
+
+/// Declarations and nested rules of a block, in order; a malformed declaration is `Decl(None)`.
+pub(crate) fn entries<'a, 'i>(body: &'a [Node<'i>]) -> Vec<Entry<'a, 'i>> {
+    let (mut out, mut start) = (Vec::new(), 0);
+    let end = |out: &mut Vec<Entry<'a, 'i>>, d: &'a [Node<'i>]| {
+        let d = trim(d);
+        if !d.is_empty() {
+            out.push(Entry::Decl(declaration(d)));
+        }
+    };
+    for (i, n) in body.iter().enumerate() {
+        match n {
+            Node::Block(Token::CurlyBracketBlock, inner) => {
+                out.push(Entry::Rule(trim(&body[start..i]), inner));
+                start = i + 1;
+            }
+            Node::Tok(Token::Semicolon) => {
+                end(&mut out, &body[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    end(&mut out, &body[start..]);
+    out
 }
 
 fn write(nodes: &[Node], out: &mut String) {
@@ -368,7 +411,7 @@ fn parse_inner(css: &str, source: Source, readable: bool) -> Result<Parsed, Them
         Vec::new()
     });
     let mut meta = Meta { name: String::new(), author: String::new(), version: String::new(), scheme: Scheme::Dark };
-    let (mut root, mut sites) = (Vec::new(), Vec::new());
+    let (mut root, mut sites, mut layers, mut layer_blocks, mut layers_css) = (Vec::new(), Vec::new(), Vec::new(), 0, String::new());
     for item in items(&nodes) {
         let Item::Rule(prelude, body) = item else {
             warnings.push("Text outside a rule was ignored.".to_owned());
@@ -378,13 +421,25 @@ fn parse_inner(css: &str, source: Source, readable: bool) -> Result<Parsed, Them
             [Node::Tok(Token::AtKeyword(k))] if k.eq_ignore_ascii_case("tarn-theme") => read_meta(body, &mut meta, &mut warnings),
             [Node::Tok(Token::Colon), Node::Tok(Token::Ident(r))] if r.eq_ignore_ascii_case("root") => root.push(body),
             [Node::Tok(Token::AtKeyword(k)), hosts @ ..] if k.eq_ignore_ascii_case("tarn-site") => sites.push((hosts, body)),
-            _ => warnings.push("Only :root, @tarn-theme and @tarn-site are read; another rule was ignored.".to_owned()),
+            [Node::Tok(Token::AtKeyword(k)), ..] if k.eq_ignore_ascii_case("tarn-layer") => {
+                layer_blocks += 1;
+                if layer_blocks <= crate::backdrop::MAX_LAYERS {
+                    layers.extend(crate::backdrop_file::layer(prelude, body, &mut warnings));
+                    crate::backdrop_file::keep_creatures(&mut layers, &mut warnings);
+                    layers_css.push('\n');
+                    write(prelude, &mut layers_css);
+                    layers_css.push_str(" {");
+                    write(body, &mut layers_css);
+                    layers_css.push_str("}\n");
+                }
+            }
+            _ => warnings.push("Only :root, @tarn-theme, @tarn-site and @tarn-layer are read; another rule was ignored.".to_owned()),
         }
     }
     let mut tokens = Tokens::of(meta.scheme);
-    let mut font = None;
+    let (mut font, mut named) = (None, EffectNamed::default());
     for body in root {
-        read_tokens(body, &mut tokens, &mut font, &mut warnings);
+        read_tokens(body, &mut tokens, &mut font, &mut named, &mut warnings);
     }
     let adjusted = if readable { enforce_contrast(&mut tokens, meta.scheme) } else { Vec::new() };
     let mut sheets = Vec::new();
@@ -410,11 +465,15 @@ fn parse_inner(css: &str, source: Source, readable: bool) -> Result<Parsed, Them
             sheets.push(SiteSheet { hosts, css });
         }
     }
+    if layer_blocks > crate::backdrop::MAX_LAYERS {
+        warnings.push(format!("The theme has more than {} layers; the rest were left out.", crate::backdrop::MAX_LAYERS));
+    }
+    let backdrop = (!layers.is_empty()).then_some(crate::backdrop::Scene { layers });
     warnings.dedup();
-    Ok(Parsed { meta, tokens, font, adjusted, warnings, sites: sheets })
+    Ok(Parsed { meta, tokens, font, adjusted, warnings, sites: sheets, backdrop, layers_css })
 }
 
-fn text_value(value: &[Node]) -> Option<String> {
+pub(crate) fn text_value(value: &[Node]) -> Option<String> {
     let [Node::Tok(Token::QuotedString(s) | Token::Ident(s))] = value else { return None };
     let clean: String = s.chars().filter(|c| !c.is_control() && !crate::text::is_bidi(*c)).take(MAX_TEXT).collect();
     let clean = clean.trim().to_owned();
@@ -435,7 +494,7 @@ fn read_meta(body: &[Node], meta: &mut Meta, warnings: &mut Vec<String>) {
     }
 }
 
-fn read_tokens(body: &[Node], tokens: &mut Tokens, font: &mut Option<String>, warnings: &mut Vec<String>) {
+fn read_tokens(body: &[Node], tokens: &mut Tokens, font: &mut Option<String>, named: &mut EffectNamed, warnings: &mut Vec<String>) {
     for decl in declarations(body) {
         let Some((name, value)) = decl else {
             warnings.push(":root: a malformed declaration was ignored.".to_owned());
@@ -465,10 +524,8 @@ fn read_tokens(body: &[Node], tokens: &mut Tokens, font: &mut Option<String>, wa
             }
             .map(|f| tokens.fog_mode = f)
             .is_some()
-        } else if key == "search-color" {
-            color(value).map(|c| tokens.search_color = Some(c)).is_some()
-        } else if key == "search-effect" {
-            text_value(value).and_then(|e| Effect::parse(&e)).map(|e| tokens.search_effect = e).is_some()
+        } else if let Some(ok) = read_effect_token(key, value, tokens, named) {
+            ok
         } else if key == "font" {
             text_value(value).filter(|f| f.chars().all(|c| c.is_ascii_alphanumeric() || " -_".contains(c))).map(|f| *font = Some(f)).is_some()
         } else if FIXED.contains(&key) {
@@ -484,7 +541,59 @@ fn read_tokens(body: &[Node], tokens: &mut Tokens, font: &mut Option<String>, wa
     }
 }
 
-fn number(value: &[Node]) -> Option<f32> {
+/// Which of the newer effect tokens a file named, so the legacy ones never override them.
+#[derive(Default)]
+pub(crate) struct EffectNamed {
+    effect: bool,
+    colors: bool,
+}
+
+/// Reads one of the search effect's tokens into `tokens`: `None` when `key` is not one, else
+/// whether its value could be used. Colours lose their alpha; `--tarn-effect` and
+/// `--tarn-effect-colors` win over `--tarn-search-effect` and `--tarn-search-color` in any order.
+pub(crate) fn read_effect_token(key: &str, value: &[Node], tokens: &mut Tokens, named: &mut EffectNamed) -> Option<bool> {
+    let percent = |value: &[Node]| number(value).filter(|v| (0. ..=100.).contains(v)).map(|v| v.round() as u8);
+    let effect = |value: &[Node]| text_value(value).and_then(|e| Effect::parse(&e));
+    Some(match key {
+        "search-color" => color(value)
+            .map(|c| {
+                if !named.colors {
+                    tokens.search_color = Some(c | 0xff)
+                }
+            })
+            .is_some(),
+        "search-effect" => effect(value)
+            .map(|e| {
+                if !named.effect {
+                    tokens.search_effect = e
+                }
+            })
+            .is_some(),
+        "effect" => effect(value)
+            .map(|e| {
+                tokens.search_effect = e;
+                named.effect = true;
+            })
+            .is_some(),
+        "effect-colors" => {
+            let colors: Option<Vec<u32>> = split(value, |t| matches!(t, Token::Comma)).into_iter().map(|c| color(c).map(|c| c | 0xff)).collect();
+            match colors.as_deref() {
+                Some([first, rest @ ..]) if rest.len() < crate::effects::MAX_COLORS => {
+                    named.colors = true;
+                    tokens.search_color = Some(*first);
+                    tokens.search_colors = [rest.first().copied(), rest.get(1).copied()];
+                    true
+                }
+                _ => false,
+            }
+        }
+        "effect-intensity" => percent(value).map(|v| tokens.search_intensity = v).is_some(),
+        "effect-speed" => percent(value).map(|v| tokens.search_speed = v).is_some(),
+        _ => return None,
+    })
+}
+
+pub(crate) fn number(value: &[Node]) -> Option<f32> {
     match value {
         [Node::Tok(Token::Number { value, .. })] => Some(*value).filter(|v| v.is_finite()),
         _ => None,
@@ -512,7 +621,7 @@ fn args<'a, 'i>(inner: &'a [Node<'i>]) -> Vec<f32> {
 }
 
 /// A colour as `0xRRGGBBAA`: hex, `rgb[a]()`, `hsl[a]()`, a CSS colour name or `transparent`.
-fn color(value: &[Node]) -> Option<u32> {
+pub(crate) fn color(value: &[Node]) -> Option<u32> {
     let pack = |r: f32, g: f32, b: f32, a: f32| {
         let c = |v: f32| v.clamp(0., 255.).round() as u32;
         (c(r) << 24) | (c(g) << 16) | (c(b) << 8) | c(a * 255.)
@@ -551,7 +660,7 @@ fn color(value: &[Node]) -> Option<u32> {
         }
         [Node::Block(Token::Function(f), inner)] if f.eq_ignore_ascii_case("rgb") || f.eq_ignore_ascii_case("rgba") => {
             let v = args(inner);
-            if !(3..=4).contains(&v.len()) {
+            if !(3..=4).contains(&v.len()) || inner.iter().any(|n| matches!(n, Node::Tok(Token::Dimension { .. }))) {
                 return None;
             }
             let channel = |i: usize| {
@@ -562,7 +671,8 @@ fn color(value: &[Node]) -> Option<u32> {
         }
         [Node::Block(Token::Function(f), inner)] if f.eq_ignore_ascii_case("hsl") || f.eq_ignore_ascii_case("hsla") => {
             let v = args(inner);
-            if !(3..=4).contains(&v.len()) {
+            let values = inner.iter().filter(|n| !is_trivia(n) && !matches!(n, Node::Tok(Token::Comma | Token::Delim('/'))));
+            if !(3..=4).contains(&v.len()) || values.skip(1).any(|n| matches!(n, Node::Tok(Token::Dimension { .. }))) {
                 return None;
             }
             let (h, s, l) = (v[0].rem_euclid(360.) / 60., (v[1] / 100.).clamp(0., 1.), (v[2] / 100.).clamp(0., 1.));
@@ -1227,6 +1337,7 @@ pub fn to_css(parsed: &Parsed) -> String {
         let hosts: Vec<String> = sheet.hosts.iter().map(ToString::to_string).collect();
         out.push_str(&format!("\n@tarn-site {} {{\n  {}\n}}\n", hosts.join(", "), sheet.css));
     }
+    out.push_str(&parsed.layers_css);
     out
 }
 
@@ -1259,8 +1370,16 @@ fn tokens_css(meta: &Meta, tokens: &Tokens, font: Option<&str>) -> String {
     };
     out.push_str(&format!("  --tarn-fog: {fog};\n"));
     out.push_str(&format!("  --tarn-search-effect: {};\n", tokens.search_effect.name()));
-    if let Some(c) = tokens.search_color {
+    if tokens.search_colors.iter().any(Option::is_some) {
+        let colors: Vec<String> = std::iter::once(tokens.search_color()).chain(tokens.search_colors.iter().flatten().copied()).map(hex).collect();
+        out.push_str(&format!("  --tarn-effect-colors: {};\n", colors.join(", ")));
+    } else if let Some(c) = tokens.search_color {
         out.push_str(&format!("  --tarn-search-color: {};\n", hex(c)));
+    }
+    for (name, value, default) in [("intensity", tokens.search_intensity, 100), ("speed", tokens.search_speed, 50)] {
+        if value != default {
+            out.push_str(&format!("  --tarn-effect-{name}: {value};\n"));
+        }
     }
     if let Some(f) = font {
         out.push_str("  --tarn-font: ");
@@ -1599,11 +1718,10 @@ mod tests {
     fn the_authoring_reference_lists_every_token() {
         let reference = include_str!("../../../docs/themes.md");
         let reference = &reference[reference.find("## Authoring reference").unwrap()..];
-        let names = COLORS
-            .iter()
-            .map(|(n, _)| (*n).to_owned())
-            .chain(RADII.iter().map(|r| format!("radius-{r}")))
-            .chain(["backdrop", "sidebar", "shadow", "fog", "font", "search-effect", "search-color"].map(String::from));
+        let names = COLORS.iter().map(|(n, _)| (*n).to_owned()).chain(RADII.iter().map(|r| format!("radius-{r}"))).chain(
+            ["backdrop", "sidebar", "shadow", "fog", "font", "search-effect", "search-color", "effect", "effect-colors", "effect-intensity", "effect-speed"]
+                .map(String::from),
+        );
         for name in names {
             assert!(reference.contains(&format!("`--tarn-{name}`")), "--tarn-{name} is missing from the authoring reference");
         }
@@ -1651,7 +1769,8 @@ mod tests {
             let (scheme, name) = if ix % 3 == 0 { (Scheme::Light, "tarn-light") } else { (Scheme::Dark, "graphite") };
             let t = tinted(&built_in_tokens(name), [next() & 0xffffff, next() & 0xffffff], (next() % 101) as u8, (next() % 360) as f32, scheme);
             let meta = Meta { name: "t".into(), author: String::new(), version: String::new(), scheme };
-            let css = to_css(&Parsed { meta, tokens: t, font: None, adjusted: vec![], warnings: vec![], sites: vec![] });
+            let css =
+                to_css(&Parsed { meta, tokens: t, font: None, adjusted: vec![], warnings: vec![], sites: vec![], backdrop: None, layers_css: String::new() });
             let parsed = parse(&css, Source::Yours).unwrap().tokens;
             for bg in parsed.text_backgrounds() {
                 assert!(contrast(parsed.text, bg) >= 4.5, "tint {ix}");
@@ -1977,6 +2096,13 @@ mod tests {
     }
 
     #[test]
+    fn newer_effect_tokens_win_across_root_rules() {
+        let css = ":root { --tarn-effect: aurora; --tarn-effect-colors: #112233 } :root { --tarn-search-effect: glow; --tarn-search-color: #ff0000 }";
+        let t = parse(css, Source::BuiltIn).unwrap().tokens;
+        assert_eq!((t.search_effect, t.search_color), (Effect::Aurora, Some(0x112233ff)));
+    }
+
+    #[test]
     fn bad_unknown_and_fixed_tokens_warn_and_keep_the_default() {
         let p = parse(":root { --tarn-accent: url(x); --tarn-nope: 1; --tarn-danger: #000; --tarn-text: #fff8; --other: 1 }", Source::Yours).unwrap();
         assert_eq!(p.tokens.accent, Tokens::DARK.accent);
@@ -2126,6 +2252,7 @@ mod tests {
                 "rgb(0 0 0 / none)",
                 "hsl(0.5turn 0% 0% / 0)",
                 "hsl(1rad 0% 0% / 0)",
+                "rgb(20deg 0 0)",
                 "rgb(from transparent 0 0 0)",
                 "hsl(from transparent 0 0% 0%)",
                 "oklch(0 0 0 / 0)",
@@ -2142,6 +2269,8 @@ mod tests {
             assert!(page("a { color: red; } b { color: currentcolor } c { color: rebeccapurple }", source).contains("currentcolor"));
             assert!(!page("a { color-scheme: dark !important; color: red }", Source::Unverified).contains("color-scheme"));
             assert!(page("a { color: rebeccapurple }", source).contains("rebeccapurple"));
+            let angles = page("a { color: rgb(20 0 0) } b { color: hsl(20deg 100% 50%) }", source);
+            assert!(angles.contains("rgb(") && angles.contains("hsl("), "{angles}");
         }
         assert!(page("a { -webkit-text-fill-color: transparent }", Source::Yours).is_empty());
         assert!(page(":has(a) { color: red }", Source::Unverified).is_empty(), ":has only in full sheets");
@@ -2211,9 +2340,36 @@ mod tests {
             SiteSheet { hosts: vec![HostPattern::Any], css: "a{color:red;}".into() },
             SiteSheet { hosts: vec![HostPattern::Exact("a.test".into()), HostPattern::Suffix("b.test".into())], css: "b{display:none;}".into() },
         ];
-        let original = Parsed { meta, tokens, font: Some("Inter".into()), adjusted: vec![], warnings: vec![], sites };
+        let original =
+            Parsed { meta, tokens, font: Some("Inter".into()), adjusted: vec![], warnings: vec![], sites, backdrop: None, layers_css: String::new() };
         let p = parse(&to_css(&original), Source::Yours).unwrap();
         assert_eq!(p, original);
+    }
+
+    #[test]
+    fn only_unknown_layers_leave_the_fog() {
+        let parsed = parse(":root { --tarn-accent: #123456 } @tarn-layer nothing { }", Source::Unverified).unwrap();
+        assert!(parsed.backdrop.is_none());
+    }
+
+    #[test]
+    fn to_css_keeps_the_backdrop_layers() {
+        let css = "@tarn-theme { name: \"L\"; }\n@tarn-layer gradient { colors: #102030, #405060; speed: 20; }\n@tarn-layer particles { count: 40; }";
+        let original = parse(css, Source::Yours).unwrap();
+        assert!(original.backdrop.as_ref().is_some_and(|s| s.layers.len() == 2));
+        let again = parse(&to_css(&original), Source::Yours).unwrap();
+        assert_eq!((again.backdrop, again.layers_css), (original.backdrop, original.layers_css));
+        let blocks = (1..=5).map(|n| format!("@tarn-layer particles {{ count: {n}; }}\n")).collect::<String>();
+        let original = parse(&format!("@tarn-layer nothing {{ }}\n{blocks}"), Source::Yours).unwrap();
+        let counts = |p: &Parsed| {
+            p.backdrop
+                .iter()
+                .flat_map(|s| &s.layers)
+                .map(|l| if let crate::backdrop::Kind::Particles { count, .. } = l.kind { count } else { 0 })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(counts(&original), [1, 2, 3], "only the first four blocks are read");
+        assert_eq!(counts(&parse(&to_css(&original), Source::Yours).unwrap()), [1, 2, 3], "and written back");
     }
 
     #[test]

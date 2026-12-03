@@ -25,7 +25,7 @@ use url::Url;
 use super::super::{Screen, Ui, bars};
 use crate::theme::{TEXT_TITLE, TOOLBAR_HEIGHT, Theme, themed};
 
-const OFFERED: [Command; 37] = [
+const OFFERED: [Command; 39] = [
     Command::ReturnToPinned,
     Command::OpenFile,
     Command::ReopenClosedTab,
@@ -52,6 +52,8 @@ const OFFERED: [Command; 37] = [
     Command::CloseSplit,
     Command::TabsOnTop,
     Command::GlassDesign,
+    Command::NextSearchEffect,
+    Command::NextBackdrop,
     Command::SidebarChats,
     Command::Ask,
     Command::AskPage,
@@ -532,6 +534,20 @@ fn run(ui: Ui, command: Command) {
         }),
         Command::GlassDesign => ui.act(|s| {
             s.toggle_glass_design();
+            Vec::new()
+        }),
+        Command::NextSearchEffect => ui.act(|s| {
+            if let Err(e) = browser_core::theme_library::next_effect(&s.core.disk) {
+                s.notice = Some(e);
+            }
+            s.apply_theme();
+            Vec::new()
+        }),
+        Command::NextBackdrop => ui.act(|s| {
+            if let Err(e) = browser_core::theme_library::next_backdrop(&s.core.disk) {
+                s.notice = Some(e);
+            }
+            s.apply_theme();
             Vec::new()
         }),
         Command::SidebarChats => ui.act(|s| {
