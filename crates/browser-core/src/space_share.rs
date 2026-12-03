@@ -527,7 +527,8 @@ mod tests {
     #[test]
     fn files_are_named_and_found_by_extension() {
         assert_eq!(file_name("Work/Play"), "Work-Play.tarnspace");
-        assert_eq!(opened_file("file:///tmp/Work.TarnSpace"), Some(PathBuf::from("/tmp/Work.TarnSpace")));
+        let mixed = std::env::temp_dir().join("Work.TarnSpace");
+        assert_eq!(opened_file(Url::from_file_path(&mixed).unwrap().as_str()), Some(mixed), "a file address, any case of extension");
         assert_eq!(opened_file("file:///tmp/Work.json"), None);
         assert_eq!(opened_file("https://a.example/Work.tarnspace"), None);
         assert_eq!(opened_file("file://host/tmp/Work.tarnspace"), None);
