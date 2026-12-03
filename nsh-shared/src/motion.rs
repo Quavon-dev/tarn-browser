@@ -149,9 +149,13 @@ pub fn animate_next(moving: Duration) {
 }
 
 /// A re-sort of the tab list (Tidy, the assistant's grouping, their Undo): each row moves from
-/// where it was to its new place over `REFLOW`, as on macOS and Windows.
+/// where it was to its new place over `REFLOW`. A row that moves into a group card is made anew
+/// there, so it fades in over the same time.
 pub fn resort() {
-    animate_next(browser_core::motion::REFLOW);
+    if !reduced() {
+        let reflow = layout(browser_core::motion::REFLOW);
+        animate_layout(LayoutAnimation { create: Some(reflow), update: Some(reflow), delete: Some(layout(EXIT)) });
+    }
 }
 
 /// A space switch: what moves springs over `SLIDE`, and a second switch picks up wherever the
