@@ -83,8 +83,9 @@ pub(crate) fn evaluate<T: Send + 'static>(app: &str, work: impl FnOnce(bool) -> 
 }
 
 /// Asks the Mac's owner to confirm with Touch ID or their login password; `done` runs on the
-/// main thread with the answer. `reason` completes "Tarn is trying to …".
-pub fn confirm_owner(reason: &str, done: impl FnOnce(bool) + Send + 'static) {
+/// main thread with the answer. `reason` completes "Tarn is trying to …". Touch ID places its own
+/// prompt, so `window` is taken only to match Windows, where Windows Hello sits over it.
+pub fn confirm_owner(_window: &impl raw_window_handle::HasWindowHandle, reason: &str, done: impl FnOnce(bool) + Send + 'static) {
     ask(LAPolicy::DeviceOwnerAuthentication, reason, |ok| ok, done);
 }
 

@@ -271,6 +271,11 @@ All notable changes to Tarn are documented in this file. The format is based on
   new tab for the same text and clears the marks on the one you left.
 - On macOS with Chromium, pressing a modifier key while holding ⌘ or ⌃ in a page, such as
   ⌃ with Fn, Caps Lock or the right ⌘, no longer quits Tarn.
+- On Windows, trusting a certificate from its error page now asks you to confirm with Windows Hello
+  (face, fingerprint or PIN), or with your Windows password where Windows Hello is not available,
+  such as on Windows 10, as Touch ID or your password does on macOS; before, the page's own
+  confirmation was all it took. Where Windows asks for the password, an account without one
+  cannot confirm.
 - On macOS, an arrow, Home, End, Page Up, Page Down or Forward Delete key press in a WebKit tab
   reaches the page once. On pages that leave the key to the browser, such as a YouTube video, it
   used to repeat without end and skip through the whole video.

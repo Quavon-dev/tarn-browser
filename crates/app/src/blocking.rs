@@ -23,7 +23,13 @@ use url::Url;
 use crate::browser::{Browser, TabKey};
 use crate::prefs::Pref;
 use crate::shared::AppCore;
+
 pub(crate) use browser_core::site::{POPUPS, Sets, SiteRules, popup_origin, site_host, stable};
+
+#[cfg(target_os = "macos")]
+const OWNER_CHECK_HINT: &str = "Tarn asks for Touch ID or your password next.";
+#[cfg(windows)]
+const OWNER_CHECK_HINT: &str = "Tarn asks for Windows Hello or your Windows password next.";
 
 /// Rule-list groups: the switch that turns each on, and whether pausing a site turns it off.
 pub const GROUPS: [(&str, Pref, bool); 6] = [
@@ -305,7 +311,7 @@ impl Browser {
         self.pages.get(&key).and_then(|p| p.cert.as_ref()).is_some_and(|c| c.error.may_continue(key.private, self.level_for_tab(key, c.error.url.as_str())))
     }
 
-    /// "Trust Certificate": the owner confirms with Touch ID or their password, then this exact
+    /// "Trust Certificate": the owner confirms (Touch ID or their password, Windows Hello), then this exact
     /// certificate is kept for the site in this profile and the page loads.
     pub fn trust_certificate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(key) = self.model.active else { return };
@@ -315,7 +321,7 @@ impl Browser {
         }
         let loads = self.pages.get(&key).map_or(0, |p| p.loads);
         let (tx, rx) = oneshot::channel();
-        engine::confirm_owner(&page.error.owner_reason(), move |ok| {
+        engine::confirm_owner(window, &page.error.owner_reason(), move |ok| {
             let _ = tx.send(ok);
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -559,7 +565,7 @@ pub fn render_cert_error(cert: &CertError, step: Step, viewer: bool, may_continu
                 .gap_1()
                 .child(div().font_weight(FontWeight::SEMIBOLD).text_color(color).child(format!("Trust the certificate of {}?", cert.site())))
                 .child(div().child(cert.confirm_message()))
-                .when(cfg!(target_os = "macos"), |d| d.child(div().text_size(px(TEXT_SMALL)).text_color(Secure::faint()).child("Tarn asks for Touch ID or your password next."))),
+                .child(div().text_size(px(TEXT_SMALL)).text_color(Secure::faint()).child(OWNER_CHECK_HINT)),
         ),
     };
     let card = ui::controls::raised_secure_surface(Theme::radius_card(), Elevation::Modal.offset_blur())
