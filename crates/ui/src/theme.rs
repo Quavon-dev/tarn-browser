@@ -6,7 +6,7 @@ use std::sync::{Arc, PoisonError, RwLock};
 
 use browser_core::backdrop::Scene;
 use browser_core::effects::Style;
-use browser_core::theme::{Scheme, Tokens};
+use browser_core::theme::{self, Scheme, Tokens};
 use gpui::{Background, BoxShadow, Rgba, SharedString, linear_color_stop, linear_gradient, point, px, rgb, rgba};
 
 pub struct Theme;
@@ -58,7 +58,8 @@ static COMPACT: AtomicBool = AtomicBool::new(false);
 static FRAME: AtomicU32 = AtomicU32::new(browser_core::frame::DEFAULT as u32);
 static GENERATION: AtomicU32 = AtomicU32::new(0);
 static ACCENT_TEXT: AtomicU32 = AtomicU32::new(0);
-static ADDRESS_FILL: AtomicU32 = AtomicU32::new(Tokens::DARK.panel_nav);
+static CHIP_FILL: AtomicU32 = AtomicU32::new(Tokens::DARK.panel_nav);
+static SURFACE_FILL: AtomicU32 = AtomicU32::new(Tokens::DARK.surface);
 
 const MONOGRAM: [u32; 10] = [0xff453a, 0xff9f0a, 0xe6b800, 0x30d158, 0x40c8e0, 0x0a84ff, 0x5e5ce6, 0xbf5af2, 0xff375f, 0x8e8e93];
 
@@ -84,7 +85,8 @@ impl Theme {
     pub fn set_tokens(tokens: Tokens, scheme: Scheme, font: Option<String>) {
         *TOKENS.write().unwrap_or_else(PoisonError::into_inner) = tokens;
         ACCENT_TEXT.store(tokens.accent_text(), Ordering::Relaxed);
-        ADDRESS_FILL.store(browser_core::theme::address_fill(&tokens, scheme == Scheme::Light), Ordering::Relaxed);
+        CHIP_FILL.store(browser_core::theme::secure_fill(&tokens, scheme == Scheme::Light, |t| t.panel_nav), Ordering::Relaxed);
+        SURFACE_FILL.store(browser_core::theme::secure_fill(&tokens, scheme == Scheme::Light, |t| t.surface), Ordering::Relaxed);
         *FONT.write().unwrap_or_else(PoisonError::into_inner) = font.map(SharedString::from);
         LIGHT.store(scheme == Scheme::Light, Ordering::Relaxed);
         GENERATION.fetch_add(1, Ordering::Relaxed);
@@ -198,8 +200,8 @@ impl Theme {
     pub fn panel() -> Rgba {
         get(|t| rgba(t.panel))
     }
-    pub fn address_fill() -> Rgba {
-        rgba(ADDRESS_FILL.load(Ordering::Relaxed))
+    fn secure_fill(fill: &AtomicU32) -> Rgba {
+        rgba(fill.load(Ordering::Relaxed))
     }
     pub fn panel_nav() -> Rgba {
         get(|t| rgba(t.panel_nav))
@@ -389,7 +391,8 @@ impl Elevation {
 
 /// Colours of security UI: the origin chip, "Not Secure", the private chip, the Shield level,
 /// blocking pages, prompts and download warnings. Taken from the built-in palette of the active
-/// theme's scheme, never from the theme, so no theme can hide or fake them (threat model S29).
+/// theme's scheme, never from the theme, so no theme can hide or fake them (threat model S29); only
+/// the fills `surface` and `chip` may be the theme's, where `secure_fill` keeps the rest readable.
 pub struct Secure;
 
 impl Secure {
@@ -397,17 +400,16 @@ impl Secure {
         if Theme::is_light() { &Tokens::LIGHT } else { &Tokens::DARK }
     }
     fn pick(dark: u32, light: u32) -> Rgba {
-        rgb(if Theme::is_light() { light } else { dark })
+        rgba(if Theme::is_light() { light } else { dark })
     }
     pub fn surface() -> Rgba {
-        rgba(Self::base().surface)
+        Theme::secure_fill(&SURFACE_FILL)
     }
     pub fn surface_edge() -> Rgba {
         rgba(Self::base().surface_edge)
     }
-    /// Tarn's own opaque chip fill, independent of the toolbar behind it.
     pub fn chip() -> Rgba {
-        rgba(Self::base().panel_nav)
+        Theme::secure_fill(&CHIP_FILL)
     }
     pub fn hairline() -> Rgba {
         rgba(Self::base().hairline)
@@ -436,16 +438,16 @@ impl Secure {
     }
     /// The Shield glyph when a site runs at Strict or Lockdown.
     pub fn shield_raised() -> Rgba {
-        Self::pick(0x5aaee0, 0x1567a3)
+        Self::pick(theme::SHIELD_RAISED_DARK, theme::SHIELD_RAISED_LIGHT)
     }
     pub fn danger() -> Rgba {
-        Self::pick(0xff9a92, 0xd70015)
+        Self::pick(theme::DANGER_DARK, theme::DANGER_LIGHT)
     }
     pub fn warning() -> Rgba {
-        rgba(if Theme::is_light() { browser_core::theme::WARNING_LIGHT } else { browser_core::theme::WARNING_DARK })
+        Self::pick(theme::WARNING_DARK, theme::WARNING_LIGHT)
     }
     pub fn success() -> Rgba {
-        Self::pick(0x30d158, 0x248a3d)
+        Self::pick(theme::SUCCESS_DARK, theme::SUCCESS_LIGHT)
     }
 }
 
@@ -480,18 +482,18 @@ mod tests {
     /// One test, since the tokens are process-wide.
     #[test]
     fn a_hostile_theme_cannot_reach_security_colours() {
-        let dark = [Secure::text(), Secure::chip(), Secure::warning(), Secure::danger(), Secure::shield_raised(), Secure::muted()];
+        let dark = [Secure::text(), Secure::chip(), Secure::warning(), Secure::danger(), Secure::shield_raised(), Secure::muted(), Secure::surface()];
         assert_eq!(hex(Theme::text()), Tokens::DARK.text, "the default look is today's");
         assert_eq!(hex(Theme::accent()), 0x1f75b0ff);
         assert_eq!(Theme::radius_card(), 16.);
         let hostile = browser_core::theme::parse(
-            ":root { --tarn-text: #173350; --tarn-raised: #f4f9fd; --tarn-panel-nav: #f4f9fd; --tarn-accent: #d9ecfa; \
+            ":root { --tarn-text: #173350; --tarn-raised: #f4f9fd; --tarn-panel-nav: #f4f9fd; --tarn-surface: #f4f9fd; --tarn-accent: #d9ecfa; \
              --tarn-muted: #d9ecfa; --tarn-backdrop: #ffb340; --tarn-warning: #ffb340; --tarn-danger: #000 }",
             browser_core::theme::Source::Unverified,
         )
         .unwrap();
         Theme::set_tokens(hostile.tokens, Scheme::Dark, None);
-        assert_eq!([Secure::text(), Secure::chip(), Secure::warning(), Secure::danger(), Secure::shield_raised(), Secure::muted()], dark);
+        assert_eq!([Secure::text(), Secure::chip(), Secure::warning(), Secure::danger(), Secure::shield_raised(), Secure::muted(), Secure::surface()], dark);
         assert_eq!(Theme::warning(), dark[2]);
         let readable = || {
             for bg in [Secure::chip(), Secure::surface()] {

@@ -497,15 +497,19 @@ Security and privacy
        changes code is still released by a maintainer.
      - The release is still signed and published only after a maintainer approves its
        `release-signing` deployment.
-   - **Themed address field** (threat model S29). On every client, the address field's fill may
-     take the active theme's colour, under all of these conditions:
-     - Only the fill. The address, "Not Secure", the placeholder, the Shield button, the field's
-       edge, hover and pressed states and every other piece of security UI keep the fixed colours
-       of the scheme.
-     - The theme's fill is used only while it is opaque and the fixed address text, the "Not
-       Secure" colour and the placeholder stay at least as readable on it as on Tarn's own fill,
-       or 4.5:1; otherwise the field keeps Tarn's fill. One shared function decides
-       (`browser_core::theme::address_fill`), so every client decides alike.
+   - **Themed security surfaces** (threat model S29). On every client, the fill of security UI
+     may take the active theme's colour, under all of these conditions:
+     - Only the fill: the address field, banners (the agent-control banner among them), prompts,
+       toasts and notifications, the site settings card, blocking and certificate pages, download
+       warnings, the link peek's origin chip, the private and Shield chips and theme badges. Their
+       text, the warning, danger and success colours, icons, edges and hairlines, buttons and
+       hover and pressed states keep the fixed colours of the scheme.
+     - The theme's fill is used only while it is opaque and every fixed colour drawn on it stays
+       at least as readable on it as on Tarn's own fill, or 4.5:1, also under the fixed hover,
+       pressed and button tints; otherwise the surface keeps Tarn's fill. One shared function
+       decides (`browser_core::theme::secure_fill`), so every client decides alike.
+     - The agent-control indicator keeps every requirement of S22 and S31: its text and its stop
+       control stay readable under the same check.
    - **CLI all-access mode** (threat model S17). On desktop, the Claude Code or Codex CLI the user
      chose as the assistant's provider may run with its own tools on, so it can read, change and
      delete files and run commands as the user, under all of these conditions:

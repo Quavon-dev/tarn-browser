@@ -6,7 +6,7 @@ use std::sync::{PoisonError, RwLock};
 
 use browser_core::backdrop::Scene;
 use browser_core::effects::Style;
-use browser_core::theme::{Scheme, Tokens};
+use browser_core::theme::{self, Scheme, Tokens};
 use nsh_core::element::{BoxShadow, Color};
 use nsh_core::prelude::*;
 
@@ -48,7 +48,8 @@ static SCENE: RwLock<Option<Scene>> = RwLock::new(None);
 pub const SYSTEM_FONT: &str = "system-ui";
 static FONT: RwLock<Option<String>> = RwLock::new(None);
 static LIGHT: AtomicBool = AtomicBool::new(false);
-static ADDRESS_FILL: AtomicU32 = AtomicU32::new(browser_core::theme::Tokens::DARK.panel_nav);
+static CHIP_FILL: AtomicU32 = AtomicU32::new(browser_core::theme::Tokens::DARK.panel_nav);
+static SURFACE_FILL: AtomicU32 = AtomicU32::new(browser_core::theme::Tokens::DARK.surface);
 static COMPACT: AtomicBool = AtomicBool::new(false);
 static FRAME: AtomicU8 = AtomicU8::new(browser_core::frame::DEFAULT);
 static LIQUID: AtomicU32 = AtomicU32::new(u32::MAX);
@@ -103,7 +104,8 @@ impl Theme {
     pub fn set_tokens(tokens: Tokens, scheme: Scheme, font: Option<String>) {
         let font_changed = std::mem::replace(&mut *FONT.write().unwrap_or_else(PoisonError::into_inner), font.clone()) != font;
         let light_changed = LIGHT.swap(scheme == Scheme::Light, Ordering::Relaxed) != (scheme == Scheme::Light);
-        ADDRESS_FILL.store(browser_core::theme::address_fill(&tokens, scheme == Scheme::Light), Ordering::Relaxed);
+        CHIP_FILL.store(browser_core::theme::secure_fill(&tokens, scheme == Scheme::Light, |t| t.panel_nav), Ordering::Relaxed);
+        SURFACE_FILL.store(browser_core::theme::secure_fill(&tokens, scheme == Scheme::Light, |t| t.surface), Ordering::Relaxed);
         if update(|t| *t = tokens) | font_changed | light_changed {
             changed();
         }
@@ -211,9 +213,9 @@ impl Theme {
     pub fn panel() -> Rgba {
         get(|t| rgba(t.panel))
     }
-    pub fn address_fill() -> Rgba {
+    fn secure_fill(fill: &AtomicU32) -> Rgba {
         track();
-        rgba(ADDRESS_FILL.load(Ordering::Relaxed))
+        rgba(fill.load(Ordering::Relaxed))
     }
     pub fn panel_nav() -> Rgba {
         get(|t| rgba(t.panel_nav))
@@ -364,16 +366,16 @@ impl Secure {
         if Theme::is_light() { &Tokens::LIGHT } else { &Tokens::DARK }
     }
     fn pick(dark: u32, light: u32) -> Rgba {
-        rgb(if Theme::is_light() { light } else { dark })
+        rgba(if Theme::is_light() { light } else { dark })
     }
     pub fn surface() -> Rgba {
-        rgba(Self::base().surface)
+        Theme::secure_fill(&SURFACE_FILL)
     }
     pub fn surface_edge() -> Rgba {
         rgba(Self::base().surface_edge)
     }
     pub fn chip() -> Rgba {
-        rgba(Self::base().panel_nav)
+        Theme::secure_fill(&CHIP_FILL)
     }
     pub fn hairline() -> Rgba {
         rgba(Self::base().hairline)
@@ -400,16 +402,16 @@ impl Secure {
         rgba(Self::base().faint)
     }
     pub fn shield_raised() -> Rgba {
-        Self::pick(0x5aaee0, 0x1567a3)
+        Self::pick(theme::SHIELD_RAISED_DARK, theme::SHIELD_RAISED_LIGHT)
     }
     pub fn danger() -> Rgba {
-        Self::pick(0xff9a92, 0xd70015)
+        Self::pick(theme::DANGER_DARK, theme::DANGER_LIGHT)
     }
     pub fn warning() -> Rgba {
-        rgba(if Theme::is_light() { browser_core::theme::WARNING_LIGHT } else { browser_core::theme::WARNING_DARK })
+        Self::pick(theme::WARNING_DARK, theme::WARNING_LIGHT)
     }
     pub fn success() -> Rgba {
-        Self::pick(0x30d158, 0x248a3d)
+        Self::pick(theme::SUCCESS_DARK, theme::SUCCESS_LIGHT)
     }
 }
 
@@ -481,19 +483,19 @@ mod tests {
 
     #[test]
     fn a_hostile_theme_cannot_reach_security_colours() {
-        let dark = [Secure::text(), Secure::chip(), Secure::warning(), Secure::danger(), Secure::shield_raised(), Secure::muted()];
+        let dark = [Secure::text(), Secure::chip(), Secure::warning(), Secure::danger(), Secure::shield_raised(), Secure::muted(), Secure::surface()];
         assert_eq!(hex(Theme::text()), Tokens::DARK.text);
         assert_eq!(hex(Theme::accent()), 0x1f75b0ff);
         assert_eq!(Theme::radius_card(), RADIUS_CARD);
         let hostile = browser_core::theme::parse(
-            ":root { --tarn-text: #173350; --tarn-raised: #f4f9fd; --tarn-panel-nav: #f4f9fd; --tarn-accent: #d9ecfa; \
+            ":root { --tarn-text: #173350; --tarn-raised: #f4f9fd; --tarn-panel-nav: #f4f9fd; --tarn-surface: #f4f9fd; --tarn-accent: #d9ecfa; \
              --tarn-muted: #d9ecfa; --tarn-backdrop: #ffb340; --tarn-warning: #ffb340; --tarn-danger: #000; --tarn-radius-card: 3px; \
              --tarn-search-effect: flames }",
             browser_core::theme::Source::Unverified,
         )
         .unwrap();
         Theme::set_tokens(hostile.tokens, Scheme::Dark, None);
-        assert_eq!([Secure::text(), Secure::chip(), Secure::warning(), Secure::danger(), Secure::shield_raised(), Secure::muted()], dark);
+        assert_eq!([Secure::text(), Secure::chip(), Secure::warning(), Secure::danger(), Secure::shield_raised(), Secure::muted(), Secure::surface()], dark);
         assert_eq!(Theme::warning(), dark[2]);
         assert_eq!((hex(Theme::accent()), Theme::radius_card(), Theme::search_effect().kind), (0xd9ecfaff, 3., Effect::Flames));
         assert_eq!(hex(Theme::on_fill(Theme::accent())), Tokens::LIGHT.text, "a pale accent takes a dark label");

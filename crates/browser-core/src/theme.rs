@@ -1033,20 +1033,32 @@ pub fn over(fg: u32, bg: u32) -> u32 {
     (mix(24) << 24) | (mix(16) << 16) | (mix(8) << 8) | 0xff
 }
 
-/// The fixed "Not Secure" colour of each scheme, which no theme reaches.
+/// The fixed colours of security UI in each scheme, which no theme reaches: "Not Secure", danger,
+/// success and the Shield at Strict or Lockdown.
 pub const WARNING_DARK: u32 = 0xffb340ff;
 pub const WARNING_LIGHT: u32 = 0xa05a00ff;
+pub const DANGER_DARK: u32 = 0xff9a92ff;
+pub const DANGER_LIGHT: u32 = 0xd70015ff;
+pub const SUCCESS_DARK: u32 = 0x30d158ff;
+pub const SUCCESS_LIGHT: u32 = 0x248a3dff;
+pub const SHIELD_RAISED_DARK: u32 = 0x5aaee0ff;
+pub const SHIELD_RAISED_LIGHT: u32 = 0x1567a3ff;
 
-/// The address field's fill: the theme's own only while it is opaque and Tarn's fixed address
-/// text, "Not Secure" warning, icons and placeholder stay at least as readable on it, also under
-/// the fixed hover and pressed tints, as on Tarn's own fill (4.5:1 suffices), so a theme can
-/// recolour the field but never hide what it says.
-pub fn address_fill(tokens: &Tokens, light: bool) -> u32 {
-    let (base, warning) = if light { (&Tokens::LIGHT, WARNING_LIGHT) } else { (&Tokens::DARK, WARNING_DARK) };
-    let fill = tokens.panel_nav;
-    let states = |fill: u32| [fill, over(base.hover, fill), over(base.pressed, fill)];
-    let readable = |fg: u32| states(fill).into_iter().zip(states(base.panel_nav)).all(|(on, own)| contrast(fg, on) >= contrast(fg, own).min(4.5));
-    if fill & 0xff == 0xff && [base.text, warning, base.muted, base.faint].into_iter().all(readable) { fill } else { base.panel_nav }
+/// The fill of a piece of security UI, such as the address field (`|t| t.panel_nav`) or a prompt
+/// (`|t| t.surface`): the theme's own only while it is opaque and every fixed colour drawn on it
+/// stays at least as readable, also under the fixed hover, pressed and button tints, as on Tarn's
+/// own fill (4.5:1 suffices), so a theme can recolour security UI but never hide what it says
+/// (threat model S29).
+pub fn secure_fill(tokens: &Tokens, light: bool, slot: fn(&Tokens) -> u32) -> u32 {
+    let (base, fixed) = if light {
+        (&Tokens::LIGHT, [WARNING_LIGHT, DANGER_LIGHT, SUCCESS_LIGHT, SHIELD_RAISED_LIGHT])
+    } else {
+        (&Tokens::DARK, [WARNING_DARK, DANGER_DARK, SUCCESS_DARK, SHIELD_RAISED_DARK])
+    };
+    let (fill, own) = (slot(tokens), slot(base));
+    let states = |fill: u32| [fill, over(base.hover, fill), over(base.pressed, fill), over(base.control, fill)];
+    let readable = |fg: u32| states(fill).into_iter().zip(states(own)).all(|(on, own)| contrast(fg, on) >= contrast(fg, own).min(4.5));
+    if fill & 0xff == 0xff && [base.text, base.muted, base.faint, base.accent].into_iter().chain(fixed).all(readable) { fill } else { own }
 }
 
 /// WCAG contrast ratio of two colours; `fg`'s alpha is composited over `bg`.
@@ -1961,22 +1973,56 @@ mod tests {
     }
 
     #[test]
-    fn the_address_field_takes_a_theme_fill_only_where_its_fixed_text_stays_readable() {
+    fn security_ui_takes_a_theme_fill_only_where_its_fixed_colours_stay_readable() {
+        let field = |t: &Tokens, light| secure_fill(t, light, |t| t.panel_nav);
+        let card = |t: &Tokens, light| secure_fill(t, light, |t| t.surface);
         let graphite = built_in_tokens("graphite");
-        assert_eq!(address_fill(&graphite, false), graphite.panel_nav);
-        assert_eq!(address_fill(&Tokens::DARK, false), Tokens::DARK.panel_nav);
-        assert_eq!(address_fill(&Tokens { panel_nav: 0xffffffff, ..graphite }, false), Tokens::DARK.panel_nav, "white text on white");
-        assert_eq!(address_fill(&Tokens { panel_nav: WARNING_DARK, ..graphite }, false), Tokens::DARK.panel_nav, "Not Secure on its own colour");
-        assert_eq!(address_fill(&Tokens { panel_nav: graphite.panel_nav & 0xffffff00 | 0x80, ..graphite }, false), Tokens::DARK.panel_nav, "see-through");
-        let edge =
-            (0..=255u32).map(|v| v << 24 | v << 16 | v << 8 | 0xff).filter(|&f| address_fill(&Tokens { panel_nav: f, ..graphite }, false) == f).max().unwrap();
-        assert!(contrast(Tokens::DARK.text, over(Tokens::DARK.pressed, edge)) >= 4.5, "the lightest grey accepted still reads when pressed");
+        assert_eq!(field(&graphite, false), graphite.panel_nav);
+        assert_eq!(card(&graphite, false), graphite.surface);
+        assert_eq!(field(&Tokens::DARK, false), Tokens::DARK.panel_nav);
+        assert_eq!(card(&Tokens::DARK, false), Tokens::DARK.surface);
+        for (hostile, why) in [
+            (0xffffffff, "white text on white"),
+            (WARNING_DARK, "Not Secure on its own colour"),
+            (DANGER_DARK, "danger on its own colour"),
+            (SHIELD_RAISED_DARK, "the raised Shield on its own colour"),
+            (graphite.panel_nav & 0xffffff00 | 0x80, "see-through"),
+        ] {
+            assert_eq!(field(&Tokens { panel_nav: hostile, ..graphite }, false), Tokens::DARK.panel_nav, "{why}");
+            assert_eq!(card(&Tokens { surface: hostile, ..graphite }, false), Tokens::DARK.surface, "{why}");
+        }
+        let lightest = |slot: fn(&mut Tokens) -> &mut u32, read: fn(&Tokens) -> u32| {
+            (0..=255u32)
+                .map(|v| v << 24 | v << 16 | v << 8 | 0xff)
+                .filter(|&f| {
+                    let mut t = graphite;
+                    *slot(&mut t) = f;
+                    secure_fill(&t, false, read) == f
+                })
+                .max()
+                .unwrap()
+        };
+        let edges =
+            [(lightest(|t| &mut t.panel_nav, |t| t.panel_nav), Tokens::DARK.panel_nav), (lightest(|t| &mut t.surface, |t| t.surface), Tokens::DARK.surface)];
+        for (edge, own) in edges {
+            for tint in [Tokens::DARK.hover, Tokens::DARK.pressed, Tokens::DARK.control] {
+                for fg in [Tokens::DARK.text, WARNING_DARK, DANGER_DARK, SHIELD_RAISED_DARK] {
+                    let floor = contrast(fg, over(tint, own)).min(4.5);
+                    assert!(contrast(fg, over(tint, edge)) >= floor, "the lightest grey accepted still reads under every tint");
+                }
+            }
+        }
         let light = built_in_tokens("tarn-light");
-        assert_eq!(address_fill(&light, true), light.panel_nav);
-        assert_eq!(address_fill(&Tokens { panel_nav: 0x000000ff, ..light }, true), Tokens::LIGHT.panel_nav);
+        assert_eq!(field(&light, true), light.panel_nav);
+        for black in [0x000000ff, DANGER_LIGHT, SUCCESS_LIGHT] {
+            assert_eq!(field(&Tokens { panel_nav: black, ..light }, true), Tokens::LIGHT.panel_nav);
+            assert_eq!(card(&Tokens { surface: black, ..light }, true), Tokens::LIGHT.surface);
+        }
         for (id, css) in BUILT_IN.iter().chain(&RETIRED) {
             let p = parse(css, Source::BuiltIn).unwrap();
-            assert_eq!(address_fill(&p.tokens, p.meta.scheme == Scheme::Light), p.tokens.panel_nav, "{id} keeps its own field");
+            let light = p.meta.scheme == Scheme::Light;
+            assert_eq!(field(&p.tokens, light), p.tokens.panel_nav, "{id} keeps its own field");
+            assert_eq!(card(&p.tokens, light), p.tokens.surface, "{id} keeps its own cards");
         }
     }
 
