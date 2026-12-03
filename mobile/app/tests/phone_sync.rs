@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use browser_core::sync::{self, FsDir};
 use nsh_engine::{EngineConfig, Root};
 use nsh_testing::{Headless, WAIT};

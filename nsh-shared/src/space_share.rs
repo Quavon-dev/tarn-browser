@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Import Space… on Linux and mobile: pick or open a `.tarnspace` file, ask, then let the shell import it.
 
 use browser_core::space_share::{self, Shared};

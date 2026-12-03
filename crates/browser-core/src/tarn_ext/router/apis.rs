@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! `webNavigation`, `notifications`, `sidePanel`, `cookies`, `downloads` and
 //! `identity.launchWebAuthFlow`: each behind its switch, from the install's own pages only. What
 //! needs the engine or the platform is an `Out` the shell carries out and answers through the

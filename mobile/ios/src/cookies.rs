@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! An extension's `cookies` calls on the `WKHTTPCookieStore` of a view's persistent profile. The
 //! router has already decided what the install may see or change; this only reads and writes.
 

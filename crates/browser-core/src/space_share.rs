@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! A space shared as a `.tarnspace` file: its name, icon, colour, pinned folders and pinned tabs
 //! (address and title), nothing else. The file is the only channel: Tarn sends it nowhere and a
 //! later file of the same space updates the space it made. A file is untrusted input.

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The sync folder on Android: a Storage Access Framework tree the user picks, kept with a
 //! persisted grant and reached through `DocumentsContract` in the Java host (`Folders.java`).
 

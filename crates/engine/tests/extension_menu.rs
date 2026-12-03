@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Extension entries in a real WebKit view's page menu: the menu asks `set_extension_menu` with
 //! the page and the selected text, shows a submenu per extension with the entries nested and
 //! checked as listed, and a choice reaches the shell with the selection left for it to read. It

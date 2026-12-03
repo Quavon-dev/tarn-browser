@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Sync through a folder the user picks (threat model S19). Each device writes one encrypted file,
 //! `<device id>.tarnsync`, and reads the others'; whatever syncs that folder (iCloud Drive, Google
 //! Drive, Dropbox, OneDrive, Syncthing) carries the files. Tarn connects to nobody.

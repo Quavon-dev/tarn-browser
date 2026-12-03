@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Live folders: a sidebar folder that fills with the newest items of a feed or a GitHub list
 //! whenever the user opens that page in a tab. The shell reads the page already loaded there in the
 //! isolated world (`engine::page_scripts::live_items_script`); Tarn makes no request of its own.

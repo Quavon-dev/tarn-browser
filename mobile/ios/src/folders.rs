@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The sync folder on iOS: a folder the user picks in Files, kept as a bookmark of its
 //! security-scoped URL (threat model S19).
 

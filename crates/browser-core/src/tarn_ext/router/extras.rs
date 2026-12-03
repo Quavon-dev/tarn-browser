@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! `contextMenus`, `commands` and the content scripts `scripting` registers: the items and
 //! scripts an install keeps here, checked as they arrive, and the events the shell raises for them.
 

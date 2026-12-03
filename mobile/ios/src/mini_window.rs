@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The mini window on an iPad: a link from another app in a scene of its own, with its title, its
 //! site, Open in Tarn and close over the page. The shell renders the page as `tarn.miniwebview`, a
 //! web view whose view this scene's window holds.
