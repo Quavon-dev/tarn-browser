@@ -7,7 +7,7 @@
 **An open-source, keyboard-first browser with built-in tracker and ad blocking.**<br>
 Switch tabs by typing, browse with separate profiles, and set privacy controls per site. Built in Rust, with no telemetry or accounts.
 
-**[Download Tarn](https://tarnbrowser.com/download)** · **[Get the Nightly](https://github.com/Quavon-dev/tarn-browser/releases/tag/nightly)** · **[Nightly on TestFlight](https://testflight.apple.com/join/UgTccKWV)** · **[Nightly on Google Play](https://play.google.com/apps/testing/de.quavon.tarn)** · [See the demo](#demo) · [Contribute](CONTRIBUTING.md)
+**[Download Tarn](https://tarnbrowser.com/download)** · **[Themes](https://themes.tarnbrowser.com)** · **[Extensions](https://extensions.tarnbrowser.com)** · **[Get the Nightly](https://github.com/Quavon-dev/tarn-browser/releases/tag/nightly)** · **[Nightly on TestFlight](https://testflight.apple.com/join/UgTccKWV)** · **[Nightly on Google Play](https://play.google.com/apps/testing/de.quavon.tarn)** · [See the demo](#demo) · [Contribute](CONTRIBUTING.md)
 
 [![Nightly build](https://img.shields.io/badge/nightly-download-7b3fe4.svg)](https://github.com/Quavon-dev/tarn-browser/releases/tag/nightly)
 [![CI](https://github.com/Quavon-dev/tarn-browser/actions/workflows/ci.yml/badge.svg)](https://github.com/Quavon-dev/tarn-browser/actions/workflows/ci.yml)
@@ -18,7 +18,7 @@ Switch tabs by typing, browse with separate profiles, and set privacy controls p
 ![Platforms](https://img.shields.io/badge/platforms-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux%20%C2%B7%20iOS%20%C2%B7%20Android-1f75b0.svg)
 <a href="https://www.opensourcealternatives.to"><img src="https://www.opensourcealternatives.to/badge-osa.svg" alt="As seen on Open Source Alternatives" height="20" /></a>
 
-[Get Tarn](#get-tarn) · [Features](#features) · [Screenshots](#screenshots) · [Platforms](#platforms) · [Build](#build-and-run) · [Shortcuts](#shortcuts) · [Development](#development) · [Roadmap](#roadmap) · [Contributing](#contributing) · [Privacy](#privacy-and-security)
+[Get Tarn](#get-tarn) · [Themes and extensions](#themes-and-extensions) · [Features](#features) · [Screenshots](#screenshots) · [Platforms](#platforms) · [Build](#build-and-run) · [Shortcuts](#shortcuts) · [Development](#development) · [Roadmap](#roadmap) · [Contributing](#contributing) · [Privacy](#privacy-and-security)
 
 <a name="demo"></a>
 <img src="docs/media/demo.gif" alt="Tarn demo: the address field switching to an open tab, Split View opening, link peek, Reader, the Shield site card, the shortcut sheet and the Ember theme" width="100%" />
@@ -80,6 +80,20 @@ saved passwords with your Windows account, so on another computer or account sit
 
 </details>
 
+## Themes and extensions
+
+Tarn's official themes and extensions live in repositories of their own, each with a signed catalog
+that Tarn checks before it installs anything:
+
+| | Browse | Repository |
+|---|---|---|
+| **Themes** | [themes.tarnbrowser.com](https://themes.tarnbrowser.com) | [Quavon-dev/tarn-themes](https://github.com/Quavon-dev/tarn-themes) |
+| **Extensions** | [extensions.tarnbrowser.com](https://extensions.tarnbrowser.com) | [Quavon-dev/tarn-extensions](https://github.com/Quavon-dev/tarn-extensions) |
+
+Install in Tarn on either site opens Tarn's own confirmation; nothing is downloaded until you
+confirm. To publish a theme or an extension, open a pull request in its repository; how to write
+one is in [`docs/themes.md`](docs/themes.md) and the extensions repository's README.
+
 ## Features
 
 <table>
@@ -131,7 +145,7 @@ link peek and a mini window for links from other apps (desktop and Android table
 
 ### 🎨 Yours to restyle
 Built-in themes, a colour editor and themes from a file, the clipboard, GitHub or the official
-catalog. A first-run setup picks tabs, colours, Glass or Classic, frame, ⌃Tab, search, Shield, the
+[catalog](https://themes.tarnbrowser.com). A first-run setup picks tabs, colours, Glass or Classic, frame, ⌃Tab, search, Shield, the
 privacy switches and pinned apps, all on this device. Reader view, per-site zoom, dark mode and CSS, Picture in Picture and extensions.
 
 </td>
