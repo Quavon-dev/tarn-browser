@@ -256,11 +256,12 @@ impl Unpacked {
 }
 
 /// An update keeps its on switch and API switches, keeps "every site" unless it asks for more
-/// sites, and keeps only the site answers its patterns still cover.
+/// sites, and keeps only the site answers and server grants its patterns still cover.
 pub fn carry_over(store: &Store, row: InstalledExtension, prev: &InstalledExtension, hosts: &[String], optional_hosts: &[String]) -> InstalledExtension {
     let all_sites = prev.all_sites && !grew(prev, hosts, optional_hosts) && may_use_all_sites(&row.source);
     let asked: Vec<&String> = hosts.iter().chain(optional_hosts).collect();
     store.retain_extension_hosts(row.profile_id, &row.install_id, |host| asked.iter().any(|pattern| pattern_covers(pattern, host))).ok();
+    store.retain_extension_page_origins(row.profile_id, &row.install_id, |origin| crate::tarn_ext::servers::still_asked(hosts, origin)).ok();
     InstalledExtension { all_sites, enabled: prev.enabled, api_switches: prev.api_switches.clone(), ..row }
 }
 
