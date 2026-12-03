@@ -585,10 +585,10 @@ fn body(ui: Ui, s: &Setup) -> View {
         })),
         Step::Source => {
             let installed = |source: Source| source != Source::Fresh && s.icons.get(source as usize).is_some_and(Option::is_some);
-            let mut order = Source::ALL;
+            let mut order: Vec<Source> = Source::ALL.into_iter().filter(|s| s.here()).collect();
             order.sort_by_key(|source| (!installed(*source), *source == Source::Fresh));
             let tiles =
-                order.map(|source| tile(source.label(), source_logo(s, source, 36.), c.source == Some(source), move || choose(ui, |c| c.pick_source(source))));
+                order.into_iter().map(|source| tile(source.label(), source_logo(s, source, 36.), c.source == Some(source), move || choose(ui, |c| c.pick_source(source))));
             view()
                 .flex_col()
                 .gap_4()
@@ -651,14 +651,6 @@ fn body(ui: Ui, s: &Setup) -> View {
                 .into_element()
         })),
     }
-}
-
-fn dots() -> View {
-    view()
-        .flex_row()
-        .flex_none()
-        .gap_1()
-        .children([0xff5f57u32, 0xfebc2e, 0x28c840].map(|c| view().w(px(7.)).h(px(7.)).rounded_full().bg(rgb(c)).into_element()))
 }
 
 fn pill_label(content: impl Into<String>) -> View {
@@ -815,7 +807,7 @@ fn mini_window(ui: Ui, s: &Setup, active: usize, overlay: Option<View>) -> View 
             .flex_col()
             .flex_1()
             .gap(px(6.))
-            .child(view().flex_row().items_center().gap_2().px_2().child(dots()).child(strip))
+            .child(view().flex_row().items_center().gap_2().px_2().child(strip))
             .child(
                 view()
                     .flex_row()
@@ -830,7 +822,7 @@ fn mini_window(ui: Ui, s: &Setup, active: usize, overlay: Option<View>) -> View 
             .child(view().flex_row().flex_1().p(px(margin)).pt(px(0.)).child(page))
     } else {
         let nav = |row: View| row.child(tool(icons::BACK)).child(tool(icons::FORWARD)).child(tool(icons::RELOAD));
-        let toolbar = view().flex_row().items_center().gap_2().child(dots()).child(tool(icons::SIDEBAR)).child(view().flex_1());
+        let toolbar = view().flex_row().items_center().gap_2().child(tool(icons::SIDEBAR)).child(view().flex_1());
         let (toolbar, field, above) = if c.address_in_sidebar {
             (nav(toolbar), Some(field), None)
         } else {
@@ -1070,7 +1062,7 @@ fn constellation(ui: Ui, s: &Setup) -> View {
         turning(view().absolute().inset_0().children(placed), seconds, clockwise)
     };
     let browsers: Vec<(View, f32)> =
-        Source::ALL.into_iter().filter(|s| *s != Source::Fresh).map(|source| (chip(source_logo(s, source, 34.), 54.), 54.)).collect();
+        Source::ALL.into_iter().filter(|s| *s != Source::Fresh && s.here()).map(|source| (chip(source_logo(s, source, 34.), 54.), 54.)).collect();
     let step = 360. / browsers.len() as f32;
     let sites: Vec<(View, f32)> = [0usize, 7, 5, 10, 11, 3].into_iter().map(|app| (chip(app_logo(ui, s, app, 20.), 36.), 36.)).collect();
     let centre = view().absolute().left(px(C - 48.)).top(px(C - 48.)).rounded(px(24.)).shadow(Theme::elevation(8., 24.)).child(icons::mark(96.));

@@ -534,7 +534,7 @@ fn body(ui: Ui, step: Step) -> AnyElement {
             }))
             .into_element(),
         Step::Source | Step::Import => {
-            let tiles = view().flex_row().flex_wrap().gap_2().children(Source::ALL.into_iter().map(|source| {
+            let tiles = view().flex_row().flex_wrap().gap_2().children(Source::ALL.into_iter().filter(|s| s.here()).map(|source| {
                 tile(source.label().to_owned(), source_logo(source, 36.), picked(ui, |s| s.flow.choices.source, Some(source)), move || {
                     choose(ui, |s| s.flow.choices.pick_source(source))
                 })
@@ -1039,7 +1039,7 @@ fn constellation(ui: Ui, big: bool) -> View {
             .bind_motion(&turning(period, clockwise))
     };
     let (outer, inner) = (54. * k, 36. * k);
-    let browsers = Source::ALL.into_iter().filter(|s| *s != Source::Fresh).map(|source| (chip(source_logo(source, outer * 0.63), outer), outer)).collect();
+    let browsers = Source::ALL.into_iter().filter(|s| *s != Source::Fresh && s.here()).map(|source| (chip(source_logo(source, outer * 0.63), outer), outer)).collect();
     let sites = [0usize, 7, 5, 10, 11, 3].into_iter().map(|app| (chip(app_logo(ui, app, inner * 0.56), inner), inner)).collect();
     let lake = |d: f32, a: f32| view().absolute().left(px(c - d / 2.)).top(px(c - d / 2.)).w(px(d)).h(px(d)).rounded_full().bg(move || alpha(hex(LAKE), a));
     let centre = 96. * k;

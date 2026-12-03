@@ -248,6 +248,17 @@ impl Source {
         }
     }
 
+    /// Whether the browser exists for this system, so moving from it is offered here.
+    pub fn here(self) -> bool {
+        match self {
+            Source::Safari => cfg!(any(target_os = "macos", target_os = "ios")),
+            Source::Dia => cfg!(target_os = "macos"),
+            Source::Arc => !cfg!(target_os = "linux"),
+            Source::Zen => !cfg!(any(target_os = "ios", target_os = "android")),
+            _ => true,
+        }
+    }
+
     /// The letter and `0xRRGGBB` colour of its tile where the system has no icon for the browser.
     pub fn monogram(self) -> (char, u32) {
         match self {
@@ -1303,6 +1314,16 @@ mod tests {
         assert!(shield_rows(ShieldLevel::Standard)[2..].iter().all(|(_, on)| !on));
         assert!(shield_rows(ShieldLevel::Lockdown).iter().all(|(_, on)| *on));
         assert!(Source::ALL.iter().all(|s| (*s == Source::Fresh) == s.mac_bundles().is_empty()));
+    }
+
+    #[test]
+    fn only_browsers_of_this_system_are_offered() {
+        let here: Vec<Source> = Source::ALL.into_iter().filter(|s| s.here()).collect();
+        assert!(here.contains(&Source::Chrome) && here.contains(&Source::Fresh));
+        assert_eq!(here.contains(&Source::Safari), cfg!(any(target_os = "macos", target_os = "ios")));
+        assert_eq!(here.contains(&Source::Dia), cfg!(target_os = "macos"));
+        assert_eq!(here.contains(&Source::Arc), !cfg!(target_os = "linux"));
+        assert_eq!(here.contains(&Source::Zen), !cfg!(any(target_os = "ios", target_os = "android")));
     }
 
     #[test]
