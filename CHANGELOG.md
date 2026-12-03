@@ -94,8 +94,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 - Tarn extensions may use `chrome.scripting` to register content scripts, `chrome.contextMenus`
   and manifest `commands`. Registered scripts run only on sites you allowed the extension, from the
   next page load. Commands are in the command bar on every client and on their suggested keys on
-  macOS and Windows, where Tarn's own shortcuts always win. Context menu items are kept but not shown
-  in a page's menu yet. Each has its own switch in Settings › Extensions and starts on.
+  macOS, Windows and Linux, where Tarn's own shortcuts always win. Context menu items show in a
+  page's menu on every client. Each has its own switch in Settings › Extensions and starts on.
 - Tarn extensions may run a script or style sheet in a tab now (`chrome.scripting.executeScript`,
   `insertCSS` and `removeCSS`), only in the top frame of a tab on a site you allowed the extension,
   and only code that comes with the extension (a `func` without arguments), on every client.

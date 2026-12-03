@@ -122,7 +122,7 @@ saves a space's pinned tabs and folders as a file; importing a newer file of it 
 
 ### 🪟 Tabs that stay out of the way
 Vertical tabs, pinned tabs that remember their page, tiles, folders, tab groups, Split View,
-link peek and a mini window for links from other apps (desktop). Unused tabs sleep, and the heaviest background tabs sleep once they use over 1 GB (desktop).
+link peek and a mini window for links from other apps (desktop and Android tablets). Unused tabs sleep, and the heaviest background tabs sleep once they use over 1 GB (desktop).
 
 </td>
 <td valign="top">

@@ -94,7 +94,7 @@ impl Browser {
         }
     }
 
-    /// Closes the sign-in window of `profile`, whose level moved to Lockdown.
+    /// Closes the sign-in window of `profile`, whose level moved to Lockdown or which goes.
     pub fn close_auth_of(&mut self, profile: Id) {
         if self.link_peek.as_ref().is_some_and(|p| p.auth.is_some() && p.profile == (false, profile)) {
             self.close_link_peek();

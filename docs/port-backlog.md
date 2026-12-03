@@ -21,6 +21,23 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### Chrome extension APIs no client has yet (2026-12-03)
+
+What it does: extensions that need them install and work: content scripts and `executeScript` in
+subframes, `chrome.offscreen`, the `permissions` and `windows` permissions, and a background that
+runs as a worker rather than a page. Each is a new surface and goes through `docs/threat-model.md`
+S18 first, on every client; `world: "MAIN"` scripts and uBlock Origin Lite's rules stay as S18
+records them.
+Shared API: `browser_core::tarn_ext::manifest` (the subset) and `browser_core::tarn_ext::router` (the
+`chrome.*` calls), `engine::tarn_ext` for engine hooks.
+Reference: none yet; the top-frame `run_extension_script` (`docs/shared-core.md` §1) is the pattern.
+
+- [ ] macOS — WebKit and Chromium hooks in `crates/engine`
+- [ ] Windows — Chromium hooks in `crates/engine`
+- [ ] Linux — `linux/src/webview`
+- [ ] iOS — `mobile/ios`
+- [ ] Android — `mobile/android`
+
 ### Mini window for links from other apps (2026-12-02)
 
 What it does: a single link from another app opens in a small floating window with the page, its
@@ -36,8 +53,9 @@ Reference: `crates/app/src/link_peek.rs` (`open_mini_window`, `link_peek_to_tab`
 - [x] macOS
 - [x] Windows
 - [x] Linux
-- [ ] iOS — iPad only (phones: gap in `docs/mobile-plan.md`): the mini window's scene, the setting
-  and the routing are built (`mobile/ios/src/mini_window.rs`, `Shell::open_app_links`); still
+- [ ] iOS — iPad only (phones: gap in `docs/mobile-plan.md`): the mini window's scene and the
+  routing are built (`mobile/ios/src/mini_window.rs`, `Shell::open_app_links`), and the setting
+  shows once links arrive (`platform::RECEIVES_LINKS`); still
   missing is receiving `http(s)` links at all, which iOS hands only to a browser holding Apple's
   default-browser entitlement (`com.apple.developer.web-browser`) and which NSH's link handler
   passes on only for schemes an app claims, then handing them to `platform::take_links`
