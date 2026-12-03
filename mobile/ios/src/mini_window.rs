@@ -42,7 +42,7 @@ struct Mini {
 
 thread_local! {
     static MINI: RefCell<Option<Mini>> = const { RefCell::new(None) };
-    /// The sessions of Tarn's own window, which the mini window's scene leaves alone.
+    /// The sessions of Tarn's own windows, which the mini window's scene leaves alone.
     static MAIN: RefCell<Vec<Retained<UISceneSession>>> = const { RefCell::new(Vec::new()) };
     static OBSERVERS: RefCell<Vec<Retained<ProtocolObject<dyn NSObjectProtocol>>>> = const { RefCell::new(Vec::new()) };
 }
@@ -56,11 +56,11 @@ pub fn supported(mtm: MainThreadMarker) -> bool {
     }
     if OBSERVERS.with(|o| o.borrow().is_empty()) {
         for session in app.openSessions() {
-            // A mini window left from an earlier run goes, as does a scene of none.
-            if session.scene().is_some() && !is_mini(&session) {
-                MAIN.with(|m| m.borrow_mut().push(session));
-            } else {
+            // A mini window left from an earlier run goes.
+            if is_mini(&session) {
                 app.requestSceneSessionDestruction_options_errorHandler(&session, None, None);
+            } else {
+                MAIN.with(|m| m.borrow_mut().push(session));
             }
         }
         let center = NSNotificationCenter::defaultCenter();
@@ -90,14 +90,18 @@ fn is_main(session: &UISceneSession) -> bool {
     MAIN.with(|m| m.borrow().iter().any(|s| s.isEqual(Some(session))))
 }
 
-/// A scene connects: the mini window's, while one waits for its scene; any other scene but Tarn's own
-/// window goes, as Tarn shows its window once.
+/// A scene connects: the mini window's, while one waits for its scene. Any other scene not marked
+/// as a mini window is Tarn's own window; a marked one left from earlier goes.
 fn connected(mtm: MainThreadMarker, scene: &UIScene) {
     let session = scene.session();
     if is_main(&session) {
         return;
     }
     let waiting = MINI.with(|m| m.borrow().as_ref().is_some_and(|m| m.shown.is_none()));
+    if !waiting && !is_mini(&session) {
+        MAIN.with(|m| m.borrow_mut().push(session));
+        return;
+    }
     let Some(scene) = scene.downcast_ref::<UIWindowScene>().filter(|_| waiting) else {
         UIApplication::sharedApplication(mtm).requestSceneSessionDestruction_options_errorHandler(&session, None, None);
         return;
