@@ -694,13 +694,14 @@ impl SettingsWindow {
 
     fn on_search(&mut self, event: &TextInputEvent, cx: &mut Context<Self>) {
         let found = self.found(cx);
-        let at = self.hit.and_then(|h| found.iter().position(|f| *f == h)).or_else(|| found.iter().position(|h| h.pane == self.pane && h.fold.is_none()));
+        let remembered = self.hit.and_then(|h| found.iter().position(|f| *f == h));
+        let at = remembered.or_else(|| found.iter().position(|h| h.pane == self.pane && h.fold.is_none()));
         let empty = self.search.read(cx).text().trim().is_empty();
         if empty || matches!(event, TextInputEvent::Cancel) {
             self.hit = None;
             self.search_fold = None;
         }
-        if matches!(event, TextInputEvent::Changed) && (at.is_some() || empty) {
+        if matches!(event, TextInputEvent::Changed) && (remembered.is_some() || empty) {
             cx.notify();
             return;
         }

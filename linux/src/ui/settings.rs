@@ -600,7 +600,8 @@ pub fn settings_panel(ui: Ui) -> AnyElement {
     let ai = tarn_nsh_shared::assistant::offered(super::assistant::Host(ui));
     let mut body = view().flex_col();
     for (ix, &pane) in tab.main.iter().filter(|p| ai || **p != Pane::Ai).enumerate() {
-        let head = if ix == 0 { super::panels::heading(ui, title(panes::name(pane))) } else { captioned(panes::name(pane), "").pt_5() };
+        let name = if ix == 0 && !tab.name.is_empty() { tab.name } else { panes::name(pane) };
+        let head = if ix == 0 { super::panels::heading(ui, title(name)).pb_2() } else { captioned(name, "").pt_5() };
         body = body.children(pane_body(ui, pane, head));
     }
     if !tab.more.is_empty() && !matches!(tab.main[0], Pane::Search | Pane::General) {

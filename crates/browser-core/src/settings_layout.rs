@@ -207,7 +207,7 @@ pub const FOLDS: [FoldInfo; 19] = [
         fold: Fold::Blocking,
         pane: Pane::Privacy,
         title: "Blocking",
-        summary: "Ads, trackers, cookie banners, pop-ups and dangerous sites.",
+        summary: "Ads, trackers, cookie banners and dangerous sites.",
         words: "block ads trackers cookie banners youtube pop-ups redirects malware phishing adult shield card",
     },
     FoldInfo {
