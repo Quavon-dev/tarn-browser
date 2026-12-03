@@ -1,8 +1,8 @@
 {
   "name": "Tarn",
   "id": "de.quavon.tarn",
-  "version": "0.1.10",
-  "build": 11,
+  "version": "0.1.9",
+  "build": 10,
   "icon": "assets/brand/icon.png",
   "rust": ".",
   "root": "App",

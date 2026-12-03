@@ -57,11 +57,6 @@
     </screenshot>
   </screenshots>
   <releases>
-    <release version="0.1.10" date="2026-12-03" type="development">
-      <description>
-        <p>Chrome extension APIs on every client, encrypted folder sync, per-space themes, shared spaces, live folders, a mini window for links from other apps, answers from your own Claude Code or Codex CLI, and app extensions such as Proton Pass that talk to their own website on macOS.</p>
-      </description>
-    </release>
     <release version="0.1.9" date="2026-11-30" type="development">
       <description>
         <p>A first-run setup that sets Tarn up like the browser you come from, the toolbar in the sidebar with recent chats and tab groups as cards, frame and design settings in one place, motion on every client, Chrome extensions on more clients, and lower memory and power use.</p>

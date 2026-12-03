@@ -6,8 +6,6 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ## [Unreleased]
 
-## [0.1.10] - 2026-12-03
-
 ### Added
 
 - Settings › AI › Claude Code CLI and Codex CLI on macOS, Windows and Linux: the assistant and every AI command can
@@ -1475,8 +1473,7 @@ All notable changes to Tarn are documented in this file. The format is based on
 - One address field for URLs, search, open tabs and app actions, with configurable shortcuts.
 - Split View, link peek, tab groups, pinned tabs that remember their page and sleeping tabs.
 
-[Unreleased]: https://github.com/Quavon-dev/tarn-browser/compare/v0.1.10...HEAD
-[0.1.10]: https://github.com/Quavon-dev/tarn-browser/compare/v0.1.9...v0.1.10
+[Unreleased]: https://github.com/Quavon-dev/tarn-browser/compare/v0.1.9...HEAD
 [0.1.9]: https://github.com/Quavon-dev/tarn-browser/compare/v0.1.8...v0.1.9
 [0.1.8]: https://github.com/Quavon-dev/tarn-browser/compare/v0.1.7...v0.1.8
 [0.1.7]: https://github.com/Quavon-dev/tarn-browser/compare/v0.1.6...v0.1.7
