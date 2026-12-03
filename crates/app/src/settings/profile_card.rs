@@ -132,7 +132,13 @@ impl SettingsWindow {
                     .rounded(px(18.))
                     .shadow(Theme::elevation(5. + 5. * glow, 9. + 7. * glow)),
             )
-            .children(frame.map(|f| img(f).absolute().left(px(-margin)).top(px(-margin)).w(px(width + 2. * margin)).h(px(height + 2. * margin))))
+            .children(frame.map(|f| {
+                ui::motion::fade_in(
+                    img(f).absolute().left(px(-margin)).top(px(-margin)).w(px(width + 2. * margin)).h(px(height + 2. * margin)),
+                    "shield-card-in",
+                    s.reduce,
+                )
+            }))
             .child(canvas(move |at, _, _| bounds.set(at), |_, _, _, _| {}).absolute().size_full())
             .on_mouse_move(cx.listener(|this, moved: &MouseMoveEvent, _, cx| {
                 let card = this.motion.bounds.get();

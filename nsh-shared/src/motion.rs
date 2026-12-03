@@ -129,6 +129,18 @@ pub fn shake() -> MotionSpec {
         .values(MotionChannel::TranslateX, (0..=STEPS).map(|i| browser_core::palette::shake(f32::from(i) / f32::from(STEPS))))
 }
 
+pub fn shake_on<E: Element>(missed: impl Fn() -> bool + 'static, element: E) -> E {
+    let motion = motion();
+    let was = Cell::new(false);
+    effect(move || {
+        let now = missed();
+        if now && !was.replace(now) && !reduced() {
+            drop(untracked(|| motion.play(shake())));
+        }
+    });
+    element.bind_motion(&motion)
+}
+
 pub fn fading<E: Element>(element: E) -> E {
     element.bind_motion(&fade_in())
 }

@@ -1446,7 +1446,8 @@ fn find(ui: Ui) -> impl IntoElement {
         .shadow(Theme::elevation(4., 14.))
         .bind_motion(&shown)
         .child(icon(icons::SEARCH, Theme::muted))
-        .child(
+        .child(tarn_nsh_shared::motion::shake_on(
+            move || count().is_some_and(|(n, _)| n == 0),
             input()
                 .flex_1()
                 .auto_focus(true)
@@ -1473,7 +1474,7 @@ fn find(ui: Ui) -> impl IntoElement {
                 .px_2()
                 .text_size(px(TEXT_TITLE))
                 .text_color(Theme::text),
-        )
+        ))
         .child(
             small(move || count().map_or_else(String::new, |(n, at)| browser_core::find::count_label(Some(n), at)))
                 .text_color(move || if count().is_some_and(|(n, _)| n == 0) { Theme::danger() } else { Theme::faint() }),

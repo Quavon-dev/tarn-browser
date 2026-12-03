@@ -275,7 +275,11 @@ fn find_bar(b: &Browser, window: &mut Window, cx: &mut Context<Browser>) -> gpui
         .items_center()
         .gap_2()
         .child(icon(Icon::Search, 14., Theme::muted()))
-        .child(div().flex_1().min_w_0().overflow_hidden().child(b.find_input.clone()))
+        .child(ui::motion::shake(
+            div().flex_1().min_w_0().overflow_hidden().child(b.find_input.clone()),
+            ("find-shake", b.find_missed),
+            b.find_missed == 0 || ui::motion::reduced(),
+        ))
         .child(
             div()
                 .flex_none()

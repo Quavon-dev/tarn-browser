@@ -21,6 +21,21 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### Capture selection fade-in (2026-12-03)
+
+What it does: the selection a user drags out to capture or measure part of a page fades in instead
+of appearing at once; Reduce Motion keeps it still.
+Shared API: `tarn_nsh_shared::motion::presence` or `fade_in`, on the outline and size label in
+`nsh-shared/src/page_overlay.rs` (they are rebuilt on every drag move, so the fade has to be bound
+to the selection appearing, not to each rebuild).
+Reference: `crates/app/src/capture_overlay.rs`.
+
+- [x] macOS
+- [x] Windows — same code in `crates/app`
+- [ ] Linux — `nsh-shared/src/page_overlay.rs`
+- [ ] iOS — same shared overlay
+- [ ] Android — same shared overlay
+
 ### Gestures layout (2026-12-01)
 
 What it does: a full-screen layout for touch: one bar with the stacked tabs, a New Tab pill and the

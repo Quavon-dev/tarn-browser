@@ -2627,7 +2627,7 @@ fn find_bar(ui: Ui) -> AnyElement {
                 .shadow(Theme::elevation(6., 18.))
                 .text_color(Theme::muted())
                 .child(icons::icon(icons::SEARCH, 14.))
-                .child(field)
+                .child(tarn_nsh_shared::motion::shake_on(move || ui.snap.with(|s| s.found == Some(0)), field))
                 .child(small(matches).text_color(move || if ui.snap.with(|s| s.found == Some(0)) { Theme::danger() } else { Theme::faint() }))
                 .child(view().w(px(1.)).h(px(18.)).bg(Theme::hairline()))
                 .child(controls::icon_button_at(icons::CHEVRON_UP, &previous, Placement::Left, move || find_again(ui, true)))

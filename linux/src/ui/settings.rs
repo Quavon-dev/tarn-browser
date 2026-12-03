@@ -105,13 +105,15 @@ fn shield_card(ui: Ui, card: Card) -> AnyElement {
         let (sky, shapes, labels) = if flipped { back(&card, dark) } else { front(&card, true, dark) };
         let counts = card.counters.iter().map(|(name, n)| format!("{name}: {}", thousands((*n).max(0) as u64))).collect::<Vec<_>>().join(", ");
         let name = if flipped { format!("Shield card, stamps side: {}", card.stamps.join(", ")) } else { format!("Shield card of {}: {counts}", card.name) };
-        crate::controls::pressable(name, move || flip(ui))
-            .w(px(W as f32))
-            .h(px(H as f32))
-            .flex_none()
-            .rounded(px(Theme::radius_card()))
-            .shadow(Theme::elevation(10., 30.))
-            .child(tarn_nsh_shared::card::picture(&face(sky, &shapes), W as f32, H as f32, &words(&labels), 1.))
+        tarn_nsh_shared::motion::fading(
+            crate::controls::pressable(name, move || flip(ui))
+                .w(px(W as f32))
+                .h(px(H as f32))
+                .flex_none()
+                .rounded(px(Theme::radius_card()))
+                .shadow(Theme::elevation(10., 30.))
+                .child(tarn_nsh_shared::card::picture(&face(sky, &shapes), W as f32, H as f32, &words(&labels), 1.)),
+        )
     })
 }
 
