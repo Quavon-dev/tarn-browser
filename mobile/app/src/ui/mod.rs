@@ -874,10 +874,12 @@ pub fn App() -> impl IntoElement {
         untracked(|| gesture::keep_only(&live));
     });
     effect(move || {
-        let loose_first = ui.mac.get() && !ui.read_data(|s| s.tabs_on_top());
-        if ui.read_data(|s| s.model.loose_first) != loose_first {
+        let mac = ui.mac.get();
+        let loose_first = mac && !ui.read_data(|s| s.tabs_on_top());
+        if ui.read_data(|s| (s.model.loose_first, s.sidebar_layout)) != (loose_first, mac) {
             ui.act_on_screen(|s| {
                 s.model.loose_first = loose_first;
+                s.sidebar_layout = mac;
                 Vec::new()
             });
         }

@@ -515,7 +515,7 @@ impl Browser {
     }
 
     pub fn open_tab(&mut self, url: &str, opened: Opened) -> Option<TabKey> {
-        let key = self.model.open_tab(&self.core, url, None, opened)?;
+        let key = self.model.open_tab(&self.core, url, None, opened, self.tab_placement)?;
         self.model.reload_space(&self.core);
         self.activate(key);
         Some(key)

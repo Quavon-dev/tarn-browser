@@ -303,6 +303,8 @@ impl Browser {
                 },
                 |_, _, _, _| {},
             );
+            self.strip_revealed = None;
+            self.strip_width = gpui::px(0.);
             return root.bg(gpui::black()).child(page.size_full()).into_any_element();
         }
         root.children(sidebar)
@@ -315,7 +317,15 @@ impl Browser {
                     .flex()
                     .flex_col()
                     .child(timed("toolbar", || toolbar::render(self, cx)))
-                    .when(self.tab_placement == TabPlacement::Top, |d| d.child(tab_strip::render(self, cx)))
+                    .map(|d| {
+                        if self.tab_placement == TabPlacement::Top {
+                            d.child(tab_strip::render(self, window, cx))
+                        } else {
+                            self.strip_revealed = None;
+                            self.strip_width = gpui::px(0.);
+                            d
+                        }
+                    })
                     .child(timed("content", || content::render(self, window, cx))),
             )
             .children(assistant::render(self, window, cx))

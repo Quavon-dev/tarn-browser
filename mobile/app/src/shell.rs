@@ -145,6 +145,7 @@ pub struct Shell<D: Platform> {
     pub layout: browser_core::layout::Layout,
     pub sidebar_open: bool,
     pub tab_placement: browser_core::layout::TabPlacement,
+    pub sidebar_layout: bool,
     pub pages: HashMap<TabKey, Page>,
     pub prompts: Vec<PromptRequest>,
     pub external: Option<(TabKey, String)>,
@@ -241,6 +242,7 @@ impl<D: Platform> Shell<D> {
             layout,
             sidebar_open,
             tab_placement,
+            sidebar_layout: false,
             pages: HashMap::new(),
             prompts: Vec::new(),
             external: None,
@@ -503,7 +505,7 @@ impl<D: Platform> Shell<D> {
             }
             return Some(key);
         }
-        let key = self.model.new_tab(&self.core, url.unwrap_or_default(), None)?;
+        let key = self.model.new_tab(&self.core, url.unwrap_or_default(), None, self.new_tab_placement())?;
         self.model.reload_space(&self.core);
         self.activate(key);
         Some(key)
@@ -1163,7 +1165,9 @@ impl<D: Platform> Shell<D> {
             return;
         }
         let beside = split && self.wide && (self.model.active == Some(opener) || self.shown_split().is_some_and(|s| s.panes().contains(&opener)));
-        let Some(key) = self.model.open_tab(&self.core, "", None, browser_core::tabs::Opened::Link(opener)) else { return };
+        let Some(key) = self.model.open_tab(&self.core, "", None, browser_core::tabs::Opened::Link(opener), self.new_tab_placement()) else {
+            return;
+        };
         self.model.reload_space(&self.core);
         self.load_in(key, url, Some(from));
         if by_page {

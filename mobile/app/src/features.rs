@@ -620,6 +620,10 @@ impl<D: Platform> Shell<D> {
         self.tab_placement == browser_core::layout::TabPlacement::Top
     }
 
+    pub fn new_tab_placement(&self) -> browser_core::layout::TabPlacement {
+        self.tab_placement.shown(self.sidebar_layout)
+    }
+
     pub fn switch_on(&self, switch: browser_core::prefs::Switch) -> bool {
         switch.on(&self.core.disk)
     }

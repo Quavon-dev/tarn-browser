@@ -256,7 +256,7 @@ impl Browser {
                 if let Some(ix) = routed {
                     self.switch_space(ix, window, cx);
                 }
-                if let Some(tab) = self.model.open_tab(&self.core, url.as_str(), engine, Opened::Link(key)) {
+                if let Some(tab) = self.model.open_tab(&self.core, url.as_str(), engine, Opened::Link(key), self.tab_placement) {
                     if gate.is_some() {
                         crate::agent::touch(tab, cx);
                     }

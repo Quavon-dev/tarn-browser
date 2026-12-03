@@ -207,6 +207,7 @@ pub fn opened<D: WebsiteData>(model: &mut Model, core: &Core<D>, key: TabKey) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::layout::TabPlacement;
 
     fn github(list: &str) -> Source {
         Source::parse(list).unwrap()
@@ -263,7 +264,7 @@ mod tests {
         model.reload_spaces(&core);
         model.switch_space(&core, 0).unwrap();
         let folder = model.new_folder(&core, None).unwrap().id;
-        let reader = model.new_tab(&core, "https://news.test/feed.xml", None).unwrap();
+        let reader = model.new_tab(&core, "https://news.test/feed.xml", None, TabPlacement::Side).unwrap();
         let feed = Url::parse("https://news.test/feed.xml#top").unwrap();
         assert!(!wanted(&model, &core, reader, &feed), "a plain folder reads nothing");
         assert!(!make_live(&mut model, &core, folder, "file:///etc/hosts") && source_of(&model, folder).is_none());
@@ -294,7 +295,7 @@ mod tests {
         core.disk.create_space(p, "Other", "").unwrap();
         model.reload_spaces(&core);
         model.switch_space(&core, 1).unwrap();
-        let elsewhere = model.new_tab(&core, "https://news.test/feed.xml", None).unwrap();
+        let elsewhere = model.new_tab(&core, "https://news.test/feed.xml", None, TabPlacement::Side).unwrap();
         let dropped = apply(&mut model, &core, elsewhere, "https://news.test/feed.xml", "feed\nhttps://news.test/1\tOne");
         assert_eq!(dropped, Some(vec![two]), "an item of another space is named too");
         model.switch_space(&core, 0).unwrap();
