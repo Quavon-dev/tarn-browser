@@ -59,8 +59,16 @@ static ADDRESS_FILL: AtomicU32 = AtomicU32::new(Tokens::DARK.panel_nav);
 
 const MONOGRAM: [u32; 10] = [0xff453a, 0xff9f0a, 0xe6b800, 0x30d158, 0x40c8e0, 0x0a84ff, 0x5e5ce6, 0xbf5af2, 0xff375f, 0x8e8e93];
 
+static LIQUID: AtomicU32 = AtomicU32::new(u32::MAX);
+
 fn get<T>(f: impl FnOnce(&Tokens) -> T) -> T {
     f(&TOKENS.read().unwrap_or_else(PoisonError::into_inner))
+}
+
+/// `c` as `0xRRGGBBAA`.
+pub fn pack(c: Rgba) -> u32 {
+    let byte = |v: f32| (v.clamp(0., 1.) * 255.).round() as u32;
+    byte(c.r) << 24 | byte(c.g) << 16 | byte(c.b) << 8 | byte(c.a)
 }
 
 fn gradient(g: browser_core::theme::Gradient) -> Background {
@@ -110,6 +118,30 @@ impl Theme {
     pub fn backdrop() -> Background {
         get(|t| gradient(t.backdrop))
     }
+    /// Liquid Glass's clearness, 0 to 100, while it is on.
+    pub fn liquid() -> Option<u8> {
+        u8::try_from(LIQUID.load(Ordering::Relaxed)).ok().filter(|v| *v <= 100)
+    }
+    pub fn set_liquid(clearness: Option<u8>) {
+        LIQUID.store(clearness.map_or(u32::MAX, |v| u32::from(v.min(100))), Ordering::Relaxed);
+    }
+    /// The theme's surface, as strong as Liquid Glass is tinted.
+    pub fn liquid_tint() -> Option<Rgba> {
+        Theme::liquid_tint_of(Theme::surface())
+    }
+    /// `color` as strong as Liquid Glass is tinted.
+    pub fn liquid_tint_of(color: Rgba) -> Option<Rgba> {
+        Theme::liquid().map(|clear| Rgba { a: color.a * (100 - clear) as f32 / 100. * 0.9, ..color })
+    }
+    pub fn surface_gradient() -> browser_core::theme::Gradient {
+        get(|t| browser_core::theme::Gradient { angle: 180., from: t.surface, to: t.surface })
+    }
+    pub fn backdrop_gradient() -> browser_core::theme::Gradient {
+        get(|t| t.backdrop)
+    }
+    pub fn sidebar_gradient(card: bool) -> browser_core::theme::Gradient {
+        get(|t| if card { t.sidebar_card() } else { t.sidebar })
+    }
     pub fn sidebar() -> Background {
         get(|t| gradient(t.sidebar))
     }
@@ -124,8 +156,18 @@ impl Theme {
             let (base, t) = (rgba(base), t * tint.a);
             Rgba { r: base.r + (tint.r - base.r) * t, g: base.g + (tint.g - base.g) * t, b: base.b + (tint.b - base.b) * t, a: base.a }
         };
-        let g = get(|t| if solid_card { t.sidebar_card() } else { t.sidebar });
+        let g = Theme::sidebar_gradient(solid_card);
         linear_gradient(g.angle, linear_color_stop(mix(g.from, 0.12), 0.), linear_color_stop(mix(g.to, 0.2), 1.))
+    }
+    /// The sidebar's gradient, washed with `tint` as `sidebar_tinted` draws it.
+    pub fn sidebar_tinted_gradient(tint: Option<Rgba>, solid_card: bool) -> browser_core::theme::Gradient {
+        let g = Theme::sidebar_gradient(solid_card);
+        let Some(tint) = tint else { return g };
+        let mix = |base: u32, t: f32| {
+            let (base, t) = (rgba(base), t * tint.a);
+            pack(Rgba { r: base.r + (tint.r - base.r) * t, g: base.g + (tint.g - base.g) * t, b: base.b + (tint.b - base.b) * t, a: base.a })
+        };
+        browser_core::theme::Gradient { from: mix(g.from, 0.12), to: mix(g.to, 0.2), ..g }
     }
     pub fn sidebar_edge() -> Rgba {
         get(|t| rgba(t.sidebar_edge))

@@ -1207,7 +1207,6 @@ fn sidebar(ui: Ui, card: bool) -> View {
         .gap(px(2.))
         .px_1()
         .pb_2()
-        .child(when(move || ui.snap.with(|s| !s.tiles.is_empty()), move || tiles(ui)))
         .child(chrome::chats(ui))
         .child(sidebar_rows(ui, true))
         .child(when(move || !empty(), move || chrome::tidy(ui)))
@@ -1227,6 +1226,7 @@ fn sidebar(ui: Ui, card: bool) -> View {
         .child(header)
         .child(
             over_tabs(ui, view())
+                .flex_col()
                 .flex_1()
                 .min_h(px(0.))
                 .on_wheel(move |e: &WheelEvent| {
@@ -1238,7 +1238,9 @@ fn sidebar(ui: Ui, card: bool) -> View {
                         }
                     }
                 })
-                .child(scroll().flex_1().child(list)),
+                // The tiles stay put above the list, which scrolls beneath them.
+                .child(view().flex_none().px_1().child(when(move || ui.snap.with(|s| !s.tiles.is_empty()), move || tiles(ui).pb(px(2.)))))
+                .child(scroll().flex_1().min_h(px(0.)).child(list)),
         )
         .child(mini_player(ui))
         .child(chrome::pills(ui))
@@ -2963,7 +2965,12 @@ fn bind_fixed(ui: Ui) {
             move_row_focus(ui, down)
         });
     }
-    on_key_with("mod+z", KeyOptions { when: nsh_core::keymap::When::NotEditing, ..KeyOptions::default() }, move |_| act(ui, Browser::undo));
+    on_key_with("mod+z", KeyOptions { when: nsh_core::keymap::When::NotEditing, ..KeyOptions::default() }, move |_| {
+        if read(ui, |b| b.model.next_undo_is_sort(&b.core)).unwrap_or(false) {
+            tarn_nsh_shared::motion::resort();
+        }
+        act(ui, Browser::undo);
+    });
     on_key(crate::shortcuts::ZOOM_IN_SHIFTED, move |_| run_action(ui, Action::ZoomIn));
     on_key_with("escape", KeyOptions { when: nsh_core::keymap::When::Always, pass_through: true, ..KeyOptions::default() }, move |_| escape(ui));
     for (keys, backwards) in [(crate::shortcuts::FIND_NEXT, false), (crate::shortcuts::FIND_PREVIOUS, true)] {

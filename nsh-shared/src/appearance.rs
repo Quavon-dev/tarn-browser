@@ -42,6 +42,10 @@ pub trait Host: Copy + 'static {
     fn layout(self) -> Option<Layout> {
         None
     }
+    /// Whether Settings offers Liquid Glass: only where the system draws it.
+    fn liquid_glass(self) -> bool {
+        crate::glass::available()
+    }
     fn open_link(self, url: &'static str);
     fn store_link_allowed(self, tab: TabKey, store_url: &str) -> bool;
 }
@@ -570,6 +574,10 @@ fn picks<H: Host, T: Copy + PartialEq + 'static>(
     )
 }
 
+/// Steps of Liquid Glass's clearness on touch, where the desktop has a slider.
+const CLEARNESS_STEPS: [u8; 5] = [0, 30, 50, 70, 100];
+const CLEARNESS_NOTE: &str = "How much of what sits behind the glass shows through.";
+
 fn design_group<H: Host>(pane: Pane<H>, lead: Vec<View>) -> View {
     let host = pane.host;
     let backing = host.backing();
@@ -584,6 +592,16 @@ fn design_group<H: Host>(pane: Pane<H>, lead: Vec<View>) -> View {
     };
     let mut rows =
         group().children(lead).child(choice_row("Window", about, picks(pane, "Window", on, &[("Solid", false), ("Glass", true)], library::set_glass_on)));
+    if host.liquid_glass() {
+        let liquid = host.with_store(|s| library::LIQUID_GLASS.on(s));
+        rows = rows.child(switch_row("Liquid Glass", move || liquid, move || pane.quietly(saved(host.with_store(|s| library::LIQUID_GLASS.set(s, !liquid))))));
+        if liquid {
+            let clearness = host.with_store(library::liquid_clearness);
+            let labels = CLEARNESS_STEPS.map(|v| format!("{v} %"));
+            let steps: Vec<(&str, u8)> = labels.iter().map(String::as_str).zip(CLEARNESS_STEPS).collect();
+            rows = rows.child(choice_row("Clearness", CLEARNESS_NOTE, picks(pane, "Clearness", clearness, &steps, library::set_liquid_clearness)));
+        }
+    }
     let corners = Corners::ALL.map(|c| (c.label(), c));
     if !on {
         let picked = host.with_store(library::classic_corners);

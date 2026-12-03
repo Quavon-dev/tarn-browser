@@ -497,6 +497,7 @@ windows get NSH's `transparent` attribute and the theme's backdrop lets the desk
 transparency the core keeps readable. Without a compositor only the rounder corners and softer edges
 apply, and Settings offers no Transparency. Gap: no blur behind the window, because GTK 4 and NSH have no
 API to ask for one; a compositor set to blur translucent windows on its own may still do it.
+Gap: no Liquid Glass, as GTK 4 has no glass material like macOS 26's; Settings does not offer it.
 
 ### Agent control on Linux
 

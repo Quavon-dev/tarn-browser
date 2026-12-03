@@ -1461,7 +1461,7 @@ fn chat(view: &ChatView, b: &Browser, window: &mut Window, cx: &mut Context<Brow
 
 /// The card the `/` menu floats on, above the question field.
 fn popover_card() -> gpui::Div {
-    ui::controls::surface(Theme::radius_row()).occlude().shadow(ui::theme::Elevation::Popover.shadow())
+    ui::controls::raised_surface(Theme::radius_row(), ui::theme::Elevation::Popover.offset_blur()).occlude()
 }
 
 /// What an empty chat shows: how sending works, and commands to start from. A suggestion only

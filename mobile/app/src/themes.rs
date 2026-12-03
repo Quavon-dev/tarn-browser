@@ -48,6 +48,8 @@ impl<D: Platform> Shell<D> {
             Scheme::Dark => Appearance::Dark,
         };
         Theme::set_frame(browser_core::frame::margin(store));
+        let liquid = tarn_nsh_shared::glass::available() && library::LIQUID_GLASS.on(store);
+        Theme::set_liquid(liquid.then(|| library::liquid_clearness(store)));
         self.themes.active = active;
         self.themes.space = pick;
     }

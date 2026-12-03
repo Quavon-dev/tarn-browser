@@ -14,7 +14,7 @@ use gpui::{App, Context, FontWeight, IntoElement, ParentElement, StatefulInterac
 use gpui::{ClipboardItem, InteractiveElement};
 use shield::{Category, youtube};
 use store::Id;
-use ui::controls::{secure_button, secure_ghost_button, secure_surface, tab_stop};
+use ui::controls::{secure_button, secure_ghost_button, tab_stop};
 use ui::icon::{ICON_LARGE, Icon, icon};
 use ui::text::OneLine;
 use ui::theme::{Elevation, Secure, TEXT, TEXT_SMALL, TEXT_TITLE, Theme};
@@ -466,7 +466,7 @@ pub fn render_blocked(page: &BlockedPage, cx: &mut Context<Browser>) -> gpui::An
     let host = ui::text::bounded_origin(&page.url.origin().ascii_serialization());
     let malware = page.category == Category::Malware;
     let color = if malware { Theme::danger() } else { Theme::warning() };
-    let card = secure_surface(Theme::radius_card())
+    let card = ui::controls::raised_secure_surface(Theme::radius_card(), Elevation::Modal.offset_blur())
         .w(px(520.))
         .max_w_full()
         .p_6()
@@ -474,7 +474,6 @@ pub fn render_blocked(page: &BlockedPage, cx: &mut Context<Browser>) -> gpui::An
         .flex_col()
         .gap_3()
         .text_size(px(TEXT))
-        .shadow(Elevation::Modal.shadow())
         .child(
             div()
                 .flex()
@@ -563,7 +562,7 @@ pub fn render_cert_error(cert: &CertError, step: Step, viewer: bool, may_continu
                 .when(cfg!(target_os = "macos"), |d| d.child(div().text_size(px(TEXT_SMALL)).text_color(Secure::faint()).child("Tarn asks for Touch ID or your password next."))),
         ),
     };
-    let card = secure_surface(Theme::radius_card())
+    let card = ui::controls::raised_secure_surface(Theme::radius_card(), Elevation::Modal.offset_blur())
         .flex_none()
         .w(px(560.))
         .max_w_full()
@@ -572,7 +571,6 @@ pub fn render_cert_error(cert: &CertError, step: Step, viewer: bool, may_continu
         .flex_col()
         .gap_3()
         .text_size(px(TEXT))
-        .shadow(Elevation::Modal.shadow())
         .child(
             div()
                 .flex()

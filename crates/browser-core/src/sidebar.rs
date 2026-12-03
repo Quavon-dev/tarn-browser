@@ -826,7 +826,12 @@ mod tests {
         }
         model.reload_space(&core);
         assert!(crate::cleanup::cleanable(&model.tabs));
+        model.undo.push(crate::undo::Step::Closed(1), false);
+        assert!(!model.next_undo_is_sort(&core));
         let sorted = clean_up(&mut model, &core, |t| t.url.clone()).unwrap();
+        assert!(model.next_undo_is_sort(&core), "Undo would take the sort back, so its rows may move");
+        model.undo.push(crate::undo::Step::Closed(999), false);
+        assert!(model.next_undo_is_sort(&core), "a dead step on top is skipped, as Undo skips it");
         assert_eq!((sorted.text.as_str(), sorted.tone), ("Sorted 2 tabs into groups", Tone::Info));
         assert_eq!(model.groups.len(), 1);
         assert_eq!(model.groups[0].icon, "code", "a new group shows its category's icon");
