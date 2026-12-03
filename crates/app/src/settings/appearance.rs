@@ -65,6 +65,7 @@ pub(super) struct Pane {
     awaiting: Option<(crate::browser::TabKey, String)>,
     revision: u32,
     cards: RefCell<Option<Cards>>,
+    clearness_track: Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     _repo_submit: Subscription,
 }
 
@@ -84,6 +85,7 @@ impl Pane {
         Pane {
             catalog: crate::themes::catalog_configured().then(crate::themes::cached_catalog).flatten(),
             repo,
+            clearness_track: Rc::default(),
             busy: false,
             pending: None,
             focused: None,
@@ -629,6 +631,7 @@ impl SettingsWindow {
             )
             .into_any_element(),
         ];
+        rows.extend(self.liquid_rows(cx));
         let picked = if on { glass.corners } else { library::classic_corners(&core.disk) };
         let corners = browser_core::theme::Corners::ALL.map(|c| (c.label(), c));
         let corners = wide_row(
@@ -664,6 +667,95 @@ impl SettingsWindow {
         rows.push(corners);
         rows.extend(Self::frame_rows(&core.disk, cx));
         rows
+    }
+
+    fn liquid_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        if !crate::themes::liquid_available() {
+            return Vec::new();
+        }
+        let disk = &crate::shared::core(cx).disk;
+        let on = library::LIQUID_GLASS.on(disk);
+        let mut rows = vec![
+            switch_row("liquid-glass", false, text_block("Liquid Glass", "Buttons, the address field and tabs use the system's Liquid Glass."), on)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let saved = library::LIQUID_GLASS.set(&crate::shared::core(cx).disk, !on);
+                    this.report(if saved { Ok(()) } else { Err("The setting could not be saved.".to_owned()) }, "", cx);
+                    this.appearance.message = this.appearance.message.take().filter(|(error, _)| *error);
+                }))
+                .into_any_element(),
+        ];
+        if on {
+            let value = library::liquid_clearness(disk);
+            rows.push(
+                wide_row(
+                    false,
+                    text_block("Clearness", format!("{value} %: how much of what sits behind the glass shows through.")),
+                    self.clearness_slider(value, cx),
+                )
+                .into_any_element(),
+            );
+        }
+        rows
+    }
+
+    /// Only the glass's tint changes, so the theme is not loaded again.
+    fn set_clearness(&mut self, value: u8, cx: &mut Context<Self>) {
+        let disk = &crate::shared::core(cx).disk;
+        if library::liquid_clearness(disk) == value {
+            return;
+        }
+        match library::set_liquid_clearness(disk, value) {
+            Ok(()) => ui::theme::Theme::set_liquid(Some(value)),
+            Err(e) => self.appearance.message = Some((true, e)),
+        }
+        cx.refresh_windows();
+    }
+
+    fn clearness_slider(&self, value: u8, cx: &mut Context<Self>) -> impl IntoElement {
+        let track = self.appearance.clearness_track.clone();
+        let at = move |x: gpui::Pixels| {
+            let b = track.get();
+            let t = if b.size.width > gpui::px(0.) { f32::from(x - b.origin.x) / f32::from(b.size.width) } else { 0. };
+            (t.clamp(0., 1.) * 20.).round() as u8 * 5
+        };
+        let measure = self.appearance.clearness_track.clone();
+        tab_stop(div().id("liquid-clearness"))
+            .relative()
+            .w(px(220.))
+            .h(px(24.))
+            .cursor_pointer()
+            .child(div().absolute().left_0().right_0().top(px(10.)).h(px(4.)).rounded_full().bg(Theme::hairline()))
+            .child(div().absolute().left_0().top(px(10.)).h(px(4.)).w(gpui::relative(f32::from(value) / 100.)).rounded_full().bg(Theme::accent()))
+            .child(gpui::canvas(move |b, _, _| measure.set(b), |_, _, _, _| {}).absolute().inset_0())
+            .child(
+                div()
+                    .absolute()
+                    .top(px(2.))
+                    .left(gpui::relative(f32::from(value) / 100.))
+                    .ml(px(-10.))
+                    .size(px(20.))
+                    .rounded_full()
+                    .bg(gpui::white())
+                    .shadow(ui::theme::Elevation::Popover.shadow()),
+            )
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener({
+                    let at = at.clone();
+                    move |this, e: &gpui::MouseDownEvent, _, cx| this.set_clearness(at(e.position.x), cx)
+                }),
+            )
+            .on_drag(ClearnessDrag, |d, _, _, cx| cx.new(|_| d.clone()))
+            .on_drag_move(cx.listener(move |this, e: &gpui::DragMoveEvent<ClearnessDrag>, _, cx| this.set_clearness(at(e.event.position.x), cx)))
+            .on_key_down(cx.listener(move |this, e: &gpui::KeyDownEvent, _, cx| {
+                let next = match e.keystroke.key.as_str() {
+                    "left" | "down" => value.saturating_sub(5),
+                    "right" | "up" => (value + 5).min(100),
+                    _ => return,
+                };
+                this.set_clearness(next, cx);
+                cx.stop_propagation();
+            }))
     }
 
     fn frame_rows(disk: &store::Store, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -1127,5 +1219,14 @@ impl SettingsWindow {
                     ),
             )
             .into_any_element()
+    }
+}
+
+#[derive(Clone)]
+struct ClearnessDrag;
+
+impl gpui::Render for ClearnessDrag {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        gpui::Empty
     }
 }

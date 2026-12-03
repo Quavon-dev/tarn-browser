@@ -38,8 +38,8 @@ use crate::data::{Data, Platform};
 use crate::shell::{Effect, Shell, ViewProps};
 use crate::theme::{MARK_SIZE, Paint, Secure, Theme, WIDE_LAYOUT, themed};
 pub use controls::{
-    accent_pill, address_caption, caption, command_glyph, command_row, detail_row, framed, glyph_icon, glyph_row, heading, icon_button, icons, label, pill,
-    row, section, segmented, small, surface, switch_row, text_field,
+    accent_pill, address_caption, caption, command_glyph, command_row, detail_row, framed, glass_icon_button, glyph_icon, glyph_row, heading, icon_button,
+    icons, label, pill, row, section, segmented, small, surface, switch_row, text_field,
 };
 
 pub type AppShell = Shell<Data>;
@@ -645,6 +645,7 @@ fn notice(ui: Ui) -> impl IntoElement {
                         .child(dynamic(move || {
                             ui.read(|s| s.can_undo_sort()).then(|| {
                                 tarn_nsh_shared::controls::toast_action("Undo Sort", move || {
+                                    tarn_nsh_shared::motion::resort();
                                     ui.act(|s| {
                                         s.undo_sort();
                                         Vec::new()
@@ -770,6 +771,8 @@ fn back(ui: Ui) -> bool {
 
 #[component]
 pub fn App() -> impl IntoElement {
+    // Before the shell opens, so its first theme already knows whether glass can be drawn.
+    tarn_nsh_shared::glass::set_available(cfg!(target_os = "ios") && os_version().0 >= 26);
     open_shell();
     let ui = Ui {
         rev: signal(0),

@@ -125,6 +125,7 @@ pub fn group_tabs(ui: Ui) {
         request,
         move || untracked(|| ui.read(|s| browser_core::sidebar::grouping_here(&s.model, &s.core, space))),
         move |sent, proposal| {
+            tarn_nsh_shared::motion::resort();
             ui.act(|s| {
                 s.group_as_proposed(space, &sent, &proposal);
                 Vec::new()

@@ -8,6 +8,7 @@ pub mod brands;
 pub mod card;
 pub mod controls;
 pub mod extensions;
+pub mod glass;
 pub mod icons;
 pub mod mini_player;
 pub mod motion;

@@ -23,6 +23,9 @@ pub const CORNERS_SETTING: &str = "design.corners";
 /// Classic's corners, apart from Glass's, so each design keeps its own.
 pub const CLASSIC_CORNERS_SETTING: &str = "design.classic_corners";
 pub const GLASS_BLUR: Switch = Switch { key: "design.blur", default: true };
+pub const LIQUID_GLASS: Switch = Switch { key: "design.liquid", default: false };
+pub const LIQUID_CLEARNESS_SETTING: &str = "design.liquid.clearness";
+const LIQUID_CLEARNESS_DEFAULT: u8 = 70;
 
 pub fn revoked(store: &Store) -> String {
     store.setting(REVOKED_SETTING).ok().flatten().unwrap_or_default()
@@ -427,6 +430,15 @@ pub fn set_blur(store: &Store, on: bool) -> Result<(), String> {
     if GLASS_BLUR.set(store, on) { Ok(()) } else { Err("The setting could not be saved.".to_owned()) }
 }
 
+/// How clear Liquid Glass controls are, from 0 (tinted with the theme) to 100 (clear).
+pub fn liquid_clearness(store: &Store) -> u8 {
+    store.setting(LIQUID_CLEARNESS_SETTING).ok().flatten().and_then(|v| v.parse::<u8>().ok()).map_or(LIQUID_CLEARNESS_DEFAULT, |v| v.min(100))
+}
+
+pub fn set_liquid_clearness(store: &Store, percent: u8) -> Result<(), String> {
+    store.set_setting(LIQUID_CLEARNESS_SETTING, &percent.min(100).to_string()).map_err(|e| e.to_string())
+}
+
 /// Classic keeps the theme's own corners until the user picks others.
 pub fn classic_corners(store: &Store) -> Corners {
     store.setting(CLASSIC_CORNERS_SETTING).ok().flatten().and_then(|v| Corners::parse(&v)).unwrap_or(Corners::Theme)
@@ -737,6 +749,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path()).unwrap();
         (dir, store)
+    }
+
+    #[test]
+    fn liquid_glass_starts_off_and_keeps_its_clearness_in_range() {
+        let (_d, s) = store();
+        assert!(!LIQUID_GLASS.on(&s));
+        assert_eq!(liquid_clearness(&s), 70);
+        set_liquid_clearness(&s, 250).unwrap();
+        assert_eq!(liquid_clearness(&s), 100);
+        s.set_setting(LIQUID_CLEARNESS_SETTING, "x").unwrap();
+        assert_eq!(liquid_clearness(&s), 70);
     }
 
     #[test]

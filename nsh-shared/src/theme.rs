@@ -51,6 +51,7 @@ static LIGHT: AtomicBool = AtomicBool::new(false);
 static ADDRESS_FILL: AtomicU32 = AtomicU32::new(browser_core::theme::Tokens::DARK.panel_nav);
 static COMPACT: AtomicBool = AtomicBool::new(false);
 static FRAME: AtomicU8 = AtomicU8::new(browser_core::frame::DEFAULT);
+static LIQUID: AtomicU32 = AtomicU32::new(u32::MAX);
 
 #[derive(Clone, Copy, Default)]
 struct Revision;
@@ -112,6 +113,21 @@ impl Theme {
     pub fn is_light() -> bool {
         track();
         LIGHT.load(Ordering::Relaxed)
+    }
+    /// Liquid Glass's clearness, 0 to 100, while it is on.
+    pub fn liquid() -> Option<u8> {
+        track();
+        u8::try_from(LIQUID.load(Ordering::Relaxed)).ok().filter(|v| *v <= 100)
+    }
+    pub fn set_liquid(clearness: Option<u8>) {
+        let value = clearness.map_or(u32::MAX, |v| u32::from(v.min(100)));
+        if LIQUID.swap(value, Ordering::Relaxed) != value {
+            changed();
+        }
+    }
+    /// `color` as strong as Liquid Glass is tinted, while it is on.
+    pub fn liquid_tint_of(color: Rgba) -> Option<Rgba> {
+        Theme::liquid().map(|clear| Rgba { a: color.a * f32::from(100 - clear) / 100. * 0.9, ..color })
     }
     pub fn set_compact(on: bool) {
         if COMPACT.swap(on, Ordering::Relaxed) != on {

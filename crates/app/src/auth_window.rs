@@ -12,7 +12,7 @@ use gpui::{
     WeakEntity, Window, WindowHandle, div, px,
 };
 use store::Id;
-use ui::controls::{button, open_popup, surface};
+use ui::controls::{button, open_popup};
 use ui::text::{OneLine, bounded_title};
 use ui::theme::{TEXT, TEXT_SMALL, Theme};
 use url::Url;
@@ -216,7 +216,7 @@ impl Render for AuthWindow {
                     .tooltip(crate::shortcuts::tip("Cancel", &crate::CloseTab))
                     .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
             );
-        let card = surface(Theme::radius_panel())
+        let card = ui::controls::raised_surface(Theme::radius_panel(), (2., SHADOW / 3.))
             .absolute()
             .top(px(SHADOW / 2.))
             .left(px(SHADOW))
@@ -226,7 +226,6 @@ impl Render for AuthWindow {
             .flex_col()
             .text_size(px(TEXT))
             .text_color(Theme::text())
-            .shadow(Theme::elevation(2., SHADOW / 3.))
             .child(header)
             .child(div().flex_1().mx(px(PAD)).mb(px(PAD)).rounded(px(page_corner() as f32)).bg(Theme::page()));
         div().size_full().track_focus(&self.focus).on_action(cx.listener(|this, _: &crate::CloseTab, _, cx| this.cancel(cx))).child(card).into_any_element()

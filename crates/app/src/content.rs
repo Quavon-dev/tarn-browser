@@ -10,7 +10,8 @@ use gpui::{
     AnyElement, AssetSource, Context, Focusable, FontWeight, InteractiveElement, IntoElement, ParentElement, RenderImage, Rgba, SharedString, Stateful,
     StatefulInteractiveElement, Styled, Window, canvas, div, img, prelude::FluentBuilder, px, relative,
 };
-use ui::controls::{button, field, icon_button, list_row, secure_button, secure_ghost_button, secure_surface, surface, tab_stop, tooltip};
+use ui::controls::{button, field, icon_button, list_row, secure_button, secure_ghost_button, surface, tab_stop, tooltip};
+use ui::glass::GlassExt;
 use ui::icon::{ICON_MEDIUM, ICON_SMALL, Icon, MARK, icon};
 use ui::motion::{EXIT, FADE, SLIDE, pop_in, pop_out, progress};
 use ui::motion::{hover_fill, hover_fill_with};
@@ -33,7 +34,7 @@ use crate::sidebar::site_icon;
 use crate::toolbar::shield_badge;
 
 fn floating() -> gpui::Div {
-    secure_surface(Theme::radius_panel()).mb_2().flex_none().shadow(Elevation::Floating.shadow()).text_size(px(TEXT))
+    ui::controls::raised_secure_surface(Theme::radius_panel(), Elevation::Floating.offset_blur()).mb_2().flex_none().text_size(px(TEXT))
 }
 
 const BANNER_HEIGHT: f32 = 42.;
@@ -269,10 +270,10 @@ fn page_banners(
 
 fn find_bar(b: &Browser, window: &mut Window, cx: &mut Context<Browser>) -> gpui::Div {
     let focused = b.find_input.focus_handle(cx).is_focused(window);
-    surface(Theme::radius_panel())
+    ui::glass::control(ui::controls::glass_surface(Theme::radius_panel()), Theme::radius_panel())
         .mb_2()
         .flex_none()
-        .shadow(Elevation::Floating.shadow())
+        .when(Theme::liquid().is_none(), |d| d.shadow(Elevation::Floating.shadow()))
         .when(focused, |d| d.border_color(Theme::accent()))
         .text_size(px(TEXT))
         .h(px(40.))
@@ -737,6 +738,7 @@ fn start(b: &Browser, reduce: bool, cx: &mut Context<Browser>) -> AnyElement {
             .border_color(Theme::surface_edge())
             .text_size(px(TEXT_SMALL))
             .text_color(Theme::muted())
+            .map(|d| ui::glass::control(d, 14.))
     };
     let suggestions = div()
         .id("start-suggestions")
@@ -759,14 +761,14 @@ fn start(b: &Browser, reduce: bool, cx: &mut Context<Browser>) -> AnyElement {
             .map(|(ix, row)| row.on_click(cx.listener(move |b, _, window, cx| b.submit_command(ix, window, cx)))),
         );
     let (space_at, shield_at) = (std::rc::Rc::<std::cell::Cell<_>>::default(), std::rc::Rc::<std::cell::Cell<_>>::default());
-    let card = surface(Theme::radius_card())
+    let card = ui::controls::glass_surface(Theme::radius_card())
         .id("start-card")
         .border_color(Theme::accent_soft())
         .w_full()
         .min_h_0()
         .flex()
         .flex_col()
-        .shadow(Elevation::Modal.shadow())
+        .panel_fill(Theme::radius_card(), Theme::surface(), Some(Elevation::Modal.offset_blur()), Theme::surface_gradient())
         .text_size(px(TEXT))
         .when(!typing, |d| d.cursor_pointer().on_click(cx.listener(|b, _, w, cx| b.open_command(CommandMode::NewTab, w, cx))))
         .child(
@@ -996,6 +998,7 @@ fn start_shield(level: shield::ShieldLevel) -> Stateful<gpui::Div> {
         .border_1()
         .border_color(Secure::hairline())
         .bg(Secure::chip())
+        .map(|d| ui::glass::control(d, 14.))
         .cursor_pointer()
         .relative()
         .child(hover_fill_with(999., Secure::hover(), Secure::pressed()))

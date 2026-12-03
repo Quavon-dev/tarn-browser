@@ -109,7 +109,7 @@ fn reload_button(ui: Ui) -> impl IntoElement {
         if reduce_motion() {
             return tool_button(glyphs::CLOSE, name, Placement::Right, press).into_element();
         }
-        tarn_nsh_shared::controls::icon_button(tarn_nsh_shared::motion::spinner(16., glyphs::icon(glyphs::RELOAD, 16.)), name, press)
+        tarn_nsh_shared::controls::glass_icon_button(tarn_nsh_shared::motion::spinner(16., glyphs::icon(glyphs::RELOAD, 16.)), name, press)
             .text_color(Theme::text())
             .into_element()
     })

@@ -48,7 +48,12 @@ pub(crate) fn apply(core: &AppCore, system_light: bool) {
     let look = browser_core::theme_library::look(&core.disk, shown, state.safe, can);
     Theme::set_tokens(look.tokens, p.meta.scheme, p.font.clone());
     Theme::set_frame(browser_core::frame::margin(&core.disk));
+    let liquid = liquid_available() && browser_core::theme_library::LIQUID_GLASS.on(&core.disk);
+    Theme::set_liquid(liquid.then(|| browser_core::theme_library::liquid_clearness(&core.disk)));
+    // Liquid Glass sits below GPUI's layer, which an opaque window would hide; its window is
+    // opaque through the platform fills instead.
     let backing = match look.window {
+        browser_core::theme::Backing::Opaque if liquid => CLEAR,
         browser_core::theme::Backing::Opaque => OPAQUE,
         browser_core::theme::Backing::Clear => CLEAR,
         browser_core::theme::Backing::Blurred => BLURRED,
@@ -75,6 +80,11 @@ pub(crate) fn follow_space(pick: Option<ThemeRef>, cx: &mut App) {
     core.themes.borrow_mut().space = pick;
     apply(&core, system_light(cx));
     refresh(cx);
+}
+
+/// Liquid Glass needs the system's glass material, which macOS has from version 26.
+pub(crate) fn liquid_available() -> bool {
+    cfg!(target_os = "macos") && gpui::glass_available()
 }
 
 static BACKING: AtomicU8 = AtomicU8::new(OPAQUE);

@@ -103,6 +103,7 @@ fn pill(
         .border_1()
         .border_color(edge)
         .bg(fill)
+        .map(|d| if primary { crate::glass::tinted(d, 13., fill) } else { crate::glass::control(d, 13.) })
         .when(primary, |d| d.font_weight(FontWeight::MEDIUM))
         .text_color(color)
         .map(|d| if enabled { tab_stop(d.cursor_pointer()) } else { d.opacity(0.4) })
@@ -191,6 +192,16 @@ fn ring(color: Rgba, spread: f32, blur: f32) -> BoxShadow {
 
 /// The flat opaque card behind every popover, banner, toast and centred card.
 pub fn surface(radius: f32) -> Div {
+    crate::glass::card(glass_surface(radius), radius, Theme::surface(), None)
+}
+
+/// `surface` with a shadow, its offset and blur as `Theme::elevation` takes them.
+pub fn raised_surface(radius: f32, shadow: (f32, f32)) -> Div {
+    crate::glass::card(glass_surface(radius), radius, Theme::surface(), Some(shadow))
+}
+
+/// `surface` without its fill under Liquid Glass, for a card that is glass itself.
+pub fn glass_surface(radius: f32) -> Div {
     div().rounded(px(radius)).bg(Theme::surface()).border_1().border_color(Theme::surface_edge()).font_family(Theme::font()).overflow_hidden()
 }
 
@@ -200,7 +211,8 @@ pub const POPOVER_INSET: f32 = 16.;
 /// A pop-up window's card: `surface` with the pop-up elevation, inset `top` from the window's
 /// top edge and `POPOVER_INSET` from the others.
 pub fn popover(radius: f32, top: f32) -> Div {
-    surface(radius).absolute().top(px(top)).left(px(POPOVER_INSET)).right(px(POPOVER_INSET)).bottom(px(POPOVER_INSET)).shadow(Elevation::Popover.shadow())
+    let card = glass_surface(radius).absolute().top(px(top)).left(px(POPOVER_INSET)).right(px(POPOVER_INSET)).bottom(px(POPOVER_INSET));
+    if Theme::liquid().is_some() { crate::glass::control(card, radius) } else { card.shadow(Elevation::Popover.shadow()) }
 }
 
 /// Opens a pop-up window at `bounds` without the system frame and shadow, clipped to its card
@@ -243,9 +255,7 @@ fn popup_window<V: Render + 'static>(
     (handle, popup)
 }
 
-/// `surface` in the fixed security palette and the system font, for prompts, banners and
-/// blocking pages (threat model S29).
-pub fn secure_surface(radius: f32) -> Div {
+fn secure_base(radius: f32) -> Div {
     div()
         .rounded(px(radius))
         .bg(Secure::surface())
@@ -254,6 +264,17 @@ pub fn secure_surface(radius: f32) -> Div {
         .text_color(Secure::text())
         .font_family(SYSTEM_FONT)
         .overflow_hidden()
+}
+
+/// `surface` in the fixed security palette and the system font, for prompts, banners and
+/// blocking pages (threat model S29).
+pub fn secure_surface(radius: f32) -> Div {
+    crate::glass::card(secure_base(radius), radius, Secure::surface(), None)
+}
+
+/// `secure_surface` with a shadow, as `raised_surface`.
+pub fn raised_secure_surface(radius: f32, shadow: (f32, f32)) -> Div {
+    crate::glass::card(secure_base(radius), radius, Secure::surface(), Some(shadow))
 }
 
 /// A text field frame with a macOS focus ring.
@@ -274,6 +295,7 @@ pub fn field(focused: bool) -> Div {
         .py_1()
         .rounded(px(Theme::radius_row()))
         .bg(Theme::raised())
+        .map(|d| crate::glass::control(d, Theme::radius_row()))
         .border_1()
         .border_color(if focused { Theme::accent_text() } else { Theme::hairline() })
         .when(focused, |d| d.child(ring))
@@ -289,6 +311,7 @@ pub fn switch(on: bool) -> Div {
         .p(px(2.))
         .rounded_full()
         .bg(if on { Theme::accent_text() } else { Theme::faint() })
+        .when(!on, |d| crate::glass::tinted(d, 10., Theme::faint()))
         .when(on, |d| d.justify_end())
         .child(knob(if on { Theme::on_fill(Theme::accent_text()) } else { Theme::on_accent() }))
 }
@@ -299,9 +322,11 @@ pub fn sliding_switch(id: impl Into<ElementId>, on: bool) -> gpui::AnyElement {
     let track = div().relative().w(px(34.)).h(px(20.)).flex_none().rounded_full();
     crate::motion::transition(id, on as u8 as f32, crate::motion::SLIDE_TO, track, |track, t| {
         let (off, on) = (Theme::on_accent(), Theme::on_fill(Theme::accent_text()));
-        track
-            .bg(crate::motion::mix(Theme::faint(), Theme::accent_text(), t))
-            .child(knob(crate::motion::mix(off, on, t)).absolute().top(px(2.)).left(px(2. + 14. * t)))
+        let track = match Theme::liquid() {
+            Some(_) => crate::glass::tinted(track, 10., Theme::faint()).child(div().absolute().inset_0().rounded_full().bg(Theme::accent_text()).opacity(t)),
+            None => track.bg(crate::motion::mix(Theme::faint(), Theme::accent_text(), t)),
+        };
+        track.child(knob(crate::motion::mix(off, on, t)).absolute().top(px(2.)).left(px(2. + 14. * t)))
     })
     .into_any_element()
 }
@@ -315,7 +340,7 @@ fn rgba_black() -> Rgba {
 }
 
 pub fn segmented() -> Div {
-    div().flex().flex_none().p(px(2.)).gap(px(2.)).rounded_full().bg(Theme::control())
+    crate::glass::control(div().flex().flex_none().p(px(2.)).gap(px(2.)).rounded_full().bg(Theme::control()), 13.)
 }
 
 pub fn segment(id: impl Into<ElementId>, text: impl Into<SharedString>, selected: bool) -> Hover<Stateful<Div>> {
@@ -442,15 +467,9 @@ pub struct Tooltip {
 
 impl Tooltip {
     fn card(&self) -> Div {
-        div()
-            .px_2()
-            .py(px(3.))
-            .flex()
-            .gap_1p5()
-            .rounded(px(Theme::radius_small()))
-            .bg(Theme::surface())
-            .border_1()
-            .border_color(Theme::surface_edge())
+        let card =
+            div().px_2().py(px(3.)).flex().gap_1p5().rounded(px(Theme::radius_small())).bg(Theme::surface()).border_1().border_color(Theme::surface_edge());
+        crate::glass::control(card, Theme::radius_small())
             .text_size(px(TEXT_SMALL))
             .text_color(Theme::text())
             .child(self.text.clone())
@@ -604,7 +623,15 @@ pub fn favicon(host: &str, size: f32) -> Div {
 }
 
 pub fn group() -> Div {
-    div().flex().flex_col().rounded(px(Theme::radius_group())).bg(Theme::panel_row()).border_1().border_color(Theme::surface_edge()).overflow_hidden()
+    use crate::glass::GlassExt;
+    div()
+        .flex()
+        .flex_col()
+        .rounded(px(Theme::radius_group()))
+        .panel(Theme::radius_group(), Theme::panel_row())
+        .border_1()
+        .border_color(Theme::surface_edge())
+        .overflow_hidden()
 }
 
 pub fn row(first: bool) -> Div {
