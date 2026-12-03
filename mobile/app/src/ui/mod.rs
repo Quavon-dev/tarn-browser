@@ -558,7 +558,7 @@ fn notice(ui: Ui) -> impl IntoElement {
                     } else {
                         tarn_nsh_shared::controls::toast(tone).self_center()
                     };
-                    base.bind_motion(&tarn_nsh_shared::motion::pop_in())
+                    base.bind_motion(&tarn_nsh_shared::motion::popup_in())
                         .mx_3()
                         .my_1()
                         .shadow(Theme::elevation(4., 14.))

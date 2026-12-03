@@ -485,20 +485,18 @@ Reference: `crates/app/src/mini_player.rs`, `crates/app/src/sidebar.rs`.
 - [x] iOS — above the bottom bar on phones, in the sidebar on iPad
 - [x] Android — above the bottom bar
 
-### Springy pop-ups and cards (2026-11-21)
+### Springy previews, chevrons and the floating sidebar (2026-11-21)
 
-What it does: pop-ups, toasts, cards, link previews, hover cards, the Library's page turn, the
-floating sidebar, folder chevrons and switches spring into place instead of easing in flat, most
-with a small overshoot.
-Shared API: `ui::motion::{SETTLE, POPUP_TRAVEL, arrive, rise_in, popover_motion}` (GPUI).
-Reference: `crates/ui/src/motion.rs`, `crates/ui/src/controls.rs` (`sliding_switch`),
-`crates/app/src/toast.rs`, `crates/app/src/sidebar.rs` (`floating`, `chevron`).
+What it does: link previews, hover cards, the Library's page turn, the floating sidebar and folder
+chevrons spring into place instead of easing in flat, most with a small overshoot. Pop-ups, toasts,
+cards and switches already do on every client.
+Shared API: `browser_core::motion::{SETTLE, POPUP_TRAVEL, arrive}`; `tarn_nsh_shared::motion::popup_in`.
+Reference: `crates/app/src/link_peek.rs`, `crates/app/src/hover_card.rs`, `crates/app/src/sidebar.rs`
+(`floating`, `chevron`).
 
 - [x] Windows — same code in `crates/app`
-- [ ] Linux — `nsh-shared/src/motion.rs` `pop_in` and `nsh-shared/src/popover.rs` still ease in
-  flat; give pop-ups their own overshooting spec over `SETTLE` (not through `popping`, which also
-  moves small icons), keep opacity off the overshooting curve, and spring the switch knob in
-  `nsh-shared/src/controls.rs`
+- [ ] Linux — `linux/src/ui/link_peek.rs` and `linux/src/ui/peek.rs` fade in through `presence`;
+  `tarn_nsh_shared::motion::chevron` turns with `smooth()`; spring them as `popup_in` does
 - [ ] iOS — the same shared NSH change reaches `mobile/app`
 - [ ] Android — same as iOS
 

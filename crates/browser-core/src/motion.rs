@@ -29,6 +29,9 @@ pub const PRESS: Duration = Duration::from_millis(40);
 /// One turn of a spinner, and how long Reload's arrow turns at least.
 pub const SPIN_TURN: Duration = Duration::from_millis(900);
 pub const RELOAD_SPIN: Duration = Duration::from_millis(600);
+/// A pop-up, toast or card springing into place, rising `POPUP_TRAVEL` points.
+pub const SETTLE: Duration = Duration::from_millis(300);
+pub const POPUP_TRAVEL: f32 = 6.;
 
 /// A critically damped spring, rescaled so it ends exactly at 1.
 pub fn spring(t: f32) -> f32 {
@@ -42,6 +45,13 @@ pub fn bounce(t: f32) -> f32 {
     let damped = omega * (1. - zeta * zeta).sqrt();
     let curve = |t: f32| 1. - (-zeta * omega * t).exp() * ((damped * t).cos() + zeta * omega / damped * (damped * t).sin());
     if t >= 1. { 1. } else { curve(t.max(0.)) / curve(1.) }
+}
+
+/// A pop-up's arrival at progress `t`: its opacity, on a curve that does not overshoot, and the share
+/// of its travel still ahead, which swings a little past zero before it settles.
+pub fn arrive(t: f32) -> (f32, f32) {
+    const SHOWN_BY: f32 = 0.45;
+    (spring((t / SHOWN_BY).clamp(0., 1.)), 1. - bounce(t))
 }
 
 /// A value on its way to a target. A new target starts from wherever the value is, so a change
@@ -108,6 +118,14 @@ mod tests {
         assert!((bounce(0.97) - 1.).abs() < 0.01, "settled by the end");
         let peak = (0..=100).map(|i| bounce(i as f32 / 100.)).fold(0., f32::max);
         assert!((1.03..1.12).contains(&peak), "{peak}");
+    }
+
+    #[test]
+    fn an_arrival_overshoots_in_place_but_not_in_opacity() {
+        let frames: Vec<(f32, f32)> = (0..=100).map(|i| arrive(i as f32 / 100.)).collect();
+        assert_eq!((frames[0], frames[100]), ((0., 1.), (1., 0.)));
+        assert!(frames.windows(2).all(|w| w[0].0 <= w[1].0 && w[1].0 <= 1.));
+        assert!(frames.iter().any(|f| f.1 < 0.), "it swings past its place");
     }
 
     #[test]

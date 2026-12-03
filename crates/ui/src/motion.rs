@@ -4,16 +4,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 pub use browser_core::motion::{
-    EXIT, FADE, GROW, HOVER_IN, HOVER_OUT, POP, PRESS, RELOAD_SPIN, SLIDE, SLIDE_TO, SPIN_TURN, STAGGER, SWEEP, TAB_IN, TAB_OUT, TILE_RISE, Tween, bounce,
-    spring,
+    EXIT, FADE, GROW, HOVER_IN, HOVER_OUT, POP, POPUP_TRAVEL, PRESS, RELOAD_SPIN, SETTLE, SLIDE, SLIDE_TO, SPIN_TURN, STAGGER, SWEEP, TAB_IN, TAB_OUT,
+    TILE_RISE, Tween, arrive, bounce, spring,
 };
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Bounds, DispatchPhase, Element, ElementId, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId,
     IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Rgba, Styled, Window, div, px,
 };
 
-pub const SETTLE: Duration = Duration::from_millis(300);
-pub const POPUP_TRAVEL: f32 = 6.;
 pub const SHAKE: Duration = browser_core::palette::SHAKE;
 /// How soon after a pop-up closed a click on its button does not reopen it: the click that took
 /// the focus from the pop-up has already closed it.
@@ -69,10 +67,6 @@ pub fn stagger_in<E: Styled + IntoElement + 'static>(element: E, id: impl Into<E
 
 pub fn pop_in<E: Styled + IntoElement + 'static>(element: E, id: impl Into<ElementId>, reduce: bool) -> AnyElement {
     rise_in(element, id, POPUP_TRAVEL, reduce)
-}
-
-pub fn arrive(t: f32) -> (f32, f32) {
-    (spring(phase(t, 0., 0.45)), 1. - bounce(t))
 }
 
 pub fn rise_in<E: Styled + IntoElement + 'static>(element: E, id: impl Into<ElementId>, distance: f32, reduce: bool) -> AnyElement {

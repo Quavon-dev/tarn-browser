@@ -277,9 +277,9 @@ icons and brand mark are `crates/ui`'s own files. Deviations:
   backdrop instead of the page.
 - The find pill shows the number of matches, not "3 of 17": WebKitGTK's find controller reports a count only.
 - The address field's inline completion (`suggest::edit`) runs only when one character was typed at the end of what was typed before (the first key replaces the address selected on focus), since NSH inputs report the new text but not the caret or the kind of edit, so a paste never completes; Enter on the completed text opens the visited page it completes to.
-- Motion uses `tarn_nsh_shared::motion` (POP, FADE, EXIT, SLIDE as on macOS): pop-ups, the palette, prompts, the find pill
-  and state glyphs pop in; tab rows grow and shrink, the sidebar and space switches move as layout animations; switch
-  knobs slide. All of it lands at once under the desktop's reduced motion or Settings › Appearance › Reduce motion
+- Motion uses `tarn_nsh_shared::motion` (POP, FADE, EXIT, SLIDE, SETTLE as on macOS): pop-ups, the palette, prompts,
+  toasts and the find pill rise into place with a small overshoot while they fade in without one; state glyphs pop in;
+  tab rows grow and shrink, the sidebar and space switches move as layout animations; switch knobs spring to their side. All of it lands at once under the desktop's reduced motion or Settings › Appearance › Reduce motion
   (`tarn_nsh_shared::motion::reduced`; NSH's own transitions follow only the desktop's). Pop-ups do not animate out (NSH removes a
   view at once) and a space switch does not slide its list sideways; the start-page fog, the tab close button and the reload and tab-row spinners (`tarn_nsh_shared::motion`, turned on the UI thread) move. The fog and spinners stand still while the window is not the active one (`lifecycle()`), as on macOS.
 - Pop-ups (panels, suggestions, popovers, tooltips) are views and NSH overlays inside the main window, and menus are

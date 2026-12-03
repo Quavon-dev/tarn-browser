@@ -209,7 +209,7 @@ fn sheet(ui: Ui, screen: Screen, body: AnyElement) -> impl IntoElement {
         .mb_2()
         .style_when(move || ui.mac.get() || !ui.editing.get() || (ui.wide() && !ui.gesture.get()), |s| s.mb_keyboard_plus(px(8.)))
         .overflow_hidden()
-        .bind_motion(&tarn_nsh_shared::motion::pop_in())
+        .bind_motion(&tarn_nsh_shared::motion::popup_in())
         .on_layout(move |b: &Bounds<Points>| laid.set(b.size.height.0))
         .child(top)
         .child(scroll().key(name).flex_1().keyboard_taps(KeyboardTaps::Handled).child(view().gap_3().px_3().pt_2().pb_6().child(body)));
@@ -1428,7 +1428,7 @@ fn find(ui: Ui) -> impl IntoElement {
     let always = KeyOptions { when: When::Always, ..KeyOptions::default() };
     on_key_with("mod+g", always, move |_| search(false));
     on_key_with("shift+mod+g", always, move |_| search(true));
-    let shown = tarn_nsh_shared::motion::pop_in();
+    let shown = tarn_nsh_shared::motion::popup_in();
     let close = move || {
         ui.act_on_screen(|s| s.active_command("clearFind", Value::Null));
         tarn_nsh_shared::motion::pop_out(shown, 1., move || ui.show(Screen::Browse));

@@ -2222,7 +2222,7 @@ fn palette(ui: Ui) -> AnyElement {
                 .items_center()
                 .child(tarn_nsh_shared::motion::fading(dim))
                 .child(view().flex_grow(1.))
-                .child(tarn_nsh_shared::motion::popping(card))
+                .child(tarn_nsh_shared::motion::popping_up(card))
                 .child(view().flex_grow(6.))
         },
     )
@@ -2551,7 +2551,7 @@ fn prompt_bar(ui: Ui) -> AnyElement {
             .children(insecure)
             .children(message.map(|m| small(m).text_color(Secure::muted())))
             .children(fields);
-        Some(tarn_nsh_shared::motion::popping(
+        Some(tarn_nsh_shared::motion::popping_up(
             secure_surface(PROMPT_RADIUS)
                 .flex_row()
                 .items_center()
@@ -2633,7 +2633,7 @@ fn find_bar(ui: Ui) -> AnyElement {
                 .child(controls::icon_button_at(icons::CHEVRON_UP, &previous, Placement::Left, move || find_again(ui, true)))
                 .child(controls::icon_button_at(icons::CHEVRON_DOWN, &next, Placement::Left, move || find_again(ui, false)))
                 .child(controls::icon_button_at(icons::CLOSE, "Close find bar (Esc)", Placement::Left, move || close_find(ui)));
-            view().flex_row().justify_end().mb_2().child(tarn_nsh_shared::motion::popping(pill))
+            view().flex_row().justify_end().mb_2().child(tarn_nsh_shared::motion::popping_up(pill))
         },
     )
     .into_element()

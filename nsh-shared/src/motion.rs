@@ -98,7 +98,9 @@ pub fn while_active(period: Duration, running: impl Fn() -> bool + 'static, tick
     });
 }
 
-pub use browser_core::motion::{EXIT, FADE, GROW, POP, RELOAD_SPIN, SLIDE, SPIN_TURN, STAGGER, SWEEP, TAB_IN, TAB_OUT, TILE_RISE};
+pub use browser_core::motion::{
+    EXIT, FADE, GROW, POP, POPUP_TRAVEL, RELOAD_SPIN, SETTLE, SLIDE, SLIDE_TO, SPIN_TURN, STAGGER, SWEEP, TAB_IN, TAB_OUT, TILE_RISE,
+};
 pub const RISE: f32 = 5.;
 pub const SCRIM: f32 = 0.45;
 pub const SPRING_DAMPING: f32 = 1.;
@@ -133,6 +135,10 @@ pub fn fading<E: Element>(element: E) -> E {
 
 pub fn popping<E: Element>(element: E) -> E {
     element.bind_motion(&pop_in())
+}
+
+pub fn popping_up<E: Element>(element: E) -> E {
+    element.bind_motion(&popup_in())
 }
 
 pub fn layout(duration: Duration) -> LayoutTransition {
@@ -195,6 +201,16 @@ fn staggered(ix: usize) -> MotionSpec {
     MotionSpec::new(KeyframeTiming::new(ms(POP)).easing(Easing::EaseOut).delay(ms(STAGGER) * ix.min(8) as f32))
 }
 
+/// A pop-up, toast or card coming in: it rises `POPUP_TRAVEL` and springs a little past its place
+/// over `SETTLE`, while it fades in on a curve that does not overshoot.
+pub fn popup_in() -> Motion {
+    entering(arriving())
+}
+
+fn arriving() -> MotionSpec {
+    sprung(SETTLE, MotionChannel::TranslateY, POPUP_TRAVEL, browser_core::motion::arrive)
+}
+
 /// Comes in from `distance` along `channel` and lands with a small spring over `TAB_IN`: a new tab
 /// row sweeping in, a tile rising.
 pub fn spring_in(channel: MotionChannel, distance: f32) -> Motion {
@@ -202,11 +218,15 @@ pub fn spring_in(channel: MotionChannel, distance: f32) -> Motion {
 }
 
 fn springing(channel: MotionChannel, distance: f32) -> MotionSpec {
+    sprung(TAB_IN, channel, distance, |t| (browser_core::motion::spring(t), 1. - browser_core::motion::bounce(t)))
+}
+
+fn sprung(duration: Duration, channel: MotionChannel, distance: f32, curve: impl Fn(f32) -> (f32, f32)) -> MotionSpec {
     const STEPS: u16 = 24;
-    let at = |i: u16| f32::from(i) / f32::from(STEPS);
-    MotionSpec::new(KeyframeTiming::new(ms(TAB_IN)).easing(Easing::Linear))
-        .values(channel, (0..=STEPS).map(|i| distance * (1. - browser_core::motion::bounce(at(i)))))
-        .values(MotionChannel::Opacity, (0..=STEPS).map(|i| browser_core::motion::spring(at(i))))
+    let frames: Vec<(f32, f32)> = (0..=STEPS).map(|i| curve(f32::from(i) / f32::from(STEPS))).collect();
+    MotionSpec::new(KeyframeTiming::new(ms(duration)).easing(Easing::Linear))
+        .values(channel, frames.iter().map(|(_, ahead)| distance * ahead))
+        .values(MotionChannel::Opacity, frames.iter().map(|(shown, _)| *shown))
 }
 
 /// What `now` lists that `before` did not, when both belong to the same place (a space): after a
@@ -713,7 +733,7 @@ mod tests {
 
     #[test]
     fn the_durations_match_the_gpui_motion() {
-        for name in ["POP", "FADE", "EXIT", "SLIDE", "TAB_IN", "STAGGER", "SWEEP"] {
+        for name in ["POP", "FADE", "EXIT", "SLIDE", "TAB_IN", "STAGGER", "SWEEP", "SETTLE", "POPUP_TRAVEL"] {
             assert!(!include_str!("../../crates/ui/src/motion.rs").contains(&format!("pub const {name}:")), "{name} has one definition, in browser-core");
         }
         assert_eq!((ms(POP), layout(SLIDE).duration_ms), (160., 280.));
@@ -745,6 +765,17 @@ mod tests {
         let ends: Vec<_> = spec.tracks.iter().map(|(channel, frames)| (*channel, nsh_core::animation::keyframe_ends(frames, &spec.timing))).collect();
         assert_eq!(ends, [(MotionChannel::TranslateX, Some((-SWEEP, 0.))), (MotionChannel::Opacity, Some((0., 1.)))]);
         assert_eq!((staggered(2).timing.delay_ms, staggered(20).timing.delay_ms), (ms(STAGGER) * 2., ms(STAGGER) * 8.));
+    }
+
+    #[test]
+    fn a_popup_rises_past_its_place_while_its_opacity_only_climbs() {
+        let spec = arriving();
+        let track = |channel| spec.tracks.iter().find(|(c, _)| *c == channel).map(|(_, frames)| frames.iter().map(|f| f.value).collect::<Vec<f32>>()).unwrap();
+        let (rise, shown) = (track(MotionChannel::TranslateY), track(MotionChannel::Opacity));
+        assert_eq!((rise[0], rise[rise.len() - 1], shown[0], shown[shown.len() - 1]), (POPUP_TRAVEL, 0., 0., 1.));
+        assert!(rise.iter().any(|y| *y < 0.), "it swings past its place");
+        assert!(shown.windows(2).all(|w| w[0] <= w[1] && w[1] <= 1.));
+        assert_eq!(spec.timing.duration_ms, ms(SETTLE));
     }
 
     #[test]

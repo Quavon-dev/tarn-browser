@@ -5,7 +5,7 @@ use nsh_core::prelude::*;
 
 use crate::controls::{glyph_tile, icon_button, key_hint, pressable, site_tile, tip};
 use crate::icons;
-use crate::motion::{fading, popping};
+use crate::motion::{fading, popping, popping_up};
 use crate::theme::{Paint, SYSTEM_FONT, Secure, TEXT, TEXT_SMALL, Theme};
 
 pub const FIELD: f32 = 30.;
@@ -257,5 +257,14 @@ pub fn palette(field: impl IntoElement, listing: impl Fn() -> bool + 'static, li
         .child(scroll().flex_shrink(1.).keyboard_taps(KeyboardTaps::Handled).child(list))
         .child(footer);
     let dim = nsh_base::button().accessibility_label("Close").on_press(close).absolute().inset_0().bg(rgba(PALETTE_DIM));
-    view().absolute().inset_0().flex_col().items_center().px_4().child(fading(dim)).child(view().flex_grow(1.)).child(popping(card)).child(view().flex_grow(6.))
+    view()
+        .absolute()
+        .inset_0()
+        .flex_col()
+        .items_center()
+        .px_4()
+        .child(fading(dim))
+        .child(view().flex_grow(1.))
+        .child(popping_up(card))
+        .child(view().flex_grow(6.))
 }

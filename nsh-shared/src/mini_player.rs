@@ -8,7 +8,7 @@ use nsh_core::prelude::*;
 
 use crate::controls::{icon_button, icon_size, label, pressable};
 use crate::icons;
-use crate::motion::{GROW, layout, popping, reduced};
+use crate::motion::{GROW, layout, popping_up, reduced};
 use crate::theme::Theme;
 
 /// The mini-player of `media`: a title, whether it plays and whether its tab is private; it shows
@@ -58,7 +58,7 @@ pub fn mini_player(
                     .into_element()
                 })
                 .collect();
-            let card = popping(
+            let card = popping_up(
                 view()
                     .flex_row()
                     .items_center()

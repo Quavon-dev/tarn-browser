@@ -48,8 +48,9 @@ pub fn fitted(anchor: Anchor, width: f32, close: impl Fn() + Copy + 'static, bod
     fitted_live(anchor, width, close, body, footer, crate::motion::fade_in(), || true)
 }
 
-/// `fitted` whose card shows by `shown` and takes no taps while `live` does not hold: a pop-up
-/// fading out after it closed (`motion::presence_with`).
+/// `fitted` whose card fades by `shown`'s opacity and takes no taps while `live` does not hold: a
+/// pop-up fading out after it closed (`motion::presence_with`). The card springs into place as it
+/// comes.
 pub fn fitted_live(
     anchor: Anchor,
     width: f32,
@@ -60,6 +61,7 @@ pub fn fitted_live(
     live: impl Fn() -> bool + Copy + 'static,
 ) -> View {
     let pointer = move || if live() { PointerEvents::Auto } else { PointerEvents::None };
+    let rise = crate::motion::popup_in();
     let placed = signal(None::<OverlayPosition>);
     let fitting = move || fit(placed.get(), window(), keyboard_height());
     let backdrop = overlay().inset_0().focusable(false).pointer_events(pointer).on_press(close);
@@ -79,7 +81,8 @@ pub fn fitted_live(
             .overflow_hidden()
             .text_size(px(TEXT))
             .text_color(Theme::text)
-            .bind_motion(&shown)
+            .bind_opacity(&shown.value(MotionChannel::Opacity))
+            .bind_translate_y(&rise.value(MotionChannel::TranslateY))
             .child(scroll().flex_shrink(1.).min_h(px(0.)).keyboard_taps(KeyboardTaps::Handled).child(body))
             .children(footer.map(|f| view().flex_none().child(f))),
     );

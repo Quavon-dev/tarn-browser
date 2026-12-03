@@ -1281,7 +1281,7 @@ pub fn page(ui: Ui) -> impl IntoElement {
             .children((at + 1 < count).then(|| pill("Skip", move || act(ui, |s, t| s.flow.skip(t)))));
         let column =
             view().flex_1().gap_3().p_4().child(header).child(scroll().key(format!("setup-{at}")).flex_1().child(view().pb_4().child(questions))).child(footer);
-        let card = super::surface(Theme::radius_card()).flex_1().mx_2().mt_1().mb_2().overflow_hidden().bind_motion(&tarn_nsh_shared::motion::pop_in());
+        let card = super::surface(Theme::radius_card()).flex_1().mx_2().mt_1().mb_2().overflow_hidden().bind_motion(&tarn_nsh_shared::motion::popup_in());
         let card = if intro { card.relative().child(intro_veil(ui)) } else { card };
         Some(if wide {
             card.flex_row().child(column.max_w(px(520.))).child(

@@ -8,7 +8,7 @@ use nsh_core::element::IntoProp;
 use nsh_core::prelude::*;
 
 use crate::icons;
-use crate::motion::{POP, transition_ms};
+use crate::motion::{POP, SLIDE_TO, SPRING_DAMPING, ms, reduced, transition_ms};
 use crate::theme::{Paint, RADIUS_GROUP, SYSTEM_FONT, Secure, TEXT, TEXT_SMALL, TEXT_TITLE, Theme};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -247,6 +247,7 @@ fn switch_with(glyph: Option<&'static str>, name: String, on: impl Fn() -> bool 
     let m = metrics();
     let (width, height) = m.track;
     let spoken = name.clone();
+    let knob = sliding_knob(move || if on() { width - height } else { 0. });
     tab_stop(button())
         .flex_row()
         .items_center()
@@ -286,11 +287,24 @@ fn switch_with(glyph: Option<&'static str>, name: String, on: impl Fn() -> bool 
                         .rounded_full()
                         .bg(move || if on() { Theme::on_fill(Theme::accent_text()) } else { Theme::on_accent() })
                         .shadow(Theme::elevation(1., 2.))
-                        .translate_x(move || px(if on() { width - height } else { 0. }))
-                        .transition()
+                        .bind_translate_x(&knob)
+                        .transition_colors()
                         .duration(move || transition_ms(POP)),
                 ),
         )
+}
+
+fn sliding_knob(at: impl Fn() -> f32 + 'static) -> AnimatedValue {
+    let knob = animated_value(untracked(&at));
+    effect(move || {
+        let to = at();
+        if reduced() {
+            knob.set(to);
+        } else {
+            drop(knob.spring(to, Spring::new(ms(SLIDE_TO)).damping_ratio(SPRING_DAMPING)));
+        }
+    });
+    knob
 }
 
 pub const GLYPH: f32 = 15.;

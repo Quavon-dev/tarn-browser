@@ -34,6 +34,12 @@ All notable changes to Tarn are documented in this file. The format is based on
   under Imported from Arc › Favorites. A space or folder of the same name is reused, so importing
   again adds nothing twice. On macOS and Windows.
 
+### Changed
+
+- Pop-ups, the address palette, prompts, toasts, the find bar and switches spring into place on
+  Linux, iOS and Android as on macOS and Windows, pop-ups with a small overshoot. Reduce Motion
+  turns it off.
+
 ### Fixed
 
 - On macOS, an arrow, Home, End, Page Up, Page Down or Forward Delete key press in a WebKit tab
