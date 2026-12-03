@@ -289,6 +289,7 @@ impl Inner {
             let configuration = WKWebViewConfiguration::new(mtm);
             configuration.setWebsiteDataStore(&store);
             configuration.setUserContentController(&controller);
+            configuration.setApplicationNameForUserAgent(Some(&crate::webkit::safari_application_name(mtm)));
             configuration.setDefaultWebpagePreferences(Some(&preferences));
             configuration.preferences().setJavaScriptCanOpenWindowsAutomatically(false);
             configuration.preferences().setFraudulentWebsiteWarningEnabled(!safe_browsing_off);
