@@ -258,6 +258,12 @@ All notable changes to Tarn are documented in this file. The format is based on
   hint; on macOS and Windows the Shield card fades in, as it already did on iOS and Android;
   on every client the find bar shakes when the page has no match. Reduce Motion keeps all of it
   still.
+- The Shield card in Settings › Profile has a new design: deep blue water with Tarn's mark engraved
+  in it, the profile's name, its Shield level and three counters on the front, and on the back the
+  date it started counting, four stamps (its years, then 100, 1K and 10K stopped, faint until
+  reached) and the way to the next one. Change Design moves the mark and the light a little. The
+  card looks the same in light and dark themes, and Share Card and Save as Image show the new front.
+  On every client.
 - Settings on Linux, iOS and Android are grouped more simply. Linux splits Appearance into Layout,
   Window and Sidebar, puts motion and shortcut tips in one section, and moves the filter-list
   update switch into the Shield group. iOS and Android show the two tab memory choices in one card,

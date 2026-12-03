@@ -592,8 +592,8 @@ v3, with host tests in `app/tests/features.rs` and `site_ui.rs`:
   for Later; Reading List sheet;
 - Find in Tabs sheet (titles and addresses at once, text rows above them as tabs answer);
 - Settings: one sheet grouped under the desktop's pane names (Profile, General, Search, Privacy;
-  `tarn_nsh_shared::panes`); the Shield card is the Mac's glacier lake (`browser_core::shield_card`, the
-  landscape as SVG and its words as native text, scaled to the sheet), Flip and New Design, "Last 7 days"
+  `tarn_nsh_shared::panes`); the Shield card is the Mac's deep-water card (`browser_core::shield_card`, the
+  card as SVG and its words as native text, scaled to the sheet), Flip and New Design, "Last 7 days"
   per counter in faint tracks and the sites protected most (no tilt, NSH has no 3D transform); Cookie banners filter switch (`block_annoyances`), "Search the text of visited
   pages" (`history_text`, History gets a search field), "Sort downloads into folders" (`sort_downloads`), "Search shortcuts" (`search_shortcuts`);
 - Downloads sheet: running transfers with progress, Pause/Resume/Cancel, Keep/Delete for flagged ones.
