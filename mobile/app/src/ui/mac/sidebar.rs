@@ -1220,6 +1220,7 @@ fn downloads_button(ui: Ui) -> View {
             (!saving.is_empty()).then(|| bar::saved_share(saving))
         })
     });
+    let eased = tarn_nsh_shared::motion::progressing(move || saving.get().flatten().unwrap_or(0.));
     view()
         .relative()
         .child(
@@ -1228,7 +1229,7 @@ fn downloads_button(ui: Ui) -> View {
                 .bg(move || if ui.screen.get() == Screen::Downloads { Theme::selected() } else { Theme::clear() }),
         )
         .child(dynamic(move || {
-            saving.get().map(|share| match share {
+            saving.get().map(|share| match share.map(|_| eased()) {
                 Some(share) => view()
                     .absolute()
                     .inset_0()

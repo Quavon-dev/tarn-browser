@@ -99,7 +99,7 @@ pub fn while_active(period: Duration, running: impl Fn() -> bool + 'static, tick
 }
 
 pub use browser_core::motion::{
-    EXIT, FADE, GROW, POP, POPUP_TRAVEL, RELOAD_SPIN, SETTLE, SLIDE, SLIDE_TO, SPIN_TURN, STAGGER, SWEEP, TAB_IN, TAB_OUT, TILE_RISE,
+    CONFIRM, EXIT, FADE, GROW, POP, POPUP_TRAVEL, RELOAD_SPIN, ROLL, SETTLE, SLIDE, SLIDE_TO, SPIN_TURN, STAGGER, SWEEP, TAB_IN, TAB_OUT, TILE_RISE,
 };
 pub const RISE: f32 = 5.;
 pub const SCRIM: f32 = 0.45;
@@ -476,6 +476,40 @@ impl Tween {
             }
         }));
     }
+}
+
+/// The number to show for `count`: it rolls through the numbers between while `site` stays the
+/// same, and jumps when the site changes or Reduce Motion is on.
+pub fn rolling<K: PartialEq + 'static>(site: impl Fn() -> K + 'static, count: impl Fn() -> u64 + 'static) -> impl Fn() -> u64 + Copy + 'static {
+    let tween = Tween::new(0.);
+    let last = stored(None::<K>);
+    effect(move || {
+        let (key, n) = (site(), count() as f32);
+        let same = last.with(|l| l.replace(key)).is_some_and(|k| last.with(|l| l.as_ref() == Some(&k)));
+        let from = tween.get_untracked();
+        if !same {
+            tween.from_to(n, n, Duration::ZERO);
+        } else if from != n || tween.moving() {
+            tween.from_to(from, n, ROLL);
+        }
+    });
+    move || browser_core::motion::rolled(tween.get())
+}
+
+/// The share to show for `share`, from 0 to 1: it eases forward and drops back at once, so it
+/// never runs backwards; Reduce Motion jumps.
+pub fn progressing(share: impl Fn() -> f32 + 'static) -> impl Fn() -> f32 + Copy + 'static {
+    let tween = Tween::new(0.);
+    let started = stored(false);
+    effect(move || {
+        let (to, from) = (share(), tween.get_untracked());
+        if !started.with(|s| std::mem::replace(s, true)) || to < from {
+            tween.from_to(to, to, Duration::ZERO);
+        } else if to != from || tween.moving() {
+            tween.from_to(from, to, SLIDE);
+        }
+    });
+    move || tween.get()
 }
 
 /// The sidebar's slide: how far it is shown, and the width the page area keeps while it moves, so

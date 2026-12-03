@@ -343,6 +343,8 @@ pub struct Browser {
     pub space_switched_at: Option<i64>,
     /// When Reload was last asked for, so its arrow spins at least `SPIN` even for a cached page.
     pub(crate) reload_spin: Option<(TabKey, Instant)>,
+    /// When the active tab was last bookmarked, so the star shows a check mark for `CONFIRM`.
+    pub(crate) bookmarked_at: Option<(TabKey, Instant)>,
     /// The address field under the pointer, which then shows its Share and Bookmark buttons.
     pub(crate) address_hovered: Option<&'static str>,
     pub(crate) pane_hovered: Option<TabKey>,
@@ -599,6 +601,7 @@ impl Browser {
             refocus: false,
             space_switched_at: None,
             reload_spin: None,
+            bookmarked_at: None,
             address_hovered: None,
             pane_hovered: None,
             strip_hovered: None,

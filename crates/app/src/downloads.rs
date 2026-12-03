@@ -10,7 +10,7 @@ use store::{Download, Id};
 use ui::controls::{POPOVER_INSET, empty, icon_button, list_row, open_popup, popover, tab_stop, text_lines, tooltip};
 use ui::icon::{Icon, icon};
 use ui::motion::hover_fill;
-use ui::motion::{REOPEN_GUARD, popover_motion};
+use ui::motion::{REOPEN_GUARD, popover_motion, progress_to};
 use ui::text::OneLine;
 use ui::text::bounded_title;
 use ui::theme::{Secure, TEXT, TEXT_SMALL, Theme};
@@ -267,7 +267,7 @@ pub fn header_button(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement
         .child(crate::address::measure(b.downloads_popover.button.clone()))
         .when(!b.downloads_popover.is_open(), |d| d.tooltip(crate::shortcuts::tip("Downloads", &crate::ToggleDownloads)))
         .when(b.downloads_popover.is_open(), |d| d.bg(Theme::selected()))
-        .when_some(share, |d, share| d.child(ring(share)))
+        .when_some(share, |d, share| d.child(progress_to("download-ring", share, div().absolute().inset_0(), |d, at| d.child(ring(at)))))
         .when(share.is_none() && b.active_downloads() > 0, |d| {
             d.child(div().absolute().top(px(5.)).right(px(5.)).size(px(6.)).rounded_full().bg(Theme::accent()))
         })

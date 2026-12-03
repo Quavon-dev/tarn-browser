@@ -409,6 +409,7 @@ pub(super) fn shield_look(ui: Ui) -> (&'static str, fn() -> Rgba, SharedString) 
 fn shield_chip(ui: Ui) -> impl IntoElement {
     let level = computed(move || ui.read(|s| s.site_level()));
     let count = move || ui.read(|s| s.site_shield_total());
+    let shown = tarn_nsh_shared::motion::rolling(move || ui.read(|s| s.active_host()), move || count().max(0) as u64);
     let private = move || ui.read(|s| s.model.private());
     let burner = move || ui.read(|s| s.in_burner());
     // Memoised, so the glyph fades in when it changes and not on every page event.
@@ -437,8 +438,7 @@ fn shield_chip(ui: Ui) -> impl IntoElement {
             raised.then(|| small(level_name(level.get())).text_color(Secure::accent).font_family(SYSTEM_FONT).font_weight(FontWeight::MEDIUM))
         }))
         .child(dynamic(move || {
-            let n = count();
-            (n > 0).then(|| small(browser_core::shield_card::thousands(n as u64)).text_color(Secure::muted).font_family(SYSTEM_FONT))
+            (count() > 0).then(|| small(move || browser_core::shield_card::thousands(shown())).text_color(Secure::muted).font_family(SYSTEM_FONT))
         }))
         .child(private_label(ui))
 }

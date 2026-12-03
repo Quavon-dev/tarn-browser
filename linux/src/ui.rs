@@ -1127,19 +1127,20 @@ fn tab_row(ui: Ui, pinned: bool, key: TabKey, item: ReadSignal<snapshot::Row>) -
 }
 
 fn downloads_button(ui: Ui) -> AnyElement {
+    let eased = tarn_nsh_shared::motion::progressing(move || ui.snap.with(|s| s.downloading.unwrap_or(0.)));
     dynamic(move || {
-        let progress = ui.snap.with(|s| s.downloading);
+        let saving = ui.snap.with(|s| s.downloading.is_some());
         let button = icon_button(icons::CIRCLE_ARROW_DOWN, "Downloads", move || show(ui, Panel::Downloads));
-        match progress {
-            Some(p) => view()
-                .flex_row()
-                .items_center()
-                .text_color(Theme::accent_text())
-                .child(button.text_color(Theme::accent_text()))
-                .child(small(format!("{:.0}%", p * 100.)).text_color(Theme::accent_text()))
-                .into_element(),
-            None => button.into_element(),
+        if !saving {
+            return button.into_element();
         }
+        view()
+            .flex_row()
+            .items_center()
+            .text_color(Theme::accent_text())
+            .child(button.text_color(Theme::accent_text()))
+            .child(small(move || format!("{:.0}%", eased() * 100.)).text_color(Theme::accent_text()))
+            .into_element()
     })
 }
 
@@ -1478,7 +1479,8 @@ pub(super) fn paste_and_go(ui: Ui) {
 fn shield_chip(ui: Ui) -> nsh_base::ButtonElement {
     let standard = move || ui.snap.with(|s| s.level == "standard");
     let color = move || if standard() { Secure::muted() } else { Secure::shield_raised() };
-    let count = move || ui.snap.with(|s| if s.site_total > 0 { browser_core::shield_card::thousands(s.site_total as u64) } else { String::new() });
+    let shown = tarn_nsh_shared::motion::rolling(move || ui.snap.with(|s| s.host.clone()), move || ui.snap.with(|s| s.site_total.max(0) as u64));
+    let count = move || browser_core::shield_card::thousands(shown());
     let name = move || {
         let (level, total) = ui.snap.with(|s| (panels::capitalised(&s.level), s.site_total));
         Some(SharedString::from(format!("Site settings: Shield {level}, {total} stopped on this site")))

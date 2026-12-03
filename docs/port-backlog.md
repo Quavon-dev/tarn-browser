@@ -36,6 +36,22 @@ Reference: `crates/app/src/capture_overlay.rs`.
 - [ ] iOS — same shared overlay
 - [ ] Android — same shared overlay
 
+### Check mark that confirms Copy Link and Bookmark (2026-12-03)
+
+What it does: after Copy Link in the share menu, or bookmarking the shown tab from its button or
+shortcut, the button's glyph turns into a check mark for a moment and then turns back; with Reduce
+Motion the check mark appears without rising in.
+Shared API: `browser_core::motion::CONFIRM` (how long the check mark stays).
+Reference: `crates/app/src/share.rs` (`copied`), `crates/app/src/toolbar.rs` (`bookmark_button`),
+`crates/app/src/library/browser_api.rs` (`bookmark_tab`, `bookmarked_at`).
+
+- [x] Windows — same code in `crates/app`
+- [ ] Linux — the Copy Link rows in `linux/src/ui/panels.rs` and `linux/src/ui/tools.rs`, and the
+  Bookmark control there
+- [ ] iOS — the Copy Link row in `mobile/app/src/ui/mac/popovers.rs` and the touch share sheet,
+  and the Bookmark control
+- [ ] Android — as iOS
+
 ### Gestures layout (2026-12-01)
 
 What it does: a full-screen layout for touch: one bar with the stacked tabs, a New Tab pill and the

@@ -1,6 +1,6 @@
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use gpui::{
     AnyElement, Bounds, Context, FocusHandle, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Pixels, Render, SharedString,
@@ -21,7 +21,6 @@ const HEADER: f32 = 52.;
 const ROW: f32 = 30.;
 const PAD: f32 = 6.;
 const GAP: f32 = 4.;
-const COPIED: Duration = Duration::from_millis(1200);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Entry {
@@ -201,7 +200,7 @@ impl ShareMenuWindow {
                 self.copied = Some(entry);
                 cx.notify();
                 cx.spawn_in(window, async move |this, cx| {
-                    cx.background_executor().timer(COPIED).await;
+                    cx.background_executor().timer(ui::motion::CONFIRM).await;
                     this.update_in(cx, |this, window, cx| this.close(true, window, cx)).ok();
                 })
                 .detach();

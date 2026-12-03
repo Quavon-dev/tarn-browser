@@ -10,6 +10,11 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 - Settings › Appearance › Reduce motion on iOS and Android, as on macOS, Windows and Linux: pop-ups,
   cards, tabs and the sidebar appear without animation even while the system setting is off.
+- Small moments of feedback: the number of things Shield stopped on a site rolls up to its new
+  count on every client, and the download progress eases forward instead of jumping, never running
+  back. On macOS and Windows, bookmarking the shown tab briefly turns its star into a check mark, as
+  Copy Link in the share menu already did. With Reduce Motion the count and progress jump and the
+  check mark simply appears.
 - Setup asks What may Tarn do? after the Shield step, in Quick start too: one page of the switches
   that decide what leaves the device (update checks, filter-list updates, Safe Browsing), what can
   reach in (extensions on every site, localhost links from other apps, passkeys) and what is kept
