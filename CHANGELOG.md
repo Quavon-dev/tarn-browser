@@ -8,6 +8,14 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- Settings › Appearance › Liquid Glass, off by default, on macOS 26 and later: buttons, switches,
+  menus, text fields, the address field, the active tab, pinned sites, group cards, tooltips, the find
+  bar, the command bar and every pop-up use the system's Liquid Glass; pop-ups and the command bar
+  float over the page as glass. Clearness sets how much of what sits behind shows through, from
+  tinted with the theme's colours to clear. The window and the sidebar look as before.
+- Settings › Appearance › Liquid Glass on iOS 26 and later, off by default: toolbar buttons, the
+  address field, pills, segmented controls, the selected tab, pinned sites and group cards use the
+  system's Liquid Glass, with the same Clearness as on macOS.
 - Settings › AI › Claude Code CLI and Codex CLI on macOS, Windows and Linux: the assistant and every AI command can
   answer through your own `claude` or `codex` program, signed in as you, instead of an API key.
   Tarn runs it with its tools off in an empty folder, so it can only answer, and Cancel stops it.
@@ -187,6 +195,11 @@ All notable changes to Tarn are documented in this file. The format is based on
   update switch into the Shield group. iOS and Android show the two tab memory choices in one card,
   Sort downloads and Set Up Tarn Again together, and the three suggestion and history switches in
   one group. On all three the Glass row is called Style, with shorter notes for it and Corners.
+- Pinned sites stay at the top of the sidebar while the tabs below them scroll. On macOS, Windows,
+  Linux and the iPad's Mac layout.
+- Tidy, the assistant's grouping and their Undo move each tab to its new place with an animation
+  instead of jumping, on every client; on Linux, iOS and Android a group Tidy makes fades in with
+  its tabs. Reduce Motion turns it off.
 - The address field takes the theme's colour for its fill, so Graphite's field is grey instead of
   Tarn's blue. The address, "Not Secure", the placeholder, the Shield button and the field's edge
   keep their fixed colours, and a theme whose fill would make them hard to read keeps Tarn's. On
@@ -215,6 +228,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- On macOS and Windows the address field in the sidebar ends level with the tiles and buttons
+  around it, instead of leaving room for extension buttons when there are none.
 - On macOS, signing in to an app's Safari extension through its website works: Proton Pass no
   longer stops with "An error occurred while communicating with the extension". Tarn names an app
   extension as Safari does, so the sites it lists can reach it; what it stored moves along.

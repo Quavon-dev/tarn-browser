@@ -794,7 +794,10 @@ fn organize_panel(ui: Ui) -> AnyElement {
             match o {
                 Organize::NewGroup => super::groups::new_group(ui, None),
                 Organize::NewFolder => act(ui, |b| b.new_folder(None)),
-                Organize::CleanUp => act(ui, Browser::clean_up_tabs),
+                Organize::CleanUp => {
+                    tarn_nsh_shared::motion::resort();
+                    act(ui, Browser::clean_up_tabs);
+                }
                 Organize::GroupWithAssistant => super::assistant::group_tabs(ui),
             }
         })

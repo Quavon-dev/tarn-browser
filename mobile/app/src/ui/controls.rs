@@ -54,6 +54,11 @@ pub fn icon_button(asset: ImageAsset, label: &'static str, press: impl Fn() + 's
     tarn_nsh_shared::controls::icon_button(icon(asset, Theme::text), label, press)
 }
 
+/// `icon_button` on Liquid Glass while it is on, for a toolbar.
+pub fn glass_icon_button(asset: ImageAsset, label: &'static str, press: impl Fn() + 'static) -> nsh_base::ButtonElement {
+    tarn_nsh_shared::controls::glass_icon_button(icon(asset, Theme::text), label, press)
+}
+
 pub fn caption(text_: impl IntoReactive<SharedString>) -> nsh_core::element::Text {
     text(text_).text_size(px(TEXT)).text_color(Theme::muted)
 }

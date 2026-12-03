@@ -89,6 +89,7 @@ fn chip(b: &Browser, key: TabKey, pinned: bool, cx: &mut Context<Browser>) -> Op
         .relative()
         .border_1()
         .border_color(if active { Theme::surface_edge() } else { gpui::transparent_black().into() })
+        .when(active, |d| ui::glass::control(d, Theme::radius_row()))
         .child(ui::motion::state_fill(active, Theme::selected(), Theme::radius_row()))
         .when(!active, |d| d.child(hover_fill(Theme::radius_row())))
         .when(!pinned, |d| d.child(hover_watch(b, hovered, move |b, on| hover_key(&mut b.strip_hovered, key, on), cx)))

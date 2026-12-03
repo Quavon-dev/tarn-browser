@@ -18,7 +18,6 @@ use gpui::{
     MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement, Pixels, Point, StatefulInteractiveElement, Styled, StyledImage, Window, canvas, div, img,
     prelude::FluentBuilder, px, relative,
 };
-use ui::controls::surface;
 use ui::theme::{Elevation, TEXT_SMALL, TEXT_TINY, Theme};
 
 use crate::browser::{Browser, TabKey};
@@ -223,12 +222,15 @@ pub(crate) fn render(b: &Browser, key: TabKey, cx: &mut Context<Browser>) -> Opt
             band(x, y, rw, rh).border_2().border_color(Theme::accent()),
         ],
     };
-    let hint = surface(Theme::radius_panel()).shadow(Elevation::Floating.shadow()).px_3().py_1p5().text_size(px(TEXT_SMALL)).text_color(Theme::text()).child(
-        match overlay.purpose {
+    let hint = ui::controls::raised_surface(Theme::radius_panel(), Elevation::Floating.offset_blur())
+        .px_3()
+        .py_1p5()
+        .text_size(px(TEXT_SMALL))
+        .text_color(Theme::text())
+        .child(match overlay.purpose {
             Purpose::Area => AREA_HINT,
             Purpose::Measure => measure::HINT,
-        },
-    );
+        });
     let hint_top = 12. + if overlay.purpose == Purpose::Measure { measure::RULER as f32 } else { 0. };
     let end = |b: &mut Browser, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Browser>| b.end_capture_drag(cx);
     let layer = div()

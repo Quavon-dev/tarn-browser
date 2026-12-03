@@ -313,6 +313,7 @@ fn tabs(ui: Ui) -> impl IntoElement {
                 .child(dynamic(move || {
                     ui.read(|s| browser_core::sidebar::cleanable(&s.model)).then(|| {
                         pill("Clean Up", move || {
+                            tarn_nsh_shared::motion::resort();
                             ui.act(|s| {
                                 s.clean_up();
                                 Vec::new()

@@ -147,21 +147,22 @@ fn navigation(b: &Browser, page: &PageState, cx: &mut Context<Browser>) -> Div {
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(2.))
+        .gap(px(if Theme::liquid().is_some() { 6. } else { 2. }))
         .when(here, |d| d.child(sidebar_toggle(b, cx)).child(history(b, page, cx)))
         .children(private_mark(b))
 }
 
 pub(crate) fn sidebar_toggle(b: &Browser, cx: &mut Context<Browser>) -> Stateful<Div> {
     let tip = if b.sidebar_open { "Hide Sidebar" } else { "Show Sidebar" };
-    tab_stop(icon_button("toggle-sidebar", Icon::Sidebar, true))
+    ui::glass::control(tab_stop(icon_button("toggle-sidebar", Icon::Sidebar, true)).when(Theme::liquid().is_some(), |d| d.size(px(32.))), 16.)
         .tooltip(crate::shortcuts::tip(tip, &crate::ToggleSidebar))
         .on_click(cx.listener(|b, _, _, cx| b.toggle_sidebar(cx)))
 }
 
 /// Back, Forward and Reload.
 pub(crate) fn history(b: &Browser, page: &PageState, cx: &mut Context<Browser>) -> Div {
-    div()
+    let glass = Theme::liquid().is_some();
+    ui::glass::control(div().when(glass, |d| d.h(px(32.)).px(px(2.)).rounded(px(16.))), 16.)
         .occlude()
         .flex()
         .flex_none()
@@ -208,6 +209,7 @@ pub(crate) fn sidebar_address(b: &Browser, cx: &mut Context<Browser>) -> Div {
         .bg(Theme::address_fill())
         .border_1()
         .border_color(Secure::hairline())
+        .map(|d| ui::glass::tinted(d, PILL / 2., Theme::address_fill()))
         .whitespace_nowrap()
         .cursor_pointer()
         .relative()
@@ -239,7 +241,7 @@ pub(crate) fn sidebar_address(b: &Browser, cx: &mut Context<Browser>) -> Div {
         .items_center()
         .gap_1()
         .child(div().flex_1().min_w_0().relative().flex().child(measure(b.address.slot.clone())).child(field))
-        .child(crate::extensions::buttons(b, cx))
+        .children(crate::extensions::buttons(b, cx))
 }
 
 const PILL: f32 = 36.;
@@ -282,7 +284,7 @@ fn render_classic(b: &Browser, inset: f32, cx: &mut Context<Browser>) -> Div {
                 .justify_end()
                 .gap_2()
                 .when(b.devtools_on(), |d| d.child(devtools(b, cx)))
-                .child(crate::extensions::buttons(b, cx))
+                .children(crate::extensions::buttons(b, cx))
                 .child(page_actions(b))
                 .children(app_menu_button(b, cx)),
         )
@@ -488,6 +490,7 @@ fn origin_chip(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
         .bg(Theme::address_fill())
         .border_1()
         .border_color(Secure::hairline())
+        .map(|d| ui::glass::tinted(d, Theme::radius_row(), Theme::address_fill()))
         .font_family(SYSTEM_FONT)
         .cursor_pointer()
         .relative()
@@ -541,6 +544,7 @@ fn render_compact(b: &Browser, cx: &mut Context<Browser>) -> Div {
                     .items_center()
                     .gap_2p5()
                     .rounded(px(Theme::radius_row()))
+                    .map(|d| ui::glass::tinted(d, Theme::radius_row(), Theme::address_fill()))
                     .whitespace_nowrap()
                     .cursor_pointer()
                     .relative()
@@ -572,7 +576,7 @@ fn render_compact(b: &Browser, cx: &mut Context<Browser>) -> Div {
             ),
         )
         .when(b.devtools_on(), |d| d.child(devtools(b, cx)))
-        .child(crate::extensions::buttons(b, cx))
+        .children(crate::extensions::buttons(b, cx))
         .child(page_actions(b))
         .children(app_menu_button(b, cx))
 }
