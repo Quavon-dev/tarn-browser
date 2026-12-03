@@ -30,7 +30,6 @@ const MAX_WIDTH: f32 = 1100.;
 /// The mini window's card at most, for a link from another app.
 const MINI: (f32, f32) = (880., 640.);
 const MARGIN: f32 = 80.;
-/// The smallest card a resize leaves.
 const MIN_CARD: (f32, f32) = (320., 240.);
 pub(crate) const HEADER: f32 = 44.;
 pub(crate) const PAD: f32 = 8.;
@@ -85,7 +84,6 @@ fn card_frame(card: Point<Pixels>, card_w: f32, card_h: f32) -> (Bounds<Pixels>,
     (bounds, page_frame(bounds.size))
 }
 
-/// Where the page sits in a peek window of `window` size.
 fn page_frame(window: Size<Pixels>) -> Frame {
     let (w, h) = (f32::from(window.width), f32::from(window.height));
     let page = (SHADOW + PAD, SHADOW / 2. + HEADER, w - 2. * SHADOW - 2. * PAD, h - 1.5 * SHADOW - HEADER - PAD);
@@ -397,12 +395,10 @@ pub struct LinkPeekWindow {
     header: (Option<String>, bool, String),
     /// The page, its frame and since when, while the card fades out with it.
     leaving: Option<(Rc<WebView>, Frame, Instant)>,
-    /// Where the pointer went down on a resize edge, and the window's size then.
     resizing: Option<(Point<Pixels>, Size<Pixels>)>,
     _subscriptions: Vec<Subscription>,
 }
 
-/// A drag on the card's right edge, bottom edge or both.
 #[derive(Clone)]
 struct PeekResize(bool, bool);
 
@@ -431,7 +427,7 @@ impl LinkPeekWindow {
                 }
             })
         });
-        // The Windows system menu's Close would otherwise remove the window behind the browser's back.
+        // A system close, such as Alt+F4, would otherwise remove the window behind the browser's back.
         let weak = browser.clone();
         window.on_window_should_close(cx, move |window, cx| {
             let peek = window.window_handle().window_id();
@@ -543,27 +539,7 @@ impl Render for LinkPeekWindow {
             .flex()
             .items_center()
             .gap_2()
-            .child(
-                div()
-                    .id("peek-title")
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .window_control_area(gpui::WindowControlArea::Drag)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| {
-                            if let Some(host) = this.host(cx) {
-                                host.drag_window();
-                            }
-                        }),
-                    )
-                    .child(peek_origin(host, insecure))
-                    .child(div().flex_1().min_w_0().text_size(px(TEXT_SMALL)).text_color(Theme::muted()).one_line(SharedString::from(title))),
-            )
+            .child(drag_title(self.host(cx), host, insecure, title))
             .child(
                 button("peek-open", if self.mini { "Open in Tarn" } else { "Open in Tab" }, true)
                     .tooltip(crate::shortcuts::tip(if self.mini { "Open in Tarn" } else { "Open in Tab" }, &crate::OpenFile))
@@ -607,6 +583,25 @@ impl Render for LinkPeekWindow {
             None => pop_in(card, "link-peek", self.reduce),
         }
     }
+}
+
+pub(crate) fn drag_title(window: Option<Host>, host: Option<String>, insecure: bool, title: String) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id("card-title")
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .flex()
+        .items_center()
+        .gap_2()
+        .window_control_area(gpui::WindowControlArea::Drag)
+        .on_mouse_down(MouseButton::Left, move |_, _, _| {
+            if let Some(window) = &window {
+                window.drag_window();
+            }
+        })
+        .child(peek_origin(host, insecure))
+        .child(div().flex_1().min_w_0().text_size(px(TEXT_SMALL)).text_color(Theme::muted()).one_line(SharedString::from(title)))
 }
 
 /// The peeked page's origin on a chip in the fixed security palette and the system font (threat

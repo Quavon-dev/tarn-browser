@@ -15,11 +15,11 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, GetKeyState, SetFocus, VK_ESCAPE, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CBT_CREATEWNDW, CBTACTIVATESTRUCT, CallNextHookEx, CreateWindowExW, DefWindowProcW, GA_ROOT, GetAncestor, GetClassNameW, GetCursorPos, HCBT_ACTIVATE,
-    HCBT_CREATEWND, HCBT_DESTROYWND, HTCAPTION, HWND_MESSAGE, IsZoomed, KillTimer, MSG, PM_REMOVE, PostMessageW, RegisterClassW, SC_MAXIMIZE, SC_RESTORE,
-    SetTimer, SetWindowsHookExW, TranslateMessage, WH_CBT, WH_GETMESSAGE, WM_APP, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_NCLBUTTONDBLCLK,
-    WM_NCLBUTTONDOWN, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_NULL, WM_RBUTTONDOWN, WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_TIMER, WM_XBUTTONDOWN, WM_XBUTTONUP,
-    WNDCLASSW, WS_EX_TOOLWINDOW, WindowFromPoint, XBUTTON1,
+    CBT_CREATEWNDW, CBTACTIVATESTRUCT, CallNextHookEx, CreateWindowExW, DefWindowProcW, GA_ROOT, GWL_STYLE, GetAncestor, GetClassNameW, GetCursorPos,
+    GetWindowLongW, HCBT_ACTIVATE, HCBT_CREATEWND, HCBT_DESTROYWND, HTCAPTION, HWND_MESSAGE, IsZoomed, KillTimer, MSG, PM_REMOVE, PostMessageW, RegisterClassW,
+    SC_MAXIMIZE, SC_RESTORE, SetTimer, SetWindowsHookExW, TranslateMessage, WH_CBT, WH_GETMESSAGE, WM_APP, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MBUTTONDOWN,
+    WM_MOUSEMOVE, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_NULL, WM_RBUTTONDOWN, WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_TIMER,
+    WM_XBUTTONDOWN, WM_XBUTTONUP, WNDCLASSW, WS_EX_TOOLWINDOW, WS_MAXIMIZEBOX, WindowFromPoint, XBUTTON1,
 };
 
 use crate::host_windows::wide;
@@ -247,7 +247,8 @@ unsafe extern "system" fn keep_popups_inactive(code: i32, wparam: WPARAM, lparam
 /// its own windows, so Chromium's windows would get no characters; this translates theirs. A click
 /// on a GPUI window takes keyboard focus back from a page, which GPUI does not do itself. GPUI marks
 /// every mouse press handled, so Windows never moves a window by its drag areas; a press there
-/// starts the system move instead, and a double click maximizes or restores. GPUI also gets
+/// starts the system move instead, and a double click maximizes or restores a window that can be
+/// maximized. GPUI also gets
 /// a move just outside its window when the pointer leaves it, which clears its hover.
 unsafe extern "system" fn translate_keys(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     // SAFETY: for HC_ACTION, `lparam` points to the message being retrieved.
@@ -259,11 +260,14 @@ unsafe extern "system" fn translate_keys(code: i32, wparam: WPARAM, lparam: LPAR
             }
             if msg.wParam == HTCAPTION as usize && matches!(msg.message, WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK) && is_gpui(msg.hwnd) {
                 let command = match msg.message {
-                    WM_NCLBUTTONDOWN => SC_DRAGMOVE,
-                    _ if IsZoomed(msg.hwnd) != 0 => SC_RESTORE,
-                    _ => SC_MAXIMIZE,
+                    WM_NCLBUTTONDOWN => Some(SC_DRAGMOVE),
+                    _ if GetWindowLongW(msg.hwnd, GWL_STYLE) as u32 & WS_MAXIMIZEBOX == 0 => None,
+                    _ if IsZoomed(msg.hwnd) != 0 => Some(SC_RESTORE),
+                    _ => Some(SC_MAXIMIZE),
                 };
-                PostMessageW(msg.hwnd, WM_SYSCOMMAND, command as usize, msg.lParam);
+                if let Some(command) = command {
+                    PostMessageW(msg.hwnd, WM_SYSCOMMAND, command as usize, msg.lParam);
+                }
                 msg.message = WM_NULL;
             }
             if matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN) && !is_gpui(msg.hwnd) {

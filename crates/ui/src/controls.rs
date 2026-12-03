@@ -455,6 +455,19 @@ pub fn spinner(size: f32, color: Rgba) -> Svg {
     icon(Icon::Reload, size, color).with_transformation(Transformation::rotate(percentage(spin_turn(SPIN_EPOCH.elapsed()))))
 }
 
+pub fn round_button(id: impl Into<ElementId>, size: f32) -> Stateful<Div> {
+    crate::glass::control(tab_stop(div().id(id)), size / 2.)
+        .size(px(size))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .cursor_pointer()
+        .relative()
+        .child(hover_fill(999.))
+}
+
 /// An icon button's frame, for a glyph the caller draws itself, such as a spinning one.
 pub fn icon_frame(id: impl Into<ElementId>, enabled: bool) -> Stateful<Div> {
     div()

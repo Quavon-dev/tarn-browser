@@ -10,6 +10,7 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 - On macOS and Windows the link preview and the small window for links from other apps move when
   you drag their title, and resize from their right edge, bottom edge and bottom-right corner.
+- On macOS and Windows an extension's sign-in window moves when you drag its title.
 - Settings › Appearance › Liquid Glass, off by default, on macOS 26 and later: buttons, switches,
   menus, text fields, the address field, the active tab, pinned sites, group cards, tooltips, the find
   bar, the command bar and every pop-up use the system's Liquid Glass; pop-ups and the command bar
@@ -258,6 +259,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 - The downloads button in the sidebar is the same round button as the profile button again, so its
   hover and open fill match its outline.
+- With Liquid Glass on, the toolbar's sidebar button and extension buttons have a hover and pressed
+  fill in the same shape as their glass.
 - With tabs on top, a new tab opens at the end of the strip, after the tabs you have, as in other
   browsers, and a strip too full to show every tab scrolls to the tab you switch to. With tabs at
   the side, and on a phone, a new tab still opens at the top of the list.
