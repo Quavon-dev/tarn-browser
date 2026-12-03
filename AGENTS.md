@@ -531,6 +531,21 @@ Security and privacy
      - The CLI's own tools may then reach whatever the user's CLI can reach, which the AI request
        row of `PRIVACY.md` says. It permits no new outbound request by the shell, no page-to-shell
        bridge and no change to any Shield level.
+   - **Formulas in backdrops** (threat model S29). The numbers of a start page backdrop, in a
+     backdrop file or in a theme's backdrop layers, may be formulas, under all of these conditions:
+     - A formula is a pure expression over numbers: literals, arithmetic and comparison operators,
+       a fixed list of maths functions built into Tarn and read-only variables Tarn provides
+       (time, the drawn creature's own state and, while the backdrop reacts, the pointer as the
+       backdrop already sees it). No loops, assignment, recursion, user-defined functions or
+       strings, and nothing that reads or writes anything outside the backdrop's own drawing.
+     - Every formula is bounded in size when it is read and in evaluation work per frame; a
+       formula over a limit is refused and the property keeps its default, work over a limit
+       stops that frame's drawing, never the shell, and a result that is not a finite number
+       becomes 0.
+     - Tarn's own interpreter in the shared crates evaluates it, the same on every client; nothing
+       is compiled to machine code and nothing executable is downloaded.
+     - Formulas exist only in backdrops. They never reach theme tokens, page CSS or security UI,
+       and the formula reader has its own fuzz target.
 8. **No new or changed connections.** Do not add a request the shell makes, or change the
    receiver, content or frequency of one listed in `PRIVACY.md` ("Connections the browser itself
    makes"). No telemetry, analytics, accounts or crash upload. Exception, decided by the
