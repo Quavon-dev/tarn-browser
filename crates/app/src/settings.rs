@@ -608,6 +608,7 @@ impl SettingsWindow {
     fn set_tab(&mut self, tab: usize, cx: &mut Context<Self>) {
         if tab < TABS.len() {
             self.hit = None;
+            self.search_fold = None;
             self.scroll.set_offset(point(px(0.), px(0.)));
             self.set_pane(layout::first(tab), cx);
         }
@@ -678,6 +679,7 @@ impl SettingsWindow {
             .child(icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 14., Theme::faint()))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.hit = None;
+                this.search_fold = None;
                 this.set_pane(if open { main } else { pane }, cx)
             }))
     }

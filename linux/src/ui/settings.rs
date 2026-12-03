@@ -707,11 +707,18 @@ fn more_row(ui: Ui, pane: Pane, current: Pane) -> View {
     let main = panes::first(panes::tab_of(pane));
     disclosure(info.name, panes::icon(pane), info.summary.to_owned(), open, move || {
         ui.settings_hit.set(None);
+        ui.settings_search_fold.set(None);
         open_pane(ui, if open { main } else { pane })
     })
 }
 
 pub fn settings_panel(ui: Ui) -> AnyElement {
+    effect(move || {
+        let open = ui.settings_folds.get();
+        if ui.settings_search_fold.get_untracked().is_some_and(|f| !open.contains(&f)) {
+            ui.settings_search_fold.set(None);
+        }
+    });
     let current = ui.settings_pane.get_untracked();
     let tab = &TABS[panes::tab_of(current)];
     let ai = tarn_nsh_shared::assistant::offered(super::assistant::Host(ui));
