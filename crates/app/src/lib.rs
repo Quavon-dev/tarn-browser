@@ -327,7 +327,10 @@ impl Browser {
             .size_full()
             .flex()
             .flex_row()
-            .bg(Theme::backdrop())
+            .map(|d| match Theme::liquid() {
+                Some(_) => d.child(ui::glass::native_fill(Theme::backdrop_gradient(), 0., None)),
+                None => d.bg(Theme::backdrop()),
+            })
             .text_color(Theme::text())
             .font_family(Theme::font())
             .text_size(px(ui::theme::TEXT))

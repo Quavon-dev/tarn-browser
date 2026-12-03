@@ -397,6 +397,10 @@ struct MacWindowState {
     native_window: id,
     native_view: NonNull<Object>,
     blurred_view: Option<id>,
+    glass_views: Vec<id>,
+    glass_container: Option<id>,
+    glass_regions: Vec<crate::GlassRegion>,
+    glass_height: f64,
     display_link: Option<DisplayLink>,
     renderer: renderer::Renderer,
     request_frame_callback: Option<Box<dyn FnMut(RequestFrameOptions)>>,
@@ -733,6 +737,10 @@ impl MacWindow {
                 native_window,
                 native_view: NonNull::new_unchecked(native_view),
                 blurred_view: None,
+                glass_views: Vec::new(),
+                glass_container: None,
+                glass_regions: Vec::new(),
+                glass_height: 0.,
                 display_link: None,
                 renderer: renderer::new_renderer(
                     renderer_context,
@@ -986,6 +994,11 @@ impl Drop for MacWindow {
         this.stop_display_link();
         unsafe {
             this.native_window.setDelegate_(nil);
+            let container = this.glass_container.take();
+            for view in this.glass_views.drain(..).chain(container) {
+                NSView::removeFromSuperview(view);
+                let _: () = msg_send![view, release];
+            }
         }
         this.input_handler.take();
         this.executor
@@ -1516,6 +1529,132 @@ impl PlatformWindow for MacWindow {
 
     fn on_toggle_tab_bar(&self, callback: Box<dyn FnMut()>) {
         self.0.as_ref().lock().toggle_tab_bar_callback = Some(callback);
+    }
+
+    fn set_glass_regions(&self, regions: &[crate::GlassRegion]) {
+        let mut this = self.0.lock();
+        // SAFETY: the content view belongs to this window, which the lock keeps alive.
+        let height = unsafe { NSView::bounds(this.native_window.contentView()).size.height };
+        if this.glass_regions.as_slice() == regions && this.glass_height == height {
+            return;
+        }
+        this.glass_height = height;
+        let (Some(glass_class), Some(container_class)) = (Class::get("NSGlassEffectView"), Class::get("NSGlassEffectContainerView")) else {
+            return;
+        };
+        let sorted = |regions: &[crate::GlassRegion]| {
+            let area = |r: &crate::GlassRegion| f32::from(r.bounds.size.width) * f32::from(r.bounds.size.height);
+            let inside_glass =
+                |r: &crate::GlassRegion| regions.iter().any(|o| o.fill.is_none() && area(o) > area(r) && o.bounds.intersect(&r.bounds) == r.bounds);
+            // Fills lie lowest (0), then glass by size (1); a fill inside glass, and glass inside
+            // other glass as its fallback fill, lie above that glass (2). Only glass goes in the glass container,
+            // which would blur a fill drawn inside it.
+            let mut ordered: Vec<(u8, crate::GlassRegion)> = regions
+                .iter()
+                .map(|r| {
+                    let faded = |c: crate::Rgba| crate::Rgba { a: c.a * r.opacity, ..c };
+                    let fading = r.opacity < 0.99;
+                    match (inside_glass(r) || fading, r.fill, r.fallback) {
+                        (true, None, Some(c)) => (2, crate::GlassRegion { fill: Some((faded(c), faded(c), 180.)), tint: None, ..r.clone() }),
+                        (true, Some(_), _) => (2, crate::GlassRegion { fill: r.fill.map(|(f, t, a)| (faded(f), faded(t), a)), shadow: r.shadow.map(|(y, b, a)| (y, b, a * r.opacity)), ..r.clone() }),
+                        _ => (u8::from(r.fill.is_none()), r.clone()),
+                    }
+                })
+                .collect();
+            ordered.sort_by(|(ka, a), (kb, b)| ka.cmp(kb).then(area(b).total_cmp(&area(a))));
+            ordered
+        };
+        let ordered = sorted(regions);
+        let previous = sorted(&this.glass_regions);
+        unsafe {
+            let content_view = this.native_window.contentView();
+            let same_look = ordered.len() == previous.len()
+                && ordered.iter().zip(&previous).all(|((ka, a), (kb, b))| {
+                    (ka, a.fill, a.shadow, a.tint, a.corner_radius, a.light) == (kb, b.fill, b.shadow, b.tint, b.corner_radius, b.light)
+                });
+            if same_look && this.glass_views.len() == ordered.len() {
+                for (clip, (_, region)) in this.glass_views.iter().zip(&ordered) {
+                    let (outer, inner, visible) = clipped_frames(region, height);
+                    let _: () = msg_send![*clip, setFrame: outer];
+                    let subviews: id = msg_send![*clip, subviews];
+                    let view: id = msg_send![subviews, firstObject];
+                    let _: () = msg_send![view, setFrame: inner];
+                    let _: () = msg_send![*clip, setHidden: !visible];
+                }
+                this.glass_regions = regions.to_vec();
+                return;
+            }
+            for view in this.glass_views.drain(..) {
+                NSView::removeFromSuperview(view);
+                let _: () = msg_send![view, release];
+            }
+            if ordered.is_empty() {
+                if let Some(container) = this.glass_container.take() {
+                    NSView::removeFromSuperview(container);
+                    let _: () = msg_send![container, release];
+                }
+                this.glass_regions = Vec::new();
+                return;
+            }
+            let container: id = match this.glass_container {
+                Some(container) => container,
+                None => {
+                    let bounds = NSView::bounds(content_view);
+                    let container: id = msg_send![container_class, alloc];
+                    let container = NSView::initWithFrame_(container, bounds);
+                    container.setAutoresizingMask_(NSViewWidthSizable | NSViewHeightSizable);
+                    let inner: id = msg_send![class!(NSView), alloc];
+                    let inner = NSView::initWithFrame_(inner, bounds);
+                    inner.setAutoresizingMask_(NSViewWidthSizable | NSViewHeightSizable);
+                    let _: () = msg_send![container, setContentView: inner];
+                    let _: () = msg_send![inner, release];
+                    let _: () = msg_send![
+                        content_view,
+                        addSubview: container
+                        positioned: NSWindowOrderingMode::NSWindowBelow
+                        relativeTo: this.native_view.as_ptr()
+                    ];
+                    this.glass_container = Some(container);
+                    container
+                }
+            };
+            let glass_parent: id = msg_send![container, contentView];
+            for (rank, region) in &ordered {
+                let (outer, frame, visible) = clipped_frames(region, height);
+                let radius = f64::from(region.corner_radius);
+                let view = match region.fill {
+                    Some((from, to, angle)) => fill_view(frame, radius, from, to, angle, region.shadow),
+                    None => glass_view(glass_class, frame, radius, region.tint, region.light),
+                };
+                let clip: id = msg_send![class!(NSView), alloc];
+                let clip = NSView::initWithFrame_(clip, outer);
+                let _: () = msg_send![clip, setClipsToBounds: YES];
+                let _: () = msg_send![clip, setWantsLayer: YES];
+                let clip_layer: id = msg_send![clip, layer];
+                let _: () = msg_send![clip_layer, setMasksToBounds: YES];
+                let _: () = msg_send![clip, setHidden: !visible];
+                let _: () = msg_send![clip, addSubview: view];
+                let _: () = msg_send![view, release];
+                match rank {
+                    1 => {
+                        let _: () = msg_send![glass_parent, addSubview: clip];
+                    }
+                    0 => {
+                        let _: () = msg_send![content_view, addSubview: clip positioned: NSWindowOrderingMode::NSWindowBelow relativeTo: container];
+                    }
+                    _ => {
+                        let _: () = msg_send![
+                            content_view,
+                            addSubview: clip
+                            positioned: NSWindowOrderingMode::NSWindowBelow
+                            relativeTo: this.native_view.as_ptr()
+                        ];
+                    }
+                }
+                this.glass_views.push(clip);
+            }
+        }
+        this.glass_regions = regions.to_vec();
     }
 
     fn draw(&self, scene: &crate::Scene) {
@@ -2583,6 +2722,89 @@ unsafe fn display_id_for_screen(screen: id) -> CGDirectDisplayID {
         let screen_number = device_description.objectForKey_(screen_number_key);
         let screen_number: NSUInteger = msg_send![screen_number, unsignedIntegerValue];
         screen_number as CGDirectDisplayID
+    }
+}
+
+/// The clip's frame in the content view, the region's frame inside it and whether any of it shows.
+/// A fill keeps its whole frame and is clipped, with room for its shadow when it is not cut. Glass
+/// ignores clipping, so a glass region partly outside its clip shrinks to the part inside, and
+/// hides once too little of it is left to read as a control.
+fn clipped_frames(region: &crate::GlassRegion, height: f64) -> (NSRect, NSRect, bool) {
+    let b = &region.bounds;
+    let (bx, by, bw, bh) = (f64::from(b.origin.x), f64::from(b.origin.y), f64::from(b.size.width), f64::from(b.size.height));
+    let c = &region.clip;
+    let (cx, cy) = (f64::from(c.origin.x), f64::from(c.origin.y));
+    let (cw, ch) = (f64::from(c.size.width).max(0.), f64::from(c.size.height).max(0.));
+    let inside = bx >= cx && by >= cy && bx + bw <= cx + cw && by + bh <= cy + ch;
+    let (x0, y0) = (bx.max(cx), by.max(cy));
+    let (x1, y1) = ((bx + bw).min(cx + cw), (by + bh).min(cy + ch));
+    let (vw, vh) = ((x1 - x0).max(0.), (y1 - y0).max(0.));
+    let (ox, oy, ow, oh, ix, iy, iw, ih) = match (inside, region.fill.is_some()) {
+        (true, _) => {
+            let reach = region.shadow.map_or(0., |(y, blur, _)| f64::from(y.abs() + blur));
+            (bx - reach, by - reach, bw + 2. * reach, bh + 2. * reach, reach, reach, bw, bh)
+        }
+        (false, true) => (cx, cy, cw, ch, bx - cx, by - cy, bw, bh),
+        (false, false) => (x0, y0, vw, vh, 0., 0., vw, vh),
+    };
+    let outer = NSRect::new(NSPoint::new(ox, height - oy - oh), NSSize::new(ow, oh));
+    let inner = NSRect::new(NSPoint::new(ix, oh - iy - ih), NSSize::new(iw, ih));
+    let visible = vw > 0. && vh > 0. && (region.fill.is_some() || vh.min(vw) >= (bh.min(bw) * 0.5).min(12.));
+    (outer, inner, visible)
+}
+
+unsafe fn ns_color(c: crate::Rgba) -> id {
+    unsafe { NSColor::colorWithSRGBRed_green_blue_alpha_(nil, c.r as f64, c.g as f64, c.b as f64, c.a as f64) }
+}
+
+unsafe fn glass_view(class: &Class, frame: NSRect, radius: f64, tint: Option<crate::Rgba>, light: bool) -> id {
+    unsafe {
+        let view: id = msg_send![class, alloc];
+        let view = NSView::initWithFrame_(view, frame);
+        let name = ns_string(if light { "NSAppearanceNameAqua" } else { "NSAppearanceNameDarkAqua" });
+        let appearance: id = msg_send![class!(NSAppearance), appearanceNamed: name];
+        let _: () = msg_send![view, setAppearance: appearance];
+        let _: () = msg_send![view, setCornerRadius: radius];
+        if let Some(tint) = tint {
+            let _: () = msg_send![view, setTintColor: ns_color(tint)];
+        }
+        let interactive: BOOL = msg_send![view, respondsToSelector: sel!(setEffectIsInteractive:)];
+        if interactive == YES {
+            let _: () = msg_send![view, setEffectIsInteractive: YES];
+        }
+        view
+    }
+}
+
+unsafe fn fill_view(frame: NSRect, radius: f64, from: crate::Rgba, to: crate::Rgba, angle: f32, shadow: Option<(f32, f32, f32)>) -> id {
+    unsafe {
+        let view: id = msg_send![class!(NSView), alloc];
+        let view = NSView::initWithFrame_(view, frame);
+        let _: () = msg_send![view, setWantsLayer: YES];
+        let _: () = msg_send![view, setClipsToBounds: NO];
+        let gradient: id = msg_send![class!(CAGradientLayer), layer];
+        let from: id = msg_send![ns_color(from), CGColor];
+        let to: id = msg_send![ns_color(to), CGColor];
+        let colors: id = msg_send![class!(NSArray), arrayWithObjects: [from, to].as_ptr() count: 2usize];
+        let _: () = msg_send![gradient, setColors: colors];
+        let (dx, dy) = ((angle as f64).to_radians().sin() / 2., (angle as f64).to_radians().cos() / 2.);
+        let _: () = msg_send![gradient, setStartPoint: NSPoint::new(0.5 - dx, 0.5 - dy)];
+        let _: () = msg_send![gradient, setEndPoint: NSPoint::new(0.5 + dx, 0.5 + dy)];
+        let _: () = msg_send![gradient, setCornerRadius: radius];
+        let _: () = msg_send![gradient, setMasksToBounds: YES];
+        let _: () = msg_send![gradient, setFrame: NSRect::new(NSPoint::new(0., 0.), frame.size)];
+        let _: () = msg_send![gradient, setAutoresizingMask: 18u32];
+        let layer: id = msg_send![view, layer];
+        let _: () = msg_send![layer, addSublayer: gradient];
+        if let Some((y, blur, alpha)) = shadow {
+            let ns_shadow: id = msg_send![class!(NSShadow), new];
+            let _: () = msg_send![ns_shadow, setShadowColor: ns_color(crate::Rgba { r: 0., g: 0., b: 0., a: alpha })];
+            let _: () = msg_send![ns_shadow, setShadowBlurRadius: blur as f64];
+            let _: () = msg_send![ns_shadow, setShadowOffset: NSSize::new(0., -(y as f64))];
+            let _: () = msg_send![view, setShadow: ns_shadow];
+            let _: () = msg_send![ns_shadow, release];
+        }
+        view
     }
 }
 

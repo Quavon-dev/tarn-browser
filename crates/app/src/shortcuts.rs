@@ -7,7 +7,7 @@ use gpui::{
     Action, AnyElement, AnyView, App, Context, Div, Focusable, FontWeight, InteractiveElement, IntoElement, KeyBinding, KeyDownEvent, Keystroke, ParentElement,
     ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, actions, div, point, px,
 };
-use ui::controls::{key_hint, surface};
+use ui::controls::key_hint;
 use ui::theme::{Elevation, TEXT, TEXT_SMALL, TEXT_TITLE, Theme};
 
 use browser_core::shortcuts::{self as core, Action as Shortcut, Keyboard, Keystrokes};
@@ -406,7 +406,7 @@ pub fn render(scroll: &ScrollHandle, cx: &mut Context<Browser>) -> AnyElement {
                 )
             }))
     };
-    let card = surface(Theme::radius_card())
+    let card = ui::controls::raised_surface(Theme::radius_card(), Elevation::Modal.offset_blur())
         .id("shortcuts")
         .track_scroll(scroll)
         .w(px(1100.))
@@ -417,7 +417,6 @@ pub fn render(scroll: &ScrollHandle, cx: &mut Context<Browser>) -> AnyElement {
         .flex()
         .flex_col()
         .gap_4()
-        .shadow(Elevation::Modal.shadow())
         .text_size(px(TEXT))
         .child(
             div()

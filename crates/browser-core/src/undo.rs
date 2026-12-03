@@ -79,6 +79,11 @@ impl Stack {
     pub fn is_empty(&self) -> bool {
         self.steps.is_empty()
     }
+
+    /// The newest step `live` accepts, without taking it.
+    pub fn next(&self, live: impl Fn(&Step) -> bool) -> Option<&Step> {
+        self.steps.iter().rev().find(|step| live(step))
+    }
 }
 
 #[cfg(test)]

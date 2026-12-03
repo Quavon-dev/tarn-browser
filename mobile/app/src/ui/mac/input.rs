@@ -279,6 +279,9 @@ pub(super) fn bindings(ui: Ui) -> impl IntoElement {
         on_key_with(&keys, ALWAYS, move |_| run(ui, action));
     }
     on_key_with("mod+z", KeyOptions { when: When::NotEditing, ..KeyOptions::default() }, move |_| {
+        if ui.read(|s| s.model.next_undo_is_sort(&s.core)) {
+            tarn_nsh_shared::motion::resort();
+        }
         ui.act(|s| {
             s.undo_last();
             Vec::new()

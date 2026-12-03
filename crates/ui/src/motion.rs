@@ -392,6 +392,88 @@ impl<E: IntoElement + 'static> Element for Hover<E> {
     }
 }
 
+/// `element` drawn where `reflow` says while it glides to a new place after a re-sort.
+pub fn reflow<E: IntoElement + 'static>(reflow: Rc<std::cell::RefCell<browser_core::motion::Reflow>>, key: u64, fade_in: bool, element: E) -> Reflowing {
+    Reflowing { reflow, key, fade_in, element: Some(element.into_any_element()), opacity: 1. }
+}
+
+thread_local! {
+    static REFLOW_PARENT: Cell<(f32, f32)> = const { Cell::new((0., 0.)) };
+}
+
+pub struct Reflowing {
+    reflow: Rc<std::cell::RefCell<browser_core::motion::Reflow>>,
+    key: u64,
+    fade_in: bool,
+    element: Option<AnyElement>,
+    opacity: f32,
+}
+
+impl IntoElement for Reflowing {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for Reflowing {
+    type RequestLayoutState = AnyElement;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, AnyElement) {
+        let mut element = self.element.take().expect("laid out once");
+        (element.request_layout(window, cx), element)
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        element: &mut AnyElement,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        // A row inside a gliding card is placed by where it sits without the card's glide.
+        let parent = REFLOW_PARENT.get();
+        let at = (f32::from(bounds.origin.x) - parent.0, f32::from(bounds.origin.y) - parent.1);
+        let placed = self.reflow.borrow_mut().place(self.key, at, self.fade_in, Instant::now());
+        if placed.moving {
+            window.request_animation_frame();
+        }
+        self.opacity = placed.opacity;
+        // The card's glide already carries the row; the row adds only what is its own. A row with
+        // no earlier place travels with its card.
+        let (x, y) = if placed.fresh { parent } else { placed.offset };
+        REFLOW_PARENT.set((x, y));
+        window.with_element_offset(gpui::point(px(x - parent.0), px(y - parent.1)), |window| element.prepaint(window, cx));
+        REFLOW_PARENT.set(parent);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        element: &mut AnyElement,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let opacity = (self.opacity < 1.).then_some(self.opacity);
+        window.with_element_opacity(opacity, |window| element.paint(window, cx));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::{Duration, Instant};

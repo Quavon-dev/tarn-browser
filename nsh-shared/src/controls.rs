@@ -54,6 +54,9 @@ const DESKTOP: Metrics =
 
 static DESKTOP_DENSITY: AtomicBool = AtomicBool::new(false);
 
+/// A corner radius that rounds any height fully, as `rounded_full`.
+const FULL: f32 = 9999.;
+
 pub fn set_density(density: Density) {
     DESKTOP_DENSITY.store(density == Density::Desktop, Ordering::Relaxed);
 }
@@ -91,13 +94,22 @@ pub fn tab_stop(button: ButtonElement) -> ButtonElement {
 }
 
 pub fn icon_button<M>(icon: impl IntoElement, name: impl IntoProp<Option<SharedString>, M>, press: impl Fn() + 'static) -> ButtonElement {
+    icon_frame(name, press).0.child(icon)
+}
+
+/// `icon_button` on Liquid Glass while it is on, for a toolbar.
+pub fn glass_icon_button<M>(icon: impl IntoElement, name: impl IntoProp<Option<SharedString>, M>, press: impl Fn() + 'static) -> ButtonElement {
+    let (button, radius) = icon_frame(name, press);
+    button.child(crate::glass::backdrop(radius, Theme::surface)).child(icon)
+}
+
+fn icon_frame<M>(name: impl IntoProp<Option<SharedString>, M>, press: impl Fn() + 'static) -> (ButtonElement, f32) {
     let m = metrics();
     let button = pressable(name, press).w(px(m.target)).h(px(m.target)).items_center().justify_center();
     match density() {
-        Density::Touch => button.rounded_full().text_color(Theme::text),
-        Density::Desktop => button.rounded(px(Theme::radius_row())).text_color(Theme::muted),
+        Density::Touch => (button.rounded_full().text_color(Theme::text), m.target / 2.),
+        Density::Desktop => (button.rounded(px(Theme::radius_row())).text_color(Theme::muted), Theme::radius_row()),
     }
-    .child(icon)
 }
 
 fn pill_button(name: String, glyph: Option<&str>, press: impl Fn() + 'static, primary: bool) -> ButtonElement {
@@ -112,8 +124,17 @@ fn pill_button(name: String, glyph: Option<&str>, press: impl Fn() + 'static, pr
     .justify_center()
     .gap_1p5()
     .border_1()
-    .border_color(if primary { Theme::surface_edge } else { Theme::hairline })
-    .bg(if primary { Theme::accent } else { Theme::control });
+    .border_color(move || match (Theme::liquid(), primary) {
+        (Some(_), _) => Theme::clear(),
+        (None, true) => Theme::surface_edge(),
+        (None, false) => Theme::hairline(),
+    })
+    .bg(move || match (Theme::liquid(), primary) {
+        (Some(_), _) => Theme::clear(),
+        (None, true) => Theme::accent(),
+        (None, false) => Theme::control(),
+    })
+    .child(crate::glass::backdrop(FULL, move || if primary { Theme::accent() } else { Theme::surface() }));
     let text = label(name);
     match density() {
         Density::Touch => button.min_h(px(m.pill_height)).px_4().rounded_full(),
@@ -233,8 +254,14 @@ pub fn segmented(options: Vec<Segment>) -> View {
         .collect();
     let inset = if touch { SEGMENT_INSET } else { 2. };
     let many = segments.len() > MAX_SEGMENTS_IN_ROW;
-    let group = view().flex_row().when(!many, |v| v.flex_wrap()).p(px(inset)).gap(px(inset)).children(segments);
-    let group = if touch { group.rounded(px(Theme::radius_group())).bg(Theme::group) } else { group.rounded_full().bg(Theme::control) };
+    let group = view().flex_row().when(!many, |v| v.flex_wrap()).p(px(inset)).gap(px(inset));
+    // The glass goes in before the segments, so it lies under them.
+    let group = if touch {
+        crate::glass::behind(group.rounded(px(Theme::radius_group())).bg(Theme::group), Theme::radius_group(), Theme::surface)
+    } else {
+        crate::glass::behind(group.rounded_full().bg(Theme::control), FULL, Theme::surface)
+    }
+    .children(segments);
     if many { view().child(scroll().horizontal().scrollbar(false).child(group.min_w(relative(1.)))) } else { group }
 }
 
