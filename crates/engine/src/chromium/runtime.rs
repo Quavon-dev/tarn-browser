@@ -91,11 +91,15 @@ const LOCKED: &[(&str, i64)] = &[
     ("profile.default_content_setting_values.local_network_access", 2),
 ];
 
-/// `preferences` with every `LOCKED` value set and `ssl.error_override_allowed` off; unreadable
+/// `preferences` with every `LOCKED` value set, `ssl.error_override_allowed` off and Chrome's
+/// download bubble kept from opening over the page, as Tarn lists downloads itself; unreadable
 /// preferences start fresh, as Chromium itself would.
 fn lock_preferences(preferences: &str) -> String {
     let mut prefs = serde_json::from_str::<serde_json::Value>(preferences).ok().filter(serde_json::Value::is_object).unwrap_or_else(|| serde_json::json!({}));
-    let values = LOCKED.iter().map(|(path, v)| (*path, serde_json::Value::from(*v))).chain([("ssl.error_override_allowed", false.into())]);
+    let values = LOCKED
+        .iter()
+        .map(|(path, v)| (*path, serde_json::Value::from(*v)))
+        .chain([("ssl.error_override_allowed", false.into()), ("download_bubble.partial_view_enabled", false.into())]);
     for (path, value) in values {
         let (parents, leaf) = path.rsplit_once('.').expect("a dotted path");
         let mut node = &mut prefs;
@@ -969,6 +973,7 @@ mod tests {
             assert_eq!(got, value, "{path}");
         }
         assert_eq!(all["ssl"]["error_override_allowed"], false);
+        assert_eq!(all["download_bubble"]["partial_view_enabled"], false);
         assert_eq!(parsed(r#"{"profile":{"default_content_setting_values":7}}"#)["profile"]["default_content_setting_values"]["usb_guard"], 2);
         assert_eq!(parsed("")["profile"]["cookie_controls_mode"], 1);
         let kept = parsed(r#"{"profile":{"cookie_controls_mode":2,"name":"x"},"other":true}"#);

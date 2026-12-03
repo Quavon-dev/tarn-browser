@@ -261,6 +261,8 @@ All notable changes to Tarn are documented in this file. The format is based on
   while a page has the keyboard, where Ctrl+Y stays the page's Redo; F5 reloads also when the
   sidebar or the address field has the keyboard. Tarn's own keys still work; a custom shortcut
   you had set to Ctrl+H or Ctrl+J goes back to its default.
+- On Windows and in Chromium tabs on macOS, Chrome's own download bubble no longer opens over the
+  page when a download starts; Tarn's download notice and list show it, as in WebKit tabs.
 - With tabs on top, a new tab opens at the end of the strip, after the tabs you have, as in other
   browsers, and a strip too full to show every tab scrolls to the tab you switch to. With tabs at
   the side, and on a phone, a new tab still opens at the top of the list.
