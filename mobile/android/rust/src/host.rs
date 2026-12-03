@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use jni::objects::{GlobalRef, JByteArray, JClass, JObject, JObjectArray, JString, JValue};
+use jni::objects::{GlobalRef, JByteArray, JClass, JObject, JObjectArray, JString, JValue, JValueOwned};
 use jni::{JNIEnv, JavaVM};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -256,6 +256,39 @@ pub(crate) fn secret(method: &str, signature: &str, values: &[&str]) -> Result<O
         env.exception_clear().ok();
     }
     result.map_err(|_| unavailable())
+}
+
+/// Calls a static host method that reports failure by throwing; the exception's message is the error.
+pub(crate) fn throwing<R>(
+    method: &str,
+    signature: &str,
+    args: impl for<'local> FnOnce(&mut JNIEnv<'local>) -> jni::errors::Result<Vec<JValueOwned<'local>>>,
+    read: impl for<'local> FnOnce(&mut JNIEnv<'local>, JValueOwned<'local>) -> jni::errors::Result<R>,
+) -> Result<R, String> {
+    let unavailable = || "The app's host is not available.".to_owned();
+    let bridge = BRIDGE.get().ok_or_else(unavailable)?;
+    let mut env = bridge.vm.attach_current_thread_permanently().map_err(|_| unavailable())?;
+    let result = env.with_local_frame(16, |env| -> jni::errors::Result<R> {
+        let args = args(env)?;
+        let values: Vec<JValue> = args.iter().map(JValueOwned::borrow).collect();
+        let class: &JClass = bridge.class.as_obj().into();
+        let value = env.call_static_method(class, method, signature, &values)?;
+        read(env, value)
+    });
+    if !env.exception_check().unwrap_or(false) {
+        return result.map_err(|e| e.to_string());
+    }
+    let message = env
+        .with_local_frame(4, |env| -> jni::errors::Result<Option<String>> {
+            let thrown = env.exception_occurred()?;
+            env.exception_clear()?;
+            let message = env.call_method(&thrown, "getMessage", "()Ljava/lang/String;", &[])?.l()?;
+            Ok(if message.is_null() { None } else { Some(env.get_string(&JString::from(message))?.into()) })
+        })
+        .ok()
+        .flatten();
+    env.exception_clear().ok();
+    Err(message.unwrap_or_else(|| format!("{method} failed")))
 }
 
 pub fn release_store(store: &str) -> bool {

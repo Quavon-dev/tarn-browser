@@ -44,7 +44,7 @@ jobs:
           CARGO_HOME: ${{ runner.temp }}/second-cargo-home
       - run: |
           set -euo pipefail
-          for bin in tarn tarn-chromium-helper; do
+          for bin in tarn tarn-chromium-helper tarn-cli-bridge; do
             a="$(shasum -a 256 "first/target/release/$bin" | cut -d' ' -f1)"
             b="$(shasum -a 256 "second/elsewhere/target/release/$bin" | cut -d' ' -f1)"
             echo "$bin $a $b"

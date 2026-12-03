@@ -56,6 +56,7 @@ impl Browser {
         if !profiles::deletable(&self.core.disk, id) {
             return false;
         }
+        self.close_auth_of(id);
         let keys: Vec<TabKey> = self.pages.keys().copied().filter(|k| !k.private && self.model.profile_of(&self.core, *k) == Some(id)).collect();
         let Some(deleted) = profiles::delete(&self.core.disk, id) else { return false };
         for key in keys {
@@ -112,6 +113,7 @@ impl Browser {
     }
 
     fn after_removal(&mut self, fallback: usize) {
+        self.close_orphan_mini_window();
         if self.model.current_space().is_some() {
             self.model.reload_space(&self.core);
         } else {

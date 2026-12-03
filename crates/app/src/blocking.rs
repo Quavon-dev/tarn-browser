@@ -155,20 +155,24 @@ impl Browser {
             .iter()
             .filter_map(|(key, view)| {
                 let url = view.url()?;
-                let category = self.core.sets.borrow().lookup(site_host(&url)?, self.excepted(*key, &url))?;
-                category.warns().then_some((*key, url, category))
+                let category = self.warning_for(&url, (key.private, self.profile_of(*key)?))?;
+                Some((*key, url, category))
             })
             .collect();
         for (key, url, category) in stopped {
             self.show_blocked(key, url, category);
         }
+        self.check_link_peek_blocked();
         cx.notify();
     }
 
-    /// Forgets the profile's in-memory choices after its stored data was deleted.
-    fn excepted(&self, key: TabKey, url: &Url) -> bool {
-        let rules = self.profile_of(key).and_then(|p| self.loaded(key.private, p).map(|rt| rt.rules.clone()));
-        rules.zip(site_host(url)).is_some_and(|(r, h)| r.exceptions.borrow().contains(h))
+    /// The warning a domain set gives `url` in `profile`, unless the user chose to visit it anyway.
+    pub(crate) fn warning_for(&self, url: &Url, (private, profile_id): (bool, Id)) -> Option<Category> {
+        let rules = self.loaded(private, profile_id).map(|rt| rt.rules.clone());
+        let host = site_host(url)?;
+        let excepted = rules.is_some_and(|r| r.exceptions.borrow().contains(host));
+        let category = self.core.sets.borrow().lookup(host, excepted)?;
+        category.warns().then_some(category)
     }
 
     pub(crate) fn show_blocked(&mut self, key: TabKey, url: Url, category: Category) {
@@ -382,7 +386,11 @@ impl Browser {
 
     /// Whether the tab's page loads under a certificate exception, so it is shown as not secure.
     pub(crate) fn cert_excepted(&self, key: TabKey, url: &Url) -> bool {
-        !key.private && self.profile_of(key).and_then(|p| self.loaded(false, p)).is_some_and(|rt| rt.data.cert_exceptions().covers(url))
+        self.profile_of(key).is_some_and(|p| self.cert_excepted_in((key.private, p), url))
+    }
+
+    pub(crate) fn cert_excepted_in(&self, (private, profile_id): (bool, Id), url: &Url) -> bool {
+        !private && self.loaded(false, profile_id).is_some_and(|rt| rt.data.cert_exceptions().covers(url))
     }
 
     pub fn take_offer(&mut self, window: &mut Window, cx: &mut Context<Self>) {

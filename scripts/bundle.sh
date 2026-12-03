@@ -38,14 +38,18 @@ if [[ "$profile" == release ]]; then
   done
   RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }--remap-path-prefix=${paths[0]}=/tarn --remap-path-prefix=${paths[1]}=/cargo"
   RUSTFLAGS+=" --remap-path-prefix=${paths[2]}=/rustc --remap-path-prefix=${paths[3]}=/cef -Clink-arg=-Wl,-oso_prefix,${paths[0]}/"
-  export RUSTFLAGS
+  maps="-ffile-prefix-map=${paths[0]}=/tarn -ffile-prefix-map=${paths[1]}=/cargo -ffile-prefix-map=${paths[3]}=/cef"
+  CFLAGS="${CFLAGS:+$CFLAGS }$maps"
+  CXXFLAGS="${CXXFLAGS:+$CXXFLAGS }$maps"
+  export RUSTFLAGS CFLAGS CXXFLAGS
 fi
-cargo build "${build[@]}" -p app -p chromium-helper --features "app/chromium,chromium-helper/chromium${TARN_EXTRA_FEATURES:+,$TARN_EXTRA_FEATURES}"
+cargo build "${build[@]}" -p app -p chromium-helper -p cli-bridge --features "app/chromium,chromium-helper/chromium${TARN_EXTRA_FEATURES:+,$TARN_EXTRA_FEATURES}"
 
 app="target/$profile/Tarn.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "target/$profile/tarn" "$app/Contents/MacOS/tarn"
+cp "target/$profile/tarn-cli-bridge" "$app/Contents/MacOS/tarn-cli-bridge"
 cp packaging/Tarn.icns "$app/Contents/Resources/Tarn.icns"
 cp "$sparkle/LICENSE" "$app/Contents/Resources/Sparkle-LICENSE.txt"
 cp "$CEF_PATH/CREDITS.html" "$app/Contents/Resources/Chromium-CREDITS.html"

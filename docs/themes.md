@@ -61,6 +61,21 @@ fonts on sites (`color`, `background-color`, the `border-*-color` properties, `o
 `scrollbar-color`), and so may `@tarn-site *` in every theme. To publish on
 GitHub, attach the file as `theme.css` to each release.
 
+## Space themes
+
+A space may show one of the installed themes instead of the one chosen in Settings (Edit Space ›
+Theme); new spaces and private spaces show the chosen one ("Default"). A space's theme shows in
+light and dark appearance alike, so Match system only chooses for spaces on Default. Website styles
+(`@tarn-site`) stay those of the theme chosen in Settings, since a profile's pages share one style
+script. A space whose theme is removed, withdrawn, unreadable or not on this
+device shows the chosen theme again; removing the theme also resets the space to Default. Safe mode
+shows the built-in theme in every space.
+
+The theme's tokens are shared by every window of the app, so with several windows the look follows
+the space of the window brought to the front or switched last; the other windows show it too until
+one of them comes to the front. The look changes at once when the space switches; only the space
+colour's wash slides.
+
 ## Where website styles apply
 
 - Only the top frame of `http`/`https` pages with a host; never `about:`, `data:`, `file:`,

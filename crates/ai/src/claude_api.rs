@@ -169,7 +169,7 @@ mod tests {
             format!("{:?}", req()),
             format!("{:?}", crate::error::AiError::Status(401, "x".into())),
             format!("{:?}", crate::ollama::Ollama::new("m", Arc::new(UreqTransport))),
-            format!("{:?}", crate::claude_cli::ClaudeCli::new("/usr/bin/false".into(), None)),
+            format!("{:?}", crate::cli::Cli::new(crate::cli::CliKind::Claude, "/usr/bin/false".into(), None, false)),
         ];
         for (ix, out) in outputs.iter().enumerate() {
             assert!(!out.contains(SECRET) && !out.contains("TESTSECRET"), "output {ix} shows the token");

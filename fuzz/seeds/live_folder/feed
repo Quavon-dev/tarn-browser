@@ -1,0 +1,4 @@
+feed
+https://a.test/1	First item
+https://a.test/2	Second
+javascript:alert(1)	x

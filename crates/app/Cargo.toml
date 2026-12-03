@@ -44,4 +44,5 @@ workspace = true
 
 [dev-dependencies]
 ed25519-dalek = "=3.0.0"
+ring = "=0.17.14"
 tempfile.workspace = true

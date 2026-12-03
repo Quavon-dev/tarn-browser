@@ -22,7 +22,9 @@ use crate::webview;
 use browser_core::closed::ARCHIVE_AFTER;
 use browser_core::command::ENGINES;
 use browser_core::incoming::LOCALHOST_FROM_APPS;
-use browser_core::prefs::{CLOSE_SELECTS_PREVIOUS, GESTURES, NEW_TAB_START_PAGE, SHIELD_SITES, TEAR_OFF_TEMPORARY};
+use browser_core::prefs::{
+    CLOSE_SELECTS_PREVIOUS, GESTURES, MINI_WINDOW, MINI_WINDOW_CHOICES, MINI_WINDOW_NOTE, NEW_TAB_START_PAGE, SHIELD_SITES, TEAR_OFF_TEMPORARY,
+};
 use browser_core::settings::{self as prefs, LIVE_TABS, LIVE_TABS_KEY, SEARCH_SHORTCUTS, SLEEP_AFTER_DEFAULT, SLEEP_AFTER_KEY, SUGGESTIONS};
 
 const NAV_WIDTH: f32 = 180.;
@@ -432,6 +434,7 @@ fn delete_profile_data(ui: Ui) {
     let Some(Some((private, profile))) = read(ui, |b| b.model.profile()) else { return };
     let mut wipes = Vec::new();
     act(ui, |b| wipes = b.delete_profile_data());
+    super::sync::forget_stale_key(ui);
     in_other_windows(ui, move |b| b.forget_profile(private, profile));
     super::forget_chats();
     for window in WINDOWS.with_borrow(Vec::clone) {
@@ -639,6 +642,20 @@ fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
             None => body.child(note("No profile is open.")),
         },
         Pane::General => body
+            .child(section_with("Links from other apps", ""))
+            .child(group().child(described_more(
+                setting_row(
+                    "Open links from other apps in",
+                    choices(
+                        "Open links from other apps in",
+                        vec![(true, MINI_WINDOW_CHOICES[0].to_owned()), (false, MINI_WINDOW_CHOICES[1].to_owned())],
+                        read(ui, |b| b.pref(MINI_WINDOW)).unwrap_or(MINI_WINDOW.default),
+                        move |on| act(ui, move |b| b.set_pref(MINI_WINDOW, on)),
+                    ),
+                ),
+                MINI_WINDOW_NOTE.0,
+                MINI_WINDOW_NOTE.1,
+            )))
             .child(section_with("Downloads and import", ""))
             .child(
                 group()
@@ -886,6 +903,7 @@ fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
             body.child(view().pt_3().child(tarn_nsh_shared::assistant::settings_pane(super::assistant::Host(ui), ui.chat))).child(super::agent::settings(ui))
         }
         Pane::Developer => super::devtools::pane(ui, body),
+        Pane::Sync => body.child(view().pt_3().child(super::sync::pane(ui))),
     })
 }
 

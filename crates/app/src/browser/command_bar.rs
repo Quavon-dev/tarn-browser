@@ -325,12 +325,14 @@ impl Browser {
         let site = self.site();
         let state = self.palette_state();
         let zappable = site.as_ref().is_some_and(|(k, u)| self.zappable(*k, u));
+        let syncing = browser_core::sync::config(&self.core.disk).is_some();
         let offered = |c: Command| {
             crate::command_action(c).is_some()
                 && match c {
                     Command::ZapElement => zappable,
                     Command::SiteSettings => site.is_some(),
                     Command::ImportBrowserData => browser_core::import::available(),
+                    Command::SyncNow => syncing,
                     _ => true,
                 }
         };
@@ -415,6 +417,9 @@ impl Browser {
             reader: Some(self.reader_shown()),
             developer: self.devtools_on(),
             assistant: self.assistant_allowed(),
+            mini_window: self.link_peek.mini_window(),
+            side_panel: self.side_panel.is_some(),
+            live_folder: browser_core::live_folder::active_folder(&self.model).map(|(_, live)| live),
             ..Default::default()
         }
     }
@@ -470,7 +475,7 @@ impl Browser {
         let shortcuts = self.pref(crate::prefs::Pref::SearchShortcuts);
         let default = &command::ENGINES[self.search_engine()];
         let engine = command::search_engine(query, default, shortcuts);
-        let input = command::classify_input(query, default, shortcuts);
+        let input = command::classify_input(query, default, shortcuts, self.model.private());
         if let Some(Input::Navigate(u)) = &input {
             out.extend(self.open_tabs_at(&self.clean_user_url(u.clone())));
         }

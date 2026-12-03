@@ -29,6 +29,7 @@ for flavor in "" " (GPU)" " (Renderer)" " (Plugin)" " (Alerts)"; do
     *) sign "$helper" ;;
   esac
 done
+sign "$app/Contents/MacOS/tarn-cli-bridge"
 # Sites the user allows may use the camera and microphone (WebKit captures in the app's process).
 sign --entitlements "$root/packaging/Tarn.entitlements" "$app"
 codesign --verify --deep --strict "$app"

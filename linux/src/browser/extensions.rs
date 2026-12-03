@@ -3,10 +3,12 @@
 
 use browser_core::prompts::Prompt;
 use browser_core::tabs::TabKey;
-use serde_json::Value;
+use serde_json::{Value, json};
 use store::Id;
 
-use super::Browser;
+use super::{Browser, ToastAction};
+use tarn_nsh_shared::extensions::CommandRow;
+
 use crate::extensions::{self, Button, Note};
 
 pub const PROMPT_KIND: &str = "extension";
@@ -33,6 +35,17 @@ impl Browser {
     pub(super) fn on_extension_message(&mut self, key: TabKey, data: &Value) {
         let (Some(profile), Some(world), Some(json)) = (self.ext_profile(key), data["world"].as_str(), data["json"].as_str()) else { return };
         extensions::message(profile, key.id as u64, world, json);
+    }
+
+    /// The tab's `extensionMenu` prop: what its persistent profile's extensions add to its page's menu.
+    pub fn extension_menu(&self, key: TabKey) -> Value {
+        let page = self.pages.get(&key).and_then(|p| url::Url::parse(&p.url).ok());
+        self.ext_profile(key).zip(page).map_or(Value::Null, |(profile, page)| extensions::page_menu(profile, &page))
+    }
+
+    pub(super) fn on_extension_menu(&mut self, key: TabKey, data: &Value) {
+        let (Some(profile), Some(install), Some(id)) = (self.ext_profile(key), data["install"].as_str(), data["id"].as_str()) else { return };
+        extensions::menu_clicked(profile, install, id, &engine::tarn_ext::MenuContext::from_json(&data["ctx"]), key.id as u64);
     }
 
     pub(super) fn ext_navigated(&self, key: TabKey) {
@@ -78,6 +91,26 @@ impl Browser {
         let Some(key) = self.model.active.filter(|k| !k.private) else { return Vec::new() };
         let Some(profile) = self.ext_profile(key) else { return Vec::new() };
         extensions::buttons(profile, Some(key.id as u64)).into_iter().map(|b| (profile, b)).collect()
+    }
+
+    /// The keys of the extension commands of this window's profile, each with its command; a key
+    /// Tarn binds itself stays Tarn's.
+    pub fn extension_keys(&self) -> Vec<(String, CommandRow)> {
+        let Some(profile) = self.model.current_space().filter(|s| !s.private).map(|s| s.space.profile_id) else { return Vec::new() };
+        let stored = crate::shortcuts::stored(&self.core.disk);
+        let mut keys: Vec<(String, CommandRow)> = Vec::new();
+        for (install, _, command) in extensions::commands(profile) {
+            let Some(shortcut) = command.shortcut(browser_core::tarn_ext::manifest::Platform::Linux) else { continue };
+            if let Some(key) = crate::shortcuts::extension_key(shortcut, &stored).filter(|k| !keys.iter().any(|(bound, _)| bound == k)) {
+                keys.push((key, CommandRow::Command(profile, install, command.name)));
+            }
+        }
+        keys
+    }
+
+    pub fn extension_command(&mut self, profile: Id, install: &str, name: &str) {
+        let tab = self.model.active.filter(|k| !k.private && self.ext_profile(*k) == Some(profile)).map(|k| k.id as u64);
+        extensions::command(profile, install, name, tab);
     }
 
     pub fn click_extension(&mut self, profile: Id, install: &str) -> bool {
@@ -142,7 +175,28 @@ impl Browser {
                 }
                 true
             }),
-            Note::Changed | Note::PageClosed(_) | Note::OpenOptions { .. } => false,
+            Note::Notify { profile, install, id, text } => {
+                if !self.shows_profile(*profile) {
+                    return false;
+                }
+                self.show_toast(text.clone(), Some(ToastAction::Notification(Box::new((*profile, install.clone(), id.clone())))));
+                true
+            }
+            Note::AuthFlow { profile, request, url, redirect } => self.shows_profile(*profile) && self.open_auth_window(*profile, *request, url, redirect),
+            Note::Unnotify { profile, install, id } => self.withdraw_toast(&ToastAction::Notification(Box::new((*profile, install.clone(), id.clone())))),
+            Note::Lockdown(profile) => {
+                self.close_auth_of(*profile);
+                false
+            }
+            Note::Download { profile, asked, url, name } => {
+                let key = self.model.active.filter(|k| !k.private && self.shows_profile(*profile) && self.model.lifecycle.live().any(|l| l == *k));
+                key.inspect(|key| self.outbox.push((*key, "download", json!({ "request": asked, "url": url.as_str(), "name": name })))).is_some()
+            }
+            Note::EndAuthFlow { profile, request } => {
+                self.end_auth(*profile, *request);
+                false
+            }
+            Note::Changed | Note::PageClosed(_) | Note::OpenOptions { .. } | Note::OpenSidePanel { .. } => false,
         }
     }
 

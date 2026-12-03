@@ -72,6 +72,8 @@ impl WebView {
             world: &WKContentWorld,
             done: Option<&DynBlock<dyn Fn(*mut AnyObject, *mut NSError)>>,
         );
+        #[unsafe(method(startDownloadUsingRequest:completionHandler:))]
+        pub fn start_download(&self, request: &NSURLRequest, done: &DynBlock<dyn Fn(NonNull<WKDownload>)>);
         #[unsafe(method(resumeDownloadFromResumeData:completionHandler:))]
         pub fn resume_download(&self, data: &NSData, done: &DynBlock<dyn Fn(NonNull<WKDownload>)>);
         #[unsafe(method(takeSnapshotWithConfiguration:completionHandler:))]

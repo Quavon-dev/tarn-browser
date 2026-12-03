@@ -63,6 +63,11 @@ Every shell's web view offers the same operations and reports the same events. T
   Capture Area draws its rectangle in the shell over a still snapshot of the page
   (`capture::drag_area`), with no script on the page, and so does the developer Measure tool
   (`browser_core::measure`, offered with `palette::State::developer`, where Web Inspector is);
+- `live_items` (S33): the address the page answered from and the candidates for a live folder's
+  items (`page_scripts::live_items_script`, isolated world, nothing under Lockdown), read once a
+  page the user opened at a live folder's source has loaded (`browser_core::live_folder::wanted`)
+  and handed to `live_folder::apply`. NSH components: `readLiveItems` `{seq}`, answered by
+  `liveItems` `{seq, url, text}`; Android runs it in the page world;
 - `agent` and `set_agent_gate` (S31): `agent` runs an agent script (`engine::agent_scripts`,
   built by `browser_core::agent::control`) in the isolated world (a user gesture on WebKit, as
   every isolated-world script there, S23; none on Chromium), and answers its text, empty under Lockdown; `set_agent_gate`
@@ -120,6 +125,12 @@ Every shell's web view offers the same operations and reports the same events. T
   by `jsonText`); iOS (WebKit's `reloadFromOrigin`) and Android (one reload with
   `WebSettings.LOAD_NO_CACHE`, back to `LOAD_DEFAULT` when the page finishes, fails or stops) have
   `reloadFromOrigin`; they do not have the others yet;
+- `download`: an extension's `downloads.download` (S18) saved through the view's profile and its
+  download checks as a link the user saved there, under the name it asked for, kept in Downloads;
+  it answers with the download's id once it saves, or why it did not, and its `Download*` events
+  follow. Its address and every redirect must pass `tarn_ext::download_hop_allowed` before they are requested.
+  NSH: the `extensionDownload` command on iOS and Android, `download` on Linux, whose `download`
+  events carry the shell's `request` until the download has its own id;
 - `filtered`: whether the view applies Shield's rules;
 - start-of-document page-world scripts: `engine::page_scripts::ALWAYS_VISIBLE` in every view but
   Lockdown's, and `shield::youtube::script` where blocking is not paused and Block YouTube ads is
@@ -189,6 +200,27 @@ adds:
   own (Chromium) attaches it, with the same scripts, before its first document.
 - `post_extension_message(&World, Option<FrameId>, &str)`: calls `__tarnExtReceive(json)` in that
   world of one frame, or of every frame where the world runs (`None`).
+- `run_extension_script(&World, &ScriptRun, request)` (NSH: the `extensionRun` command on iOS and
+  Android, answered by `extensionScriptDone`; on Linux `webview::ext::run`, answered by
+  `Event::ScriptDone`): runs `tarn_ext::run_scripts` now in the
+  view's top frame, in the install's world (made there, with the engine's transport and the
+  bootstrap, where no content script made it), never the page's own world; every script first
+  checks that the frame still shows `ScriptRun::origin`. A view with a gate answers each call once
+  with the event `ExtensionScriptDone { world, request, result }`: the last script's string
+  completion value (empty for another value), `None` when it threw or nothing ran (no page, a
+  Lockdown view, a view without the install's world). The shell hands it to `Runtime::script_done`.
+- `set_extension_menu(ExtensionMenu)`: asked synchronously as a page's context menu opens, with the
+  `MenuContext` (page, subframe, link, image or media, editable, and over a selection its text, or
+  empty text where the engine cannot read it then); the engine shows each `MenuGroup` after its
+  own entries, a submenu named after the install with each entry below its parent. A choice is the
+  event `ExtensionMenu { install_id, id, ctx }` with `MenuContext::unread`: the shell reads the
+  top document's selection with `selected_text` while the page shows the menu's origin and calls
+  `Runtime::menu_clicked`, which lists the entries again before it believes the choice. NSH shells,
+  which run on their own thread, keep a tab's `Runtime::page_menu` as the prop `extensionMenu`
+  (`PageMenu::to_json`, read back by `from_json`, which checks every item again) and list
+  `PageMenu::entries`, only for the origin it was made for; a choice is the event `extensionMenu`
+  `{install, id, ctx}` (`MenuContext::to_json`), with `url` where the selection was read. What
+  each NSH engine cannot report is a gap in its plan doc.
 - Event `ExtensionMessage { world, frame, origin, json }`: the world called `__tarnExtPost(json)`.
   The engine defines `__tarnExtPost` only in that world (or in an extension page's main world) and
   fills `world`, `frame` and, for a subframe, `origin` (the frame document's web origin) from where
