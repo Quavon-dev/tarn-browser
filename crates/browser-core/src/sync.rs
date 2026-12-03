@@ -622,7 +622,7 @@ mod tests {
         dir.write_atomic(&format!("{}{EXTENSION}", "0".repeat(32)), b"not a sync file").unwrap();
         let (a, pa) = device();
         assert!(matches!(join_key(&a, &dir, "passphrase"), Err(Error::NoSet)));
-        let salt = [7; SALT_LEN];
+        let salt = SyncKey::new_salt().unwrap();
         let first = SyncKey::derive("long enough phrase", salt, KdfParams::MIN).unwrap();
         enable(&a, &dir, pa, "folder", &first).unwrap();
         let (b, _) = device();

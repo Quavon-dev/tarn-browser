@@ -253,7 +253,7 @@ mod tests {
 
     #[test]
     fn export_import_roundtrip() {
-        let key = SyncKey::from_parts(Zeroizing::new([3; 32]), [7; SALT_LEN], KdfParams::MIN).unwrap();
+        let key = SyncKey::from_parts(Zeroizing::new([3; 32]), SyncKey::new_salt().unwrap(), KdfParams::MIN).unwrap();
         let file = seal_with_key(&crate::tests::sample(), &key).unwrap();
         let back = SyncKey::import(&key.export()).unwrap();
         assert_eq!(open_with_key(&file, &back).unwrap(), crate::tests::sample());
