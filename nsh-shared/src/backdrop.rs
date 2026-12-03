@@ -1,10 +1,12 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use std::cell::RefCell;
 use std::f32::consts::TAU;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use browser_core::backdrop::{self, Input, Paint, Prim, Rect, Scene};
+use browser_core::backdrop::{Input, Paint, Prim, Rect, Scene, Stage};
 use nsh_core::canvas::{CanvasGradient, CanvasTextBaseline};
 use nsh_core::element::CanvasPaint;
 use nsh_core::prelude::*;
@@ -23,13 +25,14 @@ pub fn rect(b: &Bounds<Points>) -> Rect {
 
 /// The theme's backdrop over the whole parent, with the start card at `card` in the same coordinates.
 pub fn backdrop(card: impl Fn() -> Rect + Copy + 'static) -> View {
+    let kept = Rc::new(RefCell::new(None::<Rc<RefCell<Stage>>>));
     view().absolute().inset_0().pointer_events(PointerEvents::BoxNone).child(themed(move || {
         let scene = Theme::scene();
-        (!scene.layers.is_empty()).then(|| layer(scene, card))
+        (!scene.layers.is_empty()).then(|| layer(scene, card, &kept))
     }))
 }
 
-fn layer(scene: Scene, card: impl Fn() -> Rect + 'static) -> View {
+fn layer(scene: Scene, card: impl Fn() -> Rect + 'static, kept: &RefCell<Option<Rc<RefCell<Stage>>>>) -> View {
     let size = signal((0f32, 0f32));
     let elapsed = signal(Duration::ZERO);
     let pointer = signal(None::<(f32, f32)>);
@@ -37,13 +40,19 @@ fn layer(scene: Scene, card: impl Fn() -> Rect + 'static) -> View {
     let reacts = scene.reacts();
     let moving = scene.moves();
     crate::motion::while_active(scene.period(), move || moving, move |held| elapsed.set(held));
+    let stage = match &*kept.borrow() {
+        Some(stage) if stage.borrow().scene() == &scene => stage.clone(),
+        _ => Rc::new(RefCell::new(Stage::new(scene))),
+    };
+    *kept.borrow_mut() = Some(stage.clone());
     let painter = move || {
         let (size, card) = (size.get(), card());
+        let mut stage = stage.borrow_mut();
         let prims = if crate::motion::reduced() {
-            backdrop::still(&scene, size, card)
+            stage.still(size, card)
         } else {
             let input = Input { pointer: pointer.get(), click: click.get().map(|(at, when)| (at, when.elapsed().as_secs_f32())) };
-            backdrop::frame(&scene, size, card, elapsed.get().as_secs_f32(), &input)
+            stage.frame(size, card, elapsed.get().as_secs_f32(), &input)
         };
         let page = Theme::page();
         prims.iter().fold(Painter::new().text_baseline(CanvasTextBaseline::Top), |p, prim| paint(p, prim, page))

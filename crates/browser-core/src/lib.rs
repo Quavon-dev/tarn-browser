@@ -28,6 +28,10 @@ pub mod closed;
 pub mod command;
 #[cfg(target_os = "macos")]
 pub mod container;
+pub mod creature;
+pub mod creature_file;
+pub mod creature_flock;
+pub mod creature_paint;
 pub mod data;
 pub mod effect_file;
 pub mod effects;
@@ -36,6 +40,7 @@ pub mod extensions;
 pub mod find;
 pub mod focus;
 pub mod fog;
+pub mod formula;
 pub mod frame;
 pub mod fullscreen;
 pub mod gesture;

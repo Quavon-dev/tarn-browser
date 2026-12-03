@@ -188,3 +188,51 @@ one. Official backdrops come from the same signed catalog as official themes (`b
 `themes` and `effects`, each pinned by size, sha256, layer count and whether it reacts, installed
 from themes.tarnbrowser.com or updated with Check for Updates); a backdrop from a file is
 Unverified. A withdrawn backdrop is no longer drawn and the theme's shows instead, with a notice.
+
+### Creatures
+
+A `creature` layer describes animals that Tarn simulates and draws: a flock that crosses the start
+page, each animal built from parts, painted on the cell grid and animated by formulas. At most two of
+a backdrop's four layers are creatures.
+
+```css
+@tarn-layer creature {
+  density: 1; cruise: 90; react: avoid;
+  phase-rate: "tau * 2.6";
+  --open: "0.5 + 0.5 * cos(phase)";
+  @mode flap  { duration: "rand(1, 3)"; next: glide; }
+  @mode glide { duration: "rand(0.5, 1.5)"; next: flap; }
+  @part fan wing { from: -0.3; to: 1; reach: 0.56; squash: "max(0.08, open)"; ink: shimmer #3287ff; }
+  @part ellipse body { size: 0.1 0.34; ink: body #1e1e2a; }
+}
+```
+
+- **Values.** A number may also be a formula in double quotes. Names (`--name`, modes, parts) are
+  `[a-z][a-z0-9_]{0,23}`, unique in the layer and never a built-in name.
+- **Parts** (1 to 24, at most 16 that fill an area) are fans, ellipses, profiles, chains, polygons,
+  lines, strands, dots, spots and sheds. Paint zones choose an ink per sample; strokes draw glyphs
+  along the shape's angle.
+- **Modes** (0 to 4) are a small state machine, such as flap and glide or sit and leap, with
+  durations and weighted next modes; a formula reads a mode by its name (1 while in it).
+- **The flock** has a course, wander, glides, depth that sets size, speed and fade, re-entry at the
+  edges, schooling and a startle radius. It runs in fixed, seeded steps of 1/60 s in the core, so
+  the same input gives the same frames, and starts over when the backdrop changes; a resize keeps
+  it.
+- **Reactions.** `react` works as for other layers; `click: food` draws the flock to a click or tap.
+
+Formulas are maths only (the `AGENTS.md` exception "Formulas in backdrops"): numbers, `+ - * / % ^`,
+comparisons, `and`, `or`, `not`, a fixed set of functions (`sin`, `cos`, `atan2`, `min`, `max`,
+`clamp`, `mix`, `smoothstep`, `step`, `if`, `pick`, `hash`, `noise`, `spots` and a few more; `rand`
+only where a mode starts) and read-only variables such as `t`, `id`, `depth`, `heading`, `phase`,
+`mt`, `alarm`, and inside a part the sample's own coordinates `u`, `v`. There are no loops,
+assignments, user functions or strings, and a named value reads only values declared above it.
+Each formula is at most 256 bytes and 64 nodes, a creature at most 4 096 nodes; a formula over a
+limit is refused and its property keeps its default. Evaluation is counted per frame and per step:
+when the count runs out, that frame stops drawing and that step leaves the creatures it cannot pay
+for where they were, never the shell. A result that is not a finite number becomes 0, and every value is clamped to its property's range. Formulas never reach theme
+tokens, page CSS or security UI.
+
+Parsing lives in `browser_core::creature_file` and `browser_core::formula`, the simulation in
+`browser_core::creature_flock` and painting in `browser_core::creature_paint`. The complete list of
+properties and their ranges is in `creature_file.rs`; the official creature backdrops are worked
+examples.

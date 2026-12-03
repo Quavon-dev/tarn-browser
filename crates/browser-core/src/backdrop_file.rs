@@ -8,6 +8,7 @@
 use cssparser::{Parser, Token};
 
 use crate::backdrop::{Flow, GradientKind, GridKind, Kind, Layer, MAX_COLORS, MAX_LAYERS, Motion, React, Scene, Shape, SpriteStyle};
+use crate::creature::MAX_CREATURE_LAYERS;
 use crate::theme::{self, Item, Node, Origin};
 use store::{Id, InstalledBackdrop, Store};
 
@@ -70,6 +71,7 @@ pub fn parse(css: &str) -> Result<Parsed, BackdropError> {
             Some(Node::Tok(Token::AtKeyword(k))) if k.eq_ignore_ascii_case("tarn-layer") => {
                 blocks += 1;
                 layers.extend(layer(prelude, body, &mut warnings));
+                keep_creatures(&mut layers, &mut warnings);
             }
             _ => warnings.push("Only @tarn-backdrop and @tarn-layer are read; another rule was ignored.".to_owned()),
         }
@@ -82,7 +84,7 @@ pub fn parse(css: &str) -> Result<Parsed, BackdropError> {
     Ok(Parsed { name, author, version, scene: Scene { layers }, warnings })
 }
 
-fn words<'a, 'i>(prelude: &'a [Node<'i>]) -> Vec<&'a Node<'i>> {
+pub(crate) fn words<'a, 'i>(prelude: &'a [Node<'i>]) -> Vec<&'a Node<'i>> {
     prelude.iter().filter(|n| !theme::is_trivia(n)).collect()
 }
 
@@ -100,6 +102,19 @@ pub(crate) fn layer(prelude: &[Node], body: &[Node], warnings: &mut Vec<String>)
             warnings.push("An @tarn-layer block names no layer type; it was ignored.".to_owned());
             None
         }
+    }
+}
+
+/// Leaves out creature layers after the first `MAX_CREATURE_LAYERS`.
+pub(crate) fn keep_creatures(layers: &mut Vec<Layer>, warnings: &mut Vec<String>) {
+    let mut seen = 0;
+    let before = layers.len();
+    layers.retain(|l| {
+        seen += usize::from(matches!(l.kind, Kind::Creature(_)));
+        !matches!(l.kind, Kind::Creature(_)) || seen <= MAX_CREATURE_LAYERS
+    });
+    if layers.len() < before {
+        warnings.push(format!("Only {MAX_CREATURE_LAYERS} creature layers are drawn; the rest were left out."));
     }
 }
 
@@ -141,7 +156,7 @@ fn read_meta(body: &[Node], warnings: &mut Vec<String>) -> [String; 3] {
     meta
 }
 
-fn quoted<'a>(value: &'a [Node]) -> Option<&'a str> {
+pub(crate) fn quoted<'a>(value: &'a [Node]) -> Option<&'a str> {
     match value {
         [Node::Tok(Token::QuotedString(s))] => Some(s),
         _ => None,
@@ -152,22 +167,22 @@ fn printable(s: &str) -> bool {
     s.bytes().all(|b| (0x20..0x7f).contains(&b))
 }
 
-fn word(value: &[Node]) -> Option<String> {
+pub(crate) fn word(value: &[Node]) -> Option<String> {
     match value {
         [Node::Tok(Token::Ident(s))] => Some(s.to_ascii_lowercase()),
         _ => None,
     }
 }
 
-fn within(value: &[Node], lo: f32, hi: f32) -> Option<f32> {
+pub(crate) fn within(value: &[Node], lo: f32, hi: f32) -> Option<f32> {
     theme::number(value).filter(|v| (lo..=hi).contains(v))
 }
 
-fn count(value: &[Node], lo: usize, hi: usize) -> Option<usize> {
+pub(crate) fn count(value: &[Node], lo: usize, hi: usize) -> Option<usize> {
     theme::number(value).map(|v| (v.round().max(0.) as usize).clamp(lo, hi))
 }
 
-fn numbers(value: &[Node]) -> Option<Vec<f32>> {
+pub(crate) fn numbers(value: &[Node]) -> Option<Vec<f32>> {
     value.iter().filter(|n| !theme::is_trivia(n)).map(|n| theme::number(std::slice::from_ref(n))).collect()
 }
 
@@ -183,31 +198,44 @@ fn frame(value: &[Node]) -> Option<Vec<String>> {
     rows.filter(|r| (1..=MAX_FRAME_ROWS).contains(&r.len()))
 }
 
-fn pick<T: Copy>(value: &[Node], options: &[(&str, T)]) -> Option<T> {
+pub(crate) fn pick<T: Copy>(value: &[Node], options: &[(&str, T)]) -> Option<T> {
     let w = word(value)?;
     options.iter().find(|(n, _)| *n == w).map(|(_, v)| *v)
 }
 
+/// Reads a property every layer type has; `None` when `prop` is not one.
+pub(crate) fn common(layer: &mut Layer, prop: &str, value: &[Node]) -> Option<bool> {
+    Some(match prop {
+        "opacity" => within(value, 0., 100.).map(|v| layer.opacity = v).is_some(),
+        "speed" => within(value, 0., 100.).map(|v| layer.speed = v).is_some(),
+        "reach" => within(value, 0., 100.).map(|v| layer.reach = v).is_some(),
+        "strength" => within(value, 0., 100.).map(|v| layer.strength = v).is_some(),
+        "react" => pick(value, &[("none", React::None), ("avoid", React::Avoid), ("follow", React::Follow), ("scatter", React::Scatter)])
+            .map(|r| layer.react = r)
+            .is_some(),
+        "colors" => {
+            let colors: Option<Vec<u32>> = theme::split(value, |t| matches!(t, Token::Comma)).into_iter().map(theme::color).collect();
+            colors.filter(|c| (1..=MAX_COLORS).contains(&c.len())).map(|c| layer.colors = c).is_some()
+        }
+        _ => return None,
+    })
+}
+
 fn read_layer(name: &str, kind: Kind, body: &[Node], warnings: &mut Vec<String>) -> Layer {
     let mut layer = Layer::new(kind);
+    if matches!(layer.kind, Kind::Creature(_)) {
+        crate::creature_file::read(&mut layer, body, warnings);
+        return layer;
+    }
     let mut frames = 0;
     for decl in theme::declarations(body) {
         let Some((prop, value)) = decl else {
             warnings.push(format!("@tarn-layer {name}: a malformed declaration was ignored."));
             continue;
         };
+        let common = common(&mut layer, &prop, value);
         let ok = match (prop.as_str(), &mut layer.kind) {
-            ("opacity", _) => within(value, 0., 100.).map(|v| layer.opacity = v).is_some(),
-            ("speed", _) => within(value, 0., 100.).map(|v| layer.speed = v).is_some(),
-            ("reach", _) => within(value, 0., 100.).map(|v| layer.reach = v).is_some(),
-            ("strength", _) => within(value, 0., 100.).map(|v| layer.strength = v).is_some(),
-            ("react", _) => pick(value, &[("none", React::None), ("avoid", React::Avoid), ("follow", React::Follow), ("scatter", React::Scatter)])
-                .map(|r| layer.react = r)
-                .is_some(),
-            ("colors", _) => {
-                let colors: Option<Vec<u32>> = theme::split(value, |t| matches!(t, Token::Comma)).into_iter().map(theme::color).collect();
-                colors.filter(|c| (1..=MAX_COLORS).contains(&c.len())).map(|c| layer.colors = c).is_some()
-            }
+            _ if common.is_some() => common == Some(true),
             ("kind", Kind::Gradient { kind, .. }) => {
                 pick(value, &[("linear", GradientKind::Linear), ("radial", GradientKind::Radial), ("conic", GradientKind::Conic)]).map(|k| *kind = k).is_some()
             }
