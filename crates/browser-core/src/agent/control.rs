@@ -27,7 +27,7 @@ pub struct Page<K> {
 }
 
 pub struct Ctx<'a, K> {
-    /// Settings › Extensions & AI › Let AI agents control Tarn.
+    /// Settings › Extensions & AI › Agent control › Let AI agents control Tarn.
     pub enabled: bool,
     /// Settings › Browsing › Links from other apps › Open localhost links from other apps.
     pub localhost: bool,

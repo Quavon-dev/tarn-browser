@@ -300,7 +300,7 @@ pub struct Hit {
 }
 
 /// What Settings search for `query` finds, in tab order: each pane whose name or words match,
-/// then each folded group that does. An empty query finds every pane.
+/// then each folded group whose pane name, title or words match. An empty query finds every pane.
 pub fn search(query: &str) -> Vec<Hit> {
     let panes = TABS.iter().flat_map(|t| t.main.iter().chain(t.more));
     let mut hits = Vec::new();
@@ -313,7 +313,10 @@ pub fn search(query: &str) -> Vec<Hit> {
             continue;
         }
         hits.extend(
-            FOLDS.iter().filter(|f| f.pane == pane && words_match(query, &format!("{} {}", f.title, f.words))).map(|f| Hit { pane, fold: Some(f.fold) }),
+            FOLDS
+                .iter()
+                .filter(|f| f.pane == pane && words_match(query, &format!("{} {} {}", p.name, f.title, f.words)))
+                .map(|f| Hit { pane, fold: Some(f.fold) }),
         );
     }
     hits
@@ -352,6 +355,8 @@ mod tests {
         assert!(search("youtube").contains(&Hit { pane: Pane::Privacy, fold: Some(Fold::Blocking) }));
         assert!(search("backdrop").contains(&Hit { pane: Pane::Appearance, fold: Some(Fold::Effects) }));
         assert!(search("backdrop file").contains(&Hit { pane: Pane::Appearance, fold: Some(Fold::Themes) }));
+        assert!(search("AI commands").contains(&Hit { pane: Pane::Ai, fold: Some(Fold::Commands) }));
+        assert!(search("extension access").contains(&Hit { pane: Pane::Extensions, fold: Some(Fold::ExtensionAccess) }));
         assert!(search("camera").contains(&Hit { pane: Pane::Privacy, fold: Some(Fold::Sites) }));
         assert_eq!(search("tabs sleep").first(), Some(&Hit { pane: Pane::Tabs, fold: None }));
         assert!(search("zzzz").is_empty());

@@ -516,7 +516,7 @@ Checked again on the same simulator with a fresh install and the local test serv
 with a throwaway CA added to the simulator's keychain only): everything listed for Android above, including
 the network rule acting only after the grant, cross-site frames, and Lockdown for the site and the profile.
 An open page keeps its message handlers when the shell sends the worlds again (any change in Settings ›
-Extensions); only an install that goes away loses its handler.
+Extensions & AI); only an install that goes away loses its handler.
 
 ## 3. Data stores (`browser_core::WebsiteData`)
 
@@ -961,7 +961,7 @@ applies there.
 ### Nightly builds
 
 Not on iOS or Android, a platform gap: the stores decide which build a phone installs, so Settings ›
-General › Nightly builds (macOS and Windows, `docs/release.md` "Update channels") has no counterpart.
+Advanced › Nightly builds (macOS and Windows, `docs/release.md` "Update channels") has no counterpart.
 The nightly pre-release carries the unsigned iOS build and the signed Android APK for testers;
 after each nightly, `mobile-store.yml` uploads it to TestFlight's external `Nightly` group and to
 Google Play's open testing track (`docs/release.md`, "Store submission").

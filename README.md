@@ -437,8 +437,8 @@ WebKit tabs and Windows).
   is encrypted; the profile-wide level is set in Settings.
 - Its "Always open in" picks a space for the host: new tabs of it (links from other apps, ⌘-clicks,
   links that open a new window and addresses typed into a new tab) then open there, while a
-  script's pop-up (which keeps its opener) and links followed inside a tab stay put. Settings ›
-  Profiles › Space Rules lists and removes them; the private space neither sends tabs elsewhere nor
+  script's pop-up (which keeps its opener) and links followed inside a tab stay put. Settings › your
+  profile › Profiles › Space Rules lists and removes them; the private space neither sends tabs elsewhere nor
   receives them.
 - Mute Site (Tabs menu, a tab's menu or the toolbar's menu) silences a host in the profile; an
   unmute button shows in the address field while the page is muted.

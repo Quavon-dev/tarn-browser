@@ -29,7 +29,7 @@ pub const MAX_UPLOAD_BYTES: u64 = 10 * 1024 * 1024;
 const MAX_LOG: usize = 200;
 const MAX_URL_BYTES: usize = 2048;
 
-pub const OFF: &str = "Agent control is off. Turn it on in Tarn: Settings › Extensions & AI › Let AI agents control Tarn.";
+pub const OFF: &str = "Agent control is off. Turn it on in Tarn: Settings › Extensions & AI › Agent control › Let AI agents control Tarn.";
 pub const NOT_RUNNING: &str = "Tarn is not running, or agent control is off in Settings › Extensions & AI.";
 pub const DENIED: &str = "The user denied this.";
 pub const NO_ANSWER: &str = "The user did not answer in time. Ask again later or use ask_user.";

@@ -407,7 +407,7 @@ impl Browser {
         }
     }
 
-    /// Opens the chat with `note` as a pill, for Settings › Notes' Ask.
+    /// Opens the chat with `note` as a pill, for Settings › Browsing › Notes' Ask.
     pub(crate) fn ask_note(&mut self, note: &store::Note, window: &mut Window, cx: &mut Context<Self>) {
         window.activate_window();
         self.toggle_assistant(true, window, cx);

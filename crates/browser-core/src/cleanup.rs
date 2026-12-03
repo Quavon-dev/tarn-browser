@@ -22,7 +22,8 @@ use url::Url;
 use rules::CATEGORIES;
 
 /// What the Clean Up button does, for its tooltip.
-pub const DESCRIPTION: &str = "Clean Up: sorts tabs into groups and archives tabs unused for longer than Settings › Tabs allows. Runs on this device.";
+pub const DESCRIPTION: &str =
+    "Clean Up: sorts tabs into groups and archives tabs unused for longer than Settings › Browsing › Tabs allows. Runs on this device.";
 
 const MAX_LABELS: usize = 10;
 const MAX_SEGMENTS: usize = 8;
@@ -132,7 +133,7 @@ pub struct Sort {
 
 impl Sort {
     /// The toast text after Clean Up, once the sort was applied or failed (`applied`) and
-    /// archiving took `archived` tabs; `archiving_on` is whether Settings › Tabs archives at all.
+    /// archiving took `archived` tabs; `archiving_on` is whether Settings › Browsing › Tabs archives at all.
     pub fn summary(&self, applied: bool, archived: usize, archiving_on: bool) -> String {
         let tabs = |n: usize| if n == 1 { "tab" } else { "tabs" };
         let sorted = match (applied, self.moved, self.tabs_reordered) {
@@ -143,7 +144,7 @@ impl Sort {
             (_, m, _) => Some(format!("Sorted {m} {} into groups", tabs(m))),
         };
         match (sorted, archived) {
-            (None, 0) if !archiving_on => "Nothing to sort. Settings › Tabs can archive unused tabs too.".to_owned(),
+            (None, 0) if !archiving_on => "Nothing to sort. Settings › Browsing › Tabs can archive unused tabs too.".to_owned(),
             (None, 0) => "Already tidy".to_owned(),
             (Some(s), 0) => s,
             (None, a) => format!("Archived {a} unused {}", tabs(a)),
@@ -729,7 +730,7 @@ mod tests {
         assert_eq!(sort(2, true, true).summary(false, 4, true), "Could not sort the tabs, archived 4 unused");
         assert_eq!(sort(0, false, false).summary(true, 1, true), "Archived 1 unused tab");
         assert_eq!(sort(0, false, false).summary(true, 0, true), "Already tidy");
-        assert_eq!(sort(0, false, false).summary(true, 0, false), "Nothing to sort. Settings › Tabs can archive unused tabs too.");
+        assert_eq!(sort(0, false, false).summary(true, 0, false), "Nothing to sort. Settings › Browsing › Tabs can archive unused tabs too.");
     }
 
     #[test]

@@ -146,7 +146,7 @@ Same store schema and setting keys as macOS (`block_annoyances`, `history_text`,
   drag and even out on a double click, drops on a sidebar row's middle, a pane header or a page;
   a click in a pane's page focuses it through `pressed` (a Linux addition the component emits from
   a click it does not claim), as WebKitGTK keeps the page's pointer events from the shell;
-- layout (Settings › Appearance › Layout, keys `compact_toolbar` and `auto_hide_sidebar`): the compact
+- layout (Settings › Appearance › Layout for `compact_toolbar`, Settings › Appearance › Window and sidebar for `auto_hide_sidebar`): the compact
   toolbar puts Shield, host and page title into one slim field; with the sidebar hidden, resting the
   pointer at the window's left edge slides it in over the page (`browser_core::hover::Hover`) and it
   closes once the pointer has left it;

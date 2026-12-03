@@ -99,7 +99,7 @@ Tarn asks Ollama about the model first and refuses one that runs in Ollama's clo
 
 ## Agent control
 
-Off by default. When you turn on Settings › Extensions & AI › Let AI agents control Tarn, an AI agent on your
+Off by default. When you turn on Settings › Extensions & AI › Agent control › Let AI agents control Tarn, an AI agent on your
 computer, such as Claude Code or Codex, can browse in a window of its own after you allow it there.
 Tarn makes no connection for this: it listens on a local socket that only your user account can
 open, and only while the switch is on. The agent's window uses a new profile that keeps nothing and

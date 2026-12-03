@@ -141,7 +141,7 @@ WebView2 plan and are kept for the security mapping; where they disagree, this s
 - **One Tarn per data folder** (`engine::instance`): a second launch hands its links to the
   running Tarn through `WM_COPYDATA` to a message-only window and exits, as a macOS app does. The
   taskbar jump list's New Window arrives the same way (`--dock-action N`).
-- **Agent control** (`engine::agent_socket`, threat model S31): while Settings › Extensions & AI › Let AI agents
+- **Agent control** (`engine::agent_socket`, threat model S31): while Settings › Extensions & AI › Agent control › Let AI agents
   control Tarn is on, a named pipe `\\.\pipe\Tarn.Agent.<hash of the data folder>` of the current
   user's account that refuses remote clients stands in for the Unix socket; `tarn.exe --mcp` relays
   an agent's stdio to it, and `tarn.exe <command>` (`agent::cli`) makes one call after another on it.
