@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! A Tarn extension in a real WebKit view: its content script runs only in its own world and only
 //! where the gate lets it, the page's main world never sees the bridge or loads the extension's
 //! files, messages go both ways with the sender's frame and origin from WebKit, in same-site and
@@ -15,7 +18,7 @@ mod window {
     use std::sync::{Arc, Mutex};
 
     use engine::nav_policy::Site;
-    use engine::tarn_ext::{ExtensionView, FrameId, PageSpec, Resource, RunAt, Script, World, WorldScripts, bootstrap};
+    use engine::tarn_ext::{ExtensionView, FrameId, PageSpec, Resource, RunAt, Script, ScriptRun, World, WorldScripts, bootstrap};
     use engine::{DataStore, Event, ExtensionPage, FilterLists, Host, WebView};
     use objc2::MainThreadMarker;
     use serde_json::{Value, json};
@@ -27,6 +30,10 @@ mod window {
     const BLOCKED_BY_CONTENT_RULE: isize = 104;
 
     pub fn run() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir(home.path().join("Downloads")).unwrap();
+        // SAFETY: no other thread runs yet; downloads go to this home's Downloads, not the user's.
+        unsafe { std::env::set_var("HOME", home.path()) };
         let mtm = MainThreadMarker::new().expect("main thread");
         let window = window(mtm);
         let seen = Arc::new(Mutex::new(Vec::new()));
@@ -63,9 +70,14 @@ mod window {
         type Heard = (World, FrameId, Option<Url>, Value);
         let messages: Rc<RefCell<Vec<Heard>>> = Rc::default();
         let views: Rc<RefCell<Vec<Rc<WebView>>>> = Rc::default();
+        type Ran = (World, u64, Option<String>);
+        let done: Rc<RefCell<Vec<Ran>>> = Rc::default();
         let sink = {
-            let (messages, views) = (messages.clone(), views.clone());
+            let (messages, views, done) = (messages.clone(), views.clone(), done.clone());
             Rc::new(move |e: Event| {
+                if let Event::ExtensionScriptDone { world, request, result } = e {
+                    return done.borrow_mut().push((world, request, result));
+                }
                 let Event::ExtensionMessage { world, frame, origin, json } = e else { return };
                 let message: Value = serde_json::from_str(&json).unwrap();
                 if message["call"] == "runtime.sendMessage"
@@ -122,6 +134,43 @@ mod window {
         assert_eq!(requested(&format!("127.0.0.1:{port} /blocked.js")), 0, "the rule blocks the granted page's script");
         assert_eq!(requested(&format!("localhost:{port} /blocked.js")), 1, "and not the other's");
 
+        let next = std::cell::Cell::new(0);
+        let run_in = |view: &WebView, run: ScriptRun| -> Option<String> {
+            next.set(next.get() + 1);
+            let request = next.get();
+            view.run_extension_script(&world, &run, request);
+            spin(5.0, &|| done.borrow().iter().any(|(_, r, _)| *r == request));
+            spin(0.2, &|| false);
+            let got: Vec<_> = done.borrow().iter().filter(|(_, r, _)| *r == request).cloned().collect();
+            assert!(got.len() == 1 && got[0].0 == world, "every run is answered once, for its world: {got:?}");
+            got[0].2.clone()
+        };
+        let here = |host: &str| format!("http://{host}:{port}");
+        let isolated = |origin: String, sources: &[&str]| ScriptRun {
+            origin,
+            bootstrap: Some(bootstrap(&config(false))),
+            sources: sources.iter().map(|s| s.to_string()).collect(),
+        };
+        messages.borrow_mut().clear();
+        let ran = run_in(
+            &other,
+            isolated(
+                here("localhost"),
+                &["document.documentElement.dataset.ext = 'yes';", "chrome.runtime.sendMessage({ ran: location.pathname }); 'done:' + typeof chrome.runtime"],
+            ),
+        );
+        assert_eq!(ran.as_deref(), Some("done:object"), "a run boots the install's world where no content script ran");
+        spin(5.0, &|| messages.borrow().iter().any(|(_, _, _, m)| m["args"][0]["ran"] == "/other"));
+        assert!(
+            messages.borrow().iter().any(|(w, f, _, m)| *w == world && *f == FrameId::MAIN && m["args"][0]["ran"] == "/other"),
+            "the booted world sends as the tab's main frame: {:?}",
+            messages.borrow()
+        );
+        let plain = |sources: &[&str]| ScriptRun { origin: here("localhost"), bootstrap: None, sources: sources.iter().map(|s| s.to_string()).collect() };
+        assert_eq!(run_in(&other, plain(&["document.documentElement.dataset.ext"])).as_deref(), Some("yes"), "the world shares the page's document");
+        assert_eq!(run_in(&other, plain(&["({ a: 1 })"])).as_deref(), Some(""), "a value other than a string answers empty");
+        assert_eq!(run_in(&other, isolated(here("127.0.0.1"), &["'ran'"])), None, "nothing runs once the frame shows another origin");
+        assert_eq!(run_in(&other, plain(&["throw new Error('x')"])), None, "a script that throws answers None");
         let ungated = Rc::new(WebView::new(
             &host,
             &data,
@@ -173,6 +222,8 @@ mod window {
         spin(3.0, &|| false);
         assert_eq!(requested(&format!("127.0.0.1:{port} /page?locked")), 0, "a Lockdown view never loads a private-network page");
         assert!(!locked.title().starts_with("EXT:") && messages.borrow().is_empty(), "nothing runs in a Lockdown view: {}", locked.title());
+        let origin_of_locked = here("127.0.0.1");
+        assert_eq!(run_in(&locked, ScriptRun { origin: origin_of_locked, bootstrap: None, sources: vec!["'ran'".into()] }), None, "nor does a run");
 
         let frames_seen = |label: &str| {
             let here = |host: &str, path: &str| format!("http://{host}:{port}{path}");
@@ -365,6 +416,28 @@ mod window {
         store.load(&Url::parse(&format!("{link}/")).unwrap());
         spin(3.0, &|| !asked.borrow().is_empty());
         assert_eq!(*asked.borrow(), ["helper"], "the user's own load asks");
+
+        let started: Rc<RefCell<Option<Result<u64, String>>>> = Rc::default();
+        let slot = started.clone();
+        let file = Url::parse(&format!("http://127.0.0.1:{port}/beacon")).unwrap();
+        store.download(&file, Some("tarn-extension.txt"), move |r| *slot.borrow_mut() = Some(r));
+        spin(10.0, &|| started.borrow().is_some());
+        assert!(started.borrow().as_ref().is_some_and(Result::is_ok), "the shell's download saved: {:?}", started.borrow());
+        let saved = home.path().join("Downloads/tarn-extension.txt");
+        spin(10.0, &|| saved.exists());
+        assert!(saved.exists(), "under the name the shell asked for");
+        let refused: Rc<RefCell<Option<Result<u64, String>>>> = Rc::default();
+        let slot = refused.clone();
+        store.download(&file, Some("../escape.txt"), move |r| *slot.borrow_mut() = Some(r));
+        spin(10.0, &|| refused.borrow().is_some());
+        assert!(!home.path().join("escape.txt").exists(), "a name never leaves Downloads");
+        let redirected: Rc<RefCell<Option<Result<u64, String>>>> = Rc::default();
+        let slot = redirected.clone();
+        let local = Url::parse(&format!("http://127.0.0.1:{port}/local-redirect")).unwrap();
+        store.download(&local, Some("tarn-redirected.txt"), move |r| *slot.borrow_mut() = Some(r));
+        spin(10.0, &|| redirected.borrow().is_some());
+        assert!(redirected.borrow().as_ref().is_some_and(Result::is_err), "no redirect into the private network: {:?}", redirected.borrow());
+        assert_eq!(requested(&format!("localhost:{port} /beacon")), 0, "the redirect target was never requested");
         drop(store);
         DataStore::wipe_persistent(uuid);
         FilterLists::remove("tarn-ext.test");

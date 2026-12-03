@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::time::Duration;
 
 use browser_core::palette;
@@ -44,6 +47,8 @@ pub enum Command {
     CopyTitle,
     SiteSettings,
     EditSpace,
+    ShareSpace,
+    ImportSpace,
     ShowQrCode,
     SavePdf,
     Print,
@@ -55,12 +60,17 @@ pub enum Command {
     Archived,
     ImportBrowserData,
     SetUpTarn,
+    SyncSettings,
+    SyncNow,
+    MakeLiveFolder,
+    OpenLiveSource,
+    StopLiveFolder,
     NewWindow,
     FullScreen,
     Key(Action),
     CloseSplit,
     Space(SpaceCommand),
-    Extension(Option<(store::Id, String)>),
+    Extension(tarn_nsh_shared::extensions::CommandRow),
     DuplicateTab,
     ToggleMute,
     RenameTab,
@@ -70,10 +80,14 @@ pub enum Command {
     SleepOthers,
     StopLoading,
     GlassDesign,
+    NextSearchEffect,
+    NextBackdrop,
     Pref(browser_core::prefs::Switch),
     ToastAction,
     Ask,
     AskPage,
+    OpenInTarn,
+    CloseSidePanel,
 }
 
 fn command_for(command: palette::Command) -> Option<Command> {
@@ -87,6 +101,8 @@ fn command_for(command: palette::Command) -> Option<Command> {
         C::ManageBookmarks => Command::Key(Action::ManageBookmarks),
         C::NewSpace => Command::Key(Action::NewSpace),
         C::EditSpace => Command::EditSpace,
+        C::ShareSpace => Command::ShareSpace,
+        C::ImportSpace => Command::ImportSpace,
         C::PrivateSpace => Command::Key(Action::PrivateSpace),
         C::BurnerTab => Command::BurnerTab,
         C::ReopenClosedTab => Command::Key(Action::ReopenClosedTab),
@@ -140,6 +156,8 @@ fn command_for(command: palette::Command) -> Option<Command> {
         C::FullScreen => Command::FullScreen,
         C::StopLoading => Command::StopLoading,
         C::GlassDesign => Command::GlassDesign,
+        C::NextSearchEffect => Command::NextSearchEffect,
+        C::NextBackdrop => Command::NextBackdrop,
         C::SidebarToolbar => Command::Pref(browser_core::prefs::SIDEBAR_TOOLBAR),
         C::SidebarChats => Command::Pref(browser_core::prefs::SIDEBAR_CHATS),
         C::ReloadFromOrigin => Command::Key(Action::ReloadFromOrigin),
@@ -156,6 +174,13 @@ fn command_for(command: palette::Command) -> Option<Command> {
         | C::ToggleInspector
         | C::MoveInspector
         | C::Share => return None,
+        C::OpenInTarn => Command::OpenInTarn,
+        C::CloseSidePanel => Command::CloseSidePanel,
+        C::SyncSettings => Command::SyncSettings,
+        C::SyncNow => Command::SyncNow,
+        C::MakeLiveFolder => Command::MakeLiveFolder,
+        C::OpenLiveSource => Command::OpenLiveSource,
+        C::StopLiveFolder => Command::StopLiveFolder,
         C::Ask => Command::Ask,
         C::AskPage => Command::AskPage,
     })
@@ -228,7 +253,7 @@ fn offered(c: palette::Command) -> bool {
 
 fn state(ui: Ui) -> Option<(palette::State, Vec<(String, SpaceCommand)>)> {
     let toast = ui.snap.with_untracked(|s| s.toast.as_ref().and_then(|t| Some(format!("{} \u{2014} {}", t.action.as_ref()?.label(), t.text))));
-    let (spaces, pinned, split, reopenable, duplicates, private, tab, developer, assistant) = read(ui, |b| {
+    let (spaces, pinned, split, reopenable, duplicates, private, tab, developer, assistant, mini_window) = read(ui, |b| {
         let active = b.model.active;
         (
             b.space_commands(),
@@ -240,6 +265,7 @@ fn state(ui: Ui) -> Option<(palette::State, Vec<(String, SpaceCommand)>)> {
             ActiveTab::of(b),
             b.devtools_on(),
             b.model.assistant_offered(&b.core, b.model.active.and_then(|k| b.pages.get(&k)).map(|p| p.url.as_str())),
+            b.mini_window(),
         )
     })?;
     let state = palette::State {
@@ -255,15 +281,23 @@ fn state(ui: Ui) -> Option<(palette::State, Vec<(String, SpaceCommand)>)> {
         custom_title: tab.custom,
         renamable: tab.renamable,
         drifted: tab.drifted,
+        returns: tab.returns,
         sleep_others: tab.sleep_others,
         unpinned: tab.unpinned,
         loading: tab.loading,
         toast,
         developer,
         assistant,
+        mini_window,
+        side_panel: ui.ext_side.with_untracked(Option::is_some),
+        live_folder: active_folder(ui).map(|(_, live)| live),
         ..palette::State::default()
     };
     Some((state, spaces))
+}
+
+fn active_folder(ui: Ui) -> Option<(store::Id, bool)> {
+    read(ui, |b| browser_core::live_folder::active_folder(&b.model)).flatten()
 }
 
 pub fn run(ui: Ui, command: Command) {
@@ -275,6 +309,8 @@ pub fn run(ui: Ui, command: Command) {
         }
         Command::CloseDuplicates => act(ui, Browser::close_duplicates),
         Command::ZapElement => act(ui, Browser::zap_element),
+        Command::OpenInTarn => super::link_peek::to_tab(ui),
+        Command::CloseSidePanel => super::extensions::close_side(ui),
         Command::CaptureArea => super::capture::open(ui, tarn_nsh_shared::page_overlay::Purpose::Area),
         Command::CaptureElement => super::capture::capture_element(ui),
         Command::CaptureFullPage => act(ui, Browser::capture_full_page),
@@ -290,6 +326,12 @@ pub fn run(ui: Ui, command: Command) {
         Command::CopyTitle => copy_page(ui, false),
         Command::SiteSettings => show(ui, Panel::Shield),
         Command::EditSpace => show(ui, Panel::Space),
+        Command::ShareSpace => {
+            if let Some(key) = read(ui, |b| b.model.current_space().map(|s| (s.private, s.space.id))).flatten() {
+                super::profiles::share_space(ui, key);
+            }
+        }
+        Command::ImportSpace => super::profiles::import_space(ui),
         Command::ShowQrCode => show_qr(ui),
         Command::SavePdf => save_pdf(ui),
         Command::Print => act(ui, Browser::print),
@@ -301,11 +343,48 @@ pub fn run(ui: Ui, command: Command) {
         Command::Archived => show(ui, Panel::Archived),
         Command::ImportBrowserData => super::import::open(ui),
         Command::SetUpTarn => super::onboarding::reopen(ui),
+        Command::SyncSettings => {
+            ui.ext_pane.set(false);
+            ui.settings_pane.set(tarn_nsh_shared::panes::Pane::Sync);
+            show(ui, Panel::Settings);
+        }
+        Command::SyncNow => super::sync::run(ui, || {}),
+        Command::MakeLiveFolder => {
+            if let Some((id, _)) = active_folder(ui) {
+                show(ui, Panel::Folder(id));
+            }
+        }
+        Command::OpenLiveSource => {
+            if let Some((id, _)) = active_folder(ui) {
+                act(ui, |b| b.open_live_source(id));
+            }
+        }
+        Command::StopLiveFolder => {
+            if let Some((id, _)) = active_folder(ui) {
+                act(ui, |b| b.stop_live_folder(id));
+            }
+        }
         Command::NewWindow => super::new_window(ui),
         Command::FullScreen => act(ui, Browser::toggle_full_screen),
         Command::StopLoading => act(ui, Browser::stop),
         Command::GlassDesign => {
             act(ui, Browser::toggle_glass_design);
+            super::themes_changed();
+        }
+        Command::NextSearchEffect => {
+            act(ui, |b| {
+                if let Err(e) = browser_core::theme_library::next_effect(&b.core.disk) {
+                    b.notice = Some(crate::browser::Notice::Message(e));
+                }
+            });
+            super::themes_changed();
+        }
+        Command::NextBackdrop => {
+            act(ui, |b| {
+                if let Err(e) = browser_core::theme_library::next_backdrop(&b.core.disk) {
+                    b.notice = Some(crate::browser::Notice::Message(e));
+                }
+            });
             super::themes_changed();
         }
         Command::Pref(switch) => super::set_pref(switch, !read(ui, |b| b.pref(switch)).unwrap_or(switch.default)),
@@ -337,6 +416,7 @@ struct ActiveTab {
     muted: Option<bool>,
     custom: bool,
     drifted: bool,
+    returns: bool,
     sleep_others: bool,
     loading: bool,
     reader: bool,
@@ -353,6 +433,7 @@ impl ActiveTab {
             muted: b.can_mute(key).then(|| b.tab_muted(key)),
             custom: !tab.custom_title.is_empty(),
             drifted: b.pinned_drift(key).is_some(),
+            returns: b.return_url(key).is_some(),
             sleep_others: b.can_sleep_others(key),
             loading: b.pages.get(&key).is_some_and(|p| p.loading),
             reader: b.reader.as_ref().is_some_and(|r| r.key == key),
@@ -447,8 +528,10 @@ fn toast_timer(ui: Ui, serial: u64, time: Duration) {
 
 /// The toast's button, from the toast or its command row.
 fn take_toast_action(ui: Ui) {
-    if let Some(ToastAction::Reveal(path)) = ui.snap.with_untracked(|s| s.toast.as_ref().and_then(|t| t.action.clone())) {
-        drop(reveal_path(std::path::PathBuf::from(&path)));
+    match ui.snap.with_untracked(|s| s.toast.as_ref().and_then(|t| t.action.clone())) {
+        Some(ToastAction::Reveal(path)) => drop(reveal_path(std::path::PathBuf::from(&path))),
+        Some(ToastAction::UndoSort(_)) => tarn_nsh_shared::motion::resort(),
+        _ => {}
     }
     act(ui, Browser::take_toast_action);
 }

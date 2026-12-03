@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Tarn's own extension runtime, the same on every engine and client. The shells only render its
 //! state, forward what the engine reports and carry out the `router::Out` actions.
 
@@ -18,7 +21,7 @@ use shield::ShieldLevel;
 use shield::dnr::{Rules, Scope};
 use store::InstalledExtension;
 
-pub use grants::{Access, Session};
+pub use grants::{APIS, Access, SWITCH_NOTE, Session, api_on, set_api, starting, switches};
 pub use manifest::{Manifest, is_tarn};
 pub use resources::{Resolver, origin_id};
 
@@ -88,6 +91,7 @@ pub enum LoadError {
     Refused(String),
 }
 
+#[derive(Clone)]
 pub struct Package {
     pub install_id: String,
     pub origin_id: String,
@@ -99,6 +103,10 @@ pub struct Package {
     pub locale: String,
     pub rules: Rules,
     pub scripts: WorldScripts,
+    /// The content scripts `scripting.registerContentScripts` added, after the manifest's.
+    pub registered: Vec<manifest::ContentScript>,
+    /// The permissions of `manifest::SWITCHED_APIS` it asks for whose switch is off: their calls fail.
+    pub off: Vec<&'static str>,
     raw: Value,
     messages: i18n::Messages,
 }
@@ -128,8 +136,9 @@ fn parse(dir: &Path, install_id: &str, seed: &str, ui_locales: &[String]) -> Res
     };
     let mut scripts = Vec::new();
     for c in &manifest.content_scripts {
-        let js = c.js.iter().map(|p| read(p)).collect::<Result<_, _>>()?;
-        let css = c.css.iter().map(|p| read(p)).collect::<Result<_, _>>()?;
+        let kept = if c.main_world { (&[][..], &[][..]) } else { (c.js.as_slice(), c.css.as_slice()) };
+        let js = kept.0.iter().map(|p| read(p)).collect::<Result<_, _>>()?;
+        let css = kept.1.iter().map(|p| read(p)).collect::<Result<_, _>>()?;
         scripts.push(Script { run_at: c.run_at, all_frames: c.all_frames, js, css });
     }
     let mut rule_files = Vec::new();
@@ -140,7 +149,9 @@ fn parse(dir: &Path, install_id: &str, seed: &str, ui_locales: &[String]) -> Res
     }
     let rules =
         shield::dnr::compile(&rule_files.iter().map(Vec::as_slice).collect::<Vec<_>>()).map_err(|e| format!("This extension cannot be installed: {e}."))?;
-    for path in manifest.action.iter().flat_map(|a| &a.popup).chain(&manifest.options).chain(manifest.background.iter().map(|b| &b.script)) {
+    for path in
+        manifest.action.iter().flat_map(|a| &a.popup).chain(&manifest.options).chain(manifest.background.iter().map(|b| &b.script)).chain(&manifest.side_panel)
+    {
         if !dir.join(path).is_file() {
             return Err(format!("This extension cannot be installed: \"{path}\" is missing."));
         }
@@ -159,6 +170,8 @@ fn parse(dir: &Path, install_id: &str, seed: &str, ui_locales: &[String]) -> Res
         locale,
         rules,
         scripts: WorldScripts { world, bootstrap: String::new(), scripts },
+        registered: Vec::new(),
+        off: Vec::new(),
         raw,
         messages,
     };
@@ -167,6 +180,33 @@ fn parse(dir: &Path, install_id: &str, seed: &str, ui_locales: &[String]) -> Res
 }
 
 impl Package {
+    /// Runs the package as if its manifest did not ask for the APIs switched off in `switches`.
+    pub fn switch_off(&mut self, switches: &str) {
+        let m = &mut self.manifest;
+        m.storage &= api_on(switches, "storage");
+        m.unlimited_storage &= m.storage;
+        m.active_tab &= api_on(switches, "activeTab");
+        m.alarms &= api_on(switches, "alarms");
+        m.scripting &= api_on(switches, "scripting");
+        m.context_menus &= api_on(switches, "contextMenus");
+        if !api_on(switches, "commands") {
+            m.commands.clear();
+        }
+        self.off = m.apis.iter().copied().filter(|api| !api_on(switches, api)).collect();
+        if !api_on(switches, "declarativeNetRequest") {
+            m.rule_files.clear();
+            self.rules = shield::dnr::Rules::default();
+        }
+        self.scripts.bootstrap = self.bootstrap(false);
+    }
+
+    /// Runs the manifest's content scripts and then `registered`, for the documents that start next.
+    pub fn set_registered(&mut self, registered: &[router::Registered]) {
+        self.scripts.scripts.truncate(self.manifest.content_scripts.len());
+        self.scripts.scripts.extend(registered.iter().map(|r| r.sources.clone()));
+        self.registered = registered.iter().map(|r| r.script.clone()).collect();
+    }
+
     /// The shim with this install's configuration, for its content-script world (`page` false) or
     /// its own pages.
     pub fn bootstrap(&self, page: bool) -> String {
@@ -182,6 +222,10 @@ impl Package {
             "locale": self.locale,
             "storage": self.manifest.storage,
             "alarms": self.manifest.alarms,
+            "scripting": self.manifest.scripting,
+            "contextMenus": self.manifest.context_menus,
+            "apis": self.manifest.apis,
+            "fontSettings": self.manifest.font_settings,
             "page": page,
         }))
     }
@@ -222,6 +266,16 @@ impl Package {
     }
 }
 
+/// How the command bar names an extension's command: the extension, then what the command does.
+pub fn command_label(extension: &str, command: &manifest::Command) -> String {
+    let what = match (command.description.trim(), command.name.as_str()) {
+        ("", "_execute_action") => "Open",
+        ("", name) => name,
+        (description, _) => description,
+    };
+    crate::theme_fetch::shown(&format!("{extension}: {what}"))
+}
+
 /// Where a frame is: extensions run only in a persistent, non-burner space of a profile not at
 /// Lockdown, in a view not at Lockdown.
 #[derive(Clone, Copy, Debug)]
@@ -254,8 +308,9 @@ pub fn frame_decision(package: &Package, context: &Context, frame: &FrameNav, ac
         return out;
     }
     let Some(host) = frame.url.host_str() else { return out };
-    for (ix, script) in package.manifest.content_scripts.iter().enumerate() {
-        let wanted = (frame.main_frame || script.all_frames)
+    for (ix, script) in package.manifest.content_scripts.iter().chain(&package.registered).enumerate() {
+        let wanted = !script.main_world
+            && (frame.main_frame || script.all_frames)
             && script.matches.iter().any(|p| p.matches(frame.url))
             && !script.exclude.iter().any(|p| p.matches(frame.url));
         if !wanted {

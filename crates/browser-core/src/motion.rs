@@ -1,6 +1,10 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Motion shared by every shell: how long a change of state takes, the curves it follows, and
 //! `Tween`, which carries a change on from where it is when the next one arrives.
 
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 /// A colour or opacity change under the pointer: hover, press, focus.
@@ -125,6 +129,100 @@ pub fn eased_progress(tween: &mut Tween, target: f32, duration: Duration, now: I
     tween.value(now)
 }
 
+/// Rows that change place after a re-sort (Tidy, its Undo) glide from where they were to where
+/// they are. Each row reports where it was laid out every frame; while armed, a row laid out
+/// somewhere new starts from its old place and the offset to draw it at runs down to nothing.
+#[derive(Default)]
+pub struct Reflow {
+    at: HashMap<u64, ((f32, f32), Instant)>,
+    moving: HashMap<u64, ((f32, f32), Instant)>,
+    appearing: HashMap<u64, Instant>,
+    /// When the newest row was drawn; rows drawn well before it were off screen.
+    newest: Option<Instant>,
+    /// Places seen before this are stale for the current re-sort.
+    cutoff: Option<Instant>,
+    armed_until: Option<Instant>,
+}
+
+/// Where and how to draw a row in a re-sort: offset from its laid-out place, its opacity, and
+/// whether it still changes.
+#[derive(Debug, PartialEq)]
+pub struct Placed {
+    pub offset: (f32, f32),
+    /// No earlier place counts for it: inside a gliding card it travels with the card.
+    pub fresh: bool,
+    pub opacity: f32,
+    pub moving: bool,
+}
+
+impl Reflow {
+    /// Rows laid out in a new place within `REFLOW_ARM` of `now` glide there.
+    pub fn arm(&mut self, now: Instant) {
+        self.cutoff = self.newest.and_then(|newest| newest.checked_sub(REFLOW_STALE));
+        // Rows of tabs long closed or out of sight are forgotten, measured from the last frame so
+        // an idle window keeps its rows, and finished glides go.
+        let newest = self.newest.unwrap_or(now);
+        self.at.retain(|_, (_, seen)| newest.saturating_duration_since(*seen) < REFLOW_FORGET);
+        self.moving.retain(|_, (_, since)| now.saturating_duration_since(*since) < REFLOW);
+        self.appearing.retain(|_, since| now.saturating_duration_since(*since) < REFLOW);
+        self.armed_until = Some(now + REFLOW_ARM);
+    }
+
+    /// Notes that `key` was laid out `at`. One new in a re-sort fades in when `fade_in`; a card
+    /// whose rows glide into it would hide them, so it passes false.
+    pub fn place(&mut self, key: u64, at: (f32, f32), fade_in: bool, now: Instant) -> Placed {
+        let eased = |since: Instant| {
+            let t = (now.saturating_duration_since(since).as_secs_f32() / REFLOW.as_secs_f32()).clamp(0., 1.);
+            // Eased in and out, so a row is seen travelling rather than jumping most of the way.
+            if t < 0.5 { 4. * t * t * t } else { 1. - (-2. * t + 2.).powi(3) / 2. }
+        };
+        let offset = |start: (f32, f32), since: Instant| {
+            let left = 1. - eased(since);
+            (start.0 * left, start.1 * left)
+        };
+        let current = self.moving.get(&key).map_or((0., 0.), |(start, since)| offset(*start, *since));
+        // A place not drawn in the last frames before the re-sort (scrolled away, in a closed group) is stale:
+        // the row shows at its new place without gliding or fading in.
+        let seen = self.at.insert(key, (at, now));
+        let before = seen.filter(|(_, seen)| self.cutoff.is_none_or(|cutoff| *seen >= cutoff)).map(|(at, _)| at);
+        self.newest = Some(now);
+        let armed = self.armed_until.is_some_and(|until| now < until);
+        match before {
+            Some(before) if armed && ((before.0 - at.0).abs() > 0.5 || (before.1 - at.1).abs() > 0.5) => {
+                self.moving.insert(key, ((before.0 - at.0 + current.0, before.1 - at.1 + current.1), now));
+            }
+            None if armed && fade_in && seen.is_none() => {
+                self.appearing.insert(key, now);
+            }
+            _ => {}
+        }
+        let opacity = match self.appearing.get(&key) {
+            Some(since) if now.saturating_duration_since(*since) < REFLOW => Some(eased(*since)),
+            _ => {
+                self.appearing.remove(&key);
+                None
+            }
+        };
+        let offset = match self.moving.get(&key) {
+            Some((start, since)) if now.saturating_duration_since(*since) < REFLOW => Some(offset(*start, *since)),
+            _ => {
+                self.moving.remove(&key);
+                None
+            }
+        };
+        Placed { offset: offset.unwrap_or((0., 0.)), fresh: before.is_none(), opacity: opacity.unwrap_or(1.), moving: offset.is_some() || opacity.is_some() }
+    }
+}
+
+/// How long a row glides to its new place after a re-sort.
+pub const REFLOW: Duration = Duration::from_millis(420);
+/// How long a row's place is kept without the row being drawn.
+const REFLOW_FORGET: Duration = Duration::from_secs(600);
+/// How much older than the last frame before a re-sort a row's place may be and still count.
+const REFLOW_STALE: Duration = Duration::from_millis(100);
+/// How long after a re-sort a row's new place still counts as part of it.
+const REFLOW_ARM: Duration = Duration::from_millis(250);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -206,5 +304,59 @@ mod tests {
         assert!(samples.windows(2).all(|w| w[0] <= w[1]));
         assert_eq!(eased_progress(&mut t, 0.1, MS(200), t0 + MS(300)), 0.1, "a new transfer starts low at once");
         assert_eq!(eased_progress(&mut t, 0.9, Duration::ZERO, t0 + MS(300)), 0.9, "reduced motion jumps");
+    }
+
+    #[test]
+    fn a_row_glides_from_its_old_place_only_after_a_resort() {
+        let t0 = Instant::now();
+        let mut r = Reflow::default();
+        assert!(!r.place(1, (0., 100.), true, t0).moving, "first seen: no motion");
+        assert!(!r.place(1, (0., 140.), true, t0 + MS(10)).moving, "moved without a re-sort, as on scroll: no motion");
+        r.arm(t0 + MS(20));
+        assert_eq!(r.place(1, (0., 40.), true, t0 + MS(30)), Placed { offset: (0., 100.), fresh: false, opacity: 1., moving: true }, "starts at its old place");
+        let mid = r.place(1, (0., 40.), true, t0 + MS(230)).offset;
+        assert!(mid.1 > 0. && mid.1 < 100.);
+        assert!(!r.place(1, (0., 40.), true, t0 + MS(30) + REFLOW).moving, "settles");
+        assert!(!r.place(1, (0., 90.), true, t0 + MS(30) + REFLOW + MS(10)).moving, "the arming has run out");
+        let new = r.place(2, (0., 0.), true, t0 + MS(30) + REFLOW + MS(20));
+        assert_eq!(new.opacity, 1., "a row new outside a re-sort shows at once");
+        r.arm(t0 + MS(1000));
+        assert_eq!(r.place(3, (0., 0.), true, t0 + MS(1001)).opacity, 0., "one new in a re-sort fades in");
+        assert_eq!(r.place(3, (0., 0.), true, t0 + MS(1001) + REFLOW).opacity, 1.);
+        assert_eq!(r.place(4, (0., 0.), false, t0 + MS(1002)).opacity, 1., "a card that holds gliding rows shows at once");
+    }
+
+    #[test]
+    fn a_row_moved_again_midway_turns_from_where_it_is() {
+        let t0 = Instant::now();
+        let mut r = Reflow::default();
+        r.place(7, (0., 0.), true, t0);
+        r.arm(t0);
+        r.place(7, (0., 100.), true, t0 + MS(1));
+        let mid = r.place(7, (0., 100.), true, t0 + MS(160)).offset;
+        r.arm(t0 + MS(160));
+        let turned = r.place(7, (0., 0.), true, t0 + MS(161));
+        assert!(turned.moving && (turned.offset.1 - (100. + mid.1)).abs() < 2., "drawn where it was: {turned:?} vs {mid:?}");
+    }
+
+    #[test]
+    fn a_place_older_than_the_last_frame_before_the_resort_does_not_glide() {
+        let t0 = Instant::now();
+        let mut r = Reflow::default();
+        r.place(5, (0., 900.), true, t0);
+        r.place(6, (0., 100.), true, t0 + MS(3000));
+        r.arm(t0 + MS(5000));
+        assert!(!r.place(5, (0., 40.), true, t0 + MS(5010)).moving, "scrolled away before the last frame");
+        assert!(r.place(6, (0., 40.), true, t0 + MS(5010)).moving, "on screen in the last frame, however long the window was idle");
+    }
+
+    #[test]
+    fn an_idle_window_keeps_its_rows_for_the_next_resort() {
+        let t0 = Instant::now();
+        let mut r = Reflow::default();
+        r.place(8, (0., 300.), true, t0);
+        r.arm(t0 + Duration::from_secs(3600));
+        let placed = r.place(8, (0., 20.), true, t0 + Duration::from_secs(3600) + MS(10));
+        assert!(placed.moving && placed.opacity == 1. && !placed.fresh, "glides after an hour idle: {placed:?}");
     }
 }

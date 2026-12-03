@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use store::{Id, TabKind};
 
 use crate::cleanup;
@@ -75,6 +78,11 @@ impl Stack {
 
     pub fn is_empty(&self) -> bool {
         self.steps.is_empty()
+    }
+
+    /// The newest step `live` accepts, without taking it.
+    pub fn next(&self, live: impl Fn(&Step) -> bool) -> Option<&Step> {
+        self.steps.iter().rev().find(|step| live(step))
     }
 }
 

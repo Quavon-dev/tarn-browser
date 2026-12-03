@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::time::Duration;
 
 use super::*;
@@ -186,6 +189,25 @@ fn a_signed_in_snapshot_shows_only_values_the_agent_set() {
 
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
+fn an_element_keeps_its_number_in_later_snapshots_of_its_document() {
+    use engine::agent_scripts::AgentScript;
+    gtk::init().expect("a display");
+    let state = view(ShieldLevel::Standard, "burner:0123456789abcdef0123456789abcdef");
+    let web = open(&state);
+    state.events.borrow_mut().clear();
+    web.load_html("<html><body><button>One</button><button>Two</button></body></html>", Some("http://page.test/"));
+    assert!(spin_until(|| event(&state, "finished").is_some(), 30), "the page loaded");
+    let run = |seq: u32, body: String| ask(&state, "agent", json!({ "seq": seq, "body": body }), "agentAnswer")["text"].as_str().unwrap_or_default().to_owned();
+    let first = run(1, AgentScript::Snapshot { signed_in: false }.source());
+    assert!(first.starts_with("Document: ") && first.contains("[1] button \"One\"") && first.contains("[2] button \"Two\""), "{first}");
+    assert_eq!(run(2, "const b = document.createElement('button'); b.textContent = 'New'; document.body.prepend(b); return 'x';".into()), "x");
+    let second = run(3, AgentScript::Snapshot { signed_in: false }.source());
+    assert!(second.contains("[1] button \"One\"") && second.contains("[2] button \"Two\"") && second.contains("[3] button \"New\""), "{second}");
+    assert_eq!(first.lines().next(), second.lines().next(), "the same document token");
+}
+
+#[test]
+#[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn an_allowed_upload_reaches_the_pages_file_field_and_nothing_else() {
     use engine::agent_scripts::{Act, AgentScript};
     gtk::init().expect("a display");
@@ -230,6 +252,21 @@ fn the_agent_gate_reports_only_a_known_main_frame_navigation() {
     assert!(agent_held(&state, &away, true, false) && event(&state, "agentHeld").is_none(), "a frame's or a script's is only cancelled");
     assert!(agent_held(&state, &away, true, true));
     assert_eq!(event(&state, "agentHeld").unwrap(), json!({ "url": "https://other.test/away" }));
+}
+
+#[test]
+fn a_sign_in_window_stops_at_its_redirect_host_only() {
+    let state = State::default();
+    let back = Url::parse("https://abc.chromiumapp.org/cb?code=1").unwrap();
+    assert!(!auth_stopped(&state, &back, true), "no stop outside a sign-in window");
+    *state.auth_redirect.borrow_mut() = Some("https://abc.chromiumapp.org/".to_owned());
+    assert!(!auth_stopped(&state, &Url::parse("https://login.test/").unwrap(), true));
+    assert!(
+        auth_stopped(&state, &Url::parse("http://abc.chromiumapp.org/").unwrap(), false) && event(&state, "authStop").is_none(),
+        "a frame's is only cancelled"
+    );
+    assert!(auth_stopped(&state, &back, true));
+    assert_eq!(event(&state, "authStop").unwrap(), json!({ "url": "https://abc.chromiumapp.org/cb?code=1" }));
 }
 
 #[test]
@@ -527,6 +564,68 @@ fn a_download_outlives_its_view_and_burned_store_and_cancels_by_id() {
     let done = reports.borrow().iter().rev().find(|(_, d)| d["id"] == "1").map(|(_, d)| d.clone()).unwrap();
     assert_eq!(std::fs::metadata(done["path"].as_str().unwrap()).unwrap().len(), 20 * 1024);
     assert!(session::DOWNLOADS.with_borrow(HashMap::is_empty), "finished and cancelled downloads leave the map");
+}
+
+/// A proxy every request of the session goes through, so a test can use web hosts: `/start`
+/// redirects to a private-network address, anything else is a file named `big.zip`. Returns the
+/// proxy's address and the request lines it saw.
+fn proxy_server() -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seen: std::sync::Arc<std::sync::Mutex<Vec<String>>> = std::sync::Arc::default();
+    let log = seen.clone();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut request = [0; 2048];
+            let read = stream.read(&mut request).unwrap_or(0);
+            let line = String::from_utf8_lossy(&request[..read]).lines().next().unwrap_or_default().to_owned();
+            log.lock().unwrap().push(line.clone());
+            let head = if line.contains("/start") {
+                "HTTP/1.1 302 Found\r\nLocation: http://192.168.7.7/secret\r\nContent-Length: 0\r\n\r\n".to_owned()
+            } else {
+                "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nContent-Length: 4\r\nContent-Disposition: attachment; filename=\"big.zip\"\r\n\r\nzzzz"
+                    .to_owned()
+            };
+            let _ = stream.write_all(head.as_bytes());
+        }
+    });
+    (format!("http://127.0.0.1:{port}"), seen)
+}
+
+#[test]
+#[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
+fn an_extension_download_saves_under_its_name_and_never_requests_a_refused_redirect() {
+    gtk::init().expect("a display");
+    let route = RefCell::new(session::route());
+    let reports: RefCell<Vec<JsonValue>> = RefCell::default();
+    let all = || {
+        while let Ok((_, data)) = route.borrow_mut().try_recv() {
+            reports.borrow_mut().push(data);
+        }
+        reports.borrow().clone()
+    };
+    let profile = "display-extension-download";
+    let (proxy, seen) = proxy_server();
+    let settings = webkit6::NetworkProxySettings::new(Some(&proxy), &[]);
+    session::acquire(&StoreKey::parse(profile).unwrap()).unwrap().set_proxy_settings(webkit6::NetworkProxyMode::Custom, Some(&settings));
+    let state = view(ShieldLevel::Standard, profile);
+    *state.tab.borrow_mut() = "false-9".to_owned();
+    VIEWS.with_borrow_mut(|views| views.push(Rc::downgrade(&state)));
+    open(&state);
+    session::download_for_extension(&state, &json!({ "request": 4, "url": "http://files.test/big.zip", "name": "named.bin" }));
+    let ended = |request: u64| all().into_iter().find(|d| d["request"] == request && matches!(d["state"].as_str(), Some("finished" | "failed")));
+    assert!(spin_until(|| ended(4).is_some(), 30), "{:?}", reports.borrow());
+    let done = ended(4).unwrap();
+    assert_eq!((done["state"].as_str(), done["name"].as_str()), (Some("finished"), Some("named.bin")), "{done}");
+    assert!(all().iter().any(|d| d["request"] == 4 && d["state"] == "started" && d["id"] == done["id"]), "it starts under its id: {:?}", reports.borrow());
+    std::fs::remove_file(done["path"].as_str().unwrap()).ok();
+    session::download_for_extension(&state, &json!({ "request": 5, "url": "http://files.test/start", "name": null }));
+    assert!(spin_until(|| ended(5).is_some(), 30), "{:?}", reports.borrow());
+    assert_eq!(ended(5).unwrap()["state"], "failed", "a redirect into the private network ends it");
+    assert!(seen.lock().unwrap().iter().all(|l| !l.contains("192.168.7.7")), "and is never requested: {:?}", seen.lock().unwrap());
+    session::download_for_extension(&state, &json!({ "request": 6, "url": "http://127.0.0.1:1/x" }));
+    assert!(ended(6).is_some_and(|d| d["state"] == "failed"), "a private-network address never starts");
 }
 
 #[test]
@@ -1033,9 +1132,15 @@ fn a_filter_update_with_a_group_that_does_not_compile_swaps_no_group() {
     let replace = |groups| {
         let out = Rc::new(RefCell::new(None));
         let slot = out.clone();
-        filters::replace(groups, move |r| *slot.borrow_mut() = Some(r));
+        filters::stage(groups, move |r| *slot.borrow_mut() = Some(r));
         assert!(spin_until(|| out.borrow().is_some(), 60), "the update finished");
-        out.take().unwrap()
+        let result = out.take().unwrap();
+        if result.is_ok() {
+            filters::commit()
+        } else {
+            filters::discard()
+        }
+        result
     };
     let ads = || {
         let out = Rc::new(RefCell::new(None));
@@ -1047,6 +1152,14 @@ fn a_filter_update_with_a_group_that_does_not_compile_swaps_no_group() {
 
     assert_eq!(replace(vec![group("ads", "a", rule), group("trackers", "b", rule)]), Ok(()));
     assert_eq!(ads(), ["tarn-ads-aaaaaaaaaaaaaaaa-0"]);
+    let staged = Rc::new(RefCell::new(None));
+    let slot = staged.clone();
+    filters::stage(vec![group("ads", "f", rule)], move |r| *slot.borrow_mut() = Some(r));
+    assert!(spin_until(|| staged.borrow().is_some(), 60), "the lists compiled");
+    assert_eq!(ads(), ["tarn-ads-aaaaaaaaaaaaaaaa-0"], "compiled lists wait for the cache");
+    filters::discard();
+    assert!(spin_until(|| !filters::stored("tarn-ads-ffffffffffffffff-0"), 20), "lists the cache did not take are not kept");
+    assert_eq!(ads(), ["tarn-ads-aaaaaaaaaaaaaaaa-0"], "nor do they replace the installed ones");
     assert!(replace(vec![group("ads", "c", rule), group("trackers", "d", "not json")]).is_err(), "a list that does not compile fails the update");
     assert_eq!(ads(), ["tarn-ads-aaaaaaaaaaaaaaaa-0"], "no list of a failed update replaces the installed one");
     assert!(!filters::stored("tarn-ads-cccccccccccccccc-0"), "and the list it compiled is not kept");

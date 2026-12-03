@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pane {
     Profile,
@@ -13,9 +16,10 @@ pub enum Pane {
     Developer,
     Profiles,
     Shortcuts,
+    Sync,
 }
 
-pub const PANES: [(Pane, &str); 13] = [
+pub const PANES: [(Pane, &str); 14] = [
     (Pane::Profile, "Protection"),
     (Pane::General, "General"),
     (Pane::Appearance, "Appearance"),
@@ -29,6 +33,7 @@ pub const PANES: [(Pane, &str); 13] = [
     (Pane::Developer, "Developer"),
     (Pane::Profiles, "Profiles"),
     (Pane::Shortcuts, "Shortcuts"),
+    (Pane::Sync, "Sync"),
 ];
 
 pub const GROUPS: [(&str, &[Pane]); 2] = [
@@ -45,6 +50,7 @@ pub const GROUPS: [(&str, &[Pane]); 2] = [
             Pane::Snippets,
             Pane::Notes,
             Pane::Ai,
+            Pane::Sync,
             Pane::Developer,
             Pane::Shortcuts,
         ],
@@ -59,14 +65,14 @@ pub fn name(pane: Pane) -> &'static str {
 pub fn words(pane: Pane) -> &'static str {
     match pane {
         Pane::Profile => "shield level standard strict lockdown card filter lists site overrides connections default browser",
-        Pane::General => "downloads folders import about version licence source privacy imprint",
+        Pane::General => "downloads folders import setup first-run about version licence source privacy imprint",
         Pane::Appearance => {
-            "layout touch gestures theme dark light match system accent colour color motion reduce toolbar compact density sidebar search bar effect tips design glass liquid transparency translucent blur corners round"
+            "layout touch gestures theme dark light match system accent colour color motion reduce toolbar compact density sidebar search bar effect effects backdrop backdrops background start page tips design glass liquid style window transparency translucent blur corners round pinned sites tiles square wide"
         }
         Pane::Tabs => "awake sleep memory new tab start page close archive gestures swipe drag tear off temporary full window",
         Pane::Search => "search engine suggestions history text shortcuts bangs",
         Pane::Privacy => {
-            "block ads trackers cookie banners youtube pop-ups malware adult zoom muted hidden elements connections history clear export delete data"
+            "block ads trackers cookie banners youtube pop-ups malware adult filter lists updates github zoom muted hidden elements connections history clear export delete data"
         }
         Pane::Permissions => "camera microphone location pop-ups site answers allow block",
         Pane::Snippets => "text expand insert type template signature reply",
@@ -75,6 +81,7 @@ pub fn words(pane: Pane) -> &'static str {
         Pane::Developer => "web inspector developer tools local servers localhost",
         Pane::Profiles => "profile new edit delete space rules",
         Pane::Shortcuts => "keyboard keys",
+        Pane::Sync => "devices icloud drive google drive dropbox onedrive syncthing folder passphrase encrypted",
     }
 }
 
@@ -101,6 +108,7 @@ pub fn icon(pane: Pane) -> &'static str {
         Pane::Developer => crate::icons::CODE,
         Pane::Profiles => crate::icons::PERSON,
         Pane::Shortcuts => crate::icons::KEYBOARD,
+        Pane::Sync => crate::icons::RELOAD,
     }
 }
 
@@ -122,8 +130,12 @@ mod tests {
         let found = |q: &str| PANES.iter().filter(|(p, _)| matches(*p, q)).map(|(_, n)| *n).collect::<Vec<_>>();
         assert_eq!(found("lockd"), ["Protection"]);
         assert_eq!(found("COOKIE ban"), ["Privacy"]);
+        assert_eq!(found("filter list updates"), ["Privacy"]);
         assert_eq!(found("density"), ["Appearance"]);
         assert_eq!(found("layout"), ["Appearance"]);
+        assert_eq!(found("pinned sites wide"), ["Appearance"]);
+        assert_eq!(found("first-run"), ["General"]);
+        assert_eq!(found("style"), ["Appearance"]);
         assert_eq!(found("").len(), PANES.len());
         assert!(found("ock").is_empty());
     }

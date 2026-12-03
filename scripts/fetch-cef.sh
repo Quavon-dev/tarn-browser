@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Downloads the CEF build pinned in packaging/cef.lock, checks its SHA-256 and unpacks it into
 # target/cef/<platform>, the layout CEF_PATH expects. The lock is read as data, never sourced.
 set -euo pipefail

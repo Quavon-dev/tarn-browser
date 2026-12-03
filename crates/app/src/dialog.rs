@@ -1,10 +1,13 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use futures::channel::oneshot;
 use gpui::{
     App, AppContext, Context, EventEmitter, FocusHandle, Focusable, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent, ParentElement,
     PromptButton, PromptHandle, PromptLevel, PromptResponse, Render, RenderablePromptHandle, SharedString, StatefulInteractiveElement, Styled, Window, div,
     hsla, px,
 };
-use ui::controls::{button, surface};
+use ui::controls::button;
 use ui::motion::{FADE, animate, popover_motion, reduced};
 use ui::theme::{Elevation, TEXT, TEXT_TITLE, Theme};
 
@@ -68,14 +71,13 @@ impl Render for Dialog {
         let buttons = self.answers.iter().enumerate().rev().map(|(ix, (label, is_cancel))| {
             button(("dialog-answer", ix), label.clone(), ix == 0 && !is_cancel).on_click(cx.listener(move |this, _, window, cx| this.answer(ix, window, cx)))
         });
-        let card = surface(Theme::radius_card())
+        let card = ui::controls::raised_surface(Theme::radius_card(), Elevation::Modal.offset_blur())
             .w(px(380.))
             .max_w_full()
             .p_5()
             .flex()
             .flex_col()
             .gap_2()
-            .shadow(Elevation::Modal.shadow())
             .text_size(px(TEXT))
             .text_color(Theme::text())
             .child(div().text_size(px(TEXT_TITLE)).font_weight(FontWeight::SEMIBOLD).child(self.message.clone()))

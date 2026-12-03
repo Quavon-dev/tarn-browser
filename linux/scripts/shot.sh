@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 set -e
 dir=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p "$dir/evidence"

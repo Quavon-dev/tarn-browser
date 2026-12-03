@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! One Tarn per data folder on Windows. A second launch, such as a link opened from another app
 //! while Tarn runs, hands its links to the running Tarn and exits, as macOS does for an app.
 

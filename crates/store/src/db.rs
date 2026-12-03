@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::collections::HashSet;
 #[cfg(unix)]
 use std::fs::{self, Permissions};
@@ -10,8 +13,8 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use shield::ShieldLevel;
 
 use crate::models::{
-    AiCommand, Bookmark, Chat, ChatTitle, ChatTurn, Counter, Download, Folder, Group, HistoryEntry, Id, InstalledExtension, InstalledTheme, Layout, Note,
-    Profile, SavedWindow, Schedule, ShieldDay, ShieldStats, Slot, Snapshot, Snippet, Space, SpaceRule, Tab, TabKind, WebEngine,
+    AiCommand, Bookmark, Chat, ChatTitle, ChatTurn, Counter, Download, Folder, Group, HistoryEntry, Id, InstalledBackdrop, InstalledEffect, InstalledExtension,
+    InstalledTheme, Layout, Note, Profile, SavedWindow, Schedule, ShieldDay, ShieldStats, Slot, Snapshot, Snippet, Space, SpaceRule, Tab, TabKind, WebEngine,
 };
 
 const MIGRATIONS: &[&str] = &[
@@ -246,13 +249,145 @@ const MIGRATIONS: &[&str] = &[
      );",
     "ALTER TABLE spaces ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;",
     "ALTER TABLE extensions ADD COLUMN tarn_runtime INTEGER NOT NULL DEFAULT 0;",
+    "ALTER TABLE tabs ADD COLUMN page_seen INTEGER NOT NULL DEFAULT 0;
+     UPDATE tabs SET page_seen = 1;",
+    "ALTER TABLE spaces ADD COLUMN theme_id TEXT;",
+    "ALTER TABLE spaces ADD COLUMN share_id TEXT NOT NULL DEFAULT '';",
+    "ALTER TABLE folders ADD COLUMN live_source TEXT NOT NULL DEFAULT '';
+     CREATE TABLE live_items (
+         tab_id INTEGER PRIMARY KEY REFERENCES tabs(id) ON DELETE CASCADE,
+         folder_id INTEGER NOT NULL REFERENCES folders(id) ON DELETE CASCADE,
+         unread INTEGER NOT NULL DEFAULT 1
+     );
+     CREATE INDEX live_items_folder ON live_items(folder_id);",
+    "ALTER TABLE spaces ADD COLUMN sync_id TEXT;
+     ALTER TABLE spaces ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;
+     UPDATE spaces SET sync_id = lower(hex(randomblob(16))), updated_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER);
+     CREATE UNIQUE INDEX spaces_sync ON spaces(sync_id);
+     CREATE TRIGGER spaces_sync_insert AFTER INSERT ON spaces WHEN new.sync_id IS NULL OR new.updated_at = 0 BEGIN
+         UPDATE spaces SET sync_id = COALESCE(sync_id, lower(hex(randomblob(16)))), updated_at = CASE updated_at WHEN 0 THEN CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) ELSE updated_at END WHERE id = new.id;
+     END;
+     CREATE TRIGGER spaces_sync_update AFTER UPDATE OF name, icon, color, position ON spaces WHEN new.updated_at = old.updated_at AND (new.name IS NOT old.name OR new.icon IS NOT old.icon OR new.color IS NOT old.color OR new.position IS NOT old.position) BEGIN
+         UPDATE spaces SET updated_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE id = new.id;
+     END;
+     ALTER TABLE folders ADD COLUMN sync_id TEXT;
+     ALTER TABLE folders ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;
+     UPDATE folders SET sync_id = lower(hex(randomblob(16))), updated_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER);
+     CREATE UNIQUE INDEX folders_sync ON folders(sync_id);
+     CREATE TRIGGER folders_sync_insert AFTER INSERT ON folders WHEN new.sync_id IS NULL OR new.updated_at = 0 BEGIN
+         UPDATE folders SET sync_id = COALESCE(sync_id, lower(hex(randomblob(16)))), updated_at = CASE updated_at WHEN 0 THEN CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) ELSE updated_at END WHERE id = new.id;
+     END;
+     CREATE TRIGGER folders_sync_update AFTER UPDATE OF space_id, parent_id, name, position ON folders WHEN new.updated_at = old.updated_at AND (new.space_id IS NOT old.space_id OR new.parent_id IS NOT old.parent_id OR new.name IS NOT old.name OR new.position IS NOT old.position) BEGIN
+         UPDATE folders SET updated_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE id = new.id;
+     END;
+     ALTER TABLE tabs ADD COLUMN sync_id TEXT;
+     ALTER TABLE tabs ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;
+     UPDATE tabs SET sync_id = lower(hex(randomblob(16))), updated_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER);
+     CREATE UNIQUE INDEX tabs_sync ON tabs(sync_id);
+     CREATE TRIGGER tabs_sync_insert AFTER INSERT ON tabs WHEN new.sync_id IS NULL OR new.updated_at = 0 BEGIN
+         UPDATE tabs SET sync_id = COALESCE(sync_id, lower(hex(randomblob(16)))), updated_at = CASE updated_at WHEN 0 THEN CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) ELSE updated_at END WHERE id = new.id;
+     END;
+     CREATE TRIGGER tabs_sync_update AFTER UPDATE OF space_id, folder_id, kind, pinned_url, custom_title, position ON tabs WHEN new.updated_at = old.updated_at AND (new.space_id IS NOT old.space_id OR new.folder_id IS NOT old.folder_id OR new.kind IS NOT old.kind OR new.pinned_url IS NOT old.pinned_url OR new.custom_title IS NOT old.custom_title OR new.position IS NOT old.position) BEGIN
+         UPDATE tabs SET updated_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE id = new.id;
+     END;
+     ALTER TABLE bookmarks ADD COLUMN sync_id TEXT;
+     ALTER TABLE bookmarks ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;
+     UPDATE bookmarks SET sync_id = lower(hex(randomblob(16))), updated_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER);
+     CREATE UNIQUE INDEX bookmarks_sync ON bookmarks(sync_id);
+     CREATE TRIGGER bookmarks_sync_insert AFTER INSERT ON bookmarks WHEN new.sync_id IS NULL OR new.updated_at = 0 BEGIN
+         UPDATE bookmarks SET sync_id = COALESCE(sync_id, lower(hex(randomblob(16)))), updated_at = CASE updated_at WHEN 0 THEN CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) ELSE updated_at END WHERE id = new.id;
+     END;
+     CREATE TRIGGER bookmarks_sync_update AFTER UPDATE OF parent_id, url, title, position ON bookmarks WHEN new.updated_at = old.updated_at AND (new.parent_id IS NOT old.parent_id OR new.url IS NOT old.url OR new.title IS NOT old.title OR new.position IS NOT old.position) BEGIN
+         UPDATE bookmarks SET updated_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE id = new.id;
+     END;
+     CREATE TABLE sync_tombstones (
+         profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+         kind TEXT NOT NULL,
+         key TEXT NOT NULL,
+         deleted_at INTEGER NOT NULL,
+         PRIMARY KEY (profile_id, kind, key)
+     );
+     CREATE TRIGGER spaces_sync_delete AFTER DELETE ON spaces WHEN old.temporary = 0 BEGIN
+         INSERT OR REPLACE INTO sync_tombstones SELECT id, 'space', old.sync_id, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) FROM profiles WHERE id = old.profile_id;
+     END;
+     CREATE TRIGGER folders_sync_delete AFTER DELETE ON folders BEGIN
+         INSERT OR REPLACE INTO sync_tombstones SELECT profile_id, 'folder', old.sync_id, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) FROM spaces WHERE id = old.space_id AND temporary = 0;
+     END;
+     CREATE TRIGGER tabs_sync_delete AFTER DELETE ON tabs WHEN old.kind != 'ephemeral' BEGIN
+         INSERT OR REPLACE INTO sync_tombstones SELECT profile_id, 'tab', old.sync_id, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) FROM spaces WHERE id = old.space_id AND temporary = 0;
+     END;
+     CREATE TRIGGER tabs_sync_unpin AFTER UPDATE OF kind ON tabs WHEN old.kind != 'ephemeral' AND new.kind = 'ephemeral' BEGIN
+         INSERT OR REPLACE INTO sync_tombstones SELECT profile_id, 'tab', old.sync_id, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) FROM spaces WHERE id = old.space_id AND temporary = 0;
+     END;
+     CREATE TRIGGER bookmarks_sync_delete AFTER DELETE ON bookmarks BEGIN
+         INSERT OR REPLACE INTO sync_tombstones SELECT id, 'bookmark', old.sync_id, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) FROM profiles WHERE id = old.profile_id;
+     END;
+     ALTER TABLE profiles ADD COLUMN shield_updated_at INTEGER NOT NULL DEFAULT 0;
+     CREATE TRIGGER profiles_sync_shield AFTER UPDATE OF shield_level ON profiles WHEN new.shield_updated_at = old.shield_updated_at AND new.shield_level IS NOT old.shield_level BEGIN
+         UPDATE profiles SET shield_updated_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE id = new.id;
+     END;
+     ALTER TABLE site_overrides ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;
+     UPDATE site_overrides SET updated_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER);
+     CREATE TRIGGER site_overrides_sync_insert AFTER INSERT ON site_overrides WHEN new.updated_at = 0 BEGIN
+         UPDATE site_overrides SET updated_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE profile_id = new.profile_id AND host = new.host;
+     END;
+     CREATE TRIGGER site_overrides_sync_update AFTER UPDATE OF shield_level ON site_overrides WHEN new.updated_at = old.updated_at AND new.shield_level IS NOT old.shield_level BEGIN
+         UPDATE site_overrides SET updated_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE profile_id = new.profile_id AND host = new.host;
+     END;
+     CREATE TRIGGER site_overrides_sync_delete AFTER DELETE ON site_overrides BEGIN
+         INSERT OR REPLACE INTO sync_tombstones SELECT id, 'site_override', old.host, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) FROM profiles WHERE id = old.profile_id;
+     END;",
+    "ALTER TABLE extensions ADD COLUMN api_switches TEXT NOT NULL DEFAULT '';",
+    // Live items never sync, so they leave no tombstone. The checks run before the delete: after
+    // it, a cascade has already removed the live_items row.
+    "DROP TRIGGER tabs_sync_delete;
+     CREATE TRIGGER tabs_sync_delete BEFORE DELETE ON tabs WHEN old.kind != 'ephemeral'
+         AND NOT EXISTS (SELECT 1 FROM live_items WHERE tab_id = old.id AND folder_id IS old.folder_id) BEGIN
+         INSERT OR REPLACE INTO sync_tombstones SELECT profile_id, 'tab', old.sync_id, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) FROM spaces WHERE id = old.space_id AND temporary = 0;
+     END;
+     CREATE TRIGGER folders_live_delete BEFORE DELETE ON folders BEGIN
+         DELETE FROM tabs WHERE folder_id = old.id AND id IN (SELECT tab_id FROM live_items WHERE folder_id = old.id);
+     END;
+     CREATE TRIGGER tabs_live_move AFTER UPDATE OF folder_id ON tabs WHEN new.folder_id IS NOT old.folder_id BEGIN
+         DELETE FROM live_items WHERE tab_id = new.id;
+     END;",
+    "CREATE TABLE effects (
+         id INTEGER PRIMARY KEY,
+         source TEXT NOT NULL,
+         repo_id INTEGER NOT NULL DEFAULT 0,
+         owner_id INTEGER NOT NULL DEFAULT 0,
+         tag TEXT NOT NULL DEFAULT '',
+         name TEXT NOT NULL,
+         author TEXT NOT NULL DEFAULT '',
+         version TEXT NOT NULL DEFAULT '',
+         kind TEXT NOT NULL,
+         css TEXT NOT NULL,
+         sha256 TEXT NOT NULL DEFAULT '',
+         installed_at INTEGER NOT NULL,
+         updated_at INTEGER NOT NULL
+     );",
+    "CREATE TABLE backdrops (
+         id INTEGER PRIMARY KEY,
+         source TEXT NOT NULL,
+         repo_id INTEGER NOT NULL DEFAULT 0,
+         owner_id INTEGER NOT NULL DEFAULT 0,
+         tag TEXT NOT NULL DEFAULT '',
+         name TEXT NOT NULL,
+         author TEXT NOT NULL DEFAULT '',
+         version TEXT NOT NULL DEFAULT '',
+         css TEXT NOT NULL,
+         sha256 TEXT NOT NULL DEFAULT '',
+         installed_at INTEGER NOT NULL,
+         updated_at INTEGER NOT NULL
+     );",
 ];
 /// Tables that belong to no profile: never exported, reset or synced with one.
 #[cfg(test)]
-const PROFILE_NEUTRAL: [&str; 4] = ["settings", "themes", "windows", "sqlite_sequence"];
+const PROFILE_NEUTRAL: [&str; 6] = ["settings", "themes", "effects", "backdrops", "windows", "sqlite_sequence"];
 /// Every table holding profile data, with the filter that selects one profile's rows.
-const PROFILE_TABLES: [(&str, &str); 32] = [
+const PROFILE_TABLES: [(&str, &str); 34] = [
     ("profiles", "id = ?1"),
+    ("sync_tombstones", "profile_id = ?1"),
     ("spaces", "profile_id = ?1"),
     ("folders", "space_id IN (SELECT id FROM spaces WHERE profile_id = ?1)"),
     ("groups", "space_id IN (SELECT id FROM spaces WHERE profile_id = ?1)"),
@@ -284,6 +419,7 @@ const PROFILE_TABLES: [(&str, &str); 32] = [
     ("notes", "profile_id = ?1"),
     ("chats", "profile_id = ?1"),
     ("cert_exceptions", "profile_id = ?1"),
+    ("live_items", "folder_id IN (SELECT id FROM folders WHERE space_id IN (SELECT id FROM spaces WHERE profile_id = ?1))"),
 ];
 /// Sites kept per profile for the privacy report's list.
 const MAX_SHIELD_SITES: i64 = 200;
@@ -325,10 +461,15 @@ pub const MAX_SITE_CSS: usize = 64 * 1024;
 /// The largest theme file kept, in bytes (`browser_core::theme::MAX_THEME_BYTES`).
 pub const MAX_THEME_CSS: usize = 256 * 1024;
 const THEME_COLUMNS: &str = "id, source, repo_id, owner_id, tag, name, version, scheme, css, sha256, page_css, installed_at";
+/// The largest effect file kept, in bytes (`browser_core::effect_file::MAX_EFFECT_BYTES`).
+pub const MAX_EFFECT_CSS: usize = 16 * 1024;
+const EFFECT_COLUMNS: &str = "id, source, repo_id, owner_id, tag, name, author, version, kind, css, sha256, installed_at, updated_at";
+/// The largest backdrop file kept, in bytes (`browser_core::backdrop_file::MAX_BACKDROP_BYTES`).
+pub const MAX_BACKDROP_CSS: usize = 256 * 1024;
+const BACKDROP_COLUMNS: &str = "id, source, repo_id, owner_id, tag, name, author, version, css, sha256, installed_at, updated_at";
 /// Kept by "Delete everything": the data goes, the installs stay.
 const KEPT_ON_RESET: [&str; 1] = ["extensions"];
-const EXTENSION_COLUMNS: &str =
-    "profile_id, install_id, source, path, name, version, sha256, archive_sha256, permissions, enabled, all_sites, owner_id, asset, release_tag, tarn_runtime";
+const EXTENSION_COLUMNS: &str = "profile_id, install_id, source, path, name, version, sha256, archive_sha256, permissions, enabled, all_sites, owner_id, asset, release_tag, tarn_runtime, api_switches";
 /// Leaves out the saved page state, which can be large; `interaction_state` reads it for one tab.
 const TAB_COLUMNS: &str = "id, space_id, folder_id, kind, url, title, position, last_active, group_id, pinned_url, custom_title, web_engine";
 
@@ -396,6 +537,10 @@ impl Store {
         // and writes stop paying an fsync each.
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         Self::init(conn)
+    }
+
+    pub(crate) fn conn(&self) -> &Connection {
+        &self.conn
     }
 
     pub fn open_in_memory() -> Result<Self> {
@@ -618,7 +763,7 @@ impl Store {
             params![profile_id, name, icon],
         )?;
         Ok(self.conn.query_row(
-            "SELECT id, profile_id, name, icon, position, color, schedule_days, schedule_start, schedule_end, hidden FROM spaces WHERE id = ?1",
+            "SELECT id, profile_id, name, icon, position, color, schedule_days, schedule_start, schedule_end, hidden, theme_id FROM spaces WHERE id = ?1",
             [self.conn.last_insert_rowid()],
             space_row,
         )?)
@@ -626,7 +771,7 @@ impl Store {
 
     pub fn spaces(&self, profile_id: Id) -> Result<Vec<Space>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, profile_id, name, icon, position, color, schedule_days, schedule_start, schedule_end, hidden FROM spaces WHERE profile_id = ?1 AND temporary = 0 ORDER BY position",
+            "SELECT id, profile_id, name, icon, position, color, schedule_days, schedule_start, schedule_end, hidden, theme_id FROM spaces WHERE profile_id = ?1 AND temporary = 0 ORDER BY position",
         )?;
         let rows = stmt.query_map([profile_id], space_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -639,7 +784,7 @@ impl Store {
 
     pub fn every_space(&self, profile_id: Id) -> Result<Vec<Space>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, profile_id, name, icon, position, color, schedule_days, schedule_start, schedule_end, hidden FROM spaces WHERE profile_id = ?1 ORDER BY temporary, position",
+            "SELECT id, profile_id, name, icon, position, color, schedule_days, schedule_start, schedule_end, hidden, theme_id FROM spaces WHERE profile_id = ?1 ORDER BY temporary, position",
         )?;
         let rows = stmt.query_map([profile_id], space_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -647,7 +792,7 @@ impl Store {
 
     pub fn temporary_space(&self, id: Id) -> Result<Space> {
         Ok(self.conn.query_row(
-            "SELECT id, profile_id, name, icon, position, color, schedule_days, schedule_start, schedule_end, hidden FROM spaces WHERE id = ?1 AND temporary = 1",
+            "SELECT id, profile_id, name, icon, position, color, schedule_days, schedule_start, schedule_end, hidden, theme_id FROM spaces WHERE id = ?1 AND temporary = 1",
             [id],
             space_row,
         )?)
@@ -704,15 +849,16 @@ impl Store {
             params![space_id, parent_id, name],
         )?;
         Ok(self.conn.query_row(
-            "SELECT id, space_id, parent_id, name, position, icon FROM folders WHERE id = ?1",
+            "SELECT id, space_id, parent_id, name, position, icon, live_source FROM folders WHERE id = ?1",
             [self.conn.last_insert_rowid()],
             folder_row,
         )?)
     }
 
     pub fn folders(&self, space_id: Id) -> Result<Vec<Folder>> {
-        let mut stmt =
-            self.conn.prepare("SELECT id, space_id, parent_id, name, position, icon FROM folders WHERE space_id = ?1 ORDER BY parent_id, position")?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, space_id, parent_id, name, position, icon, live_source FROM folders WHERE space_id = ?1 ORDER BY parent_id, position")?;
         let rows = stmt.query_map([space_id], folder_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
@@ -830,6 +976,10 @@ impl Store {
         Ok(())
     }
 
+    pub fn mark_tab_page_seen(&self, id: Id) -> Result<bool> {
+        Ok(self.conn.execute("UPDATE tabs SET page_seen = 1 WHERE id = ?1 AND page_seen = 0", [id])? == 1)
+    }
+
     /// Only pinned tabs and tiles keep a pinned URL.
     pub fn set_pinned_url(&self, id: Id, url: &str) -> Result<()> {
         self.conn.execute("UPDATE tabs SET pinned_url = ?2 WHERE id = ?1 AND kind != 'ephemeral'", params![id, url])?;
@@ -902,9 +1052,47 @@ impl Store {
         Ok(())
     }
 
+    /// The id a shared space file carries, so a later file of the same space updates it; empty
+    /// until the space is first shared or imported.
+    pub fn space_share_id(&self, id: Id) -> Result<String> {
+        Ok(self.conn.query_row("SELECT share_id FROM spaces WHERE id = ?1", [id], |r| r.get(0))?)
+    }
+
+    pub fn set_space_share_id(&self, id: Id, share_id: &str) -> Result<()> {
+        self.conn.execute("UPDATE spaces SET share_id = ?2 WHERE id = ?1", params![id, share_id])?;
+        Ok(())
+    }
+
+    /// The newest lasting space of `profile_id` that carries `share_id`.
+    pub fn space_by_share_id(&self, profile_id: Id, share_id: &str) -> Result<Option<Id>> {
+        if share_id.is_empty() {
+            return Ok(None);
+        }
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT id FROM spaces WHERE profile_id = ?1 AND share_id = ?2 AND temporary = 0 ORDER BY id DESC LIMIT 1",
+                params![profile_id, share_id],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
     /// A hidden space stays out of the space bar until it is shown again.
     pub fn set_space_hidden(&self, id: Id, hidden: bool) -> Result<()> {
         self.conn.execute("UPDATE spaces SET hidden = ?2 WHERE id = ?1", params![id, hidden])?;
+        Ok(())
+    }
+
+    /// `theme_id` is a theme key (`browser_core::theme::ThemeRef::key`); `None` shows the theme chosen in Settings.
+    pub fn set_space_theme(&self, id: Id, theme_id: Option<&str>) -> Result<()> {
+        self.conn.execute("UPDATE spaces SET theme_id = ?2 WHERE id = ?1", params![id, theme_id])?;
+        Ok(())
+    }
+
+    /// Spaces that showed the theme `theme_id` go back to the theme chosen in Settings.
+    pub fn clear_space_theme(&self, theme_id: &str) -> Result<()> {
+        self.conn.execute("UPDATE spaces SET theme_id = NULL WHERE theme_id = ?1", [theme_id])?;
         Ok(())
     }
 
@@ -932,6 +1120,106 @@ impl Store {
     /// Stores `icon` as given; `browser_core::icon::set_folder` checks it first.
     pub fn set_folder_icon(&self, id: Id, icon: &str) -> Result<()> {
         self.conn.execute("UPDATE folders SET icon = ?2 WHERE id = ?1", params![id, icon])?;
+        Ok(())
+    }
+
+    /// Makes a folder live from `source`, already checked by `browser_core::live_folder`, or with
+    /// an empty `source` stops it: its items stay as plain pinned tabs.
+    pub fn set_live_source(&self, id: Id, source: &str) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
+            "UPDATE folders SET live_source = ?2, updated_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE id = ?1 AND live_source IS NOT ?2",
+            params![id, source],
+        )?;
+        tx.execute("DELETE FROM live_items WHERE folder_id = ?1", [id])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Every live folder of the profile that owns tab `tab`, with its source.
+    pub fn live_sources(&self, tab: Id) -> Result<Vec<(Id, String)>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT f.id, f.live_source FROM folders f JOIN spaces s ON s.id = f.space_id
+             WHERE f.live_source != '' AND s.profile_id = (SELECT s2.profile_id FROM tabs t JOIN spaces s2 ON s2.id = t.space_id WHERE t.id = ?1)",
+        )?;
+        let rows = stmt.query_map([tab], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Replaces a live folder's items with `items` (address, title), newest first: an item still
+    /// listed keeps its tab and read state, the others are deleted, new ones come unread. An item
+    /// the user moved out of the folder stays where it is and is no longer live, and an address a
+    /// pinned tab of the space already holds, other than a live item, is not added again.
+    /// Returns the ids of the tabs it deleted.
+    pub fn replace_live_items(&self, folder: Id, items: &[(String, String)]) -> Result<Vec<Id>> {
+        let tx = self.conn.unchecked_transaction()?;
+        let space_id: Id = tx
+            .query_row("SELECT space_id FROM folders WHERE id = ?1 AND live_source != ''", [folder], |r| r.get(0))
+            .optional()?
+            .ok_or(Error::Invalid("live folder"))?;
+        tx.execute("DELETE FROM live_items WHERE folder_id = ?1 AND tab_id NOT IN (SELECT id FROM tabs WHERE folder_id = ?1)", [folder])?;
+        let kept: Vec<(Id, String)> = {
+            let mut stmt = tx.prepare("SELECT t.id, COALESCE(t.pinned_url, t.url) FROM live_items l JOIN tabs t ON t.id = l.tab_id WHERE l.folder_id = ?1")?;
+            let rows = stmt.query_map([folder], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        let mut deleted = Vec::new();
+        for (id, url) in &kept {
+            if !items.iter().any(|(u, _)| u == url) {
+                tx.execute("DELETE FROM tabs WHERE id = ?1", [id])?;
+                deleted.push(*id);
+            }
+        }
+        let mut order = Vec::with_capacity(items.len());
+        for (url, title) in items {
+            let elsewhere: bool = tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM tabs WHERE space_id = ?1 AND kind != 'ephemeral' AND COALESCE(pinned_url, url) = ?2
+                                AND NOT EXISTS (SELECT 1 FROM live_items l WHERE l.tab_id = tabs.id AND l.folder_id IS tabs.folder_id))",
+                params![space_id, url],
+                |r| r.get(0),
+            )?;
+            match kept.iter().find(|(_, u)| u == url) {
+                None if elsewhere => {}
+                Some((id, _)) => {
+                    tx.execute("UPDATE tabs SET title = ?2 WHERE id = ?1", params![id, title])?;
+                    order.push(*id);
+                }
+                None => {
+                    tx.execute(
+                        "INSERT INTO tabs (space_id, folder_id, kind, url, title, position, pinned_url) VALUES (?1, ?2, 'pinned', ?3, ?4, 0, ?3)",
+                        params![space_id, folder, url, title],
+                    )?;
+                    let id = tx.last_insert_rowid();
+                    tx.execute("INSERT INTO live_items (tab_id, folder_id) VALUES (?1, ?2)", params![id, folder])?;
+                    order.push(id);
+                }
+            }
+        }
+        let others: Vec<Id> = {
+            let mut stmt = tx.prepare(
+                "SELECT id FROM tabs WHERE folder_id = ?1 AND kind = 'pinned' AND id NOT IN (SELECT tab_id FROM live_items WHERE folder_id = ?1) ORDER BY position",
+            )?;
+            let rows = stmt.query_map([folder], |r| r.get(0))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        for (pos, id) in (0i64..).zip(order.iter().chain(&others)) {
+            tx.execute("UPDATE tabs SET position = ?2 WHERE id = ?1", params![id, pos])?;
+        }
+        tx.commit()?;
+        Ok(deleted)
+    }
+
+    /// The live items of a space the user has not opened yet.
+    pub fn unread_live_items(&self, space_id: Id) -> Result<HashSet<Id>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT l.tab_id FROM live_items l JOIN tabs t ON t.id = l.tab_id AND t.folder_id = l.folder_id WHERE t.space_id = ?1 AND l.unread = 1",
+        )?;
+        let rows = stmt.query_map([space_id], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn mark_live_read(&self, tab: Id) -> Result<()> {
+        self.conn.execute("UPDATE live_items SET unread = 0 WHERE tab_id = ?1", [tab])?;
         Ok(())
     }
 
@@ -1546,7 +1834,7 @@ impl Store {
         self.settings_rev.load(std::sync::atomic::Ordering::Relaxed)
     }
 
-    fn settings_changed(&self) {
+    pub(crate) fn settings_changed(&self) {
         self.settings_rev.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 
@@ -1945,6 +2233,7 @@ impl Store {
             color: String::new(),
             schedule: Schedule::default(),
             hidden: false,
+            theme_id: None,
         };
         tx.commit()?;
         self.chats_changed();
@@ -1970,9 +2259,10 @@ impl Store {
     pub fn put_extension(&self, e: &InstalledExtension) -> Result<()> {
         self.conn.execute(
             &format!(
-                "INSERT INTO extensions ({EXTENSION_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+                "INSERT INTO extensions ({EXTENSION_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
              ON CONFLICT (profile_id, install_id) DO UPDATE SET source = ?3, path = ?4, name = ?5, version = ?6, sha256 = ?7,
-             archive_sha256 = ?8, permissions = ?9, enabled = ?10, all_sites = ?11, owner_id = ?12, asset = ?13, release_tag = ?14, tarn_runtime = ?15"
+             archive_sha256 = ?8, permissions = ?9, enabled = ?10, all_sites = ?11, owner_id = ?12, asset = ?13, release_tag = ?14, tarn_runtime = ?15,
+             api_switches = ?16"
             ),
             params![
                 e.profile_id,
@@ -1989,7 +2279,8 @@ impl Store {
                 e.owner_id,
                 e.asset,
                 e.release_tag,
-                e.tarn_runtime
+                e.tarn_runtime,
+                e.api_switches
             ],
         )?;
         Ok(())
@@ -2165,6 +2456,89 @@ impl Store {
         Ok(())
     }
 
+    /// Installed search bar effects, oldest first.
+    pub fn effects(&self) -> Result<Vec<InstalledEffect>> {
+        let mut stmt = self.conn.prepare(&format!("SELECT {EFFECT_COLUMNS} FROM effects ORDER BY id"))?;
+        let rows = stmt.query_map([], effect_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn effect(&self, id: Id) -> Result<Option<InstalledEffect>> {
+        Ok(self.conn.query_row(&format!("SELECT {EFFECT_COLUMNS} FROM effects WHERE id = ?1"), [id], effect_row).optional()?)
+    }
+
+    /// Inserts `e` when its id is 0, else replaces that row; returns the row's id. CSS over
+    /// `MAX_EFFECT_CSS` bytes is refused.
+    pub fn put_effect(&self, e: &InstalledEffect) -> Result<Id> {
+        if e.css.len() > MAX_EFFECT_CSS {
+            return Err(Error::Invalid("effect over 16 KiB"));
+        }
+        let values = params![e.source, e.repo_id, e.owner_id, e.tag, e.name, e.author, e.version, e.kind, e.css, e.sha256, e.installed_at, e.updated_at];
+        if e.id == 0 {
+            self.conn.execute(
+                "INSERT INTO effects (source, repo_id, owner_id, tag, name, author, version, kind, css, sha256, installed_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                values,
+            )?;
+            return Ok(self.conn.last_insert_rowid());
+        }
+        let changed = self.conn.execute(
+            "UPDATE effects SET source = ?1, repo_id = ?2, owner_id = ?3, tag = ?4, name = ?5, author = ?6, version = ?7, kind = ?8,
+             css = ?9, sha256 = ?10, installed_at = ?11, updated_at = ?12 WHERE id = ?13",
+            params![e.source, e.repo_id, e.owner_id, e.tag, e.name, e.author, e.version, e.kind, e.css, e.sha256, e.installed_at, e.updated_at, e.id],
+        )?;
+        if changed == 0 {
+            return Err(Error::Invalid("effect"));
+        }
+        Ok(e.id)
+    }
+
+    pub fn delete_effect(&self, id: Id) -> Result<()> {
+        self.conn.execute("DELETE FROM effects WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    /// Installed start page backdrops, oldest first.
+    pub fn backdrops(&self) -> Result<Vec<InstalledBackdrop>> {
+        let mut stmt = self.conn.prepare(&format!("SELECT {BACKDROP_COLUMNS} FROM backdrops ORDER BY id"))?;
+        let rows = stmt.query_map([], backdrop_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn backdrop(&self, id: Id) -> Result<Option<InstalledBackdrop>> {
+        Ok(self.conn.query_row(&format!("SELECT {BACKDROP_COLUMNS} FROM backdrops WHERE id = ?1"), [id], backdrop_row).optional()?)
+    }
+
+    /// Inserts `b` when its id is 0, else replaces that row; returns the row's id. CSS over
+    /// `MAX_BACKDROP_CSS` bytes is refused.
+    pub fn put_backdrop(&self, b: &InstalledBackdrop) -> Result<Id> {
+        if b.css.len() > MAX_BACKDROP_CSS {
+            return Err(Error::Invalid("backdrop over 256 KiB"));
+        }
+        if b.id == 0 {
+            self.conn.execute(
+                "INSERT INTO backdrops (source, repo_id, owner_id, tag, name, author, version, css, sha256, installed_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                params![b.source, b.repo_id, b.owner_id, b.tag, b.name, b.author, b.version, b.css, b.sha256, b.installed_at, b.updated_at],
+            )?;
+            return Ok(self.conn.last_insert_rowid());
+        }
+        let changed = self.conn.execute(
+            "UPDATE backdrops SET source = ?1, repo_id = ?2, owner_id = ?3, tag = ?4, name = ?5, author = ?6, version = ?7,
+             css = ?8, sha256 = ?9, installed_at = ?10, updated_at = ?11 WHERE id = ?12",
+            params![b.source, b.repo_id, b.owner_id, b.tag, b.name, b.author, b.version, b.css, b.sha256, b.installed_at, b.updated_at, b.id],
+        )?;
+        if changed == 0 {
+            return Err(Error::Invalid("backdrop"));
+        }
+        Ok(b.id)
+    }
+
+    pub fn delete_backdrop(&self, id: Id) -> Result<()> {
+        self.conn.execute("DELETE FROM backdrops WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
     /// App-wide settings that belong to no profile, such as the filter-list update switch.
     pub fn setting(&self, key: &str) -> Result<Option<String>> {
         Ok(self.conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0)).optional()?)
@@ -2207,6 +2581,41 @@ fn theme_row(r: &Row) -> rusqlite::Result<InstalledTheme> {
     })
 }
 
+fn effect_row(r: &Row) -> rusqlite::Result<InstalledEffect> {
+    Ok(InstalledEffect {
+        id: r.get(0)?,
+        source: r.get(1)?,
+        repo_id: r.get(2)?,
+        owner_id: r.get(3)?,
+        tag: r.get(4)?,
+        name: r.get(5)?,
+        author: r.get(6)?,
+        version: r.get(7)?,
+        kind: r.get(8)?,
+        css: r.get(9)?,
+        sha256: r.get(10)?,
+        installed_at: r.get(11)?,
+        updated_at: r.get(12)?,
+    })
+}
+
+fn backdrop_row(r: &Row) -> rusqlite::Result<InstalledBackdrop> {
+    Ok(InstalledBackdrop {
+        id: r.get(0)?,
+        source: r.get(1)?,
+        repo_id: r.get(2)?,
+        owner_id: r.get(3)?,
+        tag: r.get(4)?,
+        name: r.get(5)?,
+        author: r.get(6)?,
+        version: r.get(7)?,
+        css: r.get(8)?,
+        sha256: r.get(9)?,
+        installed_at: r.get(10)?,
+        updated_at: r.get(11)?,
+    })
+}
+
 fn extension_row(r: &Row) -> rusqlite::Result<InstalledExtension> {
     Ok(InstalledExtension {
         profile_id: r.get(0)?,
@@ -2224,6 +2633,7 @@ fn extension_row(r: &Row) -> rusqlite::Result<InstalledExtension> {
         asset: r.get(12)?,
         release_tag: r.get(13)?,
         tarn_runtime: r.get(14)?,
+        api_switches: r.get(15)?,
     })
 }
 
@@ -2260,11 +2670,12 @@ fn space_row(r: &Row) -> rusqlite::Result<Space> {
             end: r.get::<_, i64>(8)?.rem_euclid(24) as u8,
         },
         hidden: r.get(9)?,
+        theme_id: r.get(10)?,
     })
 }
 
 fn folder_row(r: &Row) -> rusqlite::Result<Folder> {
-    Ok(Folder { id: r.get(0)?, space_id: r.get(1)?, parent_id: r.get(2)?, name: r.get(3)?, position: r.get(4)?, icon: r.get(5)? })
+    Ok(Folder { id: r.get(0)?, space_id: r.get(1)?, parent_id: r.get(2)?, name: r.get(3)?, position: r.get(4)?, icon: r.get(5)?, live_source: r.get(6)? })
 }
 
 fn group_row(r: &Row) -> rusqlite::Result<Group> {
@@ -2376,6 +2787,28 @@ mod tests {
     }
 
     #[test]
+    fn sync_ids_backfilled() {
+        let mut s = store_before("CREATE TABLE sync_tombstones");
+        s.conn
+            .execute_batch(
+                "INSERT INTO profiles (id, name, data_store_uuid) VALUES (1, 'P', 'u');
+                 INSERT INTO spaces (id, profile_id, name, icon, position) VALUES (1, 1, 'A', '', 0), (2, 1, 'B', '', 1);",
+            )
+            .unwrap();
+        s.migrate().unwrap();
+        let ids: Vec<(String, i64)> = s
+            .conn
+            .prepare("SELECT sync_id, updated_at FROM spaces")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert!(ids.iter().all(|(id, at)| id.len() == 32 && *at > 0));
+        assert_ne!(ids[0].0, ids[1].0);
+    }
+
+    #[test]
     fn count_many_matches_repeated_count() {
         let dump = |s: &Store| -> Vec<String> {
             let mut rows = Vec::new();
@@ -2449,6 +2882,28 @@ mod tests {
     }
 
     #[test]
+    fn a_space_theme_is_kept_and_cleared_with_its_theme() {
+        let mut store = store_before("ADD COLUMN theme_id");
+        store
+            .conn
+            .execute_batch(
+                "INSERT INTO profiles (id, name, data_store_uuid) VALUES (1, 'P', 'uuid');
+             INSERT INTO spaces (id, profile_id, name, icon, position) VALUES (1, 1, 'A', '', 0), (2, 1, 'B', '', 1);",
+            )
+            .unwrap();
+        store.migrate().unwrap();
+        assert!(store.spaces(1).unwrap().iter().all(|s| s.theme_id.is_none()), "old spaces show the chosen theme");
+        store.set_space_theme(1, Some("theme:7")).unwrap();
+        store.set_space_theme(2, Some("builtin:ember")).unwrap();
+        assert_eq!(store.spaces(1).unwrap()[0].theme_id.as_deref(), Some("theme:7"));
+        store.clear_space_theme("theme:7").unwrap();
+        let themes: Vec<_> = store.spaces(1).unwrap().into_iter().map(|s| s.theme_id).collect();
+        assert_eq!(themes, [None, Some("builtin:ember".to_owned())]);
+        store.set_space_theme(2, None).unwrap();
+        assert_eq!(store.spaces(1).unwrap()[1].theme_id, None);
+    }
+
+    #[test]
     fn a_cert_exception_is_one_per_host_and_port_and_goes_with_the_site_data() {
         let store = Store::open_in_memory().unwrap();
         let p = store.create_profile("P", "u", false).unwrap();
@@ -2510,6 +2965,56 @@ mod tests {
     }
 
     #[test]
+    fn effects_are_kept_replaced_capped_and_deleted() {
+        let store = Store::open_in_memory().unwrap();
+        assert!(store.effects().unwrap().is_empty());
+        let mut e = InstalledEffect {
+            source: "official:aurora".into(),
+            name: "Aurora".into(),
+            kind: "aurora".into(),
+            css: ":root { --tarn-effect: aurora }".into(),
+            installed_at: 5,
+            updated_at: 5,
+            ..Default::default()
+        };
+        e.id = store.put_effect(&e).unwrap();
+        assert_eq!(store.effect(e.id).unwrap().as_ref(), Some(&e));
+        e.version = "2".into();
+        e.updated_at = 6;
+        assert_eq!(store.put_effect(&e).unwrap(), e.id, "a set id replaces the row");
+        assert_eq!(store.effects().unwrap(), [e.clone()]);
+        assert!(store.put_effect(&InstalledEffect { css: "x".repeat(MAX_EFFECT_CSS + 1), ..e.clone() }).is_err());
+        assert!(store.put_effect(&InstalledEffect { id: e.id + 9, ..e.clone() }).is_err(), "an unknown id is not inserted");
+        store.delete_effect(e.id).unwrap();
+        assert_eq!(store.effect(e.id).unwrap(), None);
+    }
+
+    #[test]
+    fn backdrops_are_kept_replaced_capped_and_deleted() {
+        let store = Store::open_in_memory().unwrap();
+        assert!(store.backdrops().unwrap().is_empty());
+        let mut b = InstalledBackdrop {
+            source: "official:rain".into(),
+            name: "Rain".into(),
+            css: "@tarn-backdrop { name: Rain; }".into(),
+            installed_at: 5,
+            updated_at: 5,
+            ..Default::default()
+        };
+        b.id = store.put_backdrop(&b).unwrap();
+        assert_eq!(store.backdrop(b.id).unwrap().as_ref(), Some(&b));
+        b.version = "2".into();
+        b.updated_at = 6;
+        assert_eq!(store.put_backdrop(&b).unwrap(), b.id, "a set id replaces the row");
+        assert_eq!(store.backdrops().unwrap(), [b.clone()]);
+        assert!(store.put_backdrop(&InstalledBackdrop { css: "x".repeat(MAX_BACKDROP_CSS), ..b.clone() }).is_ok(), "the limit itself is allowed");
+        assert!(store.put_backdrop(&InstalledBackdrop { css: "x".repeat(MAX_BACKDROP_CSS + 1), ..b.clone() }).is_err());
+        assert!(store.put_backdrop(&InstalledBackdrop { id: b.id + 9, ..b.clone() }).is_err(), "an unknown id is not inserted");
+        store.delete_backdrop(b.id).unwrap();
+        assert_eq!(store.backdrop(b.id).unwrap(), None);
+    }
+
+    #[test]
     fn settings_are_listed_by_literal_prefix() {
         let store = Store::open_in_memory().unwrap();
         for (key, value) in [("keymap.tarn::NewTab", "alt-cmd-k"), ("keymap_x", "no"), ("keymap%", "no"), ("other", "no")] {
@@ -2532,6 +3037,24 @@ mod tests {
         store.migrate().unwrap();
         assert_eq!(store.tab(1).unwrap().web_engine, None);
         assert!(store.conn.execute("UPDATE tabs SET web_engine = 'gecko' WHERE id = 1", []).is_err());
+    }
+
+    #[test]
+    fn tabs_from_before_page_seen_count_as_seen() {
+        let mut store = store_before("ADD COLUMN page_seen");
+        store
+            .conn
+            .execute_batch(
+                "INSERT INTO profiles (id, name, data_store_uuid) VALUES (1, 'P', 'uuid');
+             INSERT INTO spaces (id, profile_id, name, icon, position) VALUES (1, 1, 'S', '', 0);
+             INSERT INTO tabs (id, space_id, kind, url, title, position) VALUES (1, 1, 'ephemeral', 'https://a.test/', 'A', 0);",
+            )
+            .unwrap();
+        store.migrate().unwrap();
+        assert!(!store.mark_tab_page_seen(1).unwrap());
+        let new = store.create_tab(1, TabKind::Ephemeral, None, "https://b.test/", "").unwrap();
+        assert!(store.mark_tab_page_seen(new.id).unwrap());
+        assert!(!store.mark_tab_page_seen(new.id).unwrap());
     }
 
     #[test]
@@ -2606,6 +3129,7 @@ mod tests {
         store.put_extension(&e).unwrap();
         e.path = "/x/2".into();
         e.tarn_runtime = true;
+        e.api_switches = "scripting=off".into();
         store.put_extension(&e).unwrap();
         assert_eq!(store.extensions(p.id).unwrap(), [e.clone()]);
         store.set_extension_host(p.id, "i1", "a.test", true).unwrap();

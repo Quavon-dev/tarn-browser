@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use browser_core::cert_error::{self, CertError, CertPage, Exception, Problem, Step};
 use browser_core::suggest;
 use browser_core::tabs::TabKey;
@@ -110,7 +113,13 @@ impl<D: Platform> Shell<D> {
     /// The current profile's exceptions; a private space never has any. Every read also updates
     /// the profile's `Exceptions`, which remembers each site that had one until quit.
     pub fn cert_exceptions(&self) -> Vec<Exception> {
-        let Some((false, profile)) = self.model.profile() else { return Vec::new() };
+        self.model.profile().map_or_else(Vec::new, |(private, profile)| self.cert_exceptions_of(private, profile))
+    }
+
+    pub(crate) fn cert_exceptions_of(&self, private: bool, profile: store::Id) -> Vec<Exception> {
+        if private {
+            return Vec::new();
+        }
         let list = cert_error::exceptions(&self.core.disk, profile);
         self.cert_seen.borrow_mut().entry(profile).or_default().set(list.clone());
         list

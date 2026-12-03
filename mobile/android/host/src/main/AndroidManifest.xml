@@ -27,6 +27,21 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:host="*" android:mimeType="*/*" />
+                <data android:pathPattern=".*\\.tarnspace" />
+                <data android:pathPattern=".*\\..*\\.tarnspace" />
+                <data android:pathPattern=".*\\..*\\..*\\.tarnspace" />
+            </intent-filter>
         </activity>
         <activity
             android:name=".PrivateActivity"
@@ -36,6 +51,16 @@
             android:launchMode="singleTask"
             android:autoRemoveFromRecents="true"
             android:label="Tarn Private"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection|colorMode|touchscreen|mcc|mnc|grammaticalGender"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name=".MiniActivity"
+            android:exported="false"
+            android:taskAffinity="de.quavon.tarn.mini"
+            android:excludeFromRecents="true"
+            android:resizeableActivity="true"
+            android:label="Tarn"
+            android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection|colorMode|touchscreen|mcc|mnc|grammaticalGender"
             android:windowSoftInputMode="adjustResize" />
         <service

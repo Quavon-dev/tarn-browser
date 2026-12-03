@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::path::PathBuf;
 
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -488,25 +491,31 @@ fn dacl_protected(path: &[u16]) -> std::io::Result<bool> {
 }
 
 /// The SID of the user this process runs as, in SDDL's `S-1-…` form.
-fn current_user_sid() -> std::io::Result<String> {
-    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, LocalFree};
-    use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
-    use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser};
+pub(crate) fn current_user_sid() -> std::io::Result<String> {
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::Security::TOKEN_QUERY;
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
     let mut token: HANDLE = std::ptr::null_mut();
     // SAFETY: the current-process pseudo handle needs no closing; `token` is closed below.
     if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
         return Err(std::io::Error::last_os_error());
     }
-    let mut buffer = vec![0u64; 128];
-    let mut written = 0;
-    // SAFETY: `buffer` is writable for the size passed and aligned for TOKEN_USER.
-    let read = unsafe { GetTokenInformation(token, TokenUser, buffer.as_mut_ptr().cast(), (buffer.len() * 8) as u32, &mut written) } != 0;
-    let error = std::io::Error::last_os_error();
+    let sid = token_user_sid(token);
     // SAFETY: closes the token opened above.
     unsafe { CloseHandle(token) };
-    if !read {
-        return Err(error);
+    sid
+}
+
+/// The SID of the user `token` belongs to, in SDDL's `S-1-…` form; the caller keeps `token` open.
+pub(crate) fn token_user_sid(token: windows_sys::Win32::Foundation::HANDLE) -> std::io::Result<String> {
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
+    use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_USER, TokenUser};
+    let mut buffer = vec![0u64; 128];
+    let mut written = 0;
+    // SAFETY: `token` is open with query access; `buffer` is writable for the size passed and aligned for TOKEN_USER.
+    if unsafe { GetTokenInformation(token, TokenUser, buffer.as_mut_ptr().cast(), (buffer.len() * 8) as u32, &mut written) } == 0 {
+        return Err(std::io::Error::last_os_error());
     }
     let mut text: windows_sys::core::PWSTR = std::ptr::null_mut();
     // SAFETY: `buffer` now holds a TOKEN_USER whose SID points into `buffer`; on success `text` is a

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -11,9 +14,10 @@ use engine::tarn_ext::PageKind;
 use nsh_base::button;
 use nsh_core::prelude::*;
 use serde_json::{Value, json};
+use shield::ShieldLevel;
 use store::{Id, Store};
 use tarn_nsh_shared::controls::{secure_button, secure_surface};
-use tarn_nsh_shared::extensions::{Host, extensions};
+use tarn_nsh_shared::extensions::{CommandRow, Host, extensions};
 use tarn_nsh_shared::theme::Secure;
 
 use super::{SHELL, Screen, Ui, glyph_row, label};
@@ -93,7 +97,7 @@ impl Host for Exts {
         self.0.read(|s| s.ext.rt.has_options(profile, install_id))
     }
     fn open_options(self, profile: Id, install_id: &str) {
-        self.0.act(|s| s.open_options(profile, install_id, Instant::now()));
+        self.0.act(|s| s.open_options(profile, install_id, PageKind::Options, Instant::now()));
         if self.0.read(|s| s.popup().is_some()) {
             self.0.show(Screen::ExtensionPopup);
         }
@@ -101,23 +105,32 @@ impl Host for Exts {
     fn notice(self) -> Option<String> {
         (!ext::worlds_supported()).then(|| NO_WORLDS.to_owned())
     }
-    fn store_link_allowed(self, tab: TabKey) -> bool {
-        self.0.read(|s| s.store_link_allowed(tab))
+    fn store_link_allowed(self, tab: TabKey, store_url: &str) -> bool {
+        self.0.read(|s| s.store_link_allowed(tab, store_url))
     }
-    fn open_link(self, url: &'static str) {
-        self.0.act(|s| {
-            s.new_tab(Some(url));
+    fn commands(self, profile: Id) -> Vec<(String, String, browser_core::tarn_ext::manifest::Command)> {
+        self.0.read(|s| s.ext.rt.commands(profile))
+    }
+    fn open_link(self, url: &str) {
+        let url = url.to_owned();
+        self.0.act(move |s| {
+            s.new_tab(Some(&url));
             Vec::new()
         });
         self.0.show(Screen::Browse);
     }
 }
 
-pub(super) fn store_link(ui: Ui, key: TabKey, id: &str) {
+pub(super) fn store_link(ui: Ui, key: TabKey, payload: &str) {
     if !ui.read(|s| s.core.admit_store_link(Instant::now())) {
         return;
     }
-    match tarn_nsh_shared::extensions::store_link(Exts(ui), key, id) {
+    let id = match browser_core::extensions::StoreLink::parse(payload) {
+        Some(browser_core::extensions::StoreLink::Extension(id)) => id,
+        Some(browser_core::extensions::StoreLink::Theme(id)) => return super::appearance::store_link(ui, key, &id),
+        None => return,
+    };
+    match tarn_nsh_shared::extensions::store_link(Exts(ui), key, &id) {
         Ok(()) => ui.show(Screen::Extensions),
         Err(why) => ui.act_on_screen(|s| {
             s.notice = Some(why);
@@ -126,16 +139,22 @@ pub(super) fn store_link(ui: Ui, key: TabKey, id: &str) {
     }
 }
 
-pub(super) fn command_rows(ui: Ui) -> Vec<(String, Option<(Id, String)>)> {
+pub(super) fn command_rows(ui: Ui) -> Vec<(String, CommandRow)> {
     tarn_nsh_shared::extensions::command_rows(Exts(ui))
 }
 
-/// Runs a command bar extension row: an install's options page, or the package picker beside
-/// the Extensions pane for `None`.
-pub(super) fn run_row(ui: Ui, row: Option<(Id, String)>) {
+/// Runs a command bar extension row: an install's options page or command, or the package
+/// picker beside the Extensions pane.
+pub(super) fn run_row(ui: Ui, row: CommandRow) {
     match row {
-        Some((profile, install)) => Exts(ui).open_options(profile, &install),
-        None => {
+        CommandRow::Options(profile, install) => Exts(ui).open_options(profile, &install),
+        CommandRow::Command(_, install, name) if name == "_execute_action" => {
+            ui.act(|s| s.click_action(&install, Instant::now()));
+            let opened = ui.read(|s| s.popup().is_some());
+            ui.show(if opened { Screen::ExtensionPopup } else { Screen::Browse });
+        }
+        CommandRow::Command(_, install, name) => ui.act(|s| s.run_command(&install, &name, Instant::now())),
+        CommandRow::Install => {
             ui.show(Screen::Extensions);
             tarn_nsh_shared::extensions::choose_file(Exts(ui));
         }
@@ -190,11 +209,13 @@ fn page_view(ui: Ui, page: PageView, hidden: bool) -> impl IntoElement {
                 PageKind::Background => "background",
                 PageKind::Popup => "popup",
                 PageKind::Options => "options",
+                PageKind::SidePanel => "side panel",
             }),
         )
         .prop("world", json!(page.world))
         .prop("bootstrap", json!(page.bootstrap))
         .prop("level", json!(page.level))
+        .prop("lists", move || json!(ui.read_data(|s| shield::groups::switched_on(|k| s.core.disk.setting(k).ok().flatten()))))
         .prop("url", json!(page.url))
         .on_native_event(move |e: &NativeEvent| {
             if &*e.name == MESSAGE {
@@ -242,6 +263,70 @@ pub(super) fn popup(ui: Ui) -> impl IntoElement {
                 .into_element(),
         )
     })
+}
+
+/// An extension's sign-in sheet over the window: the page's site and title with Cancel, and the
+/// page in a view of the extension's profile that stops at its redirect without loading it.
+pub(super) fn sign_in(ui: Ui) -> impl IntoElement {
+    let open = computed(move || ui.read(|s| s.ext.auth.as_ref().map(|a| (a.profile, a.request))));
+    dynamic(move || open.get().map(|(profile, _)| untracked(|| sign_in_sheet(ui, profile))))
+}
+
+fn sign_in_sheet(ui: Ui, profile: Id) -> View {
+    let auth = computed(move || ui.read(|s| s.ext.auth.clone()));
+    let props = computed(move || ui.read_data(|s| s.profile_props_of(false, profile)));
+    let handle = element_ref();
+    let site = move || {
+        let url = auth.get().and_then(|a| url::Url::parse(&a.url).ok());
+        let (host, insecure) = url.map(|u| browser_core::command::address(&u)).unwrap_or_default();
+        if insecure { format!("Not Secure \u{2014} {host}") } else { host }
+    };
+    let title = move || auth.get().map(|a| browser_core::text::bounded_title(&a.title)).unwrap_or_default();
+    let page = native("tarn.webview")
+        .element_ref(&handle)
+        .prop("tab", json!("signIn"))
+        .prop("profile", move || json!(props.get().map(|p| p.profile)))
+        .prop("level", move || json!(props.get().map_or(ShieldLevel::Lockdown, |p| p.level).as_str()))
+        .prop("levels", move || json!(props.get().map(|p| p.levels)))
+        .prop("lists", move || json!(props.get().map(|p| p.lists).unwrap_or_default()))
+        .prop("safeBrowsing", move || json!(props.get().is_none_or(|p| p.safe_browsing)))
+        .prop("dark", move || json!(!Theme::is_light()))
+        .prop("authRedirect", move || json!(auth.get().map(|a| a.redirect)))
+        .prop("load", move || auth.get().map_or(Value::Null, |a| json!({ "url": a.load.url, "seq": a.load.seq, "opener": a.load.opener })))
+        .prop("active", json!(true))
+        .on_native_event(move |e: &NativeEvent| match (&*e.name, e.data.get("id").and_then(Value::as_u64)) {
+            ("prompt", Some(id)) => handle.command("answer", json!({ "id": id, "accept": false })),
+            _ => ui.act(|s| s.auth_event(&e.name, &e.data, Instant::now())),
+        })
+        .flex_1();
+    view()
+        .test_id("sign-in")
+        .absolute()
+        .inset_0()
+        .z_index(4)
+        .pt_safe_area()
+        .pb_safe_area()
+        .bg(Theme::surface)
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .pl_4()
+                .pr_2()
+                .min_h(px(TOUCH_TARGET))
+                .child(view().flex_1().child(label(site).font_weight(FontWeight::SEMIBOLD).number_of_lines(1)).child(super::caption(title).number_of_lines(1)))
+                .child(
+                    button()
+                        .accessibility_label("Cancel")
+                        .h(px(TOUCH_TARGET))
+                        .px_3()
+                        .justify_center()
+                        .on_press(move || ui.act(|s| s.finish_auth(None, Instant::now())))
+                        .child(text("Cancel").text_size(px(TEXT_TITLE)).text_color(Theme::accent_text)),
+                ),
+        )
+        .child(page)
 }
 
 pub(super) fn close(ui: Ui) {

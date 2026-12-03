@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
@@ -6,13 +9,12 @@ use std::time::Instant;
 
 use block2::{DynBlock, RcBlock};
 use engine::downloads::{flagged_source, folder_for, free_path, sanitize_filename, sorted_dir};
-use engine::nav_policy::Site;
 use objc2::rc::Retained;
 use objc2::runtime::{NSObjectProtocol, ProtocolObject};
 use objc2::{MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
 use objc2_core_foundation::CGRect;
-use objc2_foundation::{NSData, NSError, NSObject, NSProgressReporting, NSString, NSTimer, NSURL, NSURLResponse};
-use objc2_web_kit::{WKDownload, WKDownloadDelegate, WKWebViewConfiguration, WKWebpagePreferences};
+use objc2_foundation::{NSData, NSError, NSHTTPURLResponse, NSObject, NSProgressReporting, NSString, NSTimer, NSURL, NSURLRequest, NSURLResponse};
+use objc2_web_kit::{WKDownload, WKDownloadDelegate, WKDownloadRedirectPolicy, WKWebViewConfiguration, WKWebpagePreferences};
 use serde_json::{Value, json};
 use url::Url;
 
@@ -31,6 +33,16 @@ thread_local! {
     static UNSENT: RefCell<Vec<Value>> = const { RefCell::new(Vec::new()) };
     static DELEGATE: RefCell<Option<Retained<Downloads>>> = const { RefCell::new(None) };
     static TIMER: Cell<bool> = const { Cell::new(false) };
+    static REQUESTED: RefCell<Vec<(Retained<WKDownload>, Requested)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A download the shell started for an extension (`start`): its request, the name it asked for
+/// and whether its address had to stay on https.
+#[derive(Clone)]
+struct Requested {
+    request: u64,
+    name: Option<String>,
+    https_only: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,8 +80,24 @@ define_class!(
 
     unsafe impl WKDownloadDelegate for Downloads {
         #[unsafe(method(download:decideDestinationUsingResponse:suggestedFilename:completionHandler:))]
-        fn destination(&self, download: &WKDownload, _response: &NSURLResponse, suggested: &NSString, handler: &DestinationHandler) {
-            destination(download, &suggested.to_string(), handler);
+        fn destination(&self, download: &WKDownload, response: &NSURLResponse, suggested: &NSString, handler: &DestinationHandler) {
+            let response = response.URL().and_then(|u| u.absoluteString()).and_then(|s| Url::parse(&s.to_string()).ok());
+            destination(download, response, &suggested.to_string(), handler);
+        }
+
+        /// A download the shell started follows only a redirect it could have been started at
+        /// itself, never one into the private network, to a site at Lockdown or to a host on a
+        /// domain set or the malware list (S10, S18); a page's follows every redirect.
+        #[unsafe(method(download:willPerformHTTPRedirection:newRequest:decisionHandler:))]
+        fn redirected(
+            &self,
+            download: &WKDownload,
+            _response: &NSHTTPURLResponse,
+            request: &NSURLRequest,
+            handler: &DynBlock<dyn Fn(WKDownloadRedirectPolicy)>,
+        ) {
+            let allowed = redirect_allowed(download, request);
+            handler.call((if allowed { WKDownloadRedirectPolicy::Allow } else { WKDownloadRedirectPolicy::Cancel },));
         }
 
         #[unsafe(method(downloadDidFinish:))]
@@ -128,7 +156,7 @@ fn download_url(download: &WKDownload) -> String {
 }
 
 fn flagged(props: &Props, urls: [Option<Url>; 3]) -> Option<Url> {
-    flagged_source(urls, |u| Site::new(props.site(u)))
+    flagged_source(urls, |u| props.verdict(u))
 }
 
 fn live(view: &Weak<Inner>) -> Option<Rc<Inner>> {
@@ -180,6 +208,53 @@ pub(crate) fn adopt(download: &WKDownload, origin: Weak<Inner>, mtm: MainThreadM
     unsafe { download.setDelegate(Some(ProtocolObject::from_ref(&*delegate))) };
 }
 
+fn requested(download: &WKDownload, keep: bool) -> Option<Requested> {
+    REQUESTED.with(|r| {
+        let mut list = r.borrow_mut();
+        let at = list.iter().position(|(d, _)| std::ptr::eq(Retained::as_ptr(d), download))?;
+        Some(if keep { list[at].1.clone() } else { list.remove(at).1 })
+    })
+}
+
+fn redirect_allowed(download: &WKDownload, request: &NSURLRequest) -> bool {
+    let Some(asked) = requested(download, true) else { return true };
+    let origin = ORIGINS.with(|o| o.borrow().iter().find(|(d, _)| std::ptr::eq(Retained::as_ptr(d), download)).map(|(_, v)| v.clone()));
+    let url = request.URL().and_then(|u| u.absoluteString()).and_then(|s| Url::parse(&s.to_string()).ok());
+    let props = origin.as_ref().and_then(live).map(|v| v.props.borrow().clone());
+    url.zip(props).is_some_and(|(u, props)| engine::tarn_ext::download_hop_allowed(&u, asked.https_only, props.verdict(&u)))
+}
+
+/// `downloads.download` of an extension through `view`'s data store and the download checks of
+/// a link the user saved; every `download` event before the transfer has its own id carries the
+/// shell's `request`, a `failed` one when it never started.
+pub(crate) fn start(view: &Rc<Inner>, args: &Value) {
+    let request = args.get("request").and_then(Value::as_u64);
+    let name = args.get("name").and_then(Value::as_str).map(sanitize_filename).filter(|n| !n.is_empty());
+    let origin = Rc::downgrade(view);
+    let fail = |message: &str| {
+        emit(&origin, json!({ "id": next_id(), "state": "failed", "name": name.clone().unwrap_or_default(), "message": message, "request": request }))
+    };
+    let url = args.get("url").and_then(Value::as_str).and_then(|u| Url::parse(u).ok());
+    let (Some(request), Some(mut url), Some(web)) = (request, url, view.web()) else { return fail("the tab cannot download now.") };
+    let props = view.props.borrow().clone();
+    let https_only = props.site(&url).policy().https_only;
+    if engine::nav_policy::upgrades_to_https(&url, https_only) {
+        let _ = url.set_scheme("https");
+    }
+    if !engine::tarn_ext::download_hop_allowed(&url, https_only, props.verdict(&url)) {
+        return fail("this address cannot be downloaded.");
+    }
+    let Some(ns_url) = NSURL::URLWithString(&NSString::from_str(url.as_str())) else { return fail("this address cannot be downloaded.") };
+    let (mtm, asked) = (view.mtm, Requested { request, name: name.clone(), https_only });
+    let adopted = RcBlock::new(move |download: NonNull<WKDownload>| {
+        // SAFETY: WebKit passes a live download on the main thread for the duration of the call.
+        let download = unsafe { download.as_ref() };
+        REQUESTED.with(|r| r.borrow_mut().push((download.retain(), asked.clone())));
+        adopt(download, origin.clone(), mtm);
+    });
+    web.start_download(&NSURLRequest::requestWithURL(&ns_url), &adopted);
+}
+
 fn origin_of(download: &WKDownload) -> Weak<Inner> {
     ORIGINS.with(|o| {
         let mut origins = o.borrow_mut();
@@ -188,7 +263,7 @@ fn origin_of(download: &WKDownload) -> Weak<Inner> {
     })
 }
 
-fn refuse(download: &WKDownload, origin: Weak<Inner>, name: &str, message: &str) {
+fn refuse(download: &WKDownload, origin: Weak<Inner>, name: &str, message: &str, request: Option<u64>) {
     let id = next_id();
     TRANSFERS.with(|t| {
         t.borrow_mut().push(Transfer {
@@ -206,19 +281,25 @@ fn refuse(download: &WKDownload, origin: Weak<Inner>, name: &str, message: &str)
             resumer: None,
         })
     });
-    emit(&origin, json!({ "id": id, "state": "failed", "name": name, "message": message }));
+    emit(&origin, json!({ "id": id, "state": "failed", "name": name, "message": message, "request": request }));
 }
 
-fn destination(download: &WKDownload, suggested: &str, handler: &DestinationHandler) {
+fn destination(download: &WKDownload, response: Option<Url>, suggested: &str, handler: &DestinationHandler) {
     let origin = origin_of(download);
-    let name = sanitize_filename(suggested);
+    let asked = requested(download, false);
+    let ext_request = asked.as_ref().map(|a| a.request);
+    let name = asked.and_then(|a| a.name).unwrap_or_else(|| sanitize_filename(suggested));
     let Some(view) = live(&origin) else { return handler.call((std::ptr::null_mut(),)) };
+    if view.props.borrow().auth_redirect.is_some() {
+        refuse(download, origin, &name, "A sign-in window does not download.", ext_request);
+        return handler.call((std::ptr::null_mut(),));
+    }
     if !view.admit_download(Instant::now()) {
-        refuse(download, origin, &name, "Too many downloads at once.");
+        refuse(download, origin, &name, "Too many downloads at once.", ext_request);
         return handler.call((std::ptr::null_mut(),));
     }
     let Some(path) = downloads_dir().filter(|dir| std::fs::create_dir_all(dir).is_ok()).map(|dir| free_path(&dir, &name, saving)) else {
-        refuse(download, origin, &name, "The Downloads folder could not be created.");
+        refuse(download, origin, &name, "The Downloads folder could not be created.", ext_request);
         return handler.call((std::ptr::null_mut(),));
     };
     let shown = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or(name);
@@ -228,9 +309,9 @@ fn destination(download: &WKDownload, suggested: &str, handler: &DestinationHand
     let url = request.and_then(|r| r.URL()).and_then(|u| u.absoluteString()).and_then(|s| Url::parse(&s.to_string()).ok());
     let page = view.web().and_then(|w| w.current_url());
     let props = view.props.borrow().clone();
-    let source = flagged(&props, [url.clone(), None, page]);
+    let source = flagged(&props, [url.clone(), response, page]);
     let path_text = path.to_string_lossy().into_owned();
-    emit(&origin, json!({ "id": id, "state": "started", "name": shown, "pausable": true }));
+    emit(&origin, json!({ "id": id, "state": "started", "name": shown, "pausable": true, "request": ext_request }));
     let hold = source.as_ref().map(|_| handler.copy());
     TRANSFERS.with(|t| {
         t.borrow_mut().push(Transfer {
@@ -284,10 +365,13 @@ fn failed(download: &WKDownload, message: String, cancelled: bool) {
     match take(download) {
         Some(t) if t.state == State::Ended => {}
         Some(t) => emit(&t.origin, json!({ "id": t.id, "state": "failed", "name": t.name, "message": message })),
-        None if cancelled => {
+        None if cancelled && requested(download, true).is_none() => {
             origin_of(download);
         }
-        None => emit(&origin_of(download), json!({ "id": next_id(), "state": "failed", "name": "", "message": message })),
+        None => {
+            let request = requested(download, false).map(|a| a.request);
+            emit(&origin_of(download), json!({ "id": next_id(), "state": "failed", "name": "", "message": message, "request": request }));
+        }
     }
 }
 
@@ -399,6 +483,7 @@ fn resumer(profile: &str, mtm: MainThreadMarker) -> Retained<WebView> {
         let configuration = WKWebViewConfiguration::new(mtm);
         configuration.setWebsiteDataStore(&store);
         configuration.setDefaultWebpagePreferences(Some(&preferences));
+        configuration.setApplicationNameForUserAgent(Some(&crate::webkit::safari_application_name(mtm)));
         configuration
     };
     WebView::init_with(WebView::alloc(mtm), CGRect::default(), &configuration)

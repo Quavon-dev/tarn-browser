@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use nsh_base::{Input, button, input};
 use nsh_core::prelude::*;
 pub use tarn_nsh_shared::controls::{accent_pill, label, pill, section, segmented, surface, switch_row};
@@ -17,6 +20,7 @@ pub mod icons {
     pub const SHIELD_CHECK: ImageAsset = asset!("icons/shield-check.svg");
     pub const PLUS: ImageAsset = asset!("icons/plus.svg");
     pub const CLOSE: ImageAsset = asset!("icons/close.svg");
+    pub const MINUS: ImageAsset = asset!("icons/minus.svg");
     pub const CAMERA: ImageAsset = asset!("icons/camera.svg");
     pub const HISTORY: ImageAsset = asset!("icons/history.svg");
     pub const DOWNLOADS: ImageAsset = asset!("icons/circle-arrow-down.svg");
@@ -48,6 +52,11 @@ pub fn icon(asset: ImageAsset, color: impl Fn() -> Rgba + 'static) -> impl IntoE
 
 pub fn icon_button(asset: ImageAsset, label: &'static str, press: impl Fn() + 'static) -> nsh_base::ButtonElement {
     tarn_nsh_shared::controls::icon_button(icon(asset, Theme::text), label, press)
+}
+
+/// `icon_button` on Liquid Glass while it is on, for a toolbar.
+pub fn glass_icon_button(asset: ImageAsset, label: &'static str, press: impl Fn() + 'static) -> nsh_base::ButtonElement {
+    tarn_nsh_shared::controls::glass_icon_button(icon(asset, Theme::text), label, press)
 }
 
 pub fn caption(text_: impl IntoReactive<SharedString>) -> nsh_core::element::Text {

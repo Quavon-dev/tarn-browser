@@ -1,7 +1,11 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! What an AI agent does on a page (S31), as async function bodies for the engine's isolated
 //! world, the same on every engine. Element numbers live only in that world and only for the
-//! latest snapshot. Values of password, payment and one-time-code fields are never read out,
-//! also once a page switches such a field to plain text, password fields are never typed into, and a click, submit or Enter while such a field holds a
+//! latest snapshot; an element keeps its number in later snapshots of its document. Values of
+//! password, payment and one-time-code fields are never read out, also once a page switches such
+//! a field to plain text, password fields are never typed into, and a click, submit or Enter while such a field holds a
 //! value answers `confirm` until the user allows it. Fields inside cross-origin frames (hosted
 //! card fields) are out of reach of the isolated world and so not seen.
 
@@ -91,6 +95,7 @@ const filledSensitive = (also) => {
 };";
 
 const SNAPSHOT: &str = r"st.map = new Map();
+st.ids = st.ids || new WeakMap();
 const SEL = 'a[href],button,input:not([type=hidden]),select,textarea,summary,[contenteditable=true],[contenteditable=\x22\x22],[role=button],[role=link],[role=checkbox],[role=radio],[role=tab],[role=menuitem],[role=option],[role=switch],[role=combobox],[role=textbox],[role=searchbox],[onclick],[tabindex]:not([tabindex=\x22-1\x22])';
 const found = [];
 const walk = root => { for (const el of root.querySelectorAll(SEL)) found.push(el); for (const host of root.querySelectorAll('*')) if (host.shadowRoot) walk(host.shadowRoot); };
@@ -102,13 +107,14 @@ const roles = { a: 'link', button: 'button', select: 'combobox', textarea: 'text
 const inputRoles = { checkbox: 'checkbox', radio: 'radio', submit: 'button', button: 'button', reset: 'button', image: 'button', range: 'slider', file: 'file' };
 const roleOf = el => el.getAttribute('role') || roles[el.localName] || (el.localName === 'input' ? (inputRoles[el.type] || 'textbox') : (el.isContentEditable ? 'textbox' : 'clickable'));
 const nameOf = el => clean(el.getAttribute('aria-label') || (el.labels && el.labels[0] && el.labels[0].innerText) || el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('alt') || (el.localName === 'input' && /^(submit|button|reset)$/.test(el.type) && !sensitive(el) ? el.value : '') || (signedIn && (el.isContentEditable || el.localName === 'textarea' || /^(textbox|searchbox|combobox)$/.test(el.getAttribute('role') || '')) ? '' : el.innerText || el.textContent), 120);
-const lines = ['Address: ' + location.href, 'Title: ' + clean(document.title, 200), 'Scrolled: ' + Math.round(scrollY) + ' of ' + Math.max(0, document.documentElement.scrollHeight - innerHeight), 'Elements:'];
+const lines = ['Document: ' + st.doc, 'Address: ' + location.href, 'Title: ' + clean(document.title, 200), 'Scrolled: ' + Math.round(scrollY) + ' of ' + Math.max(0, document.documentElement.scrollHeight - innerHeight), 'Elements:'];
 let n = 0;
 for (const el of found) {
     if (n >= MAX) { lines.push('[more elements not listed; scroll and snapshot again]'); break; }
     const r = el.getBoundingClientRect();
     if (r.width <= 0 || r.height <= 0 || (el.checkVisibility && !el.checkVisibility({ visibilityProperty: true }))) continue;
-    const id = st.next++;
+    const id = st.ids.get(el) || st.next++;
+    st.ids.set(el, id);
     st.map.set(id, new WeakRef(el));
     n++;
     const role = roleOf(el);
@@ -268,6 +274,10 @@ impl AgentScript<'_> {
 
 pub fn base64(bytes: &[u8]) -> String {
     base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+pub fn unbase64(text: &str) -> Option<Vec<u8>> {
+    base64::engine::general_purpose::STANDARD.decode(text).ok()
 }
 
 #[cfg(test)]

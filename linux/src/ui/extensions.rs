@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use browser_core::extensions::StoreLink;
 use std::path::PathBuf;
 use std::rc::Rc;
 use tarn_nsh_shared::motion::Smooth;
@@ -10,17 +14,20 @@ use futures_util::StreamExt;
 use nsh_core::JsonValue;
 use nsh_core::prelude::*;
 use tarn_nsh_shared::controls::{secure_button, secure_surface};
+use tarn_nsh_shared::extensions::CommandRow;
 
 use super::{Panel, Ui, WINDOWS, act, read};
 use crate::browser::Notice;
-use crate::controls::{body, card, pill, small};
+use crate::controls::{body, card, icon_button, pill, small};
 use crate::data::Data;
 use crate::extensions::{self, Note, popup};
+use crate::icons;
 use crate::theme::{Secure, Theme};
 use store::{Id, Store};
 
 const TICK: std::time::Duration = std::time::Duration::from_secs(5);
 const OPTIONS_NEEDS_WINDOW: &str = "Open a window of this profile to see the extension's options.";
+const PANEL_NEEDS_WINDOW: &str = "Open a window of this profile to see the extension's side panel.";
 const POPUP_WIDTH: f32 = 360.;
 const POPUP_HEIGHT: f32 = 480.;
 
@@ -32,15 +39,25 @@ pub(super) fn route(core: Rc<Core<Data>>) {
             let windows = WINDOWS.with_borrow(Vec::clone);
             if let Note::PageClosed(page) = note {
                 windows.iter().filter(|ui| ui.ext_popup.get_untracked().is_some_and(|(_, _, p, _)| p == page)).for_each(|ui| ui.ext_popup.set(None));
+                windows.iter().filter(|ui| ui.ext_side.get_untracked().is_some_and(|(_, _, p)| p == page)).for_each(|ui| ui.ext_side.set(None));
                 continue;
             }
-            if let Note::OpenOptions { profile, install } = &note {
+            if let Note::OpenOptions { profile, install } | Note::OpenSidePanel { profile, install } = &note {
+                let side = matches!(note, Note::OpenSidePanel { .. });
                 let shown = windows.iter().find(|ui| read(**ui, |b| b.shows_profile(*profile)) == Some(true));
                 match shown {
+                    Some(ui) if side => {
+                        windows
+                            .iter()
+                            .filter(|w| w.ext_side.get_untracked().is_some_and(|(p, i, _)| p == *profile && i == *install))
+                            .for_each(|w| w.ext_side.set(None));
+                        show_side(*ui, *profile, install);
+                    }
                     Some(ui) => show_popup(*ui, Some((*profile, install.clone(), PageKind::Options))),
                     None => {
                         if let Some(ui) = windows.first() {
-                            act(*ui, |b| b.notice = Some(Notice::Message(OPTIONS_NEEDS_WINDOW.to_owned())));
+                            let text = if side { PANEL_NEEDS_WINDOW } else { OPTIONS_NEEDS_WINDOW };
+                            act(*ui, |b| b.notice = Some(Notice::Message(text.to_owned())));
                         }
                     }
                 }
@@ -52,6 +69,11 @@ pub(super) fn route(core: Rc<Core<Data>>) {
                 if handled && note != Note::Changed {
                     break;
                 }
+            }
+            match (handled, &note) {
+                (false, Note::AuthFlow { profile, request, .. }) => extensions::auth_failed(*profile, *request),
+                (false, Note::Download { asked, .. }) => extensions::download_failed(*asked),
+                _ => {}
             }
         }
     }));
@@ -112,8 +134,7 @@ fn popup_shown(shown: Option<&(Id, String, u64, PageKind)>, install: &str) -> bo
 
 /// Closes the popup on screen and opens `next`'s page, if any.
 pub(super) fn show_popup(ui: Ui, next: Option<(Id, String, PageKind)>) {
-    let open_options =
-        |shown: &(Id, String, u64, PageKind), n: &(Id, String, PageKind)| shown.3 == PageKind::Options && n.2 == PageKind::Options && shown.1 == n.1;
+    let open_options = |shown: &(Id, String, u64, PageKind), n: &(Id, String, PageKind)| shown.3 != PageKind::Popup && n.2 == shown.3 && shown.1 == n.1;
     if let (Some(shown), Some(n)) = (ui.ext_popup.get_untracked(), &next)
         && open_options(&shown, n)
     {
@@ -133,6 +154,39 @@ pub(super) fn popup_panel(ui: Ui) -> AnyElement {
         Some(view().flex_row().justify_end().mb_2().child(
             card().flex_col().gap_2().p_2().shadow(Theme::elevation(4., 14.)).child(page).child(view().flex_row().justify_end().child(pill("Close", close))),
         ))
+    })
+}
+
+/// Docks the install's side panel beside this window's sidebar, in place of the one it showed.
+fn show_side(ui: Ui, profile: Id, install: &str) {
+    close_side(ui);
+    ui.ext_side.set(extensions::open_page(profile, install, PageKind::SidePanel).map(|page| (profile, install.to_owned(), page)));
+}
+
+pub(super) fn close_side(ui: Ui) {
+    if let Some((profile, install, page)) = ui.ext_side.get_untracked() {
+        ui.ext_side.set(None);
+        extensions::popup_closed(profile, &install, page);
+    }
+}
+
+/// The docked side panel beside the sidebar, with the extension's name, a close button and its
+/// page; hidden while the window shows another profile or a private space.
+pub(super) fn side_pane(ui: Ui) -> AnyElement {
+    dynamic(move || {
+        let (profile, install, page) = ui.ext_side.get()?;
+        ui.snap.with(|_| ());
+        if untracked(|| read(ui, |b| b.shows_profile(profile))) != Some(true) {
+            return None;
+        }
+        let name = extensions::asking(profile, &install).map(|a| a.name).unwrap_or_default();
+        let header = view().flex_row().items_center().gap_2().child(body(name).font_weight(FontWeight::SEMIBOLD).flex_1().truncate()).child(icon_button(
+            icons::CLOSE,
+            "Close Side Panel",
+            move || close_side(ui),
+        ));
+        let page = native(popup::NAME).prop("page", JsonValue::from(page)).flex_1();
+        Some(card().flex_col().flex_none().w(px(browser_core::layout::SIDE_PANEL_WIDTH)).gap_2().p_2().child(header).child(page))
     })
 }
 
@@ -223,10 +277,13 @@ impl tarn_nsh_shared::extensions::Host for Installs {
     fn notice(self) -> Option<String> {
         None
     }
-    fn store_link_allowed(self, tab: TabKey) -> bool {
-        read(self.0, |b| b.store_link_allowed(tab)) == Some(true)
+    fn store_link_allowed(self, tab: TabKey, store_url: &str) -> bool {
+        read(self.0, |b| b.store_link_allowed(tab, store_url)) == Some(true)
     }
-    fn open_link(self, url: &'static str) {
+    fn commands(self, profile: Id) -> Vec<(String, String, browser_core::tarn_ext::manifest::Command)> {
+        crate::extensions::commands(profile)
+    }
+    fn open_link(self, url: &str) {
         self.0.panel.set(Panel::None);
         act(self.0, |b| {
             b.new_tab(url);
@@ -234,11 +291,16 @@ impl tarn_nsh_shared::extensions::Host for Installs {
     }
 }
 
-pub(super) fn store_link(ui: Ui, key: TabKey, id: &str) {
+pub(super) fn store_link(ui: Ui, key: TabKey, payload: &str) {
     if read(ui, |b| b.core.admit_store_link(std::time::Instant::now())) != Some(true) {
         return;
     }
-    match tarn_nsh_shared::extensions::store_link(Installs(ui), key, id) {
+    let id = match StoreLink::parse(payload) {
+        Some(StoreLink::Extension(id)) => id,
+        Some(StoreLink::Theme(id)) => return super::appearance::store_link(ui, key, &id),
+        None => return,
+    };
+    match tarn_nsh_shared::extensions::store_link(Installs(ui), key, &id) {
         Ok(()) => {
             ui.ext_pane.set(true);
             ui.panel.set(Panel::Settings);
@@ -248,15 +310,21 @@ pub(super) fn store_link(ui: Ui, key: TabKey, id: &str) {
     }
 }
 
-pub(super) fn command_rows(ui: Ui) -> Vec<(String, Option<(Id, String)>)> {
+pub(super) fn command_rows(ui: Ui) -> Vec<(String, CommandRow)> {
     tarn_nsh_shared::extensions::command_rows(Installs(ui))
 }
 
-pub(super) fn run_row(ui: Ui, row: Option<(Id, String)>) {
+pub(super) fn run_row(ui: Ui, row: CommandRow) {
     use tarn_nsh_shared::extensions::Host;
     match row {
-        Some((profile, install)) => Installs(ui).open_options(profile, &install),
-        None => {
+        CommandRow::Options(profile, install) => Installs(ui).open_options(profile, &install),
+        CommandRow::Command(profile, install, name) if name == "_execute_action" => {
+            let mut open = false;
+            act(ui, |b| open = b.click_extension(profile, &install));
+            show_popup(ui, open.then(|| (profile, install.clone(), PageKind::Popup)));
+        }
+        CommandRow::Command(profile, install, name) => act(ui, |b| b.extension_command(profile, &install, &name)),
+        CommandRow::Install => {
             ui.ext_pane.set(true);
             ui.panel.set(Panel::Settings);
             act(ui, |_| {});

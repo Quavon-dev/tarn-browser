@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The engine side of Tarn extensions on Android WebView (`docs/mobile-plan.md`, Android). The
 //! shell registers its gate, worlds, rule lists and `tarn-extension://` handler here; the Java
 //! component reaches them through `Native`. The shell runs on NSH's engine thread, not on the
@@ -91,6 +94,16 @@ pub fn release_loads(_store_id: &str) {}
 
 pub fn serve(store_id: &str, resources: Resources) {
     RESOURCES.write().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(store_id.to_owned(), resources);
+}
+
+/// `CookieManager` reads cookies only by address and without their attributes, so the grant and
+/// Lockdown checks of each cookie cannot be made (`docs/mobile-plan.md`).
+pub const COOKIES: bool = false;
+
+/// What the top frame's port in the install's world runs for `scripting.executeScript`,
+/// `insertCSS` and `removeCSS`, in order; the bootstrap takes the port where no gated script did.
+pub fn run_scripts(run: &engine::tarn_ext::ScriptRun) -> Vec<String> {
+    engine::tarn_ext::run_scripts(run, &setup(&format!("globalThis.{TAKE} && globalThis.{TAKE}()"), ""))
 }
 
 pub fn worlds_supported() -> bool {
@@ -265,6 +278,25 @@ fn handled(store_id: &str, url: &str) -> Resource {
     handler.map_or_else(|| missing(404), |h| h(&url))
 }
 
+/// What a tab's `extensionMenu` lists for a menu opened at `ctx`, as rows for Android's menus,
+/// which nest only once: per extension its name and its entries, each indented below its parent.
+/// An entry that holds others has no id and cannot be chosen; separators are left out.
+pub fn menu_rows(menu: &Value, ctx: &Value) -> Value {
+    use engine::tarn_ext::{MenuContext, MenuKind, has_children};
+    let groups = browser_core::tarn_ext::router::PageMenu::from_json(menu).entries(&MenuContext::from_json(ctx));
+    let groups = groups.iter().map(|(install, name, entries)| {
+        let rows = entries.iter().enumerate().filter(|(_, e)| e.kind != MenuKind::Separator).map(|(at, e)| {
+            let choice = !has_children(entries, at);
+            serde_json::json!({
+                "install": install, "id": choice.then_some(&e.id), "title": format!("{}{}", "  ".repeat(e.depth), e.title),
+                "checkable": matches!(e.kind, MenuKind::Checkbox | MenuKind::Radio), "checked": e.checked, "enabled": e.enabled && choice,
+            })
+        });
+        serde_json::json!({"title": name, "rows": rows.collect::<Vec<_>>()})
+    });
+    Value::Array(groups.collect())
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
@@ -286,6 +318,22 @@ mod tests {
                 Script { run_at: RunAt::DocumentEnd, all_frames: false, js: vec!["END();".into()], css: Vec::new() },
             ],
         })
+    }
+
+    #[test]
+    fn menu_rows_nest_once_and_leave_out_separators_and_what_holds_others() {
+        let menu = serde_json::json!({"page": "https://a.test/", "installs": [{"id": "abc1", "title": "Helper", "items": [
+            {"id": "p", "title": "Parent", "contexts": ["all"]},
+            {"id": "c", "parentId": "p", "title": "Child", "type": "checkbox", "checked": true, "contexts": ["all"]},
+            {"id": "s", "parentId": "p", "type": "separator", "contexts": ["all"]},
+        ]}]});
+        let rows = menu_rows(&menu, &serde_json::json!({"page": "https://a.test/x"}));
+        assert_eq!(rows[0]["title"], "Helper");
+        let rows = rows[0]["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!((rows[0]["id"].is_null(), rows[0]["enabled"].as_bool()), (true, Some(false)));
+        assert_eq!((rows[1]["id"].as_str(), rows[1]["title"].as_str(), rows[1]["checked"].as_bool()), (Some("c"), Some("  Child"), Some(true)));
+        assert_eq!(menu_rows(&menu, &serde_json::json!({"page": "https://b.test/"})), serde_json::json!([]), "another site than the list's");
     }
 
     fn install(store: &str, gate: Gate) {
@@ -354,6 +402,16 @@ mod tests {
         assert!(page.contains("if (m[0] !== '{') throw"), "control messages stay the loader's");
         assert!(page.starts_with("(() => { if (window !== window.top || location.protocol !== 'tarn-extension:' || location.host !== \"abc\") return;"));
         assert!(!style("</style><script>").contains("</style>"), "CSS stays a string");
+    }
+
+    #[test]
+    fn an_execute_script_run_takes_the_port_once_and_checks_the_origin_first() {
+        let run = engine::tarn_ext::ScriptRun { origin: "https://a.test".into(), bootstrap: Some("BOOT();".into()), sources: vec!["A();".into()] };
+        let scripts = run_scripts(&run);
+        assert_eq!(scripts.len(), 2);
+        assert!(scripts[0].contains(&format!("globalThis.{TAKE} && globalThis.{TAKE}()")) && scripts[0].contains("BOOT();"));
+        assert!(scripts[0].find("location.origin !==") < scripts[0].find(TAKE), "a changed page gets no port");
+        assert!(scripts[1].starts_with("if (location.origin !== \"https://a.test\") throw") && scripts[1].ends_with("A();"), "{}", scripts[1]);
     }
 
     #[test]

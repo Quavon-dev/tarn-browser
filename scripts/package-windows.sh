@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Collects Tarn, the CEF runtime it loads from its own folder and the licence texts into DIR (Git
 # Bash on Windows, with the Windows SDK and MSVC tools installed). tarn.exe is CEF's bootstrap
 # launcher, which starts the Chromium sandbox and loads Tarn from tarn.dll (target/release/app_dll.dll);
@@ -21,6 +23,7 @@ mkdir -p "$dest"
 cp "$cef/bootstrap.exe" "$dest/tarn.exe"
 powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w scripts/set-exe-icon.ps1)" -Exe "$(cygpath -w "$dest/tarn.exe")" -Icon "$(cygpath -w packaging/windows/tarn.ico)"
 cp target/release/app_dll.dll "$dest/tarn.dll"
+cp target/release/tarn-cli-bridge.exe "$dest/"
 cp "$crt" "$dest/"
 dumpbin="$(tool dumpbin.exe)"
 if [ -n "$dumpbin" ]; then

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::collections::{BTreeMap, HashMap};
 
 use browser_core::bookmarks;
@@ -109,6 +112,10 @@ impl<D: Platform> Shell<D> {
     }
 
     pub fn dismiss_notice(&mut self) {
+        if self.can_open_notification() {
+            let effects = self.notification_went(std::time::Instant::now());
+            self.ext.queued.extend(effects);
+        }
         if self.download_notices.first().is_some_and(|(text, _)| self.notice.as_ref() == Some(text)) {
             self.download_notices.remove(0);
         }
@@ -140,6 +147,21 @@ impl<D: Platform> Shell<D> {
             Step::CleanUp(undo) => browser_core::sidebar::undo_sort(&mut self.model, &self.core, &(private, undo)),
             Step::Moved(from) => from.revert(&mut self.model, &self.core),
         }
+    }
+
+    pub(crate) fn return_url(&self, key: TabKey) -> Option<Url> {
+        self.model.return_url(key, &self.tab_url(key))
+    }
+
+    pub(crate) fn return_to_pinned(&mut self, key: TabKey) {
+        let Some(url) = self.return_url(key) else { return };
+        self.activate(key);
+        self.load_in(key, url.as_str(), None);
+    }
+
+    pub(crate) fn set_pinned_url(&mut self, key: TabKey) {
+        self.core.store(key.private).set_pinned_url(key.id, &self.tab_url(key)).ok();
+        self.model.reload_space(&self.core);
     }
 
     pub(crate) fn tab_url(&self, key: TabKey) -> String {
@@ -209,6 +231,22 @@ impl<D: Platform> Shell<D> {
 
     pub fn permissions(&self) -> Vec<browser_core::permissions::SitePermission> {
         self.profile_id().map(|p| browser_core::permissions::list(self.store(), p)).unwrap_or_default()
+    }
+
+    /// The active page's remembered permissions, its own first, then those of frames in it.
+    pub fn site_permissions(&self) -> Vec<browser_core::permissions::PermissionRow> {
+        let (Some(id), Ok(url)) = (self.profile_id(), Url::parse(&self.active_url())) else { return Vec::new() };
+        browser_core::permissions::site_rows(self.store(), id, &url)
+    }
+
+    /// Stores a site sheet answer as the desktop popovers do; `None` forgets it.
+    pub fn set_site_permission(&mut self, origin: &str, kind: &str, decision: Option<&str>) {
+        let Some(id) = self.profile_id() else { return };
+        match decision {
+            Some(decision) => self.store().set_permission(id, origin, kind, decision),
+            None => self.store().delete_permission(id, origin, kind),
+        }
+        .ok();
     }
 
     pub fn close_duplicates(&mut self) {
@@ -352,6 +390,31 @@ impl<D: Platform> Shell<D> {
         }
         self.notice = Some(format!("Moved to {name}"));
         true
+    }
+
+    /// Links another app handed Tarn, each in a new tab of the space it is routed to, or a single
+    /// one in a mini window where the device has one and Settings says so; each loads as the link
+    /// of an opaque page so Shield judges every hop of it (S10), or as typed for a loopback address
+    /// `nav_policy::app_link_typed` lets through; a flood is capped.
+    pub fn open_app_links(&mut self, urls: Vec<String>, now: std::time::Instant) {
+        let (urls, dropped) = browser_core::incoming::admit_links(&mut self.incoming, now, urls);
+        let localhost = self.switch_on(browser_core::prefs::LOCALHOST_FROM_APPS_MOBILE);
+        let links: Vec<(Url, bool)> = urls.iter().filter_map(|u| browser_core::incoming::app_link(u, localhost)).collect();
+        let mini = browser_core::incoming::in_mini_window(self.switch_on(browser_core::prefs::MINI_WINDOW), links.len());
+        for (url, typed) in links {
+            if mini && self.open_mini_window(&url, typed) {
+                continue;
+            }
+            if let Some(ix) = self.routed_space(&url) {
+                self.switch_space(ix);
+            }
+            let url = self.core.clean_counted_url(self.model.profile(), url);
+            let Some(key) = self.new_tab(None) else { continue };
+            self.load_in(key, url.as_str(), (!typed).then(|| "about:blank".to_owned()));
+        }
+        if dropped > 0 {
+            self.toast(browser_core::incoming::dropped_notice(dropped));
+        }
     }
 
     pub(crate) fn routed_space(&self, url: &Url) -> Option<usize> {
@@ -557,6 +620,10 @@ impl<D: Platform> Shell<D> {
         self.tab_placement == browser_core::layout::TabPlacement::Top
     }
 
+    pub fn new_tab_placement(&self) -> browser_core::layout::TabPlacement {
+        self.tab_placement.shown(self.sidebar_layout)
+    }
+
     pub fn switch_on(&self, switch: browser_core::prefs::Switch) -> bool {
         switch.on(&self.core.disk)
     }
@@ -569,6 +636,12 @@ impl<D: Platform> Shell<D> {
         if !self.core.set_switch(switch, on) {
             let name = browser_core::onboarding::privacy::choice(switch).map_or(switch.key, |c| c.name);
             self.notice = Some(format!("Tarn could not save {name}."));
+        }
+        if switch.key == shield::update::SETTING {
+            self.filters.updates = self.filter_updates();
+        }
+        if switch == browser_core::prefs::PULL_REQUEST_GROUP {
+            self.model.reload_space(&self.core);
         }
         if switch.key == browser_core::extensions::EVERY_SITE_SETTING {
             let loaded: Vec<store::Id> = self.core.profiles.borrow().keys().filter(|(private, _)| !private).map(|(_, id)| *id).collect();

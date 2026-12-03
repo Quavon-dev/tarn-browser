@@ -1,10 +1,13 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Instant;
 
 use block2::RcBlock;
-use engine::nav_policy::{self, Decision, LevelAction, Site, Source};
+use engine::nav_policy::{self, Decision, GateAction, LevelAction, Source};
 use engine::view_policy::{self, Levels};
 use nsh_platform_ios::{ComponentContext, Components, NativeComponent};
 use objc2::rc::Retained;
@@ -58,6 +61,7 @@ pub(crate) struct Props {
     pub(crate) theme_styles: Vec<(String, String)>,
     pub(crate) zaps: Vec<(String, String)>,
     pub(crate) sort_downloads: bool,
+    pub(crate) lists: Vec<String>,
     safe_browsing_off: bool,
     pub(crate) profile: String,
     pub(crate) tab: String,
@@ -73,11 +77,19 @@ pub(crate) struct Props {
     pub(crate) cert_exceptions: engine::cert::Exceptions,
     /// The commands a selection's edit menu offers after Ask Assistant about Selection; none hides both.
     pub(crate) assistant_menu: Option<Vec<String>>,
+    /// What the tab's extensions add to its long-press and selection menus.
+    pub(crate) extension_menu: browser_core::tarn_ext::router::PageMenu,
+    /// The redirect an extension's sign-in sheet stops at; `None` outside one.
+    pub(crate) auth_redirect: Option<String>,
 }
 
 impl Props {
     pub(crate) fn site(&self, url: &Url) -> ShieldLevel {
         Levels::parse(&self.levels, self.level).level(url)
+    }
+
+    pub(crate) fn verdict(&self, url: &Url) -> nav_policy::Site {
+        crate::filter_lists::site(self.site(url), url)
     }
 }
 
@@ -89,6 +101,7 @@ pub(crate) struct Built {
     pub(crate) zaps: Option<String>,
     pub(crate) zap_list: Option<Retained<WKContentRuleList>>,
     pub(crate) site_script: Option<Retained<objc2_web_kit::WKUserScript>>,
+    lists: Vec<Retained<WKContentRuleList>>,
     pub(crate) ext: crate::ext_view::ExtView,
     profile: String,
     pub(crate) level: ShieldLevel,
@@ -98,7 +111,7 @@ pub(crate) struct Built {
 pub struct Inner {
     pub(crate) mtm: MainThreadMarker,
     pub context: ComponentContext,
-    root: Retained<UIView>,
+    pub(crate) root: Retained<UIView>,
     pub(crate) props: RefCell<Props>,
     pub(crate) built: RefCell<Option<Built>>,
     level_dirty: Cell<bool>,
@@ -166,6 +179,7 @@ impl Inner {
         }
         crate::transfers::flush(self);
         self.apply_content();
+        self.apply_lists();
         let props = self.props.borrow().clone();
         self.apply_active(props.active);
         if let Some(web) = self.web() {
@@ -275,6 +289,7 @@ impl Inner {
             let configuration = WKWebViewConfiguration::new(mtm);
             configuration.setWebsiteDataStore(&store);
             configuration.setUserContentController(&controller);
+            configuration.setApplicationNameForUserAgent(Some(&crate::webkit::safari_application_name(mtm)));
             configuration.setDefaultWebpagePreferences(Some(&preferences));
             configuration.preferences().setJavaScriptCanOpenWindowsAutomatically(false);
             configuration.preferences().setFraudulentWebsiteWarningEnabled(!safe_browsing_off);
@@ -301,13 +316,33 @@ impl Inner {
             zaps: None,
             zap_list: None,
             site_script: None,
+            lists: Vec::new(),
             ext: crate::ext_view::ExtView::default(),
             profile: profile.to_owned(),
             level,
             safe_browsing_off,
         });
         self.apply_content();
+        self.apply_lists();
         self.apply_extensions();
+    }
+
+    pub(crate) fn apply_lists(&self) {
+        if let Some(built) = self.built.borrow_mut().as_mut() {
+            crate::filter_lists::attach(&built.controller, &mut built.lists, &self.props.borrow().lists);
+        }
+    }
+
+    fn listed(&self, url: &Url, main: bool, from_shell: bool, download: bool) -> bool {
+        match nav_policy::gate(self.props.borrow().verdict(url).blocked, main, from_shell, download) {
+            GateAction::Allow => false,
+            GateAction::Warn(category) | GateAction::Notice(category) => {
+                self.emit("blocked", json!({ "url": url.as_str(), "reason": "listed", "category": category.as_str() }));
+                self.emit("shielded", json!({ "kind": "listed", "url": url.as_str() }));
+                true
+            }
+            GateAction::Cancel => true,
+        }
     }
 
     fn teardown(&self) {
@@ -371,8 +406,13 @@ impl Inner {
             let raw = action.request().URL().and_then(|url| url.absoluteString()).map(|s| s.to_string());
             (main, raw, action.navigationType(), action.shouldPerformDownload())
         };
+        if raw.as_deref().and_then(|s| Url::parse(s).ok()).is_some_and(|url| self.auth_stopped(&url, main)) {
+            return WKNavigationActionPolicy::Cancel;
+        }
         if !main {
-            return WKNavigationActionPolicy::Allow;
+            let frame = raw.as_deref().and_then(|s| Url::parse(s).ok());
+            let listed = frame.is_some_and(|url| matches!(url.scheme(), "http" | "https") && self.listed(&url, false, false, download));
+            return if listed { WKNavigationActionPolicy::Cancel } else { WKNavigationActionPolicy::Allow };
         }
         let resend = kind == WKNavigationType::FormResubmitted;
         let stepped = if resend { self.resend_credit.take() | self.shell_history.take() } else { self.shell_history.take() };
@@ -405,7 +445,10 @@ impl Inner {
             self.emit(engine::tarn_ext::STORE_EVENT, json!({ "id": id }));
             return WKNavigationActionPolicy::Cancel;
         }
-        let site = Site::new(self.props.borrow().site(&url));
+        if self.listed(&url, true, from_shell, download) {
+            return WKNavigationActionPolicy::Cancel;
+        }
+        let site = self.props.borrow().verdict(&url);
         let policy = site.level.max(view).policy();
         let user_started = (from_shell && opener.is_none()) || history;
         // Only the user's own Back or Forward asks to send a form again; a page's `history.back()` cannot.
@@ -438,6 +481,17 @@ impl Inner {
         }
     }
 
+    /// A sign-in sheet cancels every navigation to its extension's redirect host before it is
+    /// requested (`router::auth_stops`), its frames' too; a main-frame one is reported (`authStop`)
+    /// for the core to judge.
+    fn auth_stopped(&self, url: &Url, main: bool) -> bool {
+        let stops = self.props.borrow().auth_redirect.as_deref().is_some_and(|r| browser_core::tarn_ext::router::auth_stops(r, url));
+        if stops && main {
+            self.emit(engine::tarn_ext::AUTH_STOP_EVENT, json!({ "url": url.as_str() }));
+        }
+        stops
+    }
+
     pub fn committed(&self) {
         self.dialogs.set(0);
         if let Some(web) = self.web()
@@ -453,7 +507,7 @@ impl Inner {
         self.opener.borrow_mut().take();
     }
 
-    pub fn popup(&self, web: &WebView, url: Option<Url>, link: bool, split: bool) {
+    pub fn popup(&self, web: &WebView, url: Option<Url>, link: bool, split: bool, by_page: bool) {
         let Some(url) = url else { return };
         if !self.popups.borrow_mut().admit(view_policy::POPUP_BURST, Instant::now()) {
             if let Some(page) = web.current_url() {
@@ -466,12 +520,22 @@ impl Inner {
             Decision::Prompt => return self.emit("external", json!({ "url": url.as_str(), "origin": page_origin(web) })),
             Decision::Block => return self.emit("blocked", json!({ "url": url.as_str(), "reason": "nav_policy" })),
         }
-        let policy = self.props.borrow().site(&url).policy();
+        let (target, opener) = {
+            let props = self.props.borrow();
+            let target = props.verdict(&url);
+            (target, web.current_url().map_or(nav_policy::Site::new(target.level), |page| props.verdict(&page)))
+        };
+        if by_page && !nav_policy::popup_allowed(opener, Some(target)) {
+            let category = target.blocked.map(shield::Category::as_str).unwrap_or_default();
+            self.emit("blocked", json!({ "url": url.as_str(), "reason": "listed", "category": category, "popup": true }));
+            return self.emit("shielded", json!({ "kind": "listed", "url": url.as_str() }));
+        }
+        let policy = target.level.policy();
         if nav_policy::into_private_network(&url, web.current_url().as_ref(), false, policy.block_private_network) {
             self.emit("blocked", json!({ "url": url.as_str(), "reason": "shield", "popup": true }));
             return self.emit("shielded", json!({ "kind": "local_network", "url": url.as_str() }));
         }
-        self.emit("popup", json!({ "url": url.as_str(), "link": link, "split": split }));
+        self.emit("popup", json!({ "url": url.as_str(), "link": link, "split": split, "page": by_page }));
     }
 
     pub fn ask(&self, kind: &str, origin: Option<Url>, fields: Value, pending: Pending, dialog: bool) {
@@ -497,8 +561,12 @@ impl Inner {
         if self.script_command(name, args) || crate::transfers::command(name, args, self.mtm) {
             return;
         }
-        if name == crate::ext_scripts::POST {
-            return self.ext_post(args);
+        match name {
+            crate::ext_scripts::POST => return self.ext_post(args),
+            crate::ext_scripts::RUN => return self.ext_run(args),
+            crate::ext_scripts::COOKIES => return crate::cookies::command(self, args),
+            crate::ext_scripts::DOWNLOAD => return crate::transfers::start(self, args),
+            _ => {}
         }
         if name == "answer" {
             let pending = args.get("id").and_then(Value::as_u64).and_then(|id| self.pending.borrow_mut().remove(&id));
@@ -623,7 +691,7 @@ pub fn settle(pending: Pending, accept: bool, args: &Value) {
     }
 }
 
-struct TarnWebView(Rc<Inner>);
+pub(crate) struct TarnWebView(pub(crate) Rc<Inner>);
 
 impl NativeComponent for TarnWebView {
     fn view(&self) -> &UIView {
@@ -666,6 +734,15 @@ impl NativeComponent for TarnWebView {
                     props.assistant_menu = value.and_then(engine::view_policy::menu_commands);
                     return;
                 }
+                "extensionMenu" => {
+                    props.extension_menu = value.map(browser_core::tarn_ext::router::PageMenu::from_json).unwrap_or_default();
+                    return;
+                }
+                "authRedirect" => {
+                    props.auth_redirect = value.and_then(Value::as_str).map(str::to_owned);
+                    return;
+                }
+                "lists" => props.lists = crate::filter_lists::groups(value),
                 "styles" => props.styles = crate::scripts::host_map(value).into_iter().filter_map(|(h, v)| Some((h, v.as_str()?.to_owned()))).collect(),
                 "themeStyles" => props.theme_styles = value.map(engine::page_scripts::theme_sheets).unwrap_or_default(),
                 "zaps" => {
@@ -703,38 +780,41 @@ impl Drop for TarnWebView {
 
 pub fn register(components: &Components) {
     crate::extpage::register(components);
+    components.register("tarn.webview", Rc::new(|context: ComponentContext| -> Box<dyn NativeComponent> { Box::new(TarnWebView(inner(context))) }));
     components.register(
-        "tarn.webview",
-        Rc::new(|context: ComponentContext| -> Box<dyn NativeComponent> {
-            let mtm = MainThreadMarker::new().expect("components are made on the main thread");
-            let inner = Rc::new_cyclic(|weak| Inner {
-                mtm,
-                context,
-                root: crate::page_root::PageRoot::view(mtm, weak.clone()),
-                props: RefCell::new(Props::default()),
-                built: RefCell::new(None),
-                level_dirty: Cell::new(false),
-                safe_browsing_dirty: Cell::new(false),
-                loaded_seq: Cell::new(0),
-                scheduled: Cell::new(false),
-                compiling: Cell::new(false),
-                shell_load: RefCell::new(None),
-                shell_file: Cell::new(false),
-                opened_files: RefCell::default(),
-                opener: RefCell::new(None),
-                shell_history: Cell::new(false),
-                resend_credit: Cell::new(false),
-                find: Rc::default(),
-                popups: RefCell::default(),
-                downloads: RefCell::default(),
-                zoom: Cell::new(1.0),
-                pending: RefCell::new(HashMap::new()),
-                closed: Cell::new(false),
-                dialogs: Cell::new(0),
-            });
-            crate::transfers::register(&inner);
-            crate::tarn_ext::register(&inner);
-            Box::new(TarnWebView(inner))
-        }),
+        "tarn.miniwebview",
+        Rc::new(|context: ComponentContext| -> Box<dyn NativeComponent> { Box::new(crate::mini_window::MiniWebView::new(context)) }),
     );
+}
+
+pub(crate) fn inner(context: ComponentContext) -> Rc<Inner> {
+    let mtm = MainThreadMarker::new().expect("components are made on the main thread");
+    let inner = Rc::new_cyclic(|weak| Inner {
+        mtm,
+        context,
+        root: crate::page_root::PageRoot::view(mtm, weak.clone()),
+        props: RefCell::new(Props::default()),
+        built: RefCell::new(None),
+        level_dirty: Cell::new(false),
+        safe_browsing_dirty: Cell::new(false),
+        loaded_seq: Cell::new(0),
+        scheduled: Cell::new(false),
+        compiling: Cell::new(false),
+        shell_load: RefCell::new(None),
+        shell_file: Cell::new(false),
+        opened_files: RefCell::default(),
+        opener: RefCell::new(None),
+        shell_history: Cell::new(false),
+        resend_credit: Cell::new(false),
+        find: Rc::default(),
+        popups: RefCell::default(),
+        downloads: RefCell::default(),
+        zoom: Cell::new(1.0),
+        pending: RefCell::new(HashMap::new()),
+        closed: Cell::new(false),
+        dialogs: Cell::new(0),
+    });
+    crate::transfers::register(&inner);
+    crate::tarn_ext::register(&inner);
+    inner
 }

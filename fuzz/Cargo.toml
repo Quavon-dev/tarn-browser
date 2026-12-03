@@ -89,6 +89,27 @@ doc = false
 bench = false
 
 [[bin]]
+name = "effect_parse"
+path = "fuzz_targets/effect_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "backdrop_parse"
+path = "fuzz_targets/backdrop_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "creature_formula"
+path = "fuzz_targets/creature_formula.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "github_fetch"
 path = "fuzz_targets/github_fetch.rs"
 test = false
@@ -132,6 +153,27 @@ bench = false
 [[bin]]
 name = "json_view"
 path = "fuzz_targets/json_view.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "space_share"
+path = "fuzz_targets/space_share.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "live_folder"
+path = "fuzz_targets/live_folder.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ext_package"
+path = "fuzz_targets/ext_package.rs"
 test = false
 doc = false
 bench = false

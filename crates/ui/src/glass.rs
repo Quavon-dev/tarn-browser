@@ -1,0 +1,84 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use gpui::{IntoElement, ParentElement, Rgba, Styled, px};
+
+use crate::theme::Theme;
+
+fn glass_backing(radius: f32, tint: Option<Rgba>, fallback: Rgba) -> impl IntoElement {
+    gpui::canvas(|_, _, _| {}, move |bounds, _, window, _| window.paint_glass(bounds, px(radius), tint, Theme::is_light(), Theme::liquid_clear(), fallback))
+        .absolute()
+        .inset_0()
+}
+
+pub fn native_fill(g: browser_core::theme::Gradient, radius: f32, shadow: Option<(f32, f32)>) -> impl IntoElement {
+    let (from, to) = (gpui::rgba(g.from), gpui::rgba(g.to));
+    // One platform shadow stands for `Theme::elevation`'s layers, as strong as the theme sets them.
+    let shadow = shadow.map(|(y, blur)| (y, blur, Theme::elevation(y, blur).iter().map(|s| s.color.a).sum::<f32>().min(0.9) * 0.7));
+    gpui::canvas(|_, _, _| {}, move |bounds, _, window, _| window.paint_glass_backing(bounds, px(radius), from, to, g.angle, shadow)).absolute().inset_0()
+}
+
+/// A panel under Liquid Glass controls: with Liquid Glass on, its fill and its shadow (offset and
+/// blur, as `Theme::elevation` takes them) move to the platform layer below the glass, so the glass
+/// shows what the panel looks like.
+pub trait GlassExt: Styled + ParentElement + Sized {
+    fn panel_fill(self, radius: f32, fill: impl Into<gpui::Fill>, shadow: Option<(f32, f32)>, under: browser_core::theme::Gradient) -> Self {
+        match (Theme::liquid(), shadow) {
+            (Some(_), _) => {
+                let shadows: f32 = shadow.map_or(0., |(y, blur)| Theme::elevation(y, blur).iter().map(|s| s.color.a).sum());
+                self.bg(gpui::transparent_black()).child(native_fill(as_gpui_stacks(under, shadows), radius, shadow))
+            }
+            (None, Some((y, blur))) => self.bg(fill).shadow(Theme::elevation(y, blur)),
+            (None, None) => self.bg(fill),
+        }
+    }
+
+    /// `panel_fill` for a flat colour without a shadow, on an opaque window.
+    fn panel(self, radius: f32, fill: Rgba) -> Self {
+        self.panel_fill(radius, fill, None, flat(fill))
+    }
+}
+
+impl<T: Styled + ParentElement> GlassExt for T {}
+
+/// GPUI adds the alpha of each layer it draws (the backdrop, a shadow, the panel) rather than
+/// blending it, so a translucent panel over the backdrop hides more of the desktop than the same
+/// colours blended by the platform. The panel's alpha is raised to what GPUI's sum would show.
+fn as_gpui_stacks(g: browser_core::theme::Gradient, shadows: f32) -> browser_core::theme::Gradient {
+    let backdrop = Theme::backdrop_gradient();
+    let below = (gpui::rgba(backdrop.from).a + gpui::rgba(backdrop.to).a) / 2.;
+    let raise = |c: u32| {
+        let c = gpui::rgba(c);
+        let shown = (1. - below - c.a - shadows).max(0.);
+        let a = if below >= 1. { c.a } else { (1. - shown / (1. - below)).clamp(c.a, 1.) };
+        crate::theme::pack(Rgba { a, ..c })
+    };
+    browser_core::theme::Gradient { from: raise(g.from), to: raise(g.to), ..g }
+}
+
+fn flat(c: Rgba) -> browser_core::theme::Gradient {
+    let packed = crate::theme::pack(c);
+    browser_core::theme::Gradient { angle: 180., from: packed, to: packed }
+}
+
+/// A control drawn on Liquid Glass when it is on.
+pub fn control<E: Styled + ParentElement>(el: E, radius: f32) -> E {
+    match Theme::liquid_tint() {
+        Some(tint) => el.bg(gpui::transparent_black()).border_color(gpui::transparent_black()).child(glass_backing(radius, Some(tint), Theme::control())),
+        None => el,
+    }
+}
+
+/// A control on Liquid Glass tinted with `color` when it is on, such as a filled button.
+pub fn tinted<E: Styled + ParentElement>(el: E, radius: f32, color: Rgba) -> E {
+    match Theme::liquid_tint_of(color) {
+        Some(tint) => el.bg(gpui::transparent_black()).border_color(gpui::transparent_black()).child(glass_backing(radius, Some(tint), color)),
+        None => el,
+    }
+}
+
+/// A card in `fill` with an optional shadow (offset and blur): a GPUI fill, or with Liquid Glass
+/// on a platform one, so controls on it show their glass.
+pub fn card<E: Styled + ParentElement>(el: E, radius: f32, fill: Rgba, shadow: Option<(f32, f32)>) -> E {
+    el.panel_fill(radius, fill, shadow, flat(fill))
+}

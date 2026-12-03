@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::time::Duration;
 
 use browser_core::github::{FetchError, Hop, Reply};
@@ -181,8 +184,110 @@ pub async fn confirm_owner(reason: String) -> bool {
     }
 }
 
+/// The sync folder (threat model S19): a security-scoped bookmark on iOS, a Storage Access
+/// Framework tree on Android, a path in a build for neither phone.
+pub mod folders {
+    #[cfg(target_os = "ios")]
+    pub use tarn_mobile_ios::folders::{Dir, pick, picked};
+
+    #[cfg(target_os = "android")]
+    pub use tarn_mobile_android::folders::{Dir, pick, picked, release};
+
+    #[cfg(target_os = "ios")]
+    pub fn release(_: &str) {}
+
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    pub use host::*;
+
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    mod host {
+        use std::io;
+
+        use browser_core::sync::{FsDir, SyncDir};
+
+        pub struct Dir(FsDir);
+
+        impl Dir {
+            pub fn new(folder: &str) -> io::Result<Self> {
+                std::fs::create_dir_all(folder)?;
+                Ok(Dir(FsDir(folder.into())))
+            }
+
+            pub fn name(&self) -> io::Result<String> {
+                Ok(self.0.0.display().to_string())
+            }
+        }
+
+        impl SyncDir for Dir {
+            fn list(&self) -> io::Result<Vec<String>> {
+                self.0.list()
+            }
+
+            fn read(&self, name: &str) -> io::Result<Vec<u8>> {
+                self.0.read(name)
+            }
+
+            fn write_atomic(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+                self.0.write_atomic(name, bytes)
+            }
+        }
+
+        pub fn pick() -> u64 {
+            0
+        }
+
+        pub fn picked(_: u64) -> Option<Option<String>> {
+            Some(None)
+        }
+
+        pub fn release(_: &str) {}
+    }
+}
+
+/// Lets the user pick the sync folder; what `folders::Dir::new` reaches it with, or `None`.
+pub async fn pick_folder() -> Option<String> {
+    let request = run_on_main_thread(folders::pick).await.unwrap_or(0);
+    if request == 0 {
+        return None;
+    }
+    loop {
+        match run_on_main_thread(move || folders::picked(request)).await.unwrap_or(Some(None)) {
+            Some(folder) => return folder,
+            None => timer(SPEECH_POLL).await,
+        }
+    }
+}
+
 pub fn stop_speaking() {
     drop(run_on_main_thread(system::stop_speaking));
+}
+
+/// Whether other apps hand Tarn web links: only on Android.
+pub const RECEIVES_LINKS: bool = cfg!(target_os = "android");
+
+/// The links other apps handed Tarn since the last call; only Android receives web links.
+pub fn take_links() -> Vec<String> {
+    #[cfg(target_os = "android")]
+    return std::iter::from_fn(system::take_link).take(browser_core::incoming::MAX_INCOMING * 2).collect();
+    #[cfg(not(target_os = "android"))]
+    Vec::new()
+}
+
+/// Whether the device shows a link from another app in a window of its own: an iPad, or an
+/// Android tablet.
+pub fn mini_windows() -> bool {
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    return system::mini_windows();
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    false
+}
+
+/// Reads a `.tarnspace` file the system opened Tarn with (`next_open_files`).
+pub fn read_space_file(path: &std::path::Path) -> Result<browser_core::space_share::Shared, &'static str> {
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    return system::read_opened(path);
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    browser_core::space_share::read_file(path)
 }
 
 pub fn release_free() {
@@ -248,4 +353,58 @@ pub mod ext {
     }
 
     pub fn frame_event(_: &serde_json::Value) {}
+
+    pub const COOKIES: bool = true;
+
+    pub fn run_scripts(run: &engine::tarn_ext::ScriptRun) -> Vec<String> {
+        engine::tarn_ext::run_scripts(run, "")
+    }
+}
+
+pub mod lists {
+    use browser_core::site::Sets;
+    use shield::Category;
+    use shield::matcher::Matcher;
+
+    pub const RULE_LISTS: bool = cfg!(target_os = "ios");
+
+    #[cfg(target_os = "ios")]
+    pub use tarn_mobile_ios::filter_lists::{commit, compile, discard, look_up, sets_live};
+
+    #[cfg(not(target_os = "ios"))]
+    pub fn look_up(_: &str, _: &str, _: usize) -> Result<(), String> {
+        Err("no rule lists here".into())
+    }
+
+    #[cfg(not(target_os = "ios"))]
+    pub fn compile(_: &str, _: &str, _: Vec<String>) -> Result<(), String> {
+        Err("no rule lists here".into())
+    }
+
+    #[cfg(not(target_os = "ios"))]
+    pub fn commit() {}
+
+    #[cfg(not(target_os = "ios"))]
+    pub fn discard() {}
+
+    #[cfg(not(target_os = "ios"))]
+    pub fn sets_live() -> Result<(), String> {
+        Ok(())
+    }
+
+    pub fn install_matcher(matcher: Option<Matcher>) {
+        #[cfg(target_os = "android")]
+        tarn_mobile_android::install_filters(matcher);
+        #[cfg(not(target_os = "android"))]
+        drop(matcher);
+    }
+
+    pub fn install_sets(sets: Sets, keep: &[Category]) {
+        #[cfg(target_os = "ios")]
+        tarn_mobile_ios::filter_lists::install_sets(sets, keep.to_vec());
+        #[cfg(target_os = "android")]
+        tarn_mobile_android::install_sets(sets, keep);
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        drop((sets, keep));
+    }
 }

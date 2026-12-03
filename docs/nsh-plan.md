@@ -116,6 +116,14 @@ added, with the key named.
   the toolbar. Page views may only navigate within their own origin.
 - **Network rules:** each install's rule list compiles through `WebKitUserContentFilterStore`
   into the tab's content manager, for the hosts it holds a grant for.
+- **Context menu:** the shell keeps each tab's `Runtime::page_menu` as the view's `extensionMenu`
+  prop and redraws it when an install's items change; the `context-menu` signal lists
+  `PageMenu::entries` after WebKit's entries, a submenu per extension. Gap: WebKitGTK's hit test
+  names no frame and does not tell audio from video, so `frame` items never show and audio counts
+  as video; it reads no selection as the menu opens, so `%s` in a title stays empty and the text is
+  read in Tarn's world once an entry is chosen.
+- **Commands:** command bar rows, and each suggested key bound after Tarn's own keys unless Tarn
+  or the desktop uses it (`shortcuts::extension_key`).
 - **Not in private spaces, burner tabs or Lockdown.** Files are hash-checked before every load; a
   changed install is turned off and its site grants are dropped.
 
@@ -130,7 +138,7 @@ Gaps, with their reason:
 - **Store links in frames.** WebKitGTK's navigation policy decision names no frame: the pinned
   `webkit6` 0.6.1 `NavigationAction` has only `frame_name`, the target name a page may give, and
   no main-frame flag. So the user's own click (with a gesture) on an install link inside a frame
-  also opens the consent for that catalog id. Frames a page loads and script navigations without
+  also opens the consent for that catalog id, from either store. Frames a page loads and script navigations without
   a gesture never do (`linux/src/webview/display_tests.rs`), and the consent still shows only
   Tarn's verified catalog entry and waits for the user.
 
@@ -175,8 +183,8 @@ Gaps, with their reason:
 | **Nightly channel** | Gap: the App Store installs only what Apple reviewed; nightlies go to TestFlight's external `Nightly` group | Gap: the Play Store decides which build installs; nightlies go to its open testing track | Gap: the package manager installs from the repositories the user added; `linux-repo.yml` publishes releases only |
 | **System share** (share menu More…) | `UIActivityViewController` | `ACTION_SEND` chooser | Gap: Linux desktops have no system share sheet: xdg-desktop-portal has no share portal, and neither GTK 4 nor NSH has a share API, so the share menu leaves More… out |
 | **Haptics** (Settings › Appearance › Haptics, on by default) | UIKit feedback generators through NSH's `haptic` | The view's haptic feedback through NSH's `haptic` | Gap: Linux desktops have no haptic engine for the screen or pointer, and NSH's `haptic` does nothing there, so Settings shows no Haptics switch |
-| **Claude CLI bridge** | No | No | Unix socket in `$XDG_RUNTIME_DIR`, peer checked with `SO_PEERCRED` (later) |
-| **Sync** (M9) | Encrypted file in iCloud Drive or Files | Storage Access Framework folder | Folder picker |
+| **Claude Code and Codex CLI bridge** | Gap: an app cannot start a program the user installed (`docs/mobile-plan.md`) | Gap: as on iOS | `/usr/bin/tarn-cli-bridge` beside `tarn` in the deb, rpm and Arch packages, started as a child with pipes. Gap: not in the Flatpak, whose sandbox cannot start a program outside it |
+| **Sync** (M9) | Built: a folder picked in Files, kept through a security-scoped bookmark, key in the Keychain | Built: a Storage Access Framework tree with a persisted grant, key in the Keystore. Gap: a documents provider that cannot rename gets the file overwritten in place instead of replaced whole (threat model S19) | Built: folder dialog, `browser_core::sync`, key in the Secret Service |
 
 ## 6. Phases
 
@@ -264,7 +272,7 @@ tests use a test-signed bundle and no network).
 backdrop gradient in the brand mark's lake blues, an inset sidebar card with the blue gradient,
 lake-blue 16 % edge and elevation shadow, a Safari-style address capsule that shows the host at rest (`Not Secure — host`
 in amber for http, long hosts cut at the start), a Spotlight-style start card with the brand mark over
-the drifting ASCII fog (`tarn_nsh_shared::fog`, a canvas redrawn every `browser_core::fog::FRAME` that holds its frame after `browser_core::effects::IDLE`
+the theme's backdrop, the drifting ASCII fog by default (`tarn_nsh_shared::backdrop`, a canvas redrawn every `browser_core::backdrop::Scene::period` that holds its frame after `browser_core::effects::IDLE`
 without input, one still frame under the desktop's reduced motion), an accent edge on the active tab row, an accent-tinted New Tab
 pill, a tab close button that slides in on hover (`ElementRef::animate_layout`), flat surface cards for prompts, banners and the find bar, and System Settings-style panels. Its tokens are
 mirrored by name in `nsh-shared/src/theme.rs`, shared with the mobile app (a test checks them against the GPUI source) and the
@@ -282,7 +290,7 @@ icons and brand mark are `crates/ui`'s own files. Deviations:
   toasts and the find pill rise into place with a small overshoot while they fade in without one; state glyphs pop in;
   tab rows grow and shrink, the sidebar and space switches move as layout animations; switch knobs spring to their side. All of it lands at once under the desktop's reduced motion or Settings › Appearance › Reduce motion
   (`tarn_nsh_shared::motion::reduced`; NSH's own transitions follow only the desktop's). Pop-ups do not animate out (NSH removes a
-  view at once) and a space switch does not slide its list sideways; the start-page fog, the tab close button and the reload and tab-row spinners (`tarn_nsh_shared::motion`, turned on the UI thread) move. The fog and spinners stand still while the window is not the active one (`lifecycle()`), as on macOS.
+  view at once) and a space switch does not slide its list sideways; the start-page backdrop, the tab close button and the reload and tab-row spinners (`tarn_nsh_shared::motion`, turned on the UI thread) move. The backdrop and spinners stand still while the window is not the active one (`lifecycle()`), as on macOS.
 - Pop-ups (panels, suggestions, popovers, tooltips) are views and NSH overlays inside the main window, and menus are
   GTK popovers of it, so none floats over another app's window when Tarn is behind it (checked with a second GTK
   window over an open panel: `linux/evidence/backlog-popup-*.png`). There is no window level to manage.
@@ -304,7 +312,7 @@ icons and brand mark are `crates/ui`'s own files. Deviations:
   the first window also keeps its placement (`linux.window_placement`). GTK 4 sets no window
   position, so a new window does not open offset from the front one as on macOS. Evidence:
   `linux/evidence/backlog2-new-window.png`.
-- Import Browser Data follows macOS (History panel › Import, Settings › General › Import, the
+- Import Browser Data follows macOS (History panel › Import, Settings › General › Downloads and import, the
   command bar's "Import Browser Data…" in place of the Bookmarks menu): history, bookmarks and
   cookies from Chrome, Edge, Brave, Chromium and Firefox profiles in the native, Flatpak and
   (Chromium, Firefox) Snap and XDG folders, plus Firefox profiles that `profiles.ini` names
@@ -406,6 +414,11 @@ icons and brand mark are `crates/ui`'s own files. Deviations:
   distribution's packages (§5, Updates).
 - Gap: no Picture in Picture. WebKitGTK has no Picture-in-Picture API; WebKit's video presentation
   modes exist only in its Cocoa ports, so Linux has no Picture in Picture command (macOS ⌘⌃P).
+- Gap: no protected media (DRM). WebKitGTK comes with no commercial content decryption module:
+  FairPlay exists only in Apple's ports, and Widevine is Google's, licensed per browser and fetched
+  by Chrome's component updater, which Tarn may not do on its own (`AGENTS.md` hard rule 8). So
+  services that need Widevine or FairPlay, such as Netflix, Disney+, Apple TV+ and Spotify's web
+  player, have nothing to decrypt with on Linux.
 - Not a gap but a design decision: Linux uses only the distribution's WebKitGTK, never a bundled
   Chromium, so the macOS features of the Chromium engine (a site or tab opened in Chromium, the
   default web engine choice, Chromium's update gate) do not exist there.
@@ -436,8 +449,9 @@ text over its SVG landscape since NSH's SVG renderer draws no text) flips and ta
 desktop's image loaders draw the SVG); Settings is a sheet with grouped navigation (You: Profile, Profiles; Browser:
 General, Appearance, Tabs, Search, Privacy, Permissions, Shortcuts) over scrolling panes, without the Mac's cross-fade,
 and the History, Downloads, Reading List and Archived Tabs panels replace the page, so they neither grow in nor slide; memory per tab only where the web
-process can be told apart; Open in Tab of a link peek loads the page again in the new tab, since an NSH
-native component cannot hand its WebKit view to another, so the peek's back history stays behind;
+process can be told apart; Open in Tab of a link peek, and Open in Tarn of the mini window for a link
+from another app, load the page again in the new tab, since an NSH native component cannot hand its
+WebKit view to another, so the page's back history stays behind;
 skipped: translation, startup trace.
 
 **P3: iOS app.**
@@ -452,7 +466,7 @@ skipped: translation, startup trace.
 - Exit: internal-test build on Play.
 
 **P5: sync and parity.**
-- M9 sync between desktop and mobile, extensions on iOS if `WKWebExtensionController` allows it, and Bitwarden through the system AutoFill providers on mobile.
+- M9 sync between desktop and mobile (desktop and Linux built through `browser_core::sync`; iOS and Android wait on folder access, `docs/port-backlog.md`), extensions on iOS if `WKWebExtensionController` allows it, and Bitwarden through the system AutoFill providers on mobile.
 
 ### Themes and search bar effects on Linux
 
@@ -484,12 +498,14 @@ windows get NSH's `transparent` attribute and the theme's backdrop lets the desk
 transparency the core keeps readable. Without a compositor only the rounder corners and softer edges
 apply, and Settings offers no Transparency. Gap: no blur behind the window, because GTK 4 and NSH have no
 API to ask for one; a compositor set to blur translucent windows on its own may still do it.
+Gap: no Liquid Glass, as GTK 4 has no glass material like macOS 26's; Settings does not offer it.
 
 ### Agent control on Linux
 
 `linux/src/ui/agent.rs` runs `browser_core::agent::control` over `engine::agent_socket::Server` (threat
-model S31), with the same switch, bar, throwaway window and setup text as macOS; `tarn --mcp` is handled in
-`main` before NSH starts (in the Flatpak, `flatpak run --command=tarn de.quavon.tarn --mcp`). The component
+model S31), with the same switch, bar, throwaway window and setup text as macOS; `tarn --mcp` and the `tarn`
+commands (`agent::cli`) are handled in `main` before NSH starts (in the Flatpak, `flatpak run
+--command=tarn de.quavon.tarn --mcp`, or `help` and the other commands in place of `--mcp`). The component
 takes `agent {seq, body}` and the `agentSites` prop and reports `agentAnswer` and `agentHeld`; page text is
 read through `agent` (the `readText` command stops at the history limit). Gap: WebKitGTK does not say which
 frame a navigation targets, so only one the existing gate counts as the main frame's (a click WebKit reports
@@ -533,7 +549,7 @@ run against an agent.
 ## 9. Risks and open decisions
 
 - **NSH maturity:** pre-1.0, one company (Longbridge). Pin exact versions; keep the shell thin over `browser-core`, so switching to Whisker or GPUI-mobile means rewriting views, not logic.
-- **Android Shield cost:** every request crosses into Rust on WebView's I/O thread. The literal prefilter and the benchmark come before filter lists are switched on.
+- **Android Shield cost:** every request crosses into Rust on WebView's I/O thread. The filter lists run in `shield::matcher` (adblock-rust's token-indexed engine, the one Chromium uses on the desktop), not in `content_rules`, so they need no literal prefilter; their cost per request has not been measured on a device.
 - **Android private space:** Android offers the private space with the separate-process
   design in §4. Data is on disk while the space is open, and after a crash, force-stop or WebView update until the next launch. This deviates from the "never touches disk" rule; `docs/threat-model.md` ("Android private space", S8)
   states the deviation. It rests on:

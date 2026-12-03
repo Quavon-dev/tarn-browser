@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 mod actions;
 mod agent;
 mod appearance;
@@ -18,6 +21,7 @@ mod profiles;
 mod settings;
 mod split;
 mod switcher;
+mod sync;
 mod tools;
 
 use std::cell::{Cell, RefCell};
@@ -59,7 +63,7 @@ const COMPACT_FIELD: f32 = 28.;
 const COMPACT_TITLE: f32 = 360.;
 const CLOSE_WIDTH: f32 = 28.;
 const CLOSE_GAP: f32 = 10.;
-const TILE_GAP: f32 = 6.;
+const TILE_SPACING: f32 = tarn_nsh_shared::sidebar::TILE_SPACING;
 const FIELD: f32 = 30.;
 const CHIP_INSET: f32 = 3.;
 const CHIP: f32 = FIELD - 2. - 2. * CHIP_INSET;
@@ -210,6 +214,8 @@ pub struct Ui {
     reloaded: Signal<u64>,
     settings_pane: Signal<tarn_nsh_shared::panes::Pane>,
     ext_popup: Signal<Option<(store::Id, String, u64, engine::tarn_ext::PageKind)>>,
+    /// The extension side panel docked beside the sidebar: profile, install and page.
+    ext_side: Signal<Option<(store::Id, String, u64)>>,
     ext_pane: Signal<bool>,
     remember: Signal<bool>,
     /// The suggestion row the arrow keys chose; 0 is what was typed.
@@ -229,6 +235,8 @@ pub struct Ui {
     /// The emoji field of the folder panel and the folder it belongs to.
     emoji: Signal<String>,
     emoji_for: Signal<String>,
+    /// The address field of the folder panel's Make Live Folder.
+    live_source: Signal<String>,
     space_draft: Signal<Option<browser_core::space_card::SpaceDraft>>,
     open: Signal<bool>,
     /// The page area's size, which places the panes of a split.
@@ -269,14 +277,21 @@ fn act_dyn(ui: Ui, f: &mut dyn FnMut(&mut Browser), rebuild: bool) {
     let shown = ui.panel.get_untracked() == Panel::None && !ui.editing.get_untracked();
     let overlay = ui.panel.get_untracked() != Panel::None || ui.ext_popup.with_untracked(Option::is_some) || ui.find_tabs.get_untracked();
     let (address, find) = (ui.editing.get_untracked(), ui.finding.get_untracked());
+    let find_text = find.then(|| ui.find.get_untracked()).filter(|t| !t.is_empty());
     let done = BROWSERS.with_borrow_mut(|windows| {
         let elsewhere = live_elsewhere(windows, ui.window);
         let b = windows.get_mut(&ui.window)?;
         b.elsewhere = elsewhere;
+        let backing = b.themes.window;
         let (before, on_screen) = (b.model.active, browser_core::split::on_screen(b.shown_split(), b.model.active));
         let tabs = |b: &Browser| (b.model.current_space().map(|s| (s.private, s.space.id)), b.model.tabs.iter().map(|t| t.id).collect::<Vec<_>>());
         let known = tabs(b);
         f(b);
+        if let Some(text) = find_text.as_deref().filter(|_| b.model.active != before) {
+            b.outbox.extend(before.map(|prev| (prev, "clearFind", serde_json::Value::Null)));
+            b.clear_find();
+            b.find_typed(text);
+        }
         let to_screen = browser_core::split::on_screen(b.shown_split(), b.model.active);
         let panes_move = browser_core::split::follows(&on_screen, &to_screen).then_some((on_screen, to_screen));
         b.model.seen();
@@ -312,14 +327,18 @@ fn act_dyn(ui: Ui, f: &mut dyn FnMut(&mut Browser), rebuild: bool) {
             b.window_request.take(),
         );
         let pages = std::mem::take(&mut b.assistant_pages);
+        let rebacked = b.themes.window != backing;
         for (_, other) in windows.iter_mut().filter(|(w, _)| **w != ui.window) {
             groups.iter().for_each(|(private, id)| other.model.closed_tabs.forget_group(*private, *id));
         }
-        Some((done, regrouped, pages, panes_move, gone))
+        Some((done, regrouped, pages, panes_move, gone, rebacked))
     });
-    let Some(((icons, commands, released, retired, cancelled, kept, snap, moved, forgotten, mode), regrouped, pages, panes_move, gone)) = done else {
+    let Some(((icons, commands, released, retired, cancelled, kept, snap, moved, forgotten, mode), regrouped, pages, panes_move, gone, rebacked)) = done else {
         return;
     };
+    if rebacked {
+        match_backing(ui);
+    }
     if let Some(mode) = mode
         && let Some(here) = WINDOW_REFS.with_borrow(|refs| refs.get(&ui.window).cloned())
     {
@@ -454,6 +473,7 @@ pub fn show(ui: Ui, panel: Panel) {
     ui.mark_edit.set(None);
     ui.library_query.set(String::new());
     ui.emoji_for.set(String::new());
+    ui.live_source.set(String::new());
     ui.space_draft.set(None);
     ui.panel.set(next);
     act(ui, move |b| {
@@ -625,6 +645,7 @@ fn web_views(ui: Ui) -> View {
                     .prop("sortDownloads", move || JsonValue::from(item.with(|v| v.sort_downloads)))
                     .prop("muted", move || JsonValue::from(item.with(|v| v.muted)))
                     .prop("assistantMenu", move || item.with(|v| v.assistant.clone()))
+                    .prop("extensionMenu", move || item.with(|v| v.extension_menu.clone()))
                     .prop("agentSites", move || item.with(|v| v.agent_sites.clone()))
                     .prop("inspectable", move || JsonValue::from(item.with(|v| v.inspectable)))
                     .prop("load", move || {
@@ -674,6 +695,7 @@ fn web_views(ui: Ui) -> View {
         ))
         .child(link_bubble(ui))
         .child(link_peek::layer(ui))
+        .child(link_peek::mini_window(ui))
         .child(capture::layer(ui))
 }
 
@@ -733,15 +755,16 @@ pub(crate) fn host_of(url: &str) -> String {
 }
 
 fn tiles(ui: Ui) -> View {
-    let side = browser_core::tabs::tile_grid(LIST_WIDTH, TILE_GAP).1;
-    let look = computed(move || ui.snap.with(|s| (s.tiles.len(), s.small_tiles, s.dim)));
+    let side = browser_core::tabs::tile_grid(LIST_WIDTH, TILE_SPACING).1;
+    let look = computed(move || ui.snap.with(|s| (s.tiles.len(), s.tile_shape, s.dim)));
     let width = move || {
-        let (count, small, _) = look.get();
-        let min = if small { browser_core::tabs::SMALL_TILE_MIN_WIDTH } else { browser_core::tabs::TILE_MIN_WIDTH };
-        px(browser_core::tabs::tile_row_sized(LIST_WIDTH, TILE_GAP, count, min).1)
+        let (count, shape, _) = look.get();
+        px(browser_core::tabs::tile_row_sized(LIST_WIDTH, TILE_SPACING, count, shape.min_width()).1)
     };
-    let height = move || if look.get().1 { 34. } else { (side * 0.72).round() };
-    view().flex_row().flex_wrap().gap(px(TILE_GAP)).mb_1().child(each(
+    let border = 2.;
+    let height = move || look.get().1.height(side) - border;
+    let radius = move || px(if look.get().1 == browser_core::prefs::TileShape::Compact { Theme::radius_row() } else { Theme::radius_tile() });
+    view().flex_row().flex_wrap().gap(px(TILE_SPACING)).mb_1().child(each(
         move || ui.snap.with(|s| s.tiles.clone()),
         |r| r.id(),
         move |item, _| {
@@ -751,11 +774,11 @@ fn tiles(ui: Ui) -> View {
                 .h(move || px(height()))
                 .px_0()
                 .justify_center()
-                .rounded(px(Theme::radius_tile()))
-                .bg(move || if active() { Theme::selected() } else { Theme::raised() })
+                .rounded(radius)
+                .bg(move || if active() { Theme::lifted() } else { Theme::raised() })
                 .child(dynamic(move || {
                     let host = item.with(|r| r.host.clone());
-                    let glyph = if look.get().1 { 16. } else { 20. };
+                    let glyph = look.get().1.glyph();
                     site_tile(ui, &host, glyph).opacity(move || if item.with(|r| r.asleep) && look.get().2 { 0.4_f32 } else { 1. }).into_element()
                 }));
             let tile = keyboard_row(ui, item.with_untracked(snapshot::Row::id), tile);
@@ -763,12 +786,17 @@ fn tiles(ui: Ui) -> View {
             view()
                 .bind_motion(&rise)
                 .w(width)
-                .rounded(px(Theme::radius_tile()))
+                .rounded(radius)
                 .border_1()
-                .border_color(move || if active() { Theme::sidebar_edge() } else { Theme::hairline() })
+                .border_color(move || match (active(), Theme::is_light()) {
+                    (true, _) => Theme::surface_edge(),
+                    (false, true) => Theme::hairline(),
+                    (false, false) => Theme::clear(),
+                })
                 .on_mouse_enter(move |e: &MouseEvent| peek::hover_row(ui, key, true, e.page_position.y.0))
                 .on_mouse_leave(move |_: &MouseEvent| peek::hover_row(ui, key, false, 0.))
                 .on_context_menu(move |_: &ContextMenuEvent| tab_menu(ui, key))
+                .child(when(move || active() && Theme::is_light(), move || view().absolute().inset_0().rounded(radius).shadow(Theme::elevation(1., 3.))))
                 .child(tile)
                 .into_element()
         },
@@ -969,6 +997,21 @@ fn indent(ui: Ui, item: ReadSignal<snapshot::Row>) -> impl Fn() -> f32 + Copy {
     move || item.with(|r| r.depth).saturating_sub(ui.snap.with(|s| s.cards) as usize) as f32
 }
 
+fn close_or_return(ui: Ui, key: TabKey, item: ReadSignal<snapshot::Row>, rest: bool) -> nsh_base::ButtonElement {
+    match item.with(|r| r.drift.clone()) {
+        Some(host) => {
+            icon_button(icons::MINUS, &format!("Return to {}", browser_core::text::bounded_title(&host)), move || act(ui, |b| b.return_to_pinned(key)))
+        }
+        None => icon_button(icons::CLOSE, "Close tab", move || {
+            let next = rest.then(|| ui.snap.with_untracked(|s| next_loose_tab(s, key))).flatten();
+            act(ui, |b| b.close_tab(key));
+            if rest {
+                ui.rested.set(next);
+            }
+        }),
+    }
+}
+
 fn tab_row(ui: Ui, pinned: bool, key: TabKey, item: ReadSignal<snapshot::Row>) -> AnyElement {
     let depth = indent(ui, item);
     let name = move || item.with(|r| r.label.clone());
@@ -977,7 +1020,7 @@ fn tab_row(ui: Ui, pinned: bool, key: TabKey, item: ReadSignal<snapshot::Row>) -
     let under = move || hovered.get() || ui.rested.get() == Some(key);
     let slot = element_ref();
     let sweep = if ui.arrived.take(key.id) { motion::spring_in(MotionChannel::TranslateX, -motion::SWEEP) } else { motion() };
-    let close = (!pinned).then(|| {
+    let close = {
         let shown = move || (under() || active()) as u8 as f32;
         view()
             .element_ref(&slot)
@@ -987,14 +1030,10 @@ fn tab_row(ui: Ui, pinned: bool, key: TabKey, item: ReadSignal<snapshot::Row>) -
             .ml(move || px(-CLOSE_GAP * (1. - shown())))
             .opacity(shown)
             .transition_opacity()
-            .child(icon_button(icons::CLOSE, "Close tab", move || {
-                let next = ui.snap.with_untracked(|s| next_loose_tab(s, key));
-                act(ui, |b| b.close_tab(key));
-                ui.rested.set(next);
-            }))
-    });
+            .child(dynamic(move || close_or_return(ui, key, item, !pinned)))
+    };
     let hover = move |on: bool| {
-        if !pinned && !tarn_nsh_shared::motion::reduced() {
+        if !tarn_nsh_shared::motion::reduced() {
             slot.animate_layout(LayoutTransition::new(LayoutCurve::EaseOut, tarn_nsh_shared::motion::FADE.as_secs_f32() * 1000.));
         }
         if ui.rested.with_untracked(Option::is_some) {
@@ -1008,7 +1047,7 @@ fn tab_row(ui: Ui, pinned: bool, key: TabKey, item: ReadSignal<snapshot::Row>) -
         Some(false) => Some(Theme::faint()),
         None => None,
     };
-    let closing = move || !pinned && (under() || active());
+    let closing = move || under() || active();
     let tab = keyboard_row(ui, item.with_untracked(snapshot::Row::id), row(move || Some(SharedString::from(name())), move || act(ui, |b| b.activate(key))))
         .on_press_down(move || ui.dragging.set(Some(key)))
         .h(move || px(Theme::tab_row()))
@@ -1093,7 +1132,7 @@ fn tab_row(ui: Ui, pinned: bool, key: TabKey, item: ReadSignal<snapshot::Row>) -
             })
         }))
         .child(dynamic(move || dropping().map(|does| small(does).text_color(Theme::accent_text()))))
-        .children(close);
+        .child(close);
     let below = signal(false);
     // Where the dragged tab lands when dropped here: below this row over its lower half.
     let landing = move || ui.dragging.get().filter(|d| *d != key && hovered.get() && dropping().is_none()).map(|_| below.get());
@@ -1169,7 +1208,6 @@ fn sidebar(ui: Ui, card: bool) -> View {
         .gap(px(2.))
         .px_1()
         .pb_2()
-        .child(when(move || ui.snap.with(|s| !s.tiles.is_empty()), move || tiles(ui)))
         .child(chrome::chats(ui))
         .child(sidebar_rows(ui, true))
         .child(when(move || !empty(), move || chrome::tidy(ui)))
@@ -1189,6 +1227,7 @@ fn sidebar(ui: Ui, card: bool) -> View {
         .child(header)
         .child(
             over_tabs(ui, view())
+                .flex_col()
                 .flex_1()
                 .min_h(px(0.))
                 .on_wheel(move |e: &WheelEvent| {
@@ -1200,7 +1239,9 @@ fn sidebar(ui: Ui, card: bool) -> View {
                         }
                     }
                 })
-                .child(scroll().flex_1().child(list)),
+                // The tiles stay put above the list, which scrolls beneath them.
+                .child(view().flex_none().px_1().child(when(move || ui.snap.with(|s| !s.tiles.is_empty()), move || tiles(ui).pb(px(2.)))))
+                .child(scroll().flex_1().min_h(px(0.)).child(list)),
         )
         .child(mini_player(ui))
         .child(chrome::pills(ui))
@@ -1558,7 +1599,7 @@ fn address(ui: Ui) -> View {
         move || {
             let host = host();
             if host.is_empty() {
-                return body("Search or enter address").text_color(Theme::faint()).truncate();
+                return body("Search or enter address").text_color(Secure::faint()).truncate();
             }
             body(host).text_color(if ui.snap.with(|s| s.secure) { Secure::text() } else { Secure::warning() }).truncate()
         },
@@ -1571,11 +1612,11 @@ fn address(ui: Ui) -> View {
         .px(px(CHIP_INSET))
         .h(px(FIELD))
         .rounded(move || px(Theme::radius_row()))
-        .bg(Secure::chip())
+        .bg(Secure::chip)
         .border_1()
         .border_color(move || if ui.editing.get() { Theme::accent_text() } else { Secure::hairline() })
         .font_family(SYSTEM_FONT)
-        .text_color(Theme::faint)
+        .text_color(Secure::faint)
         .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
         .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
         .child(themed(move || {
@@ -1667,7 +1708,7 @@ fn compact_address(ui: Ui) -> View {
         .child(dynamic(move || {
             let host = host();
             if host.is_empty() {
-                return body("Search or enter address").text_color(Theme::faint()).truncate();
+                return body("Search or enter address").text_color(Secure::faint()).truncate();
             }
             body(host).text_color(if ui.snap.with(|s| s.secure) { Secure::text() } else { Secure::warning() }).flex_shrink_0().truncate()
         }))
@@ -1712,6 +1753,11 @@ fn compact_address(ui: Ui) -> View {
 /// Sets an app-wide switch and redraws every window with it.
 pub(super) fn set_pref(switch: browser_core::prefs::Switch, on: bool) {
     act_everywhere(move |b| b.set_pref(switch, on));
+    if switch == browser_core::prefs::PULL_REQUEST_GROUP {
+        for ui in WINDOWS.with_borrow(Vec::clone) {
+            act(ui, |b| drop(b.model.reload_space(&b.core)));
+        }
+    }
 }
 
 /// Runs `f` once, on a window's browser, for a change every window shows, and redraws them all.
@@ -1942,8 +1988,8 @@ fn input_row(ui: Ui, query: Signal<String>, opening: motion::Opening) -> AnyElem
         if tools::listing(&text) {
             return None;
         }
-        let (engine, shortcuts) = read(ui, |b| (b.search_engine(), b.search_shortcuts())).unwrap_or_default();
-        let (name, note, glyph, rejected) = match classify_input(&text, &ENGINES[engine], shortcuts) {
+        let (engine, shortcuts, private) = read(ui, |b| (b.search_engine(), b.search_shortcuts(), b.model.private())).unwrap_or_default();
+        let (name, note, glyph, rejected) = match classify_input(&text, &ENGINES[engine], shortcuts, private) {
             Some(Input::Navigate(u)) => (u.to_string(), "Open".to_owned(), icons::GLOBE, false),
             Some(Input::External(u)) => (u.to_string(), format!("Open in another app ({})", u.scheme()), icons::EXTERNAL_LINK, false),
             Some(Input::Rejected) => (text.clone(), "This kind of address cannot be opened".to_owned(), icons::TRIANGLE_ALERT, true),
@@ -2216,7 +2262,16 @@ fn palette(ui: Ui) -> AnyElement {
                 .child(invalid_note(ui))
                 .child(rows)
                 .child(footer);
-            let dim = nsh_base::button().accessibility_label("Close").on_press(move || close_palette(ui)).absolute().inset_0().bg(rgba(PALETTE_DIM));
+            let dim = nsh_base::button()
+                .accessibility_label(move || (!ui.new_tab_card.get()).then(|| SharedString::from("Close")))
+                .on_press(move || {
+                    if !ui.new_tab_card.get_untracked() {
+                        close_palette(ui);
+                    }
+                })
+                .absolute()
+                .inset_0()
+                .bg(rgba(PALETTE_DIM));
             view()
                 .flex_col()
                 .flex_1()
@@ -2342,28 +2397,29 @@ fn start_card(ui: Ui) -> AnyElement {
                     move || view().mb_1().border_t_1().border_color(Theme::hairline()).child(actions::rows(ui, false)),
                 ))
                 .child(footer);
+            let placed = signal(browser_core::backdrop::Rect::default());
             let column = view()
                 .flex_col()
                 .flex_1()
                 .items_center()
                 .px_4()
+                .pointer_events(PointerEvents::BoxNone)
                 .child(view().flex_grow(0.22_f32))
-                .child(icons::mark(64.))
-                .child(view().relative().mt(px(28.)).child(tarn_nsh_shared::search_fx::search_fx(54.)).child(card))
-                .child(view().w(px(CARD_WIDTH)).child(devtools::server_strip(ui)))
+                .child(
+                    view()
+                        .flex_col()
+                        .items_center()
+                        .pointer_events(PointerEvents::BoxNone)
+                        .on_layout(move |b: &Bounds<Points>| placed.set(tarn_nsh_shared::backdrop::rect(b)))
+                        .child(icons::mark(64.))
+                        .child(view().relative().mt(px(28.)).child(tarn_nsh_shared::search_fx::search_fx(54.)).child(card))
+                        .child(view().w(px(CARD_WIDTH)).child(devtools::server_strip(ui))),
+                )
                 .child(view().flex_grow(0.78_f32));
-            view().flex_col().flex_1().relative().child(fog()).child(column)
+            view().flex_col().flex_1().relative().child(tarn_nsh_shared::backdrop::backdrop(move || placed.get())).child(column)
         },
     )
     .into_element()
-}
-
-fn fog() -> View {
-    use browser_core::fog::{FRAME, frame, step};
-    tarn_nsh_shared::fog::fog(
-        |cols, rows, t| frame(cols, rows, step(t)).into_iter().map(|row| (row.text, row.shades)).collect(),
-        std::time::Duration::from_secs_f32(FRAME),
-    )
 }
 
 pub fn bar() -> View {
@@ -2819,6 +2875,21 @@ fn bound_keys(ui: Ui) -> AnyElement {
     })
 }
 
+/// The suggested keys of the extensions of the window's profile, bound after Tarn's own.
+fn extension_keys(ui: Ui) -> AnyElement {
+    let bound = computed(move || {
+        ui.rev.get();
+        ui.keys_rev.get();
+        untracked(|| read(ui, Browser::extension_keys)).unwrap_or_default()
+    });
+    dynamic(move || {
+        for (keys, row) in bound.get() {
+            on_key(&keys, move |_| extensions::run_row(ui, row.clone()));
+        }
+        Some(view())
+    })
+}
+
 fn escape(ui: Ui) {
     if capture::cancel(ui) || actions::close(ui) {
         return;
@@ -2906,7 +2977,12 @@ fn bind_fixed(ui: Ui) {
             move_row_focus(ui, down)
         });
     }
-    on_key_with("mod+z", KeyOptions { when: nsh_core::keymap::When::NotEditing, ..KeyOptions::default() }, move |_| act(ui, Browser::undo));
+    on_key_with("mod+z", KeyOptions { when: nsh_core::keymap::When::NotEditing, ..KeyOptions::default() }, move |_| {
+        if read(ui, |b| b.model.next_undo_is_sort(&b.core)).unwrap_or(false) {
+            tarn_nsh_shared::motion::resort();
+        }
+        act(ui, Browser::undo);
+    });
     on_key(crate::shortcuts::ZOOM_IN_SHIFTED, move |_| run_action(ui, Action::ZoomIn));
     on_key_with("escape", KeyOptions { when: nsh_core::keymap::When::Always, pass_through: true, ..KeyOptions::default() }, move |_| escape(ui));
     for (keys, backwards) in [(crate::shortcuts::FIND_NEXT, false), (crate::shortcuts::FIND_PREVIOUS, true)] {
@@ -2942,8 +3018,15 @@ pub fn refresh_panels() {
 }
 
 pub fn themes_changed() {
-    for ui in WINDOWS.with_borrow(Vec::clone) {
-        act(ui, Browser::apply_theme);
+    let mut windows = WINDOWS.with_borrow(Vec::clone);
+    // The window in front applies its space's theme last, so its tokens are the ones shown.
+    windows.sort_by_key(|ui| FOCUSED.with(Cell::get) == ui.window);
+    for ui in windows {
+        act(ui, |b| {
+            // A removed theme's spaces are back on Default, and a later theme may take its id.
+            b.model.reload_spaces(&b.core);
+            b.apply_theme();
+        });
         match_backing(ui);
     }
     if let Some(ui) = WINDOWS.with_borrow(|w| w.first().copied()) {
@@ -3055,6 +3138,7 @@ fn close_agent_window(ui: Ui, here: &WindowRef) {
 
 fn retire_window(ui: Ui, here: &WindowRef) {
     extensions::show_popup(ui, None);
+    extensions::close_side(ui);
     act(ui, Browser::close_window);
     BROWSERS.with_borrow_mut(|windows| windows.remove(&ui.window));
     WINDOWS.with_borrow_mut(|windows| windows.retain(|w| w.window != ui.window));
@@ -3082,10 +3166,16 @@ fn route_downloads() {
     let mut downloads = webview::session::route();
     drop(spawn(async move {
         while let Some((tab, data)) = downloads.next().await {
-            let Some(key) = snapshot::tab_key(&tab) else { continue };
+            crate::extensions::download_event(&data);
+            let (key, mini) = (snapshot::tab_key(&tab), snapshot::mini_owner(&tab));
+            let Some(private) = key.map(|k| k.private).or(mini.map(|(private, _)| private)) else { continue };
+            let owner = move |b: &Browser| match key {
+                Some(key) => b.model.profile_of(&b.core, key),
+                None => mini.filter(|m| b.model.spaces.iter().any(|s| (s.private, s.space.profile_id) == *m)).map(|(_, profile)| profile),
+            };
             let mut recorded = false;
             for ui in WINDOWS.with_borrow(Vec::clone) {
-                act(ui, |b| recorded |= b.on_download(key, &data, !recorded));
+                act(ui, |b| recorded |= b.on_download_of(private, owner, &data, !recorded));
             }
         }
     }));
@@ -3196,6 +3286,7 @@ fn ui_for(window: u64, mut browser: Browser) -> Ui {
         reloaded: signal(0),
         settings_pane: signal(tarn_nsh_shared::panes::Pane::Profile),
         ext_popup: signal(None),
+        ext_side: signal(None),
         ext_pane: signal(false),
         remember: signal(false),
         picked: signal(0),
@@ -3209,6 +3300,7 @@ fn ui_for(window: u64, mut browser: Browser) -> Ui {
         library_query: signal(String::new()),
         emoji: signal(String::new()),
         emoji_for: signal(String::new()),
+        live_source: signal(String::new()),
         space_draft: signal(None),
         area: signal((0., 0.)),
         dragging: signal(None),
@@ -3247,6 +3339,13 @@ fn ui_for(window: u64, mut browser: Browser) -> Ui {
         let open = ui.panel.get() == Panel::Settings && ui.ext_pane.get();
         if extensions_open.replace(open) && !open {
             untracked(tarn_nsh_shared::extensions::close_store_sheet);
+        }
+    });
+    let appearance_open = std::cell::Cell::new(false);
+    effect(move || {
+        let open = ui.panel.get() == Panel::Settings && !ui.ext_pane.get() && ui.settings_pane.get() == tarn_nsh_shared::panes::Pane::Appearance;
+        if appearance_open.replace(open) && !open {
+            untracked(tarn_nsh_shared::appearance::close_store_sheet);
         }
     });
     let fitted = std::cell::Cell::new(None);
@@ -3293,6 +3392,7 @@ fn browser_window(ui: Ui) -> AnyElement {
             act(ui, |b| {
                 b.sync_shared();
                 b.settle_downloads();
+                b.follow_space_theme();
             });
         }
     });
@@ -3303,6 +3403,7 @@ fn browser_window(ui: Ui) -> AnyElement {
         devtools::refresh_servers(ui);
     }
     let live_before = Cell::new(0);
+    sync::start(ui);
     drop(set_interval(SCHEDULE_TICK, move || {
         let windows = WINDOWS.with_borrow(|windows| windows.len());
         let active = untracked(lifecycle) == nsh_core::platform::Lifecycle::Active;
@@ -3352,8 +3453,17 @@ fn browser_window(ui: Ui) -> AnyElement {
     effect(move || {
         let light = !dark();
         untracked(|| {
+            let changed = read(ui, |b| b.themes.light != light) == Some(true);
             act(ui, |b| b.follow_appearance(light));
             match_backing(ui);
+            // Each window follows the change; the one in front applies its space's theme last.
+            let front = FOCUSED.with(Cell::get);
+            if changed
+                && front != ui.window
+                && let Some(front) = WINDOWS.with_borrow(|w| w.iter().find(|o| o.window == front).copied())
+            {
+                act(front, Browser::apply_theme);
+            }
         });
     });
     effect(move || {
@@ -3384,6 +3494,7 @@ fn browser_window(ui: Ui) -> AnyElement {
             peek::window_height(ui, b.size.height.0);
         })
         .child(when(move || sidebar_out.get() && !full.get(), move || sliding_sidebar(ui)))
+        .child(when(move || !full.get(), move || themed(move || extensions::side_pane(ui))))
         .child(
             view()
                 .flex_col()
@@ -3406,6 +3517,7 @@ fn browser_window(ui: Ui) -> AnyElement {
         .child(peek::floating(ui))
         .child(peek::card(ui))
         .child(bound_keys(ui))
+        .child(extension_keys(ui))
         .child(split::edge_layer(ui))
         .on_mouse_up(move |_: &MouseEvent| split::release(ui))
         .on_mouse_leave(move |e: &MouseEvent| {
@@ -3486,18 +3598,19 @@ fn link_window(usable: &[u64], focused: u64) -> Option<u64> {
 }
 
 fn deliver_links(ui: Ui, urls: &[String], dropped: usize) {
+    let (spaces, urls) = browser_core::space_share::split_opened(urls.to_vec());
+    profiles::open_space_files(ui, &spaces);
+    let mut mini = false;
     if !urls.is_empty() {
         if ui.editing.get_untracked() {
             close_palette(ui);
         }
-        act(ui, |b| {
-            b.open_app_links(urls);
-            if dropped > 0 {
-                b.show_toast(browser_core::incoming::dropped_notice(dropped), None);
-            }
-        });
+        act(ui, |b| mini = b.open_app_links(&urls));
     }
-    if let Some(here) = WINDOW_REFS.with_borrow(|refs| refs.get(&ui.window).cloned()) {
+    if dropped > 0 {
+        act(ui, |b| b.show_toast(browser_core::incoming::dropped_notice(dropped), None));
+    }
+    if let Some(here) = WINDOW_REFS.with_borrow(|refs| refs.get(&ui.window).cloned()).filter(|_| !mini) {
         here.show();
         here.focus();
     }

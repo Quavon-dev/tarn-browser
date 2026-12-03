@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 const root = document.documentElement;
 root.dataset.tarnExt = typeof chrome.runtime.sendMessage;
 chrome.storage.local.set({ seen: location.pathname })

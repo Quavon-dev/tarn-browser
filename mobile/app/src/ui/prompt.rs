@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use nsh_base::Input;
 use nsh_core::keymap::When;
 use nsh_core::prelude::*;

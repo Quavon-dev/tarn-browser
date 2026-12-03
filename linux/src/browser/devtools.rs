@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::rc::Rc;
 
 use browser_core::tabs::TabKey;
@@ -21,7 +24,11 @@ impl Browser {
     }
 
     pub fn is_dev_tab(&self, key: TabKey) -> bool {
-        self.model.profile_of(&self.core, key).and_then(|p| self.core.profiles.borrow().get(&(key.private, p)).map(|rt| rt.profile.is_dev)).unwrap_or(false)
+        self.is_dev_profile(key.private, self.model.profile_of(&self.core, key))
+    }
+
+    pub fn is_dev_profile(&self, private: bool, profile: Option<store::Id>) -> bool {
+        profile.and_then(|p| self.core.profiles.borrow().get(&(private, p)).map(|rt| rt.profile.is_dev)).unwrap_or(false)
     }
 
     pub fn current_is_dev(&self) -> bool {

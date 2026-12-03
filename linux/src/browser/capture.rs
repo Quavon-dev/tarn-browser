@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use browser_core::capture::{ELEMENT_HINT, NO_PICKER, area_args, element_area};
 use browser_core::now;
 use browser_core::tabs::TabKey;

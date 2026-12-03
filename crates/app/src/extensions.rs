@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -26,6 +29,8 @@ use browser_core::extensions::install::{self, CATALOG_SEEN_SETTING, Slot, StoreC
 pub use browser_core::extensions::install::{StoreToken, UNREVIEWED};
 use browser_core::extensions::{Step, Unpacked, badge, every_site, fetch_and_unpack, grew, may_use_all_sites, png_icon};
 use browser_core::tarn_ext::runtime::Reason;
+use browser_core::theme_fetch;
+use engine::tarn_ext::StoreLink;
 
 pub use browser_core::theme_fetch::DOWNLOADS_SETTING;
 const NOTICE_SETTING: &str = "extension_all_sites_notice";
@@ -78,6 +83,8 @@ pub struct Consent {
     pub unreviewed: bool,
     /// For an update: what changed since the confirmed version.
     pub changes: Vec<String>,
+    /// Whether Settings › Extensions can switch its APIs off (Tarn's runtime).
+    pub switches: bool,
 }
 
 /// A package awaiting consent: a full extension WebKit runs, or one Tarn's own runtime runs.
@@ -180,6 +187,8 @@ pub struct Row {
     pub enabled: bool,
     pub all_sites: Option<bool>,
     pub options: bool,
+    /// The switch of each API a Tarn extension was granted (`tarn_ext::APIS`).
+    pub apis: Vec<(&'static str, bool)>,
 }
 
 pub struct CatalogRow {
@@ -223,6 +232,8 @@ impl Extensions {
             }
         }
         let tarn = matches!(p.extension, Candidate::Tarn(_));
+        let switches = apis.iter().any(|a| browser_core::tarn_ext::grants::has_switch(a));
+        let apis = if tarn { apis.iter().map(|a| browser_core::tarn_ext::starting(a)).collect() } else { apis };
         let (optional_hosts, ungranted) = if tarn { (Vec::new(), optional_hosts) } else { (optional_hosts, Vec::new()) };
         Some(Consent {
             name: shown(&p.extension.name()),
@@ -236,6 +247,7 @@ impl Extensions {
             optional_hosts,
             ungranted,
             changes,
+            switches: tarn && switches,
         })
     }
 }
@@ -555,6 +567,7 @@ impl Browser {
                     all_sites: (may_use_all_sites(&r.source) && !self.pref(Pref::ExtensionsEverySite)).then_some(r.all_sites),
                     options: tarn.has_options(id, &r.install_id)
                         || (r.source != "appex" && loaded.is_some_and(|e| e.has_options() && running.contains(&e.key))),
+                    apis: if r.tarn_runtime || tarn.loaded(id, &r.install_id).is_some() { browser_core::tarn_ext::switches(r) } else { Vec::new() },
                 }
             })
             .collect();
@@ -568,6 +581,7 @@ impl Browser {
                 enabled: false,
                 all_sites: None,
                 options: false,
+                apis: Vec::new(),
             });
         }
         out
@@ -631,6 +645,13 @@ impl Browser {
     pub fn set_extension_all_sites(&mut self, install_id: &str, on: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(row) = self.row_of(install_id).filter(|r| may_use_all_sites(&r.source)) else { return };
         if self.core.disk.put_extension(&InstalledExtension { all_sites: on, ..row.clone() }).is_ok() {
+            self.after_extension_change(row.profile_id, window, cx);
+        }
+    }
+
+    pub fn set_extension_api(&mut self, install_id: &str, api: &str, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(row) = self.row_of(install_id) else { return };
+        if install::set_api_switch(&self.core.disk, &row, api, on).is_ok() {
             self.after_extension_change(row.profile_id, window, cx);
         }
     }
@@ -1050,10 +1071,15 @@ impl Browser {
         }
     }
 
-    pub(crate) fn store_link(&mut self, key: TabKey, id: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn store_link(&mut self, key: TabKey, payload: String, window: &mut Window, cx: &mut Context<Self>) {
         if !self.core.admit_store_link(std::time::Instant::now()) {
             return;
         }
+        let id = match StoreLink::parse(&payload) {
+            Some(StoreLink::Extension(id)) => id,
+            Some(StoreLink::Theme(id)) => return self.offer_theme(key, &id, window, cx),
+            None => return,
+        };
         let (mut sheet, busy) = {
             let ext = self.core.extensions.borrow();
             (ext.store_sheet.clone(), ext.busy.is_some() || ext.pending.is_some() || ext.choice.is_some())
@@ -1071,11 +1097,58 @@ impl Browser {
     fn store_check<R>(&self, key: TabKey, busy: bool, step: impl FnOnce(StoreContext, StoreCatalog) -> R) -> R {
         let page = self.views.get(&key).and_then(|v| v.url());
         let profile = self.model.profile_of(&self.core, key).filter(|p| self.current_profile_id() == Some(*p));
-        let allowed = self.extensions_allowed() && profile.is_some_and(|p| self.core.store_link_allowed(key.private, p, page.as_ref()));
+        let allowed =
+            self.extensions_allowed() && profile.is_some_and(|p| self.core.store_link_allowed(key.private, p, page.as_ref(), engine::tarn_ext::STORE_URL));
         let rows = profile.map(|p| self.core.disk.extensions(p).unwrap_or_default()).unwrap_or_default();
         let (catalog, revoked) = (self.core.extensions.borrow().catalog.clone(), install::revoked(&self.core.disk));
         let context = StoreContext { allowed, configured: catalog_configured(), downloads: self.extension_downloads(), busy };
         step(context, StoreCatalog { index: catalog.as_ref(), now: now(), revoked: &revoked, installed: &rows })
+    }
+
+    fn theme_store_context(&self, key: TabKey) -> StoreContext {
+        let page = self.views.get(&key).and_then(|v| v.url());
+        let profile = self.model.profile_of(&self.core, key).filter(|p| self.current_profile_id() == Some(*p));
+        let allowed = profile.is_some_and(|p| self.core.store_link_allowed(key.private, p, page.as_ref(), engine::tarn_ext::THEME_STORE_URL));
+        let busy = self.core.themes.borrow().store_busy;
+        StoreContext { allowed, configured: theme_fetch::catalog_configured(), downloads: theme_fetch::downloads_on(&self.core.disk), busy }
+    }
+
+    pub(crate) fn offer_theme(&mut self, key: TabKey, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        match self.show_theme_offer(key, id) {
+            Ok(()) => self.open_settings_pane(crate::settings::SettingsPane::Appearance, window, cx),
+            Err(why) => self.notify_offer(key, why, None),
+        }
+        cx.notify();
+    }
+
+    pub fn show_theme_offer(&mut self, key: TabKey, id: &str) -> Result<(), String> {
+        let context = self.theme_store_context(key);
+        let index = crate::themes::cached_catalog();
+        let offer = theme_fetch::store_step(&self.core.disk, id, context, index.as_ref(), now())?;
+        self.core.themes.borrow_mut().store_sheet.show(key, offer, std::time::Instant::now());
+        Ok(())
+    }
+
+    pub fn theme_store_sheet(&self) -> Option<(install::StoreToken, String, Vec<String>, &'static str)> {
+        let themes = self.core.themes.borrow();
+        let offer = themes.store_sheet.shown()?;
+        let (title, lines, button) = theme_fetch::store_sheet(&offer.entry);
+        Some((offer.token.clone(), title, lines, button))
+    }
+
+    pub fn cancel_theme_offer(&mut self, cx: &mut Context<Self>) {
+        self.core.themes.borrow_mut().store_sheet.clear();
+        cx.notify();
+    }
+
+    pub fn take_theme_offer(&mut self, token: &install::StoreToken) -> Option<Result<(TabKey, theme_fetch::StoreOffer), String>> {
+        if !self.layout_stable() {
+            return None;
+        }
+        let offer = self.core.themes.borrow_mut().store_sheet.take(token, std::time::Instant::now())?;
+        let context = self.theme_store_context(offer.tab);
+        let index = crate::themes::cached_catalog();
+        Some(theme_fetch::store_confirm(&self.core.disk, &offer.entry, context, index.as_ref(), now()).map(|entry| (offer.tab, entry)))
     }
 
     pub fn store_sheet(&self) -> Option<(install::StoreToken, String, Vec<String>)> {
@@ -1163,6 +1236,11 @@ impl Browser {
                 rows.push((format!("Extension Options: {}", ui::text::bounded_title(&row.name)), Box::new(crate::menubar::ExtensionOptions { install_id })));
             }
         }
+        let commands = self.current_profile_id().map(|p| self.core.tarn.borrow().commands_of(p)).unwrap_or_default();
+        for (install_id, name, command) in commands {
+            let label = browser_core::tarn_ext::command_label(&name, &command);
+            rows.push((label, Box::new(crate::menubar::ExtensionCommand { install_id, name: command.name })));
+        }
         browser_core::command::rank_commands(query, rows.iter().map(|(label, _)| (label.as_str(), "extension add-on install options settings")))
             .into_iter()
             .map(|ix| (rows[ix].0.clone(), rows[ix].1.boxed_clone()))
@@ -1204,7 +1282,7 @@ fn verify_revoked(b: &mut Browser, cx: &mut Context<Browser>) {
 }
 
 /// One toolbar button per extension running in the current profile; each opens its popup.
-pub fn buttons(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
+pub fn buttons(b: &Browser, cx: &mut Context<Browser>) -> Option<impl IntoElement> {
     let extensions = b.core.extensions.borrow();
     let running = b.model.current_space().and_then(|s| extensions.running.get(&(s.private, s.space.profile_id))).cloned().unwrap_or_default();
     let seed =
@@ -1220,7 +1298,10 @@ pub fn buttons(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
     drop(extensions);
     let in_chromium = b.model.active.and_then(|k| b.views.get(&k)).is_some_and(|v| v.is_chromium());
     let tarn = crate::tarn_ext::buttons(b, cx);
-    div().flex().items_center().gap(px(2.)).children(tarn).children(shown_buttons.into_iter().map(|(ix, key, name, icon)| {
+    if tarn.is_empty() && shown_buttons.is_empty() {
+        return None;
+    }
+    Some(div().flex().items_center().gap(px(2.)).children(tarn).children(shown_buttons.into_iter().map(|(ix, key, name, icon)| {
         let denied = engine::extensions::denied_request(&seed, &key);
         let seed = seed.clone();
         let name = if in_chromium {
@@ -1246,7 +1327,7 @@ pub fn buttons(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
                 .child(img(icon).w(px(16.)).h(px(16.))),
             None => icon_button(("extension", ix), Icon::Braces, true),
         };
-        button
+        ui::glass::control(button, 14.)
             .relative()
             .when(denied, |d| d.child(div().absolute().top(px(3.)).right(px(3.)).w(px(6.)).h(px(6.)).rounded_full().bg(Theme::warning())))
             .when(b.extension_clicked != Some(ix), |d| d.tooltip(tooltip(name, None)))
@@ -1265,7 +1346,7 @@ pub fn buttons(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
                 b.open_extension(&key);
                 cx.notify();
             }))
-    }))
+    })))
 }
 
 fn same_permission(permission: &str) -> &str {

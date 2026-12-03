@@ -1,7 +1,10 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use engine::nav_policy::{PopupRule, Site};
 use engine::request_filter::Shield;
@@ -57,12 +60,37 @@ pub fn warning_source(category: Category) -> String {
     format!("Listed in Tarn's {} list. Lists are updated daily.", category.as_str())
 }
 
+/// Set installs waiting for the thread that owns the sets, applied in the order they were made
+/// however that thread's callbacks run.
+#[derive(Default)]
+pub struct SetQueue(Mutex<VecDeque<(Sets, Vec<Category>)>>);
+
+impl SetQueue {
+    pub const fn new() -> Self {
+        SetQueue(Mutex::new(VecDeque::new()))
+    }
+
+    pub fn push(&self, sets: Sets, keep: Vec<Category>) {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).push_back((sets, keep));
+    }
+
+    pub fn drain_into(&self, live: &mut Sets) {
+        loop {
+            let next = self.0.lock().unwrap_or_else(|e| e.into_inner()).pop_front();
+            let Some((sets, keep)) = next else { break };
+            live.install(sets, &keep);
+        }
+    }
+}
+
 /// Domain sets of the switched-on categories; `None` while off or not installed.
 #[derive(Default, Clone)]
 pub struct Sets {
     pub malware: Option<Arc<DomainSet>>,
     pub adult: Option<Arc<DomainSet>>,
     pub popups: Option<Arc<DomainSet>>,
+    /// The bundle the sets were read from; `None` for an install that only drops sets.
+    pub version: Option<u64>,
 }
 
 impl Sets {
@@ -71,7 +99,7 @@ impl Sets {
         let load = |c: Category| {
             categories.contains(&c).then(|| bundle.of(c.as_str(), Kind::Set).next().and_then(|l| DomainSet::from_bytes(&l.data)).map(Arc::new)).flatten()
         };
-        Sets { malware: load(Category::Malware), adult: load(Category::Adult), popups: load(Category::Popups) }
+        Sets { malware: load(Category::Malware), adult: load(Category::Adult), popups: load(Category::Popups), version: Some(bundle.version) }
     }
 
     /// The most severe category naming `host`; `excepted` skips only the malware set, so a malware
@@ -86,15 +114,19 @@ impl Sets {
 
     /// Installs the sets that arrived for categories in `keep` and drops the others. Sets read
     /// before a switch changed can therefore neither bring back one the user turned off nor remove
-    /// one a later read installed.
+    /// one a later read installed, and sets from an older bundle never replace a newer bundle's.
     pub fn install(&mut self, incoming: Sets, keep: &[Category]) {
-        let Sets { malware, adult, popups } = incoming;
+        let Sets { malware, adult, popups, version } = incoming;
+        let stale = matches!((version, self.version), (Some(new), Some(installed)) if new < installed);
+        if !stale && version.is_some() {
+            self.version = version;
+        }
         for (category, current, new) in
             [(Category::Malware, &mut self.malware, malware), (Category::Adult, &mut self.adult, adult), (Category::Popups, &mut self.popups, popups)]
         {
             if !keep.contains(&category) {
                 *current = None;
-            } else if new.is_some() {
+            } else if !stale && new.is_some() {
                 *current = new;
             }
         }
@@ -201,7 +233,7 @@ mod tests {
 
     fn sets() -> RefCell<Sets> {
         let set = |d: &str| DomainSet::from_bytes(&DomainSet::encode([d])).map(Arc::new);
-        RefCell::new(Sets { malware: set("evil.example"), adult: set("adult.example"), popups: set("pop.example") })
+        RefCell::new(Sets { malware: set("evil.example"), adult: set("adult.example"), popups: set("pop.example"), ..Sets::default() })
     }
 
     #[test]
@@ -295,9 +327,45 @@ mod tests {
     }
 
     #[test]
+    fn sets_from_an_older_bundle_never_replace_a_newer_bundles() {
+        let set = |host: &str| DomainSet::from_bytes(&DomainSet::encode([host])).map(Arc::new);
+        let from = |host: &str, version| Sets { malware: set(host), version: Some(version), ..Sets::default() };
+        let keep = [Category::Malware];
+        let mut live = Sets::default();
+        live.install(from("new.test", 2), &keep);
+        live.install(from("old.test", 1), &keep);
+        assert_eq!(live.lookup("new.test", false), Some(Category::Malware), "an older read that runs late changes nothing");
+        assert_eq!(live.lookup("old.test", false), None);
+        let both = Sets { adult: set("adult.test"), ..from("new.test", 2) };
+        live.install(both, &[Category::Malware, Category::Adult]);
+        assert_eq!(live.lookup("adult.test", false), Some(Category::Adult), "the same bundle read again for a category switched on installs");
+        live.install(from("old.test", 1), &[]);
+        assert_eq!(live.lookup("new.test", false), None, "a switch turned off still drops the set");
+        live.install(from("newer.test", 3), &keep);
+        assert_eq!(live.lookup("newer.test", false), Some(Category::Malware));
+    }
+
+    #[test]
+    fn queued_installs_apply_in_the_order_they_were_made_however_the_drains_run() {
+        let set = |host: &str| DomainSet::from_bytes(&DomainSet::encode([host])).map(Arc::new);
+        let from = |host: &str, version| Sets { malware: set(host), version: Some(version), ..Sets::default() };
+        let queue = SetQueue::new();
+        queue.push(Sets::default(), vec![]);
+        queue.push(from("old.test", 1), vec![]);
+        queue.push(Sets::default(), vec![Category::Malware]);
+        queue.push(from("new.test", 2), vec![Category::Malware]);
+        queue.push(from("old.test", 1), vec![Category::Malware]);
+        let mut live = Sets::default();
+        queue.drain_into(&mut live);
+        queue.drain_into(&mut live);
+        assert_eq!(live.lookup("new.test", false), Some(Category::Malware), "switched back on, the newer set stays");
+        assert_eq!(live.lookup("old.test", false), None, "a late older read neither drops nor replaces it");
+    }
+
+    #[test]
     fn malware_wins_over_other_categories() {
         let set = || DomainSet::from_bytes(&DomainSet::encode(["both.example"])).map(Arc::new);
-        let both = Sets { malware: set(), adult: set(), popups: set() };
+        let both = Sets { malware: set(), adult: set(), popups: set(), ..Sets::default() };
         assert_eq!(both.lookup("both.example", false), Some(Category::Malware));
         assert_eq!(both.lookup("both.example", true), Some(Category::Adult), "a malware exception must not lift the adult block");
         assert_eq!(Sets::default().lookup("both.example", false), None);

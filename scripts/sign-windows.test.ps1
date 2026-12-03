@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'sign-windows.ps1')
 $failed = 0

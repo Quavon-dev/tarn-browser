@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.tarn.android;
 
 final class Native {
@@ -65,9 +68,28 @@ final class Native {
 
     static native int verdict(String url, String top, int kind, int level);
 
+    static native String listed(String url, boolean fromShell);
+
+    static native String malware(String url);
+
+    static native String webUrl(String url);
+
+    static native String urlHost(String url);
+
+    static native String hidingScript(String url);
+
     static native String downloadName(String suggested);
 
+    /** The address an extension's download starts at, upgraded to https where its site's level asks; null when refused. */
+    static native String extensionDownloadUrl(String url, int siteLevel);
+
+    /** Whether an extension's download that started at a site of {@code startLevel} may go on to {@code url}. */
+    static native boolean extensionDownloadAllowed(String url, int startLevel, int siteLevel);
+
     static native String storeInstall(String url);
+
+    /** Whether a sign-in sheet waiting for {@code redirect} stops at {@code url} without requesting it. */
+    static native boolean authStops(String redirect, String url);
 
     static native boolean mayAskCredentials(String challenge, String page, int failures);
 
@@ -105,11 +127,15 @@ final class Native {
 
     static native String selectionAnswer(String answer);
 
+    static native String extensionMenu(String menu, String ctx);
+
     static native String mediaAnswer(String answer);
 
     static native String mediaStateScript();
 
     static native String keepScript();
+
+    static native String liveItemsScript(String page);
 
     static native String scrollScript(double x, double y);
 

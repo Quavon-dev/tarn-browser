@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! An install's own page on Windows (`tarn_ext::PageKind`): a Chromium view of the profile's
 //! store that loads only the install's `tarn-extension://` origin. The background page stays
 //! hidden; the popup is placed under the toolbar button until it is closed.
@@ -48,6 +51,14 @@ impl ExtensionPage {
         self.view.set_visible(true);
         self.view.raise();
         self.view.focus();
+    }
+
+    /// Shows the page at `frame` (shell points, origin top-left) of the window it was made for,
+    /// as a side panel beside the page; `None` hides it.
+    pub fn dock(&self, _host: &Host, frame: Option<(f64, f64, f64, f64)>) {
+        let Some((x, y, width, height)) = frame else { return self.view.set_visible(false) };
+        self.view.set_frame(x, y, width, height);
+        self.view.set_visible(true);
     }
 
     pub fn close_popup(&self) {

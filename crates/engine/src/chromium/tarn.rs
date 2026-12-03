@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Chromium's side of Tarn extensions (`tarn_ext`), over the in-process DevTools channel only
 //! (S22): each install's scripts are new-document scripts in an isolated world named after it, its
 //! messages arrive through a binding that exists only in that world, and replies are evaluated in
@@ -15,7 +18,7 @@ use super::{ADD_SCRIPT, Tab, call, call_in, emit, string_at, value_at};
 use crate::Event;
 use crate::handover::js_string;
 use crate::tarn_ext::{
-    Decisions, FrameId, FrameNav, Gate, HELLO, Injection, PageSpec, RECEIVE, RunAt, SCHEME, World, WorldScripts, content_injections, injections,
+    Decisions, FrameId, FrameNav, Gate, HELLO, Injection, PageSpec, RunAt, SCHEME, ScriptRun, World, WorldScripts, content_injections, injections, run_scripts,
 };
 
 /// The browsers of extension page views, by CEF's browser id, with the origin each may load.
@@ -507,7 +510,7 @@ fn run_in(tab: &Tab, host: &BrowserHost, target: Option<&str>, context: i32, sou
 
 pub(super) fn post(tab: &Rc<Tab>, world: &World, frame: Option<FrameId>, json: &str) {
     let Some(host) = host_of(tab) else { return };
-    let source = format!("globalThis.{RECEIVE} && globalThis.{RECEIVE}({})", js_string(json));
+    let source = crate::tarn_ext::receive(json);
     let contexts: Vec<(Target, i32)> = {
         let tarn = tab.tarn.borrow();
         if tarn.page.as_ref().is_some_and(|s| s.world == *world) {
@@ -525,6 +528,56 @@ pub(super) fn post(tab: &Rc<Tab>, world: &World, frame: Option<FrameId>, json: &
     };
     for (target, context) in contexts {
         run_in(tab, &host, target.as_deref(), context, &source);
+    }
+}
+
+/// Runs `run` in the install's world of the tab's top frame, which `Page.createIsolatedWorld`
+/// makes there (with the binding) when no content script did.
+pub(super) fn run(tab: &Rc<Tab>, world: &World, run: &ScriptRun, request: u64) {
+    let answer: Rc<dyn Fn(Option<String>)> = {
+        let (weak, world) = (Rc::downgrade(tab), world.clone());
+        Rc::new(move |result| {
+            if let Some(tab) = weak.upgrade() {
+                emit(&tab, Event::ExtensionScriptDone { world: world.clone(), request, result });
+            }
+        })
+    };
+    let frame = {
+        let tarn = tab.tarn.borrow();
+        tarn.main_frame.clone().filter(|_| tarn.worlds.contains_key(world))
+    };
+    let (Some(host), Some(frame)) = (host_of(tab), frame) else { return answer(None) };
+    let scripts = run_scripts(run, &setup(world));
+    let params = format!("{{\"frameId\":{},\"worldName\":{},\"grantUniveralAccess\":false}}", js_string(&frame), js_string(world.name()));
+    let weak = Rc::downgrade(tab);
+    call(tab, &host, "Page.createIsolatedWorld", &params, move |made| {
+        let context = int_at(made, &["executionContextId"]);
+        match (weak.upgrade(), context) {
+            (Some(tab), Some(context)) => match host_of(&tab) {
+                Some(host) => evaluate_all(&tab, &host, context, scripts, answer),
+                None => answer(None),
+            },
+            _ => answer(None),
+        }
+    });
+}
+
+/// Evaluates `scripts` in order in `context`; `answer` gets the last one's string value, empty
+/// for another value, `None` when it threw.
+fn evaluate_all(tab: &Tab, host: &BrowserHost, context: i32, scripts: Vec<String>, answer: Rc<dyn Fn(Option<String>)>) {
+    let last = scripts.len().saturating_sub(1);
+    for (ix, source) in scripts.iter().enumerate() {
+        let params = format!("{{\"expression\":{},\"returnByValue\":true,\"silent\":true,\"contextId\":{context}}}", js_string(source));
+        let answer = (ix == last).then(|| answer.clone());
+        call(tab, host, "Runtime.evaluate", &params, move |result| {
+            if let Some(answer) = answer {
+                let threw = value_at(result.clone(), &["exceptionDetails"]).is_some();
+                answer(result.clone().filter(|_| !threw).map(|_| string_at(result, &["result", "value"]).unwrap_or_default()));
+            }
+        });
+    }
+    if scripts.is_empty() {
+        answer(None);
     }
 }
 

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #![forbid(unsafe_code)]
 
 use std::cell::{Cell, RefCell};
@@ -15,6 +18,8 @@ use url::Url;
 
 pub mod agent;
 pub mod assistant;
+pub mod backdrop;
+pub mod backdrop_file;
 pub mod bookmarks;
 pub mod capture;
 pub mod cert_error;
@@ -23,13 +28,19 @@ pub mod closed;
 pub mod command;
 #[cfg(target_os = "macos")]
 pub mod container;
+pub mod creature;
+pub mod creature_file;
+pub mod creature_flock;
+pub mod creature_paint;
 pub mod data;
+pub mod effect_file;
 pub mod effects;
 pub mod ext_package;
 pub mod extensions;
 pub mod find;
 pub mod focus;
 pub mod fog;
+pub mod formula;
 pub mod frame;
 pub mod fullscreen;
 pub mod gesture;
@@ -45,6 +56,7 @@ pub mod layout;
 pub mod library;
 pub mod licences;
 pub mod link_status;
+pub mod live_folder;
 pub mod measure;
 pub mod media;
 pub mod motion;
@@ -68,11 +80,13 @@ pub mod site;
 pub mod snapshot;
 pub mod snippets;
 pub mod space_card;
+pub mod space_share;
 pub mod split;
 #[cfg(any(target_os = "macos", windows))]
 pub mod staleness;
 pub mod suggest;
 pub mod switcher;
+pub mod sync;
 pub mod tab_menu;
 pub mod tabs;
 pub mod tarn_ext;
@@ -205,6 +219,16 @@ pub struct Core<D: WebsiteData> {
 }
 
 impl<D: WebsiteData> Core<D> {
+    /// Rereads a disk profile's Shield level and per-site levels after sync wrote them.
+    pub fn refresh_levels(&self, profile_id: Id) {
+        if let Some(rt) = self.profiles.borrow_mut().get_mut(&(false, profile_id)) {
+            if let Ok(profile) = self.disk.profile(profile_id) {
+                rt.profile.shield_level = profile.shield_level;
+            }
+            *rt.overrides.borrow_mut() = self.disk.site_overrides(profile_id).unwrap_or_default().into_iter().collect();
+        }
+    }
+
     /// `chromium` says whether this build can run Chromium; without it the default stays WebKit.
     pub fn open(dir: &Path, chromium: bool) -> Self {
         let (disk, storage_warning) = match Store::open(dir) {
@@ -303,8 +327,8 @@ impl<D: WebsiteData> Core<D> {
         admitted
     }
 
-    pub fn store_link_allowed(&self, private: bool, profile_id: Id, page: Option<&Url>) -> bool {
-        let store = Url::parse(engine::tarn_ext::STORE_URL).ok();
+    pub fn store_link_allowed(&self, private: bool, profile_id: Id, page: Option<&Url>, store_url: &str) -> bool {
+        let store = Url::parse(store_url).ok();
         !private && [None, page, store.as_ref()].into_iter().all(|url| self.level(false, profile_id, url).is_some_and(|l| l != ShieldLevel::Lockdown))
     }
 
@@ -609,18 +633,22 @@ mod tests {
         let core = TestCore::open(dir.path(), true);
         let p = core.disk.profiles().unwrap().remove(0).id;
         let (page, locked) = (Url::parse("https://a.test/").unwrap(), Url::parse("https://locked.test/").unwrap());
-        assert!(!core.store_link_allowed(false, p, Some(&page)), "not opened yet");
+        let (ext, theme) = (engine::tarn_ext::STORE_URL, engine::tarn_ext::THEME_STORE_URL);
+        assert!(!core.store_link_allowed(false, p, Some(&page), ext), "not opened yet");
         core.disk.set_site_override(p, "locked.test", Some(ShieldLevel::Lockdown)).unwrap();
         core.open_profile(false, p, downloads).unwrap();
-        assert!(core.store_link_allowed(false, p, Some(&page)) && core.store_link_allowed(false, p, None));
-        assert!(!core.store_link_allowed(true, p, Some(&page)), "private spaces and burner tabs");
-        assert!(!core.store_link_allowed(false, p, Some(&locked)), "from a Lockdown site");
+        assert!(core.store_link_allowed(false, p, Some(&page), ext) && core.store_link_allowed(false, p, None, ext));
+        assert!(!core.store_link_allowed(true, p, Some(&page), ext), "private spaces and burner tabs");
+        assert!(!core.store_link_allowed(false, p, Some(&locked), ext), "from a Lockdown site");
         core.profiles.borrow()[&(false, p)].overrides.borrow_mut().insert(engine::tarn_ext::STORE_HOST.to_owned(), ShieldLevel::Lockdown);
-        assert!(!core.store_link_allowed(false, p, Some(&page)), "the store set to Lockdown");
+        assert!(!core.store_link_allowed(false, p, Some(&page), ext), "the store set to Lockdown");
+        assert!(core.store_link_allowed(false, p, Some(&page), theme), "the other store is not");
+        core.profiles.borrow()[&(false, p)].overrides.borrow_mut().insert(engine::tarn_ext::THEME_STORE_HOST.to_owned(), ShieldLevel::Lockdown);
+        assert!(!core.store_link_allowed(false, p, Some(&page), theme), "the theme store set to Lockdown");
         let q = core.disk.create_profile("Q", "uuid-q", false).unwrap().id;
         core.disk.set_profile_shield_level(q, ShieldLevel::Lockdown).unwrap();
         core.open_profile(false, q, downloads).unwrap();
-        assert!(!core.store_link_allowed(false, q, Some(&page)), "a Lockdown profile");
+        assert!(!core.store_link_allowed(false, q, Some(&page), ext), "a Lockdown profile");
     }
 
     #[test]

@@ -1,4 +1,7 @@
-//! Encrypted sync file format and merge core (threat model S19). Not used by the app yet.
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Encrypted sync file format and merge core (threat model S19).
 #![forbid(unsafe_code)]
 
 mod file;
@@ -12,12 +15,13 @@ use shield::ShieldLevel;
 use url::Url;
 
 pub use file::{KdfParams, MAX_FILE_LEN, SALT_LEN, SyncKey, header_kdf, open, open_with_key, seal, seal_with_key};
-pub use model::{Folder, Meta, Setting, Snapshot, Space, SyncError, SyncId, Tab, TabKind};
+pub use model::{Bookmark, Folder, Meta, Setting, Snapshot, Space, SyncError, SyncId, Tab, TabKind};
 
 pub const MAX_SPACES: usize = 100;
 pub const MAX_FOLDERS: usize = 2_000;
 pub const MAX_TABS: usize = 10_000;
 pub const MAX_SETTINGS: usize = 1_000;
+pub const MAX_BOOKMARKS: usize = 20_000;
 pub const MAX_TEXT_LEN: usize = 1_024;
 pub const MAX_ICON_LEN: usize = 64;
 pub const MAX_URL_LEN: usize = 8_192;
@@ -45,6 +49,7 @@ item!(Space, id);
 item!(Folder, id);
 item!(Tab, id);
 item!(Setting, key);
+item!(Bookmark, id);
 
 fn merge_items<T: Item>(local: Vec<T>, remote: Vec<T>) -> Vec<T> {
     let mut out: BTreeMap<String, T> = BTreeMap::new();
@@ -70,6 +75,7 @@ pub fn merge(local: Snapshot, remote: Snapshot) -> Snapshot {
         folders: merge_items(local.folders, remote.folders),
         tabs: merge_items(local.tabs, remote.tabs),
         settings: merge_items(local.settings, remote.settings),
+        bookmarks: merge_items(local.bookmarks, remote.bookmarks),
     }
 }
 
@@ -91,6 +97,10 @@ fn check_meta(meta: &Meta, now: i64) -> Result<(), SyncError> {
     if (0..=now.saturating_add(MAX_CLOCK_SKEW_MS)).contains(&meta.updated_at) { Ok(()) } else { Err(SyncError::BadTime) }
 }
 
+fn allowed(url: &Url) -> bool {
+    decide(url, Source::Sync) == Decision::Allow && url.username().is_empty() && url.password().is_none()
+}
+
 /// Normalises an allowed URL in place. Tombstones keep no URL, so a delete still propagates.
 fn keep_tab(tab: &mut Tab) -> bool {
     if tab.meta.deleted {
@@ -98,8 +108,23 @@ fn keep_tab(tab: &mut Tab) -> bool {
         return true;
     }
     match Url::parse(&tab.url) {
-        Ok(url) if decide(&url, Source::Sync) == Decision::Allow => {
+        Ok(url) if allowed(&url) => {
             tab.url = url.into();
+            true
+        }
+        _ => false,
+    }
+}
+
+fn keep_bookmark(b: &mut Bookmark) -> bool {
+    if b.meta.deleted {
+        b.url = None;
+        return true;
+    }
+    let Some(raw) = &b.url else { return true };
+    match Url::parse(raw) {
+        Ok(url) if allowed(&url) => {
+            b.url = Some(url.into());
             true
         }
         _ => false,
@@ -120,8 +145,8 @@ fn keep_setting(s: &mut Setting) -> bool {
 }
 
 /// Checks a decrypted snapshot from another device. Oversized collections or strings and malformed
-/// ids reject the whole snapshot; tabs whose URL `nav_policy` does not allow for [`Source::Sync`]
-/// and unknown or invalid settings are dropped.
+/// ids reject the whole snapshot; tabs and bookmarks whose URL `nav_policy` does not allow for
+/// [`Source::Sync`] or that carry a user name or password, and unknown or invalid settings, are dropped.
 pub fn validate(snapshot: Snapshot) -> Result<Snapshot, SyncError> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
     validate_at(snapshot, now)
@@ -132,12 +157,14 @@ fn validate_at(mut snapshot: Snapshot, now: i64) -> Result<Snapshot, SyncError> 
     check_count(&snapshot.folders, MAX_FOLDERS)?;
     check_count(&snapshot.tabs, MAX_TABS)?;
     check_count(&snapshot.settings, MAX_SETTINGS)?;
+    check_count(&snapshot.bookmarks, MAX_BOOKMARKS)?;
     check_id(&snapshot.device)?;
     for s in &snapshot.spaces {
         check_id(&s.id)?;
         check_meta(&s.meta, now)?;
         check_len(&s.name, MAX_TEXT_LEN)?;
         check_len(&s.icon, MAX_ICON_LEN)?;
+        check_len(&s.color, MAX_ICON_LEN)?;
     }
     for f in &snapshot.folders {
         check_id(&f.id)?;
@@ -145,6 +172,7 @@ fn validate_at(mut snapshot: Snapshot, now: i64) -> Result<Snapshot, SyncError> 
         f.parent.as_deref().map_or(Ok(()), check_id)?;
         check_meta(&f.meta, now)?;
         check_len(&f.name, MAX_TEXT_LEN)?;
+        check_len(&f.live_source, MAX_URL_LEN)?;
     }
     for t in &snapshot.tabs {
         check_id(&t.id)?;
@@ -159,7 +187,15 @@ fn validate_at(mut snapshot: Snapshot, now: i64) -> Result<Snapshot, SyncError> 
         check_len(&s.key, MAX_TEXT_LEN)?;
         check_len(&s.value, MAX_TEXT_LEN)?;
     }
+    for b in &snapshot.bookmarks {
+        check_id(&b.id)?;
+        b.parent.as_deref().map_or(Ok(()), check_id)?;
+        check_meta(&b.meta, now)?;
+        check_len(&b.title, MAX_TEXT_LEN)?;
+        b.url.as_deref().map_or(Ok(()), |u| check_len(u, MAX_URL_LEN))?;
+    }
     snapshot.tabs.retain_mut(keep_tab);
+    snapshot.bookmarks.retain_mut(keep_bookmark);
     snapshot.settings.retain_mut(keep_setting);
     Ok(snapshot)
 }
@@ -185,12 +221,13 @@ mod tests {
         Snapshot {
             device: A.into(),
             seq: 7,
-            spaces: vec![Space { id: S1.into(), name: "Work".into(), icon: "".into(), position: 0, meta: meta(1, A, false) }],
+            spaces: vec![Space { id: S1.into(), name: "Work".into(), icon: "".into(), color: "".into(), position: 0, meta: meta(1, A, false) }],
             folders: vec![Folder {
                 id: "00000000000000000000000000000003".into(),
                 space: S1.into(),
                 parent: None,
                 name: "Docs".into(),
+                live_source: String::new(),
                 position: 0,
                 meta: meta(1, A, false),
             }],
@@ -199,7 +236,31 @@ mod tests {
                 Setting { key: "shield_level".into(), value: "strict".into(), meta: meta(1, A, false) },
                 Setting { key: "site_override:example.com".into(), value: "lockdown".into(), meta: meta(1, A, false) },
             ],
+            bookmarks: vec![
+                bookmark("00000000000000000000000000000004", None, None),
+                bookmark("00000000000000000000000000000005", Some("00000000000000000000000000000004"), Some("https://example.com/")),
+            ],
         }
+    }
+
+    fn bookmark(id: &str, parent: Option<&str>, url: Option<&str>) -> Bookmark {
+        Bookmark { id: id.into(), parent: parent.map(Into::into), url: url.map(Into::into), title: "B".into(), position: 0, meta: meta(1, A, false) }
+    }
+
+    #[test]
+    fn bookmarks_checked() {
+        let with = |b: Bookmark| validate(Snapshot { bookmarks: vec![b], ..sample() });
+        let s = sample();
+        assert_eq!(with(bookmark(S1, None, Some("javascript:alert(1)"))).unwrap().bookmarks, []);
+        let out = with(bookmark(S1, None, Some(" https://EXAMPLE.com/a"))).unwrap();
+        assert_eq!(out.bookmarks[0].url.as_deref(), Some("https://example.com/a"));
+        let gone = with(Bookmark { meta: meta(2, A, true), ..bookmark(S1, None, Some("file:///etc/passwd")) }).unwrap();
+        assert_eq!(gone.bookmarks[0].url, None);
+        assert_eq!(with(bookmark(S1, Some("../x"), None)), Err(SyncError::BadId));
+        assert_eq!(with(Bookmark { title: "x".repeat(MAX_TEXT_LEN + 1), ..s.bookmarks[0].clone() }), Err(SyncError::TooLong));
+        assert_eq!(validate(Snapshot { bookmarks: vec![s.bookmarks[0].clone(); MAX_BOOKMARKS + 1], ..sample() }), Err(SyncError::TooMany));
+        let newer = Snapshot { bookmarks: vec![Bookmark { title: "New".into(), meta: meta(3, B, false), ..s.bookmarks[0].clone() }], ..Snapshot::default() };
+        assert_eq!(merge(sample(), newer).bookmarks[0].title, "New");
     }
 
     fn with_tabs(tabs: Vec<Tab>) -> Snapshot {
@@ -221,6 +282,8 @@ mod tests {
             "blob:https://example.com/1",
             "tarn://settings",
             "mailto:a@example.com",
+            "https://user:secret@example.com/",
+            "https://user@example.com/",
             "not a url",
         ];
         for url in urls {
@@ -297,6 +360,7 @@ mod tests {
             (Snapshot { folders: vec![Folder { space: bad_id(), ..s.folders[0].clone() }], ..sample() }, SyncError::BadId),
             (Snapshot { folders: vec![Folder { parent: Some(bad_id()), ..s.folders[0].clone() }], ..sample() }, SyncError::BadId),
             (Snapshot { folders: vec![Folder { name: long(), ..s.folders[0].clone() }], ..sample() }, SyncError::TooLong),
+            (Snapshot { folders: vec![Folder { live_source: "x".repeat(MAX_URL_LEN + 1), ..s.folders[0].clone() }], ..sample() }, SyncError::TooLong),
             (Snapshot { folders: vec![s.folders[0].clone(); MAX_FOLDERS + 1], ..sample() }, SyncError::TooMany),
             (with_tabs(vec![Tab { folder: Some(bad_id()), ..s.tabs[0].clone() }]), SyncError::BadId),
             (Snapshot { settings: vec![Setting { value: long(), ..s.settings[0].clone() }], ..sample() }, SyncError::TooLong),
@@ -349,7 +413,7 @@ mod tests {
         let a = sample();
         let b = Snapshot {
             device: B.into(),
-            spaces: vec![Space { id: S1.into(), name: "Home".into(), icon: "".into(), position: 1, meta: meta(9, B, false) }],
+            spaces: vec![Space { name: "Home".into(), position: 1, meta: meta(9, B, false), ..sample().spaces[0].clone() }],
             tabs: vec![tab("https://b.test/", "", meta(0, B, false))],
             ..Snapshot::default()
         };

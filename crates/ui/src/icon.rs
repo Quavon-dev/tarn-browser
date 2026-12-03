@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::borrow::Cow;
 
 use gpui::{AssetSource, Rgba, SharedString, Styled, Svg, px, svg};
@@ -53,6 +56,7 @@ icons! {
     ChevronDown => "chevron-down",
     Plus => "plus",
     Close => "close",
+    Minus => "minus",
     Search => "search",
     Gear => "gear",
     Hand => "hand",

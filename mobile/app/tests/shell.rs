@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use serde_json::{Value, json};
 use shield::ShieldLevel;
 use tarn_mobile::data::{Memory, Platform};
@@ -583,6 +586,25 @@ fn the_top_pages_own_permission_is_remembered_when_the_component_names_it() {
 }
 
 #[test]
+fn protected_media_is_asked_and_remembered_but_declined_in_private_and_burner_tabs() {
+    let (_dir, mut shell) = open();
+    let drm = |id: u64| json!({ "id": id, "kind": "protected media", "origin": "https://tv.test", "topOrigin": "https://tv.test" });
+    let key = active(&shell);
+    assert_eq!(shell.event(key, "prompt", &drm(1), 1), vec![]);
+    assert!(shell.active_prompt().is_some(), "a profile tab asks");
+    shell.answer(Answer { accept: true, text: None, user: None, password: None, remember: true });
+    assert_eq!(shell.event(key, "prompt", &drm(2), 2), vec![Effect::Command(key, "answer", json!({ "id": 2, "accept": true }))]);
+    shell.enter_private();
+    let private = active(&shell);
+    assert_eq!(shell.event(private, "prompt", &drm(3), 3), vec![Effect::Command(private, "answer", json!({ "id": 3, "accept": false }))]);
+    shell.close_private();
+    shell.open_burner();
+    let burner = active(&shell);
+    assert_eq!(shell.event(burner, "prompt", &drm(4), 4), vec![Effect::Command(burner, "answer", json!({ "id": 4, "accept": false }))]);
+    assert!(shell.active_prompt().is_none());
+}
+
+#[test]
 fn permissions_are_neither_remembered_nor_reused_above_standard() {
     let (_dir, mut shell) = open();
     let always = Answer { accept: true, text: None, user: None, password: None, remember: true };
@@ -1128,26 +1150,27 @@ fn waking_a_sleeping_pane_keeps_the_live_panes_views() {
 
 #[test]
 fn store_links_install_only_from_a_profile_tab_outside_lockdown() {
+    let ext = browser_core::extensions::STORE_URL;
     let (_dir, mut shell) = open();
     finish(&mut shell, "https://example.com/", "E");
     let key = active(&shell);
-    assert!(shell.store_link_allowed(key));
+    assert!(shell.store_link_allowed(key, ext));
     assert!(shell.set_site_level(Some(ShieldLevel::Lockdown)));
-    assert!(!shell.store_link_allowed(key), "from a Lockdown site");
+    assert!(!shell.store_link_allowed(key, ext), "from a Lockdown site");
     assert!(shell.set_site_level(None));
-    assert!(shell.store_link_allowed(key));
+    assert!(shell.store_link_allowed(key, ext));
     shell.navigate("https://extensions.tarnbrowser.com/install/helper");
     shell.event(key, browser_core::extensions::STORE_EVENT, &json!({ "id": "helper" }), 3);
     assert!(!shell.pages[&key].loading, "the cancelled load stops");
     shell.enter_private();
-    assert!(!shell.store_link_allowed(active(&shell)), "never from the private space");
-    assert!(!shell.store_link_allowed(key), "only from the space shown");
+    assert!(!shell.store_link_allowed(active(&shell), ext), "never from the private space");
+    assert!(!shell.store_link_allowed(key, ext), "only from the space shown");
     shell.close_private();
     shell.open_burner();
-    assert!(!shell.store_link_allowed(active(&shell)), "never from a burner tab");
+    assert!(!shell.store_link_allowed(active(&shell), ext), "never from a burner tab");
     shell.burn();
     assert!(shell.set_default_level(ShieldLevel::Lockdown));
-    assert!(!shell.store_link_allowed(active(&shell)), "never in a Lockdown profile");
+    assert!(!shell.store_link_allowed(active(&shell), ext), "never in a Lockdown profile");
 }
 
 #[test]
@@ -1390,4 +1413,202 @@ fn a_slept_tab_scrolls_back_once_its_page_loads_again() {
     let effects = shell.event(a, "finished", &page, 5);
     assert!(effects.contains(&Effect::Command(a, "scrollTo", json!({ "x": 0.0, "y": 640.0 }))));
     assert!(!shell.event(a, "finished", &page, 6).iter().any(|e| matches!(e, Effect::Command(_, "scrollTo", _))), "only once");
+}
+
+#[test]
+fn a_live_folder_fills_from_its_source_page_and_lets_go_of_dropped_items() {
+    let (_dir, mut shell) = open();
+    let folder = browser_core::sidebar::new_folder(&mut shell.model, &shell.core, None).unwrap();
+    assert!(browser_core::live_folder::make_live(&mut shell.model, &shell.core, folder, "https://news.test/feed.xml"));
+    shell.new_tab(Some("https://news.test/feed.xml"));
+    let reader = active(&shell);
+    let source = "https://news.test/feed.xml";
+    let answer = |shell: &mut TestShell, text: &str| {
+        let page = json!({ "url": source, "title": "Feed", "canGoBack": false, "canGoForward": false });
+        shell.event(reader, "committed", &page, 1);
+        let seq = shell
+            .event(reader, "finished", &page, 2)
+            .into_iter()
+            .find_map(|e| match e {
+                Effect::Command(k, "readLiveItems", args) if k == reader => args["seq"].as_u64(),
+                _ => None,
+            })
+            .expect("the source page was read");
+        shell.event(reader, "liveItems", &json!({ "seq": seq, "url": source, "text": text }), 3);
+    };
+    answer(&mut shell, "feed\nhttps://news.test/1\tOne\nhttps://news.test/2\tTwo");
+    let items: Vec<_> = shell.model.tabs.iter().filter(|t| t.folder_id == Some(folder)).map(|t| shell.model.key(t)).collect();
+    assert_eq!(items.len(), 2);
+    assert!(items.iter().all(|k| shell.model.unread(*k)));
+    shell.activate(items[1]);
+    shell.activate(reader);
+    assert!(!shell.model.unread(items[1]), "an opened item is read");
+    shell.activate(items[1]);
+    answer(&mut shell, "feed\nhttps://news.test/1\tOne");
+    assert!(shell.model.tab(items[1]).is_none() && shell.model.active.is_some_and(|a| a != items[1]), "a dropped item that was shown is let go");
+}
+
+#[test]
+fn a_sync_round_drops_deleted_tabs_and_applies_synced_levels() {
+    let (_dir, mut shell) = open();
+    shell.navigate("example.com");
+    let first = active(&shell);
+    shell.new_tab(Some("https://example.org/"));
+    let second = active(&shell);
+    let (_, profile) = shell.model.profile().unwrap();
+    shell.core.disk.delete_tab(second.id).unwrap();
+    shell.core.disk.set_site_override(profile, "example.org", Some(ShieldLevel::Strict)).unwrap();
+    shell.synced(true, Some(profile));
+    assert_eq!(shell.tab_count(), 1);
+    assert_eq!(active(&shell), first, "the tab another device closed gives way to one that is left");
+    assert!(shell.views().iter().all(|v| v.key != second));
+    assert_eq!(shell.core.level(false, profile, Some(&url::Url::parse("https://example.org/").unwrap())), Some(ShieldLevel::Strict));
+}
+
+#[test]
+fn links_from_other_apps_open_as_links_of_an_opaque_page_and_a_flood_is_capped() {
+    let (_dir, mut shell) = open();
+    let now = std::time::Instant::now();
+    shell.open_app_links(vec!["https://news.test/a".into(), "javascript:alert(1)".into()], now);
+    assert_eq!(shell.tab_count(), 2, "only the web link opens");
+    let load = shell.views().into_iter().filter_map(|v| v.load).find(|l| l.url == "https://news.test/a").expect("a new tab loads it");
+    assert_eq!(load.opener.as_deref(), Some("about:blank"), "judged as a link, so Shield checks every hop (S10)");
+    let flood: Vec<String> = (0..12).map(|i| format!("https://{i}.test/")).collect();
+    shell.open_app_links(flood, now);
+    assert_eq!(shell.tab_count(), 2 + 8, "at most ten links in ten seconds");
+}
+
+#[test]
+fn a_localhost_link_from_another_app_is_judged_as_a_link_until_settings_turns_it_on() {
+    let (_dir, mut shell) = open();
+    let now = std::time::Instant::now();
+    let opener = |shell: &TestShell, url: &str| shell.views().into_iter().filter_map(|v| v.load).find(|l| l.url == url).map(|l| l.opener);
+    shell.open_app_links(vec!["http://localhost:3000/".into()], now);
+    assert_eq!(opener(&shell, "http://localhost:3000/"), Some(Some("about:blank".to_owned())), "off by default: a link S10 judges");
+    shell.set_switch(browser_core::prefs::LOCALHOST_FROM_APPS_MOBILE, true);
+    shell.open_app_links(vec!["http://localhost:3001/".into()], now);
+    assert_eq!(opener(&shell, "http://localhost:3001/"), Some(None), "turned on, it loads as typed");
+}
+
+#[test]
+fn a_single_link_from_another_app_opens_in_a_mini_window_on_a_tablet_and_open_in_tarn_moves_it_to_a_tab() {
+    let (_dir, mut shell) = open();
+    let now = std::time::Instant::now();
+    shell.open_app_links(vec!["https://news.test/a?utm_source=x".into()], now);
+    assert!(shell.mini.is_none(), "a phone opens a tab");
+    assert_eq!(shell.tab_count(), 2);
+
+    shell.mini_windows = true;
+    shell.open_app_links(vec!["https://docs.test/a?utm_source=x".into()], now);
+    assert_eq!(shell.tab_count(), 2, "Mini Window is the default");
+    let load = shell.mini_view().and_then(|v| v.load).expect("the mini window loads the link");
+    assert_eq!((load.url.as_str(), load.opener.as_deref()), ("https://docs.test/a", Some("about:blank")), "cleaned, and judged as a link (S10)");
+    assert_eq!(shell.mini_view().map(|v| v.profile), shell.profile_props().map(|p| p.profile), "the current space's profile");
+
+    shell.open_app_links(vec!["https://b.test/".into()], now);
+    assert_eq!(shell.tab_count(), 3, "a second link while one shows opens as a tab");
+    shell.open_app_links(vec!["https://c.test/".into(), "https://d.test/".into()], now);
+    assert_eq!(shell.tab_count(), 5, "several links open as tabs");
+
+    let page = json!({ "url": "https://docs.test/b", "title": "Docs" });
+    shell.mini_event("committed", &page);
+    assert_eq!(shell.mini_heading(), Some(("Docs".to_owned(), "docs.test".to_owned())));
+    assert_eq!(shell.mini_event("prompt", &json!({ "id": 7, "kind": "alert" })), vec![("answer", json!({ "id": 7, "accept": false }))]);
+    shell.mini_event(tarn_mobile::mini_window::EVENT, &json!({ "action": "open" }));
+    assert!(shell.mini.is_none() && shell.mini_view().is_none());
+    assert_eq!(shell.tab_count(), 6);
+    let moved = shell.views().into_iter().filter_map(|v| v.load).find(|l| l.url == "https://docs.test/b").expect("Open in Tarn loads the page in a tab");
+    assert_eq!(moved.opener.as_deref(), Some("about:blank"));
+
+    shell.open_app_links(vec!["https://e.test/".into()], now + std::time::Duration::from_secs(11));
+    assert!(shell.mini.is_some());
+    shell.mini_event(tarn_mobile::mini_window::EVENT, &json!({ "action": "close" }));
+    assert!(shell.mini.is_none());
+    assert_eq!(shell.tab_count(), 6, "close drops the page");
+    shell.open_app_links(vec!["https://g.test/".into()], now + std::time::Duration::from_secs(11));
+    shell.clear_data();
+    assert!(shell.mini.is_none(), "clearing the profile's data closes its mini window");
+
+    shell.set_switch(browser_core::prefs::MINI_WINDOW, false);
+    shell.open_app_links(vec!["https://f.test/".into()], now + std::time::Duration::from_secs(11));
+    assert!(shell.mini.is_none(), "New Tab");
+    assert_eq!(shell.tab_count(), 7);
+}
+
+#[test]
+fn a_download_in_the_mini_window_is_kept_in_its_own_profile() {
+    let (_dir, mut shell) = open();
+    shell.mini_windows = true;
+    shell.open_app_links(vec!["https://docs.test/".into()], std::time::Instant::now());
+    assert!(add_profile(&mut shell, "Banking"));
+    let banking = shell.model.profile();
+    shell.model.active = None;
+    let started = json!({ "id": "9", "state": "started", "name": "a.pdf" });
+    shell.mini_event("download", &started);
+    assert_eq!(shell.transfers.len(), 1, "it shows without a tab on screen, in another profile");
+    shell.mini_event("download", &json!({ "id": "9", "state": "finished", "name": "a.pdf", "path": "/Documents/Downloads/a.pdf" }));
+    assert!(shell.transfers.is_empty() && shell.downloads().is_empty(), "the profile on screen keeps no record of it");
+    shell.switch_space(0);
+    assert_ne!(shell.model.profile(), banking);
+    assert_eq!(shell.downloads().iter().map(|d| d.path.as_str()).collect::<Vec<_>>(), ["/Documents/Downloads/a.pdf"]);
+    let personal = active(&shell);
+    shell.switch_space(1);
+    assert_eq!(shell.model.profile(), banking);
+    shell.event(personal, "download", &json!({ "id": "10", "state": "finished", "name": "b.pdf", "path": "/Documents/Downloads/b.pdf" }), 5);
+    assert!(shell.downloads().is_empty(), "a tab's download is kept in its own profile too");
+    shell.switch_space(0);
+    assert_eq!(shell.downloads().len(), 2);
+}
+
+#[test]
+fn a_listed_site_in_the_mini_window_moves_to_a_tab_that_shows_the_warning() {
+    let (_dir, mut shell) = open();
+    shell.mini_windows = true;
+    shell.filters_held = true;
+    shell.open_app_links(vec!["https://docs.test/".into()], std::time::Instant::now());
+    assert_eq!(shell.mini_view().map(|v| v.load), Some(None), "held until Shield's filter lists are ready, as a tab's load is");
+    shell.filters_held = false;
+    shell.mini_event("blocked", &json!({ "reason": "shield", "url": "https://ads.test/", "popup": true }));
+    assert!(shell.mini.is_some(), "a refused pop-up leaves the page");
+    shell.mini_event("blocked", &json!({ "reason": "listed", "category": "malware", "url": "https://bad.test/" }));
+    assert!(shell.mini.is_none());
+    let load = shell.views().into_iter().filter_map(|v| v.load).find(|l| l.url == "https://bad.test/").expect("a tab loads the listed address");
+    assert_eq!(load.opener.as_deref(), Some("about:blank"));
+
+    shell.open_app_links(vec!["https://docs.test/".into()], std::time::Instant::now());
+    shell.mini_event("crashed", &json!({}));
+    assert!(shell.mini.is_none() && shell.views().into_iter().filter_map(|v| v.load).any(|l| l.url == "https://docs.test/"), "a tab reloads a crashed page");
+}
+
+#[test]
+fn an_extension_sign_in_sheet_stops_at_its_redirect_and_loads_a_new_level_afresh() {
+    use tarn_mobile::extensions::AuthSheet;
+    use tarn_mobile::shell::Load;
+    let (_dir, mut shell) = open();
+    let profile = shell.model.profile().unwrap().1;
+    let now = std::time::Instant::now();
+    let redirect = "https://abc.chromiumapp.org/".to_owned();
+    let load = Load { url: "https://login.test/".into(), seq: 0, opener: Some(redirect.clone()), file: false };
+    let sheet = AuthSheet { profile, request: 7, redirect, url: "https://login.test/".into(), title: String::new(), load };
+    shell.ext.auth = Some(sheet.clone());
+    shell.auth_event("committed", &json!({ "url": "https://login.test/form", "title": "Sign in" }), now);
+    let auth = shell.ext.auth.clone().unwrap();
+    assert_eq!((auth.url.as_str(), auth.title.as_str()), ("https://login.test/form", "Sign in"));
+    shell.auth_event("blocked", &json!({ "url": "https://strict.test/", "reason": "rebuild" }), now);
+    let load = shell.ext.auth.clone().unwrap().load;
+    assert!(load.url == "https://strict.test/" && load.seq > 0, "a new view loads it: {load:?}");
+    assert_eq!(load.opener.as_deref(), Some("https://login.test/form"), "as a link of the page it left (S10)");
+    shell.auth_event("authStop", &json!({ "url": "https://abc.chromiumapp.org/cb?code=1" }), now);
+    assert!(shell.ext.auth.is_none(), "it closes at the redirect");
+    shell.ext.auth = Some(sheet.clone());
+    shell.auth_event("blocked", &json!({ "url": "https://bad.test/", "reason": "listed", "category": "malware" }), now);
+    assert!(shell.ext.auth.is_none(), "a warned site ends it");
+    shell.ext.auth = Some(sheet.clone());
+    shell.close_auth_of(profile + 1);
+    assert!(shell.ext.auth.is_some(), "another profile's change leaves it");
+    shell.clear_data();
+    assert!(shell.ext.auth.is_none(), "clearing its profile's data ends it");
+    shell.ext.auth = Some(sheet);
+    assert!(shell.set_default_level(ShieldLevel::Lockdown));
+    assert!(shell.ext.auth.is_none(), "its profile moving to Lockdown ends it");
 }

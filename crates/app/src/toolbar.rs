@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use gpui::{
     AnyElement, Context, Div, ElementId, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement, SharedString, Stateful,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
@@ -144,21 +147,22 @@ fn navigation(b: &Browser, page: &PageState, cx: &mut Context<Browser>) -> Div {
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(2.))
+        .gap(px(if Theme::liquid().is_some() { 6. } else { 2. }))
         .when(here, |d| d.child(sidebar_toggle(b, cx)).child(history(b, page, cx)))
         .children(private_mark(b))
 }
 
 pub(crate) fn sidebar_toggle(b: &Browser, cx: &mut Context<Browser>) -> Stateful<Div> {
     let tip = if b.sidebar_open { "Hide Sidebar" } else { "Show Sidebar" };
-    tab_stop(icon_button("toggle-sidebar", Icon::Sidebar, true))
+    ui::glass::control(tab_stop(icon_button("toggle-sidebar", Icon::Sidebar, true)).when(Theme::liquid().is_some(), |d| d.size(px(32.))), 16.)
         .tooltip(crate::shortcuts::tip(tip, &crate::ToggleSidebar))
         .on_click(cx.listener(|b, _, _, cx| b.toggle_sidebar(cx)))
 }
 
 /// Back, Forward and Reload.
 pub(crate) fn history(b: &Browser, page: &PageState, cx: &mut Context<Browser>) -> Div {
-    div()
+    let glass = Theme::liquid().is_some();
+    ui::glass::control(div().when(glass, |d| d.h(px(32.)).px(px(2.)).rounded(px(16.))), 16.)
         .occlude()
         .flex()
         .flex_none()
@@ -195,7 +199,7 @@ pub(crate) fn sidebar_address(b: &Browser, cx: &mut Context<Browser>) -> Div {
         .flex_1()
         .min_w_0()
         .h(px(PILL))
-        .pl(px(if site.controls { CHIP_INSET + 2. } else { 12. }))
+        .pl(px(if site.controls { PILL_INSET - 1. } else { 12. }))
         .pr(px(CHIP_INSET + 2.))
         .flex()
         .items_center()
@@ -205,6 +209,7 @@ pub(crate) fn sidebar_address(b: &Browser, cx: &mut Context<Browser>) -> Div {
         .bg(Secure::chip())
         .border_1()
         .border_color(Secure::hairline())
+        .map(|d| ui::glass::tinted(d, PILL / 2., Secure::chip()))
         .whitespace_nowrap()
         .cursor_pointer()
         .relative()
@@ -214,7 +219,15 @@ pub(crate) fn sidebar_address(b: &Browser, cx: &mut Context<Browser>) -> Div {
         .child(measure(b.address.field.clone()))
         .child(address_hover(b, "sidebar", cx))
         // Round, to sit inside the round field.
-        .map(|d| if site.controls { d.child(shield_button(b, &site, 999., cx)) } else { d.child(icon(Icon::Search, 16., Secure::muted())) })
+        .map(
+            |d| {
+                if site.controls {
+                    d.child(shield_button(b, &site, 999., PILL - 2. * PILL_INSET, cx))
+                } else {
+                    d.child(icon(Icon::Search, 16., Secure::muted()))
+                }
+            },
+        )
         // Row-reversed, so a host too wide for the pill loses its start, not its registrable domain.
         .child(
             div().flex_1().min_w_0().overflow_hidden().flex().flex_row_reverse().child(div().flex_1()).child(div().flex_none().text_color(color).child(text)),
@@ -236,10 +249,13 @@ pub(crate) fn sidebar_address(b: &Browser, cx: &mut Context<Browser>) -> Div {
         .items_center()
         .gap_1()
         .child(div().flex_1().min_w_0().relative().flex().child(measure(b.address.slot.clone())).child(field))
-        .child(crate::extensions::buttons(b, cx))
+        .children(crate::extensions::buttons(b, cx))
 }
 
 const PILL: f32 = 36.;
+/// How far the shield sits from the pill's edge on every side, so their curves run parallel.
+const PILL_INSET: f32 = 4.;
+const SHIELD_GLYPH: f32 = 14.;
 const FIELD_GAP: f32 = 8.;
 
 fn page_actions(b: &Browser) -> Div {
@@ -279,7 +295,7 @@ fn render_classic(b: &Browser, inset: f32, cx: &mut Context<Browser>) -> Div {
                 .justify_end()
                 .gap_2()
                 .when(b.devtools_on(), |d| d.child(devtools(b, cx)))
-                .child(crate::extensions::buttons(b, cx))
+                .children(crate::extensions::buttons(b, cx))
                 .child(page_actions(b))
                 .children(app_menu_button(b, cx)),
         )
@@ -319,18 +335,21 @@ fn site_count(b: &Browser, site: &Site) -> Option<i64> {
 }
 
 /// The shield chip, with corners of `radius`: round inside the round sidebar field.
-fn shield_button(b: &Browser, site: &Site, radius: f32, cx: &mut Context<Browser>) -> Stateful<Div> {
+/// `size` is the chip's height and the least width, so the shield alone is round in a round field.
+fn shield_button(b: &Browser, site: &Site, radius: f32, size: f32, cx: &mut Context<Browser>) -> Stateful<Div> {
     let level = site.url.as_ref().map(|u| b.level_for(u.as_str())).unwrap_or_default();
     let overridden = site.host.as_deref().is_some_and(|h| b.has_override(h));
     let shield_color = if level == ShieldLevel::Standard { Secure::muted() } else { Secure::shield_raised() };
     let open = b.site_popover.window.is_some();
     let count = site_count(b, site);
     tab_stop(div().id("shield"))
-        .h(px(CHIP))
-        .px_1p5()
+        .h(px(size))
+        .min_w(px(size))
+        .px(px(if size > CHIP { (size - SHIELD_GLYPH) / 2. } else { 6. }))
         .flex()
         .flex_none()
         .items_center()
+        .justify_center()
         .gap_1()
         .rounded(px(radius))
         .bg(if open || overridden { Secure::pressed() } else { Secure::control() })
@@ -344,7 +363,7 @@ fn shield_button(b: &Browser, site: &Site, radius: f32, cx: &mut Context<Browser
             let stopped = count.map(|n| format!(" · {} stopped on this site", browser_core::shield_card::thousands(n.unsigned_abs()))).unwrap_or_default();
             d.tooltip(tooltip(format!("Shield: {}{stopped} — Site Settings", shield_badge(level)), None))
         })
-        .child(icon(if level == ShieldLevel::Standard { Icon::Shield } else { Icon::ShieldCheck }, 14., shield_color))
+        .child(icon(if level == ShieldLevel::Standard { Icon::Shield } else { Icon::ShieldCheck }, SHIELD_GLYPH, shield_color))
         .when(level != ShieldLevel::Standard, |d| d.child(div().font_weight(FontWeight::MEDIUM).child(shield_badge(level))))
         .when_some(count, |d, n| {
             let id = ElementId::Name(format!("shield-count-{}", site.host.as_deref().unwrap_or_default()).into());
@@ -494,6 +513,7 @@ fn origin_chip(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
         .bg(Secure::chip())
         .border_1()
         .border_color(Secure::hairline())
+        .map(|d| ui::glass::tinted(d, Theme::radius_row(), Secure::chip()))
         .font_family(SYSTEM_FONT)
         .cursor_pointer()
         .relative()
@@ -506,7 +526,7 @@ fn origin_chip(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
         .child(address_hover(b, "origin", cx))
         // Both sides share the spare room equally, so the host stays centred in the chip.
         .child(div().flex_1().flex().items_center().map(|d| match site.controls {
-            true => d.child(shield_button(b, &site, chip_radius(), cx)),
+            true => d.child(shield_button(b, &site, chip_radius(), CHIP, cx)),
             false => d.child(div().w(px(28.)).flex().justify_center().child(icon(Icon::Search, ICON, Secure::faint()))),
         }))
         .child(tail_first(div(), text, color))
@@ -547,6 +567,7 @@ fn render_compact(b: &Browser, cx: &mut Context<Browser>) -> Div {
                     .items_center()
                     .gap_2p5()
                     .rounded(px(Theme::radius_row()))
+                    .map(|d| ui::glass::tinted(d, Theme::radius_row(), Secure::chip()))
                     .whitespace_nowrap()
                     .cursor_pointer()
                     .relative()
@@ -557,7 +578,7 @@ fn render_compact(b: &Browser, cx: &mut Context<Browser>) -> Div {
                     .relative()
                     .child(measure(b.address.field.clone()))
                     .child(address_hover(b, "compact", cx))
-                    .when(site.controls, |d| d.child(shield_button(b, &site, chip_radius(), cx)))
+                    .when(site.controls, |d| d.child(shield_button(b, &site, chip_radius(), CHIP, cx)))
                     .child(tail_first(div(), text, color))
                     .when_some(title, |d, title| {
                         d.child(div().flex_none().text_color(Theme::faint()).child("—")).child(
@@ -578,7 +599,7 @@ fn render_compact(b: &Browser, cx: &mut Context<Browser>) -> Div {
             ),
         )
         .when(b.devtools_on(), |d| d.child(devtools(b, cx)))
-        .child(crate::extensions::buttons(b, cx))
+        .children(crate::extensions::buttons(b, cx))
         .child(page_actions(b))
         .children(app_menu_button(b, cx))
 }
@@ -662,7 +683,8 @@ mod tests {
     use url::Url;
 
     /// Security UI draws only from `Secure` and the colours that delegate to it (threat model
-    /// S29), so no theme reaches it; layout values from `Theme` are fine.
+    /// S29), so a theme reaches only its fills, through `secure_fill`; layout values from `Theme`
+    /// are fine.
     #[test]
     fn security_ui_uses_no_themable_colour() {
         let allowed = ["radius_", "elevation(", "warning(", "danger(", "success(", "on_accent("];

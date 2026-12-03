@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Converts EasyList-style filter lists into WebKit content rule lists (S20).
 
 use std::borrow::Cow;

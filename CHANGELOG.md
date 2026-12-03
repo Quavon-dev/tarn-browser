@@ -19,6 +19,174 @@ All notable changes to Tarn are documented in this file. The format is based on
   press, a copied link and an address Tarn does not open, on top of the Gestures layout's own.
   Settings › Appearance › Motion › Haptics turns them off; they also follow the system's setting.
   Nothing leaves the device.
+- Settings › Appearance › Liquid Glass, off by default, on macOS 26 and later: buttons, switches,
+  menus, text fields, the address field, the active tab, pinned sites, group cards, tooltips, the find
+  bar, the command bar and every pop-up use the system's Liquid Glass; pop-ups and the command bar
+  float over the page as glass. Clearness sets how much of what sits behind shows through, from
+  tinted with the theme's colours to clear. The window and the sidebar look as before.
+- Settings › Appearance › Liquid Glass on iOS 26 and later, off by default: toolbar buttons, the
+  address field, pills, segmented controls, the selected tab, pinned sites and group cards use the
+  system's Liquid Glass, with the same Clearness as on macOS.
+- Backdrops can hold creatures: animals that Tarn simulates as a flock and draws on the start
+  page's cell grid, built from parts and animated by short maths formulas, so anyone can write new
+  ones as a file. They can shy away from your pointer or come to a click. On every client.
+- The start page's fog is now one backdrop among many. A backdrop is a small file of up to four
+  layers (gradients, particles, waves, blobs, grids, the fog's glyphs or tiled sprites) that Tarn
+  draws behind the start card and that can react to your pointer there; a theme can carry one.
+  Settings › Appearance › Backdrop chooses the theme's, none or an installed one, and Next Backdrop
+  in the command palette goes through them. Backdrops install from themes.tarnbrowser.com or a file
+  like effects. Nothing changes until you pick one: a theme without a backdrop still draws today's
+  fog. On every client.
+- Settings › AI › Claude Code CLI and Codex CLI on macOS, Windows and Linux: the assistant and every AI command can
+  answer through your own `claude` or `codex` program, signed in as you, instead of an API key.
+  Tarn runs it with its tools off in an empty folder, so it can only answer, and Cancel stops it.
+  Give the CLI all access, off by default and asked twice before it turns on, lets it use its own
+  tools in your home folder without asking; the chat shows "All access" while it is on. Not in the
+  Flatpak, whose sandbox cannot start programs outside it; iOS and Android cannot start other programs.
+
+- On Android, Settings › Links from other apps has Open localhost links from other apps, on by
+  default as on the desktop. The mini window choice shows only on Android tablets, where other apps
+  hand Tarn links.
+- Menu entries of extensions on Tarn's runtime (`contextMenus`) show in a page's context menu on
+  every client: below Tarn's own entries, in a submenu named after the extension, only on sites the
+  extension may use and never in a private space, a burner tab or at Lockdown. Choosing one tells
+  the extension the page, the link, image or media under the pointer and the selected text, which
+  is read only then and never from a password or card field. On iOS and Android the entries are in
+  the long-press menu and the selection menu.
+- On Linux, an extension's commands now also run on their suggested keys, unless Tarn already uses
+  the key.
+- Extensions on Tarn's runtime can ask for `webNavigation`, `notifications`, `sidePanel`,
+  `cookies`, `downloads` and `identity` (`launchWebAuthFlow` only), each with its switch in
+  Settings › Extensions and listed with its starting state in the install prompt. Notifications
+  and the side panel start on; `webNavigation`, `cookies`, `downloads` and `identity` can see
+  browsing data or reach the network and start off. Switched off, the extension keeps running and
+  its calls fail as without the permission. Navigation events and cookies cover only sites the
+  extension may use, never a private space, a burner tab or a Lockdown site, and an extension never
+  downloads from a Lockdown site. On every client,
+  navigation events work, also for an address that changes without a new page (a fragment or
+  `history.pushState`), and notifications show as a toast naming the extension, whose Open
+  button or going away unopened reaches the extension. A side panel the extension opens docks
+  beside the sidebar of the window on macOS, Windows and Linux, with the extension's name and a
+  close button (also Close Side Panel in the command bar; on macOS and Windows its edge drags it
+  wider or narrower), and shows as a sheet on iOS and Android; it opens only from the extension's
+  popup or right after you click its button, run its command or choose its menu entry. A sign-in
+  window opens on every client, as a Tarn window on macOS, Windows and Linux and as a sheet on iOS
+  and Android: it shows the page in the extension's profile with its address, and closes, without
+  loading it, once the sign-in reaches the extension's own redirect address; Cancel, closing it,
+  or turning the extension off, removing or updating it ends the sign-in. One opens at a time,
+  never for a Lockdown site. Cookies work on macOS, Windows, Linux and iOS; Android's web view lists no cookies
+  with their attributes, so there they are not available. Downloads work on every client, on macOS
+  in WebKit and Chromium tabs, through the download manager and its checks.
+- Protected video and music (DRM) on Android: a site that plays Widevine-protected streams now
+  asks first ("wants to play protected content") instead of being refused, since the site may
+  receive an identifier for the device. The answer is kept per site. A private space, a burner tab
+  and a Lockdown site are never asked and get no identifier. On macOS (WebKit tabs) and iOS,
+  FairPlay works as in Safari; Chromium tabs on macOS and Windows, and Linux, have no content
+  decryption module.
+- The site sheet on iOS and Android lists the site's remembered permissions (camera, microphone,
+  location, protected content) with Allow, Ask and Deny, as the desktop site popover does.
+- Each space can have its own theme: Edit Space › Theme picks one of your installed themes, or
+  Default for the one chosen in Settings. Switching spaces switches the browser's look; website
+  styles stay those of the theme chosen in Settings. On every client.
+- A link opened from another app (Mail, a chat, Finder) shows in a mini window on macOS, Windows
+  and Linux: a small floating Tarn window with the page, its site and title. Open in Tarn (⌘O, Ctrl+O
+  on Windows and Linux, or the command bar's Open Mini Window in Tarn) moves the page with its history into a
+  tab of the space it belongs to, routing rules included; Esc or ⌘W closes it. Settings › General ›
+  Open links from other apps in switches between Mini Window, the default, and New Tab; several
+  links at once still open as tabs. It is on by default because it reveals nothing new: the page
+  loads in the same space, profile and Shield level, with the same checks, as the tab it would have
+  opened in. On Linux, Open in Tarn loads the page again in the tab, so its back history stays
+  behind. Android can be chosen as the browser for links from other apps now and opens each in a
+  new tab, as a link, so Shield checks every step of it. On an Android tablet a single link opens in
+  a mini window of its own, in a free-form window where the tablet has them and over Tarn
+  otherwise, with Open in Tarn and close, and the same setting in Settings › General; Open in Tarn
+  loads the page again in the tab, so its back history stays behind. Android phones open the link
+  in a new tab.
+- Share Space… saves a space's name, icon, colour, pinned folders and pinned tabs (addresses and
+  titles only) as a `.tarnspace` file, and Import Space… adds such a file as a new space of the
+  current profile after showing its name and what it holds. Importing a newer file of the same space
+  offers Update Existing Space, which takes the file's name, icon and colour and adds and removes
+  pinned tabs and folders to match its list, for a space shared by passing the file on or through a
+  shared cloud folder. Tarn sends the file nowhere; private spaces cannot be shared. In the space
+  menu, the command bar and the File menu on desktop, and the space sheet, spaces list and command
+  bar on iOS and Android. On every client, opening a `.tarnspace` file (from Files, the file
+  manager or another app) opens it in Tarn, which asks before importing it.
+- Live folders: a sidebar folder's menu offers Make Live Folder…, which takes a feed address or a
+  GitHub pull request or issue list. Whenever you open that page in a tab, the folder fills with
+  its 25 newest items, each with an unread dot until you open it; Open Source to Refresh opens the
+  page, Stop Updating keeps the items as ordinary pinned tabs. The three are also in the desktop
+  command bar for the folder of the current tab. Tarn reads the page you opened and makes no request
+  of its own. Not offered in a private space. On every client.
+- Settings › Sync, off by default, on every client: one profile's spaces, folders,
+  pinned tabs, tiles, bookmarks and Shield levels sync with your other devices through a folder
+  you pick, such as one in iCloud Drive, Google Drive, Dropbox, OneDrive or Syncthing. Tarn makes no
+  connection for it: each device writes one file there, encrypted with a key made from your
+  passphrase, and the folder's own app carries it. A live folder syncs with its source address and
+  fills on each device when you open that page there; its items stay on the device that read them.
+  History, cookies, passwords and site data never sync. Start a new sync set or join one, Sync Now
+  and Turn Off are in the pane, and on desktop in the command bar. On iOS and Android the folder is
+  one you pick in Files or the system folder picker, and Tarn syncs every minute while it is open.
+- Tarn extensions may use `chrome.scripting` to register content scripts, `chrome.contextMenus`
+  and manifest `commands`. Registered scripts run only on sites you allowed the extension, from the
+  next page load. Commands are in the command bar on every client and on their suggested keys on
+  macOS, Windows and Linux, where Tarn's own shortcuts always win. Context menu items show in a
+  page's menu on every client. Each has its own switch in Settings › Extensions and starts on.
+- Tarn extensions may run a script or style sheet in a tab now (`chrome.scripting.executeScript`,
+  `insertCSS` and `removeCSS`), only in the top frame of a tab on a site you allowed the extension,
+  and only code that comes with the extension (a `func` without arguments), on every client.
+  Extensions whose manifest has a page-world content script, `web_accessible_resources`, its own page policy, `storage.managed_schema`
+  or the `fontSettings`, `offscreen` or `userScripts` permissions now install on Tarn's runtime;
+  those parts are kept and give them nothing (an empty font list, no page-world script). On macOS
+  such a package added from now on runs on Tarn's runtime in WebKit and Chromium tabs instead of as
+  a WebKit extension. Dark Reader from the Chrome Web Store installs this way and darkens pages
+  (checked in macOS WebKit tabs). uBlock Origin Lite does not fit Tarn's runtime: it enables more
+  network rule files and rule kinds than the subset allows.
+- Settings › Extensions shows a switch for each permission a Tarn extension uses that does
+  something (storage, activeTab, alarms, network rules). Each starts on, as the install prompt now
+  says; turned off, the extension runs as if it had never asked for it, as Chrome runs an extension
+  without that permission. On every client.
+- A Chrome Web Store link (chromewebstore.google.com or chrome.google.com/webstore) or a Chrome
+  extension id in Settings › Extensions' GitHub field, or an extension id alone in the command bar
+  outside a private space, opens the extension's store page in a tab. Tarn asks the store for
+  nothing itself; a `.crx` file you download there installs as a file. On every client.
+- A `.crx` extension file installs when its CRX3 signatures verify: every proof in its header signs
+  the package, one of them by the key its Chrome extension id names. A file the Chrome Web Store
+  signed shows "Unverified · Chrome Web Store" with its extension id; it still asks on every site,
+  like any file. On every client.
+- Search bar effects can be installed like themes. themes.tarnbrowser.com lists themes, effects and
+  themes that carry an effect, and Install in Tarn opens the same confirmation as for themes. An
+  effect sets one of the built-in animations with up to three colours, its strength and its speed.
+  Settings › Appearance › Search Bar Effect chooses the theme's effect, none or an installed one, and
+  adds effects from the store or a file; Next Search Bar Effect in the command palette goes through
+  them. Glow, Flames, Aurora and Sparkle are official effects now, and if you use one it stays as it
+  is, with no download. On every client.
+- A pinned tab's row shows × while the tab is on its pinned page (it unloads the tab, as closing a
+  pinned tab always has), and − once it has moved to another page; − takes it back to the pinned
+  URL. This replaces the ↩ button on macOS and Windows
+  and is new on Linux, iOS and Android. On iOS and Android the tab menu now also offers Return to
+  Pinned URL and Set Pinned URL to Current Page, and the command bar Return to Pinned URL.
+- Settings › Appearance › Group pull requests, off by default: a tab opened on a pull or merge
+  request (GitHub, GitLab, Bitbucket, Gitea or Forgejo, on any host) joins a Pull Requests group,
+  shown under the pinned tabs and above Tidy; moved out of it, it stays out. On every client.
+- iOS and Android block ads, trackers, cookie banners and known malware and pop-up ad sites with
+  the same signed filter lists as the desktop clients. Tarn downloads them from GitHub once a day
+  while it is open, checks their signature and age on the device, and keeps the last good lists if
+  an update fails. Pages wait for the installed lists when the app starts. Settings › Privacy shows
+  the date of the installed lists and the last update error, and Download filter-list updates (on by
+  default) turns the download off. A site on the malware list is stopped with a notice that says why,
+  and a download from one waits until you keep it; a redirect to a pop-up ad site offers to open it
+  anyway, and a page's window onto one is refused.
+- `tarn` commands for AI agents with a shell, on macOS, Windows and Linux: `tarn open`, `go`,
+  `search`, `login`, `snap`, `read`, `find`, `links`, `shot`, `click`, `type`, `select`, `key`,
+  `scroll`, `wait`, `upload`, `ask`, `do` for several at once, and `stop` (`tarn help` lists them).
+  Every action prints only what then changed on the page, an element can be named by its text
+  (`tarn click "Sign in"`), and long text comes in pages. The commands continue the session you
+  approved, so Tarn asks once per agent, still asks before each new site, and the session ends
+  when you press Stop, after 15 minutes without use or with `tarn stop`. Settings › AI lists them
+  under Connect an agent. Agent control stays off until you turn it on.
+- Agents see an element under the same number in later snapshots of a page, and MCP's `snapshot`
+  can answer only what changed since the last one it remembered (`changes`, `remember`);
+  `end_session` ends a session.
 - Setup asks What may Tarn do? after the Shield step, in Quick start too: one page of the switches
   that decide what leaves the device (update checks, filter-list updates, Safe Browsing), what can
   reach in (extensions on every site, localhost links from other apps, passkeys) and what is kept
@@ -44,6 +212,11 @@ All notable changes to Tarn are documented in this file. The format is based on
   again adds nothing twice. On macOS and Windows.
 - Buttons, icon buttons, segments and list rows shrink a little while held down, on every client;
   Reduce Motion keeps them still and shows the press in their fill.
+- The macOS app's binaries build to the same bytes from the same commit with the same Xcode and
+  Rust, so a release's can be rebuilt and compared with the published ones (`docs/release.md`, "Reproducible builds").
+- Every release and nightly carries `Tarn-<tag>.intoto.jsonl`, SLSA build provenance for the
+  files its `SHA256SUMS` lists, so they can be checked with `gh attestation verify --bundle`
+  (`SECURITY.md`).
 
 ### Changed
 
@@ -55,9 +228,83 @@ All notable changes to Tarn are documented in this file. The format is based on
   hint; on macOS and Windows the Shield card fades in, as it already did on iOS and Android;
   on every client the find bar shakes when the page has no match. Reduce Motion keeps all of it
   still.
+- Settings on Linux, iOS and Android are grouped more simply. Linux splits Appearance into Layout,
+  Window and Sidebar, puts motion and shortcut tips in one section, and moves the filter-list
+  update switch into the Shield group. iOS and Android show the two tab memory choices in one card,
+  Sort downloads and Set Up Tarn Again together, and the three suggestion and history switches in
+  one group. On all three the Glass row is called Style, with shorter notes for it and Corners.
+- Liquid Glass (macOS and iOS 26 and later) offers Frosted or Clear glass under Settings ›
+  Appearance, as the system's own setting does; the slider beside it is now Tint, how strongly the
+  theme's colours tint the glass. On macOS the start page's search card is glass too, and its logo
+  becomes an outline of its mountains and lake on glass.
+- Pinned sites sit closer together in the sidebar on macOS, Windows, Linux and the iPad's Mac
+  layout; on macOS, Windows and Linux the shield in the sidebar's round address field is a circle
+  set evenly into it.
+- Pinned sites stay at the top of the sidebar while the tabs below them scroll. On macOS, Windows,
+  Linux and the iPad's Mac layout.
+- Tidy, the assistant's grouping and their Undo move each tab to its new place with an animation
+  instead of jumping, on every client; on Linux, iOS and Android a group Tidy makes fades in with
+  its tabs. Reduce Motion turns it off.
+- The address field and Tarn's security surfaces take the theme's colour for their fill: banners
+  such as the agent-control banner, prompts, notifications, the site settings card, blocking and
+  certificate pages, download warnings, the link peek's origin, the private and Shield chips and
+  theme badges, so under Graphite they are grey instead of Tarn's blue. Their text, warning and
+  danger colours, icons, edges, buttons and hover states keep their fixed colours, and a theme
+  whose fill would make any of them hard to read keeps Tarn's. On every client.
+- Windows gets each automatic Chromium update in the same release as macOS, instead of waiting for
+  the next full release.
+- Graphite and Ember are official themes now, installed from
+  [themes.tarnbrowser.com](https://themes.tarnbrowser.com): Install in Tarn there opens a
+  confirmation in Settings › Appearance, built from Tarn's signed copy of the
+  [tarn-themes](https://github.com/Quavon-dev/tarn-themes) catalog, and nothing is downloaded
+  until you press Install. Settings › Appearance › Browse Themes opens the site, and Check for
+  Updates updates the official themes you installed. Tarn, Tarn Light and High Contrast stay
+  built in. If you use Graphite or Ember, Tarn installs its official copy from the
+  file it already has, with no download, and keeps showing it. On every client.
+- Settings are easier to read. Choices with long names, such as when tabs sleep or the search
+  engine, open in a menu behind a button with a clearer pop-up arrow; on iOS and Android only a row
+  of more choices than fit the width does. On macOS, Windows and Linux a long description keeps one
+  short line, and the info mark beside it opens the finer print, by click or keyboard; General
+  holds fewer one-row sections. On macOS and Windows rows also have more room and the long Tabs and
+  Appearance lists are split into smaller groups. What a setting sends off the device stays in its
+  visible line.
+- Pinned sites in the sidebar are square tiles, and the open one is a brighter card (with a soft
+  shadow in light themes) in place of an accent fill and outline; resting tiles lose their
+  outline in dark themes. Settings › Appearance › Pinned sites now picks Square, Wide (the
+  earlier shorter tiles) or Compact. On every client with the tile sidebar.
 
 ### Fixed
 
+- With tabs on top, a new tab opens at the end of the strip, after the tabs you have, as in other
+  browsers, and a strip too full to show every tab scrolls to the tab you switch to. With tabs at
+  the side, and on a phone, a new tab still opens at the top of the list.
+- On macOS, Windows and Linux, the new-tab box (⌘T, or Ctrl+T) stays open when you click elsewhere,
+  instead of closing and leaving you on the tab you were on. Esc, closing the tab or choosing a tab
+  closes it.
+- On iPad and iPhone, Tarn identifies itself as Safari, as it does on macOS. Google and other
+  sites that saw an unknown browser served their outdated pages, most visibly Google Search on iPad.
+- On macOS and Windows the address field in the sidebar ends level with the tiles and buttons
+  around it, instead of leaving room for extension buttons when there are none.
+- On macOS, signing in to an app's Safari extension through its website works: Proton Pass no
+  longer stops with "An error occurred while communicating with the extension". Tarn names an app
+  extension as Safari does, so the sites it lists can reach it; what it stored moves along.
+- Chromium tabs on macOS and Windows no longer open a separate Chrome window with Chrome's toolbar
+  by themselves, for example after an extension install: a window Chromium opens on its own is
+  closed at once.
+- On macOS and Windows, renaming a folder, group, space or tab in the sidebar shows the whole name
+  from its start in a field that takes the row's width; clicking, double-clicking or dragging inside
+  the field edits the name instead of folding the folder, starting the rename again or moving it.
+- On macOS and Windows, the find bar keeps the keyboard when you switch tabs or close the command
+  bar or a prompt, so Esc closes it and Return finds the next match; on a new page in the same tab
+  it searches again. On macOS, Windows and Linux, switching tabs with the find bar open searches the
+  new tab for the same text and clears the marks on the one you left.
+- On macOS with Chromium, pressing a modifier key while holding ⌘ or ⌃ in a page, such as
+  ⌃ with Fn, Caps Lock or the right ⌘, no longer quits Tarn.
+- On Windows, trusting a certificate from its error page now asks you to confirm with Windows Hello
+  (face, fingerprint or PIN), or with your Windows password where Windows Hello is not available,
+  such as on Windows 10, as Touch ID or your password does on macOS; before, the page's own
+  confirmation was all it took. Where Windows asks for the password, an account without one
+  cannot confirm.
 - On macOS, an arrow, Home, End, Page Up, Page Down or Forward Delete key press in a WebKit tab
   reaches the page once. On pages that leave the key to the browser, such as a YouTube video, it
   used to repeat without end and skip through the whole video.
@@ -185,6 +432,8 @@ All notable changes to Tarn are documented in this file. The format is based on
   Linux, iOS and Android.
 - Nightly builds for iPhone, iPad and Android go to TestFlight external testing (the `Nightly`
   group) and to Google Play's open testing track after each night's build.
+- Each stable release goes to the App Store and Google Play by itself: it is submitted for Apple's
+  and Google's review and reaches everyone once they approve it.
 
 ### Changed
 

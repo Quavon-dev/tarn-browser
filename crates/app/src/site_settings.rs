@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Instant;
@@ -22,7 +25,7 @@ use ui::text_input::{TextInput, TextInputEvent};
 use ui::theme::{Secure, TEXT, TEXT_HEADING, TEXT_SMALL, TEXT_TINY, Theme};
 use url::Url;
 
-use browser_core::permissions::{DECISIONS, PermissionRow, permission_rows};
+use browser_core::permissions::{DECISIONS, PermissionRow};
 
 use crate::address::measure;
 use crate::browser::{Browser, TabKey};
@@ -83,8 +86,7 @@ impl Browser {
 
     fn site_permissions(&self, key: TabKey, url: &Url) -> Vec<PermissionRow> {
         let Some(profile_id) = self.profile_of(key) else { return Vec::new() };
-        let stored = self.store(key.private).permissions(profile_id).unwrap_or_default();
-        permission_rows(stored.into_iter().filter(|(_, kind, _)| kind != crate::blocking::POPUPS).collect(), &url.origin().ascii_serialization())
+        browser_core::permissions::site_rows(self.store(key.private), profile_id, url)
     }
 
     /// The current profile's remembered permissions, for Settings › Permissions.
@@ -553,30 +555,28 @@ impl SiteSettingsWindow {
     ) -> gpui::Stateful<gpui::Div> {
         let shown = choices.iter().find(|(c, _)| *c == current).map(|(_, text)| text.clone()).unwrap_or_default();
         let chosen = Rc::new(chosen);
-        tab_stop(button(id, shown, false)).child(icon(Icon::ChevronsUpDown, 12., Theme::muted())).child(measure(anchor.clone())).on_click(cx.listener(
-            move |this, _, window, cx| {
-                let Some(menu_host) = engine::Host::from_window(window) else { return };
-                let at = anchor.get();
-                let at = (at.size.width > px(0.)).then(|| (f32::from(at.origin.x).into(), f32::from(at.bottom()).into()));
-                let items = choices.iter().map(|(value, text)| Item::action(text.clone(), *value).checked(*value == current)).collect();
-                let chosen = chosen.clone();
-                this.holding = true;
-                cx.spawn_in(window, async move |this, cx| {
-                    let value = ui::menu::show(&menu_host, items, at, false, cx).await;
-                    this.update_in(cx, |this, window, cx| {
-                        this.holding = false;
-                        if let Some(value) = value {
-                            chosen(this, value, cx);
-                        }
-                        if !window.is_window_active() {
-                            this.close(false, window, cx);
-                        }
-                    })
-                    .ok();
+        ui::controls::select_button(id, shown).child(measure(anchor.clone())).on_click(cx.listener(move |this, _, window, cx| {
+            let Some(menu_host) = engine::Host::from_window(window) else { return };
+            let at = anchor.get();
+            let at = (at.size.width > px(0.)).then(|| (f32::from(at.origin.x).into(), f32::from(at.bottom()).into()));
+            let items = choices.iter().map(|(value, text)| Item::action(text.clone(), *value).checked(*value == current)).collect();
+            let chosen = chosen.clone();
+            this.holding = true;
+            cx.spawn_in(window, async move |this, cx| {
+                let value = ui::menu::show(&menu_host, items, at, false, cx).await;
+                this.update_in(cx, |this, window, cx| {
+                    this.holding = false;
+                    if let Some(value) = value {
+                        chosen(this, value, cx);
+                    }
+                    if !window.is_window_active() {
+                        this.close(false, window, cx);
+                    }
                 })
-                .detach();
-            },
-        ))
+                .ok();
+            })
+            .detach();
+        }))
     }
 
     fn popups(&self, origin: &str, rule: PopupRule, cx: &mut Context<Self>) -> gpui::Div {

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use shield::ShieldLevel;
 
 pub type Id = i64;
@@ -138,6 +141,8 @@ pub struct Space {
     pub schedule: Schedule,
     /// Left out of the space bar; still listed in the command bar and the Spaces menu.
     pub hidden: bool,
+    /// The theme this space shows (`browser_core::theme::ThemeRef::key`); `None` for the one chosen in Settings.
+    pub theme_id: Option<String>,
 }
 
 /// When a window switches to a space by itself: on `days` (bit 0 Sunday … bit 6 Saturday) from
@@ -171,6 +176,8 @@ pub struct Folder {
     pub position: i64,
     /// Shown in place of the folder glyph: a symbol name or one emoji (`browser_core::icon`); empty for none.
     pub icon: String,
+    /// The feed or list page a live folder fills from (`browser_core::live_folder`); empty for a plain folder.
+    pub live_source: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -364,8 +371,49 @@ pub struct InstalledTheme {
     pub installed_at: i64,
 }
 
+/// A search bar effect kept by the app, for every profile. `source` is `file`, `official:<id>` or
+/// `github:<repo id>:<owner>/<repo>`; trust follows it, never the CSS.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct InstalledEffect {
+    pub id: Id,
+    pub source: String,
+    /// GitHub's numeric ids at install; 0 for other sources.
+    pub repo_id: i64,
+    pub owner_id: i64,
+    /// The GitHub release tag installed; empty for other sources.
+    pub tag: String,
+    pub name: String,
+    pub author: String,
+    pub version: String,
+    /// `glow`, `flames`, `aurora` or `sparkle`, from the file.
+    pub kind: String,
+    pub css: String,
+    pub sha256: String,
+    pub installed_at: i64,
+    pub updated_at: i64,
+}
+
+/// A start page backdrop kept by the app, for every profile. `source` is `file` or
+/// `official:<id>`; trust follows it, never the CSS.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct InstalledBackdrop {
+    pub id: Id,
+    pub source: String,
+    pub repo_id: i64,
+    pub owner_id: i64,
+    pub tag: String,
+    pub name: String,
+    pub author: String,
+    pub version: String,
+    pub css: String,
+    pub sha256: String,
+    pub installed_at: i64,
+    pub updated_at: i64,
+}
+
 /// One extension installed in a profile. `source` is `appex`, `official:<id>`,
-/// `github:<repo id>:<owner>/<repo>` or `file`; trust follows it, never the manifest.
+/// `github:<repo id>:<owner>/<repo>`, `chrome-web-store:<extension id>` (a file the Chrome Web
+/// Store signed) or `file`; trust follows it, never the manifest.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct InstalledExtension {
     pub profile_id: Id,
@@ -390,6 +438,9 @@ pub struct InstalledExtension {
     /// Runs on Tarn's extension runtime, decided at install and kept by its updates, so a plain
     /// package placed there where WebKit could also run it stays with its storage.
     pub tarn_runtime: bool,
+    /// The API switches the user changed in Settings › Extensions, one `name=on` or `name=off` per
+    /// line; an API not listed has its default (`browser_core::tarn_ext::api_on`).
+    pub api_switches: String,
 }
 
 #[cfg(test)]

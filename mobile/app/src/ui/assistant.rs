@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use browser_core::assistant::{Origin, Pill, allowed};
 use browser_core::tabs::{TabChoice, TabKey};
 use nsh_core::prelude::*;
@@ -122,6 +125,7 @@ pub fn group_tabs(ui: Ui) {
         request,
         move || untracked(|| ui.read(|s| browser_core::sidebar::grouping_here(&s.model, &s.core, space))),
         move |sent, proposal| {
+            tarn_nsh_shared::motion::resort();
             ui.act(|s| {
                 s.group_as_proposed(space, &sent, &proposal);
                 Vec::new()

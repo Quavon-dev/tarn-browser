@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Extension packages: unpack a `.zip`, `.crx` or folder, hash the tree, sweep leftovers.
 
 use std::collections::HashSet;
@@ -27,18 +30,131 @@ fn refuse<T>(why: &str) -> Result<T> {
     Err(why.to_owned())
 }
 
-/// The zip inside a CRX3 file; the header is skipped, never trusted, and its signature unchecked.
-fn skip_crx(bytes: &[u8]) -> Result<&[u8]> {
+/// SHA-256 of the Chrome Web Store's CRX3 publisher key ("ecdsa_2017_public"), as Chromium pins it
+/// in `components/crx_file/crx_verifier.cc` (`kPublisherKeyHash`).
+const WEB_STORE_KEY_SHA256: [u8; 32] = [
+    0x61, 0xf7, 0xf2, 0xa6, 0xbf, 0xcf, 0x74, 0xcd, 0x0b, 0xc1, 0xfe, 0x24, 0x97, 0xcc, 0x9b, 0x04, 0x25, 0x4c, 0x65, 0x8f, 0x79, 0xf2, 0x14, 0x53, 0x92, 0x86,
+    0x7e, 0xa8, 0x36, 0x63, 0x67, 0xcf,
+];
+const MAX_CRX_PROOFS: usize = 8;
+
+/// What a verified CRX3 header proves: the Chrome extension id and whether the Chrome Web Store signed it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Crx {
+    pub id: String,
+    pub web_store: bool,
+}
+
+/// The zip inside a file, and for a CRX3 file what its verified header proves. Every proof must
+/// verify over the header and the zip, and one of them must be by the key the extension id names.
+fn crx3<'a>(bytes: &'a [u8], publisher: &[u8; 32]) -> Result<(&'a [u8], Option<Crx>)> {
     if !bytes.starts_with(b"Cr24") {
-        return Ok(bytes);
+        return Ok((bytes, None));
     }
     let word = |at: usize| bytes.get(at..at + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
-    match (word(4), word(8)) {
-        (Some(3), Some(len)) if len <= MAX_CRX_HEADER => bytes.get(12 + len..).map_or_else(|| refuse("the CRX file is truncated"), Ok),
-        (Some(3), Some(_)) => refuse("the CRX header is too large"),
-        (Some(_), Some(_)) => refuse("only CRX version 3 is supported"),
-        _ => refuse("the CRX file is truncated"),
+    let (header, zip) = match (word(4), word(8)) {
+        (Some(3), Some(len)) if len <= MAX_CRX_HEADER => match (bytes.get(12..12 + len), bytes.get(12 + len..)) {
+            (Some(h), Some(z)) => (h, z),
+            _ => return refuse("the CRX file is truncated"),
+        },
+        (Some(3), Some(_)) => return refuse("the CRX header is too large"),
+        (Some(_), Some(_)) => return refuse("only CRX version 3 is supported"),
+        _ => return refuse("the CRX file is truncated"),
+    };
+    let (mut proofs, mut signed) = (Vec::new(), None);
+    for (field, value) in protobuf(header)? {
+        match field {
+            2 | 3 => {
+                let (mut key, mut signature) = (None, None);
+                for (f, v) in protobuf(value)? {
+                    match f {
+                        1 => key = Some(v),
+                        2 => signature = Some(v),
+                        _ => {}
+                    }
+                }
+                let (Some(key), Some(signature)) = (key, signature) else { return refuse("the CRX header holds an incomplete proof") };
+                proofs.push((field == 2, key, signature));
+            }
+            10000 => signed = Some(value),
+            _ => {}
+        }
     }
+    if proofs.len() > MAX_CRX_PROOFS {
+        return refuse("the CRX header holds too many proofs");
+    }
+    let signed = signed.unwrap_or_default();
+    let crx_id = protobuf(signed)?.into_iter().filter(|(f, _)| *f == 1).map(|(_, v)| v).next_back();
+    let Some(crx_id) = crx_id.filter(|id| id.len() == 16) else { return refuse("the CRX header names no extension id") };
+    let signed_len = u32::try_from(signed.len()).map_err(|e| e.to_string())?;
+    let message = [b"CRX3 SignedData\x00".as_slice(), &signed_len.to_le_bytes(), signed, zip].concat();
+    let (mut own, mut web_store) = (false, false);
+    for (rsa, key, signature) in proofs {
+        verify_proof(rsa, key, signature, &message)?;
+        let hash = Sha256::digest(key);
+        own |= hash[..16] == *crx_id;
+        web_store |= hash[..] == publisher[..];
+    }
+    if !own {
+        return refuse("the CRX file is not signed by the key its extension id names");
+    }
+    let id = crx_id.iter().flat_map(|b| [b >> 4, b & 15]).map(|n| char::from(b'a' + n)).collect();
+    Ok((zip, Some(Crx { id, web_store })))
+}
+
+fn verify_proof(rsa: bool, key: &[u8], signature: &[u8], message: &[u8]) -> Result<()> {
+    use ring::signature::{ECDSA_P256_SHA256_ASN1, RSA_PKCS1_2048_8192_SHA256, UnparsedPublicKey, VerificationAlgorithm};
+    use x509_cert::der::{Decode, asn1::ObjectIdentifier};
+    use x509_cert::spki::SubjectPublicKeyInfoRef;
+    const RSA: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.1");
+    const EC: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.10045.2.1");
+    const P256: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.10045.3.1.7");
+    let spki = SubjectPublicKeyInfoRef::from_der(key).map_err(|_| "the CRX header holds a key that cannot be read".to_owned())?;
+    let curve = spki.algorithm.parameters.and_then(|p| p.decode_as::<ObjectIdentifier>().ok());
+    let algorithm: &dyn VerificationAlgorithm = match (rsa, spki.algorithm.oid, curve) {
+        (true, RSA, _) => &RSA_PKCS1_2048_8192_SHA256,
+        (false, EC, Some(P256)) => &ECDSA_P256_SHA256_ASN1,
+        _ => return refuse("the CRX header holds a key of an unsupported kind"),
+    };
+    let point = spki.subject_public_key.as_bytes().ok_or("the CRX header holds a key that cannot be read")?;
+    UnparsedPublicKey::new(algorithm, point).verify(message, signature).map_err(|_| "the CRX signature is not valid".to_owned())
+}
+
+/// The length-delimited fields of a protobuf message as `(field, bytes)`; other wire types are skipped.
+fn protobuf(mut input: &[u8]) -> Result<Vec<(u64, &[u8])>> {
+    fn varint(input: &mut &[u8]) -> Result<u64> {
+        let mut value = 0u64;
+        for shift in (0..64).step_by(7) {
+            let (&byte, rest) = input.split_first().ok_or("the CRX header is malformed")?;
+            *input = rest;
+            value |= u64::from(byte & 0x7f) << shift;
+            if byte & 0x80 == 0 {
+                return Ok(value);
+            }
+        }
+        refuse("the CRX header is malformed")
+    }
+    let mut out = Vec::new();
+    while !input.is_empty() {
+        let key = varint(&mut input)?;
+        let skip = match key & 7 {
+            0 => {
+                varint(&mut input)?;
+                0
+            }
+            1 => 8,
+            5 => 4,
+            2 => {
+                let len = usize::try_from(varint(&mut input)?).map_err(|e| e.to_string())?;
+                let value = input.get(..len).ok_or("the CRX header is malformed")?;
+                out.push((key >> 3, value));
+                len
+            }
+            _ => return refuse("the CRX header is malformed"),
+        };
+        input = input.get(skip..).ok_or("the CRX header is malformed")?;
+    }
+    Ok(out)
 }
 
 /// The checked relative path of an entry, or `None` for the wrapper directory itself.
@@ -101,10 +217,10 @@ const S_IFMT: u32 = 0o170_000;
 const S_IFREG: u32 = 0o100_000;
 const S_IFDIR: u32 = 0o040_000;
 
-/// Unpacks `bytes` into `dest`, which must not exist yet. With `wrapped`, the archive's single
-/// top directory (as in a GitHub source archive) is stripped.
-pub fn unpack(bytes: &[u8], dest: &Path, wrapped: bool) -> Result<()> {
-    let zip = skip_crx(bytes)?;
+/// Unpacks `bytes` into `dest`, which must not exist yet, and returns what a CRX3 header proved.
+/// With `wrapped`, the archive's single top directory (as in a GitHub source archive) is stripped.
+pub fn unpack(bytes: &[u8], dest: &Path, wrapped: bool) -> Result<Option<Crx>> {
+    let (zip, crx) = crx3(bytes, &WEB_STORE_KEY_SHA256)?;
     let parent = dest.parent().ok_or("no parent directory")?;
     fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     let temp = parent.join(format!("{TEMP_PREFIX}{}", uuid::Uuid::new_v4()));
@@ -121,22 +237,32 @@ pub fn unpack(bytes: &[u8], dest: &Path, wrapped: bool) -> Result<()> {
     if done.is_err() {
         remove_tree(&temp).ok();
     }
-    done
+    done.map(|()| crx)
 }
 
-/// Opens a regular file without following a link, and reads it at most `limit` bytes.
-fn read_plain_file(path: &Path, before: &fs::Metadata, limit: u64, root: &Path) -> Result<Vec<u8>> {
+/// Options to read a file without following a link in the last part of its path (`O_NOFOLLOW`)
+/// and without blocking on a FIFO (`O_NONBLOCK`). `own_tree`, for a tree Tarn unpacked itself,
+/// also refuses a link anywhere in the path on macOS and iOS (`O_NOFOLLOW_ANY`) and opens a link
+/// itself on Windows; without it Windows follows a link, so a cloud drive's placeholder downloads.
+pub(crate) fn no_follow(own_tree: bool) -> OpenOptions {
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(any(target_os = "macos", target_os = "ios"))]
-    OpenOptionsExt::custom_flags(&mut options, 0x2000_0000 | 0x4);
+    OpenOptionsExt::custom_flags(&mut options, if own_tree { 0x2000_0000 } else { 0x100 } | 0x4);
     #[cfg(all(any(target_os = "linux", target_os = "android"), target_arch = "x86_64"))]
     OpenOptionsExt::custom_flags(&mut options, 0o400_000 | 0o4000);
     #[cfg(all(any(target_os = "linux", target_os = "android"), any(target_arch = "aarch64", target_arch = "arm")))]
     OpenOptionsExt::custom_flags(&mut options, 0o100_000 | 0o4000);
     #[cfg(windows)]
-    std::os::windows::fs::OpenOptionsExt::custom_flags(&mut options, 0x0020_0000);
-    let file = options.open(path).map_err(|e| e.to_string())?;
+    std::os::windows::fs::OpenOptionsExt::custom_flags(&mut options, if own_tree { 0x0020_0000 } else { 0 });
+    #[cfg(not(any(target_os = "macos", target_os = "ios", windows)))]
+    let _ = own_tree;
+    options
+}
+
+/// Opens a regular file without following a link, and reads it at most `limit` bytes.
+fn read_plain_file(path: &Path, before: &fs::Metadata, limit: u64, root: &Path) -> Result<Vec<u8>> {
+    let file = no_follow(true).open(path).map_err(|e| e.to_string())?;
     let held = file.metadata().map_err(|e| e.to_string())?;
     #[cfg(unix)]
     let (same, linked) = {
@@ -326,7 +452,7 @@ pub fn remove_tree(path: &Path) -> std::io::Result<()> {
     }
 }
 
-fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) -> std::io::Result<()> {
+pub(crate) fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) -> std::io::Result<()> {
     for entry in fs::read_dir(dir)? {
         let path = entry?.path();
         let meta = fs::symlink_metadata(&path)?;
@@ -395,7 +521,7 @@ mod tests {
 
     const MANIFEST: (&str, &[u8]) = ("manifest.json", br#"{"manifest_version":3,"name":"x","version":"1"}"#);
 
-    fn try_unpack(bytes: &[u8], wrapped: bool) -> (tempfile::TempDir, Result<()>) {
+    fn try_unpack(bytes: &[u8], wrapped: bool) -> (tempfile::TempDir, Result<Option<Crx>>) {
         let root = tempfile::tempdir().unwrap();
         let result = unpack(bytes, &root.path().join("out"), wrapped);
         (root, result)
@@ -588,14 +714,106 @@ mod tests {
         [b"Cr24".as_slice(), &3u32.to_le_bytes(), &header_len.to_le_bytes(), header, zip].concat()
     }
 
+    fn field(n: u64, bytes: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        for mut v in [n << 3 | 2, bytes.len() as u64] {
+            while v >= 0x80 {
+                out.push(v as u8 | 0x80);
+                v >>= 7;
+            }
+            out.push(v as u8);
+        }
+        [out, bytes.to_vec()].concat()
+    }
+
+    fn keypair() -> ring::signature::EcdsaKeyPair {
+        use ring::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair};
+        let rng = ring::rand::SystemRandom::new();
+        let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &rng).unwrap();
+        EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, pkcs8.as_ref(), &rng).unwrap()
+    }
+
+    fn spki(key: &ring::signature::EcdsaKeyPair) -> Vec<u8> {
+        use ring::signature::KeyPair;
+        let prefix = [
+            0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x03,
+            0x42, 0x00,
+        ];
+        [prefix.as_slice(), key.public_key().as_ref()].concat()
+    }
+
+    /// A CRX3 file whose `crx_id` names `keys[0]`, with one ECDSA proof per key, each over `signed_zip`.
+    fn signed_crx(keys: &[&ring::signature::EcdsaKeyPair], zip: &[u8], signed_zip: &[u8]) -> Vec<u8> {
+        let id = &Sha256::digest(spki(keys[0]))[..16];
+        let signed = field(1, id);
+        let message = [b"CRX3 SignedData\x00".as_slice(), &(signed.len() as u32).to_le_bytes(), &signed, signed_zip].concat();
+        let rng = ring::rand::SystemRandom::new();
+        let mut header = Vec::new();
+        for key in keys {
+            let signature = key.sign(&rng, &message).unwrap();
+            header.extend(field(3, &[field(1, &spki(key)), field(2, signature.as_ref())].concat()));
+        }
+        header.extend(field(10000, &signed));
+        crx(header.len() as u32, &header, zip)
+    }
+
     #[test]
-    fn crx3_headers_are_skipped_and_bounded() {
+    fn a_crx3_file_unpacks_with_the_id_its_own_key_proves() {
+        let (key, zip) = (keypair(), archive(&[MANIFEST]));
+        let root = tempfile::tempdir().unwrap();
+        let crx = unpack(&signed_crx(&[&key], &zip, &zip), &root.path().join("out"), false).unwrap().unwrap();
+        let hash = Sha256::digest(spki(&key));
+        let expected: String = hash[..16].iter().flat_map(|b| [b >> 4, b & 15]).map(|n| char::from(b'a' + n)).collect();
+        assert_eq!(crx, Crx { id: expected, web_store: false });
+        assert!(crx.id.len() == 32 && crx.id.bytes().all(|b| (b'a'..=b'p').contains(&b)));
+        assert_eq!(try_unpack(&zip, false).1.unwrap(), None, "a plain zip has no CRX header");
+    }
+
+    #[test]
+    fn a_proof_by_the_pinned_publisher_key_marks_the_web_store() {
+        let (developer, publisher, zip) = (keypair(), keypair(), archive(&[MANIFEST]));
+        let pinned: [u8; 32] = Sha256::digest(spki(&publisher)).into();
+        let both = signed_crx(&[&developer, &publisher], &zip, &zip);
+        assert!(crx3(&both, &pinned).unwrap().1.unwrap().web_store);
+        assert!(!crx3(&both, &WEB_STORE_KEY_SHA256).unwrap().1.unwrap().web_store);
+        assert!(!crx3(&signed_crx(&[&developer], &zip, &zip), &pinned).unwrap().1.unwrap().web_store);
+        assert!(crx3(&signed_crx(&[&publisher, &developer], &zip, &zip), &pinned).unwrap().1.unwrap().web_store);
+    }
+
+    #[test]
+    fn a_crx3_file_with_a_bad_or_missing_proof_is_refused() {
+        let (key, other, zip) = (keypair(), keypair(), archive(&[MANIFEST]));
+        let changed = archive(&[MANIFEST, ("x.js", b"1")]);
+        assert_eq!(try_unpack(&signed_crx(&[&key], &changed, &zip), false).1.unwrap_err(), "the CRX signature is not valid");
+        let mut flipped = signed_crx(&[&key], &zip, &zip);
+        let last = flipped.len() - 1;
+        flipped[last] ^= 1;
+        assert!(try_unpack(&flipped, false).1.is_err());
+        assert_eq!(try_unpack(&crx(4, &[0; 4], &zip), false).1.unwrap_err(), "the CRX header names no extension id");
+        let unsigned = field(10000, &field(1, &[0; 16]));
+        assert_eq!(
+            try_unpack(&crx(unsigned.len() as u32, &unsigned, &zip), false).1.unwrap_err(),
+            "the CRX file is not signed by the key its extension id names"
+        );
+        let mut foreign = signed_crx(&[&key], &zip, &zip);
+        let (own, theirs) = (&Sha256::digest(spki(&key))[..16], &Sha256::digest(spki(&other))[..16]);
+        let at = foreign.windows(16).position(|w| w == own).unwrap();
+        foreign[at..at + 16].copy_from_slice(theirs);
+        assert!(try_unpack(&foreign, false).1.is_err(), "a crx_id no proof's key names is refused");
+        let header = [field(2, &[field(1, &spki(&key)), field(2, b"sig")].concat()), field(10000, &field(1, &[0; 16]))].concat();
+        assert_eq!(try_unpack(&crx(header.len() as u32, &header, &zip), false).1.unwrap_err(), "the CRX header holds a key of an unsupported kind");
+        let many = signed_crx(&[&key; MAX_CRX_PROOFS + 1], &zip, &zip);
+        assert_eq!(try_unpack(&many, false).1.unwrap_err(), "the CRX header holds too many proofs");
+    }
+
+    #[test]
+    fn crx3_headers_are_bounded() {
         let zip = archive(&[MANIFEST]);
-        assert!(try_unpack(&crx(4, &[0; 4], &zip), false).1.is_ok());
         assert!(try_unpack(&crx(1 << 20, &[], &zip), false).1.is_err());
         assert!(try_unpack(&crx(4000, &[0; 10], &[]), false).1.is_err());
         let crx2 = [b"Cr24".as_slice(), &2u32.to_le_bytes(), &0u32.to_le_bytes(), &zip].concat();
         assert!(try_unpack(&crx2, false).1.is_err());
+        assert!(protobuf(&[0x80; 11]).is_err() && protobuf(&[0x0a, 5, 1]).is_err() && protobuf(&[0x0b]).is_err());
     }
 
     #[test]

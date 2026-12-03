@@ -15,8 +15,8 @@ feeds ("Signing in CI") and publishes a GitHub release with:
   notarised; the disk image is the download, the zip what Sparkle installs. `appcast.xml`, the
   signed Sparkle feed.
 - `Tarn-<tag>-unsigned.zip`: the same app as `scripts/bundle.sh` built it, before signing.
-- `Tarn-<tag>-windows-x64-unsigned.zip`: `tarn.exe` (CEF's sandbox launcher) and `tarn.dll` (Tarn,
-  `crates/app-dll`) with the CEF runtime and the licence texts (`scripts/package-windows.sh`,
+- `Tarn-<tag>-windows-x64-unsigned.zip`: `tarn.exe` (CEF's sandbox launcher), `tarn.dll` (Tarn,
+  `crates/app-dll`) and `tarn-cli-bridge.exe` with the CEF runtime and the licence texts (`scripts/package-windows.sh`,
   `packaging/third-party-licenses-windows.txt`); `tarn.exe` and `tarn.dll` must carry the same
   certificate, or the launcher refuses the DLL; and
   `Tarn-<tag>-windows-x64-setup-unsigned.exe`, the Inno Setup installer of the same folder
@@ -37,26 +37,32 @@ feeds ("Signing in CI") and publishes a GitHub release with:
   `sign-android` job ("Signing in CI"). Only Quavon UG
   (haftungsbeschränkt) may submit them to the app stores (`LICENSE-APP-STORE.md`).
 - CycloneDX SBOMs, one per client, each listing the crates built into it for that client's target
-  (`cargo cyclonedx`): `Tarn-<tag>.cdx.json` (macOS app, plus the embedded Sparkle framework and
-  CEF), `Tarn-<tag>-windows-x64.cdx.json` (`crates/app-dll`, plus CEF), `Tarn-<tag>-linux.cdx.json`
-  (the `linux/` workspace; WebKitGTK and the other system libraries come from the distribution or
+  (`cargo cyclonedx`): `Tarn-<tag>.cdx.json` (macOS app and `tarn-cli-bridge`, plus the embedded
+  Sparkle framework and CEF), `Tarn-<tag>-windows-x64.cdx.json` (`crates/app-dll` and
+  `tarn-cli-bridge`, plus CEF), `Tarn-<tag>-linux.cdx.json` (the `linux/` workspace and
+  `tarn-cli-bridge`; WebKitGTK and the other system libraries come from the distribution or
   runtime), `Tarn-<tag>-ios.cdx.json` and `Tarn-<tag>-android.cdx.json` (`mobile/app`; NSH's own
   platform crates, which `nsh package` adds in its generated workspace, are not listed), and
   `Tarn-<tag>-android-java.cdx.json`, the APK's and AAB's Java dependencies from Gradle's
   `releaseRuntimeClasspath` plus the pinned `nsh-embed-android` classes, written by the CycloneDX
   Gradle plugin (`-Psbom`) only after the APK and AAB are uploaded; the plugin is resolved but not
-  applied in their build. A macOS-only release carries the macOS SBOM alone.
-- `SHA256SUMS` for every file.
+  applied in their build. A macOS-only release carries the macOS SBOM alone, an engine update the
+  macOS and Windows SBOMs.
+- `SHA256SUMS` for every file above.
+- `Tarn-<tag>.intoto.jsonl`, SLSA build provenance for the files `SHA256SUMS` lists.
 
 Nothing is published until a maintainer approves the run's `release-signing` deployments (`sign`,
 and `sign-android` when the run built Android with a pinned fingerprint). Every build
-job first runs `scripts/check-version.sh <tag>` (the macOS build skips it for engine updates, every
-job for nightly builds), so a release tag needs the same version in the root, `linux/` and `mobile/`
-manifests, `mobile/app/nsh.json`, the Android Gradle file, the RPM spec and the PKGBUILD. Engine
-updates from `chromium-update.yml` build the macOS bundle alone, so a failing Windows, Linux or
-mobile build never holds back a Chromium security fix; the `fuzz` and `deny` gates still apply to
-them. A manual run, `gh workflow run release.yml --ref v1.2.3`, does the same for a macOS-only
-release. It fails unless started on a `v*` tag whose `release.yml` has the `workflow_dispatch`
+job first runs `scripts/check-version.sh <tag>` (the macOS and Windows builds skip it for engine
+updates, every job for nightly builds), so a release tag needs the same version in the root, `linux/`
+and `mobile/` manifests, `mobile/app/nsh.json`, the Android Gradle file, the RPM spec and the
+PKGBUILD. Engine updates from `chromium-update.yml` build the macOS bundle and the Windows files,
+the two clients on Chromium, so a failing Linux or mobile build never holds back a Chromium security
+fix; the `fuzz` and `deny` gates still apply to them, and a failing Windows build stops the release.
+A manual run, `gh workflow run release.yml --ref v1.2.3`, builds the macOS bundle alone for a
+macOS-only release. It runs `check-version.sh`, so it cannot ship an engine update's tag: when an
+engine update's Windows build keeps failing, the macOS fix waits too, until Windows builds again on
+`main` and a new engine update or a release from GitHub ships both. It fails unless started on a `v*` tag whose `release.yml` has the `workflow_dispatch`
 trigger (older tags cannot use it), and it publishes nothing while a release for that tag exists.
 
 The build jobs hold no `id-token` permission. The macOS `build` job installs nothing unpinned (Ninja
@@ -75,9 +81,45 @@ installer and portable zip it took and their SHA-256 (`sed`, no script from the 
 
 The archives are attested (`actions/attest`, predicate type
 `https://github.com/Quavon-dev/tarn-browser/attestations/release/v1`, predicate `{commit, tag}`).
+A second attestation, SLSA build provenance over every file in `dist`, is published as
+`Tarn-<tag>.intoto.jsonl`; it is the one file `assets` adds outside `SHA256SUMS`, and `publish`
+verifies it before anything is uploaded.
 A tag push, a manual macOS-only run and a call from `chromium-update.yml` build the same
 unsandboxed bundle with `TARN_RELEASE_BUILD=1`, which turns on the one-time move out of a sandboxed
 install's container.
+
+### Reading a macOS crash report
+
+Release and nightly binaries ship stripped, so a crash report lists Tarn's frames only as
+`tarn + <offset>`. The macOS `build` job keeps `tarn.dSYM`, `tarn-chromium-helper.dSYM` and `tarn-cli-bridge.dSYM` as the
+run's `dsym` artifact: not attached to the release, but downloadable from the run until its
+artifacts expire. Frames of `tarn` resolve against `tarn.dSYM`, frames of the `tarn Helper`
+processes (GPU, Renderer and the others) against `tarn-chromium-helper.dSYM`, frames of
+`tarn-cli-bridge` against its own. Take the artifact from
+the run that built the version in the report, check that `dwarfdump --uuid` on the dSYM shows the
+UUID in the report's Binary Images line for that image, then resolve each frame with
+`atos -o <dSYM> -arch arm64 -l <load address> <frame address>`.
+
+## Reproducible builds
+
+The macOS binaries, `tarn`, `tarn-chromium-helper` and `tarn-cli-bridge`, build to the same bytes from the same commit
+wherever the checkout is, as long as its path, Cargo's home, the Rust sysroot and CEF contain no
+whitespace or commas (`scripts/bundle.sh` refuses such paths). For a release build,
+`scripts/bundle.sh` keeps every build path out of them: `--remap-path-prefix` for the checkout,
+Cargo's home, the Rust sysroot and CEF, `-ffile-prefix-map` for the C code that crates build, and
+the linker's `-oso_prefix` for the object paths that otherwise feed the Mach-O UUID.
+`.github/workflows/reproducible.yml` builds them weekly from two checkouts at different paths, the
+second with its own Cargo home, and fails if they differ. The rest of the bundle and the zip are not
+compared.
+
+To rebuild a release yourself (one built since `scripts/bundle.sh` sets these flags), check out its
+tag on macOS with the Xcode and Rust versions `release.yml` names, set the environment of its
+`build` job (`TARN_SIGN_IDENTITY=none`, `TARN_RELEASE_BUILD=1`,
+`CARGO_PROFILE_RELEASE_DEBUG=line-tables-only`, `CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO=packed`), run
+`scripts/bundle.sh` and compare `target/release/Tarn.app/Contents/MacOS/tarn` and
+`Contents/Frameworks/tarn Helper.app/Contents/MacOS/tarn Helper` with the same files in
+`Tarn-<tag>-unsigned.zip`. The signed `Tarn-<tag>.zip` differs only by the code signature. The
+Windows, Linux, iOS and Android builds are not checked for this yet.
 
 ## Nightly builds
 
@@ -312,8 +354,8 @@ but a feed for its signed installer needs the update key, which only the signing
 
 Windows builds read the feed from the latest published release
 (`https://github.com/Quavon-dev/tarn-browser/releases/latest/download/windows-update.json`), so
-every release carries all three files. An engine update (`chromium-update.yml`) or a
-macOS-only run builds no Windows files; its `publish` job carries the latest release's
+every release carries all three files; an engine update (`chromium-update.yml`) builds and signs
+its own. A macOS-only run builds no Windows files; its `publish` job carries the latest release's
 `windows-update.json` and `.sig` over unchanged (they are not in that release's `SHA256SUMS`, which the `assets` job wrote before; their Ed25519 signature covers them), which stay valid, so Windows keeps a verified feed; without them Windows checks
 fail: new installs open no page, and existing ones close Chromium seven days after their last
 verified check. The same step carries the latest release's `install.ps1` over, which still names
@@ -322,8 +364,9 @@ attested with that release, not in this release's `SHA256SUMS`); when
 `publish` gives the latest release a newer Windows feed, it copies that release's `install.ps1`
 along, unless the latest release's names a newer tag. Either way the script must first match the
 `SHA256SUMS` attested for the tag it names, by `release.yml` run from that tag or `main` on a
-GitHub-hosted runner (`scripts/attestation.sh`). Windows still needs its own release within 28 days of
-each Chromium update, since the staleness gate also closes Chromium by its age.
+GitHub-hosted runner (`scripts/attestation.sh`). Windows still needs a release with its own files
+within 28 days of each Chromium update, since the staleness gate also closes Chromium by its age;
+an engine update is one.
 `scripts/sign-windows.ps1 -Check` checks a release feed by hand; the authority is the client's own verification (`crates/platform/src/updater/windows.rs`). `scripts/sign-windows.test.ps1` (run by the
 `windows` CI job) checks the Ed25519 verification against RFC 8032's test vectors and the feed
 format.
@@ -348,19 +391,22 @@ commit.
 
 ## Store submission (protected CI)
 
-`mobile-store.yml` signs published stable releases for TestFlight and Google Play internal testing,
-and the `nightly` pre-release for TestFlight external testing and Google Play open testing.
+`mobile-store.yml` signs published stable releases and submits them to App Review and the Google
+Play production track, each released once Apple or Google approves it, and the `nightly`
+pre-release for TestFlight external testing and Google Play open testing.
 It runs only by `workflow_dispatch` on `main`, never on a release tag or pull request.
 After a full release is published, `release.yml` dispatches it explicitly: GitHub suppresses release
 webhooks created with `GITHUB_TOKEN`. `release-published.yml` also dispatches for releases published
-outside that workflow, only when both mobile assets and `SHA256SUMS` exist. After a nightly build,
+outside that workflow, only when both mobile assets and `SHA256SUMS` exist; such a release goes to
+App Review and Play production the same way. A release published before those files are attached
+starts no store job, and attaching them later does not either: a maintainer then runs
+`gh workflow run mobile-store.yml --ref main -f tag=vX.Y.Z -f platform=both`. After a nightly build,
 `nightly.yml`'s `mobile-store` job, which holds only `actions: write` and `contents: read`,
 dispatches it with `tag=nightly` when the published nightly carries the version that run built and
 the run is in its first attempt; no store credential
-reaches `nightly.yml` or its builds. macOS-only releases never start store uploads. This implements
-automatic testing uploads only.
-Public App Store submission and Google Play production publishing require a separate configured
-review/listing/production workflow after the first store tests succeed.
+reaches `nightly.yml` or its builds. macOS-only releases never start store uploads. Publishing a stable release therefore puts it in
+review on both stores without a further step (`AGENTS.md`, "Store releases"); the store listing,
+screenshots and App Review information are kept up to date by hand in each console.
 
 Each platform enters its own protected environment and checks out the dispatch's exact `main`
 commit, with credentials persistence disabled. Before any signing secret is placed in a step's
@@ -397,7 +443,7 @@ a `version` input is refused, and a malformed `version` is refused before any re
 failed `ios-testflight` job long after its run gives testers that run's nightly, which may be older
 than the current one. Drafts, prereleases other than the
 nightly, moving tags and releases without both mobile files fail closed. Only the trusted script from `main` executes;
-no build tools, dependency installers or released code run in either credential job.
+no build tools, dependency installers or released code run in any credential job.
 
 The stores refuse a build number they already have, so `release.yml` writes it into the iOS
 bundle (`CFBundleVersion`) and `mobile/android/host/build.gradle.kts` (`versionCode`) as it builds,
@@ -415,7 +461,10 @@ over the nightly: Android refuses the lower number until the next release. iOS c
 expected versionCode with Play's answer after the upload, before it sets the track.
 Rerunning a successful release upload is not idempotent: the stores reject an existing build
 number. For a nightly whose iOS upload succeeded but whose TestFlight group step failed, re-run that
-failed `ios-testflight` job: it reuses the verified upload's version. After one platform fails,
+failed `ios-testflight` job: it reuses the verified upload's version. For a release whose iOS upload
+succeeded but whose App Review step failed, re-run that failed `ios-app-review` job: it finds the
+uploaded build and continues: it prepares the version again while it is still being prepared, adds
+it to the review submission unless an earlier try already did, and submits. After one platform fails,
 retry only it:
 
 ```sh
@@ -423,7 +472,7 @@ gh workflow run mobile-store.yml --ref main -f tag=vX.Y.Z -f platform=ios
 # platform can also be android or both; for the nightly, -f tag=nightly -f version=X.Y.Z.RUN
 ```
 
-### iOS: TestFlight
+### iOS: App Review and TestFlight
 
 The `ios-store` environment holds base64 `IOS_DISTRIBUTION_P12` and
 `IOS_PROVISIONING_PROFILE`, the P12's `IOS_DISTRIBUTION_PASSWORD`, and raw P8 `ASC_API_KEY`.
@@ -447,8 +496,19 @@ leaf issuer matches G3 and requires a valid code-signing identity rather than re
 success; both certificate kinds must be issued by G3. Apple [identifies G3 as the Apple Distribution intermediate](https://developer.apple.com/help/account/certificates/wwdr-intermediate-certificates/);
 its availability is explicit rather than dependent on a runner image's Xcode initialization. `codesign` signs
 only the verified bundle with the profile's entitlements; `altool` validates and uploads the IPA.
-Apple processes the upload for TestFlight; a release is not submitted for review or given to tester
-groups. For the nightly, the separate `ios-testflight` job, which never sees the signing certificate,
+For a release, the separate `ios-app-review` job, which never sees the signing certificate,
+verifies the release again on its own runner, as `ios-testflight` does for the nightly, and then waits
+up to 40 minutes for the build to be processed, checks that the tag is still the highest published
+release, then reuses the version's App Store version while
+it is still being prepared or creates it, sets it to release once Apple approves it, attaches the
+build, sets What's New in every localisation (with a link to the GitHub release) once an earlier
+version is on the App Store, adds the version to the open review submission or a new one, and
+submits it. It refuses an open submission that holds anything else, or more than one open
+submission, so it never submits what it did not verify. A version already in or through review with
+the same build is left alone; one with another build, or a rejected one, fails the job,
+and a maintainer resubmits it in App Store Connect after answering App Review. App Store
+Connect accepts only one version in preparation at a time, so a release fails while an earlier one
+is still being prepared. For the nightly, the separate `ios-testflight` job, which never sees the signing certificate,
 talks to the App Store Connect API with a JWT of at most 15 minutes, signed with the same key by `openssl` (ES256): it waits up to
 40 minutes for the build to be processed and 15 for it to be ready for external testing, sets the build's What to Test text (en-US) and submits it for Beta App Review when Apple asks for one (`READY_FOR_BETA_SUBMISSION`;
 a build already in or through review needs none), and adds it to the one external TestFlight group
@@ -464,8 +524,9 @@ in an `always()` cleanup step; nothing signed is uploaded as a GitHub artifact.
 App Review (Guideline 2.1, Information Needed) asks for the following in App Store Connect ›
 the version › App Review Information › Notes, and for a screen recording. A maintainer pastes the
 text and resubmits by hand. Before pasting, recheck items 2 and 4 against `PRIVACY.md` and
-`docs/mobile-plan.md`: the iOS build blocks no ad or tracker hosts until a signed filter bundle is
-published, and the text must say so while that holds.
+`docs/mobile-plan.md`: the iOS build blocks ad and tracker hosts with the signed filter lists once it
+has downloaded them, and contacts GitHub for them once a day while Filter-list updates is on; the
+text must say so while that holds.
 
 The recording is made on a physical iPhone or iPad running the latest iOS, starts by launching Tarn
 from the Home Screen, and shows: opening a site from the address field, a typed or pasted address
@@ -483,8 +544,9 @@ privately. Its Shield removes tracking parameters from the addresses you open an
 copy, and keeps web pages from reaching devices on your local network; at the Strict level it
 also upgrades connections to HTTPS, and at Lockdown it turns off JavaScript. Private spaces keep
 their data apart and delete it when they close. It also offers reader mode, tab spaces, themes
-and a gesture-driven layout. Blocking of ad and tracker servers through filter lists is not part
-of this iOS build. Tarn has no account, sign-in, telemetry or advertising.
+and a gesture-driven layout. Shield also blocks ads, trackers, cookie banners and known malware
+sites with open-source filter lists (EasyList, EasyPrivacy and others), which Tarn downloads signed
+from GitHub and verifies on the device. Tarn has no account, sign-in, telemetry or advertising.
 
 3. Setup and access: no login, account or sample files are needed. Launch the app, type an
 address or a search into the address field and browse. The shield button shows the Shield card
@@ -494,9 +556,10 @@ user's own Anthropic API key; it is not needed to review the app.
 
 4. External services: the websites the user opens (site icons come from those sites too); the
 fraudulent-website check WebKit performs through Apple, which relays Google Safe Browsing and
-sees only shortened hashes of addresses; GitHub (Releases of github.com/Quavon-dev/tarn-browser
-or a repository the user names) only when the user installs, or checks for updates of, a theme
-or extension; Anthropic only if the user enables the AI assistant with their own key. There are
+sees only shortened hashes of addresses; GitHub (Releases of github.com/Quavon-dev/tarn-browser)
+once a day for the signed filter lists while Settings › Privacy › Download filter-list updates is
+on (the default), and GitHub (that repository or one the user names) when the user installs, or
+checks for updates of, a theme or extension; Anthropic only if the user enables the AI assistant with their own key. There are
 no data providers, authentication services, payment processors or analytics.
 
 5. Regional differences: none. The app works the same in every region.
@@ -506,10 +569,11 @@ or later, with the App Store permission in LICENSE-APP-STORE.md); Quavon UG
 (haftungsbeschränkt) publishes it.
 ```
 
-### Android: Play internal and open testing
+### Android: Play production and open testing
 
-The `android-store` environment holds base64 `ANDROID_UPLOAD_KEYSTORE`,
-`ANDROID_UPLOAD_KEYSTORE_PASSWORD`, `ANDROID_UPLOAD_KEY_ALIAS` and `ANDROID_UPLOAD_KEY_PASSWORD`.
+The nightly uploads from the `android-store` environment and a release from `android-release`. Each
+holds base64 `ANDROID_UPLOAD_KEYSTORE`, `ANDROID_UPLOAD_KEYSTORE_PASSWORD`,
+`ANDROID_UPLOAD_KEY_ALIAS` and `ANDROID_UPLOAD_KEY_PASSWORD`, the same upload key in both.
 This is the Play upload key; Google Play App Signing retains the separate app signing key.
 `jarsigner` signs only the attested AAB and verifies its signature. The sideload APK is never signed
 or uploaded by this workflow; `release.yml` signs it with its own sideload key ("Signing in CI"),
@@ -519,35 +583,37 @@ Google authentication uses GitHub OIDC through the official `google-github-actio
 pinned to v3.0.0 commit `7c6bc770dae815cd3e89ee6cdf493a5fab2cc093` (Apache-2.0). This action is
 needed to exchange GitHub's identity for a short-lived Google OAuth token without a stored
 service-account key or custom cryptography. No credentials file is created. Environment variables
-`GCP_WORKLOAD_IDENTITY_PROVIDER` and `GCP_SERVICE_ACCOUNT` select the provider and account; the
-job stops before downloading the release while either is unset.
+`GCP_WORKLOAD_IDENTITY_PROVIDER` and `GCP_SERVICE_ACCOUNT`, set in each environment, select the
+provider and account; the job stops before downloading the release while either is unset.
 The provider must restrict tokens to this repository's immutable repository/owner IDs, `main`,
-the `android-store` environment subject, and the exact
+the `android-store` and `android-release` environment subjects, and the exact
 `Quavon-dev/tarn-browser/.github/workflows/mobile-store.yml@refs/heads/main` workflow identity.
-Grant the repository identity `roles/iam.workloadIdentityUser` on that service account, enable the
-Android Publisher API and IAM Credentials API, and invite the service-account email in Play Console
-with access only to Tarn and testing releases. No production publishing permission is required.
+Each environment has its own service account and `android-release` its own provider, which accepts
+only that environment's subject. Grant `roles/iam.workloadIdentityUser` on each account only to its
+own environment's principal, never to a repository-wide `principalSet`; with this repository's
+immutable subject claims the release principal is
+`principal://iam.googleapis.com/projects/<number>/locations/global/workloadIdentityPools/<pool>/subject/repo:Quavon-dev@200292274/tarn-browser@1459201560:environment:android-release`.
+Enable the Android Publisher API and IAM Credentials API, and invite both emails in Play Console
+with access only to Tarn: the `android-store` account gets "Release apps to testing tracks" and
+nothing higher, the `android-release` account "Release to production, exclude devices, and use Play
+App Signing". Play then refuses a nightly on the production track even if the script picked that
+track; the workflow's choice of environment for the nightly is what keeps it on that account.
 
 The standard-library uploader creates an edit, uploads the AAB, compares Play's returned SHA-256
-with the signed file and the build number with the expected one, sets only the `internal` track
-for a release or the open testing track (`beta`) for the nightly, validates and commits the edit. The commit
+with the signed file and the build number with the expected one, sets only the `production` track
+for a release, at full rollout, or the open testing track (`beta`) for the nightly, validates and commits the edit. The commit
 explicitly requests `changesInReviewBehavior=ERROR_IF_IN_REVIEW`, so an existing review causes failure instead of being
 cancelled. Neither commit requests `changesNotSentForReview`, which Google rejects for an app
-without managed publishing, so Google reviews what each commit changes: the open testing release,
-which goes out as `completed` once approved, and a release's internal draft; Play takes no `completed` release
+without managed publishing, so Google reviews what each commit changes, and both the production
+release and the open testing release go out as `completed` once approved; Play takes no `completed` release
 from an app still being set up, so the nightly's Android upload fails until that setup and the first
 release are done. A nightly or release upload also fails while Google still reviews an earlier change.
 Unsupported or rejected parameters fail the upload; the workflow never retries with those guards
 removed. Complete any required review in Play Console. A failed edit is discarded when possible;
 it otherwise expires. API errors name the failing call and report its HTTP status with Google's
 error status and message (printable ASCII, at most 300 characters), never the rest of the response
-or a token; the job log is public, so the message is all it shows. For releases, `PLAY_RELEASE_STATUS`
-defaults to `draft`, which works with an app still being set up and leaves the release
-unpublished. Once the app's required Play Console setup and first release are complete, a
-maintainer can set it to `completed` to distribute to internal testers when Google permits the
-release. Google may still require a review or Console
-action for an internal release; a successful upload does not mean public store publication.
-The workflow never targets production or explicitly submits a public release.
+or a token; the job log is public, so the message is all it shows. A successful upload means the
+release is in Google's review, not yet published.
 If Google requires the initial bundle/release to be uploaded in Play Console before API access,
 complete that bootstrap there, then use a release with a higher version code.
 
@@ -631,19 +697,21 @@ Applied by hand in the repository and organisation settings; no workflow changes
       that outside accounts can start (pull requests, issues, comments) runs on anything but
       `ubuntu-24.04`, `macos-15` or `windows-2025`, so a self-hosted label such as `ubuntu-fast` is refused too.
 
-- [ ] `ios-store` and `android-store` environments: only `main` may deploy and no reviewer is
+- [ ] `ios-store`, `android-store` and `android-release` environments: only `main` may deploy and no reviewer is
       required (AGENTS.md, store environments without approval), so nightly uploads run on their
       own and release uploads need no approval either. The store workflow checks the same branch and
       repository before entering a job. Store secrets belong only to the corresponding environment.
 - [ ] Google WIF provider and Play service-account permissions follow "Store submission"; verify the
       repository/owner IDs, subject, branch and workflow identity conditions before granting access.
+- [ ] In Play Console the `android-store` service account has no production permission for Tarn;
+      only the `android-release` account may release to production.
 
 ## Secrets and credentials
 
 - **Stored** only as secrets of the GitHub environments named above (`release-signing`,
   `nightly-signing`, `chromium-update`, `filter-signing`) and of `linux-repo` and `aur`
   (`linux-repo.yml`) and `homebrew-tap` (`release.yml`), never as repository secrets, in the repository, in workflow files or in logs.
-  Mobile store keys live only in the separate `ios-store` and `android-store` environments;
+  Mobile store keys live only in the separate `ios-store`, `android-store` and `android-release` environments;
   build, release assembly and nightly jobs hold none of them.
 - **Accessed** only by the one job that needs each one: `sign` for the Apple and notary credentials
   and the update key (`SPARKLE_ED_PRIVATE_KEY`, which signs both the Sparkle feed and the Windows
@@ -686,13 +754,19 @@ runs again when a merge to `main` changes `packaging/cef.lock`:
    crate moves, it sets the `cef = { version = "=…" }` pins in `crates/*/Cargo.toml`, runs
    `cargo update -p cef --precise` in every workspace (failing unless `cef-dll-sys` lands on the
    same version), regenerates `linux/packaging/flatpak/cargo-sources.json` with
-   `update-cargo-sources.sh` and rewrites the licence lists. It refreshes every workspace's `Cargo.lock` and pushes
-   `chromium-update/<CEF version>`.
-3. `open`, with the update app's token, opens its pull request. CI runs on it like on any other,
-   and like any other it needs a maintainer's approval to merge. If `main` moved since the branch
-   was cut, update the branch first, so the merged tree is the tested one. A maintainer reviews the
-   `packaging/cef.lock` change (version, host, hashes) and, when the `cef` crate moves, its pins,
-   the `cef` crates in the lockfiles, the licence lists and the Flatpak sources, and merges it.
+   `update-cargo-sources.sh` and rewrites the licence lists. It refreshes every workspace's
+   `Cargo.lock` and commits on `chromium-update/<CEF version>`, signed off, but pushes nothing: it
+   holds only read access and hands the commit to `open` as a git bundle.
+3. `open` checks that the bundle holds one commit on the run's `main` that changes only those
+   files, then, with the update app's token, pushes the branch and opens its pull request, so CI runs on
+   it like on any other (the workflow token's pushes start no workflows), and like any other it
+   needs a maintainer's approval to merge. A maintainer reviews the `packaging/cef.lock` change
+   (version, host, hashes) and, when the `cef` crate moves, its pins, the `cef` crates in the
+   lockfiles, the licence lists and the Flatpak sources, and approves it. `open` turns on
+   auto-merge, so the pull request merges itself once it is approved and every required check
+   passes; while the repository's "Allow auto-merge" setting (which lets any pull request use
+   auto-merge, each still behind its approval and checks) is off it warns instead, and a
+   maintainer merges it.
 4. The merge's push to `main` changes `packaging/cef.lock` and starts the workflow again: `tag`
    checks that the commit is the merge of the app's own `chromium-update/` pull request, tags it
    `v<version>` with the app, and `build` calls `release.yml` with it. Against `main` before the
@@ -700,17 +774,23 @@ runs again when a merge to `main` changes `packaging/cef.lock`:
    any changed line in those other than a `version = "…"` line, a `cef.lock` that names another
    CEF build than its branch or a mismatched Chromium version, and a version that is already
    tagged (two update pull requests cut from the same `main`): those are released by hand after
-   raising the version. Otherwise `build` makes the macOS bundle, which is signed and
-   published as a macOS-only release once a maintainer approves its `release-signing` deployment.
+   raising the version. Otherwise `build` makes the macOS bundle and the Windows files, which are
+   signed and published once a maintainer approves its `release-signing` deployment.
    Any other change to `packaging/cef.lock` is released by hand.
 
 Any failure, and a Chrome stable release whose Chromium is not on `main` seven days later (no usable
 CEF build yet, or its update pull request still unmerged), opens an issue labelled `security`. To retry a failed `tag` or `build`, re-run the failed jobs of that
-run: `tag` accepts an existing tag on the same commit. To retry a failed `open`, re-run it. To retry
-a failed `propose`, delete the branch `chromium-update/<CEF version>`. To reject an update, close its pull request and keep the
-branch: `watch` then proposes nothing for that CEF build. If `main` moved after the branch was cut,
-update the branch from the pull request page and wait for CI before merging; the ruleset does
-not require it.
+run: `tag` accepts an existing tag on the same commit. To retry a failed `open`, re-run it. A failed
+`propose` pushes nothing, so the next scheduled run tries again. To reject an update, close its pull request and keep the
+branch: `watch` then proposes nothing for that CEF build. When it has nothing new to propose, `watch`
+takes the first open update pull request that `main` has moved past and cuts it again: `propose`
+makes the same build's commit on the current `main` (with the crate its branch locks, which must
+be a released one no older than the pinned one), and `open` replaces the branch's head with it only if that head is still the
+one `watch` read, so CI tests the tree that merges. A new push dismisses the approval, so a
+maintainer approves again. A branch that holds more than the workflow's one commit, such as a fix
+for a new crate, or whose build `main` has overtaken, is left alone: update the first by hand with
+signed-off commits (`git merge --signoff` or a rebase), which the `dco` check requires, and close
+the second.
 
 The pipeline moves the `cef` crate with the CEF build, a new Chromium milestone included; the
 pull request's CI shows whether the new crate still builds, and one that needs code changes is
@@ -734,7 +814,7 @@ build. Renovate leaves `cef` and `cef-dll-sys` to this pipeline.
 `bundle.sh` copies Chromium's credits (`CREDITS.html` of the CEF archive), CEF's `LICENSE.txt`,
 Sparkle's licence and `packaging/third-party-licenses.txt` into `Contents/Resources`; Settings ›
 General › About shows them in Finder. `scripts/third-party-licenses.sh` writes that file from
-`cargo metadata` (every crate compiled into the app and the Chromium helper on
+`cargo metadata` (every crate compiled into the app, the Chromium helper and the CLI bridge on
 `aarch64-apple-darwin`, with its licence expression and the licence files it ships); the `check`
 CI job runs it with `--check`, so a dependency change must regenerate it.
 

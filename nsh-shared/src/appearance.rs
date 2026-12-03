@@ -1,21 +1,23 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use browser_core::effects::Effect;
+use browser_core::extensions::install::{StoreContext, StoreSheet, StoreToken};
 use browser_core::github::Hop;
 use browser_core::prefs::{self, ACCENTS, COMPACT, FEATURE_HINTS, HAPTICS, REDUCE_MOTION, THEME_ACCENT};
+use browser_core::tabs::TabKey;
 use browser_core::theme::{self, Backing, Corners, Origin, Scheme, Selection, Source, ThemeRef};
 use browser_core::theme_fetch::{self as fetch, Pending, Release};
-use browser_core::theme_library::{self as library, Card};
+use browser_core::theme_library::{self as library, BackdropChoice, Card, EffectChoice};
 use nsh_base::input;
 use nsh_core::file_dialog::{FileFilter, SaveDialog};
 use nsh_core::picker::FilePickRequest;
 use nsh_core::prelude::*;
 use store::{Id, Store};
 
-use crate::controls::{
-    Density, Segment, accent_pill, caps_label, confirm, density, group, label, pill, section, secure_button, segmented, switch_row, target_size,
-};
+use crate::controls::{Density, Segment, accent_pill, caps_label, confirm, density, group, label, pill, section, secure_button, switch_row, target_size};
 use crate::theme::{SYSTEM_FONT, Secure, TEXT_SMALL, Theme};
 
 pub trait Host: Copy + 'static {
@@ -45,6 +47,12 @@ pub trait Host: Copy + 'static {
     fn layout(self) -> Option<Layout> {
         None
     }
+    /// Whether Settings offers Liquid Glass: only where the system draws it.
+    fn liquid_glass(self) -> bool {
+        crate::glass::available()
+    }
+    fn open_link(self, url: &'static str);
+    fn store_link_allowed(self, tab: TabKey, store_url: &str) -> bool;
 }
 
 /// A shell's layout rows in the Design group: `lead` before Window, `sidebar` after Corners, then
@@ -64,6 +72,8 @@ struct State {
     busy: bool,
     pending: Option<Pending>,
     catalog: Option<shield::catalog::Index>,
+    sheet: StoreSheet<fetch::StoreOffer>,
+    awaiting: Option<(TabKey, String)>,
 }
 
 #[derive(Clone, Copy)]
@@ -123,6 +133,16 @@ impl<H: Host> Pane<H> {
             if let Some(file) = pick_files(request).await.into_iter().next() {
                 self.add(library::read_bytes(&file.name, file.data.bytes().to_vec()));
             }
+        });
+    }
+
+    fn import_installable(self, kind: &str, add: fn(&Store, &str, i64) -> Result<Id, String>) {
+        let request = FilePickRequest::new(false, 1).filter(FileFilter::new(kind, ["css"]));
+        detached(async move {
+            let Some(file) = pick_files(request).await.into_iter().next() else { return };
+            let added = library::read_bytes(&file.name, file.data.bytes().to_vec())
+                .and_then(|css| self.host.with_store(|s| add(s, &css, browser_core::now()).map(drop)));
+            self.report(added, "Added and chosen.");
         });
     }
 
@@ -297,12 +317,57 @@ impl<H: Host> Pane<H> {
                         self.host.changed();
                     }
                 }
-                Err(e) => self.say(Some((true, e))),
+                Err(e) => {
+                    self.set(|s| s.awaiting = None);
+                    self.say(Some((true, e)));
+                }
+            }
+            if let Some((tab, id)) = self.state.with_untracked(|s| s.awaiting.clone()) {
+                self.set(|s| s.awaiting = None);
+                if let Err(why) = self.offer(tab, &id) {
+                    self.say(Some((true, why)));
+                }
             }
         });
     }
 
-    fn install_official(self, entry: shield::catalog::ThemeEntry, existing: Option<Id>) {
+    fn store_context(self, tab: TabKey) -> StoreContext {
+        let allowed = self.host.profile().is_some() && self.host.store_link_allowed(tab, browser_core::extensions::THEME_STORE_URL);
+        let busy = self.state.with_untracked(|s| s.busy);
+        StoreContext { allowed, configured: fetch::catalog_configured(), downloads: self.host.with_store(fetch::downloads_on), busy }
+    }
+
+    fn offer(self, tab: TabKey, id: &str) -> Result<(), String> {
+        let context = self.store_context(tab);
+        let index = self.state.with_untracked(|s| s.catalog.clone());
+        let offer = self.host.with_store(|s| fetch::store_step(s, id, context, index.as_ref(), now_secs()))?;
+        self.set(|s| s.sheet.show(tab, offer, std::time::Instant::now()));
+        Ok(())
+    }
+
+    fn confirm_offer(self, token: &StoreToken) {
+        let mut sheet = self.state.with_untracked(|s| s.sheet.clone());
+        let Some(offer) = sheet.take(token, std::time::Instant::now()) else { return };
+        self.set(|s| s.sheet = sheet);
+        let context = self.store_context(offer.tab);
+        let index = self.state.with_untracked(|s| s.catalog.clone());
+        match self.host.with_store(|s| fetch::store_confirm(s, &offer.entry, context, index.as_ref(), now_secs())) {
+            Ok(fetch::StoreOffer::Listed(entry)) => {
+                let existing = self.host.with_store(|s| fetch::installed_official(s, &entry));
+                self.install_official(entry, existing);
+            }
+            Ok(fetch::StoreOffer::Unlisted(id)) => {
+                self.set(|s| s.awaiting = Some((offer.tab, id)));
+                self.show_official();
+                if !self.state.with_untracked(|s| s.busy) {
+                    self.set(|s| s.awaiting = None);
+                }
+            }
+            Err(why) => self.say(Some((true, why))),
+        }
+    }
+
+    fn install_official(self, entry: fetch::Item, existing: Option<Id>) {
         if !self.begin() {
             return;
         }
@@ -311,7 +376,10 @@ impl<H: Host> Pane<H> {
             let result = Self::off_thread(move |net| fetch::fetch_official(net, &fetched)).await;
             self.set(|s| s.busy = false);
             let saved = self.host.with_store(|s| fetch::save_official(s, &entry, existing, result, browser_core::now()));
-            self.installed(saved, "Installed.");
+            match (&entry, existing) {
+                (fetch::Item::Effect(_) | fetch::Item::Backdrop(_), None) => self.report(saved.map(drop), "Installed."),
+                _ => self.installed(saved, "Installed."),
+            }
         });
     }
 }
@@ -509,20 +577,116 @@ fn haptics_row<H: Host>(pane: Pane<H>) -> View {
     )))
 }
 
-const MOTION_NOTE: &str = "Pop-ups, cards, tabs and the sidebar appear without animation, and the search bar effect holds still.";
+const MOTION_NOTE: &str = "Pop-ups, cards, tabs and the sidebar appear without animation, and the search bar effect and the backdrop hold still.";
 
-fn effect_row<H: Host>(pane: Pane<H>) -> View {
-    let stored = pane.host.with_store(library::chosen_effect);
-    let choices: Vec<(&str, Option<Effect>)> = std::iter::once(("Theme", None)).chain(Effect::ALL.map(|e| (e.label(), Some(e)))).collect();
-    choice_row("Search bar effect", "Around the search field on the start page.", picks(pane, stored, &choices, library::set_effect))
+struct Installable<C> {
+    title: &'static str,
+    about: &'static str,
+    noun: &'static str,
+    file: &'static str,
+    more: &'static str,
+    more_about: &'static str,
+    add_many: &'static str,
+    add_file: &'static str,
+    chosen: C,
+    choices: [(&'static str, C); 2],
+    installed: fn(Id) -> C,
+    rows: Vec<library::EffectRow>,
+    notice: Option<String>,
+    set: fn(&Store, C) -> Result<(), String>,
+    add: fn(&Store, &str, i64) -> Result<Id, String>,
+    remove: fn(&Store, Id) -> Result<(), String>,
+}
+
+fn effect_rows<H: Host>(pane: Pane<H>) -> Vec<View> {
+    let (chosen, rows, notice) = pane.host.with_store(|s| (library::effect_choice(s), library::effect_rows(s), library::effect_notice(s)));
+    installable_rows(
+        pane,
+        Installable {
+            title: "Search Bar Effect",
+            about: "Around the search field on the start page, or one of your effects below.",
+            noun: "effect",
+            file: "Search bar effect",
+            more: "More effects",
+            more_about: "Official effects at themes.tarnbrowser.com, or a .css effect file.",
+            add_many: "Add Effects\u{2026}",
+            add_file: "Add Effect from File\u{2026}",
+            chosen,
+            choices: [("From theme", EffectChoice::Theme), ("None", EffectChoice::None)],
+            installed: EffectChoice::Installed,
+            rows,
+            notice,
+            set: library::set_effect_choice,
+            add: library::add_effect,
+            remove: library::remove_effect,
+        },
+    )
+}
+
+fn backdrop_rows<H: Host>(pane: Pane<H>) -> Vec<View> {
+    let (chosen, rows, notice) = pane.host.with_store(|s| (library::backdrop_choice(s), library::backdrop_rows(s), library::backdrop_notice(s)));
+    installable_rows(
+        pane,
+        Installable {
+            title: "Backdrop",
+            about: "Behind the start page, or one of your backdrops below. A backdrop that reacts to the pointer sees it there only.",
+            noun: "backdrop",
+            file: "Backdrop",
+            more: "More backdrops",
+            more_about: "Official backdrops at themes.tarnbrowser.com, or a .css backdrop file.",
+            add_many: "Add Backdrops\u{2026}",
+            add_file: "Add Backdrop from File\u{2026}",
+            chosen,
+            choices: [("From theme", BackdropChoice::Theme), ("None", BackdropChoice::None)],
+            installed: BackdropChoice::Installed,
+            rows,
+            notice,
+            set: library::set_backdrop_choice,
+            add: library::add_backdrop,
+            remove: library::remove_backdrop,
+        },
+    )
+}
+
+fn installable_rows<H: Host, C: Copy + PartialEq + 'static>(pane: Pane<H>, k: Installable<C>) -> Vec<View> {
+    let Installable { chosen, set, add, remove, file, noun, .. } = k;
+    let mut rows = vec![choice_row(k.title, k.about, picks(pane, k.title, chosen, &k.choices, set))];
+    rows.extend(k.notice.map(|n| view().px_3().pb_2().child(note(n, true))));
+    rows.extend(k.rows.into_iter().map(|e| {
+        let question = format!("Remove the {noun} \u{201C}{}\u{201D}?", e.name);
+        let choice = (k.installed)(e.id);
+        let usable = !e.withdrawn;
+        row()
+            .child(view().flex_col().flex_1().min_w(px(0.)).child(label(e.name).truncate()).child(badge(e.badge)))
+            .children((usable && chosen == choice).then(|| small("In use").into_element()))
+            .children((usable && chosen != choice).then(|| pill("Use", move || pane.quietly(pane.host.with_store(|s| set(s, choice)))).into_element()))
+            .child(pill("Remove\u{2026}", move || {
+                confirm(question.clone(), "Its file is deleted.", "Remove", move || pane.report(pane.host.with_store(|s| remove(s, e.id)), "Removed."))
+            }))
+    }));
+    let host = pane.host;
+    rows.push(
+        row()
+            .child(view().flex_col().flex_1().child(label(k.more)).child(small(k.more_about)))
+            .child(pill(k.add_many, move || host.open_link(browser_core::extensions::THEME_STORE_URL)))
+            .child(pill(k.add_file, move || pane.import_installable(file, add))),
+    );
+    rows
 }
 
 pub fn choice_row(title: &'static str, about: impl Into<SharedString>, choices: View) -> View {
     view().flex_col().gap_2().px_3().py_2().child(label(title)).child(small(about)).child(choices)
 }
 
-fn picks<H: Host, T: Copy + PartialEq + 'static>(pane: Pane<H>, current: T, choices: &[(&str, T)], set: fn(&Store, T) -> Result<(), String>) -> View {
-    segmented(
+fn picks<H: Host, T: Copy + PartialEq + 'static>(
+    pane: Pane<H>,
+    name: &str,
+    current: T,
+    choices: &[(&str, T)],
+    set: fn(&Store, T) -> Result<(), String>,
+) -> View {
+    crate::controls::choices(
+        name,
         choices
             .iter()
             .map(|&(name, value)| -> Segment {
@@ -532,6 +696,11 @@ fn picks<H: Host, T: Copy + PartialEq + 'static>(pane: Pane<H>, current: T, choi
     )
 }
 
+/// Steps of Liquid Glass's tint on touch, as clearness (its reverse) from most tinted to clear.
+const CLEARNESS_STEPS: [u8; 5] = [0, 30, 50, 70, 100];
+const TINT_NOTE: &str = "How strongly the theme's colours tint the glass.";
+const GLASS_NOTE: &str = "Frosted blurs what sits behind; clear lets it show, as in the system's own setting.";
+
 fn design_group<H: Host>(pane: Pane<H>, lead: Vec<View>) -> View {
     let host = pane.host;
     let backing = host.backing();
@@ -539,31 +708,40 @@ fn design_group<H: Host>(pane: Pane<H>, lead: Vec<View>) -> View {
         let active = library::current(s, host.system_light(), host.safe());
         (library::glass_on(s), library::glass_settings(s), library::look(s, &active, host.safe(), backing).transparency)
     });
-    let about = if backing == Backing::Opaque {
-        "Glass gives rounder, softer panels."
-    } else {
-        "Glass makes the window translucent over your desktop, with rounder, softer panels."
-    };
-    let mut rows = group().children(lead).child(choice_row("Window", about, picks(pane, on, &[("Solid", false), ("Glass", true)], library::set_glass_on)));
+    let about = if backing == Backing::Opaque { "Glass gives rounder, softer panels." } else { "Glass is translucent over your desktop, with softer panels." };
+    let mut rows =
+        group().children(lead).child(choice_row("Style", about, picks(pane, "Style", on, &[("Solid", false), ("Glass", true)], library::set_glass_on)));
+    if host.liquid_glass() {
+        let liquid = host.with_store(|s| library::LIQUID_GLASS.on(s));
+        rows = rows.child(switch_row("Liquid Glass", move || liquid, move || pane.quietly(saved(host.with_store(|s| library::LIQUID_GLASS.set(s, !liquid))))));
+        if liquid {
+            let clear = host.with_store(|s| library::LIQUID_CLEAR.on(s));
+            rows = rows.child(choice_row("Glass", GLASS_NOTE, picks(pane, "Glass", clear, &[("Frosted", false), ("Clear", true)], library::set_liquid_clear)));
+            let clearness = host.with_store(library::liquid_clearness);
+            let labels = CLEARNESS_STEPS.map(|v| format!("{} %", 100 - v));
+            let steps: Vec<(&str, u8)> = labels.iter().map(String::as_str).zip(CLEARNESS_STEPS).collect();
+            rows = rows.child(choice_row("Tint", TINT_NOTE, picks(pane, "Tint", clearness, &steps, library::set_liquid_clearness)));
+        }
+    }
     let corners = Corners::ALL.map(|c| (c.label(), c));
     if !on {
         let picked = host.with_store(library::classic_corners);
-        return rows.child(choice_row("Corners", CORNERS_NOTE, picks(pane, picked, &corners, library::set_classic_corners)));
+        return rows.child(choice_row("Corners", CORNERS_NOTE, picks(pane, "Corners", picked, &corners, library::set_classic_corners)));
     }
     if backing != Backing::Opaque {
         let labels = library::TRANSPARENCY_STEPS.map(|v| format!("{v} %"));
         let steps: Vec<(&str, u8)> = labels.iter().map(String::as_str).zip(library::TRANSPARENCY_STEPS).collect();
         let note = library::transparency_note(glass.transparency, reached, host.safe());
-        rows = rows.child(choice_row("Transparency", note, picks(pane, glass.transparency, &steps, library::set_transparency)));
+        rows = rows.child(choice_row("Transparency", note, picks(pane, "Transparency", glass.transparency, &steps, library::set_transparency)));
     }
     if backing == Backing::Blurred {
         let blur = glass.blur;
         rows = rows.child(switch_row("Blur behind the window", move || blur, move || pane.quietly(host.with_store(|s| library::set_blur(s, !blur)))));
     }
-    rows.child(choice_row("Corners", CORNERS_NOTE, picks(pane, glass.corners, &corners, library::set_corners)))
+    rows.child(choice_row("Corners", CORNERS_NOTE, picks(pane, "Corners", glass.corners, &corners, library::set_corners)))
 }
 
-const CORNERS_NOTE: &str = "How round panels, cards and tiles are. Theme keeps the theme's own.";
+const CORNERS_NOTE: &str = "Panels, cards and tiles. Theme keeps the theme's own.";
 
 fn pending_card<H: Host>(pane: Pane<H>) -> Option<View> {
     let p = pane.get(|s| s.pending.clone())?;
@@ -586,11 +764,39 @@ fn pending_card<H: Host>(pane: Pane<H>) -> Option<View> {
     )
 }
 
+fn store_card<H: Host>(pane: Pane<H>) -> Option<View> {
+    let (token, (title, lines, label)) = pane.get(|s| s.sheet.shown().map(|o| (o.token.clone(), fetch::store_sheet(&o.entry))))?;
+    let lines = lines.into_iter().map(|l| text(l).text_size(px(TEXT_SMALL)).text_color(Secure::muted()).into_element());
+    Some(
+        view().flex_col().child(section("Confirm")).child(
+            crate::controls::secure_surface(Theme::radius_group())
+                .p_3()
+                .flex_col()
+                .gap_2()
+                .child(text(title).font_weight(FontWeight::SEMIBOLD))
+                .children(lines)
+                .child(view().flex_row().gap_2().child(secure_button(label, move || pane.confirm_offer(&token), true)).child(secure_button(
+                    "Cancel",
+                    move || pane.set(|s| s.sheet.clear()),
+                    false,
+                ))),
+        ),
+    )
+}
+
 fn official_section<H: Host>(pane: Pane<H>) -> Option<View> {
     if !fetch::catalog_configured() {
         return None;
     }
-    let rows = pane.get(|s| s.catalog.clone()).map(|c| pane.host.with_store(|s| fetch::official_rows(s, &c))).unwrap_or_default();
+    let rows: Vec<_> = pane
+        .get(|s| s.catalog.clone())
+        .map(|c| pane.host.with_store(|s| fetch::official_rows(s, &c)))
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|r| r.existing.is_some())
+        .collect();
+    let installed = pane.host.with_store(fetch::any_official);
+    let host = pane.host;
     let list = group()
         .child(
             row()
@@ -599,10 +805,16 @@ fn official_section<H: Host>(pane: Pane<H>) -> Option<View> {
                         .flex_col()
                         .flex_1()
                         .child(label("Reviewed and signed by Tarn"))
-                        .child(small("Tarn asks GitHub for the list only when you press Show.")),
+                        .child(small("Browse them at themes.tarnbrowser.com and press Install in Tarn there.")),
                 )
-                .child(pill("Show Official Themes", move || pane.show_official())),
+                .child(pill("Browse Themes", move || host.open_link(browser_core::extensions::THEME_STORE_URL))),
         )
+        .children(installed.then(|| {
+            row()
+                .child(view().flex_col().flex_1().child(label("Updates")).child(small("Tarn asks GitHub for the official list only when you press Check.")))
+                .child(pill("Check for Updates", move || pane.show_official()))
+                .into_element()
+        }))
         .children(rows.into_iter().map(|r| {
             let (entry, existing) = (r.entry, r.existing);
             row()
@@ -650,6 +862,9 @@ fn github_row<H: Host>(pane: Pane<H>) -> View {
 }
 
 fn body<H: Host>(pane: Pane<H>) -> View {
+    if let Some(card) = store_card(pane) {
+        return card;
+    }
     let host = pane.host;
     let selection = host.with_store(Selection::load);
     let cards = host.with_store(library::cards);
@@ -688,42 +903,63 @@ fn body<H: Host>(pane: Pane<H>) -> View {
     };
     let desktop = density() == Density::Desktop;
     let density = desktop.then(|| switch_row("Compact density", move || compact, set_compact));
-    let (design, density) = match host.layout() {
-        Some(l) => {
-            let density = density.map(|d| view().flex_col().pb_2().child(d).child(view().px_3().child(small(prefs::COMPACT_NOTE))));
-            (design_group(pane, l.lead).children(l.sidebar).children(density).children(l.tail), None)
-        }
-        None => (design_group(pane, Vec::new()), density),
-    };
-    page = page.child(view().pt_4().pb_2().child(caps_label("Design"))).child(design);
+    let heading = |name: &str| view().pt_4().pb_2().child(caps_label(name));
+    let sectioned = host.desktop();
+    let mut look = Vec::new();
     if host.accent() {
-        page = page.child(view().pt_3().child(group().child(accent_row(pane))));
+        look.push(view().pt_3().child(group().child(accent_row(pane))));
     }
     if let Some((profile, name)) = host.profile() {
         let on = host.with_store(|s| library::pages_on(s, profile));
-        page = page.child(view().pt_3().child(group().child(switch_row(
+        look.push(view().pt_3().child(group().child(switch_row(
             "Theme styles on websites",
             move || on,
             move || pane.quietly(host.with_store(|s| library::set_pages(s, profile, !on))),
         ))));
-        page = page.child(view().pt_1().child(small(format!(
+        look.push(view().pt_1().child(small(format!(
             "In the {} profile, for themes that bring them. Never in private spaces, burner tabs or Lockdown; pages pick up changes as they load.",
             library::shown(&name)
         ))));
     }
+    let density = match host.layout() {
+        Some(l) => {
+            let density = density.map(|d| view().flex_col().pb_2().child(d).child(view().px_3().child(small(prefs::COMPACT_NOTE))));
+            if sectioned {
+                page = page
+                    .children(look.drain(..))
+                    .child(heading("Layout"))
+                    .child(group().children(l.lead).children(density).children(l.tail))
+                    .child(heading("Window"))
+                    .child(design_group(pane, Vec::new()))
+                    .child(heading("Sidebar"))
+                    .child(group().children(l.sidebar));
+            } else {
+                page = page.child(heading("Design")).child(design_group(pane, l.lead).children(l.sidebar).children(density).children(l.tail));
+            }
+            None
+        }
+        None => {
+            page = page.child(heading("Design")).child(design_group(pane, Vec::new()));
+            density
+        }
+    };
+    page = page.children(look);
     let motion = if host.motion() { group().child(reduce_motion_row(pane)) } else { group() };
     let motion = if host.haptics() { motion.child(haptics_row(pane)) } else { motion };
-    page = page.child(view().pt_4().pb_2().child(caps_label("Motion"))).child(motion.child(effect_row(pane)));
-    if let Some(density) = density {
-        page =
-            page.child(view().pt_4().pb_2().child(caps_label("Density"))).child(group().child(density)).child(view().pt_1().child(small(prefs::COMPACT_NOTE)));
-    }
-    if desktop {
-        let hints = host.with_store(|s| FEATURE_HINTS.on(s));
-        page = page
-            .child(view().pt_4().pb_2().child(caps_label("Tips")))
-            .child(group().child(switch_row("Shortcut tips", move || hints, move || pane.quietly(saved(host.with_store(|s| FEATURE_HINTS.set(s, !hints)))))))
-            .child(view().pt_1().child(small(browser_core::hints::NOTE)));
+    let motion = motion.children(effect_rows(pane)).children(backdrop_rows(pane));
+    let hints = host.with_store(|s| FEATURE_HINTS.on(s));
+    let tips = move || switch_row("Shortcut tips", move || hints, move || pane.quietly(saved(host.with_store(|s| FEATURE_HINTS.set(s, !hints)))));
+    if sectioned {
+        let tips = desktop.then(|| view().flex_col().pb_2().child(tips()).child(view().px_3().child(small(browser_core::hints::NOTE))));
+        page = page.child(heading(if desktop { "Motion and tips" } else { "Motion" })).child(motion.children(tips));
+    } else {
+        page = page.child(heading("Motion")).child(motion);
+        if let Some(density) = density {
+            page = page.child(heading("Density")).child(group().child(density)).child(view().pt_1().child(small(prefs::COMPACT_NOTE)));
+        }
+        if desktop {
+            page = page.child(heading("Tips")).child(group().child(tips())).child(view().pt_1().child(small(browser_core::hints::NOTE)));
+        }
     }
     if host.safe() {
         let how = if host.desktop() { "Shift was held" } else { "safe mode was on" };
@@ -777,6 +1013,29 @@ fn body<H: Host>(pane: Pane<H>) -> View {
                 .child(secure_button("Reset Appearance", move || pane.report(host.with_store(library::reset), "Appearance reset to Tarn."), false))
                 .child(text(reset_note).text_size(px(TEXT_SMALL)).font_family(SYSTEM_FONT).text_color(Secure::muted()).flex_1()),
         )
+}
+
+fn now_secs() -> u64 {
+    (browser_core::now() / 1000) as u64
+}
+
+pub fn store_link<H: Host>(host: H, tab: TabKey, id: &str) -> Result<(), String> {
+    let pane = Pane { host, state: global::<State>(), repo: global::<Repo>() };
+    if fetch::catalog_configured() && pane.state.with_untracked(|s| s.catalog.is_none()) {
+        let cached = fetch::cached_catalog(&host.catalog_dir());
+        pane.set(|s| s.catalog = cached);
+    }
+    pane.offer(tab, id)
+}
+
+pub fn close_store_sheet() {
+    let state = global::<State>();
+    if state.with_untracked(|s| s.sheet.shown().is_some() || s.awaiting.is_some()) {
+        state.update(|s| {
+            s.sheet.clear();
+            s.awaiting = None;
+        });
+    }
 }
 
 pub fn appearance<H: Host>(host: H) -> AnyElement {

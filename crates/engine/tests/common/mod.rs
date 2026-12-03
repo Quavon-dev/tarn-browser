@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The local site, extension files and window the Tarn extension tests share; every page is
 //! served by one listener on 127.0.0.1, reached as `127.0.0.1` and as `localhost`, two sites.
 
@@ -78,18 +81,20 @@ pub fn serve(seen: Arc<Mutex<Vec<String>>>) -> u16 {
                 let mut reader = BufReader::new(stream.try_clone().unwrap());
                 reader.read_line(&mut first).ok();
                 let mut host = String::new();
+                let mut range = false;
                 loop {
                     let mut line = String::new();
                     if reader.read_line(&mut line).unwrap_or(0) <= 2 {
                         break;
                     }
+                    range |= line.to_ascii_lowercase().starts_with("range:");
                     if let Some(h) = line.strip_prefix("Host: ").or_else(|| line.strip_prefix("host: ")) {
                         host = h.trim().to_owned();
                     }
                 }
                 let path = first.split_whitespace().nth(1).unwrap_or_default().to_owned();
                 seen.lock().unwrap().push(format!("{host} {path}"));
-                if path == "/slow" {
+                if path == "/slow" || path.ends_with("?slow") {
                     std::thread::sleep(Duration::from_millis(1500));
                 }
                 let route = path.split('?').next().unwrap_or_default();
@@ -99,6 +104,19 @@ pub fn serve(seen: Arc<Mutex<Vec<String>>>) -> u16 {
                 }
                 if route == "/store-redirect" {
                     write!(stream, "HTTP/1.1 302 Found\r\nLocation: {STORE_LINK}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").ok();
+                    return;
+                }
+                if route == "/local-redirect" {
+                    write!(stream, "HTTP/1.1 302 Found\r\nLocation: http://localhost:{port}/beacon\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").ok();
+                    return;
+                }
+                if route == "/drop" && range {
+                    write!(stream, "HTTP/1.1 302 Found\r\nLocation: http://localhost:{port}/dropped\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").ok();
+                    return;
+                }
+                if route == "/drop" {
+                    let part = "x".repeat(4096);
+                    write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 1048576\r\nAccept-Ranges: bytes\r\nETag: \"tarn\"\r\nConnection: close\r\n\r\n{part}").ok();
                     return;
                 }
                 if route == "/nocontent" {

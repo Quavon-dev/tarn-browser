@@ -73,12 +73,85 @@ Shared API: `browser_core::motion::CONFIRM` (how long the check mark stays).
 Reference: `crates/app/src/share.rs` (`copied`), `crates/app/src/toolbar.rs` (`bookmark_button`),
 `crates/app/src/library/browser_api.rs` (`bookmark_tab`, `bookmarked_at`).
 
+- [x] macOS
 - [x] Windows — same code in `crates/app`
 - [ ] Linux — the Copy Link rows in `linux/src/ui/panels.rs` and `linux/src/ui/tools.rs`, and the
   Bookmark control there
-- [ ] iOS — the Copy Link row in `mobile/app/src/ui/mac/popovers.rs` and the touch share sheet,
-  and the Bookmark control
+- [ ] iOS — the Copy Link row in `mobile/app/src/ui/mac/popovers.rs` and the Bookmark control (the
+  touch share sheet already shows it)
 - [ ] Android — as iOS
+
+### Liquid Glass start page (2026-12-03)
+
+What it does: with Liquid Glass on, the start page's search card is glass and the logo is drawn as
+light contours on a glass tile (`GLASS_MARK_IMAGE`, the brand mark without its sky).
+Shared API: `browser_core::theme_library::{LIQUID_GLASS, LIQUID_CLEAR}`.
+Reference: `crates/app/src/content.rs` (`start_mark`, `contours`, the start card).
+
+- [x] macOS
+- [ ] iOS — the start card and logo in `mobile/app` through `tarn_nsh_shared::glass`
+- Windows, Linux and Android have no glass material: documented gaps in `docs/windows-plan.md` §8,
+  `docs/nsh-plan.md` and `docs/mobile-plan.md`.
+
+### Chrome extension APIs no client has yet (2026-12-03)
+
+What it does: extensions that need them install and work: content scripts and `executeScript` in
+subframes, `chrome.offscreen`, the `permissions` and `windows` permissions, and a background that
+runs as a worker rather than a page. Each is a new surface and goes through `docs/threat-model.md`
+S18 first, on every client; `world: "MAIN"` scripts and uBlock Origin Lite's rules stay as S18
+records them.
+Shared API: `browser_core::tarn_ext::manifest` (the subset) and `browser_core::tarn_ext::router` (the
+`chrome.*` calls), `engine::tarn_ext` for engine hooks.
+Reference: none yet; the top-frame `run_extension_script` (`docs/shared-core.md` §1) is the pattern.
+
+- [ ] macOS — WebKit and Chromium hooks in `crates/engine`
+- [ ] Windows — Chromium hooks in `crates/engine`
+- [ ] Linux — `linux/src/webview`
+- [ ] iOS — `mobile/ios`
+- [ ] Android — `mobile/android`
+
+### Mini window for links from other apps (2026-12-02)
+
+What it does: a single link from another app opens in a small floating window with the page, its
+site and title; Open in Tarn moves it with its history into a tab of the space it would open in,
+and close dismisses it. Settings › General › Open links from other apps in: Mini Window (default) or
+New Tab.
+Shared API: `browser_core::prefs::{MINI_WINDOW, MINI_WINDOW_CHOICES}`,
+`browser_core::incoming::in_mini_window`, `browser_core::palette::Command::OpenInTarn` with
+`State::mini_window`.
+Reference: `crates/app/src/link_peek.rs` (`open_mini_window`, `link_peek_to_tab`),
+`crates/app/src/browser.rs` (`open_urls`), `crates/app/src/settings.rs` (`general`).
+
+- [x] macOS
+- [x] Windows
+- [x] Linux
+- [ ] iOS — iPad only (phones: gap in `docs/mobile-plan.md`): the mini window's scene and the
+  routing are built (`mobile/ios/src/mini_window.rs`, `Shell::open_app_links`), and the setting
+  shows once links arrive (`platform::RECEIVES_LINKS`); still
+  missing is receiving `http(s)` links at all, which iOS hands only to a browser holding Apple's
+  default-browser entitlement (`com.apple.developer.web-browser`) and which NSH's link handler
+  passes on only for schemes an app claims, then handing them to `platform::take_links`; and a
+  second scene, which needs `UIApplicationSupportsMultipleScenes` in the scene manifest NSH writes
+  (`nsh.json` may not set `UIApplicationSceneManifest`)
+- [x] Android
+
+### Warning page, Visit Anyway and the adult and pop-up switches for listed sites (2026-12-01)
+
+What it does: a site on the malware or adult list gets a full warning page in place of the tab's
+page (malware with Visit Anyway, remembered until quit), and Settings › Privacy switches adult
+content and pop-up sites on and off. iOS and Android stop such loads now with a notice and use the
+default categories (malware and pop-ups on, adult off).
+Shared API: `browser_core::site::{warning_heading, warning_reason, warning_source, SET_SWITCHES,
+SiteRules}` (`exceptions` for Visit Anyway), `engine::nav_policy::gate`.
+Reference: `linux/src/browser/blocking.rs` (`on_listed`), `linux/src/ui/blocking.rs`,
+`crates/app/src/blocking.rs`.
+
+- [x] macOS
+- [x] Windows
+- [x] Linux
+- [ ] iOS — a warning screen in `mobile/app/src/ui` from `Shell::listed`, exceptions in the component's
+  `filter_lists::site` (`SiteRules`), and the two switches beside `FILTER_SWITCHES`
+- [ ] Android — the same shell code, and exceptions passed to `policy::listed`
 
 ### Gestures layout (2026-12-01)
 
@@ -185,24 +258,6 @@ Reference: `crates/app/src/settings/extensions.rs` (macOS and Windows).
 - [ ] iOS — as Linux, through the platform's folder picker
 - [ ] Android — as Linux, through the platform's folder picker
 
-### What popular Chrome extensions still need from Tarn's runtime (2026-11-28)
-
-What it does: extensions such as Dark Reader, Vimium, Refined GitHub and Video Speed Controller
-install once they use only the supported subset; today each of them is refused by the key it needs.
-Shared API: `browser_core::tarn_ext::manifest` (the subset) and `browser_core::tarn_ext::router` (the
-`chrome.*` calls), `engine::tarn_ext` for engine hooks.
-Reference: `crates/browser-core/src/tarn_ext`, `crates/engine/src/tarn_ext_shim.js`.
-
-Missing: `scripting`, `contextMenus`, `commands`, `webNavigation`, `notifications`, `offscreen`,
-`sidePanel` and a background that runs as a worker rather than a page. Each is a new surface and goes
-through `docs/threat-model.md` S18 first, on every client.
-
-- [ ] macOS — all of the above
-- [ ] Windows — all of the above
-- [ ] Linux — all of the above
-- [ ] iOS — all of the above
-- [ ] Android — all of the above
-
 ### Custom space colour (2026-11-28)
 
 What it does: the New Space and Edit Space card offers a Custom swatch after the palette; picking it
@@ -218,7 +273,7 @@ Reference: `crates/app/src/spaces.rs` (`SpaceCard::color`, `CUSTOM`, `Field::Cus
 
 ### Toolbar in the sidebar and auto-hide on tablets (2026-11-28)
 
-What it does: Settings › Appearance › Design › Design puts the address field at the top of the
+What it does: Settings › Appearance › Layout › Design puts the address field at the top of the
 sidebar (Sidebar), in a bar above the page (Classic) or in a slimmer bar (Compact); the sidebar
 toggle, Back, Forward and Reload stay at the top of the shown sidebar in all three. Hide sidebar
 automatically slides the hidden sidebar in at the window's edge.
@@ -236,7 +291,7 @@ Reference: `crates/app/src/sidebar.rs` (`content`), `crates/app/src/toolbar.rs` 
 ### Tab previews setting (2026-11-28)
 
 What it does: resting the pointer on a tab shows a snapshot of its page without holding Alt (not
-for private-space tabs), and Settings › Appearance › Design › Tab previews picks Page, Title or Off.
+for private-space tabs), and Settings › Appearance › Sidebar › Tab previews picks Page, Title or Off.
 Shared API: `browser_core::prefs::{HOVER_CARDS, PAGE_PREVIEWS}`.
 Reference: `crates/app/src/hover_card.rs` (`schedule_hover_card`, `request_shot`), `crates/app/src/settings.rs`.
 
@@ -345,16 +400,6 @@ Reference: `crates/app/src/settings/ai.rs` (`full_access`).
 - [ ] iOS — after agent control reaches mobile; until then the switch would be the assistant's alone
 - [ ] Android — same as iOS
 
-### Owner check before trusting a certificate (2026-11-26)
-
-What it does: before Tarn keeps a certificate exception from the certificate error page, the
-device's owner confirms with Windows Hello or the system password, as Touch ID does on macOS.
-Shared API: `engine::confirm_owner` (macOS: LocalAuthentication).
-Reference: `crates/engine/src/biometrics.rs`, `crates/app/src/blocking.rs` (`trust_certificate`).
-
-- [ ] Windows — `engine::confirm_owner` is a stub that answers yes; call Windows Hello through
-  `IUserConsentVerifierInterop::RequestVerificationForWindowAsync` with the window handle.
-
 ### Find bar follows the tab (2026-11-25)
 
 What it does: with the find bar open, switching tabs removes the marks from the tab left and
@@ -371,7 +416,7 @@ Reference: `crates/app/src/browser/views.rs` (`activate`) and the `find_after_lo
 
 ### See-through window for the Glass design (2026-11-25)
 
-What it does: with Settings › Appearance › Design › Window on Glass, the window lets the desktop show
+What it does: with Settings › Appearance › Window › Style on Glass, the window lets the desktop show
 through behind the sidebar and toolbar, as far as text stays readable.
 Shared API: `browser_core::theme_library::look` with the `Backing` the window can have.
 Reference: `crates/app/src/themes.rs` (`window_background`), `linux/src/browser/themes.rs`.
@@ -580,7 +625,7 @@ Reference: `crates/app/src/browser/views.rs` (`notify_download`), `crates/app/sr
 What it does: Settings › Privacy › Passkeys and security keys (on by default) turns WebAuthn sign-in
 on or off for pages; off, `PublicKeyCredential` is gone from pages once they reload.
 Shared API: `browser_core::settings::{PASSKEYS, PASSKEYS_NOTE, passkeys}`; `engine::WebView::set_passkeys`.
-Reference: `crates/app/src/browser/context.rs` (`view_prefs`), `crates/app/src/settings/privacy.rs` (Sign-in),
+Reference: `crates/app/src/browser/context.rs` (`view_prefs`), `crates/app/src/settings/privacy.rs` (Sign-in and links),
 `crates/engine/src/webview.rs` (`set_passkeys`).
 
 - [ ] Windows and macOS Chromium tabs — CEF has no per-view WebAuthn switch; Chromium's
@@ -659,7 +704,7 @@ Return to Pinned URL and Set Pinned URL to Current Page, Duplicate Tab, Close Al
 Sleep Tab, Other and All Inactive Tabs, reopening a chosen recently closed tab, Delete Folder,
 the sidebar menu, and closing a pinned tab unloads it.
 Shared API: `browser_core::site::saves_mute`, `Store::{muted_sites, set_site_muted}`,
-`browser_core::tabs::{custom_title, Model::pinned_drift, Model::bookmark_all,
+`browser_core::tabs::{custom_title, Model::return_url, Model::bookmark_all,
 Model::folder_contents}`, `ClosedTabs::{recent, take}`; web view `set_muted` (NSH: `muted` prop).
 macOS reference: `crates/app/src/browser/context.rs` (`tab_menu`, `sidebar_menu`, `folder_menu`),
 `crates/app/src/tabs.rs`; Linux: `linux/src/browser/tab_actions.rs`, `linux/src/ui/panels.rs`.
@@ -667,7 +712,8 @@ macOS reference: `crates/app/src/browser/context.rs` (`tab_menu`, `sidebar_menu`
 - [x] Windows — same code in `crates/app`
 - [x] Linux — `linux/src/browser/tab_actions.rs`, the Tab, Sidebar, Folder and History panels
 - [ ] iOS — the `muted` prop in `mobile/ios` (`WKWebView` media muting) and the tab actions in the
-  tab sheet of `mobile/app/src/ui/panels.rs`
+  tab sheet of `mobile/app/src/ui/panels.rs`; the Mac layout's tab menu already has Return to
+  Pinned URL and Set Pinned URL to Current Page
 - [ ] Android — the `muted` prop in `TarnWebView` and the same tab actions in `mobile/app`
 
 ### Tab, accent and motion settings (2026-11-17)

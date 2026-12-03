@@ -1,10 +1,12 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use browser_core::staleness::Staleness;
 use browser_core::tabs::custom_title;
-use engine::nav_policy::{self, Decision, Source};
 use futures::StreamExt;
 use futures::channel::mpsc;
 use futures::future::{Either, select};
@@ -83,22 +85,19 @@ impl Browser {
             self.discard_tab(key, cx);
         }
         let Some(profile) = self.model.burn(&self.core) else { return };
-        if self.link_peek_profile() == Some((true, profile)) {
-            self.close_link_peek(cx);
-        }
+        self.close_link_peek_of((true, profile), cx);
         self.forget_favicons((true, profile));
     }
 
-    /// The pinned URL of a pinned tab or tile that now shows another page.
-    pub fn pinned_drift(&self, key: TabKey) -> Option<Url> {
-        self.model.pinned_drift(key, &self.tab_url(key)?)
+    pub fn return_url(&self, key: TabKey) -> Option<Url> {
+        self.model.return_url(key, &self.tab_url(key)?)
     }
 
     pub fn return_to_pinned(&mut self, key: TabKey, window: &mut Window, cx: &mut Context<Self>) {
         if self.in_main(window, cx, move |b, window, cx| b.return_to_pinned(key, window, cx)) {
             return;
         }
-        let Some(url) = self.pinned_drift(key).filter(|u| nav_policy::decide(u, Source::Sync) == Decision::Allow) else { return };
+        let Some(url) = self.return_url(key) else { return };
         self.activate(key, window, cx);
         if self.views.contains_key(&key) {
             self.navigate(&url, window, cx);

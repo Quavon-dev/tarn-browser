@@ -1,7 +1,10 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #![forbid(unsafe_code)]
 
 pub mod claude_api;
-pub mod claude_cli;
+pub mod cli;
 pub mod error;
 pub mod grouping;
 pub mod local;
@@ -13,7 +16,7 @@ pub mod secrets;
 pub mod transport;
 
 pub use claude_api::{ApiToken, ClaudeApi};
-pub use claude_cli::ClaudeCli;
+pub use cli::{Cli, CliKind};
 pub use error::AiError;
 pub use local::{Availability, LocalModel};
 pub use ollama::Ollama;

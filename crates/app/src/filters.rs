@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Filter-list bundles from GitHub Releases (S20): download, verify, cache, convert, install.
 
 use std::path::{Path, PathBuf};
@@ -8,7 +11,7 @@ use std::time::Duration;
 use engine::FilterLists;
 use futures::channel::oneshot;
 use gpui::{App, AsyncApp, Task};
-use shield::bundle::{FILTER_BUNDLE_URL, Kind, VerifiedBundle};
+use shield::bundle::{FILTER_BUNDLE_URL, VerifiedBundle};
 use shield::cache::{self, State, Stored};
 use shield::groups::{GROUPS, Inputs, hex, public_key};
 pub use shield::update::{SETTING, Status, configured};
@@ -93,7 +96,7 @@ async fn install(core: &AppCore, state: &mut State, bundle: VerifiedBundle, atta
             let inputs = Inputs::new(&bundle);
             let keys: Vec<String> = GROUPS.iter().map(|g| inputs.key(g)).collect();
             let config = youtube::config(&bundle);
-            let revocations = bundle.of(shield::revocations::CATEGORY, Kind::Config).next().and_then(|l| shield::revocations::parse(&l.data));
+            let revocations = shield::revocations::of(&bundle);
             (Arc::new(inputs), keys, Sets::from_bundle(&bundle, &categories), config, shield::update::counts(&bundle), bundle.created, revocations)
         })
         .await;
@@ -279,7 +282,7 @@ async fn update(core: &AppCore, dir: &Path, state: &mut State, installed: bool, 
 mod tests {
     use super::*;
     use shield::Category;
-    use shield::bundle::VerifiedList;
+    use shield::bundle::{Kind, VerifiedList};
     use shield::domains::DomainSet;
     use std::collections::BTreeMap;
 

@@ -1,8 +1,12 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #![forbid(unsafe_code)]
 
 mod address;
 mod agent;
 mod assistant;
+mod auth_window;
 mod blocking;
 mod browser;
 mod capture;
@@ -41,9 +45,11 @@ mod shortcuts;
 mod sidebar;
 mod site_settings;
 mod snippets;
+mod space_share;
 mod spaces;
 mod split;
 mod switcher;
+mod sync;
 mod tab_strip;
 mod tabs;
 mod tarn_ext;
@@ -114,6 +120,8 @@ actions!(
         ToggleSidebarToolbar,
         ToggleSidebarChats,
         ToggleGlassDesign,
+        NextSearchEffect,
+        NextBackdrop,
         OpenAppMenu
     ]
 );
@@ -121,18 +129,23 @@ actions!(tarn, [AboutTarn, CheckForUpdates, RestartToUpdate, HideTarn, HideOther
 actions!(tarn, [NewGroup, ToggleLibrary, BookmarkTab, BookmarkAllTabs, ToggleAutoHideSidebar, ToggleDownloads]);
 actions!(tarn, [Tab1, Tab2, Tab3, Tab4, Tab5, Tab6, Tab7, Tab8, LastTab, NextTab, PreviousTab, RecentTab, RecentTabBack, BurnerTab]);
 actions!(tarn, [CloseWindow, StopLoading, ReloadFromOrigin, NewPrivateWindow, NewBurnerWindow, SetUpTarn]);
+actions!(tarn, [MakeLiveFolder, OpenLiveSource, StopLiveFolder]);
 
 pub(crate) fn command_action(command: browser_core::palette::Command) -> Option<&'static dyn gpui::Action> {
     use browser_core::palette::Command as C;
     Some(match command {
         C::Settings => &Settings,
         C::SetUpTarn => &SetUpTarn,
+        C::OpenInTarn => &link_peek::OpenInTarn,
+        C::CloseSidePanel => &tarn_ext::CloseSidePanel,
         C::OpenFile => &OpenFile,
         C::NewGroup => &NewGroup,
         C::BookmarkTab => &BookmarkTab,
         C::BookmarkAllTabs => &BookmarkAllTabs,
         C::NewSpace => &NewSpace,
         C::EditSpace => &spaces::EditSpace,
+        C::ShareSpace => &space_share::ShareSpace,
+        C::ImportSpace => &space_share::ImportSpace,
         C::PrivateSpace => &PrivateSpace,
         C::BurnerTab => &BurnerTab,
         C::NewProfile => &profiles::NewProfile,
@@ -146,6 +159,8 @@ pub(crate) fn command_action(command: browser_core::palette::Command) -> Option<
         C::SidebarToolbar => &ToggleSidebarToolbar,
         C::SidebarChats => &ToggleSidebarChats,
         C::GlassDesign => &ToggleGlassDesign,
+        C::NextSearchEffect => &NextSearchEffect,
+        C::NextBackdrop => &NextBackdrop,
         C::CloseAllTabs => &CloseAllTabs,
         C::ShowLibrary => &ToggleLibrary,
         C::SaveSnapshot => &library::SaveSnapshot,
@@ -198,6 +213,11 @@ pub(crate) fn command_action(command: browser_core::palette::Command) -> Option<
         C::ReloadFromOrigin => &ReloadFromOrigin,
         C::CloseWindow => &CloseWindow,
         C::KeyboardShortcuts => &shortcuts::ToggleShortcuts,
+        C::SyncSettings => &sync::SyncSettings,
+        C::SyncNow => &sync::SyncNow,
+        C::MakeLiveFolder => &MakeLiveFolder,
+        C::OpenLiveSource => &OpenLiveSource,
+        C::StopLiveFolder => &StopLiveFolder,
         C::ManageBookmarks => &menubar::ManageBookmarks,
         C::ImportBrowserData => &menubar::ImportBrowserData,
         C::Ask => &assistant::Ask,
@@ -246,7 +266,7 @@ impl Browser {
             window.focus(&self.focus_handle(cx));
         }
         let start = (self.command_mode.is_some() && !self.inline_editing()) || self.model.active.is_none();
-        let watch = self.watch.element(start, [self.fog.entity_id(), self.search_fx.entity_id()], window, cx);
+        let watch = self.watch.element(start, [self.start_backdrop.entity_id(), self.search_fx.entity_id()], window, cx);
         let mut root = self.root_shell(cx);
         root = self.root_tab_actions(root, cx);
         root = self.root_listeners(root, cx);
@@ -269,7 +289,9 @@ impl Browser {
         if !self.page_fullscreen_holds() {
             self.leave_page_fullscreen(window);
         }
+        let side_panel = tarn_ext::side_panel(self, window, cx);
         if let Some(view) = self.active_view().filter(|v| self.page_fullscreen.is_on() && !v.owns_fullscreen_window()) {
+            self.dock_side_panel(None);
             let page = canvas(
                 move |bounds, _, _| {
                     view.set_frame(
@@ -281,9 +303,12 @@ impl Browser {
                 },
                 |_, _, _, _| {},
             );
+            self.strip_revealed = None;
+            self.strip_width = gpui::px(0.);
             return root.bg(gpui::black()).child(page.size_full()).into_any_element();
         }
         root.children(sidebar)
+            .children(side_panel)
             .child(
                 div()
                     .flex_1()
@@ -292,7 +317,15 @@ impl Browser {
                     .flex()
                     .flex_col()
                     .child(timed("toolbar", || toolbar::render(self, cx)))
-                    .when(self.tab_placement == TabPlacement::Top, |d| d.child(tab_strip::render(self, cx)))
+                    .map(|d| {
+                        if self.tab_placement == TabPlacement::Top {
+                            d.child(tab_strip::render(self, window, cx))
+                        } else {
+                            self.strip_revealed = None;
+                            self.strip_width = gpui::px(0.);
+                            d
+                        }
+                    })
                     .child(timed("content", || content::render(self, window, cx))),
             )
             .children(assistant::render(self, window, cx))
@@ -308,7 +341,10 @@ impl Browser {
             .size_full()
             .flex()
             .flex_row()
-            .bg(Theme::backdrop())
+            .map(|d| match Theme::liquid() {
+                Some(_) => d.child(ui::glass::native_fill(Theme::backdrop_gradient(), 0., None)),
+                None => d.bg(Theme::backdrop()),
+            })
             .text_color(Theme::text())
             .font_family(Theme::font())
             .text_size(px(ui::theme::TEXT))
@@ -316,6 +352,8 @@ impl Browser {
             .on_action(cx.listener(|b, _: &ToggleTabsOnTop, _, cx| b.toggle_tabs_on_top(cx)))
             .on_action(cx.listener(|b, _: &Settings, w, cx| b.open_settings(w, cx)))
             .on_action(cx.listener(|b, _: &AboutTarn, w, cx| b.open_settings_pane(settings::SettingsPane::General, w, cx)))
+            .on_action(cx.listener(|b, _: &sync::SyncSettings, w, cx| b.open_settings_pane(settings::SettingsPane::Sync, w, cx)))
+            .on_action(cx.listener(|_, _: &sync::SyncNow, _, cx| sync::run(cx)))
             .on_action(cx.listener(|b, _: &ToggleFullScreen, w, _| {
                 // Out of a page's full screen, the shell's toolbar and origin come back with the window.
                 if b.page_fullscreen.is_on() { b.leave_page_fullscreen(w) } else { w.toggle_fullscreen() }
@@ -424,6 +462,11 @@ impl Browser {
             .when(print, |d| d.on_action(cx.listener(|b, _: &Print, _, _| b.print())))
             .on_action(cx.listener(|b, _: &NewSpace, w, cx| b.new_space(w, cx)))
             .on_action(cx.listener(|b, _: &spaces::EditSpace, w, cx| b.open_space_card(Some(b.model.space_ix), w, cx)))
+            .on_action(cx.listener(|b, _: &space_share::ShareSpace, w, cx| b.share_space(b.model.space_ix, w, cx)))
+            .on_action(cx.listener(|b, _: &space_share::ImportSpace, w, cx| b.import_space(w, cx)))
+            .on_action(cx.listener(|b, _: &MakeLiveFolder, w, cx| b.on_active_folder(browser_core::palette::Command::MakeLiveFolder, w, cx)))
+            .on_action(cx.listener(|b, _: &OpenLiveSource, w, cx| b.on_active_folder(browser_core::palette::Command::OpenLiveSource, w, cx)))
+            .on_action(cx.listener(|b, _: &StopLiveFolder, w, cx| b.on_active_folder(browser_core::palette::Command::StopLiveFolder, w, cx)))
             .on_action(cx.listener(|b, _: &PrivateSpace, w, cx| b.open_private_space(w, cx)))
             .on_action(cx.listener(|b, _: &BurnerTab, w, cx| b.open_burner(w, cx)))
             .on_action(cx.listener(|b, _: &NewGroup, w, cx| b.new_group(b.model.active, w, cx)))
@@ -497,6 +540,18 @@ impl Browser {
             }))
             .on_action(cx.listener(|b, _: &ToggleSidebarToolbar, _, cx| b.set_pref(prefs::Pref::SidebarToolbar, !b.pref(prefs::Pref::SidebarToolbar), cx)))
             .on_action(cx.listener(|b, _: &ToggleSidebarChats, _, cx| b.set_pref(prefs::Pref::SidebarChats, !b.pref(prefs::Pref::SidebarChats), cx)))
+            .on_action(cx.listener(|b, _: &NextSearchEffect, _, cx| {
+                if let Err(e) = browser_core::theme_library::next_effect(&b.core.disk) {
+                    b.show_toast_as(browser_core::toast::Tone::Warning, e, None, cx);
+                }
+                cx.defer(themes::changed);
+            }))
+            .on_action(cx.listener(|b, _: &NextBackdrop, _, cx| {
+                if let Err(e) = browser_core::theme_library::next_backdrop(&b.core.disk) {
+                    b.show_toast_as(browser_core::toast::Tone::Warning, e, None, cx);
+                }
+                cx.defer(themes::changed);
+            }))
             .on_action(cx.listener(|b, _: &ToggleGlassDesign, _, cx| {
                 let on = browser_core::theme_library::glass_on(&b.core.disk);
                 if let Err(e) = browser_core::theme_library::set_glass_on(&b.core.disk, !on) {
@@ -506,6 +561,11 @@ impl Browser {
             }))
             .on_action(cx.listener(|b, _: &OpenAppMenu, window, cx| b.open_app_menu(window, cx)))
             .on_action(cx.listener(|b, _: &SetUpTarn, window, cx| b.open_setup(window, cx)))
+            .on_action(cx.listener(|b, _: &link_peek::OpenInTarn, window, cx| b.link_peek_to_tab(window, cx)))
+            .on_action(cx.listener(|b, _: &tarn_ext::CloseSidePanel, _, cx| {
+                b.close_side_panel();
+                cx.notify();
+            }))
             .on_action(cx.listener(|b, _: &FocusNextRegion, w, cx| b.cycle_focus(false, w, cx)))
             .on_action(cx.listener(|b, _: &FocusPreviousRegion, w, cx| b.cycle_focus(true, w, cx)))
             // The mouse's buttons never arrive here, `watch_navigation_buttons` takes them; GPUI reports swipe events as these.
@@ -521,6 +581,9 @@ fn timed<T>(section: &'static str, f: impl FnOnce() -> T) -> T {
 }
 
 pub(crate) fn bind_keys(cx: &mut App, keymap: &[(String, &'static dyn gpui::Action)]) {
+    // First, so that every key of Tarn's own, bound later, wins over an extension's.
+    let extension_keys = tarn_ext::command_bindings(cx);
+    cx.bind_keys(extension_keys);
     text_input::bind_keys(cx);
     profiles::bind_keys(cx);
     // Windows opens an app's menu with F10; the toolbar's menu button stands in for the menu bar.
@@ -611,6 +674,8 @@ pub(crate) fn menus(dynamic: menubar::Dynamic) -> (Vec<Menu>, MenuMarks) {
                     MenuItem::action("New Tab Group", NewGroup),
                     MenuItem::action("New Space…", NewSpace),
                     MenuItem::action("Edit Space…", spaces::EditSpace),
+                    MenuItem::action("Share Space…", space_share::ShareSpace),
+                    MenuItem::action("Import Space…", space_share::ImportSpace),
                     MenuItem::action("New Profile…", profiles::NewProfile),
                     MenuItem::action("Edit Profile…", profiles::EditProfile),
                     MenuItem::separator(),
@@ -675,7 +740,11 @@ fn record_panics(dir: std::path::PathBuf) {
 
 /// Runs Tarn: a Chromium child process when CEF started this process as one, else the browser.
 pub fn run() {
-    if std::env::args().nth(1).as_deref() == Some("--mcp") {
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(code) = browser_core::agent::cli::main(&args, &browser::data_dir()) {
+        std::process::exit(code);
+    }
+    if args.get(1).map(String::as_str) == Some("--mcp") {
         let relayed = engine::agent_socket::relay(&browser::data_dir(), browser_core::agent::NOT_RUNNING);
         std::process::exit(relayed.map_or_else(
             |e| {

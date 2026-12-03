@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::path::PathBuf;
 use std::time::SystemTime;
 
@@ -103,8 +106,9 @@ pub enum Event {
         split: bool,
     },
     StoreInstall(String),
-    /// A page-started navigation of an agent's tab to a site the agent may not use yet, cancelled
-    /// before any request (`WebView::set_agent_gate`).
+    /// A page-started navigation the view's gate refuses, cancelled before any request
+    /// (`WebView::set_agent_gate`): an agent's tab to a site the agent may not use yet, or a
+    /// sign-in window at its extension's redirect.
     AgentHeld(Url),
     /// A link to another app's scheme; the shell must ask before handing it off. `origin` is the
     /// frame that started it, `None` for the shell's own loads and opaque origins.
@@ -155,5 +159,19 @@ pub enum Event {
         frame: crate::tarn_ext::FrameId,
         origin: Option<url::Url>,
         json: String,
+    },
+    /// The answer to `ExtensionView::run_extension_script` for `request`.
+    ExtensionScriptDone {
+        world: crate::tarn_ext::World,
+        request: u64,
+        result: Option<String>,
+    },
+    /// The user chose entry `id` of install `install_id` that `ExtensionView::set_extension_menu`
+    /// listed for the menu opened at `ctx` (`MenuContext::unread`: the shell reads a selection with
+    /// `selected_text`).
+    ExtensionMenu {
+        install_id: String,
+        id: String,
+        ctx: Box<crate::tarn_ext::MenuContext>,
     },
 }

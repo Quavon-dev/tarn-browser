@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::collections::HashSet;
 
 use browser_core::command::{ENGINES, Input, Section, classify_input};
@@ -24,11 +27,19 @@ impl TabRow {
 }
 
 impl Browser {
-    pub fn open_app_links(&mut self, urls: &[String]) {
+    /// Links from other apps, each in a new tab, or a single one in a mini window while Settings
+    /// says so; true then.
+    pub fn open_app_links(&mut self, urls: &[String]) -> bool {
         let localhost = self.setting_on(LOCALHOST_FROM_APPS);
-        for arg in urls {
-            let Some((url, typed)) = incoming::app_link(arg, localhost) else { continue };
+        let links: Vec<(url::Url, bool)> = urls.iter().filter_map(|arg| incoming::app_link(arg, localhost)).collect();
+        let mini = incoming::in_mini_window(self.pref(browser_core::prefs::MINI_WINDOW), links.len());
+        let mut shown = false;
+        for (url, typed) in links {
             let url = self.core.clean_counted_url(self.model.profile(), url);
+            if mini && self.open_mini_window(&url, typed) {
+                shown = true;
+                continue;
+            }
             if let Some(ix) = self.routed_space(&url) {
                 self.switch_space(ix);
             }
@@ -37,6 +48,7 @@ impl Browser {
                 self.pages.entry(key).or_default().link = true;
             }
         }
+        shown
     }
 
     pub fn switch_to_tab(&mut self, key: TabKey) {
@@ -71,7 +83,7 @@ impl Browser {
             url: url.to_owned(),
             space,
         };
-        let mut rows: Vec<TabRow> = match classify_input(query, &ENGINES[self.search_engine()], self.search_shortcuts()) {
+        let mut rows: Vec<TabRow> = match classify_input(query, &ENGINES[self.search_engine()], self.search_shortcuts(), private) {
             Some(Input::Navigate(url)) => {
                 let url = self.core.clean_user_url(self.model.profile(), url);
                 self.model

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Ad, tracker, cookie-banner, malware, adult-content and pop-up blocking: the switches, the per-site
 //! choices and the verdict the navigation gate asks for on every navigation.
 
@@ -11,7 +14,7 @@ use gpui::{App, Context, FontWeight, IntoElement, ParentElement, StatefulInterac
 use gpui::{ClipboardItem, InteractiveElement};
 use shield::{Category, youtube};
 use store::Id;
-use ui::controls::{secure_button, secure_ghost_button, secure_surface, tab_stop};
+use ui::controls::{secure_button, secure_ghost_button, tab_stop};
 use ui::icon::{ICON_LARGE, Icon, icon};
 use ui::text::OneLine;
 use ui::theme::{Elevation, Secure, TEXT, TEXT_SMALL, TEXT_TITLE, Theme};
@@ -20,7 +23,13 @@ use url::Url;
 use crate::browser::{Browser, TabKey};
 use crate::prefs::Pref;
 use crate::shared::AppCore;
+
 pub(crate) use browser_core::site::{POPUPS, Sets, SiteRules, popup_origin, site_host, stable};
+
+#[cfg(target_os = "macos")]
+const OWNER_CHECK_HINT: &str = "Tarn asks for Touch ID or your password next.";
+#[cfg(windows)]
+const OWNER_CHECK_HINT: &str = "Tarn asks for Windows Hello or your Windows password next.";
 
 /// Rule-list groups: the switch that turns each on, and whether pausing a site turns it off.
 pub const GROUPS: [(&str, Pref, bool); 6] = [
@@ -130,8 +139,7 @@ impl AppCore {
     }
 
     /// Installs the sets that arrived for categories still switched on and drops those switched
-    /// off. Sets read before a switch changed can therefore neither bring back one the user turned
-    /// off nor remove one a later read installed.
+    /// off, by the rule of `Sets::install`.
     fn set_sets(&self, incoming: Sets) {
         let keep = self.set_categories();
         self.sets.borrow_mut().install(incoming, &keep);
@@ -153,20 +161,24 @@ impl Browser {
             .iter()
             .filter_map(|(key, view)| {
                 let url = view.url()?;
-                let category = self.core.sets.borrow().lookup(site_host(&url)?, self.excepted(*key, &url))?;
-                category.warns().then_some((*key, url, category))
+                let category = self.warning_for(&url, (key.private, self.profile_of(*key)?))?;
+                Some((*key, url, category))
             })
             .collect();
         for (key, url, category) in stopped {
             self.show_blocked(key, url, category);
         }
+        self.check_link_peek_blocked();
         cx.notify();
     }
 
-    /// Forgets the profile's in-memory choices after its stored data was deleted.
-    fn excepted(&self, key: TabKey, url: &Url) -> bool {
-        let rules = self.profile_of(key).and_then(|p| self.loaded(key.private, p).map(|rt| rt.rules.clone()));
-        rules.zip(site_host(url)).is_some_and(|(r, h)| r.exceptions.borrow().contains(h))
+    /// The warning a domain set gives `url` in `profile`, unless the user chose to visit it anyway.
+    pub(crate) fn warning_for(&self, url: &Url, (private, profile_id): (bool, Id)) -> Option<Category> {
+        let rules = self.loaded(private, profile_id).map(|rt| rt.rules.clone());
+        let host = site_host(url)?;
+        let excepted = rules.is_some_and(|r| r.exceptions.borrow().contains(host));
+        let category = self.core.sets.borrow().lookup(host, excepted)?;
+        category.warns().then_some(category)
     }
 
     pub(crate) fn show_blocked(&mut self, key: TabKey, url: Url, category: Category) {
@@ -299,7 +311,7 @@ impl Browser {
         self.pages.get(&key).and_then(|p| p.cert.as_ref()).is_some_and(|c| c.error.may_continue(key.private, self.level_for_tab(key, c.error.url.as_str())))
     }
 
-    /// "Trust Certificate": the owner confirms with Touch ID or their password, then this exact
+    /// "Trust Certificate": the owner confirms (Touch ID or their password, Windows Hello), then this exact
     /// certificate is kept for the site in this profile and the page loads.
     pub fn trust_certificate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(key) = self.model.active else { return };
@@ -309,7 +321,7 @@ impl Browser {
         }
         let loads = self.pages.get(&key).map_or(0, |p| p.loads);
         let (tx, rx) = oneshot::channel();
-        engine::confirm_owner(&page.error.owner_reason(), move |ok| {
+        engine::confirm_owner(window, &page.error.owner_reason(), move |ok| {
             let _ = tx.send(ok);
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -380,7 +392,11 @@ impl Browser {
 
     /// Whether the tab's page loads under a certificate exception, so it is shown as not secure.
     pub(crate) fn cert_excepted(&self, key: TabKey, url: &Url) -> bool {
-        !key.private && self.profile_of(key).and_then(|p| self.loaded(false, p)).is_some_and(|rt| rt.data.cert_exceptions().covers(url))
+        self.profile_of(key).is_some_and(|p| self.cert_excepted_in((key.private, p), url))
+    }
+
+    pub(crate) fn cert_excepted_in(&self, (private, profile_id): (bool, Id), url: &Url) -> bool {
+        !private && self.loaded(false, profile_id).is_some_and(|rt| rt.data.cert_exceptions().covers(url))
     }
 
     pub fn take_offer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -456,7 +472,7 @@ pub fn render_blocked(page: &BlockedPage, cx: &mut Context<Browser>) -> gpui::An
     let host = ui::text::bounded_origin(&page.url.origin().ascii_serialization());
     let malware = page.category == Category::Malware;
     let color = if malware { Theme::danger() } else { Theme::warning() };
-    let card = secure_surface(Theme::radius_card())
+    let card = ui::controls::raised_secure_surface(Theme::radius_card(), Elevation::Modal.offset_blur())
         .w(px(520.))
         .max_w_full()
         .p_6()
@@ -464,7 +480,6 @@ pub fn render_blocked(page: &BlockedPage, cx: &mut Context<Browser>) -> gpui::An
         .flex_col()
         .gap_3()
         .text_size(px(TEXT))
-        .shadow(Elevation::Modal.shadow())
         .child(
             div()
                 .flex()
@@ -550,10 +565,10 @@ pub fn render_cert_error(cert: &CertError, step: Step, viewer: bool, may_continu
                 .gap_1()
                 .child(div().font_weight(FontWeight::SEMIBOLD).text_color(color).child(format!("Trust the certificate of {}?", cert.site())))
                 .child(div().child(cert.confirm_message()))
-                .when(cfg!(target_os = "macos"), |d| d.child(div().text_size(px(TEXT_SMALL)).text_color(Secure::faint()).child("Tarn asks for Touch ID or your password next."))),
+                .child(div().text_size(px(TEXT_SMALL)).text_color(Secure::faint()).child(OWNER_CHECK_HINT)),
         ),
     };
-    let card = secure_surface(Theme::radius_card())
+    let card = ui::controls::raised_secure_surface(Theme::radius_card(), Elevation::Modal.offset_blur())
         .flex_none()
         .w(px(560.))
         .max_w_full()
@@ -562,7 +577,6 @@ pub fn render_cert_error(cert: &CertError, step: Step, viewer: bool, may_continu
         .flex_col()
         .gap_3()
         .text_size(px(TEXT))
-        .shadow(Elevation::Modal.shadow())
         .child(
             div()
                 .flex()

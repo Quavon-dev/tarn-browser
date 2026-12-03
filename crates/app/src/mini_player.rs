@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The sidebar's mini-player for media playing in a tab that is not on screen.
 
 use std::cell::RefCell;

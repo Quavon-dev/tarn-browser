@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The assistant on Linux, iOS and Android: Settings › AI, the chat panel that draws
 //! `browser_core::assistant::view` and Clean Up's grouping. The core decides what a request
 //! carries; this module only runs a provider off the main thread and draws the answers.
@@ -9,7 +12,7 @@ use std::time::Duration;
 
 use ai::local::Model;
 use ai::markdown::{Block, Span};
-use ai::{AiError, ApiToken, ClaudeApi, Ollama, Secrets, Transport};
+use ai::{AiError, ApiToken, ClaudeApi, Cli, CliKind, Ollama, Secrets, Transport};
 use browser_core::assistant::links::{self, LinkAction};
 use browser_core::assistant::settings::{self, Provider};
 use browser_core::assistant::view as chat_view;
@@ -85,12 +88,19 @@ pub fn offered<H: Host>(host: H) -> bool {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Backend {
     Claude(String),
+    /// The CLI, its path, the Claude model and whether it runs with all access.
+    Cli(Provider, Option<String>, Option<String>, bool),
     Ollama(String),
 }
 
-fn backend<H: Host>(host: H) -> Result<Backend, String> {
+/// `asked`: a question the user sent, the only work an all-access CLI may do.
+fn backend<H: Host>(host: H, asked: bool) -> Result<Backend, String> {
     match host.with_store(settings::provider) {
         Provider::ClaudeApi => Ok(Backend::Claude(host.with_store(settings::claude_model_id))),
+        cli @ (Provider::ClaudeCli | Provider::CodexCli) => {
+            let (path, model, all_access) = host.with_store(|s| settings::cli_run(s, cli, asked));
+            Ok(Backend::Cli(cli, path, model, all_access))
+        }
         Provider::Ollama => match host.platform().ollama_gap {
             Some(why) => Err(why.to_owned()),
             None => Ok(Backend::Ollama(host.with_store(settings::ollama_model))),
@@ -116,6 +126,14 @@ fn answer(
             let token = ai::secrets::load_token(platform.secrets)?.ok_or_else(|| AiError::Unavailable(NOT_CONNECTED.into()))?;
             let api = ClaudeApi::new(token, Some(model.clone()), transport);
             ai::local::answer(Model::Cloud(&api, Provider::ClaudeApi.name()), platform.on_device, on_device, req, cancel, named, on_text)
+        }
+        Backend::Cli(cli, path, model, all_access) => {
+            let kind = if *cli == Provider::CodexCli { CliKind::Codex } else { CliKind::Claude };
+            let runner: Box<dyn ai::Provider> = match path {
+                Some(path) => Box::new(Cli::new(kind, path.into(), model.clone(), *all_access)),
+                None => Box::new(ai::provider::Unavailable(settings::NO_CLI.into())),
+            };
+            ai::local::answer(Model::Cloud(runner.as_ref(), cli.name()), platform.on_device, on_device, req, cancel, named, on_text)
         }
         Backend::Ollama(model) => {
             let name = format!("{} ({model})", Provider::Ollama.name());
@@ -145,13 +163,14 @@ fn drain(rx: &mpsc::Receiver<Msg>) -> (Option<String>, String, Option<Result<(),
 
 fn run<H: Host>(
     host: H,
+    asked: bool,
     req: ai::Request,
     on_device: bool,
     cancel: Arc<AtomicBool>,
     on_frame: impl Fn(Option<String>, String) + 'static,
     done: impl FnOnce(Result<(), String>) + 'static,
 ) {
-    let backend = match backend(host) {
+    let backend = match backend(host, asked) {
         Ok(b) => b,
         Err(why) => return done(Err(why)),
     };
@@ -434,6 +453,7 @@ impl Chat {
                     let req = ai::Request { system: request.system(), page: None, question: request.user_message() };
                     run(
                         host,
+                        true,
                         req,
                         on_device,
                         cancel,
@@ -475,9 +495,9 @@ fn providers<H: Host>(host: H, changed: impl Fn() + Copy + 'static) -> View {
     let chosen = host.with_store(settings::provider);
     let gap = host.platform().ollama_gap;
     segmented(
-        Provider::ALL
-            .into_iter()
+        Provider::offered()
             .filter(|p| *p != Provider::Ollama || gap.is_none())
+            .filter(|p| !p.is_cli() || Cli::available() || *p == chosen)
             .map(|p| {
                 let pick = move || {
                     host.with_store(|s| settings::set_provider(s, p));
@@ -507,12 +527,41 @@ fn claude_models<H: Host>(host: H, changed: impl Fn() + Copy + 'static) -> View 
     )
 }
 
-/// What answers now: the Claude model's name or Ollama's model.
+/// What answers now: the Claude model's name, the CLI or Ollama's model, and all access when on.
 fn answers_with<H: Host>(host: H) -> String {
-    match host.with_store(settings::provider) {
+    let provider = host.with_store(settings::provider);
+    let name = match provider {
         Provider::ClaudeApi => settings::CLAUDE_MODELS[host.with_store(settings::claude_model)].1.to_owned(),
+        Provider::ClaudeCli => format!("Claude Code: {}", settings::CLAUDE_MODELS[host.with_store(settings::claude_model)].1),
+        Provider::CodexCli => "Codex".to_owned(),
         Provider::Ollama => format!("Ollama: {}", host.with_store(settings::ollama_model)),
+    };
+    if host.with_store(|s| settings::all_access(s, provider)) { format!("{name} · {}", settings::ALL_ACCESS) } else { name }
+}
+
+/// Off at once; on only after both questions (`AGENTS.md` hard rule 7).
+fn toggle_all_access<H: Host>(host: H, cli: Provider, changed: impl Fn() + 'static) {
+    if host.with_store(|s| settings::all_access(s, cli)) {
+        host.with_store(|s| settings::set_all_access(s, None));
+        return changed();
     }
+    let ask = |title: String, detail: String, yes: &'static str| {
+        nsh_base::alert_dialog().title(title).description(detail).cancel("cancel", "Cancel").action("yes", yes).show()
+    };
+    let (title, detail) = settings::all_access_first(cli);
+    let first = ask(title, detail, "Continue");
+    Owner::detached().run(|| {
+        drop(spawn(async move {
+            if first.await.is_ok_and(|a| a.action.as_deref() == Some("yes")) {
+                let (title, detail) = settings::ALL_ACCESS_SECOND;
+                let second = ask(title.to_owned(), detail.to_owned(), "Turn On All Access");
+                if second.await.is_ok_and(|a| a.action.as_deref() == Some("yes")) {
+                    host.with_store(|s| settings::set_all_access(s, Some(cli)));
+                    changed();
+                }
+            }
+        }))
+    });
 }
 
 pub const PLACEHOLDERS: &str =
@@ -676,6 +725,7 @@ pub fn settings_pane<H: Host>(host: H, chat: Chat) -> AnyElement {
     let rev = signal(0u64);
     let token = signal(String::new());
     let model = signal(host.with_store(settings::ollama_model));
+    let cli = signal(String::new());
     let connected: Signal<Option<Result<bool, String>>> = signal(None);
     let error: Signal<Option<String>> = signal(None);
     let secrets = host.platform().secrets;
@@ -770,16 +820,57 @@ pub fn settings_pane<H: Host>(host: H, chat: Chat) -> AnyElement {
                 .child(view().flex_row().justify_end().child(pill("Save Model", save)))
                 .child(hint(OLLAMA))
         };
+        let local_cli = move |kind: Provider| {
+            let save = move || {
+                if host.with_store(|s| settings::set_cli_path(s, kind, &cli.get_untracked())) {
+                    cli.set(String::new());
+                    error.set(None);
+                    bump();
+                } else {
+                    error.set(Some(settings::BAD_CLI_PATH.to_owned()));
+                }
+            };
+            let all_access = host.with_store(|s| settings::all_access(s, kind));
+            let saved = host.with_store(|s| settings::cli_path(s, kind));
+            let using = match saved.clone() {
+                Some(path) if all_access => format!("Using {path}."),
+                Some(path) => format!("Using {path}. {}", settings::cli_about(kind, false)),
+                None => settings::cli_about(kind, false).to_owned(),
+            };
+            view()
+                .gap_2()
+                .when(!Cli::available(), |v| v.child(hint(ai::cli::NO_HELPER).text_color(Theme::accent_text)))
+                .when(all_access, |v| v.child(hint(settings::cli_about(kind, true)).text_color(Theme::accent_text)))
+                .child(
+                    group()
+                        .p_3()
+                        .gap_2()
+                        .child(signal_field("Full path of the program", cli).auto_correct(false).on_submit(move |_: &str| save()))
+                        .child(view().flex_row().justify_end().child(pill("Save Path", save)))
+                        .child(hint(using)),
+                )
+                .when(saved.is_some(), |v| {
+                    v.child(group().child(described(
+                        switch_row(settings::ALL_ACCESS_TITLE, move || all_access, move || toggle_all_access(host, kind, bump)),
+                        settings::ALL_ACCESS_DETAIL,
+                    )))
+                })
+                .when(kind == Provider::ClaudeCli, |v| v.child(section_with("Model", "")).child(claude_models(host, bump)))
+        };
         Some(
             view()
                 .gap_2()
                 .child(group().child(described(switch_row("Use the assistant in this profile", move || on, toggle), ABOUT)))
                 .when(on, |v| {
                     v.child(section_with("Provider", "Who answers your questions."))
-                        .child(providers(host, bump))
+                        .child(providers(host, move || {
+                            cli.set(String::new());
+                            bump();
+                        }))
                         .when_some(platform.ollama_gap, |v, why| v.child(hint(format!("{}: unavailable. {why}", Provider::Ollama.name()))))
                         .child(match chosen {
                             Provider::Ollama if platform.ollama_gap.is_none() => ollama().into_element(),
+                            cli @ (Provider::ClaudeCli | Provider::CodexCli) => local_cli(cli).into_element(),
                             _ => claude().into_element(),
                         })
                         .child(dynamic(move || error.get().map(|e| hint(e).text_color(Theme::accent_text))))
@@ -1012,11 +1103,11 @@ fn chat_list<H: Host>(host: H, chat: Chat, open: Signal<bool>) -> AnyElement {
     .into_element()
 }
 
-/// The provider and, for the Claude API, the model, as Settings › AI offers them.
+/// The provider and, for Claude, the model, as Settings › AI offers them.
 fn model_picker<H: Host>(host: H, rev: Signal<u64>) -> View {
     rev.get();
     let bump = move || rev.update(|r| *r += 1);
-    let claude = host.with_store(settings::provider) == Provider::ClaudeApi;
+    let claude = matches!(host.with_store(settings::provider), Provider::ClaudeApi | Provider::ClaudeCli);
     view().gap_1().child(providers(host, bump)).when(claude, |v| v.child(claude_models(host, bump)))
 }
 
@@ -1309,6 +1400,7 @@ pub fn group_tabs<H: Host>(
     let sent = request.sent;
     run(
         host,
+        false,
         req,
         false,
         cancel,
@@ -1450,6 +1542,14 @@ mod tests {
         let (_, name, asked) = ask_on(&Backend::Ollama("llama3.2".into()), &with_device, true);
         assert_eq!(name, "Ollama on this computer (llama3.2)", "a local choice keeps its own model");
         assert!(asked.iter().all(|(url, _)| url.starts_with("http://127.0.0.1:11434/")));
+    }
+
+    #[test]
+    fn the_cli_needs_a_chosen_path_and_sends_nothing_without_one() {
+        let secrets: &'static FakeSecrets = Box::leak(Box::default());
+        let (result, asked) = ask(&Backend::Cli(Provider::CodexCli, None, None, false), secrets);
+        assert!(matches!(result, Err(AiError::Unavailable(ref m)) if m == settings::NO_CLI));
+        assert!(asked.is_empty());
     }
 
     #[test]

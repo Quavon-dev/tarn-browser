@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Read-aloud with Windows' on-device speech synthesizer, played through a media player.
 
 use std::sync::Arc;

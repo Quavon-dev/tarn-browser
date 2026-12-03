@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
@@ -8,6 +11,64 @@ use super::manifest::Manifest;
 use crate::extensions::every_site;
 
 pub const ONCE: Duration = Duration::from_secs(3600);
+
+/// The API permissions with a switch per install in Settings › Extensions, and whether each
+/// starts on. Off, the install runs as if its manifest did not ask for it.
+pub const APIS: &[(&str, bool)] = &[
+    ("storage", true),
+    ("activeTab", true),
+    ("alarms", true),
+    ("declarativeNetRequest", true),
+    ("scripting", true),
+    ("contextMenus", true),
+    ("commands", true),
+    ("webNavigation", false),
+    ("notifications", true),
+    ("sidePanel", true),
+    ("cookies", false),
+    ("downloads", false),
+    ("identity", false),
+];
+
+/// The switch `api` belongs to: the network-rule permission under either name.
+pub fn switch_of(api: &str) -> &str {
+    if api == "declarativeNetRequestWithHostAccess" { "declarativeNetRequest" } else { api }
+}
+
+/// Whether Settings › Extensions has a switch for `api`.
+pub fn has_switch(api: &str) -> bool {
+    APIS.iter().any(|(name, _)| *name == switch_of(api))
+}
+
+/// Whether `api` is on for an install with these stored `switches`; one without a switch is on.
+pub fn api_on(switches: &str, api: &str) -> bool {
+    let api = switch_of(api);
+    let stored = switches.lines().find_map(|l| l.split_once('=').filter(|(name, _)| *name == api).map(|(_, v)| v == "on"));
+    stored.unwrap_or_else(|| APIS.iter().find(|(name, _)| *name == api).is_none_or(|(_, on)| *on))
+}
+
+/// The switches of the APIs the user confirmed for `row`, each with whether it is on.
+pub fn switches(row: &InstalledExtension) -> Vec<(&'static str, bool)> {
+    let asked: Vec<&str> = row.permissions.lines().map(switch_of).collect();
+    APIS.iter().filter(|(api, _)| asked.contains(api)).map(|(api, _)| (*api, api_on(&row.api_switches, api))).collect()
+}
+
+/// How the install prompt names an API: with the state its switch starts in.
+pub fn starting(api: &str) -> String {
+    match APIS.iter().find(|(name, _)| *name == switch_of(api)) {
+        Some((_, on)) => format!("{api} ({})", if *on { "on" } else { "off" }),
+        None => api.to_owned(),
+    }
+}
+
+pub const SWITCH_NOTE: &str = "Settings › Extensions turns each of these permissions off or on again.";
+
+/// `switches` with `api` set to `on`.
+pub fn set_api(switches: &str, api: &str, on: bool) -> String {
+    let api = switch_of(api);
+    let kept = switches.lines().filter(|l| l.split_once('=').is_some_and(|(name, _)| name != api && APIS.iter().any(|(n, _)| *n == name)));
+    kept.map(str::to_owned).chain([format!("{api}={}", if on { "on" } else { "off" })]).collect::<Vec<_>>().join("\n")
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Access {

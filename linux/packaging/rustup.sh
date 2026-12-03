@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Installs Rust 1.99.1 with the rustup-init release pinned here, checked against its SHA-256.
 set -e
 [ -x "$HOME/.cargo/bin/cargo" ] && exit 0

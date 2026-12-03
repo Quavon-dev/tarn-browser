@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use super::*;
 
 impl Browser {
@@ -152,8 +155,14 @@ impl Browser {
     pub(crate) fn web_engine_for(&mut self, key: TabKey, url: &str) -> WebEngine {
         let tab = self.model.tab(key).and_then(|t| t.web_engine);
         let Some((private, profile_id)) = self.model.profile().filter(|_| self.model.agent_profile.is_none()) else { return WebEngine::WebKit };
+        self.web_engine_in(private, profile_id, tab, Url::parse(url).ok().as_ref())
+    }
+
+    /// The engine a tab of the profile asking for `tab` and showing `url` gets.
+    #[cfg(feature = "chromium")]
+    pub(crate) fn web_engine_in(&mut self, private: bool, profile_id: Id, tab: Option<WebEngine>, url: Option<&Url>) -> WebEngine {
         self.runtime(private, profile_id);
-        self.core.web_engine(private, profile_id, tab, Url::parse(url).ok().as_ref()).unwrap_or(WebEngine::WebKit)
+        self.core.web_engine(private, profile_id, tab, url).unwrap_or(WebEngine::WebKit)
     }
 
     /// A web view of the profile's data store with the Shield rules for `url`.
@@ -363,9 +372,6 @@ impl Browser {
                 view.set_alpha(1.);
             }
             view.set_visible(!self.overlay_open());
-            if !self.overlay_open() {
-                view.focus();
-            }
         }
         if !partners.is_empty() {
             // A page still fading out would show between the panes.
@@ -381,7 +387,7 @@ impl Browser {
         }
         self.model.touch(&self.core, key, now());
         if !self.overlay_open() {
-            window.focus(&self.focus);
+            self.focus_content(window, cx);
         }
         if switched {
             self.layout_changed();
@@ -494,7 +500,7 @@ impl Browser {
             self.activate(key, window, cx);
             return self.navigate(url, window, cx);
         }
-        let Some(key) = self.model.open_tab(&self.core, url.as_str(), web_engine.or(self.saved.web_engine), opened) else { return };
+        let Some(key) = self.model.open_tab(&self.core, url.as_str(), web_engine.or(self.saved.web_engine), opened, self.tab_placement) else { return };
         self.reload_space();
         self.activate(key, window, cx);
     }
@@ -693,7 +699,17 @@ impl Browser {
         if burning && !self.model.burner_shown() {
             self.burn(cx);
         }
+        self.follow_space_theme(window, cx);
         cx.notify();
+    }
+
+    /// Shows the theme of this window's space, unless another browser window is in front: the
+    /// theme's tokens are shared by every window.
+    pub(crate) fn follow_space_theme(&self, window: &Window, cx: &mut App) {
+        let front = cx.active_window().and_then(|w| w.downcast::<Browser>());
+        if front.is_none_or(|w| w.window_id() == window.window_handle().window_id()) {
+            crate::themes::follow_space(browser_core::theme_library::space_pick(self.model.current_space()), cx);
+        }
     }
 
     pub fn open_private_space(&mut self, window: &mut Window, cx: &mut Context<Self>) {

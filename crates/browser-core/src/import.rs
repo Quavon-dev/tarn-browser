@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Brings another browser's data into a profile (browser-import plan): history, bookmarks and
 //! the sidebar's spaces through the store, cookies into the profile's WebKit jar, which the cookie bridge carries to
 //! Chromium on each site's next load; on Windows straight into its Chromium jar. Only a normal
@@ -277,13 +280,7 @@ pub fn import_sidebar(store: &Store, profile_id: Id, browser: &str, sidebar: &Si
                         id
                     }
                 };
-                let mut folders: HashMap<(Option<Id>, String), Vec<Id>> = HashMap::new();
-                for f in s.folders(id)?.into_iter().rev() {
-                    folders.entry((f.parent_id, folder_key(&f.name))).or_default().push(f.id);
-                }
-                let mut pinned: HashSet<_> =
-                    s.tabs(id)?.into_iter().filter(|t| t.kind == TabKind::Pinned).map(|t| (t.folder_id, t.pinned_url.unwrap_or(t.url))).collect();
-                pin(s, id, &mut folders, &mut pinned, None, &space.pinned, &mut out)?;
+                Pinned::of(s, id)?.add(s, None, &space.pinned, &mut out)?;
             }
             Ok(())
         })
@@ -298,40 +295,62 @@ pub fn import_sidebar(store: &Store, profile_id: Id, browser: &str, sidebar: &Si
 }
 
 fn folder_key(name: &str) -> String {
-    name.trim().to_ascii_lowercase()
+    clean_title(&name.chars().filter(|c| !store::is_invisible(*c)).collect::<String>()).to_ascii_lowercase()
 }
 
-/// `folders` holds each existing folder once, reused at most once; `pinned` every pinned page by
-/// folder, including those this import adds.
-fn pin(
-    s: &Store,
+/// A space's pinned folders and pages, which an import adds to without adding anything twice.
+pub(crate) struct Pinned {
     space: Id,
-    folders: &mut HashMap<(Option<Id>, String), Vec<Id>>,
-    pinned: &mut HashSet<(Option<Id>, String)>,
-    parent: Option<Id>,
-    nodes: &[Bookmark],
-    out: &mut Outcome,
-) -> Result<(), store::Error> {
-    for node in nodes {
-        match node {
-            Bookmark::Url { title, url } => match Url::parse(url).ok().filter(|u| nav_policy::decide(u, nav_policy::Source::Sync) == Decision::Allow) {
-                Some(u) if pinned.insert((parent, u.as_str().to_owned())) => {
-                    s.create_tab(space, TabKind::Pinned, parent, u.as_str(), &clean_title(title))?;
-                    out.imported += 1;
+    /// Each existing folder once, reused at most once.
+    folders: HashMap<(Option<Id>, String), Vec<Id>>,
+    /// Every pinned page by folder, including those this import adds.
+    pages: HashMap<(Option<Id>, String), Id>,
+    /// The folders and pinned tabs the import reused or added.
+    pub kept_folders: HashSet<Id>,
+    pub kept_tabs: HashSet<Id>,
+}
+
+impl Pinned {
+    pub(crate) fn of(s: &Store, space: Id) -> Result<Self, store::Error> {
+        let mut folders: HashMap<(Option<Id>, String), Vec<Id>> = HashMap::new();
+        for f in s.folders(space)?.into_iter().rev() {
+            folders.entry((f.parent_id, folder_key(&f.name))).or_default().push(f.id);
+        }
+        let pages = s.tabs(space)?.into_iter().filter(|t| t.kind == TabKind::Pinned).map(|t| ((t.folder_id, t.pinned_url.unwrap_or(t.url)), t.id)).collect();
+        Ok(Pinned { space, folders, pages, kept_folders: HashSet::new(), kept_tabs: HashSet::new() })
+    }
+
+    pub(crate) fn add(&mut self, s: &Store, parent: Option<Id>, nodes: &[Bookmark], out: &mut Outcome) -> Result<(), store::Error> {
+        for node in nodes {
+            match node {
+                Bookmark::Url { title, url } => match Url::parse(url).ok().filter(|u| nav_policy::decide(u, nav_policy::Source::Sync) == Decision::Allow) {
+                    Some(u) => match self.pages.get(&(parent, u.as_str().to_owned())) {
+                        Some(id) => {
+                            self.kept_tabs.insert(*id);
+                            out.skipped += 1;
+                        }
+                        None => {
+                            let id = s.create_tab(self.space, TabKind::Pinned, parent, u.as_str(), &clean_title(title))?.id;
+                            self.pages.insert((parent, u.as_str().to_owned()), id);
+                            self.kept_tabs.insert(id);
+                            out.imported += 1;
+                        }
+                    },
+                    None => out.skipped += 1,
+                },
+                Bookmark::Folder { title, children } => {
+                    let name = clean_title(title);
+                    let id = match self.folders.get_mut(&(parent, folder_key(&name))).and_then(Vec::pop) {
+                        Some(id) => id,
+                        None => s.create_folder(self.space, parent, &name)?.id,
+                    };
+                    self.kept_folders.insert(id);
+                    self.add(s, Some(id), children, out)?;
                 }
-                _ => out.skipped += 1,
-            },
-            Bookmark::Folder { title, children } => {
-                let name = clean_title(title);
-                let id = match folders.get_mut(&(parent, folder_key(&name))).and_then(Vec::pop) {
-                    Some(id) => id,
-                    None => s.create_folder(space, parent, &name)?.id,
-                };
-                pin(s, space, folders, pinned, Some(id), children, out)?;
             }
         }
+        Ok(())
     }
-    Ok(())
 }
 
 impl<D: WebsiteData> Core<D> {

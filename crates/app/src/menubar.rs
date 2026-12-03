@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use engine::menu::{Image, Mark};
@@ -47,6 +50,13 @@ pub struct InstallExtension;
 #[action(namespace = tarn, no_json)]
 pub struct ExtensionOptions {
     pub install_id: String,
+}
+
+#[derive(Clone, PartialEq, Debug, Action)]
+#[action(namespace = tarn, no_json)]
+pub struct ExtensionCommand {
+    pub install_id: String,
+    pub name: String,
 }
 
 #[derive(Clone, PartialEq, Debug, Action)]
@@ -190,6 +200,11 @@ pub fn listen(root: Div, b: &Browser, cx: &mut Context<Browser>) -> Div {
             b.choose_extension_package(false, cx);
         }))
         .on_action(cx.listener(|b, a: &ExtensionOptions, _, _| b.open_extension_options(a.install_id.clone())))
+        .on_action(cx.listener(|b, a: &ExtensionCommand, window, cx| {
+            if !b.extension_command(a.install_id.clone(), a.name.clone(), window) {
+                cx.propagate();
+            }
+        }))
         .on_action(cx.listener(|b, a: &MoveToSpace, w, cx| {
             if let Some(key) = b.model.active {
                 b.move_to_space(key, a.ix, w, cx);
@@ -229,7 +244,8 @@ impl Browser {
         self.model.active_tab().map(|t| t.kind == TabKind::Ephemeral).hash(&mut hash);
         self.model.active.map(|k| self.tab_muted(k)).hash(&mut hash);
         self.model.active_tab().map(|t| t.custom_title.is_empty()).hash(&mut hash);
-        self.model.active.and_then(|k| self.pinned_drift(k)).map(|u| u.host_str().map(str::to_owned)).hash(&mut hash);
+        self.model.active.and_then(|k| self.return_url(k)).map(|u| u.host_str().map(str::to_owned)).hash(&mut hash);
+        self.model.active.and_then(|k| self.model.pinned_drift(k, &self.tab_url(k)?)).is_some().hash(&mut hash);
         (self.model.active.is_some_and(|a| self.splits.contains(a)), self.site().is_some(), self.reader_shown()).hash(&mut hash);
         (
             self.sidebar_open,
@@ -325,8 +341,10 @@ impl Browser {
         if self.model.active_tab().is_some_and(|t| !t.custom_title.is_empty()) {
             tab_items.push(tabs.action("Reset Title", crate::tabs::ResetTabTitle));
         }
-        if let Some(host) = self.model.active.and_then(|k| self.pinned_drift(k)).and_then(|u| u.host_str().map(str::to_owned)) {
+        if let Some(host) = self.model.active.and_then(|k| self.return_url(k)).and_then(|u| u.host_str().map(str::to_owned)) {
             tab_items.push(tabs.action(&format!("Return to {host}"), crate::tabs::ReturnToPinnedUrl));
+        }
+        if self.model.active.and_then(|k| self.model.pinned_drift(k, &self.tab_url(k)?)).is_some() {
             tab_items.push(tabs.action("Set Pinned URL to Current Page", crate::tabs::SetPinnedUrl));
         }
         tab_items.extend([

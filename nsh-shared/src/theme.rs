@@ -1,8 +1,12 @@
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use std::sync::{PoisonError, RwLock};
 
-use browser_core::effects::Effect;
-use browser_core::theme::{Fog, Scheme, Tokens};
+use browser_core::backdrop::Scene;
+use browser_core::effects::Style;
+use browser_core::theme::{self, Scheme, Tokens};
 use nsh_core::element::{BoxShadow, Color};
 use nsh_core::prelude::*;
 
@@ -39,11 +43,17 @@ pub const PROFILE_COLORS: [(&str, u32); 8] = [
 const MONOGRAM: [u32; 10] = [0xff453a, 0xff9f0a, 0xe6b800, 0x30d158, 0x40c8e0, 0x0a84ff, 0x5e5ce6, 0xbf5af2, 0xff375f, 0x8e8e93];
 
 static TOKENS: RwLock<Tokens> = RwLock::new(Tokens::DARK);
+static SEARCH: RwLock<Option<Style>> = RwLock::new(None);
+static SCENE: RwLock<Option<Scene>> = RwLock::new(None);
 pub const SYSTEM_FONT: &str = "system-ui";
 static FONT: RwLock<Option<String>> = RwLock::new(None);
 static LIGHT: AtomicBool = AtomicBool::new(false);
+static CHIP_FILL: AtomicU32 = AtomicU32::new(browser_core::theme::Tokens::DARK.panel_nav);
+static SURFACE_FILL: AtomicU32 = AtomicU32::new(browser_core::theme::Tokens::DARK.surface);
 static COMPACT: AtomicBool = AtomicBool::new(false);
 static FRAME: AtomicU8 = AtomicU8::new(browser_core::frame::DEFAULT);
+static LIQUID: AtomicU32 = AtomicU32::new(u32::MAX);
+static LIQUID_CLEAR: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Copy, Default)]
 struct Revision;
@@ -94,6 +104,8 @@ impl Theme {
     pub fn set_tokens(tokens: Tokens, scheme: Scheme, font: Option<String>) {
         let font_changed = std::mem::replace(&mut *FONT.write().unwrap_or_else(PoisonError::into_inner), font.clone()) != font;
         let light_changed = LIGHT.swap(scheme == Scheme::Light, Ordering::Relaxed) != (scheme == Scheme::Light);
+        CHIP_FILL.store(browser_core::theme::secure_fill(&tokens, scheme == Scheme::Light, |t| t.panel_nav), Ordering::Relaxed);
+        SURFACE_FILL.store(browser_core::theme::secure_fill(&tokens, scheme == Scheme::Light, |t| t.surface), Ordering::Relaxed);
         if update(|t| *t = tokens) | font_changed | light_changed {
             changed();
         }
@@ -104,6 +116,31 @@ impl Theme {
     pub fn is_light() -> bool {
         track();
         LIGHT.load(Ordering::Relaxed)
+    }
+    /// Liquid Glass's clearness, 0 to 100, while it is on.
+    pub fn liquid() -> Option<u8> {
+        track();
+        u8::try_from(LIQUID.load(Ordering::Relaxed)).ok().filter(|v| *v <= 100)
+    }
+    pub fn set_liquid(clearness: Option<u8>) {
+        let value = clearness.map_or(u32::MAX, |v| u32::from(v.min(100)));
+        if LIQUID.swap(value, Ordering::Relaxed) != value {
+            changed();
+        }
+    }
+    /// Liquid Glass in the system's clear style.
+    pub fn liquid_clear() -> bool {
+        track();
+        LIQUID_CLEAR.load(Ordering::Relaxed)
+    }
+    pub fn set_liquid_clear(on: bool) {
+        if LIQUID_CLEAR.swap(on, Ordering::Relaxed) != on {
+            changed();
+        }
+    }
+    /// `color` as strong as Liquid Glass is tinted, while it is on.
+    pub fn liquid_tint_of(color: Rgba) -> Option<Rgba> {
+        Theme::liquid().map(|clear| Rgba { a: color.a * f32::from(100 - clear) / 100. * 0.9, ..color })
     }
     pub fn set_compact(on: bool) {
         if COMPACT.swap(on, Ordering::Relaxed) != on {
@@ -176,6 +213,10 @@ impl Theme {
     pub fn panel() -> Rgba {
         get(|t| rgba(t.panel))
     }
+    fn secure_fill(fill: &AtomicU32) -> Rgba {
+        track();
+        rgba(fill.load(Ordering::Relaxed))
+    }
     pub fn panel_nav() -> Rgba {
         get(|t| rgba(t.panel_nav))
     }
@@ -199,6 +240,9 @@ impl Theme {
     }
     pub fn selected() -> Rgba {
         get(|t| rgba(t.accent & 0xffffff00 | 0x52))
+    }
+    pub fn lifted() -> Rgba {
+        if Self::is_light() { Self::surface() } else { Self::pressed() }
     }
     pub fn pressed() -> Rgba {
         get(|t| rgba(t.pressed))
@@ -241,20 +285,26 @@ impl Theme {
             changed();
         }
     }
-    pub fn fog(shade: u8) -> Rgba {
-        get(|t| rgba(t.fog[usize::from(shade.clamp(1, 4)) - 1]))
+    /// The start page backdrop to draw, today's fog from the theme until the core chooses.
+    pub fn scene() -> Scene {
+        track();
+        SCENE.read().unwrap_or_else(PoisonError::into_inner).clone().unwrap_or_else(|| get(Scene::fog))
     }
-    pub fn fog_mode() -> Fog {
-        get(|t| t.fog_mode)
+    pub fn set_scene(scene: Scene) {
+        let mut slot = SCENE.write().unwrap_or_else(PoisonError::into_inner);
+        if slot.as_ref() != Some(&scene) {
+            *slot = Some(scene);
+            drop(slot);
+            changed();
+        }
     }
-    pub fn search_effect() -> Effect {
-        get(|t| t.search_effect)
+    /// The search bar effect to draw, in the theme's effect colours when it names none.
+    pub fn search_effect() -> Style {
+        track();
+        SEARCH.read().unwrap_or_else(PoisonError::into_inner).unwrap_or_else(|| get(Style::from_theme))
     }
-    pub fn search_color() -> Rgba {
-        get(|t| rgba(t.search_color()))
-    }
-    pub fn set_search_effect(effect: Effect) {
-        if update(|t| t.search_effect = effect) {
+    pub fn set_search_effect(style: Style) {
+        if SEARCH.write().unwrap_or_else(PoisonError::into_inner).replace(style) != Some(style) {
             changed();
         }
     }
@@ -316,16 +366,16 @@ impl Secure {
         if Theme::is_light() { &Tokens::LIGHT } else { &Tokens::DARK }
     }
     fn pick(dark: u32, light: u32) -> Rgba {
-        rgb(if Theme::is_light() { light } else { dark })
+        rgba(if Theme::is_light() { light } else { dark })
     }
     pub fn surface() -> Rgba {
-        rgba(Self::base().surface)
+        Theme::secure_fill(&SURFACE_FILL)
     }
     pub fn surface_edge() -> Rgba {
         rgba(Self::base().surface_edge)
     }
     pub fn chip() -> Rgba {
-        rgba(Self::base().panel_nav)
+        Theme::secure_fill(&CHIP_FILL)
     }
     pub fn hairline() -> Rgba {
         rgba(Self::base().hairline)
@@ -352,16 +402,16 @@ impl Secure {
         rgba(Self::base().faint)
     }
     pub fn shield_raised() -> Rgba {
-        Self::pick(0x5aaee0, 0x1567a3)
+        Self::pick(theme::SHIELD_RAISED_DARK, theme::SHIELD_RAISED_LIGHT)
     }
     pub fn danger() -> Rgba {
-        Self::pick(0xff9a92, 0xd70015)
+        Self::pick(theme::DANGER_DARK, theme::DANGER_LIGHT)
     }
     pub fn warning() -> Rgba {
-        Self::pick(0xffb340, 0xa05a00)
+        Self::pick(theme::WARNING_DARK, theme::WARNING_LIGHT)
     }
     pub fn success() -> Rgba {
-        Self::pick(0x30d158, 0x248a3d)
+        Self::pick(theme::SUCCESS_DARK, theme::SUCCESS_LIGHT)
     }
 }
 
@@ -380,6 +430,7 @@ impl<T: Styled + Sized> Paint for T {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use browser_core::effects::Effect;
     use browser_core::theme::contrast;
 
     fn hex(c: Rgba) -> u32 {
@@ -432,21 +483,21 @@ mod tests {
 
     #[test]
     fn a_hostile_theme_cannot_reach_security_colours() {
-        let dark = [Secure::text(), Secure::chip(), Secure::warning(), Secure::danger(), Secure::shield_raised(), Secure::muted()];
+        let dark = [Secure::text(), Secure::chip(), Secure::warning(), Secure::danger(), Secure::shield_raised(), Secure::muted(), Secure::surface()];
         assert_eq!(hex(Theme::text()), Tokens::DARK.text);
         assert_eq!(hex(Theme::accent()), 0x1f75b0ff);
         assert_eq!(Theme::radius_card(), RADIUS_CARD);
         let hostile = browser_core::theme::parse(
-            ":root { --tarn-text: #173350; --tarn-raised: #f4f9fd; --tarn-panel-nav: #f4f9fd; --tarn-accent: #d9ecfa; \
+            ":root { --tarn-text: #173350; --tarn-raised: #f4f9fd; --tarn-panel-nav: #f4f9fd; --tarn-surface: #f4f9fd; --tarn-accent: #d9ecfa; \
              --tarn-muted: #d9ecfa; --tarn-backdrop: #ffb340; --tarn-warning: #ffb340; --tarn-danger: #000; --tarn-radius-card: 3px; \
              --tarn-search-effect: flames }",
             browser_core::theme::Source::Unverified,
         )
         .unwrap();
         Theme::set_tokens(hostile.tokens, Scheme::Dark, None);
-        assert_eq!([Secure::text(), Secure::chip(), Secure::warning(), Secure::danger(), Secure::shield_raised(), Secure::muted()], dark);
+        assert_eq!([Secure::text(), Secure::chip(), Secure::warning(), Secure::danger(), Secure::shield_raised(), Secure::muted(), Secure::surface()], dark);
         assert_eq!(Theme::warning(), dark[2]);
-        assert_eq!((hex(Theme::accent()), Theme::radius_card(), Theme::search_effect()), (0xd9ecfaff, 3., Effect::Flames));
+        assert_eq!((hex(Theme::accent()), Theme::radius_card(), Theme::search_effect().kind), (0xd9ecfaff, 3., Effect::Flames));
         assert_eq!(hex(Theme::on_fill(Theme::accent())), Tokens::LIGHT.text, "a pale accent takes a dark label");
         assert_eq!(Theme::on_fill(Secure::accent()), Theme::on_accent(), "the secure accent keeps white");
         for bg in [Secure::chip(), Secure::surface()] {
@@ -465,11 +516,14 @@ mod tests {
         }
         Theme::set_accent(0x0a7aff);
         assert_eq!((hex(Theme::accent()), hex(Theme::selected()), hex(Theme::accent_soft())), (0x0a7affff, 0x0a7aff52, 0x0a7aff47));
-        Theme::set_search_effect(Effect::Glow);
-        assert_eq!(Theme::search_effect(), Effect::Glow);
-        assert_eq!(hex(Theme::search_color()), 0x0a7affff);
+        assert_eq!(Theme::search_effect().colors(), [0x0a7affff], "before the core chooses, the theme's effect in the accent");
+        Theme::set_search_effect(Effect::Glow.into());
+        assert_eq!(Theme::search_effect(), Effect::Glow.into(), "afterwards the style the core chose, unchanged");
+        let own = Style::new(Effect::Aurora, &[0xff0000ff, 0x00ff00ff], 40, 70);
+        Theme::set_search_effect(own);
+        assert_eq!(Theme::search_effect(), own);
         Theme::set_tokens(Tokens::DARK, Scheme::Dark, None);
-        assert_eq!((Theme::font(), Theme::fog(4), Theme::elevation(2., 4.).len()), (None, rgba(0x8ed1f7ff), 3));
+        assert_eq!((Theme::font(), Theme::scene(), Theme::elevation(2., 4.).len()), (None, Scene::fog(&Tokens::DARK), 3));
         assert!(Theme::profile_color("indigo").is_some() && Theme::profile_color("").is_none());
         assert_eq!(Theme::monogram("a.test"), Theme::monogram("a.test"));
     }

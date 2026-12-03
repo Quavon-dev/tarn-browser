@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use store::{Id, Store};
 
 use crate::prefs::FEATURE_HINTS;

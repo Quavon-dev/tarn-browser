@@ -1,22 +1,33 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::Path;
 
 use store::{Id, Store};
 
-use crate::effects::{Effect, chosen};
+use crate::backdrop::Scene;
+use crate::effects::{Effect, Style};
 use crate::prefs::Switch;
+use crate::tabs::SpaceRef;
 use crate::theme::{self, Active, Backing, Corners, Glass, Origin, Scheme, Selection, Source, ThemeRef, Tokens};
 
 pub const REVOKED_SETTING: &str = "theme.revoked";
 pub const REVOKED_REPOS_SETTING: &str = "theme.revoked_repos";
 pub const SEARCH_EFFECT_SETTING: &str = "search_effect";
+pub const BACKDROP_SETTING: &str = "backdrop";
 pub const DESIGN_SETTING: &str = "design";
 pub const TRANSPARENCY_SETTING: &str = "design.transparency";
 pub const CORNERS_SETTING: &str = "design.corners";
 /// Classic's corners, apart from Glass's, so each design keeps its own.
 pub const CLASSIC_CORNERS_SETTING: &str = "design.classic_corners";
 pub const GLASS_BLUR: Switch = Switch { key: "design.blur", default: true };
+pub const LIQUID_GLASS: Switch = Switch { key: "design.liquid", default: false };
+pub const LIQUID_CLEARNESS_SETTING: &str = "design.liquid.clearness";
+/// Liquid Glass in the system's clear style instead of frosted.
+pub const LIQUID_CLEAR: Switch = Switch { key: "design.liquid.clear", default: false };
+const LIQUID_CLEARNESS_DEFAULT: u8 = 70;
 
 pub fn revoked(store: &Store) -> String {
     store.setting(REVOKED_SETTING).ok().flatten().unwrap_or_default()
@@ -32,7 +43,7 @@ pub fn merge_revocations(store: &Store, list: &shield::revocations::Revocations)
 
 pub fn merge_cached_bundle(store: &Store, dir: &Path) -> bool {
     let Ok(bundle) = shield::cache::read(dir, &shield::groups::public_key()) else { return false };
-    let list = bundle.of(shield::revocations::CATEGORY, shield::bundle::Kind::Config).next().and_then(|l| shield::revocations::parse(&l.data));
+    let list = shield::revocations::of(&bundle);
     list.is_some_and(|list| merge_revocations(store, &list))
 }
 
@@ -41,8 +52,11 @@ pub fn remember_withdrawn_repos(store: &Store) {
     let stored = store.setting(REVOKED_REPOS_SETTING).ok().flatten().unwrap_or_default();
     let mut repos: BTreeSet<u64> = stored.lines().filter_map(|l| l.parse().ok()).collect();
     let before = repos.len();
+    let themes = store.themes().unwrap_or_default().into_iter().map(|t| (t.repo_id, t.sha256));
+    let effects = store.effects().unwrap_or_default().into_iter().map(|e| (e.repo_id, e.sha256));
+    let backdrops = store.backdrops().unwrap_or_default().into_iter().map(|b| (b.repo_id, b.sha256));
     repos.extend(
-        store.themes().unwrap_or_default().iter().filter(|t| t.repo_id > 0 && shield::revocations::contains(&revoked, &t.sha256)).map(|t| t.repo_id as u64),
+        themes.chain(effects).chain(backdrops).filter(|(repo, sha)| *repo > 0 && shield::revocations::contains(&revoked, sha)).map(|(repo, _)| repo as u64),
     );
     if repos.len() != before {
         store.set_setting(REVOKED_REPOS_SETTING, &repos.iter().map(u64::to_string).collect::<Vec<_>>().join("\n")).ok();
@@ -51,8 +65,12 @@ pub fn remember_withdrawn_repos(store: &Store) {
 
 pub fn withdrawn(store: &Store, sha256: &str, repo_id: Option<u64>) -> bool {
     remember_withdrawn_repos(store);
-    let repos = store.setting(REVOKED_REPOS_SETTING).ok().flatten().unwrap_or_default();
-    shield::revocations::contains(&revoked(store), sha256) || repo_id.is_some_and(|id| repos.lines().any(|l| l == id.to_string()))
+    withdrawal_check(store)(sha256, repo_id)
+}
+
+fn withdrawal_check(store: &Store) -> impl Fn(&str, Option<u64>) -> bool {
+    let (revoked, repos) = (revoked(store), store.setting(REVOKED_REPOS_SETTING).ok().flatten().unwrap_or_default());
+    move |sha256, repo_id| shield::revocations::contains(&revoked, sha256) || repo_id.is_some_and(|id| repos.lines().any(|l| l == id.to_string()))
 }
 
 pub fn github_source(source: &str) -> Option<(u64, &str)> {
@@ -69,16 +87,306 @@ pub fn current(store: &Store, system_light: bool, safe: bool) -> Active {
     theme::resolve(store, &wanted, &|sha, repo| withdrawn(store, sha, u64::try_from(repo).ok().filter(|r| *r > 0)))
 }
 
-pub fn search_effect(store: &Store, active: &Active) -> Effect {
-    chosen(active.parsed.tokens.search_effect, store.setting(SEARCH_EFFECT_SETTING).ok().flatten().as_deref())
+/// The theme `space` picked: `None` for "Default", a private space, or a key that names no theme.
+pub fn space_pick(space: Option<&SpaceRef>) -> Option<ThemeRef> {
+    space.filter(|s| !s.private).and_then(|s| ThemeRef::parse(s.space.theme_id.as_deref()?))
 }
 
-pub fn chosen_effect(store: &Store) -> Option<Effect> {
-    store.setting(SEARCH_EFFECT_SETTING).ok().flatten().and_then(|v| Effect::parse(&v))
+/// The theme a space shows in place of `current`, which keeps choosing between the dark and the
+/// light theme under Match system. `None` when the space has no pick, in safe mode, or when the
+/// pick is gone, unreadable or withdrawn: the space then shows the chosen theme.
+pub fn for_space(store: &Store, pick: Option<&ThemeRef>, safe: bool) -> Option<Active> {
+    let pick = pick.filter(|_| !safe)?;
+    Some(theme::resolve(store, pick, &|sha, repo| withdrawn(store, sha, u64::try_from(repo).ok().filter(|r| *r > 0)))).filter(|a| a.notice.is_none())
 }
 
-pub fn set_effect(store: &Store, effect: Option<Effect>) -> Result<(), String> {
-    store.set_setting(SEARCH_EFFECT_SETTING, effect.map_or("theme", Effect::name)).map_err(|e| e.to_string())
+/// What a space can show: "Default" (the theme chosen in Settings), then each theme not withdrawn.
+pub fn space_choices(store: &Store) -> Vec<(Option<ThemeRef>, String)> {
+    let themes = cards(store).into_iter().filter(|c| !c.withdrawn).map(|c| (Some(c.id), c.name));
+    std::iter::once((None, SPACE_DEFAULT.to_owned())).chain(themes).collect()
+}
+
+pub const SPACE_DEFAULT: &str = "Default";
+
+/// The choice `by` steps away from `pick` in `space_choices`, wrapping; a pick not listed shows as
+/// Default. `by` 0 is the choice the card shows.
+pub fn space_choice<'a>(choices: &'a [(Option<ThemeRef>, String)], pick: Option<&ThemeRef>, by: isize) -> Option<&'a (Option<ThemeRef>, String)> {
+    let at = choices.iter().position(|(id, _)| id.as_ref() == pick).unwrap_or(0) as isize;
+    choices.get((at + by).rem_euclid(choices.len().max(1) as isize) as usize)
+}
+
+/// The search bar effect chosen in Settings: the theme's, none, or an installed effect.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EffectChoice {
+    Theme,
+    None,
+    Installed(Id),
+}
+
+impl EffectChoice {
+    pub fn key(self) -> String {
+        match self {
+            EffectChoice::Theme => "theme".to_owned(),
+            EffectChoice::None => "none".to_owned(),
+            EffectChoice::Installed(id) => format!("effect:{id}"),
+        }
+    }
+
+    fn parse(s: &str) -> Option<EffectChoice> {
+        match s {
+            "theme" => Some(EffectChoice::Theme),
+            "none" => Some(EffectChoice::None),
+            _ => s.strip_prefix("effect:")?.parse().ok().map(EffectChoice::Installed),
+        }
+    }
+}
+
+/// The choice in Settings. An effect stored by its name, as Settings once kept it, becomes its
+/// official copy here, installed from the compiled-in file when it is not installed yet.
+pub fn effect_choice(store: &Store) -> EffectChoice {
+    chosen(store).unwrap_or(EffectChoice::Theme)
+}
+
+fn chosen(store: &Store) -> Result<EffectChoice, String> {
+    let Some(value) = store.setting(SEARCH_EFFECT_SETTING).ok().flatten() else { return Ok(EffectChoice::Theme) };
+    EffectChoice::parse(&value).map_or_else(|| adopt_retired_effect(store, &value), Ok)
+}
+
+pub fn set_effect_choice(store: &Store, choice: EffectChoice) -> Result<(), String> {
+    store.set_setting(SEARCH_EFFECT_SETTING, &choice.key()).map_err(|e| e.to_string())
+}
+
+/// Chooses the next of: the theme's effect, none, then each installed effect that is not withdrawn.
+pub fn next_effect(store: &Store) -> Result<EffectChoice, String> {
+    let installed = effect_rows(store).into_iter().filter(|e| !e.withdrawn);
+    let order: Vec<EffectChoice> = [EffectChoice::Theme, EffectChoice::None].into_iter().chain(installed.map(|e| EffectChoice::Installed(e.id))).collect();
+    let current = effect_choice(store);
+    let next = order.iter().position(|c| *c == current).map_or(EffectChoice::Theme, |ix| order[(ix + 1) % order.len()]);
+    set_effect_choice(store, next)?;
+    Ok(next)
+}
+
+/// Adds an effect file the user chose, as Unverified, and uses it.
+pub fn add_effect(store: &Store, css: &str, now: i64) -> Result<Id, String> {
+    let origin = Origin { sha256: sha256(css.as_bytes()), ..Default::default() };
+    if withdrawn(store, &origin.sha256, None) {
+        return Err("This effect was withdrawn as unsafe and cannot be added.".to_owned());
+    }
+    let id = crate::effect_file::save(store, 0, "file", css, origin, now)?;
+    set_effect_choice(store, EffectChoice::Installed(id))?;
+    Ok(id)
+}
+
+fn adopt_retired_effect(store: &Store, value: &str) -> Result<EffectChoice, String> {
+    let Some((name, css)) = crate::effects::RETIRED.iter().find(|(name, _)| name.eq_ignore_ascii_case(value)) else { return Ok(EffectChoice::Theme) };
+    let id = match crate::theme_fetch::installed_official_effect(store, name) {
+        Some(id) => id,
+        None => {
+            let origin = Origin { sha256: sha256(css.as_bytes()), ..Default::default() };
+            if withdrawn(store, &origin.sha256, None) {
+                return Err(withdrawn_notice(&crate::effect_file::parse(css).map_or_else(|_| name.to_string(), |p| p.name)));
+            }
+            let Ok(id) = crate::effect_file::save(store, 0, &format!("official:{name}"), css, origin, crate::now()) else { return Ok(EffectChoice::Theme) };
+            id
+        }
+    };
+    let adopted = EffectChoice::Installed(id);
+    Ok(if set_effect_choice(store, adopted).is_ok() { adopted } else { EffectChoice::Theme })
+}
+
+/// What the search bar draws, and why it may differ from the choice.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SearchEffect {
+    pub style: Style,
+    pub notice: Option<String>,
+}
+
+/// The chosen effect, in the theme's effect colours when it names none. A removed, unreadable or
+/// withdrawn effect falls back to the theme's with a notice, and its row is kept.
+pub fn search_effect(store: &Store, active: &Active) -> SearchEffect {
+    let theme = Style::from_theme(&crate::prefs::accented(active.parsed.tokens, store));
+    let drawn = chosen(store).and_then(|choice| match choice {
+        EffectChoice::Theme => Ok(theme),
+        EffectChoice::None => Ok(Style { kind: Effect::None, ..theme }),
+        EffectChoice::Installed(id) => installed_style(store, id).map(|style| style.or_colors(&theme)),
+    });
+    match drawn {
+        Ok(style) => SearchEffect { style, notice: None },
+        Err(notice) => SearchEffect { style: theme, notice: Some(notice) },
+    }
+}
+
+/// Why the chosen effect is not drawn, without loading the theme.
+pub fn effect_notice(store: &Store) -> Option<String> {
+    match chosen(store) {
+        Ok(EffectChoice::Installed(id)) => installed_style(store, id).err(),
+        Ok(EffectChoice::Theme | EffectChoice::None) => None,
+        Err(notice) => Some(notice),
+    }
+}
+
+fn installed_style(store: &Store, id: Id) -> Result<Style, String> {
+    let row = store.effect(id).ok().flatten().ok_or_else(|| "The chosen search bar effect was removed.".to_owned())?;
+    if withdrawn(store, &row.sha256, effect_repo(&row)) {
+        return Err(withdrawn_notice(&row.name));
+    }
+    crate::effect_file::parse(&row.css).map(|p| p.style).map_err(|e| format!("\u{201C}{}\u{201D} could not be used: {e}", shown(&row.name)))
+}
+
+fn withdrawn_notice(name: &str) -> String {
+    format!("\u{201C}{}\u{201D} was withdrawn as unsafe and is no longer used.", shown(name))
+}
+
+fn effect_repo(row: &store::InstalledEffect) -> Option<u64> {
+    u64::try_from(row.repo_id).ok().filter(|r| *r > 0)
+}
+
+/// An installed effect as Settings lists it; a withdrawn one can be removed but not chosen.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EffectRow {
+    pub id: Id,
+    pub name: String,
+    pub badge: String,
+    pub withdrawn: bool,
+}
+
+pub fn effect_rows(store: &Store) -> Vec<EffectRow> {
+    remember_withdrawn_repos(store);
+    let is_withdrawn = withdrawal_check(store);
+    let rows = store.effects().unwrap_or_default().into_iter();
+    rows.map(|e| {
+        let withdrawn = is_withdrawn(&e.sha256, effect_repo(&e));
+        let badge = if withdrawn { "Withdrawn as unsafe".to_owned() } else { badge(&e.source) };
+        EffectRow { id: e.id, name: shown(&e.name), badge, withdrawn }
+    })
+    .collect()
+}
+
+/// Deletes an installed effect; a choice that named it goes back to the theme's.
+pub fn remove_effect(store: &Store, id: Id) -> Result<(), String> {
+    remember_withdrawn_repos(store);
+    let stored = store.setting(SEARCH_EFFECT_SETTING).ok().flatten().unwrap_or_default();
+    let official = store.effect(id).ok().flatten().and_then(|e| e.source.strip_prefix("official:").map(str::to_owned));
+    let chosen = EffectChoice::parse(&stored) == Some(EffectChoice::Installed(id)) || official.is_some_and(|name| name.eq_ignore_ascii_case(&stored));
+    store.delete_effect(id).map_err(|e| e.to_string())?;
+    if chosen {
+        set_effect_choice(store, EffectChoice::Theme)?;
+    }
+    Ok(())
+}
+
+/// The start page backdrop chosen in Settings: the theme's, none, or an installed backdrop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BackdropChoice {
+    Theme,
+    None,
+    Installed(Id),
+}
+
+impl BackdropChoice {
+    pub fn key(self) -> String {
+        match self {
+            BackdropChoice::Theme => "theme".to_owned(),
+            BackdropChoice::None => "none".to_owned(),
+            BackdropChoice::Installed(id) => format!("backdrop:{id}"),
+        }
+    }
+
+    fn parse(s: &str) -> Option<BackdropChoice> {
+        match s {
+            "theme" => Some(BackdropChoice::Theme),
+            "none" => Some(BackdropChoice::None),
+            _ => s.strip_prefix("backdrop:")?.parse().ok().map(BackdropChoice::Installed),
+        }
+    }
+}
+
+pub fn backdrop_choice(store: &Store) -> BackdropChoice {
+    store.setting(BACKDROP_SETTING).ok().flatten().and_then(|v| BackdropChoice::parse(&v)).unwrap_or(BackdropChoice::Theme)
+}
+
+pub fn set_backdrop_choice(store: &Store, choice: BackdropChoice) -> Result<(), String> {
+    store.set_setting(BACKDROP_SETTING, &choice.key()).map_err(|e| e.to_string())
+}
+
+/// Chooses the next of: the theme's backdrop, none, then each installed backdrop that is not withdrawn.
+pub fn next_backdrop(store: &Store) -> Result<BackdropChoice, String> {
+    let installed = backdrop_rows(store).into_iter().filter(|b| !b.withdrawn);
+    let order: Vec<BackdropChoice> =
+        [BackdropChoice::Theme, BackdropChoice::None].into_iter().chain(installed.map(|b| BackdropChoice::Installed(b.id))).collect();
+    let current = backdrop_choice(store);
+    let next = order.iter().position(|c| *c == current).map_or(BackdropChoice::Theme, |ix| order[(ix + 1) % order.len()]);
+    set_backdrop_choice(store, next)?;
+    Ok(next)
+}
+
+/// Adds a backdrop file the user chose, as Unverified, and uses it.
+pub fn add_backdrop(store: &Store, css: &str, now: i64) -> Result<Id, String> {
+    let origin = Origin { sha256: sha256(css.as_bytes()), ..Default::default() };
+    if withdrawn(store, &origin.sha256, None) {
+        return Err("This backdrop was withdrawn as unsafe and cannot be added.".to_owned());
+    }
+    let id = crate::backdrop_file::save(store, 0, "file", css, origin, now)?;
+    set_backdrop_choice(store, BackdropChoice::Installed(id))?;
+    Ok(id)
+}
+
+/// What the start page draws behind the card: nothing, the theme's own layers or its fog, or the
+/// installed backdrop in the theme's fog colours where it names none. A removed, unreadable or
+/// withdrawn backdrop falls back to the theme's (`backdrop_notice` says why), and its row is kept.
+pub fn scene(store: &Store, active: &Active) -> Scene {
+    let tokens = &active.parsed.tokens;
+    let theme = || active.parsed.backdrop.clone().map_or_else(|| Scene::fog(tokens), |s| s.with_theme(tokens));
+    match backdrop_choice(store) {
+        BackdropChoice::Theme => theme(),
+        BackdropChoice::None => Scene::default(),
+        BackdropChoice::Installed(id) => installed_scene(store, id).map_or_else(|_| theme(), |s| s.with_theme(tokens)),
+    }
+}
+
+/// Why the chosen backdrop is not drawn.
+pub fn backdrop_notice(store: &Store) -> Option<String> {
+    match backdrop_choice(store) {
+        BackdropChoice::Installed(id) => installed_scene(store, id).err(),
+        BackdropChoice::Theme | BackdropChoice::None => None,
+    }
+}
+
+fn installed_scene(store: &Store, id: Id) -> Result<Scene, String> {
+    let row = store.backdrop(id).ok().flatten().ok_or_else(|| "The chosen backdrop was removed.".to_owned())?;
+    if backdrop_withdrawn(store, &row) {
+        return Err(format!("\u{201C}{}\u{201D} was withdrawn as unsafe and is no longer used.", shown(&row.name)));
+    }
+    crate::backdrop_file::parse(&row.css).map(|p| p.scene).map_err(|e| format!("\u{201C}{}\u{201D} could not be used: {e}", shown(&row.name)))
+}
+
+fn backdrop_withdrawn(store: &Store, row: &store::InstalledBackdrop) -> bool {
+    withdrawn(store, &row.sha256, u64::try_from(row.repo_id).ok().filter(|r| *r > 0))
+}
+
+/// An installed backdrop as Settings lists it; a withdrawn one can be removed but not chosen.
+pub type BackdropRow = EffectRow;
+
+pub fn backdrop_rows(store: &Store) -> Vec<BackdropRow> {
+    remember_withdrawn_repos(store);
+    let is_withdrawn = withdrawal_check(store);
+    let rows = store.backdrops().unwrap_or_default().into_iter();
+    rows.map(|b| {
+        let withdrawn = is_withdrawn(&b.sha256, u64::try_from(b.repo_id).ok().filter(|r| *r > 0));
+        let badge = if withdrawn { "Withdrawn as unsafe".to_owned() } else { badge(&b.source) };
+        EffectRow { id: b.id, name: shown(&b.name), badge, withdrawn }
+    })
+    .collect()
+}
+
+/// Deletes an installed backdrop; a choice that named it goes back to the theme's.
+pub fn remove_backdrop(store: &Store, id: Id) -> Result<(), String> {
+    remember_withdrawn_repos(store);
+    store.delete_backdrop(id).map_err(|e| e.to_string())?;
+    if backdrop_choice(store) == BackdropChoice::Installed(id) {
+        set_backdrop_choice(store, BackdropChoice::Theme)?;
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -122,6 +430,19 @@ pub fn set_transparency(store: &Store, percent: u8) -> Result<(), String> {
 
 pub fn set_blur(store: &Store, on: bool) -> Result<(), String> {
     if GLASS_BLUR.set(store, on) { Ok(()) } else { Err("The setting could not be saved.".to_owned()) }
+}
+
+/// How clear Liquid Glass controls are, from 0 (tinted with the theme) to 100 (clear).
+pub fn liquid_clearness(store: &Store) -> u8 {
+    store.setting(LIQUID_CLEARNESS_SETTING).ok().flatten().and_then(|v| v.parse::<u8>().ok()).map_or(LIQUID_CLEARNESS_DEFAULT, |v| v.min(100))
+}
+
+pub fn set_liquid_clear(store: &Store, on: bool) -> Result<(), String> {
+    if LIQUID_CLEAR.set(store, on) { Ok(()) } else { Err("The setting could not be saved.".to_owned()) }
+}
+
+pub fn set_liquid_clearness(store: &Store, percent: u8) -> Result<(), String> {
+    store.set_setting(LIQUID_CLEARNESS_SETTING, &percent.min(100).to_string()).map_err(|e| e.to_string())
 }
 
 /// Classic keeps the theme's own corners until the user picks others.
@@ -334,8 +655,7 @@ impl Tint {
     }
 
     pub fn tokens(&self) -> Tokens {
-        let (base, scheme) = if self.light { (ThemeRef::LIGHT, Scheme::Light) } else { (ThemeRef::BuiltIn(theme::BUILT_IN[2].0), Scheme::Dark) };
-        let css = theme::BUILT_IN.iter().find(|(id, _)| ThemeRef::BuiltIn(id) == base).map_or(theme::BUILT_IN[0].1, |(_, css)| css);
+        let (css, scheme) = if self.light { (theme::BUILT_IN[1].1, Scheme::Light) } else { (theme::RETIRED[0].1, Scheme::Dark) };
         let base = theme::parse(css, Source::BuiltIn).map_or(Tokens::DARK, |p| p.tokens);
         let first = self.colours.first().copied().unwrap_or(crate::prefs::ACCENTS[0].1);
         let second = self.colours.get(1).copied().unwrap_or(first);
@@ -371,6 +691,8 @@ pub fn set_your_colours(store: &Store, tint: &Tint, now: i64) -> Result<Id, Stri
         adjusted: Vec::new(),
         warnings: Vec::new(),
         sites: Vec::new(),
+        backdrop: None,
+        layers_css: String::new(),
     };
     let css = theme::to_css(&parsed);
     let previous = store
@@ -412,7 +734,7 @@ pub fn read_bytes(name: &str, bytes: Vec<u8>) -> Result<String, String> {
         return Err("Choose a .css file.".to_owned());
     }
     if bytes.len() > theme::MAX_THEME_BYTES {
-        return Err(theme::ThemeError::TooLarge.to_string());
+        return Err(format!("The file is larger than {} KB.", theme::MAX_THEME_BYTES / 1024));
     }
     String::from_utf8(bytes).map_err(|_| "The file is not UTF-8 text.".to_owned())
 }
@@ -436,17 +758,31 @@ mod tests {
     }
 
     #[test]
+    fn liquid_glass_starts_off_and_keeps_its_clearness_in_range() {
+        let (_d, s) = store();
+        assert!(!LIQUID_GLASS.on(&s));
+        assert!(!LIQUID_CLEAR.on(&s), "frosted until the user picks clear");
+        set_liquid_clear(&s, true).unwrap();
+        assert!(LIQUID_CLEAR.on(&s));
+        assert_eq!(liquid_clearness(&s), 70);
+        set_liquid_clearness(&s, 250).unwrap();
+        assert_eq!(liquid_clearness(&s), 100);
+        s.set_setting(LIQUID_CLEARNESS_SETTING, "x").unwrap();
+        assert_eq!(liquid_clearness(&s), 70);
+    }
+
+    #[test]
     fn an_added_theme_is_used_for_its_scheme_and_lists_unverified_with_styles_off() {
         let (_d, s) = store();
         let id = add(&s, MINE, 1).unwrap();
         assert_eq!(Selection::load(&s).dark, ThemeRef::Stored(id), "without Match system a light theme still shows");
         let active = current(&s, true, false);
         assert_eq!(active.id, ThemeRef::Stored(id));
-        assert_eq!(search_effect(&s, &active), Effect::Flames);
-        set_effect(&s, Some(Effect::None)).unwrap();
-        assert_eq!((search_effect(&s, &active), chosen_effect(&s)), (Effect::None, Some(Effect::None)));
-        set_effect(&s, None).unwrap();
-        assert_eq!(chosen_effect(&s), None);
+        assert_eq!(search_effect(&s, &active).style.kind, Effect::Flames);
+        set_effect_choice(&s, EffectChoice::None).unwrap();
+        assert_eq!((search_effect(&s, &active).style.kind, effect_choice(&s)), (Effect::None, EffectChoice::None));
+        set_effect_choice(&s, EffectChoice::Theme).unwrap();
+        assert_eq!(effect_choice(&s), EffectChoice::Theme);
         let card = cards(&s).into_iter().find(|c| c.stored == Some(id)).unwrap();
         assert_eq!(
             (card.name.as_str(), card.badge.as_str(), card.unverified, card.page_css, card.scheme),
@@ -465,6 +801,146 @@ mod tests {
     }
 
     #[test]
+    fn each_effect_once_named_in_settings_becomes_its_official_copy_once() {
+        let (_d, s) = store();
+        let active = current(&s, false, false);
+        let theme = Style::from_theme(&active.parsed.tokens);
+        for (name, css) in crate::effects::RETIRED {
+            s.set_setting(SEARCH_EFFECT_SETTING, &name.to_uppercase()).unwrap();
+            let drawn = search_effect(&s, &active);
+            assert_eq!(drawn, SearchEffect { style: Style { kind: Effect::parse(name).unwrap(), ..theme }, notice: None }, "{name}: today's look");
+            let EffectChoice::Installed(id) = effect_choice(&s) else { panic!("{name} was not adopted") };
+            let row = s.effect(id).unwrap().unwrap();
+            assert_eq!((row.source, row.css.as_str(), row.sha256), (format!("official:{name}"), css, sha256(css.as_bytes())));
+            assert_eq!(row.kind, *name);
+            s.set_setting(SEARCH_EFFECT_SETTING, name).unwrap();
+            assert_eq!(effect_choice(&s), EffectChoice::Installed(id), "{name}: an installed copy is reused");
+        }
+        assert_eq!(s.effects().unwrap().len(), 4);
+        let (_d2, fresh) = store();
+        merge_revocations(&fresh, &Revocations { sha256: vec![sha256(crate::effects::RETIRED[0].1.as_bytes())] });
+        fresh.set_setting(SEARCH_EFFECT_SETTING, crate::effects::RETIRED[0].0).unwrap();
+        assert_eq!((effect_choice(&fresh), fresh.effects().unwrap().len()), (EffectChoice::Theme, 0), "a withdrawn copy is not installed");
+        let notice = "\u{201C}Glow\u{201D} was withdrawn as unsafe and is no longer used.".to_owned();
+        assert_eq!(search_effect(&fresh, &active), SearchEffect { style: theme, notice: Some(notice.clone()) }, "and says why");
+        assert_eq!(effect_notice(&fresh), Some(notice));
+        s.set_setting(SEARCH_EFFECT_SETTING, "fire").unwrap();
+        assert_eq!(effect_choice(&s), EffectChoice::Theme);
+        assert_eq!(s.effects().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn an_effect_falls_back_to_the_themes_when_removed_or_withdrawn() {
+        let (_d, s) = store();
+        let active = current(&s, false, false);
+        let theme = Style::from_theme(&active.parsed.tokens);
+        assert_eq!(search_effect(&s, &active), SearchEffect { style: theme, notice: None });
+        s.set_setting(SEARCH_EFFECT_SETTING, "sparkle").unwrap();
+        let EffectChoice::Installed(id) = effect_choice(&s) else { panic!() };
+        assert_eq!(search_effect(&s, &active).style.kind, Effect::Sparkle);
+        let css = "@tarn-effect { name: Mine; } :root { --tarn-effect: aurora; --tarn-effect-colors: #102030, #405060; --tarn-effect-speed: 80 }";
+        let mine = crate::effect_file::save(&s, 0, "file", css, Origin { sha256: sha256(css.as_bytes()), ..Default::default() }, 1).unwrap();
+        set_effect_choice(&s, EffectChoice::Installed(mine)).unwrap();
+        assert_eq!(search_effect(&s, &active).style, Style::new(Effect::Aurora, &[0x102030ff, 0x405060ff], 100, 80), "its own colours");
+        merge_revocations(&s, &Revocations { sha256: vec![sha256(css.as_bytes())] });
+        let drawn = search_effect(&s, &active);
+        assert_eq!(drawn.style, theme);
+        assert!(drawn.notice.unwrap().contains("\u{201C}Mine\u{201D} was withdrawn"));
+        s.set_setting(SEARCH_EFFECT_SETTING, "effect:999").unwrap();
+        assert!(search_effect(&s, &active).notice.unwrap().contains("removed"));
+        set_effect_choice(&s, EffectChoice::Installed(id)).unwrap();
+        remove_effect(&s, mine).unwrap();
+        assert_eq!(effect_choice(&s), EffectChoice::Installed(id), "removing another effect keeps the choice");
+        remove_effect(&s, id).unwrap();
+        assert_eq!((effect_choice(&s), s.effect(id).unwrap()), (EffectChoice::Theme, None));
+        s.set_setting(SEARCH_EFFECT_SETTING, "glow").unwrap();
+        let EffectChoice::Installed(glow) = effect_choice(&s) else { panic!() };
+        s.set_setting(SEARCH_EFFECT_SETTING, "Glow").unwrap();
+        remove_effect(&s, glow).unwrap();
+        assert_eq!(
+            (s.setting(SEARCH_EFFECT_SETTING).unwrap().as_deref(), s.effects().unwrap().len()),
+            (Some("theme"), 0),
+            "a legacy name is not adopted again"
+        );
+        let other = add_effect(&s, ":root { --tarn-effect: flames }", 2).unwrap();
+        s.set_setting(SEARCH_EFFECT_SETTING, "fire").unwrap();
+        remove_effect(&s, other).unwrap();
+        assert_eq!(s.setting(SEARCH_EFFECT_SETTING).unwrap().as_deref(), Some("fire"), "an unrelated choice is kept");
+    }
+
+    #[test]
+    fn effects_cycle_from_the_palette_and_follow_the_users_accent() {
+        let (_d, s) = store();
+        let active = current(&s, false, false);
+        assert!(crate::prefs::set_accent_choice(&s, 3));
+        let accent = crate::prefs::accent(&s).unwrap() << 8 | 0xff;
+        assert_eq!(search_effect(&s, &active).style.color(0), Some(accent), "an effect without colours takes the user's accent");
+        assert_eq!(next_effect(&s), Ok(EffectChoice::None));
+        assert_eq!(next_effect(&s), Ok(EffectChoice::Theme), "nothing installed: theme and none only");
+        let css = "@tarn-effect { name: Mine; } :root { --tarn-effect: glow }";
+        let mine = add_effect(&s, css, 1).unwrap();
+        assert_eq!((effect_choice(&s), s.effect(mine).unwrap().unwrap().source.as_str()), (EffectChoice::Installed(mine), "file"));
+        assert_eq!(search_effect(&s, &active).style.color(0), Some(accent));
+        assert_eq!(next_effect(&s), Ok(EffectChoice::Theme));
+        assert_eq!(next_effect(&s), Ok(EffectChoice::None));
+        assert_eq!(next_effect(&s), Ok(EffectChoice::Installed(mine)));
+        merge_revocations(&s, &Revocations { sha256: vec![sha256(css.as_bytes())] });
+        assert_eq!(next_effect(&s), Ok(EffectChoice::Theme), "a withdrawn effect is skipped");
+        assert_eq!(next_effect(&s), Ok(EffectChoice::None));
+        assert!(add_effect(&s, css, 2).unwrap_err().contains("withdrawn"));
+        let rows = effect_rows(&s);
+        assert_eq!((rows.len(), rows[0].withdrawn, rows[0].badge.as_str()), (1, true, "Withdrawn as unsafe"));
+        set_effect_choice(&s, EffectChoice::Installed(mine)).unwrap();
+        assert!(effect_notice(&s).unwrap().contains("withdrawn"));
+        set_effect_choice(&s, EffectChoice::None).unwrap();
+        assert_eq!(effect_notice(&s), None);
+    }
+
+    #[test]
+    fn the_backdrop_is_the_themes_fog_or_layers_until_the_user_picks_another() {
+        let (_d, s) = store();
+        let active = current(&s, false, false);
+        assert_eq!((backdrop_choice(&s), scene(&s, &active)), (BackdropChoice::Theme, Scene::fog(&active.parsed.tokens)), "today's fog by default");
+        let layered = add(&s, "@tarn-theme { name: L; } :root { --tarn-fog-1: #010203; } @tarn-layer waves { count: 2; }", 1).unwrap();
+        let active = current(&s, false, false);
+        assert_eq!(active.id, ThemeRef::Stored(layered));
+        let drawn = scene(&s, &active);
+        assert_eq!((drawn.layers.len(), drawn.layers[0].colors.clone()), (1, active.parsed.tokens.fog.to_vec()), "the theme's layers in its fog colours");
+        set_backdrop_choice(&s, BackdropChoice::None).unwrap();
+        assert_eq!((backdrop_choice(&s), scene(&s, &active)), (BackdropChoice::None, Scene::default()));
+        let css = "@tarn-backdrop { name: Rain; } @tarn-layer particles { motion: fall; colors: #8ab4ff; } @tarn-layer blobs { }";
+        let rain = add_backdrop(&s, css, 2).unwrap();
+        assert_eq!((backdrop_choice(&s), s.backdrop(rain).unwrap().unwrap().source.as_str()), (BackdropChoice::Installed(rain), "file"));
+        let drawn = scene(&s, &active);
+        assert_eq!((drawn.layers[0].colors.clone(), drawn.layers[1].colors.clone()), (vec![0x8ab4ffff], active.parsed.tokens.fog.to_vec()));
+        assert_eq!(backdrop_notice(&s), None);
+        assert_eq!(next_backdrop(&s), Ok(BackdropChoice::Theme));
+        assert_eq!(next_backdrop(&s), Ok(BackdropChoice::None));
+        assert_eq!(next_backdrop(&s), Ok(BackdropChoice::Installed(rain)));
+        merge_revocations(&s, &Revocations { sha256: vec![sha256(css.as_bytes())] });
+        assert_eq!(scene(&s, &active), scene_of_theme(&active), "a withdrawn backdrop falls back to the theme's");
+        assert!(backdrop_notice(&s).unwrap().contains("\u{201C}Rain\u{201D} was withdrawn"));
+        let rows = backdrop_rows(&s);
+        assert_eq!((rows.len(), rows[0].withdrawn, rows[0].badge.as_str()), (1, true, "Withdrawn as unsafe"));
+        assert_eq!(next_backdrop(&s), Ok(BackdropChoice::Theme), "a withdrawn backdrop is skipped");
+        assert_eq!(next_backdrop(&s), Ok(BackdropChoice::None));
+        assert_eq!(next_backdrop(&s), Ok(BackdropChoice::Theme));
+        assert!(add_backdrop(&s, css, 3).unwrap_err().contains("withdrawn"));
+        assert!(add_backdrop(&s, "@tarn-layer waves { }", 3).unwrap_err().contains("not a backdrop"));
+        s.set_setting(BACKDROP_SETTING, "backdrop:999").unwrap();
+        assert!(backdrop_notice(&s).unwrap().contains("removed"));
+        s.set_setting(BACKDROP_SETTING, "fog").unwrap();
+        assert_eq!(backdrop_choice(&s), BackdropChoice::Theme);
+        set_backdrop_choice(&s, BackdropChoice::Installed(rain)).unwrap();
+        remove_backdrop(&s, rain).unwrap();
+        assert_eq!((backdrop_choice(&s), s.backdrop(rain).unwrap(), backdrop_rows(&s).len()), (BackdropChoice::Theme, None, 0));
+    }
+
+    fn scene_of_theme(active: &Active) -> Scene {
+        active.parsed.backdrop.clone().unwrap().with_theme(&active.parsed.tokens)
+    }
+
+    #[test]
     fn turning_match_system_on_moves_a_light_pick_to_the_light_slot() {
         let (_d, s) = store();
         let id = add(&s, MINE, 1).unwrap();
@@ -475,6 +951,13 @@ mod tests {
     }
 
     #[test]
+    fn a_new_profile_offers_three_built_in_themes() {
+        let (_d, s) = store();
+        let names: Vec<String> = cards(&s).into_iter().filter(|c| c.badge == "Built in").map(|c| c.name).collect();
+        assert_eq!(names, ["Tarn", "Tarn Light", "High Contrast"]);
+    }
+
+    #[test]
     fn match_system_picks_by_appearance_and_reset_goes_back_to_tarn() {
         let (_d, s) = store();
         set_match_system(&s, true).unwrap();
@@ -482,8 +965,8 @@ mod tests {
         assert_eq!(Selection::load(&s).light, ThemeRef::Stored(id));
         assert_eq!(current(&s, true, false).id, ThemeRef::Stored(id));
         assert_eq!(current(&s, false, false).id, ThemeRef::DARK);
-        select(&s, ThemeRef::BuiltIn("graphite"), Scheme::Dark).unwrap();
-        assert_eq!(current(&s, false, false).id, ThemeRef::BuiltIn("graphite"));
+        select(&s, ThemeRef::BuiltIn("high-contrast"), Scheme::Dark).unwrap();
+        assert_eq!(current(&s, false, false).id, ThemeRef::BuiltIn("high-contrast"));
         reset(&s).unwrap();
         assert_eq!(Selection::load(&s), Selection { dark: ThemeRef::DARK, light: ThemeRef::LIGHT, match_system: false });
     }
@@ -522,6 +1005,11 @@ mod tests {
         assert!(cards(&s).iter().any(|c| c.stored == Some(copy) && c.withdrawn));
         remove(&s, id).unwrap();
         assert!(withdrawn(&s, "", Some(7)) && !withdrawn(&s, "", Some(9)));
+        let origin = Origin { repo_id: 9, owner_id: 8, tag: "v1".into(), sha256: "c".repeat(64) };
+        let backdrop = crate::backdrop_file::save(&s, 0, "github:9:o/b", "@tarn-backdrop { name: B; } @tarn-layer blobs { }", origin, 1).unwrap();
+        merge_revocations(&s, &Revocations { sha256: vec!["c".repeat(64)] });
+        remove_backdrop(&s, backdrop).unwrap();
+        assert!(withdrawn(&s, "", Some(9)), "a backdrop's repository too");
     }
 
     #[test]
@@ -535,6 +1023,43 @@ mod tests {
         assert_eq!(shown("a\u{202e}b\n  c\u{7}"), "ab c");
         assert_eq!((hex(0x1f75b0ff), hex(0x1f75b080)), ("#1f75b0".to_owned(), "#1f75b080".to_owned()));
         assert_eq!(badge("official:x"), "Official");
+    }
+
+    #[test]
+    fn a_space_shows_its_own_theme_until_it_is_gone_or_withdrawn() {
+        let (_d, s) = store();
+        let profile = s.create_profile("P", "u", false).unwrap();
+        let mut space = SpaceRef { private: false, space: s.create_space(profile.id, "Work", "").unwrap() };
+        assert_eq!(space_pick(Some(&space)), None, "a new space shows the chosen theme");
+        let mine = add(&s, MINE, 1).unwrap();
+        select(&s, ThemeRef::DARK, Scheme::Dark).unwrap();
+        space.space.theme_id = Some(ThemeRef::Stored(mine).key());
+        let pick = space_pick(Some(&space));
+        assert_eq!(pick, Some(ThemeRef::Stored(mine)));
+        assert_eq!(for_space(&s, pick.as_ref(), false).unwrap().id, ThemeRef::Stored(mine), "whatever the appearance");
+        assert_eq!(for_space(&s, pick.as_ref(), true), None, "safe mode");
+        assert_eq!(space_pick(Some(&SpaceRef { private: true, ..space.clone() })), None, "private spaces keep the chosen theme");
+        space.space.theme_id = Some("builtin:nope".into());
+        assert_eq!(space_pick(Some(&space)), None);
+        assert_eq!(for_space(&s, Some(&ThemeRef::BuiltIn("high-contrast")), false).unwrap().id, ThemeRef::BuiltIn("high-contrast"));
+        assert_eq!(for_space(&s, Some(&ThemeRef::Stored(999)), false), None, "a theme this device does not have");
+
+        let choices = space_choices(&s);
+        assert_eq!(choices[0], (None, SPACE_DEFAULT.to_owned()));
+        let mine_at = choices.iter().position(|(id, _)| *id == Some(ThemeRef::Stored(mine))).unwrap();
+        assert_eq!(space_choice(&choices, None, mine_at as isize).unwrap().0, Some(ThemeRef::Stored(mine)));
+        assert_eq!(space_choice(&choices, None, -1), choices.last(), "steps wrap");
+        assert_eq!(space_choice(&choices, choices.last().unwrap().0.as_ref(), 1).unwrap().0, None);
+        assert_eq!(space_choice(&choices, Some(&ThemeRef::Stored(999)), 0).unwrap().1, SPACE_DEFAULT, "an unlisted pick shows as Default");
+        assert_eq!(space_choice(&[], None, 1), None);
+        assert!(choices.contains(&(Some(ThemeRef::Stored(mine)), "Mine".to_owned())));
+        merge_revocations(&s, &Revocations { sha256: vec![sha256(MINE.as_bytes())] });
+        assert_eq!(for_space(&s, Some(&ThemeRef::Stored(mine)), false), None, "withdrawn");
+        assert!(!space_choices(&s).iter().any(|(id, _)| *id == Some(ThemeRef::Stored(mine))));
+
+        s.set_space_theme(space.space.id, Some(&ThemeRef::Stored(mine).key())).unwrap();
+        remove(&s, mine).unwrap();
+        assert_eq!(s.spaces(profile.id).unwrap()[0].theme_id, None, "removing the theme sends the space back to Default");
     }
 
     #[test]

@@ -1,10 +1,16 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use std::cell::RefCell;
 use std::sync::{OnceLock, RwLock};
 
+use browser_core::site::{Sets, SiteRules};
+
 use engine::content_rules::{self, Request, ResourceKind, RuleList, Verdict};
-use engine::nav_policy::{self, Decision, LevelAction, Site, Source};
+use engine::nav_policy::{self, Decision, GateAction, LevelAction, Site, Source};
 use engine::view_policy;
-use shield::ShieldLevel;
 use shield::matcher::Matcher;
+use shield::{Category, ShieldLevel};
 use url::Url;
 
 pub const ALLOW: i32 = 0;
@@ -37,6 +43,7 @@ const KINDS: [(ResourceKind, &str); 11] = [
 ];
 
 static FILTERS: RwLock<Option<Matcher>> = RwLock::new(None);
+static SETS: RwLock<Option<Sets>> = RwLock::new(None);
 
 pub fn level(index: i32) -> ShieldLevel {
     usize::try_from(index).ok().and_then(|i| ShieldLevel::ALL.get(i).copied()).unwrap_or(ShieldLevel::Lockdown)
@@ -57,6 +64,54 @@ pub fn install_filters(matcher: Option<Matcher>) {
 
 fn filters() -> Option<Matcher> {
     FILTERS.read().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+pub fn install_sets(incoming: Sets, keep: &[Category]) {
+    SETS.write().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().install(incoming, keep);
+}
+
+fn site(url: &Url) -> Site {
+    let sets = SETS.read().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default();
+    browser_core::site::site(ShieldLevel::Standard, &SiteRules::default(), &RefCell::new(sets), url)
+}
+
+fn listed_category(url: &Url) -> Option<Category> {
+    site(url).blocked
+}
+
+/// The listed host a download from `url` waits for Keep on (threat model S11).
+pub fn malware(url: &str) -> Option<String> {
+    let url = Url::parse(url).ok()?;
+    if !site(&url).malware {
+        return None;
+    }
+    browser_core::site::site_host(&url).map(str::to_owned)
+}
+
+pub fn web_url(url: &str) -> Option<String> {
+    Url::parse(url).ok().filter(|u| matches!(u.scheme(), "http" | "https")).map(String::from)
+}
+
+pub fn url_host(url: &str) -> Option<String> {
+    Url::parse(url).ok()?.host_str().map(str::to_owned)
+}
+
+/// The category whose switched-on domain set stops a page load of `url` (`nav_policy::gate`).
+/// A window a page asks for is not `from_shell`: Android keeps no per-site pop-up choices, so
+/// this is `nav_policy::popup_allowed` at its default as well.
+pub fn listed(url: &str, from_shell: bool) -> Option<Category> {
+    let url = Url::parse(url).ok()?;
+    match nav_policy::gate(listed_category(&url), true, from_shell, false) {
+        GateAction::Warn(category) | GateAction::Notice(category) => Some(category),
+        GateAction::Allow | GateAction::Cancel => None,
+    }
+}
+
+pub fn hiding_script(url: &str) -> Option<String> {
+    let url = Url::parse(url).ok().filter(|u| matches!(u.scheme(), "http" | "https"))?;
+    let host = browser_core::site::site_host(&url)?;
+    let css = filters()?.hide_css(host);
+    (!css.is_empty()).then(|| engine::page_scripts::frame_hiding_script(host, &css))
 }
 
 pub fn decide(url: &str, source: i32) -> i32 {
@@ -129,6 +184,9 @@ pub fn verdict(url: &str, top: Option<&str>, kind: i32, level_index: i32) -> i32
     if verdict == Verdict::Block {
         return VERDICT_BLOCK;
     }
+    if kind == ResourceKind::Subdocument && nav_policy::gate(listed_category(&parsed), false, false, false) == GateAction::Cancel {
+        return VERDICT_BLOCK;
+    }
     if adblock_kind != "main_frame" && filters().is_some_and(|m| m.blocks(url, top.unwrap_or_default(), adblock_kind)) {
         return VERDICT_BLOCK;
     }
@@ -137,6 +195,26 @@ pub fn verdict(url: &str, top: Option<&str>, kind: i32, level_index: i32) -> i32
         Verdict::Block => VERDICT_BLOCK,
         Verdict::MakeHttps => VERDICT_MAKE_HTTPS,
     }
+}
+
+/// The address an extension's download starts at: on https where its site's level asks for it;
+/// `None` where `engine::tarn_ext::download_hop_allowed` refuses it (S10, S18).
+pub fn extension_download_url(url: &str, site: i32) -> Option<String> {
+    let (mut url, level) = (Url::parse(url).ok()?, level(site));
+    let https_only = level.policy().https_only;
+    if nav_policy::upgrades_to_https(&url, https_only) {
+        url.set_scheme("https").ok()?;
+    }
+    hop_allowed(&url, https_only, level).then(|| url.to_string())
+}
+
+/// Whether an extension's download that started at a site of level `start` may go on to `url`, whose site is at `site`.
+pub fn extension_download_allowed(url: &str, start: i32, site: i32) -> bool {
+    Url::parse(url).is_ok_and(|u| hop_allowed(&u, level(start).policy().https_only, level(site)))
+}
+
+fn hop_allowed(url: &Url, https_only: bool, level: ShieldLevel) -> bool {
+    engine::tarn_ext::download_hop_allowed(url, https_only, Site { level, ..site(url) })
 }
 
 #[cfg(test)]
@@ -245,7 +323,70 @@ mod tests {
             VERDICT_BLOCK,
             "a service worker's request has no top page and counts as third-party"
         );
+        install_filters(Some(Matcher::new(&["##.ad-slot\nexample.test##.promo\n"], &[], &[])));
+        let script = hiding_script("https://www.example.test/a").unwrap();
+        assert!(script.contains(".ad-slot") && script.contains(".promo") && script.contains("www.example.test"), "{script}");
+        assert!(!hiding_script("https://other.test/").unwrap().contains(".promo"));
+        assert_eq!(hiding_script("data:text/html,x"), None);
+        install_filters(Some(Matcher::new(&["##.ad-slot\n"], &[], &[]).only(false, true, true)));
+        assert_eq!(hiding_script("https://www.example.test/a"), None, "the ads switch turns element hiding off");
         install_filters(None);
         assert_eq!(verdict("http://ads.test/banner.js", page, SCRIPT, 0), VERDICT_ALLOW);
+        assert_eq!(hiding_script("https://www.example.test/a"), None);
+    }
+
+    #[test]
+    fn a_download_hop_is_read_once_and_compared_by_host() {
+        assert_eq!(web_url("https://x.example\\@b.example/f").as_deref(), Some("https://x.example/@b.example/f"));
+        assert_eq!(url_host("https://x.example\\@b.example/f").as_deref(), Some("x.example"));
+        assert_eq!(web_url("https://a@b@c.example/f").as_deref(), Some("https://a%40b@c.example/f"));
+        assert_eq!(url_host("https://user:pw@b.example/f").as_deref(), Some("b.example"));
+        assert_eq!(web_url("https://B\u{fc}cher.example/").as_deref(), Some("https://xn--bcher-kva.example/"));
+        assert_eq!(url_host("https://B\u{fc}cher.example/").as_deref(), Some("xn--bcher-kva.example"));
+        assert_eq!(url_host("http://[::1]:8080/f").as_deref(), Some("[::1]"));
+        assert_eq!(web_url("ftp://b.example/f"), None);
+        assert_eq!(web_url("not a url"), None);
+        assert_eq!(url_host("not a url"), None);
+    }
+
+    #[test]
+    fn switched_on_domain_sets_stop_pages_and_frames() {
+        let set = |host: &str| shield::domains::DomainSet::from_bytes(&shield::domains::DomainSet::encode([host])).map(std::sync::Arc::new);
+        let sets = Sets { malware: set("evil.test"), adult: set("adult.test"), popups: set("popup.test"), ..Sets::default() };
+        install_sets(sets.clone(), &[Category::Malware, Category::Popups]);
+        assert_eq!(listed("https://evil.test/x", true), Some(Category::Malware));
+        assert_eq!(listed("https://adult.test/", true), None, "a switched-off category stays empty");
+        assert_eq!(listed("https://popup.test/", true), None, "the user's own load skips the pop-up set");
+        assert_eq!(listed("https://popup.test/", false), Some(Category::Popups));
+        assert_eq!(listed("https://ok.test/", false), None);
+        assert_eq!(listed("https://evil.test/frame", false), Some(Category::Malware), "a frame redirected onto the list is cancelled");
+        assert_eq!(malware("https://evil.test/setup.exe").as_deref(), Some("evil.test"));
+        assert_eq!(malware("https://EVIL.test./setup.exe").as_deref(), Some("evil.test"));
+        assert_eq!(malware("https://evil.test\\@ok.test/f").as_deref(), Some("evil.test"));
+        assert_eq!(malware("https://ok.test@evil.test/f").as_deref(), Some("evil.test"));
+        assert_eq!(malware("https://popup.test/a.zip"), None);
+        assert_eq!(malware("not a url"), None);
+        assert_eq!(verdict("https://evil.test/frame", Some("https://ok.test/"), SUB_FRAME, 0), VERDICT_BLOCK);
+        assert_eq!(verdict("https://evil.test/a.png", Some("https://ok.test/"), IMAGE, 0), VERDICT_ALLOW, "lists judge other requests");
+        let standard = ShieldLevel::ALL.iter().position(|l| *l == ShieldLevel::Standard).unwrap() as i32;
+        assert_eq!(extension_download_url("https://evil.test/a.zip", standard), None, "an extension's download never starts on a list");
+        assert!(!extension_download_allowed("https://popup.test/a.zip", standard, standard), "nor follows a hop onto one");
+        install_sets(sets, &[]);
+        assert_eq!(listed("https://evil.test/x", true), None);
+    }
+
+    #[test]
+    fn an_extensions_download_stays_off_the_local_network_lockdown_and_plain_http_where_asked() {
+        let index = |l: ShieldLevel| ShieldLevel::ALL.iter().position(|x| *x == l).unwrap() as i32;
+        let (standard, strict, lockdown) = (index(ShieldLevel::Standard), index(ShieldLevel::Strict), index(ShieldLevel::Lockdown));
+        assert_eq!(extension_download_url("https://files.test/a.zip", standard).as_deref(), Some("https://files.test/a.zip"));
+        assert_eq!(extension_download_url("http://files.test/a.zip", strict).as_deref(), Some("https://files.test/a.zip"), "Strict asks for https");
+        assert_eq!(extension_download_url("http://files.test/a.zip", standard).as_deref(), Some("http://files.test/a.zip"));
+        assert_eq!(extension_download_url("https://files.test/a.zip", lockdown), None);
+        assert_eq!(extension_download_url("http://192.168.1.1/a.zip", standard), None, "never into the local network");
+        assert!(extension_download_allowed("https://cdn.test/a.zip", standard, standard));
+        assert!(!extension_download_allowed("http://cdn.test/a.zip", strict, standard), "a download started on https stays there");
+        assert!(!extension_download_allowed("https://cdn.test/a.zip", standard, lockdown));
+        assert!(!extension_download_allowed("http://10.0.0.1/a.zip", standard, standard));
     }
 }

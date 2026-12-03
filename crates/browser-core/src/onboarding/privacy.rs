@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use store::Store;
 
 use super::Client;
@@ -55,7 +58,7 @@ impl Choice {
         match self.reach {
             Reach::Every => true,
             Reach::Desktop => desktop,
-            Reach::FilterUpdates => desktop && shield::update::configured(),
+            Reach::FilterUpdates => shield::update::configured(),
             Reach::Updater => desktop && cfg!(any(target_os = "macos", windows)),
             Reach::Mac => desktop && cfg!(target_os = "macos"),
             Reach::Sidebar => client != Client::Phone,
@@ -97,9 +100,9 @@ pub const CHOICES: [Choice; 10] = [
         reach: Reach::Every,
     },
     Choice {
-        switch: on(crate::incoming::LOCALHOST_FROM_APPS),
+        switch: crate::prefs::LOCALHOST_FROM_APPS,
         name: "Open localhost links from other apps",
-        note: "A link to this computer from a terminal or editor opens directly. Off: Tarn asks first, since a link in a mail could reach services running here.",
+        note: "A link to this computer from a terminal or editor opens directly. Off: Tarn refuses it, since a link in a mail could reach services running here.",
         group: Group::Reaches,
         reach: Reach::Desktop,
     },
@@ -127,7 +130,7 @@ pub const CHOICES: [Choice; 10] = [
     Choice {
         switch: on(crate::settings::SUGGESTIONS),
         name: "Suggest open tabs and history",
-        note: "Shown under the address field as you type. Nothing you type leaves this device.",
+        note: crate::settings::SUGGESTIONS_NOTE,
         group: Group::Kept,
         reach: Reach::Every,
     },

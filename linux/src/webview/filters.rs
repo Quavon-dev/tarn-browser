@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -32,6 +35,7 @@ thread_local! {
     static SETS: RefCell<Sets> = RefCell::default();
     static SET_CATEGORIES: RefCell<Option<Vec<Category>>> = const { RefCell::new(None) };
     static LOADED: RefCell<Status> = RefCell::default();
+    static STAGED: RefCell<Vec<(&'static str, Vec<UserContentFilter>)>> = RefCell::default();
 }
 
 pub fn youtube_script() -> String {
@@ -152,11 +156,12 @@ pub fn loaded() -> Status {
     LOADED.with_borrow(Clone::clone)
 }
 
-pub fn replace(groups: Vec<Group>, done: impl FnOnce(Result<(), String>) + 'static) {
-    glib::MainContext::default().spawn_local(async move { done(replace_groups(groups).await) });
+/// Compiles every group and keeps them for `commit`; when one fails, none is kept.
+pub fn stage(groups: Vec<Group>, done: impl FnOnce(Result<(), String>) + 'static) {
+    glib::MainContext::default().spawn_local(async move { done(stage_groups(groups).await) });
 }
 
-async fn replace_groups(groups: Vec<Group>) -> Result<(), String> {
+async fn stage_groups(groups: Vec<Group>) -> Result<(), String> {
     let mut ready = Vec::new();
     for group in groups {
         let name = group.name;
@@ -168,8 +173,18 @@ async fn replace_groups(groups: Vec<Group>) -> Result<(), String> {
             }
         }
     }
+    STAGED.set(ready);
+    Ok(())
+}
+
+pub fn discard() {
+    let staged = STAGED.take();
+    glib::MainContext::default().spawn_local(async move { drop_unused(staged.iter().flat_map(|(_, filters)| filters)).await });
+}
+
+pub fn commit() {
     let mut stale = Vec::new();
-    for (name, filters) in ready {
+    for (name, filters) in STAGED.take() {
         let old = GROUPS.with_borrow_mut(|g| match g {
             Groups::Ready(compiled) => compiled.insert(name.to_owned(), filters.clone()).unwrap_or_default(),
             _ => Vec::new(),
@@ -179,10 +194,11 @@ async fn replace_groups(groups: Vec<Group>) -> Result<(), String> {
         stale.extend(old.iter().filter_map(UserContentFilter::identifier).filter(|id| !kept.contains(id)));
     }
     let store = STORE.with(Clone::clone);
-    for id in stale {
-        store.remove_future(&id).await.ok();
-    }
-    Ok(())
+    glib::MainContext::default().spawn_local(async move {
+        for id in stale {
+            store.remove_future(&id).await.ok();
+        }
+    });
 }
 
 #[cfg(test)]
@@ -276,7 +292,7 @@ mod tests {
     #[test]
     fn an_update_installs_the_sets_of_the_wanted_categories_and_the_youtube_script() {
         SET_CATEGORIES.set(Some(vec![Category::Malware]));
-        install_update(Sets { malware: set("bad.test"), adult: set("adult.test"), popups: None }, "updated youtube script".into(), || ());
+        install_update(Sets { malware: set("bad.test"), adult: set("adult.test"), popups: None, ..Sets::default() }, "updated youtube script".into(), || ());
         assert!(malware().is_some_and(|s| s.contains("bad.test")), "the malware set of the update is live");
         assert!(SETS.with_borrow(|s| s.adult.is_none()), "a category switched off stays empty");
         assert_eq!(youtube_script(), "updated youtube script");

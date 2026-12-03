@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use store::{Id, TabKind, WebEngine};
 
 use crate::shortcuts::Action;
@@ -53,6 +56,7 @@ pub struct Tab {
     pub burner: bool,
     pub custom_title: bool,
     pub drift: Option<String>,
+    pub drifted: bool,
     pub grouped: bool,
     pub muted: Option<bool>,
     pub sleepable: bool,
@@ -91,12 +95,10 @@ pub fn items(tab: &Tab, offered: impl Fn(Command) -> bool) -> Vec<Item> {
             .collect(),
         )
     });
-    let drift = tab.drift.as_ref().map(|host| {
-        [
-            command(Command::ReturnToPinned, &format!("Return to {host}"), true, None),
-            command(Command::SetPinnedUrl, "Set Pinned URL to Current Page", true, None),
-        ]
-    });
+    let drift = [
+        tab.drift.as_ref().and_then(|host| command(Command::ReturnToPinned, &format!("Return to {host}"), true, None)),
+        tab.drifted.then(|| command(Command::SetPinnedUrl, "Set Pinned URL to Current Page", true, None)).flatten(),
+    ];
     let spaces = (!tab.spaces.is_empty())
         .then(|| Item::Submenu("Move to Space", tab.spaces.iter().filter_map(|(ix, name)| command(Command::MoveToSpace(*ix), name, true, None)).collect()));
     let groups = (ephemeral && offered(Command::NewGroup)).then(|| {
@@ -125,7 +127,7 @@ pub fn items(tab: &Tab, offered: impl Fn(Command) -> bool) -> Vec<Item> {
     if tab.custom_title {
         items.push(command(Command::ResetTitle, "Reset Title", true, None));
     }
-    items.extend(drift.into_iter().flatten());
+    items.extend(drift);
     items.extend([Some(Item::Separator), spaces, groups]);
     if ephemeral && tab.grouped {
         items.push(command(Command::RemoveFromGroup, "Remove from Group", true, None));
@@ -181,6 +183,7 @@ mod tests {
             burner: false,
             custom_title: false,
             drift: None,
+            drifted: false,
             grouped: false,
             muted: Some(false),
             sleepable: false,
@@ -278,13 +281,15 @@ mod tests {
 
     #[test]
     fn a_pinned_tab_unloads_and_a_tile_cannot_be_pinned_or_renamed() {
-        let drifted = Tab { spaces: vec![(1, "Work".into())], custom_title: true, drift: Some("mail.example".into()), ..tab(TabKind::Pinned) };
+        let drifted = Tab { spaces: vec![(1, "Work".into())], custom_title: true, drift: Some("mail.example".into()), drifted: true, ..tab(TabKind::Pinned) };
         let pinned = labels(&items(&drifted, all));
         assert!(pinned.ends_with(&["-".into(), "Mute Site".into(), "(Sleep Tab)".into(), "Sleep Other Tabs".into(), "-".into(), "Unload Tab".into()]));
         assert!(pinned.windows(3).any(|w| w == ["Reset Title", "Return to mail.example", "Set Pinned URL to Current Page"]));
         assert!(pinned.windows(2).any(|w| w == ["# Move to Space", "  Work"]));
         assert!(pinned.contains(&"Unpin Tab".to_owned()));
         assert!(!pinned.iter().any(|l| l.contains("Close") && !l.contains("Split") || l.contains("Group")));
+        let unreachable = labels(&items(&Tab { drifted: true, ..tab(TabKind::Pinned) }, all));
+        assert!(unreachable.contains(&"Set Pinned URL to Current Page".to_owned()) && !unreachable.iter().any(|l| l.starts_with("Return to")));
         let tile = labels(&items(&tab(TabKind::Tile), all));
         assert!(tile.contains(&"(Pin Tab)".to_owned()) && tile.contains(&"(Rename)".to_owned()) && tile.contains(&"Remove from Tiles".to_owned()));
     }

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Themes withdrawn as unsafe, delivered in the signed filter bundle (threat model S29). The list
 //! names each theme file by its sha256; Tarn keeps every hash it has seen, so an older bundle
 //! cannot bring a withdrawn theme back.
@@ -5,6 +8,8 @@
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
+
+use crate::bundle::{Kind, VerifiedBundle};
 
 /// The bundle category of the list (a valid `bundle` category: lowercase letters only); older
 /// builds verify and ignore it.
@@ -26,6 +31,10 @@ fn is_hash(h: &str) -> bool {
 pub fn parse(bytes: &[u8]) -> Option<Revocations> {
     let r: Revocations = serde_json::from_slice(bytes).ok()?;
     (r.sha256.len() <= MAX_HASHES && r.sha256.iter().all(|h| is_hash(h))).then_some(r)
+}
+
+pub fn of(bundle: &VerifiedBundle) -> Option<Revocations> {
+    bundle.of(CATEGORY, Kind::Config).next().and_then(|l| parse(&l.data))
 }
 
 /// `stored` (one hash per line) with `new` added; never drops a hash.
@@ -59,5 +68,17 @@ mod tests {
         assert!(!contains(&stored, ""));
         assert!(!contains("garbage\n", "garbage"), "only hashes are kept");
         assert_eq!(merge("garbage", &Revocations::default()), "");
+    }
+
+    #[test]
+    fn a_bundle_carries_its_list_as_config() {
+        let hash = "c".repeat(64);
+        let list =
+            |kind, data: &str| crate::bundle::VerifiedList { name: FILE.into(), category: CATEGORY.into(), kind, count: 1, data: data.as_bytes().to_vec() };
+        let bundle = |lists| VerifiedBundle { version: 1, created: String::new(), lists };
+        let json = format!("{{\"sha256\":[\"{hash}\"]}}");
+        assert_eq!(of(&bundle(vec![list(Kind::Config, &json)])), Some(Revocations { sha256: vec![hash] }));
+        assert_eq!(of(&bundle(vec![list(Kind::Filters, &json)])), None);
+        assert_eq!(of(&bundle(vec![list(Kind::Config, "not json")])), None);
     }
 }

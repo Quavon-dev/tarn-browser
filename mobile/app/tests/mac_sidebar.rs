@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use nsh_core::geometry::{Points, Size, point};
 use nsh_core::platform::{Idiom, Os};
 use nsh_engine::{EngineConfig, Root};
@@ -47,15 +50,14 @@ fn the_mac_sidebar_pins_groups_and_files_tabs_from_its_rows_and_menus() {
     }
     assert!(!app.screen().enabled("label:Duplicate").unwrap(), "an empty tab has nothing to duplicate");
     app.press("label:Pin Tab").unwrap();
-    app.wait_for("label:Pinned").unwrap();
-    assert!(!app.screen().matches("label:Close Tab").unwrap(), "a pinned tab has no close button");
+    app.wait_for("label:Close Tab").unwrap();
 
     app.long_press("label:New Tab >> nth=0").unwrap();
     app.wait_for("label:Unpin Tab").unwrap();
     app.wait_for("label:Unload Tab").unwrap();
     assert!(!app.screen().matches("text:Close Tab").unwrap(), "a pinned tab is never deleted from its menu");
     app.press("label:Add to Tiles").unwrap();
-    app.wait_for_gone("label:Pinned", WAIT).unwrap();
+    app.wait_for_gone("label:Close Tab", WAIT).unwrap();
 
     app.long_press("label:New Tab >> nth=0").unwrap();
     app.wait_for("label:Unload Tab").unwrap();
@@ -82,11 +84,15 @@ fn the_mac_sidebar_pins_groups_and_files_tabs_from_its_rows_and_menus() {
     let (tidy, row) = (bounds(&app, "label:Tidy"), bounds(&app, "label:example.com"));
     let above_tidy = tidy.origin.y.0 - 10. - (row.origin.y.0 + row.size.height.0 / 2.);
     app.drag("label:example.com", point(Points(0.), Points(above_tidy))).unwrap();
-    app.wait_for("label:Pinned").unwrap();
     app.set_environment("touch", |e| (e.os, e.idiom) = touch.unwrap()).unwrap();
     app.long_press("label:example.com").unwrap();
+    app.wait_for("label:Unpin Tab").unwrap();
     app.press("label:Unpin Tab").unwrap();
-    app.wait_for_gone("label:Pinned", WAIT).unwrap();
+    app.wait_for_gone("label:Unpin Tab", WAIT).unwrap();
+    app.long_press("label:example.com").unwrap();
+    app.wait_for("label:Pin Tab").unwrap();
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("label:Pin Tab", WAIT).unwrap();
 
     app.long_press("label:example.com").unwrap();
     app.wait_for("label:Duplicate").unwrap();

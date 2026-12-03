@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The pieces of Tarn extensions only WKWebView on iOS needs: its message handler names and the
 //! setup for `engine::tarn_ext::injections`. WebKit gives iOS no frame id, so each document of a
 //! world draws a random token, says it first, and starts every message with it.
@@ -8,6 +11,10 @@ pub const HANDLER: &str = "tarnExt";
 pub const MESSAGE: &str = "extensionMessage";
 pub const POST: &str = "extensionPost";
 pub const FRAME: &str = "extensionFrame";
+pub const RUN: &str = "extensionRun";
+pub const RUN_DONE: &str = "extensionScriptDone";
+pub const COOKIES: &str = "extensionCookies";
+pub const DOWNLOAD: &str = "extensionDownload";
 /// Hex digits of the per-document token a frame's messages start with.
 pub const TOKEN: usize = engine::tarn_ext::DOCUMENT_LEN;
 pub const SETUP: &str = "const h = globalThis.webkit && webkit.messageHandlers && webkit.messageHandlers.tarnExt; if (!h) return; \
@@ -55,9 +62,6 @@ mod tests {
     fn pages_get_the_transport_only_on_their_own_origin() {
         let script = page_script("abc", "BOOT();");
         assert!(script.contains("location.host !== \"abc\"") && script.contains("window.top !== window") && script.ends_with("BOOT();\n})();"));
-        assert_eq!(
-            engine::tarn_ext::reply(None, "{\"a\":\"</script>\"}"),
-            format!("if (typeof globalThis.__tarnExtReceive === 'function') globalThis.__tarnExtReceive({});", js_string("{\"a\":\"</script>\"}"))
-        );
+        assert_eq!(engine::tarn_ext::reply(None, "{\"a\":\"</script>\"}"), engine::tarn_ext::receive("{\"a\":\"</script>\"}"));
     }
 }

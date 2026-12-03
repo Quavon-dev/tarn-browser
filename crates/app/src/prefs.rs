@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 pub use browser_core::layout::sidebar_open;
 use gpui::{Context, Window};
 use store::Store;
@@ -12,9 +15,11 @@ pub enum Pref {
     SidebarToolbar,
     SidebarChats,
     SmallTiles,
+    WideTiles,
     SidebarCards,
     DimSleeping,
     UnreadDots,
+    PullRequestGroup,
     HoverCards,
     PagePreviews,
     AutoHideSidebar,
@@ -49,17 +54,20 @@ pub enum Pref {
     ChromiumNetworkTime,
     ChromiumAiModeCheck,
     ShieldSites,
+    MiniWindow,
 }
 
 impl Pref {
-    pub const ALL: [Pref; 41] = [
+    pub const ALL: [Pref; 44] = [
         Pref::CompactToolbar,
         Pref::SidebarToolbar,
         Pref::SidebarChats,
         Pref::SmallTiles,
+        Pref::WideTiles,
         Pref::SidebarCards,
         Pref::DimSleeping,
         Pref::UnreadDots,
+        Pref::PullRequestGroup,
         Pref::HoverCards,
         Pref::PagePreviews,
         Pref::AutoHideSidebar,
@@ -94,6 +102,7 @@ impl Pref {
         Pref::ChromiumNetworkTime,
         Pref::ChromiumAiModeCheck,
         Pref::ShieldSites,
+        Pref::MiniWindow,
     ];
 
     pub(crate) fn key(self) -> &'static str {
@@ -102,9 +111,11 @@ impl Pref {
             Pref::SidebarToolbar => browser_core::prefs::SIDEBAR_TOOLBAR.key,
             Pref::SidebarChats => browser_core::prefs::SIDEBAR_CHATS.key,
             Pref::SmallTiles => browser_core::prefs::SMALL_TILES.key,
+            Pref::WideTiles => browser_core::prefs::WIDE_TILES.key,
             Pref::SidebarCards => browser_core::prefs::SIDEBAR_CARDS.key,
             Pref::DimSleeping => browser_core::prefs::DIM_SLEEPING.key,
             Pref::UnreadDots => browser_core::prefs::UNREAD_DOTS.key,
+            Pref::PullRequestGroup => browser_core::prefs::PULL_REQUEST_GROUP.key,
             Pref::HoverCards => browser_core::prefs::HOVER_CARDS.key,
             Pref::PagePreviews => browser_core::prefs::PAGE_PREVIEWS.key,
             Pref::AutoHideSidebar => "auto_hide_sidebar",
@@ -139,6 +150,7 @@ impl Pref {
             Pref::ChromiumNetworkTime => browser_core::prefs::CHROMIUM_NETWORK_TIME.key,
             Pref::ChromiumAiModeCheck => browser_core::prefs::CHROMIUM_AI_MODE_CHECK.key,
             Pref::ShieldSites => browser_core::prefs::SHIELD_SITES.key,
+            Pref::MiniWindow => browser_core::prefs::MINI_WINDOW.key,
         }
     }
 
@@ -168,6 +180,7 @@ impl Pref {
                 | Pref::FeatureHints
                 | Pref::AutoPictureInPicture
                 | Pref::ShieldSites
+                | Pref::MiniWindow
         )
     }
 
@@ -344,6 +357,10 @@ impl Browser {
             }
             if let (Pref::NightlyUpdates, Some(updater)) = (pref, &self.core.updater) {
                 updater.set_nightly(on);
+            }
+            if pref == Pref::PullRequestGroup {
+                self.reload_space();
+                crate::shared::others(cx, |b, _, _| b.reload_space());
             }
             if pref == Pref::AutoHideSidebar {
                 self.set_sidebar_open(!on, cx);
@@ -588,13 +605,16 @@ mod tests {
             (Pref::SidebarToolbar, prefs::SIDEBAR_TOOLBAR),
             (Pref::SidebarChats, prefs::SIDEBAR_CHATS),
             (Pref::SmallTiles, prefs::SMALL_TILES),
+            (Pref::WideTiles, prefs::WIDE_TILES),
             (Pref::SidebarCards, prefs::SIDEBAR_CARDS),
             (Pref::DimSleeping, prefs::DIM_SLEEPING),
             (Pref::UnreadDots, prefs::UNREAD_DOTS),
+            (Pref::PullRequestGroup, prefs::PULL_REQUEST_GROUP),
             (Pref::PagePreviews, prefs::PAGE_PREVIEWS),
             (Pref::ChromiumNetworkTime, prefs::CHROMIUM_NETWORK_TIME),
             (Pref::ChromiumAiModeCheck, prefs::CHROMIUM_AI_MODE_CHECK),
             (Pref::ShieldSites, prefs::SHIELD_SITES),
+            (Pref::MiniWindow, prefs::MINI_WINDOW),
         ] {
             assert_eq!((pref.key(), pref.default()), (switch.key, switch.default), "{pref:?}");
         }

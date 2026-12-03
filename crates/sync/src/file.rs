@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use argon2::{Algorithm, Argon2, Params, Version};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
@@ -43,6 +46,7 @@ impl KdfParams {
 /// session so the passphrase can be dropped and opening a file costs no key derivation.
 /// Zeroized on drop.
 pub struct SyncKey {
+    key: Zeroizing<[u8; 32]>,
     cipher: XChaCha20Poly1305,
     salt: [u8; SALT_LEN],
     params: KdfParams,
@@ -60,8 +64,41 @@ impl SyncKey {
         Argon2::new(Algorithm::Argon2id, Version::V0x13, argon_params)
             .hash_password_into(passphrase.as_bytes(), &salt, key.as_mut())
             .map_err(|_| SyncError::WeakKdf)?;
+        Self::from_parts(key, salt, params)
+    }
+
+    fn from_parts(key: Zeroizing<[u8; 32]>, salt: [u8; SALT_LEN], params: KdfParams) -> Result<Self, SyncError> {
         let cipher = XChaCha20Poly1305::new_from_slice(key.as_ref()).map_err(|_| SyncError::WeakKdf)?;
-        Ok(Self { cipher, salt, params })
+        Ok(Self { key, cipher, salt, params })
+    }
+
+    /// The derived key with its set's salt and KDF parameters, as hex, for the platform's secret
+    /// store; never the passphrase.
+    pub fn export(&self) -> Zeroizing<String> {
+        let mut bytes = Zeroizing::new(Vec::with_capacity(32 + SALT_LEN + 12));
+        bytes.extend_from_slice(self.key.as_ref());
+        bytes.extend_from_slice(&self.salt);
+        for v in [self.params.memory_kib, self.params.iterations, self.params.parallelism] {
+            bytes.extend_from_slice(&v.to_le_bytes());
+        }
+        Zeroizing::new(bytes.iter().map(|b| format!("{b:02x}")).collect())
+    }
+
+    /// Reads what [`SyncKey::export`] wrote. Costs no key derivation.
+    pub fn import(hex: &str) -> Result<Self, SyncError> {
+        let digit = |c: u8| (c as char).to_digit(16).ok_or(SyncError::Malformed);
+        if hex.len() != 2 * (32 + SALT_LEN + 12) {
+            return Err(SyncError::Malformed);
+        }
+        let bytes = Zeroizing::new(hex.as_bytes().chunks(2).map(|p| Ok((digit(p[0])? << 4 | digit(p[1])?) as u8)).collect::<Result<Vec<u8>, SyncError>>()?);
+        let mut key = Zeroizing::new([0u8; 32]);
+        key.copy_from_slice(&bytes[..32]);
+        let salt = bytes[32..32 + SALT_LEN].try_into().expect("salt length");
+        let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().expect("4 bytes"));
+        let at = 32 + SALT_LEN;
+        let params = KdfParams { memory_kib: word(at), iterations: word(at + 4), parallelism: word(at + 8) };
+        params.check(KdfParams::MIN)?;
+        Self::from_parts(key, salt, params)
     }
 
     /// Salt for a new sync set. Devices joining a set take it from any existing file ([`header_kdf`]).
@@ -212,6 +249,19 @@ mod tests {
         let (params, salt) = (TEST, file[23..23 + SALT_LEN].try_into().unwrap());
         let joined = SyncKey::derive_with("correct horse", salt, params, TEST).unwrap();
         assert_eq!(open_with_key(&file, &joined), Err(SyncError::Decrypt));
+    }
+
+    #[test]
+    fn export_import_roundtrip() {
+        let key = SyncKey::from_parts(Zeroizing::new([3; 32]), SyncKey::new_salt().unwrap(), KdfParams::MIN).unwrap();
+        let file = seal_with_key(&crate::tests::sample(), &key).unwrap();
+        let back = SyncKey::import(&key.export()).unwrap();
+        assert_eq!(open_with_key(&file, &back).unwrap(), crate::tests::sample());
+        assert!(matches!(SyncKey::import(&self::key("x").export()), Err(SyncError::WeakKdf)));
+        assert!(matches!(SyncKey::import("zz"), Err(SyncError::Malformed)));
+        let mut bad = key.export().to_string();
+        bad.replace_range(0..1, "g");
+        assert!(matches!(SyncKey::import(&bad), Err(SyncError::Malformed)));
     }
 
     #[test]

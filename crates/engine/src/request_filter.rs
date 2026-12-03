@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Shield for an engine that asks about each request instead of loading WebKit rule lists:
 //! the same verdicts, read off the main thread from a snapshot the shell replaces on every change.
 

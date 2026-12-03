@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! One window's spaces and tabs: which space it shows, that space's tabs, folders and groups,
 //! the active tab, the live tabs' lifecycle and the tabs it closed. The shell keeps the views.
 
@@ -10,6 +13,7 @@ use url::Url;
 
 use crate::assistant::{Origin, ProfileKind};
 use crate::closed::ClosedTabs;
+use crate::layout::TabPlacement;
 use crate::{Core, WebsiteData};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -97,6 +101,9 @@ pub struct Model {
     openers: HashMap<TabKey, TabKey>,
     /// Tabs whose page retitled itself in the background since they were last shown, in memory only.
     unread: HashSet<TabKey>,
+    /// The current space's live folder items the user has not opened yet (`live_folder`).
+    live_unread: HashSet<Id>,
+    pull_request_group: bool,
     /// Loose tabs come before the groups, as the sidebar with the toolbar in it shows them.
     pub loose_first: bool,
     /// The last space on disk this window left, which closing the private space goes back to; in memory only.
@@ -151,6 +158,8 @@ impl Model {
             confined: None,
             openers: HashMap::new(),
             unread: HashSet::new(),
+            live_unread: HashSet::new(),
+            pull_request_group: false,
             loose_first: false,
             left_on_disk: None,
         }
@@ -172,7 +181,12 @@ impl Model {
 
     /// Whether `key` changed since it was last shown.
     pub fn unread(&self, key: TabKey) -> bool {
-        self.active != Some(key) && self.unread.contains(&key)
+        self.active != Some(key) && (self.unread.contains(&key) || !key.private && self.live_unread.contains(&key.id))
+    }
+
+    /// Forgets that the live item `key` is unread; true when it was.
+    pub(crate) fn take_live_unread(&mut self, key: TabKey) -> bool {
+        !key.private && self.live_unread.remove(&key.id)
     }
 
     pub fn burner_shown(&self) -> bool {
@@ -316,6 +330,11 @@ impl Model {
     /// Replaces the current space's lists and returns the old tabs.
     pub fn reload_space<D: WebsiteData>(&mut self, core: &Core<D>) -> Vec<Tab> {
         let (tabs, folders, groups) = self.space_lists(core, self.space_ix);
+        self.live_unread = match self.spaces.get(self.space_ix) {
+            Some(s) if !s.private => core.store(false).unread_live_items(s.space.id).unwrap_or_default(),
+            _ => HashSet::new(),
+        };
+        self.pull_request_group = crate::prefs::PULL_REQUEST_GROUP.on(&core.disk);
         self.folders = folders;
         self.groups = groups;
         std::mem::replace(&mut self.tabs, tabs)
@@ -441,7 +460,10 @@ impl Model {
     pub fn visible_tab_order(&self) -> Vec<TabKey> {
         let private = self.private();
         let active = self.active.filter(|k| k.private == private).map(|k| k.id);
-        visible_order(&self.tabs, &self.folders, &self.groups, &self.expanded, active, self.loose_first).into_iter().map(|id| TabKey { private, id }).collect()
+        visible_order(&self.tabs, &self.folders, &self.groups, &self.expanded, active, self.loose_first, self.top_group())
+            .into_iter()
+            .map(|id| TabKey { private, id })
+            .collect()
     }
 
     /// The `n`th visible tab, counted from 1; 9 is the last, as in other browsers.
@@ -528,13 +550,20 @@ impl Model {
         live.or_else(|| candidates.into_iter().find(|k| !live_elsewhere(*k)))
     }
 
-    /// A new unpinned tab, typed: on top of the unpinned tabs.
-    pub fn new_tab<D: WebsiteData>(&mut self, core: &Core<D>, url: &str, web_engine: Option<WebEngine>) -> Option<TabKey> {
-        self.open_tab(core, url, web_engine, Opened::Typed)
+    /// A new unpinned tab, typed: placed by `insert_index`.
+    pub fn new_tab<D: WebsiteData>(&mut self, core: &Core<D>, url: &str, web_engine: Option<WebEngine>, placement: TabPlacement) -> Option<TabKey> {
+        self.open_tab(core, url, web_engine, Opened::Typed, placement)
     }
 
     /// A new unpinned tab placed by `insert_index`; a link's tab joins its opener's group.
-    pub fn open_tab<D: WebsiteData>(&mut self, core: &Core<D>, url: &str, web_engine: Option<WebEngine>, opened: Opened) -> Option<TabKey> {
+    pub fn open_tab<D: WebsiteData>(
+        &mut self,
+        core: &Core<D>,
+        url: &str,
+        web_engine: Option<WebEngine>,
+        opened: Opened,
+        placement: TabPlacement,
+    ) -> Option<TabKey> {
         // Before the new row, whose id SQLite may take from a closed unread tab.
         self.unread.retain(|k| core.store(k.private).tab(k.id).is_ok());
         let space = self.current_space()?;
@@ -548,7 +577,7 @@ impl Model {
             Opened::Link(opener) => self.tab(opener).filter(|t| t.kind == TabKind::Ephemeral && t.folder_id.is_none()).and_then(|t| t.group_id),
             Opened::Typed => None,
         };
-        store.move_tab_to(tab.id, TabKind::Ephemeral, None, self.insert_index(opened), group.map(Some)).ok();
+        store.move_tab_to(tab.id, TabKind::Ephemeral, None, self.insert_index(opened, placement), group.map(Some)).ok();
         let tabs = &self.tabs;
         self.openers.retain(|k, _| tabs.iter().any(|t| t.id == k.id && private == k.private));
         if let Opened::Link(opener) = opened {
@@ -557,15 +586,16 @@ impl Model {
         Some(key)
     }
 
-    /// Where a new tab goes among the loose unpinned tabs of the current space: a typed or new
-    /// tab on top, a link's tab after its opener and the tabs opened from it, or from those, just
-    /// below it, in opening order. A link from a pinned tab, a tile, a folder or another space opens
-    /// on top.
-    pub fn insert_index(&self, opened: Opened) -> usize {
-        let Opened::Link(opener) = opened else { return 0 };
+    /// Where a new tab goes among the loose unpinned tabs of the current space: a link's tab after
+    /// its opener and the tabs opened from it, or from those, just below it, in opening order. Any
+    /// other new tab (typed, or a link from a pinned tab, a tile, a folder or another space) goes
+    /// on top with tabs at the side and at the end with tabs on top, where the strip reads left to right.
+    fn insert_index(&self, opened: Opened, placement: TabPlacement) -> usize {
+        let fallback = if placement == TabPlacement::Top { usize::MAX } else { 0 };
+        let Opened::Link(opener) = opened else { return fallback };
         let mut zone: Vec<&Tab> = self.tabs.iter().filter(|t| t.kind == TabKind::Ephemeral && t.folder_id.is_none()).collect();
         zone.sort_by_key(|t| t.position);
-        let Some(at) = zone.iter().position(|t| self.key(t) == opener) else { return 0 };
+        let Some(at) = zone.iter().position(|t| self.key(t) == opener) else { return fallback };
         let opened_from = |t: &&&Tab| {
             let mut key = self.key(t);
             for _ in 0..self.openers.len() {
@@ -591,6 +621,7 @@ impl Model {
     }
 
     pub fn touch<D: WebsiteData>(&mut self, core: &Core<D>, key: TabKey, now: i64) {
+        crate::live_folder::opened(self, core, key);
         core.store(key.private).touch_tab(key.id, now).ok();
         if let Some(t) = self.tabs.iter_mut().find(|t| t.id == key.id) {
             t.last_active = now;
@@ -628,6 +659,34 @@ impl Model {
     pub fn pinned_drift(&self, key: TabKey, current: &str) -> Option<Url> {
         let pinned = self.tab(key).filter(|t| t.kind != TabKind::Ephemeral)?.pinned_url.as_deref()?;
         drifted(pinned, current).then(|| Url::parse(pinned).ok()).flatten()
+    }
+
+    pub fn return_url(&self, key: TabKey, current: &str) -> Option<Url> {
+        use engine::nav_policy::{Decision, Source, decide};
+        self.pinned_drift(key, current).filter(|u| decide(u, Source::Sync) == Decision::Allow)
+    }
+
+    pub fn top_group(&self) -> Option<Id> {
+        self.groups.iter().find(|g| self.pull_request_group && g.name == PULL_REQUESTS).map(|g| g.id)
+    }
+
+    pub fn note_page<D: WebsiteData>(&mut self, core: &Core<D>, key: TabKey, url: &str) -> bool {
+        let store = core.store(key.private);
+        if Url::parse(url).ok().and_then(|u| crate::agent::web_site(&u)).is_none() || !store.mark_tab_page_seen(key.id).unwrap_or(false) {
+            return false;
+        }
+        if !crate::prefs::PULL_REQUEST_GROUP.on(&core.disk) {
+            return false;
+        }
+        let Some(tab) = store.tab(key.id).ok().filter(|t| t.kind == TabKind::Ephemeral && t.group_id.is_none() && pull_request(url)) else { return false };
+        let group = match store.groups(tab.space_id).unwrap_or_default().into_iter().find(|g| g.name == PULL_REQUESTS) {
+            Some(g) => g.id,
+            None => match store.create_group(tab.space_id, PULL_REQUESTS) {
+                Ok(g) => g.id,
+                Err(_) => return false,
+            },
+        };
+        store.set_tab_group(tab.id, Some(group)).is_ok()
     }
 
     /// The tabs inside folder `id` and its subfolders, and the folders themselves.
@@ -858,6 +917,16 @@ pub fn switch_detail(space: Option<&str>) -> String {
     space.map_or_else(|| "Switch to Tab".to_owned(), |name| format!("Switch to Tab · {}", crate::text::bounded_title(name)))
 }
 
+pub const PULL_REQUESTS: &str = "Pull Requests";
+
+pub fn pull_request(url: &str) -> bool {
+    let Ok(url) = Url::parse(url) else { return false };
+    let parts: Vec<&str> = url.path_segments().into_iter().flatten().filter(|p| !p.is_empty()).collect();
+    let numbered = |i: usize| parts.get(i).is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()) && !n.is_empty());
+    let forge = parts.get(2).is_some_and(|p| matches!(*p, "pull" | "pulls" | "pull-requests")) && numbered(3);
+    forge || (3..parts.len()).any(|i| parts[i] == "merge_requests" && parts[i - 1] == "-" && numbered(i + 1))
+}
+
 /// A pinned page has drifted once the tab shows another host or path; query and fragment do not count.
 pub fn drifted(pinned: &str, current: &str) -> bool {
     Url::parse(pinned).is_ok_and(|pinned| !same_page(&pinned, current))
@@ -962,7 +1031,15 @@ pub fn folder_tree(folders: &[Folder], root: Id) -> HashSet<Id> {
 /// Tiles, loose pinned tabs, folders (each folder's tabs before its subfolders), groups, then
 /// ungrouped tabs; a closed folder or a collapsed group contributes only its active tab, as the
 /// sidebar shows it.
-fn visible_order(tabs: &[Tab], folders: &[Folder], groups: &[Group], expanded: &HashSet<Id>, active: Option<Id>, loose_first: bool) -> Vec<Id> {
+fn visible_order(
+    tabs: &[Tab],
+    folders: &[Folder],
+    groups: &[Group],
+    expanded: &HashSet<Id>,
+    active: Option<Id>,
+    loose_first: bool,
+    top: Option<Id>,
+) -> Vec<Id> {
     let pick = |keep: &dyn Fn(&Tab) -> bool| tabs.iter().filter(|t| keep(t)).map(|t| t.id).collect::<Vec<_>>();
     let mut order = pick(&|t| t.kind == TabKind::Tile);
     order.extend(pick(&|t| t.kind == TabKind::Pinned && t.folder_id.is_none()));
@@ -976,12 +1053,14 @@ fn visible_order(tabs: &[Tab], folders: &[Folder], groups: &[Group], expanded: &
             order.extend(pick(&|t| Some(t.id) == active && t.folder_id.is_some_and(|id| tree.contains(&id))));
         }
     }
+    let grouped = |g: &Group| pick(&|t| t.kind == TabKind::Ephemeral && t.group_id == Some(g.id) && (!g.collapsed || Some(t.id) == active));
+    order.extend(groups.iter().filter(|g| Some(g.id) == top).flat_map(grouped));
     let loose = pick(&|t| t.kind == TabKind::Ephemeral && t.group_id.is_none());
     if loose_first {
         order.extend(&loose);
     }
-    for g in groups {
-        order.extend(pick(&|t| t.kind == TabKind::Ephemeral && t.group_id == Some(g.id) && (!g.collapsed || Some(t.id) == active)));
+    for g in groups.iter().filter(|g| Some(g.id) != top) {
+        order.extend(grouped(g));
     }
     if !loose_first {
         order.extend(loose);
@@ -1038,13 +1117,15 @@ mod tests {
         store.set_tab_group(hidden, Some(collapsed)).unwrap();
         store.set_tab_group(grouped, Some(open_group)).unwrap();
         let expanded = HashSet::from([open, sub, deep]);
-        let order = |active| visible_order(&store.tabs(s).unwrap(), &store.folders(s).unwrap(), &store.groups(s).unwrap(), &expanded, active, false);
+        let order = |active| visible_order(&store.tabs(s).unwrap(), &store.folders(s).unwrap(), &store.groups(s).unwrap(), &expanded, active, false, None);
         assert_eq!(order(Some(active_in_shut)), [tile, pinned, in_open, in_sub, active_in_shut, grouped, loose]);
         assert_eq!(order(Some(hidden)), [tile, pinned, in_open, in_sub, hidden, grouped, loose]);
         assert_eq!(order(Some(active_in_deep)), [tile, pinned, in_open, in_sub, active_in_deep, grouped, loose]);
         assert!(!order(None).contains(&in_shut));
-        let loose_first = visible_order(&store.tabs(s).unwrap(), &store.folders(s).unwrap(), &store.groups(s).unwrap(), &expanded, None, true);
+        let loose_first = visible_order(&store.tabs(s).unwrap(), &store.folders(s).unwrap(), &store.groups(s).unwrap(), &expanded, None, true, None);
         assert_eq!(loose_first[loose_first.len() - 2..], [loose, grouped], "with tabs in the sidebar loose tabs come first");
+        let top = visible_order(&store.tabs(s).unwrap(), &store.folders(s).unwrap(), &store.groups(s).unwrap(), &expanded, None, true, Some(open_group));
+        assert_eq!(top[top.len() - 2..], [grouped, loose], "the pull request group sits above the loose tabs");
     }
 
     #[test]
@@ -1274,11 +1355,11 @@ mod tests {
         let key = model.key(&tab);
         model.note_title(key, "Inbox", "(1) Inbox", false);
         model.switch_space(&core, 1).unwrap();
-        model.new_tab(&core, "https://b.test/", None).unwrap();
+        model.new_tab(&core, "https://b.test/", None, TabPlacement::Side).unwrap();
         model.switch_space(&core, 0).unwrap();
         assert!(model.unread(key));
         core.disk.delete_tab(tab.id).unwrap();
-        model.new_tab(&core, "https://c.test/", None).unwrap();
+        model.new_tab(&core, "https://c.test/", None, TabPlacement::Side).unwrap();
         assert!(!model.unread(key), "a closed tab's mark goes");
     }
 
@@ -1375,7 +1456,7 @@ mod tests {
         let s = model.spaces[0].space.id;
         let pinned = core.disk.create_tab(s, TabKind::Pinned, None, "https://pinned.test/", "").unwrap().id;
         let open = |model: &mut Model, opened: Opened| {
-            let key = model.open_tab(&core, "https://a.test/", None, opened).unwrap();
+            let key = model.open_tab(&core, "https://a.test/", None, opened, TabPlacement::Side).unwrap();
             model.reload_space(&core);
             key
         };
@@ -1403,6 +1484,25 @@ mod tests {
     }
 
     #[test]
+    fn with_tabs_on_top_new_tabs_go_last() {
+        let (_dir, core, mut model) = opened();
+        let s = model.spaces[0].space.id;
+        let pinned = core.disk.create_tab(s, TabKind::Pinned, None, "https://pinned.test/", "").unwrap().id;
+        let mut open = |opened: Opened| {
+            let key = model.open_tab(&core, "https://a.test/", None, opened, TabPlacement::Top).unwrap();
+            model.reload_space(&core);
+            key
+        };
+        let a = open(Opened::Typed);
+        let b = open(Opened::Typed);
+        let a1 = open(Opened::Link(a));
+        let from_pinned = open(Opened::Link(TabKey { private: false, id: pinned }));
+        let c = open(Opened::Typed);
+        let loose = model.tabs.iter().filter(|t| t.kind == TabKind::Ephemeral).map(|t| t.id).collect::<Vec<_>>();
+        assert_eq!(loose, [a.id, a1.id, b.id, from_pinned.id, c.id]);
+    }
+
+    #[test]
     fn a_copy_lands_below_its_tab_in_the_same_group() {
         let (_dir, core, mut model) = opened();
         let s = model.spaces[0].space.id;
@@ -1415,7 +1515,7 @@ mod tests {
         let key = |id| TabKey { private: false, id };
         model.place_copy(&core, key(copy), key(b));
         model.reload_space(&core);
-        let first = model.new_tab(&core, "https://a.test/", None).unwrap();
+        let first = model.new_tab(&core, "https://a.test/", None, TabPlacement::Side).unwrap();
         model.reload_space(&core);
         model.place_copy(&core, first, key(a));
         model.reload_space(&core);
@@ -1677,9 +1777,71 @@ mod tests {
         let loose = core.disk.create_tab(s, TabKind::Ephemeral, None, "https://mail.test/inbox", "").unwrap();
         model.reload_space(&core);
         let (pinned, loose) = (model.key(model.tab(TabKey { private: false, id: pinned.id }).unwrap()), TabKey { private: false, id: loose.id });
-        assert_eq!(model.pinned_drift(pinned, "https://mail.test/inbox?page=2").map(String::from), None);
-        assert_eq!(model.pinned_drift(pinned, "https://other.test/").map(String::from).as_deref(), Some("https://mail.test/inbox"));
-        assert_eq!(model.pinned_drift(loose, "https://other.test/"), None);
+        assert_eq!(model.return_url(pinned, "https://mail.test/inbox?page=2").map(String::from), None);
+        assert_eq!(model.return_url(pinned, "https://other.test/").map(String::from).as_deref(), Some("https://mail.test/inbox"));
+        assert_eq!(model.return_url(loose, "https://other.test/"), None);
+        let file = core.disk.create_tab(s, TabKind::Pinned, None, "file:///home/u/notes.html", "").unwrap();
+        model.reload_space(&core);
+        let file = TabKey { private: false, id: file.id };
+        assert_eq!(model.return_url(file, "https://other.test/"), None, "a page Return could not load is not offered");
+        assert!(model.pinned_drift(file, "https://other.test/").is_some(), "it can still be re-pinned");
+    }
+
+    #[test]
+    fn a_tab_opened_on_a_pull_request_joins_the_pull_requests_group() {
+        let (_dir, core, mut model) = opened();
+        let s = model.spaces[0].space.id;
+        let pr = |url| core.disk.create_tab(s, TabKind::Ephemeral, None, url, "").unwrap();
+        let (a, b, other) = (pr("https://github.com/o/r/pull/1"), pr("https://gitlab.test/g/p/-/merge_requests/2"), pr("https://github.com/o/r"));
+        model.reload_space(&core);
+        let key = |t: &Tab| TabKey { private: false, id: t.id };
+        let off = pr("https://github.com/o/r/pull/9");
+        assert!(!model.note_page(&core, key(&off), &off.url), "grouping waits for its switch");
+        assert!(crate::prefs::PULL_REQUEST_GROUP.set(&core.disk, true));
+        assert!(model.note_page(&core, key(&a), &a.url));
+        model.reload_space(&core);
+        assert!(model.note_page(&core, key(&b), &b.url));
+        assert!(!model.note_page(&core, key(&other), &other.url));
+        assert!(!model.note_page(&core, key(&other), "https://github.com/o/r/pull/3"), "only the page a tab opened on counts");
+        model.reload_space(&core);
+        let groups: Vec<_> = model.groups.iter().filter(|g| g.name == PULL_REQUESTS).collect();
+        assert_eq!(groups.len(), 1);
+        let grouped: Vec<_> = model.tabs.iter().filter(|t| t.group_id == Some(groups[0].id)).map(|t| t.id).collect();
+        assert_eq!(grouped, [a.id, b.id]);
+        let bar = crate::sidebar::sidebar(&model, &Default::default());
+        assert_eq!(bar.top.as_ref().map(|(id, rows)| (*id, rows.len())), Some((groups[0].id, 2)), "the group sits above Tidy");
+        assert!(bar.groups.is_empty());
+        crate::prefs::PULL_REQUEST_GROUP.set(&core.disk, false);
+        model.reload_space(&core);
+        assert!(crate::sidebar::sidebar(&model, &Default::default()).top.is_none(), "switched off, it is a group like any other");
+        core.disk.set_tab_group(a.id, None).unwrap();
+        model.reload_space(&core);
+        assert!(!model.note_page(&core, key(&a), &a.url), "a tab moved out stays out");
+    }
+
+    #[test]
+    fn pull_requests_are_told_by_their_path() {
+        for url in [
+            "https://github.com/o/r/pull/12",
+            "https://github.com/o/r/pull/12/files",
+            "https://git.corp.test/o/r/pull/3",
+            "https://gitlab.com/g/sub/p/-/merge_requests/4/diffs",
+            "https://bitbucket.org/o/r/pull-requests/5",
+            "https://codeberg.org/o/r/pulls/6",
+            "https://github.com/pull/repo/pull/12",
+            "https://gitlab.com/merge_requests/p/-/merge_requests/7",
+        ] {
+            assert!(pull_request(url), "{url}");
+        }
+        for url in [
+            "https://github.com/o/r/pulls",
+            "https://github.com/pull/1/x",
+            "https://github.com/o/r/pull/new",
+            "https://gitlab.com/g/p/merge_requests/4",
+            "nonsense",
+        ] {
+            assert!(!pull_request(url), "{url}");
+        }
     }
 
     #[test]
@@ -1719,9 +1881,9 @@ mod tests {
     fn tabs_showing_a_page_skip_the_active_one_and_name_other_spaces() {
         let (_dir, core, mut model) = opened();
         let p = core.disk.profiles().unwrap()[0].id;
-        let here = model.new_tab(&core, "https://www.a.test/x/", None).unwrap();
-        let other = model.new_tab(&core, "https://a.test/x", None).unwrap();
-        model.new_tab(&core, "https://a.test/y", None).unwrap();
+        let here = model.new_tab(&core, "https://www.a.test/x/", None, TabPlacement::Side).unwrap();
+        let other = model.new_tab(&core, "https://a.test/x", None, TabPlacement::Side).unwrap();
+        model.new_tab(&core, "https://a.test/y", None, TabPlacement::Side).unwrap();
         let work = core.disk.create_space(p, "Work", "").unwrap();
         let there = core.disk.create_tab(work.id, TabKind::Ephemeral, None, "https://a.test/x", "").unwrap().id;
         model.reload_spaces(&core);
@@ -1735,10 +1897,10 @@ mod tests {
     #[test]
     fn new_tabs_join_the_current_space_with_the_engine_asked_for() {
         let (_dir, core, mut model) = opened();
-        let key = model.new_tab(&core, "https://a.test/", Some(WebEngine::Chromium)).unwrap();
+        let key = model.new_tab(&core, "https://a.test/", Some(WebEngine::Chromium), TabPlacement::Side).unwrap();
         let tab = core.disk.tab(key.id).unwrap();
         assert_eq!((tab.space_id, tab.kind, tab.web_engine), (model.spaces[0].space.id, TabKind::Ephemeral, Some(WebEngine::Chromium)));
-        assert_eq!(core.disk.tab(model.new_tab(&core, "https://b.test/", None).unwrap().id).unwrap().web_engine, None);
+        assert_eq!(core.disk.tab(model.new_tab(&core, "https://b.test/", None, TabPlacement::Side).unwrap().id).unwrap().web_engine, None);
         let default = WebEngine::Chromium;
         assert_eq!(sleeping_engine(&tab, false, || ShieldLevel::Standard, WebEngine::WebKit), WebEngine::Chromium);
         assert_eq!(sleeping_engine(&Tab { web_engine: None, ..tab.clone() }, false, || ShieldLevel::Strict, default), default);
@@ -1760,7 +1922,7 @@ mod tests {
         let profile = model.current_space().unwrap().space.profile_id;
         assert_eq!(core.store(true).profile(profile).unwrap().shield_level, ShieldLevel::Strict);
         assert!(!core.keeps_records(true, profile) && core.keeps_records(false, profile));
-        let key = model.new_tab(&core, "https://a.test/", None).unwrap();
+        let key = model.new_tab(&core, "https://a.test/", None, TabPlacement::Side).unwrap();
         assert!(key.private);
         core.store(true).set_site_zoom(profile, "a.test", Some(1.5)).unwrap();
         other.reload_spaces(&core);
@@ -1848,8 +2010,8 @@ mod tests {
         assert_eq!(model.agent_profile, Some(profile));
         assert_eq!(core.store(true).profile(profile).unwrap().shield_level, ShieldLevel::Strict);
         assert!(!core.keeps_records(true, profile));
-        let a = model.new_tab(&core, "https://a.test/", None).unwrap();
-        let b = model.new_tab(&core, "https://b.test/", None).unwrap();
+        let a = model.new_tab(&core, "https://a.test/", None, TabPlacement::Side).unwrap();
+        let b = model.new_tab(&core, "https://b.test/", None, TabPlacement::Side).unwrap();
         assert!(a.private && b.private && a != b, "an agent window holds several tabs");
         model.reload_space(&core);
         assert!(model.tab(a).is_some());
@@ -1875,7 +2037,7 @@ mod tests {
         let space = agent.current_space().unwrap().space.id;
         assert_eq!(agent.current_space().unwrap().space.profile_id, profile, "the agent uses the user's profile");
         assert!(!agent.shield_fixed(false, profile), "the profile keeps the level the user set");
-        let a = agent.new_tab(&core, "https://a.test/", None).unwrap();
+        let a = agent.new_tab(&core, "https://a.test/", None, TabPlacement::Side).unwrap();
         assert!(!a.private);
         assert_eq!(agent.tear_off_label(a, true), None, "no tab leaves the agent's window");
         model.reload_spaces(&core);
@@ -1905,7 +2067,7 @@ mod tests {
         model.switch_space(&core, ix).unwrap();
         let disk_tabs =
             |core: &TestCore| core.disk.spaces(core.disk.profiles().unwrap()[0].id).unwrap().iter().map(|s| core.disk.tabs(s.id).unwrap().len()).sum::<usize>();
-        let key = model.new_tab(&core, "https://a.test/", None).unwrap();
+        let key = model.new_tab(&core, "https://a.test/", None, TabPlacement::Side).unwrap();
         assert!(key.private);
         let folder = model.new_folder(&core, None).unwrap();
         let group = model.new_group(&core, Some(key)).unwrap();

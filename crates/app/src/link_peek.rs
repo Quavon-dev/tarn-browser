@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -5,11 +8,11 @@ use engine::{Event, Host, WebView};
 use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui::{
-    Bounds, Context, FontWeight, IntoElement, ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, WeakEntity,
-    Window, WindowHandle, div, point, px, size,
+    Bounds, Context, FocusHandle, FontWeight, InteractiveElement, IntoElement, ParentElement, Pixels, Point, Render, SharedString, StatefulInteractiveElement,
+    Styled, Subscription, WeakEntity, Window, WindowHandle, actions, div, point, px, size,
 };
 use store::{Id, TabKind};
-use ui::controls::{button, icon_button, open_popup, surface, tooltip};
+use ui::controls::{button, icon_button, open_popup, tooltip};
 use ui::icon::Icon;
 use ui::motion::{EXIT, POPUP_TRAVEL, pop_in, pop_out, progress};
 use ui::text::OneLine;
@@ -20,17 +23,22 @@ use url::Url;
 use crate::browser::{Browser, TabKey, page_corner};
 use crate::prefs::Pref;
 
+actions!(tarn, [OpenInTarn]);
+
 const MAX_WIDTH: f32 = 1100.;
+/// The mini window's card at most, for a link from another app.
+const MINI: (f32, f32) = (880., 640.);
 const MARGIN: f32 = 80.;
-const HEADER: f32 = 44.;
-const PAD: f32 = 8.;
+pub(crate) const HEADER: f32 = 44.;
+pub(crate) const PAD: f32 = 8.;
 /// Room around the card for its own shadow; the window has none.
-const SHADOW: f32 = 24.;
+pub(crate) const SHADOW: f32 = 24.;
 
 /// Where the page sits in the peek window: x, y, width and height.
-type Frame = (f64, f64, f64, f64);
+pub(crate) type Frame = (f64, f64, f64, f64);
 
-/// A link opened over the page in its own web view, in the opener's profile and data store.
+/// A link opened over the page in its own web view, in the opener's profile and data store; or a
+/// link from another app in a mini window of its own, in the space it would open in as a tab.
 #[derive(Default)]
 pub struct LinkPeek {
     pub(crate) window: Option<WindowHandle<LinkPeekWindow>>,
@@ -46,25 +54,45 @@ pub struct LinkPeek {
     generation: u64,
     url: Option<Url>,
     title: String,
+    /// The space a mini window's page moves to; `None` for a peek.
+    space: Option<Id>,
     _escape: Option<engine::menu::EventMonitor>,
 }
 
 /// The peek window's frame over the main window's page area (right of a `left` wide sidebar), and
 /// where its web view sits inside it.
-fn layout(main: Bounds<Pixels>, left: f32) -> (Bounds<Pixels>, (f64, f64, f64, f64)) {
+fn layout(main: Bounds<Pixels>, left: f32) -> (Bounds<Pixels>, Frame) {
     let main = Bounds::new(point(main.origin.x + px(left), main.origin.y), size(main.size.width - px(left), main.size.height));
     let (w, h) = (f32::from(main.size.width), f32::from(main.size.height));
     let card_w = (w - 2. * MARGIN).clamp(320., MAX_WIDTH);
     let card_h = (h - TOOLBAR_HEIGHT - MARGIN / 2.).max(240.);
-    let bounds = Bounds::new(
-        point(main.origin.x + px((w - card_w) / 2. - SHADOW), main.origin.y + px(TOOLBAR_HEIGHT - SHADOW / 2.)),
-        size(px(card_w + 2. * SHADOW), px(card_h + 1.5 * SHADOW)),
-    );
+    card_frame(point(main.origin.x + px((w - card_w) / 2.), main.origin.y + px(TOOLBAR_HEIGHT)), card_w, card_h)
+}
+
+/// The mini window's frame, centred on the part of the screen a window may cover.
+pub(crate) fn mini_layout(screen: Bounds<Pixels>) -> (Bounds<Pixels>, Frame) {
+    let (w, h) = (f32::from(screen.size.width), f32::from(screen.size.height));
+    let (card_w, card_h) = (MINI.0.min(w - 2. * MARGIN).max(320.), MINI.1.min(h - MARGIN).max(240.));
+    card_frame(point(screen.origin.x + px((w - card_w) / 2.), screen.origin.y + px((h - card_h) / 2.)), card_w, card_h)
+}
+
+/// The window around a `card_w` by `card_h` card at `card`, with room for its shadow.
+fn card_frame(card: Point<Pixels>, card_w: f32, card_h: f32) -> (Bounds<Pixels>, Frame) {
+    let bounds = Bounds::new(point(card.x - px(SHADOW), card.y - px(SHADOW / 2.)), size(px(card_w + 2. * SHADOW), px(card_h + 1.5 * SHADOW)));
     let page = (SHADOW + PAD, SHADOW / 2. + HEADER, card_w - 2. * PAD, card_h - HEADER - PAD);
     (bounds, (page.0.into(), page.1.into(), page.2.into(), page.3.into()))
 }
 
 impl LinkPeek {
+    /// The page shown, or the link asked for while none has committed yet.
+    pub(crate) fn page_url(&self) -> Option<Url> {
+        self.view.as_ref().and_then(|v| v.url()).or_else(|| self.url.clone())
+    }
+
+    pub(crate) fn mini_window(&self) -> bool {
+        self.space.is_some()
+    }
+
     pub(crate) fn set_dark(&self, dark: bool) {
         if let Some(view) = &self.view {
             view.set_dark(dark);
@@ -79,25 +107,68 @@ impl Browser {
 
     pub fn open_link_peek(&mut self, opener: TabKey, url: Url, from: Option<Url>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(profile_id) = self.profile_of(opener) else { return };
+        // Only WebKit views peek links, so an opener with an engine of its own ran in WebKit.
+        let web_engine = self.model.tab(opener).and_then(|t| t.web_engine).map(|_| store::WebEngine::WebKit);
+        let peek = LinkPeek { opener: from, profile: Some((opener.private, profile_id)), web_engine, ..Default::default() };
+        let (bounds, page) = layout(window.bounds(), self.sidebar_inset());
+        self.show_link_peek(peek, (url, false), bounds, page, window, cx);
+    }
+
+    /// Shows a link from another app in a mini window, in the space a routing rule names for it or
+    /// the current one, which is where it would open as a tab; false, showing nothing, while one
+    /// already shows a page or when the tab would open in Chromium, since the mini window is WebKit.
+    pub(crate) fn open_mini_window(&mut self, url: &Url, typed: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let ix = self.routed_space(url).unwrap_or(self.model.space_ix);
+        let (Some(space), Some(display)) = (self.model.spaces.get(ix), window.display(cx)) else { return false };
+        let (private, profile_id, space_id) = (space.private, space.space.profile_id, space.space.id);
+        if self.link_peek.mini_window() {
+            return false;
+        }
+        #[cfg(feature = "chromium")]
+        if !private && self.web_engine_in(private, profile_id, self.saved.web_engine, Some(url)) == store::WebEngine::Chromium {
+            return false;
+        }
+        let peek = LinkPeek { profile: Some((private, profile_id)), space: Some(space_id), web_engine: self.saved.web_engine, ..Default::default() };
+        let (bounds, page) = mini_layout(crate::shared::usable_bounds(&*display));
+        self.show_link_peek(peek, (url.clone(), typed), bounds, page, window, cx);
+        true
+    }
+
+    fn show_link_peek(&mut self, peek: LinkPeek, link: (Url, bool), bounds: Bounds<Pixels>, page: Frame, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((private, profile_id)) = peek.profile else { return };
         if self.link_peek.view.is_some() {
             // The open peek's page would judge the new link's redirects (S10), so it gets a view of its own.
             self.close_link_peek(cx);
         }
-        self.link_peek.opener = from;
-        let (bounds, page) = layout(window.bounds(), self.sidebar_inset());
+        let space = peek.space;
+        let mini = space.is_some();
+        let LinkPeek { window: pending, leaving, .. } = std::mem::take(&mut self.link_peek);
+        self.link_peek = LinkPeek { window: pending, leaving, ..peek };
         let display = window.display(cx).map(|d| d.id());
         let reduce = self.pref(Pref::ReduceMotion);
         let browser = cx.entity().downgrade();
-        self.link_peek.profile = Some((opener.private, profile_id));
-        // Only WebKit views peek links, so an opener with an engine of its own ran in WebKit.
-        self.link_peek.web_engine = self.model.tab(opener).and_then(|t| t.web_engine).map(|_| store::WebEngine::WebKit);
         // The new window renders from the browser at once, so it must open after this update ends.
         cx.defer(move |cx| {
             let inset = [SHADOW / 2., SHADOW, SHADOW, SHADOW];
-            let (handle, popup) =
-                open_popup(cx, bounds, display, true, inset, Theme::radius_panel(), |window, cx| LinkPeekWindow::new(browser.clone(), reduce, window, cx));
-            let (Some(handle), Some(popup)) = (handle, popup) else { return };
-            browser.update(cx, |b, cx| b.attach_link_peek(handle, &popup, opener.private, profile_id, url, page, cx)).ok();
+            let (handle, popup) = open_popup(cx, bounds, display, true, inset, Theme::radius_panel(), |window, cx| {
+                LinkPeekWindow::new(browser.clone(), reduce, mini, window, cx)
+            });
+            let attached = match (handle, popup) {
+                (Some(handle), Some(popup)) => {
+                    browser.update(cx, |b, cx| b.attach_link_peek(handle, &popup, private, profile_id, link, page, cx)).unwrap_or(false)
+                }
+                (handle, _) => {
+                    handle.into_iter().for_each(|h| drop(h.update(cx, |_, window, _| window.remove_window())));
+                    false
+                }
+            };
+            if !attached {
+                // Unless a newer request took its place, a mini window that never opened stops counting as open.
+                browser.update(cx, |b, _| b.link_peek.space = b.link_peek.space.filter(|s| b.link_peek.view.is_some() || Some(*s) != space)).ok();
+            } else if mini && let Some(handle) = handle {
+                // Windows keeps a new window behind the app in front unless it is activated this way.
+                handle.update(cx, |_, window, _| window.activate_window()).ok();
+            }
         });
     }
 
@@ -108,13 +179,13 @@ impl Browser {
         popup: &Host,
         private: bool,
         profile_id: Id,
-        url: Url,
+        (url, typed): (Url, bool),
         page: (f64, f64, f64, f64),
         cx: &mut Context<Self>,
-    ) {
-        let Some((generation, view)) = self.peek_view(popup, private, profile_id, &url, page) else {
+    ) -> bool {
+        let Some((generation, view)) = self.peek_view(popup, private, profile_id, &url, typed, page) else {
             cx.defer(move |cx| drop(handle.update(cx, |_, window, _| window.remove_window())));
-            return;
+            return false;
         };
         // A second peek asked for before the first one's window opened replaces it.
         if let Some(old) = self.link_peek.window.take() {
@@ -138,9 +209,11 @@ impl Browser {
             ..std::mem::take(&mut self.link_peek)
         };
         cx.notify();
+        true
     }
 
-    fn peek_view(&mut self, popup: &Host, private: bool, profile_id: Id, url: &Url, (x, y, w, h): (f64, f64, f64, f64)) -> Option<(u64, WebView)> {
+    /// `typed` loads the first page as the user's own, as a tab does for `nav_policy::app_link_typed`.
+    fn peek_view(&mut self, popup: &Host, private: bool, profile_id: Id, url: &Url, typed: bool, (x, y, w, h): Frame) -> Option<(u64, WebView)> {
         let (generation, sink) = self.peek_sink();
         let view = self.web_view(popup, private, profile_id, url.as_str(), sink)?;
         view.set_corner_radius(page_corner());
@@ -148,13 +221,18 @@ impl Browser {
         view.set_passkeys(self.pref(Pref::Passkeys) && self.model.agent_profile.is_none());
         view.set_frame(x, y, w, h);
         view.set_visible(true);
-        view.load_link(url, self.link_peek.opener.as_ref());
+        if typed {
+            view.load(url);
+        } else {
+            view.load_link(url, self.link_peek.opener.as_ref());
+        }
         view.focus();
         Some((generation, view))
     }
 
-    pub(crate) fn on_peek_event(&mut self, generation: u64, event: Event, cx: &mut Context<Self>) {
+    pub(crate) fn on_peek_event(&mut self, generation: u64, event: Event, window: &mut Window, cx: &mut Context<Self>) {
         if generation != self.link_peek.generation {
+            self.on_auth_event(generation, &event, cx);
             return;
         }
         match event {
@@ -173,14 +251,24 @@ impl Browser {
                 }
             }
             Event::Blocked { url, category: Some(category), .. } if category.warns() => {
+                let mini = self.link_peek.space.is_some();
+                let home = mini && self.switch_to_mini_space(window, cx);
+                if home {
+                    window.activate_window();
+                }
                 self.close_link_peek(cx);
-                if let Some(key) = self.model.active {
+                let key = match (mini, home) {
+                    (false, _) => self.model.active,
+                    (true, true) => self.open_link_tab(&url, false, window, cx),
+                    (true, false) => None,
+                };
+                if let Some(key) = key {
                     self.show_blocked(key, url, category);
                 }
             }
             Event::ShieldLevelChanged(url) | Event::RebuildForLink(url) => {
                 if let (Some(host), Some((private, profile_id))) = (self.link_peek.host.clone(), self.link_peek.profile)
-                    && let Some((generation, view)) = self.peek_view(&host, private, profile_id, &url, self.link_peek.page)
+                    && let Some((generation, view)) = self.peek_view(&host, private, profile_id, &url, false, self.link_peek.page)
                 {
                     self.link_peek.view = Some(Rc::new(view));
                     self.link_peek.generation = generation;
@@ -191,8 +279,21 @@ impl Browser {
         cx.notify();
     }
 
-    /// Moves the peeked page, with its history, into a new tab of the current space.
+    /// Gives the peek's page the warning `check_blocked` gives a tab's, through its own `Blocked` event.
+    pub(crate) fn check_link_peek_blocked(&self) {
+        let Some((url, profile)) = self.link_peek.view.as_ref().and_then(|v| v.url()).zip(self.link_peek.profile) else { return };
+        let Some(category) = self.warning_for(&url, profile) else { return };
+        let blocked = Event::Blocked { url, message: String::new(), category: Some(category) };
+        drop(self.events.unbounded_send(crate::browser::Msg::Peek(self.link_peek.generation, blocked)));
+    }
+
+    /// Moves the peeked page, with its history, into a new tab of the current space, or of the
+    /// space a mini window's page belongs to.
     pub fn link_peek_to_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.link_peek.space.is_some() {
+            self.switch_to_mini_space(window, cx);
+            window.activate_window();
+        }
         if self.model.burner_shown() {
             let url = self.link_peek.url.clone();
             self.close_link_peek(cx);
@@ -217,8 +318,29 @@ impl Browser {
         self.activate(key, window, cx);
     }
 
-    pub(crate) fn link_peek_profile(&self) -> Option<(bool, Id)> {
-        self.link_peek.profile
+    /// Closes the peek or mini window of `profile`, whose data is about to go.
+    pub(crate) fn close_link_peek_of(&mut self, profile: (bool, Id), cx: &mut Context<Self>) {
+        if self.link_peek.profile == Some(profile) {
+            self.close_link_peek(cx);
+        }
+    }
+
+    /// Closes a mini window whose space no longer exists.
+    pub(crate) fn close_orphan_mini_window(&mut self, cx: &mut Context<Self>) {
+        if self.link_peek.space.is_some_and(|id| !self.model.spaces.iter().any(|s| s.space.id == id)) {
+            self.close_link_peek(cx);
+        }
+    }
+
+    /// Switches to the space a mini window's page belongs to; false when it no longer exists.
+    fn switch_to_mini_space(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let profile = self.link_peek.profile;
+        let home =
+            self.link_peek.space.and_then(|id| self.model.spaces.iter().position(|s| s.space.id == id && Some((s.private, s.space.profile_id)) == profile));
+        if let Some(ix) = home.filter(|ix| *ix != self.model.space_ix) {
+            self.switch_space(ix, window, cx);
+        }
+        home.is_some()
     }
 
     /// The card fades out with its page, unless motion is reduced, the peek is private or its page
@@ -250,6 +372,8 @@ impl Browser {
 pub struct LinkPeekWindow {
     browser: WeakEntity<Browser>,
     reduce: bool,
+    mini: bool,
+    focus: FocusHandle,
     /// What the header showed, kept while the card fades out.
     header: (Option<String>, bool, String),
     /// The page, its frame and since when, while the card fades out with it.
@@ -258,22 +382,34 @@ pub struct LinkPeekWindow {
 }
 
 impl LinkPeekWindow {
-    fn new(browser: WeakEntity<Browser>, reduce: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let mut subscriptions = vec![cx.observe_window_activation(window, |this, window, cx| {
-            let peek = window.window_handle().window_id();
-            if !window.is_window_active() {
-                // A peek already closing, or replaced by a newer one, leaves the open one alone.
-                this.browser
-                    .update(cx, |b, cx| {
-                        if b.link_peek.window.is_some_and(|w| w.window_id() == peek) {
-                            b.close_link_peek(cx);
-                        }
-                    })
-                    .ok();
-            }
-        })];
-        subscriptions.extend(browser.upgrade().map(|b| cx.observe(&b, |_, _, cx| cx.notify())));
-        LinkPeekWindow { browser, reduce, header: Default::default(), leaving: None, _subscriptions: subscriptions }
+    fn new(browser: WeakEntity<Browser>, reduce: bool, mini: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let focus = cx.focus_handle();
+        window.focus(&focus);
+        let closes = (!mini).then(|| {
+            cx.observe_window_activation(window, |this, window, cx| {
+                let peek = window.window_handle().window_id();
+                if !window.is_window_active() {
+                    // A peek already closing, or replaced by a newer one, leaves the open one alone.
+                    this.browser
+                        .update(cx, |b, cx| {
+                            if b.link_peek.window.is_some_and(|w| w.window_id() == peek) {
+                                b.close_link_peek(cx);
+                            }
+                        })
+                        .ok();
+                }
+            })
+        });
+        let subscriptions = closes.into_iter().chain(browser.upgrade().map(|b| cx.observe(&b, |_, _, cx| cx.notify()))).collect();
+        LinkPeekWindow { browser, reduce, mini, focus, header: Default::default(), leaving: None, _subscriptions: subscriptions }
+    }
+
+    fn move_to_tab(&mut self, cx: &mut Context<Self>) {
+        self.with_main(cx, |b, w, cx| b.link_peek_to_tab(w, cx));
+    }
+
+    fn close(&mut self, cx: &mut Context<Self>) {
+        self.browser.update(cx, |b, cx| b.close_link_peek(cx)).ok();
     }
 
     /// Fades the card out over its page, which stays until the window goes; without a page the
@@ -315,7 +451,7 @@ impl Render for LinkPeekWindow {
         if exit.is_none() {
             let b = browser.read(cx);
             let crate::toolbar::Site { host, insecure, .. } = crate::toolbar::site_of(b.link_peek.url.clone());
-            let insecure = insecure || b.model.active.zip(b.link_peek.url.as_ref()).is_some_and(|(key, url)| b.cert_excepted(key, url));
+            let insecure = insecure || b.link_peek.profile.zip(b.link_peek.url.as_ref()).is_some_and(|(profile, url)| b.cert_excepted_in(profile, url));
             self.header = (host, insecure, bounded_title(&b.link_peek.title));
         }
         let (host, insecure, title) = self.header.clone();
@@ -329,11 +465,17 @@ impl Render for LinkPeekWindow {
             .gap_2()
             .child(peek_origin(host, insecure))
             .child(div().flex_1().text_size(px(TEXT_SMALL)).text_color(Theme::muted()).one_line(SharedString::from(title)))
-            .child(button("peek-open", "Open in Tab", true).on_click(cx.listener(|this, _, _, cx| this.with_main(cx, |b, w, cx| b.link_peek_to_tab(w, cx)))))
-            .child(icon_button("peek-close", Icon::Close, true).tooltip(tooltip("Close", Some("Esc".into()))).on_click(cx.listener(|this, _, _, cx| {
-                this.browser.update(cx, |b, cx| b.close_link_peek(cx)).ok();
-            })));
-        let card = surface(Theme::radius_panel())
+            .child(
+                button("peek-open", if self.mini { "Open in Tarn" } else { "Open in Tab" }, true)
+                    .tooltip(crate::shortcuts::tip(if self.mini { "Open in Tarn" } else { "Open in Tab" }, &crate::OpenFile))
+                    .on_click(cx.listener(|this, _, _, cx| this.move_to_tab(cx))),
+            )
+            .child(
+                icon_button("peek-close", Icon::Close, true)
+                    .tooltip(tooltip("Close", Some("Esc".into())))
+                    .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+            );
+        let card = ui::controls::raised_surface(Theme::radius_panel(), (2., SHADOW / 3.))
             .absolute()
             .top(px(SHADOW / 2.))
             .left(px(SHADOW))
@@ -343,10 +485,15 @@ impl Render for LinkPeekWindow {
             .flex_col()
             .text_size(px(TEXT))
             .text_color(Theme::text())
-            .shadow(Theme::elevation(2., SHADOW / 3.))
             .child(header)
             .child(div().flex_1().mx(px(PAD)).mb(px(PAD)).rounded(px(page_corner() as f32)).bg(Theme::page()));
-        let card = div().size_full().child(card);
+        let card = div()
+            .size_full()
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &crate::OpenFile, _, cx| this.move_to_tab(cx)))
+            .on_action(cx.listener(|this, _: &OpenInTarn, _, cx| this.move_to_tab(cx)))
+            .on_action(cx.listener(|this, _: &crate::CloseTab, _, cx| this.close(cx)))
+            .child(card);
         match exit {
             Some(t) => pop_out(card, t).into_any_element(),
             None => pop_in(card, "link-peek", self.reduce),
@@ -356,7 +503,7 @@ impl Render for LinkPeekWindow {
 
 /// The peeked page's origin on a chip in the fixed security palette and the system font (threat
 /// model S29), as in the toolbar.
-fn peek_origin(host: Option<String>, insecure: bool) -> gpui::Div {
+pub(crate) fn peek_origin(host: Option<String>, insecure: bool) -> gpui::Div {
     div()
         .flex_none()
         .px_2()
@@ -387,5 +534,17 @@ mod tests {
         assert_eq!(f32::from(small.size.width), 720. - 2. * MARGIN + 2. * SHADOW);
         let beside = layout(main, 260.).0;
         assert_eq!(f32::from(beside.origin.x) + f32::from(beside.size.width) / 2., 100. + 260. + 510.);
+    }
+
+    #[test]
+    fn the_mini_window_is_centred_on_the_screen_and_fits_a_small_one() {
+        let screen = Bounds::new(point(px(0.), px(25.)), size(px(1440.), px(875.)));
+        let (bounds, (x, y, w, h)) = mini_layout(screen);
+        assert_eq!(f32::from(bounds.size.width), MINI.0 + 2. * SHADOW);
+        assert_eq!(f32::from(bounds.origin.x) + f32::from(bounds.size.width) / 2., 720.);
+        assert_eq!(f32::from(bounds.origin.y) + SHADOW / 2. + MINI.1 / 2., 25. + 875. / 2.);
+        assert!(x + w <= f64::from(f32::from(bounds.size.width) - SHADOW) && y + h <= f64::from(f32::from(bounds.size.height) - SHADOW));
+        let small = mini_layout(Bounds::new(point(px(0.), px(0.)), size(px(800.), px(600.)))).0;
+        assert_eq!((f32::from(small.size.width), f32::from(small.size.height)), (800. - 2. * MARGIN + 2. * SHADOW, 600. - MARGIN + 1.5 * SHADOW));
     }
 }

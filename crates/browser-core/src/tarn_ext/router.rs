@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Messages between an extension's content-script worlds, its pages and the shell. The sender is
 //! what the engine and shell say it is (`Sender`), never what a message claims; every decision on
 //! who receives what is made here so all clients behave alike.
@@ -13,6 +16,12 @@ use url::Url;
 use super::patterns::Pattern;
 use super::{Access, Package};
 
+mod apis;
+mod extras;
+pub use apis::{CookieOp, DOWNLOAD_START, MAX_NOTIFY, auth_redirect, auth_stops};
+pub use engine::tarn_ext::{MenuContext, MenuEntry, MenuGroup, MenuKind};
+pub use extras::{MAX_MENU_ITEMS, MAX_REGISTERED_BYTES, PageMenu, Registered};
+
 pub const MAX_RATE: usize = 200;
 pub const QUOTA_BYTES: usize = 5 << 20;
 pub const MAX_KEY_BYTES: usize = 1024;
@@ -25,6 +34,9 @@ const MAX_POPUP_TAIL: usize = 256;
 pub const MIN_ALARM: Duration = Duration::from_secs(30);
 const MAX_ALARM_MINUTES: f64 = 60. * 24. * 366.;
 pub const OPENED_WINDOW: Duration = Duration::from_secs(10);
+/// How long after the user clicked the install's button, ran its command or chose its menu entry it
+/// may open its side panel.
+pub const GESTURE_WINDOW: Duration = Duration::from_secs(5);
 pub const MAX_BADGE_CHARS: usize = 4;
 pub const MAX_QUEUED: usize = 64;
 pub const REPLY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -39,6 +51,8 @@ const NOT_STARTED: &str = "The extension's background page did not start.";
 const QUEUE_FULL: &str = "Too many messages are waiting for the extension's page.";
 const TOO_MANY_PORTS: &str = "Too many ports are open.";
 const TOO_MANY: &str = "Too many messages are waiting for an answer.";
+/// The install's pages other than the background, which open while the user looks at them.
+const VIEWS: [PageKind; 3] = [PageKind::Popup, PageKind::Options, PageKind::SidePanel];
 
 pub type TabId = u64;
 
@@ -145,15 +159,75 @@ pub enum Target {
 /// install's world (or its page's main world).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Out {
-    Post { install_id: String, target: Target, json: String },
+    Post {
+        install_id: String,
+        target: Target,
+        json: String,
+    },
     StartBackground(String),
     StopBackground(String),
-    OpenTab { url: Url, active: bool },
-    UpdateTab { tab: TabId, url: Option<Url>, active: bool },
+    OpenTab {
+        url: Url,
+        active: bool,
+    },
+    UpdateTab {
+        tab: TabId,
+        url: Option<Url>,
+        active: bool,
+    },
     OpenOptions(String),
     CloseTab(TabId),
     ReloadTab(TabId),
     ActionChanged(String),
+    /// The install's registered content scripts changed (`Router::registered`).
+    ScriptsChanged(String),
+    /// Shows a notification from the extension named `source`, replacing one of the same `id`.
+    Notify {
+        install_id: String,
+        id: String,
+        source: String,
+        title: String,
+        message: String,
+    },
+    Unnotify {
+        install_id: String,
+        id: String,
+    },
+    /// Opens the install's side panel (`Router::side_panel`) as `PageKind::SidePanel`.
+    OpenSidePanel(String),
+    /// Closes the install's open side panel.
+    CloseSidePanel(String),
+    /// Answered with `Router::cookies_read` or `Router::cookie_written`.
+    Cookies {
+        install_id: String,
+        request: u64,
+        op: CookieOp,
+    },
+    /// Hands `url` to the download manager; answered with `Router::download_started`.
+    Download {
+        install_id: String,
+        request: u64,
+        url: Url,
+        filename: Option<String>,
+    },
+    /// Opens `url` in a Tarn-owned auth window that stops at the first address starting with
+    /// `redirect` without loading it; answered with `Router::auth_flow_done`.
+    AuthFlow {
+        install_id: String,
+        request: u64,
+        url: Url,
+        redirect: String,
+    },
+    /// The install stopped while its auth window of `request` was open: the window closes; the
+    /// install already heard that the user did not approve access.
+    EndAuthFlow(u64),
+    /// `ExtensionView::run_extension_script` in the tab's view; its answer goes to `Router::script_done`.
+    RunScript {
+        install_id: String,
+        tab: TabId,
+        run: engine::tarn_ext::ScriptRun,
+        request: u64,
+    },
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -171,6 +245,8 @@ pub struct ActionState {
 struct Installed {
     dir: std::path::PathBuf,
     origin_id: String,
+    /// The extension's name, which names its entries in a page's menu.
+    name: String,
     title: String,
     storage: bool,
     alarms: bool,
@@ -179,6 +255,19 @@ struct Installed {
     popup: Option<String>,
     options: bool,
     sites: Vec<Pattern>,
+    scripting: bool,
+    context_menus: bool,
+    commands: Vec<super::manifest::Command>,
+    static_scripts: usize,
+    /// The `SWITCHED_APIS` permissions the manifest asks for, and those switched off.
+    asked: Vec<&'static str>,
+    off: Vec<&'static str>,
+    side_panel: Option<String>,
+    panel_enabled: bool,
+    panel_on_click: bool,
+    bootstrap: String,
+    /// The package's script files, read once for `executeScript`'s `func` check.
+    script_text: std::cell::OnceCell<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -297,6 +386,22 @@ pub struct Router {
     /// Per tab, the title and site (scheme and host) it held when it last moved to another page.
     stale_titles: HashMap<TabId, (String, Option<String>)>,
     alarms: HashMap<String, BTreeMap<String, Alarm>>,
+    menus: HashMap<String, Vec<extras::MenuItem>>,
+    /// Counts the changes to `menus`, for a shell that keeps a tab's `PageMenu`.
+    menu_rev: u64,
+    registered: HashMap<String, Vec<Registered>>,
+    notes: HashMap<String, Vec<String>>,
+    next_note: u64,
+    notified: HashMap<String, VecDeque<Instant>>,
+    pending: HashMap<u64, apis::Request>,
+    next_request: u64,
+    downloads: HashMap<String, Vec<apis::Download>>,
+    /// When the user last clicked each install's button, ran its command or chose its menu entry.
+    gesture: HashMap<String, Instant>,
+    /// Tabs whose main frame committed a document since the listing last showed it.
+    committed: HashSet<TabId>,
+    runs: HashMap<u64, extras::Run>,
+    next_run: u64,
 }
 
 fn target(from: From) -> Target {
@@ -358,6 +463,7 @@ impl Router {
             Installed {
                 dir: package.dir.clone(),
                 origin_id: package.origin_id.clone(),
+                name: crate::theme_fetch::shown(&package.name),
                 title: crate::theme_fetch::shown(&title),
                 storage: m.storage,
                 alarms: m.alarms,
@@ -366,21 +472,44 @@ impl Router {
                 popup: m.action.as_ref().and_then(|a| a.popup.clone()),
                 options: m.options.is_some(),
                 sites: m.wanted().into_iter().cloned().collect(),
+                scripting: m.scripting,
+                context_menus: m.context_menus,
+                commands: m
+                    .commands
+                    .iter()
+                    .map(|c| {
+                        let mut c = c.clone();
+                        c.description = crate::theme_fetch::shown(&super::i18n::localize(&c.description, &package.messages));
+                        c
+                    })
+                    .collect(),
+                static_scripts: m.content_scripts.len(),
+                asked: m.apis.clone(),
+                off: package.off.clone(),
+                side_panel: m.side_panel.clone(),
+                panel_enabled: true,
+                panel_on_click: false,
+                bootstrap: package.scripts.bootstrap.clone(),
+                script_text: std::cell::OnceCell::new(),
             },
         );
     }
 
     pub fn remove(&mut self, install_id: &str, env: &Env) -> Vec<Out> {
-        let mut out = Vec::new();
+        let mut out = self.end_auth_flows(install_id);
         if self.pages.remove(&(install_id.to_owned(), PageKind::Background)).is_some() {
             out.push(Out::StopBackground(install_id.to_owned()));
         }
-        for kind in [PageKind::Popup, PageKind::Options] {
+        for kind in VIEWS {
             self.pages.remove(&(install_id.to_owned(), kind));
         }
         out.extend(self.end_ports(|e| matches!(e.from, From::Page(_)), Some(install_id), Some(env)));
         self.startup.remove(install_id);
         self.alarms.remove(install_id);
+        self.menu_rev += u64::from(self.menus.remove(install_id).is_some());
+        self.registered.remove(install_id);
+        self.forget_requests(install_id);
+        self.runs.retain(|_, r| r.install_id != install_id);
         self.installs.remove(install_id);
         self.deliveries.retain(|_, d| d.install_id != install_id);
         for area in Area::KEPT {
@@ -390,11 +519,16 @@ impl Router {
         self.active_tab.remove(install_id);
         self.rate.retain(|(i, _), _| i != install_id);
         self.opened.remove(install_id);
+        self.gesture.remove(install_id);
         out
     }
 
     /// The package path of the popup the action opens: the manifest's, or the one `action.setPopup` set.
+    /// None while a click opens the side panel instead (`sidePanel.setPanelBehavior`).
     pub fn popup(&self, install_id: &str) -> Option<&str> {
+        if self.opens_panel_on_click(install_id) {
+            return None;
+        }
         self.installs.get(install_id)?.popup.as_deref()
     }
 
@@ -426,7 +560,9 @@ impl Router {
         self.active_tab.retain(|_, (t, _)| *t != tab);
         self.actions.retain(|(_, t), _| *t != Some(tab));
         self.stale_titles.remove(&tab);
-        let mut out = self.end_ports(|e| in_tab(e.from, tab), None, None);
+        self.committed.remove(&tab);
+        let mut out = self.runs_closed(tab);
+        out.extend(self.end_ports(|e| in_tab(e.from, tab), None, None));
         out.extend(self.unanswered(|w| matches!(w, Waiter::Tab(t) | Waiter::Frame(t, _) if t == tab), None, Ok(Value::Null)));
         out
     }
@@ -445,6 +581,7 @@ impl Router {
             self.stale_titles.insert(tab, (held_title.to_owned(), site));
         }
         self.active_tab.retain(|_, (t, _)| *t != tab);
+        self.committed.insert(tab);
         self.end_ports(|e| in_tab(e.from, tab), None, None)
     }
 
@@ -473,6 +610,10 @@ impl Router {
         let Some(installed) = self.installs.get(install_id) else { return Vec::new() };
         if installed.active_tab && tab.url.as_ref().and_then(|u| web_host(u)).is_some() {
             self.active_tab.insert(install_id.to_owned(), (tab.id, tab.url.as_ref().and_then(|u| web_host(u)).map(str::to_owned)));
+        }
+        self.gesture.insert(install_id.to_owned(), env.now);
+        if self.opens_panel_on_click(install_id) {
+            return vec![Out::OpenSidePanel(install_id.to_owned())];
         }
         if installed.popup.is_some() || !installed.background {
             return Vec::new();
@@ -507,6 +648,7 @@ impl Router {
                 out.extend(self.unanswered(|w| w == Waiter::Page(PageKind::Background), Some(&install_id), Err(NOT_STARTED.to_owned())));
             }
         }
+        out.extend(self.runs_expired(now));
         let expired: Vec<u64> = self.deliveries.iter().filter(|(_, d)| d.deadline <= now).map(|(id, _)| *id).collect();
         for id in expired {
             let Some(d) = self.deliveries.remove(&id) else { continue };
@@ -514,12 +656,14 @@ impl Router {
             let to = Sender { install_id: d.install_id, from: d.reply_to, origin: None };
             out.push(self.reply(&to, d.request, result));
         }
+        out.extend(self.expire_downloads(now));
         out
     }
 
     pub fn handle(&mut self, sender: &Sender, json: &str, env: &Env) -> Vec<Out> {
         let Some(installed) = self.installs.get(&sender.install_id) else { return Vec::new() };
         let (storage_allowed, alarms_allowed) = (installed.storage, installed.alarms);
+        let (scripting_allowed, menus_allowed) = (installed.scripting, installed.context_menus);
         self.observe_titles(env.tabs);
         if let From::Tab { tab, frame } = sender.from {
             let Some(info) = env.tabs.iter().find(|t| t.id == tab) else { return Vec::new() };
@@ -616,6 +760,14 @@ impl Router {
             }
             c if c.starts_with("alarms.") && page && alarms_allowed => self.alarm_call(&sender.install_id, c, &arg(0), &arg(1), env.now),
             c if c.starts_with("storage.") && storage_allowed => return self.storage_call(sender, id, c, &arg(0), env),
+            c if c.starts_with("contextMenus.") && page && menus_allowed => {
+                let result = self.menu_call(&sender.install_id, c, &arg(0), &arg(1));
+                self.menu_rev += u64::from(result.is_ok());
+                result
+            }
+            c if c.starts_with("scripting.") && page && scripting_allowed => return self.scripting_call(sender, id, c, &arg(0), env),
+            "commands.getAll" if page => Ok(self.commands_json(&sender.install_id)),
+            c if page && apis::api_of(c).is_some() => return self.api_call(sender, id, c, args, env),
             _ => Err(format!("{call} is not available here.")),
         };
         let mut out = Vec::new();
@@ -634,7 +786,7 @@ impl Router {
         let room = |kind: PageKind| self.pages.get(&(install_id.to_owned(), kind)).is_none_or(|p| p.ready || p.queue.len() < MAX_QUEUED);
         let background = self.installs.get(install_id).is_some_and(|i| i.background) && from != From::Page(PageKind::Background) && room(PageKind::Background);
         let open = |kind: PageKind| self.pages.contains_key(&(install_id.to_owned(), kind)) && from != From::Page(kind) && room(kind);
-        let kind = if background { Some(PageKind::Background) } else { [PageKind::Popup, PageKind::Options].into_iter().find(|k| open(*k)) };
+        let kind = if background { Some(PageKind::Background) } else { VIEWS.into_iter().find(|k| open(*k)) };
         kind.map(From::Page)
     }
 
@@ -886,7 +1038,7 @@ impl Router {
         if installed.background && sender.from != From::Page(PageKind::Background) {
             kinds.push(PageKind::Background);
         }
-        for kind in [PageKind::Popup, PageKind::Options] {
+        for kind in VIEWS {
             if self.pages.contains_key(&(sender.install_id.clone(), kind)) && sender.from != From::Page(kind) {
                 kinds.push(kind);
             }
@@ -1018,7 +1170,10 @@ impl Router {
     pub fn tabs_changed(&mut self, env: &Env) -> Vec<Out> {
         self.observe_titles(env.tabs);
         let now: BTreeMap<TabId, TabInfo> = env.tabs.iter().map(|t| (t.id, t.clone())).collect();
-        let Some(before) = self.seen.replace(now.clone()) else { return Vec::new() };
+        let Some(before) = self.seen.replace(now.clone()) else {
+            self.committed.clear();
+            return Vec::new();
+        };
         let quiet = |t: &TabInfo| t.url.as_ref().is_some_and(|u| (env.locked)(u));
         let mut out = Vec::new();
         for install_id in self.installs.keys() {
@@ -1029,6 +1184,7 @@ impl Router {
                     if tab.active {
                         events.push(json!({"event": "tabs.onActivated", "args": [{"tabId": tab.id, "windowId": tab.window_id}]}));
                     }
+                    events.extend(self.navigation_events(install_id, None, tab, env));
                     continue;
                 };
                 let mut change = Map::new();
@@ -1053,6 +1209,7 @@ impl Router {
                 if !change.is_empty() {
                     events.push(json!({"event": "tabs.onUpdated", "args": [tab.id, change, self.tab_json(install_id, tab, env)]}));
                 }
+                events.extend(self.navigation_events(install_id, Some(old), tab, env));
                 if tab.active && !old.active {
                     events.push(json!({"event": "tabs.onActivated", "args": [{"tabId": tab.id, "windowId": tab.window_id}]}));
                 }
@@ -1063,13 +1220,14 @@ impl Router {
             events.truncate(MAX_QUEUED);
             out.extend(events.iter().flat_map(|e| self.to_ready_pages(install_id, &e.to_string())));
         }
+        self.committed.clear();
         out
     }
 
     /// Posts to the install's pages that are running and ready; nothing starts, and the post is
     /// not activity that keeps the background page alive.
     fn to_ready_pages(&self, install_id: &str, json: &str) -> Vec<Out> {
-        self.to_ready_among(install_id, json, &[PageKind::Background, PageKind::Popup, PageKind::Options])
+        self.to_ready_among(install_id, json, &[PageKind::Background, PageKind::Popup, PageKind::Options, PageKind::SidePanel])
     }
 
     fn to_ready_among(&self, install_id: &str, json: &str, kinds: &[PageKind]) -> Vec<Out> {
@@ -1184,7 +1342,7 @@ impl Router {
             if self.installs.get(&install_id).is_some_and(|i| i.background) {
                 out.extend(self.deliver_to_page(&install_id, PageKind::Background, json.clone(), env.now));
             }
-            out.extend(self.to_ready_among(&install_id, &json, &[PageKind::Popup, PageKind::Options]));
+            out.extend(self.to_ready_among(&install_id, &json, &VIEWS));
         }
         out
     }
@@ -1282,14 +1440,21 @@ impl Router {
 
     /// At most `MAX_OPENED` tabs opened, navigated or reloaded per `OPENED_WINDOW` per install.
     fn may_navigate(&mut self, install_id: &str, call: &str, now: Instant) -> Result<(), String> {
+        self.can_navigate(install_id, call, now, self.waiting(install_id))?;
+        self.opened.entry(install_id.to_owned()).or_default().push_back(now);
+        Ok(())
+    }
+
+    /// Whether the install may open one more tab or window at `now`, with `in_flight` more that
+    /// the shell has not taken yet counted as opened.
+    fn can_navigate(&mut self, install_id: &str, call: &str, now: Instant, in_flight: usize) -> Result<(), String> {
         let opened = self.opened.entry(install_id.to_owned()).or_default();
         while opened.front().is_some_and(|t| now.duration_since(*t) >= OPENED_WINDOW) {
             opened.pop_front();
         }
-        if opened.len() >= MAX_OPENED {
+        if opened.len() + in_flight >= MAX_OPENED {
             return Err(format!("{call}: too many tabs opened or navigated."));
         }
-        opened.push_back(now);
         Ok(())
     }
 

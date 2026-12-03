@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use browser_core::tabs::TabKey;
 use browser_core::toast::Tone;
 use serde_json::{Value, json};
@@ -611,6 +614,14 @@ fn ruled_hosts_open_link_popups_in_their_space() {
     assert_eq!(shell.model.space_ix, work);
     let load = shell.views().iter().filter_map(|v| v.load.clone()).find(|l| l.url == "https://docs.test/x").unwrap();
     assert_eq!(load.opener, None, "a routed link opens as a fresh tab");
+    shell.choose_space(0, 4);
+    visit(&mut shell, "https://a.test/", "A");
+    shell.event(active(&shell), "popup", &json!({ "url": "https://docs.test/y", "link": true, "page": true }), 4);
+    assert_eq!(shell.model.space_ix, work);
+    let window = active(&shell);
+    shell.open_offer = None;
+    shell.event(window, "blocked", &json!({ "url": "https://popup.test/", "reason": "listed", "category": "popups" }), 5);
+    assert!(shell.open_offer.is_none(), "a page's window routed to another space is still the page's");
 }
 
 #[test]
@@ -910,4 +921,36 @@ fn a_tab_off_screen_for_a_minute_drops_its_back_forward_cache_once() {
     let back = Instant::now();
     assert!(!dropped(shell.drop_back_forward_caches(back + Duration::from_secs(59))).contains(&left), "left between two looks, it waits a minute");
     assert!(dropped(shell.drop_back_forward_caches(back + Duration::from_secs(60))).contains(&left));
+}
+
+#[test]
+fn the_site_sheet_lists_and_changes_the_sites_permissions_and_lockdown_pages_are_never_asked_for_protected_media() {
+    let (_dir, mut shell) = open();
+    visit(&mut shell, "https://tv.test/watch", "TV");
+    let key = active(&shell);
+    let drm = |id: u64, origin: &str| json!({ "id": id, "kind": "protected media", "origin": origin, "topOrigin": "https://tv.test" });
+    shell.event(key, "prompt", &drm(1, "https://tv.test"), 1);
+    shell.answer(tarn_mobile::events::Answer { accept: true, text: None, user: None, password: None, remember: true });
+    let rows = shell.site_permissions();
+    assert_eq!(rows.iter().map(|r| (r.label.as_str(), r.decision.as_str())).collect::<Vec<_>>(), [("Protected content", "allow")]);
+    shell.set_site_permission(&rows[0].origin, &rows[0].kind, Some("ask"));
+    assert_eq!(shell.site_permissions()[0].decision, "ask", "Ask keeps the row, as on the desktop clients");
+    assert_eq!(shell.event(key, "prompt", &drm(2, "https://tv.test"), 2), vec![], "a stored Ask asks again");
+    assert!(shell.active_prompt().is_some());
+    shell.answer(tarn_mobile::events::Answer { accept: false, text: None, user: None, password: None, remember: false });
+    shell.set_site_permission(&rows[0].origin, &rows[0].kind, None);
+    assert!(shell.site_permissions().is_empty());
+
+    visit(&mut shell, "https://player.test/", "Player");
+    shell.set_site_level(Some(shield::ShieldLevel::Lockdown));
+    visit(&mut shell, "https://tv.test/watch", "TV");
+    let declined = |id| vec![Effect::Command(key, "answer", json!({ "id": id, "accept": false }))];
+    assert_eq!(shell.event(key, "prompt", &drm(5, "https://player.test"), 5), declined(5), "a Lockdown frame in a Standard page");
+    shell.event(key, "prompt", &drm(6, "https://tv.test"), 6);
+    shell.set_site_level(Some(shield::ShieldLevel::Lockdown));
+    let late = shell.answer(tarn_mobile::events::Answer { accept: true, text: None, user: None, password: None, remember: true });
+    assert_eq!(late, declined(6), "an answer given after the site went to Lockdown is a decline");
+    assert_eq!(shell.event(key, "prompt", &drm(3, "https://tv.test"), 3), declined(3));
+    assert_eq!(shell.event(key, "prompt", &drm(4, "https://player.test"), 4), declined(4), "a frame of a Lockdown page");
+    assert!(shell.active_prompt().is_none());
 }

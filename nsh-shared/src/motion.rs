@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::LazyLock;
@@ -168,6 +171,16 @@ pub fn layout(duration: Duration) -> LayoutTransition {
 pub fn animate_next(moving: Duration) {
     if !reduced() {
         animate_layout(LayoutAnimation { create: Some(layout(POP)), update: Some(layout(moving)), delete: Some(layout(EXIT)) });
+    }
+}
+
+/// A re-sort of the tab list (Tidy, the assistant's grouping, their Undo): each row moves from
+/// where it was to its new place over `REFLOW`. A row that moves into a group card is made anew
+/// there, so it fades in over the same time.
+pub fn resort() {
+    if !reduced() {
+        let reflow = layout(browser_core::motion::REFLOW);
+        animate_layout(LayoutAnimation { create: Some(reflow), update: Some(reflow), delete: Some(layout(EXIT)) });
     }
 }
 

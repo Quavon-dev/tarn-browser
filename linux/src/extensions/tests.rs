@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::path::{Path, PathBuf};
 
 use browser_core::ext_package::tree_sha256;
@@ -56,6 +59,7 @@ pub fn fixture_with(source: &str, prepare: impl FnOnce(&Path)) -> Fixture {
         asset: String::new(),
         release_tag: String::new(),
         tarn_runtime: true,
+        api_switches: String::new(),
     };
     core.disk.put_extension(&row).unwrap();
     with(|rt| {
@@ -250,6 +254,7 @@ fn pages_already_open_close_when_the_profile_moves_into_lockdown() {
     assert_eq!(with(|rt| rt.rt.pages().count()), 0);
     let notes = sent();
     assert!(notes.contains(&Note::PageClosed(81)) && notes.contains(&Note::PageClosed(82)), "{notes:?}");
+    assert!(notes.contains(&Note::Lockdown(f.profile)), "its sign-in window closes too");
 }
 
 #[test]
@@ -320,6 +325,31 @@ fn a_tab_event_reaches_the_background() {
 }
 
 #[test]
+fn a_menu_item_redraws_the_tabs_menus_and_a_choice_reaches_the_background() {
+    use browser_core::tarn_ext::router::PageMenu;
+    use engine::tarn_ext::MenuContext;
+    let f = fixture_with("file", |dir| {
+        let path = dir.join("manifest.json");
+        let manifest = std::fs::read_to_string(&path).unwrap().replace("\"declarativeNetRequest\"]", "\"declarativeNetRequest\", \"contextMenus\"]");
+        std::fs::write(path, manifest).unwrap();
+    });
+    answer(f.profile, INSTALL, "127.0.0.1", true, true, f.tab);
+    assert!(with(|rt| rt.rt.page_opened(f.profile, INSTALL, PageKind::Background, Page(91), Instant::now())).is_none());
+    on_event(Event::PageMessage { page: 91, json: r#"{"id":null,"call":"ready","args":[]}"#.into() });
+    sent();
+    let create = json!({"id": 1, "call": "contextMenus.create", "args": [{"id": "look", "title": "Look up", "contexts": ["link"]}]});
+    on_event(Event::PageMessage { page: 91, json: create.to_string() });
+    assert!(sent().contains(&Note::Changed), "the tabs' menus are drawn again");
+    let page = Url::parse("http://127.0.0.1/page").unwrap();
+    let ctx = MenuContext { page: Some(page.clone()), link: Url::parse("http://127.0.0.1/next").ok(), ..MenuContext::default() };
+    assert_eq!(PageMenu::from_json(&page_menu(f.profile, &page)).entries(&ctx)[0].2[0].title, "Look up");
+    assert!(page_menu(f.profile, &Url::parse("http://localhost/").unwrap()).is_null(), "no menu where the extension holds no grant");
+    let tab = with(|rt| rt.tabs(f.profile).into_iter().find(|t| t.id == f.tab)).unwrap();
+    let events = background_events(with(|rt| rt.call(f.profile, |rt, call| rt.menu_clicked(f.profile, INSTALL, "look", &ctx, &tab, call))));
+    assert_eq!((events[0]["event"].as_str(), events[0]["args"][0]["linkUrl"].as_str()), (Some("contextMenus.onClicked"), Some("http://127.0.0.1/next")));
+}
+
+#[test]
 fn the_options_page_has_a_spec_and_closes_like_the_popup() {
     let f = fixture("official:fixture");
     assert!(has_options(f.profile, INSTALL));
@@ -348,4 +378,47 @@ fn every_window_reports_the_space_it_shows() {
     assert_eq!((shown(f.tab), shown(tab)), (Some(false), Some(true)), "a private space shows no persistent tab");
     window_closed(2);
     assert_eq!(shown(tab), Some(false));
+}
+
+#[test]
+fn an_extension_download_goes_to_a_tab_of_the_profile_under_its_own_number() {
+    let f = fixture("file");
+    sent();
+    let url = Url::parse("https://files.test/a.zip").unwrap();
+    let download = |request| Effect::Download { profile: f.profile, request, url: url.clone(), filename: Some("a.zip".into()) };
+    carry_out(vec![download(3), download(3)]);
+    let asked: Vec<u64> = sent()
+        .into_iter()
+        .filter_map(|n| if let Note::Download { asked, url: u, name, .. } = n { (u == url && name.as_deref() == Some("a.zip")).then_some(asked) } else { None })
+        .collect();
+    assert!(asked.len() == 2 && asked[0] != asked[1], "each ask has its own number, as profiles' requests may share theirs: {asked:?}");
+    download_failed(asked[0]);
+    download_event(&json!({ "id": "1", "state": "started", "request": asked[1] }));
+    download_event(&json!({ "id": "1", "state": "finished", "name": "a.zip" }));
+}
+
+#[test]
+fn execute_script_waits_for_the_tabs_view_to_answer() {
+    let f = fixture_with("official:fixture", |dir| {
+        let manifest = std::fs::read_to_string(dir.join("manifest.json")).unwrap().replace("\"storage\",", "\"storage\", \"scripting\",");
+        std::fs::write(dir.join("manifest.json"), manifest).unwrap();
+    });
+    assert!(answer(f.profile, INSTALL, "127.0.0.1", true, true, f.tab));
+    assert!(with(|rt| rt.rt.page_opened(f.profile, INSTALL, PageKind::Background, Page(91), Instant::now())).is_none());
+    let sender = Sender { install_id: INSTALL.into(), from: From::Page(PageKind::Background), origin: None };
+    let send = |json: Value| with(|rt| rt.call(f.profile, |rt, call| rt.handle(f.profile, &sender, &json.to_string(), call)));
+    send(json!({"id": null, "call": "ready", "args": []}));
+    let args = json!([{"target": {"tabId": f.tab}, "files": ["content.js"], "injectImmediately": true}]);
+    let effects = send(json!({"id": 5, "call": "scripting.executeScript", "args": args}));
+    let ran = effects.into_iter().find_map(|e| if let Effect::RunScript { tab, request, run, .. } = e { Some((tab, request, run)) } else { None });
+    let (tab, request, run) = ran.expect("the tab's view runs it");
+    assert_eq!((tab, run.origin.as_str()), (f.tab, "http://127.0.0.1"));
+    let world = World::for_install(INSTALL).unwrap();
+    carry_out(vec![Effect::RunScript { profile: f.profile, install_id: INSTALL.into(), tab, run, request }]);
+    let done = background_events(with(|rt| rt.rt.script_done(f.profile, &world, request, Some(String::new()), Instant::now())));
+    assert_eq!(
+        done.first().map(|d| (d["id"].clone(), d["result"][0]["frameId"].clone())),
+        Some((json!(5), json!(0))),
+        "still waiting until the view answers: {done:?}"
+    );
 }

@@ -1,10 +1,15 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 pub mod capture;
 pub mod cert;
 pub mod data;
 pub mod events;
 pub mod extensions;
 pub mod features;
+pub mod filters;
 pub mod media;
+pub mod mini_window;
 pub mod platform;
 pub mod scripts;
 pub mod shell;

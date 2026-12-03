@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use super::*;
 
 impl Browser {
@@ -31,10 +34,17 @@ impl Browser {
                     self.pages.entry(key).or_default().retry = None;
                 }
                 self.drop_prompts(key, cx);
+                if self.find_open && self.model.active == Some(key) {
+                    self.find_count = None;
+                    self.find_after_load = Some(key);
+                }
                 self.tarn_committed(key, &url, window, cx);
                 self.json_pages.remove(&key);
                 let previous = self.store(key.private).tab(key.id).ok().and_then(|t| tab_host(&t.url));
                 self.page_changed(key, &url, &title, can_go_back, can_go_forward, true);
+                if self.model.note_page(&self.core, key, url.as_str()) {
+                    self.reload_space();
+                }
                 self.sync_assistant_menu(key);
                 // An Open Anyway offer belongs to the page that was refused, not to the next one; the
                 // blank document a new view starts with is no page.
@@ -74,6 +84,7 @@ impl Browser {
                 self.probe_article(key, &url);
                 self.save_state(key);
                 self.after_load_devtools(key, &url);
+                self.read_live_items(key, &url);
                 self.find_loaded(key, cx);
             }
             Event::Blocked { url, message, category } => {
@@ -245,7 +256,7 @@ impl Browser {
                 if let Some(ix) = routed {
                     self.switch_space(ix, window, cx);
                 }
-                if let Some(tab) = self.model.open_tab(&self.core, url.as_str(), engine, Opened::Link(key)) {
+                if let Some(tab) = self.model.open_tab(&self.core, url.as_str(), engine, Opened::Link(key), self.tab_placement) {
                     if gate.is_some() {
                         crate::agent::touch(tab, cx);
                     }
@@ -298,6 +309,31 @@ impl Browser {
             Event::ExtensionMessage { world, frame, origin, json } => {
                 if let Some(profile) = self.profile_of(key).filter(|_| !key.private) {
                     self.core.tarn.borrow().send(crate::tarn_ext::Msg::Tab { profile, tab: key.id as u64, world, frame, origin, json });
+                }
+                return;
+            }
+            Event::ExtensionMenu { install_id, id, ctx } => {
+                if let Some(profile) = self.profile_of(key).filter(|_| !key.private) {
+                    let menu =
+                        move |ctx| crate::tarn_ext::Msg::Menu { profile, install: install_id.clone(), id: id.clone(), ctx: Box::new(ctx), tab: key.id as u64 };
+                    let ctx = *ctx;
+                    match self.views.get(&key).filter(|_| ctx.selection.is_some()) {
+                        Some(view) => {
+                            let core = self.core.clone();
+                            view.selected_text(move |read, text| {
+                                if Url::parse(&read).ok().map(|u| u.origin()) == ctx.page.as_ref().map(Url::origin) {
+                                    core.tarn.borrow().send(menu(ctx.clone().with_selection(Some(&text))));
+                                }
+                            });
+                        }
+                        None => self.core.tarn.borrow().send(menu(ctx)),
+                    }
+                }
+                return;
+            }
+            Event::ExtensionScriptDone { world, request, result } => {
+                if let Some(profile) = self.profile_of(key).filter(|_| !key.private) {
+                    self.core.tarn.borrow().send(crate::tarn_ext::Msg::ScriptDone { profile, world, request, result });
                 }
                 return;
             }
@@ -653,10 +689,7 @@ impl Browser {
         if self.active_prompt().is_some() {
             self.prepare_prompt(window, cx);
         } else {
-            window.focus(&self.focus);
-            if let Some(view) = self.active_view() {
-                view.focus();
-            }
+            self.focus_content(window, cx);
             cx.notify();
         }
     }
@@ -713,10 +746,27 @@ impl Browser {
         cx.notify();
     }
 
+    /// Gives the keyboard to the find field while its bar is shown, else to the page.
+    pub(crate) fn focus_content(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.find_open && self.active_json().is_none() {
+            if let Some(host) = &self.host {
+                host.focus();
+            }
+            window.focus(&self.find_input.focus_handle(cx));
+        } else {
+            window.focus(&self.focus);
+            if let Some(view) = self.active_view() {
+                view.focus();
+            }
+        }
+    }
+
     /// Runs the search `find_after_load` held for `key` once its load has ended, from the top.
     fn find_loaded(&mut self, key: TabKey, cx: &mut Context<Self>) {
         if self.find_after_load.take_if(|k| *k == key).is_some()
             && self.find_open
+            && self.active_json().is_none()
+            && !self.reader_shown()
             && let Some(view) = self.active_view().filter(|_| self.model.active == Some(key))
         {
             view.clear_find();
@@ -930,6 +980,24 @@ impl Browser {
                 events.unbounded_send(Msg::Json(key, page.clone(), text)).ok();
             }
         });
+    }
+
+    /// Reads a live folder's items from the page the user opened at its source (S1, no request).
+    fn read_live_items(&self, key: TabKey, url: &Url) {
+        let Some(view) = self.views.get(&key).filter(|_| browser_core::live_folder::wanted(&self.model, &self.core, key, url)) else { return };
+        let events = self.events.clone();
+        view.live_items(url, move |page, text| {
+            if !page.is_empty() {
+                events.unbounded_send(Msg::LiveItems(key, page, text)).ok();
+            }
+        });
+    }
+
+    pub(super) fn fill_live_folders(&mut self, key: TabKey, page: &str, text: &str, cx: &mut Context<Self>) {
+        if browser_core::live_folder::apply(&mut self.model, &self.core, key, page, text).is_some() {
+            Self::sync_other_windows(cx);
+            cx.notify();
+        }
     }
 
     pub(super) fn show_json(&mut self, key: TabKey, url: Url, text: String, cx: &mut Context<Self>) {

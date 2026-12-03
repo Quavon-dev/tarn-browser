@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Agent control (S31) in the macOS and Windows shell: listens for agents, runs the core's
 //! `agent::control` effects on the agent's window, or on the user's tabs in `Mode::Tabs`, and
 //! draws its bar.
@@ -32,7 +35,7 @@ pub(crate) const SIGNED_IN: bool = cfg!(target_os = "macos");
 type Reply = std_mpsc::Sender<Outcome>;
 
 enum Msg {
-    Call { conn: u64, client: Option<String>, tool: Tool, reply: Reply },
+    Call { conn: u64, client: Option<String>, session: Option<String>, tool: Tool, reply: Reply },
     Closed(u64),
     Raw(u64, Raw<TabKey>),
 }
@@ -149,7 +152,7 @@ fn listen(cx: &mut App) {
         return;
     }
     let tx = agent.tx.clone();
-    match engine::agent_socket::Server::start(&crate::browser::data_dir(), agent::BUSY, move |conn, stream| serve(conn, stream, tx.clone())) {
+    match engine::agent_socket::Server::start(&crate::browser::data_dir(), agent::FULL, move |conn, stream| serve(conn, stream, tx.clone())) {
         Ok(server) => agent.listening = Some(server),
         Err(e) => eprintln!("tarn: agent control cannot listen: {e}"),
     }
@@ -157,9 +160,9 @@ fn listen(cx: &mut App) {
 
 fn serve(conn: u64, stream: engine::agent_socket::Stream, tx: UnboundedSender<Msg>) {
     let Ok(reader) = stream.try_clone() else { return };
-    let _ = mcp::serve(BufReader::new(reader), &stream, |client, tool| {
+    let _ = mcp::serve(BufReader::new(reader), &stream, |client, session, tool| {
         let (reply, answer) = std_mpsc::channel();
-        if tx.unbounded_send(Msg::Call { conn, client: client.map(str::to_owned), tool, reply }).is_err() {
+        if tx.unbounded_send(Msg::Call { conn, client: client.map(str::to_owned), session: session.map(str::to_owned), tool, reply }).is_err() {
             return Outcome::Error(agent::STOPPED.into());
         }
         engine::agent_socket::await_answer(&answer, &stream).unwrap_or_else(|| {
@@ -172,7 +175,7 @@ fn serve(conn: u64, stream: engine::agent_socket::Stream, tx: UnboundedSender<Ms
 
 fn on_msg(msg: Msg, cx: &mut App) {
     match msg {
-        Msg::Call { conn, client, tool, reply } => with_ctx(cx, |ctl, ctx| ctl.call(conn, client.as_deref(), tool, reply, ctx)),
+        Msg::Call { conn, client, session, tool, reply } => with_ctx(cx, |ctl, ctx| ctl.call(conn, client.as_deref(), session.as_deref(), tool, reply, ctx)),
         Msg::Closed(conn) => {
             let effects = cx.global_mut::<Agent>().ctl.closed(conn);
             apply(effects, cx);

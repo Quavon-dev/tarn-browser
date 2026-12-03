@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use store::Store;
 
 use crate::theme::Tokens;
@@ -30,6 +33,20 @@ pub const CHROMIUM_NETWORK_TIME: Switch = Switch { key: "chromium_network_time",
 /// Chromium may ask Google (`www.google.com`), with the user's language and country, whether Google
 /// Search's AI Mode is available when it starts; off by default.
 pub const CHROMIUM_AI_MODE_CHECK: Switch = Switch { key: "chromium_ai_mode_check", default: false };
+/// A link from another app opens in a small window of its own, from which Open in Tarn moves it
+/// into a tab; off opens it in a new tab, as before.
+pub const MINI_WINDOW: Switch = Switch { key: "app_links_mini_window", default: true };
+pub const MINI_WINDOW_CHOICES: [&str; 2] = ["Mini Window", "New Tab"];
+pub const MINI_WINDOW_NOTE: (&str, &str) = (
+    "A small window shows a link from mail, a chat or another app; Open in Tarn moves it into a tab.",
+    "Several links at once open as tabs. The page opens in the space it would open in as a tab, with that space's Shield and privacy.",
+);
+/// A loopback link from another app opens as typed (`incoming::app_link`), on every client that
+/// receives links.
+pub const LOCALHOST_FROM_APPS: Switch = Switch { key: crate::incoming::LOCALHOST_FROM_APPS, default: true };
+/// The same switch on iOS and Android, off until the user turns it on: there any installed app
+/// can hand Tarn a link, not only a terminal or editor the user runs.
+pub const LOCALHOST_FROM_APPS_MOBILE: Switch = Switch { default: false, ..LOCALHOST_FROM_APPS };
 pub const COMPACT_NOTE: &str = "Shorter rows and gaps in the sidebar and the tab strip.";
 
 /// The address field in a slimmer bar, for the Classic and Compact toolbar choice.
@@ -38,14 +55,70 @@ pub const COMPACT_TOOLBAR: Switch = Switch { key: "compact_toolbar", default: fa
 pub const SIDEBAR_TOOLBAR: Switch = Switch { key: "sidebar_toolbar", default: true };
 /// The profile's latest assistant chats under the pinned sites.
 pub const SIDEBAR_CHATS: Switch = Switch { key: "sidebar_chats", default: true };
-/// The compact row of pinned sites in place of large tiles.
+/// The compact row of pinned sites in place of square or wide tiles.
 pub const SMALL_TILES: Switch = Switch { key: "sidebar_small_tiles", default: false };
+/// Wide, short pinned tiles in place of square ones.
+pub const WIDE_TILES: Switch = Switch { key: "sidebar_wide_tiles", default: false };
 /// Groups and folders as cards; off keeps the classic coloured badges.
 pub const SIDEBAR_CARDS: Switch = Switch { key: "sidebar_cards", default: true };
 /// Sleeping tabs greyed out with a moon.
 pub const DIM_SLEEPING: Switch = Switch { key: "sidebar_dim_sleeping", default: false };
 /// A dot on a tab that retitled itself in the background.
 pub const UNREAD_DOTS: Switch = Switch { key: "sidebar_unread_dots", default: true };
+pub const PULL_REQUEST_GROUP: Switch = Switch { key: "sidebar_pull_request_group", default: false };
+
+/// The shape of the pinned tiles, kept in `SMALL_TILES` and `WIDE_TILES`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TileShape {
+    #[default]
+    Square,
+    Wide,
+    Compact,
+}
+
+impl TileShape {
+    pub const ALL: [TileShape; 3] = [TileShape::Square, TileShape::Wide, TileShape::Compact];
+    pub const NAMES: [&'static str; 3] = ["Square", "Wide", "Compact"];
+    pub const NOTE: &'static str = "The tiles at the top of the sidebar: square, wide and short, or a compact row that fits more.";
+
+    pub fn new(small: bool, wide: bool) -> TileShape {
+        match (small, wide) {
+            (true, _) => TileShape::Compact,
+            (false, true) => TileShape::Wide,
+            (false, false) => TileShape::Square,
+        }
+    }
+
+    pub fn from_index(ix: usize) -> TileShape {
+        TileShape::ALL.get(ix).copied().unwrap_or_default()
+    }
+
+    pub fn index(self) -> usize {
+        self as usize
+    }
+
+    pub fn switches(self) -> [(Switch, bool); 2] {
+        [(SMALL_TILES, self == TileShape::Compact), (WIDE_TILES, self == TileShape::Wide)]
+    }
+
+    pub fn min_width(self) -> f32 {
+        if self == TileShape::Compact { crate::tabs::SMALL_TILE_MIN_WIDTH } else { crate::tabs::TILE_MIN_WIDTH }
+    }
+
+    /// The height of tiles in a row whose full columns are `side` wide, so fewer tiles than fit
+    /// a row grow wider but never taller.
+    pub fn height(self, side: f32) -> f32 {
+        match self {
+            TileShape::Square => side,
+            TileShape::Wide => (side * 0.72).round(),
+            TileShape::Compact => 34.,
+        }
+    }
+
+    pub fn glyph(self) -> f32 {
+        if self == TileShape::Compact { 16. } else { 20. }
+    }
+}
 
 pub const SHIELD_SITES: Switch = Switch { key: store::SHIELD_SITES, default: true };
 
@@ -147,6 +220,22 @@ mod tests {
         assert_eq!(store.setting("close_selects_previous").unwrap().as_deref(), Some("on"));
         store.set_setting(REDUCE_MOTION.key, "maybe").unwrap();
         assert!(!REDUCE_MOTION.on(&store), "an unknown value reads as the default");
+    }
+
+    #[test]
+    fn pinned_tiles_are_square_until_another_shape_is_picked() {
+        let store = Store::open_in_memory().unwrap();
+        let shape = || TileShape::new(SMALL_TILES.on(&store), WIDE_TILES.on(&store));
+        assert_eq!(shape(), TileShape::Square);
+        assert_eq!(TileShape::Square.height(53.), 53.);
+        for ix in 0..TileShape::NAMES.len() {
+            TileShape::from_index(ix).switches().into_iter().for_each(|(switch, on)| {
+                switch.set(&store, on);
+            });
+            assert_eq!(shape().index(), ix);
+        }
+        assert_eq!((TileShape::Wide.height(53.), TileShape::Compact.height(53.)), (38., 34.));
+        assert_eq!(TileShape::new(true, true), TileShape::Compact, "compact, the older switch, wins");
     }
 
     #[test]

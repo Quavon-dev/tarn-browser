@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The agent session every shell runs: the user's approval, questions held until answered, the
 //! one tool call in flight, timeouts and the bar's text. The shell opens and closes the agent's
 //! window, runs each `Op` on it and reports what came back.
@@ -164,7 +167,10 @@ struct Running<K, C> {
 }
 
 struct Active<K, C> {
-    conn: u64,
+    /// `None` while the approved session waits for its agent to come back with `resume`.
+    conn: Option<u64>,
+    /// The session token the agent gave, which lets a later connection of it take the session over.
+    resume: Option<String>,
     client: String,
     offers: (Option<String>, bool),
     session: Option<Session<K>>,
@@ -176,13 +182,15 @@ struct Active<K, C> {
 pub struct Controller<K, C> {
     active: Option<Active<K, C>>,
     refused: HashSet<u64>,
+    /// Session tokens of agents the user denied or stopped, refused until Tarn quits.
+    refused_tokens: HashSet<String>,
     next_run: u64,
     next_prompt: u64,
 }
 
 impl<K, C> Default for Controller<K, C> {
     fn default() -> Self {
-        Controller { active: None, refused: HashSet::new(), next_run: 0, next_prompt: 0 }
+        Controller { active: None, refused: HashSet::new(), refused_tokens: HashSet::new(), next_run: 0, next_prompt: 0 }
     }
 }
 
@@ -191,8 +199,9 @@ impl<K: Copy + PartialEq, C> Controller<K, C> {
         self.active.is_some()
     }
 
-    /// A tool call from connection `conn`.
-    pub fn call(&mut self, conn: u64, client: Option<&str>, tool: Tool, token: C, ctx: &Ctx<K>) -> Vec<Effect<K, C>> {
+    /// A tool call from connection `conn`. An agent that gives a `resume` token keeps its approved
+    /// session when the connection closes, and a later connection with the same token takes it over.
+    pub fn call(&mut self, conn: u64, client: Option<&str>, resume: Option<&str>, tool: Tool, token: C, ctx: &Ctx<K>) -> Vec<Effect<K, C>> {
         let call = Call { tool, token, submit_only: false, upload: None, sensitive_ok: false };
         if !ctx.enabled {
             return vec![Effect::Reply(call.token, Outcome::Error(super::OFF.into()))];
@@ -205,17 +214,35 @@ impl<K: Copy + PartialEq, C> Controller<K, C> {
         if self.refused.contains(&conn) {
             return vec![Effect::Reply(call.token, Outcome::Error(super::DENIED.into()))];
         }
+        if resume.is_some_and(|t| self.refused_tokens.contains(t)) {
+            let outcome = if call.tool == Tool::EndSession { Outcome::Text(super::ENDED.into()) } else { Outcome::Error(super::REFUSED.into()) };
+            return vec![Effect::Reply(call.token, outcome)];
+        }
+        let back = |a: &Active<K, C>| a.conn.is_none() && resume.is_some() && a.resume.as_deref() == resume;
         match self.active.as_mut() {
-            Some(active) if active.conn != conn => vec![Effect::Reply(call.token, Outcome::Error(super::BUSY.into()))],
+            Some(active) if active.conn != Some(conn) && !back(active) => vec![Effect::Reply(call.token, Outcome::Error(super::BUSY.into()))],
+            Some(active) if call.tool == Tool::EndSession => {
+                active.conn = Some(conn);
+                let mut out = vec![Effect::Reply(call.token, Outcome::Text(super::ENDED.into()))];
+                out.extend(self.stop(super::ENDED, true, false));
+                out
+            }
+            Some(active) if back(active) && active.running.is_some() => vec![Effect::Reply(call.token, Outcome::Error(super::STILL_RUNNING.into()))],
             Some(active) if active.session.as_ref().is_some_and(|s| s.paused) => {
+                active.conn = Some(conn);
                 active.paused = Some(call);
                 Vec::new()
             }
-            Some(_) => self.run(call, None, true, ctx),
+            Some(active) => {
+                active.conn = Some(conn);
+                self.run(call, None, true, ctx)
+            }
+            None if call.tool == Tool::EndSession => vec![Effect::Reply(call.token, Outcome::Text(super::ENDED.into()))],
             None => {
                 let client = super::client_name(client.unwrap_or_default());
                 let offers = (ctx.profile.clone().filter(|_| ctx.profile_on), ctx.tabs_on);
-                self.active = Some(Active { conn, client, offers, session: None, held: None, running: None, paused: None });
+                let resume = resume.map(str::to_owned);
+                self.active = Some(Active { conn: Some(conn), resume, client, offers, session: None, held: None, running: None, paused: None });
                 let mut out = vec![Effect::OpenWindow, Effect::Sites(Some(Vec::new()))];
                 out.extend(self.hold(Ask::Connect, Then::Call(call), None, ctx.now));
                 out
@@ -339,7 +366,11 @@ impl<K: Copy + PartialEq, C> Controller<K, C> {
             (Tool::WaitFor { .. }, Raw::Script(_)) if ctx.now < running.deadline => Outcome::Text("Ready.".into()),
             (Tool::WaitFor { .. }, Raw::Script(_)) => Outcome::Text(TIMED_OUT.into()),
             (Tool::Snapshot { .. }, Raw::Script(raw)) | (Tool::ReadText { .. }, Raw::Text(raw)) if raw.is_empty() => Outcome::Error(LOCKED.into()),
-            (Tool::Snapshot { .. }, Raw::Script(raw)) | (Tool::ReadText { .. }, Raw::Text(raw)) => Outcome::Text(super::page_answer(&raw)),
+            (Tool::Snapshot { tab, changes, remember }, Raw::Script(raw)) => {
+                let shown = active.session.as_mut().map_or_else(|| super::snapshot::split(&raw).1.to_owned(), |s| s.snapshot(*tab, &raw, *changes, *remember));
+                Outcome::Text(super::page_answer(&shown))
+            }
+            (Tool::ReadText { .. }, Raw::Text(raw)) => Outcome::Text(super::page_answer(&raw)),
             (Tool::Screenshot { .. }, Raw::Script(raw)) if raw.starts_with("0:") && running.png.is_some() => {
                 if raw.get(2..) == running.doc.as_deref() {
                     Outcome::Image(running.png.clone().unwrap_or_default())
@@ -384,10 +415,24 @@ impl<K: Copy + PartialEq, C> Controller<K, C> {
         self.finish(running.call, page.as_ref(), outcome, ctx.now)
     }
 
-    /// The connection `conn` closed.
+    /// The connection `conn` closed. An approved session with a resume token stays until its agent
+    /// comes back, it idles out or the user stops it; the call already running finishes, so a tab
+    /// it opens still joins the session, and the calls still waiting end.
     pub fn closed(&mut self, conn: u64) -> Vec<Effect<K, C>> {
         self.refused.remove(&conn);
-        if self.active.as_ref().is_some_and(|a| a.conn == conn) { self.stop(super::STOPPED, true, false) } else { Vec::new() }
+        let Some(active) = self.active.as_mut().filter(|a| a.conn == Some(conn)) else { return Vec::new() };
+        if active.resume.is_none() || active.session.is_none() {
+            return self.stop(super::STOPPED, true, false);
+        }
+        active.conn = None;
+        let held = active.held.take_if(|h| matches!(h.then, Then::Call(_))).and_then(|h| match h.then {
+            Then::Call(call) => Some(call),
+            Then::Load(..) => None,
+        });
+        let mut out: Vec<Effect<K, C>> =
+            [held, active.paused.take()].into_iter().flatten().map(|c| Effect::Reply(c.token, Outcome::Error(super::STOPPED.into()))).collect();
+        out.push(Effect::Show(false));
+        out
     }
 
     /// Called every `TICK` while `active`: times out questions and calls, ends an idle session
@@ -437,7 +482,7 @@ impl<K: Copy + PartialEq, C> Controller<K, C> {
             return Vec::new();
         }
         if active.session.as_ref().is_some_and(|s| s.idle(t)) {
-            return self.stop("The agent session ended after 15 minutes without activity.", true, false);
+            return self.stop(super::IDLE_ENDED, true, false);
         }
         Vec::new()
     }
@@ -447,7 +492,8 @@ impl<K: Copy + PartialEq, C> Controller<K, C> {
     pub fn stop(&mut self, why: &str, close: bool, refuse: bool) -> Vec<Effect<K, C>> {
         let Some(mut active) = self.active.take() else { return Vec::new() };
         if refuse {
-            self.refused.insert(active.conn);
+            self.refused.extend(active.conn);
+            self.refused_tokens.extend(active.resume.take());
         }
         let held = active.held.take().and_then(|h| match h.then {
             Then::Call(call) => Some(call),
@@ -588,6 +634,7 @@ impl<K: Copy + PartialEq, C> Controller<K, C> {
         let script = |s: AgentScript| Op::Script(bound(s.source(), &origin));
         let act = |target: u32, act: Act| script(AgentScript::Act { target, act, confirmed, submits });
         let op = match &call.tool {
+            Tool::EndSession => return self.finish(call, None, Outcome::Text(super::ENDED.into()), ctx.now),
             Tool::AskUser { message } => {
                 let message = crate::text::bounded_title(message);
                 return self.hold(Ask::User(message), Then::Call(call), None, ctx.now);
@@ -749,7 +796,7 @@ mod tests {
 
     fn approved(scope: Choice) -> Ctl {
         let mut c = Ctl::default();
-        let e = c.call(1, Some("claude-code"), Tool::TabsList, "a", &ctx(&[], 0));
+        let e = c.call(1, Some("claude-code"), None, Tool::TabsList, "a", &ctx(&[], 0));
         assert!(e.contains(&Effect::OpenWindow) && e.contains(&Effect::Show(true)));
         assert!(replies(&e).is_empty(), "nothing runs before the user allows it");
         assert_eq!(c.banner().unwrap().buttons.len(), 3);
@@ -765,7 +812,7 @@ mod tests {
     #[test]
     fn the_profile_and_tabs_modes_are_offered_only_while_their_settings_are_on() {
         let mut c = Ctl::default();
-        c.call(1, None, Tool::TabsList, "a", &ctx(&[], 0));
+        c.call(1, None, None, Tool::TabsList, "a", &ctx(&[], 0));
         let labels: Vec<_> = c.banner().unwrap().buttons.iter().map(|b| b.0).collect();
         assert_eq!(labels, ["Allow Looking", "Allow Acting", "Deny"]);
         assert!(ans(&mut c, Choice::Tabs, &yours(&[], &[], 1)).is_empty(), "a mode not offered at connect is ignored");
@@ -773,7 +820,7 @@ mod tests {
         assert_eq!(c.mode(), None);
 
         let mut c = Ctl::default();
-        c.call(1, None, Tool::TabsList, "a", &yours(&[], &[], 0));
+        c.call(1, None, None, Tool::TabsList, "a", &yours(&[], &[], 0));
         let banner = c.banner().unwrap();
         assert!(banner.text.contains("“Work”"), "{}", banner.text);
         assert!(banner.buttons.iter().any(|b| b.1 == Choice::Profile) && banner.buttons.iter().any(|b| b.1 == Choice::Tabs));
@@ -788,15 +835,15 @@ mod tests {
     #[test]
     fn turning_a_mode_off_ends_its_session() {
         let mut c = Ctl::default();
-        c.call(1, None, Tool::TabsList, "a", &yours(&[], &[], 0));
+        c.call(1, None, None, Tool::TabsList, "a", &yours(&[], &[], 0));
         ans(&mut c, Choice::Tabs, &yours(&[], &[], 1));
         assert!(c.tick(&yours(&[], &[], 2)).is_empty());
         let e = c.tick(&Ctx { tabs_on: false, ..yours(&[], &[], 3) });
         assert!(e.contains(&Effect::Sites(None)) && !c.active());
         let mut c = Ctl::default();
-        c.call(1, None, Tool::TabsList, "a", &yours(&[], &[], 0));
+        c.call(1, None, None, Tool::TabsList, "a", &yours(&[], &[], 0));
         ans(&mut c, Choice::Profile, &yours(&[], &[], 1));
-        let e = c.call(1, None, Tool::TabsList, "b", &Ctx { profile_on: false, ..yours(&[], &[], 2) });
+        let e = c.call(1, None, None, Tool::TabsList, "b", &Ctx { profile_on: false, ..yours(&[], &[], 2) });
         assert_eq!(replies(&e)[0], ("b", Outcome::Error(super::super::OFF.into())));
         assert!(e.contains(&Effect::CloseWindow) && !c.active());
     }
@@ -805,26 +852,26 @@ mod tests {
     fn in_the_users_tabs_every_tool_needs_the_site_and_hidden_tabs_name_none() {
         let mut c = Ctl::default();
         let theirs = [page(3, "https://mail.private.test/inbox"), page(4, "file:///Users/me/notes.txt"), page(5, "https://shop.test/")];
-        c.call(1, None, Tool::TabsList, "a", &yours(&[], &theirs, 0));
+        c.call(1, None, None, Tool::TabsList, "a", &yours(&[], &theirs, 0));
         let e = ans(&mut c, Choice::Tabs, &yours(&[], &theirs, 1));
         assert!(e.contains(&Effect::Switch(Mode::Tabs)));
         let Outcome::Text(text) = &replies(&e)[0].1 else { panic!("{e:?}") };
         assert!(!text.contains("private.test") && !text.contains("notes") && !text.contains("shop.test") && !text.contains("t3"), "{text}");
         assert!(text.contains("[1] a page the agent may not use yet") && text.contains("[2] a page the agent cannot use"), "{text}");
 
-        let e = c.call(1, None, Tool::Reload { tab: 2 }, "r", &yours(&[], &theirs, 2000));
+        let e = c.call(1, None, None, Tool::Reload { tab: 2 }, "r", &yours(&[], &theirs, 2000));
         assert!(matches!(&replies(&e)[0].1, Outcome::Error(t) if t.contains("only web pages")), "{e:?}");
-        let e = c.call(1, None, Tool::TabClose { tab: 1 }, "c", &yours(&[], &theirs, 3000));
+        let e = c.call(1, None, None, Tool::TabClose { tab: 1 }, "c", &yours(&[], &theirs, 3000));
         assert!(runs(&e).is_empty() && replies(&e).is_empty(), "closing a tab asks for its site first");
         assert!(c.banner().unwrap().text.contains("private.test"));
         let e = ans(&mut c, Choice::Deny, &yours(&[], &theirs, 3100));
         assert_eq!(replies(&e)[0].1, Outcome::Error(super::super::DENIED.into()), "the refusal does not name the tab's site");
-        let e = c.call(1, None, Tool::Navigate { tab: 1, url: "https://shop.test/".into() }, "n", &yours(&[], &theirs, 4000));
+        let e = c.call(1, None, None, Tool::Navigate { tab: 1, url: "https://shop.test/".into() }, "n", &yours(&[], &theirs, 4000));
         assert_eq!(replies(&e)[0].1, Outcome::Error(super::super::DENIED.into()), "a denied tab is not led away either: {e:?}");
-        let e = c.call(1, None, Tool::Snapshot { tab: 1 }, "s", &yours(&[], &theirs, 4100));
+        let e = c.call(1, None, None, Tool::Snapshot { tab: 1, changes: false, remember: true }, "s", &yours(&[], &theirs, 4100));
         assert_eq!(replies(&e)[0].1, Outcome::Error(super::super::DENIED.into()));
 
-        let e = c.call(1, None, Tool::Snapshot { tab: 3 }, "s", &yours(&[], &theirs, 5000));
+        let e = c.call(1, None, None, Tool::Snapshot { tab: 3, changes: false, remember: true }, "s", &yours(&[], &theirs, 5000));
         assert!(replies(&e).is_empty() && c.banner().unwrap().text.contains("shop.test"));
         let e = ans(&mut c, Choice::Allow, &yours(&[], &theirs, 5100));
         assert!(matches!(&runs(&e)[..], [(_, Some(5), Op::Script(_))]), "{e:?}");
@@ -835,9 +882,9 @@ mod tests {
         let theirs = [page(5, "https://shop.test/")];
         for (choice, submits) in [(Choice::Tabs, true), (Choice::Act, false)] {
             let mut c = Ctl::default();
-            c.call(1, None, Tool::TabsList, "a", &yours(&theirs, &theirs, 0));
+            c.call(1, None, None, Tool::TabsList, "a", &yours(&theirs, &theirs, 0));
             ans(&mut c, choice, &yours(&theirs, &theirs, 1));
-            c.call(1, None, Tool::Click { tab: 1, target: 2 }, "k", &yours(&theirs, &theirs, 2000));
+            c.call(1, None, None, Tool::Click { tab: 1, target: 2 }, "k", &yours(&theirs, &theirs, 2000));
             let e = ans(&mut c, Choice::Allow, &yours(&theirs, &theirs, 2100));
             let [(run, Some(5), Op::Script(src))] = &runs(&e)[..] else { panic!("{e:?}") };
             assert!(src.contains(&format!("submits = {submits}")), "{src}");
@@ -848,7 +895,7 @@ mod tests {
             } else {
                 c.raw(*run, Raw::Script("ok".into()), &yours(&theirs, &theirs, 2200));
             }
-            let e = c.call(1, None, Tool::Snapshot { tab: 1 }, "s", &yours(&theirs, &theirs, 2400));
+            let e = c.call(1, None, None, Tool::Snapshot { tab: 1, changes: false, remember: true }, "s", &yours(&theirs, &theirs, 2400));
             let [(_, Some(5), Op::Script(src))] = &runs(&e)[..] else { panic!("{e:?}") };
             assert!(src.contains(&format!("signedIn = {submits};")), "{src}");
         }
@@ -858,13 +905,13 @@ mod tests {
     fn denying_the_site_of_a_users_tab_before_a_navigation_names_it_to_no_one() {
         let mut c = Ctl::default();
         let theirs = [page(3, "https://mail.private.test/inbox")];
-        c.call(1, None, Tool::TabsList, "a", &yours(&[], &theirs, 0));
+        c.call(1, None, None, Tool::TabsList, "a", &yours(&[], &theirs, 0));
         ans(&mut c, Choice::Tabs, &yours(&[], &theirs, 1));
-        let e = c.call(1, None, Tool::Navigate { tab: 1, url: "https://shop.test/".into() }, "n", &yours(&[], &theirs, 2000));
+        let e = c.call(1, None, None, Tool::Navigate { tab: 1, url: "https://shop.test/".into() }, "n", &yours(&[], &theirs, 2000));
         assert!(replies(&e).is_empty() && c.banner().unwrap().text.contains("private.test"));
         let e = ans(&mut c, Choice::Deny, &yours(&[], &theirs, 2100));
         assert_eq!(replies(&e)[0].1, Outcome::Error(super::super::DENIED.into()));
-        c.call(1, None, Tool::TabOpen { url: "https://shop.test/".into() }, "o", &yours(&[], &theirs, 3000));
+        c.call(1, None, None, Tool::TabOpen { url: "https://shop.test/".into() }, "o", &yours(&[], &theirs, 3000));
         let e = ans(&mut c, Choice::Deny, &yours(&[], &theirs, 3100));
         assert!(matches!(&replies(&e)[0].1, Outcome::Error(t) if t.contains("shop.test")), "the agent's own address may be named: {e:?}");
     }
@@ -873,9 +920,9 @@ mod tests {
     fn in_the_users_tabs_only_the_agents_own_tabs_count_against_the_cap() {
         let mut c = Ctl::default();
         let theirs: Vec<_> = (0..20).map(|k| page(k, "https://a.test/")).collect();
-        c.call(1, None, Tool::TabsList, "a", &yours(&[], &theirs, 0));
+        c.call(1, None, None, Tool::TabsList, "a", &yours(&[], &theirs, 0));
         ans(&mut c, Choice::Tabs, &yours(&[], &theirs, 1));
-        c.call(1, None, Tool::TabOpen { url: "https://a.test/".into() }, "o", &yours(&[], &theirs, 2000));
+        c.call(1, None, None, Tool::TabOpen { url: "https://a.test/".into() }, "o", &yours(&[], &theirs, 2000));
         let e = ans(&mut c, Choice::Allow, &yours(&[], &theirs, 2100));
         let [(run, None, Op::Open(_))] = &runs(&e)[..] else { panic!("twenty open tabs of the user do not block the agent: {e:?}") };
         let mut more = theirs.clone();
@@ -888,7 +935,7 @@ mod tests {
     fn tabs_list_hides_pages_on_sites_without_a_grant() {
         let mut c = approved(Choice::Look);
         let tabs = [page(3, "https://mail.private.test/inbox"), page(4, "about:blank")];
-        let e = c.call(1, None, Tool::TabsList, "l", &ctx(&tabs, 2000));
+        let e = c.call(1, None, None, Tool::TabsList, "l", &ctx(&tabs, 2000));
         let Outcome::Text(text) = &replies(&e)[0].1 else { panic!("{e:?}") };
         assert!(!text.contains("inbox") && !text.contains("t3") && text.contains("private.test") && text.contains("about:blank"), "{text}");
     }
@@ -899,6 +946,7 @@ mod tests {
         let e = c.call(
             1,
             None,
+            None,
             Tool::TabsList,
             "a",
             &Ctx { enabled: false, localhost: false, now: 0, tabs: &[], profile_on: false, profile: None, tabs_on: false, yours: &[] },
@@ -908,22 +956,149 @@ mod tests {
     }
 
     #[test]
+    fn a_session_with_a_resume_token_outlives_its_connection_for_that_token_only() {
+        const T: Option<&str> = Some("0123456789abcdef");
+        let mut c = Ctl::default();
+        c.call(1, Some("tarn-cli"), T, Tool::TabsList, "a", &ctx(&[], 0));
+        ans(&mut c, Choice::Act, &ctx(&[], 10));
+        c.call(1, None, T, Tool::TabOpen { url: "https://shop.test/".into() }, "o", &ctx(&[], 20));
+        let e = ans(&mut c, Choice::Allow, &ctx(&[], 30));
+        let [(run, None, Op::Open(_))] = &runs(&e)[..] else { panic!("{e:?}") };
+        let e = c.closed(1);
+        assert!(c.active() && !e.contains(&Effect::CloseWindow), "the window and its grants stay: {e:?}");
+        let e = c.call(2, None, T, Tool::TabsList, "v", &ctx(&[], 35));
+        assert_eq!(replies(&e)[0].1, Outcome::Error(super::super::STILL_RUNNING.into()), "not while its last call runs");
+        let mut ended = Ctl::default();
+        ended.call(1, None, T, Tool::TabsList, "a", &ctx(&[], 0));
+        ans(&mut ended, Choice::Act, &ctx(&[], 10));
+        ended.call(1, None, T, Tool::TabOpen { url: "https://shop.test/".into() }, "o", &ctx(&[], 20));
+        ans(&mut ended, Choice::Allow, &ctx(&[], 30));
+        ended.closed(1);
+        let e = ended.call(2, None, T, Tool::EndSession, "e", &ctx(&[], 35));
+        assert!(e.contains(&Effect::CloseWindow) && !ended.active(), "ending does not wait for the running call: {e:?}");
+        let tabs = [page(3, "https://shop.test/")];
+        c.raw(*run, Raw::Opened(Some(3)), &ctx(&tabs, 40));
+
+        assert_eq!(replies(&c.call(2, None, None, Tool::TabsList, "x", &ctx(&tabs, 60)))[0].1, Outcome::Error(super::super::BUSY.into()));
+        let other = Some("fedcba9876543210");
+        assert_eq!(replies(&c.call(2, None, other, Tool::TabsList, "y", &ctx(&tabs, 70)))[0].1, Outcome::Error(super::super::BUSY.into()));
+        let e = c.call(3, None, T, Tool::Snapshot { tab: 1, changes: false, remember: true }, "z", &ctx(&tabs, 80));
+        assert!(matches!(&runs(&e)[..], [(_, Some(3), Op::Script(_))]), "the tab opened while away is the session's, its site still allowed: {e:?}");
+        assert_eq!(replies(&c.call(4, None, T, Tool::TabsList, "w", &ctx(&tabs, 90)))[0].1, Outcome::Error(super::super::BUSY.into()), "only while it is away");
+
+        c.closed(3);
+        let e = c.tick(&ctx(&tabs, 80 + super::super::IDLE_MS));
+        assert_eq!(replies(&e)[0].1, Outcome::Error("The page did not answer in time.".into()), "the call left running times out");
+        let e = c.tick(&ctx(&tabs, 81 + super::super::IDLE_MS));
+        assert!(e.contains(&Effect::CloseWindow) && !c.active(), "an absent agent's session still idles out");
+    }
+
+    #[test]
+    fn a_closed_connection_ends_its_waiting_calls_and_switching_off_ends_the_waiting_session() {
+        const T: Option<&str> = Some("0123456789abcdef");
+        let mut c = Ctl::default();
+        c.call(1, None, T, Tool::TabsList, "a", &ctx(&[], 0));
+        ans(&mut c, Choice::Act, &ctx(&[], 10));
+        c.call(1, None, T, Tool::TabOpen { url: "https://shop.test/".into() }, "o", &ctx(&[], 20));
+        assert!(c.banner().unwrap().asking);
+        assert_eq!(replies(&c.closed(1)), vec![("o", Outcome::Error(super::super::STOPPED.into()))], "a held site question ends with it");
+        assert!(!c.banner().unwrap().asking);
+
+        c.call(2, None, T, Tool::TabsList, "l", &ctx(&[], 30));
+        ans(&mut c, Choice::Pause, &ctx(&[], 40));
+        assert!(c.call(2, None, T, Tool::TabsList, "p", &ctx(&[], 50)).is_empty(), "held while paused");
+        assert_eq!(replies(&c.closed(2)), vec![("p", Outcome::Error(super::super::STOPPED.into()))]);
+
+        let e = c.stop(super::super::OFF, true, false);
+        assert!(e.contains(&Effect::CloseWindow) && !c.active(), "the switch going off ends a waiting session");
+    }
+
+    #[test]
+    fn a_denied_or_stopped_token_is_refused_until_the_agent_starts_over() {
+        const T: Option<&str> = Some("0123456789abcdef");
+        let mut c = Ctl::default();
+        c.call(1, None, T, Tool::TabsList, "a", &ctx(&[], 0));
+        ans(&mut c, Choice::Deny, &ctx(&[], 10));
+        c.closed(1);
+        assert_eq!(replies(&c.call(2, None, T, Tool::TabsList, "b", &ctx(&[], 20))), vec![("b", Outcome::Error(super::super::REFUSED.into()))]);
+        assert!(!c.active(), "no new question");
+        let e = c.call(3, None, Some("fedcba9876543210"), Tool::TabsList, "c", &ctx(&[], 30));
+        assert!(e.contains(&Effect::OpenWindow), "a new token asks again");
+        ans(&mut c, Choice::Act, &ctx(&[], 40));
+        c.closed(3);
+        ans(&mut c, Choice::Stop, &ctx(&[], 50));
+        assert_eq!(replies(&c.call(4, None, Some("fedcba9876543210"), Tool::TabsList, "d", &ctx(&[], 60)))[0].1, Outcome::Error(super::super::REFUSED.into()));
+        let e = c.call(5, None, Some("fedcba9876543210"), Tool::EndSession, "e", &ctx(&[], 70));
+        assert_eq!(replies(&e)[0].1, Outcome::Text(super::super::ENDED.into()), "ending it still works");
+    }
+
+    #[test]
+    fn a_snapshot_with_changes_lists_only_what_changed_in_the_same_document() {
+        let mut c = approved(Choice::Look);
+        let tabs = [page(3, "https://shop.test/")];
+        c.call(1, None, None, Tool::TabsList, "l", &ctx(&tabs, 2000));
+        let items: String = (1..30).map(|n| format!("\n[{n}] link \"Item {n}\"")).collect();
+        let raw = |doc: &str, extra: &str| format!("Document: {doc}\nAddress: https://shop.test/\nTitle: Shop\nScrolled: 0 of 0\nElements:{items}{extra}");
+        let mut look = |changes: bool, remember: bool, raw: String, at: i64| {
+            let e = c.call(1, None, None, Tool::Snapshot { tab: 1, changes, remember }, "s", &ctx(&tabs, at));
+            let e = if runs(&e).is_empty() { ans(&mut c, Choice::Allow, &ctx(&tabs, at + 1)) } else { e };
+            let [(run, Some(3), Op::Script(_))] = &runs(&e)[..] else { panic!("{e:?}") };
+            let Outcome::Text(text) = replies(&c.raw(*run, Raw::Script(raw), &ctx(&tabs, at + 3)))[0].1.clone() else { panic!() };
+            text
+        };
+        let first = look(true, true, raw("d1", ""), 3000);
+        assert!(first.contains("[29] link") && !first.contains("Document:"), "{first}");
+        let second = look(true, true, raw("d1", "\n[30] button \"Buy\""), 5000);
+        assert!(second.contains("+ [30] button \"Buy\"") && !second.contains("[29] link"), "{second}");
+        let peeked = look(false, false, raw("d1", "\n[30] button \"Buy\"\n[31] button \"Pay\""), 6000);
+        assert!(peeked.contains("[31] button") && peeked.contains("[29] link"), "{peeked}");
+        let after = look(true, true, raw("d1", "\n[30] button \"Buy\"\n[31] button \"Pay\""), 6500);
+        assert!(after.contains("+ [31] button \"Pay\"") && !after.contains("[30] button"), "a snapshot not remembered leaves the base: {after}");
+        let reloaded = look(true, true, raw("d2", ""), 7000);
+        assert!(reloaded.contains("[29] link") && !reloaded.contains("Changes"), "a new document is shown whole: {reloaded}");
+        let full = look(false, true, raw("d2", ""), 9000);
+        assert!(full.contains("[29] link"), "{full}");
+    }
+
+    #[test]
+    fn without_a_token_or_before_approval_a_closed_connection_ends_the_session() {
+        let mut c = approved(Choice::Act);
+        assert!(c.closed(1).contains(&Effect::CloseWindow) && !c.active());
+        let mut c = Ctl::default();
+        c.call(1, None, Some("0123456789abcdef"), Tool::TabsList, "a", &ctx(&[], 0));
+        let e = c.closed(1);
+        assert!(e.contains(&Effect::CloseWindow) && !c.active(), "an unanswered approval is withdrawn: {e:?}");
+    }
+
+    #[test]
+    fn ending_the_session_closes_the_window_and_asks_nothing_when_there_is_none() {
+        let mut c = Ctl::default();
+        let e = c.call(1, None, Some("0123456789abcdef"), Tool::EndSession, "e", &ctx(&[], 0));
+        assert_eq!(e, vec![Effect::Reply("e", Outcome::Text(super::super::ENDED.into()))]);
+        assert!(!c.active());
+        let mut c = approved(Choice::Look);
+        let e = c.call(1, None, None, Tool::EndSession, "e", &ctx(&[], 20));
+        assert_eq!(replies(&e)[0], ("e", Outcome::Text(super::super::ENDED.into())));
+        assert!(e.contains(&Effect::CloseWindow) && !c.active());
+    }
+
+    #[test]
     fn a_denied_agent_is_refused_until_it_reconnects_and_others_are_busy() {
         let mut c = Ctl::default();
-        c.call(1, None, Tool::TabsList, "a", &ctx(&[], 0));
-        assert_eq!(replies(&c.call(2, None, Tool::TabsList, "b", &ctx(&[], 1))), vec![("b", Outcome::Error(super::super::BUSY.into()))]);
+        c.call(1, None, None, Tool::TabsList, "a", &ctx(&[], 0));
+        assert_eq!(replies(&c.call(2, None, None, Tool::TabsList, "b", &ctx(&[], 1))), vec![("b", Outcome::Error(super::super::BUSY.into()))]);
         let e = ans(&mut c, Choice::Deny, &ctx(&[], 2));
         assert!(e.contains(&Effect::CloseWindow) && e.contains(&Effect::Sites(None)));
         assert_eq!(replies(&e)[0].1, Outcome::Error(super::super::DENIED.into()));
-        assert_eq!(replies(&c.call(1, None, Tool::TabsList, "c", &ctx(&[], 3)))[0].1, Outcome::Error(super::super::DENIED.into()));
+        assert_eq!(replies(&c.call(1, None, None, Tool::TabsList, "c", &ctx(&[], 3)))[0].1, Outcome::Error(super::super::DENIED.into()));
         c.closed(1);
-        assert!(c.call(1, None, Tool::TabsList, "d", &ctx(&[], 4)).contains(&Effect::OpenWindow));
+        assert!(c.call(1, None, None, Tool::TabsList, "d", &ctx(&[], 4)).contains(&Effect::OpenWindow));
     }
 
     #[test]
     fn a_new_site_is_asked_before_anything_loads() {
         let mut c = approved(Choice::Act);
-        let e = c.call(1, None, Tool::TabOpen { url: "https://example.com/".into() }, "a", &ctx(&[], 2000));
+        let e = c.call(1, None, None, Tool::TabOpen { url: "https://example.com/".into() }, "a", &ctx(&[], 2000));
         assert!(runs(&e).is_empty() && replies(&e).is_empty());
         assert!(c.banner().unwrap().text.contains("example.com"));
         let e = ans(&mut c, Choice::Allow, &ctx(&[], 2100));
@@ -938,7 +1113,7 @@ mod tests {
     #[test]
     fn a_denied_site_fails_the_call() {
         let mut c = approved(Choice::Act);
-        c.call(1, None, Tool::TabOpen { url: "https://evil.test/".into() }, "a", &ctx(&[], 2000));
+        c.call(1, None, None, Tool::TabOpen { url: "https://evil.test/".into() }, "a", &ctx(&[], 2000));
         let e = ans(&mut c, Choice::Deny, &ctx(&[], 2100));
         assert!(matches!(&replies(&e)[0].1, Outcome::Error(t) if t.contains("evil.test")));
         assert!(c.active(), "denying a site keeps the session");
@@ -948,8 +1123,8 @@ mod tests {
     fn a_click_on_a_page_with_a_filled_secret_asks_and_then_runs_confirmed() {
         let mut c = approved(Choice::Act);
         let tabs = [page(3, "https://shop.test/pay")];
-        c.call(1, None, Tool::TabsList, "l", &ctx(&tabs, 2000));
-        let site_ask = c.call(1, None, Tool::Click { tab: 1, target: 5 }, "a", &ctx(&tabs, 4000));
+        c.call(1, None, None, Tool::TabsList, "l", &ctx(&tabs, 2000));
+        let site_ask = c.call(1, None, None, Tool::Click { tab: 1, target: 5 }, "a", &ctx(&tabs, 4000));
         assert!(site_ask.contains(&Effect::Show(true)));
         let e = ans(&mut c, Choice::Allow, &ctx(&tabs, 4100));
         let [(run, Some(3), Op::Script(src))] = &runs(&e)[..] else { panic!("{e:?}") };
@@ -973,8 +1148,8 @@ mod tests {
         let upload = |n| Tool::UploadFile { tab: 1, target: 4, path: if n == 0 { path.clone() } else { format!("{path}.missing") } };
         let mut c = approved(Choice::Act);
         let tabs = [page(3, "https://jobs.test/apply")];
-        c.call(1, None, Tool::TabsList, "l", &ctx(&tabs, 2000));
-        c.call(1, None, upload(0), "a", &ctx(&tabs, 4000));
+        c.call(1, None, None, Tool::TabsList, "l", &ctx(&tabs, 2000));
+        c.call(1, None, None, upload(0), "a", &ctx(&tabs, 4000));
         ans(&mut c, Choice::Allow, &ctx(&tabs, 4100));
         let text = c.banner().unwrap().text;
         assert!(text.starts_with("Upload to jobs.test?") && text.contains("“cv.pdf” (4 bytes)"), "{text}");
@@ -982,7 +1157,7 @@ mod tests {
         assert_eq!(replies(&e)[0].1, Outcome::Error(super::super::DENIED.into()));
         assert!(runs(&e).is_empty());
 
-        c.call(1, None, upload(0), "b", &ctx(&tabs, 6000));
+        c.call(1, None, None, upload(0), "b", &ctx(&tabs, 6000));
         let e = ans(&mut c, Choice::Allow, &ctx(&tabs, 6100));
         let [(run, Some(3), Op::Script(src))] = &runs(&e)[..] else { panic!("{e:?}") };
         assert!(src.contains("kind: 'upload', name: \"cv.pdf\", mime: \"application/pdf\", data: \"JVBERg==\"") && src.contains("confirmed = false"));
@@ -997,12 +1172,12 @@ mod tests {
         assert!(src.contains("kind: 'upload'") && src.contains("confirmed = true"));
         c.raw(*run, Raw::Script("ok".into()), &ctx(&tabs, 6400));
 
-        c.call(1, None, upload(0), "c", &ctx(&tabs, 9000));
+        c.call(1, None, None, upload(0), "c", &ctx(&tabs, 9000));
         std::fs::write(&file, b"%PDF-swapped").unwrap();
         let e = ans(&mut c, Choice::Allow, &ctx(&tabs, 9100));
         assert!(runs(&e).is_empty() && matches!(&replies(&e)[0].1, Outcome::Error(t) if t.contains("changed")), "{e:?}");
 
-        c.call(1, None, upload(0), "e", &ctx(&tabs, 10_000));
+        c.call(1, None, None, upload(0), "e", &ctx(&tabs, 10_000));
         let e = ans(&mut c, Choice::Allow, &ctx(&tabs, 10_100));
         let run = runs(&e)[0].0;
         c.raw(run, Raw::Script("confirm".into()), &ctx(&tabs, 10_200));
@@ -1014,15 +1189,15 @@ mod tests {
         assert!(src.contains("confirmed = false"), "an Allow Once on the earlier page does not carry over");
         c.raw(*run, Raw::Script("ok".into()), &ctx(&moved, 10_500));
 
-        c.call(1, None, upload(0), "h", &ctx(&tabs, 10_600));
+        c.call(1, None, None, upload(0), "h", &ctx(&tabs, 10_600));
         let e = ans(&mut c, Choice::Allow, &ctx(&tabs, 10_650));
         let e = c.raw(runs(&e)[0].0, Raw::Script(String::new()), &ctx(&[page(3, "https://jobs.test/next")], 10_700));
         assert_eq!(replies(&e)[0].1, Outcome::Error(super::super::LOCKED.into()), "a page changed under the script fails the call");
 
-        c.call(1, None, Tool::Navigate { tab: 1, url: "https://evil.test/".into() }, "g", &ctx(&tabs, 10_800));
+        c.call(1, None, None, Tool::Navigate { tab: 1, url: "https://evil.test/".into() }, "g", &ctx(&tabs, 10_800));
         let e = ans(&mut c, Choice::Allow, &ctx(&tabs, 10_900));
         c.raw(runs(&e)[0].0, Raw::Done, &ctx(&tabs, 10_950));
-        c.call(1, None, upload(0), "f", &ctx(&tabs, 11_000));
+        c.call(1, None, None, upload(0), "f", &ctx(&tabs, 11_000));
         let e = ans(&mut c, Choice::Allow, &ctx(&tabs, 11_100));
         let run = runs(&e)[0].0;
         let elsewhere = [page(3, "https://evil.test/")];
@@ -1032,7 +1207,7 @@ mod tests {
         assert!(c.banner().unwrap().text.starts_with("Upload to evil.test?"), "{:?}", c.banner());
         ans(&mut c, Choice::Deny, &ctx(&elsewhere, 11_400));
 
-        let e = c.call(1, None, upload(1), "d", &ctx(&tabs, 12_000));
+        let e = c.call(1, None, None, upload(1), "d", &ctx(&tabs, 12_000));
         assert!(matches!(&replies(&e)[0].1, Outcome::Error(t) if t.contains("no such file")), "refused before the user is asked");
     }
 
@@ -1040,10 +1215,10 @@ mod tests {
     fn look_only_refuses_actions_and_snapshots_are_marked_untrusted() {
         let mut c = approved(Choice::Look);
         let tabs = [page(3, "https://a.test/")];
-        c.call(1, None, Tool::TabsList, "l", &ctx(&tabs, 2000));
-        let e = c.call(1, None, Tool::Click { tab: 1, target: 1 }, "a", &ctx(&tabs, 4000));
+        c.call(1, None, None, Tool::TabsList, "l", &ctx(&tabs, 2000));
+        let e = c.call(1, None, None, Tool::Click { tab: 1, target: 1 }, "a", &ctx(&tabs, 4000));
         assert!(matches!(&replies(&e)[0].1, Outcome::Error(t) if t.contains("look only")));
-        c.call(1, None, Tool::Snapshot { tab: 1 }, "s", &ctx(&tabs, 6000));
+        c.call(1, None, None, Tool::Snapshot { tab: 1, changes: false, remember: true }, "s", &ctx(&tabs, 6000));
         let e = ans(&mut c, Choice::Allow, &ctx(&tabs, 6100));
         let run = runs(&e)[0].0;
         let e = c.raw(run, Raw::Script("Address: x".into()), &ctx(&tabs, 6200));
@@ -1072,8 +1247,8 @@ mod tests {
     fn a_wait_ends_once_its_tab_leaves_the_allowed_site() {
         let mut c = approved(Choice::Look);
         let allowed = [page(3, "https://a.test/")];
-        c.call(1, None, Tool::TabsList, "l", &ctx(&allowed, 2000));
-        c.call(1, None, Tool::WaitFor { tab: 1, text: Some("secret".into()), ms: 5000 }, "w", &ctx(&allowed, 4000));
+        c.call(1, None, None, Tool::TabsList, "l", &ctx(&allowed, 2000));
+        c.call(1, None, None, Tool::WaitFor { tab: 1, text: Some("secret".into()), ms: 5000 }, "w", &ctx(&allowed, 4000));
         let e = ans(&mut c, Choice::Allow, &ctx(&allowed, 4100));
         let run = runs(&e)[0].0;
         let moved = [page(3, "https://other.test/")];
@@ -1086,7 +1261,7 @@ mod tests {
     fn pause_holds_the_next_call_until_resumed() {
         let mut c = approved(Choice::Act);
         ans(&mut c, Choice::Pause, &ctx(&[], 20));
-        assert!(c.call(1, None, Tool::TabsList, "a", &ctx(&[], 30)).is_empty());
+        assert!(c.call(1, None, None, Tool::TabsList, "a", &ctx(&[], 30)).is_empty());
         let e = ans(&mut c, Choice::Pause, &ctx(&[], 40));
         assert_eq!(replies(&e).len(), 1);
     }
@@ -1094,7 +1269,7 @@ mod tests {
     #[test]
     fn questions_time_out_and_an_unanswered_connect_closes_the_window() {
         let mut c = Ctl::default();
-        c.call(1, None, Tool::TabsList, "a", &ctx(&[], 0));
+        c.call(1, None, None, Tool::TabsList, "a", &ctx(&[], 0));
         assert!(c.tick(&ctx(&[], PROMPT_TIMEOUT_MS - 1)).is_empty());
         let e = c.tick(&ctx(&[], PROMPT_TIMEOUT_MS));
         assert_eq!(replies(&e)[0].1, Outcome::Error(NO_ANSWER.into()));
@@ -1105,20 +1280,20 @@ mod tests {
     fn a_wait_polls_until_ready_or_its_deadline() {
         let mut c = approved(Choice::Look);
         let tabs = [page(3, "https://a.test/")];
-        c.call(1, None, Tool::TabsList, "l", &ctx(&tabs, 2000));
-        let e = c.call(1, None, Tool::WaitFor { tab: 1, text: None, ms: 1000 }, "w", &ctx(&tabs, 4000));
+        c.call(1, None, None, Tool::TabsList, "l", &ctx(&tabs, 2000));
+        let e = c.call(1, None, None, Tool::WaitFor { tab: 1, text: None, ms: 1000 }, "w", &ctx(&tabs, 4000));
         let run = runs(&e)[0].0;
         assert!(c.raw(run, Raw::Script(String::new()), &ctx(&tabs, 4100)).is_empty());
         assert_eq!(runs(&c.tick(&ctx(&tabs, 4200)))[0].0, run);
         let e = c.raw(run, Raw::Script(String::new()), &ctx(&tabs, 5001));
         assert!(matches!(&replies(&e)[0].1, Outcome::Text(t) if t.contains("timed out")));
 
-        let e = c.call(1, None, Tool::WaitFor { tab: 1, text: None, ms: 1000 }, "x", &ctx(&tabs, 6000));
+        let e = c.call(1, None, None, Tool::WaitFor { tab: 1, text: None, ms: 1000 }, "x", &ctx(&tabs, 6000));
         let run = runs(&e)[0].0;
         let e = c.raw(run, Raw::Script("1".into()), &ctx(&tabs, 7001));
         assert_eq!(replies(&e)[0].1, Outcome::Text(TIMED_OUT.into()), "a reply after the deadline is late");
 
-        c.call(1, None, Tool::WaitFor { tab: 1, text: None, ms: 1000 }, "y", &ctx(&tabs, 8000));
+        c.call(1, None, None, Tool::WaitFor { tab: 1, text: None, ms: 1000 }, "y", &ctx(&tabs, 8000));
         let e = c.tick(&ctx(&tabs, 9000));
         assert_eq!(replies(&e)[0], ("y", Outcome::Text(TIMED_OUT.into())), "the wait ends at its deadline");
     }
@@ -1126,7 +1301,7 @@ mod tests {
     #[test]
     fn stop_refuses_whatever_waits_and_ends_the_session() {
         let mut c = approved(Choice::Act);
-        c.call(1, None, Tool::AskUser { message: "Sign in".into() }, "u", &ctx(&[], 2000));
+        c.call(1, None, None, Tool::AskUser { message: "Sign in".into() }, "u", &ctx(&[], 2000));
         assert!(c.banner().unwrap().text.contains("Sign in"));
         let e = ans(&mut c, Choice::Stop, &ctx(&[], 2100));
         assert_eq!(replies(&e), vec![("u", Outcome::Error(super::super::STOPPED.into()))]);
@@ -1138,20 +1313,20 @@ mod tests {
         let mut c = approved(Choice::Act);
         let e = c.tick(&ctx(&[], super::super::IDLE_MS + 10));
         assert!(e.contains(&Effect::CloseWindow) && !c.active(), "closing the window wipes the profile");
-        assert!(c.call(1, None, Tool::TabsList, "b", &ctx(&[], super::super::IDLE_MS + 20)).contains(&Effect::OpenWindow));
+        assert!(c.call(1, None, None, Tool::TabsList, "b", &ctx(&[], super::super::IDLE_MS + 20)).contains(&Effect::OpenWindow));
     }
 
     #[test]
     fn a_screenshot_is_refused_while_a_secret_field_holds_a_value() {
         let mut c = approved(Choice::Look);
         let tabs = [page(3, "https://a.test/")];
-        c.call(1, None, Tool::TabsList, "l", &ctx(&tabs, 2000));
-        c.call(1, None, Tool::Screenshot { tab: 1 }, "s", &ctx(&tabs, 4000));
+        c.call(1, None, None, Tool::TabsList, "l", &ctx(&tabs, 2000));
+        c.call(1, None, None, Tool::Screenshot { tab: 1 }, "s", &ctx(&tabs, 4000));
         let e = ans(&mut c, Choice::Allow, &ctx(&tabs, 4100));
         let [(run, Some(3), Op::Script(_))] = &runs(&e)[..] else { panic!("{e:?}") };
         let e = c.raw(*run, Raw::Script("1:d".into()), &ctx(&tabs, 4200));
         assert!(matches!(&replies(&e)[0].1, Outcome::Error(t) if t.contains("no screenshot")));
-        c.call(1, None, Tool::Screenshot { tab: 1 }, "t", &ctx(&tabs, 6000));
+        c.call(1, None, None, Tool::Screenshot { tab: 1 }, "t", &ctx(&tabs, 6000));
         let e = c.raw(*run + 1, Raw::Script("0:d".into()), &ctx(&tabs, 6100));
         assert_eq!(runs(&e), vec![(*run + 1, Some(3), Op::Screenshot)]);
         let e = c.raw(*run + 1, Raw::Png(Some("iVBOR".into())), &ctx(&tabs, 6200));
@@ -1159,18 +1334,18 @@ mod tests {
         assert!(check.starts_with("if (!(location.origin === \"https://a.test\"))"), "{check}");
         let e = c.raw(*run + 1, Raw::Script("0:d".into()), &ctx(&tabs, 6300));
         assert_eq!(replies(&e)[0].1, Outcome::Image("iVBOR".into()));
-        c.call(1, None, Tool::Screenshot { tab: 1 }, "u", &ctx(&tabs, 8000));
+        c.call(1, None, None, Tool::Screenshot { tab: 1 }, "u", &ctx(&tabs, 8000));
         let e = c.raw(*run + 2, Raw::Script("0:d".into()), &ctx(&tabs, 8100));
         let e2 = c.raw(*run + 2, Raw::Png(Some("iVBOR".into())), &ctx(&tabs, 8200));
         assert!(runs(&e).len() == 1 && runs(&e2).len() == 1);
         let e = c.raw(*run + 2, Raw::Script("1:d".into()), &ctx(&tabs, 8300));
         assert!(matches!(&replies(&e)[0].1, Outcome::Error(t) if t.contains("no screenshot")), "a field filled during the capture withholds it");
-        c.call(1, None, Tool::Screenshot { tab: 1 }, "w", &ctx(&tabs, 9000));
+        c.call(1, None, None, Tool::Screenshot { tab: 1 }, "w", &ctx(&tabs, 9000));
         c.raw(*run + 3, Raw::Script("0:d".into()), &ctx(&tabs, 9100));
         c.raw(*run + 3, Raw::Png(Some("iVBOR".into())), &ctx(&tabs, 9200));
         let e = c.raw(*run + 3, Raw::Script("0:other".into()), &ctx(&tabs, 9300));
         assert!(matches!(&replies(&e)[0].1, Outcome::Error(t) if t.contains("page changed")), "a new document after the capture withholds it");
-        c.call(1, None, Tool::Screenshot { tab: 1 }, "v", &ctx(&tabs, 10_000));
+        c.call(1, None, None, Tool::Screenshot { tab: 1 }, "v", &ctx(&tabs, 10_000));
         let e = c.raw(*run + 4, Raw::Script(String::new()), &ctx(&tabs, 10_100));
         assert_eq!(replies(&e)[0].1, Outcome::Error(LOCKED.into()), "no answer, as under Lockdown, takes no screenshot");
     }
@@ -1178,10 +1353,10 @@ mod tests {
     #[test]
     fn an_answer_to_a_question_no_longer_asked_is_ignored() {
         let mut c = approved(Choice::Act);
-        c.call(1, None, Tool::TabOpen { url: "https://a.test/".into() }, "a", &ctx(&[], 2000));
+        c.call(1, None, None, Tool::TabOpen { url: "https://a.test/".into() }, "a", &ctx(&[], 2000));
         let stale = c.banner().unwrap().prompt;
         c.tick(&ctx(&[], 2000 + PROMPT_TIMEOUT_MS));
-        c.call(1, None, Tool::TabOpen { url: "https://b.test/".into() }, "b", &ctx(&[], 2000 + PROMPT_TIMEOUT_MS + 10));
+        c.call(1, None, None, Tool::TabOpen { url: "https://b.test/".into() }, "b", &ctx(&[], 2000 + PROMPT_TIMEOUT_MS + 10));
         assert!(c.answer(Choice::Allow, stale, &ctx(&[], 2000 + PROMPT_TIMEOUT_MS + 20)).is_empty(), "the old Allow grants nothing");
         assert!(c.banner().unwrap().text.contains("b.test"));
     }
@@ -1190,8 +1365,8 @@ mod tests {
     fn allow_once_holds_only_for_the_page_it_was_asked_on() {
         let mut c = approved(Choice::Act);
         let shop = [page(3, "https://shop.test/pay")];
-        c.call(1, None, Tool::TabsList, "l", &ctx(&shop, 2000));
-        c.call(1, None, Tool::Click { tab: 1, target: 5 }, "a", &ctx(&shop, 4000));
+        c.call(1, None, None, Tool::TabsList, "l", &ctx(&shop, 2000));
+        c.call(1, None, None, Tool::Click { tab: 1, target: 5 }, "a", &ctx(&shop, 4000));
         let e = ans(&mut c, Choice::Allow, &ctx(&shop, 4100));
         let run = runs(&e)[0].0;
         c.raw(run, Raw::Script("confirm".into()), &ctx(&shop, 4200));
@@ -1205,8 +1380,8 @@ mod tests {
     fn a_submit_allowed_after_typing_submits_without_typing_again() {
         let mut c = approved(Choice::Act);
         let tabs = [page(3, "https://shop.test/pay")];
-        c.call(1, None, Tool::TabsList, "l", &ctx(&tabs, 2000));
-        c.call(1, None, Tool::Type { tab: 1, target: 4, text: "4111".into(), submit: true }, "t", &ctx(&tabs, 4000));
+        c.call(1, None, None, Tool::TabsList, "l", &ctx(&tabs, 2000));
+        c.call(1, None, None, Tool::Type { tab: 1, target: 4, text: "4111".into(), submit: true }, "t", &ctx(&tabs, 4000));
         let e = ans(&mut c, Choice::Allow, &ctx(&tabs, 4100));
         let run = runs(&e)[0].0;
         c.raw(run, Raw::Script("confirm:typed".into()), &ctx(&tabs, 4200));
@@ -1219,8 +1394,8 @@ mod tests {
     fn read_text_reads_only_the_page_that_was_checked() {
         let mut c = approved(Choice::Look);
         let tabs = [page(3, "https://a.test/doc")];
-        c.call(1, None, Tool::TabsList, "l", &ctx(&tabs, 2000));
-        c.call(1, None, Tool::ReadText { tab: 1 }, "r", &ctx(&tabs, 4000));
+        c.call(1, None, None, Tool::TabsList, "l", &ctx(&tabs, 2000));
+        c.call(1, None, None, Tool::ReadText { tab: 1 }, "r", &ctx(&tabs, 4000));
         let e = ans(&mut c, Choice::Allow, &ctx(&tabs, 4100));
         let [(_, Some(3), Op::Text(url))] = &runs(&e)[..] else { panic!("{e:?}") };
         assert_eq!(url.as_str(), "https://a.test/doc");
@@ -1230,8 +1405,8 @@ mod tests {
     fn a_script_for_a_page_without_an_origin_runs_only_in_such_a_page() {
         let mut c = approved(Choice::Look);
         let tabs = [page(3, "about:blank")];
-        c.call(1, None, Tool::TabsList, "l", &ctx(&tabs, 2000));
-        let e = c.call(1, None, Tool::Snapshot { tab: 1 }, "s", &ctx(&tabs, 4000));
+        c.call(1, None, None, Tool::TabsList, "l", &ctx(&tabs, 2000));
+        let e = c.call(1, None, None, Tool::Snapshot { tab: 1, changes: false, remember: true }, "s", &ctx(&tabs, 4000));
         let [(_, Some(3), Op::Script(src))] = &runs(&e)[..] else { panic!("{e:?}") };
         assert!(src.starts_with("if (!(location.origin === \"null\" && location.href === \"about:blank\"))"), "{src}");
     }
@@ -1240,13 +1415,13 @@ mod tests {
     fn history_steps_report_done_only_once_the_shell_ran_them() {
         let mut c = approved(Choice::Act);
         let tabs = [page(3, "about:blank")];
-        c.call(1, None, Tool::TabsList, "l", &ctx(&tabs, 2000));
-        let e = c.call(1, None, Tool::Back { tab: 1 }, "b", &ctx(&tabs, 4000));
+        c.call(1, None, None, Tool::TabsList, "l", &ctx(&tabs, 2000));
+        let e = c.call(1, None, None, Tool::Back { tab: 1 }, "b", &ctx(&tabs, 4000));
         let [(run, Some(3), Op::Back)] = &runs(&e)[..] else { panic!("{e:?}") };
         assert!(replies(&e).is_empty());
         let e = c.raw(*run, Raw::Unavailable, &ctx(&tabs, 4100));
         assert_eq!(replies(&e)[0].1, Outcome::Error(LOCKED.into()));
-        let e = c.call(1, None, Tool::Reload { tab: 1 }, "r", &ctx(&tabs, 6000));
+        let e = c.call(1, None, None, Tool::Reload { tab: 1 }, "r", &ctx(&tabs, 6000));
         let e = c.raw(runs(&e)[0].0, Raw::Done, &ctx(&tabs, 6100));
         assert!(matches!(&replies(&e)[0].1, Outcome::Text(t) if t.starts_with("Done")));
     }

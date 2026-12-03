@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::path::PathBuf;
 
 use nsh_core::prelude::*;
@@ -5,8 +8,10 @@ use store::{Id, Store};
 use tarn_nsh_shared::appearance::{Host, Layout, appearance};
 
 use super::{Ui, read};
-use crate::controls::{self, label, segmented, small};
+use crate::controls::{self, choices, label, segmented, small};
 use browser_core::prefs::Switch;
+use browser_core::settings::{DESIGN_NOTE, GROUPS_NOTE, PREVIEWS_NOTE, UNREAD_NOTE};
+use tarn_nsh_shared::controls::note_more;
 
 #[derive(Clone, Copy)]
 struct Looks(Ui);
@@ -41,6 +46,15 @@ impl Host for Looks {
     fn system_light(self) -> bool {
         !dark()
     }
+    fn open_link(self, url: &'static str) {
+        self.0.panel.set(super::Panel::None);
+        super::act(self.0, |b| {
+            b.new_tab(url);
+        });
+    }
+    fn store_link_allowed(self, tab: browser_core::tabs::TabKey, store_url: &str) -> bool {
+        read(self.0, |b| b.store_link_allowed(tab, store_url)) == Some(true)
+    }
     fn themes_dir(self) -> PathBuf {
         crate::data::root().join("themes")
     }
@@ -61,22 +75,41 @@ impl Host for Looks {
     }
 }
 
+pub(super) fn store_link(ui: Ui, key: browser_core::tabs::TabKey, id: &str) {
+    match tarn_nsh_shared::appearance::store_link(Looks(ui), key, id) {
+        Ok(()) => super::open_settings(ui, tarn_nsh_shared::panes::Pane::Appearance),
+        Err(why) => super::act(ui, |b| b.notice = Some(super::Notice::Message(why))),
+    }
+}
+
 pub(super) fn pane(ui: Ui) -> AnyElement {
     appearance(Looks(ui))
 }
 
-fn choice(title: &str, about: impl Into<String>, control: View) -> View {
-    view().flex_col().gap_2().px_3().py_2().child(label(title.to_owned())).child(small(about.into())).child(control)
+fn choice(title: &str, about: impl Into<String>, more: Option<&str>, control: View) -> View {
+    view().flex_col().gap_2().px_3().py_2().child(label(title.to_owned())).child(about_note(about.into(), more)).child(control)
 }
 
-fn toggle(switch: Switch, name: &str, about: &str) -> View {
+fn toggle(switch: Switch, name: &str, about: &str, more: Option<&str>) -> View {
     let on = switch.on(&super::core().disk);
-    view().flex_col().pb_2().child(controls::switch(on, name, move || super::set_pref(switch, !on))).child(view().px_3().child(small(about.to_owned())))
+    view()
+        .flex_col()
+        .pb_2()
+        .child(controls::switch(on, name, move || super::set_pref(switch, !on)))
+        .child(view().px_3().child(about_note(about.to_owned(), more)))
+}
+
+fn about_note(about: String, more: Option<&str>) -> AnyElement {
+    match more {
+        Some(more) => note_more(about, more.to_owned()).into_element(),
+        None => small(about).into_element(),
+    }
 }
 
 fn layout(ui: Ui) -> Layout {
     use browser_core::prefs::{
-        COMPACT_TOOLBAR, DIM_SLEEPING, HOVER_CARDS, PAGE_PREVIEWS, SIDEBAR_CARDS, SIDEBAR_CHATS, SIDEBAR_TOOLBAR, SMALL_TILES, UNREAD_DOTS,
+        COMPACT_TOOLBAR, DIM_SLEEPING, HOVER_CARDS, PAGE_PREVIEWS, PULL_REQUEST_GROUP, SIDEBAR_CARDS, SIDEBAR_CHATS, SIDEBAR_TOOLBAR, SMALL_TILES, TileShape,
+        UNREAD_DOTS, WIDE_TILES,
     };
     let (auto_hide, top) = read(ui, |b| (b.auto_hide_sidebar(), b.tabs_on_top())).unwrap_or_default();
     let on = move |s: Switch| read(ui, |b| b.pref(s)).unwrap_or(s.default);
@@ -95,7 +128,8 @@ fn layout(ui: Ui) -> Layout {
         lead: vec![
             choice(
                 "Design",
-                "Where the address field sits: in the sidebar, in a bar above the page, or in a slimmer bar. Back, Forward and Reload stay at the top of the sidebar in all three; with tabs on top, or the sidebar hidden, they join the bar and Sidebar shows as Compact.",
+                DESIGN_NOTE.0,
+                Some(DESIGN_NOTE.1),
                 segmented(options(&["Sidebar", "Classic", "Compact"]), toolbar, move |ix| {
                     super::set_pref(SIDEBAR_TOOLBAR, ix == 0);
                     if ix > 0 {
@@ -106,6 +140,7 @@ fn layout(ui: Ui) -> Layout {
             choice(
                 "Tabs",
                 "In the sidebar, or in a strip across the top with the sidebar hidden.",
+                None,
                 segmented([(false, "Sidebar".to_owned()), (true, "Top".to_owned())].to_vec(), top, super::set_tabs_on_top),
             ),
             frame_row(ui),
@@ -113,20 +148,26 @@ fn layout(ui: Ui) -> Layout {
         sidebar: vec![
             choice(
                 "Pinned sites",
-                "The tiles at the top of the sidebar: large, or a compact row that fits more.",
-                segmented([(false, "Large".to_owned()), (true, "Compact".to_owned())].to_vec(), on(SMALL_TILES), set(SMALL_TILES)),
+                TileShape::NOTE,
+                None,
+                segmented(options(&TileShape::NAMES), TileShape::new(on(SMALL_TILES), on(WIDE_TILES)).index(), |ix| {
+                    TileShape::from_index(ix).switches().into_iter().for_each(|(switch, on)| super::set_pref(switch, on));
+                }),
             ),
             choice(
                 "Groups and folders",
-                "Cards show a folder icon and, when closed, the first sites and how many tabs; Classic keeps the coloured badges.",
+                GROUPS_NOTE.0,
+                Some(GROUPS_NOTE.1),
                 segmented([(true, "Cards".to_owned()), (false, "Classic".to_owned())].to_vec(), on(SIDEBAR_CARDS), set(SIDEBAR_CARDS)),
             ),
-            toggle(SIDEBAR_CHATS, "Chats", "Your latest assistant chats under the pinned sites, while the profile's AI is on."),
-            toggle(UNREAD_DOTS, "Mark changed tabs", "A dot on a tab whose page changed its title while you looked elsewhere, such as a new message count."),
-            toggle(DIM_SLEEPING, "Dim sleeping tabs", "Grey out the icons of tabs that sleep to save memory, with a moon beside them."),
+            toggle(SIDEBAR_CHATS, "Chats", "Your latest assistant chats under the pinned sites, while the profile's AI is on.", None),
+            toggle(UNREAD_DOTS, "Mark changed tabs", UNREAD_NOTE.0, Some(UNREAD_NOTE.1)),
+            toggle(PULL_REQUEST_GROUP, "Group pull requests", "Pull and merge request tabs you open from now on gather under the pinned tabs.", None),
+            toggle(DIM_SLEEPING, "Dim sleeping tabs", "Grey out the icons of tabs that sleep to save memory, with a moon beside them.", None),
             choice(
                 "Tab previews",
-                "While the pointer rests on a tab: a snapshot of its page with its title, the title alone, or nothing. Snapshots stay on this computer and are dropped when the pointer leaves.",
+                PREVIEWS_NOTE.0,
+                Some(PREVIEWS_NOTE.1),
                 segmented(options(&["Page", "Title", "Off"]), previews, move |ix| {
                     super::set_pref(HOVER_CARDS, ix < 2);
                     super::set_pref(PAGE_PREVIEWS, ix == 0);
@@ -152,10 +193,10 @@ fn frame_row(ui: Ui) -> View {
         Err(e) => super::act(ui, |b| b.show_toast_as(browser_core::toast::Tone::Warning, e, None)),
     };
     let presets = Preset::ALL.iter().map(|p| (p.margin(), p.label().to_owned())).collect();
-    let row = choice("Frame", Preset::of(margin).note(), segmented(presets, Preset::of(margin).margin(), set));
+    let row = choice("Frame", Preset::of(margin).note(), None, segmented(presets, Preset::of(margin).margin(), set));
     if margin == 0 {
         return row;
     }
     let steps = frame::STEPS.map(|m| (m, format!("{m} pt"))).to_vec();
-    row.child(small("Thickness")).child(segmented(steps, frame::snap(margin), set))
+    row.child(small("Thickness")).child(choices("Thickness", steps, frame::snap(margin), set))
 }

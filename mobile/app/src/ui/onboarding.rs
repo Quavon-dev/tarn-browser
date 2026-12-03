@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -145,13 +148,18 @@ fn set_intro(ui: Ui, on: bool) {
 fn act(ui: Ui, f: impl FnOnce(&mut State, &Target<TouchKeys>) -> Follow) {
     let Some(mut state) = ui.setup.get_untracked() else { return };
     let mut follow = Follow::default();
+    let mut malware = None;
     ui.act(|shell| {
         if let Some((profile, space)) = shell.setup_target().filter(|t| *t == (state.flow.profile, state.flow.space)) {
             follow = f(&mut state, &Target { store: &shell.core.disk, keys: &TouchKeys::current(), profile, space, now: browser_core::now() });
             shell.follow_setup(state.flow.choices.tabs, &follow);
+            malware = follow.privacy.contains(&privacy::BLOCK_DANGEROUS).then(|| shell.sets_change());
         }
         Vec::new()
     });
+    if let Some(change) = malware {
+        super::filters::sets_switched(ui, change);
+    }
     state.error = follow.error.clone();
     if follow.finished {
         ui.setup.set(None);
@@ -1381,7 +1389,8 @@ mod tests {
         let (phone, tablet) = (switches(Client::Phone), switches(Client::Tablet));
         assert!(!phone.contains(&browser_core::prefs::SIDEBAR_CHATS), "a phone has no sidebar");
         assert!(tablet.contains(&browser_core::prefs::SIDEBAR_CHATS));
-        assert!(!tablet.contains(&privacy::UPDATE_CHECKS) && !tablet.contains(&privacy::FILTER_UPDATES), "mobile has neither");
+        assert!(!tablet.contains(&privacy::UPDATE_CHECKS), "the stores update the app");
+        assert_eq!(phone.contains(&privacy::FILTER_UPDATES), shield::update::configured(), "mobile downloads the filter lists too");
         assert_eq!(privacy_groups(Client::Phone).count(), Group::ALL.len(), "no group is empty");
     }
 }

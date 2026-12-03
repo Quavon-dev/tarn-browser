@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use super::*;
 
 impl Browser {
@@ -99,7 +102,7 @@ impl Browser {
         }
         if let Some(view) = self.active_view().filter(|_| !self.overlay_open()) {
             view.set_visible(true);
-            view.focus();
+            self.focus_content(window, cx);
         }
         self.layout_changed();
         self.prepare_prompt(window, cx);
@@ -322,12 +325,14 @@ impl Browser {
         let site = self.site();
         let state = self.palette_state();
         let zappable = site.as_ref().is_some_and(|(k, u)| self.zappable(*k, u));
+        let syncing = browser_core::sync::config(&self.core.disk).is_some();
         let offered = |c: Command| {
             crate::command_action(c).is_some()
                 && match c {
                     Command::ZapElement => zappable,
                     Command::SiteSettings => site.is_some(),
                     Command::ImportBrowserData => browser_core::import::available(),
+                    Command::SyncNow => syncing,
                     _ => true,
                 }
         };
@@ -403,7 +408,8 @@ impl Browser {
             muted: self.model.active.filter(|_| !idle(&crate::menubar::ToggleMute)).map(|k| self.tab_muted(k)),
             custom_title: tab.is_some_and(|t| !t.custom_title.is_empty()),
             renamable: tab.is_some(),
-            drifted: self.model.active.and_then(|k| self.pinned_drift(k)).is_some(),
+            drifted: self.model.active.and_then(|k| self.model.pinned_drift(k, &self.tab_url(k)?)).is_some(),
+            returns: self.model.active.and_then(|k| self.return_url(k)).is_some(),
             sleep_others: true,
             unpinned: !idle(&crate::CloseAllTabs),
             loading: !idle(&crate::StopLoading),
@@ -411,6 +417,9 @@ impl Browser {
             reader: Some(self.reader_shown()),
             developer: self.devtools_on(),
             assistant: self.assistant_allowed(),
+            mini_window: self.link_peek.mini_window(),
+            side_panel: self.side_panel.is_some(),
+            live_folder: browser_core::live_folder::active_folder(&self.model).map(|(_, live)| live),
             ..Default::default()
         }
     }
@@ -466,7 +475,7 @@ impl Browser {
         let shortcuts = self.pref(crate::prefs::Pref::SearchShortcuts);
         let default = &command::ENGINES[self.search_engine()];
         let engine = command::search_engine(query, default, shortcuts);
-        let input = command::classify_input(query, default, shortcuts);
+        let input = command::classify_input(query, default, shortcuts, self.model.private());
         if let Some(Input::Navigate(u)) = &input {
             out.extend(self.open_tabs_at(&self.clean_user_url(u.clone())));
         }

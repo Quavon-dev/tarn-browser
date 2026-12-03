@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 mod appearance;
 mod assistant;
 mod bars;
@@ -5,6 +8,7 @@ mod capture;
 mod cert;
 mod controls;
 mod extensions;
+mod filters;
 mod gesture;
 mod mac;
 mod media;
@@ -13,7 +17,9 @@ mod panels;
 mod prompt;
 mod share;
 mod sheets;
+mod space_share;
 mod split;
+mod sync;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -32,8 +38,8 @@ use crate::data::{Data, Platform};
 use crate::shell::{Effect, Shell, ViewProps};
 use crate::theme::{MARK_SIZE, Paint, Secure, Theme, WIDE_LAYOUT, themed};
 pub use controls::{
-    accent_pill, address_caption, caption, command_glyph, command_row, detail_row, framed, glyph_icon, glyph_row, heading, icon_button, icons, label, pill,
-    row, section, segmented, small, surface, switch_row, text_field,
+    accent_pill, address_caption, caption, command_glyph, command_row, detail_row, framed, glass_icon_button, glyph_icon, glyph_row, heading, icon_button,
+    icons, label, pill, row, section, segmented, small, surface, switch_row, text_field,
 };
 
 pub type AppShell = Shell<Data>;
@@ -43,6 +49,7 @@ type PaneMove = (Shares<TabKey>, Shares<TabKey>);
 const DEVICE_POLL: Duration = Duration::from_secs(5);
 const SEARCH_ROW: f32 = 48.;
 const SEARCH_WIDTH: f32 = 520.;
+const SEARCH_SIDE: f32 = browser_core::effects::MAX_SIDE + 8.;
 const PANE_HEADER: f32 = 40.;
 const PANE_GAP: f32 = 2.;
 
@@ -128,6 +135,8 @@ pub struct Ui {
     pub opener: Signal<Screen>,
     pub settings_query: Signal<String>,
     pub setup: Signal<Option<onboarding::State>>,
+    /// Moves when sync's state changes: a round ended, or sync was turned on or off.
+    pub synced: Signal<u64>,
     pub root: Owner,
 }
 
@@ -378,7 +387,9 @@ fn open_shell() {
         if s.borrow().is_none() {
             let dir = shell_dir();
             std::fs::create_dir_all(&dir).ok();
-            *s.borrow_mut() = Some(AppShell::open(&dir));
+            let mut shell = AppShell::open(&dir);
+            shell.mini_windows = !Data::private_process() && crate::platform::mini_windows();
+            *s.borrow_mut() = Some(shell);
         }
     });
 }
@@ -426,23 +437,8 @@ fn web_view(ui: Ui, item: ReadSignal<ViewProps>) -> impl IntoElement {
     let key = item.get_untracked().key;
     let handle = element_ref();
     VIEWS.with(|v| v.borrow_mut().insert(key, handle));
-    let page = native("tarn.webview")
+    let page = page_props(native("tarn.webview"), ui, move || item.get())
         .element_ref(&handle)
-        .prop("tab", move || json!(item.get().tab))
-        .prop("profile", move || json!(item.get().profile))
-        .prop("level", move || json!(item.get().level.as_str()))
-        .prop("levels", move || json!(item.get().levels))
-        .prop("lists", move || json!(item.get().lists))
-        .prop("styles", move || json!(item.get().styles))
-        .prop("themeStyles", move || json!(item.get().theme_styles))
-        .prop("zaps", move || json!(item.get().zaps))
-        .prop("sortDownloads", move || json!(item.get().sort_downloads))
-        .prop("safeBrowsing", move || json!(item.get().safe_browsing))
-        .prop("certExceptions", move || engine::cert::Exception::list_to_json(&item.get().cert_exceptions))
-        .prop("dark", move || json!(!Theme::is_light()))
-        .prop("splitLinks", move || json!(ui.wide()))
-        .prop("assistantMenu", move || json!(item.get().assistant))
-        .prop("load", move || item.get().load.map_or(Value::Null, |l| json!({ "url": l.url, "seq": l.seq, "opener": l.opener, "file": l.file })))
         .prop("active", move || {
             let shown = ui.pane(key).is_some();
             json!(ui.read(|s| (shown || s.model.active == Some(key)) && s.active_prompt().is_none() && s.external.is_none()))
@@ -480,6 +476,66 @@ fn web_view(ui: Ui, item: ReadSignal<ViewProps>) -> impl IntoElement {
         )
         .child(dynamic(move || ui.pane(key).is_some().then(|| pane_header(ui, key))))
         .child(page)
+}
+
+fn page_props(page: NativeView, ui: Ui, item: impl Fn() -> ViewProps + Copy + 'static) -> NativeView {
+    page.prop("tab", move || json!(item().tab))
+        .prop("profile", move || json!(item().profile))
+        .prop("level", move || json!(item().level.as_str()))
+        .prop("levels", move || json!(item().levels))
+        .prop("lists", move || json!(item().lists))
+        .prop("styles", move || json!(item().styles))
+        .prop("themeStyles", move || json!(item().theme_styles))
+        .prop("zaps", move || json!(item().zaps))
+        .prop("sortDownloads", move || json!(item().sort_downloads))
+        .prop("safeBrowsing", move || json!(item().safe_browsing))
+        .prop("certExceptions", move || engine::cert::Exception::list_to_json(&item().cert_exceptions))
+        .prop("dark", move || json!(!Theme::is_light()))
+        .prop("splitLinks", move || json!(ui.wide()))
+        .prop("assistantMenu", move || json!(item().assistant))
+        .prop("extensionMenu", move || item().extension_menu)
+        .prop("load", move || item().load.map_or(Value::Null, |l| json!({ "url": l.url, "seq": l.seq, "opener": l.opener, "file": l.file })))
+}
+
+/// The page of a link from another app, which the platform shows in a window of its own with its
+/// title, its site, Open in Tarn and close.
+fn mini_window(ui: Ui) -> impl IntoElement {
+    let props = computed(move || ui.read(|s| s.mini_view()));
+    when(
+        move || props.with(Option::is_some),
+        move || {
+            let handle = element_ref();
+            let page = signal(props.get_untracked().expect("built once the mini window shows"));
+            effect(move || {
+                if let Some(next) = props.get() {
+                    page.set(next);
+                }
+            });
+            let heading = computed(move || ui.read(|s| s.mini_heading()).unwrap_or_default());
+            page_props(native(crate::mini_window::COMPONENT), ui, move || page.get())
+                .element_ref(&handle)
+                .prop("active", || json!(true))
+                .prop("miniTitle", move || json!(heading.get().0))
+                .prop("miniSite", move || json!(heading.get().1))
+                .on_native_event(move |e: &NativeEvent| {
+                    let mut commands = Vec::new();
+                    let moves = matches!(&*e.name, crate::mini_window::EVENT | "blocked");
+                    ui.run(
+                        |s| {
+                            commands = s.mini_event(&e.name, &e.data);
+                            Vec::new()
+                        },
+                        moves,
+                    );
+                    for (name, args) in commands {
+                        handle.command(name, args);
+                    }
+                })
+                .absolute()
+                .w(px(0.))
+                .h(px(0.))
+        },
+    )
 }
 
 fn pane_header(ui: Ui, key: TabKey) -> impl IntoElement {
@@ -543,7 +599,7 @@ fn notice(ui: Ui) -> impl IntoElement {
                     if s.notice.as_ref() == Some(&shown) {
                         s.dismiss_notice();
                     }
-                    Vec::new()
+                    std::mem::take(&mut s.ext.queued)
                 })
             }));
         }
@@ -587,8 +643,13 @@ fn notice(ui: Ui) -> impl IntoElement {
                             )
                         }))
                         .child(dynamic(move || {
+                            ui.read(|s| s.can_open_notification())
+                                .then(|| tarn_nsh_shared::controls::toast_action("Open", move || ui.act(|s| s.open_notification())))
+                        }))
+                        .child(dynamic(move || {
                             ui.read(|s| s.can_undo_sort()).then(|| {
                                 tarn_nsh_shared::controls::toast_action("Undo Sort", move || {
+                                    tarn_nsh_shared::motion::resort();
                                     ui.act(|s| {
                                         s.undo_sort();
                                         Vec::new()
@@ -619,7 +680,7 @@ fn notice(ui: Ui) -> impl IntoElement {
                         .child(icon_button(icons::CLOSE, "Dismiss", move || {
                             ui.act(|s| {
                                 s.dismiss_notice();
-                                Vec::new()
+                                std::mem::take(&mut s.ext.queued)
                             })
                         }))
                 })
@@ -636,21 +697,22 @@ fn start(ui: Ui) -> impl IntoElement {
     when(
         move || start_shown(ui) && !ui.gesture.get(),
         move || {
-            use browser_core::fog::{FRAME, frame, step};
-            let fog = tarn_nsh_shared::fog::fog(
-                |cols, rows, t| frame(cols, rows, step(t)).into_iter().map(|row| (row.text, row.shades)).collect(),
-                Duration::from_secs_f32(FRAME),
-            );
-            view()
-                .flex_1()
-                .relative()
-                .items_center()
-                .justify_center()
-                .gap_3()
-                .child(fog)
-                .child(image(icons::MARK).w(px(MARK_SIZE)).h(px(MARK_SIZE)))
-                .child(themed(move || bars::private_badge(ui)))
-                .child(themed(move || search_card(ui)))
+            let placed = signal(browser_core::backdrop::Rect::default());
+            view().flex_1().relative().items_center().justify_center().gap_3().child(tarn_nsh_shared::backdrop::backdrop(move || placed.get())).child(
+                view()
+                    .w_full()
+                    .max_w(px(SEARCH_WIDTH))
+                    .items_center()
+                    .gap_3()
+                    .pointer_events(PointerEvents::BoxNone)
+                    .on_layout(move |b: &Bounds<Points>| {
+                        let r = tarn_nsh_shared::backdrop::rect(b);
+                        placed.set(browser_core::backdrop::Rect::new(r.x + SEARCH_SIDE, r.y, r.w - 2. * SEARCH_SIDE, r.h));
+                    })
+                    .child(image(icons::MARK).w(px(MARK_SIZE)).h(px(MARK_SIZE)))
+                    .child(themed(move || bars::private_badge(ui)))
+                    .child(themed(move || search_card(ui))),
+            )
         },
     )
 }
@@ -672,7 +734,7 @@ fn search_card(ui: Ui) -> impl IntoElement {
         .relative()
         .w_full()
         .max_w(px(SEARCH_WIDTH))
-        .px(px(browser_core::effects::MAX_SIDE + 8.))
+        .px(px(SEARCH_SIDE))
         .child(view().relative().child(tarn_nsh_shared::search_fx::search_fx(SEARCH_ROW)).child(field))
         .child(when(move || ui.mac.get(), move || mac::popovers::start_pills(ui)))
 }
@@ -713,6 +775,8 @@ fn back(ui: Ui) -> bool {
 
 #[component]
 pub fn App() -> impl IntoElement {
+    // Before the shell opens, so its first theme already knows whether glass can be drawn.
+    tarn_nsh_shared::glass::set_available(cfg!(target_os = "ios") && os_version().0 >= 26);
     open_shell();
     let ui = Ui {
         rev: signal(0),
@@ -750,12 +814,20 @@ pub fn App() -> impl IntoElement {
         opener: signal(Screen::Browse),
         settings_query: signal(String::new()),
         setup: signal(None),
+        synced: signal(0),
     };
     let extensions_open = std::cell::Cell::new(false);
     effect(move || {
         let open = ui.screen.get() == Screen::Extensions;
         if extensions_open.replace(open) && !open {
             untracked(tarn_nsh_shared::extensions::close_store_sheet);
+        }
+    });
+    let settings_open = std::cell::Cell::new(false);
+    effect(move || {
+        let open = ui.screen.get() == Screen::Settings && (!ui.mac.get() || ui.settings_pane.get() == tarn_nsh_shared::panes::Pane::Appearance);
+        if settings_open.replace(open) && !open {
+            untracked(tarn_nsh_shared::appearance::close_store_sheet);
         }
     });
     effect(move || {
@@ -806,10 +878,12 @@ pub fn App() -> impl IntoElement {
         untracked(|| gesture::keep_only(&live));
     });
     effect(move || {
-        let loose_first = ui.mac.get() && !ui.read_data(|s| s.tabs_on_top());
-        if ui.read_data(|s| s.model.loose_first) != loose_first {
+        let mac = ui.mac.get();
+        let loose_first = mac && !ui.read_data(|s| s.tabs_on_top());
+        if ui.read_data(|s| (s.model.loose_first, s.sidebar_layout)) != (loose_first, mac) {
             ui.act_on_screen(|s| {
                 s.model.loose_first = loose_first;
+                s.sidebar_layout = mac;
                 Vec::new()
             });
         }
@@ -836,6 +910,7 @@ pub fn App() -> impl IntoElement {
     };
     follow();
     set_interval(Duration::from_secs(60), follow);
+    sync::start(ui);
     let (live_before, was_active) = (std::cell::Cell::new(0), std::cell::Cell::new(true));
     set_interval(Duration::from_secs(60), move || {
         let (mut slept, mut live) = (false, 0);
@@ -849,6 +924,9 @@ pub fn App() -> impl IntoElement {
         if engine::lifecycle::release_memory(live < live_before.replace(live), was_active.replace(active), active) {
             crate::platform::release_free();
         }
+        if active {
+            sync::run(ui);
+        }
         if slept {
             ui.act_on_screen(|_| Vec::new());
         }
@@ -858,6 +936,15 @@ pub fn App() -> impl IntoElement {
             spawn(async {
                 crate::platform::device_state().await;
             });
+            let links = crate::platform::take_links();
+            if !links.is_empty() {
+                untracked(|| {
+                    ui.act_on_screen(|s| {
+                        s.open_app_links(links, Instant::now());
+                        Vec::new()
+                    })
+                });
+            }
             set_interval(engine::lifecycle::PING_EVERY, move || ui.run_quietly(|s| s.ping_page(Instant::now(), true)));
         } else {
             untracked(|| ui.run_quietly(|s| s.ping_page(Instant::now(), false)));
@@ -882,6 +969,8 @@ pub fn App() -> impl IntoElement {
     });
     media::poll(ui);
     extensions::start(ui);
+    filters::start(ui);
+    space_share::opened(ui);
     tarn_nsh_shared::motion::watching(view())
         .flex_1()
         .pt_safe_area()
@@ -937,5 +1026,7 @@ pub fn App() -> impl IntoElement {
             },
         ))
         .child(share::share_sheet(ui))
+        .child(extensions::sign_in(ui))
         .child(extensions::backgrounds(ui))
+        .child(mini_window(ui))
 }

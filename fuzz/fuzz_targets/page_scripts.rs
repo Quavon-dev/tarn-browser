@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #![no_main]
 
 use engine::page_scripts::{FIND_MATCHES, MAX_THEME_SHEETS, find_snippets, script_string, theme_sheets};

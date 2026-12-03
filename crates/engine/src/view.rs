@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::rc::Rc;
 
 use shield::ShieldLevel;
@@ -93,6 +96,12 @@ impl WebView {
             #[cfg(feature = "chromium")]
             WebView::Chromium(v) => v.load_link(url),
         }
+    }
+
+    /// Downloads `url` in the view's profile through its download checks into Downloads, as a
+    /// link the user saved; `started` gets the download's id once it saves, or why it did not.
+    pub fn download(&self, url: &Url, name: Option<&str>, started: impl FnOnce(Result<u64, String>) + 'static) {
+        both!(self, v => v.download(url, name, started))
     }
 
     pub fn set_frame(&self, x: f64, y: f64, width: f64, height: f64) {
@@ -198,7 +207,7 @@ impl WebView {
     }
 
     /// Holds page-started main-frame navigations the gate refuses (`Event::AgentHeld`), for the
-    /// tabs of an agent's window (S31).
+    /// tabs of an agent's window (S31) and an extension's sign-in window (S18).
     pub fn set_agent_gate(&self, gate: Option<crate::agent_scripts::Gate>) {
         both!(self, v => v.set_agent_gate(gate))
     }
@@ -252,6 +261,12 @@ impl WebView {
 
     pub fn article(&self, origin: &Url, probe: bool, done: impl Fn(String) + 'static) {
         both!(self, v => v.article(origin, probe, done))
+    }
+
+    /// The address the page answered from and its live folder candidates
+    /// (`page_scripts::live_items_script`), read in the isolated world; both empty under Lockdown.
+    pub fn live_items(&self, origin: &Url, done: impl Fn(String, String) + 'static) {
+        both!(self, v => v.live_items(origin, done))
     }
 
     pub fn json_text(&self, origin: &Url, max_bytes: usize, done: impl Fn(String) + 'static) {
@@ -384,6 +399,10 @@ impl crate::tarn_ext::ExtensionView for WebView {
         both!(self, v => v.set_extension_gate(gate))
     }
 
+    fn set_extension_menu(&self, menu: crate::tarn_ext::ExtensionMenu) {
+        both!(self, v => v.set_extension_menu(menu))
+    }
+
     fn add_extension_scripts(&self, scripts: Rc<crate::tarn_ext::WorldScripts>) {
         both!(self, v => v.add_extension_scripts(scripts))
     }
@@ -394,5 +413,9 @@ impl crate::tarn_ext::ExtensionView for WebView {
 
     fn post_extension_message(&self, world: &crate::tarn_ext::World, frame: Option<crate::tarn_ext::FrameId>, json: &str) {
         both!(self, v => v.post_extension_message(world, frame, json))
+    }
+
+    fn run_extension_script(&self, world: &crate::tarn_ext::World, run: &crate::tarn_ext::ScriptRun, request: u64) {
+        both!(self, v => v.run_extension_script(world, run, request))
     }
 }

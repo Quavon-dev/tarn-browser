@@ -1,7 +1,10 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::f32::consts::TAU;
 use std::time::Duration;
 
-use browser_core::effects::{self, Effect, Particle};
+use browser_core::effects::{self, Effect, Style};
 use nsh_core::element::{BoxShadow, Color};
 use nsh_core::prelude::*;
 
@@ -18,12 +21,13 @@ pub struct Dot {
     pub soft: bool,
 }
 
-pub fn dots(effect: Effect, width: f32, height: f32, t: f32, color: Rgba) -> Vec<Dot> {
-    let frame: Vec<Particle> = effects::frame(effect, width, height, Theme::radius_card(), t);
-    let mut dots = frame
+pub fn dots(style: &Style, width: f32, height: f32, t: f32) -> Vec<Dot> {
+    let mut dots = effects::frame(style, width, height, Theme::radius_card(), t)
         .into_iter()
-        .filter(|p| p.alpha > 0.01)
-        .flat_map(|p| {
+        .enumerate()
+        .filter(|(_, p)| p.alpha > 0.01)
+        .flat_map(|(i, p)| {
+            let color = rgba(style.color(i).unwrap_or(u32::MAX));
             let (((r, g, b), a), glint) = effects::shade(&p, (color.r, color.g, color.b));
             let glow = Dot { x: p.x, y: p.y, radius: p.radius * effects::HALO, fill: Rgba { r, g, b, a }, soft: true };
             let glint = glint.map(|((r, g, b), a)| Dot { radius: p.radius * effects::GLINT, fill: Rgba { r, g, b, a }, soft: false, ..glow });
@@ -48,8 +52,9 @@ fn paint(painter: Painter, d: Dot, (dx, dy): (f32, f32)) -> Painter {
     painter.begin_path().arc(x, y, d.radius, 0., TAU).fill()
 }
 
-fn glow(t: f32, color: Rgba) -> Vec<BoxShadow> {
-    let alpha = (0.55 * effects::pulse(t) * color.a * 255.).round() as u32;
+fn glow(style: &Style, t: f32) -> Vec<BoxShadow> {
+    let color = rgba(style.color(0).unwrap_or(u32::MAX));
+    let alpha = (0.55 * style.pulse(t) * color.a * 255.).round() as u32;
     let byte = |v: f32| (v * 255.).round() as u32;
     vec![BoxShadow {
         offset_x: Points(0.),
@@ -63,24 +68,20 @@ fn glow(t: f32, color: Rgba) -> Vec<BoxShadow> {
 
 pub fn search_fx(row: f32) -> AnyElement {
     themed(move || {
-        let effect = Theme::search_effect();
+        let style = Theme::search_effect();
+        let effect = style.kind;
         if effect == Effect::None {
             return None;
         }
         let t = signal(STILL);
         let size = signal((0f32, 0f32));
-        crate::motion::while_active(
-            Duration::from_secs_f32(1. / effect.fps().max(1.)),
-            || true,
-            move |held| t.set(effects::clock(held + Duration::from_secs_f32(STILL))),
-        );
+        crate::motion::while_active(Duration::from_secs_f32(1. / effect.fps().max(1.)), || true, move |held| t.set(style.clock(held)));
         nsh_core::prelude::effect(move || {
             if crate::motion::reduced() {
                 t.set(STILL);
             }
         });
         let (side, rise) = effects::reach(effect, row);
-        let color = Theme::search_color();
         let card = move || view().absolute().top(px(rise)).left(px(side)).right(px(side)).bottom(px(side)).rounded(px(Theme::radius_card()));
         let underlay = card().bg(Rgba { a: 1., ..Theme::page() });
         let layer = view()
@@ -96,7 +97,7 @@ pub fn search_fx(row: f32) -> AnyElement {
             let (w, h) = size.get();
             let width = w - 2. * side;
             let height = if effect.around_card() { h - rise - side } else { row };
-            dots(effect, width, height, t.get(), color).into_iter().fold(Painter::new(), |p, d| paint(p, d, (side, rise)))
+            dots(&style, width, height, t.get()).into_iter().fold(Painter::new(), |p, d| paint(p, d, (side, rise)))
         };
         let canvas = canvas(painter).size_full();
         let layer = layer.on_layout(move |b: &Bounds<Points>| {
@@ -106,7 +107,7 @@ pub fn search_fx(row: f32) -> AnyElement {
             }
         });
         Some(match effect {
-            Effect::Glow => layer.child(dynamic(move || card().shadow(glow(t.get(), color)))).child(canvas).child(underlay),
+            Effect::Glow => layer.child(dynamic(move || card().shadow(glow(&style, t.get())))).child(canvas).child(underlay),
             _ => layer.child(canvas).child(underlay),
         })
     })
@@ -118,21 +119,33 @@ mod tests {
 
     #[test]
     fn every_particle_is_a_soft_glow_and_sparks_add_a_glint() {
-        let blue = rgba(0x1f75b0ff);
-        let aurora = dots(Effect::Aurora, 400., 54., STILL, blue);
+        let blue = |kind| Style::new(kind, &[0x1f75b0ff], 100, 50);
+        let aurora = dots(&blue(Effect::Aurora), 400., 54., STILL);
         assert!(!aurora.is_empty() && aurora.iter().all(|d| d.soft), "no hard edges in the aurora");
-        let sparkle = dots(Effect::Sparkle, 400., 54., STILL, blue);
+        let sparkle = dots(&blue(Effect::Sparkle), 400., 54., STILL);
         let glints: Vec<&Dot> = sparkle.iter().filter(|d| !d.soft).collect();
         assert!(
             !glints.is_empty() && glints.iter().all(|g| sparkle.iter().any(|d| d.soft && d.x == g.x && d.radius > g.radius)),
             "a glint sits inside its glow"
         );
         assert!(sparkle.windows(2).all(|w| w[0].soft || !w[1].soft), "glints paint last");
-        assert!(!super::dots(Effect::Glow, 400., 54., 1., blue).is_empty(), "the glow carries its running light");
-        assert!(super::dots(Effect::Glow, 400., 54., STILL, blue).is_empty(), "but not in a still frame");
-        assert_eq!(super::dots(Effect::Sparkle, 400., 54., STILL, blue), super::dots(Effect::Sparkle, 400., 54., STILL, blue));
-        let ring = glow(0., blue)[0].color.0;
+        assert!(!dots(&blue(Effect::Glow), 400., 54., 1.).is_empty(), "the glow carries its running light");
+        assert!(dots(&blue(Effect::Glow), 400., 54., STILL).is_empty(), "but not in a still frame");
+        assert_eq!(dots(&blue(Effect::Sparkle), 400., 54., STILL), dots(&blue(Effect::Sparkle), 400., 54., STILL));
+        let ring = glow(&blue(Effect::Glow), 0.)[0].color.0;
         assert_eq!(ring >> 8, 0x1f75b0);
         assert!((ring & 0xff) > 0 && (ring & 0xff) <= 0x8d);
+    }
+
+    #[test]
+    fn particles_take_the_colours_in_turn_and_intensity_dims_them() {
+        let (red, green) = (0xff0000ff, 0x00ff00ff);
+        let both = dots(&Style::new(Effect::Aurora, &[red, green], 100, 50), 400., 54., STILL);
+        assert_eq!(both[0], dots(&Style::new(Effect::Aurora, &[red], 100, 50), 400., 54., STILL)[0]);
+        assert_eq!(both[1], dots(&Style::new(Effect::Aurora, &[green], 100, 50), 400., 54., STILL)[1]);
+        let faint = dots(&Style::new(Effect::Aurora, &[red], 30, 50), 400., 54., STILL);
+        assert!(faint.iter().map(|d| d.fill.a).sum::<f32>() < both.iter().map(|d| d.fill.a).sum::<f32>());
+        let dim = glow(&Style::new(Effect::Glow, &[red], 30, 50), 0.)[0].color.0 & 0xff;
+        assert!(dim < glow(&Style::new(Effect::Glow, &[red], 100, 50), 0.)[0].color.0 & 0xff);
     }
 }

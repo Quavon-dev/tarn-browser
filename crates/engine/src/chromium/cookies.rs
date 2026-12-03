@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The cookie bridge between the owning profile's WebKit store and Chromium. Everything here runs on the main thread, which is CEF's UI thread, except the
 //! request hold, which CEF calls on its IO thread and which therefore touches only `GATES`.
 

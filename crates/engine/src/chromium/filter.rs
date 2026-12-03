@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
@@ -177,9 +180,23 @@ wrap_resource_request_handler! {
         profile: String,
         store: String,
         lockdown_view: bool,
+        shell_download: Option<(u64, bool, String, bool)>,
+        refused: bool,
     }
 
     impl ResourceRequestHandler {
+        // On CEF's IO thread. A shell download's refused redirect goes to an address no request may
+        // load instead, which `on_before_resource_load` then cancels.
+        fn on_resource_redirect(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>, _request: Option<&mut Request>, _response: Option<&mut Response>, new_url: Option<&mut CefString>) {
+            let (Some((tab, https_only, first, _)), Some(new_url)) = (&self.shell_download, new_url) else { return };
+            let spelled = new_url.to_string();
+            let site = |url: &Url| shield_for(&self.profile).map(|shield| (shield.site_for)(url));
+            let allowed = Url::parse(&spelled).is_ok_and(|url| super::downloads::shell_hop_allowed(*tab, *https_only, first, &spelled, &url, site(&url)));
+            if !allowed {
+                new_url.try_set(super::downloads::REFUSED_HOP);
+            }
+        }
+
         // Runs on CEF's IO thread: reads only the snapshot and CEF's own thread-safe objects.
         fn on_before_resource_load(&self, browser: Option<&mut Browser>, _frame: Option<&mut Frame>, request: Option<&mut Request>, callback: Option<&mut Callback>) -> ReturnValue {
             if super::outdated() {
@@ -187,6 +204,20 @@ wrap_resource_request_handler! {
             }
             let (Some(request), Some(shield)) = (request, shield_for(&self.profile)) else { return ReturnValue::CANCEL };
             let Some(url) = parse(&request.url()) else { return ReturnValue::CANCEL };
+            if self.refused {
+                return ReturnValue::CANCEL;
+            }
+            // Runs again for each redirect, and for a URL `on_resource_redirect` replaced, so every
+            // hop of a shell download is checked; the shell chose its first URL.
+            let spelled = CefString::from(&request.url()).to_string();
+            if let Some((tab, https_only, first, waiting)) = &self.shell_download
+                && !super::downloads::shell_hop_allowed(*tab, *https_only, first, &spelled, &url, Some((shield.site_for)(&url)))
+            {
+                if *waiting {
+                    super::view::refuse_shell_download(*tab, first);
+                }
+                return ReturnValue::CANCEL;
+            }
             let kind = if matches!(url.scheme(), "ws" | "wss") {
                 "websocket"
             } else {
@@ -244,9 +275,32 @@ wrap_request_context_handler! {
     }
 
     impl RequestContextHandler {
-        fn resource_request_handler(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>, _request: Option<&mut Request>, _is_navigation: i32, _is_download: i32, _request_initiator: Option<&CefString>, _disable_default_handling: Option<&mut i32>) -> Option<ResourceRequestHandler> {
-            Some(TarnFilter::new(None, self.profile.clone(), self.store.clone(), false))
+        fn resource_request_handler(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>, request: Option<&mut Request>, _is_navigation: i32, is_download: i32, _request_initiator: Option<&CefString>, _disable_default_handling: Option<&mut i32>) -> Option<ResourceRequestHandler> {
+            Some(TarnFilter::of(None, self.profile.clone(), self.store.clone(), false, (is_download == 1).then_some(None), request.as_deref()))
         }
+    }
+}
+
+impl TarnFilter {
+    /// For a download request of tab `download_of` (`Some(None)`: of no browser), with the shell
+    /// download it belongs to (`downloads::shell_request`); one that belongs to none is refused
+    /// while a shell download of its tab runs, as Chromium may make a running download's request
+    /// again from a URL the shell download never had.
+    pub(crate) fn of(
+        hold: Option<String>,
+        profile: String,
+        store: String,
+        lockdown_view: bool,
+        download_of: Option<Option<u64>>,
+        request: Option<&Request>,
+    ) -> ResourceRequestHandler {
+        let shell_download = download_of.zip(request).and_then(|(tab, request)| {
+            let first = CefString::from(&request.url()).to_string();
+            let (tab, https_only, waiting) = super::downloads::shell_request(tab, &first)?;
+            Some((tab, https_only, super::downloads::without_fragment(&first).to_owned(), waiting))
+        });
+        let refused = shell_download.is_none() && download_of.is_some_and(super::downloads::shell_running);
+        Self::new(hold, profile, store, lockdown_view, shell_download, refused)
     }
 }
 

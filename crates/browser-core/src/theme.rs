@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Themes: one CSS file whose `:root` custom properties set the shell's tokens and whose
 //! `@tarn-site` blocks style web pages. Pure and shared; the shells only apply the result.
 //! Rules and limits: `docs/themes.md`, threat model S29.
@@ -10,7 +13,7 @@ use crate::effects::Effect;
 pub const MAX_THEME_BYTES: usize = 256 * 1024;
 pub const MAX_ANY_SITE_BYTES: usize = 16 * 1024;
 pub const MAX_RULES: usize = 2_000;
-const MAX_DEPTH: u8 = 12;
+pub(crate) const MAX_DEPTH: u8 = 12;
 const MAX_TEXT: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,9 +76,13 @@ pub struct Tokens {
     pub shadow: f32,
     pub fog_mode: Fog,
     /// The decoration around the search field (`crate::effects`) and its colour; `None` means the
-    /// accent.
+    /// accent. `search_colors` adds up to two more colours.
     pub search_effect: Effect,
     pub search_color: Option<u32>,
+    pub search_colors: [Option<u32>; 2],
+    /// Percentages; 100 and 50 are the effect's original look.
+    pub search_intensity: u8,
+    pub search_speed: u8,
     /// Set by `glass` only: the backgrounds above are translucent and sit over the desktop.
     pub see_through: bool,
 }
@@ -109,6 +116,9 @@ impl Tokens {
         fog_mode: Fog::On,
         search_effect: Effect::None,
         search_color: None,
+        search_colors: [None; 2],
+        search_intensity: 100,
+        search_speed: 50,
         see_through: false,
     };
 
@@ -140,6 +150,9 @@ impl Tokens {
         fog_mode: Fog::On,
         search_effect: Effect::None,
         search_color: None,
+        search_colors: [None; 2],
+        search_intensity: 100,
+        search_speed: 50,
         see_through: false,
     };
 
@@ -220,6 +233,9 @@ pub struct Parsed {
     pub adjusted: Vec<String>,
     pub warnings: Vec<String>,
     pub sites: Vec<SiteSheet>,
+    /// The backdrop in its `@tarn-layer` blocks, if it has any.
+    pub backdrop: Option<crate::backdrop::Scene>,
+    pub layers_css: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -236,12 +252,12 @@ impl std::fmt::Display for ThemeError {
 }
 
 #[derive(Clone, Debug)]
-enum Node<'i> {
+pub(crate) enum Node<'i> {
     Tok(Token<'i>),
     Block(Token<'i>, Vec<Node<'i>>),
 }
 
-fn tree<'i>(p: &mut Parser<'i>) -> Result<Vec<Node<'i>>, ParseError<()>> {
+pub(crate) fn tree<'i>(p: &mut Parser<'i>) -> Result<Vec<Node<'i>>, ParseError<()>> {
     let mut out = Vec::new();
     while let Ok(token) = p.next_including_whitespace_and_comments() {
         let token = token.clone();
@@ -256,7 +272,7 @@ fn tree<'i>(p: &mut Parser<'i>) -> Result<Vec<Node<'i>>, ParseError<()>> {
     Ok(out)
 }
 
-fn is_trivia(n: &Node) -> bool {
+pub(crate) fn is_trivia(n: &Node) -> bool {
     matches!(n, Node::Tok(Token::WhiteSpace(_) | Token::Comment(_)))
 }
 
@@ -270,17 +286,17 @@ fn trim<'a, 'i>(mut nodes: &'a [Node<'i>]) -> &'a [Node<'i>] {
     nodes
 }
 
-fn split<'a, 'i>(nodes: &'a [Node<'i>], at: fn(&Token) -> bool) -> Vec<&'a [Node<'i>]> {
+pub(crate) fn split<'a, 'i>(nodes: &'a [Node<'i>], at: fn(&Token) -> bool) -> Vec<&'a [Node<'i>]> {
     nodes.split(|n| matches!(n, Node::Tok(t) if at(t))).map(trim).collect()
 }
 
-enum Item<'a, 'i> {
+pub(crate) enum Item<'a, 'i> {
     Rule(&'a [Node<'i>], &'a [Node<'i>]),
     Stray,
 }
 
 /// Rules (`prelude { body }`) and anything else ended by `;` or the input.
-fn items<'a, 'i>(nodes: &'a [Node<'i>]) -> Vec<Item<'a, 'i>> {
+pub(crate) fn items<'a, 'i>(nodes: &'a [Node<'i>]) -> Vec<Item<'a, 'i>> {
     let (mut out, mut start) = (Vec::new(), 0);
     for (i, n) in nodes.iter().enumerate() {
         match n {
@@ -304,20 +320,50 @@ fn items<'a, 'i>(nodes: &'a [Node<'i>]) -> Vec<Item<'a, 'i>> {
 }
 
 /// `name: value` pairs of a declaration block; nested rules and malformed parts are `None`.
-fn declarations<'a, 'i>(body: &'a [Node<'i>]) -> Vec<Option<(String, &'a [Node<'i>])>> {
+pub(crate) fn declarations<'a, 'i>(body: &'a [Node<'i>]) -> Vec<Option<(String, &'a [Node<'i>])>> {
     split(body, |t| matches!(t, Token::Semicolon))
         .into_iter()
         .filter(|d| !d.is_empty())
-        .map(|d| {
-            if d.iter().any(|n| matches!(n, Node::Block(Token::CurlyBracketBlock, _))) {
-                return None;
-            }
-            let Some(Node::Tok(Token::Ident(name))) = d.first() else { return None };
-            let rest = trim(&d[1..]);
-            let Some(Node::Tok(Token::Colon)) = rest.first() else { return None };
-            Some((name.to_ascii_lowercase(), trim(&rest[1..])))
-        })
+        .map(|d| if d.iter().any(|n| matches!(n, Node::Block(Token::CurlyBracketBlock, _))) { None } else { declaration(d) })
         .collect()
+}
+
+fn declaration<'a, 'i>(d: &'a [Node<'i>]) -> Option<(String, &'a [Node<'i>])> {
+    let Some(Node::Tok(Token::Ident(name))) = d.first() else { return None };
+    let rest = trim(&d[1..]);
+    let Some(Node::Tok(Token::Colon)) = rest.first() else { return None };
+    Some((name.to_ascii_lowercase(), trim(&rest[1..])))
+}
+
+pub(crate) enum Entry<'a, 'i> {
+    Decl(Option<(String, &'a [Node<'i>])>),
+    Rule(&'a [Node<'i>], &'a [Node<'i>]),
+}
+
+/// Declarations and nested rules of a block, in order; a malformed declaration is `Decl(None)`.
+pub(crate) fn entries<'a, 'i>(body: &'a [Node<'i>]) -> Vec<Entry<'a, 'i>> {
+    let (mut out, mut start) = (Vec::new(), 0);
+    let end = |out: &mut Vec<Entry<'a, 'i>>, d: &'a [Node<'i>]| {
+        let d = trim(d);
+        if !d.is_empty() {
+            out.push(Entry::Decl(declaration(d)));
+        }
+    };
+    for (i, n) in body.iter().enumerate() {
+        match n {
+            Node::Block(Token::CurlyBracketBlock, inner) => {
+                out.push(Entry::Rule(trim(&body[start..i]), inner));
+                start = i + 1;
+            }
+            Node::Tok(Token::Semicolon) => {
+                end(&mut out, &body[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    end(&mut out, &body[start..]);
+    out
 }
 
 fn write(nodes: &[Node], out: &mut String) {
@@ -365,7 +411,7 @@ fn parse_inner(css: &str, source: Source, readable: bool) -> Result<Parsed, Them
         Vec::new()
     });
     let mut meta = Meta { name: String::new(), author: String::new(), version: String::new(), scheme: Scheme::Dark };
-    let (mut root, mut sites) = (Vec::new(), Vec::new());
+    let (mut root, mut sites, mut layers, mut layer_blocks, mut layers_css) = (Vec::new(), Vec::new(), Vec::new(), 0, String::new());
     for item in items(&nodes) {
         let Item::Rule(prelude, body) = item else {
             warnings.push("Text outside a rule was ignored.".to_owned());
@@ -375,13 +421,25 @@ fn parse_inner(css: &str, source: Source, readable: bool) -> Result<Parsed, Them
             [Node::Tok(Token::AtKeyword(k))] if k.eq_ignore_ascii_case("tarn-theme") => read_meta(body, &mut meta, &mut warnings),
             [Node::Tok(Token::Colon), Node::Tok(Token::Ident(r))] if r.eq_ignore_ascii_case("root") => root.push(body),
             [Node::Tok(Token::AtKeyword(k)), hosts @ ..] if k.eq_ignore_ascii_case("tarn-site") => sites.push((hosts, body)),
-            _ => warnings.push("Only :root, @tarn-theme and @tarn-site are read; another rule was ignored.".to_owned()),
+            [Node::Tok(Token::AtKeyword(k)), ..] if k.eq_ignore_ascii_case("tarn-layer") => {
+                layer_blocks += 1;
+                if layer_blocks <= crate::backdrop::MAX_LAYERS {
+                    layers.extend(crate::backdrop_file::layer(prelude, body, &mut warnings));
+                    crate::backdrop_file::keep_creatures(&mut layers, &mut warnings);
+                    layers_css.push('\n');
+                    write(prelude, &mut layers_css);
+                    layers_css.push_str(" {");
+                    write(body, &mut layers_css);
+                    layers_css.push_str("}\n");
+                }
+            }
+            _ => warnings.push("Only :root, @tarn-theme, @tarn-site and @tarn-layer are read; another rule was ignored.".to_owned()),
         }
     }
     let mut tokens = Tokens::of(meta.scheme);
-    let mut font = None;
+    let (mut font, mut named) = (None, EffectNamed::default());
     for body in root {
-        read_tokens(body, &mut tokens, &mut font, &mut warnings);
+        read_tokens(body, &mut tokens, &mut font, &mut named, &mut warnings);
     }
     let adjusted = if readable { enforce_contrast(&mut tokens, meta.scheme) } else { Vec::new() };
     let mut sheets = Vec::new();
@@ -407,11 +465,15 @@ fn parse_inner(css: &str, source: Source, readable: bool) -> Result<Parsed, Them
             sheets.push(SiteSheet { hosts, css });
         }
     }
+    if layer_blocks > crate::backdrop::MAX_LAYERS {
+        warnings.push(format!("The theme has more than {} layers; the rest were left out.", crate::backdrop::MAX_LAYERS));
+    }
+    let backdrop = (!layers.is_empty()).then_some(crate::backdrop::Scene { layers });
     warnings.dedup();
-    Ok(Parsed { meta, tokens, font, adjusted, warnings, sites: sheets })
+    Ok(Parsed { meta, tokens, font, adjusted, warnings, sites: sheets, backdrop, layers_css })
 }
 
-fn text_value(value: &[Node]) -> Option<String> {
+pub(crate) fn text_value(value: &[Node]) -> Option<String> {
     let [Node::Tok(Token::QuotedString(s) | Token::Ident(s))] = value else { return None };
     let clean: String = s.chars().filter(|c| !c.is_control() && !crate::text::is_bidi(*c)).take(MAX_TEXT).collect();
     let clean = clean.trim().to_owned();
@@ -432,7 +494,7 @@ fn read_meta(body: &[Node], meta: &mut Meta, warnings: &mut Vec<String>) {
     }
 }
 
-fn read_tokens(body: &[Node], tokens: &mut Tokens, font: &mut Option<String>, warnings: &mut Vec<String>) {
+fn read_tokens(body: &[Node], tokens: &mut Tokens, font: &mut Option<String>, named: &mut EffectNamed, warnings: &mut Vec<String>) {
     for decl in declarations(body) {
         let Some((name, value)) = decl else {
             warnings.push(":root: a malformed declaration was ignored.".to_owned());
@@ -462,10 +524,8 @@ fn read_tokens(body: &[Node], tokens: &mut Tokens, font: &mut Option<String>, wa
             }
             .map(|f| tokens.fog_mode = f)
             .is_some()
-        } else if key == "search-color" {
-            color(value).map(|c| tokens.search_color = Some(c)).is_some()
-        } else if key == "search-effect" {
-            text_value(value).and_then(|e| Effect::parse(&e)).map(|e| tokens.search_effect = e).is_some()
+        } else if let Some(ok) = read_effect_token(key, value, tokens, named) {
+            ok
         } else if key == "font" {
             text_value(value).filter(|f| f.chars().all(|c| c.is_ascii_alphanumeric() || " -_".contains(c))).map(|f| *font = Some(f)).is_some()
         } else if FIXED.contains(&key) {
@@ -481,7 +541,59 @@ fn read_tokens(body: &[Node], tokens: &mut Tokens, font: &mut Option<String>, wa
     }
 }
 
-fn number(value: &[Node]) -> Option<f32> {
+/// Which of the newer effect tokens a file named, so the legacy ones never override them.
+#[derive(Default)]
+pub(crate) struct EffectNamed {
+    effect: bool,
+    colors: bool,
+}
+
+/// Reads one of the search effect's tokens into `tokens`: `None` when `key` is not one, else
+/// whether its value could be used. Colours lose their alpha; `--tarn-effect` and
+/// `--tarn-effect-colors` win over `--tarn-search-effect` and `--tarn-search-color` in any order.
+pub(crate) fn read_effect_token(key: &str, value: &[Node], tokens: &mut Tokens, named: &mut EffectNamed) -> Option<bool> {
+    let percent = |value: &[Node]| number(value).filter(|v| (0. ..=100.).contains(v)).map(|v| v.round() as u8);
+    let effect = |value: &[Node]| text_value(value).and_then(|e| Effect::parse(&e));
+    Some(match key {
+        "search-color" => color(value)
+            .map(|c| {
+                if !named.colors {
+                    tokens.search_color = Some(c | 0xff)
+                }
+            })
+            .is_some(),
+        "search-effect" => effect(value)
+            .map(|e| {
+                if !named.effect {
+                    tokens.search_effect = e
+                }
+            })
+            .is_some(),
+        "effect" => effect(value)
+            .map(|e| {
+                tokens.search_effect = e;
+                named.effect = true;
+            })
+            .is_some(),
+        "effect-colors" => {
+            let colors: Option<Vec<u32>> = split(value, |t| matches!(t, Token::Comma)).into_iter().map(|c| color(c).map(|c| c | 0xff)).collect();
+            match colors.as_deref() {
+                Some([first, rest @ ..]) if rest.len() < crate::effects::MAX_COLORS => {
+                    named.colors = true;
+                    tokens.search_color = Some(*first);
+                    tokens.search_colors = [rest.first().copied(), rest.get(1).copied()];
+                    true
+                }
+                _ => false,
+            }
+        }
+        "effect-intensity" => percent(value).map(|v| tokens.search_intensity = v).is_some(),
+        "effect-speed" => percent(value).map(|v| tokens.search_speed = v).is_some(),
+        _ => return None,
+    })
+}
+
+pub(crate) fn number(value: &[Node]) -> Option<f32> {
     match value {
         [Node::Tok(Token::Number { value, .. })] => Some(*value).filter(|v| v.is_finite()),
         _ => None,
@@ -509,7 +621,7 @@ fn args<'a, 'i>(inner: &'a [Node<'i>]) -> Vec<f32> {
 }
 
 /// A colour as `0xRRGGBBAA`: hex, `rgb[a]()`, `hsl[a]()`, a CSS colour name or `transparent`.
-fn color(value: &[Node]) -> Option<u32> {
+pub(crate) fn color(value: &[Node]) -> Option<u32> {
     let pack = |r: f32, g: f32, b: f32, a: f32| {
         let c = |v: f32| v.clamp(0., 255.).round() as u32;
         (c(r) << 24) | (c(g) << 16) | (c(b) << 8) | c(a * 255.)
@@ -548,7 +660,7 @@ fn color(value: &[Node]) -> Option<u32> {
         }
         [Node::Block(Token::Function(f), inner)] if f.eq_ignore_ascii_case("rgb") || f.eq_ignore_ascii_case("rgba") => {
             let v = args(inner);
-            if !(3..=4).contains(&v.len()) {
+            if !(3..=4).contains(&v.len()) || inner.iter().any(|n| matches!(n, Node::Tok(Token::Dimension { .. }))) {
                 return None;
             }
             let channel = |i: usize| {
@@ -559,7 +671,8 @@ fn color(value: &[Node]) -> Option<u32> {
         }
         [Node::Block(Token::Function(f), inner)] if f.eq_ignore_ascii_case("hsl") || f.eq_ignore_ascii_case("hsla") => {
             let v = args(inner);
-            if !(3..=4).contains(&v.len()) {
+            let values = inner.iter().filter(|n| !is_trivia(n) && !matches!(n, Node::Tok(Token::Comma | Token::Delim('/'))));
+            if !(3..=4).contains(&v.len()) || values.skip(1).any(|n| matches!(n, Node::Tok(Token::Dimension { .. }))) {
                 return None;
             }
             let (h, s, l) = (v[0].rem_euclid(360.) / 60., (v[1] / 100.).clamp(0., 1.), (v[2] / 100.).clamp(0., 1.));
@@ -920,6 +1033,34 @@ pub fn over(fg: u32, bg: u32) -> u32 {
     (mix(24) << 24) | (mix(16) << 16) | (mix(8) << 8) | 0xff
 }
 
+/// The fixed colours of security UI in each scheme, which no theme reaches: "Not Secure", danger,
+/// success and the Shield at Strict or Lockdown.
+pub const WARNING_DARK: u32 = 0xffb340ff;
+pub const WARNING_LIGHT: u32 = 0xa05a00ff;
+pub const DANGER_DARK: u32 = 0xff9a92ff;
+pub const DANGER_LIGHT: u32 = 0xd70015ff;
+pub const SUCCESS_DARK: u32 = 0x30d158ff;
+pub const SUCCESS_LIGHT: u32 = 0x248a3dff;
+pub const SHIELD_RAISED_DARK: u32 = 0x5aaee0ff;
+pub const SHIELD_RAISED_LIGHT: u32 = 0x1567a3ff;
+
+/// The fill of a piece of security UI, such as the address field (`|t| t.panel_nav`) or a prompt
+/// (`|t| t.surface`): the theme's own only while it is opaque and every fixed colour drawn on it
+/// stays at least as readable, also under the fixed hover, pressed and button tints, as on Tarn's
+/// own fill (4.5:1 suffices), so a theme can recolour security UI but never hide what it says
+/// (threat model S29).
+pub fn secure_fill(tokens: &Tokens, light: bool, slot: fn(&Tokens) -> u32) -> u32 {
+    let (base, fixed) = if light {
+        (&Tokens::LIGHT, [WARNING_LIGHT, DANGER_LIGHT, SUCCESS_LIGHT, SHIELD_RAISED_LIGHT])
+    } else {
+        (&Tokens::DARK, [WARNING_DARK, DANGER_DARK, SUCCESS_DARK, SHIELD_RAISED_DARK])
+    };
+    let (fill, own) = (slot(tokens), slot(base));
+    let states = |fill: u32| [fill, over(base.hover, fill), over(base.pressed, fill), over(base.control, fill)];
+    let readable = |fg: u32| states(fill).into_iter().zip(states(own)).all(|(on, own)| contrast(fg, on) >= contrast(fg, own).min(4.5));
+    if fill & 0xff == 0xff && [base.text, base.muted, base.faint, base.accent].into_iter().chain(fixed).all(readable) { fill } else { own }
+}
+
 /// WCAG contrast ratio of two colours; `fg`'s alpha is composited over `bg`.
 pub fn contrast(fg: u32, bg: u32) -> f32 {
     let bg = bg | 0xff;
@@ -1208,6 +1349,7 @@ pub fn to_css(parsed: &Parsed) -> String {
         let hosts: Vec<String> = sheet.hosts.iter().map(ToString::to_string).collect();
         out.push_str(&format!("\n@tarn-site {} {{\n  {}\n}}\n", hosts.join(", "), sheet.css));
     }
+    out.push_str(&parsed.layers_css);
     out
 }
 
@@ -1240,8 +1382,16 @@ fn tokens_css(meta: &Meta, tokens: &Tokens, font: Option<&str>) -> String {
     };
     out.push_str(&format!("  --tarn-fog: {fog};\n"));
     out.push_str(&format!("  --tarn-search-effect: {};\n", tokens.search_effect.name()));
-    if let Some(c) = tokens.search_color {
+    if tokens.search_colors.iter().any(Option::is_some) {
+        let colors: Vec<String> = std::iter::once(tokens.search_color()).chain(tokens.search_colors.iter().flatten().copied()).map(hex).collect();
+        out.push_str(&format!("  --tarn-effect-colors: {};\n", colors.join(", ")));
+    } else if let Some(c) = tokens.search_color {
         out.push_str(&format!("  --tarn-search-color: {};\n", hex(c)));
+    }
+    for (name, value, default) in [("intensity", tokens.search_intensity, 100), ("speed", tokens.search_speed, 50)] {
+        if value != default {
+            out.push_str(&format!("  --tarn-effect-{name}: {value};\n"));
+        }
     }
     if let Some(f) = font {
         out.push_str("  --tarn-font: ");
@@ -1254,13 +1404,15 @@ fn tokens_css(meta: &Meta, tokens: &Tokens, font: Option<&str>) -> String {
 
 /// Themes compiled into the app: id, CSS. The first is the default dark theme, the second the
 /// default light one.
-pub const BUILT_IN: [(&str, &str); 5] = [
+pub const BUILT_IN: [(&str, &str); 3] = [
     ("tarn", include_str!("../themes/tarn.css")),
     ("tarn-light", include_str!("../themes/tarn-light.css")),
-    ("graphite", include_str!("../themes/graphite.css")),
     ("high-contrast", include_str!("../themes/high-contrast.css")),
-    ("ember", include_str!("../themes/ember.css")),
 ];
+
+/// Themes that moved to the official catalog, byte for byte as published there, so a pick of one
+/// becomes its official copy without a download. Graphite is also the base of tinted dark themes.
+pub const RETIRED: [(&str, &str); 2] = [("graphite", include_str!("../themes/graphite.css")), ("ember", include_str!("../themes/ember.css"))];
 
 pub const DARK_SETTING: &str = "theme.dark";
 pub const LIGHT_SETTING: &str = "theme.light";
@@ -1308,7 +1460,9 @@ pub struct Selection {
 
 impl Selection {
     pub fn load(store: &Store) -> Selection {
-        let get = |key: &str, default: ThemeRef| store.setting(key).ok().flatten().and_then(|v| ThemeRef::parse(&v)).unwrap_or(default);
+        let get = |key: &str, default: ThemeRef| {
+            store.setting(key).ok().flatten().and_then(|v| ThemeRef::parse(&v).or_else(|| adopt_retired(store, key, &v))).unwrap_or(default)
+        };
         Selection {
             dark: get(DARK_SETTING, ThemeRef::DARK),
             light: get(LIGHT_SETTING, ThemeRef::LIGHT),
@@ -1335,6 +1489,22 @@ impl Selection {
     pub fn active(&self, system_light: bool) -> &ThemeRef {
         if self.match_system && system_light { &self.light } else { &self.dark }
     }
+}
+
+/// Points the setting `key`, set to the retired built-in `value`, at that theme's official copy,
+/// installing it from the compiled-in file when it is not installed yet.
+fn adopt_retired(store: &Store, key: &str, value: &str) -> Option<ThemeRef> {
+    let (name, css) = RETIRED.iter().find(|(name, _)| value.strip_prefix("builtin:") == Some(name))?;
+    let source = format!("official:{name}");
+    let installed = store.themes().ok()?.into_iter().find(|t| t.source == source).map(|t| t.id);
+    let origin = Origin { sha256: crate::theme_library::sha256(css.as_bytes()), ..Default::default() };
+    let id = match installed {
+        Some(id) => id,
+        None => save(store, 0, &source, css, origin, crate::now()).ok()?,
+    };
+    let adopted = ThemeRef::Stored(id);
+    store.set_setting(key, &adopted.key()).ok()?;
+    Some(adopted)
 }
 
 /// How much a stored theme's `source` is trusted.
@@ -1487,17 +1657,20 @@ pub fn duplicate(store: &Store, id: &ThemeRef, now: i64) -> Result<Id, String> {
     Ok(copy)
 }
 
-/// Deletes a stored theme; a dark or light choice that named it goes back to the default.
+/// Deletes a stored theme; a dark or light choice or a space that named it goes back to the default.
 pub fn remove(store: &Store, id: Id) -> Result<(), store::Error> {
-    store.delete_theme(id)?;
-    let mut selection = Selection::load(store);
-    if selection.dark == ThemeRef::Stored(id) {
-        selection.dark = ThemeRef::DARK;
-    }
-    if selection.light == ThemeRef::Stored(id) {
-        selection.light = ThemeRef::LIGHT;
-    }
-    selection.save(store)
+    store.batch(|store| {
+        store.delete_theme(id)?;
+        store.clear_space_theme(&ThemeRef::Stored(id).key())?;
+        let mut selection = Selection::load(store);
+        if selection.dark == ThemeRef::Stored(id) {
+            selection.dark = ThemeRef::DARK;
+        }
+        if selection.light == ThemeRef::Stored(id) {
+            selection.light = ThemeRef::LIGHT;
+        }
+        selection.save(store)
+    })
 }
 
 /// Sets one colour token of the user's theme `id` and rewrites its file.
@@ -1557,11 +1730,10 @@ mod tests {
     fn the_authoring_reference_lists_every_token() {
         let reference = include_str!("../../../docs/themes.md");
         let reference = &reference[reference.find("## Authoring reference").unwrap()..];
-        let names = COLORS
-            .iter()
-            .map(|(n, _)| (*n).to_owned())
-            .chain(RADII.iter().map(|r| format!("radius-{r}")))
-            .chain(["backdrop", "sidebar", "shadow", "fog", "font", "search-effect", "search-color"].map(String::from));
+        let names = COLORS.iter().map(|(n, _)| (*n).to_owned()).chain(RADII.iter().map(|r| format!("radius-{r}"))).chain(
+            ["backdrop", "sidebar", "shadow", "fog", "font", "search-effect", "search-color", "effect", "effect-colors", "effect-intensity", "effect-speed"]
+                .map(String::from),
+        );
         for name in names {
             assert!(reference.contains(&format!("`--tarn-{name}`")), "--tarn-{name} is missing from the authoring reference");
         }
@@ -1572,7 +1744,7 @@ mod tests {
 
     #[test]
     fn built_in_themes_parse_cleanly_and_tarn_is_todays_look() {
-        for (id, css) in BUILT_IN {
+        for (id, css) in BUILT_IN.iter().chain(&RETIRED) {
             let p = parse(css, Source::BuiltIn).unwrap();
             assert!(p.warnings.is_empty() && p.adjusted.is_empty(), "{id}: {:?} {:?}", p.warnings, p.adjusted);
             assert!(!p.meta.name.is_empty(), "{id}");
@@ -1584,12 +1756,12 @@ mod tests {
     }
 
     fn built_in_tokens(id: &str) -> Tokens {
-        parse(BUILT_IN.iter().find(|(b, _)| *b == id).unwrap().1, Source::BuiltIn).unwrap().tokens
+        parse(BUILT_IN.iter().chain(&RETIRED).find(|(b, _)| *b == id).unwrap().1, Source::BuiltIn).unwrap().tokens
     }
 
     #[test]
     fn glass_keeps_text_readable_over_any_desktop_at_every_transparency() {
-        for (id, _) in BUILT_IN {
+        for (id, _) in BUILT_IN.iter().chain(&RETIRED) {
             assert_glass_readable(&built_in_tokens(id), id);
         }
     }
@@ -1609,7 +1781,8 @@ mod tests {
             let (scheme, name) = if ix % 3 == 0 { (Scheme::Light, "tarn-light") } else { (Scheme::Dark, "graphite") };
             let t = tinted(&built_in_tokens(name), [next() & 0xffffff, next() & 0xffffff], (next() % 101) as u8, (next() % 360) as f32, scheme);
             let meta = Meta { name: "t".into(), author: String::new(), version: String::new(), scheme };
-            let css = to_css(&Parsed { meta, tokens: t, font: None, adjusted: vec![], warnings: vec![], sites: vec![] });
+            let css =
+                to_css(&Parsed { meta, tokens: t, font: None, adjusted: vec![], warnings: vec![], sites: vec![], backdrop: None, layers_css: String::new() });
             let parsed = parse(&css, Source::Yours).unwrap().tokens;
             for bg in parsed.text_backgrounds() {
                 assert!(contrast(parsed.text, bg) >= 4.5, "tint {ix}");
@@ -1725,7 +1898,7 @@ mod tests {
 
     #[test]
     fn parsing_never_makes_a_theme_see_through() {
-        for (id, _) in BUILT_IN {
+        for (id, _) in BUILT_IN.iter().chain(&RETIRED) {
             assert!(!built_in_tokens(id).see_through, "{id}");
         }
         let p = parse("@tarn-theme { scheme: dark; } :root { --tarn-backdrop: #00000000; --tarn-see-through: true }", Source::Yours).unwrap();
@@ -1734,7 +1907,7 @@ mod tests {
 
     #[test]
     fn accent_text_is_readable_on_every_background_with_any_accent() {
-        for (id, css) in BUILT_IN {
+        for (id, css) in BUILT_IN.iter().chain(&RETIRED) {
             let tokens = parse(css, Source::BuiltIn).unwrap().tokens;
             for accent in std::iter::once(tokens.accent).chain(crate::prefs::ACCENTS.map(|(_, c)| c << 8 | 0xff)) {
                 let t = Tokens { accent, ..tokens };
@@ -1774,18 +1947,91 @@ mod tests {
         assert_eq!((s.active(false), s.active(true)), (&ThemeRef::Stored(7), &ThemeRef::LIGHT));
         store.set_setting(DARK_SETTING, "builtin:nope").unwrap();
         assert_eq!(Selection::load(&store).dark, ThemeRef::DARK, "an unknown id falls back");
-        for r in [ThemeRef::DARK, ThemeRef::BuiltIn("graphite"), ThemeRef::Stored(3)] {
+        for r in [ThemeRef::DARK, ThemeRef::BuiltIn("high-contrast"), ThemeRef::Stored(3)] {
             assert_eq!(ThemeRef::parse(&r.key()), Some(r));
         }
         assert_eq!(ThemeRef::parse("theme:x"), None);
     }
 
     #[test]
+    fn a_retired_built_in_pick_becomes_its_official_copy_once() {
+        let store = Store::open_in_memory().unwrap();
+        store.set_setting(DARK_SETTING, "builtin:graphite").unwrap();
+        store.set_setting(LIGHT_SETTING, "builtin:ember").unwrap();
+        let s = Selection::load(&store);
+        let rows = store.themes().unwrap();
+        let row = |r: &ThemeRef| rows.iter().find(|t| ThemeRef::Stored(t.id) == *r).unwrap().clone();
+        let (graphite, ember) = (row(&s.dark), row(&s.light));
+        assert_eq!((graphite.source.as_str(), ember.source.as_str()), ("official:graphite", "official:ember"));
+        assert_eq!((graphite.css.as_str(), graphite.sha256), (RETIRED[0].1, crate::theme_library::sha256(RETIRED[0].1.as_bytes())));
+        assert_eq!(store.setting(DARK_SETTING).unwrap(), Some(s.dark.key()));
+        assert_eq!(Selection::load(&store), s, "it runs once");
+        store.set_setting(DARK_SETTING, "builtin:graphite").unwrap();
+        assert_eq!(Selection::load(&store).dark, s.dark, "an installed copy is reused");
+        assert_eq!(store.themes().unwrap().len(), 2);
+        assert_eq!(ThemeRef::parse("builtin:graphite"), None, "no longer built in");
+    }
+
+    #[test]
+    fn security_ui_takes_a_theme_fill_only_where_its_fixed_colours_stay_readable() {
+        let field = |t: &Tokens, light| secure_fill(t, light, |t| t.panel_nav);
+        let card = |t: &Tokens, light| secure_fill(t, light, |t| t.surface);
+        let graphite = built_in_tokens("graphite");
+        assert_eq!(field(&graphite, false), graphite.panel_nav);
+        assert_eq!(card(&graphite, false), graphite.surface);
+        assert_eq!(field(&Tokens::DARK, false), Tokens::DARK.panel_nav);
+        assert_eq!(card(&Tokens::DARK, false), Tokens::DARK.surface);
+        for (hostile, why) in [
+            (0xffffffff, "white text on white"),
+            (WARNING_DARK, "Not Secure on its own colour"),
+            (DANGER_DARK, "danger on its own colour"),
+            (SHIELD_RAISED_DARK, "the raised Shield on its own colour"),
+            (graphite.panel_nav & 0xffffff00 | 0x80, "see-through"),
+        ] {
+            assert_eq!(field(&Tokens { panel_nav: hostile, ..graphite }, false), Tokens::DARK.panel_nav, "{why}");
+            assert_eq!(card(&Tokens { surface: hostile, ..graphite }, false), Tokens::DARK.surface, "{why}");
+        }
+        let lightest = |slot: fn(&mut Tokens) -> &mut u32, read: fn(&Tokens) -> u32| {
+            (0..=255u32)
+                .map(|v| v << 24 | v << 16 | v << 8 | 0xff)
+                .filter(|&f| {
+                    let mut t = graphite;
+                    *slot(&mut t) = f;
+                    secure_fill(&t, false, read) == f
+                })
+                .max()
+                .unwrap()
+        };
+        let edges =
+            [(lightest(|t| &mut t.panel_nav, |t| t.panel_nav), Tokens::DARK.panel_nav), (lightest(|t| &mut t.surface, |t| t.surface), Tokens::DARK.surface)];
+        for (edge, own) in edges {
+            for tint in [Tokens::DARK.hover, Tokens::DARK.pressed, Tokens::DARK.control] {
+                for fg in [Tokens::DARK.text, WARNING_DARK, DANGER_DARK, SHIELD_RAISED_DARK] {
+                    let floor = contrast(fg, over(tint, own)).min(4.5);
+                    assert!(contrast(fg, over(tint, edge)) >= floor, "the lightest grey accepted still reads under every tint");
+                }
+            }
+        }
+        let light = built_in_tokens("tarn-light");
+        assert_eq!(field(&light, true), light.panel_nav);
+        for black in [0x000000ff, DANGER_LIGHT, SUCCESS_LIGHT] {
+            assert_eq!(field(&Tokens { panel_nav: black, ..light }, true), Tokens::LIGHT.panel_nav);
+            assert_eq!(card(&Tokens { surface: black, ..light }, true), Tokens::LIGHT.surface);
+        }
+        for (id, css) in BUILT_IN.iter().chain(&RETIRED) {
+            let p = parse(css, Source::BuiltIn).unwrap();
+            let light = p.meta.scheme == Scheme::Light;
+            assert_eq!(field(&p.tokens, light), p.tokens.panel_nav, "{id} keeps its own field");
+            assert_eq!(card(&p.tokens, light), p.tokens.surface, "{id} keeps its own cards");
+        }
+    }
+
+    #[test]
     fn duplicates_edits_and_removal() {
         let store = Store::open_in_memory().unwrap();
-        let copy = duplicate(&store, &ThemeRef::BuiltIn("graphite"), 1).unwrap();
+        let copy = duplicate(&store, &ThemeRef::BuiltIn("high-contrast"), 1).unwrap();
         let row = store.theme(copy).unwrap().unwrap();
-        assert_eq!((row.source.as_str(), row.name.as_str(), row.page_css), ("yours", "Graphite Copy", true));
+        assert_eq!((row.source.as_str(), row.name.as_str(), row.page_css), ("yours", "High Contrast Copy", true));
         assert_eq!(parse(&row.css, Source::Yours).unwrap().tokens, parse(BUILT_IN[2].1, Source::BuiltIn).unwrap().tokens);
         set_color(&store, copy, "accent", "#123456", 2).unwrap();
         set_color(&store, copy, "sidebar-to", "#000000aa", 2).unwrap();
@@ -1893,6 +2139,13 @@ mod tests {
         assert_eq!((t.radius[5], t.radius[0], t.shadow, t.fog_mode), (24., 0., 1.5, Fog::Still));
         assert_eq!((t.search_effect, t.search_color), (Effect::Aurora, Some(0x00ff88ff)));
         assert_eq!(p.font.as_deref(), Some("SF Pro"));
+    }
+
+    #[test]
+    fn newer_effect_tokens_win_across_root_rules() {
+        let css = ":root { --tarn-effect: aurora; --tarn-effect-colors: #112233 } :root { --tarn-search-effect: glow; --tarn-search-color: #ff0000 }";
+        let t = parse(css, Source::BuiltIn).unwrap().tokens;
+        assert_eq!((t.search_effect, t.search_color), (Effect::Aurora, Some(0x112233ff)));
     }
 
     #[test]
@@ -2045,6 +2298,7 @@ mod tests {
                 "rgb(0 0 0 / none)",
                 "hsl(0.5turn 0% 0% / 0)",
                 "hsl(1rad 0% 0% / 0)",
+                "rgb(20deg 0 0)",
                 "rgb(from transparent 0 0 0)",
                 "hsl(from transparent 0 0% 0%)",
                 "oklch(0 0 0 / 0)",
@@ -2061,6 +2315,8 @@ mod tests {
             assert!(page("a { color: red; } b { color: currentcolor } c { color: rebeccapurple }", source).contains("currentcolor"));
             assert!(!page("a { color-scheme: dark !important; color: red }", Source::Unverified).contains("color-scheme"));
             assert!(page("a { color: rebeccapurple }", source).contains("rebeccapurple"));
+            let angles = page("a { color: rgb(20 0 0) } b { color: hsl(20deg 100% 50%) }", source);
+            assert!(angles.contains("rgb(") && angles.contains("hsl("), "{angles}");
         }
         assert!(page("a { -webkit-text-fill-color: transparent }", Source::Yours).is_empty());
         assert!(page(":has(a) { color: red }", Source::Unverified).is_empty(), ":has only in full sheets");
@@ -2130,9 +2386,36 @@ mod tests {
             SiteSheet { hosts: vec![HostPattern::Any], css: "a{color:red;}".into() },
             SiteSheet { hosts: vec![HostPattern::Exact("a.test".into()), HostPattern::Suffix("b.test".into())], css: "b{display:none;}".into() },
         ];
-        let original = Parsed { meta, tokens, font: Some("Inter".into()), adjusted: vec![], warnings: vec![], sites };
+        let original =
+            Parsed { meta, tokens, font: Some("Inter".into()), adjusted: vec![], warnings: vec![], sites, backdrop: None, layers_css: String::new() };
         let p = parse(&to_css(&original), Source::Yours).unwrap();
         assert_eq!(p, original);
+    }
+
+    #[test]
+    fn only_unknown_layers_leave_the_fog() {
+        let parsed = parse(":root { --tarn-accent: #123456 } @tarn-layer nothing { }", Source::Unverified).unwrap();
+        assert!(parsed.backdrop.is_none());
+    }
+
+    #[test]
+    fn to_css_keeps_the_backdrop_layers() {
+        let css = "@tarn-theme { name: \"L\"; }\n@tarn-layer gradient { colors: #102030, #405060; speed: 20; }\n@tarn-layer particles { count: 40; }";
+        let original = parse(css, Source::Yours).unwrap();
+        assert!(original.backdrop.as_ref().is_some_and(|s| s.layers.len() == 2));
+        let again = parse(&to_css(&original), Source::Yours).unwrap();
+        assert_eq!((again.backdrop, again.layers_css), (original.backdrop, original.layers_css));
+        let blocks = (1..=5).map(|n| format!("@tarn-layer particles {{ count: {n}; }}\n")).collect::<String>();
+        let original = parse(&format!("@tarn-layer nothing {{ }}\n{blocks}"), Source::Yours).unwrap();
+        let counts = |p: &Parsed| {
+            p.backdrop
+                .iter()
+                .flat_map(|s| &s.layers)
+                .map(|l| if let crate::backdrop::Kind::Particles { count, .. } = l.kind { count } else { 0 })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(counts(&original), [1, 2, 3], "only the first four blocks are read");
+        assert_eq!(counts(&parse(&to_css(&original), Source::Yours).unwrap()), [1, 2, 3], "and written back");
     }
 
     #[test]

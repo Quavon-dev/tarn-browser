@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use browser_core::command::{ENGINES, Input, classify_input};
 use browser_core::tabs::TabKey;
 use browser_core::{bookmarks, now};
@@ -63,7 +66,7 @@ impl Browser {
     }
 
     pub fn open_bookmark(&mut self, url: &str) {
-        let Some(Input::Navigate(url)) = classify_input(url, &ENGINES[0], false) else {
+        let Some(Input::Navigate(url)) = classify_input(url, &ENGINES[0], false, self.model.private()) else {
             self.notice = Some(Notice::Message("Tarn does not open this kind of address.".into()));
             return;
         };

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -6,7 +9,7 @@ use gpui::{
     Bounds, Context, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, Render, Rgba, SharedString, StatefulInteractiveElement, Styled,
     Subscription, WeakEntity, Window, WindowHandle, actions, div, point, prelude::FluentBuilder, px, size,
 };
-use ui::controls::{POPOVER_INSET, open_popup, popover, secure_surface};
+use ui::controls::{POPOVER_INSET, open_popup, popover};
 use ui::icon::{ICON_MEDIUM, Icon, icon};
 use ui::motion::{EXIT, POPUP_TRAVEL, SETTLE, animate, animate_linear, arrive};
 use ui::motion::{hover_fill, hover_fill_with};
@@ -56,6 +59,9 @@ pub enum Action {
     RestoreDownloads(Box<(bool, store::Id, Vec<store::Download>)>),
     /// Takes a held warning away.
     Dismiss,
+    /// An extension's notification: profile, install and notification id. A click on it, or its
+    /// going away unclicked, reaches the extension (`Runtime::notification_event`).
+    Notification(Box<(store::Id, String, String)>),
 }
 
 impl Action {
@@ -69,6 +75,7 @@ impl Action {
             Action::Download(_) => "Download",
             Action::RestoreDownloads(_) => "Undo",
             Action::Dismiss => "Dismiss",
+            Action::Notification(_) => "Open",
         }
     }
 }
@@ -135,6 +142,11 @@ impl Toasts {
             self.current = None;
         }
         current
+    }
+
+    /// Drops the passing toast whose button is `action`, as when an extension clears its notification.
+    fn withdraw(&mut self, action: &Action) -> bool {
+        self.current.take_if(|t| t.action.as_ref() == Some(action)).is_some()
     }
 
     /// Takes the toast `serial` away, passing or held.
@@ -236,6 +248,10 @@ impl Browser {
         wait: Duration,
         cx: &mut Context<Self>,
     ) {
+        if let Some(Action::Notification(n)) = self.toast.current.as_ref().and_then(|t| t.action.as_ref()).filter(|a| Some(*a) != action.as_ref()) {
+            let (profile, install, id) = (**n).clone();
+            self.core.tarn.borrow().send(crate::tarn_ext::Msg::Notification { profile, install, id, clicked: false });
+        }
         let serial = self.toast.show(tone, text, action, place, false);
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -251,6 +267,10 @@ impl Browser {
                 cx.background_executor().timer(fade).await;
             }
             this.update(cx, |b, cx| {
+                if let Some(Action::Notification(n)) = b.toast.current.as_ref().filter(|t| t.serial == serial).and_then(|t| t.action.as_ref()) {
+                    let (profile, install, id) = (**n).clone();
+                    b.core.tarn.borrow().send(crate::tarn_ext::Msg::Notification { profile, install, id, clicked: false });
+                }
                 // Closed here too, since a minimised window does not render to close it.
                 if b.toast.expire(serial) {
                     b.close_toast_window(cx);
@@ -287,6 +307,10 @@ impl Browser {
                 let (private, profile_id, list) = *cleared;
                 self.core.restore_downloads(private, profile_id, &list);
                 self.downloads_popover.changed += 1;
+            }
+            Some(Action::Notification(n)) => {
+                let (profile, install, id) = *n;
+                self.core.tarn.borrow().send(crate::tarn_ext::Msg::Notification { profile, install, id, clicked: true });
             }
             _ => {}
         }
@@ -345,6 +369,13 @@ impl Browser {
                 handle.update(cx, |_, window, _| window.remove_window()).ok();
             }
         });
+    }
+
+    pub(crate) fn withdraw_toast(&mut self, action: &Action, cx: &mut Context<Self>) {
+        if self.toast.withdraw(action) {
+            self.close_toast_window(cx);
+            cx.notify();
+        }
     }
 
     fn close_toast_window(&mut self, cx: &mut Context<Self>) {
@@ -478,13 +509,12 @@ fn secure_card(toast: &Toast, main: WindowHandle<Browser>) -> gpui::Stateful<gpu
         Tone::Success => Secure::success(),
         Tone::Warning => Secure::warning(),
     };
-    secure_surface(Theme::radius_panel())
+    ui::controls::raised_secure_surface(Theme::radius_panel(), Elevation::Popover.offset_blur())
         .absolute()
         .top(px(POPOVER_INSET))
         .left(px(POPOVER_INSET))
         .right(px(POPOVER_INSET))
         .bottom(px(POPOVER_INSET))
-        .shadow(Elevation::Popover.shadow())
         .id("toast")
         .on_hover(move |hovered, _, cx| hover(main, serial, *hovered, cx))
         .pl(px(PAD))
@@ -541,6 +571,17 @@ mod tests {
         assert!(toasts.fade(second));
         assert!(toasts.live(None, None, None).is_some_and(|t| t.closing));
         assert!(toasts.expire(second));
+        assert!(toasts.live(None, None, None).is_none());
+    }
+
+    #[test]
+    fn a_cleared_notification_takes_only_its_own_toast_away() {
+        let mut toasts = Toasts::default();
+        let note = |id: &str| Action::Notification(Box::new((1, "ext".to_owned(), id.to_owned())));
+        toasts.show(Tone::Info, "Ext: hi".into(), Some(note("n1")), (None, None), false);
+        assert!(!toasts.withdraw(&note("n2")));
+        assert!(toasts.live(None, None, None).is_some());
+        assert!(toasts.withdraw(&note("n1")));
         assert!(toasts.live(None, None, None).is_none());
     }
 

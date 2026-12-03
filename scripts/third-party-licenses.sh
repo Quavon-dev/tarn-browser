@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Writes packaging/third-party-licenses.txt (macOS: app and Chromium helper, normal dependencies on
-# aarch64-apple-darwin), packaging/third-party-licenses-windows.txt (app on x86_64-pc-windows-msvc),
-# -linux.txt (linux/ on x86_64-unknown-linux-gnu), -ios.txt and -android.txt (mobile/ on aarch64):
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Writes packaging/third-party-licenses.txt (macOS: app, Chromium helper and CLI bridge, normal dependencies on
+# aarch64-apple-darwin), packaging/third-party-licenses-windows.txt (app and CLI bridge on x86_64-pc-windows-msvc),
+# -linux.txt (linux/ and the CLI bridge on x86_64-unknown-linux-gnu), -ios.txt and -android.txt (mobile/ on aarch64):
 # every crate compiled into the release with its licence and the licence files it ships; for an MIT or Apache-2.0 crate without licence files those texts follow at the end. --check fails when the committed file is out of date.
 set -euo pipefail
 
@@ -9,7 +11,7 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 out=""
 trap '[[ -z "$out" ]] || rm -f "$out.tmp"' EXIT
 
-generate() {
+rows() {
   cargo metadata --manifest-path "$root/${4:-Cargo.toml}" --format-version 1 --locked \
     --filter-platform "$1" ${2:+--features "$2"} \
     | jq -r --arg roots "$3" '
@@ -20,8 +22,13 @@ generate() {
           .[0][0] as $id | if .[1][$id] then [.[0][1:], .[1]] else [.[0][1:] + $graph[$id], .[1] + {($id): true}] end)
         | .[1]) as $used
       | .packages[] | select($used[.id] and (.source != null or (.manifest_path | test("/vendor/[^/]+/Cargo.toml$"))) and (.id as $id | $members | index($id) | not))
-      | [.name, .version, (.license // "see licence files"), (.repository // "https://crates.io/crates/\(.name)/\(.version)"), ((.authors | join(", ")) | if . == "" then "-" else . end), (.manifest_path | sub("/Cargo.toml$"; ""))] | @tsv' \
-    | LC_ALL=C sort -t$'\t' -k1,1 -k2,2V \
+      | [.name, .version, (.license // "see licence files"), (.repository // "https://crates.io/crates/\(.name)/\(.version)"), ((.authors | join(", ")) | if . == "" then "-" else . end), (.manifest_path | sub("/Cargo.toml$"; ""))] | @tsv'
+}
+
+# $5: more roots, from the root workspace, for a client whose own workspace does not build them.
+generate() {
+  { rows "$1" "$2" "$3" "${4:-}"; [[ -z "${5:-}" ]] || rows "$1" "" "$5"; } \
+    | LC_ALL=C sort -u -t$'\t' -k1,1 -k2,2V \
     | while IFS=$'\t' read -r name version license repository authors dir; do
         printf '=====\n%s %s\nLicence: %s\n' "$name" "$version" "$license"
         printf 'Source: %s\n' "$repository"
@@ -43,7 +50,7 @@ write() {
   out="$root/packaging/$1"
   {
   printf 'Third-party software in Tarn\n\n%s Rust crates:\n\n' "$2"
-  generate "$3" "${4:-}" "$5" "${6:-}"
+  generate "$3" "${4:-}" "$5" "${6:-}" "${7:-}"
   printf '=====\nMIT licence text, for the crates above that ship none (copyright: the authors named there or at their Source)\n\n'
   sed '1,/^Copyright/d' "$root/packaging/licenses/MIT.txt" | sed '1{/^$/d;}'
   printf '\n=====\nApache License 2.0 text, for the crates above that ship none\n\n'
@@ -59,12 +66,12 @@ write() {
 
 check="${1:-}"
 write third-party-licenses.txt $'Chromium and the Chromium Embedded Framework: Chromium-CREDITS.html and CEF-LICENSE.txt.\nSparkle: Sparkle-LICENSE.txt.' \
-  aarch64-apple-darwin app/chromium,chromium-helper/chromium "app chromium-helper"
+  aarch64-apple-darwin app/chromium,chromium-helper/chromium "app chromium-helper cli-bridge"
 write third-party-licenses-windows.txt $'Chromium and the Chromium Embedded Framework: Chromium-CREDITS.html and CEF-LICENSE.txt.
 The Microsoft Visual C++ runtime (vcruntime140.dll), redistributed under the Visual Studio license terms.' \
-  x86_64-pc-windows-msvc "" app
+  x86_64-pc-windows-msvc "" "app cli-bridge"
 write third-party-licenses-linux.txt 'WebKitGTK, GTK and the other system libraries come from your distribution under their own licences.' \
-  x86_64-unknown-linux-gnu "" tarn-linux linux/Cargo.toml
+  x86_64-unknown-linux-gnu "" tarn-linux linux/Cargo.toml cli-bridge
 write third-party-licenses-ios.txt 'WebKit and the system frameworks are part of iOS.' \
   aarch64-apple-ios "" tarn-mobile mobile/Cargo.toml
 write third-party-licenses-android.txt $'Android System WebView and the system libraries are part of Android.

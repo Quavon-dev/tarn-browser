@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -5,13 +8,13 @@ use std::time::{Duration, SystemTime};
 
 use browser_core::theme::{self, Origin, Scheme, Selection, Source, ThemeRef};
 use browser_core::theme_fetch::{self as fetch, Pending, Release};
-use browser_core::theme_library::{self as library, Card, hex, read_file as read_theme_file};
+use browser_core::theme_library::{self as library, BackdropChoice, Card, EffectChoice, hex, read_file as read_theme_file};
 use gpui::{
     AnyElement, AppContext, Context, Entity, Focusable, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled,
     Subscription, Window, div, prelude::FluentBuilder, px, rgba,
 };
 use store::Id;
-use ui::controls::{button, field, group, note, row, section, secure_button, segment, segmented, swatch, switch_row, tab_stop, wide_row};
+use ui::controls::{button, field, group, note, radio, row, section, secure_button, swatch, switch_row, tab_stop, wide_row};
 use ui::motion::hover_fill;
 use ui::text::bounded_title;
 use ui::text_input::{TextInput, TextInputEvent};
@@ -21,6 +24,27 @@ use ui::controls::text_block;
 use ui::text::OneLine;
 
 use super::{SettingsWindow, label};
+
+type Add = fn(&store::Store, &str, i64) -> Result<Id, String>;
+
+/// A list of installable files of one kind, as Settings › Appearance shows effects and backdrops.
+struct Installable<C> {
+    key: &'static str,
+    title: &'static str,
+    noun: &'static str,
+    theme: (C, &'static str),
+    none: (C, &'static str),
+    installed: fn(Id) -> C,
+    chosen: C,
+    rows: Vec<library::EffectRow>,
+    notice: Option<String>,
+    store: (&'static str, &'static str),
+    file: (&'static str, &'static str),
+    note: &'static str,
+    choose: fn(&store::Store, C) -> Result<(), String>,
+    remove: fn(&store::Store, Id) -> Result<(), String>,
+    add: Add,
+}
 
 /// The colour editor's theme, one field per colour, and their subscriptions.
 type ColorEditor = (Id, Vec<(&'static str, Entity<TextInput>)>, Vec<Subscription>);
@@ -38,12 +62,18 @@ pub(super) struct Pane {
     /// The user's theme open in a text editor, its file and the time it was last read.
     watch: Option<(Id, PathBuf, Option<SystemTime>)>,
     message: Option<(bool, String)>,
+    awaiting: Option<(crate::browser::TabKey, String)>,
     revision: u32,
     cards: RefCell<Option<Cards>>,
+    clearness_track: Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     _repo_submit: Subscription,
 }
 
 impl Pane {
+    pub(super) fn drop_awaiting(&mut self) {
+        self.awaiting = None;
+    }
+
     pub(super) fn new(cx: &mut Context<SettingsWindow>) -> Pane {
         let repo = cx.new(|cx| TextInput::new("owner/repository or a github.com address", cx));
         let repo_submit = cx.subscribe(&repo, |this: &mut SettingsWindow, repo, event, cx| {
@@ -55,12 +85,14 @@ impl Pane {
         Pane {
             catalog: crate::themes::catalog_configured().then(crate::themes::cached_catalog).flatten(),
             repo,
+            clearness_track: Rc::default(),
             busy: false,
             pending: None,
             focused: None,
             colors: None,
             watch: None,
             message: None,
+            awaiting: None,
             revision: 0,
             cards: RefCell::default(),
             _repo_submit: repo_submit,
@@ -162,7 +194,7 @@ impl SettingsWindow {
         if self.appearance.busy || !self.downloads_allowed(cx) {
             return;
         }
-        self.appearance.busy = true;
+        self.set_busy(true, cx);
         self.appearance.pending = None;
         self.appearance.message = Some((false, "Asking GitHub\u{2026}".to_owned()));
         cx.notify();
@@ -182,7 +214,7 @@ impl SettingsWindow {
     }
 
     fn fetched(&mut self, result: Result<fetch::Download, String>, existing: Option<Id>, cx: &mut Context<Self>) {
-        self.appearance.busy = false;
+        self.set_busy(false, cx);
         let core = crate::shared::core(cx);
         match fetch::pending(&core.disk, result, existing) {
             Ok(pending) => {
@@ -211,7 +243,7 @@ impl SettingsWindow {
         let core = crate::shared::core(cx);
         let last = fetch::last_catalog(&core.disk);
         let now = (browser_core::now() / 1000) as u64;
-        self.appearance.busy = true;
+        self.set_busy(true, cx);
         self.appearance.message = Some((false, "Asking GitHub\u{2026}".to_owned()));
         cx.notify();
         let task =
@@ -219,8 +251,9 @@ impl SettingsWindow {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
-                this.appearance.busy = false;
+                this.set_busy(false, cx);
                 let core = crate::shared::core(cx);
+                let awaiting = this.appearance.awaiting.take();
                 match result {
                     Ok(index) => {
                         let grew = fetch::catalog_fetched(&core.disk, &index);
@@ -228,6 +261,11 @@ impl SettingsWindow {
                         this.appearance.message = None;
                         if grew {
                             this.theme_changed(cx);
+                        }
+                        if let Some((tab, id)) = awaiting
+                            && let Some(Err(why)) = this.browser.upgrade().map(|b| b.update(cx, |b, _| b.show_theme_offer(tab, &id)))
+                        {
+                            this.appearance.message = Some((true, why));
                         }
                     }
                     Err(e) => this.appearance.message = Some((true, e)),
@@ -239,25 +277,25 @@ impl SettingsWindow {
         .detach();
     }
 
-    fn install_official(&mut self, entry: shield::catalog::ThemeEntry, existing: Option<Id>, cx: &mut Context<Self>) {
+    fn install_official(&mut self, entry: fetch::Item, existing: Option<Id>, cx: &mut Context<Self>) {
         if self.appearance.busy || !self.downloads_allowed(cx) {
             return;
         }
-        self.appearance.busy = true;
+        self.set_busy(true, cx);
         cx.notify();
         let fetched = entry.clone();
         let task = cx.background_executor().spawn(async move { fetch::fetch_official(&crate::ext_sources::Net::new(), &fetched) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
-                this.appearance.busy = false;
+                this.set_busy(false, cx);
                 let core = crate::shared::core(cx);
                 match fetch::save_official(&core.disk, &entry, existing, result, browser_core::now()) {
                     Ok((id, Some(scheme))) => {
                         this.select_theme(ThemeRef::Stored(id), scheme, cx);
                         this.appearance.message = Some((false, "Installed.".to_owned()));
                     }
-                    Ok(_) => this.report(Ok(()), "Updated.", cx),
+                    Ok(_) => this.report(Ok(()), if existing.is_some() { "Updated." } else { "Installed." }, cx),
                     Err(e) => this.report(Err(e), "", cx),
                 }
             })
@@ -266,17 +304,89 @@ impl SettingsWindow {
         .detach();
     }
 
+    fn set_busy(&mut self, busy: bool, cx: &mut Context<Self>) {
+        self.appearance.busy = busy;
+        crate::shared::core(cx).themes.borrow_mut().store_busy = busy;
+    }
+
+    fn confirm_theme_offer(&mut self, token: &browser_core::extensions::install::StoreToken, cx: &mut Context<Self>) {
+        if self.appearance.busy {
+            self.appearance.message = Some((true, fetch::STORE_BUSY.to_owned()));
+            return cx.notify();
+        }
+        let Some(result) = self.browser.upgrade().and_then(|b| b.update(cx, |b, _| b.take_theme_offer(token))) else { return };
+        match result {
+            Ok((_, fetch::StoreOffer::Listed(entry))) => {
+                let existing = fetch::installed_official(&crate::shared::core(cx).disk, &entry);
+                self.install_official(entry, existing, cx);
+            }
+            Ok((tab, fetch::StoreOffer::Unlisted(id))) => {
+                self.appearance.awaiting = Some((tab, id));
+                self.fetch_official_catalog(cx);
+                if !self.appearance.busy {
+                    self.appearance.awaiting = None;
+                }
+            }
+            Err(why) => {
+                self.appearance.message = Some((true, why));
+                cx.notify();
+            }
+        }
+    }
+
+    fn store_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (token, title, lines, label) = self.browser.upgrade()?.read(cx).theme_store_sheet()?;
+        let mut card = ui::controls::secure_surface(Theme::radius_group())
+            .p_3()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(title));
+        for line in lines {
+            card = card.child(div().text_size(px(TEXT_SMALL)).text_color(Secure::muted()).child(SharedString::from(line)));
+        }
+        card = card.child(
+            div()
+                .flex()
+                .gap_2()
+                .child(secure_button("theme-store-confirm", label, true).on_click(cx.listener(move |this, _, _, cx| this.confirm_theme_offer(&token, cx))))
+                .child(
+                    secure_button("theme-store-cancel", "Cancel", false)
+                        .on_click(cx.listener(|this, _, _, cx| this.with_browser(cx, |b, _, cx| b.cancel_theme_offer(cx)))),
+                ),
+        );
+        Some(div().child(section("Confirm")).child(card).into_any_element())
+    }
+
     fn official_section(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !crate::themes::catalog_configured() {
             return None;
         }
         let core = crate::shared::core(cx);
-        let mut list = group().child(
-            row(true)
-                .child(text_block("Reviewed and signed by Tarn", "Tarn asks GitHub for the list only when you click."))
-                .child(button("theme-catalog", "Show Official Themes", false).on_click(cx.listener(|this, _, _, cx| this.fetch_official_catalog(cx)))),
-        );
-        let rows = self.appearance.catalog.as_ref().map(|c| fetch::official_rows(&core.disk, c)).unwrap_or_default();
+        let rows: Vec<_> = self
+            .appearance
+            .catalog
+            .as_ref()
+            .map(|c| fetch::official_rows(&core.disk, c))
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|r| r.existing.is_some())
+            .collect();
+        let official_installed = fetch::any_official(&core.disk);
+        let mut list = group().child(self.link_row(
+            "theme-store",
+            "Reviewed and signed by Tarn",
+            "Browse them at themes.tarnbrowser.com and press Install in Tarn there.",
+            engine::tarn_ext::THEME_STORE_URL,
+            cx,
+        ));
+        if official_installed {
+            list = list.child(
+                row(false)
+                    .child(text_block("Updates", "Tarn asks GitHub for the official list only when you click."))
+                    .child(button("theme-catalog", "Check for Updates", false).on_click(cx.listener(|this, _, _, cx| this.fetch_official_catalog(cx)))),
+            );
+        }
         for (ix, official) in rows.into_iter().enumerate() {
             let (entry, existing) = (official.entry, official.existing);
             list = list.child(
@@ -475,7 +585,14 @@ impl SettingsWindow {
             self.appearance.colors = None;
         }
         self.appearance.focused = None;
-        let removed = library::remove(&crate::shared::core(cx).disk, id);
+        let core = crate::shared::core(cx);
+        let removed = library::remove(&core.disk, id);
+        if removed.is_ok() {
+            // Spaces that showed it are back on Default; a later theme may take its id.
+            crate::shared::each(cx, |b, _, _| b.reload_spaces());
+            let mut themes = core.themes.borrow_mut();
+            themes.space = themes.space.take().filter(|t| *t != browser_core::theme::ThemeRef::Stored(id));
+        }
         std::fs::remove_file(themes_dir().join(format!("{id}.css"))).ok();
         self.report(removed, "Removed.", cx);
     }
@@ -494,18 +611,18 @@ impl SettingsWindow {
         self.report(saved, "Appearance reset to Tarn.", cx);
     }
 
-    pub(super) fn design_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn design_rows(&self, first: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let core = crate::shared::core(cx);
         let on = library::glass_on(&core.disk);
         let glass = library::glass_settings(&core.disk);
         let (reached, safe) = (core.themes.borrow().reached, core.themes.borrow().safe);
         let mut rows = vec![
             wide_row(
-                false,
+                first,
                 text_block(
-                    "Window",
+                    "Style",
                     if cfg!(target_os = "macos") {
-                        "Glass makes the window translucent over your desktop, with rounder, softer panels."
+                        "Glass is translucent over your desktop, with softer panels."
                     } else {
                         "Glass gives rounder, softer panels."
                     },
@@ -514,11 +631,12 @@ impl SettingsWindow {
             )
             .into_any_element(),
         ];
+        rows.extend(self.liquid_rows(cx));
         let picked = if on { glass.corners } else { library::classic_corners(&core.disk) };
         let corners = browser_core::theme::Corners::ALL.map(|c| (c.label(), c));
         let corners = wide_row(
             false,
-            text_block("Corners", "How round panels, cards and tiles are. Theme keeps the theme's own."),
+            text_block("Corners", "Panels, cards and tiles. Theme keeps the theme's own."),
             Self::picks("corners", picked, corners, if on { library::set_corners } else { library::set_classic_corners }, cx),
         )
         .into_any_element();
@@ -551,6 +669,106 @@ impl SettingsWindow {
         rows
     }
 
+    fn liquid_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        if !crate::themes::liquid_available() {
+            return Vec::new();
+        }
+        let disk = &crate::shared::core(cx).disk;
+        let on = library::LIQUID_GLASS.on(disk);
+        let mut rows = vec![
+            switch_row("liquid-glass", false, text_block("Liquid Glass", "Buttons, the address field and tabs use the system's Liquid Glass."), on)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let saved = library::LIQUID_GLASS.set(&crate::shared::core(cx).disk, !on);
+                    this.report(if saved { Ok(()) } else { Err("The setting could not be saved.".to_owned()) }, "", cx);
+                    this.appearance.message = this.appearance.message.take().filter(|(error, _)| *error);
+                }))
+                .into_any_element(),
+        ];
+        if on {
+            let clear = library::LIQUID_CLEAR.on(disk);
+            rows.push(
+                wide_row(
+                    false,
+                    text_block("Glass", "Frosted blurs what sits behind; clear lets it show, as in the system's own setting."),
+                    Self::picks("liquid-glass-style", clear, [("Frosted", false), ("Clear", true)], library::set_liquid_clear, cx),
+                )
+                .into_any_element(),
+            );
+            let value = library::liquid_clearness(disk);
+            rows.push(
+                wide_row(
+                    false,
+                    text_block("Tint", format!("{} %: how strongly the theme's colours tint the glass.", 100 - value)),
+                    self.clearness_slider(value, cx),
+                )
+                .into_any_element(),
+            );
+        }
+        rows
+    }
+
+    /// Only the glass's tint changes, so the theme is not loaded again.
+    fn set_clearness(&mut self, value: u8, cx: &mut Context<Self>) {
+        let disk = &crate::shared::core(cx).disk;
+        if library::liquid_clearness(disk) == value {
+            return;
+        }
+        match library::set_liquid_clearness(disk, value) {
+            Ok(()) => ui::theme::Theme::set_liquid(Some(value)),
+            Err(e) => self.appearance.message = Some((true, e)),
+        }
+        cx.refresh_windows();
+    }
+
+    /// Shown as the tint, which rises to the right; stored as the clearness, its reverse.
+    fn clearness_slider(&self, value: u8, cx: &mut Context<Self>) -> impl IntoElement {
+        let track = self.appearance.clearness_track.clone();
+        let at = move |x: gpui::Pixels| {
+            let b = track.get();
+            let t = if b.size.width > gpui::px(0.) { f32::from(x - b.origin.x) / f32::from(b.size.width) } else { 0. };
+            100 - (t.clamp(0., 1.) * 20.).round() as u8 * 5
+        };
+        let tint = f32::from(100 - value) / 100.;
+        let measure = self.appearance.clearness_track.clone();
+        tab_stop(div().id("liquid-clearness"))
+            .relative()
+            .w(px(220.))
+            .h(px(24.))
+            .cursor_pointer()
+            .child(div().absolute().left_0().right_0().top(px(10.)).h(px(4.)).rounded_full().bg(Theme::hairline()))
+            .child(div().absolute().left_0().top(px(10.)).h(px(4.)).w(gpui::relative(tint)).rounded_full().bg(Theme::accent()))
+            .child(gpui::canvas(move |b, _, _| measure.set(b), |_, _, _, _| {}).absolute().inset_0())
+            .child(
+                div()
+                    .absolute()
+                    .top(px(2.))
+                    .left(gpui::relative(tint))
+                    .ml(px(-10.))
+                    .size(px(20.))
+                    .rounded_full()
+                    .bg(gpui::white())
+                    .shadow(ui::theme::Elevation::Popover.shadow()),
+            )
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener({
+                    let at = at.clone();
+                    move |this, e: &gpui::MouseDownEvent, _, cx| this.set_clearness(at(e.position.x), cx)
+                }),
+            )
+            .on_drag(ClearnessDrag, |d, _, _, cx| cx.new(|_| d.clone()))
+            .on_drag_move(cx.listener(move |this, e: &gpui::DragMoveEvent<ClearnessDrag>, _, cx| this.set_clearness(at(e.event.position.x), cx)))
+            .on_key_down(cx.listener(move |this, e: &gpui::KeyDownEvent, _, cx| {
+                let next = match e.keystroke.key.as_str() {
+                    "left" | "down" => (value + 5).min(100),
+                    "right" | "up" => value.saturating_sub(5),
+                    _ => return,
+                };
+                this.set_clearness(next, cx);
+                cx.stop_propagation();
+            }))
+    }
+
     fn frame_rows(disk: &store::Store, cx: &mut Context<Self>) -> Vec<AnyElement> {
         use browser_core::frame::{self, Preset};
         let margin = frame::margin(disk);
@@ -579,31 +797,121 @@ impl SettingsWindow {
         choices: [(impl Into<SharedString>, T); N],
         set: fn(&store::Store, T) -> Result<(), String>,
         cx: &mut Context<Self>,
-    ) -> gpui::Div {
-        segmented().children(choices.into_iter().enumerate().map(|(ix, (label, value))| {
-            tab_stop(segment((key, ix), label, value == current)).on_click(cx.listener(move |this, _, _, cx| {
-                let saved = set(&crate::shared::core(cx).disk, value);
-                this.report(saved, "", cx);
-                this.appearance.message = this.appearance.message.take().filter(|(error, _)| *error);
-            }))
-        }))
+    ) -> AnyElement {
+        let choices = choices.map(|(label, value)| (label.into(), value));
+        let pick = move |this: &mut Self, value: T, cx: &mut Context<Self>| {
+            let saved = set(&crate::shared::core(cx).disk, value);
+            this.report(saved, "", cx);
+            this.appearance.message = this.appearance.message.take().filter(|(error, _)| *error);
+        };
+        Self::choices(key, choices.to_vec(), current, pick, cx)
     }
 
-    pub(super) fn search_effect_row(&self, first: bool, cx: &mut Context<Self>) -> gpui::Div {
-        use browser_core::effects::Effect;
-        let stored = library::chosen_effect(&crate::shared::core(cx).disk);
-        let choices = std::iter::once((None, "Theme")).chain(Effect::ALL.map(|e| (Some(e), e.label())));
-        wide_row(
-            first,
-            text_block("Search bar effect", "Around the search field on the start page and in the command bar."),
-            segmented().children(choices.enumerate().map(|(ix, (effect, label))| {
-                tab_stop(segment(("search-effect", ix), label, effect == stored)).on_click(cx.listener(move |this, _, _, cx| {
-                    let saved = library::set_effect(&crate::shared::core(cx).disk, effect);
+    fn add_installable(&mut self, css: Result<String, String>, add: Add, cx: &mut Context<Self>) {
+        let disk = &crate::shared::core(cx).disk;
+        let added = css.and_then(|css| add(disk, &css, browser_core::now()).map(drop));
+        self.report(added, "Added.", cx);
+    }
+
+    fn import_installable(&mut self, add: Add, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: None });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else { return };
+            let Some(path) = paths.into_iter().next() else { return };
+            let css = read_theme_file(&path);
+            this.update(cx, |this, cx| this.add_installable(css, add, cx)).ok();
+        })
+        .detach();
+    }
+
+    fn search_effect_section(&self, cx: &mut Context<Self>) -> AnyElement {
+        let core = crate::shared::core(cx);
+        let section = Installable {
+            key: "search-effect",
+            title: "Search Bar Effect",
+            noun: "effect",
+            theme: (EffectChoice::Theme, "The theme's own effect, if it has one."),
+            none: (EffectChoice::None, "No effect around the search field."),
+            installed: EffectChoice::Installed,
+            chosen: library::effect_choice(&core.disk),
+            rows: library::effect_rows(&core.disk),
+            notice: core.themes.borrow().effect_notice.clone(),
+            store: ("Add Effects\u{2026}", "Browse effects at themes.tarnbrowser.com and press Install in Tarn there."),
+            file: ("Add Effect from File\u{2026}", "An effect.css from someone else, marked Unverified."),
+            note: "On the start page and in the command bar.",
+            choose: library::set_effect_choice,
+            remove: library::remove_effect,
+            add: library::add_effect,
+        };
+        self.installable_section(section, cx)
+    }
+
+    fn backdrop_section(&self, cx: &mut Context<Self>) -> AnyElement {
+        let core = crate::shared::core(cx);
+        let section = Installable {
+            key: "backdrop",
+            title: "Backdrop",
+            noun: "backdrop",
+            theme: (BackdropChoice::Theme, "The theme's own backdrop, or its fog."),
+            none: (BackdropChoice::None, "Nothing behind the start card."),
+            installed: BackdropChoice::Installed,
+            chosen: library::backdrop_choice(&core.disk),
+            rows: library::backdrop_rows(&core.disk),
+            notice: core.themes.borrow().backdrop_notice.clone(),
+            store: ("Add Backdrops\u{2026}", "Browse backdrops at themes.tarnbrowser.com and press Install in Tarn there."),
+            file: ("Add Backdrop from File\u{2026}", "A backdrop.css from someone else, marked Unverified."),
+            note: "Behind the start page. A backdrop that reacts to the pointer sees it there only.",
+            choose: library::set_backdrop_choice,
+            remove: library::remove_backdrop,
+            add: library::add_backdrop,
+        };
+        self.installable_section(section, cx)
+    }
+
+    fn installable_section<C: Copy + PartialEq + 'static>(&self, s: Installable<C>, cx: &mut Context<Self>) -> AnyElement {
+        let mut choices = vec![(s.theme.0, text_block("From theme", s.theme.1)), (s.none.0, text_block("None", s.none.1))];
+        let mut removable = vec![None, None];
+        let mut usable = vec![true, true];
+        for item in s.rows {
+            let body = div().flex_1().min_w_0().flex().flex_col().child(div().one_line(item.name.clone())).child(badge_line(item.badge));
+            choices.push(((s.installed)(item.id), body));
+            removable.push(Some((item.id, format!("Remove the {} \u{201C}{}\u{201D}?", s.noun, item.name))));
+            usable.push(!item.withdrawn);
+        }
+        let (choose, remove, add) = (s.choose, s.remove, s.add);
+        let mut list = group();
+        for (ix, (((choice, body), removal), usable)) in choices.into_iter().zip(removable).zip(usable).enumerate() {
+            let mut item = row(ix == 0).id(("choice", ix)).child(radio(usable && choice == s.chosen)).child(body);
+            if usable {
+                item = tab_stop(item.cursor_pointer().child(hover_fill(0.)).on_click(cx.listener(move |this, _, _, cx| {
+                    let saved = choose(&crate::shared::core(cx).disk, choice);
                     this.report(saved, "", cx);
                     this.appearance.message = this.appearance.message.take().filter(|(error, _)| *error);
-                }))
-            })),
-        )
+                })));
+            }
+            if let Some((id, question)) = removal {
+                item = item.child(button(("remove", ix), "Remove\u{2026}", false).on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.ask(&question, None, &["Remove"], window, cx, move |this, _, cx| {
+                        let removed = remove(&crate::shared::core(cx).disk, id);
+                        this.report(removed, "Removed.", cx);
+                    });
+                })));
+            }
+            list = list.child(item);
+        }
+        list = list.child(self.link_row("store", s.store.0, s.store.1, engine::tarn_ext::THEME_STORE_URL, cx)).child(
+            row(false)
+                .child(text_block(s.file.0, s.file.1))
+                .child(button("import", "Choose File\u{2026}", false).on_click(cx.listener(move |this, _, _, cx| this.import_installable(add, cx)))),
+        );
+        div()
+            .id(s.key)
+            .child(section(s.title))
+            .child(list)
+            .when_some(s.notice, |d, notice| d.child(div().pt_2().text_color(Secure::warning()).child(notice)))
+            .child(note(s.note))
+            .into_any_element()
     }
 
     pub(super) fn theme_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -634,23 +942,18 @@ impl SettingsWindow {
             rows.push(
                 row(false)
                     .child(text_block(title, detail))
-                    .child(tab_stop(button(id, shown, false)).child(ui::icon::icon(ui::icon::Icon::ChevronsUpDown, 12., Theme::muted())).on_click(cx.listener(
-                        move |_, _, window, cx| {
-                            let Some(host) = engine::Host::from_window(window) else { return };
-                            let items = menu
-                                .iter()
-                                .enumerate()
-                                .map(|(ix, (id, name, _))| engine::menu::Item::action(name.clone(), ix).checked(*id == current))
-                                .collect();
-                            let menu = menu.clone();
-                            cx.spawn_in(window, async move |this, cx| {
-                                let Some(ix) = ui::menu::show(&host, items, None, false, cx).await else { return };
-                                let Some((id, _, scheme)) = menu.get(ix).cloned() else { return };
-                                this.update(cx, |this, cx| this.select_theme(id, scheme, cx)).ok();
-                            })
-                            .detach();
-                        },
-                    )))
+                    .child(ui::controls::select_button(id, shown).on_click(cx.listener(move |_, _, window, cx| {
+                        let Some(host) = engine::Host::from_window(window) else { return };
+                        let items =
+                            menu.iter().enumerate().map(|(ix, (id, name, _))| engine::menu::Item::action(name.clone(), ix).checked(*id == current)).collect();
+                        let menu = menu.clone();
+                        cx.spawn_in(window, async move |this, cx| {
+                            let Some(ix) = ui::menu::show(&host, items, None, false, cx).await else { return };
+                            let Some((id, _, scheme)) = menu.get(ix).cloned() else { return };
+                            this.update(cx, |this, cx| this.select_theme(id, scheme, cx)).ok();
+                        })
+                        .detach();
+                    })))
                     .into_any_element(),
             );
         }
@@ -799,6 +1102,9 @@ impl SettingsWindow {
     }
 
     pub(super) fn theme_sections(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(card) = self.store_card(cx) {
+            return card;
+        }
         let core = crate::shared::core(cx);
         let selection = Selection::load(&core.disk);
         let cards = self.cards(cx);
@@ -874,6 +1180,7 @@ impl SettingsWindow {
         }
         let repo = self.appearance.repo.clone();
         let busy = self.appearance.busy;
+        page = page.child(self.search_effect_section(cx)).child(self.backdrop_section(cx));
         if let Some(official) = self.official_section(cx) {
             page = page.child(official);
         }
@@ -923,5 +1230,14 @@ impl SettingsWindow {
                     ),
             )
             .into_any_element()
+    }
+}
+
+#[derive(Clone)]
+struct ClearnessDrag;
+
+impl gpui::Render for ClearnessDrag {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        gpui::Empty
     }
 }

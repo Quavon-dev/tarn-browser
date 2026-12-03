@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # The agreement a person accepts before an AI agent commits for them (AGENTS.md, "AI agreement").
 # The acceptance is kept in the clone's common Git directory, so no commit can ever contain it.
 # Agents run main's copy (AGENTS.md, "AI agreement"), which works from anywhere in the clone.

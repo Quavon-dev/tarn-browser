@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The shell's one-shot reads of and commands to a page: its selection, its media and snapshot
 //! areas. Every answer comes from the page, so it is bounded and cleaned here before use.
 

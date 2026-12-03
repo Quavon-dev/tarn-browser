@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use store::Store;
 
 pub const SETTING: &str = "layout.tablet";
@@ -160,9 +163,31 @@ pub fn slide_at(from: f32, to: f32, t: f32) -> f32 {
     from + (to - from) * t
 }
 
+/// An extension's side panel docked beside the sidebar: its width when it opens, and the bounds a
+/// drag keeps it within.
+pub const SIDE_PANEL_WIDTH: f32 = 360.;
+pub const SIDE_PANEL_MIN: f32 = 280.;
+pub const SIDE_PANEL_MAX: f32 = 600.;
+
+/// The side panel's width for a drag to `width` in a `window` wide window: within its bounds and
+/// at most half the window, so the page keeps room.
+pub fn side_panel_width(width: f32, window: f32) -> f32 {
+    let max = SIDE_PANEL_MAX.min(window / 2.).max(SIDE_PANEL_MIN);
+    if width.is_finite() { width.round().clamp(SIDE_PANEL_MIN, max) } else { SIDE_PANEL_WIDTH.min(max) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_side_panel_stays_within_its_bounds_and_half_the_window() {
+        assert_eq!(side_panel_width(100., 1600.), SIDE_PANEL_MIN);
+        assert_eq!(side_panel_width(900., 1600.), SIDE_PANEL_MAX);
+        assert_eq!(side_panel_width(500., 800.), 400.);
+        assert_eq!(side_panel_width(500., 400.), SIDE_PANEL_MIN, "a narrow window keeps the smallest panel");
+        assert_eq!(side_panel_width(f32::NAN, 1600.), SIDE_PANEL_WIDTH);
+    }
 
     #[test]
     fn a_sliding_page_keeps_one_size_and_never_reaches_left_of_its_place() {

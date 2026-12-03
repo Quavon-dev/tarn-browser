@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::collections::HashSet;
 use std::ops::Range;
 use std::time::{Duration, Instant};
@@ -28,6 +31,7 @@ pub struct Row {
 pub struct Sidebar {
     pub tiles: Vec<TabKey>,
     pub pinned: Vec<Vec<Row>>,
+    pub top: Option<(Id, Vec<Row>)>,
     pub groups: Vec<(Id, Vec<Row>)>,
     pub loose: Vec<Row>,
 }
@@ -86,7 +90,7 @@ fn rows(model: &Model, splits: &Splits<TabKey>, open_all: bool) -> Sidebar {
         folder_rows(model, splits, folder, 0, open_all, &mut block);
         pinned.push(block);
     }
-    let groups = model
+    let mut groups: Vec<(Id, Vec<Row>)> = model
         .groups
         .iter()
         .map(|g| {
@@ -95,8 +99,9 @@ fn rows(model: &Model, splits: &Splits<TabKey>, open_all: bool) -> Sidebar {
             (g.id, tab_rows(model, splits, &tabs, 0))
         })
         .collect();
+    let top = groups.iter().position(|(id, _)| Some(*id) == model.top_group()).map(|ix| groups.remove(ix));
     let loose = tab_rows(model, splits, &sorted(model, |t| t.kind == TabKind::Ephemeral && t.group_id.is_none()), 0);
-    Sidebar { tiles, pinned, groups, loose }
+    Sidebar { tiles, pinned, top, groups, loose }
 }
 
 /// The tab strip of a window with tabs on top (`layout::TabPlacement::Top`): the pinned tabs as
@@ -119,7 +124,7 @@ pub fn strip(model: &Model) -> Strip {
             .collect()
     };
     let pinned = bar.tiles.iter().copied().chain(bar.pinned.iter().flat_map(|block| keys(block))).collect();
-    let tabs = bar.groups.iter().flat_map(|(_, rows)| keys(rows)).chain(keys(&bar.loose)).collect();
+    let tabs = bar.top.iter().chain(&bar.groups).flat_map(|(_, rows)| keys(rows)).chain(keys(&bar.loose)).collect();
     Strip { pinned, tabs }
 }
 
@@ -292,7 +297,7 @@ fn place<D: WebsiteData>(model: &mut Model, core: &Core<D>, dragged: TabKey, at:
 }
 
 pub fn slides_under(sidebar: &Sidebar, closed: TabKey) -> Option<TabKey> {
-    let lists = sidebar.groups.iter().map(|(_, rows)| rows).chain([&sidebar.loose]);
+    let lists = sidebar.top.iter().chain(&sidebar.groups).map(|(_, rows)| rows).chain([&sidebar.loose]);
     lists.into_iter().find_map(|rows| {
         let at = rows.iter().position(|r| r.kind == RowKind::Tab(closed))?;
         match rows.get(at + 1).map(|r| &r.kind) {
@@ -585,7 +590,8 @@ mod tests {
     #[test]
     fn a_closed_folder_sums_up_its_subfolders_too() {
         use super::folder_summary;
-        let folder = |id, parent_id| store::Folder { id, space_id: 1, parent_id, name: String::new(), position: 0, icon: String::new() };
+        let folder =
+            |id, parent_id| store::Folder { id, space_id: 1, parent_id, name: String::new(), position: 0, icon: String::new(), live_source: String::new() };
         let tab = |id, folder_id: Option<store::Id>| store::Tab {
             id,
             space_id: 1,
@@ -820,7 +826,12 @@ mod tests {
         }
         model.reload_space(&core);
         assert!(crate::cleanup::cleanable(&model.tabs));
+        model.undo.push(crate::undo::Step::Closed(1), false);
+        assert!(!model.next_undo_is_sort(&core));
         let sorted = clean_up(&mut model, &core, |t| t.url.clone()).unwrap();
+        assert!(model.next_undo_is_sort(&core), "Undo would take the sort back, so its rows may move");
+        model.undo.push(crate::undo::Step::Closed(999), false);
+        assert!(model.next_undo_is_sort(&core), "a dead step on top is skipped, as Undo skips it");
         assert_eq!((sorted.text.as_str(), sorted.tone), ("Sorted 2 tabs into groups", Tone::Info));
         assert_eq!(model.groups.len(), 1);
         assert_eq!(model.groups[0].icon, "code", "a new group shows its category's icon");

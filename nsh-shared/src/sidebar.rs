@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use crate::motion::Smooth;
 use nsh_base::{ButtonElement, button};
 use nsh_core::prelude::*;
@@ -11,6 +14,8 @@ pub const MARGIN: f32 = 6.;
 pub const HEADER_HEIGHT: f32 = TOOLBAR_HEIGHT - MARGIN;
 pub const HEADER_INSET: f32 = TILE_GAP + 4.;
 pub const TILE_GAP: f32 = 8.;
+/// The room between pinned sites, tighter than the sidebar's margins.
+pub const TILE_SPACING: f32 = 5.;
 pub const ROW_INSET: f32 = 10.;
 pub const INDENT: f32 = 16.;
 pub const CLOSE_WIDTH: f32 = 28.;
@@ -25,7 +30,7 @@ pub const MENU_WIDTH: f32 = 230.;
 pub const MENU_ROW: f32 = 24.;
 
 pub fn tile_grid(width: f32) -> (usize, f32) {
-    browser_core::tabs::tile_grid(width - 2. - 2. * TILE_GAP, TILE_GAP)
+    browser_core::tabs::tile_grid(width - 2. - 2. * TILE_GAP, TILE_SPACING)
 }
 
 pub fn chosen_icon(stored: &str, size: f32) -> Option<AnyElement> {
@@ -143,18 +148,19 @@ mod tests {
             "pub const SIDEBAR_WIDTH: f32 = 256.;",
             "pub const SIDEBAR_MARGIN: f32 = 6.;",
             "pub(crate) const TILE_GAP: f32 = 8.;",
+            "const TILE_SPACING: f32 = 5.;",
             "const CLOSE_WIDTH: f32 = 28.;",
             "const CLOSE_GAP: f32 = 10.;",
             "const INNER_PAD: f32 = 3.;",
         ] {
             assert!(mac.contains(line), "{line}");
         }
-        assert_eq!((WIDTH, MARGIN, HEADER_HEIGHT, TILE_GAP, CLOSE_WIDTH, CLOSE_GAP), (256., 6., 40., 8., 28., 10.));
+        assert_eq!((WIDTH, MARGIN, HEADER_HEIGHT, TILE_GAP, TILE_SPACING, CLOSE_WIDTH, CLOSE_GAP), (256., 6., 40., 8., 5., 28., 10.));
     }
 
     #[test]
     fn tiles_are_four_squares_a_row_at_the_default_width() {
-        assert_eq!(tile_grid(WIDTH), (4, 53.));
+        assert_eq!(tile_grid(WIDTH), (4, 55.));
         assert_eq!(tile_grid(420.).0, 7);
     }
 

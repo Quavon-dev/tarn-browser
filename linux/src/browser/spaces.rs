@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use browser_core::now;
 use browser_core::snapshot::{LoadError, SpaceSnapshot};
 use browser_core::space_card::{SpaceDraft, Unsaved};
@@ -36,6 +39,18 @@ impl Browser {
         self.switch_space(ix);
     }
 
+    /// Adds or updates a shared space (`Core::import_space`) and shows it.
+    pub fn import_space(&mut self, profile: Id, shared: &browser_core::space_share::Shared, update: Option<Id>) {
+        let id = match self.core.import_space(profile, shared, update) {
+            Ok(id) => id,
+            Err(e) => return self.show_toast_as(browser_core::toast::Tone::Warning, e, None),
+        };
+        self.sync_shared();
+        if let Some(ix) = self.model.spaces.iter().position(|s| !s.private && s.space.id == id) {
+            self.switch_space_by_user(ix);
+        }
+    }
+
     pub fn schedule_tick(&mut self) {
         let Ok((weekday, hour)) = self.core.disk.local_time() else { return };
         if let Some(ix) = browser_core::schedule::due(&self.model.spaces, self.model.space_ix, weekday, hour, self.switched_at, now()) {
@@ -63,6 +78,7 @@ impl Browser {
         {
             self.switch_space(ix);
         }
+        self.follow_space_theme();
         true
     }
 

@@ -1,6 +1,8 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use browser_core::command::host_tail;
 use browser_core::tabs::TabKey;
-use engine::nav_policy::{self, Decision, Source};
 use store::{Id, TabKind};
 use url::Url;
 
@@ -33,8 +35,12 @@ impl Browser {
         self.model.pinned_drift(key, &self.tab_url(key)?)
     }
 
+    pub fn return_url(&self, key: TabKey) -> Option<Url> {
+        self.model.return_url(key, &self.tab_url(key)?)
+    }
+
     pub fn return_to_pinned(&mut self, key: TabKey) {
-        let Some(url) = self.pinned_drift(key).filter(|u| nav_policy::decide(u, Source::Sync) == Decision::Allow) else { return };
+        let Some(url) = self.return_url(key) else { return };
         self.activate(key);
         self.load(key, url.as_str());
     }
@@ -251,6 +257,12 @@ mod tests {
         assert!(b.sleeping(pinned));
         assert_eq!(b.model.active, Some(other));
         assert!(b.toast.is_none() && b.model.closed_tabs.newest().is_none(), "nothing to reopen");
+        b.activate(pinned);
+        b.close_tab(other);
+        b.close_tab(pinned);
+        assert!(b.sleeping(pinned), "the last pinned tab stays asleep");
+        assert!(b.model.active.is_some_and(|k| k != pinned), "a new tab takes its place");
+        assert_eq!(b.model.tabs.len(), 2, "the sleeping pinned tab and the new tab");
     }
 
     #[test]
@@ -327,9 +339,11 @@ mod tests {
         b.reset_tab_title(key);
         assert_eq!(b.model.tab(key).unwrap().custom_title, "");
         b.pin_toggle(key);
-        assert!(b.pinned_drift(key).is_none());
+        assert!(b.return_url(key).is_none());
         visit(&mut b, key, "https://mail.test/settings");
-        assert_eq!(b.pinned_drift(key).map(String::from).as_deref(), Some("https://mail.test/inbox"));
+        assert_eq!(b.return_url(key).map(String::from).as_deref(), Some("https://mail.test/inbox"));
+        let row = crate::snapshot::rows(&b).into_iter().find(|r| r.kind == crate::snapshot::RowKind::Tab(key)).unwrap();
+        assert_eq!(row.drift.as_deref(), Some("mail.test"), "the pinned row's button returns to its page");
         b.duplicate_tab(key);
         let copy = b.model.active.unwrap();
         assert_ne!(copy, key);
@@ -338,7 +352,29 @@ mod tests {
         assert_eq!(b.model.active, Some(key));
         assert_eq!(b.pages[&key].load.as_ref().map(|(u, _)| u.as_str()), Some("https://mail.test/inbox"));
         b.set_pinned_url(key);
-        assert!(b.pinned_drift(key).is_none());
+        assert!(b.return_url(key).is_none());
+    }
+
+    #[test]
+    fn a_pull_request_tab_joins_its_group_above_tidy_while_the_switch_is_on() {
+        let (_dir, mut b) = browser();
+        let key = b.model.active.unwrap();
+        b.set_pref(browser_core::prefs::PULL_REQUEST_GROUP, true);
+        let home = b.model.current_space().map(|s| (s.private, s.space.id)).unwrap();
+        let other = b.core.disk.create_space(b.model.current_space().unwrap().space.profile_id, "Other", "").unwrap().id;
+        b.model.reload_spaces(&b.core);
+        let ix = b.model.spaces.iter().position(|s| s.space.id == other).unwrap();
+        b.switch_space(ix);
+        b.regrouped_space = None;
+        b.on_event(key, "committed", &json!({ "url": "https://github.com/o/r/pull/1", "title": "T" }));
+        assert_eq!(b.regrouped_space, Some(home), "windows showing the tab's own space reload, not the one shown here");
+        let ix = b.model.spaces.iter().position(|s| (s.private, s.space.id) == home).unwrap();
+        b.switch_space(ix);
+        let rows = crate::snapshot::rows(&b);
+        let group = rows.iter().find(|r| matches!(r.kind, crate::snapshot::RowKind::Group(_))).unwrap();
+        assert!(group.pinned, "the group sits with the pinned tabs, above Tidy");
+        assert_eq!(group.label, browser_core::tabs::PULL_REQUESTS);
+        assert!(group.panes.iter().any(|p| p.kind == crate::snapshot::RowKind::Tab(key)));
     }
 
     #[test]

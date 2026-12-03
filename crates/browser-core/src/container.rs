@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The one-time move of the App Sandbox container's data to where the unsandboxed app keeps it
 //! so existing profiles survive the switch to the unsandboxed app.
 

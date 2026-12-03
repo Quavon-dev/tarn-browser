@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::time::Instant;
 
 use browser_core::extensions::install::installed_dir;
@@ -7,7 +10,7 @@ use browser_core::tarn_ext::LoadError;
 use browser_core::tarn_ext::grants::Answer;
 use browser_core::tarn_ext::load_hold;
 use browser_core::tarn_ext::router::{From, Sender, TabInfo, Target};
-use browser_core::tarn_ext::runtime::{self, Action, Call, Policy};
+use browser_core::tarn_ext::runtime::{self, Action, Call, CookieOp, Policy};
 use browser_core::theme_fetch::shown;
 use engine::tarn_ext::{FrameId, FrameNav, PageKind, World};
 use serde_json::{Value, json};
@@ -17,12 +20,20 @@ use url::Url;
 
 use crate::data::Platform;
 use crate::platform::ext;
-use crate::shell::{Effect, Shell};
+use crate::shell::{Effect, Load, Shell};
 
 pub const TICK: std::time::Duration = std::time::Duration::from_secs(5);
 pub const POST: &str = "extensionPost";
 pub const MESSAGE: &str = "extensionMessage";
 pub const FRAME: &str = "extensionFrame";
+/// `run_extension_script` in a tab's view, answered with `RUN_DONE`.
+pub const RUN: &str = "extensionRun";
+pub const RUN_DONE: &str = "extensionScriptDone";
+/// `downloads.download` through a tab's view and its download checks; its `download` events carry the request.
+pub const DOWNLOAD: &str = "extensionDownload";
+/// A `cookies` call on the jar of a tab's profile, answered with an event of the same name.
+pub const COOKIES: &str = "extensionCookies";
+pub const MENU: &str = "extensionMenu";
 
 /// An extension page the shell shows: a hidden background page or the action popup.
 #[derive(Clone, Debug, PartialEq)]
@@ -49,6 +60,18 @@ pub struct Ask {
     pub host: String,
 }
 
+/// An extension's `identity.launchWebAuthFlow` sheet: the sign-in page in a view of the profile's
+/// persistent store, which stops at the extension's redirect (`router::auth_stops`) without loading it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AuthSheet {
+    pub profile: Id,
+    pub request: u64,
+    pub redirect: String,
+    pub url: String,
+    pub title: String,
+    pub load: crate::shell::Load,
+}
+
 pub type ActionItem = Action<()>;
 type Effects = Vec<runtime::Effect<PageView>>;
 
@@ -61,6 +84,11 @@ pub struct Runtime {
     pub show_popup: bool,
     pub locales: Vec<String>,
     pub root: std::path::PathBuf,
+    /// The notice showing an extension's notification: its text, profile, install and id.
+    pub notification: Option<(String, Id, String, String)>,
+    /// Downloads an extension started, as `DOWNLOAD`s and the transfers they became.
+    pub transfers: runtime::Transfers,
+    pub auth: Option<AuthSheet>,
 }
 
 pub fn world(install_id: &str) -> String {
@@ -81,10 +109,10 @@ impl<D: Platform> Shell<D> {
         self.model.profile().filter(|(private, _)| !private).map(|(_, id)| id)
     }
 
-    pub fn store_link_allowed(&self, key: TabKey) -> bool {
+    pub fn store_link_allowed(&self, key: TabKey, store_url: &str) -> bool {
         let page = self.pages.get(&key).and_then(|p| p.committed.as_deref()).and_then(|u| Url::parse(u).ok());
         let profile = self.model.profile_of(&self.core, key).filter(|p| self.extension_profile() == Some(*p));
-        profile.is_some_and(|p| self.core.store_link_allowed(key.private, p, page.as_ref()))
+        profile.is_some_and(|p| self.core.store_link_allowed(key.private, p, page.as_ref(), store_url))
     }
 
     fn policy(&self, profile: Id) -> Policy {
@@ -196,6 +224,27 @@ impl<D: Platform> Shell<D> {
         self.carry(outs, now)
     }
 
+    /// Whether the notice shows an extension's notification, which the user can open.
+    pub fn can_open_notification(&self) -> bool {
+        self.ext.notification.as_ref().is_some_and(|(text, ..)| self.notice.as_ref() == Some(text))
+    }
+
+    /// The user tapped Open on an extension's notification: its background hears `onClicked`.
+    pub fn open_notification(&mut self) -> Vec<Effect> {
+        if !self.can_open_notification() {
+            return Vec::new();
+        }
+        let Some((_, profile, install, id)) = self.ext.notification.take() else { return Vec::new() };
+        self.notice = None;
+        self.route(profile, Instant::now(), |rt, call| rt.notification_event(profile, &install, &id, true, call))
+    }
+
+    /// The extension's notification left the notice unopened: its background hears `onClosed`.
+    pub(crate) fn notification_went(&mut self, now: Instant) -> Vec<Effect> {
+        let Some((_, profile, install, id)) = self.ext.notification.take() else { return Vec::new() };
+        self.route(profile, now, |rt, call| rt.notification_event(profile, &install, &id, false, call))
+    }
+
     /// A message from an install's world in a tab.
     pub fn extension_message(&mut self, key: TabKey, data: &Value, now: Instant) -> Vec<Effect> {
         let (Some(profile), false) = (self.extension_profile(), key.private) else { return Vec::new() };
@@ -206,6 +255,31 @@ impl<D: Platform> Shell<D> {
         let origin = data.get("origin").and_then(Value::as_str).and_then(|o| Url::parse(o).ok());
         let sender = Sender { install_id: world.install_id().to_owned(), from: From::Tab { tab: key.id as u64, frame: FrameId(frame) }, origin };
         self.route(profile, now, |rt, call| rt.handle(profile, &sender, json, call))
+    }
+
+    /// The tab's `extensionMenu` prop: what the extensions of the profile on screen add to its
+    /// page's long-press and selection menus.
+    pub fn extension_menu(&self, key: TabKey) -> Value {
+        let page = self.pages.get(&key).and_then(|p| p.committed.as_deref()).and_then(|u| Url::parse(u).ok());
+        let profile = self.extension_profile().filter(|_| !key.private);
+        profile.zip(page).map_or(Value::Null, |(profile, page)| self.ext.rt.page_menu(profile, &page, &self.policy(profile), Instant::now()).to_json())
+    }
+
+    /// The user chose an entry the tab's `extensionMenu` listed; a selection read (`url`) from a
+    /// page of another origin than the menu's is dropped.
+    pub fn extension_menu_clicked(&mut self, key: TabKey, data: &Value, now: Instant) -> Vec<Effect> {
+        let (Some(profile), false) = (self.extension_profile(), key.private) else { return Vec::new() };
+        let text = |k: &str| data.get(k).and_then(Value::as_str);
+        let (Some(install_id), Some(id)) = (text("install"), text("id")) else { return Vec::new() };
+        let Some(tab) = self.tab_infos(profile).into_iter().find(|t| t.id == key.id as u64) else { return Vec::new() };
+        let ctx = engine::tarn_ext::MenuContext::from_json(data.get("ctx").unwrap_or(&Value::Null));
+        let read_from = text("url").map(|u| Url::parse(u).ok().map(|u| u.origin()));
+        if read_from.is_some_and(|origin| origin.is_none() || origin != ctx.page.as_ref().map(Url::origin)) {
+            return Vec::new();
+        }
+        let mut effects = self.route(profile, now, |rt, call| rt.menu_clicked(profile, install_id, id, &ctx, &tab, call));
+        effects.extend(std::mem::take(&mut self.ext.queued));
+        effects
     }
 
     /// A message from one of an install's own pages.
@@ -261,7 +335,7 @@ impl<D: Platform> Shell<D> {
                 }
                 runtime::Effect::OpenTab { profile, url, active } => {
                     if self.extension_profile() == Some(profile)
-                        && let Some(key) = self.model.new_tab(&self.core, url.as_str(), None)
+                        && let Some(key) = self.model.new_tab(&self.core, url.as_str(), None, self.new_tab_placement())
                     {
                         self.model.reload_space(&self.core);
                         if active {
@@ -283,8 +357,68 @@ impl<D: Platform> Shell<D> {
                 }
                 runtime::Effect::OpenOptions { profile, install_id } => {
                     if self.extension_profile() == Some(profile) {
-                        effects.extend(self.open_options(profile, &install_id, now));
+                        effects.extend(self.open_options(profile, &install_id, PageKind::Options, now));
                         self.ext.show_popup = self.popup().is_some();
+                    }
+                }
+                runtime::Effect::OpenSidePanel { profile, install_id } => {
+                    if self.extension_profile() == Some(profile) {
+                        effects.extend(self.open_options(profile, &install_id, PageKind::SidePanel, now));
+                        self.ext.show_popup = self.popup().is_some();
+                    }
+                }
+                runtime::Effect::Notify { profile, install_id, id, source, title, message } => {
+                    if self.extension_profile() == Some(profile) && self.model.current_space().is_some_and(|s| !s.private) {
+                        let text = format!("{source}: {title} \u{2014} {message}");
+                        if self.ext.notification.as_ref().is_some_and(|(_, p, i, n)| (*p, i, n) != (profile, &install_id, &id)) {
+                            effects.extend(self.notification_went(now));
+                        }
+                        self.toast_as(browser_core::toast::Tone::Info, text.clone());
+                        self.ext.notification = Some((text, profile, install_id, id));
+                    }
+                }
+                runtime::Effect::Cookies { profile, request, op } => match self.extension_view(profile, false).filter(|_| ext::COOKIES) {
+                    Some(key) => {
+                        let (op, cookie) = match op {
+                            CookieOp::Read => ("read", Value::Null),
+                            CookieOp::Write(cookie) => ("write", cookie.to_json()),
+                            CookieOp::Delete(cookie) => ("delete", cookie.to_json()),
+                        };
+                        effects.push(Effect::Command(key, COOKIES, json!({ "request": request, "op": op, "cookie": cookie })));
+                    }
+                    None => {
+                        let why = if ext::COOKIES { "cookies: no tab of this profile is open." } else { "is not available in Tarn on Android." };
+                        let outs = self.ext.rt.request_failed(profile, request, &format!("cookies {why}"));
+                        effects.extend(self.carry(outs, now));
+                    }
+                },
+                runtime::Effect::Download { profile, request, url, filename } => match self.extension_view(profile, true) {
+                    Some(key) => {
+                        // The view's answer may come through another view, of another profile, once this tab is gone.
+                        let asked = self.ext.transfers.ask(profile, request);
+                        effects.push(Effect::Command(key, DOWNLOAD, json!({ "request": asked, "url": url.as_str(), "name": filename })));
+                    }
+                    None => {
+                        let outs = self.ext.rt.request_failed(profile, request, "downloads.download: no tab of this profile is on screen.");
+                        effects.extend(self.carry(outs, now));
+                    }
+                },
+                runtime::Effect::AuthFlow { profile, request, url, redirect } => {
+                    let busy = self.ext.auth.is_some();
+                    if busy || self.extension_profile() != Some(profile) {
+                        let why = if busy { "another sign-in window is open." } else { "no window shows this profile." };
+                        let outs = self.ext.rt.request_failed(profile, request, &format!("identity.launchWebAuthFlow: {why}"));
+                        effects.extend(self.carry(outs, now));
+                        continue;
+                    }
+                    self.seq += 1;
+                    // Loaded as the extension's link (S10): its redirects never reach the private network.
+                    let load = Load { url: url.to_string(), seq: self.seq, opener: Some(redirect.clone()), file: false };
+                    self.ext.auth = Some(AuthSheet { profile, request, redirect, url: url.to_string(), title: String::new(), load });
+                }
+                runtime::Effect::EndAuthFlow { profile, request } => {
+                    if self.ext.auth.as_ref().is_some_and(|a| (a.profile, a.request) == (profile, request)) {
+                        self.ext.auth = None;
                     }
                 }
                 runtime::Effect::CloseTab { profile, tab } => {
@@ -303,10 +437,128 @@ impl<D: Platform> Shell<D> {
                         self.load_in(key, &url, Some(opener));
                     }
                 }
+                runtime::Effect::ScriptsChanged(profile) => {
+                    if let Some(store_id) = self.persistent_store(profile).filter(|_| ext::worlds_supported()) {
+                        ext::set_scripts(&store_id, self.ext.rt.scripts(profile));
+                    }
+                }
+                runtime::Effect::RunScript { profile, install_id, tab, run, request } => {
+                    let Some(world) = World::for_install(&install_id) else { continue };
+                    let key = TabKey { private: false, id: tab as Id };
+                    let live = self.extension_profile() == Some(profile) && self.model.lifecycle.live().any(|k| k == key) && ext::worlds_supported();
+                    if live {
+                        effects.push(Effect::Command(key, RUN, json!({ "world": world.name(), "request": request, "scripts": ext::run_scripts(&run) })));
+                    } else {
+                        let done = self.ext.rt.script_done(profile, &world, request, None, now);
+                        effects.extend(self.carry(done, now));
+                    }
+                }
+                runtime::Effect::Unnotify { profile, install_id, id } => {
+                    if self.ext.notification.as_ref().is_some_and(|(_, p, i, n)| (*p, i, n) == (profile, &install_id, &id)) {
+                        if self.can_open_notification() {
+                            self.notice = self.download_notices.first().map(|n| n.0.clone());
+                        }
+                        self.ext.notification = None;
+                    }
+                }
                 runtime::Effect::Close(_) | runtime::Effect::ActionChanged(_) => {}
             }
         }
         effects
+    }
+
+    /// A live view of a persistent tab of `profile` on screen to carry out an extension's call in:
+    /// the active tab, or with `front` false any live one.
+    fn extension_view(&self, profile: Id, front: bool) -> Option<TabKey> {
+        let usable = |k: &TabKey| !k.private && self.model.tab(*k).is_some() && self.model.lifecycle.live().any(|l| l == *k);
+        let on_screen = self.extension_profile() == Some(profile);
+        let active = self.model.active.filter(usable);
+        let any = || self.model.lifecycle.live().find(|k| usable(k) && self.model.profile_of(&self.core, *k) == Some(profile));
+        if front { active.filter(|_| on_screen) } else { active.filter(|_| on_screen).or_else(any) }
+    }
+
+    /// A view's answer to `RUN`.
+    pub(crate) fn extension_script_done(&mut self, key: TabKey, data: &Value, now: Instant) -> Vec<Effect> {
+        let world = data.get("world").and_then(Value::as_str).and_then(World::parse);
+        let (Some(profile), Some(world), Some(request)) = (self.model.profile_of(&self.core, key), world, data.get("request").and_then(Value::as_u64)) else {
+            return Vec::new();
+        };
+        let result = data.get("result").and_then(Value::as_str).map(str::to_owned);
+        let outs = self.ext.rt.script_done(profile, &world, request, result, now);
+        self.carry(outs, now)
+    }
+
+    /// A view's answer to `COOKIES`: the profile's jar, or whether the write went through.
+    pub(crate) fn extension_cookies(&mut self, key: TabKey, data: &Value, now: Instant) -> Vec<Effect> {
+        let (Some(profile), Some(request)) = (self.model.profile_of(&self.core, key).filter(|_| !key.private), data.get("request").and_then(Value::as_u64))
+        else {
+            return Vec::new();
+        };
+        let outs = match data.get("jar").and_then(Value::as_array) {
+            Some(jar) => {
+                let jar: Vec<engine::cookies::Cookie> = jar.iter().filter_map(engine::cookies::Cookie::from_json).collect();
+                let (tabs, policy) = (self.tab_infos(profile), self.policy(profile));
+                self.ext.rt.cookies_read(profile, request, &jar, &Call { tabs: &tabs, store: Some(&self.core.disk), policy: &policy, now })
+            }
+            None if data.get("ok") == Some(&Value::Bool(true)) => self.ext.rt.cookie_written(profile, request, Ok(())),
+            None => self.ext.rt.cookie_written(profile, request, Err("cookies.set: the cookie could not be stored.".to_owned())),
+        };
+        self.carry(outs, now)
+    }
+
+    /// A `download` event of a view: the answer to `DOWNLOAD` when it carries its request, else a
+    /// change of a download an extension started (`downloads.onChanged`).
+    pub(crate) fn extension_download(&mut self, data: &Value, now: Instant) -> Vec<Effect> {
+        let text = |k: &str| data.get(k).and_then(Value::as_str);
+        let asked = data.get("request").and_then(Value::as_u64);
+        let outs =
+            self.ext.transfers.event(&mut self.ext.rt, text("id").unwrap_or_default(), text("state").unwrap_or_default(), asked, text("name"), text("message"));
+        self.carry(outs, now)
+    }
+
+    /// An event of the sign-in sheet's view: it ends at the extension's redirect or a warned site,
+    /// and a level its view cannot change loads the page again in a fresh one.
+    pub fn auth_event(&mut self, name: &str, data: &Value, now: Instant) -> Vec<Effect> {
+        let text = |k: &str| data.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
+        match name {
+            engine::tarn_ext::AUTH_STOP_EVENT => return self.finish_auth(Url::parse(&text("url")).ok(), now),
+            "blocked" if text("reason") == "listed" && shield::Category::parse(&text("category")).is_some_and(shield::Category::warns) => {
+                return self.finish_auth(None, now);
+            }
+            _ => {}
+        }
+        let Some(auth) = self.ext.auth.as_mut() else { return Vec::new() };
+        match name {
+            "blocked" if text("reason") == "rebuild" => {
+                self.seq += 1;
+                auth.load = Load { url: text("url"), seq: self.seq, opener: Some(auth.url.clone()), file: false };
+            }
+            "committed" | "finished" if !text("url").is_empty() => (auth.url, auth.title) = (text("url"), text("title")),
+            "title" => auth.title = text("title"),
+            _ => {}
+        }
+        Vec::new()
+    }
+
+    /// Closes the sign-in sheet: the extension hears `redirect`, or that the user did not approve.
+    pub fn finish_auth(&mut self, redirect: Option<Url>, now: Instant) -> Vec<Effect> {
+        let Some(auth) = self.ext.auth.take() else { return Vec::new() };
+        let outs = self.ext.rt.auth_flow_done(auth.profile, auth.request, redirect.as_ref());
+        self.carry(outs, now)
+    }
+
+    /// Closes the sign-in sheet of `profile`, whose data or level is about to change.
+    pub fn close_auth_of(&mut self, profile: Id) {
+        if self.ext.auth.as_ref().is_some_and(|a| a.profile == profile) {
+            let effects = self.finish_auth(None, Instant::now());
+            self.ext.queued.extend(effects);
+        }
+    }
+
+    /// The user cancelled the transfer `id`; an extension that started it hears so.
+    pub(crate) fn extension_download_cancelled(&mut self, id: &str, now: Instant) -> Vec<Effect> {
+        let outs = self.ext.transfers.cancelled(&mut self.ext.rt, id);
+        self.carry(outs, now)
     }
 
     /// What an extension's navigation of `key` is judged from (S10): the page the tab committed,
@@ -321,9 +573,12 @@ impl<D: Platform> Shell<D> {
         page.filter(|u| !u.is_empty()).or_else(|| self.model.tab(key).map(|t| t.url.clone()).filter(|u| !u.is_empty()))
     }
 
-    /// The profile's Shield level changed: at Lockdown its extension pages close.
+    /// The profile's Shield level changed: at Lockdown its extension pages and sign-in sheet close.
     pub fn extension_level_changed(&mut self, profile: Id) {
         let policy = self.policy(profile);
+        if policy.level == ShieldLevel::Lockdown {
+            self.close_auth_of(profile);
+        }
         let outs = self.ext.rt.level_changed(profile, &policy);
         let effects = self.carry(outs, Instant::now());
         self.ext.queued.extend(effects);
@@ -342,6 +597,15 @@ impl<D: Platform> Shell<D> {
         self.ext.rt.actions(profile, self.model.active.map(|k| k.id as u64))
     }
 
+    /// The user ran an install's command other than `_execute_action` from the command bar.
+    pub fn run_command(&mut self, install_id: &str, name: &str, now: Instant) -> Vec<Effect> {
+        let Some(profile) = self.extension_profile() else { return Vec::new() };
+        let tab = self.model.active.and_then(|k| self.tab_infos(profile).into_iter().find(|t| t.id == k.id as u64));
+        let mut effects = self.route(profile, now, |rt, call| rt.command(profile, install_id, name, tab.as_ref(), call));
+        effects.extend(std::mem::take(&mut self.ext.queued));
+        effects
+    }
+
     /// The user chose an action entry: its popup opens, or its background hears `onClicked`.
     pub fn click_action(&mut self, install_id: &str, now: Instant) -> Vec<Effect> {
         let Some(profile) = self.extension_profile() else { return Vec::new() };
@@ -356,15 +620,15 @@ impl<D: Platform> Shell<D> {
         effects
     }
 
-    /// Opens the install's options page in the popup's place; an open popup closes first, and an
-    /// options page already open stays.
-    pub fn open_options(&mut self, profile: Id, install_id: &str, now: Instant) -> Vec<Effect> {
-        if self.ext.rt.page(profile, install_id, PageKind::Options).is_some() {
+    /// Opens the install's options page or side panel (`kind`) in the popup's place; an open popup
+    /// closes first, and such a page already open stays.
+    pub fn open_options(&mut self, profile: Id, install_id: &str, kind: PageKind, now: Instant) -> Vec<Effect> {
+        if self.ext.rt.page(profile, install_id, kind).is_some() {
             return std::mem::take(&mut self.ext.queued);
         }
         let mut effects = self.close_popup();
-        if let Some(page) = self.page(profile, install_id, PageKind::Options) {
-            self.ext.rt.page_opened(profile, install_id, PageKind::Options, page, now);
+        if let Some(page) = self.page(profile, install_id, kind) {
+            self.ext.rt.page_opened(profile, install_id, kind, page, now);
         }
         effects.extend(std::mem::take(&mut self.ext.queued));
         effects

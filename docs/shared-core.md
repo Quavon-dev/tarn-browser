@@ -63,6 +63,11 @@ Every shell's web view offers the same operations and reports the same events. T
   Capture Area draws its rectangle in the shell over a still snapshot of the page
   (`capture::drag_area`), with no script on the page, and so does the developer Measure tool
   (`browser_core::measure`, offered with `palette::State::developer`, where Web Inspector is);
+- `live_items` (S33): the address the page answered from and the candidates for a live folder's
+  items (`page_scripts::live_items_script`, isolated world, nothing under Lockdown), read once a
+  page the user opened at a live folder's source has loaded (`browser_core::live_folder::wanted`)
+  and handed to `live_folder::apply`. NSH components: `readLiveItems` `{seq}`, answered by
+  `liveItems` `{seq, url, text}`; Android runs it in the page world;
 - `agent` and `set_agent_gate` (S31): `agent` runs an agent script (`engine::agent_scripts`,
   built by `browser_core::agent::control`) in the isolated world (a user gesture on WebKit, as
   every isolated-world script there, S23; none on Chromium), and answers its text, empty under Lockdown; `set_agent_gate`
@@ -120,6 +125,12 @@ Every shell's web view offers the same operations and reports the same events. T
   by `jsonText`); iOS (WebKit's `reloadFromOrigin`) and Android (one reload with
   `WebSettings.LOAD_NO_CACHE`, back to `LOAD_DEFAULT` when the page finishes, fails or stops) have
   `reloadFromOrigin`; they do not have the others yet;
+- `download`: an extension's `downloads.download` (S18) saved through the view's profile and its
+  download checks as a link the user saved there, under the name it asked for, kept in Downloads;
+  it answers with the download's id once it saves, or why it did not, and its `Download*` events
+  follow. Its address and every redirect must pass `tarn_ext::download_hop_allowed` before they are requested.
+  NSH: the `extensionDownload` command on iOS and Android, `download` on Linux, whose `download`
+  events carry the shell's `request` until the download has its own id;
 - `filtered`: whether the view applies Shield's rules;
 - start-of-document page-world scripts: `engine::page_scripts::ALWAYS_VISIBLE` in every view but
   Lockdown's, and `shield::youtube::script` where blocking is not paused and Block YouTube ads is
@@ -189,6 +200,27 @@ adds:
   own (Chromium) attaches it, with the same scripts, before its first document.
 - `post_extension_message(&World, Option<FrameId>, &str)`: calls `__tarnExtReceive(json)` in that
   world of one frame, or of every frame where the world runs (`None`).
+- `run_extension_script(&World, &ScriptRun, request)` (NSH: the `extensionRun` command on iOS and
+  Android, answered by `extensionScriptDone`; on Linux `webview::ext::run`, answered by
+  `Event::ScriptDone`): runs `tarn_ext::run_scripts` now in the
+  view's top frame, in the install's world (made there, with the engine's transport and the
+  bootstrap, where no content script made it), never the page's own world; every script first
+  checks that the frame still shows `ScriptRun::origin`. A view with a gate answers each call once
+  with the event `ExtensionScriptDone { world, request, result }`: the last script's string
+  completion value (empty for another value), `None` when it threw or nothing ran (no page, a
+  Lockdown view, a view without the install's world). The shell hands it to `Runtime::script_done`.
+- `set_extension_menu(ExtensionMenu)`: asked synchronously as a page's context menu opens, with the
+  `MenuContext` (page, subframe, link, image or media, editable, and over a selection its text, or
+  empty text where the engine cannot read it then); the engine shows each `MenuGroup` after its
+  own entries, a submenu named after the install with each entry below its parent. A choice is the
+  event `ExtensionMenu { install_id, id, ctx }` with `MenuContext::unread`: the shell reads the
+  top document's selection with `selected_text` while the page shows the menu's origin and calls
+  `Runtime::menu_clicked`, which lists the entries again before it believes the choice. NSH shells,
+  which run on their own thread, keep a tab's `Runtime::page_menu` as the prop `extensionMenu`
+  (`PageMenu::to_json`, read back by `from_json`, which checks every item again) and list
+  `PageMenu::entries`, only for the origin it was made for; a choice is the event `extensionMenu`
+  `{install, id, ctx}` (`MenuContext::to_json`), with `url` where the selection was read. What
+  each NSH engine cannot report is a gap in its plan doc.
 - Event `ExtensionMessage { world, frame, origin, json }`: the world called `__tarnExtPost(json)`.
   The engine defines `__tarnExtPost` only in that world (or in an extension page's main world) and
   fills `world`, `frame` and, for a subframe, `origin` (the frame document's web origin) from where
@@ -244,16 +276,18 @@ Store install link: every implementation cancels a main-frame navigation the use
 (`nav_policy::store_link_asks`: a shell load that is not a link or pop-up the shell loads for a
 page, or a link click with a user gesture)
 whose URL `tarn_ext::store_install` maps to a catalog id (exactly
-`https://extensions.tarnbrowser.com/install/<id>`, with or without a final `/`), before any
-request, and reports `Event::StoreInstall(id)`; NSH engines emit `tarn_ext::STORE_EVENT`
-(`storeInstall`, `{id}`). Redirects, subframes and script navigations without a gesture load
+`https://extensions.tarnbrowser.com/install/<id>` or `https://themes.tarnbrowser.com/install/<id>`,
+with or without a final `/`), before any request, and reports `Event::StoreInstall(payload)`; NSH
+engines emit `tarn_ext::STORE_EVENT` (`storeInstall`, `{id: payload}`). The payload is the id, with
+`theme:` before it for the theme store; shells read it with `tarn_ext::StoreLink::parse`, so the
+engines carry both stores' links the same way. Redirects, subframes and script navigations without a gesture load
 normally. WebKit on macOS reads the gesture from the navigation action's private
 `_isUserInitiated` and redirects from `_isRedirect`; without them only shell loads count. iOS uses
 only public signals: a shell load or a main-frame `linkActivated` navigation, script-started ones
 and redirects after a link click included. The shell takes at most one store link per `install::STORE_LINK_INTERVAL` (10 s,
 `Core::admit_store_link`) and ignores the others without a sheet. It makes no request on the
-link: `extensions::install::store_step` (with `Core::store_link_allowed` for the tab and the
-catalog copy the shell already holds) returns the entry, which the shell keeps in an
+link: `extensions::install::store_step` (with `Core::store_link_allowed` for the tab, its store's host
+and the catalog copy the shell already holds) returns the entry, which the shell keeps in an
 `install::StoreSheet` and Settings › Extensions shows with `store_sheet`, or the notice the shell
 shows on the tab (no fresh catalog: load it in Settings › Extensions). A new store link replaces
 the sheet under a new `StoreToken` (sequence number, id and SHA-256); closing the Extensions pane
@@ -263,6 +297,13 @@ after the sheet appeared (on macOS and Windows also only while `Browser::layout_
 `store_confirm` checks everything again (and the same entry), then `Install::Official(entry)`; when the unpacked package's source is that entry
 (`store_confirmed`) the shell confirms it without a second prompt. Settings › Extensions links
 `extensions::STORE_URL` on every client.
+
+A theme store link goes the same way into Settings › Appearance, with `theme_fetch::store_step`,
+`store_confirm` and `store_sheet` and a `StoreSheet<theme_fetch::StoreOffer>`. Without a fresh
+catalog copy the sheet offers only the id (`StoreOffer::Unlisted`) and a Continue button, which
+loads the catalog and replaces the sheet with the entry under a new token and delay; Install then
+calls `fetch_official` and `save_official`. Settings › Appearance links `THEME_STORE_URL` on every
+client and checks installed official themes for updates only when the user asks.
 
 The shim (`tarn_ext_shim.js`) defines `chrome.*` and `browser.*` and talks only through these two
 functions: it sends `{"id": <n or null>, "call": "<api>", "args": [...]}` and receives
@@ -395,7 +436,8 @@ reopen stack, with the sidebar's tab order, number-key slots, cycling, the tab a
 the tab to show when none is active, new tabs, pin, folder, group and move-to-space commands,
 which space a window reopens on and the private space. Where a new tab goes is one rule,
 `Model::insert_index` (`Model::open_tab` with `Opened::Typed` or `Opened::Link(opener)`): a typed or new
-tab on top of the unpinned tabs, a tab a link or pop-up opened after its opener and the tabs opened
+tab on top of the unpinned tabs with tabs at the side, and at their end with tabs on top
+(`TabPlacement::shown`, so a phone always puts it on top), a tab a link or pop-up opened after its opener and the tabs opened
 from it before, in opening order, in the opener's group; the openers are kept in memory only.
 `browser_core::undo::Stack` (`Model::undo`) is the window's Undo: `Model::push_closed` puts a close on
 the reopen stack and the undo stack, `sidebar::drop_tab` and `sidebar::clean_up` add the move or Clean
@@ -435,7 +477,7 @@ shortcut after it ran from the command bar (`Throttle::hint`, text `hints::text`
 `MAX_SHOWS` times per command, never in a profile's first day, at least `QUIET` (two days) after the
 profile's last tip, never while the user is typing (on macOS and Windows: while a text field has the
 keyboard), and never once Settings turns off
-`prefs::FEATURE_HINTS` (Settings › Appearance › Tips on every client, explained by `hints::NOTE`).
+`prefs::FEATURE_HINTS` (Settings › Appearance, Shortcut tips, on every client, explained by `hints::NOTE`).
 Counters live in the profile's `feature_hints` rows, which go with the profile; a private space or
 burner tab offers none (`Core::feature_hint` takes the space's `(private, id)`, and the store
 refuses to count for a private profile). macOS and Windows offer one after a command bar command, Linux after a

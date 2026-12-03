@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use browser_core::tabs::TabKey;
 use serde_json::{Map, Value, json};
 use shield::lists;
@@ -6,14 +9,22 @@ use super::{Browser, pages::Request};
 
 impl Browser {
     pub fn styles(&self, key: TabKey) -> Value {
-        let Some(profile) = self.model.profile_of(&self.core, key) else { return json!({}) };
-        let store = self.core.store(key.private);
+        self.styles_in(key.private, self.model.profile_of(&self.core, key))
+    }
+
+    pub fn styles_in(&self, private: bool, profile: Option<store::Id>) -> Value {
+        let Some(profile) = profile else { return json!({}) };
+        let store = self.core.store(private);
         let styles = engine::page_scripts::site_styles(store.site_css(profile).unwrap_or_default(), store.dark_sites(profile).unwrap_or_default());
         Value::Object(styles.into_iter().map(|(h, css)| (h, Value::from(css))).collect())
     }
 
     pub fn zaps(&self, key: TabKey) -> Value {
-        let Some(profile) = self.model.profile_of(&self.core, key).filter(|_| !key.private) else { return json!({}) };
+        self.zaps_in(key.private, self.model.profile_of(&self.core, key))
+    }
+
+    pub fn zaps_in(&self, private: bool, profile: Option<store::Id>) -> Value {
+        let Some(profile) = profile.filter(|_| !private) else { return json!({}) };
         let mut map = Map::new();
         for (host, selector) in self.core.disk.zapped_elements(profile).unwrap_or_default() {
             if let Value::Array(list) = map.entry(host).or_insert_with(|| Value::Array(Vec::new())) {

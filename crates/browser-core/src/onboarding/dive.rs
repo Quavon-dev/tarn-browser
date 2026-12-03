@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The first-launch dive, the same on every client that draws it: the Tarn mark parts around its
 //! lake, the view falls through the surface and sinks into dark water. A shell draws each layer at
 //! the pose `pose` gives it for the progress `t` from 0 to 1.

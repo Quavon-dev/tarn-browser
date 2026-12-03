@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::rc::Rc;
 
 use browser_core::command::ENGINES;
@@ -22,7 +25,7 @@ use super::{
 use crate::shell::{FILTER_SWITCHES, LIVE_TABS_DEFAULT, SpaceItem};
 use crate::theme::{GAP, SHEET_WIDTH, Secure, TAB_MIN_WIDTH, TAB_PREVIEW_HEIGHT, TEXT_TITLE, TOUCH_TARGET, Theme};
 use tarn_nsh_shared::appearance::choice_row;
-use tarn_nsh_shared::controls::{Segment, described, empty, empty_state, list_row, row_action, section_with};
+use tarn_nsh_shared::controls::{Segment, choices, described, empty, empty_state, list_row, row_action, section_with};
 use tarn_nsh_shared::icons as glyphs;
 use tarn_nsh_shared::panes::{self, Pane};
 
@@ -310,6 +313,7 @@ fn tabs(ui: Ui) -> impl IntoElement {
                 .child(dynamic(move || {
                     ui.read(|s| browser_core::sidebar::cleanable(&s.model)).then(|| {
                         pill("Clean Up", move || {
+                            tarn_nsh_shared::motion::resort();
                             ui.act(|s| {
                                 s.clean_up();
                                 Vec::new()
@@ -382,12 +386,20 @@ fn tab_card(ui: Ui, key: TabKey, title: String, url: String) -> View {
                         })
                     })
                 }))
-                .child(icon_button(icons::CLOSE, "Close Tab", move || {
-                    tarn_nsh_shared::haptics::play(browser_core::haptics::Event::TabClosed);
-                    ui.act(|s| {
-                        s.close_tab(key);
-                        Vec::new()
-                    })
+                .child(dynamic(move || match ui.read(|s| s.return_url(key).filter(|_| s.model.tab(key).is_some_and(|t| t.kind == store::TabKind::Pinned))) {
+                    Some(_) => icon_button(icons::MINUS, "Return to Pinned URL", move || {
+                        ui.act(|s| {
+                            s.return_to_pinned(key);
+                            Vec::new()
+                        })
+                    }),
+                    None => icon_button(icons::CLOSE, "Close Tab", move || {
+                        tarn_nsh_shared::haptics::play(browser_core::haptics::Event::TabClosed);
+                        ui.act(|s| {
+                            s.close_or_unload(key);
+                            Vec::new()
+                        })
+                    }),
                 })),
         )
         .child(
@@ -639,19 +651,21 @@ fn site_shield(ui: Ui) -> impl IntoElement {
         }))
         .child(dynamic(move || {
             host().map(|_| {
-                levels(own, move |level| {
-                    ui.act(|s| {
-                        s.set_site_level(level);
-                        Vec::new()
-                    })
-                }, true)
+                levels(
+                    own,
+                    move |level| {
+                        ui.act(|s| {
+                            s.set_site_level(level);
+                            Vec::new()
+                        })
+                    },
+                    true,
+                )
             })
         }))
         .child(super::cert::trusted(ui))
         .child(caption(move || format!("Profile default: {}", super::bars::level_name(Some(ui.read_data(|s| s.default_level()))))))
-        .child(caption(
-            "Standard removes tracking parameters from addresses you open and blocks requests to your private network. Strict adds HTTPS-only. Lockdown also turns JavaScript off and keeps website data in memory.",
-        ))
+        .child(caption(move || ui.read_data(|s| s.levels_note())))
         .child(sheets::site(ui))
 }
 
@@ -793,31 +807,20 @@ pub(super) fn layout_rows(ui: Ui) -> Vec<AnyElement> {
 
 /// Settings › Appearance › Design, below Corners: the Mac layout's sidebar; the address stays in the toolbar on touch.
 pub(super) fn sidebar_rows(ui: Ui) -> Vec<AnyElement> {
-    use browser_core::prefs::{DIM_SLEEPING, SIDEBAR_CARDS, SIDEBAR_CHATS, SMALL_TILES, UNREAD_DOTS};
+    use browser_core::prefs::{DIM_SLEEPING, PULL_REQUEST_GROUP, SIDEBAR_CARDS, SIDEBAR_CHATS, TileShape, UNREAD_DOTS};
+    use browser_core::settings::{GROUPS_NOTE, UNREAD_NOTE};
     vec![
-        mac_only(ui, move || {
-            choice_row(
-                "Pinned sites",
-                "The tiles at the top of the sidebar: large, or a compact row that fits more.",
-                switch_choice(ui, SMALL_TILES, [("Large", false), ("Compact", true)]),
-            )
-        }),
+        switch_line(ui, PULL_REQUEST_GROUP, "Group pull requests", "Pull and merge request tabs you open from now on gather under the pinned tabs."),
+        mac_only(ui, move || choice_row("Pinned sites", TileShape::NOTE, tile_shape_choice(ui))),
         mac_only(ui, move || {
             choice_row(
                 "Groups and folders",
-                "Cards show a folder icon and, when closed, the first sites and how many tabs; Classic keeps the coloured badges.",
+                format!("{} {}", GROUPS_NOTE.0, GROUPS_NOTE.1),
                 switch_choice(ui, SIDEBAR_CARDS, [("Cards", true), ("Classic", false)]),
             )
         }),
         mac_only(ui, move || switch_line(ui, SIDEBAR_CHATS, "Chats", "Your latest assistant chats under the pinned sites, while the profile's AI is on.")),
-        mac_only(ui, move || {
-            switch_line(
-                ui,
-                UNREAD_DOTS,
-                "Mark changed tabs",
-                "A dot on a tab whose page changed its title while you looked elsewhere, such as a new message count.",
-            )
-        }),
+        mac_only(ui, move || switch_line(ui, UNREAD_DOTS, "Mark changed tabs", format!("{} {}", UNREAD_NOTE.0, UNREAD_NOTE.1))),
         mac_only(ui, move || {
             switch_line(ui, DIM_SLEEPING, "Dim sleeping tabs", "Grey out the icons of tabs that sleep to save memory, with a moon beside them.")
         }),
@@ -848,14 +851,39 @@ fn switch_choice(ui: Ui, switch: browser_core::prefs::Switch, choices: [(&str, b
     )
 }
 
-fn switch_line(ui: Ui, switch: browser_core::prefs::Switch, name: &'static str, about: &'static str) -> AnyElement {
+fn tile_shape_choice(ui: Ui) -> View {
+    use browser_core::prefs::{SMALL_TILES, TileShape, WIDE_TILES};
+    let shape = move || ui.read_data(|s| TileShape::new(s.switch_on(SMALL_TILES), s.switch_on(WIDE_TILES)));
+    segmented(
+        TileShape::NAMES
+            .iter()
+            .enumerate()
+            .map(|(ix, name)| -> Segment {
+                (
+                    (*name).to_owned(),
+                    Box::new(move || shape().index() == ix),
+                    Box::new(move || {
+                        ui.act(|s| {
+                            for (switch, on) in TileShape::from_index(ix).switches() {
+                                s.set_switch(switch, on);
+                            }
+                            Vec::new()
+                        })
+                    }),
+                )
+            })
+            .collect(),
+    )
+}
+
+fn switch_line(ui: Ui, switch: browser_core::prefs::Switch, name: &'static str, about: impl Into<SharedString>) -> AnyElement {
     let flip = move || {
         ui.act(|s| {
             s.set_choice(switch, !s.switch_on(switch));
             Vec::new()
         })
     };
-    described(switch_row(name, move || ui.read_data(|s| s.switch_on(switch)), flip), about).into_element()
+    described(switch_row(name, move || ui.read_data(|s| s.switch_on(switch)), flip), about.into()).into_element()
 }
 
 fn pane_heading(pane: Pane) -> impl IntoElement {
@@ -951,8 +979,19 @@ impl tarn_nsh_shared::notes::Host for Notes {
     }
 }
 
-const TOUCH_PANES: [Pane; 10] =
-    [Pane::Profile, Pane::General, Pane::Appearance, Pane::Tabs, Pane::Search, Pane::Privacy, Pane::Permissions, Pane::Snippets, Pane::Notes, Pane::Ai];
+const TOUCH_PANES: [Pane; 11] = [
+    Pane::Profile,
+    Pane::General,
+    Pane::Appearance,
+    Pane::Tabs,
+    Pane::Search,
+    Pane::Privacy,
+    Pane::Permissions,
+    Pane::Snippets,
+    Pane::Notes,
+    Pane::Ai,
+    Pane::Sync,
+];
 
 pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
     let body = view().gap_2();
@@ -973,22 +1012,51 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                     })
                     .collect(),
             ))
-            .child(section("Downloads"))
-            .child(framed(group().child(described(
-                switch_row(
-                    "Sort downloads into folders",
-                    move || ui.read_data(|s| s.setting_on(crate::scripts::SORT_DOWNLOADS)),
-                    move || {
-                        ui.act(|s| {
-                            let on = s.setting_on(crate::scripts::SORT_DOWNLOADS);
-                            s.set_setting_on(crate::scripts::SORT_DOWNLOADS, !on)
-                        })
-                    },
-                ),
-                "Images, Videos, Audio, Documents, Archives and Installers inside Downloads.",
-            ))))
-            .child(section("Setup"))
-            .child(framed(group().child(row(icons::SPARKLES, "Set Up Tarn Again…", move || super::onboarding::open(ui)))))
+            .child(when(
+                move || crate::platform::RECEIVES_LINKS,
+                move || {
+                    use browser_core::prefs::{LOCALHOST_FROM_APPS_MOBILE, MINI_WINDOW, MINI_WINDOW_CHOICES, MINI_WINDOW_NOTE};
+                    let mini = when(
+                        move || ui.read_data(|s| s.mini_windows),
+                        move || {
+                            choice_row(
+                                "Open links from other apps in",
+                                format!("{} {}", MINI_WINDOW_NOTE.0, MINI_WINDOW_NOTE.1),
+                                switch_choice(ui, MINI_WINDOW, [(MINI_WINDOW_CHOICES[0], true), (MINI_WINDOW_CHOICES[1], false)]),
+                            )
+                        },
+                    );
+                    let localhost = switch_line(
+                        ui,
+                        LOCALHOST_FROM_APPS_MOBILE,
+                        "Open localhost links from other apps",
+                        "A link to this device opens like a typed address and may lead elsewhere on your network. Off: Tarn refuses it. Applies to every profile.",
+                    );
+                    view().gap_2().child(section("Links from other apps")).child(framed(group().child(mini).child(localhost)))
+                },
+            ))
+            .child(section("Downloads and setup"))
+            .child(framed(
+                group()
+                    .child(
+                        described(
+                            switch_row(
+                                "Sort downloads into folders",
+                                move || ui.read_data(|s| s.setting_on(crate::scripts::SORT_DOWNLOADS)),
+                                move || {
+                                    ui.act(|s| {
+                                        let on = s.setting_on(crate::scripts::SORT_DOWNLOADS);
+                                        s.set_setting_on(crate::scripts::SORT_DOWNLOADS, !on)
+                                    })
+                                },
+                            ),
+                            "Images, Videos, Audio, Documents, Archives and Installers inside Downloads.",
+                        )
+                        .border_b_1()
+                        .border_color(Theme::separator),
+                    )
+                    .child(row(icons::SPARKLES, "Set Up Tarn Again…", move || super::onboarding::open(ui))),
+            ))
             .child(section("About"))
             .child(
                 view()
@@ -1002,17 +1070,29 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                     .child(pill("Open-source licences", move || ui.show(Screen::Licences))),
             ),
         Pane::Appearance => body.child(layout_choice(ui)).child(super::appearance::pane(ui)),
-        Pane::Tabs => body
-            .child(section_with("Memory", "Sleeping tabs reload when you return; pinned tabs, tiles and tabs playing media stay awake."))
-            .child(section("Tabs kept awake"))
-            .child(tab_choices(ui, LIVE_TABS_KEY, LIVE_TABS.to_vec(), LIVE_TABS_DEFAULT))
-            .child(caption("Fewer saves memory."))
-            .child(section("Sleep background tabs after"))
-            .child(tab_choices(ui, SLEEP_AFTER_KEY, sleep_after_options(), SLEEP_AFTER_DEFAULT))
-            .child(caption("Sooner when memory is short or the device saves power.").number_of_lines(0)),
+        Pane::Tabs => {
+            body.child(section_with("Memory", "Sleeping tabs reload when you return; pinned tabs, tiles and tabs playing media stay awake.")).child(framed(
+                group()
+                    .child(
+                        choice_row(
+                            "Tabs kept awake",
+                            "Fewer saves memory.",
+                            tab_choices(ui, "Tabs kept awake", LIVE_TABS_KEY, LIVE_TABS.to_vec(), LIVE_TABS_DEFAULT),
+                        )
+                        .border_b_1()
+                        .border_color(Theme::separator),
+                    )
+                    .child(choice_row(
+                        "Sleep background tabs after",
+                        "Sooner when memory is short or the device saves power.",
+                        tab_choices(ui, "Sleep background tabs after", SLEEP_AFTER_KEY, sleep_after_options(), SLEEP_AFTER_DEFAULT),
+                    )),
+            ))
+        }
         Pane::Search => body
             .child(section("Search engine"))
-            .child(segmented(
+            .child(choices(
+                "Search engine",
                 ENGINES
                     .iter()
                     .enumerate()
@@ -1030,48 +1110,57 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                     })
                     .collect(),
             ))
-            .child(section("Suggestions"))
-            .child(framed(group().child(described(
-                switch_row(
-                    "Suggest open tabs and history",
-                    move || ui.read_data(|s| s.suggesting()),
-                    move || {
-                        ui.act(|s| {
-                            let on = s.suggesting();
-                            s.set_setting_on(SUGGESTIONS, !on)
-                        })
-                    },
-                ),
-                "Shown under the address field while you type. Nothing you type leaves this device before you open it.",
-            ))))
-            .child(section("History"))
-            .child(framed(group().child(described(
-                switch_row(
-                    "Search the text of visited pages",
-                    move || ui.read_data(|s| s.setting_on(crate::scripts::HISTORY_TEXT)),
-                    move || {
-                        ui.act(|s| {
-                            let on = s.setting_on(crate::scripts::HISTORY_TEXT);
-                            s.set_setting_on(crate::scripts::HISTORY_TEXT, !on)
-                        })
-                    },
-                ),
-                "Keeps up to 4 KB of each page's text on this device for History search. Never in a private space; turning it off deletes it.",
-            ))))
-            .child(section("Shortcuts"))
-            .child(framed(group().child(described(
-                switch_row(
-                    "Search shortcuts",
-                    move || ui.read_data(|s| s.search_shortcuts()),
-                    move || {
-                        ui.act(|s| {
-                            let on = s.search_shortcuts();
-                            s.set_setting_on(SEARCH_SHORTCUTS, !on)
-                        })
-                    },
-                ),
-                SEARCH_SHORTCUTS_NOTE,
-            )))),
+            .child(section("Suggestions and history"))
+            .child(framed(
+                group()
+                    .child(
+                        described(
+                            switch_row(
+                                "Suggest open tabs and history",
+                                move || ui.read_data(|s| s.suggesting()),
+                                move || {
+                                    ui.act(|s| {
+                                        let on = s.suggesting();
+                                        s.set_setting_on(SUGGESTIONS, !on)
+                                    })
+                                },
+                            ),
+                            browser_core::settings::SUGGESTIONS_NOTE,
+                        )
+                        .border_b_1()
+                        .border_color(Theme::separator),
+                    )
+                    .child(
+                        described(
+                            switch_row(
+                                "Search the text of visited pages",
+                                move || ui.read_data(|s| s.setting_on(crate::scripts::HISTORY_TEXT)),
+                                move || {
+                                    ui.act(|s| {
+                                        let on = s.setting_on(crate::scripts::HISTORY_TEXT);
+                                        s.set_setting_on(crate::scripts::HISTORY_TEXT, !on)
+                                    })
+                                },
+                            ),
+                            "Keeps up to 4 KB of each page's text on this device for History search. Never in a private space; turning it off deletes it.",
+                        )
+                        .border_b_1()
+                        .border_color(Theme::separator),
+                    )
+                    .child(described(
+                        switch_row(
+                            "Search shortcuts",
+                            move || ui.read_data(|s| s.search_shortcuts()),
+                            move || {
+                                ui.act(|s| {
+                                    let on = s.search_shortcuts();
+                                    s.set_setting_on(SEARCH_SHORTCUTS, !on)
+                                })
+                            },
+                        ),
+                        SEARCH_SHORTCUTS_NOTE,
+                    )),
+            )),
         Pane::Privacy => body
             .child(section_with("Filter lists", "Shield's built-in rules always apply. Nothing is accepted or refused for you."))
             .child(framed(
@@ -1083,10 +1172,22 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                                 *name,
                                 move || ui.read_data(|s| s.filter_switch(key)),
                                 move || {
+                                    if *key == "block_malware" {
+                                        let mut change = None;
+                                        ui.act(|s| {
+                                            change = Some(s.toggle_set_switch(key));
+                                            Vec::new()
+                                        });
+                                        if let Some(change) = change {
+                                            super::filters::sets_switched(ui, change);
+                                        }
+                                        return;
+                                    }
                                     ui.act(|s| {
                                         s.set_filter_switch(key, !s.filter_switch(key));
                                         Vec::new()
-                                    })
+                                    });
+                                    super::filters::switched(ui);
                                 },
                             )
                             .border_b_1()
@@ -1095,11 +1196,24 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                         .collect::<Vec<_>>(),
                 ),
             ))
-            .child(
-                caption("No filter lists are installed on this device yet; these switches apply once they are. Cookie banners then uses EasyList Cookie and uBlock Cookie Notices.")
-                    .number_of_lines(0)
-                    .px_1(),
-            )
+            .child(caption(move || ui.read_data(|s| s.lists_note())).number_of_lines(0).px_1())
+            .children(shield::update::configured().then(|| section("Filter-list updates")))
+            .children(shield::update::configured().then(|| caption(move || ui.read_data(|s| s.filter_status())).number_of_lines(0).px_1()))
+            .children(shield::update::configured().then(|| {
+                framed(group().child(described(
+                    switch_row(
+                        "Download filter-list updates",
+                        move || ui.read_data(|s| s.filters.updates),
+                        move || {
+                            ui.act(|s| {
+                                s.set_filter_updates(!s.filters.updates);
+                                Vec::new()
+                            })
+                        },
+                    ),
+                    crate::filters::UPDATES_NOTE,
+                )))
+            }))
             .child(caption(SAFE_BROWSING_NOTE).number_of_lines(0).px_1())
             .child(section("Shield card"))
             .children(
@@ -1115,13 +1229,15 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
         Pane::Ai if !tarn_nsh_shared::assistant::offered(super::assistant::Host(ui)) => return None,
         Pane::Ai => body.child(tarn_nsh_shared::assistant::settings_pane(super::assistant::Host(ui), ui.chat)),
         Pane::Profiles => body.child(spaces(ui)),
+        Pane::Sync => body.child(super::sync::pane(ui)),
         Pane::Developer | Pane::Shortcuts => return None,
     })
 }
 
-fn tab_choices(ui: Ui, key: &'static str, options: Vec<&'static str>, default: usize) -> View {
+fn tab_choices(ui: Ui, name: &str, key: &'static str, options: Vec<&'static str>, default: usize) -> View {
     let all = Rc::new(options.clone());
-    segmented(
+    choices(
+        name,
         options
             .into_iter()
             .enumerate()
@@ -1415,7 +1531,13 @@ fn spaces(ui: Ui) -> impl IntoElement {
                     .child(icon_button(icons::PENCIL, "Edit Space", move || ui.show(Screen::SpaceEdit(ix))))
             },
         ))))
-        .child(ui.read(|s| s.can_add_space()).then(|| framed(group().child(row(icons::PLUS, "New Space", move || ui.show(Screen::SpaceNew))))))
+        .child(ui.read(|s| s.can_add_space()).then(|| {
+            framed(group().child(row(icons::PLUS, "New Space", move || ui.show(Screen::SpaceNew))).child(row(
+                icons::FOLDER_OPEN,
+                "Import Space\u{2026}",
+                move || super::space_share::import(ui),
+            )))
+        }))
         .child(caption("A profile keeps its own cookies and website data; its spaces share them."))
         .child(dynamic(move || (!ui.read(|s| s.model.private())).then(|| sheets::snapshots(ui))))
 }

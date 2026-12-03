@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::cell::Cell;
 
 use browser_core::shield_card::{motto, thousands};
@@ -57,6 +60,16 @@ pub(in crate::ui) fn start_pills(ui: Ui) -> impl IntoElement {
                             menu_item("New Space…", ui.read(|s| s.can_add_space()), move || {
                                 open.set(None);
                                 ui.show(Screen::SpaceNew);
+                            })
+                            .into_element(),
+                            menu_item("Share Space…", !private, move || {
+                                open.set(None);
+                                crate::ui::space_share::share(ui, ui.read(|s| s.model.space_ix));
+                            })
+                            .into_element(),
+                            menu_item("Import Space…", !private && ui.read(|s| s.can_add_space()), move || {
+                                open.set(None);
+                                crate::ui::space_share::import(ui);
                             })
                             .into_element(),
                         ]

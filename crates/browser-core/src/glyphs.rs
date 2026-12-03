@@ -1,8 +1,12 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 pub fn glyph(kind: &str) -> &'static str {
     match kind {
         "camera" | "camera and microphone" | "camera+microphone" => "camera",
         "microphone" => "mic",
         "location" | "geolocation" => "map-pin",
+        crate::prompts::PROTECTED_MEDIA => "play",
         "notifications" => "bell",
         "credentials" | "certificate" => "key-round",
         "extension" => "shield",

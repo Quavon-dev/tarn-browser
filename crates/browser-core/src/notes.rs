@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Per-profile notes (`store::Note`) the user writes: the list, search and editor every client
 //! renders. A note reaches the assistant only as `as_pill`, after the user attaches it; notes are
 //! never synced and a private space or burner tab has none.

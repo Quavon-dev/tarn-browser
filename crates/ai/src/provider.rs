@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::io::{BufRead, Read};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -18,6 +21,16 @@ pub struct Request {
 /// set `cancel` to stop between received chunks.
 pub trait Provider {
     fn stream(&self, req: &Request, cancel: &AtomicBool, on_text: &mut dyn FnMut(&str)) -> Result<(), AiError>;
+}
+
+/// A provider that cannot answer, such as a CLI without a path; it says why when asked, so a
+/// command the on-device model takes still runs.
+pub struct Unavailable(pub String);
+
+impl Provider for Unavailable {
+    fn stream(&self, _: &Request, _: &AtomicBool, _: &mut dyn FnMut(&str)) -> Result<(), AiError> {
+        Err(AiError::Unavailable(self.0.clone()))
+    }
 }
 
 impl Request {

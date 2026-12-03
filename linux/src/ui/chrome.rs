@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The sidebar's own parts: navigation at its top, with the address pill below while it holds the
 //! toolbar (`Browser::sidebar_chrome`), chats and Tidy in the list, downloads, the space switcher and the
 //! profile at its bottom edge.
@@ -13,6 +16,9 @@ use crate::icons;
 use crate::theme::{SYSTEM_FONT, Secure, TOOLBAR_HEIGHT, Theme, themed};
 
 const PILL: f32 = 36.;
+/// How far the shield sits from the pill's edge on every side, so their curves run parallel.
+const PILL_INSET: f32 = 4.;
+const SHIELD: f32 = PILL - 2. * PILL_INSET;
 
 /// Back, Forward and Reload, their tooltips on `side`, away from the page.
 pub(super) fn history(ui: Ui, side: Placement) -> View {
@@ -75,10 +81,10 @@ fn address(ui: Ui) -> View {
         .items_center()
         .gap_2()
         .h(px(PILL))
-        .pl(px(4.))
+        .pl(px(PILL_INSET - 1.))
         .pr(px(4.))
         .rounded(px(PILL / 2.))
-        .bg(Secure::chip())
+        .bg(Secure::chip)
         .border_1()
         .border_color(move || if ui.editing.get() { Theme::accent_text() } else { Secure::hairline() })
         .font_family(SYSTEM_FONT)
@@ -89,7 +95,7 @@ fn address(ui: Ui) -> View {
             if ui.snap.with(|s| s.host.is_empty()) {
                 view().w(px(28.)).items_center().text_color(Secure::muted()).child(icons::icon(icons::SEARCH, 16.)).into_element()
             } else {
-                super::shield_chip(ui).rounded_full().into_element()
+                super::shield_chip(ui).rounded_full().h(px(SHIELD)).min_w(px(SHIELD)).px(px((SHIELD - super::CHIP_GLYPH) / 2.)).justify_center().into_element()
             }
         }))
         .child(shown)
@@ -172,6 +178,7 @@ pub(super) fn tidy(ui: Ui) -> View {
     let color = move || if enabled() { Theme::muted() } else { Theme::faint() };
     let button = controls::row("Tidy: sort loose tabs into groups", move || {
         if enabled() {
+            tarn_nsh_shared::motion::resort();
             act(ui, Browser::clean_up_tabs);
         }
     })

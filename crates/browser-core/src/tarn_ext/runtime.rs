@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The part of running Tarn extensions every shell shares: the checked installs of each profile,
 //! the session's site answers, the router and the install pages the shell opened. A shell reads
 //! its state, forwards what the engine reports and carries out the returned `Effect`s.
@@ -13,8 +16,10 @@ use store::{Id, InstalledExtension, Store};
 use url::Url;
 
 use super::grants::{Answer, Install};
+use super::manifest::Command;
+pub use super::router::CookieOp;
 pub use super::router::Reason;
-use super::router::{ActionState, Env, From, Out, Router, Sender, TabInfo, Target};
+use super::router::{ActionState, Env, From, MenuContext, MenuGroup, Out, PageMenu, Router, Sender, TabInfo, Target};
 use super::{Access, Context, FrameDecision, LoadError, Package, Resolver, Session};
 
 /// What the shell knows about a persistent profile: the global "every site" switch, the hosts set
@@ -94,15 +99,102 @@ pub struct Action<I> {
 /// What the shell carries out. `Post` with `Target::Page` goes to `Runtime::page`; `Close` hands
 /// back a page view to drop or close outside any borrow of the runtime.
 pub enum Effect<P> {
-    Post { profile: Id, install_id: String, target: Target, json: String },
-    StartBackground { profile: Id, install_id: String },
+    Post {
+        profile: Id,
+        install_id: String,
+        target: Target,
+        json: String,
+    },
+    StartBackground {
+        profile: Id,
+        install_id: String,
+    },
     Close(P),
-    OpenTab { profile: Id, url: Url, active: bool },
-    UpdateTab { profile: Id, tab: u64, url: Option<Url>, active: bool },
-    OpenOptions { profile: Id, install_id: String },
-    CloseTab { profile: Id, tab: u64 },
-    ReloadTab { profile: Id, tab: u64 },
+    OpenTab {
+        profile: Id,
+        url: Url,
+        active: bool,
+    },
+    UpdateTab {
+        profile: Id,
+        tab: u64,
+        url: Option<Url>,
+        active: bool,
+    },
+    OpenOptions {
+        profile: Id,
+        install_id: String,
+    },
+    CloseTab {
+        profile: Id,
+        tab: u64,
+    },
+    ReloadTab {
+        profile: Id,
+        tab: u64,
+    },
     ActionChanged(Id),
+    /// An install's content scripts changed: the shell gives the profile's views `Runtime::scripts` again.
+    ScriptsChanged(Id),
+    /// Shows a notification of the extension named `source`, replacing one with the same `id`;
+    /// a click or dismissal goes to `Runtime::notification_event`.
+    Notify {
+        profile: Id,
+        install_id: String,
+        id: String,
+        source: String,
+        title: String,
+        message: String,
+    },
+    Unnotify {
+        profile: Id,
+        install_id: String,
+        id: String,
+    },
+    /// Opens the install's `PageKind::SidePanel` page beside the profile's tabs.
+    OpenSidePanel {
+        profile: Id,
+        install_id: String,
+    },
+    /// Reads, writes or deletes in the profile's cookie jar; answered with `Runtime::cookies_read`
+    /// or `Runtime::cookie_written`, or `Runtime::request_failed`.
+    Cookies {
+        profile: Id,
+        request: u64,
+        op: CookieOp,
+    },
+    /// Hands `url` to the download manager and its checks; answered with
+    /// `Runtime::download_started`, or `Runtime::request_failed`.
+    Download {
+        profile: Id,
+        request: u64,
+        url: Url,
+        filename: Option<String>,
+    },
+    /// Opens `url` in a Tarn-owned auth window of the profile that stops, without loading it, at
+    /// the first address `router::auth_redirect(redirect, ..)` accepts; answered with
+    /// `Runtime::auth_flow_done`, or `Runtime::request_failed`.
+    AuthFlow {
+        profile: Id,
+        request: u64,
+        url: Url,
+        redirect: String,
+    },
+    /// The install of the auth window of `request` stopped: the shell closes that window without
+    /// answering it.
+    EndAuthFlow {
+        profile: Id,
+        request: u64,
+    },
+    /// `ExtensionView::run_extension_script` in the persistent tab `tab`'s view; the shell hands
+    /// its answer, or `None` when the tab has no view, to `Runtime::script_done`.
+    RunScript {
+        profile: Id,
+        install_id: String,
+        tab: u64,
+        run: engine::tarn_ext::ScriptRun,
+        request: u64,
+    },
 }
 
 struct Profile<P, I> {
@@ -222,6 +314,7 @@ impl<P, I: Clone> Runtime<P, I> {
             PageKind::Background => package.background_url(),
             PageKind::Popup => package.target_url(self.profiles.get(&profile)?.router.popup(install_id)?),
             PageKind::Options => package.options_url(),
+            PageKind::SidePanel => package.target_url(self.profiles.get(&profile)?.router.side_panel(install_id)?),
         }
     }
 
@@ -258,7 +351,7 @@ impl<P, I: Clone> Runtime<P, I> {
     pub fn insert(
         &mut self,
         row: InstalledExtension,
-        package: Package,
+        mut package: Package,
         stored: Vec<(String, bool)>,
         icon: Option<I>,
         reason: Reason,
@@ -270,6 +363,7 @@ impl<P, I: Clone> Runtime<P, I> {
         if let Some(l) = self.profile(profile).loaded.get_mut(&id)
             && l.row.path == row.path
             && l.row.sha256 == row.sha256
+            && l.row.api_switches == row.api_switches
         {
             l.row = row;
             l.stored = stored;
@@ -280,6 +374,7 @@ impl<P, I: Clone> Runtime<P, I> {
         if replacing {
             self.session.forget(profile, Some(&id));
         }
+        package.switch_off(&row.api_switches);
         let p = self.profile(profile);
         p.router.add(&package);
         package.serve(&p.resolver);
@@ -309,16 +404,22 @@ impl<P, I: Clone> Runtime<P, I> {
     /// stops and its session answers go; the others take their current row and site answers.
     pub fn retain(&mut self, profile: Id, rows: &[InstalledExtension], store: &Store) -> Vec<Effect<P>> {
         let Some(p) = self.profiles.get_mut(&profile) else { return Vec::new() };
-        let gone: Vec<String> = p
+        let gone: Vec<(String, bool)> = p
             .loaded
             .iter()
-            .filter(|(id, l)| rows.iter().find(|r| r.install_id == **id).is_none_or(|r| !r.enabled || r.path != l.row.path))
-            .map(|(id, _)| id.clone())
+            .filter_map(|(id, l)| {
+                let row = rows.iter().find(|r| r.install_id == *id);
+                let stopped = row.is_none_or(|r| !r.enabled || r.path != l.row.path);
+                let switched = row.is_some_and(|r| r.api_switches != l.row.api_switches);
+                (stopped || switched).then(|| (id.clone(), stopped))
+            })
             .collect();
         let mut effects = Vec::new();
-        for id in gone {
+        for (id, stopped) in gone {
             effects.extend(self.unload(profile, &id));
-            self.session.forget(profile, Some(&id));
+            if stopped {
+                self.session.forget(profile, Some(&id));
+            }
             if rows.iter().all(|r| r.install_id != id) {
                 self.expected.remove(&(profile, id));
             }
@@ -446,6 +547,24 @@ impl<P, I: Clone> Runtime<P, I> {
                 Out::CloseTab(tab) => Some(Effect::CloseTab { profile, tab }),
                 Out::ReloadTab(tab) => Some(Effect::ReloadTab { profile, tab }),
                 Out::ActionChanged(_) => Some(Effect::ActionChanged(profile)),
+                Out::RunScript { install_id, tab, run, request } => Some(Effect::RunScript { profile, install_id, tab, run, request }),
+                Out::ScriptsChanged(install_id) => {
+                    let p = self.profiles.get_mut(&profile)?;
+                    let l = p.loaded.get_mut(&install_id)?;
+                    let mut package = (*l.package).clone();
+                    package.set_registered(p.router.registered(&install_id));
+                    l.scripts = Rc::new(package.scripts.clone());
+                    l.package = Rc::new(package);
+                    Some(Effect::ScriptsChanged(profile))
+                }
+                Out::Notify { install_id, id, source, title, message } => Some(Effect::Notify { profile, install_id, id, source, title, message }),
+                Out::Unnotify { install_id, id } => Some(Effect::Unnotify { profile, install_id, id }),
+                Out::OpenSidePanel(install_id) => Some(Effect::OpenSidePanel { profile, install_id }),
+                Out::CloseSidePanel(install_id) => self.profiles.get_mut(&profile)?.pages.remove(&(install_id, PageKind::SidePanel)).map(Effect::Close),
+                Out::Cookies { request, op, .. } => Some(Effect::Cookies { profile, request, op }),
+                Out::Download { request, url, filename, .. } => Some(Effect::Download { profile, request, url, filename }),
+                Out::AuthFlow { request, url, redirect, .. } => Some(Effect::AuthFlow { profile, request, url, redirect }),
+                Out::EndAuthFlow(request) => Some(Effect::EndAuthFlow { profile, request }),
             })
             .collect()
     }
@@ -498,6 +617,11 @@ impl<P, I: Clone> Runtime<P, I> {
         self.route(profile, call, |router, env| router.handle(sender, json, env))
     }
 
+    /// The engine's answer to `Effect::RunScript` `request` of the install of `world`.
+    pub fn script_done(&mut self, profile: Id, world: &World, request: u64, result: Option<String>, now: Instant) -> Vec<Effect<P>> {
+        self.route_last(profile, Some(now), |router, _| router.script_done(world.install_id(), request, result))
+    }
+
     /// The user chose the install's action with `tab` in front. The shell opens its popup, if it
     /// has one.
     pub fn clicked(&mut self, profile: Id, install_id: &str, tab: &TabInfo, call: &Call) -> Vec<Effect<P>> {
@@ -505,6 +629,85 @@ impl<P, I: Clone> Runtime<P, I> {
             return Vec::new();
         }
         self.route(profile, call, |router, env| router.clicked(install_id, tab, env))
+    }
+
+    /// The items the profile's installs add to `page`'s context menu, for an NSH client to keep
+    /// with the tab (`PageMenu::to_json`); none at Lockdown.
+    pub fn page_menu(&self, profile: Id, page: &Url, policy: &Policy, now: Instant) -> PageMenu {
+        let Some(p) = self.profiles.get(&profile).filter(|_| policy.level != ShieldLevel::Lockdown) else { return PageMenu::default() };
+        let access = |install: &str, host: &str| self.access(profile, install, host, policy, now);
+        p.router.page_menu(page, &Env { tabs: &[], access: &access, locked: &|u| policy.locks(u), store: None, now })
+    }
+
+    /// Changes whenever an install's menu items change, in any profile.
+    pub fn menu_revision(&self) -> u64 {
+        self.profiles.values().map(|p| p.router.menu_revision()).fold(0, u64::wrapping_add)
+    }
+
+    /// The entries the profile's installs add to a page's context menu opened at `ctx`; none at Lockdown.
+    pub fn menu(&self, profile: Id, ctx: &MenuContext, call: &Call) -> Vec<MenuGroup> {
+        ctx.page.as_ref().map(|page| self.page_menu(profile, page, call.policy, call.now).entries(ctx)).unwrap_or_default()
+    }
+
+    /// The user chose an entry `Runtime::menu` listed, in `tab`.
+    pub fn menu_clicked(&mut self, profile: Id, install_id: &str, id: &str, ctx: &MenuContext, tab: &TabInfo, call: &Call) -> Vec<Effect<P>> {
+        if call.policy.level == ShieldLevel::Lockdown {
+            return Vec::new();
+        }
+        self.route(profile, call, |router, env| router.menu_clicked(install_id, id, ctx, tab, env))
+    }
+
+    /// The commands of the profile's running installs: install id, extension name and command.
+    pub fn commands(&self, profile: Id) -> Vec<(String, String, Command)> {
+        let Some(p) = self.profiles.get(&profile) else { return Vec::new() };
+        p.loaded.iter().flat_map(|(id, l)| p.router.commands(id).iter().map(move |c| (id.clone(), l.package.name.clone(), c.clone()))).collect()
+    }
+
+    /// The user ran an install's command other than `_execute_action`, with `tab` in front.
+    pub fn command(&mut self, profile: Id, install_id: &str, name: &str, tab: Option<&TabInfo>, call: &Call) -> Vec<Effect<P>> {
+        if call.policy.level == ShieldLevel::Lockdown {
+            return Vec::new();
+        }
+        self.route(profile, call, |router, env| router.command(install_id, name, tab, env))
+    }
+
+    /// The user clicked (`clicked`) or dismissed a notification the shell showed for `Effect::Notify`.
+    pub fn notification_event(&mut self, profile: Id, install_id: &str, id: &str, clicked: bool, call: &Call) -> Vec<Effect<P>> {
+        if call.policy.level == ShieldLevel::Lockdown {
+            return Vec::new();
+        }
+        self.route(profile, call, |router, env| router.notification_event(install_id, id, clicked, env))
+    }
+
+    /// The shell read the profile's cookie jar for an `Effect::Cookies` with `CookieOp::Read`.
+    pub fn cookies_read(&mut self, profile: Id, request: u64, jar: &[engine::cookies::Cookie], call: &Call) -> Vec<Effect<P>> {
+        self.route(profile, call, |router, env| router.cookies_read(request, jar, env))
+    }
+
+    /// The shell wrote or deleted the cookie of an `Effect::Cookies`.
+    pub fn cookie_written(&mut self, profile: Id, request: u64, result: Result<(), String>) -> Vec<Effect<P>> {
+        self.route_last(profile, None, |router, _| router.cookie_written(request, result))
+    }
+
+    /// The download manager took the download of an `Effect::Download` under its own id, or refused it.
+    pub fn download_started(&mut self, profile: Id, request: u64, result: Result<u64, String>) -> Vec<Effect<P>> {
+        self.route_last(profile, None, |router, _| router.download_started(request, result))
+    }
+
+    /// A download changed state (`in_progress`, `interrupted`, `complete`): the install that
+    /// started it hears `downloads.onChanged`.
+    pub fn download_changed(&mut self, profile: Id, download: u64, state: &'static str, filename: Option<&str>) -> Vec<Effect<P>> {
+        self.route_last(profile, None, |router, _| router.download_changed(download, state, filename))
+    }
+
+    /// The auth window of an `Effect::AuthFlow` stopped at `redirect`, or closed (`None`).
+    pub fn auth_flow_done(&mut self, profile: Id, request: u64, redirect: Option<&Url>) -> Vec<Effect<P>> {
+        self.route_last(profile, None, |router, _| router.auth_flow_done(request, redirect))
+    }
+
+    /// The shell cannot carry out a request on this client: the call fails with `why`.
+    pub fn request_failed(&mut self, profile: Id, request: u64, why: &str) -> Vec<Effect<P>> {
+        self.route_last(profile, None, |router, _| router.request_failed(request, why))
     }
 
     /// The shell created one of the install's page views. Returns a page it did not keep: the
@@ -652,6 +855,85 @@ impl<P, I: Clone> Runtime<P, I> {
     }
 }
 
+/// The `downloads.download` calls a shell hands to a view's transfers, which report by the
+/// transfer's own id: the asks no view has answered yet and the transfers they became.
+#[derive(Default)]
+pub struct Transfers {
+    next: u64,
+    asked: Vec<(u64, Id, u64)>,
+    taken: Vec<(String, Id, u64)>,
+}
+
+/// Asks kept waiting for a view's answer; the router ends older requests itself.
+const MAX_ASKED: usize = 64;
+
+impl Transfers {
+    /// The number the view's command for `request` carries, which its first events repeat.
+    pub fn ask(&mut self, profile: Id, request: u64) -> u64 {
+        self.next += 1;
+        if self.asked.len() >= MAX_ASKED {
+            self.asked.remove(0);
+        }
+        self.asked.push((self.next, profile, request));
+        self.next
+    }
+
+    /// A view's transfer event: `id` the transfer, `asked` the number its command carried, and
+    /// `state` one of `started`, `progress`, `flagged`, `finished` or `failed`.
+    pub fn event<P, I: Clone>(
+        &mut self,
+        rt: &mut Runtime<P, I>,
+        id: &str,
+        state: &str,
+        asked: Option<u64>,
+        name: Option<&str>,
+        why: Option<&str>,
+    ) -> Vec<Effect<P>> {
+        let known = self.taken.iter().position(|(t, ..)| !id.is_empty() && t == id);
+        let waiting = asked.and_then(|n| self.asked.iter().position(|(a, ..)| *a == n));
+        match (known, waiting) {
+            (None, Some(at)) => {
+                let (_, profile, request) = self.asked[at];
+                match state {
+                    "started" if !id.is_empty() => {
+                        self.asked.remove(at);
+                        self.next += 1;
+                        self.taken.push((id.to_owned(), profile, self.next));
+                        rt.download_started(profile, request, Ok(self.next))
+                    }
+                    "failed" => {
+                        self.asked.remove(at);
+                        rt.download_started(profile, request, Err(format!("downloads.download: {}", why.unwrap_or("it could not start"))))
+                    }
+                    _ => Vec::new(),
+                }
+            }
+            (Some(at), _) => {
+                let (_, profile, download) = self.taken[at];
+                match state {
+                    "finished" => {
+                        self.taken.remove(at);
+                        rt.download_changed(profile, download, "complete", name.filter(|n| !n.is_empty()))
+                    }
+                    "failed" => {
+                        self.taken.remove(at);
+                        rt.download_changed(profile, download, "interrupted", None)
+                    }
+                    _ => rt.download_changed(profile, download, "in_progress", None),
+                }
+            }
+            (None, None) => Vec::new(),
+        }
+    }
+
+    /// The user cancelled the transfer `id`; an install that started it hears so.
+    pub fn cancelled<P, I: Clone>(&mut self, rt: &mut Runtime<P, I>, id: &str) -> Vec<Effect<P>> {
+        let Some(at) = self.taken.iter().position(|(t, ..)| t == id) else { return Vec::new() };
+        let (_, profile, download) = self.taken.remove(at);
+        rt.download_changed(profile, download, "interrupted", None)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -740,6 +1022,23 @@ mod tests {
         assert_eq!(rt.access(1, "aa", "shop.test", &lockdown, now), Access::Denied);
         assert!(rt.tab_gone(3, true).is_empty());
         assert_ne!(rt.access(1, "aa", "shop.test", &policy(), now), Access::Granted);
+    }
+
+    #[test]
+    fn a_switch_change_reloads_the_install_and_keeps_this_sessions_answers() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_in_memory().unwrap();
+        let mut rt = Rt::default();
+        let now = Instant::now();
+        let r = row("aa", dir.path());
+        rt.insert(r.clone(), package(dir.path(), "aa", false), Vec::new(), None, Reason::Load, &call());
+        rt.answer(&Answer { profile: 1, install_id: "aa".into(), host: "shop.test".into(), allow: true, remember: false, tab: Some(3) }, &store, now);
+        let switched = InstalledExtension { api_switches: super::super::set_api("", "storage", false), ..r };
+        rt.retain(1, std::slice::from_ref(&switched), &store);
+        assert!(rt.loaded(1, "aa").is_none(), "the install loads again with its new switches");
+        rt.insert(switched, package(dir.path(), "aa", false), Vec::new(), None, Reason::Load, &call());
+        assert_eq!(rt.access(1, "aa", "shop.test", &policy(), now), Access::Granted);
+        assert!(!rt.loaded(1, "aa").unwrap().package.manifest.storage);
     }
 
     #[test]

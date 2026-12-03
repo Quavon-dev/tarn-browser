@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::net::IpAddr;
 
 use engine::nav_policy::{self, Decision, Source};
@@ -170,8 +173,9 @@ pub fn search_engine<'a>(raw: &str, engine: &'a Engine, shortcuts: bool) -> &'a 
     find_bang(raw).filter(|_| shortcuts).map_or(engine, |(e, _)| e)
 }
 
-/// Turns command-bar text into a URL to load or a search with `engine`.
-pub fn classify_input(raw: &str, engine: &Engine, shortcuts: bool) -> Option<Input> {
+/// Turns command-bar text into a URL to load or a search with `engine`. A bare Chrome extension id
+/// opens its store page, except in a private space, where it is searched like any word.
+pub fn classify_input(raw: &str, engine: &Engine, shortcuts: bool, private: bool) -> Option<Input> {
     let input = raw.trim();
     if input.is_empty() {
         return None;
@@ -192,6 +196,9 @@ pub fn classify_input(raw: &str, engine: &Engine, shortcuts: bool) -> Option<Inp
     }
     if input.contains(char::is_whitespace) {
         return Some(Input::Search(search_url(input)));
+    }
+    if !private && crate::extensions::is_chrome_id(input) {
+        return crate::extensions::web_store_page(input).and_then(|page| Url::parse(&page).ok()).map(by_policy);
     }
     Some(match host_like(input) {
         Some(url) => by_policy(url),
@@ -222,6 +229,7 @@ fn host_like(input: &str) -> Option<Url> {
 
 pub const GLYPHS: &[(&str, &str)] = &[
     ("Settings", "gear"),
+    ("Sync", "reload"),
     ("Site Settings", "shield"),
     ("New Tab Group", "group"),
     ("New Tab", "plus"),
@@ -287,6 +295,7 @@ pub const GLYPHS: &[(&str, &str)] = &[
     ("Enter or Exit Full Screen", "app-window"),
     ("Ask", "sparkles"),
     ("Import Browser Data", "folder-open"),
+    ("Import Space", "folder-open"),
     ("Archived Tabs", "archive"),
     ("Picture in Picture", "picture-in-picture-2"),
     ("Take Screenshot", "camera"),
@@ -308,6 +317,7 @@ pub const GLYPHS: &[(&str, &str)] = &[
     ("Inspect", "code"),
     ("Open", "arrow-up-right"),
     ("Open in New Tab", "app-window"),
+    ("Open Mini Window", "app-window"),
     ("Duplicate", "copy"),
     ("Copy Download Link", "link"),
     ("Paste and Go", "arrow-up-right"),
@@ -326,6 +336,9 @@ pub const GLYPHS: &[(&str, &str)] = &[
     ("Ungroup", "group"),
     ("Remove from Group", "group"),
     ("New Folder", "folder-plus"),
+    ("Make Live Folder", "folder"),
+    ("Open Source to Refresh", "reload"),
+    ("Stop Updating", "pause"),
     ("Delete", "trash"),
     ("Remove from List", "close"),
     ("Restore in", "history"),
@@ -554,11 +567,11 @@ mod tests {
     }
 
     fn kind(s: &str) -> Option<Input> {
-        classify_input(s, &ENGINES[0], false)
+        classify_input(s, &ENGINES[0], false, false)
     }
 
     fn bang_search(s: &str) -> Option<String> {
-        match classify_input(s, &ENGINES[0], true) {
+        match classify_input(s, &ENGINES[0], true, false) {
             Some(Input::Search(u)) => Some(u.to_string()),
             _ => None,
         }
@@ -584,7 +597,7 @@ mod tests {
 
     #[test]
     fn a_shortcut_alone_opens_the_site() {
-        let open = |s| match classify_input(s, &ENGINES[0], true) {
+        let open = |s| match classify_input(s, &ENGINES[0], true, false) {
             Some(Input::Navigate(u)) => u.to_string(),
             other => panic!("{s}: {other:?}"),
         };
@@ -595,7 +608,7 @@ mod tests {
     #[test]
     fn unknown_or_partial_shortcuts_search_the_whole_text() {
         for s in ["!zzz cats", "!", "!!", "! yt cats", "hello!", "a!b", "cats!yt", "!yt!"] {
-            let Some(Input::Search(u)) = classify_input(s, &ENGINES[0], true) else { panic!("{s}") };
+            let Some(Input::Search(u)) = classify_input(s, &ENGINES[0], true, false) else { panic!("{s}") };
             assert_eq!(u.query_pairs().next().unwrap().1, s, "{s}");
         }
     }
@@ -674,8 +687,22 @@ mod tests {
         assert_eq!(kind("   "), None);
         let Some(Input::Search(u)) = kind("a&b=c d") else { panic!() };
         assert_eq!(u.as_str(), "https://duckduckgo.com/?q=a%26b%3Dc+d");
-        let Some(Input::Search(u)) = classify_input("a b", &ENGINES[1], false) else { panic!() };
+        let Some(Input::Search(u)) = classify_input("a b", &ENGINES[1], false, false) else { panic!() };
         assert_eq!(u.as_str(), "https://www.startpage.com/sp/search?query=a+b");
+        let Some(Input::Navigate(u)) = kind("ddkjiahejlhfcafbddmgiahcphecmpfh") else { panic!("a Chrome extension id opens its store page") };
+        assert_eq!(u.as_str(), "https://chromewebstore.google.com/detail/ddkjiahejlhfcafbddmgiahcphecmpfh");
+        assert!(matches!(kind("ddkjiahejlhfcafbddmgiahcphecmpfz"), Some(Input::Search(_))));
+    }
+
+    #[test]
+    fn only_an_exact_extension_id_outside_a_private_space_opens_the_store() {
+        let id = "ddkjiahejlhfcafbddmgiahcphecmpfh";
+        assert!(matches!(kind(&format!(" {id} ")), Some(Input::Navigate(_))));
+        let Some(Input::Search(u)) = classify_input(id, &ENGINES[0], false, true) else { panic!("a private space searches the id") };
+        assert_eq!(u.as_str(), format!("https://duckduckgo.com/?q={id}"));
+        for near in [&id[1..], &format!("{id}a"), &id.to_uppercase(), &format!("{id}?"), &format!("x{id}")] {
+            assert!(matches!(kind(near), Some(Input::Search(_))), "{near}");
+        }
     }
 
     #[test]
@@ -807,6 +834,9 @@ mod tests {
             "Remove from Group",
             "New Folder",
             "Delete Folder…",
+            "Make Live Folder…",
+            "Open Source to Refresh",
+            "Stop Updating",
             "Delete Space…",
             "Edit Space…",
             "Hide Space",

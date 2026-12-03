@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The engine side of Tarn extensions for the shell (`mobile-hooks`). The shell calls these on its
 //! own thread; WebKit lives on the main thread, so each call hands owned data to the main queue,
 //! and a frame's question to the gate travels as the `extensionFrame` event and comes back here.
@@ -29,7 +32,7 @@ thread_local! {
     static HOLDS: RefCell<LoadHolds<String>> = RefCell::default();
 }
 
-fn on_main(work: impl FnOnce() + Send + 'static) {
+pub(crate) fn on_main(work: impl FnOnce() + Send + 'static) {
     let work = Cell::new(Some(work));
     let block = RcBlock::new(move || {
         if let Some(work) = work.take() {
@@ -39,6 +42,15 @@ fn on_main(work: impl FnOnce() + Send + 'static) {
     // SAFETY: the main queue runs the block once on the main thread; it captures only owned data
     // that may move between threads.
     unsafe { NSOperationQueue::mainQueue().addOperationWithBlock(&block) };
+}
+
+/// `cookies` calls reach the profile's `WKHTTPCookieStore` through a view of the profile.
+pub const COOKIES: bool = true;
+
+/// What a view evaluates for `scripting.executeScript`, `insertCSS` and `removeCSS`, in order, in
+/// the install's content world and the top frame (`ext_view::Inner::ext_run`).
+pub fn run_scripts(run: &engine::tarn_ext::ScriptRun) -> Vec<String> {
+    engine::tarn_ext::run_scripts(run, crate::ext_scripts::SETUP)
 }
 
 /// Registered on the shell's thread, where `frame_event` asks it.
@@ -123,6 +135,11 @@ pub(crate) fn lists_compiled(store_id: &str) {
     for inner in views_of(store_id) {
         inner.reapply_rules();
     }
+}
+
+pub(crate) fn each_view(apply: impl Fn(&Rc<Inner>)) {
+    let views: Vec<Rc<Inner>> = VIEWS.with(|v| v.borrow().iter().filter_map(Weak::upgrade).collect());
+    views.iter().for_each(apply);
 }
 
 fn views_of(store_id: &str) -> Vec<Rc<Inner>> {

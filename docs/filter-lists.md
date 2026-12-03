@@ -82,13 +82,17 @@ Generate a new key as above, replace the secret, update `FILTER_BUNDLE_PUBLIC_KE
 
 ## In the app
 
-`shield::update` checks once a day while **Settings › Privacy › Filter-list updates** is on (the
-default), on macOS, Windows (`app::filters`) and Linux (`linux/src/filter_updates.rs`). It downloads `manifest.json` and `manifest.sig`, verifies them, then downloads every list,
+`shield::update` checks once a day while the filter-list update switch in **Settings › Privacy** is on (the
+default), on macOS, Windows (`app::filters`), Linux (`linux/src/filter_updates.rs`), iOS and Android
+(`mobile/app/src/ui/filters.rs`, only while the app is in the foreground; a day missed while it was
+closed is checked at the next launch). It downloads `manifest.json` and `manifest.sig`, verifies them, then downloads every list,
 refuses a bundle older than 30 days, and stores it under `<data dir>/filters/bundle` with
 `state.json`. Each rule-list group (`ads`, `trackers`, `cosmetic`, `annoyances`, `malware`, and the built-in
 `youtube`) is compiled by WebKit under `tarn.lists.<group>.<fingerprint>.<n>` (on Linux, WebKitGTK's
-`tarn-<group>-<key>-<n>`) and looked up again on
-launch, so conversion runs only when a group's input or the converter changes. Ads and trackers each
+`tarn-<group>-<key>-<n>`; on iOS under the macOS identifiers, `mobile/ios/src/filter_lists.rs`) and looked up again on
+launch, so conversion runs only when a group's input or the converter changes. Android builds
+`shield::matcher::Matcher` from the same lists, as Chromium does on the desktop, and puts its element
+hiding into each page once it is visible (none at Lockdown, where JavaScript is off). Ads and trackers each
 carry the other's exceptions, so either switch works alone; `annoyances` holds the cookie lists'
 network and element-hiding rules, with the network exceptions of all three (element-hiding exceptions only from the cookie lists themselves), so uBlock Unbreak's fixes for
 consent scripts apply, under the **Block cookie banners** switch (on by default). Element-hiding

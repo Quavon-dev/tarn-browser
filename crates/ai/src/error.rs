@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::fmt;
 
 #[derive(Debug)]
@@ -21,7 +24,7 @@ impl fmt::Display for AiError {
             Self::Protocol(e) => write!(f, "unexpected response: {e}"),
             Self::Refused => f.write_str("the model declined to answer"),
             Self::Secrets(e) => write!(f, "secret store: {e}"),
-            Self::Cli(e) => write!(f, "claude cli: {e}"),
+            Self::Cli(e) => write!(f, "cli: {e}"),
             Self::Unavailable(why) => f.write_str(why),
         }
     }

@@ -1,8 +1,9 @@
 name: Chromium update
 
 # Proposes the newest stable CEF build, with the cef crate that builds against it, as a pull
-# request; once a maintainer has reviewed and merged it, tags the merge and calls release.yml, which
-# signs and publishes it after a maintainer approves its release-signing deployment.
+# request that merges itself once a maintainer approves it and CI passes, and cuts it again from main
+# when main moves on; once merged, tags the merge and calls release.yml, which signs and publishes it
+# after a maintainer approves its release-signing deployment.
 on:
   schedule:
     - cron: "41 */3 * * *"
@@ -28,6 +29,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
+      pull-requests: read
     outputs:
       cef_crate: ${{ steps.find.outputs.cef_crate }}
       cef_version: ${{ steps.find.outputs.cef_version }}
@@ -36,6 +38,7 @@ jobs:
       sha256_macosarm64: ${{ steps.find.outputs.sha256_macosarm64 }}
       sha256_macosx64: ${{ steps.find.outputs.sha256_macosx64 }}
       sha256_windows64: ${{ steps.find.outputs.sha256_windows64 }}
+      replaces: ${{ steps.find.outputs.replaces }}
       stale: ${{ steps.find.outputs.stale }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -44,6 +47,7 @@ jobs:
       - id: find
         env:
           GH_TOKEN: ${{ github.token }}
+          APP: ${{ vars.CHROMIUM_UPDATE_APP_SLUG }}
         run: |
           fetch() { curl --proto '=https' --tlsv1.2 -sSfL --max-time 900 "$@"; }
           newer() { [[ "$1" != "$2" && "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n1)" == "$1" ]]; }
@@ -91,7 +95,42 @@ jobs:
               break
             fi
           done <<<"$crates"
-          [[ -n "$cef" ]] || none "no stable CEF build newer than $pinned_cef that is not proposed yet"
+          # With nothing new to propose, an open update pull request that main has moved past is cut
+          # again from main with the same build and crate, so the merged tree is the one CI tested.
+          replaces=""
+          if [[ -z "$cef" ]]; then
+            while read -r branch head; do
+              [[ -n "$branch" ]] || continue
+              compare="$(gh api "repos/$GITHUB_REPOSITORY/compare/main...${branch//+/%2B}" \
+                --jq '"\(.behind_by) \(.ahead_by) \(.commits[0].commit.author.email // "") \(.commits[0].commit.committer.email // "")"')"
+              read -r behind ahead author committer <<<"$compare"
+              [[ "$behind" =~ ^[0-9]+$ ]] || { echo "could not compare $branch with main" >&2; exit 1; }
+              [[ "$behind" != 0 ]] || continue
+              # A branch that carries more than this workflow's own commit (a fix for a new cef crate,
+              # amended or not) is updated by hand.
+              bot="41898282+github-actions[bot]@users.noreply.github.com"
+              if [[ "$ahead" != 1 || "$author" != "$bot" || "$committer" != "$bot" ]]; then
+                echo "::warning::$branch is behind main and holds commits of its own; update it by hand"
+                continue
+              fi
+              [[ "$head" =~ ^[0-9a-f]{40}$ ]] || { echo "unexpected head $head of $branch" >&2; exit 1; }
+              build="${branch#chromium-update/}"
+              # One that main has overtaken would downgrade it; a maintainer closes it.
+              if ! newer "${build%%+*}" "${pinned_cef%%+*}" || newer "$pinned" "${build##*+chromium-}"; then continue; fi
+              lock="$(gh api -H 'Accept: application/vnd.github.raw' "repos/$GITHUB_REPOSITORY/contents/Cargo.lock?ref=$head")"
+              crate="$(grep -A1 '^name = "cef"$' <<<"$lock" | sed -n 's/^version = "\(.*\)"$/\1/p' || true)"
+              if [[ ! "$crate" =~ ^[0-9]+\.[0-9]+\.[0-9]+\+[0-9]+\.[0-9]+\.[0-9]+$ ]] || ! grep -qxF "$crate" <<<"$crates" || newer "$pinned_crate" "$crate"; then
+                echo "::warning::$branch does not lock a released cef crate at least as new as $pinned_crate; update it by hand"
+                continue
+              fi
+              cef="$build"
+              replaces="$head"
+              break
+            done < <(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&base=main&per_page=100" \
+              | jq -r --arg app "${APP}[bot]" '.[] | select(.user.login == $app and .head.repo.full_name == env.GITHUB_REPOSITORY
+                and (.head.ref | startswith("chromium-update/"))) | "\(.head.ref) \(.head.sha)"')
+          fi
+          [[ -n "$cef" ]] || none "no stable CEF build newer than $pinned_cef that is not proposed yet, and no update pull request behind main"
           [[ "$cef" =~ ^[0-9]+\.[0-9]+\.[0-9]+\+g[0-9a-f]{7}\+chromium-[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]
           chromium="${cef##*+chromium-}"
           # CEF's stable builds follow Chrome's extended stable channel as often as its stable one.
@@ -100,6 +139,7 @@ jobs:
           [[ "$date" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || none "Chromium $chromium is not on Google's stable list"
 
           {
+            echo "replaces=$replaces"
             echo "cef_crate=$crate"
             echo "cef_version=$cef"
             echo "chromium_version=$chromium"
@@ -116,10 +156,11 @@ jobs:
     if: needs.watch.outputs.cef_version != ''
     runs-on: ubuntu-24.04
     permissions:
-      contents: write
+      contents: read
     outputs:
       commit: ${{ steps.commit.outputs.commit }}
       branch: ${{ steps.commit.outputs.branch }}
+      bundle: ${{ steps.bundle.outputs.artifact-id }}
     env:
       CEF_CRATE: ${{ needs.watch.outputs.cef_crate }}
       CEF_VERSION: ${{ needs.watch.outputs.cef_version }}
@@ -162,43 +203,92 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git switch -c "$branch"
+          mkdir "$RUNNER_TEMP/update"
           git commit -s -m "build: Chromium $CHROMIUM_VERSION (CEF $CEF_VERSION)" -- packaging/cef.lock Cargo.toml Cargo.lock linux/Cargo.lock mobile/Cargo.lock nsh-shared/Cargo.lock fuzz/Cargo.lock \
             crates/*/Cargo.toml packaging/third-party-licenses*.txt linux/packaging/flatpak/cargo-sources.json
+          git bundle create "$RUNNER_TEMP/update/update.bundle" "HEAD~1..$branch"
           {
             echo "commit=$(git rev-parse HEAD)"
             echo "branch=$branch"
           } >> "$GITHUB_OUTPUT"
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          BRANCH: ${{ steps.commit.outputs.branch }}
-        run: git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$BRANCH"
+      - id: bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: update
+          path: ${{ runner.temp }}/update/
+          if-no-files-found: error
 
   open:
     needs: [watch, propose]
     if: needs.propose.outputs.commit != ''
     runs-on: ubuntu-24.04
-    # The app opens the pull request, so CI runs on it as on any other (a pull request opened with
-    # the workflow token starts no workflows); its key is a secret of an environment only main can use.
+    # The app pushes the branch and opens the pull request, so CI runs on it as on any other (a push
+    # or pull request made with the workflow token starts no workflows); its key is a secret of an
+    # environment only main can use. Only git and the API run here, nothing from the commit.
     environment: chromium-update
-    permissions: {}
+    permissions:
+      contents: read
     env:
-      BRANCH: ${{ needs.propose.outputs.branch }}
+      BRANCH: chromium-update/${{ needs.watch.outputs.cef_version }}
+      COMMIT: ${{ needs.propose.outputs.commit }}
+      REPLACES: ${{ needs.watch.outputs.replaces }}
       CHROMIUM_VERSION: ${{ needs.watch.outputs.chromium_version }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.propose.outputs.bundle }}
+          path: ${{ runner.temp }}/update
+      # Before the app's token exists: the bundle must hold one commit on this run's main that
+      # changes only what propose writes.
+      - run: |
+          git fetch -q "$RUNNER_TEMP/update/update.bundle" "refs/heads/$BRANCH:refs/heads/$BRANCH"
+          [[ "$(git rev-parse "refs/heads/$BRANCH")" == "$COMMIT" && "$(git rev-list --count "$GITHUB_SHA..$COMMIT")" == 1 && "$(git rev-parse "$COMMIT^")" == "$GITHUB_SHA" ]] \
+            || { echo "the bundle does not hold $COMMIT on $GITHUB_SHA as $BRANCH" >&2; exit 1; }
+          extra="$(git diff --no-renames --name-only "$GITHUB_SHA" "$COMMIT" \
+            | grep -vxE 'packaging/cef\.lock|Cargo\.toml|Cargo\.lock|(linux|mobile|nsh-shared|fuzz)/Cargo\.lock|crates/[^/]+/Cargo\.toml|packaging/third-party-licenses(-[a-z]+)?\.txt|linux/packaging/flatpak/cargo-sources\.json' || true)"
+          [[ -z "$extra" ]] || { echo "the update commit also changes $extra" >&2; exit 1; }
       - id: token
         uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
         with:
           client-id: ${{ vars.CHROMIUM_UPDATE_APP_CLIENT_ID }}
           private-key: ${{ secrets.CHROMIUM_UPDATE_APP_KEY }}
-          permission-contents: read
+          permission-contents: write
           permission-pull-requests: write
       - env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
         run: |
+          remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           api="repos/$GITHUB_REPOSITORY"
-          open="$(gh api "$api/pulls?head=${GITHUB_REPOSITORY_OWNER}:${BRANCH//+/%2B}&state=open" --jq length)"
-          [[ "$open" != 0 ]] || gh api "$api/pulls" -f base=main -f head="$BRANCH" -f title="build: Chromium $CHROMIUM_VERSION (${BRANCH#chromium-update/})" \
-            -f body="Automatic engine update. Review the change to packaging/cef.lock and, when the cef crate moves, its pins, the cef crates in the lockfiles, the licence lists and the Flatpak sources; merge once CI passes. chromium-update.yml then tags the merge and starts its macOS release, or, when the cef crate moved, leaves the release to a maintainer (docs/release.md, Automatic engine updates)." >/dev/null
+          number="$(gh api "$api/pulls?head=${GITHUB_REPOSITORY_OWNER}:${BRANCH//+/%2B}&state=open" --jq '.[0].number // empty')"
+          if [[ -n "$REPLACES" && -z "$number" ]]; then
+            echo "::notice::the pull request of $BRANCH was closed meanwhile; it stays rejected"
+            exit 0
+          fi
+          # Replaces only the head watch read, so a push made in between is never overwritten.
+          if [[ -n "$REPLACES" ]]; then
+            git push -q --force-with-lease="refs/heads/$BRANCH:$REPLACES" "$remote" "refs/heads/$BRANCH"
+          else
+            git push -q "$remote" "refs/heads/$BRANCH"
+          fi
+          [[ -n "$number" ]] || number="$(gh api "$api/pulls" -f base=main -f head="$BRANCH" -f title="build: Chromium $CHROMIUM_VERSION (${BRANCH#chromium-update/})" \
+            -f body="Automatic engine update. Review the change to packaging/cef.lock and, when the cef crate moves, its pins, the cef crates in the lockfiles, the licence lists and the Flatpak sources, and approve it; it merges itself once CI passes, and is cut again from main when main moves on, which needs a new approval. chromium-update.yml then tags the merge and starts its macOS and Windows release, or, when the cef crate moved, leaves the release to a maintainer (docs/release.md, Automatic engine updates)." \
+            --jq .number)"
+          # The merge still needs a maintainer's approval and every required check (main's ruleset).
+          state="$(gh api graphql -F number="$number" -f owner="$GITHUB_REPOSITORY_OWNER" -f name="${GITHUB_REPOSITORY#*/}" \
+            -f query="query(\$owner: String!, \$name: String!, \$number: Int!) { repository(owner: \$owner, name: \$name) { autoMergeAllowed pullRequest(number: \$number) { id mergeStateStatus autoMergeRequest { enabledAt } } } }" \
+            --jq '.data.repository | "\(.autoMergeAllowed) \(.pullRequest.id) \(.pullRequest.mergeStateStatus) \(.pullRequest.autoMergeRequest != null)"')"
+          read -r allowed node merge armed <<<"$state"
+          if [[ "$allowed" != true ]]; then
+            echo "::warning::auto-merge is off for this repository; merge pull request #$number by hand once it is approved"
+          elif [[ "$merge" == CLEAN ]]; then
+            echo "::notice::pull request #$number is approved and passing; merge it"
+          elif [[ "$armed" != true ]]; then
+            gh api graphql -f pr="$node" \
+              -f query="mutation(\$pr: ID!) { enablePullRequestAutoMerge(input: {pullRequestId: \$pr, mergeMethod: MERGE}) { clientMutationId } }" >/dev/null
+          fi
 
   tag:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'

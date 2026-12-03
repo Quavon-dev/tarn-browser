@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use url::Url;
 
 use crate::handover;
@@ -419,6 +422,38 @@ pub fn json_text_script(origin: &Url, max_bytes: usize) -> Option<String> {
             if (!/^application\/([a-z0-9.+-]+\+)?json$/i.test(document.contentType)) return '';
             const text = document.body ? document.body.innerText : '';
             return text.length > {max_bytes} || new TextEncoder().encode(text).length > {max_bytes} ? '' : text;"
+    ))
+}
+
+/// The candidates for a live folder's items on the page the tab shows (`browser_core::live_folder`):
+/// `feed` or `page`, then one `address\ttitle` per line, at most 1000: each `item` and `entry` of
+/// a feed, or each link of any other page. Empty once the tab shows another origin. An async function body for the engine's
+/// isolated world.
+pub fn live_items_script(origin: &Url) -> Option<String> {
+    let origin = script_string(&origin.origin().ascii_serialization())?;
+    Some(format!(
+        r"if (location.origin !== {origin}) return '';
+        const text = n => n ? n.textContent.slice(0, 2000).replace(/\s+/g, ' ').trim().slice(0, 300) : '';
+        const out = [];
+        const add = (href, title) => {{
+            try {{ if (href) out.push(new URL(href.trim(), document.baseURI).href.slice(0, 2048) + '\t' + title); }} catch (e) {{}}
+        }};
+        if (/html/i.test(document.contentType)) {{
+            for (const a of document.querySelectorAll('a[href]')) {{
+                if (out.length >= 1000) break;
+                add(a.getAttribute('href'), text(a));
+            }}
+        }} else {{
+            for (const el of document.querySelectorAll('item, entry')) {{
+                if (out.length >= 1000) break;
+                const kids = name => Array.from(el.children).filter(c => c.localName === name);
+                const links = kids('link');
+                const link = links.find(l => !l.getAttribute('rel') || l.getAttribute('rel') === 'alternate') || links[0];
+                add(link ? link.getAttribute('href') || link.textContent : '', text(kids('title')[0]));
+            }}
+        }}
+        const all = (/html/i.test(document.contentType) ? 'page\n' : 'feed\n') + out.join('\n');
+        return all.toWellFormed ? all.toWellFormed() : all;"
     ))
 }
 

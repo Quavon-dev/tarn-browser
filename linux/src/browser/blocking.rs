@@ -1,7 +1,10 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::time::Instant;
 
 use browser_core::cert_error::{CertError, CertPage};
-use browser_core::permissions::{PermissionRow, permission_rows};
+use browser_core::permissions::PermissionRow;
 use browser_core::site::{POPUPS, SET_SWITCHES, SiteRules, popup_origin, set_categories, site_host, stable};
 use browser_core::tabs::TabKey;
 use engine::nav_policy::{self, PopupRule};
@@ -47,8 +50,12 @@ impl Browser {
     /// What a tab's web view needs to judge each navigation: its profile's per-site choices and the
     /// switched-on domain sets.
     pub fn blocking(&self, key: TabKey) -> Value {
+        self.blocking_in(key.private, self.model.profile_of(&self.core, key))
+    }
+
+    pub fn blocking_in(&self, private: bool, profile: Option<store::Id>) -> Value {
         let sets: Vec<&str> = self.set_categories().into_iter().map(Category::as_str).collect();
-        let Some(rules) = self.model.profile_of(&self.core, key).and_then(|p| self.rules_of(key.private, p)) else { return json!({ "sets": sets }) };
+        let Some(rules) = profile.and_then(|p| self.rules_of(private, p)) else { return json!({ "sets": sets }) };
         let sorted = |hosts: &std::collections::HashSet<String>| {
             let mut list: Vec<String> = hosts.iter().cloned().collect();
             list.sort();
@@ -139,8 +146,7 @@ impl Browser {
         let (Some((key, url)), Some(profile)) = (self.site_url(), self.model.active.and_then(|k| self.model.profile_of(&self.core, k))) else {
             return Vec::new();
         };
-        let stored = self.core.store(key.private).permissions(profile).unwrap_or_default();
-        permission_rows(stored.into_iter().filter(|(_, kind, _)| kind != POPUPS).collect(), &url.origin().ascii_serialization())
+        browser_core::permissions::site_rows(self.core.store(key.private), profile, &url)
     }
 
     pub fn set_site_permission(&mut self, origin: &str, kind: &str, decision: Option<&str>) {

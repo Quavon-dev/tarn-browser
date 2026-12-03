@@ -1,4 +1,6 @@
 (function (config) {
+    // SPDX-FileCopyrightText: The Tarn contributors
+    // SPDX-License-Identifier: GPL-3.0-or-later
     'use strict';
     const post = globalThis.__tarnExtPost;
     try { delete globalThis.__tarnExtPost; } catch (e) {}
@@ -8,8 +10,12 @@
     const ports = new Map();
     const tabEvents = new Map(['onCreated', 'onUpdated', 'onActivated', 'onRemoved'].map(name => ['tabs.' + name, new Set()]));
     const alarmEvents = new Map([['alarms.onAlarm', new Set()]]);
+    const navEvents = ['onBeforeNavigate', 'onCommitted', 'onDOMContentLoaded', 'onCompleted', 'onErrorOccurred', 'onHistoryStateUpdated', 'onReferenceFragmentUpdated', 'onCreatedNavigationTarget', 'onTabReplaced'];
+    const pageEvents = new Map(['contextMenus.onClicked', 'commands.onCommand', 'notifications.onClicked', 'notifications.onClosed', 'notifications.onButtonClicked', 'downloads.onChanged', 'downloads.onCreated', 'downloads.onErased', ...navEvents.map(name => 'webNavigation.' + name)].map(name => [name, new Set()]));
+    const menuClicks = new Map();
     const areaChanged = new Map(['local', 'sync', 'session', 'managed'].map(area => [area, new Set()]));
     const NO_RECEIVER = 'Could not establish connection. Receiving end does not exist.';
+    const source = Function.prototype.call.bind(Function.prototype.toString);
     let next = 1, lastError;
 
     const send = (call, args) => new Promise((resolve, reject) => {
@@ -119,8 +125,13 @@
         if (m.event === 'action.onClicked') return fire(listeners.clicked, m.tab);
         if (m.event === 'runtime.onInstalled') return fire(listeners.installed, m.details);
         if (m.event === 'runtime.onStartup') return fire(listeners.startup);
-        const eventSet = tabEvents.get(m.event) || alarmEvents.get(m.event);
-        if (eventSet) return fire(eventSet, ...(Array.isArray(m.args) ? m.args : []));
+        const eventSet = tabEvents.get(m.event) || alarmEvents.get(m.event) || pageEvents.get(m.event);
+        if (eventSet) {
+            const args = Array.isArray(m.args) ? m.args : [];
+            const click = m.event === 'contextMenus.onClicked' && args[0] && menuClicks.get(String(args[0].menuItemId));
+            if (click) fire(new Set([click]), ...args);
+            return fire(eventSet, ...args);
+        }
         if (m.event === 'runtime.onConnect') {
             if (!listeners.connect.size) return notify('port.disconnect', m.port, true);
             return fire(listeners.connect, makePort(m.port, String(m.name || ''), m.sender));
@@ -209,10 +220,60 @@
             isEnabled: api('action.isEnabled'),
             onClicked: event(listeners.clicked),
         };
+        chrome.commands = { getAll: api('commands.getAll'), onCommand: event(pageEvents.get('commands.onCommand')) };
+        if (config.contextMenus) {
+            let menuNext = 1;
+            const own = (props, id) => {
+                const p = Object.assign({}, props);
+                if (typeof p.onclick === 'function') menuClicks.set(String(id === undefined ? p.id : id), p.onclick);
+                delete p.onclick;
+                return p;
+            };
+            chrome.contextMenus = {
+                create: (props, callback) => {
+                    const p = Object.assign({}, props);
+                    if (p.id === undefined) p.id = menuNext++;
+                    answer(send('contextMenus.create', [own(p)]), typeof callback === 'function' ? callback : () => {});
+                    return p.id;
+                },
+                update: (id, props, ...rest) => api('contextMenus.update')(id, own(props, id), ...rest),
+                remove: (id, ...rest) => { menuClicks.delete(String(id)); return api('contextMenus.remove')(id, ...rest); },
+                removeAll: (...rest) => { menuClicks.clear(); return api('contextMenus.removeAll')(...rest); },
+                onClicked: event(pageEvents.get('contextMenus.onClicked')),
+                ACTION_MENU_TOP_LEVEL_LIMIT: 6,
+            };
+        }
+        if (config.scripting) {
+            const ops = ['registerContentScripts', 'getRegisteredContentScripts', 'unregisterContentScripts', 'updateContentScripts', 'insertCSS', 'removeCSS'];
+            chrome.scripting = Object.fromEntries(ops.map(op => [op, api('scripting.' + op)]));
+            const execute = api('scripting.executeScript');
+            chrome.scripting.executeScript = (details, ...rest) => {
+                const d = Object.assign({}, details);
+                const func = d.func || d.function;
+                delete d.function;
+                if (typeof func === 'function') d.func = source(func);
+                return execute(d, ...rest);
+            };
+        }
+        if (config.fontSettings) chrome.fontSettings = { getFontList: resolved([]) };
         if (config.alarms) {
             chrome.alarms = Object.fromEntries(['create', 'get', 'getAll', 'clear', 'clearAll'].map(op => [op, api('alarms.' + op)]));
             chrome.alarms.onAlarm = event(alarmEvents.get('alarms.onAlarm'));
         }
+        const apis = Array.isArray(config.apis) ? config.apis : [];
+        const namespace = (name, ops, events) => {
+            if (!apis.includes(name)) return;
+            chrome[name] = Object.fromEntries(ops.map(op => [op, api(name + '.' + op)]));
+            for (const e of events) chrome[name][e] = event(pageEvents.get(name + '.' + e));
+        };
+        namespace('webNavigation', ['getFrame', 'getAllFrames'], navEvents);
+        namespace('notifications', ['create', 'update', 'clear', 'getAll', 'getPermissionLevel'], ['onClicked', 'onClosed', 'onButtonClicked']);
+        namespace('sidePanel', ['setOptions', 'getOptions', 'setPanelBehavior', 'getPanelBehavior', 'open'], []);
+        namespace('cookies', ['get', 'getAll', 'set', 'remove', 'getAllCookieStores'], []);
+        namespace('downloads', ['download', 'search'], ['onChanged', 'onCreated', 'onErased']);
+        namespace('identity', ['launchWebAuthFlow', 'getRedirectURL'], []);
+        if (chrome.cookies) chrome.cookies.onChanged = event(new Set());
+        if (chrome.identity) chrome.identity.getRedirectURL = path => 'https://' + config.id + '.chromiumapp.org/' + String(path || '').replace(/^\/+/, '');
         globalThis.addEventListener('load', () => post(JSON.stringify({ id: null, call: 'ready', args: [] })), { once: true });
     }
     globalThis.chrome = chrome;

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -818,4 +821,55 @@ fn a_page_restored_from_the_back_forward_cache_is_still_heard_in_a_view() {
     assert!(spin_until(|| state.events.borrow().iter().any(|(n, _)| n == "finished"), 30), "the page loaded again at its pushed entry");
     assert_eq!(eval(&web, "return String(window.kept);", None), "undefined", "a fresh document, not the cached one");
     assert_eq!(send_late(&state, &f, &web), "late via tab", "a fresh document at a remembered entry draws its own tokens and is heard");
+}
+
+#[test]
+#[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
+fn execute_script_runs_in_the_installs_world_of_the_top_frame_and_answers() {
+    settled(execute_script_runs_in_the_installs_world_of_the_top_frame_and_answers_in_a_view);
+}
+
+fn execute_script_runs_in_the_installs_world_of_the_top_frame_and_answers_in_a_view() {
+    let f = fixture("file");
+    bridge();
+    grant(&f, "127.0.0.1", true, true);
+    let state = persistent_view(&f);
+    spin_until(|| false, 2);
+    let s = server();
+    let web = open(&state, &s.url);
+    assert!(spin_until(|| data(&web, "tarnExt") == "function", 20), "the install's world is in the page");
+    let (tx, rx) = futures_channel::mpsc::unbounded();
+    ext::connect(tx);
+    let rx = RefCell::new(rx);
+    let world = engine::tarn_ext::World::for_install("fixture01").unwrap();
+    let origin = Url::parse(&s.url).unwrap().origin().ascii_serialization();
+    let answer = |tab: String, origin: &str, request: u64| {
+        let run = engine::tarn_ext::ScriptRun {
+            origin: origin.to_owned(),
+            bootstrap: None,
+            sources: vec!["document.documentElement.dataset.ran = typeof chrome; 'answer'".into()],
+        };
+        ext::run(f.profile, tab, world.clone(), run, request);
+        let got = RefCell::new(None);
+        assert!(
+            spin_until(
+                || {
+                    if let Ok(ext::Event::ScriptDone { request: r, result, .. }) = rx.borrow_mut().try_recv()
+                        && r == request
+                    {
+                        *got.borrow_mut() = Some(result);
+                    }
+                    got.borrow().is_some()
+                },
+                20
+            ),
+            "request {request} answered"
+        );
+        got.take().unwrap()
+    };
+    let tab = format!("false-{}", f.tab);
+    assert_eq!(answer(tab.clone(), &origin, 1), Some("answer".to_owned()));
+    assert_eq!(data(&web, "ran"), "object", "it ran in the install's world, which has chrome");
+    assert_eq!(answer(tab, "http://127.0.0.1:1", 2), None, "never once the page shows another origin");
+    assert_eq!(answer("false-999999".into(), &origin, 3), None, "a tab without a view answers that it did not run");
 }

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use browser_core::shortcuts;
 use nsh_base::button;
 use nsh_core::keymap::When;
@@ -70,9 +73,7 @@ fn nav(ui: Ui, pane: Signal<Pane>) -> impl IntoElement {
             .children(
                 members
                     .iter()
-                    .filter(move |p| {
-                        !matches!(p, Pane::Developer) && (**p != Pane::Ai || tarn_nsh_shared::assistant::offered(super::super::assistant::Host(ui)))
-                    })
+                    .filter(move |p| **p != Pane::Developer && (**p != Pane::Ai || tarn_nsh_shared::assistant::offered(super::super::assistant::Host(ui))))
                     .map(move |p| {
                         let p = *p;
                         nav_row(panes::name(p), panes::icon(p), shown(p), move || {

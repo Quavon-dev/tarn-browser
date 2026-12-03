@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -374,6 +377,15 @@ impl DataStore {
     /// Every cookie in this profile's WebKit jar.
     pub fn cookies(&self, done: impl FnOnce(Vec<Cookie>) + 'static) {
         WebKitCookies::new(self).read(done);
+    }
+
+    /// Writes one cookie into this profile's WebKit jar; `done` learns whether WebKit took it.
+    pub fn set_cookie(&self, cookie: &Cookie, done: impl FnOnce(bool) + 'static) {
+        WebKitCookies::new(self).set(cookie, done);
+    }
+
+    pub fn delete_cookie(&self, cookie: &Cookie, done: impl FnOnce() + 'static) {
+        WebKitCookies::new(self).delete(cookie, done);
     }
 
     /// Empties a profile's persistent store without building a full `DataStore` for it.

@@ -1,10 +1,14 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Instant;
+use tarn_nsh_shared::glass::{Liquid, backdrop};
 use tarn_nsh_shared::motion::Smooth;
 
-use browser_core::prefs::{DIM_SLEEPING, SIDEBAR_CARDS, SIDEBAR_CHATS, SMALL_TILES, UNREAD_DOTS};
+use browser_core::prefs::{DIM_SLEEPING, SIDEBAR_CARDS, SIDEBAR_CHATS, SMALL_TILES, TileShape, UNREAD_DOTS, WIDE_TILES};
 use browser_core::sidebar::{self as bar, DropAt, Row, RowKind, Swipe};
 use browser_core::tab_menu;
 use browser_core::tabs::TabKey;
@@ -18,8 +22,8 @@ use tarn_nsh_shared::motion::{self, SWEEP, popping, spinner, spring_in};
 use tarn_nsh_shared::panes::Pane;
 use tarn_nsh_shared::popover::{self as pop, Anchor};
 use tarn_nsh_shared::sidebar::{
-    BUTTON, CLOSE_GAP, CLOSE_WIDTH, GLYPH, INDENT, INNER_PAD, MARGIN, MENU_WIDTH, ROW_INSET, STATE_GLYPH, TILE_GAP, WIDTH, chosen_icon, glyph_button,
-    group_avatar, group_color, menu_check, menu_heading, menu_item, menu_separator, progress_ring, tile_grid,
+    BUTTON, CLOSE_GAP, CLOSE_WIDTH, GLYPH, INDENT, INNER_PAD, MARGIN, MENU_WIDTH, ROW_INSET, STATE_GLYPH, TILE_GAP, TILE_SPACING, WIDTH, chosen_icon,
+    glyph_button, group_avatar, group_color, menu_check, menu_heading, menu_item, menu_separator, progress_ring, tile_grid,
 };
 
 use super::super::{AppShell, Screen, Ui, bars, panels};
@@ -34,6 +38,7 @@ enum Target {
     Organize,
     FolderIcon(Id),
     GroupIcon(Id),
+    LiveSource(Id),
     Chats,
     Profile,
 }
@@ -53,7 +58,7 @@ enum Spot {
 struct Look {
     cards: bool,
     chats: bool,
-    small: bool,
+    tiles: TileShape,
     dots: bool,
     dim: bool,
 }
@@ -63,7 +68,7 @@ fn look(ui: Ui) -> Memo<Look> {
         ui.read_data(|s| Look {
             cards: s.switch_on(SIDEBAR_CARDS),
             chats: s.switch_on(SIDEBAR_CHATS),
-            small: s.switch_on(SMALL_TILES),
+            tiles: TileShape::new(s.switch_on(SMALL_TILES), s.switch_on(WIDE_TILES)),
             dots: s.switch_on(UNREAD_DOTS),
             dim: s.switch_on(DIM_SLEEPING),
         })
@@ -176,6 +181,7 @@ fn menu_items(bar: Bar, target: Target) -> View {
         ],
         Target::Profile => profile_items(bar),
         Target::FolderIcon(_) | Target::GroupIcon(_) => return icon_picker(bar, target),
+        Target::LiveSource(id) => return live_source_field(bar, id),
     };
     view().flex_col().children(items)
 }
@@ -193,7 +199,8 @@ fn tab_items(bar: Bar, key: TabKey) -> Vec<AnyElement> {
             split_view: ui.wide(),
             burner: s.model.burner_shown(),
             custom_title: !t.custom_title.is_empty(),
-            drift: None,
+            drift: s.return_url(key).and_then(|u| u.host_str().map(browser_core::text::bounded_title)),
+            drifted: s.model.pinned_drift(key, &s.tab_url(key)).is_some(),
             grouped: t.group_id.is_some(),
             muted: None,
             sleepable: false,
@@ -211,10 +218,7 @@ fn tab_items(bar: Bar, key: TabKey) -> Vec<AnyElement> {
 
 fn offered(command: tab_menu::Command) -> bool {
     use tab_menu::Command as C;
-    !matches!(
-        command,
-        C::SwitchEngine | C::Bookmark | C::RotateSplit | C::CloseSplit | C::ReturnToPinned | C::SetPinnedUrl | C::ToggleMute | C::Sleep | C::SleepOthers
-    )
+    !matches!(command, C::SwitchEngine | C::Bookmark | C::RotateSplit | C::CloseSplit | C::ToggleMute | C::Sleep | C::SleepOthers)
 }
 
 fn tab_entries(bar: Bar, key: TabKey, items: Vec<tab_menu::Item>) -> Vec<AnyElement> {
@@ -272,7 +276,9 @@ fn run_tab(bar: Bar, ui: Ui, key: TabKey, command: tab_menu::Command) {
         C::Close => act(ui, |s| s.close_or_unload(key)),
         C::CloseOthers => act(ui, |s| s.close_many(&bar::other_unpinned(&s.model, key))),
         C::CloseBelow => act(ui, |s| s.close_many(&bar::tabs_below(&s.model, key))),
-        C::SwitchEngine | C::Bookmark | C::RotateSplit | C::CloseSplit | C::ReturnToPinned | C::SetPinnedUrl | C::ToggleMute | C::Sleep | C::SleepOthers => {}
+        C::ReturnToPinned => act(ui, |s| s.return_to_pinned(key)),
+        C::SetPinnedUrl => act(ui, |s| s.set_pinned_url(key)),
+        C::SwitchEngine | C::Bookmark | C::RotateSplit | C::CloseSplit | C::ToggleMute | C::Sleep | C::SleepOthers => {}
     }
 }
 
@@ -365,15 +371,75 @@ fn folder_items(bar: Bar, id: Id) -> Vec<AnyElement> {
             })
         }),
         menu_separator().into_element(),
-        item(bar, "Delete Folder…", true, move |ui| {
-            let delete = move || act(ui, |s| delete_folder(s, id));
-            if ui.read(|s| s.model.folder_contents(id).0.is_empty()) {
-                delete();
-            } else {
-                panels::confirm("Delete this folder?", "Its tabs and subfolders are deleted too.", "Delete", delete);
-            }
-        }),
     ]
+    .into_iter()
+    .chain(live_items(bar, id))
+    .chain([item(bar, "Delete Folder…", true, move |ui| {
+        let delete = move || act(ui, |s| delete_folder(s, id));
+        if ui.read(|s| s.model.folder_contents(id).0.is_empty()) {
+            delete();
+        } else {
+            panels::confirm("Delete this folder?", "Its tabs and subfolders are deleted too.", "Delete", delete);
+        }
+    })])
+    .collect()
+}
+
+/// Open Source to Refresh and Stop Updating for a live folder, or Make Live Folder…; nothing in a private space.
+fn live_items(bar: Bar, id: Id) -> Vec<AnyElement> {
+    use browser_core::live_folder::{self, MAKE_LIVE, OPEN_SOURCE, STOP};
+    let (offered, source) = bar.ui.read(|s| (live_folder::offered(&s.model), live_folder::source_of(&s.model, id)));
+    let entries = match source {
+        Some(source) => vec![
+            item(bar, OPEN_SOURCE, true, move |ui| {
+                act(ui, |s| {
+                    s.new_tab(Some(source.url().as_str()));
+                });
+                ui.show(Screen::Browse);
+            }),
+            item(bar, STOP, true, move |ui| {
+                act(ui, |s| {
+                    live_folder::stop(&mut s.model, &s.core, id);
+                })
+            }),
+        ],
+        None if offered => vec![item(bar, MAKE_LIVE, true, move |_| open_menu(bar, Target::LiveSource(id), Point::new(Points(0.), Points(Theme::tab_row()))))],
+        None => return Vec::new(),
+    };
+    entries.into_iter().chain([menu_separator().into_element()]).collect()
+}
+
+fn live_source_field(bar: Bar, id: Id) -> View {
+    let typed = signal(String::new());
+    let make = move |v: &str| {
+        bar.menu.set(None);
+        let v = v.to_owned();
+        act(bar.ui, |s| {
+            if !browser_core::live_folder::make_live(&mut s.model, &s.core, id, &v) {
+                s.toast_as(browser_core::toast::Tone::Warning, browser_core::live_folder::REFUSED.to_owned());
+            }
+        });
+    };
+    let field = input()
+        .label(browser_core::live_folder::PROMPT)
+        .placeholder(browser_core::live_folder::PROMPT)
+        .auto_correct(false)
+        .value(move || typed.get())
+        .on_change(move |v: &str| typed.set(v.to_owned()))
+        .on_submit(make)
+        .flex_1()
+        .min_w(px(240.))
+        .h(px(BUTTON))
+        .px_2()
+        .rounded(px(Theme::radius_row()))
+        .bg(Theme::control)
+        .text_size(px(TEXT));
+    view()
+        .flex_row()
+        .items_center()
+        .gap_1()
+        .child(field)
+        .child(menu_item(browser_core::live_folder::MAKE_LIVE.trim_end_matches('…'), true, move || make(&typed.get_untracked())).flex_none())
 }
 
 fn group_items(bar: Bar, id: Id) -> Vec<AnyElement> {
@@ -411,7 +477,10 @@ fn organize_items(bar: Bar) -> Vec<AnyElement> {
                 bar::Organize::NewFolder => act(ui, |s| {
                     bar::new_folder(&mut s.model, &s.core, None);
                 }),
-                bar::Organize::CleanUp => act(ui, |s| s.clean_up()),
+                bar::Organize::CleanUp => {
+                    tarn_nsh_shared::motion::resort();
+                    act(ui, |s| s.clean_up());
+                }
                 bar::Organize::GroupWithAssistant => super::super::assistant::group_tabs(ui),
             })
         })
@@ -437,11 +506,13 @@ fn space_items(bar: Bar) -> Vec<AnyElement> {
         .chain([
             item(bar, "Edit Space…", !private, move |ui| ui.show(Screen::SpaceEdit(ix))),
             item(bar, "New Space…", bar.ui.read(|s| s.can_add_space()), |ui| ui.show(Screen::SpaceNew)),
+            item(bar, "Share Space…", !private, move |ui| crate::ui::space_share::share(ui, ix)),
+            item(bar, "Import Space…", !private && bar.ui.read(|s| s.can_add_space()), crate::ui::space_share::import),
         ])
         .collect()
 }
 
-fn open_settings(ui: Ui, pane: Pane) {
+pub(super) fn open_settings(ui: Ui, pane: Pane) {
     ui.settings_pane.set(pane);
     ui.show(Screen::Settings);
 }
@@ -497,7 +568,7 @@ fn press(bar: Bar, target: Target) {
         Target::Group(id) => act(ui, |s| {
             s.model.toggle_group(&s.core, id);
         }),
-        Target::Space | Target::Organize | Target::FolderIcon(_) | Target::GroupIcon(_) | Target::Chats | Target::Profile => {}
+        Target::Space | Target::Organize | Target::FolderIcon(_) | Target::GroupIcon(_) | Target::LiveSource(_) | Target::Chats | Target::Profile => {}
     }
 }
 
@@ -546,7 +617,7 @@ fn tab_row(bar: Bar, key: TabKey, depth: usize) -> View {
     let ui = bar.ui;
     let hovered = signal(false);
     let active = move || ui.read(|s| s.model.active == Some(key));
-    let closable = move || ui.read(|s| s.model.tab(key).is_some_and(|t| t.kind == TabKind::Ephemeral));
+    let closable = move || ui.read(|s| s.model.tab(key).is_some_and(|t| t.kind != TabKind::Tile));
     let under = move || hovered.get() || bar.slid.get() == Some(key);
     let shown = move || closable() && (under() || active());
     let title = move || noted_title(ui, key);
@@ -557,14 +628,17 @@ fn tab_row(bar: Bar, key: TabKey, depth: usize) -> View {
         .w(move || px(CLOSE_WIDTH * f32::from(u8::from(shown()))))
         .ml(move || px(-CLOSE_GAP * f32::from(u8::from(!shown()))))
         .opacity(move || f32::from(u8::from(shown())))
-        .child(glyph_button(glyphs::CLOSE, "Close Tab", Placement::Top, move || {
-            bar.slid.set(if hovered.get_untracked() || bar.slid.get_untracked() == Some(key) {
-                bar.layout.with_untracked(|l| bar::slides_under(l, key))
-            } else {
-                None
-            });
-            tarn_nsh_shared::motion::animate_next(tarn_nsh_shared::motion::POP);
-            act(ui, |s| s.close_or_unload(key))
+        .child(dynamic(move || match ui.read(|s| s.return_url(key)).and_then(|u| u.host_str().map(browser_core::text::bounded_title)) {
+            Some(host) => glyph_button(glyphs::MINUS, &format!("Return to {host}"), Placement::Top, move || act(ui, |s| s.return_to_pinned(key))),
+            None => glyph_button(glyphs::CLOSE, "Close Tab", Placement::Top, move || {
+                bar.slid.set(if hovered.get_untracked() || bar.slid.get_untracked() == Some(key) {
+                    bar.layout.with_untracked(|l| bar::slides_under(l, key))
+                } else {
+                    None
+                });
+                tarn_nsh_shared::motion::animate_next(tarn_nsh_shared::motion::POP);
+                act(ui, |s| s.close_or_unload(key))
+            }),
         }));
     let sweep = if ui.arrived.take(key.id) { spring_in(MotionChannel::TranslateX, -SWEEP) } else { motion() };
     let row = pressable_view()
@@ -589,7 +663,9 @@ fn tab_row(bar: Bar, key: TabKey, depth: usize) -> View {
         .border_1()
         .border_color(Theme::clear)
         .bind_motion(&sweep)
-        .child(motion::highlight(active, Theme::selected, Theme::surface_edge, Theme::radius_row()))
+        // Glass behind the row, not around it, so its buttons are not drawn as glass of their own.
+        .child(view().absolute().inset_0().rounded(px(Theme::radius_row())).liquid_when(active))
+        .child(motion::highlight(move || active() && Theme::liquid().is_none(), Theme::selected, Theme::surface_edge, Theme::radius_row()))
         // Over the highlight, so a press shows on the selected tab too.
         .child(view().absolute().inset_0().rounded(px(Theme::radius_row())).group_active(|s| s.bg(Theme::pressed())))
         .child(dynamic(move || {
@@ -821,7 +897,11 @@ fn folder_row(bar: Bar, id: Id, depth: usize) -> View {
         .child(dynamic(move || {
             (card && !open()).then(|| summary_row(ui, ui.read(|s| bar::folder_summary(&s.model, &browser_core::tabs::folder_tree(&s.model.folders, id)))))
         }));
-    spot(bar, Spot::Folder(id), with_menu(bar, Target::Folder(id), header).child(menu_anchor(bar, Target::FolderIcon(id))))
+    spot(
+        bar,
+        Spot::Folder(id),
+        with_menu(bar, Target::Folder(id), header).child(menu_anchor(bar, Target::FolderIcon(id))).child(menu_anchor(bar, Target::LiveSource(id))),
+    )
 }
 
 fn pinned_block(bar: Bar, block: Vec<Row>) -> View {
@@ -872,14 +952,11 @@ fn tiles(bar: Bar) -> View {
     let ui = bar.ui;
     let look = bar.look.get_untracked();
     let (_, side) = tile_grid(WIDTH);
-    let (side, glyph, min, radius) = if look.small {
-        (34., 16., browser_core::tabs::SMALL_TILE_MIN_WIDTH, Theme::radius_row())
-    } else {
-        ((side * 0.72).round(), 20., browser_core::tabs::TILE_MIN_WIDTH, Theme::radius_tile())
-    };
+    let (side, glyph, min) = (look.tiles.height(side), look.tiles.glyph(), look.tiles.min_width());
+    let radius = if look.tiles == TileShape::Compact { Theme::radius_row() } else { Theme::radius_tile() };
     let count = computed(move || bar.layout.with(|l| l.tiles.len()));
-    let width = move || browser_core::tabs::tile_row_sized(WIDTH - 2. - 2. * TILE_GAP, TILE_GAP, count.get(), min).1;
-    let grid = view().flex_row().flex_wrap().gap(px(TILE_GAP)).child(each(
+    let width = move || browser_core::tabs::tile_row_sized(WIDTH - 2. - 2. * TILE_GAP, TILE_SPACING, count.get(), min).1;
+    let grid = view().flex_row().flex_wrap().gap(px(TILE_SPACING)).child(each(
         move || bar.layout.with(|l| l.tiles.clone()),
         |k: &TabKey| *k,
         move |key, _| {
@@ -894,18 +971,25 @@ fn tiles(bar: Bar) -> View {
                 .items_center()
                 .justify_center()
                 .rounded(px(radius))
-                .bg(move || if active() { Theme::selected() } else { Theme::raised() })
+                .bg(move || match (Theme::liquid(), active()) {
+                    (Some(_), _) => Theme::clear(),
+                    (None, true) => Theme::lifted(),
+                    (None, false) => Theme::raised(),
+                })
+                .child(backdrop(radius, move || if active() { Theme::lifted() } else { Theme::surface() }))
                 .smooth()
                 .hover(move |s| if active() { s } else { s.bg(Theme::hover()) })
                 .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed())))
                 .border_1()
                 .border_color(move || match (active(), split()) {
-                    (true, _) => Theme::sidebar_edge(),
+                    (true, _) => Theme::surface_edge(),
                     (false, (_, true)) => Theme::accent(),
                     (false, (true, false)) => Theme::faint(),
+                    (false, (false, false)) if !Theme::is_light() => Theme::clear(),
                     (false, (false, false)) => Theme::hairline(),
                 })
                 .bind_motion(&if ui.arrived.take(key.id) { spring_in(MotionChannel::TranslateY, motion::TILE_RISE) } else { motion() })
+                .child(when(move || active() && Theme::is_light(), move || view().absolute().inset_0().rounded(px(radius)).shadow(Theme::elevation(1., 3.))))
                 .child(tab_icon(ui, key, glyph, 18.));
             draggable(bar, key, with_menu(bar, Target::Tab(key), crate::ui::split::swipe_to_page(ui, key, || false, tile)))
         },
@@ -1023,6 +1107,7 @@ fn tidy(bar: Bar) -> View {
         .label("Tidy")
         .on_press(move || {
             if ui.read(|s| bar::cleanable(&s.model)) {
+                tarn_nsh_shared::motion::resort();
                 act(ui, |s| s.clean_up());
             }
         })
@@ -1087,7 +1172,7 @@ fn group_card(bar: Bar, id: Id) -> View {
             }
             glyph_button(glyphs::CLOSE, "Close Group and Its Tabs", Placement::Top, move || close_group(ui, id)).into_element()
         }));
-    let tabs = move || bar.layout.with(|l| l.groups.iter().find(|(g, _)| *g == id).map(|(_, rows)| rows.clone()).unwrap_or_default());
+    let tabs = move || bar.layout.with(|l| l.top.iter().chain(&l.groups).find(|(g, _)| *g == id).map(|(_, rows)| rows.clone()).unwrap_or_default());
     let card = view()
         .flex_col()
         .gap(move || px(Theme::row_gap()))
@@ -1098,6 +1183,9 @@ fn group_card(bar: Bar, id: Id) -> View {
         .bg(move || if cards && group().2 { Rgba { a: 0.2, ..color() } } else { Theme::group() })
         .border_1()
         .border_color(Theme::hairline)
+        .map(|v| {
+            tarn_nsh_shared::glass::behind(v, Theme::radius_tile(), move || if cards && group().2 { Rgba { a: 0.5, ..color() } } else { Theme::surface() })
+        })
         .child(with_menu(bar, Target::Group(id), header).child(menu_anchor(bar, Target::GroupIcon(id))))
         .child(when(
             move || !tabs().is_empty(),
@@ -1113,8 +1201,11 @@ fn group_card(bar: Bar, id: Id) -> View {
 fn ephemeral(bar: Bar) -> View {
     let ui = bar.ui;
     let area = view().flex_col().gap(move || px(Theme::row_gap())).min_h(px(120.)).pb(move || px(Theme::tab_row() * 2.)).child(new_tab_row(bar));
-    let groups =
-        each(move || ui.read(|s| s.model.groups.iter().map(|g| g.id).collect::<Vec<_>>()), |id: &Id| *id, move |id, _| group_card(bar, id.get_untracked()));
+    let groups = each(
+        move || ui.read(|s| s.model.groups.iter().map(|g| g.id).filter(|id| Some(*id) != s.model.top_group()).collect::<Vec<_>>()),
+        |id: &Id| *id,
+        move |id, _| group_card(bar, id.get_untracked()),
+    );
     let loose = each(
         move || {
             let rows = bar.layout.with(|l| l.loose.clone());
@@ -1363,6 +1454,16 @@ pub(super) fn sidebar(ui: Ui) -> impl IntoElement {
             o.prune();
         });
     });
+    // The tiles stay put above the list, which scrolls beneath them.
+    let tile_row = dynamic(move || {
+        bar.look.get();
+        Some(
+            view()
+                .flex_none()
+                .px(px(TILE_GAP))
+                .child(when(move || ui.read(|s| s.model.tabs.iter().any(|t| t.kind == TabKind::Tile)), move || tiles(bar).pb_1())),
+        )
+    });
     let swipe = Rc::new(Cell::new(Swipe::default()));
     // A change of a sidebar option builds the list again.
     let list = dynamic(move || {
@@ -1373,9 +1474,9 @@ pub(super) fn sidebar(ui: Ui) -> impl IntoElement {
                 .px(px(TILE_GAP))
                 .pb_2()
                 .text_size(px(TEXT))
-                .child(when(move || ui.read(|s| s.model.tabs.iter().any(|t| t.kind == TabKind::Tile)), move || tiles(bar).pb_1()))
                 .child(look.chats.then(|| chats(bar)))
                 .child(pinned(bar))
+                .child(dynamic(move || ui.read(|s| s.model.top_group()).map(|id| group_card(bar, id))))
                 .child(when(move || !ui.read(|s| bar::space_empty(&s.model)), move || tidy(bar)))
                 .child(ephemeral(bar)),
         )
@@ -1394,6 +1495,7 @@ pub(super) fn sidebar(ui: Ui) -> impl IntoElement {
         .child(view().h(px(TILE_GAP)).flex_none())
         .child(
             over_tabs(ui, view())
+                .flex_col()
                 .flex_1()
                 .min_h(px(0.))
                 .on_wheel(move |e: &WheelEvent| {
@@ -1410,7 +1512,8 @@ pub(super) fn sidebar(ui: Ui) -> impl IntoElement {
                         });
                     }
                 })
-                .child(scroll().flex_1().child(list)),
+                .child(tile_row)
+                .child(scroll().flex_1().min_h(px(0.)).child(list)),
         )
         .child(super::super::media::bar(ui, true))
         .child(footer(bar))

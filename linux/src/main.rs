@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 mod browser;
 mod controls;
 mod data;
@@ -24,7 +27,11 @@ use nsh_platform_linux::{ComponentContext, Components, NativeComponent};
 const APP_ID: &str = "de.quavon.tarn";
 
 fn main() -> impl std::process::Termination {
-    if std::env::args().nth(1).as_deref() == Some("--mcp") {
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(code) = browser_core::agent::cli::main(&args, &data::root()) {
+        std::process::exit(code);
+    }
+    if args.get(1).map(String::as_str) == Some("--mcp") {
         let relayed = engine::agent_socket::relay(&data::root(), browser_core::agent::NOT_RUNNING);
         std::process::exit(relayed.map_or_else(
             |e| {

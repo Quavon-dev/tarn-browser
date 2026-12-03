@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Agent control (S31) in the Linux shell: listens for agents, runs the core's `agent::control`
 //! effects on the agent's window and draws its bar.
 
@@ -33,7 +36,7 @@ const TICK: Duration = Duration::from_millis(250);
 type Reply = std_mpsc::Sender<Outcome>;
 
 enum Msg {
-    Call { conn: u64, client: Option<String>, tool: Tool, reply: Reply },
+    Call { conn: u64, client: Option<String>, session: Option<String>, tool: Tool, reply: Reply },
     Closed(u64),
 }
 
@@ -104,7 +107,7 @@ fn listen() {
         return;
     }
     let Some(tx) = with(|a| a.tx.clone()) else { return };
-    match engine::agent_socket::Server::start(&crate::data::root(), agent::BUSY, move |conn, stream| serve(conn, stream, tx.clone())) {
+    match engine::agent_socket::Server::start(&crate::data::root(), agent::FULL, move |conn, stream| serve(conn, stream, tx.clone())) {
         Ok(server) => {
             with(|a| a.listening = Some(server));
         }
@@ -114,9 +117,9 @@ fn listen() {
 
 fn serve(conn: u64, stream: engine::agent_socket::Stream, tx: UnboundedSender<Msg>) {
     let Ok(reader) = stream.try_clone() else { return };
-    let _ = mcp::serve(BufReader::new(reader), &stream, |client, tool| {
+    let _ = mcp::serve(BufReader::new(reader), &stream, |client, session, tool| {
         let (reply, answer) = std_mpsc::channel();
-        if tx.unbounded_send(Msg::Call { conn, client: client.map(str::to_owned), tool, reply }).is_err() {
+        if tx.unbounded_send(Msg::Call { conn, client: client.map(str::to_owned), session: session.map(str::to_owned), tool, reply }).is_err() {
             return Outcome::Error(agent::STOPPED.into());
         }
         engine::agent_socket::await_answer(&answer, &stream).unwrap_or_else(|| {
@@ -129,11 +132,11 @@ fn serve(conn: u64, stream: engine::agent_socket::Stream, tx: UnboundedSender<Ms
 
 fn on_msg(msg: Msg) {
     match msg {
-        Msg::Call { conn, client, tool, reply } => {
+        Msg::Call { conn, client, session, tool, reply } => {
             let localhost =
                 super::WINDOWS.with_borrow(|windows| windows.first().copied()).and_then(|ui| read(ui, |b| b.setting_on(LOCALHOST_FROM_APPS))).unwrap_or(false);
             with(|a| a.localhost = localhost);
-            with_ctx(|ctl, ctx| ctl.call(conn, client.as_deref(), tool, reply, ctx));
+            with_ctx(|ctl, ctx| ctl.call(conn, client.as_deref(), session.as_deref(), tool, reply, ctx));
         }
         Msg::Closed(conn) => {
             let effects = with(|a| a.ctl.closed(conn));
@@ -453,6 +456,6 @@ fn setup() -> String {
     }
     let app = crate::APP_ID;
     format!(
-        "Claude Code: claude mcp add tarn -- flatpak run --command=tarn {app} --mcp\nCodex, in ~/.codex/config.toml:\n[mcp_servers.tarn]\ncommand = 'flatpak'\nargs = [\"run\", \"--command=tarn\", \"{app}\", \"--mcp\"]"
+        "Claude Code: claude mcp add tarn -- flatpak run --command=tarn {app} --mcp\nCodex, in ~/.codex/config.toml:\n[mcp_servers.tarn]\ncommand = 'flatpak'\nargs = [\"run\", \"--command=tarn\", \"{app}\", \"--mcp\"]\nAny agent with a shell: flatpak run --command=tarn {app} help"
     )
 }

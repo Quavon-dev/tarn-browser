@@ -1,8 +1,12 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
+use browser_core::prefs::TileShape;
 use gpui::{
     AnyElement, AppContext, Background, Bounds, ClickEvent, Context, Div, DragMoveEvent, Empty, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
     MouseButton, MouseMoveEvent, ParentElement, Pixels, Point, Render, Rgba, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement, Styled,
@@ -10,10 +14,10 @@ use gpui::{
 };
 use store::{Folder, Group, Id, Tab, TabKind};
 use ui::controls::{button, favicon, field, focus_ring, icon_button, spinner, tab_stop, tooltip};
+use ui::glass::GlassExt;
 use ui::icon::{ICON, ICON_SMALL, Icon, icon};
 use ui::motion::{
-    EXIT, FADE, GROW, SETTLE, SLIDE, SLIDE_TO, SWEEP, TAB_IN, TAB_OUT, animate, animate_linear, arrive, bounce, hover_fill, phase, progress, spring,
-    state_fill, transition,
+    EXIT, FADE, GROW, SETTLE, SLIDE, SLIDE_TO, SWEEP, TAB_IN, TAB_OUT, animate, animate_linear, arrive, bounce, hover_fill, phase, progress, spring, transition,
 };
 use ui::text::OneLine;
 use ui::text::bounded_title;
@@ -32,6 +36,8 @@ pub(crate) const HEADER_HEIGHT: f32 = TOOLBAR_HEIGHT - SIDEBAR_MARGIN;
 /// Where the header starts, clear of the window's traffic lights.
 const NOTCH_WIDTH: f32 = TRAFFIC_LIGHT_INSET - SIDEBAR_MARGIN - 4.;
 pub(crate) const TILE_GAP: f32 = 8.;
+/// The room between pinned sites, tighter than the sidebar's margins.
+const TILE_SPACING: f32 = 5.;
 pub(crate) const CLOSE_WIDTH: f32 = 28.;
 /// The row's `gap_2p5`.
 const CLOSE_GAP: f32 = 10.;
@@ -61,6 +67,8 @@ pub struct Motion {
     lists: RefCell<HashMap<usize, ScrollHandle>>,
     /// The row the arrow or Tab keys last moved the focus from; it and its neighbours stay built.
     keyboard: Option<TabKey>,
+    /// Rows and group cards gliding to their new places after Tidy or its Undo.
+    pub(crate) reflow: std::rc::Rc<RefCell<browser_core::motion::Reflow>>,
 }
 
 impl Motion {
@@ -212,14 +220,14 @@ pub(crate) fn tab_icon(b: &Browser, url: &str, size: f32, asleep: bool) -> AnyEl
     }
 }
 
-/// Columns of the tile grid for `count` tiles in a sidebar `sidebar` points wide, and the tiles' height.
-/// `small` is the compact row of pinned sites, more tiles to a row.
-fn tile_grid(sidebar: f32, count: usize, small: bool) -> (u16, f32) {
-    use browser_core::tabs::{SMALL_TILE_MIN_WIDTH, TILE_MIN_WIDTH, tile_row_sized};
+/// Columns of the tile grid for `count` tiles in a sidebar `sidebar` points wide, and the width
+/// of a full row's tiles.
+fn tile_grid(sidebar: f32, count: usize, shape: TileShape) -> (u16, f32) {
+    use browser_core::tabs::tile_row_sized;
     let width = sidebar - 2. - 2. * TILE_GAP;
-    let min = if small { SMALL_TILE_MIN_WIDTH } else { TILE_MIN_WIDTH };
-    let columns = tile_row_sized(width, TILE_GAP, count, min).0;
-    (u16::try_from(columns).unwrap_or(u16::MAX), tile_row_sized(width, TILE_GAP, usize::MAX, min).1)
+    let min = shape.min_width();
+    let columns = tile_row_sized(width, TILE_SPACING, count, min).0;
+    (u16::try_from(columns).unwrap_or(u16::MAX), tile_row_sized(width, TILE_SPACING, usize::MAX, min).1)
 }
 
 fn space_tint(s: &SpaceRef) -> Option<Rgba> {
@@ -234,11 +242,14 @@ fn mix(from: Option<Rgba>, to: Option<Rgba>, t: f32) -> Option<Rgba> {
     Some(Rgba { r: lerp(a.r, b.r), g: lerp(a.g, b.g), b: lerp(a.b, b.b), a: lerp(a.a, b.a) })
 }
 
-pub(crate) fn background(b: &Browser, card: bool) -> Background {
+fn current_tint(b: &Browser) -> Option<Rgba> {
     let tint = |ix: usize| b.model.spaces.get(ix).and_then(space_tint);
     let (other, shown) = b.slide_other().map_or((None, 0.), |(ix, _, shown)| (tint(ix), shown));
     mix(tint(b.model.space_ix), other, shown)
-        .map_or_else(|| if card { Theme::sidebar_solid() } else { Theme::sidebar() }, |tint| Theme::sidebar_tinted(tint, card))
+}
+
+pub(crate) fn background(b: &Browser, card: bool) -> Background {
+    current_tint(b).map_or_else(|| if card { Theme::sidebar_solid() } else { Theme::sidebar() }, |tint| Theme::sidebar_tinted(tint, card))
 }
 
 pub fn group_color(g: &Group) -> Rgba {
@@ -394,8 +405,7 @@ pub fn render(b: &mut Browser, window: &Window, cx: &mut Context<Browser>) -> An
         .rounded(px(Theme::radius_tile()))
         .border_1()
         .border_color(Theme::sidebar_edge())
-        .bg(bg)
-        .shadow(Elevation::Page.shadow())
+        .panel_fill(Theme::radius_tile(), bg, Some(Elevation::Page.offset_blur()), Theme::sidebar_tinted_gradient(current_tint(b), false))
         .child(resize_handle(cx))
         .into_any_element()
 }
@@ -442,8 +452,7 @@ pub fn floating(b: &mut Browser, height: Pixels, closing: bool, cx: &mut Context
         .rounded(px(Theme::radius_tile()))
         .border_1()
         .border_color(Theme::sidebar_edge())
-        .bg(bg)
-        .shadow(Theme::elevation(2., GRACE / 3.));
+        .panel_fill(Theme::radius_tile(), bg, Some((2., GRACE / 3.)), Theme::sidebar_tinted_gradient(current_tint(b), true));
     let away = SIDEBAR_MARGIN + width + GRACE;
     let reduce = ui::motion::reduced();
     if closing {
@@ -568,7 +577,7 @@ fn footer(b: &Browser, titles: Div, cx: &mut Context<Browser>) -> Div {
         let color = Theme::profile_color(&color).unwrap_or(Theme::faint());
         let initial = SharedString::from(name.trim().chars().next().map(|c| c.to_uppercase().collect::<String>()).unwrap_or_default());
         let at = at.clone();
-        tab_stop(div().id("profile-menu"))
+        ui::glass::control(tab_stop(div().id("profile-menu")), 15.)
             .size(px(30.))
             .flex_none()
             .flex()
@@ -599,16 +608,31 @@ fn footer(b: &Browser, titles: Div, cx: &mut Context<Browser>) -> Div {
 }
 
 /// Keyed by the space, so the two lists of a slide keep apart their scroll and row animations.
+/// The tiles stay put above the space's lists, which scroll beneath them.
 fn list(b: &Browser, cx: &mut Context<Browser>) -> Stateful<Div> {
     let scroll = b.motion.lists.borrow_mut().entry(b.model.space_ix).or_default().clone();
-    let mut list = div().id(("space-list", b.model.space_ix));
+    let mut rows = div().id(("space-rows", b.model.space_ix));
     // GPUI scrolls a vertical list by a purely horizontal delta, which would scroll it during swipes.
-    list.style().restrict_scroll_to_axis = Some(true);
-    list.absolute()
-        .size_full()
+    rows.style().restrict_scroll_to_axis = Some(true);
+    let rows = rows
+        .flex_1()
+        .min_h_0()
         .overflow_y_scroll()
         .track_scroll(&scroll)
         .on_scroll_wheel(cx.listener(|b, _, _, _| b.motion.forget_pointer()))
+        .px(px(TILE_GAP))
+        .pb_2()
+        .when(b.pref(Pref::SidebarChats), |d| d.children(chats(b, cx)))
+        .child(pinned(b, cx))
+        .children(b.model.top_group().and_then(|id| b.model.groups.iter().enumerate().find(|(_, g)| g.id == id)).map(|(ix, g)| group_card(b, ix, g, cx)))
+        .when(!browser_core::sidebar::space_empty(&b.model), |d| d.child(tidy(b, cx)))
+        .child(ephemeral(b, &scroll, cx));
+    div()
+        .id(("space-list", b.model.space_ix))
+        .absolute()
+        .size_full()
+        .flex()
+        .flex_col()
         .on_mouse_move(cx.listener(|b, e: &MouseMoveEvent, _, _| {
             b.motion.pointer = Some(e.position);
             b.motion.rested = b.motion.rested.filter(|_| b.motion.near_rest(e.position));
@@ -619,13 +643,8 @@ fn list(b: &Browser, cx: &mut Context<Browser>) -> Stateful<Div> {
                 b.motion.rested = None;
             }
         }))
-        .px(px(TILE_GAP))
-        .pb_2()
-        .child(tiles(b, cx))
-        .when(b.pref(Pref::SidebarChats), |d| d.children(chats(b, cx)))
-        .child(pinned(b, cx))
-        .when(!browser_core::sidebar::space_empty(&b.model), |d| d.child(tidy(b, cx)))
-        .child(ephemeral(b, &scroll, cx))
+        .child(div().flex_none().px(px(TILE_GAP)).child(tiles(b, cx)))
+        .child(rows)
 }
 
 impl Browser {
@@ -812,6 +831,7 @@ fn name(b: &Browser, target: RenameTarget, name: &str, cx: &mut Context<Browser>
             .px_1()
             .rounded(px(Theme::radius_row()))
             .bg(Theme::raised())
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down_out(cx.listener(|b, _, window, cx| b.end_rename(true, window, cx)))
             .child(input)
             .into_any_element(),
@@ -836,15 +856,15 @@ fn chevron(id: Id, open: bool) -> AnyElement {
 fn tiles(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
     let tiles: Vec<&Tab> = b.model.tabs.iter().filter(|t| t.kind == TabKind::Tile).collect();
     let reduce = ui::motion::reduced();
-    let small = b.pref(Pref::SmallTiles);
+    let shape = TileShape::new(b.pref(Pref::SmallTiles), b.pref(Pref::WideTiles));
     let dim = b.pref(Pref::DimSleeping);
-    let (columns, side) = tile_grid(b.sidebar_width, tiles.len(), small);
-    let (height, glyph) = if small { (34., 16.) } else { ((side * 0.72).round(), 20.) };
+    let (columns, side) = tile_grid(b.sidebar_width, tiles.len(), shape);
+    let (height, glyph) = (shape.height(side), shape.glyph());
     div()
         .id("tiles")
         .grid()
         .grid_cols(columns)
-        .gap(px(TILE_GAP))
+        .gap(px(TILE_SPACING))
         .when(!tiles.is_empty(), |d| d.pb_1())
         .min_h(px(if tiles.is_empty() && cx.has_active_drag() { 46. } else { 6. }))
         .rounded(px(Theme::radius_tile()))
@@ -854,7 +874,7 @@ fn tiles(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
             let key = b.model.key(t);
             let active = b.model.active == Some(key);
             let title: SharedString = label(t).into();
-            let radius = if small { Theme::radius_row() } else { Theme::radius_tile() };
+            let radius = if shape == TileShape::Compact { Theme::radius_row() } else { Theme::radius_tile() };
             let tile = keyboard_row(div().id(("tile", t.id as u64)), move |b, w, cx| b.tab_menu(key, w, cx), cx)
                 .w_full()
                 .h(px(height))
@@ -863,14 +883,28 @@ fn tiles(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
                 .justify_center()
                 .relative()
                 .rounded(px(radius))
-                // The raised fill gives way to the selected one, so an active tile looks as it always did.
-                .child(transition("tile-rest", (!active) as u8 as f32, SLIDE_TO, div().absolute().inset_0().rounded(px(radius)).bg(Theme::raised()), |d, t| {
-                    d.opacity(t)
-                }))
-                .child(state_fill(active, Theme::selected(), radius))
+                .map(|d| ui::glass::control(d, radius))
+                // The raised fill gives way to the lifted one as the tile opens; on Liquid Glass the
+                // glass is the rest state and the lifted fill marks the open tile without its shadow.
+                .when(Theme::liquid().is_none(), |d| {
+                    d.child(transition(
+                        "tile-rest",
+                        (!active) as u8 as f32,
+                        SLIDE_TO,
+                        div().absolute().inset_0().rounded(px(radius)).bg(Theme::raised()),
+                        |d, t| d.opacity(t),
+                    ))
+                })
+                .child(transition(
+                    "tile-lift",
+                    active as u8 as f32,
+                    SLIDE_TO,
+                    div().absolute().inset_0().rounded(px(radius)).bg(Theme::lifted()).when(Theme::liquid().is_none(), |d| d.shadow(Theme::lifted_shadow())),
+                    |d, t| d.opacity(t),
+                ))
                 .border_1()
                 .border_color(match (active, b.in_split(key), b.splits.contains(key)) {
-                    (true, _, _) => Theme::sidebar_edge(),
+                    (true, _, _) => Theme::surface_edge(),
                     (false, true, _) => Theme::accent(),
                     (false, false, true) => Theme::faint(),
                     // Dark themes need no edge; in light ones it keeps a white icon from vanishing into its tile.
@@ -897,14 +931,27 @@ fn tiles(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
 }
 
 fn tab_row(b: &Browser, t: &Tab, indent: f32, cx: &mut Context<Browser>) -> AnyElement {
+    if ui::motion::reduced() {
+        return tab_row_in_place(b, t, indent, cx);
+    }
+    let key = b.model.key(t);
+    ui::motion::reflow(b.motion.reflow.clone(), reflow_key(key.private, t.id, false), true, tab_row_in_place(b, t, indent, cx)).into_any_element()
+}
+
+/// A tab row or group card's key in `Motion::reflow`.
+fn reflow_key(private: bool, id: Id, group: bool) -> u64 {
+    (id as u64) << 2 | u64::from(private) << 1 | u64::from(group)
+}
+
+fn tab_row_in_place(b: &Browser, t: &Tab, indent: f32, cx: &mut Context<Browser>) -> AnyElement {
     let key = b.model.key(t);
     let active = b.model.active == Some(key);
     let title: SharedString = label(t).into();
-    let closable = t.kind == TabKind::Ephemeral;
+    let closable = t.kind != TabKind::Tile;
     let loading = b.loading(key);
     let asleep = b.sleeping(key);
     let dim = b.pref(Pref::DimSleeping);
-    let drift = b.pinned_drift(key).and_then(|u| u.host_str().map(str::to_owned));
+    let drift = b.return_url(key).and_then(|u| u.host_str().map(str::to_owned));
     let drifted = drift.is_some();
     let renaming = b.rename_input(RenameTarget::Tab(t.id)).is_some();
     let entering = b.motion.entering.iter().any(|(id, _)| *id == t.id);
@@ -933,7 +980,10 @@ fn tab_row(b: &Browser, t: &Tab, indent: f32, cx: &mut Context<Browser>) -> AnyE
         .gap_2p5()
         .rounded(px(Theme::radius_row()))
         .map(|d| {
-            let highlight = || div().absolute().inset_0().rounded(px(Theme::radius_row())).bg(Theme::selected()).border_1().border_color(Theme::surface_edge());
+            let highlight = || {
+                let d = div().absolute().inset_0().rounded(px(Theme::radius_row())).bg(Theme::selected()).border_1().border_color(Theme::surface_edge());
+                if active { ui::glass::control(d, Theme::radius_row()) } else { d }
+            };
             // Grows from the row's middle when it turns active and shrinks back when it stops, turning
             // round midway on a quick switch back.
             d.child(transition(("tab-highlight", t.id as u64), active as u8 as f32, SLIDE_TO, highlight(), |el, p| {
@@ -1021,19 +1071,11 @@ fn tab_row(b: &Browser, t: &Tab, indent: f32, cx: &mut Context<Browser>) -> AnyE
                     .tooltip(tooltip("Awake in the background and using memory. Sleep Tab frees it.", None)),
             )
         })
-        .when_some(drift.filter(|_| !renaming), |d, host| {
-            d.child(icon_button(("return", t.id as u64), Icon::Undo, true).tooltip(tooltip(format!("Return to {}", bounded_title(&host)), None)).on_click(
-                cx.listener(move |b, _, window, cx| {
-                    cx.stop_propagation();
-                    b.return_to_pinned(key, window, cx);
-                }),
-            ))
-        })
         .children(
             state_glyph(
                 t,
                 asleep && dim,
-                active && closable || drifted || renaming || closable && b.motion.grown(key) > 0.,
+                active && closable || renaming || closable && b.motion.grown(key) > 0.,
                 if asleep { None } else { b.sound(key) },
                 !b.pref(Pref::SidebarCards),
             )
@@ -1049,13 +1091,23 @@ fn tab_row(b: &Browser, t: &Tab, indent: f32, cx: &mut Context<Browser>) -> AnyE
             // The row's gap goes with the button, so a hidden button leaves the title the whole row.
             let shown = |el: Stateful<Div>, p: f32| el.w(px(CLOSE_WIDTH * p)).ml(px(-CLOSE_GAP * (1. - p))).opacity(p);
             // The row itself is the keyboard stop; ⌘W closes it from there.
-            let button = shown(icon_button(("close", t.id as u64), Icon::Close, true).overflow_hidden(), if hovered.is_some() || active { 1. } else { 0. })
-                .tab_stop(false)
-                .tooltip(crate::shortcuts::tip("Close Tab", &crate::CloseTab))
-                .on_click(cx.listener(move |b, _, window, cx| {
-                    cx.stop_propagation();
+            let button = shown(
+                icon_button(("close", t.id as u64), if drifted { Icon::Minus } else { Icon::Close }, true).overflow_hidden(),
+                if hovered.is_some() || active { 1. } else { 0. },
+            )
+            .tab_stop(false)
+            .map(|d| match &drift {
+                Some(host) => d.tooltip(tooltip(format!("Return to {}", bounded_title(host)), None)),
+                None => d.tooltip(crate::shortcuts::tip("Close Tab", &crate::CloseTab)),
+            })
+            .on_click(cx.listener(move |b, _, window, cx| {
+                cx.stop_propagation();
+                if drifted {
+                    b.return_to_pinned(key, window, cx);
+                } else {
                     b.close_tab(key, window, cx);
-                }));
+                }
+            }));
             let reduce = ui::motion::reduced();
             d.child(match (hovered, leaving) {
                 _ if active => button.into_any_element(),
@@ -1272,6 +1324,7 @@ fn folder(b: &Browser, f: &Folder, depth: usize, cx: &mut Context<Browser>) -> A
     // In a card the top folder's tabs sit flush, so each subfolder steps in one level less.
     let indent = 16. * if chrome { depth.saturating_sub(1) } else { depth } as f32;
     let open = b.model.expanded.contains(&id);
+    let renaming = b.rename_input(RenameTarget::Folder(id)).is_some();
     let tree = (!open).then(|| folder_tree(&b.model.folders, id));
     // Inside a card, rows line up with a group card's.
     let inner = if chrome && depth == 0 { 0. } else { indent + 16. };
@@ -1310,11 +1363,17 @@ fn folder(b: &Browser, f: &Folder, depth: usize, cx: &mut Context<Browser>) -> A
         .when(chrome && depth == 0, |d| d.h(px(Theme::tab_row() - 2.)).pl_1p5().pr_1p5().gap_2().font_weight(FontWeight::MEDIUM))
         .child(div().flex_none().size(px(if chrome && depth == 0 { 18. } else { 16. })).flex().items_center().justify_center().child(glyph))
         .child(name(b, RenameTarget::Folder(id), &f.name, cx))
-        .child(chevron(id, open))
-        .when_some(tree.as_ref().filter(|_| chrome), |d, tree| {
+        .when(!renaming, |d| d.child(chevron(id, open)))
+        .when_some(tree.as_ref().filter(|_| chrome && !renaming), |d, tree| {
             d.child(div().flex_1()).child(summary_row(b, browser_core::sidebar::folder_summary(&b.model, tree)))
         });
-    let col = div().flex().flex_col().gap(px(Theme::row_gap())).child(header).children(icon_picker(b, RenameTarget::Folder(id), &f.icon, cx));
+    let col = div()
+        .flex()
+        .flex_col()
+        .gap(px(Theme::row_gap()))
+        .child(header)
+        .children(icon_picker(b, RenameTarget::Folder(id), &f.icon, cx))
+        .children(live_source_field(b, id, cx));
     let card = |col: Div| {
         if depth > 0 {
             col
@@ -1409,7 +1468,9 @@ fn ephemeral(b: &Browser, scroll: &ScrollHandle, cx: &mut Context<Browser>) -> i
             d.child(div().pl(px(36.)).pr_2().text_size(px(TEXT_SMALL)).text_color(Theme::faint()).child(browser_core::sidebar::EMPTY_SPACE_HINT))
         })
         .children(rows(b, None, |_| true, Some(&near), cx))
-        .children(b.model.groups.iter().enumerate().map(|(ix, g)| group_card(b, ix, g, cx)).collect::<Vec<_>>())
+        .children(
+            b.model.groups.iter().enumerate().filter(|(_, g)| Some(g.id) != b.model.top_group()).map(|(ix, g)| group_card(b, ix, g, cx)).collect::<Vec<_>>(),
+        )
         .child({
             let (this, scroll) = (cx.entity().downgrade(), scroll.clone());
             canvas(
@@ -1432,6 +1493,16 @@ fn chosen_icon(stored: &str, size: f32, color: Rgba) -> Option<AnyElement> {
             div().text_size(px(size)).line_height(px(size + 2.)).child(SharedString::from(emoji.to_owned())).into_any_element()
         }
     })
+}
+
+/// The address field Make Live Folder… shows under the folder; Enter makes it live, Esc or a click elsewhere leaves it.
+fn live_source_field(b: &Browser, id: Id, cx: &mut Context<Browser>) -> Option<AnyElement> {
+    let input = b.rename_input(RenameTarget::LiveSource(id))?;
+    let field = field(true)
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_down_out(cx.listener(|b, _, window, cx| b.end_rename(false, window, cx)))
+        .child(input);
+    Some(field.into_any_element())
 }
 
 /// The icon picker under a group's or folder's row while "Change Icon…" is open.
@@ -1513,9 +1584,18 @@ fn inner_height(rows: usize) -> f32 {
 }
 
 fn group_card(b: &Browser, ix: usize, g: &Group, cx: &mut Context<Browser>) -> AnyElement {
+    if ui::motion::reduced() {
+        return group_card_in_place(b, ix, g, cx);
+    }
+    let private = b.model.current_space().is_some_and(|s| s.private);
+    ui::motion::reflow(b.motion.reflow.clone(), reflow_key(private, g.id, true), false, group_card_in_place(b, ix, g, cx)).into_any_element()
+}
+
+fn group_card_in_place(b: &Browser, ix: usize, g: &Group, cx: &mut Context<Browser>) -> AnyElement {
     let id = g.id;
     let chrome = b.pref(Pref::SidebarCards);
     let name_text: SharedString = bounded_title(&g.name).into();
+    let renaming = b.rename_input(RenameTarget::Group(id)).is_some();
     let header = keyboard_row(div().id(("group", id as u64)), move |b, w, cx| b.group_menu(id, w, cx), cx)
         .group("group-head")
         .h(px(Theme::tab_row() - 2.))
@@ -1547,9 +1627,9 @@ fn group_card(b: &Browser, ix: usize, g: &Group, cx: &mut Context<Browser>) -> A
             false => d.child(group_avatar(g, 18.)),
         })
         .child(name(b, RenameTarget::Group(id), &g.name, cx))
-        .child(chevron(id, !g.collapsed))
-        .child(div().flex_1())
+        .when(!renaming, |d| d.child(chevron(id, !g.collapsed)).child(div().flex_1()))
         .map(|d| match (chrome, g.collapsed) {
+            _ if renaming => d,
             (true, true) => d.child(summary_row(b, browser_core::sidebar::group_summary(&b.model, id))),
             _ => d.child(
                 icon_button(("close-group", id as u64), Icon::Close, true)
@@ -1574,7 +1654,8 @@ fn group_card(b: &Browser, ix: usize, g: &Group, cx: &mut Context<Browser>) -> A
             .flex_col()
             .gap(px(Theme::row_gap()))
             .p(px(INNER_PAD))
-            .overflow_hidden()
+            // Clipped only while it opens or closes, so rows Tidy sorts in are seen arriving.
+            .when(toggling, |d| d.overflow_hidden())
             .rounded(px(Theme::radius_row() + INNER_PAD))
             .when(!chrome, |d| d.bg(Theme::raised()).border_1().border_color(Theme::hairline()))
             .children(tabs);
@@ -1600,15 +1681,18 @@ fn group_card(b: &Browser, ix: usize, g: &Group, cx: &mut Context<Browser>) -> A
         .children(icon_picker(b, RenameTarget::Group(id), &g.icon, cx))
         .children(inner);
     // A closing group takes on its colour as it folds, and lets it go as it opens.
-    transition(("group-tint", id as u64), (chrome && g.collapsed) as u8 as f32, GROW, card, move |el, t| el.bg(ui::motion::mix(Theme::group(), tint, t)))
-        .into_any_element()
+    transition(("group-tint", id as u64), (chrome && g.collapsed) as u8 as f32, GROW, card, move |el, t| {
+        let fill = ui::motion::mix(Theme::group(), tint, t);
+        ui::glass::tinted(el.bg(fill), Theme::radius_tile(), fill)
+    })
+    .into_any_element()
 }
 
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
 
-    use super::{Motion, SIDEBAR_WIDTH, TAB_IN, TAB_OUT, inner_height, mix, tile_grid};
+    use super::{Motion, SIDEBAR_WIDTH, TAB_IN, TAB_OUT, TileShape, inner_height, mix, tile_grid};
     use crate::browser::TabKey;
     use gpui::{Bounds, Rgba, point, px, size};
     use std::time::{Duration, Instant};
@@ -1666,10 +1750,10 @@ mod tests {
 
     #[test]
     fn tiles_are_four_squares_a_row_at_the_default_width() {
-        assert_eq!(tile_grid(SIDEBAR_WIDTH, 9, false), (4, 53.));
-        assert_eq!(tile_grid(420., 9, false).0, 7, "a wider sidebar fits more in a row");
-        assert_eq!(tile_grid(SIDEBAR_WIDTH, 9, true).0, 6, "the compact row fits more");
-        assert_eq!(tile_grid(SIDEBAR_WIDTH, 2, false), (2, 53.), "two tiles share the row and keep their height");
+        assert_eq!(tile_grid(SIDEBAR_WIDTH, 9, TileShape::Square), (4, 55.));
+        assert_eq!(tile_grid(420., 9, TileShape::Square).0, 7, "a wider sidebar fits more in a row");
+        assert_eq!(tile_grid(SIDEBAR_WIDTH, 9, TileShape::Compact).0, 6, "the compact row fits more");
+        assert_eq!(tile_grid(SIDEBAR_WIDTH, 2, TileShape::Square), (2, 55.), "two tiles share the row and keep their height");
     }
 
     #[test]

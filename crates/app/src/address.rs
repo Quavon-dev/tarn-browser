@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Instant;
@@ -9,7 +12,7 @@ use gpui::{
     ParentElement, Pixels, Point, Render, StatefulInteractiveElement, Styled, Subscription, WeakEntity, Window, WindowHandle, canvas, div, point,
     prelude::FluentBuilder, px, size,
 };
-use ui::controls::{key_cap, surface};
+use ui::controls::key_cap;
 use ui::icon::{ICON_MEDIUM, ICON_SMALL, Icon, icon};
 use ui::motion::{EXIT, FADE, animate, popover_motion};
 use ui::theme::{TEXT, TEXT_SMALL, TEXT_TITLE, Theme};
@@ -406,7 +409,7 @@ impl Render for Palette {
             .when(b.actions_page.is_none(), |d| d.child(hint(&["\u{2192}"], "Actions")))
             .child(div().flex_1())
             .child(hint(&["esc"], if b.actions_page.is_some() { "Back" } else { "Close" }));
-        let card = surface(Theme::radius_card())
+        let card = ui::glass::control(ui::controls::glass_surface(Theme::radius_card()), Theme::radius_card())
             .size_full()
             .flex()
             .flex_col()

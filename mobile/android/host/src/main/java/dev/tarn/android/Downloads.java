@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.tarn.android;
 
 import android.content.Context;
@@ -15,20 +18,26 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.ToIntFunction;
 
 final class Downloads {
     interface Listener {
         void download(Map<String, Object> data);
     }
 
+    /** {@code siteLevel} is set for an extension's download: every hop must pass {@code Native.extensionDownloadAllowed}. */
     record Request(String url, String userAgent, String disposition, String mime, String top, int level,
-                   String cookies) {}
+                   String cookies, String name, int startLevel, ToIntFunction<String> siteLevel) {}
 
     private static final int MAX_REDIRECTS = 5;
     private static final int TIMEOUT_MS = 30_000;
@@ -53,6 +62,9 @@ final class Downloads {
         private final Listener listener;
         private volatile boolean pausing;
         private volatile boolean cancelled;
+        private final Set<String> kept = ConcurrentHashMap.newKeySet();
+        private final List<String> hops = new ArrayList<>();
+        private String flagged;
         private boolean running;
         private File part;
         private long done;
@@ -96,6 +108,16 @@ final class Downloads {
             WORKERS.execute(this::run);
         }
 
+        synchronized void keep() {
+            if (flagged == null || running || cancelled) return;
+            kept.add(flagged);
+            flagged = null;
+            pausing = false;
+            running = true;
+            post("state", "resumed");
+            WORKERS.execute(this::run);
+        }
+
         synchronized void cancel() {
             cancelled = true;
             ACTIVE.remove(id);
@@ -127,11 +149,17 @@ final class Downloads {
         }
 
         private File fetch() throws IOException {
+            if (resumeUrl == null) hops.clear();
+            for (String earlier : hops) {
+                if (admitted(earlier) == null) return null;
+            }
             String target = resumeUrl != null ? resumeUrl : request.url();
             String cookies = target.equals(request.url()) ? request.cookies() : null;
             for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
-                target = checked(target, request);
-                HttpURLConnection connection = (HttpURLConnection) new URL(target).openConnection();
+                String web = admitted(target);
+                if (web == null) return null;
+                URL url = new URL(web);
+                HttpURLConnection connection = (HttpURLConnection) url.openConnection();
                 StrongKeys.apply(connection);
                 try {
                     connection.setInstanceFollowRedirects(false);
@@ -151,7 +179,8 @@ final class Downloads {
                     if (status >= 300 && status < 400) {
                         String location = connection.getHeaderField("Location");
                         if (location == null) throw new IOException("Redirect without a location");
-                        target = new URL(new URL(target), location).toString();
+                        hops.add(target);
+                        target = new URL(url, location).toString();
                         cookies = null;
                         continue;
                     }
@@ -172,6 +201,19 @@ final class Downloads {
                 }
             }
             throw new IOException("Too many redirects");
+        }
+
+        private String admitted(String target) throws IOException {
+            String web = checked(target, request);
+            String top = request.top();
+            String source = flagged(kept, Native.malware(web), top == null ? null : Native.malware(top));
+            if (source == null) return web;
+            synchronized (this) {
+                running = false;
+                flagged = source;
+            }
+            post("state", "flagged", "host", source);
+            return null;
         }
 
         private File save(HttpURLConnection connection, long total, boolean append) throws IOException {
@@ -261,7 +303,8 @@ final class Downloads {
     }
 
     static String name(Request request) {
-        return Native.downloadName(URLUtil.guessFileName(request.url(), request.disposition(), request.mime()));
+        String asked = request.name() == null ? null : Native.downloadName(request.name());
+        return asked != null && !asked.isEmpty() ? asked : Native.downloadName(URLUtil.guessFileName(request.url(), request.disposition(), request.mime()));
     }
 
     /** {@code admitted}: the tab is within its download limit ({@code Native.downloadBurst}). */
@@ -287,11 +330,24 @@ final class Downloads {
     }
 
     private static String checked(String target, Request request) throws IOException {
-        if (Native.decide(target, Native.LINK) != Native.ALLOW) throw new IOException("Blocked by navigation policy");
-        int verdict = Native.verdict(target, request.top(), Native.OTHER, request.level());
+        String web = Native.webUrl(target);
+        if (web == null) throw new IOException("Only web downloads are supported");
+        if (Native.decide(web, Native.LINK) != Native.ALLOW) throw new IOException("Blocked by navigation policy");
+        int verdict = Native.verdict(web, request.top(), Native.OTHER, request.level());
         if (verdict == Native.VERDICT_BLOCK) throw new IOException("Blocked by Shield");
-        if (verdict == Native.VERDICT_MAKE_HTTPS) return "https" + target.substring("http".length());
-        return target;
+        if (verdict == Native.VERDICT_MAKE_HTTPS) web = "https" + web.substring("http".length());
+        String host = Native.urlHost(web);
+        if (host == null || !host.equalsIgnoreCase(new URL(web).getHost())) throw new IOException("Unsupported download address");
+        ToIntFunction<String> site = request.siteLevel();
+        if (site != null && !Native.extensionDownloadAllowed(web, request.startLevel(), site.applyAsInt(web))) {
+            throw new IOException("Blocked: an extension's download may not go to this address");
+        }
+        return web;
+    }
+
+    static String flagged(Set<String> kept, String... listed) {
+        for (String host : listed) if (host != null && !kept.contains(host)) return host;
+        return null;
     }
 
     private static File sorted(File dir, String name) {

@@ -7,16 +7,18 @@
 **An open-source, keyboard-first browser with built-in tracker and ad blocking.**<br>
 Switch tabs by typing, browse with separate profiles, and set privacy controls per site. Built in Rust, with no telemetry or accounts.
 
-**[Download Tarn](https://tarnbrowser.com/download)** · **[Get the Nightly](https://github.com/Quavon-dev/tarn-browser/releases/tag/nightly)** · **[Nightly on TestFlight](https://testflight.apple.com/join/UgTccKWV)** · [See the demo](#demo) · [Contribute](CONTRIBUTING.md)
+**[Download Tarn](https://tarnbrowser.com/download)** · **[Themes](https://themes.tarnbrowser.com)** · **[Extensions](https://extensions.tarnbrowser.com)** · **[Get the Nightly](https://github.com/Quavon-dev/tarn-browser/releases/tag/nightly)** · **[Nightly on TestFlight](https://testflight.apple.com/join/UgTccKWV)** · **[Nightly on Google Play](https://play.google.com/apps/testing/de.quavon.tarn)** · [See the demo](#demo) · [Contribute](CONTRIBUTING.md)
 
 [![Nightly build](https://img.shields.io/badge/nightly-download-7b3fe4.svg)](https://github.com/Quavon-dev/tarn-browser/releases/tag/nightly)
 [![CI](https://github.com/Quavon-dev/tarn-browser/actions/workflows/ci.yml/badge.svg)](https://github.com/Quavon-dev/tarn-browser/actions/workflows/ci.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/Quavon-dev/tarn-browser/badge)](https://scorecard.dev/viewer/?uri=github.com/Quavon-dev/tarn-browser)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/16772/badge)](https://www.bestpractices.dev/projects/16772)
+[![OpenSSF Baseline](https://www.bestpractices.dev/projects/16772/baseline)](https://www.bestpractices.dev/projects/16772)
 [![Licence: GPL-3.0-or-later](https://img.shields.io/badge/licence-GPL--3.0--or--later-blue.svg)](LICENSE)
 ![Platforms](https://img.shields.io/badge/platforms-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux%20%C2%B7%20iOS%20%C2%B7%20Android-1f75b0.svg)
 <a href="https://www.opensourcealternatives.to"><img src="https://www.opensourcealternatives.to/badge-osa.svg" alt="As seen on Open Source Alternatives" height="20" /></a>
 
-[Get Tarn](#get-tarn) · [Features](#features) · [Screenshots](#screenshots) · [Platforms](#platforms) · [Build](#build-and-run) · [Shortcuts](#shortcuts) · [Development](#development) · [Contributing](#contributing) · [Privacy](#privacy-and-security)
+[Get Tarn](#get-tarn) · [Themes and extensions](#themes-and-extensions) · [Features](#features) · [Screenshots](#screenshots) · [Platforms](#platforms) · [Build](#build-and-run) · [Shortcuts](#shortcuts) · [Development](#development) · [Roadmap](#roadmap) · [Contributing](#contributing) · [Privacy](#privacy-and-security)
 
 <a name="demo"></a>
 <img src="docs/media/demo.gif" alt="Tarn demo: the address field switching to an open tab, Split View opening, link peek, Reader, the Shield site card, the shortcut sheet and the Ember theme" width="100%" />
@@ -41,8 +43,8 @@ Switch tabs by typing, browse with separate profiles, and set privacy controls p
 | **macOS** | DMG from the [latest release](https://github.com/Quavon-dev/tarn-browser/releases/latest), or Homebrew (below) |
 | **Linux** | `.deb`, `.rpm` or Arch `.pkg.tar.zst` from the [newest release that lists them](https://github.com/Quavon-dev/tarn-browser/releases); also in the AUR and Tarn's apt and dnf repositories |
 | **Windows** | Unsigned preview: setup `.exe` from the [newest release that lists them](https://github.com/Quavon-dev/tarn-browser/releases), PowerShell installer or portable zip (below) |
-| **iOS / Android** | Still in testing; iPhone and iPad nightlies through [TestFlight](https://testflight.apple.com/join/UgTccKWV) |
-| **Nightly** | Built from `main` each night it changes, newer than the latest release and less tested: `Tarn-nightly.dmg` (macOS), the Windows setup `.exe` or portable zip, and the Android APK from the [nightly release](https://github.com/Quavon-dev/tarn-browser/releases/tag/nightly); on iPhone and iPad, join the [TestFlight beta](https://testflight.apple.com/join/UgTccKWV). On macOS and Windows, Settings › General › Nightly builds keeps updating to the next nightly |
+| **iOS / Android** | Still in testing; iPhone and iPad nightlies through [TestFlight](https://testflight.apple.com/join/UgTccKWV), Android nightlies through [Google Play testing](https://play.google.com/apps/testing/de.quavon.tarn) |
+| **Nightly** | Built from `main` each night it changes, newer than the latest release and less tested: `Tarn-nightly.dmg` (macOS), the Windows setup `.exe` or portable zip, and the Android APK from the [nightly release](https://github.com/Quavon-dev/tarn-browser/releases/tag/nightly); on iPhone and iPad, join the [TestFlight beta](https://testflight.apple.com/join/UgTccKWV); on Android, join the [Google Play test](https://play.google.com/apps/testing/de.quavon.tarn). On macOS and Windows, Settings › General › Nightly builds keeps updating to the next nightly |
 
 Requirements are under [Platforms](#platforms); more installation options on [tarnbrowser.com/download](https://tarnbrowser.com/download).
 
@@ -78,6 +80,20 @@ saved passwords with your Windows account, so on another computer or account sit
 
 </details>
 
+## Themes and extensions
+
+Tarn's official themes and extensions live in repositories of their own, each with a signed catalog
+that Tarn checks before it installs anything:
+
+| | Browse | Repository |
+|---|---|---|
+| **Themes** and search bar effects | [themes.tarnbrowser.com](https://themes.tarnbrowser.com) | [Quavon-dev/tarn-themes](https://github.com/Quavon-dev/tarn-themes) |
+| **Extensions** | [extensions.tarnbrowser.com](https://extensions.tarnbrowser.com) | [Quavon-dev/tarn-extensions](https://github.com/Quavon-dev/tarn-extensions) |
+
+Install in Tarn on either site opens Tarn's own confirmation; nothing is downloaded until you
+confirm. To publish a theme or an extension, open a pull request in its repository; how to write
+one is in [`docs/themes.md`](docs/themes.md) and the extensions repository's README.
+
 ## Features
 
 <table>
@@ -110,9 +126,10 @@ nearly everything, most of them rebindable; <kbd>⌘</kbd><kbd>/</kbd> lists the
 <td valign="top">
 
 ### 🗂️ Spaces and profiles
-Each space has its own name, colour and icon; profiles keep cookies, history and site data fully
+Each space has its own name, colour, icon and theme; profiles keep cookies, history and site data fully
 apart. Private spaces and burner tabs live in memory only; the Dock menu (the jump list on Windows)
-opens a New Private Window or a New Burner Window. Hosts can be routed to a space.
+opens a New Private Window or a New Burner Window. Hosts can be routed to a space. Share Space…
+saves a space's pinned tabs and folders as a file; importing a newer file of it updates the copy.
 
 </td>
 </tr>
@@ -120,15 +137,15 @@ opens a New Private Window or a New Burner Window. Hosts can be routed to a spac
 <td valign="top">
 
 ### 🪟 Tabs that stay out of the way
-Vertical tabs, pinned tabs that remember their page, tiles, folders, tab groups, Split View and
-link peek. Unused tabs sleep, and the heaviest background tabs sleep once they use over 1 GB (desktop).
+Vertical tabs, pinned tabs that remember their page, tiles, folders, tab groups, Split View,
+link peek and a mini window for links from other apps (desktop and Android tablets). Unused tabs sleep, and the heaviest background tabs sleep once they use over 1 GB (desktop).
 
 </td>
 <td valign="top">
 
 ### 🎨 Yours to restyle
 Built-in themes, a colour editor and themes from a file, the clipboard, GitHub or the official
-catalog. A first-run setup picks tabs, colours, Glass or Classic, frame, ⌃Tab, search, Shield, the
+[catalog](https://themes.tarnbrowser.com), and Liquid Glass controls on macOS and iOS 26 and later. A first-run setup picks tabs, colours, Glass or Classic, frame, ⌃Tab, search, Shield, the
 privacy switches and pinned apps, all on this device. Reader view, per-site zoom, dark mode and CSS, Picture in Picture and extensions.
 
 </td>
@@ -137,17 +154,20 @@ privacy switches and pinned apps, all on this device. Reader view, per-site zoom
 <td valign="top">
 
 ### 🤖 AI only when you ask
-An assistant that reads the page with you, through the Claude API, the system's on-device model
-where it can answer or, on desktop, Ollama on your own computer. On desktop, agents such as Claude Code or Codex can browse in a window of their own
-(`tarn --mcp`). Both are off until you turn them on in Settings › AI, and Tarn asks before each
+An assistant that reads the page with you, through the Claude API, your own Claude Code or Codex CLI on desktop, the system's on-device model
+where it can answer or, on desktop, Ollama on your own computer. On desktop, agents such as Claude Code or Codex can browse in a window of their own,
+over MCP (`tarn --mcp`) or with shell commands (`tarn help`). Both are off until you turn them on in Settings › AI, and Tarn asks before each
 agent and site.
 
 </td>
 <td valign="top">
 
-### 📚 Your library, on your device
+### 📚 Your library, synced only if you choose
 Open tabs, history, bookmarks, Reading List and downloads in one Library, and notes per profile in
-Settings › Notes that are never synced. On desktop, import history and bookmarks from Firefox, Chrome and other Chromium
+Settings › Notes. Settings › Sync, off by default on every client, syncs one profile's spaces,
+pinned tabs, tiles, bookmarks and Shield levels with your other devices through a folder you pick,
+such as one in iCloud Drive or Syncthing, encrypted with your passphrase; Tarn connects to nobody
+for it. History, notes, cookies, passwords and site data never sync. On desktop, import history and bookmarks from Firefox, Chrome and other Chromium
 browsers, and cookies from Firefox everywhere and from Chromium browsers on macOS and Linux.
 
 </td>
@@ -208,7 +228,7 @@ video. Every test, including the ones Tarn does not win, and why:
     <td><img src="docs/media/shortcuts.png" alt="The keyboard shortcut sheet" /></td>
   </tr>
   <tr>
-    <td align="center"><sub><b>Themes</b> · Ember, one of the built-in themes, or your own CSS</sub></td>
+    <td align="center"><sub><b>Themes</b> · Ember, one of the official themes, or your own CSS</sub></td>
     <td align="center"><sub><b>Shortcut sheet</b> · <kbd>⌘/</kbd></sub></td>
   </tr>
 </table>
@@ -386,7 +406,8 @@ Linux, Reader is <kbd>Ctrl+Alt+E</kbd>, since <kbd>Ctrl+Alt+R</kbd> rotates the 
 | ⇧⌘S | New space: pick a profile or create a new, fully separate one; name, colour and icon |
 | ⇧⌘N | Private space (memory only) |
 | ⌘Z / ⇧⌘Z | Undo / redo |
-| ⇧-click a link | Open it in a peek over the page; Open in Tab keeps its history, Esc or a click outside closes it |
+| ⇧-click a link | Open it in a peek over the page; Open in Tab (⌘O) keeps its history, Esc, ⌘W or a click outside closes it |
+| ⌘O in a mini window | Open in Tarn: the link from another app moves with its history into a tab; Esc or ⌘W closes it |
 
 Trackpad (Settings › Tabs › Trackpad gestures): swipe left or right over the sidebar to switch
 spaces; swipe over the address field to step through tabs; swipe right over the toolbar to show the
@@ -425,9 +446,14 @@ WebKit tabs and Windows).
 **Tabs, pinned tabs and spaces**
 
 - Drag tabs between the tile grid, the pinned section, folders and the tab list.
-- A pinned tab or tile remembers the page it was pinned on; once it shows another page its row gets
-  a ↩ button (Return to &lt;host&gt; in the tab's menu and the Tabs menu, next to Set Pinned URL to
-  Current Page).
+- A pinned tab or tile remembers the page it was pinned on. A pinned tab's row shows × while it is
+  there and − once it shows another page; − takes it back (Return to &lt;host&gt; in the tab's menu
+  and the Tabs menu, next to Set Pinned URL to Current Page).
+- A folder's Make Live Folder… takes a feed or a GitHub pull request or issue list; whenever you
+  open that page, the folder fills with its 25 newest items, marked until you open them. Tarn reads
+  the page you opened and makes no request of its own.
+- Settings › Appearance › Group pull requests (off by default) gathers tabs opened on a pull or
+  merge request in a Pull Requests group under the pinned tabs, above Tidy.
 - Rename… (or a double-click on the row) gives a tab its own title until Reset Title.
 - Resting the pointer on a tab row shows its full title, address and state.
 - Right-click a space (its name or icon) and choose Edit Space… to change its name, colour and icon.
@@ -565,6 +591,21 @@ The bundle carries Chromium's credits, CEF's and Sparkle's licences and the Rust
 [`docs/release.md`](docs/release.md).
 
 </details>
+
+## Roadmap
+
+For the next year, Tarn's work is to bring every feature to all five clients and to build what
+the plan docs still mark as not built:
+
+- Features some clients still lack: [`docs/port-backlog.md`](docs/port-backlog.md).
+- Per client: [`docs/windows-plan.md`](docs/windows-plan.md), [`docs/nsh-plan.md`](docs/nsh-plan.md)
+  (Linux) and [`docs/mobile-plan.md`](docs/mobile-plan.md) (iOS and Android).
+- New features are proposed as issues and voted on by the maintainers
+  ([`CONTRIBUTING.md`](CONTRIBUTING.md), "Voting").
+
+What Tarn will not do: telemetry, analytics, accounts or crash upload; a connection the browser
+makes on its own that [`PRIVACY.md`](PRIVACY.md) does not list; a feature that reveals something
+about the user and is on before they turn it on.
 
 ## Contributing
 

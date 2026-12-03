@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::rc::Rc;
 
 use gpui::{
@@ -303,21 +306,21 @@ impl Browser {
         space: [&str; 3],
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> bool {
+    ) -> Option<Id> {
         let new = browser_core::profiles::NewProfile { name, color, level: editor.level, engine: ENGINES[editor.engine].name, share: editor.share, space };
-        let id = match browser_core::profiles::create(&self.core.disk, &new, &uuid::Uuid::new_v4().to_string()) {
-            Ok((id, _)) => id,
+        let (id, space) = match browser_core::profiles::create(&self.core.disk, &new, &uuid::Uuid::new_v4().to_string()) {
+            Ok(made) => made,
             Err(e) => {
                 self.warning = Some(format!("The profile could not be created ({e})."));
                 cx.notify();
-                return false;
+                return None;
             }
         };
         self.reload_spaces();
         if let Some(ix) = self.model.spaces.iter().position(|s| !s.private && s.space.profile_id == id) {
             self.switch_space(ix, window, cx);
         }
-        true
+        Some(space)
     }
 
     /// Deletes a saved profile with its spaces, tabs and history; website data goes too unless
@@ -330,8 +333,13 @@ impl Browser {
         for key in keys {
             self.hibernate(key, cx);
         }
+        self.close_link_peek_of((false, id), cx);
+        crate::shared::others(cx, |b, _, cx| b.close_link_peek_of((false, id), cx));
+        self.close_auth_of(id, cx);
+        crate::shared::others(cx, |b, _, cx| b.close_auth_of(id, cx));
         let current = self.model.current_space().map(|s| (s.private, s.space.id));
         let Some(deleted) = browser_core::profiles::delete(&self.core.disk, id) else { return };
+        cx.defer(crate::sync::forget_stale_key);
         let own_store = deleted.own_store;
         Self::sync_other_windows(cx);
         crate::shared::others(cx, |b, _, _| {

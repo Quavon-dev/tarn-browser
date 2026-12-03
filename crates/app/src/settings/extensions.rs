@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use super::*;
 use ui::controls::{empty_state, leading_icon, row_action};
 
@@ -103,6 +106,9 @@ impl SettingsWindow {
         if c.active_tab {
             card = card.child(row(false).child(note("Clicking its toolbar button gives it the page you are on, in that tab.")));
         }
+        if c.switches {
+            card = card.child(row(false).child(note(browser_core::tarn_ext::SWITCH_NOTE)));
+        }
         if c.unreviewed {
             card = card.child(row(false).child(div().flex_1().text_color(Theme::warning()).child(crate::extensions::UNREVIEWED)));
         }
@@ -197,6 +203,23 @@ impl SettingsWindow {
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 let id = id.clone();
                                 this.with_browser(cx, move |b, w, cx| b.set_extension_all_sites(&id, !all, w, cx))
+                            })),
+                    );
+                }
+                for (api_ix, (api, api_on)) in e.apis.iter().copied().enumerate() {
+                    let Some(id) = e.install_id.clone() else { break };
+                    actions = actions.child(
+                        tab_stop(div().id(("extension-api", ix * 16 + api_ix)))
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .cursor_pointer()
+                            .text_size(px(TEXT_SMALL))
+                            .child(switch(api_on))
+                            .child(api)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                let id = id.clone();
+                                this.with_browser(cx, move |b, w, cx| b.set_extension_api(&id, api, !api_on, w, cx))
                             })),
                     );
                 }

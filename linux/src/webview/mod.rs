@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 pub mod ext;
 pub mod filters;
 pub use engine::view_policy as policy;
@@ -103,10 +106,14 @@ struct State {
     youtube: Cell<bool>,
     /// The commands a selection's menu offers after Ask Assistant about Selection; none hides both.
     assistant_menu: RefCell<Option<Vec<String>>>,
+    /// What the tab's extensions add to its context menu (`extensionMenu`).
+    extension_menu: RefCell<browser_core::tarn_ext::router::PageMenu>,
     processes: RefCell<std::collections::HashSet<i32>>,
     process: Cell<Option<i32>>,
     /// The sites an AI agent's window lets page-started navigations reach; `None` is no gate.
     agent_sites: RefCell<Option<HashSet<String>>>,
+    /// The redirect an extension's sign-in window stops at; `None` outside one.
+    auth_redirect: RefCell<Option<String>>,
     #[cfg(test)]
     events: RefCell<Vec<(String, JsonValue)>>,
 }
@@ -257,14 +264,20 @@ pub fn set_dark(follows_system: bool, dark: bool) {
 
 pub fn adopt_download(download: &Download) {
     let owner = download.web_view();
+    if owner.as_ref().is_some_and(|view| session::adopt_fetched(download, view)) {
+        return;
+    }
     let state = VIEWS.with_borrow(|views| views.iter().filter_map(Weak::upgrade).find(|s| owner.is_some() && s.web() == owner));
     let url = download.request().and_then(|r| r.uri()).and_then(|u| Url::parse(&u).ok());
     match state {
-        Some(state) if !url.is_some_and(|u| nav_policy::gate(state.site(&u).blocked, false, false, true) == GateAction::Cancel) => {
-            session::track(download, &*state)
-        }
+        Some(state) if !url.is_some_and(|u| refuses_download(&state, &u)) => session::track(download, &*state, None),
         _ => download.cancel(),
     }
+}
+
+/// A domain set the user did not let through names the download's address.
+fn refuses_download(state: &State, url: &Url) -> bool {
+    nav_policy::gate(state.site(url).blocked, false, false, true) == GateAction::Cancel
 }
 
 fn sets_changed() {
@@ -528,6 +541,66 @@ fn link_menu(state: &std::rc::Weak<State>, menu: &webkit6::ContextMenu, hit: &we
     menu.insert(&ContextMenuItem::from_gaction(&split, "Open Link in Split View", None), at as i32 + 1);
 }
 
+/// The tab's extension entries after a separator, a submenu per extension. WebKitGTK reports no
+/// frame and does not tell audio from video, which it reports as video; a selection's text is read
+/// once an entry is chosen.
+fn extension_menu_items(state: &std::rc::Weak<State>, menu: &webkit6::ContextMenu, hit: &webkit6::HitTestResult) {
+    use engine::tarn_ext::{MenuContext, MenuKind, has_children, menu_choices};
+    use webkit6::{ContextMenu, ContextMenuItem};
+    let Some(s) = state.upgrade().filter(|s| !scripts::locked(s)) else { return };
+    let url = |u: Option<glib::GString>| u.and_then(|u| Url::parse(&u).ok());
+    let media = url(hit.media_uri()).filter(|_| hit.context_is_media()).map(|u| (u, "video"));
+    let ctx = MenuContext {
+        page: s.page.borrow().clone(),
+        frame: None,
+        link: url(hit.link_uri()).filter(|_| hit.context_is_link()),
+        src: media.or_else(|| url(hit.image_uri()).filter(|_| hit.context_is_image()).map(|u| (u, "image"))),
+        selection: hit.context_is_selection().then(String::new),
+        editable: hit.context_is_editable(),
+    };
+    let groups = s.extension_menu.borrow().entries(&ctx);
+    if groups.is_empty() {
+        return;
+    }
+    let choices = menu_choices(&groups);
+    menu.append(&ContextMenuItem::new_separator());
+    let mut index = 0;
+    for (_, name, entries) in &groups {
+        let top = ContextMenu::new();
+        let mut open = vec![top.clone()];
+        for (at, entry) in entries.iter().enumerate() {
+            let this = index;
+            index += 1;
+            open.truncate(entry.depth + 1);
+            let Some(parent) = open.last().cloned() else { continue };
+            if entry.kind == MenuKind::Separator {
+                parent.append(&ContextMenuItem::new_separator());
+                continue;
+            }
+            if has_children(entries, at) {
+                let sub = ContextMenu::new();
+                parent.append(&ContextMenuItem::with_submenu(&entry.title, &sub));
+                open.push(sub);
+                continue;
+            }
+            let action_name = format!("extension-menu-{this}");
+            let action = match entry.kind {
+                MenuKind::Checkbox | MenuKind::Radio => gio::SimpleAction::new_stateful(&action_name, None, &entry.checked.to_variant()),
+                _ => gio::SimpleAction::new(&action_name, None),
+            };
+            action.set_enabled(entry.enabled);
+            let (state, (install_id, id), ctx) = (state.clone(), choices[this].clone(), ctx.clone());
+            action.connect_activate(move |_, _| {
+                if let Some(s) = state.upgrade() {
+                    scripts::extension_menu(&s, install_id.clone(), id.clone(), ctx.clone());
+                }
+            });
+            parent.append(&ContextMenuItem::from_gaction(&action, &entry.title, None));
+        }
+        menu.append(&ContextMenuItem::with_submenu(name, &top));
+    }
+}
+
 fn assistant_menu_items(state: &std::rc::Weak<State>, menu: &webkit6::ContextMenu, hit: &webkit6::HitTestResult) {
     use webkit6::{ContextMenu, ContextMenuItem};
     let Some(s) = state.upgrade().filter(|_| hit.context_is_selection()) else { return };
@@ -623,6 +696,17 @@ fn agent_held(state: &State, url: &Url, page_started: bool, main_frame: bool) ->
     refused
 }
 
+/// A sign-in window cancels every navigation to its extension's redirect host before it is
+/// requested (`router::auth_stops`), its own loads included; a known main-frame one is reported
+/// (`authStop`) for the core to judge.
+fn auth_stopped(state: &State, url: &Url, main_frame: bool) -> bool {
+    let stops = state.auth_redirect.borrow().as_deref().is_some_and(|r| browser_core::tarn_ext::router::auth_stops(r, url));
+    if stops && main_frame {
+        state.emit(crate::browser::link_peek::AUTH_STOP_EVENT, json!({ "url": url.as_str() }));
+    }
+    stops
+}
+
 fn allow_navigation(state: &Rc<State>, web: &WebView, action: &webkit6::NavigationAction, url: &Url, javascript: bool, main_frame: bool) {
     let nav_type = action.navigation_type();
     let form = matches!(nav_type, NavigationType::FormSubmitted | NavigationType::FormResubmitted);
@@ -709,7 +793,8 @@ fn decide_navigation(state: &Rc<State>, web: &WebView, decision: &webkit6::Polic
     let site = state.site(&url);
     let store = engine::nav_policy::StoreNav { redirect, shell_load: from_shell, page_link, clicked: nav_type == NavigationType::LinkClicked && gesture };
     let shell_started = from_shell || step || upgraded.as_ref().is_some_and(|(_, _, user)| *user);
-    if gated(state, &uri, site.blocked, main_frame, from_shell)
+    if auth_stopped(state, &url, main_frame)
+        || gated(state, &uri, site.blocked, main_frame, from_shell)
         || store_install_intercepted(state, &url, store)
         || agent_held(state, &url, !shell_started, main_frame)
     {
@@ -1271,6 +1356,7 @@ fn connect(state: &Rc<State>, web: &WebView) {
     web.connect_context_menu(move |_, menu, hit| {
         link_menu(&w, menu, hit);
         assistant_menu_items(&w, menu, hit);
+        extension_menu_items(&w, menu, hit);
         false
     });
     if let Some(finder) = web.find_controller() {
@@ -1418,8 +1504,16 @@ impl NativeComponent for TarnWebView {
                 *state.assistant_menu.borrow_mut() = engine::view_policy::menu_commands(value);
                 return;
             }
+            "extensionMenu" => {
+                *state.extension_menu.borrow_mut() = browser_core::tarn_ext::router::PageMenu::from_json(value);
+                return;
+            }
             "agentSites" => {
                 *state.agent_sites.borrow_mut() = value.as_array().map(|sites| sites.iter().filter_map(|s| s.as_str()).map(str::to_owned).collect());
+                return;
+            }
+            "authRedirect" => {
+                *state.auth_redirect.borrow_mut() = value.as_str().map(str::to_owned);
                 return;
             }
             "load" => {
@@ -1446,6 +1540,7 @@ impl NativeComponent for TarnWebView {
             "downloadCancel" => return session::cancel(args["id"].as_str().unwrap_or_default()),
             "downloadKeep" => return session::keep(args["id"].as_str().unwrap_or_default(), args["keep"].as_bool() == Some(true)),
             "downloadPause" | "downloadResume" => return,
+            "download" => return session::download_for_extension(state, args),
             _ if scripts::command(state, name, args) => return,
             _ => {}
         }

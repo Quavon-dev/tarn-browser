@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -19,7 +22,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use crate::handover::{self, Storage, js_string};
 use crate::nav_policy::{self, Decision, GateAction, Source};
-use crate::tarn_ext::{ExtensionView, FrameId, Gate, PageSpec, World, WorldScripts};
+use crate::tarn_ext::{ExtensionMenu, ExtensionView, FrameId, Gate, MenuContext, MenuGroup, MenuKind, PageSpec, ScriptRun, World, WorldScripts, has_children};
 use crate::{Event, Host, Protection};
 
 type Found = Box<dyn Fn(usize, Option<usize>)>;
@@ -64,6 +67,10 @@ struct Tab {
     assistant_menu: RefCell<Option<Vec<String>>>,
     /// The commands the open menu shows, as the list may change while it shows.
     shown_commands: RefCell<Vec<String>>,
+    /// What extensions add to the page's menu (`ExtensionView::set_extension_menu`).
+    extension_menu: RefCell<Option<ExtensionMenu>>,
+    /// The extension entries the open menu shows, from `FIRST_EXTENSION` on, and where it opened.
+    extension_shown: RefCell<(Vec<(String, String)>, MenuContext)>,
     /// Shared with the pop-ups the tab opens (S23), as WebKit's are.
     recent_popups: Rc<RefCell<std::collections::VecDeque<std::time::Instant>>>,
     /// Downloads this tab started lately; a popup is a tab of its own, and pages open few of them.
@@ -85,6 +92,11 @@ struct Tab {
     link_load: Cell<bool>,
     /// The profile's download events, which outlive the tab.
     downloads: std::cell::OnceCell<Rc<dyn Fn(Event)>>,
+    /// Downloads the shell started here that Chromium has not begun, by first URL as Chromium
+    /// spells it without a fragment.
+    shell_downloads: RefCell<Vec<(String, crate::downloads::Requested)>>,
+    /// The downloads Chromium asked this tab about, by id.
+    downloads_asked: RefCell<super::downloads::Asked>,
     /// A Lockdown view: no JavaScript and no site styles; only Lockdown sites load in it.
     #[cfg(windows)]
     lockdown_view: Cell<bool>,
@@ -982,12 +994,12 @@ wrap_request_handler! {
             {
                 super::downloads::inner_frame_request(self.id, &CefString::from(&request.url()).to_string());
             }
-            let hold = match (frame, request) {
+            let hold = match (frame, request.as_deref()) {
                 (Some(frame), Some(request)) if is_navigation == 1 && frame.is_main() == 1 => super::cookies::hold_for(&CefString::from(&request.url()).to_string()),
                 _ => None,
             };
             let store = tab(self.id).map(|t| t.store.clone()).unwrap_or_default();
-            Some(super::filter::TarnFilter::new(hold, self.profile.clone(), store, self.lockdown_view))
+            Some(super::filter::TarnFilter::of(hold, self.profile.clone(), store, self.lockdown_view, (is_download == 1).then_some(Some(self.id)), request.as_deref()))
         }
 
         fn on_open_urlfrom_tab(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, target_url: Option<&CefString>, target_disposition: WindowOpenDisposition, user_gesture: i32) -> i32 {
@@ -1044,6 +1056,49 @@ wrap_request_handler! {
             if let Some(tab) = tab(self.id) {
                 emit(&tab, Event::ContentProcessTerminated);
             }
+        }
+    }
+}
+
+// A browser Chrome makes on its own (its new tab and new window commands, a second launch) has no
+// Tarn host and would open as a Chrome window with Chrome's toolbar. It is closed as soon as it
+// exists and loads nothing; it is not adopted into a tab, since no page and no user asked for it.
+wrap_client! {
+    pub(super) struct ChromeMadeClient;
+
+    impl Client {
+        fn life_span_handler(&self) -> Option<LifeSpanHandler> {
+            Some(CloseAtOnce::new())
+        }
+
+        fn request_handler(&self) -> Option<RequestHandler> {
+            Some(NoBrowsing::new())
+        }
+
+        fn download_handler(&self) -> Option<DownloadHandler> {
+            Some(NoDownloads::new())
+        }
+    }
+}
+
+wrap_life_span_handler! {
+    struct CloseAtOnce;
+
+    impl LifeSpanHandler {
+        fn on_after_created(&self, browser: Option<&mut Browser>) {
+            if let Some(host) = browser.and_then(|b| b.host()) {
+                host.close_browser(1);
+            }
+        }
+    }
+}
+
+wrap_request_handler! {
+    struct NoBrowsing;
+
+    impl RequestHandler {
+        fn on_before_browse(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>, _request: Option<&mut Request>, _user_gesture: i32, _is_redirect: i32) -> i32 {
+            1
         }
     }
 }
@@ -1314,6 +1369,17 @@ wrap_download_handler! {
             if let (Some(tab), Some(item), Some(callback)) = (tab(self.id), download_item, callback) {
                 let page = browser.and_then(|b| b.main_frame()).and_then(|f| Url::parse(&CefString::from(&f.url()).to_string()).ok());
                 let sink = tab.downloads.get().cloned().unwrap_or_else(|| tab.sink.borrow().clone());
+                tab.downloads_asked.borrow_mut().insert(item.id());
+                let first = CefString::from(&item.original_url()).to_string();
+                let requested = take_shell_download(&tab, &first);
+                let unchecked = match requested {
+                    Some(_) => !super::downloads::shell_begun(self.id, &first),
+                    None => !tab.shell_downloads.borrow().is_empty(),
+                };
+                if unchecked {
+                    sink(Event::DownloadFailed { id: None, message: "Tarn could not check where this download led, so it did not start.".into() });
+                    return 1;
+                }
                 if !crate::page::within_burst(&tab.recent_downloads, crate::page::DOWNLOAD_BURST) {
                     sink(Event::DownloadFailed { id: None, message: "Too many downloads from this page; blocked.".into() });
                     return 1;
@@ -1325,17 +1391,66 @@ wrap_download_handler! {
                 #[cfg(windows)]
                 let page = with_opener(&tab, page);
                 let asker = super::downloads::Asker { sink: tab.sink.borrow().clone(), silenced: tab.silenced.clone(), profile: tab.profile.clone(), page };
-                super::downloads::begin(sink, &self.store, item, &string(suggested_name), callback, asker);
+                if requested.is_some() {
+                    super::downloads::shell_item_began(self.id, item.id());
+                }
+                super::downloads::begin(sink, &self.store, item, &string(suggested_name), callback, asker, requested);
             }
             1
         }
 
         fn on_download_updated(&self, _browser: Option<&mut Browser>, download_item: Option<&mut DownloadItem>, callback: Option<&mut DownloadItemCallback>) {
             if let Some(item) = download_item {
+                if (item.is_interrupted() == 1 || item.is_canceled() == 1)
+                    && let Some(tab) = tab(self.id)
+                    && !tab.downloads_asked.borrow().contains(item.id())
+                {
+                    let first = CefString::from(&item.original_url()).to_string();
+                    super::downloads::shell_begun(self.id, &first);
+                    drop(take_shell_download(&tab, &first));
+                }
+                if item.is_complete() == 1 || item.is_canceled() == 1 || item.is_interrupted() == 1 {
+                    super::downloads::shell_item_ended(self.id, item.id());
+                    if let Some(tab) = tab(self.id) {
+                        tab.downloads_asked.borrow_mut().end(item.id());
+                    }
+                }
                 super::downloads::update(&self.store, item, callback);
             }
         }
     }
+}
+
+fn take_shell_download(tab: &Tab, first: &str) -> Option<crate::downloads::Requested> {
+    let first = super::downloads::without_fragment(first);
+    let mut pending = tab.shell_downloads.borrow_mut();
+    let at = pending.iter().position(|(u, _)| u == first)?;
+    Some(pending.remove(at).1)
+}
+
+wrap_task! {
+    struct RefuseShellDownload {
+        id: u64,
+        first: String,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            super::downloads::shell_begun(self.id, &self.first);
+            let Some(tab) = tab(self.id) else { return };
+            if let Some(requested) = take_shell_download(&tab, &self.first) {
+                let sink = tab.downloads.get().cloned().unwrap_or_else(|| tab.sink.borrow().clone());
+                sink(Event::DownloadFailed { id: None, message: "The download was redirected to an address it may not reach, so it was stopped.".into() });
+                drop(requested);
+            }
+        }
+    }
+}
+
+/// From CEF's IO thread: the request filter refused a request of the shell download that started at `first`.
+pub(super) fn refuse_shell_download(id: u64, first: &str) {
+    let mut task = RefuseShellDownload::new(id, first.to_owned());
+    post_task(ThreadId::UI, Some(&mut task));
 }
 
 /// Chrome commands that act on the page only and draw no Chrome UI; every other one is refused.
@@ -1594,7 +1709,6 @@ wrap_command_handler! {
             if let Some(event) = MainThreadMarker::new()
                 .filter(|_| super::runtime::in_send_event())
                 .and_then(|mtm| NSApplication::sharedApplication(mtm).currentEvent())
-                .filter(|e| e.r#type() == NSEventType::KeyDown)
             {
                 to_shell(&event);
             }
@@ -1650,6 +1764,68 @@ const OPEN_LINK_IN_SPLIT_VIEW: i32 = sys::cef_menu_id_t::MENU_ID_USER_FIRST as i
 const ASK_ASSISTANT: i32 = OPEN_LINK_IN_SPLIT_VIEW + 1;
 const ASSISTANT_COMMANDS: i32 = OPEN_LINK_IN_SPLIT_VIEW + 2;
 const FIRST_COMMAND: i32 = OPEN_LINK_IN_SPLIT_VIEW + 3;
+/// One id per extension entry, then one per extension's submenu, all below `MENU_ID_USER_LAST`.
+const FIRST_EXTENSION: i32 = FIRST_COMMAND + crate::view_policy::MAX_MENU_COMMANDS as i32;
+const MAX_EXTENSION_ENTRIES: usize = 1024;
+const MAX_EXTENSION_GROUPS: usize = 64;
+const EXTENSION_GROUPS: i32 = FIRST_EXTENSION + MAX_EXTENSION_ENTRIES as i32;
+
+/// Where the menu opened, as Chromium reports it; `frame_url` names a subframe only.
+fn menu_context(p: &ContextMenuParams) -> MenuContext {
+    let url = |s: CefStringUserfree| Url::parse(&CefString::from(&s).to_string()).ok();
+    let page = url(p.page_url());
+    let frame = url(p.frame_url()).filter(|f| Some(f) != page.as_ref());
+    let kind = match p.media_type() {
+        ContextMenuMediaType::IMAGE => Some("image"),
+        ContextMenuMediaType::VIDEO => Some("video"),
+        ContextMenuMediaType::AUDIO => Some("audio"),
+        _ => None,
+    };
+    let editable = p.is_editable() != 0;
+    // The text fills a title's `%s` only; never in an editable field, which may be a password's.
+    let selection = CefString::from(&p.selection_text()).to_string();
+    let selection = (!selection.is_empty()).then_some(if editable { "" } else { selection.as_str() });
+    MenuContext { page, frame, link: url(p.link_url()), src: url(p.source_url()).zip(kind), selection: None, editable }.with_selection(selection)
+}
+
+/// The installs' entries after a separator, a submenu per install; entries past the id range are left out.
+fn add_extension_items(model: &MenuModel, groups: &mut Vec<MenuGroup>) {
+    let mut room = MAX_EXTENSION_ENTRIES;
+    groups.retain(|g| room.checked_sub(g.2.len()).map(|left| room = left).is_some());
+    groups.truncate(MAX_EXTENSION_GROUPS);
+    if !groups.is_empty() && model.count() > 0 {
+        model.add_separator();
+    }
+    let mut id = FIRST_EXTENSION;
+    for (group, (_, name, entries)) in (EXTENSION_GROUPS..).zip(groups.iter()) {
+        let Some(sub) = model.add_sub_menu(group, Some(&CefString::from(name.as_str()))) else {
+            id += entries.len() as i32;
+            continue;
+        };
+        let mut open = vec![sub];
+        for (at, entry) in entries.iter().enumerate() {
+            let this = id;
+            id += 1;
+            open.truncate(entry.depth + 1);
+            let Some(parent) = open.last().cloned() else { continue };
+            let label = CefString::from(entry.title.as_str());
+            match entry.kind {
+                MenuKind::Separator => {
+                    parent.add_separator();
+                    continue;
+                }
+                _ if has_children(entries, at) => open.extend(parent.add_sub_menu(this, Some(&label))),
+                MenuKind::Checkbox => _ = parent.add_check_item(this, Some(&label)),
+                MenuKind::Radio => _ = parent.add_radio_item(this, Some(&label), group),
+                MenuKind::Normal => _ = parent.add_item(this, Some(&label)),
+            }
+            parent.set_enabled(this, entry.enabled.into());
+            if matches!(entry.kind, MenuKind::Checkbox | MenuKind::Radio) {
+                parent.set_checked(this, entry.checked.into());
+            }
+        }
+    }
+}
 
 wrap_context_menu_handler! {
     struct TarnContextMenu {
@@ -1660,6 +1836,7 @@ wrap_context_menu_handler! {
     impl ContextMenuHandler {
         fn on_before_context_menu(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>, params: Option<&mut ContextMenuParams>, model: Option<&mut MenuModel>) {
             let Some(model) = model else { return };
+            let params = params.as_deref();
             let inspectable = tab(self.id).is_some_and(|t| t.inspectable.get());
             let selected = params.is_some_and(|p| !CefString::from(&p.selection_text()).to_string().trim().is_empty());
             let commands = tab(self.id).and_then(|t| t.assistant_menu.borrow().clone()).filter(|_| selected);
@@ -1694,9 +1871,26 @@ wrap_context_menu_handler! {
                     }
                 }
             }
+            if let (Some(tab), Some(params)) = (tab(self.id), params) {
+                let menu = tab.extension_menu.borrow().clone();
+                let ctx = menu_context(params);
+                let mut groups = menu.map(|menu| menu(&ctx)).unwrap_or_default();
+                add_extension_items(model, &mut groups);
+                *tab.extension_shown.borrow_mut() = (crate::tarn_ext::menu_choices(&groups), ctx.unread());
+            }
         }
 
         fn on_context_menu_command(&self, browser: Option<&mut Browser>, _frame: Option<&mut Frame>, params: Option<&mut ContextMenuParams>, command_id: i32, _event_flags: EventFlags) -> i32 {
+            if let Some(at) = usize::try_from(command_id - FIRST_EXTENSION).ok().filter(|at| *at < MAX_EXTENSION_ENTRIES) {
+                let Some(tab) = tab(self.id) else { return 0 };
+                let chosen = {
+                    let shown = tab.extension_shown.borrow();
+                    shown.0.get(at).map(|(install_id, id)| (install_id.clone(), id.clone(), shown.1.clone()))
+                };
+                let Some((install_id, id, ctx)) = chosen else { return 0 };
+                emit(&tab, Event::ExtensionMenu { install_id, id, ctx: Box::new(ctx) });
+                return 1;
+            }
             if command_id == ASK_ASSISTANT || (FIRST_COMMAND..FIRST_COMMAND + crate::view_policy::MAX_MENU_COMMANDS as i32).contains(&command_id) {
                 let Some(tab) = tab(self.id) else { return 0 };
                 let command = usize::try_from(command_id - FIRST_COMMAND).ok().and_then(|ix| tab.shown_commands.borrow().get(ix).cloned());
@@ -1772,16 +1966,26 @@ wrap_keyboard_handler! {
 /// key presses arrive by themselves; true when the shell had a shortcut for it.
 #[cfg(target_os = "macos")]
 fn to_shell(event: &NSEvent) -> bool {
+    let Some(mtm) = MainThreadMarker::new() else { return false };
+    once_per_key_press(event, || event.window(mtm).and_then(|w| w.parentWindow()).is_some_and(|shell| shell.performKeyEquivalent(event)))
+}
+
+/// Runs `perform` for a key-down event once and repeats its answer for the same key press: Chrome's
+/// reserved commands and the key handler may both pass one on. A modifier key arrives as a
+/// flags-changed event, whose characters AppKit raises on reading, so it never reaches `perform`.
+#[cfg(target_os = "macos")]
+fn once_per_key_press(event: &NSEvent, perform: impl FnOnce() -> bool) -> bool {
     thread_local! {
         static LAST: Cell<(f64, bool)> = const { Cell::new((-1., false)) };
     }
-    let Some(mtm) = MainThreadMarker::new() else { return false };
-    // Chrome's reserved commands and the key handler may both pass on one key press; it acts once.
+    if event.r#type() != NSEventType::KeyDown {
+        return false;
+    }
     let (last, handled) = LAST.get();
     if event.timestamp() == last {
         return handled;
     }
-    let handled = event.window(mtm).and_then(|w| w.parentWindow()).is_some_and(|shell| shell.performKeyEquivalent(event));
+    let handled = perform();
     LAST.set((event.timestamp(), handled));
     handled
 }
@@ -1798,6 +2002,12 @@ fn forwarded(modifiers: u32, key: i32) -> bool {
     if key == 0x75 {
         return true;
     }
+    // Shift, Ctrl, Alt, Caps Lock, the Windows and menu keys (Command and right Command on macOS),
+    // Num Lock, Scroll Lock and their left and right codes.
+    const MODIFIER_KEYS: [i32; 15] = [0x10, 0x11, 0x12, 0x14, 0x5b, 0x5c, 0x5d, 0x90, 0x91, 0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5];
+    if MODIFIER_KEYS.contains(&key) {
+        return false;
+    }
     // Ctrl+Page Up and Page Down are next and previous tab; the plain Page keys stay with the page.
     if (key == 0x21 || key == 0x22)
         && has(F::EVENTFLAG_CONTROL_DOWN)
@@ -1807,8 +2017,8 @@ fn forwarded(modifiers: u32, key: i32) -> bool {
     {
         return true;
     }
-    // Backspace, Enter, Shift, Ctrl, Alt, the caret keys and Delete, the Windows keys.
-    const PAGE_KEYS: [i32; 16] = [0x08, 0x0d, 0x10, 0x11, 0x12, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2e, 0x5b, 0x5c];
+    // Backspace, Enter, the caret keys and Delete.
+    const PAGE_KEYS: [i32; 11] = [0x08, 0x0d, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2e];
     // Select all, copy, paste, cut, undo, redo (Ctrl+Y on Windows); with Shift only paste as text and redo.
     let letters: &[u8] = if has(F::EVENTFLAG_SHIFT_DOWN) {
         b"VZ"
@@ -1822,7 +2032,7 @@ fn forwarded(modifiers: u32, key: i32) -> bool {
     return match (has(F::EVENTFLAG_CONTROL_DOWN), has(F::EVENTFLAG_ALT_DOWN)) {
         (true, true) | (false, false) => false,
         (true, false) => !editing,
-        (false, true) => key != 0x12,
+        (false, true) => true,
     };
     #[cfg(target_os = "macos")]
     if has(F::EVENTFLAG_COMMAND_DOWN) { !editing } else { has(F::EVENTFLAG_CONTROL_DOWN) && !PAGE_KEYS.contains(&key) }
@@ -2121,6 +2331,8 @@ impl WebView {
             inspectable: Cell::new(false),
             assistant_menu: RefCell::default(),
             shown_commands: RefCell::default(),
+            extension_menu: RefCell::default(),
+            extension_shown: RefCell::default(),
             recent_popups: Rc::default(),
             recent_downloads: RefCell::default(),
             recent_prompts: RefCell::default(),
@@ -2132,6 +2344,8 @@ impl WebView {
             auth_attempts: Cell::new(0),
             link_load: Cell::new(false),
             downloads: std::cell::OnceCell::new(),
+            shell_downloads: RefCell::default(),
+            downloads_asked: RefCell::default(),
             #[cfg(windows)]
             lockdown_view: Cell::new(false),
             #[cfg(windows)]
@@ -2461,6 +2675,13 @@ impl WebView {
 
     pub fn agent(&self, source: &str, done: impl Fn(String) + 'static) {
         self.read_isolated(source, done);
+    }
+
+    pub fn live_items(&self, origin: &Url, done: impl Fn(String, String) + 'static) {
+        match crate::page_scripts::live_items_script(origin) {
+            Some(script) => self.read_isolated(&crate::page_scripts::with_address(&script), crate::page_scripts::split_address(done)),
+            None => done(String::new(), String::new()),
+        }
     }
 
     pub fn json_text(&self, origin: &Url, max_bytes: usize, done: impl Fn(String) + 'static) {
@@ -3155,6 +3376,32 @@ impl WebView {
         }
     }
 
+    /// Downloads `url` in this tab's profile, through its download checks into Downloads, as a
+    /// link the user saved; `started` gets the download's id once it saves, or why it did not.
+    /// The request filter checks its request and each redirect (`downloads::shell_request`).
+    pub fn download(&self, url: &Url, name: Option<&str>, started: impl FnOnce(Result<u64, String>) + 'static) {
+        let tab = &self.0.tab;
+        let (Some(host), Some(shield)) = (self.browser_host(), super::filter::shield_for(&tab.profile)) else {
+            return started(Err("The tab is not ready to download.".into()));
+        };
+        let https_only = (shield.site_for)(url).level.policy().https_only;
+        let mut url = url.clone();
+        if nav_policy::upgrades_to_https(&url, https_only) {
+            let _ = url.set_scheme("https");
+        }
+        if !crate::tarn_ext::download_hop_allowed(&url, https_only, (shield.site_for)(&url)) {
+            return started(Err("This address cannot be downloaded.".into()));
+        }
+        let Some(request) = request_create() else {
+            return started(Err("The tab is not ready to download.".into()));
+        };
+        request.set_url(Some(&CefString::from(url.as_str())));
+        let url = CefString::from(&request.url()).to_string();
+        super::downloads::shell_started(tab.id, &url, https_only);
+        tab.shell_downloads.borrow_mut().push((super::downloads::without_fragment(&url).to_owned(), crate::downloads::Requested::new(name, started)));
+        host.start_download(Some(&CefString::from(url.as_str())));
+    }
+
     /// Also drops a load still waiting for the browser or its gates, so it does not start later.
     pub fn stop(&self) {
         self.0.first_load.borrow_mut().take();
@@ -3241,6 +3488,44 @@ mod mac_tests {
         assert!(!super::forwarded(ctrl, 0x27), "Ctrl+Right");
         assert!(!super::forwarded(alt, i32::from(b'L')), "Option types characters");
         assert!(!super::forwarded(shift, i32::from(b'L')));
+        for (key, name) in [(0x5d, "right Command"), (0x5b, "Command"), (0x14, "Caps Lock"), (0x10, "Shift"), (0x12, "Option")] {
+            assert!(!super::forwarded(ctrl, key), "Ctrl with {name}");
+            assert!(!super::forwarded(cmd, key), "Command with {name}");
+        }
+    }
+
+    #[test]
+    fn only_a_key_press_reaches_the_shell_once_never_a_modifier_change() {
+        use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType};
+        use objc2_foundation::{NSPoint, NSString};
+        objc2::rc::autoreleasepool(|_| {
+            let event = |kind, timestamp, key| {
+                NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+                    kind,
+                    NSPoint::new(0., 0.),
+                    NSEventModifierFlags::Control,
+                    timestamp,
+                    0,
+                    None,
+                    &NSString::new(),
+                    &NSString::new(),
+                    false,
+                    key,
+                )
+                .expect("key event")
+            };
+            let calls = std::cell::Cell::new(0);
+            let shell = || {
+                calls.set(calls.get() + 1);
+                true
+            };
+            assert!(!super::once_per_key_press(&event(NSEventType::FlagsChanged, 1., 0x36), shell), "Ctrl with the right Command key");
+            assert!(!super::once_per_key_press(&event(NSEventType::KeyUp, 2., 17), shell));
+            assert_eq!(calls.get(), 0, "only a key press reaches the shell");
+            assert!(super::once_per_key_press(&event(NSEventType::KeyDown, 3., 17), shell), "Ctrl+T");
+            assert!(super::once_per_key_press(&event(NSEventType::KeyDown, 3., 17), shell), "the same key press keeps its answer");
+            assert_eq!(calls.get(), 1, "the shell acts once per key press");
+        });
     }
 
     #[test]
@@ -3266,6 +3551,10 @@ mod tests {
         assert!(!super::forwarded(ctrl | alt, i32::from(b'Q')), "AltGr types characters");
         assert!(!super::forwarded(ctrl, 0x11), "Ctrl alone");
         assert!(!super::forwarded(alt, 0x12), "Alt alone");
+        for (key, name) in [(0x14, "Caps Lock"), (0x5d, "menu key"), (0x90, "Num Lock"), (0xa0, "left Shift"), (0xa5, "right Alt")] {
+            assert!(!super::forwarded(ctrl, key), "Ctrl with {name}");
+            assert!(!super::forwarded(alt, key), "Alt with {name}");
+        }
         assert!(!super::forwarded(ctrl, 0x08), "Ctrl+Backspace");
         assert!(!super::forwarded(ctrl, 0x25), "Ctrl+Left");
         for key in *b"ACVXYZ" {
@@ -3319,6 +3608,10 @@ impl ExtensionView for WebView {
         tarn::set_gate(&self.0.tab, gate);
     }
 
+    fn set_extension_menu(&self, menu: ExtensionMenu) {
+        *self.0.tab.extension_menu.borrow_mut() = Some(menu);
+    }
+
     fn add_extension_scripts(&self, scripts: Rc<WorldScripts>) {
         tarn::add(&self.0.tab, scripts);
     }
@@ -3329,6 +3622,10 @@ impl ExtensionView for WebView {
 
     fn post_extension_message(&self, world: &World, frame: Option<FrameId>, json: &str) {
         tarn::post(&self.0.tab, world, frame, json);
+    }
+
+    fn run_extension_script(&self, world: &World, run: &ScriptRun, request: u64) {
+        tarn::run(&self.0.tab, world, run, request);
     }
 }
 

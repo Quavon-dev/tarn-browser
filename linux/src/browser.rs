@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 pub mod blocking;
 pub mod bookmarks;
 mod capture;
@@ -107,6 +110,8 @@ pub enum ToastAction {
     Reveal(String),
     /// The download list a Clear removed: (private, profile, its rows).
     RestoreDownloads(Box<(bool, Id, Vec<store::Download>)>),
+    /// An extension's notification: profile, install and notification id.
+    Notification(Box<(Id, String, String)>),
 }
 
 impl ToastAction {
@@ -115,6 +120,7 @@ impl ToastAction {
             ToastAction::Undo(_) | ToastAction::RestoreDownloads(_) => "Undo",
             ToastAction::UndoSort(_) => "Undo Sort",
             ToastAction::Reveal(_) => "Show in Folder",
+            ToastAction::Notification(_) => "Open",
         }
     }
 }
@@ -348,6 +354,7 @@ impl Browser {
         if burning && !self.model.burner_shown() {
             self.burn();
         }
+        self.follow_space_theme();
         self.open_profile();
         let picked = self.model.pick(|k| self.elsewhere.contains(&k));
         match picked {
@@ -384,6 +391,11 @@ impl Browser {
     }
 
     fn push_toast(&mut self, mut toast: Toast) {
+        for t in self.toast.iter().chain(&self.toasts_waiting).filter(|t| !t.held && t.action != toast.action) {
+            if let Some(ToastAction::Notification(n)) = &t.action {
+                crate::extensions::notification_event(n.0, &n.1, &n.2, false);
+            }
+        }
         self.toast_serial += 1;
         toast.serial = self.toast_serial;
         let mut queue: Vec<Toast> = self.toast.take().into_iter().chain(std::mem::take(&mut self.toasts_waiting)).collect();
@@ -398,8 +410,22 @@ impl Browser {
         }
     }
 
-    /// Takes the toast away and shows the next one waiting.
+    /// Drops the toasts whose button is `action`, as when an extension clears its notification.
+    pub fn withdraw_toast(&mut self, action: &ToastAction) -> bool {
+        let waiting = self.toasts_waiting.len();
+        self.toasts_waiting.retain(|t| t.action.as_ref() != Some(action));
+        if self.toast.as_ref().is_some_and(|t| t.action.as_ref() == Some(action)) {
+            self.toast = (!self.toasts_waiting.is_empty()).then(|| self.toasts_waiting.remove(0));
+            return true;
+        }
+        waiting != self.toasts_waiting.len()
+    }
+
+    /// Takes the toast away and shows the next one waiting; an extension's notification hears it went.
     pub fn dismiss_toast(&mut self) {
+        if let Some(ToastAction::Notification(n)) = self.toast.as_ref().and_then(|t| t.action.as_ref()) {
+            crate::extensions::notification_event(n.0, &n.1, &n.2, false);
+        }
         self.toast = (!self.toasts_waiting.is_empty()).then(|| self.toasts_waiting.remove(0));
     }
 
@@ -415,7 +441,7 @@ impl Browser {
     }
 
     pub fn take_toast_action(&mut self) {
-        let action = self.toast.as_ref().and_then(|t| t.action.clone());
+        let action = self.toast.take().and_then(|t| t.action);
         self.dismiss_toast();
         match action {
             Some(ToastAction::Undo(serial)) => self.undo_close(serial),
@@ -427,6 +453,7 @@ impl Browser {
                 let (private, profile, rows) = *cleared;
                 self.core.restore_downloads(private, profile, &rows);
             }
+            Some(ToastAction::Notification(n)) => crate::extensions::notification_event(n.0, &n.1, &n.2, true),
             Some(ToastAction::Reveal(_)) | None => {}
         }
     }
@@ -445,7 +472,7 @@ impl Browser {
             self.close_reader();
             self.leave_page_fullscreen();
         }
-        if self.link_peek.as_ref().is_some_and(|p| p.opener != key) {
+        if self.link_peek.as_ref().is_some_and(|p| p.opener.is_some_and(|o| o != key)) {
             self.link_peek = None;
         }
         let at = std::time::Instant::now();
@@ -488,7 +515,7 @@ impl Browser {
     }
 
     pub fn open_tab(&mut self, url: &str, opened: Opened) -> Option<TabKey> {
-        let key = self.model.open_tab(&self.core, url, None, opened)?;
+        let key = self.model.open_tab(&self.core, url, None, opened, self.tab_placement)?;
         self.model.reload_space(&self.core);
         self.activate(key);
         Some(key)
@@ -534,7 +561,7 @@ impl Browser {
     /// What the address field makes of `text` in this space.
     fn typed_input(&self, text: &str) -> Option<Input> {
         let (private, profile) = self.profile_of_space()?;
-        classify_input(text, &ENGINES[input::engine_index(self.core.store(private), private, profile)], self.search_shortcuts())
+        classify_input(text, &ENGINES[input::engine_index(self.core.store(private), private, profile)], self.search_shortcuts(), private)
     }
 
     /// Whether `text` is an address Tarn does not open, which the field shakes at instead.
@@ -616,7 +643,10 @@ impl Browser {
         self.model.reload_space(&self.core);
         // A tab still open and still the next one stays active, with its Reader.
         self.model.active = self.model.active.filter(|a| next == Some(*a) && self.model.tab(*a).is_some());
-        match next.filter(|k| self.model.tab(*k).is_some() && !self.elsewhere.contains(k)).or_else(|| self.model.pick(|k| self.elsewhere.contains(&k))) {
+        match next
+            .filter(|k| self.model.tab(*k).is_some() && !self.elsewhere.contains(k))
+            .or_else(|| self.model.pick(|k| keys.contains(&k) || self.elsewhere.contains(&k)))
+        {
             Some(next) => self.activate(next),
             None => {
                 self.new_tab(START_URL);
@@ -637,7 +667,7 @@ impl Browser {
         self.used.remove(&key);
         self.forget_devtools(key);
         self.withdraw_icons(|k| k == key);
-        if self.link_peek.as_ref().is_some_and(|p| p.opener == key) {
+        if self.link_peek.as_ref().is_some_and(|p| p.opener == Some(key)) {
             self.link_peek = None;
         }
         if self.reader.as_ref().is_some_and(|r| r.key == key) {
@@ -734,6 +764,34 @@ impl Browser {
     pub fn rename_folder(&mut self, id: Id, name: &str) {
         if !name.trim().is_empty() && self.core.store(self.model.private()).rename_folder(id, name.trim()).is_ok() {
             self.model.reload_space(&self.core);
+        }
+    }
+
+    pub fn make_live_folder(&mut self, id: Id, typed: &str) {
+        if !browser_core::live_folder::make_live(&mut self.model, &self.core, id, typed) {
+            self.show_toast_as(browser_core::toast::Tone::Warning, browser_core::live_folder::REFUSED, None);
+        }
+    }
+
+    pub fn open_live_source(&mut self, id: Id) {
+        if let Some(source) = browser_core::live_folder::source_of(&self.model, id) {
+            self.new_tab(source.url().as_str());
+        }
+    }
+
+    pub fn stop_live_folder(&mut self, id: Id) {
+        browser_core::live_folder::stop(&mut self.model, &self.core, id);
+    }
+
+    fn fill_live_folders(&mut self, key: TabKey, page: &str, text: &str) {
+        let Some(gone) = browser_core::live_folder::apply(&mut self.model, &self.core, key, page, text) else { return };
+        let active = self.model.active.is_some_and(|a| gone.contains(&a));
+        for key in gone {
+            self.forget_tab(key);
+        }
+        if active {
+            self.model.active = None;
+            self.pick_next();
         }
     }
 
@@ -920,12 +978,19 @@ impl Browser {
             self.notice =
                 Some(Notice::Message("Lockdown: JavaScript is off for new loads; this profile's stored website data is deleted when Tarn next starts.".into()));
         }
-        let reload: Vec<TabKey> = if level == ShieldLevel::Lockdown {
-            self.pages.keys().copied().filter(|k| k.private == private && self.model.profile_of(&self.core, *k) == Some(id)).collect()
-        } else {
-            self.model.active.into_iter().collect()
-        };
-        for key in reload {
+        if level == ShieldLevel::Lockdown {
+            return self.reload_profile_pages(private, id);
+        }
+        if let Some(key) = self.model.active {
+            let url = self.pages.get(&key).map(|p| p.url.clone()).unwrap_or_default();
+            self.load(key, &url);
+        }
+    }
+
+    /// Reloads every page of the profile under its current levels.
+    pub fn reload_profile_pages(&mut self, private: bool, id: Id) {
+        let keys: Vec<TabKey> = self.pages.keys().copied().filter(|k| k.private == private && self.model.profile_of(&self.core, *k) == Some(id)).collect();
+        for key in keys {
             let url = self.pages.get(&key).map(|p| p.url.clone()).unwrap_or_default();
             self.load(key, &url);
         }
@@ -1070,10 +1135,13 @@ impl Browser {
         self.model.active.is_some_and(|key| prompt.remembered_at(self.level_for(key, &prompt.origin)))
     }
 
-    pub fn store_link_allowed(&self, key: TabKey) -> bool {
+    pub fn store_link_allowed(&self, key: TabKey, store_url: &str) -> bool {
         let page = self.pages.get(&key).and_then(|p| Url::parse(&p.url).ok());
         let current = self.model.current_space().filter(|s| !s.private).map(|s| s.space.profile_id);
-        self.model.profile_of(&self.core, key).filter(|p| current == Some(*p)).is_some_and(|p| self.core.store_link_allowed(key.private, p, page.as_ref()))
+        self.model
+            .profile_of(&self.core, key)
+            .filter(|p| current == Some(*p))
+            .is_some_and(|p| self.core.store_link_allowed(key.private, p, page.as_ref(), store_url))
     }
 
     pub fn on_event(&mut self, key: TabKey, name: &str, data: &Value) {
@@ -1159,7 +1227,7 @@ impl Browser {
                 }
             }
             link_peek::PEEK_EVENT => self.open_link_peek(key, &text("url")),
-            "article" | "pageText" | "textFound" | "picked" | "mediaState" | "pageKeep" => self.on_script_event(key, name, data),
+            "article" | "pageText" | "textFound" | "picked" | "mediaState" | "pageKeep" | "liveItems" => self.on_script_event(key, name, data),
             "iconLinks" => self.on_icon_event(key, data, None),
             "shielded" => self.on_shielded(key, data),
             "process" => {
@@ -1169,6 +1237,7 @@ impl Browser {
             }
             "prompt" => self.on_prompt(key, data),
             "extensionMessage" => self.on_extension_message(key, data),
+            "extensionMenu" => self.on_extension_menu(key, data),
             "found" => {
                 if let Some(page) = self.pages.get_mut(&key) {
                     page.found = data["matched"].as_u64();
@@ -1241,8 +1310,12 @@ impl Browser {
         if !finished {
             self.ext_navigated(key);
         }
+        self.core.store(key.private).update_tab_page(key.id, &url, &page_title).ok();
+        if !finished && self.model.note_page(&self.core, key, &url) {
+            self.model.reload_space(&self.core);
+            self.regrouped_space = self.core.store(key.private).tab(key.id).ok().map(|t| (key.private, t.space_id));
+        }
         let store = self.core.store(key.private);
-        store.update_tab_page(key.id, &url, &page_title).ok();
         let parsed = Url::parse(&url).ok().filter(|u| matches!(u.scheme(), "http" | "https"));
         let mut visit = None;
         if let (Some(profile), Some(parsed)) = (profile, parsed.as_ref()) {
@@ -1358,6 +1431,7 @@ impl Browser {
     }
 
     pub fn close_window(&mut self) {
+        self.close_link_peek();
         self.burn();
         self.burn_agent();
         self.model.release_confined(&self.core);
@@ -1455,6 +1529,7 @@ impl Browser {
         let profile = self.model.profile();
         self.model.reload_spaces(&self.core);
         self.model.closed_tabs.retain(&self.model.spaces);
+        self.close_orphan_mini_window();
         if self.model.current_space().is_none() {
             let ix = self.model.spaces.iter().position(|s| Some((s.private, s.space.profile_id)) == profile).unwrap_or(0);
             return self.switch_space(ix);
@@ -1472,22 +1547,26 @@ impl Browser {
     }
 
     pub fn levels(&self, key: TabKey) -> Value {
-        let Some(profile) = self.model.profile_of(&self.core, key) else { return json!({}) };
+        self.levels_in(key.private, self.model.profile_of(&self.core, key))
+    }
+
+    pub fn levels_in(&self, private: bool, profile: Option<Id>) -> Value {
+        let Some(profile) = profile else { return json!({}) };
         let profiles = self.core.profiles.borrow();
-        let Some(rt) = profiles.get(&(key.private, profile)) else { return json!({}) };
+        let Some(rt) = profiles.get(&(private, profile)) else { return json!({}) };
         let mut map: serde_json::Map<String, Value> = rt.overrides.borrow().iter().map(|(h, l)| (h.clone(), Value::from(l.as_str()))).collect();
         map.insert(DEFAULT_LEVEL_KEY.to_owned(), Value::from(rt.profile.shield_level.as_str()));
         Value::Object(map)
     }
 
     pub fn store_prop(&self, key: TabKey) -> String {
-        let profile = self.model.profile_of(&self.core, key);
+        self.store_prop_in(key.private, self.model.profile_of(&self.core, key))
+    }
+
+    pub fn store_prop_in(&self, private: bool, profile: Option<Id>) -> String {
         let profiles = self.core.profiles.borrow();
-        let burner = profile.is_some_and(|p| key.private && self.core.burners.borrow().contains(&p));
-        profile
-            .and_then(|p| profiles.get(&(key.private, p)))
-            .map(|rt| if burner { rt.data.key.burner().prop() } else { rt.data.key.prop() })
-            .unwrap_or_default()
+        let burner = profile.is_some_and(|p| private && self.core.burners.borrow().contains(&p));
+        profile.and_then(|p| profiles.get(&(private, p))).map(|rt| if burner { rt.data.key.burner().prop() } else { rt.data.key.prop() }).unwrap_or_default()
     }
 }
 

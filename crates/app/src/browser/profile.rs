@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use super::*;
 
 impl Browser {
@@ -127,6 +130,9 @@ impl Browser {
             self.core.apply_extensions(private, profile_id);
         }
         if !private {
+            if level == ShieldLevel::Lockdown {
+                self.close_auth_of(profile_id, cx);
+            }
             crate::tarn_ext::level_changed(&self.core, profile_id, cx);
         }
         self.restart_profile_views(private, profile_id, None, new_store, window, cx);
@@ -169,7 +175,14 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let on_host = |view: &WebView| host.is_none_or(|h| view.url().is_some_and(|u| u.host_str().map(|s| s.trim_end_matches('.')) == Some(h)));
+        let at_host = |url: Option<Url>| host.is_none_or(|h| url.is_some_and(|u| u.host_str().map(|s| s.trim_end_matches('.')) == Some(h)));
+        let on_host = |view: &WebView| at_host(view.url());
+        if self.link_peek.view.is_some() && at_host(self.link_peek.page_url()) {
+            self.close_link_peek_of((private, profile_id), cx);
+        }
+        if !private && self.auth_page().is_some_and(|(profile, url)| profile == profile_id && at_host(Some(url))) {
+            self.close_auth_of(profile_id, cx);
+        }
         let keys: Vec<TabKey> =
             self.views.iter().filter(|(k, v)| k.private == private && self.profile_of(**k) == Some(profile_id) && on_host(v)).map(|(k, _)| *k).collect();
         self.remake_views(keys, window, cx, |b| {
@@ -305,6 +318,12 @@ impl Browser {
     /// Files already saved to Downloads stay; the profile row (name, Shield level) stays.
     pub fn delete_profile_data(&mut self, private: bool, profile_id: Id, window: &mut Window, cx: &mut Context<Self>) {
         let target = (private, profile_id);
+        self.close_link_peek_of(target, cx);
+        crate::shared::others(cx, |b, _, cx| b.close_link_peek_of(target, cx));
+        if !private {
+            self.close_auth_of(profile_id, cx);
+            crate::shared::others(cx, |b, _, cx| b.close_auth_of(profile_id, cx));
+        }
         self.forget_visits(private, profile_id);
         let keys: Vec<TabKey> = self.views.keys().filter(|k| k.private == private && self.profile_of(**k) == Some(profile_id)).copied().collect();
         let folders: Vec<Id> = self
@@ -323,6 +342,7 @@ impl Browser {
                 return;
             }
         };
+        cx.defer(crate::sync::forget_stale_key);
         let space = reset.space;
         if !private {
             self.apply_cert_exceptions(profile_id);

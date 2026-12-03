@@ -1,0 +1,62 @@
+/* Based on ascii-animals (https://github.com/DesignerStephen1/ascii-animals). Copyright (c) 2026 drewdi, Copyright (c) 2026 Stephen Zhang. MIT License. */
+/* The licence text is in LICENSES/MIT.txt. */
+/* Koi meandering in lazy S-curves, five varieties, ripples off the tail. A click drops food:
+   koi in range turn and swim over, the closer the keener, and gulp the pellets. */
+@tarn-backdrop { name: "Koi Pond"; author: "DesignerStephen1 (ascii-animals, MIT)"; version: "1"; }
+
+@tarn-layer gradient { colors: #06070c, #06070c; speed: 0; }
+
+@tarn-layer creature {
+  seed: 2;
+  area: 75000; density: 1.6; scale: 1.15; size: 1;
+  cruise: 80; direction: 49; sway: 0; spread: 0;
+  farthest: 0.33; far-bias: 1.3; fog: 0.64;
+  grip: 2.65; separation: 780 0.5;
+  detail: 1.3; shimmer: 0.35; sparkle: 0.08; extent: 0.72; exit-margin: 1.3;
+  trail: 4; trail-fade: 0.4; trail-color: #6eaadc;
+  grid: #ffffff0f;
+  variants: 5;
+  react: none; click: food; food: 9 70 14; seek: 200; food-color: #e8b268;
+
+  --meander: 0.4;
+  --tailbeat: 1;
+
+  steer: heading;
+  aim: "meander * 0.6 * sin(t * 0.35 + id * 1.7)";
+  turn-rate: "mix(0.9 * grip, 2.6, hunger)";
+  pace: "mix(0.85 + 0.25 * sin(t * 0.5 + id), 1.8, hunger)";
+  phase-rate: "(2 + speed / 25) * tailbeat";
+  spine: 14 0.22;
+  wave: "0.06 * s ^ 1.6 * sin(phase - 4.5 * s) * min(1.5, tailbeat)";
+
+  @part spot eye {
+    frame: spine; at: 0.09 0.0525; when: "0.105 >= cell";
+    glyph: "o"; color: #fffcf6; fill: #0e0c10;
+  }
+
+  @part profile body {
+    axis: spine; range: 0 1; mirror: none;
+    --hw: "if(s < 0.12, 0.1 * sin(s / 0.12 * pi / 2) ^ 0.6, if(s < 0.35, 0.1 + 0.016 * sin((s - 0.12) / 0.23 * pi / 2), if(s < 0.82, 0.116 - 0.088 * smoothstep(0.35, 0.82, s), 0.028 + (s - 0.82) / 0.18 * 0.1)))";
+    --fins: "if(s > 0.17 and s < 0.34, 0.1 * (0.8 + 0.2 * sin(phase * 0.7)) * sin((s - 0.17) / 0.17 * pi), 0) + if(s > 0.48 and s < 0.6, 0.05 * sin((s - 0.48) / 0.12 * pi), 0)";
+    --kp: "id * 1.37";
+    --patch: "sin(s * 11 + kp) * cos(d * 22 + kp * 1.3) + 0.6 * sin(s * 23 + d * 15 + kp * 2.1) + 0.35 * sin(s * 5 - kp * 0.7)";
+    --patch2: "sin(s * 11 + kp + 4) * cos(d * 22 + (kp + 4) * 1.3) + 0.6 * sin(s * 23 + d * 15 + (kp + 4) * 2.1) + 0.35 * sin(s * 5 - (kp + 4) * 0.7)";
+    width: "hw + fins";
+
+    zone: "abs(d) > hw" glass #ece2d6 glyphs("-=");
+    zone: "s > 0.93 and abs(d) < (s - 0.93) / 0.07 * 0.06" none;
+    zone: "s > 0.9" glass #ece2d6 glyphs("/\\");
+    zone: "s > 0.82" glass #ece2d6 glyphs("=");
+    /* kohaku, sanke, showa, ogon, chagoi */
+    zone: "variant == 1 and s > 0.15 and hash(round(s * 30), round(d * 60)) > 0.9" dark #222228;
+    zone: "variant <= 1 and patch > 0.25 and s < 0.8" scale #de4228;
+    zone: "variant <= 1" scale #f4f0e6;
+    zone: "variant == 2 and patch2 > 0.55" scale #f4f0e6;
+    zone: "variant == 2 and patch > 0.25" scale #de4228;
+    zone: "variant == 2" dark #222228 glyphs("%#");
+    zone: "variant == 3" shimmer #eeb640;
+    ink: shimmer mix(#ec7c2c, #c9692c, "abs(d) / hw");
+  }
+
+  @part shed ripples { frame: spine; at: 0.923 0; amount: "0.02 * depth"; mirror: none; }
+}
