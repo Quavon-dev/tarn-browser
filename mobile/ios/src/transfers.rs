@@ -77,13 +77,14 @@ define_class!(
 
     unsafe impl WKDownloadDelegate for Downloads {
         #[unsafe(method(download:decideDestinationUsingResponse:suggestedFilename:completionHandler:))]
-        fn destination(&self, download: &WKDownload, _response: &NSURLResponse, suggested: &NSString, handler: &DestinationHandler) {
-            destination(download, &suggested.to_string(), handler);
+        fn destination(&self, download: &WKDownload, response: &NSURLResponse, suggested: &NSString, handler: &DestinationHandler) {
+            let response = response.URL().and_then(|u| u.absoluteString()).and_then(|s| Url::parse(&s.to_string()).ok());
+            destination(download, response, &suggested.to_string(), handler);
         }
 
         /// A download the shell started follows only a redirect it could have been started at
-        /// itself, never one into the private network or to a site at Lockdown (S10, S18); a
-        /// page's follows as before.
+        /// itself, never one into the private network, to a site at Lockdown or to a host on a
+        /// domain set (S10, S18); a page's follows as before.
         #[unsafe(method(download:willPerformHTTPRedirection:newRequest:decisionHandler:))]
         fn redirected(
             &self,
@@ -216,8 +217,8 @@ fn redirect_allowed(download: &WKDownload, request: &NSURLRequest) -> bool {
     let Some(asked) = requested(download, true) else { return true };
     let origin = ORIGINS.with(|o| o.borrow().iter().find(|(d, _)| std::ptr::eq(Retained::as_ptr(d), download)).map(|(_, v)| v.clone()));
     let url = request.URL().and_then(|u| u.absoluteString()).and_then(|s| Url::parse(&s.to_string()).ok());
-    let level = |u: &Url| origin.as_ref().and_then(live).map(|v| v.props.borrow().site(u));
-    url.is_some_and(|u| engine::tarn_ext::download_redirect_allowed(&u, asked.https_only, level(&u)))
+    let props = origin.as_ref().and_then(live).map(|v| v.props.borrow().clone());
+    url.zip(props).is_some_and(|(u, props)| engine::tarn_ext::download_hop_allowed(&u, asked.https_only, props.verdict(&u)))
 }
 
 /// `downloads.download` of an extension through `view`'s data store and the download checks of
@@ -280,7 +281,7 @@ fn refuse(download: &WKDownload, origin: Weak<Inner>, name: &str, message: &str,
     emit(&origin, json!({ "id": id, "state": "failed", "name": name, "message": message, "request": request }));
 }
 
-fn destination(download: &WKDownload, suggested: &str, handler: &DestinationHandler) {
+fn destination(download: &WKDownload, response: Option<Url>, suggested: &str, handler: &DestinationHandler) {
     let origin = origin_of(download);
     let asked = requested(download, false);
     let ext_request = asked.as_ref().map(|a| a.request);
@@ -305,7 +306,7 @@ fn destination(download: &WKDownload, suggested: &str, handler: &DestinationHand
     let url = request.and_then(|r| r.URL()).and_then(|u| u.absoluteString()).and_then(|s| Url::parse(&s.to_string()).ok());
     let page = view.web().and_then(|w| w.current_url());
     let props = view.props.borrow().clone();
-    let source = flagged(&props, [url.clone(), None, page]);
+    let source = flagged(&props, [url.clone(), response, page]);
     let path_text = path.to_string_lossy().into_owned();
     emit(&origin, json!({ "id": id, "state": "started", "name": shown, "pausable": true, "request": ext_request }));
     let hold = source.as_ref().map(|_| handler.copy());

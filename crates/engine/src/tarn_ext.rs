@@ -295,6 +295,13 @@ pub fn download_redirect_allowed(url: &Url, https_only: bool, level: Option<shie
         && !((https_only || level.is_some_and(|l| l.policy().https_only)) && url.scheme() == "http")
 }
 
+/// Whether a download the shell started may follow a redirect to `url`, whose site the shell
+/// judged `site`: as `download_redirect_allowed`, and never to a host on a switched-on domain set
+/// or the malware list.
+pub fn download_hop_allowed(url: &Url, https_only: bool, site: crate::nav_policy::Site) -> bool {
+    download_redirect_allowed(url, https_only, Some(site.level)) && site.blocked.is_none() && !site.malware
+}
+
 pub fn store_install(url: &Url) -> Option<String> {
     if url.scheme() != "https" || url.host_str() != Some(STORE_HOST) || url.port().is_some() || !url.username().is_empty() || url.password().is_some() {
         return None;
@@ -513,6 +520,18 @@ mod tests {
         assert!(!download_redirect_allowed(&page, false, Some(Lockdown)), "a site at Lockdown");
         assert!(!download_redirect_allowed(&Url::parse("http://127.0.0.1/a").unwrap(), false, Some(Standard)), "the private network");
         assert!(!download_redirect_allowed(&Url::parse("http://files.example/a").unwrap(), true, Some(Standard)), "http when https is asked for");
+    }
+
+    #[test]
+    fn a_download_hop_never_reaches_a_listed_host() {
+        use crate::nav_policy::Site;
+        let page = Url::parse("https://files.example/a.zip").unwrap();
+        let site = Site::new(shield::ShieldLevel::Standard);
+        assert!(download_hop_allowed(&page, false, site));
+        assert!(!download_hop_allowed(&page, false, Site { blocked: Some(shield::Category::Trackers), ..site }), "a host on a domain set");
+        assert!(!download_hop_allowed(&page, false, Site { malware: true, ..site }), "the malware list, also when the user let the site through");
+        assert!(!download_hop_allowed(&page, false, Site::new(shield::ShieldLevel::Lockdown)));
+        assert!(!download_hop_allowed(&Url::parse("http://127.0.0.1/a").unwrap(), false, site));
     }
 
     #[test]
