@@ -93,7 +93,7 @@ struct Tab {
     /// spells it without a fragment.
     shell_downloads: RefCell<Vec<(String, crate::downloads::Requested)>>,
     /// The downloads Chromium asked this tab about, by id.
-    downloads_asked: RefCell<std::collections::HashSet<u32>>,
+    downloads_asked: RefCell<super::downloads::Asked>,
     /// A Lockdown view: no JavaScript and no site styles; only Lockdown sites load in it.
     #[cfg(windows)]
     lockdown_view: Cell<bool>,
@@ -1400,7 +1400,7 @@ wrap_download_handler! {
             if let Some(item) = download_item {
                 if (item.is_interrupted() == 1 || item.is_canceled() == 1)
                     && let Some(tab) = tab(self.id)
-                    && !tab.downloads_asked.borrow().contains(&item.id())
+                    && !tab.downloads_asked.borrow().contains(item.id())
                 {
                     let first = CefString::from(&item.original_url()).to_string();
                     super::downloads::shell_begun(self.id, &first);
@@ -1408,11 +1408,9 @@ wrap_download_handler! {
                 }
                 if item.is_complete() == 1 || item.is_canceled() == 1 || item.is_interrupted() == 1 {
                     super::downloads::shell_item_ended(self.id, item.id());
-                }
-                if item.is_complete() == 1
-                    && let Some(tab) = tab(self.id)
-                {
-                    tab.downloads_asked.borrow_mut().remove(&item.id());
+                    if let Some(tab) = tab(self.id) {
+                        tab.downloads_asked.borrow_mut().end(item.id());
+                    }
                 }
                 super::downloads::update(&self.store, item, callback);
             }

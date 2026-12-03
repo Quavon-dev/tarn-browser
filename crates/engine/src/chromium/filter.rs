@@ -182,6 +182,18 @@ wrap_resource_request_handler! {
     }
 
     impl ResourceRequestHandler {
+        // On CEF's IO thread. A shell download's refused redirect goes to an address no request may
+        // load instead, which `on_before_resource_load` then cancels.
+        fn on_resource_redirect(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>, _request: Option<&mut Request>, _response: Option<&mut Response>, new_url: Option<&mut CefString>) {
+            let (Some((tab, https_only, first, _)), Some(new_url)) = (&self.shell_download, new_url) else { return };
+            let spelled = new_url.to_string();
+            let level = |url: &Url| shield_for(&self.profile).map(|shield| (shield.site_for)(url).level);
+            let allowed = Url::parse(&spelled).is_ok_and(|url| super::downloads::shell_hop_allowed(*tab, *https_only, first, &spelled, &url, level(&url)));
+            if !allowed {
+                new_url.try_set(super::downloads::REFUSED_HOP);
+            }
+        }
+
         // Runs on CEF's IO thread: reads only the snapshot and CEF's own thread-safe objects.
         fn on_before_resource_load(&self, browser: Option<&mut Browser>, _frame: Option<&mut Frame>, request: Option<&mut Request>, callback: Option<&mut Callback>) -> ReturnValue {
             if super::outdated() {
@@ -192,12 +204,11 @@ wrap_resource_request_handler! {
             if self.refused {
                 return ReturnValue::CANCEL;
             }
-            // Runs again for each redirect, so every hop of a shell download is checked; the shell
-            // chose its first URL.
+            // Runs again for each redirect, and for a URL `on_resource_redirect` replaced, so every
+            // hop of a shell download is checked; the shell chose its first URL.
             let spelled = CefString::from(&request.url()).to_string();
             if let Some((tab, https_only, first, waiting)) = &self.shell_download
-                && super::downloads::without_fragment(&spelled) != first
-                && !super::downloads::shell_redirect(*tab, *https_only, &spelled, &url, Some((shield.site_for)(&url).level))
+                && !super::downloads::shell_hop_allowed(*tab, *https_only, first, &spelled, &url, Some((shield.site_for)(&url).level))
             {
                 if *waiting {
                     super::view::refuse_shell_download(*tab, first);
