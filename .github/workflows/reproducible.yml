@@ -1,0 +1,52 @@
+# SPDX-FileCopyrightText: The Tarn contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Builds the macOS release binaries twice, from two checkouts at different paths, as release.yml
+# builds them, and fails unless both are byte for byte the same (docs/release.md, "Reproducible builds").
+name: Reproducible build
+
+on:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 240
+    permissions:
+      contents: read
+    env:
+      TARN_SIGN_IDENTITY: none
+      TARN_RELEASE_BUILD: "1"
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
+      CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO: packed
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: first
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: second/elsewhere
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: "1.99.1"
+      - run: |
+          first/scripts/fetch-ninja.sh "$RUNNER_TEMP/ninja"
+          echo "$RUNNER_TEMP/ninja" >> "$GITHUB_PATH"
+      - run: first/scripts/bundle.sh
+      - run: second/elsewhere/scripts/bundle.sh
+        env:
+          CARGO_HOME: ${{ runner.temp }}/second-cargo-home
+      - run: |
+          set -euo pipefail
+          for bin in tarn tarn-chromium-helper; do
+            a="$(shasum -a 256 "first/target/release/$bin" | cut -d' ' -f1)"
+            b="$(shasum -a 256 "second/elsewhere/target/release/$bin" | cut -d' ' -f1)"
+            echo "$bin $a $b"
+            [[ "$a" == "$b" ]] || { echo "::error::$bin differs between the two builds"; exit 1; }
+          done
