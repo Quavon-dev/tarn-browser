@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use nsh_core::GlassEffect;
