@@ -228,21 +228,32 @@ pub fn open_popup<V: Render + 'static>(
     build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
 ) -> (Option<WindowHandle<V>>, Option<engine::Host>) {
     hide_tooltip(cx);
-    popup_window(cx, bounds, display, focus, inset, radius, build)
+    popup_window(cx, popup_options(bounds, display, focus), inset, radius, build)
+}
+
+/// `open_popup` for a focused card the user can move, by `engine::Host::drag_window`.
+pub fn open_movable_popup<V: Render + 'static>(
+    cx: &mut App,
+    bounds: Bounds<Pixels>,
+    display: Option<DisplayId>,
+    inset: [f32; 4],
+    radius: f32,
+    build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
+) -> (Option<WindowHandle<V>>, Option<engine::Host>) {
+    hide_tooltip(cx);
+    popup_window(cx, WindowOptions { is_movable: true, ..popup_options(bounds, display, true) }, inset, radius, build)
 }
 
 fn popup_window<V: Render + 'static>(
     cx: &mut App,
-    bounds: Bounds<Pixels>,
-    display: Option<DisplayId>,
-    focus: bool,
+    options: WindowOptions,
     inset: [f32; 4],
     radius: f32,
     build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
 ) -> (Option<WindowHandle<V>>, Option<engine::Host>) {
     let mut popup = None;
     let handle = cx
-        .open_window(popup_options(bounds, display, focus), |window, cx| {
+        .open_window(options, |window, cx| {
             popup = engine::Host::from_window(window);
             if let Some(host) = &popup {
                 host.strip_frame();
@@ -548,7 +559,7 @@ impl Render for TooltipAnchor {
             let (display, shell) = (window.display(cx).map(|d| d.id()), engine::Host::from_window(window));
             let (tip, popup) = (tip.clone(), popup.clone());
             cx.defer(move |cx| {
-                let (handle, host) = popup_window(cx, bounds, display, false, [POPOVER_INSET; 4], Theme::radius_small(), |_, _| tip);
+                let (handle, host) = popup_window(cx, popup_options(bounds, display, false), [POPOVER_INSET; 4], Theme::radius_small(), |_, _| tip);
                 if let Some(host) = &host {
                     host.ignore_mouse();
                     if let Some(shell) = &shell {

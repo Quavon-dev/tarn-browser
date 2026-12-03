@@ -8,6 +8,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- On macOS and Windows the link preview and the small window for links from other apps move when
+  you drag their title, and resize from their right edge, bottom edge and bottom-right corner.
 - Settings › Appearance › Liquid Glass, off by default, on macOS 26 and later: buttons, switches,
   menus, text fields, the address field, the active tab, pinned sites, group cards, tooltips, the find
   bar, the command bar and every pop-up use the system's Liquid Glass; pop-ups and the command bar
