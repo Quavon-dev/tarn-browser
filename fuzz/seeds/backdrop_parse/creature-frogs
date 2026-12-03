@@ -1,0 +1,95 @@
+/* Based on ascii-animals (https://github.com/DesignerStephen1/ascii-animals). Copyright (c) 2026 drewdi, Copyright (c) 2026 Stephen Zhang. MIT License. */
+/* The licence text is in LICENSES/MIT.txt. */
+/* Leopard frogs leaping along the course: they sit, breathe, blink and turn to face the next
+   jump, then leap in a straight line, drawn bigger at the top of the arc, and splash on landing.
+   A click near one makes it leap away. */
+@tarn-backdrop { name: "Leopard Frogs"; author: "DesignerStephen1 (ascii-animals, MIT)"; version: "1"; }
+
+@tarn-layer gradient { colors: #06070c, #06070c; speed: 0; }
+
+@tarn-layer creature {
+  seed: 5;
+  area: 75000; density: 1.3; scale: 0.95; size: 1.2;
+  cruise: 80; direction: 49; sway: 0; spread: 0;
+  farthest: 0.35; far-bias: 1.4; fog: 0;
+  grip: 2; separation: 450 0.42;
+  detail: 1.3; shimmer: 0.15; sparkle: 0.05; extent: 0.9;
+  trail: 3.45; trail-fade: 0.4; trail-color: #6ec8dc;
+  grid: #ffffff0f;
+  react: scatter; reach: 30; strength: 50;
+  startle: none leap away; startle-time: 0.4;
+
+  /* Hind legs kick straight back through the middle of a leap; front legs tuck, then reach to land. */
+  --kick: "leap * smoothstep(0, 0.16, mt) * (1 - smoothstep(0.72, 1, mt))";
+  --fa: "leap * smoothstep(0, 0.2, mt)";
+  --fb: "leap * smoothstep(0.6, 0.95, mt)";
+  --breathe: "if(leap > 0.5, 1, 1 + 0.045 * sin(t * 6 + id))";
+  --blink: "leap < 0.5 and fract(t * 0.21 + id * 0.37) < 0.035";
+  --footu: "-0.04 - 0.64 * kick";
+  --footv: "0.31 - 0.16 * kick";
+  --handu: "0.18 - 0.24 * fa + 0.33 * fb";
+  --handv: "0.2 - 0.05 * fa + 0.04 * fb";
+
+  steer: still;
+  face: aim 2.5;
+  grow: "1 + 0.35 * lift";
+  light: "1 + 0.15 * lift";
+
+  @mode sit { duration: "rand(0.5, 2.2)"; next: leap; }
+  @mode leap {
+    hop: "rand(2.4, 3.6) * 0.45 * (1 + strength * step(0.999, alarm))" "rand(0.42, 0.55) * 0.67 * (1 - 0.2 * step(0.999, alarm))";
+    next: sit; splash: 2 "2.4 * depth"; face: velocity 20;
+  }
+
+  /* Toes: splayed lines off each hand and foot. */
+  @part strand hindtoes {
+    repeat: 4; segments: 1; draw: line; color: #78be5a;
+    path: "footu + f * 0.075 * cos(atan2(0.06 - 0.04 * kick, 0.15 - 0.27 * kick) + (k / 3 - 0.5) * 1.2)"
+          "side * (footv + f * 0.075 * sin(atan2(0.06 - 0.04 * kick, 0.15 - 0.27 * kick) + (k / 3 - 0.5) * 1.2))";
+  }
+  @part strand foretoes {
+    repeat: 3; segments: 1; draw: line; color: #78be5a;
+    path: "handu + f * 0.045 * cos(atan2(0.01 - 0.02 * fa + 0.01 * fb, 0.09 - 0.17 * fa + 0.19 * fb) + (k / 2 - 0.5) * 1.1)"
+          "side * (handv + f * 0.045 * sin(atan2(0.01 - 0.02 * fa + 0.01 * fb, 0.09 - 0.17 * fa + 0.19 * fb) + (k / 2 - 0.5) * 1.1))";
+  }
+
+  /* Body: a pear widest at the hips and a broad blunt head; pale ridges, haloed spots. */
+  @part profile body {
+    axis: along; range: -0.29 0.3;
+    width: "max(0.155 * sqrt(max(0, 1 - ((u + 0.1) / 0.18) ^ 2)), 0.15 * breathe * sqrt(max(0, 1 - ((u - 0.12) / 0.18) ^ 2)) * if(u > 0.18, 1 - 0.5 * ((u - 0.18) / 0.12) ^ 2, 1))";
+    zone: "abs(v - 0.11) < 0.012 and u > -0.22 and u < 0.14" lit #cee296;
+    zone: "u < 0.1 and spots(u, v * side, 0.085, 0.024)" dark #1e461e;
+    zone: "u < 0.1 and spots(u, v * side, 0.085, 0.036)" lit #bede82;
+    ink: lit #68b84c light("0.9 + 0.2 * (1 - abs(q))");
+  }
+
+  /* Webbing between the hind toes. */
+  @part fan web {
+    root: "footu" "footv";
+    from: "atan2(0.15 - 0.27 * kick, 0.06 - 0.04 * kick) - 0.5";
+    to: "atan2(0.15 - 0.27 * kick, 0.06 - 0.04 * kick) + 0.5";
+    reach: 0.06; peak: 0.5; round: 0.1;
+    ink: glass #78be5a glyphs(".");
+  }
+
+  /* Banded legs: folded in a Z at rest, kicked straight back mid-leap. */
+  @part chain hindleg {
+    joints: "-0.16 - 0.01 * kick" "0.11 - 0.02 * kick" 0.056,
+            "-0.38 * kick" "0.22 - 0.07 * kick" 0.04,
+            "-0.19 - 0.37 * kick" "0.25 - 0.12 * kick" 0.026,
+            "footu" "footv" 0.0195;
+    zone: "fract(s * 4.5) < 0.3" dark #245020;
+    ink: lit #5ca442;
+  }
+  @part chain foreleg {
+    joints: "0.06 + 0.02 * fb" "0.1 + 0.01 * fb" 0.028,
+            "0.09 - 0.07 * fa + 0.14 * fb" "0.19 - 0.03 * fa + 0.03 * fb" 0.022,
+            "handu" "handv" 0.0165;
+    zone: "fract(s * 4.5) < 0.3" dark #245020;
+    ink: lit #5ca442;
+  }
+
+  /* Eyes: exactly one cell each, white with a black pupil, or a closed lid mid-blink. */
+  @part spot eyes { at: 0.18 0.1; when: "not blink"; glyph: "o"; color: #10100c; fill: #f0f0e4; }
+  @part spot lids { at: 0.18 0.1; when: "blink"; glyph: "-"; color: #141e10; fill: #68b84c; }
+}
