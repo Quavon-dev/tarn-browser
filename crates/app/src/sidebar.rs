@@ -577,16 +577,7 @@ fn footer(b: &Browser, titles: Div, cx: &mut Context<Browser>) -> Div {
         let color = Theme::profile_color(&color).unwrap_or(Theme::faint());
         let initial = SharedString::from(name.trim().chars().next().map(|c| c.to_uppercase().collect::<String>()).unwrap_or_default());
         let at = at.clone();
-        ui::glass::control(tab_stop(div().id("profile-menu")), 15.)
-            .size(px(30.))
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded_full()
-            .cursor_pointer()
-            .relative()
-            .child(hover_fill(999.))
+        ui::controls::round_button("profile-menu", 30.)
             .child(crate::address::measure(at.clone()))
             .tooltip(tooltip(SharedString::from(if name.is_empty() { "Profile".to_owned() } else { bounded_title(&name) }), None))
             .child(avatar(color, 22., initial))

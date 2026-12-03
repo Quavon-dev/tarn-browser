@@ -315,7 +315,17 @@ fn sign_in_sheet(ui: Ui, profile: Id) -> View {
                 .pl_4()
                 .pr_2()
                 .min_h(px(TOUCH_TARGET))
-                .child(view().flex_1().child(label(site).font_weight(FontWeight::SEMIBOLD).number_of_lines(1)).child(super::caption(title).number_of_lines(1)))
+                .child(
+                    view()
+                        .flex_1()
+                        .child(
+                            label(site)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .number_of_lines(1)
+                                .text_color(move || if site().starts_with("Not Secure") { Secure::warning() } else { Secure::text() }),
+                        )
+                        .child(super::caption(title).number_of_lines(1)),
+                )
                 .child(
                     button()
                         .accessibility_label("Cancel")

@@ -170,6 +170,24 @@ impl Host {
         }
     }
 
+    /// Moves this movable pop-up window with the pointer from the mouse-down being handled; GPUI
+    /// cannot move a window on macOS. The window server runs the drag, so this returns at once.
+    pub fn drag_window(&self) {
+        let (Some(mtm), Some(window)) = (MainThreadMarker::new(), self.view.window()) else { return };
+        if let Some(event) = objc2_app_kit::NSApplication::sharedApplication(mtm).currentEvent() {
+            window.performWindowDragWithEvent(&event);
+        }
+    }
+
+    /// Sizes this window to `width` by `height` points with its top-left corner in place; GPUI's
+    /// resize keeps the bottom edge on macOS. Call it outside a GPUI update, as `place`.
+    pub fn resize_keeping_top(&self, width: f64, height: f64) {
+        let Some(window) = self.view.window() else { return };
+        let frame = window.frame();
+        let top = frame.origin.y + frame.size.height;
+        window.setFrame_display(NSRect::new(NSPoint::new(frame.origin.x, top - height), NSSize::new(width, height)), true);
+    }
+
     /// A GPUI pop-up opened without focus is a panel that a click does not make key on macOS.
     pub fn never_activate(&self) {}
 
