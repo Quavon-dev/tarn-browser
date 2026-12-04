@@ -279,6 +279,8 @@ All notable changes to Tarn are documented in this file. The format is based on
   inside its column instead of running over the next one.
 - On Windows, Alt+Left and Alt+Right go back and forward wherever the keyboard is, not only while
   the page has it, and step one page at a time.
+- On Windows, an extension's popup opened from a button in the sidebar opens beside it, whole,
+  instead of over the sidebar with its right part hidden behind the page.
 - On Windows, F12 and Chromium's other DevTools keys open DevTools only while Settings ›
   Developer has developer tools on, and never on a site at Lockdown, as Inspect already did.
 - In Chromium tabs, Find on Page scrolls to a match outside the visible part of the page instead

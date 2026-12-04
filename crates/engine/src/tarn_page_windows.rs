@@ -45,9 +45,11 @@ impl ExtensionPage {
         self.view.post_to_page(json);
     }
 
-    /// Shows the page below `x, y` (shell points, origin top-left), its right edge there.
+    /// Shows the page below `x, y` (shell points, origin top-left), its right edge there, or its
+    /// left edge when the window has no room for it left of `x`, as for a button in the sidebar.
     pub fn show_popup(&self, _host: &Host, x: f64, y: f64) {
-        self.view.set_frame((x - POPUP_SIZE.0).max(0.0), y, POPUP_SIZE.0, POPUP_SIZE.1);
+        let left = if x >= POPUP_SIZE.0 { x - POPUP_SIZE.0 } else { x };
+        self.view.set_frame(left, y, POPUP_SIZE.0, POPUP_SIZE.1);
         self.view.set_visible(true);
         self.view.raise();
         self.view.focus();
