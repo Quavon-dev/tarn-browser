@@ -633,7 +633,7 @@ wrap_client! {
         }
 
         fn keyboard_handler(&self) -> Option<KeyboardHandler> {
-            Some(TarnKeys::new())
+            Some(TarnKeys::new(self.id))
         }
 
         fn on_process_message_received(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, _source: ProcessId, message: Option<&mut ProcessMessage>) -> i32 {
@@ -1960,7 +1960,9 @@ wrap_find_handler! {
 }
 
 wrap_keyboard_handler! {
-    struct TarnKeys;
+    struct TarnKeys {
+        id: u64,
+    }
 
     impl KeyboardHandler {
         // Key presses with the shortcut modifiers are the shell's shortcuts too. Chromium would take
@@ -1978,6 +1980,13 @@ wrap_keyboard_handler! {
                 }
             }
             0
+        }
+
+        // After the page has had the key: Chromium opens DevTools with its own keys past `inspectable`.
+        #[cfg(windows)]
+        fn on_key_event(&self, _browser: Option<&mut Browser>, event: Option<&KeyEvent>, _os_event: Option<&mut sys::MSG>) -> i32 {
+            let refused = event.is_some_and(|e| e.type_ == KeyEventType::RAWKEYDOWN && devtools_key(e.modifiers, e.windows_key_code));
+            i32::from(refused && !tab(self.id).is_some_and(|t| t.inspectable.get()))
         }
 
         // The page sees a key press only when the shell has no shortcut for it.
@@ -2019,6 +2028,14 @@ fn once_per_key_press(event: &NSEvent, perform: impl FnOnce() -> bool) -> bool {
     let handled = perform();
     LAST.set((event.timestamp(), handled));
     handled
+}
+
+/// F12 and Ctrl+Shift+I, J or C, Chromium's keys for DevTools.
+#[cfg(windows)]
+fn devtools_key(modifiers: u32, key: i32) -> bool {
+    use sys::cef_event_flags_t as F;
+    let held = u64::from(modifiers) & (F::EVENTFLAG_CONTROL_DOWN.0 | F::EVENTFLAG_SHIFT_DOWN.0 | F::EVENTFLAG_ALT_DOWN.0) as u64;
+    (held == 0 && key == 0x7b) || (held == (F::EVENTFLAG_CONTROL_DOWN.0 | F::EVENTFLAG_SHIFT_DOWN.0) as u64 && matches!(key, 0x43 | 0x49 | 0x4a))
 }
 
 /// Alt+Left and Alt+Right: Chromium steps a page's own history with them, after the page may
@@ -2311,7 +2328,7 @@ impl WebView {
 
     #[cfg(windows)]
     pub(crate) fn set_inspectable(&self, on: bool) {
-        self.0.tab.inspectable.set(on);
+        self.0.tab.inspectable.set(on && !self.lockdown_view());
     }
 
     /// A view of the data store `key`, whose Chromium profile lives in `cache` or, without one,
@@ -3594,6 +3611,8 @@ mod tests {
         assert!(super::forwarded(alt, 0x25));
         assert!(super::history_key(alt, 0x25) && super::history_key(alt, 0x27), "Alt+Left and Alt+Right");
         assert!(!super::history_key(alt | shift, 0x25) && !super::history_key(ctrl | alt, 0x27) && !super::history_key(alt, 0x26));
+        assert!(super::devtools_key(0, 0x7b) && super::devtools_key(ctrl | shift, i32::from(b'I')) && super::devtools_key(ctrl | shift, i32::from(b'C')));
+        assert!(!super::devtools_key(shift, 0x7b) && !super::devtools_key(ctrl, i32::from(b'I')) && !super::devtools_key(ctrl | shift | alt, i32::from(b'J')));
         assert!(!super::forwarded(ctrl | alt, i32::from(b'Q')), "AltGr types characters");
         assert!(!super::forwarded(ctrl, 0x11), "Ctrl alone");
         assert!(!super::forwarded(alt, 0x12), "Alt alone");
