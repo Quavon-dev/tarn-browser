@@ -9,7 +9,7 @@ use browser_core::command::ENGINES;
 use browser_core::frame::Preset;
 use browser_core::layout::TabPlacement;
 use browser_core::onboarding::glide;
-use browser_core::onboarding::{self as setup, ANGLES, APPS, Bar, Choices, Client, Flow, Follow, LAKE, Pace, SAMPLE_TABS, Source, Step, Target, privacy};
+use browser_core::onboarding::{self as setup, ANGLES, APPS, Bar, Choices, Client, Flow, Follow, Pace, SAMPLE_TABS, Source, Step, Target, privacy};
 use browser_core::shortcuts::CtrlTab;
 use browser_core::theme_library::Tint;
 use nsh_core::prelude::*;
@@ -912,10 +912,6 @@ fn cycle(delay: f32) -> KeyframeTiming {
     KeyframeTiming::new(LOOP).easing(Easing::Linear).delay(delay).infinite()
 }
 
-fn stage(subject: impl IntoElement, glow_size: f32) -> View {
-    view().relative().flex_col().items_center().child(grouped::accent_glow(glow_size)).child(subject)
-}
-
 /// Where you come from, a trail of light, and Tarn.
 fn from_to(s: &Setup, source: Option<Source>) -> View {
     let trail = view().flex_row().items_center().children((0..9u8).map(|ix| {
@@ -957,13 +953,11 @@ fn turning(element: View, seconds: f32, clockwise: bool) -> View {
     looping(element, move || MotionSpec::new(KeyframeTiming::new(seconds * 1000.).easing(Easing::Linear).infinite()).values(MotionChannel::Rotate, [0., end]))
 }
 
-/// Tarn's lake at the centre and the browsers and sites you use on two rings around it, turning
+/// Tarn's lake at the centre and the browsers and sites you use circling it on two orbits, turning
 /// slowly in opposite directions.
 fn constellation(ui: Ui, s: &Setup) -> View {
     const SIZE: f32 = 400.;
     const C: f32 = SIZE / 2.;
-    let disc = |size: f32| view().absolute().left(px(C - size / 2.)).top(px(C - size / 2.)).w(px(size)).h(px(size)).rounded_full();
-    let ring = |radius: f32| disc(radius * 2.).border_1().border_color(alpha(Theme::text(), 0.07));
     let orbit = |tiles: Vec<(View, f32)>, radius: f32, start: f32, step: f32, seconds: f32, clockwise: bool| {
         let placed = tiles.into_iter().enumerate().map(|(ix, (tile, size))| {
             let angle = (start + ix as f32 * step).to_radians();
@@ -982,10 +976,6 @@ fn constellation(ui: Ui, s: &Setup) -> View {
         .relative()
         .w(px(SIZE))
         .h(px(SIZE))
-        .child(disc(220.).bg(alpha(rgb(LAKE), 0.05)))
-        .child(disc(150.).bg(alpha(rgb(LAKE), 0.07)))
-        .child(ring(168.))
-        .child(ring(104.))
         .child(orbit(sites, 104., -60., 60., 90., false))
         .child(orbit(browsers, 168., -90., step, 120., true))
         .child(centre)
@@ -998,29 +988,6 @@ fn end_intro(ui: Ui) {
 /// The first-launch glide over the card. A click, Return or Esc ends it early.
 fn intro(ui: Ui, start: Instant) -> View {
     tarn_nsh_shared::glide::glide(start, "Click or press Enter to skip", move || end_intro(ui)).on_press(move || end_intro(ui))
-}
-
-/// Rings that keep spreading out from the shield, as if it pushed trackers away.
-fn shield_rings() -> View {
-    let core = view()
-        .w(px(116.))
-        .h(px(116.))
-        .rounded_full()
-        .bg(Theme::accent_soft())
-        .border_1()
-        .border_color(alpha(Theme::accent(), 0.6))
-        .shadow(Theme::elevation(8., 24.))
-        .items_center()
-        .justify_center()
-        .child(icons::icon(icons::SHIELD, 56.).text_color(Theme::accent_text()));
-    let rings = (0..3u8).map(|ix| {
-        let ring = view().absolute().inset_0().rounded_full().border_1().border_color(Theme::accent_text()).opacity(0.);
-        looping(ring, move || {
-            MotionSpec::new(cycle(f32::from(ix) * LOOP / 3.)).values(MotionChannel::Scale, [1., 2.7]).values(MotionChannel::Opacity, [0.45, 0.])
-        })
-        .into_element()
-    });
-    view().relative().w(px(116.)).h(px(116.)).children(rings).child(core)
 }
 
 fn check_row(what: &str, on: bool) -> AnyElement {
@@ -1044,7 +1011,7 @@ fn preview(ui: Ui, s: &Setup) -> View {
                 .gap_3()
                 .child(heading("Welcome to Tarn", 30.).font_weight(FontWeight::SEMIBOLD))
                 .child(pill_label(c.pace.label()));
-            stage(centre.gap_8().child(constellation(ui, s)).child(words), 520.)
+            centre.gap_8().child(constellation(ui, s)).child(words)
         }
         Step::NewTab => {
             let overlay = if c.start_page { start_overlay(ui, s) } else { command_overlay() };
@@ -1075,7 +1042,7 @@ fn preview(ui: Ui, s: &Setup) -> View {
                 .child(row(0))
                 .children((!kept).then_some(archived))
                 .children((1..SAMPLE_TABS.len()).map(row));
-            stage(centre.gap_6().child(card).child(pill_label(note)), 420.)
+            centre.gap_6().child(card).child(pill_label(note))
         }
         Step::Habits => centre.gap_6().child(mini_window(ui, s, 1, None)).child(
             tarn_nsh_shared::controls::group()
@@ -1084,15 +1051,12 @@ fn preview(ui: Ui, s: &Setup) -> View {
                 .gap_2()
                 .children(setup::habits(Client::Desktop).map(|(ix, habit)| check_row(habit.title, c.habits[ix]))),
         ),
-        Step::Privacy => stage(
-            centre.child(
-                tarn_nsh_shared::controls::group()
-                    .w(px(380.))
-                    .p_3()
-                    .gap_2()
-                    .children(privacy::Group::ALL.into_iter().flat_map(privacy_shown).map(|(ix, choice)| check_row(choice.name, c.privacy[ix]))),
-            ),
-            460.,
+        Step::Privacy => centre.child(
+            tarn_nsh_shared::controls::group()
+                .w(px(380.))
+                .p_3()
+                .gap_2()
+                .children(privacy::Group::ALL.into_iter().flat_map(privacy_shown).map(|(ix, choice)| check_row(choice.name, c.privacy[ix]))),
         ),
         Step::Source => {
             let name = Source::heading(c.source);
@@ -1103,11 +1067,11 @@ fn preview(ui: Ui, s: &Setup) -> View {
                 .child(heading(&name, 30.).font_weight(FontWeight::SEMIBOLD))
                 .child(pill_label(c.source.map_or_else(|| "Private by default".to_owned(), Source::style)));
             let subject = if Source::browser(c.source).is_some() { from_to(s, c.source) } else { constellation(ui, s) };
-            stage(centre.gap_8().child(subject).child(words), 520.)
+            centre.gap_8().child(subject).child(words)
         }
         Step::Import => {
             let pages = s.pages.iter().map(|url| favicon(ui, url)).collect();
-            stage(centre.gap_6().child(import_scene::stage(c.source.unwrap_or(Source::Fresh), pages)).child(caption("Read from this device only")), 460.)
+            centre.gap_6().child(import_scene::stage(c.source.unwrap_or(Source::Fresh), pages)).child(caption("Read from this device only"))
         }
         Step::CtrlTab => {
             let (overlay, active) = match c.ctrl_tab {
@@ -1144,24 +1108,37 @@ fn preview(ui: Ui, s: &Setup) -> View {
                 .child(engine_logo(ui, c.engine, 22.))
                 .child(label(format!("Search with {engine}")).flex_1().text_color(Theme::muted()))
                 .child(icons::icon(icons::SEARCH, 16.).text_color(Theme::faint()));
-            stage(centre.child(field).child(caption("Nothing is sent until you search")), 480.)
+            centre.child(field).child(caption("Nothing is sent until you search"))
         }
         Step::Shield => {
-            centre.gap_6().child(shield_rings()).child(heading(setup::shield_label(c.shield), 26.).font_weight(FontWeight::SEMIBOLD)).child(
-                tarn_nsh_shared::controls::group().w(px(340.)).p_3().gap_2().children(setup::shield_rows(c.shield).map(|(what, on)| check_row(what, on))),
+            let title = view()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .pb_1()
+                .child(icons::icon(icons::SHIELD, 16.).text_color(Theme::accent_text()))
+                .child(label(setup::SHIELD_CARD.to_owned()).flex_1().font_weight(FontWeight::SEMIBOLD))
+                .child(pill_label(setup::shield_label(c.shield)));
+            centre.child(
+                view()
+                    .w(px(320.))
+                    .p_4()
+                    .gap_2()
+                    .rounded(px(Theme::radius_card()))
+                    .bg(Theme::raised())
+                    .shadow(grouped::floating())
+                    .child(title)
+                    .children(setup::shield_rows(c.shield).map(|(what, on)| check_row(what, on))),
             )
         }
         Step::Apps => centre.child(mini_window(ui, s, 0, None)).child(pill_label(match c.apps.len() {
             0 => "Pick apps to pin".to_owned(),
             n => format!("{n} pinned · asleep until you open them"),
         })),
-        Step::Ready => stage(
-            centre
-                .gap_6()
-                .child(mini_window(ui, s, 1, None))
-                .child(view().flex_row().items_center().gap_3().child(mark(28.)).child(heading("Ready when you are", 20.))),
-            560.,
-        ),
+        Step::Ready => centre
+            .gap_6()
+            .child(mini_window(ui, s, 1, None))
+            .child(view().flex_row().items_center().gap_3().child(mark(28.)).child(heading("Ready when you are", 20.))),
         step => {
             let caption = match step {
                 Step::Tabs => if c.tabs == TabPlacement::Top { "Tabs across the top" } else { "Tabs in the sidebar" }.to_owned(),

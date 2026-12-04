@@ -10,7 +10,7 @@ use browser_core::command::ENGINES;
 use browser_core::layout::TabPlacement;
 use browser_core::onboarding::glide;
 use browser_core::onboarding::privacy;
-use browser_core::onboarding::{self as setup, ANGLES, APPS, Bar, Client, Flow, Follow, LAKE, Pace, SAMPLE_TABS, Source, Step, Target};
+use browser_core::onboarding::{self as setup, ANGLES, APPS, Bar, Client, Flow, Follow, Pace, SAMPLE_TABS, Source, Step, Target};
 use browser_core::shortcuts::CtrlTab;
 use browser_core::theme_library::Tint;
 use gpui::{
@@ -480,7 +480,11 @@ fn option(id: (&'static str, usize), lead: Option<AnyElement>, title: &str, note
         .when(first, |d| d.rounded_t(corner))
         .when(last, |d| d.rounded_b(corner))
         .relative()
-        .when(!first, |d| d.child(div().absolute().top_0().left(px(OPTION_PAD + MARK + OPTION_GAP)).right_0().h(px(1.)).bg(Theme::separator())))
+        .when(!first, |d| {
+            d.child(
+                div().absolute().top_0().left(px(if switch { OPTION_PAD } else { OPTION_PAD + MARK + OPTION_GAP })).right_0().h(px(1.)).bg(Theme::separator()),
+            )
+        })
         .when(washed, |d| d.bg(wash))
         .when(!washed, |d| {
             let fill = div().when(first, |d| d.rounded_t(corner)).when(last, |d| d.rounded_b(corner));
@@ -1307,16 +1311,16 @@ fn looping<E: IntoElement + 'static>(element: E, id: impl Into<ElementId>, reduc
     element.with_animation(id, Animation::new(LOOP).repeat(), step).into_any_element()
 }
 
-/// A soft light behind the preview's subject: rings of the accent, faintest outside.
+/// A soft light of the accent a little above the stage's middle, fading out with no edge.
 fn glow(size: f32) -> gpui::Div {
-    let ring = |scale: f32, a: f32| div().size(px(size * scale)).rounded_full().bg(alpha(Theme::accent(), a)).flex().items_center().justify_center();
-    div()
-        .absolute()
-        .top(relative(0.3))
-        .left(relative(0.5))
-        .mt(px(-size / 2.))
-        .ml(px(-size / 2.))
-        .child(ring(1., 0.04).child(ring(0.72, 0.05).child(ring(0.46, 0.07))))
+    let (w, h) = (size * 0.6, size * 0.4);
+    let light = gpui::BoxShadow {
+        color: alpha(Theme::accent(), 0.55).into(),
+        offset: gpui::point(px(0.), px(0.)),
+        blur_radius: px(size * 0.45),
+        spread_radius: px(0.),
+    };
+    div().absolute().top(relative(0.3)).left(relative(0.5)).mt(px(-h / 2.)).ml(px(-w / 2.)).w(px(w)).h(px(h)).rounded_full().shadow(vec![light; 3])
 }
 
 /// The light the main button gives off, in the accent.
@@ -1397,14 +1401,11 @@ fn chip(logo: AnyElement, size: f32) -> gpui::Div {
         .child(logo)
 }
 
-/// Tarn's lake at the centre and the browsers and sites you use on two rings around it, turning
+/// Tarn's lake at the centre and the browsers and sites you use circling it on two orbits, turning
 /// slowly in opposite directions.
 fn constellation(b: &Browser, s: &Setup, reduce: bool) -> AnyElement {
     const SIZE: f32 = 400.;
     const C: f32 = SIZE / 2.;
-    let ring = |radius: f32| {
-        div().absolute().left(px(C - radius)).top(px(C - radius)).size(px(radius * 2.)).rounded_full().border_1().border_color(alpha(Theme::text(), 0.07))
-    };
     let orbit = |id: (&'static str, usize), tile: gpui::Div, size: f32, radius: f32, start: f32, turn: f32, period: u64| {
         drift(div().absolute().child(tile), id, Duration::from_secs(period), reduce, move |e, t| {
             let angle = (start + turn * t * 360.).to_radians();
@@ -1421,7 +1422,6 @@ fn constellation(b: &Browser, s: &Setup, reduce: bool) -> AnyElement {
         .into_iter()
         .enumerate()
         .map(|(ix, app)| orbit(("setup-inner", ix), chip(app_logo(b, s, app, 20.), 36.), 36., 104., -60. + ix as f32 * 60., -1., 90));
-    let lake = |size: f32, a: f32| div().absolute().left(px(C - size / 2.)).top(px(C - size / 2.)).size(px(size)).rounded_full().bg(alpha(rgb(LAKE), a));
     let centre = drift(
         div().absolute().left(px(C - 48.)).top(px(C - 48.)).rounded(px(24.)).shadow(Elevation::Page.shadow()).child(mark(96.)),
         "setup-centre",
@@ -1429,17 +1429,7 @@ fn constellation(b: &Browser, s: &Setup, reduce: bool) -> AnyElement {
         reduce,
         |e, t| e.top(px(C - 48. + (t * std::f32::consts::TAU).sin() * 3.)),
     );
-    div()
-        .relative()
-        .size(px(SIZE))
-        .child(lake(220., 0.05))
-        .child(lake(150., 0.07))
-        .child(ring(168.))
-        .child(ring(104.))
-        .children(inner)
-        .children(outer)
-        .child(centre)
-        .into_any_element()
+    div().relative().size(px(SIZE)).children(inner).children(outer).child(centre).into_any_element()
 }
 
 /// The app icon, drawn large enough to stay sharp where the intro lands it on a large window.
@@ -1508,30 +1498,6 @@ fn intro(size: gpui::Size<Pixels>, t: f32) -> AnyElement {
         .child(label(glide::tagline(w, h, t), glide::TAGLINE, glide::TAGLINE_COLOR, FontWeight::NORMAL))
         .child(hint)
         .into_any_element()
-}
-
-/// Rings that keep spreading out from the shield, as if it pushed trackers away.
-fn shield_rings(reduce: bool) -> gpui::Div {
-    let core = div()
-        .size(px(116.))
-        .rounded_full()
-        .bg(Theme::accent_soft())
-        .border_1()
-        .border_color(alpha(Theme::accent(), 0.6))
-        .shadow(Elevation::Page.shadow())
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(icon(Icon::Shield, 56., Theme::accent_text()));
-    let rings = (0..3usize).map(move |ix| {
-        let ring = div().absolute().rounded_full().border_1().border_color(alpha(Theme::accent_text(), 0.)).top(relative(0.5)).left(relative(0.5));
-        looping(ring, ("setup-ring", ix), reduce, move |e, t| {
-            let p = (t + ix as f32 / 3.).rem_euclid(1.);
-            let size = 116. + p * 200.;
-            e.size(px(size)).mt(px(-size / 2.)).ml(px(-size / 2.)).border_color(alpha(Theme::accent_text(), 0.45 * (1. - p)))
-        })
-    });
-    div().relative().size(px(116.)).children(rings).child(core)
 }
 
 fn preview(b: &Browser, s: &Setup, reduce: bool) -> AnyElement {
@@ -1634,7 +1600,7 @@ fn preview(b: &Browser, s: &Setup, reduce: bool) -> AnyElement {
         }
         Step::Shield => {
             let key = ShieldLevel::ALL.iter().position(|l| *l == c.shield).unwrap_or(0);
-            let rows = group().w(px(340.)).p_3().gap_2().children(setup::shield_rows(c.shield).into_iter().enumerate().map(|(ix, (what, on))| {
+            let rows = setup::shield_rows(c.shield).into_iter().enumerate().map(|(ix, (what, on))| {
                 stagger_in(
                     div()
                         .flex()
@@ -1652,12 +1618,28 @@ fn preview(b: &Browser, s: &Setup, reduce: bool) -> AnyElement {
                     ix,
                     reduce,
                 )
-            }));
-            centre
-                .gap_6()
-                .child(shield_rings(reduce))
-                .child(div().flex().flex_col().items_center().gap_1().child(heading(setup::shield_label(c.shield), 26.).font_weight(FontWeight::SEMIBOLD)))
-                .child(rows)
+            });
+            let title = div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .pb_1()
+                .child(icon(Icon::Shield, 16., Theme::accent_text()))
+                .child(div().flex_1().font_weight(FontWeight::SEMIBOLD).text_color(Theme::text()).child(setup::SHIELD_CARD))
+                .child(pill(setup::shield_label(c.shield)));
+            div()
+                .w(px(320.))
+                .p_4()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .relative()
+                .rounded(px(Theme::radius_card()))
+                .bg(Theme::raised())
+                .shadow(floating())
+                .child(ui::controls::lit_top(Theme::radius_card() - 1., Theme::lit()))
+                .child(title)
+                .children(rows)
                 .into_any_element()
         }
         Step::Privacy => {

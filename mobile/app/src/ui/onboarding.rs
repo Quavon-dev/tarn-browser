@@ -10,7 +10,7 @@ use browser_core::frame::Preset;
 use browser_core::layout::TabPlacement;
 use browser_core::onboarding::glide;
 use browser_core::onboarding::privacy::{self, Choice, Group};
-use browser_core::onboarding::{self as setup, ANGLES, APPS, Bar, Client, Flow, Follow, LAKE, Pace, SAMPLE_TABS, Source, Step, Target};
+use browser_core::onboarding::{self as setup, ANGLES, APPS, Bar, Client, Flow, Follow, Pace, SAMPLE_TABS, Source, Step, Target};
 use browser_core::theme_library::Tint;
 use nsh_core::prelude::*;
 use shield::ShieldLevel;
@@ -203,10 +203,6 @@ fn picked<T: PartialEq + Copy + 'static>(ui: Ui, read: fn(&State) -> T, value: T
 
 fn hex(colour: u32) -> Rgba {
     rgba(colour << 8 | 0xff)
-}
-
-fn alpha(colour: Rgba, a: f32) -> Rgba {
-    Rgba { a, ..colour }
 }
 
 fn monogram(letter: char, colour: u32, size: f32) -> View {
@@ -570,10 +566,6 @@ fn tiny(content: &str) -> nsh_core::element::Text {
     text(content.to_owned()).text_size(px(10.)).text_color(Theme::text).number_of_lines(1u32)
 }
 
-fn stage(subject: View, glow_size: f32) -> View {
-    view().relative().items_center().child(grouped::accent_glow(glow_size)).child(subject)
-}
-
 fn sample_tab(ui: Ui, ix: usize, active: bool) -> View {
     let (name, app) = SAMPLE_TABS[ix];
     let tab = view().flex_row().items_center().gap_1().px_1().h(px(20.)).rounded(px(5.)).child(app_logo(ui, app, 12.));
@@ -802,7 +794,7 @@ fn chip(logo: View, size: f32) -> View {
         .child(logo)
 }
 
-/// Tarn's lake at the centre and the browsers and sites you use on two rings around it, turning
+/// Tarn's lake at the centre and the browsers and sites you use circling it on two orbits, turning
 /// slowly in opposite directions; each chip turns back so its logo stays upright.
 fn constellation(ui: Ui, big: bool) -> View {
     let size = if big { 400. } else { 300. };
@@ -818,9 +810,6 @@ fn constellation(ui: Ui, big: bool) -> View {
             .top(px(c - radius))
             .w(px(radius * 2.))
             .h(px(radius * 2.))
-            .rounded_full()
-            .border_1()
-            .border_color(|| alpha(Theme::text(), 0.07))
             .children(chips.into_iter().enumerate().map(|(ix, (chip, chip_size))| {
                 let angle = (start + ix as f32 * 360. / count).to_radians();
                 view()
@@ -837,14 +826,11 @@ fn constellation(ui: Ui, big: bool) -> View {
     let browsers =
         Source::ALL.into_iter().filter(|s| *s != Source::Fresh && s.here()).map(|source| (chip(source_logo(ui, source, outer * 0.63), outer), outer)).collect();
     let sites = [0usize, 7, 5, 10, 11, 3].into_iter().map(|app| (chip(app_logo(ui, app, inner * 0.56), inner), inner)).collect();
-    let lake = |d: f32, a: f32| view().absolute().left(px(c - d / 2.)).top(px(c - d / 2.)).w(px(d)).h(px(d)).rounded_full().bg(move || alpha(hex(LAKE), a));
     let centre = 96. * k;
     view()
         .relative()
         .w(px(size))
         .h(px(size))
-        .child(lake(220. * k, 0.05))
-        .child(lake(150. * k, 0.07))
         .child(ring(104. * k, sites, 90, false))
         .child(ring(168. * k, browsers, 120, true))
         .child(view().absolute().left(px(c - centre / 2.)).top(px(c - centre / 2.)).shadow(Theme::elevation(6., 18.)).child(mark(ui, centre)))
@@ -861,36 +847,6 @@ fn from_to(ui: Ui, source: Option<Source>, big: bool) -> View {
         view().flex_row().items_center().gap_3().child(view().shadow(Theme::elevation(6., 18.)).child(source_logo(ui, source, size))).child(trail)
     });
     view().flex_row().items_center().gap_3().children(from).child(view().shadow(Theme::elevation(6., 18.)).child(mark(ui, size * 1.1)))
-}
-
-fn shield_rings(big: bool) -> View {
-    let core = if big { 116. } else { 84. };
-    let ring = |grow: f32, a: f32| {
-        let size = core + grow;
-        view()
-            .absolute()
-            .top(px(-grow / 2.))
-            .left(px(-grow / 2.))
-            .w(px(size))
-            .h(px(size))
-            .rounded_full()
-            .border_1()
-            .border_color(move || alpha(Theme::accent_text(), a))
-            .into_element()
-    };
-    view().relative().w(px(core)).h(px(core)).children([ring(core * 1.6, 0.12), ring(core * 1.0, 0.22), ring(core * 0.45, 0.36)]).child(
-        view()
-            .w(px(core))
-            .h(px(core))
-            .rounded_full()
-            .items_center()
-            .justify_center()
-            .bg(Theme::accent_soft)
-            .border_1()
-            .border_color(|| alpha(Theme::accent(), 0.6))
-            .shadow(Theme::elevation(6., 18.))
-            .child(image(icons::SHIELD).w(px(core * 0.48)).h(px(core * 0.48)).tint_color(Theme::accent_text)),
-    )
 }
 
 fn search_field(lead: View, words: String, big: bool) -> View {
@@ -911,7 +867,11 @@ fn search_field(lead: View, words: String, big: bool) -> View {
 }
 
 fn check_list(rows: impl IntoIterator<Item = (&'static str, bool)>, big: bool) -> View {
-    group().w(px(if big { 340. } else { 280. })).p_3().gap_2().children(rows.into_iter().map(|(what, on)| {
+    group().w(px(if big { 340. } else { 280. })).p_3().gap_2().children(check_rows(rows))
+}
+
+fn check_rows(rows: impl IntoIterator<Item = (&'static str, bool)>) -> impl Iterator<Item = AnyElement> {
+    rows.into_iter().map(|(what, on)| {
         view()
             .flex_row()
             .items_center()
@@ -923,7 +883,7 @@ fn check_list(rows: impl IntoIterator<Item = (&'static str, bool)>, big: bool) -
             })
             .child(small(what).text_color(if on { Theme::text } else { Theme::faint }))
             .into_element()
-    }))
+    })
 }
 
 fn preview(ui: Ui, step: Step, big: bool) -> AnyElement {
@@ -939,17 +899,15 @@ fn preview(ui: Ui, step: Step, big: bool) -> AnyElement {
                 .child(title(heading, if big { 30. } else { 22. }))
                 .child(preview_pill(c.source.map_or_else(|| "Private by default".to_owned(), Source::style)));
             let subject = if Source::browser(c.source).is_some() { from_to(ui, c.source, big) } else { constellation(ui, big) };
-            stage(centre.gap_6().child(subject).child(words), if big { 520. } else { 340. }).into_element()
+            centre.gap_6().child(subject).child(words).into_element()
         }
         Step::Search => {
             let engine = ENGINES.get(c.engine).unwrap_or(&ENGINES[0]).name;
             let field = search_field(engine_logo(ui, c.engine, 22.), format!("Search with {engine}"), big)
                 .child(image(icons::SEARCH).w(px(16.)).h(px(16.)).tint_color(Theme::faint));
-            stage(centre.child(field).child(small("Nothing is sent until you search").text_color(Theme::muted)), if big { 480. } else { 320. }).into_element()
+            centre.child(field).child(small("Nothing is sent until you search").text_color(Theme::muted)).into_element()
         }
-        Step::Welcome => {
-            stage(centre.gap_6().child(constellation(ui, big)).child(preview_pill(c.pace.label().to_owned())), if big { 520. } else { 340. }).into_element()
-        }
+        Step::Welcome => centre.gap_6().child(constellation(ui, big)).child(preview_pill(c.pace.label().to_owned())).into_element(),
         Step::NewTab => {
             let subject = if c.start_page {
                 view()
@@ -961,7 +919,7 @@ fn preview(ui: Ui, step: Step, big: bool) -> AnyElement {
                 search_field(view().child(image(icons::SEARCH).w(px(16.)).h(px(16.)).tint_color(Theme::faint)), "Search or enter an address".to_owned(), big)
             };
             let note = setup::new_tab_label(c.start_page);
-            stage(centre.gap_6().child(subject).child(preview_pill(note.to_owned())), if big { 480. } else { 320. }).into_element()
+            centre.gap_6().child(subject).child(preview_pill(note.to_owned())).into_element()
         }
         Step::Habits => centre
             .gap_6()
@@ -973,20 +931,31 @@ fn preview(ui: Ui, step: Step, big: bool) -> AnyElement {
             .child(title(Step::Privacy.title(), if big { 26. } else { 20. }))
             .child(check_list(privacy_groups(client(ui)).flat_map(|(_, rows)| rows).map(|(ix, choice)| (choice.name, c.privacy[ix])), big))
             .into_element(),
-        Step::Shield => centre
+        Step::Shield => {
+            let heading = view()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .pb_1()
+                .child(image(icons::SHIELD).w(px(16.)).h(px(16.)).tint_color(Theme::accent_text))
+                .child(text(setup::SHIELD_CARD).flex_1().font_weight(FontWeight::SEMIBOLD).text_color(Theme::text))
+                .child(preview_pill(setup::shield_label(c.shield).to_owned()));
+            view()
+                .w(px(if big { 320. } else { 280. }))
+                .p_4()
+                .gap_2()
+                .rounded(px(Theme::radius_card()))
+                .bg(Theme::raised)
+                .shadow(grouped::floating())
+                .child(heading)
+                .children(check_rows(setup::shield_rows(c.shield)))
+                .into_element()
+        }
+        Step::Ready => centre
             .gap_6()
-            .child(shield_rings(big))
-            .child(title(setup::shield_label(c.shield), if big { 26. } else { 20. }))
-            .child(check_list(setup::shield_rows(c.shield), big))
+            .child(mini_window(ui, &c, window_width, 1))
+            .child(view().flex_row().items_center().gap_3().child(mark(ui, 28.)).child(title("Ready when you are", 20.)))
             .into_element(),
-        Step::Ready => stage(
-            centre
-                .gap_6()
-                .child(mini_window(ui, &c, window_width, 1))
-                .child(view().flex_row().items_center().gap_3().child(mark(ui, 28.)).child(title("Ready when you are", 20.))),
-            if big { 560. } else { 360. },
-        )
-        .into_element(),
         _ => {
             let note = match step {
                 Step::Tabs => if c.tabs == TabPlacement::Top { "Tabs across the top" } else { "Tabs in the sidebar" }.to_owned(),
@@ -1054,7 +1023,8 @@ pub fn page(ui: Ui) -> impl IntoElement {
             .children((!wide).then(|| {
                 view()
                     .mt_4()
-                    .py_6()
+                    .pt_6()
+                    .pb_12()
                     .items_center()
                     .overflow_hidden()
                     .relative()

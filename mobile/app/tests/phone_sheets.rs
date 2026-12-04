@@ -77,6 +77,7 @@ fn phone_sheets_go_back_to_their_opener_and_show_what_applies() {
     app.wait_for("label:Address: example.com").unwrap();
     app.press("label:Menu").unwrap();
     app.wait_for("label:Share…").unwrap();
+    assert!(app.screen().matches("label:Reload").unwrap() || app.screen().matches("label:Stop Loading").unwrap(), "the phone's Menu reloads");
     app.press("label:Menu").unwrap();
     app.wait_for_gone("label:Share…", WAIT).unwrap();
 

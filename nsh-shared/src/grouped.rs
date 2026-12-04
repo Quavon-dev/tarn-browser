@@ -34,7 +34,6 @@ const STAGE_FADE: f32 = 0.6;
 /// The box whose corner-reaching radial gradient draws CSS's `120% 80% at 50% 30%` ellipse:
 /// its corners lie √2 out along each radius, so it is 1.7 by 1.13 of the stage, centred there.
 const STAGE_LIGHT: ([f32; 2], [f32; 2]) = ([-0.35, -0.266], [1.7, 1.132]);
-const GLOW_RINGS: [(f32, f32); 3] = [(1., 0.04), (0.72, 0.05), (0.46, 0.07)];
 const TILE_WASH: (f32, f32) = (0.16, 0.05);
 const RING_WIDTH: f32 = 1.5;
 const TICK: f32 = 16.;
@@ -79,7 +78,7 @@ pub fn option_group() -> View {
 /// A row of an `option_group`: its mark on the left, then `lead` (a logo), its name and a note
 /// under it (or none); a switch goes on the right instead. The chosen row rests on an accent wash
 /// that fades to the right, unless a switch shows its state; the line between rows starts past
-/// the mark.
+/// the mark, or at the text beside a switch.
 pub fn option_row(
     name: String,
     note: String,
@@ -110,7 +109,7 @@ pub fn option_row(
         .children(lead)
         .child(view().flex_1().min_w(px(0.)).child(label(name)).when(!note.is_empty(), |v| v.child(hint(note))))
         .children(switch)
-        .child(line(OPTION_PAD.1 + DOT + OPTION_GAP).bottom(px(-1.)))
+        .child(line(if switched(mark) { OPTION_PAD.1 } else { OPTION_PAD.1 + DOT + OPTION_GAP }).bottom(px(-1.)))
 }
 
 fn marker(mark: Mark, chosen: impl Fn() -> bool + Copy + 'static) -> View {
@@ -263,20 +262,6 @@ pub fn step_bar(count: usize, at: usize) -> View {
     )
 }
 
-/// A soft light of the accent centred behind what follows it: rings, faintest outside.
-pub fn accent_glow(size: f32) -> View {
-    let ring =
-        |share: f32, a: f32| view().w(px(size * share)).h(px(size * share)).rounded_full().items_center().justify_center().bg(move || tint(Theme::accent(), a));
-    let [(outer, a), (middle, b), (inner, c)] = GLOW_RINGS;
-    view()
-        .absolute()
-        .inset_0()
-        .items_center()
-        .justify_center()
-        .pointer_events(PointerEvents::None)
-        .child(ring(outer, a).child(ring(middle, b).child(ring(inner, c))))
-}
-
 /// The fill of setup's preview stage, a faint tint, and the light over it: the accent glowing
 /// from a little above its middle and gone by three fifths of the way out. The stage needs
 /// `relative` and clips.
@@ -343,11 +328,6 @@ fn tint(colour: Rgba, a: f32) -> Rgba {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn glow_rings_shrink_and_brighten_inwards() {
-        assert!(GLOW_RINGS.windows(2).all(|w| w[1].0 < w[0].0 && w[1].1 > w[0].1));
-    }
 
     #[test]
     fn the_stage_light_box_reaches_the_ellipse_of_the_design() {

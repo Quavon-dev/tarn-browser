@@ -17,8 +17,6 @@ use crate::layout::TabPlacement;
 use crate::shortcuts::{CtrlTab, Keystrokes, ctrl_tab, set_ctrl_tab};
 use crate::theme_library::{self, Tint};
 
-/// The lake blue of setup's pictures, as `0xRRGGBB`.
-pub const LAKE: u32 = 0x4a9be8;
 pub const SETTING: &str = "onboarding";
 const PENDING: &str = "pending";
 
@@ -1045,6 +1043,9 @@ pub fn hue_shade(rgb: u32) -> (f32, f32) {
     };
     (hue, (((max + min) / 2. - 0.15) / 0.7).clamp(0., 1.))
 }
+
+/// The heading of the setup preview's card that lists `shield_rows`.
+pub const SHIELD_CARD: &str = "What Shield does";
 
 pub fn shield_label(level: ShieldLevel) -> &'static str {
     match level {

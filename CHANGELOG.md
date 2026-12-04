@@ -20,12 +20,14 @@ All notable changes to Tarn are documented in this file. The format is based on
   Library has a sunken search field, sentence-case sections with space between them, a quiet count
   beside each page (bookmarks, Reading List, downloads in progress, snapshots, memory used) and a
   footer that says what Return does, and what the remove key does on a bookmark, snapshot or
-  History row. First-run setup shows its options in one raised group, with radio dots for a pick and switches for what Tarn may do, a glowing
-  main button, a quiet footer and its preview on a soft accent glow; its tiles, swatches, sliders
-  and summary share that look, and the import step plays your old browser's saved pages flying
-  into Tarn's sidebar; nothing is read or imported until you choose. On iOS and Android, pop-ups,
-  menus and cards grow out of the button that opened them and shrink back into it, and a new tab
-  and its address field come up from the bottom; with Reduce Motion everything shows in place.
+  History row. First-run setup shows its options in one raised group, with radio dots for a pick
+  and switches for what Tarn may do, a glowing main button, a quiet footer and its preview on a
+  soft accent light, where the Shield step shows a floating card of what Shield does; its tiles,
+  swatches, sliders and summary share that look, and the import step plays your old browser's
+  saved pages flying into Tarn's sidebar; nothing is read or imported until you choose. On iOS
+  and Android, pop-ups, menus and cards grow out of the button that opened them and shrink back
+  into it, and a new tab and its address field come up from the bottom; with Reduce Motion
+  everything shows in place.
 - The site pop-up is more compact: the green count in its header says how much Shield stopped on
   the site, and the line under the Shield level starts with it. Permission prompts show the site in
   bold, a tile tinted in the colour of what is asked, and point at a new request mark in the address
