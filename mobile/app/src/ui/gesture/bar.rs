@@ -14,7 +14,7 @@ use tarn_nsh_shared::motion as m;
 use tarn_nsh_shared::motion::Grows;
 
 use super::super::{Screen, Ui, above_keyboard, bars, small};
-use super::{PressStyle, held, light, page_shown, remember, round, settle};
+use super::{PressStyle, Swiping, held, light, page_shown, remember, round, settle, spring};
 use crate::theme::{ICON, Secure, TEXT_SMALL, TEXT_TITLE, TOUCH_TARGET, Theme, themed};
 
 const ROW: f32 = 58.;
@@ -26,6 +26,7 @@ const HANDLE: f32 = 26.;
 const CARD: (f32, f32) = (22., 28.);
 const CARD_TILT: f32 = 0.16;
 const SWAP_OUT: Duration = Duration::from_millis(120);
+const FADE: Duration = Duration::from_millis(160);
 
 pub(in crate::ui) fn bottom(ui: Ui) -> impl IntoElement {
     #[derive(Clone, Copy, PartialEq)]
@@ -66,17 +67,47 @@ fn typing(ui: Ui, typed: m::Rise) -> View {
 fn sideways(ui: Ui, row: View, slide: AnimatedValue) -> View {
     let width = Rc::new(Cell::new(0.));
     let laid = width.clone();
+    let (fade, turns) = (animated_value(1.), Rc::new(Cell::new(0)));
     row.on_layout(move |b: &Bounds<Points>| laid.set(b.size.width.0))
         .claim_touches(TouchClaim::on_pan(PanActivation::horizontal(px(moves::SLOP), px(moves::SLOP))))
         .pan_values(Some(&slide), None)
+        .on_pan_start(move |_: &PanEvent| {
+            turns.set(turns.get() + 1);
+            follow(ui, slide, fade, turns.get());
+        })
         .on_pan_end(move |e: &PanEvent| {
             let swipe = (!e.cancelled)
                 .then(|| moves::released(Axis::Sideways, (e.translation.x.0, e.translation.y.0), (e.velocity_x, e.velocity_y), width.get(), false));
             match swipe.flatten() {
                 Some(swipe @ (Swipe::Previous | Swipe::Next)) => switch(ui, swipe, slide, width.get()),
-                _ => settle(slide),
+                _ => spring_back(ui, slide),
             }
         })
+}
+
+fn follow(ui: Ui, slide: AnimatedValue, fade: AnimatedValue, turn: u64) {
+    remember(ui);
+    let (active, previous, next) = ui.read(|s| {
+        let (order, active) = (s.model.visible_tab_order(), s.model.active);
+        (active, moves::neighbour(&order, active, Swipe::Previous), moves::neighbour(&order, active, Swipe::Next))
+    });
+    fade.set(1.);
+    let shown = active.filter(|_| page_shown(ui));
+    ui.swiping.set(Some(Swiping { slide, fade, shown, previous, next, turn }));
+}
+
+fn followed(ui: Ui, turn: u64) {
+    if ui.swiping.get_untracked().is_some_and(|s| s.turn == turn) {
+        ui.swiping.set(None);
+    }
+}
+
+fn spring_back(ui: Ui, slide: AnimatedValue) {
+    let Some(turn) = ui.swiping.get_untracked().map(|s| s.turn) else { return settle(slide) };
+    spawn(async move {
+        slide.spring(0., spring()).await;
+        followed(ui, turn);
+    });
 }
 
 fn upright(ui: Ui, bar: View, rise: AnimatedValue, collapsed: bool) -> View {
@@ -106,25 +137,29 @@ fn upright(ui: Ui, bar: View, rise: AnimatedValue, collapsed: bool) -> View {
 }
 
 fn switch(ui: Ui, swipe: Swipe, slide: AnimatedValue, width: f32) {
-    let Some(key) = ui.read(|s| moves::neighbour(&s.model.visible_tab_order(), s.model.active, swipe)) else { return settle(slide) };
+    let Some(key) = ui.read(|s| moves::neighbour(&s.model.visible_tab_order(), s.model.active, swipe)) else { return spring_back(ui, slide) };
     play(Event::Snap);
-    remember(ui);
-    let activate = move || {
+    let following = ui.swiping.get_untracked();
+    let reduced = m::reduced();
+    let away = if swipe == Swipe::Next { -width } else { width };
+    spawn(async move {
+        if reduced {
+            slide.set(0.);
+        } else {
+            slide.timing(away, m::ms(SWAP_OUT), Easing::EaseIn).await;
+        }
         ui.act(|s| {
             s.activate(key);
             Vec::new()
-        })
-    };
-    if m::reduced() {
-        slide.set(0.);
-        return activate();
-    }
-    let away = if swipe == Swipe::Next { -width } else { width };
-    spawn(async move {
-        slide.timing(away, m::ms(SWAP_OUT), Easing::EaseIn).await;
-        activate();
-        slide.set(-away * 0.6);
-        settle(slide);
+        });
+        if let Some(s) = following {
+            s.fade.timing(0., m::ms(FADE), Easing::EaseOut).await;
+            followed(ui, s.turn);
+        }
+        if !reduced {
+            slide.set(-away * 0.6);
+            settle(slide);
+        }
     });
 }
 

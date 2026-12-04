@@ -63,6 +63,11 @@ pub fn follow(dx: f32, has_neighbour: bool) -> f32 {
     if has_neighbour { dx } else { dx * RESISTANCE }
 }
 
+pub fn pages(dx: f32, width: f32, previous: bool, next: bool) -> [f32; 3] {
+    let shown = follow(dx, if dx < 0. { next } else { previous });
+    [shown - width, shown, shown + width]
+}
+
 pub fn lift(dy: f32) -> f32 {
     (dy * 0.5).clamp(-MAX_LIFT, 0.)
 }
@@ -200,6 +205,15 @@ mod tests {
         assert_eq!(lift(-40.), -20.);
         assert_eq!(lift(-400.), -MAX_LIFT);
         assert_eq!(lift(30.), 0.);
+    }
+
+    #[test]
+    fn the_page_follows_the_finger_with_the_previous_tab_left_and_the_next_right() {
+        assert_eq!(pages(0., 400., true, true), [-400., 0., 400.]);
+        assert_eq!(pages(-100., 400., true, true), [-500., -100., 300.], "the next tab comes in from the right");
+        assert_eq!(pages(100., 400., true, true), [-300., 100., 500.], "the previous tab comes in from the left");
+        assert_eq!(pages(-100., 400., true, false), [-425., -25., 375.], "no next tab: the page resists");
+        assert_eq!(pages(100., 400., false, true), [-375., 25., 425.], "no previous tab: the page resists");
     }
 
     #[test]

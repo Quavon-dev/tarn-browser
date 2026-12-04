@@ -53,6 +53,10 @@ All notable changes to Tarn are documented in this file. The format is based on
   who never picked a layout, with one bar at the bottom and swipes between tabs. Anyone who picked
   Touch keeps it, and Settings › Appearance › Layout still switches. A tablet's Mac layout falls
   back to Gestures while the window is too narrow for it.
+- On iOS and Android, swiping the Gestures bar sideways moves the page with your finger, and the
+  neighbouring tab slides in beside it, showing its last preview or its icon and title until it has
+  one; let go short of the switch and both spring back. With Reduce Motion the page cross-fades
+  instead of sliding.
 - Settings are shorter on every client. Six tabs replace the fourteen panes: your profile (Shield
   card, Shield level and default browser), Browsing, Appearance, Protection, Extensions & AI and
   Advanced. Each tab shows its main settings first; the rest sit in rows that open in place, and

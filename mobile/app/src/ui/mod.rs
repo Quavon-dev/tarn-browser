@@ -135,6 +135,7 @@ pub struct Ui {
     pub gesture: Signal<bool>,
     pub collapsed: Signal<bool>,
     pub stills: Signal<u64>,
+    pub swiping: Signal<Option<gesture::Swiping>>,
     pub listing: Signal<bool>,
     pub page_overlay: Signal<Option<tarn_nsh_shared::page_overlay::Overlay>>,
     pub popovers: mac::popovers::Anchors,
@@ -924,6 +925,7 @@ pub fn App() -> impl IntoElement {
         gesture: signal(false),
         collapsed: signal(false),
         stills: signal(0),
+        swiping: signal(None),
         listing: signal(false),
         root: Owner::current(),
         page_overlay: signal(None),
@@ -1146,6 +1148,7 @@ pub fn App() -> impl IntoElement {
                 .child(media::bar(ui, false))
                 .child(start(ui))
                 .child(gesture_start(ui))
+                .child(gesture::following(ui))
                 .child(cert::page(ui))
                 .child(bars::suggestions(ui))
                 .child(prompt::prompt_panel(ui))

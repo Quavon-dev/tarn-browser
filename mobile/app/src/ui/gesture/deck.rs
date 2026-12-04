@@ -286,7 +286,7 @@ fn face(ui: Ui, key: TabKey) -> impl IntoElement {
     let still = computed(move || super::still(ui, key));
     dynamic(move || match still.get() {
         Some(still) => image(SharedString::from(still)).w_full().h_full().into_element(),
-        None => placeholder(ui, key),
+        None => placeholder(ui, key, false),
     })
 }
 
@@ -298,15 +298,15 @@ pub(in crate::ui) fn top_of_face(ui: Ui, key: TabKey) -> impl IntoElement {
                 super::super::capture::active_page(ui).map_or_else(|| (window().width.0, window().height.0), |(_, (w, h))| (w as f32, h as f32));
             image(SharedString::from(still)).w_full().aspect_ratio(width / height).into_element()
         }
-        None => placeholder(ui, key),
+        None => placeholder(ui, key, false),
     })
 }
 
-fn placeholder(ui: Ui, key: TabKey) -> AnyElement {
-    let (url, icon) = ui.read(|s| {
+pub(super) fn placeholder(ui: Ui, key: TabKey, titled: bool) -> AnyElement {
+    let (url, icon, title) = ui.read(|s| {
         let url = s.tab_url(key);
         let icon = s.site_icon(&url);
-        (url, icon)
+        (url, icon, titled.then(|| s.tab_title(key)))
     });
     let tile = if url.is_empty() {
         image(super::super::logo(ui)).w(px(PLACEHOLDER_ICON)).h(px(PLACEHOLDER_ICON)).into_element()
@@ -320,7 +320,7 @@ fn placeholder(ui: Ui, key: TabKey) -> AnyElement {
         .justify_center()
         .gap_2()
         .child(tile)
-        .child(label(browser_core::command::display_host(&url)).text_color(Theme::muted).number_of_lines(1).px_3())
+        .child(label(title.unwrap_or_else(|| browser_core::command::display_host(&url))).text_color(Theme::muted).number_of_lines(1).px_3())
         .into_element()
 }
 
