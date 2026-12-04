@@ -1891,10 +1891,6 @@ wrap_context_menu_handler! {
 
     impl ContextMenuHandler {
         fn on_before_context_menu(&self, browser: Option<&mut Browser>, _frame: Option<&mut Frame>, params: Option<&mut ContextMenuParams>, model: Option<&mut MenuModel>) {
-            #[cfg(windows)]
-            if tab(self.id).is_some_and(|t| t.dark.get()) {
-                menu_scheme(browser.as_deref(), ColorVariant::DARK);
-            }
             #[cfg(target_os = "macos")]
             let _ = browser;
             let Some(model) = model else { return };
@@ -1939,6 +1935,11 @@ wrap_context_menu_handler! {
                 let mut groups = menu.map(|menu| menu(&ctx)).unwrap_or_default();
                 add_extension_items(model, &mut groups);
                 *tab.extension_shown.borrow_mut() = (crate::tarn_ext::menu_choices(&groups), ctx.unread());
+            }
+            // Only a menu that is shown is dismissed, which sets the scheme back.
+            #[cfg(windows)]
+            if model.count() > 0 && tab(self.id).is_some_and(|t| t.dark.get()) {
+                menu_scheme(browser.as_deref(), ColorVariant::DARK);
             }
         }
 
@@ -2056,10 +2057,11 @@ wrap_keyboard_handler! {
         }
 
         // After the page has had the key: Chromium opens DevTools with its own keys past `inspectable`.
+        // Ctrl+Shift+C and J are Tarn's Copy Link and Show Downloads, which the shell already had.
         #[cfg(windows)]
         fn on_key_event(&self, _browser: Option<&mut Browser>, event: Option<&KeyEvent>, _os_event: Option<&mut sys::MSG>) -> i32 {
-            let refused = event.is_some_and(|e| e.type_ == KeyEventType::RAWKEYDOWN && devtools_key(e.modifiers, e.windows_key_code));
-            i32::from(refused && !tab(self.id).is_some_and(|t| t.inspectable.get()))
+            let Some(event) = event.filter(|e| e.type_ == KeyEventType::RAWKEYDOWN && devtools_key(e.modifiers, e.windows_key_code)) else { return 0 };
+            i32::from(matches!(event.windows_key_code, 0x43 | 0x4a) || !tab(self.id).is_some_and(|t| t.inspectable.get()))
         }
 
         // The page sees a key press only when the shell has no shortcut for it.
