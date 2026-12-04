@@ -5,9 +5,9 @@ use nsh_base::Input;
 use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 
-use browser_core::prompts::meaning;
+use browser_core::prompts::{meaning, return_answers};
 use nsh_base::ButtonElement;
-use tarn_nsh_shared::controls::{glyph_tile, secure_button, secure_surface};
+use tarn_nsh_shared::controls::{return_hint, secure_button, secure_surface, tinted_tile};
 use tarn_nsh_shared::theme::Secure;
 
 use super::{Screen, Ui};
@@ -16,8 +16,8 @@ use crate::events::Answer;
 use crate::shell::PromptRequest;
 use crate::theme::Theme;
 
-const TILE: f32 = 30.;
-const RADIUS: f32 = 12.;
+const TILE: f32 = 32.;
+pub(super) const RADIUS: f32 = 12.;
 
 fn label(content: impl IntoReactive<SharedString>) -> Text {
     super::label(content).text_color(Secure::text)
@@ -29,6 +29,10 @@ fn caption(content: impl IntoReactive<SharedString>) -> Text {
 
 fn accent_pill(name: &str, press: impl Fn() + 'static) -> ButtonElement {
     secure_button(name, press, true)
+}
+
+fn keyed_pill(name: &str, press: impl Fn() + 'static) -> ButtonElement {
+    accent_pill(name, press).child(return_hint())
 }
 
 fn pill(name: &str, press: impl Fn() + 'static) -> ButtonElement {
@@ -57,7 +61,7 @@ fn tile(kind: &str) -> View {
     let name = browser_core::glyphs::glyph(kind);
     let source = tarn_nsh_shared::icons::named(name).unwrap_or(tarn_nsh_shared::icons::INFO);
     let warn = name == "triangle-alert";
-    glyph_tile(source, TILE, Secure::control, move || if warn { Secure::warning() } else { Secure::accent() })
+    tinted_tile(source, TILE, if warn { Secure::warning() } else { Secure::accent() })
 }
 
 fn head(origin: &str, asked: String, kind: &str, meaning: Option<String>) -> View {
@@ -65,7 +69,14 @@ fn head(origin: &str, asked: String, kind: &str, meaning: Option<String>) -> Vie
         view()
             .flex_1()
             .gap_1()
-            .child(view().flex_row().flex_wrap().gap_1().child(label(origin.to_owned()).font_weight(FontWeight::BOLD)).child(label(asked)))
+            .child(
+                view()
+                    .flex_row()
+                    .flex_wrap()
+                    .gap_1()
+                    .child(label(origin.to_owned()).font_weight(FontWeight::BOLD))
+                    .child(label(asked).text_color(Secure::muted)),
+            )
             .child(meaning.map(|m| caption(m).number_of_lines(0))),
     )
 }
@@ -73,9 +84,9 @@ fn head(origin: &str, asked: String, kind: &str, meaning: Option<String>) -> Vie
 fn body(ui: Ui, prompt: PromptRequest) -> AnyElement {
     let buttons = view().flex_row().flex_wrap().gap_2();
     match prompt.kind.as_str() {
-        "alert" => buttons.child(accent_pill("OK", move || answer(ui, true, false, None, None, None))).into_element(),
+        "alert" => buttons.child(keyed_pill("OK", move || answer(ui, true, false, None, None, None))).into_element(),
         "confirm" => buttons
-            .child(accent_pill("OK", move || answer(ui, true, false, None, None, None)))
+            .child(keyed_pill("OK", move || answer(ui, true, false, None, None, None)))
             .child(pill("Cancel", move || answer(ui, false, false, None, None, None)))
             .into_element(),
         "resend form" => buttons
@@ -133,7 +144,17 @@ fn keys(decline: impl Fn() + 'static, accept: Option<impl Fn() + 'static>) {
 }
 
 fn card() -> View {
-    secure_surface(RADIUS).flex_col().gap_3().p_3().m_3().shadow(Theme::elevation(4., 14.)).bind_motion(&tarn_nsh_shared::motion::popup_in())
+    secure_surface(RADIUS).flex_col().gap_3().p_3().shadow(Theme::elevation(4., 14.))
+}
+
+fn placed(card: View) -> View {
+    view().m_3().bind_motion(&tarn_nsh_shared::motion::popup_in()).child(card)
+}
+
+/// The glyph of the permission the active page asks for, which the prompt's card points at.
+pub(super) fn request_mark(ui: Ui) -> AnyElement {
+    let kind = computed(move || ui.read(|s| s.active_prompt().filter(|p| p.is_permission()).map(|p| p.kind.clone())));
+    dynamic(move || kind.get().map(|kind| tarn_nsh_shared::request::request_mark(ui.pointer, &kind)))
 }
 
 pub fn prompt_panel(ui: Ui) -> impl IntoElement {
@@ -149,31 +170,29 @@ pub fn prompt_panel(ui: Ui) -> impl IntoElement {
             }
             let asked = if from.is_empty() { "This address opens another app:".to_owned() } else { format!("{from} wants to open:") };
             return Some(
-                card()
-                    .child(head("Open in another app?", String::new(), "external", Some(asked)))
-                    .child(label(url))
-                    .child(
+                placed(
+                    card().child(head("Open in another app?", String::new(), "external", Some(asked))).child(label(url)).child(
                         view()
                             .flex_row()
                             .gap_2()
                             .child(accent_pill("Open", move || ui.act(|s| s.confirm_external(true))))
                             .child(pill("Cancel", move || ui.act(|s| s.confirm_external(false)))),
-                    )
-                    .into_element(),
+                    ),
+                )
+                .into_element(),
             );
         }
         let Some(prompt) = first.get() else { return super::extensions::ask(ui).map(IntoElement::into_element) };
         let prompt: PromptRequest = prompt;
-        let simple = matches!(prompt.kind.as_str(), "alert" | "confirm");
+        let simple = return_answers(&prompt.kind);
         // The address field and the sheets keep their own Esc and Enter.
         if !ui.editing.get() && ui.screen.get() == Screen::Browse {
             keys(move || answer(ui, false, false, None, None, None), simple.then_some(move || answer(ui, true, false, None, None, None)));
         }
-        Some(
-            card()
-                .child(head(&prompt.origin, prompt.ask(), &prompt.kind, prompt.message.clone().or_else(|| meaning(&prompt.kind).map(str::to_owned))))
-                .child(body(ui, prompt))
-                .into_element(),
-        )
+        let tailed = prompt.is_permission();
+        let card = card()
+            .child(head(&prompt.origin, prompt.ask(), &prompt.kind, prompt.message.clone().or_else(|| meaning(&prompt.kind).map(str::to_owned))))
+            .child(body(ui, prompt));
+        Some(placed(if tailed { tarn_nsh_shared::request::pointing_card(ui.pointer, card) } else { card }).into_element())
     })
 }

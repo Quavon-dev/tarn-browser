@@ -160,6 +160,17 @@ pub fn site_level_line(site: Option<ShieldLevel>, profile: ShieldLevel) -> Strin
     }
 }
 
+pub fn stopped_chip(stopped: i64) -> Option<String> {
+    (stopped > 0).then(|| thousands(stopped.unsigned_abs()))
+}
+
+pub fn site_shield_line(site: Option<ShieldLevel>, profile: ShieldLevel, stopped: i64) -> String {
+    match stopped_chip(stopped) {
+        Some(count) => format!("{count} stopped here. {}", site_level_line(site, profile)),
+        None => site_level_line(site, profile),
+    }
+}
+
 pub fn stamps(created_year: Option<i64>, this_year: i64, total: i64) -> Vec<String> {
     let mut out: Vec<String> = created_year.map(|y| (y..=this_year).map(|y| y.to_string()).collect()).unwrap_or_default();
     out.extend([(100, "100"), (1_000, "1K"), (10_000, "10K")].into_iter().filter(|(n, _)| total >= *n).map(|(_, l)| format!("{l} ✓")));
@@ -547,6 +558,15 @@ pub fn back(card: &Card, dark: bool) -> (&'static str, String, Vec<Label>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_site_pop_up_counts_what_shield_stopped_only_once_it_stopped_something() {
+        assert_eq!(stopped_chip(0), None);
+        assert_eq!(stopped_chip(-3), None);
+        assert_eq!(stopped_chip(1_280).as_deref(), Some("1,280"));
+        assert_eq!(site_shield_line(Some(ShieldLevel::Standard), ShieldLevel::Strict, 128), "128 stopped here. Trackers blocked, links cleaned.");
+        assert_eq!(site_shield_line(None, ShieldLevel::Strict, 0), "Follows the profile: Strict — no cross-site referrers.");
+    }
 
     #[cfg(unix)]
     #[test]

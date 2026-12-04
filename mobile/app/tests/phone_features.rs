@@ -4,7 +4,7 @@
 use nsh_core::platform::Appearance;
 use nsh_core::{KeyboardTaps, MountItem};
 use nsh_engine::{EngineConfig, Root};
-use nsh_testing::{DialogAnswer, Headless, WAIT};
+use nsh_testing::{Headless, WAIT};
 
 fn settings(app: &mut Headless, search: &str, hit: &str) {
     app.press("label:Menu").unwrap();
@@ -31,7 +31,6 @@ fn phone_snippets_assistant_tabs_capture_and_density() {
     let mut config = EngineConfig::new(Root::of::<tarn_mobile::App>());
     config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::now());
     let mut app = Headless::start(config).unwrap();
-    app.on_dialog(|_| DialogAnswer::Press("Delete".into()));
     let passes = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let seen = passes.clone();
     let appearance = std::sync::Arc::new(std::sync::Mutex::new(None));
@@ -80,7 +79,11 @@ fn phone_snippets_assistant_tabs_capture_and_density() {
     settings(&mut app, "Snippets", "Snippets");
     app.wait_for("label:Delete sig").unwrap();
     app.press("label:Delete sig").unwrap();
+    app.wait_for("Delete ;sig?").expect("Tarn draws the confirmation");
+    app.run_for(browser_core::prompts::BYPASS_DELAY).unwrap();
+    app.press("label:Delete").unwrap();
     app.wait_for("No snippets yet.").unwrap();
+    app.wait_for_gone("Delete ;sig?", WAIT).unwrap();
     app.press("label:Done").unwrap();
 
     settings(&mut app, "Density", "Window and sidebar");

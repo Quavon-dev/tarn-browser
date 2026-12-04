@@ -334,8 +334,10 @@ pub fn top_bar(ui: Ui) -> impl IntoElement {
                         .border_1()
                         .border_color(move || pill_edge(ui))
                         .font_family(SYSTEM_FONT)
+                        .on_layout(move |_: &Bounds<Points>| tarn_nsh_shared::request::remeasure(ui.pointer))
                         .child(themed(move || dynamic(move || (!ui.editing.get()).then(|| shield_button(ui)))))
                         .child(address_input(ui))
+                        .child(dynamic(move || (!ui.editing.get()).then(|| super::prompt::request_mark(ui))))
                         .child(page_actions(ui)),
                 )
                 .child(cancel_button(ui))
@@ -464,8 +466,10 @@ pub(super) fn address_pill(ui: Ui) -> impl IntoElement {
         .border_1()
         .border_color(move || pill_edge(ui))
         .font_family(SYSTEM_FONT)
+        .on_layout(move |_: &Bounds<Points>| tarn_nsh_shared::request::remeasure(ui.pointer))
         .child(measured(left, themed(move || dynamic(move || (!ui.editing.get()).then(|| shield_chip(ui))))))
         .child(address_input(ui))
+        .child(dynamic(move || (!ui.editing.get()).then(|| super::prompt::request_mark(ui))))
         .child(measured(right, page_actions(ui).into_element()))
 }
 

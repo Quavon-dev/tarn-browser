@@ -1,14 +1,14 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, AssetSource, Context, Focusable, FontWeight, InteractiveElement, IntoElement, ParentElement, RenderImage, Rgba, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, Window, canvas, div, img, prelude::FluentBuilder, px, relative,
+    AnyElement, AssetSource, Bounds, Context, Focusable, FontWeight, InteractiveElement, IntoElement, ParentElement, PathBuilder, Pixels, RenderImage, Rgba,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, Window, canvas, div, img, point, prelude::FluentBuilder, px, relative,
 };
 use ui::controls::{Depth, Type};
 use ui::controls::{button, field, icon_button, list_row, secure_button, secure_ghost_button, surface, tab_stop, tooltip};
@@ -20,6 +20,7 @@ use ui::text::OneLine;
 use ui::theme::{Elevation, Secure, TEXT, TEXT_QUERY, TEXT_SMALL, Theme, type_scale};
 
 use browser_core::layout::HeldWidths;
+use browser_core::prompts::{TAIL, Tail};
 use engine::{PromptKind, WebView};
 
 use browser_core::command::Section;
@@ -469,7 +470,7 @@ fn page_frame() -> gpui::Div {
 
 const MAX_PROMPT_MESSAGE: usize = 600;
 
-fn kind_name(kind: &PromptKind) -> &'static str {
+pub(crate) fn kind_name(kind: &PromptKind) -> &'static str {
     match kind {
         PromptKind::Alert | PromptKind::Confirm | PromptKind::Text { .. } => "confirm",
         PromptKind::Camera => "camera",
@@ -523,11 +524,9 @@ fn prompt_card(b: &Browser, window: &Window, cx: &mut Context<Browser>) -> Optio
         PromptKind::MaliciousDownload { .. } | PromptKind::ResendForm | PromptKind::Alert | PromptKind::Confirm | PromptKind::Text { .. }
     );
     let glyph = Icon::named(browser_core::glyphs::glyph(kind)).unwrap_or(Icon::Info);
-    let tile = div().size(px(30.)).flex_none().flex().items_center().justify_center().rounded(px(Theme::radius_row())).bg(Secure::control()).child(icon(
-        glyph,
-        16.,
-        if warn { Secure::warning() } else { Secure::accent() },
-    ));
+    let tile = ui::controls::tinted_tile(glyph, 32., if warn { Secure::warning() } else { Secure::accent() });
+    let keyed = browser_core::prompts::return_answers(kind);
+    let main = move |button: Stateful<gpui::Div>| if keyed { button.child(ui::controls::key_cap_on("\u{21a9}", Theme::on_accent())) } else { button };
     let answer = |remember: bool, accept: bool| {
         cx.listener(move |b: &mut Browser, _, w, cx| {
             if accept && b.prompt_guarded() {
@@ -550,7 +549,7 @@ fn prompt_card(b: &Browser, window: &Window, cx: &mut Context<Browser>) -> Optio
             .child(secure_ghost_button("prompt-decline", "Deny").on_click(answer(false, false)))
             .child(secure_button("prompt-accept", "Allow Once", !remember_allowed).on_click(answer(false, true)))
             .when(remember_allowed, |d| d.child(secure_button("prompt-remember", "Always Allow", true).on_click(answer(true, true)))),
-        PromptKind::Alert => buttons.child(silence()).child(secure_button("prompt-accept", "OK", true).on_click(answer(false, true))),
+        PromptKind::Alert => buttons.child(silence()).child(main(secure_button("prompt-accept", "OK", true)).on_click(answer(false, true))),
         PromptKind::MaliciousDownload { .. } => buttons
             .child(secure_button("prompt-accept", "Keep Anyway", false).text_color(Secure::danger()).on_click(answer(false, true)))
             .child(secure_button("prompt-decline", "Cancel Download", true).on_click(answer(false, false))),
@@ -565,7 +564,7 @@ fn prompt_card(b: &Browser, window: &Window, cx: &mut Context<Browser>) -> Optio
         _ => buttons
             .child(silence())
             .child(secure_ghost_button("prompt-decline", "Cancel").on_click(answer(false, false)))
-            .child(secure_button("prompt-accept", "OK", true).on_click(answer(false, true))),
+            .child(main(secure_button("prompt-accept", "OK", true)).on_click(answer(false, true))),
     };
     let certificates = match &prompt.kind {
         PromptKind::ClientCertificate { names } => Some(names.clone()),
@@ -590,7 +589,16 @@ fn prompt_card(b: &Browser, window: &Window, cx: &mut Context<Browser>) -> Optio
                         .flex()
                         .flex_col()
                         .gap_0p5()
-                        .child(div().child(div().flex().flex_wrap().gap_x_1().child(div().font_weight(FontWeight::BOLD).child(lead)).child(ask)))
+                        .child(
+                            div().child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .gap_x_1()
+                                    .child(div().font_weight(FontWeight::BOLD).child(lead))
+                                    .child(div().text_color(Secure::muted()).child(ask)),
+                            ),
+                        )
                         .when_some(detail, |d, detail| d.child(div().text_size(px(TEXT_SMALL)).text_color(Secure::muted()).child(detail))),
                 )
                 .child(buttons),
@@ -606,7 +614,46 @@ fn prompt_card(b: &Browser, window: &Window, cx: &mut Context<Browser>) -> Optio
                     .on_click(cx.listener(move |b: &mut Browser, _, w, cx| b.choose_certificate(i, w, cx)))
             }))
         });
-    Some((title, card))
+    let tailed = prompt.kind.is_permission().then(|| prompt_tail(b.address.request.clone()));
+    Some((title, div().relative().flex_none().mb_2().child(card.mb_0()).children(tailed)))
+}
+
+fn prompt_tail(request: Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |card, _, window, _| {
+            let at = request.get();
+            let f = f32::from;
+            let tail = browser_core::prompts::tail(
+                (f(at.center().x), f(at.top()), f(at.bottom())),
+                (f(card.left()), f(card.right()), f(card.top()), f(card.bottom())),
+                Theme::radius_panel(),
+            );
+            let (x, edge, out) = match tail {
+                _ if at.size.width <= px(0.) => return,
+                Some(Tail::Top(x)) => (card.left() + px(x), card.top(), -1.),
+                Some(Tail::Bottom(x)) => (card.left() + px(x), card.bottom(), 1.),
+                None => return,
+            };
+            let reach = px(TAIL);
+            let (base, tip) = (edge - px(out), edge + reach * out);
+            let mut fill = PathBuilder::fill();
+            fill.move_to(point(x - reach, base));
+            fill.line_to(point(x, tip));
+            fill.line_to(point(x + reach, base));
+            fill.close();
+            let mut rim = PathBuilder::stroke(px(1.));
+            rim.move_to(point(x - reach, edge));
+            rim.line_to(point(x, tip));
+            rim.line_to(point(x + reach, edge));
+            if let (Ok(fill), Ok(rim)) = (fill.build(), rim.build()) {
+                window.paint_path(fill, Secure::surface());
+                window.paint_path(rim, Secure::ring());
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
 }
 
 fn suggestion_tile(b: &Browser, s: &Suggestion, selected: bool) -> gpui::Div {

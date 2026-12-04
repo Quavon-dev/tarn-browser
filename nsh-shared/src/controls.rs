@@ -12,7 +12,7 @@ use nsh_core::prelude::*;
 
 use crate::icons;
 use crate::motion::{KNOB_STRETCH, POP, PRESS, SETTLE, SLIDE_TO, SPRING_DAMPING, ms, pressed, reduced, transition_ms};
-use crate::theme::{Paint, RADIUS_GROUP, SYSTEM_FONT, Secure, TEXT, TEXT_SMALL, Theme, secure_raise, secure_sink};
+use crate::theme::{Paint, RADIUS_GROUP, SYSTEM_FONT, Secure, TEXT, TEXT_SMALL, Theme, faded, glow, secure_lit, secure_raise, secure_sink, tint_edge};
 use browser_core::type_scale::{self, Style};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -168,7 +168,8 @@ pub fn secure_button(name: impl Into<String>, press: impl Fn() + 'static, primar
         .flex_row()
         .items_center()
         .justify_center()
-        .shadow(secure_raise())
+        .gap_1p5()
+        .shadow(if primary { secure_raise().into_iter().chain([glow(fill)]).collect() } else { secure_raise() })
         .bg(fill)
         .smooth()
         .hover(move |s| if primary { s.opacity(0.88) } else { s.bg(Secure::hover()) })
@@ -231,6 +232,65 @@ pub fn secure_ghost(name: impl Into<String>, press: impl Fn() + 'static) -> Butt
 
 pub fn secure_surface(radius: f32) -> View {
     view().rounded(px(radius)).bg(Secure::surface()).shadow(secure_raise()).text_color(Secure::text()).font_family(SYSTEM_FONT).overflow_hidden()
+}
+
+pub fn lit_secure_surface(radius: f32, lift: (f32, f32)) -> View {
+    view().rounded(px(radius)).bg(Secure::surface()).shadow(secure_lit(lift)).text_color(Secure::text()).font_family(SYSTEM_FONT).overflow_hidden()
+}
+
+pub fn warning_head(glyph: &str, color: Rgba, heading: String, site: String) -> View {
+    view().flex_row().items_center().gap_3().child(tinted_tile(glyph, 40., color)).child(
+        view()
+            .flex_col()
+            .flex_1()
+            .min_w(px(0.))
+            .gap(px(2.))
+            .child(typeset(heading, type_scale::TITLE).font_weight(FontWeight::SEMIBOLD).font_family(SYSTEM_FONT).text_color(Secure::text()))
+            .child(typeset(site, type_scale::BODY).font_weight(FontWeight::MEDIUM).font_family(SYSTEM_FONT).text_color(Secure::muted()).truncate()),
+    )
+}
+
+pub fn warning_band(row: bool) -> View {
+    let band = view().gap_2().px_6().py_3().bg(Secure::hover());
+    if row { band.flex_row().flex_wrap().items_center() } else { band }
+}
+
+pub fn stopped_chip(count: String) -> View {
+    let tint = Secure::success();
+    view()
+        .flex_row()
+        .flex_none()
+        .items_center()
+        .gap_1()
+        .h(px(20.))
+        .px(px(7.))
+        .rounded_full()
+        .bg(faded(tint, 0.13))
+        .text_color(tint)
+        .accessible(true)
+        .label(format!("{count} stopped on this site"))
+        .child(icons::icon(icons::SHIELD, 11.))
+        .child(typeset(count, type_scale::LABEL).font_weight(FontWeight::SEMIBOLD).font_family(SYSTEM_FONT).text_color(tint))
+}
+
+pub fn tinted_tile(source: &str, size: f32, color: Rgba) -> View {
+    view()
+        .w(px(size))
+        .h(px(size))
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .rounded(px((size * 0.28).round()))
+        .bg_linear(deg(180.))
+        .gradient_from(faded(color, 0.26))
+        .gradient_to(faded(color, 0.1))
+        .shadow(vec![tint_edge(color)])
+        .text_color(color)
+        .child(icons::icon(source, (size * 0.5).round()))
+}
+
+pub fn glowing_tile(source: &str, size: f32, color: Rgba) -> View {
+    tinted_tile(source, size, color).shadow(vec![tint_edge(color), glow(color)])
 }
 
 pub fn pill(name: impl Into<String>, press: impl Fn() + 'static) -> ButtonElement {
@@ -534,21 +594,21 @@ pub fn keys_of(shortcut: &str) -> Vec<String> {
 pub fn key_caps(shortcut: &str) -> View {
     let caps: Vec<AnyElement> = keys_of(shortcut)
         .into_iter()
-        .map(|key| {
-            view()
-                .min_w(px(18.))
-                .h(px(18.))
-                .px(px(4.))
-                .items_center()
-                .justify_center()
-                .rounded(px(4.))
-                .bg(Theme::control)
-                .raised()
-                .child(typeset(key, type_scale::LABEL).text_color(Theme::muted))
-                .into_element()
-        })
+        .map(|key| cap().bg(Theme::control).raised().child(typeset(key, type_scale::LABEL).text_color(Theme::muted)).into_element())
         .collect();
     view().flex_row().items_center().gap(px(3.)).accessibility_elements_hidden(true).children(caps)
+}
+
+pub fn key_cap_on(key: &str, color: Rgba) -> View {
+    cap().accessibility_elements_hidden(true).bg(faded(color, 0.18)).child(typeset(key.to_owned(), type_scale::LABEL).text_color(faded(color, 0.85)))
+}
+
+pub fn return_hint() -> Option<View> {
+    (density() == Density::Desktop).then(|| key_cap_on("\u{21a9}", Theme::on_fill(Secure::accent())))
+}
+
+fn cap() -> View {
+    view().min_w(px(18.)).h(px(18.)).px(px(4.)).items_center().justify_center().rounded(px(4.))
 }
 
 pub fn hint_label(key: &str, does: &str) -> String {
@@ -690,18 +750,7 @@ pub fn empty(glyph: &str, line: impl IntoReactive<SharedString>, action: Option<
         .children(action)
 }
 
-/// Asks before a destructive action in the platform's alert; `then` runs only on `action`.
-pub fn confirm(title: impl Into<SharedString>, description: impl Into<SharedString>, action: impl Into<SharedString>, then: impl FnOnce() + 'static) {
-    let answer =
-        nsh_base::alert_dialog().title(title).description(description).cancel("cancel", "Cancel").destructive("confirm", action).close_on_escape(true).show();
-    Owner::detached().run(|| {
-        drop(spawn(async move {
-            if answer.await.is_ok_and(|a| a.action.as_deref() == Some("confirm")) {
-                then();
-            }
-        }))
-    });
-}
+pub use crate::confirm::{confirm, secure_confirm};
 
 pub fn empty_state(content: impl IntoReactive<SharedString>) -> Text {
     label(content).text_color(Theme::muted).text_center().px_4().py_6()
@@ -787,37 +836,66 @@ pub fn card() -> View {
     surface(Theme::radius_panel()).flex_col()
 }
 
-/// A toast's card: its tone's icon, ready for the message and any buttons.
+/// A toast as a pill: its tone's icon on a dot, ready for the message, its action and `toast_close`.
 pub fn toast(tone: Tone) -> View {
     let (glyph, color) = match tone {
         Tone::Info => (crate::icons::INFO, Theme::muted()),
         Tone::Success => (crate::icons::CIRCLE_CHECK, Theme::success()),
         Tone::Warning => (crate::icons::TRIANGLE_ALERT, Theme::warning()),
     };
+    let dot = view().w(px(24.)).h(px(24.)).flex_none().items_center().justify_center().rounded_full().bg(faded(color, 0.16)).text_color(color);
     view()
         .flex_row()
         .items_center()
         .gap(px(10.))
         .min_h(px(44.))
-        .pl(px(16.))
+        .pl(px(9.))
         .pr(px(6.))
         .py_1()
-        .rounded(px(Theme::radius_panel()))
+        .rounded(px(22.))
         .surface()
-        .child(view().flex_none().text_color(color).child(crate::icons::icon(glyph, 16.)))
+        .child(dot.child(crate::icons::icon(glyph, 13.)))
 }
 
-/// A toast's action: quiet accent text, so the message stays the focus.
+/// A toast's action: a raised chip, so it reads as the one thing to press.
 pub fn toast_action(name: impl Into<String>, press: impl Fn() + 'static) -> ButtonElement {
     let name: String = name.into();
+    let m = metrics();
     pressable(name.clone(), press)
         .flex_none()
         .items_center()
         .justify_center()
-        .min_h(px(metrics().target))
-        .px(px(10.))
-        .rounded(px(Theme::radius_row()))
+        .min_h(px(m.pill_height.min(32.)))
+        .px(px(11.))
+        .rounded_full()
+        .bg(Theme::control)
+        .raised()
         .child(label(name).font_weight(FontWeight::MEDIUM).text_color(Theme::accent_text))
+}
+
+/// A toast's close button, ringed by the time `clock` has left; a toast without one gets the bare ring.
+pub fn toast_close(clock: impl Fn() -> Option<browser_core::toast::Countdown> + 'static, press: impl Fn() + 'static) -> ButtonElement {
+    let clock = computed(clock);
+    let now = signal(std::time::Instant::now());
+    set_interval(std::time::Duration::from_millis(50), move || {
+        if clock.with_untracked(|c| c.is_some_and(|c| c.running())) {
+            now.set(std::time::Instant::now());
+        }
+    });
+    let ring = |share: f32| crate::icons::picture(&crate::sidebar::ring_markup(share), 26., 26.);
+    pressable("Dismiss", press)
+        .flex_none()
+        .w(px(metrics().target))
+        .h(px(metrics().target))
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .child(view().absolute().inset_0().items_center().justify_center().text_color(Theme::hairline).child(ring(1.)))
+        .child(dynamic(move || {
+            let share = clock.get()?.share(now.get());
+            Some(view().absolute().inset_0().items_center().justify_center().text_color(Theme::accent_text).child(ring(share)))
+        }))
+        .child(view().text_color(Theme::muted).child(crate::icons::icon(crate::icons::CLOSE, 11.)))
 }
 
 #[cfg(test)]

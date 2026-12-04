@@ -194,8 +194,11 @@ pub(crate) fn sidebar_address(b: &Browser, cx: &mut Context<Browser>) -> Div {
     let mute = mute_button(b, cx).map(IntoElement::into_any_element);
     let engine = engine_badge(b, cx);
     let marked = site.url.as_ref().is_some_and(|u| b.is_bookmarked(u.as_str()));
-    let trailing_shown =
-        reader.is_some() || mute.is_some() || engine.is_some() || site.controls && (b.address_hovered == Some("sidebar") || b.share_menu.is_open() || marked);
+    let trailing_shown = b.active_prompt().is_some_and(|p| p.kind.is_permission())
+        || reader.is_some()
+        || mute.is_some()
+        || engine.is_some()
+        || site.controls && (b.address_hovered == Some("sidebar") || b.share_menu.is_open() || marked);
     let field = tab_stop(div().id("address"))
         .occlude()
         .flex_1()
@@ -241,6 +244,7 @@ pub(crate) fn sidebar_address(b: &Browser, cx: &mut Context<Browser>) -> Div {
                 .flex_none()
                 .items_center()
                 .when(!trailing_shown, |d| d.ml(px(-FIELD_GAP)))
+                .children(request_indicator(b))
                 .children(reader)
                 .children(mute)
                 .children(engine)
@@ -464,6 +468,16 @@ fn reader_button(b: &Browser, cx: &mut Context<Browser>) -> Option<impl IntoElem
     })))
 }
 
+fn request_indicator(b: &Browser) -> Option<Div> {
+    let prompt = b.active_prompt().filter(|p| p.kind.is_permission())?;
+    let glyph = Icon::named(browser_core::glyphs::glyph(crate::content::kind_name(&prompt.kind))).unwrap_or(Icon::Info);
+    Some(div().size(px(24.)).flex().flex_none().items_center().justify_center().relative().child(measure(b.address.request.clone())).child(icon(
+        glyph,
+        ICON,
+        Secure::accent(),
+    )))
+}
+
 fn mute_button(b: &Browser, cx: &mut Context<Browser>) -> Option<impl IntoElement> {
     let key = b.model.active.filter(|k| b.tab_muted(*k))?;
     Some(chip_button("unmute", Icon::VolumeX, true).tooltip(tooltip("Unmute Site", None)).on_click(cx.listener(move |b, _, _, cx| {
@@ -543,6 +557,7 @@ fn origin_chip(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
                 .flex()
                 .items_center()
                 .justify_end()
+                .children(request_indicator(b))
                 .children(reader_button(b, cx))
                 .children(mute_button(b, cx))
                 .children(engine_badge(b, cx))
@@ -603,6 +618,7 @@ fn compact_address(b: &Browser, site: &Site, title: Option<String>, cx: &mut Con
                 .flex()
                 .items_center()
                 .justify_end()
+                .children(request_indicator(b))
                 .children(reader_button(b, cx))
                 .children(mute_button(b, cx))
                 .children(engine_badge(b, cx))
@@ -697,12 +713,40 @@ mod tests {
         let sources = [
             (
                 include_str!("toolbar.rs"),
-                ["fn address_text(", "fn shield_button(", "fn origin_chip(", "fn sidebar_address(", "fn compact_address(", "fn private_mark("].as_slice(),
+                [
+                    "fn address_text(",
+                    "fn shield_button(",
+                    "fn origin_chip(",
+                    "fn sidebar_address(",
+                    "fn compact_address(",
+                    "fn private_mark(",
+                    "fn request_indicator(",
+                ]
+                .as_slice(),
             ),
-            (include_str!("content.rs"), ["fn floating(", "fn banner(", "fn prompt_card(", "fn start_shield("].as_slice()),
-            (include_str!("blocking.rs"), ["pub fn render_blocked(", "pub fn render_cert_error(", "fn cert_viewer("].as_slice()),
+            (include_str!("content.rs"), ["fn floating(", "fn banner(", "fn prompt_card(", "fn prompt_tail(", "fn start_shield("].as_slice()),
+            (
+                include_str!("blocking.rs"),
+                ["pub fn render_blocked(", "pub fn render_cert_error(", "fn cert_viewer(", "fn warning_head(", "fn warning_band("].as_slice(),
+            ),
             (include_str!("link_peek.rs"), ["fn peek_origin("].as_slice()),
-            (include_str!("toast.rs"), ["fn secure_card("].as_slice()),
+            (include_str!("toast.rs"), ["fn secure_card(", "fn pill("].as_slice()),
+            (
+                include_str!("../../ui/src/controls.rs"),
+                [
+                    "pub fn tinted_tile(",
+                    "pub fn glowing_tile(",
+                    "pub fn key_cap_on(",
+                    "fn cap(",
+                    "fn faded(",
+                    "pub fn glow(",
+                    "fn ring(",
+                    "pub fn arc(",
+                    "pub fn lit_secure_surface(",
+                ]
+                .as_slice(),
+            ),
+            (include_str!("site_settings.rs"), ["fn stopped_chip("].as_slice()),
             (include_str!("settings/appearance.rs"), ["fn badge_line("].as_slice()),
         ];
         let mut checked = 0;

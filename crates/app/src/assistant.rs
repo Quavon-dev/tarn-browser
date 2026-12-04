@@ -18,10 +18,11 @@ use browser_core::tabs::TabKey;
 use gpui::ScrollHandle;
 use gpui::{
     AnyElement, AppContext, ClipboardItem, Context, Entity, Focusable, FontStyle, FontWeight, HighlightStyle, InteractiveElement, InteractiveText, IntoElement,
-    ParentElement, PromptLevel, StatefulInteractiveElement, StrikethroughStyle, Styled, StyledText, Subscription, Task, UnderlineStyle, Window, actions, div,
-    prelude::FluentBuilder, px,
+    ParentElement, PromptLevel, Rgba, StatefulInteractiveElement, StrikethroughStyle, Styled, StyledText, Subscription, Task, UnderlineStyle, Window, actions,
+    div, prelude::FluentBuilder, px,
 };
 use shield::ShieldLevel;
+use ui::controls::Depth;
 use ui::controls::{button, caption, field, icon_button, icon_frame, note, row_action, segment, segmented, shown_on_hover, tab_stop, text_lines, tooltip};
 use ui::icon::{Icon, icon};
 use ui::motion::hover_fill;
@@ -988,10 +989,10 @@ pub(crate) fn render(b: &mut Browser, window: &mut Window, cx: &mut Context<Brow
         .flex_col()
         .overflow_hidden()
         .rounded(px(Theme::radius_tile()))
-        .border_1()
-        .border_color(Theme::sidebar_edge())
         .bg(crate::sidebar::background(b, false))
-        .shadow(ui::theme::Elevation::Page.shadow())
+        .relative()
+        .raised(Theme::radius_tile())
+        .shadow(ui::theme::Elevation::Floating.shadow())
         // The window's Tab stops at text fields, which would trap the keyboard in the question field.
         .on_key_down(cx.listener(|b, e: &gpui::KeyDownEvent, w, cx| {
             let m = e.keystroke.modifiers;
@@ -1082,11 +1083,7 @@ fn centered(glyph: Icon, line: &'static str) -> gpui::Div {
         .items_center()
         .justify_center()
         .gap_3()
-        .child(div().w(px(40.)).h(px(40.)).flex().items_center().justify_center().rounded_full().bg(Theme::accent_soft()).child(icon(
-            glyph,
-            ui::icon::ICON_LARGE,
-            Theme::accent_text(),
-        )))
+        .child(ui::controls::glowing_tile(glyph, 40., Theme::accent_text()))
         .child(div().text_center().font_weight(FontWeight::SEMIBOLD).child(line))
 }
 
@@ -1226,12 +1223,7 @@ fn chat(view: &ChatView, b: &Browser, window: &mut Window, cx: &mut Context<Brow
             let actions = (!row.streaming && !view.can_cancel).then(|| turn_actions(ix, row, is_last, cx)).flatten();
             let turn = div().group("assistant-turn").flex().flex_col();
             match row.role {
-                Role::You => turn
-                    .items_end()
-                    .gap_1()
-                    .child(div().max_w(px(WIDTH * 0.82)).px_3p5().py_2().rounded(px(Theme::radius_tile())).bg(Theme::accent_soft()).child(row.text.clone()))
-                    .children(actions)
-                    .into_any_element(),
+                Role::You => turn.items_end().gap_1().child(question(row.text.clone())).children(actions).into_any_element(),
                 Role::Assistant => {
                     let blocks = b.assistant.blocks(ix, &row.text);
                     let mut answer = turn.gap_2().children(markdown(&blocks, ix, &me));
@@ -1240,7 +1232,19 @@ fn chat(view: &ChatView, b: &Browser, window: &mut Window, cx: &mut Context<Brow
                     } else {
                         answer = answer.children(link_list(&blocks, ix, cx));
                     }
-                    let by = row.by.clone().map(|by| div().flex_1().min_w_0().text_size(px(TEXT_SMALL)).text_color(Theme::faint()).one_line(by));
+                    let by = row.by.clone().map(|by| {
+                        div()
+                            .min_w_0()
+                            .h(px(20.))
+                            .px_2()
+                            .flex()
+                            .items_center()
+                            .rounded_full()
+                            .bg(Theme::hover())
+                            .text_size(px(TEXT_SMALL))
+                            .text_color(Theme::muted())
+                            .one_line(by)
+                    });
                     answer
                         .when(by.is_some() || actions.is_some(), |d| {
                             d.child(div().flex().items_center().gap_1().children(actions).child(div().flex_1()).children(by.map(|by| by.flex_initial())))
@@ -1329,9 +1333,9 @@ fn chat(view: &ChatView, b: &Browser, window: &mut Window, cx: &mut Context<Brow
                 .h(px(26.))
                 .max_w(px(WIDTH - 32.))
                 .rounded(px(Theme::radius_row()))
-                .border_1()
-                .border_color(Theme::hairline())
                 .bg(Theme::control())
+                .relative()
+                .raised(Theme::radius_row())
                 .text_size(px(TEXT_SMALL))
                 .child(icon(Icon::File, ui::icon::ICON_SMALL, Theme::muted()))
                 .child(div().min_w_0().one_line(chip.clone()))
@@ -1364,7 +1368,7 @@ fn chat(view: &ChatView, b: &Browser, window: &mut Window, cx: &mut Context<Brow
             .justify_center()
             .rounded_full()
             .bg(fill)
-            .when(ready, |d| d.cursor_pointer())
+            .when(ready, |d| d.cursor_pointer().shadow(ui::controls::glow(fill)))
             .child(icon(glyph, size, if ready { Theme::on_fill(fill) } else { Theme::faint() }));
         tab_stop(ui::motion::on_pointer(id, button, move |d, hovered, held| if ready { d.opacity(1. - 0.12 * hovered - 0.12 * held) } else { d }))
     };
@@ -1460,6 +1464,12 @@ fn chat(view: &ChatView, b: &Browser, window: &mut Window, cx: &mut Context<Brow
         .into_any_element()
 }
 
+fn question(text: String) -> gpui::Div {
+    let accent = Theme::accent();
+    let tint = gpui::linear_gradient(180., gpui::linear_color_stop(Rgba { a: 0.22, ..accent }, 0.), gpui::linear_color_stop(Rgba { a: 0.14, ..accent }, 1.));
+    div().max_w(px(WIDTH * 0.82)).px_3p5().py_2().rounded(px(Theme::radius_tile())).bg(tint).border_1().border_color(Rgba { a: 0.3, ..accent }).child(text)
+}
+
 /// The card the `/` menu floats on, above the question field.
 fn popover_card() -> gpui::Div {
     ui::controls::raised_surface(Theme::radius_row(), ui::theme::Elevation::Popover.offset_blur()).occlude()
@@ -1486,9 +1496,8 @@ fn empty_chat(cx: &mut Context<Browser>) -> AnyElement {
                     .flex()
                     .items_center()
                     .rounded_full()
-                    .border_1()
-                    .border_color(Theme::hairline())
                     .bg(Theme::control())
+                    .raised(13.)
                     .text_size(px(TEXT_SMALL))
                     .cursor_pointer()
                     .relative()

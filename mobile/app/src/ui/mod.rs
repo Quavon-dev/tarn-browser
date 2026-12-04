@@ -130,6 +130,8 @@ pub struct Ui {
     pub listing: Signal<bool>,
     pub page_overlay: Signal<Option<tarn_nsh_shared::page_overlay::Overlay>>,
     pub popovers: mac::popovers::Anchors,
+    pub pointer: tarn_nsh_shared::request::Pointer,
+    pub confirmations: tarn_nsh_shared::confirm::Confirmations,
     pub switcher: Signal<Option<browser_core::switcher::Switcher>>,
     pub chat: tarn_nsh_shared::assistant::Chat,
     /// The Settings pane open now; its tab is the one Settings shows.
@@ -590,20 +592,25 @@ fn pane_header(ui: Ui, key: TabKey) -> impl IntoElement {
         }))
 }
 
+const NOTICE_TIME: Duration = Duration::from_secs(5);
+
 /// The notice: it pops in, a new one pops in in its place, and the last fades out once dismissed;
 /// in a private space, or as the offer to open a local file, it goes at once.
 fn notice(ui: Ui) -> impl IntoElement {
     let message = computed(move || ui.read(|s| s.notice.clone().map(|m| (m, s.can_open_anyway(), s.notice_tone()))));
     let shown = computed(move || ui.read(|s| (s.notice.clone(), s.undo.clone())));
     let timer: Rc<RefCell<Option<Spawned<()>>>> = Rc::default();
+    let clock = signal(None);
     effect(move || {
         if let Some(old) = timer.borrow_mut().take() {
             old.cancel();
         }
+        clock.set(None);
         if let (Some(shown), _) = shown.get()
             && !untracked(|| ui.read(|s| s.notice_held()))
         {
-            *timer.borrow_mut() = Some(set_timeout(Duration::from_secs(5), move || {
+            clock.set(Some(browser_core::toast::Countdown::start(NOTICE_TIME, std::time::Instant::now())));
+            *timer.borrow_mut() = Some(set_timeout(NOTICE_TIME, move || {
                 ui.act(|s| {
                     if s.notice.as_ref() == Some(&shown) {
                         s.dismiss_notice();
@@ -686,12 +693,19 @@ fn notice(ui: Ui) -> impl IntoElement {
                                 })
                             })
                         }))
-                        .child(icon_button(icons::CLOSE, "Dismiss", move || {
-                            ui.act(|s| {
-                                s.dismiss_notice();
-                                std::mem::take(&mut s.ext.queued)
-                            })
-                        }))
+                        .child({
+                            let dismiss = move || {
+                                ui.act(|s| {
+                                    s.dismiss_notice();
+                                    std::mem::take(&mut s.ext.queued)
+                                })
+                            };
+                            if local {
+                                icon_button(icons::CLOSE, "Dismiss", dismiss)
+                            } else {
+                                tarn_nsh_shared::controls::toast_close(move || clock.get(), dismiss)
+                            }
+                        })
                 })
             }))
         },
@@ -842,6 +856,8 @@ pub fn App() -> impl IntoElement {
         root: Owner::current(),
         page_overlay: signal(None),
         popovers: mac::popovers::Anchors::default(),
+        pointer: tarn_nsh_shared::request::pointer(prompt::RADIUS),
+        confirmations: tarn_nsh_shared::confirm::confirmations(),
         switcher: signal(None),
         chat: tarn_nsh_shared::assistant::Chat::new(),
         settings_pane: signal(tarn_nsh_shared::panes::Pane::Profile),
@@ -1009,6 +1025,7 @@ pub fn App() -> impl IntoElement {
     extensions::start(ui);
     filters::start(ui);
     space_share::opened(ui);
+    let confirmations = tarn_nsh_shared::confirm::layer(ui.confirmations);
     tarn_nsh_shared::motion::watching(view())
         .flex_1()
         .pt_safe_area()
@@ -1035,7 +1052,10 @@ pub fn App() -> impl IntoElement {
                         None => s,
                     }
                 })
-                .on_layout(move |bounds: &Bounds<Points>| ui.area.set(*bounds))
+                .on_layout(move |bounds: &Bounds<Points>| {
+                    ui.area.set(*bounds);
+                    tarn_nsh_shared::request::remeasure(ui.pointer);
+                })
                 .child(
                     view()
                         .z_index(1)
@@ -1068,4 +1088,5 @@ pub fn App() -> impl IntoElement {
         .child(extensions::servers_prompt(ui))
         .child(extensions::backgrounds(ui))
         .child(mini_window(ui))
+        .child(confirmations)
 }

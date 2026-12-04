@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use futures::channel::oneshot;
+use gpui::prelude::FluentBuilder;
 use gpui::{
     App, AppContext, Context, EventEmitter, FocusHandle, Focusable, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent, ParentElement,
     PromptButton, PromptHandle, PromptLevel, PromptResponse, Render, RenderablePromptHandle, SharedString, StatefulInteractiveElement, Styled, Window, div,
     hsla, px,
 };
-use ui::controls::button;
+use ui::controls::{button, glow, key_cap_on, tinted_tile};
+use ui::icon::Icon;
 use ui::motion::{FADE, animate, popover_motion, reduced};
 use ui::theme::{Elevation, TEXT, TEXT_TITLE, Theme};
 
@@ -22,7 +24,7 @@ pub(crate) fn ask(level: PromptLevel, message: &str, detail: Option<&str>, answe
 }
 
 fn build(
-    _: PromptLevel,
+    level: PromptLevel,
     message: &str,
     detail: Option<&str>,
     answers: &[PromptButton],
@@ -31,6 +33,7 @@ fn build(
     cx: &mut App,
 ) -> RenderablePromptHandle {
     let dialog = cx.new(|cx| Dialog {
+        level,
         message: message.to_owned().into(),
         detail: detail.map(|d| d.to_owned().into()),
         answers: answers
@@ -43,6 +46,7 @@ fn build(
 }
 
 struct Dialog {
+    level: PromptLevel,
     message: SharedString,
     detail: Option<SharedString>,
     answers: Vec<(SharedString, bool)>,
@@ -69,8 +73,15 @@ impl Render for Dialog {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let cancel = self.answers.iter().position(|(_, cancel)| *cancel);
         let buttons = self.answers.iter().enumerate().rev().map(|(ix, (label, is_cancel))| {
-            button(("dialog-answer", ix), label.clone(), ix == 0 && !is_cancel).on_click(cx.listener(move |this, _, window, cx| this.answer(ix, window, cx)))
+            let main = ix == 0 && !is_cancel;
+            button(("dialog-answer", ix), label.clone(), main)
+                .when(main, |b| b.shadow(glow(Theme::accent())).child(key_cap_on("\u{21a9}", Theme::on_fill(Theme::accent()))))
+                .on_click(cx.listener(move |this, _, window, cx| this.answer(ix, window, cx)))
         });
+        let tile = match self.level {
+            PromptLevel::Info => tinted_tile(Icon::Info, 32., Theme::accent_text()),
+            PromptLevel::Warning | PromptLevel::Critical => tinted_tile(Icon::TriangleAlert, 32., Theme::warning()),
+        };
         let card = ui::controls::raised_surface(Theme::radius_card(), Elevation::Modal.offset_blur())
             .w(px(380.))
             .max_w_full()
@@ -80,8 +91,19 @@ impl Render for Dialog {
             .gap_2()
             .text_size(px(TEXT))
             .text_color(Theme::text())
-            .child(div().text_size(px(TEXT_TITLE)).font_weight(FontWeight::SEMIBOLD).child(self.message.clone()))
-            .children(self.detail.clone().map(|d| div().text_color(Theme::muted()).child(d)))
+            .child(
+                div().flex().items_start().gap_3().child(tile).child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .pt_1()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(div().text_size(px(TEXT_TITLE)).font_weight(FontWeight::SEMIBOLD).child(self.message.clone()))
+                        .children(self.detail.clone().map(|d| div().text_color(Theme::muted()).child(d))),
+                ),
+            )
             .child(div().pt_3().flex().flex_wrap().justify_end().gap_2().children(buttons));
         let reduce = reduced();
         let scrim = div()

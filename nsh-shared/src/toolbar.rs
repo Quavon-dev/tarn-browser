@@ -295,7 +295,24 @@ mod tests {
     fn security_ui_takes_no_glass() {
         let sources = [
             (include_str!("toolbar.rs"), ["pub fn capsule(", "pub fn address_text(", "pub fn shield_chip("].as_slice()),
-            (include_str!("controls.rs"), ["pub fn secure_button(", "pub fn secure_icon_pill("].as_slice()),
+            (
+                include_str!("controls.rs"),
+                [
+                    "pub fn secure_button(",
+                    "pub fn secure_icon_pill(",
+                    "pub fn lit_secure_surface(",
+                    "pub fn tinted_tile(",
+                    "pub fn glowing_tile(",
+                    "pub fn key_cap_on(",
+                    "pub fn return_hint(",
+                    "pub fn warning_head(",
+                    "pub fn warning_band(",
+                    "pub fn stopped_chip(",
+                ]
+                .as_slice(),
+            ),
+            (include_str!("request.rs"), ["pub fn request_mark(", "pub fn pointing_card(", "fn tail_view("].as_slice()),
+            (include_str!("confirm.rs"), ["fn secure_card(", "fn head("].as_slice()),
         ];
         for (source, functions) in sources {
             let source = source.replace("\r\n", "\n");

@@ -3,7 +3,7 @@
 
 use nsh_core::{KeyboardTaps, MountItem};
 use nsh_engine::{EngineConfig, Root};
-use nsh_testing::{DialogAnswer, Headless, WAIT};
+use nsh_testing::{Headless, WAIT};
 
 #[test]
 fn a_note_is_written_edited_and_deleted_from_phone_settings() {
@@ -13,7 +13,6 @@ fn a_note_is_written_edited_and_deleted_from_phone_settings() {
     let mut config = EngineConfig::new(Root::of::<tarn_mobile::App>());
     config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::now());
     let mut app = Headless::start(config).unwrap();
-    app.on_dialog(|_| DialogAnswer::Press("Delete".into()));
     app.wait_for("label:Menu").unwrap();
     app.press("label:Menu").unwrap();
     app.wait_for("label:Settings").unwrap();
@@ -45,6 +44,14 @@ fn a_note_is_written_edited_and_deleted_from_phone_settings() {
     app.press("label:Save").unwrap();
     app.wait_for("label:Edit Shopping").unwrap();
     app.press("label:Delete Shopping").unwrap();
+    app.wait_for("Delete Shopping?").expect("Tarn draws the confirmation");
+    app.press("label:Cancel").unwrap();
+    app.wait_for_gone("Delete Shopping?", WAIT).unwrap();
+    app.wait_for("label:Edit Shopping").expect("Cancel keeps the note");
+    app.press("label:Delete Shopping").unwrap();
+    app.wait_for("Delete Shopping?").unwrap();
+    app.run_for(browser_core::prompts::BYPASS_DELAY).unwrap();
+    app.press("label:Delete").unwrap();
     app.wait_for("No notes yet.").unwrap();
     app.wait_for_gone("label:Edit Shopping", WAIT).unwrap();
 }

@@ -184,6 +184,7 @@ fn address_field(ui: Ui) -> impl IntoElement {
     let capsule = capsule(open)
         .test_id("capsule")
         .relative()
+        .on_layout(move |_: &Bounds<Points>| tarn_nsh_shared::request::remeasure(ui.pointer))
         .child(themed(move || {
             dynamic(move || {
                 if ui.read(|s| s.active_host().is_none()) {
@@ -193,6 +194,7 @@ fn address_field(ui: Ui) -> impl IntoElement {
             })
         }))
         .child(address_text("Search or enter address", move || host(ui, excepted), move || open_palette(ui)))
+        .child(super::super::prompt::request_mark(ui))
         .child(themed(move || {
             dynamic(move || {
                 ui.read(|s| s.active_page().is_some_and(|p| p.article))

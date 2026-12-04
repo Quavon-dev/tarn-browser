@@ -15,6 +15,8 @@ pub trait Host: Copy + 'static {
     /// Runs `Core::import_space` and shows the space it returns, or says why it failed.
     fn import(self, profile: Id, shared: Shared, update: Option<Id>);
     fn say(self, text: &str);
+    /// Where the window shows its confirmations; the import asks there even from a detached task.
+    fn confirmations(self) -> crate::confirm::Confirmations;
 }
 
 /// Lets the person pick a space file, then asks as `ask` does.
@@ -52,10 +54,9 @@ pub async fn ask<H: Host>(host: H, read: Result<Shared, &'static str>) {
     if existing.is_some() {
         dialog = dialog.action("update", space_share::UPDATE);
     }
-    let answer = dialog.action("add", space_share::ADD).show().await;
-    match answer.ok().and_then(|a| a.action).as_deref() {
+    crate::confirm::ask_in(Some(host.confirmations()), dialog.action("add", space_share::ADD), true, move |answer| match answer.as_deref() {
         Some("update") => host.import(profile, shared, existing),
         Some("add") => host.import(profile, shared, None),
         _ => {}
-    }
+    });
 }

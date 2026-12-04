@@ -100,9 +100,7 @@ pub fn column(ui: Ui) -> View {
         .m(px(MARGIN))
         .ml(px(0.))
         .rounded(radius)
-        .border_1()
-        .border_color(Theme::sidebar_edge)
-        .shadow(Theme::elevation(6., 24.))
+        .shadow(assistant::float())
         .child(themed(move || view().absolute().inset_0().rounded(radius()).paint(Theme::sidebar())))
         .child(assistant::card(Host(ui), ui.chat, move || ui.show(Screen::Browse)))
 }
