@@ -290,6 +290,8 @@ All notable changes to Tarn are documented in this file. The format is based on
   aimed at Reader no longer lands on Bookmark.
 - On macOS and Windows, Reopen Closed Tab puts a tab back where it was in the sidebar instead of
   at the end of the list.
+- On macOS and Windows, an IP address too long for the address field or a split view's header
+  loses its end instead of its start.
 - On macOS and Windows, deleting a note, snippet or AI command in Settings asks first, as on
   Linux, iOS and Android, instead of removing it at the first click.
 - On macOS and Windows, a page in a link peek or mini window that shows an alert, a confirmation

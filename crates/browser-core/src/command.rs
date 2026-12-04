@@ -393,14 +393,25 @@ pub fn engine_key(private: bool, profile: store::Id) -> String {
     if private { "search_engine.private".into() } else { format!("search_engine.{profile}") }
 }
 
-/// Keeps the end of a long host, where the registrable domain is, and drops its start.
+/// Keeps the end of a long host, where the registrable domain is, and drops its start; an IP
+/// address, which has no registrable domain, keeps its start instead.
 pub fn host_tail(host: &str, max: usize) -> String {
     let count = host.chars().count();
     if count <= max {
         return host.to_owned();
     }
+    if !cuts_start(host) {
+        let head: String = host.chars().take(max - 1).collect();
+        return format!("{head}…");
+    }
     let tail: String = host.chars().skip(count - (max - 1)).collect();
     format!("…{tail}")
+}
+
+/// Whether a host too wide for its place loses its start, as a name does to keep its registrable
+/// domain; an IP address loses its end.
+pub fn cuts_start(host: &str) -> bool {
+    host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).unwrap_or(host).parse::<std::net::IpAddr>().is_err()
 }
 
 /// The host a page belongs to; a `blob:` page belongs to the host of the URL it wraps.
@@ -538,6 +549,15 @@ pub fn rank_commands<'a>(query: &str, commands: impl IntoIterator<Item = (&'a st
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_ip_address_keeps_its_start_where_a_name_keeps_its_end() {
+        assert!(super::cuts_start("mail.example.com"));
+        assert!(!super::cuts_start("192.168.100.200"));
+        assert!(!super::cuts_start("[fe80::1234:5678:9abc:def0]"));
+        assert_eq!(super::host_tail("192.168.100.200", 8), "192.168…");
+        assert_eq!(super::host_tail("mail.example.com", 8), "…ple.com");
+    }
+
     #[test]
     fn a_host_is_read_from_an_address_text() {
         use super::host_of;

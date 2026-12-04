@@ -195,8 +195,9 @@ pub(crate) fn sidebar_address(b: &Browser, cx: &mut Context<Browser>) -> Div {
     let trailing_shown =
         reader.is_some() || mute.is_some() || engine.is_some() || site.controls && (b.address_hovered == Some("sidebar") || b.share_menu.is_open() || marked);
     // Row-reversed, so a host too wide for the pill loses its start, not its registrable domain.
-    let host =
-        div().flex_auto().min_w_0().overflow_hidden().flex().flex_row_reverse().child(div().flex_1()).child(div().flex_none().text_color(color).child(text));
+    let host = div().flex_auto().min_w_0().overflow_hidden().flex();
+    let host = if browser_core::command::cuts_start(&text) { host.flex_row_reverse().child(div().flex_1()) } else { host };
+    let host = host.child(div().flex_none().text_color(color).child(text));
     let field =
         tab_stop(div().id("address"))
             .occlude()
@@ -633,16 +634,12 @@ fn hidden_field(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
         .child(b.command.clone())
 }
 
-/// Clips the host from the left, so a host wider than its box still shows its registrable domain.
-pub(crate) fn tail_first(clip: Div, text: impl IntoElement, color: gpui::Rgba) -> Div {
-    clip.min_w_0()
-        .overflow_hidden()
-        .whitespace_nowrap()
-        .flex()
-        .flex_row_reverse()
-        .child(div().flex_1())
-        .child(div().flex_none().text_color(color).child(text))
-        .child(div().flex_1())
+/// Clips the host from the left, so a host wider than its box still shows its registrable domain;
+/// an IP address is clipped from the right.
+pub(crate) fn tail_first(clip: Div, text: String, color: gpui::Rgba) -> Div {
+    let clip = clip.min_w_0().overflow_hidden().whitespace_nowrap().flex();
+    let clip = if browser_core::command::cuts_start(&text) { clip.flex_row_reverse() } else { clip.flex_row() };
+    clip.child(div().flex_1()).child(div().flex_none().text_color(color).child(text)).child(div().flex_1())
 }
 
 fn devtools(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
