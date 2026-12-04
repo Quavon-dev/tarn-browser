@@ -29,6 +29,7 @@ fn the_mac_layout_answers_the_macos_keys() {
     app.set_viewport(Size::new(Points(1376.), Points(1032.))).unwrap();
     app.wait_for("label:Menu").unwrap();
     app.press("label:Menu").unwrap();
+    app.press("label:More").unwrap();
     app.wait_for("label:Settings").unwrap();
     app.press("label:Settings").unwrap();
     app.press("label:Appearance").unwrap();

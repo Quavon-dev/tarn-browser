@@ -8,6 +8,7 @@ use nsh_testing::{DialogAnswer, Headless, WAIT};
 
 fn settings(app: &mut Headless, search: &str, hit: &str) {
     app.press("label:Menu").unwrap();
+    app.press("label:More").unwrap();
     app.wait_for("label:Settings").unwrap();
     app.press("label:Settings").unwrap();
     app.type_text("label:Search settings", search).unwrap();
@@ -101,6 +102,7 @@ fn phone_snippets_assistant_tabs_capture_and_density() {
     app.press("label:Done").unwrap();
     app.wait_for_gone("label:Back to Settings", WAIT).unwrap();
     app.press("label:Menu").unwrap();
+    app.press("label:More").unwrap();
     app.wait_for("label:Settings").unwrap();
     app.press("label:Settings").unwrap();
     app.wait_for("label:Search settings").unwrap();
@@ -119,9 +121,13 @@ fn phone_snippets_assistant_tabs_capture_and_density() {
     app.press("label:Menu").unwrap();
     app.wait_for("label:Find in Page").unwrap();
     assert!(!app.screen().matches("label:Ask Assistant").unwrap(), "Ask Assistant waits for AI in Settings");
-    for entry in ["Take Screenshot", "Capture Area", "Capture Element", "Capture Full Page", "Insert Snippet…"] {
+    assert!(app.screen().matches("label:Insert Snippet…").unwrap(), "the Menu lists Insert Snippet…");
+    app.press("label:Capture").unwrap();
+    for entry in ["Take Screenshot", "Capture Area", "Capture Element", "Capture Full Page"] {
         assert!(app.screen().matches(&format!("label:{entry}")).unwrap(), "the Menu lists {entry}");
     }
+    app.press("label:Back to Menu").unwrap();
+    app.wait_for("label:Find in Page").unwrap();
     app.press("label:Menu").unwrap();
     app.wait_for_gone("label:Find in Page", WAIT).unwrap();
 

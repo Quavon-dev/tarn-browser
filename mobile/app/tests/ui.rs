@@ -121,6 +121,7 @@ fn the_phone_shell_opens_tabs_spaces_and_settings() {
 
     app.press("label:Menu").unwrap();
     app.wait_for("label:Find in Page").unwrap();
+    app.press("label:More").unwrap();
     app.press("New Tab >> nth=0").unwrap();
     app.wait_for("label:Cancel").unwrap();
     app.type_text("id:address", "example.org").unwrap();
@@ -149,6 +150,7 @@ fn the_phone_shell_opens_tabs_spaces_and_settings() {
     app.wait_for_gone("label:Private space: kept in memory only", WAIT).unwrap();
 
     app.press("label:Menu").unwrap();
+    app.press("label:More").unwrap();
     app.wait_for("Spaces and Profiles").unwrap();
     app.press("Spaces and Profiles").unwrap();
     app.wait_for("New Space").unwrap();
@@ -162,6 +164,7 @@ fn the_phone_shell_opens_tabs_spaces_and_settings() {
     app.press("Done").unwrap();
 
     app.press("label:Menu").unwrap();
+    app.press("label:More").unwrap();
     app.wait_for("label:Settings").unwrap();
     app.press("label:Settings").unwrap();
     app.wait_for("label:Strict").unwrap();
@@ -176,6 +179,7 @@ fn the_phone_shell_opens_tabs_spaces_and_settings() {
 
     app.press("label:Menu").unwrap();
     app.wait_for("label:Find in Page").unwrap();
+    app.press("label:More").unwrap();
     app.press("New Tab >> nth=0").unwrap();
     app.wait_for("label:Cancel").unwrap();
     app.type_text("id:address", "example.org").unwrap();

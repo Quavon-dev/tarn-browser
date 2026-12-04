@@ -21,6 +21,19 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### Page menu with the page on top (2026-12-04)
+
+What it does: the page menu starts with the site, its Shield level and a star that saves it, then
+Share, Copy Link, Reader and Find as big buttons and the tab actions as one row; Capture and the
+less used items sit one step deeper, under Capture and More. On wide windows it is a card under or
+above the menu button.
+Shared API: none beyond what the old menu called; the structure is in `mobile/app/src/ui/menu.rs`.
+Reference: `mobile/app/src/ui/menu.rs`, `mobile/app/tests/page_menu.rs`.
+
+- [ ] Linux — its own page menu in `linux/src/ui/panels.rs` and `linux/src/ui/tools.rs`
+- [x] iOS
+- [x] Android
+
 ### Bookmarks in the sidebar and a Library that stays open (2026-12-03)
 
 What it does: the sidebar lists the profile's bookmarks under a folded Bookmarks header, folders

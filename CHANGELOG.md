@@ -8,6 +8,11 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
+- The page menu on iOS and Android is shorter and starts with the page: its site, Shield level and
+  a star that saves it to the Reading List, then Share, Copy Link, Reader and Find as big buttons
+  and the tab actions as one row. Capture and the less used items sit one step deeper, under
+  Capture and More. On iPad and wide windows it opens as a card above the menu button, and in the
+  Gestures layout holding the menu button opens Share.
 - On iOS and Android, Gestures is the main layout: a new install starts in it, and so does anyone
   who never picked a layout, with one bar at the bottom and swipes between tabs. Anyone who picked
   Touch keeps it, and Settings › Appearance › Layout still switches. A tablet's Mac layout falls

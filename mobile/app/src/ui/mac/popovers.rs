@@ -28,11 +28,12 @@ pub struct Anchors {
     pub downloads: ElementRef,
     pub toggle: ElementRef,
     pub new_space: ElementRef,
+    pub menu: ElementRef,
 }
 
 impl Default for Anchors {
     fn default() -> Self {
-        Self { shield: element_ref(), share: element_ref(), downloads: element_ref(), toggle: element_ref(), new_space: element_ref() }
+        Self { shield: element_ref(), share: element_ref(), downloads: element_ref(), toggle: element_ref(), new_space: element_ref(), menu: element_ref() }
     }
 }
 

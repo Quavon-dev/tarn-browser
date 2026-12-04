@@ -16,6 +16,7 @@ fn a_note_is_written_edited_and_deleted_from_phone_settings() {
     app.on_dialog(|_| DialogAnswer::Press("Delete".into()));
     app.wait_for("label:Menu").unwrap();
     app.press("label:Menu").unwrap();
+    app.press("label:More").unwrap();
     app.wait_for("label:Settings").unwrap();
     let passes = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let seen = passes.clone();

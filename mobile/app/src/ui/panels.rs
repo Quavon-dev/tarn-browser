@@ -85,7 +85,7 @@ pub fn panel(ui: Ui) -> impl IntoElement {
 fn sheet_body(ui: Ui, screen: Screen) -> Option<AnyElement> {
     Some(match screen {
         Screen::Tabs => tabs(ui).into_element(),
-        Screen::Menu => menu(ui).into_element(),
+        Screen::Menu => super::menu::menu(ui).into_element(),
         Screen::Shield => site_shield(ui).into_element(),
         Screen::Settings => settings(ui).into_element(),
         Screen::History => history(ui).into_element(),
@@ -119,7 +119,8 @@ fn has_sheet(screen: Screen) -> bool {
 /// over the page once closed, which lays out at once beneath it. In a private space it goes at once.
 pub fn sheets(ui: Ui) -> impl IntoElement {
     let screen = shown_screen(ui);
-    let sheet_screen = computed(move || screen.get().filter(|s| has_sheet(*s) && !(*s == Screen::Tabs && deck_shown(ui))));
+    let sheet_screen =
+        computed(move || screen.get().filter(|s| has_sheet(*s) && !(*s == Screen::Tabs && deck_shown(ui)) && !(*s == Screen::Menu && super::menu::carded(ui))));
     tarn_nsh_shared::motion::presence(
         move || sheet_screen.get(),
         move |_| ui.read(|s| s.model.private()) || (ui.screen.get_untracked() == Screen::Tabs && deck_shown(ui)),
@@ -241,7 +242,7 @@ fn sheet(ui: Ui, screen: Screen, body: AnyElement) -> impl IntoElement {
     holder.child(card)
 }
 
-fn group() -> View {
+pub(super) fn group() -> View {
     view().mb(px(-1.))
 }
 
@@ -445,162 +446,6 @@ fn tab_card(ui: Ui, key: TabKey, title: String, url: String) -> View {
                 })
                 .child(super::gesture::top_of_face(ui, key)),
         )
-}
-
-fn menu(ui: Ui) -> impl IntoElement {
-    let private = move || ui.read(|s| s.model.private());
-    let zoom = move |delta: f64| ui.act(|s| s.zoom_by(delta));
-    let level = computed(move || ui.read(|s| (s.active_page().map_or(1.0, |p| p.zoom) * 100.).round() as i64));
-    let shareable = computed(move || ui.read(|s| s.share_url().is_some()));
-    let tab = computed(move || ui.read(|s| s.model.active.is_some()));
-    view()
-        .gap_2()
-        .child(when(move || ui.gesture.get(), move || super::gesture::menu_actions(ui)))
-        .child(framed(
-            group()
-                .child(command_row("New Tab", glyphs::PLUS, move || super::bars::open_new_tab(ui)))
-                .child(command_row("Open File…", glyphs::FOLDER_OPEN, move || open_file(ui)))
-                .child(
-                    when(private, move || {
-                        command_row("Close Private Space", glyphs::HAND, move || {
-                            ui.act(|s| {
-                                s.close_private();
-                                Vec::new()
-                            });
-                            ui.show(Screen::Browse);
-                        })
-                    })
-                    .otherwise(move || {
-                        command_row("Private Space", glyphs::HAND, move || {
-                            ui.act(|s| {
-                                s.enter_private();
-                                Vec::new()
-                            });
-                            ui.show(Screen::Browse);
-                        })
-                    }),
-                )
-                .child(when(
-                    move || !ui.read(|s| s.in_burner() || <crate::data::Data as crate::data::Platform>::private_process()),
-                    move || {
-                        command_row("New Burner Tab", glyphs::FLAME, move || {
-                            ui.act(|s| {
-                                s.open_burner();
-                                Vec::new()
-                            });
-                            ui.show(Screen::Browse);
-                        })
-                    },
-                ))
-                .child(when(
-                    move || ui.read(|s| s.model.assistant_offered(&s.core, Some(&s.active_url()).filter(|u| !u.is_empty()).map(String::as_str))),
-                    move || command_row("Ask Assistant", glyphs::SPARKLES, move || super::assistant::open(ui, false)),
-                ))
-                .child(when(
-                    move || ui.read(|s| !s.model.closed_tabs.is_empty()),
-                    move || {
-                        command_row("Reopen Closed Tab", glyphs::UNDO_2, move || {
-                            ui.act(|s| {
-                                if !s.reopen_closed() {
-                                    s.notice = Some("No closed tab to reopen.".into());
-                                }
-                                Vec::new()
-                            });
-                            ui.show(Screen::Browse);
-                        })
-                    },
-                )),
-        ))
-        .child(framed(
-            group()
-                .child(dynamic(move || tab.get().then(|| command_row("Find in Page", glyphs::SEARCH, move || ui.show(Screen::Find)))))
-                .child(command_row("Find in Tabs", glyphs::SEARCH, move || ui.show(Screen::FindTabs)))
-                .child(when(move || ui.read(|s| s.offers_reader()), move || command_row("Reader", glyphs::BOOK_OPEN, move || ui.act(|s| s.open_reader()))))
-                .child(when(
-                    move || tab.get(),
-                    move || {
-                        view()
-                            .flex_row()
-                            .flex_wrap()
-                            .items_center()
-                            .gap_3()
-                            .px_3()
-                            .py_1()
-                            .min_h(px(TOUCH_TARGET))
-                            .border_b_1()
-                            .border_color(Theme::separator)
-                            .child(glyph_icon(glyphs::ZOOM_IN))
-                            .child(label("Zoom").number_of_lines(1).flex_1().min_w(px(96.)))
-                            .child(
-                                view()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap_3()
-                                    .child(pill("−", move || zoom(-0.1)).accessibility_label("Zoom Out"))
-                                    .child(dynamic(move || Some(pill(format!("{}%", level.get()), move || zoom(0.0)).accessibility_label("Actual Size"))))
-                                    .child(pill("+", move || zoom(0.1)).accessibility_label("Zoom In")),
-                            )
-                    },
-                ))
-                .child(command_row("Shield and Settings for This Site", glyphs::SHIELD, move || ui.show(Screen::Shield)))
-                .child(when(
-                    move || ui.read(|s| s.zappable()),
-                    move || {
-                        command_row("Zap Element", glyphs::ZAP, move || {
-                            ui.show(Screen::Browse);
-                            ui.act(|s| s.pick());
-                        })
-                    },
-                ))
-                .child(when(
-                    move || ui.read(|s| s.offers_capture()),
-                    move || {
-                        group()
-                            .child(command_row("Take Screenshot", glyphs::CAMERA, move || {
-                                ui.show(Screen::Browse);
-                                ui.act(|s| s.take_screenshot());
-                            }))
-                            .child(command_row("Capture Area", glyphs::CAMERA, move || super::capture::capture_area(ui)))
-                            .child(command_row("Capture Element", glyphs::CAMERA, move || super::capture::capture_element(ui)))
-                            .child(command_row("Capture Full Page", glyphs::CAMERA, move || {
-                                ui.show(Screen::Browse);
-                                ui.act(|s| s.capture_full_page());
-                            }))
-                            .child(command_row("Insert Snippet\u{2026}", glyphs::FILE_TEXT, move || sheets::open_insert_snippet(ui)))
-                    },
-                )),
-        ))
-        .child(framed(
-            group()
-                .child(command_row("History", glyphs::HISTORY, move || ui.show(Screen::History)))
-                .child(command_row("Downloads", glyphs::CIRCLE_ARROW_DOWN, move || ui.show(Screen::Downloads)))
-                .child(command_row("Spaces and Profiles", glyphs::PERSON, move || ui.show(Screen::Spaces)))
-                .child(command_row("Settings", glyphs::GEAR, move || ui.show(Screen::Settings)))
-                .child(when(move || !private(), move || command_row("Extensions", glyphs::BRACES, move || ui.show(Screen::Extensions)))),
-        ))
-        .child(super::extensions::actions(ui))
-        .child(framed(
-            group()
-                .child(dynamic(move || {
-                    shareable.get().then(|| {
-                        view()
-                            .child(command_row("Share…", glyphs::SHARE, move || ui.show(Screen::Share)))
-                            .child(command_row("Show QR Code", glyphs::QR_CODE, move || ui.show(Screen::Qr)))
-                            .child(command_row("Copy Clean Link", glyphs::LINK, move || {
-                                ui.copy_link(None, true);
-                                ui.show(Screen::Browse);
-                            }))
-                            .child(command_row("Save to Reading List", glyphs::BOOKMARK, move || {
-                                ui.act(|s| {
-                                    s.save_for_later(browser_core::now());
-                                    Vec::new()
-                                });
-                                ui.show(Screen::Browse);
-                            }))
-                    })
-                }))
-                .child(command_row("Reading List", glyphs::BOOKMARK, move || ui.show(Screen::ReadingList))),
-        ))
 }
 
 pub(super) fn default_levels(ui: Ui) -> View {
