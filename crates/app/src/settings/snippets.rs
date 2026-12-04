@@ -158,7 +158,7 @@ impl SettingsWindow {
                             row_action(("snippet-edit", ix), Icon::Pencil, "Edit")
                                 .on_click(cx.listener(move |this, _, window, cx| this.edit_snippet(edit.clone(), window, cx))),
                         )
-                        .child(row_action(("snippet-delete", ix), Icon::Trash, "Delete").on_click(cx.listener(move |this, _, window, cx| {
+                        .child(row_action(("snippet-delete", ix), Icon::Trash, "Delete\u{2026}").on_click(cx.listener(move |this, _, window, cx| {
                             this.ask(&question, Some("The snippet is removed from this profile."), &["Delete"], window, cx, move |this, _, cx| {
                                 this.delete_snippet(profile, id, cx)
                             });

@@ -164,7 +164,7 @@ impl SettingsWindow {
                                 this.edit_note(note, window, cx);
                             }
                         })))
-                        .child(row_action(("note-delete", ix), Icon::Trash, "Delete").on_click(cx.listener(move |this, _, window, cx| {
+                        .child(row_action(("note-delete", ix), Icon::Trash, "Delete\u{2026}").on_click(cx.listener(move |this, _, window, cx| {
                             this.ask(&question, Some("The note is removed from this profile."), &["Delete"], window, cx, move |this, _, cx| {
                                 this.delete_note(profile, id, cx)
                             });

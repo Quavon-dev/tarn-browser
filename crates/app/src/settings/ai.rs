@@ -290,7 +290,7 @@ impl SettingsWindow {
                     row_action(("command-edit", ix), Icon::Pencil, "Edit")
                         .on_click(cx.listener(move |this, _, window, cx| this.edit_command(edit.clone(), window, cx))),
                 )
-                .child(row_action(("command-delete", ix), Icon::Trash, "Delete").on_click(cx.listener(move |this, _, window, cx| {
+                .child(row_action(("command-delete", ix), Icon::Trash, "Delete\u{2026}").on_click(cx.listener(move |this, _, window, cx| {
                     this.ask(&question, Some("The command is removed from this profile."), &["Delete"], window, cx, move |this, _, cx| {
                         this.delete_command(profile, id, cx)
                     });
