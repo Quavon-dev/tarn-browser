@@ -75,7 +75,7 @@ impl Pane {
     }
 
     pub(super) fn new(cx: &mut Context<SettingsWindow>) -> Pane {
-        let repo = cx.new(|cx| TextInput::new("owner/repository or a github.com address", cx));
+        let repo = cx.new(|cx| TextInput::new("owner/repository or a github.com address", cx).tab_stop());
         let repo_submit = cx.subscribe(&repo, |this: &mut SettingsWindow, repo, event, cx| {
             if matches!(event, TextInputEvent::Submit) {
                 let input = repo.read(cx).text().trim().to_owned();
@@ -462,7 +462,7 @@ impl SettingsWindow {
         let mut subscriptions = Vec::new();
         for (name, color) in theme::editable_colors(&parsed.tokens) {
             let input = cx.new(|cx| {
-                let mut input = TextInput::new("#rrggbb", cx);
+                let mut input = TextInput::new("#rrggbb", cx).tab_stop();
                 input.set_text(hex(color), cx);
                 input
             });

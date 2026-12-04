@@ -50,16 +50,17 @@ fn placeholders() -> String {
 
 impl Pane {
     pub(super) fn new(cx: &mut Context<SettingsWindow>) -> Pane {
-        let token = cx.new(|cx| TextInput::new("Claude API key", cx).masked());
-        let model = cx.new(|cx| TextInput::new(ai_settings::DEFAULT_OLLAMA_MODEL, cx));
+        let token = cx.new(|cx| TextInput::new("Claude API key", cx).tab_stop().masked());
+        let model = cx.new(|cx| TextInput::new(ai_settings::DEFAULT_OLLAMA_MODEL, cx).tab_stop());
         let cli = cx.new(|cx| {
             TextInput::new(
                 if cfg!(windows) { r"Full path, such as C:\Users\you\.local\bin\claude.exe" } else { "Full path, such as /opt/homebrew/bin/claude" },
                 cx,
             )
+            .tab_stop()
         });
-        let command_name = cx.new(|cx| TextInput::new("Name", cx));
-        let command_template = cx.new(|cx| TextInput::new("Rewrite {selection} as a haiku. {question}", cx));
+        let command_name = cx.new(|cx| TextInput::new("Name", cx).tab_stop());
+        let command_template = cx.new(|cx| TextInput::new("Rewrite {selection} as a haiku. {question}", cx).tab_stop());
         let submit = |this: &mut SettingsWindow, _: Entity<TextInput>, event: &TextInputEvent, cx: &mut Context<SettingsWindow>| match event {
             TextInputEvent::Submit => this.save_command(cx),
             TextInputEvent::Cancel => {

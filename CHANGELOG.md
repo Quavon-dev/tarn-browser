@@ -279,6 +279,8 @@ All notable changes to Tarn are documented in this file. The format is based on
   inside its column instead of running over the next one.
 - On Windows, Alt+Left and Alt+Right go back and forward wherever the keyboard is, not only while
   the page has it, and step one page at a time.
+- In Settings, Tab and Shift+Tab move between text fields too, so a new snippet's name, a note's
+  title and body or the two sync passphrases can be filled in from the keyboard.
 - Settings › Sync keeps Join and Start New inside the card, with their description wrapping
   beside them, instead of pushing Start New off its edge.
 - In Chromium tabs, a page on your own computer or network whose page process ended, such as

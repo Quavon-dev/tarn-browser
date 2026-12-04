@@ -27,9 +27,9 @@ pub(super) struct Pane {
 
 impl Pane {
     pub(super) fn new(cx: &mut Context<SettingsWindow>) -> Pane {
-        let search = cx.new(|cx| TextInput::new("Search notes", cx));
-        let title = cx.new(|cx| TextInput::new("Title", cx));
-        let body = cx.new(|cx| TextInput::new("Note", cx));
+        let search = cx.new(|cx| TextInput::new("Search notes", cx).tab_stop());
+        let title = cx.new(|cx| TextInput::new("Title", cx).tab_stop());
+        let body = cx.new(|cx| TextInput::new("Note", cx).tab_stop());
         let submit = |this: &mut SettingsWindow, _: Entity<TextInput>, event: &TextInputEvent, cx: &mut Context<SettingsWindow>| match event {
             TextInputEvent::Submit => this.save_note(cx),
             TextInputEvent::Cancel => {

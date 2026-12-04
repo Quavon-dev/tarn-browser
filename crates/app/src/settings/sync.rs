@@ -22,8 +22,8 @@ pub(super) struct Pane {
 impl Pane {
     pub(super) fn new(cx: &mut Context<SettingsWindow>) -> Pane {
         Pane {
-            passphrase: cx.new(|cx| TextInput::new("Passphrase", cx).masked()),
-            confirmation: cx.new(|cx| TextInput::new("Passphrase again, for a new sync set", cx).masked()),
+            passphrase: cx.new(|cx| TextInput::new("Passphrase", cx).tab_stop().masked()),
+            confirmation: cx.new(|cx| TextInput::new("Passphrase again, for a new sync set", cx).tab_stop().masked()),
             folder: None,
             message: None,
         }

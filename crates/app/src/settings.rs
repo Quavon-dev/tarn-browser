@@ -398,8 +398,8 @@ impl SettingsWindow {
                 // The pane list is a tab stop, so Tab and Shift+Tab come back to its Up and Down.
                 let focus = cx.focus_handle().tab_stop(true);
                 window.focus(&focus);
-                let repo_input = cx.new(|cx| TextInput::new("owner/repository, a github.com or Chrome Web Store address", cx));
-                let search = cx.new(|cx| TextInput::new("Search", cx));
+                let repo_input = cx.new(|cx| TextInput::new("owner/repository, a github.com or Chrome Web Store address", cx).tab_stop());
+                let search = cx.new(|cx| TextInput::new("Search", cx).tab_stop());
                 let inputs = [
                     cx.subscribe(&repo_input, |this: &mut SettingsWindow, _, event, cx| {
                         if matches!(event, TextInputEvent::Submit) {
