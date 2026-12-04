@@ -25,9 +25,9 @@ pub(super) struct Pane {
 
 impl Pane {
     pub(super) fn new(cx: &mut Context<SettingsWindow>) -> Pane {
-        let search = cx.new(|cx| TextInput::new("Search snippets", cx));
-        let name = cx.new(|cx| TextInput::new("name", cx));
-        let body = cx.new(|cx| TextInput::new("Text to insert", cx));
+        let search = cx.new(|cx| TextInput::new("Search snippets", cx).tab_stop());
+        let name = cx.new(|cx| TextInput::new("name", cx).tab_stop());
+        let body = cx.new(|cx| TextInput::new("Text to insert", cx).tab_stop());
         let submit = |this: &mut SettingsWindow, _: Entity<TextInput>, event: &TextInputEvent, cx: &mut Context<SettingsWindow>| match event {
             TextInputEvent::Submit => this.save_snippet(cx),
             TextInputEvent::Cancel => {
@@ -151,16 +151,18 @@ impl SettingsWindow {
             group()
                 .children(shown.into_iter().enumerate().map(|(ix, snippet)| {
                     let (id, edit) = (snippet.id, snippet.clone());
+                    let question = format!("Delete ;{}?", snippet.name);
                     row(ix == 0)
                         .child(text_lines(snippet.name.clone(), preview(&snippet.body)))
                         .child(
                             row_action(("snippet-edit", ix), Icon::Pencil, "Edit")
                                 .on_click(cx.listener(move |this, _, window, cx| this.edit_snippet(edit.clone(), window, cx))),
                         )
-                        .child(
-                            row_action(("snippet-delete", ix), Icon::Trash, "Delete")
-                                .on_click(cx.listener(move |this, _, _, cx| this.delete_snippet(profile, id, cx))),
-                        )
+                        .child(row_action(("snippet-delete", ix), Icon::Trash, "Delete\u{2026}").on_click(cx.listener(move |this, _, window, cx| {
+                            this.ask(&question, Some("The snippet is removed from this profile."), &["Delete"], window, cx, move |this, _, cx| {
+                                this.delete_snippet(profile, id, cx)
+                            });
+                        })))
                 }))
                 .into_any_element()
         };

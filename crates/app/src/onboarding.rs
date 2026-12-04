@@ -671,7 +671,7 @@ fn body(b: &Browser, s: &Setup, step: Step, cx: &mut Context<Browser>) -> AnyEle
             .into_any_element(),
         Step::Source => {
             let installed = |source: Source| source != Source::Fresh && s.icons.get(source as usize).is_some_and(Option::is_some);
-            let mut order = Source::ALL;
+            let mut order: Vec<Source> = Source::ALL.into_iter().filter(|s| s.here()).collect();
             order.sort_by_key(|source| (!installed(*source), *source == Source::Fresh));
             let grid = div().grid().grid_cols(4).gap_3().children(order.into_iter().map(|source| {
                 let ix = source as usize;
@@ -1064,7 +1064,7 @@ fn mini_window(b: &Browser, s: &Setup, active: Option<usize>, overlay: Option<An
             .flex()
             .flex_col()
             .gap_1p5()
-            .child(div().flex().items_center().gap_2().px_2().child(dots()).child(strip))
+            .child(div().flex().items_center().gap_2().px_2().when(cfg!(target_os = "macos"), |d| d.child(dots())).child(strip))
             .child(toolbar())
             .child(div().flex_1().flex().p(px(margin)).pt_0().child(page))
     } else {
@@ -1080,7 +1080,7 @@ fn mini_window(b: &Browser, s: &Setup, active: Option<usize>, overlay: Option<An
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(dots())
+                    .when(cfg!(target_os = "macos"), |d| d.child(dots()))
                     .child(tool(Icon::Sidebar))
                     .child(div().flex_1())
                     .when(c.address_in_sidebar, |d| d.child(tool(Icon::Back)).child(tool(Icon::Forward)).child(tool(Icon::Reload))),
@@ -1411,7 +1411,7 @@ fn constellation(b: &Browser, s: &Setup, reduce: bool) -> AnyElement {
             e.left(px(C + angle.cos() * radius - size / 2.)).top(px(C + angle.sin() * radius - size / 2.))
         })
     };
-    let browsers: Vec<Source> = Source::ALL.into_iter().filter(|s| *s != Source::Fresh).collect();
+    let browsers: Vec<Source> = Source::ALL.into_iter().filter(|s| *s != Source::Fresh && s.here()).collect();
     let count = browsers.len() as f32;
     let outer = browsers
         .into_iter()

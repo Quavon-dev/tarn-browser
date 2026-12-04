@@ -50,6 +50,10 @@ pub trait Host: Copy + 'static {
     fn layout(self) -> Option<Layout> {
         None
     }
+    /// Where a theme file is saved by default.
+    fn save_dir(self) -> Option<PathBuf> {
+        std::env::home_dir().map(|h| h.join("Downloads"))
+    }
     fn open_link(self, url: &'static str);
     /// Saves the logo choice and shows it, in the app and as its icon where the platform allows.
     fn set_logo(self, original: bool) -> bool;
@@ -226,7 +230,7 @@ impl<H: Host> Pane<H> {
         };
         let file: String = name.chars().map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' { c } else { '_' }).collect();
         let mut dialog = SaveDialog::new().file_name(format!("{}.css", file.trim())).filter(FileFilter::new("Theme", ["css"]));
-        if let Some(downloads) = std::env::home_dir().map(|h| h.join("Downloads")) {
+        if let Some(downloads) = self.host.save_dir() {
             dialog = dialog.directory(downloads);
         }
         detached(async move {

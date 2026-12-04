@@ -23,7 +23,7 @@ impl Browser {
             Ok(json) => json,
             Err(e) => return self.show_toast(e, None, cx),
         };
-        let dir = std::env::home_dir().map(|h| h.join("Downloads")).unwrap_or_default();
+        let dir = engine::downloads::default_folder().unwrap_or_default();
         let path = cx.prompt_for_new_path(&dir, Some(&space_share::file_name(&space.space.name)));
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(path))) = path.await else { return };

@@ -189,7 +189,7 @@ pub(crate) fn history(b: &Browser, page: &PageState, cx: &mut Context<Browser>) 
 pub(crate) fn sidebar_address(b: &Browser, cx: &mut Context<Browser>) -> Div {
     let site = site(b);
     forget_share_anchor(b, &site);
-    let (text, color) = if site.host.is_some() { address_text(&site) } else { ("Search or type a URL".to_owned(), Secure::faint()) };
+    let (lead, text, color) = if site.host.is_some() { address_parts(&site) } else { (None, "Search or type a URL".to_owned(), Secure::faint()) };
     let reader = reader_button(b, cx).map(IntoElement::into_any_element);
     let mute = mute_button(b, cx).map(IntoElement::into_any_element);
     let engine = engine_badge(b, cx);
@@ -199,57 +199,58 @@ pub(crate) fn sidebar_address(b: &Browser, cx: &mut Context<Browser>) -> Div {
         || mute.is_some()
         || engine.is_some()
         || site.controls && (b.address_hovered == Some("sidebar") || b.share_menu.is_open() || marked);
-    let field = tab_stop(div().id("address"))
-        .occlude()
-        .flex_1()
-        .min_w_0()
-        .h(px(PILL))
-        .pl(px(if site.controls { PILL_INSET - 1. } else { 12. }))
-        .pr(px(CHIP_INSET + 2.))
-        .flex()
-        .items_center()
-        .gap(px(FIELD_GAP))
-        .rounded(px(PILL / 2.))
-        .font_family(SYSTEM_FONT)
-        .bg(Secure::chip())
-        .border_1()
-        .border_color(gpui::transparent_black())
-        .child(div().absolute().inset_0().rounded(px(PILL / 2.)).bg(Secure::well()).border_t_1().border_color(Secure::well_edge()))
-        .whitespace_nowrap()
-        .cursor_pointer()
-        .relative()
-        .child(hover_fill_with(PILL / 2., Secure::hover(), Secure::pressed()))
-        .on_click(cx.listener(|b, _, window, cx| open_address(b, window, cx)))
-        .on_mouse_down(MouseButton::Right, cx.listener(|b, _, w, cx| b.address_menu(w, cx)))
-        .child(measure(b.address.field.clone()))
-        .child(address_hover(b, "sidebar", cx))
-        // Round, to sit inside the round field.
-        .map(
-            |d| {
+    // Row-reversed, so a host too wide for the pill loses its start, not its registrable domain.
+    let host = div().flex_auto().min_w_0().overflow_hidden().flex();
+    let host = if browser_core::command::cuts_start(&text) { host.flex_row_reverse().child(div().flex_1()) } else { host };
+    let host = host.child(div().flex_none().text_color(color).child(text));
+    let field =
+        tab_stop(div().id("address"))
+            .occlude()
+            .flex_1()
+            .min_w_0()
+            .h(px(PILL))
+            .pl(px(if site.controls { PILL_INSET - 1. } else { 12. }))
+            .pr(px(CHIP_INSET + 2.))
+            .flex()
+            .items_center()
+            .gap(px(FIELD_GAP))
+            .rounded(px(PILL / 2.))
+            .font_family(SYSTEM_FONT)
+            .bg(Secure::chip())
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .child(div().absolute().inset_0().rounded(px(PILL / 2.)).bg(Secure::well()).border_t_1().border_color(Secure::well_edge()))
+            .whitespace_nowrap()
+            .cursor_pointer()
+            .relative()
+            .child(hover_fill_with(PILL / 2., Secure::hover(), Secure::pressed()))
+            .on_click(cx.listener(|b, _, window, cx| open_address(b, window, cx)))
+            .on_mouse_down(MouseButton::Right, cx.listener(|b, _, w, cx| b.address_menu(w, cx)))
+            .child(measure(b.address.field.clone()))
+            .child(address_hover(b, "sidebar", cx))
+            // Round, to sit inside the round field.
+            .map(|d| {
                 if site.controls {
                     d.child(shield_button(b, &site, 999., PILL - 2. * PILL_INSET, cx))
                 } else {
                     d.child(icon(Icon::Search, 16., Secure::muted()))
                 }
-            },
-        )
-        // Row-reversed, so a host too wide for the pill loses its start, not its registrable domain.
-        .child(
-            div().flex_1().min_w_0().overflow_hidden().flex().flex_row_reverse().child(div().flex_1()).child(div().flex_none().text_color(color).child(text)),
-        )
-        // One row without gaps, which gives back the field's gap before it while none of its chips shows.
-        .child(
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .when(!trailing_shown, |d| d.ml(px(-FIELD_GAP)))
-                .children(request_indicator(b))
-                .children(reader)
-                .children(mute)
-                .children(engine)
-                .when(site.controls, |d| d.child(share_button(b, "sidebar", cx)).child(bookmark_button(b, &site, "sidebar", cx))),
-        );
+            })
+            .children(lead)
+            .child(host)
+            // One row without gaps, which gives back the field's gap before it while none of its chips shows.
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .when(!trailing_shown, |d| d.ml(px(-FIELD_GAP)))
+                    .children(request_indicator(b))
+                    .when(site.controls, |d| d.child(share_button(b, "sidebar", cx)).child(bookmark_button(b, &site, "sidebar", cx)))
+                    .children(reader)
+                    .children(mute)
+                    .children(engine),
+            );
     div()
         .flex()
         .items_center()
@@ -333,6 +334,22 @@ fn address_text(site: &Site) -> (String, gpui::Rgba) {
         (Some(h), true) => (format!("Not Secure — {h}"), Theme::warning()),
         (Some(h), false) => (h.clone(), Secure::text()),
         (None, _) => ("Search or enter address".to_owned(), Secure::faint()),
+    }
+}
+
+/// The address as `address_text`, with "Not Secure" apart: a narrow field cuts its end first, and
+/// only then the host's start, never the word "Not".
+fn address_parts(site: &Site) -> (Option<Div>, String, gpui::Rgba) {
+    match (&site.host, site.insecure) {
+        (Some(h), true) => {
+            let mut label = div().min_w(px(24.)).overflow_hidden().whitespace_nowrap().text_color(Theme::warning()).child("Not Secure —");
+            label.style().flex_shrink = Some(1000.);
+            (Some(label), h.clone(), Theme::warning())
+        }
+        _ => {
+            let (text, color) = address_text(site);
+            (None, text, color)
+        }
     }
 }
 
@@ -519,7 +536,7 @@ fn chip_radius() -> f32 {
 fn origin_chip(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
     let site = site(b);
     forget_share_anchor(b, &site);
-    let (text, color) = address_text(&site);
+    let (lead, text, color) = address_parts(&site);
     tab_stop(div().id("origin"))
         .occlude()
         .w_full()
@@ -549,6 +566,7 @@ fn origin_chip(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
             true => d.child(shield_button(b, &site, chip_radius(), CHIP, cx)),
             false => d.child(div().w(px(28.)).flex().justify_center().child(icon(Icon::Search, ICON, Secure::faint()))),
         }))
+        .children(lead)
         .child(tail_first(div(), text, color))
         .child(
             div()
@@ -558,10 +576,10 @@ fn origin_chip(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
                 .items_center()
                 .justify_end()
                 .children(request_indicator(b))
+                .when(site.controls, |d| d.child(share_button(b, "origin", cx)).child(bookmark_button(b, &site, "origin", cx)))
                 .children(reader_button(b, cx))
                 .children(mute_button(b, cx))
-                .children(engine_badge(b, cx))
-                .when(site.controls, |d| d.child(share_button(b, "origin", cx)).child(bookmark_button(b, &site, "origin", cx))),
+                .children(engine_badge(b, cx)),
         )
 }
 
@@ -581,7 +599,7 @@ fn render_compact(b: &Browser, cx: &mut Context<Browser>) -> Div {
 }
 
 fn compact_address(b: &Browser, site: &Site, title: Option<String>, cx: &mut Context<Browser>) -> Stateful<Div> {
-    let (text, color) = address_text(site);
+    let (lead, text, color) = address_parts(site);
     tab_stop(div().id("address"))
         .occlude()
         .flex_1()
@@ -607,6 +625,7 @@ fn compact_address(b: &Browser, site: &Site, title: Option<String>, cx: &mut Con
         .child(measure(b.address.field.clone()))
         .child(address_hover(b, "compact", cx))
         .when(site.controls, |d| d.child(shield_button(b, site, chip_radius(), CHIP, cx)))
+        .children(lead)
         .child(tail_first(div(), text, color))
         .when_some(title, |d, title| {
             d.child(div().flex_none().text_color(Secure::faint()).child("—"))
@@ -619,10 +638,10 @@ fn compact_address(b: &Browser, site: &Site, title: Option<String>, cx: &mut Con
                 .items_center()
                 .justify_end()
                 .children(request_indicator(b))
+                .when(site.controls, |d| d.child(share_button(b, "compact", cx)).child(bookmark_button(b, site, "compact", cx)))
                 .children(reader_button(b, cx))
                 .children(mute_button(b, cx))
-                .children(engine_badge(b, cx))
-                .when(site.controls, |d| d.child(share_button(b, "compact", cx)).child(bookmark_button(b, site, "compact", cx))),
+                .children(engine_badge(b, cx)),
         )
 }
 
@@ -646,16 +665,12 @@ fn hidden_field(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
         .child(b.command.clone())
 }
 
-/// Clips the host from the left, so a host wider than its box still shows its registrable domain.
-pub(crate) fn tail_first(clip: Div, text: impl IntoElement, color: gpui::Rgba) -> Div {
-    clip.min_w_0()
-        .overflow_hidden()
-        .whitespace_nowrap()
-        .flex()
-        .flex_row_reverse()
-        .child(div().flex_1())
-        .child(div().flex_none().text_color(color).child(text))
-        .child(div().flex_1())
+/// Clips the host from the left, so a host wider than its box still shows its registrable domain;
+/// an IP address is clipped from the right.
+pub(crate) fn tail_first(clip: Div, text: String, color: gpui::Rgba) -> Div {
+    let clip = clip.min_w_0().overflow_hidden().whitespace_nowrap().flex();
+    let clip = if browser_core::command::cuts_start(&text) { clip.flex_row_reverse() } else { clip.flex_row() };
+    clip.child(div().flex_1()).child(div().flex_none().text_color(color).child(text)).child(div().flex_1())
 }
 
 fn devtools(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
@@ -715,6 +730,7 @@ mod tests {
                 include_str!("toolbar.rs"),
                 [
                     "fn address_text(",
+                    "fn address_parts(",
                     "fn shield_button(",
                     "fn origin_chip(",
                     "fn sidebar_address(",

@@ -52,25 +52,25 @@ pub(super) fn entries(
                     out.push(Entry::Header(name, None));
                     out.extend(rows);
                 }
-                if out.is_empty() {
-                    out.push(Entry::Empty(empty_text(page, query)));
-                }
             }
-            out.push(Entry::Gap);
-            out.push(Entry::Header(library::LIBRARY, None));
-            out.push(row(Item::Page(Page::History), "History".into(), None));
-            out.push(row(Item::Page(Page::Bookmarks(None)), "Bookmarks".into(), None));
+            let mut pages = vec![(Page::History, "History".to_owned()), (Page::Bookmarks(None), "Bookmarks".to_owned())];
             if let Some(folder) = b.reading_list() {
-                out.push(row(Item::Page(Page::Bookmarks(Some(folder))), bookmarks::READING_LIST.into(), None));
+                pages.push((Page::Bookmarks(Some(folder)), bookmarks::READING_LIST.to_owned()));
             }
-            out.push(row(Item::Page(Page::Downloads), "Downloads".into(), None));
+            pages.push((Page::Downloads, "Downloads".to_owned()));
             if !b.model.private() {
-                out.push(row(Item::Page(Page::Snapshots), "Snapshots".into(), None));
+                pages.push((Page::Snapshots, "Snapshots".to_owned()));
             }
-            out.push(row(Item::Page(Page::Memory), "Memory".into(), None));
+            pages.push((Page::Memory, "Memory".to_owned()));
             if query.is_empty() && data::available() {
-                out.push(row(Item::Page(Page::Import), "Import Browser Data".into(), None));
+                pages.push((Page::Import, "Import Browser Data".to_owned()));
             }
+            pages.retain(|(_, name)| matches(name, ""));
+            if !pages.is_empty() {
+                out.push(Entry::Gap);
+                out.push(Entry::Header(library::LIBRARY, None));
+            }
+            out.extend(pages.into_iter().map(|(to, name)| row(Item::Page(to), name, None)));
         }
         Page::History => {
             out.push(Entry::Back("History".into()));
@@ -126,7 +126,7 @@ pub(super) fn entries(
             );
         }
     }
-    if out.len() == 1 {
+    if out.len() <= 1 {
         out.push(Entry::Empty(empty_text(page, query)));
     }
     out

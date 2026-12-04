@@ -177,6 +177,7 @@ fn command_for(command: palette::Command) -> Option<Command> {
         | C::PictureInPicture
         | C::ToggleInspector
         | C::MoveInspector
+        | C::ViewSource
         | C::Share => return None,
         C::OpenInTarn => Command::OpenInTarn,
         C::CloseSidePanel => Command::CloseSidePanel,

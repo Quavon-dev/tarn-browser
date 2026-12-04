@@ -80,7 +80,7 @@ impl Pane {
     }
 
     pub(super) fn new(cx: &mut Context<SettingsWindow>) -> Pane {
-        let repo = cx.new(|cx| TextInput::new("owner/repository or a github.com address", cx));
+        let repo = cx.new(|cx| TextInput::new("owner/repository or a github.com address", cx).tab_stop());
         let repo_submit = cx.subscribe(&repo, |this: &mut SettingsWindow, repo, event, cx| {
             if matches!(event, TextInputEvent::Submit) {
                 let input = repo.read(cx).text().trim().to_owned();
@@ -480,7 +480,7 @@ impl SettingsWindow {
         let mut subscriptions = Vec::new();
         for (name, color) in theme::editable_colors(&parsed.tokens) {
             let input = cx.new(|cx| {
-                let mut input = TextInput::new("#rrggbb", cx);
+                let mut input = TextInput::new("#rrggbb", cx).tab_stop();
                 input.set_text(hex(color), cx);
                 input
             });
@@ -565,7 +565,7 @@ impl SettingsWindow {
     fn save_theme_file(&mut self, id: ThemeRef, name: String, cx: &mut Context<Self>) {
         let core = crate::shared::core(cx);
         let Some(css) = theme::css_of(&core.disk, &id) else { return };
-        let dir = std::env::home_dir().map(|h| h.join("Downloads")).unwrap_or_default();
+        let dir = engine::downloads::default_folder().unwrap_or_default();
         let file_name: String = name.chars().map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' { c } else { '_' }).collect();
         let path = cx.prompt_for_new_path(&dir, Some(&format!("{}.css", file_name.trim())));
         cx.spawn(async move |this, cx| {

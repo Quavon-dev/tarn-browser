@@ -111,7 +111,7 @@ pub use nav_policy::{Features, SiteFor};
 #[cfg(any(target_os = "macos", windows))]
 pub use prompts::{Prompt, PromptKind};
 #[cfg(windows)]
-pub use tarn_page_windows::ExtensionPage;
+pub use tarn_page_windows::{ExtensionPage, dismiss_popup as dismiss_extension_popup};
 #[cfg(target_os = "macos")]
 pub use tarn_webkit::ExtensionPage;
 #[cfg(target_os = "macos")]

@@ -41,6 +41,9 @@ const SWITCHES: &[&str] = &[
     // Tarn's runtime is the only extension runtime in Chromium tabs (S18); component extensions
     // such as the PDF viewer still load.
     "disable-extensions",
+    // Chrome's print preview draws in a `chrome://print` frame, which no Chromium page may load
+    // (`nav_policy::chromium_subframe_allowed`); printing opens the system's own dialog instead.
+    "disable-print-preview",
 ];
 /// Switches on Tarn's own argv that would turn off a sandbox, site isolation or web security, run
 /// another program in front of a child, or open a debugging channel; Chromium passes some of the
@@ -91,11 +94,18 @@ const LOCKED: &[(&str, i64)] = &[
     ("profile.default_content_setting_values.local_network_access", 2),
 ];
 
-/// `preferences` with every `LOCKED` value set and `ssl.error_override_allowed` off; unreadable
+/// `preferences` with every `LOCKED` value set, `ssl.error_override_allowed` off, Chrome's
+/// download bubble kept from opening over the page, as Tarn lists downloads itself, and Chrome's
+/// form history and address and card autofill off, as the WebKit clients keep none; unreadable
 /// preferences start fresh, as Chromium itself would.
 fn lock_preferences(preferences: &str) -> String {
     let mut prefs = serde_json::from_str::<serde_json::Value>(preferences).ok().filter(serde_json::Value::is_object).unwrap_or_else(|| serde_json::json!({}));
-    let values = LOCKED.iter().map(|(path, v)| (*path, serde_json::Value::from(*v))).chain([("ssl.error_override_allowed", false.into())]);
+    let values = LOCKED.iter().map(|(path, v)| (*path, serde_json::Value::from(*v))).chain([
+        ("ssl.error_override_allowed", false.into()),
+        ("download_bubble.partial_view_enabled", false.into()),
+        ("autofill.profile_enabled", false.into()),
+        ("autofill.credit_card_enabled", false.into()),
+    ]);
     for (path, value) in values {
         let (parents, leaf) = path.rsplit_once('.').expect("a dotted path");
         let mut node = &mut prefs;
@@ -682,6 +692,10 @@ pub(crate) fn with_store_context(key: String, shield: String, cache: Option<Path
                 ..Default::default()
             };
             let context = request_context_create_context(Some(&settings), Some(&mut super::filter::TarnContextFilter::new(shield.clone(), key.clone())))?;
+            // Chrome paints a view without a page background in its theme's colour, dark grey in
+            // dark mode: a pop-up and a tab before its first frame. Pages get their colour scheme
+            // from the shell's theme (`WebView::set_dark`), not from this.
+            context.set_chrome_color_scheme(ColorVariant::LIGHT, 0);
             CONTEXTS.with_borrow_mut(|c| c.insert(key.clone(), context.clone()));
             Some(context)
         });
@@ -960,6 +974,8 @@ mod tests {
             assert_eq!(got, value, "{path}");
         }
         assert_eq!(all["ssl"]["error_override_allowed"], false);
+        assert_eq!(all["download_bubble"]["partial_view_enabled"], false);
+        assert_eq!((&all["autofill"]["profile_enabled"], &all["autofill"]["credit_card_enabled"]), (&false.into(), &false.into()));
         assert_eq!(parsed(r#"{"profile":{"default_content_setting_values":7}}"#)["profile"]["default_content_setting_values"]["usb_guard"], 2);
         assert_eq!(parsed("")["profile"]["cookie_controls_mode"], 1);
         let kept = parsed(r#"{"profile":{"cookie_controls_mode":2,"name":"x"},"other":true}"#);

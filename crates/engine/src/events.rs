@@ -117,6 +117,9 @@ pub enum Event {
         origin: Option<String>,
     },
     ContentProcessTerminated,
+    /// The page closed its window (`window.close()`), which the engine allows only a window a
+    /// script opened or one with a single page in its history.
+    Closed,
     LinkHovered(Option<String>),
     /// A page entered (`true`) or left full screen for an element (a video). A Chromium page on
     /// Windows fills the shell's window, which the shell shows alone, filling the screen; WebKit

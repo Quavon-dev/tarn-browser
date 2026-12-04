@@ -65,6 +65,10 @@ All notable changes to Tarn are documented in this file. The format is based on
 - Pull to reload on iOS and Android: pulling a page down from its very top reloads it, with the
   platform's own spinner in the theme's accent, in every layout. Pulling further down the page
   just scrolls.
+
+- On macOS and Windows, View Page Source, in the command bar and the View menu, shows the active
+  tab's markup in place of the page until you close it or leave the page. It reads the page as the
+  tab holds it, so nothing is requested again, and shows nothing at Lockdown.
 - Bookmarks in the sidebar, on by default and folded until you open them: every bookmark and
   folder of the profile, folders opening in place and pages opening in a tab. View › Bookmarks in
   Sidebar, the command palette, the section's menu and Settings › Appearance hide them. A profile
@@ -305,6 +309,17 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
+- With Chromium on macOS and Windows, the switch in Settings › Advanced that lets Chromium check the
+  time with Google is now called Let Chromium check the time with Google and says that Tarn blocks
+  the request while it is off. It is still off by default.
+- Pop-ups, the address palette, prompts, toasts, the find bar and switches spring into place on
+  Linux, iOS and Android as on macOS and Windows, pop-ups with a small overshoot. Reduce Motion
+  turns it off.
+- More of Tarn moves instead of snapping: on macOS and Windows an in-window question fades its
+  backdrop in and rises into place, and a screenshot or measuring selection fades in under its
+  hint; on macOS and Windows the Shield card fades in, as it already did on iOS and Android;
+  on every client the find bar shakes when the page has no match. Reduce Motion keeps all of it
+  still.
 - A new app icon and logo: a bold blue peak over a light lake with a white outline, on a warm
   white tile. It replaces the old mountain-lake picture in the Dock, the taskbar, the start page
   and setup, on every client.
@@ -320,17 +335,6 @@ All notable changes to Tarn are documented in this file. The format is based on
   shortcut, which can be placed again), and on Linux windows where the desktop shows a window icon.
   The iOS home-screen icon stays the new one for now, and with Liquid Glass the start page draws the
   original logo without the glass outline.
-- With Chromium on macOS and Windows, the switch in Settings › Advanced that lets Chromium check the
-  time with Google is now called Let Chromium check the time with Google and says that Tarn blocks
-  the request while it is off. It is still off by default.
-- Pop-ups, the address palette, prompts, toasts, the find bar and switches spring into place on
-  Linux, iOS and Android as on macOS and Windows, pop-ups with a small overshoot. Reduce Motion
-  turns it off.
-- More of Tarn moves instead of snapping: on macOS and Windows an in-window question fades its
-  backdrop in and rises into place, and a screenshot or measuring selection fades in under its
-  hint; on macOS and Windows the Shield card fades in, as it already did on iOS and Android;
-  on every client the find bar shakes when the page has no match. Reduce Motion keeps all of it
-  still.
 - The Shield card in Settings › Profile has a new design: deep blue water with Tarn's mark engraved
   in it, the profile's name, its Shield level and three counters on the front, and on the back the
   date it started counting, four stamps (its years, then 100, 1K and 10K stopped, faint until
@@ -390,6 +394,75 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- First-run setup offers only browsers that exist for your system: Safari only on macOS and iOS,
+  Dia only on macOS, Zen only on computers and Arc everywhere but Linux. On Windows and Linux its
+  window previews no longer draw macOS's window buttons.
+- On Windows, Ctrl+H shows history and Ctrl+J shows downloads, as in other Windows browsers, also
+  while a page has the keyboard, where Ctrl+Y stays the page's Redo; F5 reloads also when the
+  sidebar or the address field has the keyboard. Tarn's own keys still work; a custom shortcut
+  you had set to Ctrl+H or Ctrl+J goes back to its default.
+- On Windows, Chrome's own download bubble no longer opens over the
+  page when a download starts; Tarn's download notice and list show it, as in WebKit tabs.
+- On macOS and Windows, a narrow address field no longer cuts "Not Secure — " down to "Secure — "
+  for a plain HTTP page: the warning shortens before the host and is never cut from its start.
+- Find in page in Chromium tabs selects the first match as you type and shows "1 of 3", as in
+  WebKit tabs, instead of only highlighting the matches until you press Enter.
+- On Windows, Settings › Extensions no longer speaks of Safari extensions and the Mac App Store
+  when none are installed, and says which extensions "Allow extensions on every site" covers there.
+- On Windows, a page that closes its own window, such as a sign-in pop-up once you are signed in,
+  closes its tab instead of leaving it open on a blank page; a link peek, an extension's sign-in
+  window or an extension's pop-up that closes itself closes too.
+- On macOS and Windows, switching to a space with no tabs, such as a new private space, puts the
+  cursor in its start page's field, so you can type an address straight away.
+- On Windows, the keyboard shortcuts sheet and tooltips name Page Up, Page Down, the arrow keys,
+  Enter, Backspace and Delete in words instead of Mac symbols, and a long list of keys wraps
+  inside its column instead of running over the next one.
+- On Windows, Alt+Left and Alt+Right go back and forward wherever the keyboard is, not only while
+  the page has it, and step one page at a time.
+- On Windows, an extension's popup opened from a button in the sidebar opens beside it, whole,
+  instead of over the sidebar with its right part hidden behind the page.
+- On macOS and Windows, searching the Library also narrows its History, Bookmarks, Downloads,
+  Snapshots and Memory rows to those that match, so typing "mem" and Return opens Memory.
+- On macOS and Windows, a new profile's first space takes the profile's name instead of "Home", so
+  the space switcher no longer lists several spaces called "Home".
+- On macOS and Windows, the Reader, Mute and engine buttons in the address field stay where they
+  are when the pointer reaches the field; Share and Bookmark appear to their left, so a click
+  aimed at Reader no longer lands on Bookmark.
+- Reopen Closed Tab puts a tab back where it was in the sidebar instead of
+  at the end of the list.
+- On Windows, an extension's popup closes when you click Tarn's sidebar or toolbar, and takes the
+  size of what it shows instead of a fixed 360 by 480 points. Clicking the extension's button while
+  its popup is open closes it instead of opening it again.
+- On Windows, the menu you open by right-clicking a page follows Tarn's light or dark theme instead of
+  Windows' own setting.
+- On Windows, DevTools opens over the right part of Tarn's window instead of in a small window at
+  the screen's top left corner.
+- An IP address too long for the address field or a split view's header
+  loses its end instead of its start.
+- Deleting a note, snippet or AI command in Settings asks first, as on
+  Linux, iOS and Android, instead of removing it at the first click.
+- On macOS and Windows, a page in a link peek that shows an alert, a confirmation or a question moves into
+  a tab and asks there, instead of the dialog being dropped or answered Cancel.
+- On Windows, a pop-up's page without a background of its own shows on white instead of dark grey
+  with unreadable black text.
+- Chromium tabs no longer remember what you type into forms to suggest it again, and keep no
+  addresses or cards for autofill, as WebKit tabs keep none.
+- In Chromium tabs, Print opens the system's print dialog instead of a print preview that never
+  finished loading.
+- On Windows, an extension's popup opens below its button instead of over it, and closes when you
+  click the page, as on macOS, instead of staying open half hidden behind the page.
+- On Windows, F12 and Chromium's other DevTools keys open DevTools only while Settings ›
+  Developer has developer tools on, and never on a site at Lockdown, as Inspect already did.
+- In Chromium tabs, Find on Page scrolls to a match outside the visible part of the page instead
+  of only counting it. A site at Lockdown, where no script of Tarn's runs, still only counts it.
+- In Settings, Tab and Shift+Tab move between text fields too, so a new snippet's name, a note's
+  title and body or the two sync passphrases can be filled in from the keyboard.
+- Settings › Sync keeps Join and Start New inside the card, with their description wrapping
+  beside them, instead of pushing Start New off its edge.
+- In Chromium tabs, a page on your own computer or network whose page process ended, such as
+  after a crash, loads again instead of being stopped as a local network address.
+- In Chromium tabs, Go Back on the certificate warning returns to the page you came from, or
+  closes a tab that has none, instead of leaving Chromium's own warning page in the tab.
 - On iOS and Android with a hardware keyboard, the address field you type into stays clear of the
   system's home indicator instead of sitting under it.
 - Opening a note or snippet in Settings puts the cursor in its first field, so on iOS and Android the

@@ -51,16 +51,17 @@ fn placeholders() -> String {
 
 impl Pane {
     pub(super) fn new(cx: &mut Context<SettingsWindow>) -> Pane {
-        let token = cx.new(|cx| TextInput::new("Claude API key", cx).masked());
-        let model = cx.new(|cx| TextInput::new(ai_settings::DEFAULT_OLLAMA_MODEL, cx));
+        let token = cx.new(|cx| TextInput::new("Claude API key", cx).tab_stop().masked());
+        let model = cx.new(|cx| TextInput::new(ai_settings::DEFAULT_OLLAMA_MODEL, cx).tab_stop());
         let cli = cx.new(|cx| {
             TextInput::new(
                 if cfg!(windows) { r"Full path, such as C:\Users\you\.local\bin\claude.exe" } else { "Full path, such as /opt/homebrew/bin/claude" },
                 cx,
             )
+            .tab_stop()
         });
-        let command_name = cx.new(|cx| TextInput::new("Name", cx));
-        let command_template = cx.new(|cx| TextInput::new("Rewrite {selection} as a haiku. {question}", cx));
+        let command_name = cx.new(|cx| TextInput::new("Name", cx).tab_stop());
+        let command_template = cx.new(|cx| TextInput::new("Rewrite {selection} as a haiku. {question}", cx).tab_stop());
         let submit = |this: &mut SettingsWindow, _: Entity<TextInput>, event: &TextInputEvent, cx: &mut Context<SettingsWindow>| match event {
             TextInputEvent::Submit => this.save_command(cx),
             TextInputEvent::Cancel => {
@@ -283,15 +284,18 @@ impl SettingsWindow {
         let built_in = BUILT_IN.iter().enumerate().map(|(ix, (name, template))| row(ix == 0).child(text_lines(*name, *template)).child(tag()));
         let custom = s.ai_commands.iter().enumerate().map(|(ix, command)| {
             let (id, edit) = (command.id, command.clone());
+            let question = format!("Delete {}?", command.name);
             row(false)
                 .child(text_lines(command.name.clone(), command.template.clone()))
                 .child(
                     row_action(("command-edit", ix), Icon::Pencil, "Edit")
                         .on_click(cx.listener(move |this, _, window, cx| this.edit_command(edit.clone(), window, cx))),
                 )
-                .child(
-                    row_action(("command-delete", ix), Icon::Trash, "Delete").on_click(cx.listener(move |this, _, _, cx| this.delete_command(profile, id, cx))),
-                )
+                .child(row_action(("command-delete", ix), Icon::Trash, "Delete\u{2026}").on_click(cx.listener(move |this, _, window, cx| {
+                    this.ask(&question, Some("The command is removed from this profile."), &["Delete"], window, cx, move |this, _, cx| {
+                        this.delete_command(profile, id, cx)
+                    });
+                })))
         });
         let pane = &self.ai;
         let editing = pane.editing.is_some();

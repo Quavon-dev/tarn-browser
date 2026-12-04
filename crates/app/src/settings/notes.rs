@@ -27,9 +27,9 @@ pub(super) struct Pane {
 
 impl Pane {
     pub(super) fn new(cx: &mut Context<SettingsWindow>) -> Pane {
-        let search = cx.new(|cx| TextInput::new("Search notes", cx));
-        let title = cx.new(|cx| TextInput::new("Title", cx));
-        let body = cx.new(|cx| TextInput::new("Note", cx));
+        let search = cx.new(|cx| TextInput::new("Search notes", cx).tab_stop());
+        let title = cx.new(|cx| TextInput::new("Title", cx).tab_stop());
+        let body = cx.new(|cx| TextInput::new("Note", cx).tab_stop());
         let submit = |this: &mut SettingsWindow, _: Entity<TextInput>, event: &TextInputEvent, cx: &mut Context<SettingsWindow>| match event {
             TextInputEvent::Submit => this.save_note(cx),
             TextInputEvent::Cancel => {
@@ -102,7 +102,7 @@ impl SettingsWindow {
 
     /// Writes every note as one Markdown file where the person picks; nothing leaves this computer.
     fn export_notes(&mut self, notes: Vec<Note>, cx: &mut Context<Self>) {
-        let dir = std::env::home_dir().map(|h| h.join("Downloads")).unwrap_or_default();
+        let dir = engine::downloads::default_folder().unwrap_or_default();
         let path = cx.prompt_for_new_path(&dir, Some(EXPORT_NAME));
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(path))) = path.await else { return };
@@ -149,6 +149,7 @@ impl SettingsWindow {
             group()
                 .children(shown.into_iter().enumerate().map(|(ix, r)| {
                     let (id, edit) = (r.id, saved.iter().find(|n| n.id == r.id).cloned());
+                    let question = format!("Delete {}?", r.title);
                     let asked = edit.clone().filter(|_| ask);
                     row(ix == 0)
                         .child(text_lines(r.title, r.preview))
@@ -163,10 +164,11 @@ impl SettingsWindow {
                                 this.edit_note(note, window, cx);
                             }
                         })))
-                        .child(
-                            row_action(("note-delete", ix), Icon::Trash, "Delete")
-                                .on_click(cx.listener(move |this, _, _, cx| this.delete_note(profile, id, cx))),
-                        )
+                        .child(row_action(("note-delete", ix), Icon::Trash, "Delete\u{2026}").on_click(cx.listener(move |this, _, window, cx| {
+                            this.ask(&question, Some("The note is removed from this profile."), &["Delete"], window, cx, move |this, _, cx| {
+                                this.delete_note(profile, id, cx)
+                            });
+                        })))
                 }))
                 .into_any_element()
         };

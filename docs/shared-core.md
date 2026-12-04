@@ -114,7 +114,9 @@ Every shell's web view offers the same operations and reports the same events. T
   `media::Control::command` (`args` for NSH components). Its title is `text::bounded_title` of the
   page's media title or the tab's title on every client;
 - isolated-world reads for the shell: `icon_links`, `fetch_icon` (NSH components: `readIconLinks`
-  and `fetchIcon` with the requesting `page`, `docs/mobile-plan.md` §2), `json_text`; Android
+  and `fetchIcon` with the requesting `page`, `docs/mobile-plan.md` §2), `json_text`, and
+  `page_source` for View Page Source (`page_scripts::page_source_script`: the document the tab
+  holds, so nothing is requested again; nothing under Lockdown); Android
   has no isolated world and runs those scripts in the page world, so a shell must not send it
   `readIconLinks` or `fetchIcon`, and Android shows letter tiles (`docs/mobile-plan.md`);
 - `interaction_state` and `restore_interaction_state`, where the engine has them;
@@ -169,6 +171,10 @@ Every shell's web view offers the same operations and reports the same events. T
 - `pullReload`: iOS and Android, the user pulled the page down from its top; the shell reloads that
   tab as its Reload button does (`docs/mobile-plan.md` §2). macOS, Windows and Linux have no such
   gesture and send none;
+- `Closed`: the page closed its window (`window.close()`), which the engine allows only for a
+  window a script opened or one with a single page in its history; the shell closes its tab, peek
+  or window. macOS and Windows only so far; NSH components are to send `closed`
+  (`docs/port-backlog.md`);
 - `pressed`: Linux, iOS and Android, a pointer or touch press on the page, which still reaches the
   page, so a split pane takes the focus. macOS and Windows see the same press through the shell's
   mouse monitor (`engine::menu::EventMonitor::on_mouse_down`);

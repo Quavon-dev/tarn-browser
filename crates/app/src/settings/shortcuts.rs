@@ -14,7 +14,8 @@ impl SettingsWindow {
         let mut pane = div()
             .child(
                 div()
-                    .pt_3()
+                    .mt_3()
+                    .min_h(px(26.))
                     .flex()
                     .items_center()
                     .gap_3()

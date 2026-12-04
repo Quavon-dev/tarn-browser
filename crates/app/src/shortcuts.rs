@@ -23,11 +23,16 @@ pub(crate) enum Keys {
     Fixed(&'static str),
 }
 
-pub(crate) const FIXED: [(Shortcut, &str, &str); 11] = [
+pub(crate) const FIXED: [(Shortcut, &str, &str); 16] = [
     (Shortcut::CloseAllTabs, "Select tab 1–8", "⌘1 ⌘2 ⌘3 ⌘4 ⌘5 ⌘6 ⌘7 ⌘8"),
     (Shortcut::PreviousTab, "Next or previous tab, other keys", "⌘} ⌘{ ⌥⌘→ ⌥⌘←"),
+    (Shortcut::Back, "Back, other key", "⌥←"),
+    (Shortcut::Forward, "Forward, other key", "⌥→"),
+    (Shortcut::Reload, "Reload, other key", "F5"),
     (Shortcut::ZoomIn, "Zoom in, other key", "⌘+"),
     (Shortcut::Print, "Open link in a peek", "⇧-click"),
+    (Shortcut::ToggleDownloads, "Show downloads, other key", "⌃J"),
+    (Shortcut::ShowHistory, "Show history, other key", "⌃H"),
     (Shortcut::BurnerTab, "Switch to space 1–9", "⌃1 … ⌃9"),
     (Shortcut::ToggleShortcuts, "Open the menu", "F10"),
     (Shortcut::ToggleShortcuts, "Move between page, address field and sidebar", "F6  ⇧F6"),
@@ -37,12 +42,14 @@ pub(crate) const FIXED: [(Shortcut, &str, &str); 11] = [
     (Shortcut::ToggleShortcuts, "Quit", "⌘Q"),
 ];
 
+const WINDOWS_ONLY: [&str; 6] = ["F10", "⌥←", "⌥→", "F5", "⌃J", "⌃H"];
+
 pub(crate) fn sections() -> Vec<(&'static str, Vec<(&'static str, Keys)>)> {
     core::SECTIONS
         .iter()
         .map(|(name, rows)| {
             let items = rows.iter().flat_map(|(label, action, _)| {
-                let fixed = FIXED.iter().filter(move |(after, _, keys)| after == action && (*keys != "F10" || cfg!(windows)));
+                let fixed = FIXED.iter().filter(move |(after, _, keys)| after == action && (!WINDOWS_ONLY.contains(keys) || cfg!(windows)));
                 MAC.offered(*action).then_some((*label, Keys::Bound(*action))).into_iter().chain(fixed.map(|(_, label, keys)| (*label, Keys::Fixed(keys))))
             });
             (*name, items.collect())
@@ -93,6 +100,8 @@ pub(crate) const RESERVED: [&str; 40] = [
     "alt-cmd-right",
     "alt-cmd-left",
 ];
+
+const WINDOWS_RESERVED: [&str; 2] = ["ctrl-h", "ctrl-j"];
 
 /// One keystroke in GPUI's canonical form, if it can be a shortcut: ⌘ or ⌃ with a key.
 pub(crate) fn parse_keys(raw: &str) -> Result<String, &'static str> {
@@ -146,7 +155,8 @@ impl Keystrokes for Mac {
         // recent tab, and ⌃E on Ctrl+E, which ⌘E maps to.
         let os_only = |r: &&str| cfg!(windows) && matches!(*r, "cmd-tab" | "ctrl-cmd-space" | "ctrl-a" | "ctrl-e" | "ctrl-k");
         let mine = bound(keys);
-        RESERVED.iter().filter(|r| !os_only(r)).any(|r| bound(r) == mine)
+        let windows_only = if cfg!(windows) { &WINDOWS_RESERVED[..] } else { &[] };
+        RESERVED.iter().filter(|r| !os_only(r)).chain(windows_only).any(|r| bound(r) == mine)
     }
 
     fn same(&self, a: &str, b: &str) -> bool {
@@ -395,7 +405,7 @@ pub fn render(scroll: &ScrollHandle, cx: &mut Context<Browser>) -> AnyElement {
                     Keys::Bound(action) => gpui_action(*action).map_or(String::new(), |a| shown(a, cx)),
                     Keys::Fixed(keys) => (*keys).to_owned(),
                 })
-                .flex_none()
+                .max_w_full()
                 .ml_auto(),
             )
         }))
@@ -517,7 +527,8 @@ mod tests {
         assert_eq!(conflict("cmd-3", Shortcut::NewTab), Some("a fixed shortcut"));
         assert_eq!(conflict("cmd-shift-z", Shortcut::NewTab), Some("a fixed shortcut"));
         assert_eq!(conflict("alt-cmd-k", Shortcut::NewTab), None);
-        assert_eq!(conflict("cmd-h", Shortcut::NewTab), (!cfg!(windows)).then_some("Hide Tarn"), "macOS-only actions hold no keys on Windows");
+        let hide = if cfg!(windows) { "a fixed shortcut" } else { "Hide Tarn" };
+        assert_eq!(conflict("cmd-h", Shortcut::NewTab), Some(hide), "on Windows Ctrl+H is history, as in other Windows browsers");
     }
 
     #[test]
@@ -540,7 +551,7 @@ mod tests {
 
     #[test]
     fn fixed_and_text_field_bindings_are_reserved() {
-        let reserved: Vec<String> = RESERVED.iter().map(|r| unparse(&Keystroke::parse(r).unwrap())).collect();
+        let reserved: Vec<String> = RESERVED.iter().chain(&WINDOWS_RESERVED).map(|r| unparse(&Keystroke::parse(r).unwrap())).collect();
         for source in [include_str!("lib.rs"), include_str!("../../ui/src/text_input.rs")] {
             for binding in source.replace("KeyBinding::new(&shortcuts::platform(\"", "KeyBinding::new(\"").split("KeyBinding::new(\"").skip(1) {
                 let keys = binding.split('"').next().unwrap_or_default();

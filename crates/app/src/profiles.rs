@@ -292,7 +292,7 @@ impl Browser {
                 }
             }
             None => {
-                self.create_profile(&editor, &name, color, ["Home", "", ""], window, cx);
+                self.create_profile(&editor, &name, color, [&name, "", ""], window, cx);
             }
         }
     }

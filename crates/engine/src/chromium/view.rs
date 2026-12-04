@@ -44,6 +44,8 @@ struct Tab {
     /// The data store whose request context the tab uses (`DataStore::context_key`); empty on macOS.
     store: String,
     browser: RefCell<Option<Browser>>,
+    /// Tarn let the page go (its view dropped, or Chromium shutting down); a close that follows is not the page's.
+    released: Cell<bool>,
     calls: RefCell<std::collections::HashMap<i32, Reply>>,
     next_call: Cell<i32>,
     devtools: RefCell<Option<Registration>>,
@@ -61,6 +63,8 @@ struct Tab {
     /// private address (S10).
     shell_chain: Cell<bool>,
     last_find: RefCell<String>,
+    /// A new search only highlights its matches; its result then selects the first, forward or not.
+    select_first: Cell<Option<bool>>,
     /// Web Inspector may open from the page's menu, as in WebKit tabs (S10).
     inspectable: Cell<bool>,
     /// The commands a selection's menu offers after Ask Assistant about Selection; none hides both.
@@ -136,6 +140,9 @@ struct Tab {
     /// The restore's own load, which keeps the restored forward list.
     #[cfg(windows)]
     restoring: Cell<bool>,
+    /// The shell's theme is dark (`WebView::set_dark`).
+    #[cfg(windows)]
+    dark: Cell<bool>,
     tarn: RefCell<tarn::TarnTab>,
     /// DevTools docked beside the page, in a window of its own, and whether it sits on the left.
     #[cfg(target_os = "macos")]
@@ -284,6 +291,7 @@ pub(crate) fn open_count() -> usize {
 }
 
 pub(crate) fn close_all() {
+    TABS.with_borrow(|t| t.values().for_each(|tab| tab.released.set(true)));
     #[cfg(target_os = "macos")]
     for window in WINDOWS.with_borrow_mut(std::mem::take) {
         window.close();
@@ -628,7 +636,12 @@ wrap_client! {
         }
 
         fn keyboard_handler(&self) -> Option<KeyboardHandler> {
-            Some(TarnKeys::new())
+            Some(TarnKeys::new(self.id))
+        }
+
+        #[cfg(windows)]
+        fn focus_handler(&self) -> Option<FocusHandler> {
+            Some(TarnFocus::new(self.id))
         }
 
         fn on_process_message_received(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, _source: ProcessId, message: Option<&mut ProcessMessage>) -> i32 {
@@ -925,6 +938,7 @@ wrap_request_handler! {
             // The request filter upgrades plain HTTP unless the URL names a port; that one is
             // refused as WebKit refuses it.
             let left_url = browser.and_then(|b| b.main_frame()).and_then(|f| Url::parse(&CefString::from(&f.url()).to_string()).ok());
+            let left_url = nav_policy::page_left(left_url, &url, transition & 0xff == TransitionType::RELOAD.get_raw(), is_redirect == 1);
             #[cfg(windows)]
             let left_url = with_opener(&tab, left_url);
             let left = left_url.clone().or_else(|| Url::parse("about:blank").ok()).map_or(site.level, |u| (shield.site_for)(&u).level);
@@ -1192,13 +1206,52 @@ wrap_life_span_handler! {
         }
 
         // Counted with the tabs' browsers, so shutdown waits for a DevTools window too.
-        fn on_after_created(&self, _browser: Option<&mut Browser>) {
+        fn on_after_created(&self, browser: Option<&mut Browser>) {
             OPEN.set(OPEN.get() + 1);
+            // Chrome makes the window only after this call.
+            #[cfg(windows)]
+            if let Some(inspector) = browser.map(|b| b.clone()) {
+                let id = self.id;
+                super::runtime::after(std::time::Duration::from_millis(100), move || {
+                    let page = tab(id).and_then(|t| t.browser.borrow().as_ref().and_then(Browser::host)).map(|h| h.window_handle());
+                    if let (Some(page), Some(inspector)) = (page, inspector.host()) {
+                        place_inspector(page.0.cast(), inspector.window_handle().0.cast());
+                    }
+                });
+            }
+            #[cfg(target_os = "macos")]
+            let _ = browser;
         }
 
         fn on_before_close(&self, _browser: Option<&mut Browser>) {
             OPEN.set(OPEN.get().saturating_sub(1));
         }
+    }
+}
+
+/// Puts DevTools' window over the right two fifths of the shell window holding `page`, where macOS
+/// docks it, instead of Chrome's default place at the screen's top left.
+#[cfg(windows)]
+fn place_inspector(page: windows_sys::Win32::Foundation::HWND, inspector: windows_sys::Win32::Foundation::HWND) {
+    let mut r = windows_sys::Win32::Foundation::RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    // SAFETY: plain queries and a move of windows of this thread; `r` outlives the call writing it.
+    unsafe {
+        let (shell, window) = (GetAncestor(page, GA_ROOT), GetAncestor(inspector, GA_ROOT));
+        if shell.is_null() || window.is_null() || GetWindowRect(shell, &mut r) == 0 {
+            return;
+        }
+        let width = (r.right - r.left) * 2 / 5;
+        SetWindowPos(window, HWND_TOP, r.right - width, r.top, width, r.bottom - r.top, SWP_NOACTIVATE);
+    }
+}
+
+/// Chrome's colour scheme for the profile of `browser`. It stays light, as in its dark scheme
+/// Chrome shows a pop-up's page without a background of its own on dark grey; only while Chrome's
+/// own context menu is open does it follow the shell's dark theme, so the menu matches it.
+#[cfg(windows)]
+fn menu_scheme(browser: Option<&Browser>, scheme: ColorVariant) {
+    if let Some(context) = browser.and_then(Browser::host).and_then(|h| h.request_context()) {
+        context.set_chrome_color_scheme(scheme, 0);
     }
 }
 
@@ -1293,6 +1346,9 @@ wrap_life_span_handler! {
             }
             if let Some(tab) = TABS.with_borrow_mut(|t| t.remove(&self.id)) {
                 tab.browser.take();
+                if !tab.released.get() {
+                    emit(&tab, Event::Closed);
+                }
                 tab.devtools.take();
                 for (_, reply) in tab.calls.take() {
                     reply(None);
@@ -1834,7 +1890,9 @@ wrap_context_menu_handler! {
     }
 
     impl ContextMenuHandler {
-        fn on_before_context_menu(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>, params: Option<&mut ContextMenuParams>, model: Option<&mut MenuModel>) {
+        fn on_before_context_menu(&self, browser: Option<&mut Browser>, _frame: Option<&mut Frame>, params: Option<&mut ContextMenuParams>, model: Option<&mut MenuModel>) {
+            #[cfg(target_os = "macos")]
+            let _ = browser;
             let Some(model) = model else { return };
             let params = params.as_deref();
             let inspectable = tab(self.id).is_some_and(|t| t.inspectable.get());
@@ -1878,6 +1936,16 @@ wrap_context_menu_handler! {
                 add_extension_items(model, &mut groups);
                 *tab.extension_shown.borrow_mut() = (crate::tarn_ext::menu_choices(&groups), ctx.unread());
             }
+            // Only a menu that is shown is dismissed, which sets the scheme back.
+            #[cfg(windows)]
+            if model.count() > 0 && tab(self.id).is_some_and(|t| t.dark.get()) {
+                menu_scheme(browser.as_deref(), ColorVariant::DARK);
+            }
+        }
+
+        #[cfg(windows)]
+        fn on_context_menu_dismissed(&self, browser: Option<&mut Browser>, _frame: Option<&mut Frame>) {
+            menu_scheme(browser.as_deref(), ColorVariant::LIGHT);
         }
 
         fn on_context_menu_command(&self, browser: Option<&mut Browser>, _frame: Option<&mut Frame>, params: Option<&mut ContextMenuParams>, command_id: i32, _event_flags: EventFlags) -> i32 {
@@ -1918,18 +1986,57 @@ wrap_find_handler! {
     }
 
     impl FindHandler {
-        fn on_find_result(&self, browser: Option<&mut Browser>, _identifier: i32, count: i32, _selection_rect: Option<&Rect>, active_match_ordinal: i32, final_update: i32) {
+        fn on_find_result(&self, browser: Option<&mut Browser>, _identifier: i32, count: i32, selection_rect: Option<&Rect>, active_match_ordinal: i32, final_update: i32) {
             let Some(tab) = tab(self.id) else { return };
-            if final_update == 1 && let Some(found) = tab.found.borrow().as_ref() {
+            if final_update != 1 {
+                return;
+            }
+            let host = browser.and_then(|b| b.host());
+            if count > 0
+                && active_match_ordinal < 1
+                && let Some(forward) = tab.select_first.take()
+                && let Some(host) = &host
+            {
+                host.find(Some(&CefString::from(tab.last_find.borrow().as_str())), i32::from(forward), 0, 1);
+                return;
+            }
+            if let Some(found) = tab.found.borrow().as_ref() {
                 let count = usize::try_from(count).unwrap_or(0).min(crate::page_scripts::FIND_COUNT_MAX);
                 found(count, usize::try_from(active_match_ordinal).ok().filter(|at| (1..=count).contains(at)));
+            }
+            #[cfg(windows)]
+            if tab.lockdown_view.get() {
+                return;
+            }
+            if active_match_ordinal >= 1
+                && let (Some(rect), Some(host)) = (selection_rect, host)
+            {
+                let script = crate::page_scripts::reveal_script((rect.x, rect.y, rect.width, rect.height), 1.2f64.powf(host.zoom_level()));
+                isolated(&tab, host, &script, false, |_| {});
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+wrap_focus_handler! {
+    struct TarnFocus {
+        id: u64,
+    }
+
+    impl FocusHandler {
+        fn on_got_focus(&self, _browser: Option<&mut Browser>) {
+            if tab(self.id).is_some_and(|t| t.tarn.borrow().page.is_none()) {
+                crate::tarn_page_windows::dismiss_popup();
             }
         }
     }
 }
 
 wrap_keyboard_handler! {
-    struct TarnKeys;
+    struct TarnKeys {
+        id: u64,
+    }
 
     impl KeyboardHandler {
         // Key presses with the shortcut modifiers are the shell's shortcuts too. Chromium would take
@@ -1938,7 +2045,7 @@ wrap_keyboard_handler! {
         #[cfg(windows)]
         fn on_pre_key_event(&self, _browser: Option<&mut Browser>, event: Option<&KeyEvent>, os_event: Option<&mut sys::MSG>, _is_keyboard_shortcut: Option<&mut i32>) -> i32 {
             let (Some(event), Some(msg)) = (event, os_event) else { return 0 };
-            if event.type_ == KeyEventType::RAWKEYDOWN && forwarded(event.modifiers, event.windows_key_code) {
+            if event.type_ == KeyEventType::RAWKEYDOWN && forwarded(event.modifiers, event.windows_key_code) && !history_key(event.modifiers, event.windows_key_code) {
                 // SAFETY: `msg.hwnd` is Chromium's window inside the shell window, on this thread; the key
                 // state the shell reads is still this key press's.
                 unsafe {
@@ -1947,6 +2054,14 @@ wrap_keyboard_handler! {
                 }
             }
             0
+        }
+
+        // After the page has had the key: Chromium opens DevTools with its own keys past `inspectable`.
+        // Ctrl+Shift+C and J are Tarn's Copy Link and Show Downloads, which the shell already had.
+        #[cfg(windows)]
+        fn on_key_event(&self, _browser: Option<&mut Browser>, event: Option<&KeyEvent>, _os_event: Option<&mut sys::MSG>) -> i32 {
+            let Some(event) = event.filter(|e| e.type_ == KeyEventType::RAWKEYDOWN && devtools_key(e.modifiers, e.windows_key_code)) else { return 0 };
+            i32::from(matches!(event.windows_key_code, 0x43 | 0x4a) || !tab(self.id).is_some_and(|t| t.inspectable.get()))
         }
 
         // The page sees a key press only when the shell has no shortcut for it.
@@ -1988,6 +2103,23 @@ fn once_per_key_press(event: &NSEvent, perform: impl FnOnce() -> bool) -> bool {
     let handled = perform();
     LAST.set((event.timestamp(), handled));
     handled
+}
+
+/// F12 and Ctrl+Shift+I, J or C, Chromium's keys for DevTools.
+#[cfg(windows)]
+fn devtools_key(modifiers: u32, key: i32) -> bool {
+    use sys::cef_event_flags_t as F;
+    let held = u64::from(modifiers) & (F::EVENTFLAG_CONTROL_DOWN.0 | F::EVENTFLAG_SHIFT_DOWN.0 | F::EVENTFLAG_ALT_DOWN.0) as u64;
+    (held == 0 && key == 0x7b) || (held == (F::EVENTFLAG_CONTROL_DOWN.0 | F::EVENTFLAG_SHIFT_DOWN.0) as u64 && matches!(key, 0x43 | 0x49 | 0x4a))
+}
+
+/// Alt+Left and Alt+Right: Chromium steps a page's own history with them, after the page may
+/// take them, so they reach the shell's Back and Forward only from outside a page.
+#[cfg(windows)]
+fn history_key(modifiers: u32, key: i32) -> bool {
+    use sys::cef_event_flags_t as F;
+    let others = F::EVENTFLAG_CONTROL_DOWN.0 | F::EVENTFLAG_SHIFT_DOWN.0 | F::EVENTFLAG_COMMAND_DOWN.0;
+    u64::from(modifiers) & F::EVENTFLAG_ALT_DOWN.0 as u64 != 0 && u64::from(modifiers) & others as u64 == 0 && matches!(key, 0x25 | 0x27)
 }
 
 /// Whether a key press with these CEF modifiers and Windows virtual-key code also goes to the shell:
@@ -2271,7 +2403,7 @@ impl WebView {
 
     #[cfg(windows)]
     pub(crate) fn set_inspectable(&self, on: bool) {
-        self.0.tab.inspectable.set(on);
+        self.0.tab.inspectable.set(on && !self.lockdown_view());
     }
 
     /// A view of the data store `key`, whose Chromium profile lives in `cache` or, without one,
@@ -2314,6 +2446,7 @@ impl WebView {
             profile,
             store,
             browser: RefCell::new(None),
+            released: Cell::new(false),
             calls: RefCell::default(),
             next_call: Cell::new(0),
             devtools: RefCell::new(None),
@@ -2328,6 +2461,7 @@ impl WebView {
             agent_gate: RefCell::default(),
             shell_chain: Cell::new(false),
             last_find: RefCell::new(String::new()),
+            select_first: Cell::new(None),
             inspectable: Cell::new(false),
             assistant_menu: RefCell::default(),
             shown_commands: RefCell::default(),
@@ -2371,6 +2505,8 @@ impl WebView {
             restored_started: Cell::new(false),
             #[cfg(windows)]
             restoring: Cell::new(false),
+            #[cfg(windows)]
+            dark: Cell::new(false),
             tarn: RefCell::default(),
             #[cfg(target_os = "macos")]
             inspector: RefCell::new(None),
@@ -2684,6 +2820,14 @@ impl WebView {
         }
     }
 
+    /// The page's markup as it is now (`page_scripts::page_source_script`); empty under Lockdown.
+    pub fn page_source(&self, origin: &Url, max_chars: usize, done: impl Fn(String) + 'static) {
+        match crate::page_scripts::page_source_script(origin, max_chars) {
+            Some(script) => self.read_isolated(&script, done),
+            None => done(String::new()),
+        }
+    }
+
     pub fn json_text(&self, origin: &Url, max_bytes: usize, done: impl Fn(String) + 'static) {
         match crate::page_scripts::json_text_script(origin, max_bytes) {
             Some(script) => self.run_isolated(&script, done),
@@ -2919,6 +3063,12 @@ impl WebView {
     /// right after creating the view, before its first load.
     pub fn set_extension_page(&self, spec: PageSpec) {
         self.0.tab.tarn.borrow_mut().page = Some(spec);
+    }
+
+    /// The size an extension page view's document asks for as a popup (`page_scripts::popup_size`).
+    #[cfg(windows)]
+    pub(crate) fn popup_size(&self, done: impl Fn(Option<(f64, f64)>) + 'static) {
+        self.run_isolated(crate::page_scripts::POPUP_SIZE_SCRIPT, move |answer| done(crate::page_scripts::popup_size(&answer)));
     }
 
     /// Sends `json` to an extension page view's own page.
@@ -3196,12 +3346,15 @@ impl WebView {
         let Some(host) = self.browser_host() else { return found(0, None) };
         *self.0.tab.found.borrow_mut() = Some(Box::new(found));
         let next = self.0.tab.last_find.replace(text.to_owned()) == text;
+        self.0.tab.select_first.set((!next).then_some(!backwards));
         host.find(Some(&CefString::from(text)), i32::from(!backwards), 0, i32::from(next));
     }
 
     /// The colour scheme pages see (`prefers-color-scheme`): the shell's theme, not the system's.
     pub fn set_dark(&self, dark: bool) {
         self.0.dark.set(Some(dark));
+        #[cfg(windows)]
+        self.0.tab.dark.set(dark);
         if let Some(host) = self.browser_host() {
             let scheme = if dark { "dark" } else { "light" };
             let params = format!("{{\"features\":[{{\"name\":\"prefers-color-scheme\",\"value\":\"{scheme}\"}}]}}");
@@ -3439,6 +3592,7 @@ impl Drop for WebView {
         if Rc::strong_count(&self.0) > 1 {
             return;
         }
+        self.0.tab.released.set(true);
         super::downloads::forget_frames(self.0.tab.id);
         if self.0.visible.get() {
             VISIBLE.set(VISIBLE.get().saturating_sub(1));
@@ -3548,6 +3702,10 @@ mod tests {
         assert!(super::forwarded(ctrl, i32::from(b'L')));
         assert!(super::forwarded(ctrl | shift, i32::from(b'T')));
         assert!(super::forwarded(alt, 0x25));
+        assert!(super::history_key(alt, 0x25) && super::history_key(alt, 0x27), "Alt+Left and Alt+Right");
+        assert!(!super::history_key(alt | shift, 0x25) && !super::history_key(ctrl | alt, 0x27) && !super::history_key(alt, 0x26));
+        assert!(super::devtools_key(0, 0x7b) && super::devtools_key(ctrl | shift, i32::from(b'I')) && super::devtools_key(ctrl | shift, i32::from(b'C')));
+        assert!(!super::devtools_key(shift, 0x7b) && !super::devtools_key(ctrl, i32::from(b'I')) && !super::devtools_key(ctrl | shift | alt, i32::from(b'J')));
         assert!(!super::forwarded(ctrl | alt, i32::from(b'Q')), "AltGr types characters");
         assert!(!super::forwarded(ctrl, 0x11), "Ctrl alone");
         assert!(!super::forwarded(alt, 0x12), "Alt alone");

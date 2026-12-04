@@ -201,6 +201,7 @@ pub(crate) fn command_action(command: browser_core::palette::Command) -> Option<
         C::Measure => &capture::Measure,
         C::ToggleInspector => &capture::ToggleInspector,
         C::MoveInspector => &capture::MoveInspector,
+        C::ViewSource => &capture::ViewSource,
         C::CaptureElement => &capture::CaptureElement,
         C::CaptureFullPage => &capture::CaptureFullPage,
         C::SavePdf => &capture::SavePdf,
@@ -503,6 +504,7 @@ impl Browser {
         {
             use engine::chromium::EditCommand as E;
             root = root
+                .capture_any_mouse_down(|_, _, _| engine::dismiss_extension_popup())
                 .on_action(cx.listener(|b, _: &text_input::Redo, w, _| b.edit_page(E::Redo, w)))
                 .on_action(cx.listener(|b, _: &text_input::Cut, w, _| b.edit_page(E::Cut, w)))
                 .on_action(cx.listener(|b, _: &text_input::Copy, w, _| b.edit_page(E::Copy, w)))
@@ -629,6 +631,15 @@ pub(crate) fn bind_keys(cx: &mut App, keymap: &[(String, &'static dyn gpui::Acti
         KeyBinding::new(&shortcuts::platform("cmd-7"), Tab7, None),
         KeyBinding::new(&shortcuts::platform("cmd-8"), Tab8, None),
     ]);
+    if cfg!(windows) {
+        cx.bind_keys([
+            KeyBinding::new("alt-left", Back, None),
+            KeyBinding::new("alt-right", Forward, None),
+            KeyBinding::new("f5", Reload, None),
+            KeyBinding::new("ctrl-h", menubar::ShowHistory, None),
+            KeyBinding::new("ctrl-j", ToggleDownloads, None),
+        ]);
+    }
 }
 
 fn set_menus(cx: &mut App, dynamic: menubar::Dynamic) {

@@ -413,6 +413,41 @@ pub fn site_styles(css: Vec<(String, String)>, dark: Vec<String>) -> Vec<(String
     styles.into_iter().collect()
 }
 
+/// The width and height an extension popup's document asks for, as `[width, height]` in CSS
+/// pixels: its widest line without wrapping, and its height at that width. An async function body
+/// for the engine's isolated world; `popup_size` reads the answer.
+pub const POPUP_SIZE_SCRIPT: &str = r"const root = document.documentElement, kept = root.style.width;
+    root.style.width = 'max-content';
+    const width = Math.ceil(root.getBoundingClientRect().width);
+    root.style.width = width + 'px';
+    const height = Math.ceil(root.getBoundingClientRect().height);
+    root.style.width = kept;
+    return JSON.stringify([width, height]);";
+
+/// The popup's size from `POPUP_SIZE_SCRIPT`'s answer, held to what Chrome allows a popup
+/// (25 to 800 points wide, 25 to 600 high); `None` for an answer that is no size.
+pub fn popup_size(answer: &str) -> Option<(f64, f64)> {
+    let [width, height] = serde_json::from_str::<[f64; 2]>(answer).ok()?;
+    (width.is_finite() && height.is_finite() && width > 0. && height > 0.).then(|| (width.clamp(25., 800.), height.clamp(25., 600.)))
+}
+
+/// The page's markup as it is now, its doctype first and without Shield's site styles, cut after
+/// `max_chars`; empty once the tab shows another origin. It copies the document the tab holds into
+/// an inert one, so nothing is requested again and none of the page's code runs. An async function
+/// body for the engine's isolated world.
+pub fn page_source_script(origin: &Url, max_chars: usize) -> Option<String> {
+    // A file's origin is opaque to `url`; both engines report it to the page as "file://".
+    let origin = script_string(&if origin.scheme() == "file" { "file://".to_owned() } else { origin.origin().ascii_serialization() })?;
+    Some(format!(
+        r"if (location.origin !== {origin} || !document.documentElement) return '';
+            const type = document.doctype ? new XMLSerializer().serializeToString(document.doctype) + '\n' : '';
+            const root = document.implementation.createHTMLDocument('').importNode(document.documentElement, true);
+            root.querySelectorAll('style[data-tarn-site]').forEach(e => e.remove());
+            const all = type + root.outerHTML;
+            return all.slice(0, /[\uD800-\uDBFF]/.test(all.charAt({max_chars} - 1)) ? {max_chars} + 1 : {max_chars});"
+    ))
+}
+
 /// The page's JSON as text when it is a JSON document of at most `max_bytes`, else empty; empty
 /// once the tab shows another origin. An async function body for the engine's isolated world.
 pub fn json_text_script(origin: &Url, max_bytes: usize) -> Option<String> {
@@ -651,8 +686,40 @@ pub fn scroll_script((x, y): (f64, f64)) -> String {
     )
 }
 
+/// Centres the viewport on a find match at `(x, y, width, height)` in view pixels when the match
+/// lies outside it; Chromium reports a match below the fold without scrolling to it.
+pub fn reveal_script((x, y, width, height): (i32, i32, i32, i32), zoom: f64) -> String {
+    let zoom = if zoom.is_finite() && zoom > 0. { zoom } else { 1. };
+    let (x, y) = (f64::from(x), f64::from(y));
+    let (left, top, right, bottom) = (x / zoom, y / zoom, (x + f64::from(width)) / zoom, (y + f64::from(height)) / zoom);
+    format!(
+        r"const out = (a, b, size) => a < 0 || b > size ? (a + b - size) / 2 : 0;
+            scrollBy({{ left: out({left}, {right}, innerWidth), top: out({top}, {bottom}, innerHeight), behavior: 'instant' }});
+            return '';"
+    )
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn page_source_reads_only_the_origin_it_was_asked_for() {
+        let script = super::page_source_script(&url::Url::parse("https://a.test/x?y").unwrap(), 10).unwrap();
+        assert!(script.contains(r#"location.origin !== "https://a.test""#));
+        let file = super::page_source_script(&url::Url::parse("file:///tmp/a.html").unwrap(), 10).unwrap();
+        assert!(file.contains(r#"location.origin !== "file://""#));
+        assert!(script.contains("charAt(10 - 1)) ? 10 + 1 : 10)"), "a cut never splits a surrogate pair");
+        assert!(script.contains("style[data-tarn-site]"), "Shield's own styles are not the page's");
+        assert!(script.contains("createHTMLDocument('').importNode"), "a copy in the live document would load its images");
+    }
+
+    #[test]
+    fn a_popup_takes_the_size_its_page_asks_for_within_chromes_limits() {
+        assert_eq!(super::popup_size("[300,120]"), Some((300., 120.)));
+        assert_eq!(super::popup_size("[2000,4]"), Some((800., 25.)));
+        assert_eq!(super::popup_size("[0,200]"), None);
+        assert_eq!(super::popup_size(""), None);
+    }
+
     #[test]
     fn page_keep_reads_the_verdict_and_a_sane_offset() {
         assert_eq!(page_keep(r#"{"edited":true,"x":0,"y":1200.5}"#), PageKeep { edited: true, scroll: (0., 1200.5) });
@@ -660,6 +727,10 @@ mod tests {
         assert_eq!(page_keep(""), PageKeep::default(), "Lockdown and failed scripts answer empty");
         assert!(scroll_script((f64::NAN, -3.)).contains("left: 0, top: 0,"));
         assert!(scroll_script((0., 640.)).contains("left: 0, top: 640,"));
+        assert!(reveal_script((28, 1573, 28, 17), 1.).contains("out(1573, 1590, innerHeight)"));
+        assert!(reveal_script((30, 300, 30, 60), 1.5).contains("out(20, 40, innerWidth), top: out(200, 240,"));
+        assert!(reveal_script((0, 10, 0, 0), f64::NAN).contains("out(10, 10, innerHeight)"));
+        assert!(reveal_script((i32::MAX, 0, i32::MAX, 0), 1.).contains("out(2147483647, 4294967294, innerWidth)"));
     }
 
     #[test]
