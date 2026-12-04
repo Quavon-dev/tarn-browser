@@ -483,6 +483,10 @@ pub(crate) fn on_msg(msg: Msg, cx: &mut App) {
             let effects = core.tarn.borrow_mut().rt.script_done(profile, &world, request, result, Instant::now());
             run(&core, effects, cx);
         }
+        Msg::Page { profile, install, kind, event: Event::Closed } | Msg::PageClosed { profile, install, kind } => {
+            let effects = core.tarn.borrow_mut().rt.page_closed(profile, &install, kind);
+            run(&core, effects, cx);
+        }
         Msg::Page { profile, install, kind, event } => match event {
             Event::ExtensionMessage { json, .. } => handle(&core, profile, Sender { install_id: install, from: From::Page(kind), origin: None }, &json, cx),
             Event::OpenTab { url, .. } => {
@@ -492,10 +496,6 @@ pub(crate) fn on_msg(msg: Msg, cx: &mut App) {
             }
             _ => {}
         },
-        Msg::PageClosed { profile, install, kind } => {
-            let effects = core.tarn.borrow_mut().rt.page_closed(profile, &install, kind);
-            run(&core, effects, cx);
-        }
         Msg::Answered(answer) => answered(&core, answer, cx),
         Msg::Clicked { profile, install, tab, host, x, y } => clicked(&core, profile, &install, tab, (&host, x, y), cx),
         Msg::Options { profile, install } => open_options(&core, profile, &install, PageKind::Options, true, cx),

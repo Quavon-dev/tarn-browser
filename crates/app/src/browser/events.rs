@@ -352,6 +352,9 @@ impl Browser {
                     view.recover();
                 }
             }
+            // A tab of another space is not closed from here; it sleeps, and loads again when shown.
+            Event::Closed if self.model.tab(key).is_none() => self.hibernate(key, cx),
+            Event::Closed => self.close_tab(key, window, cx),
         }
         cx.notify();
     }

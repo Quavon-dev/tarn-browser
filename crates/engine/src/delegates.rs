@@ -958,6 +958,11 @@ define_class!(
     }
 
     unsafe impl WKUIDelegate for Delegate {
+        #[unsafe(method(webViewDidClose:))]
+        fn did_close(&self, _web_view: &WKWebView) {
+            self.emit(Event::Closed);
+        }
+
         #[unsafe(method(webView:runJavaScriptAlertPanelWithMessage:initiatedByFrame:completionHandler:))]
         fn js_alert(&self, _web_view: &WKWebView, message: &NSString, frame: &WKFrameInfo, handler: &DynBlock<dyn Fn()>) {
             self.page_prompt(frame, message, PromptKind::Alert, Reply::Alert(handler.copy()));

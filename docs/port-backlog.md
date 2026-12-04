@@ -21,6 +21,22 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### A page that closes its window closes its tab (2026-12-04)
+
+What it does: when a page calls `window.close()` and the engine allows it (a window a script
+opened, such as a sign-in pop-up that is done, or a tab with one page in its history), its tab
+closes, instead of staying open on a blank view (Chromium) or on the page (WebKit).
+Shared API: `engine::Event::Closed`.
+Reference: `crates/engine/src/chromium/view.rs` (`on_before_close`, `Tab::released`),
+`crates/engine/src/delegates.rs` (`webViewDidClose:`), `crates/app/src/browser/events.rs`.
+
+- [x] Windows
+- [ ] macOS — the WebKit `webViewDidClose:` delegate and the shared Chromium path are written but
+  not yet built or run on a Mac
+- [ ] Linux — WebKitGTK's `close` signal in `linux/src/webview`, an NSH `closed` event closing the tab
+- [ ] iOS — `webViewDidClose:` in `mobile/ios`
+- [ ] Android — `WebChromeClient.onCloseWindow` in `TarnWebView`
+
 ### Liquid Glass start page (2026-12-03)
 
 What it does: with Liquid Glass on, the start page's search card is glass and the logo is drawn as

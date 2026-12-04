@@ -44,6 +44,8 @@ struct Tab {
     /// The data store whose request context the tab uses (`DataStore::context_key`); empty on macOS.
     store: String,
     browser: RefCell<Option<Browser>>,
+    /// Tarn let the page go (its view dropped, or Chromium shutting down); a close that follows is not the page's.
+    released: Cell<bool>,
     calls: RefCell<std::collections::HashMap<i32, Reply>>,
     next_call: Cell<i32>,
     devtools: RefCell<Option<Registration>>,
@@ -286,6 +288,7 @@ pub(crate) fn open_count() -> usize {
 }
 
 pub(crate) fn close_all() {
+    TABS.with_borrow(|t| t.values().for_each(|tab| tab.released.set(true)));
     #[cfg(target_os = "macos")]
     for window in WINDOWS.with_borrow_mut(std::mem::take) {
         window.close();
@@ -1295,6 +1298,9 @@ wrap_life_span_handler! {
             }
             if let Some(tab) = TABS.with_borrow_mut(|t| t.remove(&self.id)) {
                 tab.browser.take();
+                if !tab.released.get() {
+                    emit(&tab, Event::Closed);
+                }
                 tab.devtools.take();
                 for (_, reply) in tab.calls.take() {
                     reply(None);
@@ -2327,6 +2333,7 @@ impl WebView {
             profile,
             store,
             browser: RefCell::new(None),
+            released: Cell::new(false),
             calls: RefCell::default(),
             next_call: Cell::new(0),
             devtools: RefCell::new(None),
@@ -3454,6 +3461,7 @@ impl Drop for WebView {
         if Rc::strong_count(&self.0) > 1 {
             return;
         }
+        self.0.tab.released.set(true);
         super::downloads::forget_frames(self.0.tab.id);
         if self.0.visible.get() {
             VISIBLE.set(VISIBLE.get().saturating_sub(1));

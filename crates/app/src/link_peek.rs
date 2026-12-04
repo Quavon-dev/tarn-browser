@@ -244,6 +244,7 @@ impl Browser {
             }
             Event::TitleChanged(title) => self.link_peek.title = title,
             Event::UrlChanged { url, .. } => self.link_peek.url = Some(url),
+            Event::Closed => self.close_link_peek(cx),
             Event::PeekLink(url, from) => {
                 self.link_peek.opener = from;
                 if let Some(view) = &self.link_peek.view {

@@ -119,6 +119,7 @@ impl Browser {
             Event::UrlChanged { url, .. } => auth.url = url.clone(),
             Event::TitleChanged(title) => auth.title = title.clone(),
             Event::AgentHeld(url) => self.finish_auth(Some(url.clone()), cx),
+            Event::Closed => self.finish_auth(None, cx),
             Event::Blocked { category: Some(category), .. } if category.warns() => self.finish_auth(None, cx),
             Event::ShieldLevelChanged(url) | Event::RebuildForLink(url) if auth_stops(&auth.redirect, url) => self.finish_auth(Some(url.clone()), cx),
             Event::ShieldLevelChanged(url) | Event::RebuildForLink(url) => {
