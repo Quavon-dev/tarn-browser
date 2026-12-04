@@ -39,7 +39,7 @@ impl Browser {
                     self.find_after_load = Some(key);
                 }
                 self.tarn_committed(key, &url, window, cx);
-                self.json_pages.remove(&key);
+                self.dev_pages.remove(&key);
                 let previous = self.store(key.private).tab(key.id).ok().and_then(|t| tab_host(&t.url));
                 self.page_changed(key, &url, &title, can_go_back, can_go_forward, true);
                 if self.model.note_page(&self.core, key, url.as_str()) {
@@ -577,7 +577,7 @@ impl Browser {
     pub(crate) fn hidden_field_focused(&self, window: &Window, cx: &App) -> bool {
         let focused = |input: &Entity<TextInput>| input.focus_handle(cx).is_focused(window);
         let card = !self.overlay_open();
-        (focused(&self.find_input) && !(card && self.find_open && self.active_json().is_none()))
+        (focused(&self.find_input) && !(card && self.find_open && self.active_dev_page().is_none()))
             || ([&self.prompt_input, &self.auth_user, &self.auth_pass].into_iter().any(focused) && !(card && self.active_prompt().is_some()))
             || (focused(&self.command) && self.command_mode.is_none())
     }
@@ -724,7 +724,7 @@ impl Browser {
 
     /// Opens the find bar; `search` runs its kept text again when the bar was closed.
     pub(crate) fn show_find(&mut self, search: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.active_view().is_none() || self.card_open() || self.active_json().is_some() {
+        if self.active_view().is_none() || self.card_open() || self.active_dev_page().is_some() {
             return;
         }
         if self.reader_shown() {
@@ -747,7 +747,7 @@ impl Browser {
 
     /// Gives the keyboard to the find field while its bar is shown, else to the page.
     pub(crate) fn focus_content(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.find_open && self.active_json().is_none() {
+        if self.find_open && self.active_dev_page().is_none() {
             if let Some(host) = &self.host {
                 host.focus();
             }
@@ -764,7 +764,7 @@ impl Browser {
     fn find_loaded(&mut self, key: TabKey, cx: &mut Context<Self>) {
         if self.find_after_load.take_if(|k| *k == key).is_some()
             && self.find_open
-            && self.active_json().is_none()
+            && self.active_dev_page().is_none()
             && !self.reader_shown()
             && let Some(view) = self.active_view().filter(|_| self.model.active == Some(key))
         {
@@ -1000,13 +1000,13 @@ impl Browser {
 
     pub(super) fn show_json(&mut self, key: TabKey, url: Url, text: String, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
-            let page = cx.background_spawn(async move { JsonPage::parse(url, &text) }).await;
+            let page = cx.background_spawn(async move { DevPage::parse(url, &text) }).await;
             this.update(cx, |b, cx| {
                 let current = b.views.get(&key).and_then(|v| v.url());
                 if let Ok(page) = page
                     && current.as_ref() == Some(&page.url)
                 {
-                    b.json_pages.insert(key, page);
+                    b.dev_pages.insert(key, page);
                     cx.notify();
                 }
             })
@@ -1016,22 +1016,52 @@ impl Browser {
     }
 
     pub fn set_json_raw(&mut self, key: TabKey, raw: bool, cx: &mut Context<Self>) {
-        if let Some(page) = self.json_pages.get_mut(&key) {
+        if let Some(page) = self.dev_pages.get_mut(&key) {
             page.set_raw(raw);
             cx.notify();
         }
     }
 
     pub fn toggle_json_node(&mut self, key: TabKey, path: Vec<usize>, cx: &mut Context<Self>) {
-        if let Some(page) = self.json_pages.get_mut(&key) {
+        if let Some(page) = self.dev_pages.get_mut(&key) {
             page.toggle(path);
             cx.notify();
         }
     }
 
-    pub fn active_json(&self) -> Option<(TabKey, &JsonPage)> {
+    /// Shows the active tab's source in place of its page, or the page again when it shows.
+    pub fn view_source(&mut self, cx: &mut Context<Self>) {
+        let Some(key) = self.model.active else { return };
+        if self.dev_pages.get(&key).is_some_and(DevPage::is_source) {
+            return self.close_source(key, cx);
+        }
+        let Some((view, url)) = self.views.get(&key).and_then(|v| Some((v, v.url()?))) else { return };
+        let events = self.events.clone();
+        view.page_source(&url.clone(), crate::devtools::SOURCE_MAX_CHARS, move |text| {
+            events.unbounded_send(Msg::Source(key, url.clone(), text)).ok();
+        });
+    }
+
+    pub(super) fn show_source(&mut self, key: TabKey, url: Url, text: String, cx: &mut Context<Self>) {
+        if text.is_empty() {
+            return self.show_toast("Tarn can't read this page's source.", None, cx);
+        }
+        if self.views.get(&key).and_then(|v| v.url()).as_ref() == Some(&url) {
+            self.dev_pages.insert(key, DevPage::source(url, text));
+            cx.notify();
+        }
+    }
+
+    pub fn close_source(&mut self, key: TabKey, cx: &mut Context<Self>) {
+        if self.dev_pages.get(&key).is_some_and(DevPage::is_source) {
+            self.dev_pages.remove(&key);
+            cx.notify();
+        }
+    }
+
+    pub fn active_dev_page(&self) -> Option<(TabKey, &DevPage)> {
         let key = self.model.active?;
-        self.json_pages.get(&key).map(|p| (key, p))
+        self.dev_pages.get(&key).map(|p| (key, p))
     }
 
     pub fn current_is_dev(&self) -> bool {

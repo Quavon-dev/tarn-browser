@@ -750,6 +750,14 @@ impl WebView {
         }
     }
 
+    /// The page's markup as it is now (`page_scripts::page_source_script`); empty under Lockdown.
+    pub fn page_source(&self, origin: &Url, max_chars: usize, done: impl Fn(String) + 'static) {
+        match crate::page_scripts::page_source_script(origin, max_chars) {
+            Some(script) => self.read_isolated(&script, done),
+            None => done(String::new()),
+        }
+    }
+
     /// The text of a JSON document WebKit shows at `origin`, if it is at most `max_bytes` in UTF-8;
     /// empty for any other document or once the tab shows another origin.
     pub fn json_text(&self, origin: &Url, max_bytes: usize, done: impl Fn(String) + 'static) {

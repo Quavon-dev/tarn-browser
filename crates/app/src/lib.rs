@@ -199,6 +199,7 @@ pub(crate) fn command_action(command: browser_core::palette::Command) -> Option<
         C::Measure => &capture::Measure,
         C::ToggleInspector => &capture::ToggleInspector,
         C::MoveInspector => &capture::MoveInspector,
+        C::ViewSource => &capture::ViewSource,
         C::CaptureElement => &capture::CaptureElement,
         C::CaptureFullPage => &capture::CaptureFullPage,
         C::SavePdf => &capture::SavePdf,

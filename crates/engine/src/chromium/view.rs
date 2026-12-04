@@ -2818,6 +2818,14 @@ impl WebView {
         }
     }
 
+    /// The page's markup as it is now (`page_scripts::page_source_script`); empty under Lockdown.
+    pub fn page_source(&self, origin: &Url, max_chars: usize, done: impl Fn(String) + 'static) {
+        match crate::page_scripts::page_source_script(origin, max_chars) {
+            Some(script) => self.read_isolated(&script, done),
+            None => done(String::new()),
+        }
+    }
+
     pub fn json_text(&self, origin: &Url, max_bytes: usize, done: impl Fn(String) + 'static) {
         match crate::page_scripts::json_text_script(origin, max_bytes) {
             Some(script) => self.run_isolated(&script, done),

@@ -8,6 +8,9 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- On macOS and Windows, View Page Source, in the command bar and the View menu, shows the active
+  tab's markup in place of the page until you close it or leave the page. It reads the page as the
+  tab holds it, so nothing is requested again, and shows nothing at Lockdown.
 - Settings › Appearance › Liquid Glass, off by default, on macOS 26 and later: buttons, switches,
   menus, text fields, the address field, the active tab, pinned sites, group cards, tooltips, the find
   bar, the command bar and every pop-up use the system's Liquid Glass; pop-ups and the command bar

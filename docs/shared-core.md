@@ -114,7 +114,9 @@ Every shell's web view offers the same operations and reports the same events. T
   `media::Control::command` (`args` for NSH components). Its title is `text::bounded_title` of the
   page's media title or the tab's title on every client;
 - isolated-world reads for the shell: `icon_links`, `fetch_icon` (NSH components: `readIconLinks`
-  and `fetchIcon` with the requesting `page`, `docs/mobile-plan.md` §2), `json_text`; Android
+  and `fetchIcon` with the requesting `page`, `docs/mobile-plan.md` §2), `json_text`, and
+  `page_source` for View Page Source (`page_scripts::page_source_script`: the document the tab
+  holds, so nothing is requested again; nothing under Lockdown); Android
   has no isolated world and runs those scripts in the page world, so a shell must not send it
   `readIconLinks` or `fetchIcon`, and Android shows letter tiles (`docs/mobile-plan.md`);
 - `interaction_state` and `restore_interaction_state`, where the engine has them;

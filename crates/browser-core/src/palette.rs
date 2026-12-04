@@ -117,6 +117,7 @@ pub enum Command {
     Measure,
     ToggleInspector,
     MoveInspector,
+    ViewSource,
     InsertSnippet,
     SavePdf,
     CopyMarkdownLink,
@@ -143,7 +144,7 @@ pub enum Command {
     StopLiveFolder,
 }
 
-pub const COMMANDS: [(&str, &str, Command); 90] = [
+pub const COMMANDS: [(&str, &str, Command); 91] = [
     ("Settings", "preferences options", Command::Settings),
     ("Open File\u{2026}", "local disk html pdf image text document view", Command::OpenFile),
     ("New Tab Group", "group", Command::NewGroup),
@@ -210,6 +211,7 @@ pub const COMMANDS: [(&str, &str, Command); 90] = [
     ("Measure", "ruler pixels size distance developer", Command::Measure),
     ("Show or Hide Inspector", "devtools developer tools web inspector console elements", Command::ToggleInspector),
     ("Move Inspector to Other Side", "devtools developer tools dock left right swap", Command::MoveInspector),
+    ("View Page Source", "html markup code view-source developer", Command::ViewSource),
     ("Insert Snippet\u{2026}", "text expand template paste type", Command::InsertSnippet),
     ("Save Page as PDF", "export print", Command::SavePdf),
     ("Copy Link as Markdown", "url markdown", Command::CopyMarkdownLink),
@@ -317,7 +319,7 @@ impl State {
             ReloadInChromium | ReloadInWebKit => tab,
             Reader | SaveForLater | CopyLink | CopyCleanLink | CopyMarkdownLink | CopyTitle | ShowQrCode | Share | SavePdf | ZapElement | BookmarkTab
             | TakeScreenshot | DuplicateTab | PictureInPicture => tab,
-            CaptureArea | CaptureElement | CaptureFullPage | InsertSnippet => tab && !self.no_page,
+            CaptureArea | CaptureElement | CaptureFullPage | InsertSnippet | ViewSource => tab && !self.no_page,
             Measure | ToggleInspector | MoveInspector => tab && !self.no_page && self.developer,
             _ => true,
         }

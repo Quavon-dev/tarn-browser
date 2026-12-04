@@ -66,7 +66,7 @@ pub struct SwitchToSpace {
 }
 
 /// Actions on the active tab's page, which do nothing while no tab is open.
-const NEED_A_TAB: [&dyn Action; 26] = [
+const NEED_A_TAB: [&dyn Action; 27] = [
     &crate::BookmarkTab,
     &crate::Print,
     &crate::Reload,
@@ -87,6 +87,7 @@ const NEED_A_TAB: [&dyn Action; 26] = [
     &crate::qr::ShareLink,
     &crate::qr::ShowQrCode,
     &crate::reader::ToggleReader,
+    &crate::capture::ViewSource,
     &crate::reader::SaveForLater,
     &crate::Find,
     &crate::ZoomIn,
@@ -451,6 +452,10 @@ impl Browser {
             MenuItem::separator(),
             view.action(if self.reader_shown() { "Hide Reader" } else { "Show Reader" }, crate::reader::ToggleReader),
             view.action("Picture in Picture", crate::capture::PictureInPicture),
+            view.action(
+                if self.active_dev_page().is_some_and(|(_, p)| p.is_source()) { "Hide Page Source" } else { "View Page Source" },
+                crate::capture::ViewSource,
+            ),
             view.action("Keyboard Shortcuts", crate::shortcuts::ToggleShortcuts),
         ]);
 

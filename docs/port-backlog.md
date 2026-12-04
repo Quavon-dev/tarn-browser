@@ -21,6 +21,24 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### View Page Source (2026-12-04)
+
+What it does: View Page Source in the command bar and the View menu shows the active tab's markup
+in place of the page, read from the document the tab holds, until the user closes it or leaves
+the page; nothing at Lockdown. Tarn still refuses `view-source:` addresses.
+Shared API: `palette::Command::ViewSource`, `engine::page_scripts::page_source_script` (the web
+view operation `page_source`, `docs/shared-core.md` §1).
+Reference: `crates/app/src/devtools.rs` (`render_source`), `crates/app/src/browser/events.rs`
+(`view_source`).
+
+- [x] Windows
+- [x] macOS — shared code and the WebKit `page_source`, not yet built or run on a Mac
+- [ ] Linux — the operation in `linux/src/webview` and the command in `linux/src/ui/tools.rs`
+  (`command_for` returns `None` today)
+- [ ] iOS — the operation in the WKWebView component and the command in `OFFERED`
+  (`mobile/app/src/ui/mac/toolbar.rs`)
+- [ ] Android — as iOS, in `TarnWebView`'s page world
+
 ### Settings search scrolls to the setting (2026-12-04)
 
 What it does: searching Settings opens the matching pane and scrolls to the first section or

@@ -321,7 +321,7 @@ impl Browser {
         }
         let partners = self.split_partners(key, cx);
         if let Some(prev) = self.model.active.filter(|p| *p != key && !partners.contains(p)).and_then(|p| self.views.get(&p)).cloned() {
-            fading = partners.is_empty() && !self.pref(crate::prefs::Pref::ReduceMotion) && !self.overlay_open() && self.active_json().is_none();
+            fading = partners.is_empty() && !self.pref(crate::prefs::Pref::ReduceMotion) && !self.overlay_open() && self.active_dev_page().is_none();
             if fading {
                 self.page_fade = Some((prev, Instant::now()));
             } else {
@@ -356,7 +356,7 @@ impl Browser {
         }
         let view = self.wake(key, cx);
         self.model.active = Some(key);
-        if switched && self.find_open && self.active_json().is_none() && !self.reader_shown() {
+        if switched && self.find_open && self.active_dev_page().is_none() && !self.reader_shown() {
             if loads || self.pages.get(&key).is_some_and(|p| p.loading) {
                 self.find_after_load = Some(key);
             } else {
@@ -466,7 +466,7 @@ impl Browser {
         if let Some(view) = self.take_view(key) {
             crate::memory::end_stray_process(view, cx);
         }
-        self.json_pages.remove(&key);
+        self.dev_pages.remove(&key);
         self.drop_reader(key);
         self.view_generation.remove(&key);
         self.drop_prompts(key, cx);
@@ -584,7 +584,7 @@ impl Browser {
             crate::memory::end_stray_process(view, cx);
         }
         self.link_loads.remove(&key);
-        self.json_pages.remove(&key);
+        self.dev_pages.remove(&key);
         self.drop_reader(key);
         self.view_generation.remove(&key);
         self.drop_prompts(key, cx);

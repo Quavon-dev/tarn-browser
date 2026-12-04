@@ -431,6 +431,21 @@ pub fn popup_size(answer: &str) -> Option<(f64, f64)> {
     (width.is_finite() && height.is_finite() && width > 0. && height > 0.).then(|| (width.clamp(25., 800.), height.clamp(25., 600.)))
 }
 
+/// The page's markup as it is now, its doctype first and without Shield's site styles, cut after
+/// `max_chars`; empty once the tab shows another origin. It copies the document the tab holds into
+/// an inert one, so nothing is requested again and none of the page's code runs. An async function
+/// body for the engine's isolated world.
+pub fn page_source_script(origin: &Url, max_chars: usize) -> Option<String> {
+    let origin = script_string(&origin.origin().ascii_serialization())?;
+    Some(format!(
+        r"if (location.origin !== {origin} || !document.documentElement) return '';
+            const type = document.doctype ? new XMLSerializer().serializeToString(document.doctype) + '\n' : '';
+            const root = document.implementation.createHTMLDocument('').importNode(document.documentElement, true);
+            root.querySelectorAll('style[data-tarn-site]').forEach(e => e.remove());
+            return (type + root.outerHTML).slice(0, {max_chars});"
+    ))
+}
+
 /// The page's JSON as text when it is a JSON document of at most `max_bytes`, else empty; empty
 /// once the tab shows another origin. An async function body for the engine's isolated world.
 pub fn json_text_script(origin: &Url, max_bytes: usize) -> Option<String> {
@@ -684,6 +699,15 @@ pub fn reveal_script((x, y, width, height): (i32, i32, i32, i32), zoom: f64) -> 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn page_source_reads_only_the_origin_it_was_asked_for() {
+        let script = super::page_source_script(&url::Url::parse("https://a.test/x?y").unwrap(), 10).unwrap();
+        assert!(script.contains(r#"location.origin !== "https://a.test""#));
+        assert!(script.contains(".slice(0, 10)"));
+        assert!(script.contains("style[data-tarn-site]"), "Shield's own styles are not the page's");
+        assert!(script.contains("createHTMLDocument('').importNode"), "a copy in the live document would load its images");
+    }
+
     #[test]
     fn a_popup_takes_the_size_its_page_asks_for_within_chromes_limits() {
         assert_eq!(super::popup_size("[300,120]"), Some((300., 120.)));
