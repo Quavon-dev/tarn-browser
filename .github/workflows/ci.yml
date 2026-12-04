@@ -92,7 +92,7 @@ jobs:
           toolchain: "1.99.1"
           components: clippy, rustfmt
       - run: for d in . nsh-shared mobile linux; do (cd "$d" && cargo fmt --all --check); done
-      - run: scripts/check-workflows.sh && scripts/check-workflows.test.sh && scripts/ci-changes.test.sh && scripts/check-dco.test.sh && scripts/attestation.test.sh
+      - run: scripts/check-workflows.sh && scripts/check-workflows.test.sh && scripts/ci-changes.test.sh && scripts/codeql-scope.test.sh && scripts/check-dco.test.sh && scripts/attestation.test.sh
       - run: python3 scripts/mobile-store.test.py
       - run: scripts/third-party-licenses.sh --check
       - run: cargo clippy $CRATES --all-targets --locked -- -D warnings

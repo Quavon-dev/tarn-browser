@@ -104,11 +104,13 @@ first.
 ## Dependency and code scanning
 
 Every pull request is checked by `cargo deny` (known vulnerabilities in RustSec, yanked crates,
-licences, sources) on every Cargo workspace, by CodeQL (Rust, Java/Kotlin, GitHub Actions), by
-Clippy with warnings as errors on every client, and zizmor reports workflow findings as code
-scanning alerts. `main` takes no change while a required check fails: every job of `ci.yml`
-(formatting, Clippy and tests of the shared crates and of every client, `deny` for `cargo deny` on
-every workspace, `coverage`, and `dco`) and CodeQL; nor while a review conversation is unresolved.
+licences, sources) on every Cargo workspace, by CodeQL (Java/Kotlin, GitHub Actions, and Rust
+when it changes Rust code, a Cargo manifest or lockfile, Cargo's configuration or the toolchain;
+every push to `main` and a weekly run analyse all Rust code), by Clippy with warnings as errors on
+every client, and zizmor reports workflow findings as code scanning alerts. `main` takes no change
+while a required check fails: every job of `ci.yml` (formatting, Clippy and tests of the shared
+crates and of every client, `deny` for `cargo deny` on every workspace, `coverage`, and `dco`) and
+CodeQL; nor while a review conversation is unresolved.
 Automatic Chromium update pull requests go
 through the same checks and the same human review. The release workflow runs `cargo deny` again on
 every workspace of the exact commit it releases, Chromium updates included, and signs nothing while
