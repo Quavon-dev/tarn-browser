@@ -279,6 +279,8 @@ All notable changes to Tarn are documented in this file. The format is based on
   inside its column instead of running over the next one.
 - On Windows, Alt+Left and Alt+Right go back and forward wherever the keyboard is, not only while
   the page has it, and step one page at a time.
+- In Chromium tabs, a page on your own computer or network whose page process ended, such as
+  after a crash, loads again instead of being stopped as a local network address.
 - In Chromium tabs, Go Back on the certificate warning returns to the page you came from, or
   closes a tab that has none, instead of leaving Chromium's own warning page in the tab.
 - With tabs on top, a new tab opens at the end of the strip, after the tabs you have, as in other

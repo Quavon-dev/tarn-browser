@@ -930,6 +930,7 @@ wrap_request_handler! {
             // The request filter upgrades plain HTTP unless the URL names a port; that one is
             // refused as WebKit refuses it.
             let left_url = browser.and_then(|b| b.main_frame()).and_then(|f| Url::parse(&CefString::from(&f.url()).to_string()).ok());
+            let left_url = nav_policy::page_left(left_url, &url, transition & 0xff == TransitionType::RELOAD.get_raw(), is_redirect == 1);
             #[cfg(windows)]
             let left_url = with_opener(&tab, left_url);
             let left = left_url.clone().or_else(|| Url::parse("about:blank").ok()).map_or(site.level, |u| (shield.site_for)(&u).level);
