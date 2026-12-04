@@ -121,7 +121,7 @@ pub(super) fn held(name: impl IntoReactive<SharedString>) -> View {
 }
 
 pub(super) fn round(name: impl IntoReactive<SharedString>) -> View {
-    held(name).w(px(TOUCH_TARGET)).h(px(TOUCH_TARGET)).items_center().justify_center().rounded_full().smooth_press()
+    held(name).w(px(TOUCH_TARGET)).h(px(TOUCH_TARGET)).items_center().justify_center().rounded(px(Theme::radius_control(TOUCH_TARGET))).smooth_press()
 }
 
 pub(super) trait PressStyle: Interactive + Styled + Sized {

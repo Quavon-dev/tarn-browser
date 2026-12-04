@@ -227,7 +227,7 @@ fn schedule_rows(ui: Ui, schedule: Schedule) -> View {
             crate::controls::row(Some(SharedString::from(*name)), move || set(|s, b| s.days ^= 1 << b, bit))
                 .w(px(44.))
                 .justify_center()
-                .rounded(px(Theme::radius_small()))
+                .rounded(px(Theme::radius_control(crate::theme::ROW_HEIGHT)))
                 .bg(if on { Theme::accent_soft() } else { Theme::control() })
                 .selected(on)
                 .child(small(*name).text_color(if on { Theme::accent_text() } else { Theme::muted() }))

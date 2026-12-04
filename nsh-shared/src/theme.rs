@@ -82,6 +82,10 @@ fn update(f: impl FnOnce(&mut Tokens)) -> bool {
     *tokens != before
 }
 
+fn control_radius(tokens: &Tokens, height: f32) -> f32 {
+    tokens.control_radius.min(height / 2.)
+}
+
 fn gradient(angle: f32, from: u32, to: u32) -> Gradient {
     Gradient { angle, from: rgba(from), to: rgba(to) }
 }
@@ -329,6 +333,10 @@ impl Theme {
     pub fn radius_card() -> f32 {
         get(|t| t.radius[5])
     }
+    /// A button's, segmented control's or toast's corner radius at `height`: half of it for a capsule.
+    pub fn radius_control(height: f32) -> f32 {
+        get(|t| control_radius(t, height))
+    }
     pub fn danger() -> Rgba {
         Secure::danger()
     }
@@ -526,5 +534,12 @@ mod tests {
         assert_eq!((Theme::font(), Theme::scene(), Theme::elevation(2., 4.).len()), (None, Scene::fog(&Tokens::DARK), 3));
         assert!(Theme::profile_color("indigo").is_some() && Theme::profile_color("").is_none());
         assert_eq!(Theme::monogram("a.test"), Theme::monogram("a.test"));
+    }
+
+    #[test]
+    fn a_control_is_a_capsule_unless_the_theme_sets_its_radius() {
+        assert_eq!((control_radius(&Tokens::DARK, 26.), control_radius(&Tokens::LIGHT, 44.)), (13., 22.));
+        let square = Tokens { control_radius: 8., ..Tokens::DARK };
+        assert_eq!((control_radius(&square, 26.), control_radius(&square, 10.)), (8., 5.));
     }
 }

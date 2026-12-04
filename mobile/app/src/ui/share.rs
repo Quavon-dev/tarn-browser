@@ -29,7 +29,7 @@ fn round_target(name: &'static str, source: impl Fn() -> &'static str + 'static,
                 .on_press(press)
                 .w(px(TARGET))
                 .h(px(TARGET))
-                .rounded_full()
+                .rounded(px(Theme::radius_control(TARGET)))
                 .items_center()
                 .justify_center()
                 .bg(move || if primary { Theme::accent() } else { Theme::control() })

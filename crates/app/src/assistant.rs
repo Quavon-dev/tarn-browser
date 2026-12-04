@@ -1036,12 +1036,12 @@ fn model_chip(b: &Browser, cx: &mut Context<Browser>) -> ui::motion::Hover<gpui:
             .flex()
             .items_center()
             .gap_1()
-            .rounded_full()
+            .rounded(px(Theme::radius_control(26.)))
             .when(open, |d| d.bg(Theme::selected()))
             .text_size(px(TEXT_SMALL))
             .cursor_pointer()
             .relative()
-            .child(hover_fill(999.))
+            .child(hover_fill(Theme::radius_control(26.)))
             .child(name)
             .child(icon(if open { Icon::ChevronDown } else { Icon::ChevronUp }, 10., Theme::faint())),
         Theme::muted(),
@@ -1361,7 +1361,7 @@ fn chat(view: &ChatView, b: &Browser, window: &mut Window, cx: &mut Context<Brow
             .flex()
             .items_center()
             .justify_center()
-            .rounded_full()
+            .rounded(px(Theme::radius_control(28.)))
             .bg(fill)
             .when(ready, |d| d.cursor_pointer())
             .child(icon(glyph, size, if ready { Theme::on_fill(fill) } else { Theme::faint() }));
@@ -1484,14 +1484,14 @@ fn empty_chat(cx: &mut Context<Browser>) -> AnyElement {
                     .px_3()
                     .flex()
                     .items_center()
-                    .rounded_full()
+                    .rounded(px(Theme::radius_control(26.)))
                     .border_1()
                     .border_color(Theme::hairline())
                     .bg(Theme::control())
                     .text_size(px(TEXT_SMALL))
                     .cursor_pointer()
                     .relative()
-                    .child(hover_fill(999.))
+                    .child(hover_fill(Theme::radius_control(26.)))
                     .child(*name),
             )
             .on_click(cx.listener(move |b, _, w, cx| {

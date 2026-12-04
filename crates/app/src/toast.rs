@@ -352,7 +352,7 @@ impl Browser {
         self.toast.opening = true;
         cx.defer(move |cx| {
             let (handle, popup) =
-                open_popup(cx, bounds, display, false, [POPOVER_INSET; 4], Theme::radius_panel(), |_, cx| ToastWindow::new(browser.clone(), main, cx));
+                open_popup(cx, bounds, display, false, [POPOVER_INSET; 4], Theme::radius_control(HEIGHT), |_, cx| ToastWindow::new(browser.clone(), main, cx));
             let kept = browser.update(cx, |b, cx| {
                 b.toast.opening = false;
                 let live = b.live_toast().is_some();
@@ -461,7 +461,7 @@ fn card(toast: &Toast, main: WindowHandle<Browser>) -> gpui::Stateful<gpui::Div>
     let serial = toast.serial;
     let label = toast.action.as_ref().map(Action::label);
     let (glyph, color) = tone_icon(toast.tone);
-    popover(Theme::radius_panel(), POPOVER_INSET)
+    popover(Theme::radius_control(HEIGHT), POPOVER_INSET)
         .id("toast")
         .on_hover(move |hovered, _, cx| hover(main, serial, *hovered, cx))
         .pl(px(PAD))
@@ -482,12 +482,12 @@ fn card(toast: &Toast, main: WindowHandle<Browser>) -> gpui::Stateful<gpui::Div>
                     .px(px(BUTTON_PAD))
                     .flex()
                     .items_center()
-                    .rounded(px(Theme::radius_row()))
+                    .rounded(px(Theme::radius_control(BUTTON_HEIGHT)))
                     .cursor_pointer()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(Theme::accent_text())
                     .relative()
-                    .child(hover_fill(Theme::radius_row()))
+                    .child(hover_fill(Theme::radius_control(BUTTON_HEIGHT)))
                     .child(label)
                     .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                         main.update(cx, |b, window, cx| b.take_toast_action(window, cx)).ok();
@@ -509,7 +509,7 @@ fn secure_card(toast: &Toast, main: WindowHandle<Browser>) -> gpui::Stateful<gpu
         Tone::Success => Secure::success(),
         Tone::Warning => Secure::warning(),
     };
-    ui::controls::raised_secure_surface(Theme::radius_panel(), Elevation::Popover.offset_blur())
+    ui::controls::raised_secure_surface(Theme::radius_control(HEIGHT), Elevation::Popover.offset_blur())
         .absolute()
         .top(px(POPOVER_INSET))
         .left(px(POPOVER_INSET))
@@ -543,12 +543,12 @@ fn secure_card(toast: &Toast, main: WindowHandle<Browser>) -> gpui::Stateful<gpu
                     .px(px(BUTTON_PAD))
                     .flex()
                     .items_center()
-                    .rounded(px(Theme::radius_row()))
+                    .rounded(px(Theme::radius_control(BUTTON_HEIGHT)))
                     .cursor_pointer()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(Secure::text())
                     .relative()
-                    .child(hover_fill_with(Theme::radius_row(), Secure::hover(), Secure::pressed()))
+                    .child(hover_fill_with(Theme::radius_control(BUTTON_HEIGHT), Secure::hover(), Secure::pressed()))
                     .child(label)
                     .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                         main.update(cx, |b, window, cx| b.take_toast_action(window, cx)).ok();

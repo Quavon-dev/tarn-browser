@@ -2219,7 +2219,7 @@ fn palette(ui: Ui) -> AnyElement {
                     .gap_1()
                     .h(px(22.))
                     .px_2()
-                    .rounded(px(Theme::radius_small()))
+                    .rounded(px(Theme::radius_control(22.)))
                     .bg(Theme::accent_soft())
                     .text_color(Theme::space_label())
                     .child(icons::icon(icons::COMMAND, 11.))
@@ -2303,7 +2303,14 @@ fn palette(ui: Ui) -> AnyElement {
 }
 
 fn chip<M>(name: impl IntoProp<Option<SharedString>, M>, on: impl Fn() + 'static) -> nsh_base::ButtonElement {
-    controls::pressable(name, on).h(px(28.)).px(px(10.)).rounded_full().border_1().border_color(Theme::surface_edge()).text_color(Theme::muted())
+    controls::pressable(name, on)
+        .h(px(28.))
+        .px(px(10.))
+        .justify_center()
+        .rounded(px(Theme::radius_control(28.)))
+        .border_1()
+        .border_color(Theme::surface_edge())
+        .text_color(Theme::muted())
 }
 
 fn chip_content(name: &'static str) -> View {
@@ -2439,7 +2446,7 @@ fn start_card(ui: Ui) -> AnyElement {
 }
 
 pub fn bar() -> View {
-    view().flex_row().items_center().gap_2().min_h(px(42.)).pl(px(14.)).pr_2().py_1().mb_2().rounded(px(Theme::radius_panel())).surface()
+    view().flex_row().items_center().gap_2().min_h(px(42.)).pl(px(16.)).pr_2().py_1().mb_2().rounded(px(Theme::radius_control(42.))).surface()
 }
 
 pub(super) fn text_field_multiline(ui: Ui, placeholder: &str) -> nsh_base::Input {
@@ -2518,7 +2525,7 @@ fn notice_bar(ui: Ui) -> AnyElement {
         if buttons.len() == 1 {
             return Some(bar().child(label(message).flex_1().truncate()).children(buttons));
         }
-        let surface = secure_surface(Theme::radius_panel()).flex_row().items_center().gap_2().min_h(px(42.)).pl(px(14.)).pr_2().py_1().mb_2();
+        let surface = secure_surface(Theme::radius_control(42.)).flex_row().items_center().gap_2().min_h(px(42.)).pl(px(16.)).pr_2().py_1().mb_2();
         Some(surface.shadow(Theme::elevation(4., 12.)).child(body(message).text_color(Secure::text()).flex_1().truncate()).children(buttons))
     })
 }

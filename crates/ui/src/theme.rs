@@ -323,6 +323,10 @@ impl Theme {
     pub fn radius_card() -> f32 {
         get(|t| t.radius[5])
     }
+    /// A control's corner at `height`: the theme's `control_radius`, so `PILL` gives a capsule.
+    pub fn radius_control(height: f32) -> f32 {
+        get(|t| t.control_radius).min(height / 2.)
+    }
     /// The black wash that dims a page under a layer over it, at `alpha`.
     pub fn scrim(alpha: f32) -> Rgba {
         Rgba { r: 0., g: 0., b: 0., a: alpha }
@@ -486,6 +490,9 @@ mod tests {
         assert_eq!(hex(Theme::text()), Tokens::DARK.text, "the default look is today's");
         assert_eq!(hex(Theme::accent()), 0x1f75b0ff);
         assert_eq!(Theme::radius_card(), 16.);
+        assert_eq!(Theme::radius_control(26.), 13.);
+        Theme::set_tokens(Tokens { control_radius: 6., ..Tokens::DARK }, Scheme::Dark, None);
+        assert_eq!((Theme::radius_control(26.), Theme::radius_control(8.)), (6., 4.));
         let hostile = browser_core::theme::parse(
             ":root { --tarn-text: #173350; --tarn-raised: #f4f9fd; --tarn-panel-nav: #f4f9fd; --tarn-surface: #f4f9fd; --tarn-accent: #d9ecfa; \
              --tarn-muted: #d9ecfa; --tarn-backdrop: #ffb340; --tarn-warning: #ffb340; --tarn-danger: #000 }",

@@ -37,7 +37,7 @@ use tarn_nsh_shared::motion::Shares;
 
 use crate::data::{Data, Platform};
 use crate::shell::{Effect, Shell, ViewProps};
-use crate::theme::{MARK_SIZE, Paint, Secure, Theme, WIDE_LAYOUT, themed};
+use crate::theme::{MARK_SIZE, Paint, Secure, TOUCH_TARGET, Theme, WIDE_LAYOUT, themed};
 pub use controls::{
     accent_pill, address_caption, caption, command_glyph, command_row, detail_row, framed, glass_icon_button, glyph_icon, glyph_row, heading, icon_button,
     icons, label, pill, row, section, segmented, small, surface, switch_row, text_field,
@@ -622,7 +622,13 @@ fn notice(ui: Ui) -> impl IntoElement {
                 let (m, local, tone) = shown.get();
                 Some({
                     let base = if local {
-                        tarn_nsh_shared::controls::secure_surface(Theme::radius_panel()).flex_row().items_center().gap_2().pl_4().pr_2().py_2()
+                        tarn_nsh_shared::controls::secure_surface(Theme::radius_control(TOUCH_TARGET + 16.))
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .pl_4()
+                            .pr_2()
+                            .py_2()
                     } else {
                         tarn_nsh_shared::controls::toast(tone).self_center()
                     };

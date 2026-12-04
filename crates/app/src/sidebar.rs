@@ -539,7 +539,7 @@ fn pills(b: &Browser, window: &Window, cx: &mut Context<Browser>) -> Vec<Statefu
             .flex_none()
             .items_center()
             .gap_2()
-            .rounded(px(20.))
+            .rounded(px(Theme::radius_control(40.)))
             .bg(Theme::raised())
             .border_1()
             .border_color(Theme::hairline())

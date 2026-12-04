@@ -576,7 +576,7 @@ impl SettingsWindow {
             .flex_none()
             .items_center()
             .justify_center()
-            .rounded_full()
+            .rounded(px(Theme::radius_control(16.)))
             .bg(Theme::panel_row())
             .cursor_pointer()
             .child(icon(Icon::Info, 13., if open { Theme::accent_text() } else { Theme::faint() }))
@@ -899,18 +899,18 @@ impl Render for SettingsWindow {
                 .relative()
                 .min_w(px(76.))
                 .max_w(px(140.))
-                .px_2p5()
-                .pt_1p5()
-                .pb_1()
+                .h(px(TAB_HEIGHT))
+                .px_3()
                 .flex()
                 .flex_col()
                 .items_center()
+                .justify_center()
                 .gap_1()
-                .rounded(px(Theme::radius_small()))
+                .rounded(px(Theme::radius_control(TAB_HEIGHT)))
                 .cursor_pointer()
                 .when(!matched, |d| d.opacity(0.4))
-                .child(ui::motion::state_fill(selected, Theme::selected(), Theme::radius_small()))
-                .when(!selected, |d| d.child(press_fill(Theme::radius_small())))
+                .child(ui::motion::state_fill(selected, Theme::selected(), Theme::radius_control(TAB_HEIGHT)))
+                .when(!selected, |d| d.child(press_fill(Theme::radius_control(TAB_HEIGHT))))
                 .child(icon(TAB_ICONS[ix], 20., colour))
                 .child(div().max_w_full().text_size(px(TEXT_SMALL)).text_color(colour).when(selected, |d| d.font_weight(FontWeight::MEDIUM)).one_line(name))
                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -1048,6 +1048,7 @@ fn default_browser() -> Option<bool> {
 
 /// The traffic lights sit in the top 30 pt; the tabs below them.
 const TAB_BAR_HEIGHT: f32 = 84.;
+const TAB_HEIGHT: f32 = 52.;
 const SEARCH_WIDTH: f32 = 150.;
 const CONTENT_WIDTH: f32 = 760.;
 

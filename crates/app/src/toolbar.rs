@@ -164,7 +164,7 @@ pub(crate) fn sidebar_toggle(b: &Browser, cx: &mut Context<Browser>) -> Stateful
 /// Back, Forward and Reload.
 pub(crate) fn history(b: &Browser, page: &PageState, cx: &mut Context<Browser>) -> Div {
     let glass = Theme::liquid().is_some();
-    ui::glass::control(div().when(glass, |d| d.h(px(32.)).px(px(2.)).rounded(px(16.))), 16.)
+    ui::glass::control(div().when(glass, |d| d.h(px(32.)).px(px(2.)).rounded(px(Theme::radius_control(32.)))), Theme::radius_control(32.))
         .occlude()
         .flex()
         .flex_none()
@@ -653,16 +653,16 @@ fn devtools(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
         .child(
             tab_stop(div().id("responsive"))
                 .h(px(26.))
-                .px_2()
+                .px_2p5()
                 .flex()
                 .items_center()
                 .gap_1p5()
-                .rounded(px(Theme::radius_row()))
+                .rounded(px(Theme::radius_control(26.)))
                 .cursor_pointer()
                 .text_size(px(TEXT_SMALL))
                 .text_color(if preset.is_some() { Theme::accent() } else { Theme::muted() })
                 .relative()
-                .child(hover_fill(Theme::radius_row()))
+                .child(hover_fill(Theme::radius_control(26.)))
                 .tooltip(tooltip("Responsive Size", None))
                 .child(icon(Icon::Smartphone, 14., if preset.is_some() { Theme::accent() } else { Theme::muted() }))
                 .when_some(preset, |d, p| d.child(SharedString::from(format!("{} {}×{}", p.name, p.width, p.height))))
