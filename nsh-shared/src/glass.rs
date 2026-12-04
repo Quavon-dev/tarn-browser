@@ -24,6 +24,7 @@ pub fn available() -> bool {
 
 pub fn set_available(on: bool) {
     AVAILABLE.store(on, Ordering::Relaxed);
+    browser_core::theme_library::set_system_glass(on);
 }
 
 /// Glass behind a control's content, given as its first child. Glass set on a view that holds

@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use store::{Id, Store};
 
@@ -395,8 +396,22 @@ pub struct Look {
     pub transparency: u8,
 }
 
+static SYSTEM_GLASS: AtomicBool = AtomicBool::new(false);
+
+pub fn set_system_glass(on: bool) {
+    SYSTEM_GLASS.store(on, Ordering::Relaxed);
+}
+
+pub fn system_glass() -> bool {
+    SYSTEM_GLASS.load(Ordering::Relaxed)
+}
+
 pub fn glass_on(store: &Store) -> bool {
-    store.setting(DESIGN_SETTING).ok().flatten().as_deref() == Some("glass")
+    glass_or_default(store.setting(DESIGN_SETTING).ok().flatten().as_deref(), system_glass())
+}
+
+fn glass_or_default(design: Option<&str>, system_glass: bool) -> bool {
+    design.map_or(system_glass, |d| d == "glass")
 }
 
 pub fn style_note(translucent: bool, system_glass: bool) -> String {
@@ -1086,6 +1101,15 @@ mod tests {
         s.set_setting(CORNERS_SETTING, "pointy").unwrap();
         s.set_setting(DESIGN_SETTING, "other").unwrap();
         assert_eq!((glass_on(&s), glass_settings(&s).transparency, glass_settings(&s).corners), (false, 60, Corners::Round));
+    }
+
+    #[test]
+    fn glass_is_the_style_where_the_system_draws_liquid_glass_until_one_is_picked() {
+        assert!(glass_or_default(None, true));
+        assert!(!glass_or_default(None, false));
+        assert!(!glass_or_default(Some("classic"), true));
+        assert!(glass_or_default(Some("glass"), false));
+        assert!(!glass_or_default(Some("other"), true));
     }
 
     #[test]

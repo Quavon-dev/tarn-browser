@@ -313,6 +313,10 @@ impl Source {
     }
 
     pub fn preset(self) -> Preset {
+        self.preset_for(theme_library::system_glass())
+    }
+
+    fn preset_for(self, system_glass: bool) -> Preset {
         let (tabs, ctrl_tab, glass, margin) = match self {
             Source::Arc | Source::Zen | Source::Fresh => (TabPlacement::Side, CtrlTab::Recent, false, crate::frame::DEFAULT),
             Source::Dia => (TabPlacement::Top, CtrlTab::Step, false, crate::frame::THIN),
@@ -321,7 +325,7 @@ impl Source {
         };
         let start_page = matches!(self, Source::Chrome | Source::Safari | Source::Firefox | Source::BraveOrEdge);
         let archive = usize::from(self == Source::Arc);
-        Preset { tabs, ctrl_tab, glass, margin, address_in_sidebar: tabs == TabPlacement::Side, start_page, archive }
+        Preset { tabs, ctrl_tab, glass: glass || system_glass, margin, address_in_sidebar: tabs == TabPlacement::Side, start_page, archive }
     }
 
     pub fn style(self) -> String {
@@ -1185,6 +1189,14 @@ mod tests {
         }
         let touch = Flow::new(&t, Client::Phone, Vec::new(), false);
         assert!(!touch.steps.contains(&Step::CtrlTab));
+    }
+
+    #[test]
+    fn every_preset_keeps_glass_where_the_system_draws_liquid_glass() {
+        for source in Source::ALL {
+            assert!(source.preset_for(true).glass, "{source:?}");
+            assert_eq!(source.preset_for(false).glass, source == Source::Safari, "{source:?}");
+        }
     }
 
     #[test]

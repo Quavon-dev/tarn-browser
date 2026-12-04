@@ -180,6 +180,7 @@ pub(crate) fn start(cx: &mut App) -> bool {
     });
     browser_core::theme_fetch::merge_cached_catalog(&core.disk, &crate::themes::catalog_dir());
     crate::themes::remember_withdrawn_repos(&core);
+    browser_core::theme_library::set_system_glass(crate::themes::liquid_available());
     crate::themes::apply(&core, crate::themes::system_light(cx));
     if !core.chromium_allowed() {
         core.default_web_engine.set(store::WebEngine::WebKit);

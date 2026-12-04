@@ -121,14 +121,15 @@ All notable changes to Tarn are documented in this file. The format is based on
 - On macOS and Windows the link preview and the small window for links from other apps move when
   you drag their title, and resize from their right edge, bottom edge and bottom-right corner.
 - On macOS and Windows an extension's sign-in window moves when you drag its title.
-- Settings › Appearance › Style › Glass (Solid by default) on macOS 26 and later: buttons, switches,
-  menus, text fields, the address field, the active tab, pinned sites, group cards, tooltips, the find
-  bar, the command bar and every pop-up use the system's Liquid Glass; pop-ups and the command bar
-  float over the page as glass. Clearness sets how much of what sits behind shows through, from
-  tinted with the theme's colours to clear.
-- Settings › Appearance › Style › Glass on iOS 26 and later: toolbar buttons, the address field, pills, segmented
-  controls, the selected tab, pinned sites and group cards use the system's Liquid Glass, with the
-  same Clearness as on macOS.
+- Settings › Appearance › Style › Glass on macOS 26 and later, where it is the default until you
+  pick Solid, with the window translucent over the desktop: buttons, switches, menus, text fields,
+  the address field, the active tab, pinned sites, group cards, tooltips, the find bar, the command
+  bar and every pop-up use the system's Liquid Glass; pop-ups and the command bar float over the
+  page as glass. Clearness sets how much of what sits behind shows through, from tinted with the
+  theme's colours to clear.
+- Settings › Appearance › Style › Glass on iOS 26 and later, where it is the default until you pick
+  Solid: toolbar buttons, the address field, pills, segmented controls, the selected tab, pinned
+  sites and group cards use the system's Liquid Glass, with the same Clearness as on macOS.
 - Backdrops can hold creatures: animals that Tarn simulates as a flock and draws on the start
   page's cell grid, built from parts and animated by short maths formulas, so anyone can write new
   ones as a file. They can shy away from your pointer or come to a click. On every client.
