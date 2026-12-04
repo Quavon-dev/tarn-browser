@@ -698,6 +698,12 @@ impl Browser {
         if burning && !self.model.burner_shown() {
             self.burn(cx);
         }
+        // Deferred: callers that switch in order to open a tab have done so by then.
+        cx.defer_in(window, |b, window, cx| {
+            if b.model.active.is_none() && b.command_mode.is_none() && window.is_window_active() {
+                b.open_command(CommandMode::NewTab, window, cx);
+            }
+        });
         self.follow_space_theme(window, cx);
         cx.notify();
     }
