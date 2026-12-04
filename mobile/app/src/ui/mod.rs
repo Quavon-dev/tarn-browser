@@ -937,15 +937,13 @@ pub fn App() -> impl IntoElement {
         if engine::lifecycle::release_memory(live < live_before.replace(live), was_active.replace(active), active) {
             crate::platform::release_free();
         }
-        if active {
-            sync::run(ui);
-        }
         if slept {
             ui.act_on_screen(|_| Vec::new());
         }
     });
     effect(move || {
         if lifecycle() == nsh_core::platform::Lifecycle::Active {
+            untracked(|| sync::run(ui));
             spawn(async {
                 crate::platform::device_state().await;
             });
@@ -967,6 +965,7 @@ pub fn App() -> impl IntoElement {
         if untracked(lifecycle) != nsh_core::platform::Lifecycle::Active {
             return;
         }
+        sync::tick(ui);
         spawn(async move {
             let (pressure, saving_power) = crate::platform::device_state().await;
             let mut slept = false;

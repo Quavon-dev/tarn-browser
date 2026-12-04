@@ -7,7 +7,8 @@
 
 use std::fmt;
 use std::io::{self, Read};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use ::sync::{KdfParams, SALT_LEN, Snapshot, SyncError};
 use sha2::{Digest, Sha256};
@@ -18,6 +19,16 @@ pub use ::sync::{MAX_FILE_LEN, SyncKey};
 pub const EXTENSION: &str = ".tarnsync";
 /// How long a deletion is remembered: a device away for longer brings deleted items back.
 pub const TOMBSTONE_DAYS: i64 = 90;
+/// How often a desktop shell compares the folder's [`FsDir::stamp`] and the profile's revision with
+/// the last round's, and how often it runs a round when neither changed.
+pub const CHECK_EVERY: Duration = Duration::from_secs(5);
+pub const ROUND_EVERY: Duration = Duration::from_secs(60);
+
+/// Whether a shell runs a round: never ran, the folder or the profile changed since the last one
+/// (`(stamp, revision)`), or [`ROUND_EVERY`] passed.
+pub fn due(last_run: Option<Instant>, seen: (u64, i64), now: (u64, i64)) -> bool {
+    last_run.is_none_or(|at| at.elapsed() >= ROUND_EVERY) || seen != now
+}
 
 const PROFILE: &str = "sync_profile";
 const FOLDER: &str = "sync_folder";
@@ -39,6 +50,36 @@ pub trait SyncDir {
 
 /// A folder on a local disk, kept in sync by another app.
 pub struct FsDir(pub PathBuf);
+
+impl FsDir {
+    /// Changes when a sync file in the folder appears, goes, or is rewritten; opens no file, so a
+    /// cloud drive downloads nothing for it.
+    pub fn stamp(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut entries: Vec<_> = std::fs::read_dir(&self.0)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(EXTENSION))
+            .map(|e| (e.file_name(), e.metadata().ok().map(|m| (m.len(), m.modified().ok(), inode(&m)))))
+            .collect();
+        entries.sort();
+        let mut hasher = std::hash::DefaultHasher::new();
+        entries.hash(&mut hasher);
+        hasher.finish()
+    }
+}
+
+/// Each atomic write renames a new file in, so its inode changes even where a change time is coarse.
+#[cfg(unix)]
+fn inode(meta: &std::fs::Metadata) -> u64 {
+    std::os::unix::fs::MetadataExt::ino(meta)
+}
+
+#[cfg(not(unix))]
+fn inode(_: &std::fs::Metadata) -> u64 {
+    0
+}
 
 impl SyncDir for FsDir {
     fn list(&self) -> io::Result<Vec<String>> {
@@ -226,18 +267,32 @@ pub fn suggested_folders(home: &std::path::Path) -> Vec<(&'static str, PathBuf)>
     }
     let drives = std::fs::read_dir(home.join("Library/CloudStorage")).into_iter().flatten().flatten();
     if let Some(google) = drives.map(|e| e.path()).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("GoogleDrive-"))).min() {
-        found.push(("Google Drive", google.join("My Drive").join("Tarn")));
+        found.extend(google_drive(&google).map(|dir| ("Google Drive", dir)));
     }
     let windows_drive = PathBuf::from("G:\\My Drive");
     if cfg!(windows) && windows_drive.is_dir() {
         found.push(("Google Drive", windows_drive.join("Tarn")));
     }
-    for (name, dir) in [("Dropbox", "Dropbox"), ("OneDrive", "OneDrive")] {
+    let windows_icloud = cfg!(windows).then_some(("iCloud Drive", "iCloudDrive"));
+    for (name, dir) in [("Dropbox", "Dropbox"), ("OneDrive", "OneDrive")].into_iter().chain(windows_icloud) {
         if home.join(dir).is_dir() {
             found.push((name, home.join(dir).join("Tarn")));
         }
     }
     found
+}
+
+/// The `Tarn` folder in a Google Drive root: in "My Drive", which Google Drive names in the
+/// system's language, so otherwise in the root's only visible folder. Shared drives and other
+/// computers sit beside it, so with several none is guessed.
+fn google_drive(root: &Path) -> Option<PathBuf> {
+    let english = root.join("My Drive");
+    if english.is_dir() {
+        return Some(english.join("Tarn"));
+    }
+    let mut visible = std::fs::read_dir(root).ok()?.flatten().filter(|e| !e.file_name().to_string_lossy().starts_with('.') && e.path().is_dir());
+    let only = visible.next()?;
+    visible.next().is_none().then(|| only.path().join("Tarn"))
 }
 
 /// A key for a new sync set. Runs Argon2id: call it off the UI thread.
@@ -336,6 +391,8 @@ pub struct Report {
     pub refused: usize,
     /// The profile's Shield level or a per-site level changed: the shell rereads them ([`crate::Core::refresh_levels`]).
     pub levels: bool,
+    /// [`Store::sync_revision`] read before this device's file was made: a later one means a change it missed.
+    pub revision: i64,
 }
 
 fn levels(store: &Store, profile: Id) -> Result<(shield::ShieldLevel, Vec<(String, shield::ShieldLevel)>)> {
@@ -419,6 +476,7 @@ pub fn run(store: &Store, dir: &dyn SyncDir, key: &SyncKey) -> Result<Report> {
     let now = crate::now();
     store.forget_sync_tombstones(now - TOMBSTONE_DAYS * 24 * 60 * 60 * 1000)?;
 
+    report.revision = store.sync_revision()?;
     let mut out = ::sync::validate(store.sync_snapshot(config.profile, &own)?)?;
     let digest: String = Sha256::digest(serde_json::to_vec(&out).unwrap_or_default()).iter().map(|b| format!("{b:02x}")).collect();
     let name = format!("{own}{EXTENSION}");
@@ -505,7 +563,9 @@ mod tests {
 
         b.delete_space(b_work.id).unwrap();
         run(&b, &dir, &key(1)).unwrap();
-        assert!(run(&a, &dir, &key(1)).unwrap().changed);
+        let applied = run(&a, &dir, &key(1)).unwrap();
+        assert!(applied.changed);
+        assert_eq!(applied.revision, a.sync_revision().unwrap(), "what a round applied is no change of its own");
         assert_eq!(names(&a, pa), ["Home"]);
         assert!(!run(&a, &dir, &key(1)).unwrap().changed);
 
@@ -567,9 +627,51 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         assert!(suggested_folders(home.path()).is_empty());
         std::fs::create_dir_all(home.path().join("Library/Mobile Documents/com~apple~CloudDocs")).unwrap();
-        std::fs::create_dir_all(home.path().join("Library/CloudStorage/GoogleDrive-a@example.com")).unwrap();
+        let google = home.path().join("Library/CloudStorage/GoogleDrive-a@example.com");
+        std::fs::create_dir_all(google.join("My Drive")).unwrap();
+        std::fs::create_dir_all(home.path().join("iCloudDrive")).unwrap();
         let names: Vec<_> = suggested_folders(home.path()).into_iter().map(|(n, p)| (n, p.ends_with("Tarn"))).collect();
-        assert_eq!(names, [("iCloud Drive", true), ("Google Drive", true)]);
+        let windows: &[_] = if cfg!(windows) { &[("iCloud Drive", true)] } else { &[] };
+        assert_eq!(names, [&[("iCloud Drive", true), ("Google Drive", true)], windows].concat());
+    }
+
+    #[test]
+    fn google_drive_is_found_under_its_localised_name_and_never_guessed() {
+        let root = tempfile::tempdir().unwrap();
+        assert_eq!(google_drive(root.path()), None, "no folder to sync in");
+        std::fs::create_dir_all(root.path().join(".shortcut-targets-by-id")).unwrap();
+        std::fs::create_dir_all(root.path().join("Meine Ablage")).unwrap();
+        assert_eq!(google_drive(root.path()), Some(root.path().join("Meine Ablage").join("Tarn")));
+        std::fs::create_dir_all(root.path().join("Geteilte Ablagen")).unwrap();
+        assert_eq!(google_drive(root.path()), None, "two folders: the user chooses");
+        std::fs::create_dir_all(root.path().join("My Drive")).unwrap();
+        assert_eq!(google_drive(root.path()), Some(root.path().join("My Drive").join("Tarn")));
+    }
+
+    #[test]
+    fn the_stamp_follows_sync_files_only() {
+        let folder = tempfile::tempdir().unwrap();
+        let dir = FsDir(folder.path().to_owned());
+        let empty = dir.stamp();
+        std::fs::write(folder.path().join("notes.txt"), b"x").unwrap();
+        assert_eq!(dir.stamp(), empty);
+        dir.write_atomic(&format!("{}{EXTENSION}", "a".repeat(32)), b"one").unwrap();
+        let one = dir.stamp();
+        assert_ne!(one, empty);
+        dir.write_atomic(&format!("{}{EXTENSION}", "a".repeat(32)), b"three").unwrap();
+        assert_ne!(dir.stamp(), one);
+    }
+
+    #[test]
+    fn a_round_is_due_on_any_change_or_after_a_while() {
+        let now = std::time::Instant::now();
+        assert!(due(None, (1, 1), (1, 1)));
+        assert!(!due(Some(now), (1, 1), (1, 1)));
+        assert!(due(Some(now), (1, 1), (2, 1)), "another device wrote");
+        assert!(due(Some(now), (1, 1), (1, 2)), "this device changed");
+        if let Some(earlier) = now.checked_sub(ROUND_EVERY) {
+            assert!(due(Some(earlier), (1, 1), (1, 1)));
+        }
     }
 
     #[cfg(unix)]

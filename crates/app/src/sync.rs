@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use ai::secrets::{Keyring, SERVICE, Secrets};
 use browser_core::sync::{self, FsDir, SyncKey};
@@ -12,22 +12,19 @@ use store::{Id, Store};
 
 actions!(tarn, [SyncSettings, SyncNow]);
 
-/// How often Tarn looks at the folder, and how soon after a local change it writes.
-const EVERY: Duration = Duration::from_secs(60);
-const AFTER_CHANGE: Duration = Duration::from_secs(10);
-
 #[derive(Default)]
 pub(crate) struct State {
     key: Option<Arc<SyncKey>>,
     pub(crate) running: bool,
     pub(crate) error: Option<String>,
     last_run: Option<Instant>,
-    changes_seen: i64,
+    seen: (u64, i64),
+    stamping: bool,
 }
 
 impl Global for State {}
 
-/// Loads the key when sync is on, then syncs every minute and soon after local changes.
+/// Loads the key when sync is on, then syncs soon after the folder or the profile changes, and every minute.
 pub(crate) fn start(cx: &mut App) {
     cx.set_global(State::default());
     let core = crate::shared::core(cx);
@@ -47,7 +44,7 @@ pub(crate) fn start(cx: &mut App) {
     }
     cx.spawn(async move |cx: &mut AsyncApp| {
         loop {
-            cx.background_executor().timer(AFTER_CHANGE).await;
+            cx.background_executor().timer(sync::CHECK_EVERY).await;
             if cx.update(tick).is_err() {
                 break;
             }
@@ -59,18 +56,30 @@ pub(crate) fn start(cx: &mut App) {
 fn tick(cx: &mut App) {
     forget_stale_key(cx);
     let disk = &crate::shared::core(cx).disk;
-    if sync::config(disk).is_none() {
+    let Some(config) = sync::config(disk) else { return };
+    let state = cx.global::<State>();
+    if state.running || state.stamping || state.key.is_none() {
         return;
     }
-    let changes = disk.sync_revision().unwrap_or_default();
-    let state = cx.global::<State>();
-    let due = state.last_run.is_none_or(|at| at.elapsed() >= EVERY);
-    if due || changes != state.changes_seen {
-        run(cx);
-    }
+    let revision = disk.sync_revision().unwrap_or_default();
+    cx.global_mut::<State>().stamping = true;
+    cx.spawn(async move |cx| {
+        let stamp = cx.background_spawn(async move { FsDir(PathBuf::from(config.folder)).stamp() }).await;
+        cx.update(|cx| {
+            let state = cx.global_mut::<State>();
+            state.stamping = false;
+            if sync::due(state.last_run, state.seen, (stamp, revision)) {
+                run(cx);
+            }
+        })
+        .ok();
+    })
+    .detach();
 }
 
 /// One sync round on a connection of its own, off the UI thread; windows reload what it applied.
+/// The folder as the round found it and the profile as it sent it count as seen, so a change made
+/// while it ran brings another.
 pub(crate) fn run(cx: &mut App) {
     let core = crate::shared::core(cx);
     let (Some(config), Some(key)) = (sync::config(&core.disk), cx.global::<State>().key.clone()) else { return };
@@ -79,25 +88,28 @@ pub(crate) fn run(cx: &mut App) {
         return;
     }
     state.running = true;
-    state.changes_seen = core.disk.sync_revision().unwrap_or_default();
+    let revision = core.disk.sync_revision().unwrap_or_default();
     let data = crate::browser::data_dir();
     cx.spawn(async move |cx| {
-        let report = cx
+        let (stamp, report) = cx
             .background_spawn(async move {
-                let store = Store::open(&data).map_err(|e| e.to_string())?;
-                sync::run(&store, &FsDir(PathBuf::from(config.folder)), &key).map_err(|e| e.to_string())
+                let dir = FsDir(PathBuf::from(config.folder));
+                let stamp = dir.stamp();
+                (stamp, Store::open(&data).map_err(|e| e.to_string()).and_then(|store| sync::run(&store, &dir, &key).map_err(|e| e.to_string())))
             })
             .await;
-        cx.update(|cx| finished(report, cx)).ok();
+        let seen = (stamp, report.as_ref().map_or(revision, |r| r.revision));
+        cx.update(|cx| finished(report, seen, cx)).ok();
     })
     .detach();
     refresh_settings(cx);
 }
 
-fn finished(report: Result<sync::Report, String>, cx: &mut App) {
+fn finished(report: Result<sync::Report, String>, seen: (u64, i64), cx: &mut App) {
     let state = cx.global_mut::<State>();
     state.running = false;
     state.last_run = Some(Instant::now());
+    state.seen = seen;
     state.error = match &report {
         Ok(r) if r.refused > 0 => Some(format!("{} sync file(s) could not be opened or were older than before, and were left out.", r.refused)),
         Ok(_) => None,
@@ -119,8 +131,6 @@ fn finished(report: Result<sync::Report, String>, cx: &mut App) {
             }
         });
     }
-    let changes = core.disk.sync_revision().unwrap_or_default();
-    cx.global_mut::<State>().changes_seen = changes;
     refresh_settings(cx);
 }
 
@@ -143,7 +153,7 @@ pub(crate) fn turn_on(profile: Id, folder: PathBuf, passphrase: String, join: bo
                 let key = if join { sync::join_key(&store, &dir, &passphrase) } else { sync::new_key(&passphrase) }.map_err(|e| e.to_string())?;
                 Keyring.set(SERVICE, &account, &key.export()).map_err(|e| format!("The key could not be stored: {e}"))?;
                 match sync::enable(&store, &dir, profile, &folder.to_string_lossy(), &key) {
-                    Ok(report) => Ok((key, report)),
+                    Ok(report) => Ok((key, (dir.stamp(), report.revision), report)),
                     Err(e) => {
                         Keyring.delete(SERVICE, &account).ok();
                         sync::disable(&store).ok();
@@ -154,9 +164,9 @@ pub(crate) fn turn_on(profile: Id, folder: PathBuf, passphrase: String, join: bo
             .await;
         cx.update(|cx| {
             let error = match outcome {
-                Ok((key, report)) => {
+                Ok((key, seen, report)) => {
                     cx.global_mut::<State>().key = Some(Arc::new(key));
-                    finished(Ok(report), cx);
+                    finished(Ok(report), seen, cx);
                     None
                 }
                 Err(e) => {
@@ -176,7 +186,8 @@ pub(crate) fn forget_stale_key(cx: &mut App) {
     let holds = cx.try_global::<State>().is_some_and(|s| s.key.is_some());
     if let Some(account) = sync::stale_key(&crate::shared::core(cx).disk, holds) {
         let error = Keyring.delete(SERVICE, &account).err().map(|e| format!("The key could not be deleted: {e}"));
-        *cx.global_mut::<State>() = State { error, ..State::default() };
+        let state = cx.global_mut::<State>();
+        *state = State { error, stamping: state.stamping, ..State::default() };
         refresh_settings(cx);
     }
 }
@@ -189,7 +200,8 @@ pub(crate) fn turn_off(cx: &mut App) -> Option<String> {
         .and(account)
         .map_err(|e| e.to_string())
         .and_then(|account| Keyring.delete(SERVICE, &account).map_err(|e| format!("The key could not be deleted: {e}")));
-    *cx.global_mut::<State>() = State::default();
+    let state = cx.global_mut::<State>();
+    *state = State { stamping: state.stamping, ..State::default() };
     refresh_settings(cx);
     error.err()
 }

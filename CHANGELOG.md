@@ -314,6 +314,12 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- Sync picks up changes from your other devices within seconds on macOS, Windows and Linux, as
+  soon as their file in the sync folder changes, instead of up to a minute later; one made while
+  sync is being turned on can still take a minute. On iOS and Android it sends your own changes
+  within seconds too, and also syncs each time Tarn comes back to the foreground. On macOS,
+  Settings › Sync now finds Google Drive's My Drive under the name your system's language gives
+  it, when it is the only folder Google Drive shows there; on Windows it also offers iCloud Drive.
 - First-run setup offers only browsers that exist for your system: Safari only on macOS and iOS,
   Dia only on macOS, Zen only on computers and Arc everywhere but Linux. On Windows and Linux its
   window previews no longer draw macOS's window buttons.
