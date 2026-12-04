@@ -191,7 +191,7 @@ pub enum OnOff {
 }
 
 /// The one place every client takes it from.
-pub const ON_OFF: OnOff = OnOff::CheckBox;
+pub const ON_OFF: OnOff = OnOff::Switch;
 
 pub struct Habit {
     pub switch: crate::prefs::Switch,

@@ -20,7 +20,7 @@ All notable changes to Tarn are documented in this file. The format is based on
   Library has a sunken search field, sentence-case sections with space between them, a quiet count
   beside each page (bookmarks, Reading List, downloads in progress, snapshots, memory used) and a
   footer that says what Return does, and what the remove key does on a bookmark, snapshot or
-  History row. First-run setup shows its options in one raised group with radio dots, a glowing
+  History row. First-run setup shows its options in one raised group, with radio dots for a pick and switches for what Tarn may do, a glowing
   main button, a quiet footer and its preview on a soft accent glow; its tiles, swatches, sliders
   and summary share that look, and the import step plays your old browser's saved pages flying
   into Tarn's sidebar; nothing is read or imported until you choose. On iOS and Android, pop-ups,
