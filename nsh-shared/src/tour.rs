@@ -261,7 +261,7 @@ fn hello(read: Read, hooks: &Rc<Hooks>, glided: bool, size: Signal<(f32, f32)>) 
 
 fn bring(read: Read, hooks: &Rc<Hooks>, narrow: bool) -> AnyElement {
     let tile = if narrow { (96., 104., 44.) } else { (112., 120., 56.) };
-    let tiles = Source::ALL.into_iter().filter(|s| *s != Source::Fresh).map(|source| {
+    let tiles = Source::ALL.into_iter().filter(|s| *s != Source::Fresh && s.here()).map(|source| {
         let h = hooks.clone();
         let picked = move || read.with(|s| s.as_ref().is_some_and(|s| s.source == Some(source)));
         tab_stop(nsh_base::button().accessibility_label(source.label()).on_press(move || (h.source)(source)))

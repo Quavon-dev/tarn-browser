@@ -71,8 +71,9 @@ All notable changes to Tarn are documented in this file. The format is based on
   tabs on the side or on top; see Shield stop trackers on a sample page built into Tarn and pick
   Standard, Strict or Lockdown; then meet your Shield card. From there, Start browsing keeps every
   choice, or Set up every detail opens the full step-by-step setup, whose last step now shows your
-  Shield card. Return goes on, ← goes back and Esc skips, keeping Tarn's defaults. A new install
-  follows the system's light or dark appearance until you pick a look.
+  Shield card. Return goes on, ← goes back and Esc skips the rest, keeping what you already picked
+  and Tarn's defaults for everything else. A new install follows the system's light or dark
+  appearance until you pick a look.
 
 - Pull to reload on iOS and Android: pulling a page down from its very top reloads it, with the
   platform's own spinner in the theme's accent, in every layout. Pulling further down the page

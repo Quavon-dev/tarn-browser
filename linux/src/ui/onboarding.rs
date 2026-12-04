@@ -222,23 +222,35 @@ pub fn follow(ui: Ui) {
     });
 }
 
-/// Continue; on the Bring scene the first press imports from the browser picked.
+/// Continue; on the Bring scene the first press asks, then imports from the browser picked.
 pub fn next(ui: Ui) {
     let bring = ui.setup.with_untracked(|s| {
         s.as_ref().filter(|s| s.flow.scene() == Some(Scene::Bring) && s.brought.is_none()).map(|s| (s.importing, s.flow.import_from().cloned()))
     });
     match bring {
         Some((true, _)) => {}
-        Some((false, Some(source))) => bring_over(ui, source),
+        Some((false, Some(_))) if !super::import::can_import(ui) => {
+            ui.setup.update(|s| s.iter_mut().for_each(|s| s.error = Some("Switch to a space of a normal profile to import into it.".into())));
+        }
+        Some((false, Some(source))) => super::import::ask_import(ui, source, move |answer| {
+            let still = ui.setup.with_untracked(|s| s.as_ref().is_some_and(|s| s.flow.scene() == Some(Scene::Bring) && s.brought.is_none() && !s.importing));
+            match answer {
+                Some((source, everything)) if still => bring_over(ui, source, everything),
+                None if still => {
+                    ui.setup.update(|s| s.iter_mut().for_each(|s| s.error = Some("Nothing was imported: the space changed while Tarn was asking.".into())))
+                }
+                _ => {}
+            }
+        }),
         _ => run(ui, |s, t| s.flow.next(t)),
     }
 }
 
-fn bring_over(ui: Ui, source: browser_core::import::Source) {
+fn bring_over(ui: Ui, source: browser_core::import::Source, everything: bool) {
     let kinds = ui.setup.with_untracked(|s| s.as_ref().map(|s| s.flow.bring_kinds())).unwrap_or_default();
     let set = move |f: &dyn Fn(&mut Setup)| ui.setup.update(|s| s.iter_mut().for_each(f));
     set(&|s| s.importing = true);
-    let started = super::import::import_all(ui, source, move |report| {
+    let started = super::import::import_all(ui, source, everything, move |report| {
         let (brought, error) = match report {
             Ok(Some(report)) => (import_step::brought(&kinds, &report), None),
             Ok(None) => (vec![0; kinds.len()], Some(browser_core::import::summary("", None))),

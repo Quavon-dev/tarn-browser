@@ -21,6 +21,7 @@ const THIS_DEVICE: &str = "this computer";
 
 thread_local! {
     static IMPORTING: Cell<bool> = const { Cell::new(false) };
+    static ASKING: Cell<bool> = const { Cell::new(false) };
 }
 
 struct Importing;
@@ -59,8 +60,7 @@ fn target(ui: Ui) -> Option<(bool, store::Id)> {
 }
 
 fn choose(ui: Ui, ix: usize) {
-    let refused = target(ui).is_none_or(|(private, id)| core().import_target(private, id).is_err());
-    ui.import.update(|s| s.step = if refused { Step::Refused } else { Step::Confirm(ix) });
+    ui.import.update(|s| s.step = if can_import(ui) { Step::Confirm(ix) } else { Step::Refused });
 }
 
 fn start(ui: Ui, source: Source, everything: bool) {
@@ -81,16 +81,40 @@ fn start(ui: Ui, source: Source, everything: bool) {
 
 const REFUSED: &str = "Nothing was imported: this profile can no longer take imported data.";
 
-/// Imports everything Tarn can read from `source` into the current space's profile, as setup's
-/// Continue does; `done` gets the report, `None` when it did not finish in time, or the refusal
-/// as text. False when another import runs or the space cannot take one.
-pub fn import_all(ui: Ui, source: Source, done: impl FnOnce(Result<Option<Report>, String>) + 'static) -> bool {
+/// Imports what Tarn can read from `source` into the current space's profile, cookies only with
+/// `everything`, as setup's Continue does; `done` gets the report, `None` when it did not finish in
+/// time, or the refusal as text. False when another import runs or the space cannot take one.
+pub fn import_all(ui: Ui, source: Source, everything: bool, done: impl FnOnce(Result<Option<Report>, String>) + 'static) -> bool {
     let Some((false, profile_id)) = target(ui) else { return false };
     if IMPORTING.with(|i| i.replace(true)) {
         return false;
     }
-    import(ui, profile_id, source, true, move |report| done(report.map_err(|_| REFUSED.to_owned())));
+    import(ui, profile_id, source, everything, move |report| done(report.map_err(|_| REFUSED.to_owned())));
     true
+}
+
+pub fn can_import(ui: Ui) -> bool {
+    target(ui).is_some_and(|(private, id)| core().import_target(private, id).is_ok())
+}
+
+pub fn ask_import(ui: Ui, source: Source, then: impl FnOnce(Option<(Source, bool)>) + 'static) {
+    if ASKING.with(|a| a.replace(true)) {
+        return;
+    }
+    let asked = target(ui);
+    let profile = asked.and_then(|(_, id)| core().disk.profile(id).ok()).map(|p| p.name).unwrap_or_default();
+    let data::Confirm { message, detail, cookies } = data::confirm(&source, &profile, THIS_DEVICE);
+    let options = nsh_base::alert_dialog().title(message).description(detail).cancel("cancel", "Cancel").close_on_escape(true);
+    let options = if cookies { options.action("all", "Import All").action("some", "History and Bookmarks Only") } else { options.action("all", "Import") };
+    tarn_nsh_shared::confirm::ask_in(Some(ui.confirmations), options, false, move |answer| {
+        ASKING.with(|a| a.set(false));
+        let everything = match answer.as_deref() {
+            Some("all") => true,
+            Some("some") => false,
+            _ => return,
+        };
+        then((target(ui) == asked).then_some((source, everything)));
+    });
 }
 
 fn import(ui: Ui, profile_id: store::Id, source: Source, everything: bool, done: impl FnOnce(Result<Option<Report>, data::Refused>) + 'static) {

@@ -551,7 +551,7 @@ fn hello(s: &Setup, p: Paints, palette: glide::Palette, window: &Window, cx: &mu
 fn bring(s: &Setup, p: Paints, cx: &mut Context<Browser>) -> AnyElement {
     let c = &s.flow.choices;
     let installed = |source: Source| s.icons.get(source as usize).is_some_and(Option::is_some);
-    let mut order: Vec<Source> = Source::ALL.into_iter().filter(|x| *x != Source::Fresh).collect();
+    let mut order: Vec<Source> = Source::ALL.into_iter().filter(|x| *x != Source::Fresh && x.here()).collect();
     order.sort_by_key(|x| !installed(*x));
     let tiles = order.into_iter().take(6).map(|source| {
         let on = c.source == Some(source);
