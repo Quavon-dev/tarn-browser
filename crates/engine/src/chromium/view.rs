@@ -1203,13 +1203,42 @@ wrap_life_span_handler! {
         }
 
         // Counted with the tabs' browsers, so shutdown waits for a DevTools window too.
-        fn on_after_created(&self, _browser: Option<&mut Browser>) {
+        fn on_after_created(&self, browser: Option<&mut Browser>) {
             OPEN.set(OPEN.get() + 1);
+            // Chrome makes the window only after this call.
+            #[cfg(windows)]
+            if let Some(inspector) = browser.map(|b| b.clone()) {
+                let id = self.id;
+                super::runtime::after(std::time::Duration::from_millis(100), move || {
+                    let page = tab(id).and_then(|t| t.browser.borrow().as_ref().and_then(Browser::host)).map(|h| h.window_handle());
+                    if let (Some(page), Some(inspector)) = (page, inspector.host()) {
+                        place_inspector(page.0.cast(), inspector.window_handle().0.cast());
+                    }
+                });
+            }
+            #[cfg(target_os = "macos")]
+            let _ = browser;
         }
 
         fn on_before_close(&self, _browser: Option<&mut Browser>) {
             OPEN.set(OPEN.get().saturating_sub(1));
         }
+    }
+}
+
+/// Puts DevTools' window over the right two fifths of the shell window holding `page`, where macOS
+/// docks it, instead of Chrome's default place at the screen's top left.
+#[cfg(windows)]
+fn place_inspector(page: windows_sys::Win32::Foundation::HWND, inspector: windows_sys::Win32::Foundation::HWND) {
+    let mut r = windows_sys::Win32::Foundation::RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    // SAFETY: plain queries and a move of windows of this thread; `r` outlives the call writing it.
+    unsafe {
+        let (shell, window) = (GetAncestor(page, GA_ROOT), GetAncestor(inspector, GA_ROOT));
+        if shell.is_null() || window.is_null() || GetWindowRect(shell, &mut r) == 0 {
+            return;
+        }
+        let width = (r.right - r.left) * 2 / 5;
+        SetWindowPos(window, HWND_TOP, r.right - width, r.top, width, r.bottom - r.top, SWP_NOACTIVATE);
     }
 }
 
