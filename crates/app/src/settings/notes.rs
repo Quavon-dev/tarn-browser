@@ -149,6 +149,7 @@ impl SettingsWindow {
             group()
                 .children(shown.into_iter().enumerate().map(|(ix, r)| {
                     let (id, edit) = (r.id, saved.iter().find(|n| n.id == r.id).cloned());
+                    let question = format!("Delete {}?", r.title);
                     let asked = edit.clone().filter(|_| ask);
                     row(ix == 0)
                         .child(text_lines(r.title, r.preview))
@@ -163,10 +164,11 @@ impl SettingsWindow {
                                 this.edit_note(note, window, cx);
                             }
                         })))
-                        .child(
-                            row_action(("note-delete", ix), Icon::Trash, "Delete")
-                                .on_click(cx.listener(move |this, _, _, cx| this.delete_note(profile, id, cx))),
-                        )
+                        .child(row_action(("note-delete", ix), Icon::Trash, "Delete").on_click(cx.listener(move |this, _, window, cx| {
+                            this.ask(&question, Some("The note is removed from this profile."), &["Delete"], window, cx, move |this, _, cx| {
+                                this.delete_note(profile, id, cx)
+                            });
+                        })))
                 }))
                 .into_any_element()
         };

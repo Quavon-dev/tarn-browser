@@ -283,15 +283,18 @@ impl SettingsWindow {
         let built_in = BUILT_IN.iter().enumerate().map(|(ix, (name, template))| row(ix == 0).child(text_lines(*name, *template)).child(tag()));
         let custom = s.ai_commands.iter().enumerate().map(|(ix, command)| {
             let (id, edit) = (command.id, command.clone());
+            let question = format!("Delete {}?", command.name);
             row(false)
                 .child(text_lines(command.name.clone(), command.template.clone()))
                 .child(
                     row_action(("command-edit", ix), Icon::Pencil, "Edit")
                         .on_click(cx.listener(move |this, _, window, cx| this.edit_command(edit.clone(), window, cx))),
                 )
-                .child(
-                    row_action(("command-delete", ix), Icon::Trash, "Delete").on_click(cx.listener(move |this, _, _, cx| this.delete_command(profile, id, cx))),
-                )
+                .child(row_action(("command-delete", ix), Icon::Trash, "Delete").on_click(cx.listener(move |this, _, window, cx| {
+                    this.ask(&question, Some("The command is removed from this profile."), &["Delete"], window, cx, move |this, _, cx| {
+                        this.delete_command(profile, id, cx)
+                    });
+                })))
         });
         let pane = &self.ai;
         let editing = pane.editing.is_some();
