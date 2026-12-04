@@ -17,6 +17,9 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- Pull to reload on iOS and Android: pulling a page down from its very top reloads it, with the
+  platform's own spinner in the theme's accent, in every layout. Pulling further down the page
+  just scrolls.
 - Bookmarks in the sidebar, on by default and folded until you open them: every bookmark and
   folder of the profile, folders opening in place and pages opening in a tab. View › Bookmarks in
   Sidebar, the command palette, the section's menu and Settings › Appearance hide them. A profile

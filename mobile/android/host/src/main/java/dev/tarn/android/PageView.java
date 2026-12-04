@@ -27,6 +27,7 @@ final class PageView extends WebView {
     private Supplier<List<String>> assistantMenu = () -> null;
     private Consumer<String> askAssistant = command -> {};
     private ExtensionMenu extensionMenu;
+    private boolean topReached;
 
     /** What the tab's extensions add to a selection's toolbar, as `Native.extensionMenu` lists it. */
     interface ExtensionMenu {
@@ -45,6 +46,20 @@ final class PageView extends WebView {
         InputConnection connection = super.onCreateInputConnection(info);
         if (noPersonalizedLearning) info.imeOptions |= EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
         return connection;
+    }
+
+    @Override
+    protected void onOverScrolled(int scrollX, int scrollY, boolean clampedX, boolean clampedY) {
+        super.onOverScrolled(scrollX, scrollY, clampedX, clampedY);
+        if (clampedY && scrollY == 0) topReached = true;
+    }
+
+    boolean reachedTop() {
+        return topReached;
+    }
+
+    void forgetTop() {
+        topReached = false;
     }
 
     void setAssistantMenu(Supplier<List<String>> commands, Consumer<String> ask) {

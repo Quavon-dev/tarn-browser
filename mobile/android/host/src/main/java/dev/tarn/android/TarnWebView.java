@@ -93,6 +93,8 @@ final class TarnWebView implements NshComponent {
 
     private final NshComponentContext context;
     private final FrameLayout container;
+    private final PullLayout pull;
+    private final FrameLayout pageHolder;
     private final boolean noPersonalizedLearning;
     private final Prompts prompts = new Prompts();
     private final Set<String> upgraded = Collections.synchronizedSet(new HashSet<>());
@@ -160,6 +162,11 @@ final class TarnWebView implements NshComponent {
         this.noPersonalizedLearning = noPersonalizedLearning;
         container = new FrameLayout(context.getContext());
         container.setContentDescription("Web content");
+        pull = new PullLayout(context.getContext());
+        pull.setOnRefreshListener(() -> emit("pullReload"));
+        pageHolder = new FrameLayout(context.getContext());
+        pull.addView(pageHolder, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        container.addView(pull, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         LIVE.add(this);
     }
 
@@ -190,6 +197,14 @@ final class TarnWebView implements NshComponent {
             case "sortDownloads" -> sortDownloads = Boolean.TRUE.equals(value);
             case "safeBrowsing" -> safeBrowsing = !Boolean.FALSE.equals(value);
             case "dark" -> dark = Boolean.TRUE.equals(value);
+            case "accent" -> {
+                if (value instanceof List<?> rgba && rgba.size() == 4 && rgba.stream().allMatch(c -> c instanceof Number)) {
+                    float[] c = new float[4];
+                    for (int i = 0; i < 4; i++) c[i] = ((Number) rgba.get(i)).floatValue();
+                    pull.setColorSchemeColors(android.graphics.Color.argb(c[3], c[0], c[1], c[2]));
+                }
+                return;
+            }
             case "splitLinks" -> {
                 splitLinks = Boolean.TRUE.equals(value);
                 return;
@@ -256,6 +271,8 @@ final class TarnWebView implements NshComponent {
                 skipCache = "reloadFromOrigin".equals(name);
                 appliedSeq = null;
                 apply();
+            } else {
+                pull.setRefreshing(false);
             }
             return;
         }
@@ -295,6 +312,7 @@ final class TarnWebView implements NshComponent {
     }
 
     private static final String DEFAULT_LEVEL_KEY = "*";
+    private static final Set<String> ENDS_PULL = Set.of("finished", "failed", "stopped", "certificate_error", "crashed", "storeInstall", "external");
 
     private static List<String> parseCommands(Object value) {
         if (!(value instanceof List<?> list)) return null;
@@ -701,8 +719,9 @@ final class TarnWebView implements NshComponent {
         builtDark = dark;
         Stores.attach(view, name);
         configure(view, name);
-        container.addView(view, new FrameLayout.LayoutParams(
+        pageHolder.addView(view, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        pull.setPage(view);
         web = view;
         profileName = name;
         builtStore = store;
@@ -797,7 +816,9 @@ final class TarnWebView implements NshComponent {
         if (web == null) return;
         PageView old = web;
         web = null;
-        container.removeView(old);
+        pull.setPage(null);
+        pull.setRefreshing(false);
+        pageHolder.removeView(old);
         old.destroy();
         Stores.detach(profileName);
         profileName = null;
@@ -1165,9 +1186,13 @@ final class TarnWebView implements NshComponent {
 
     private void reload() {
         String url = web.getUrl();
-        if (url == null && loadUrl != null) {
-            appliedSeq = null;
-            apply();
+        if (url == null) {
+            if (loadUrl != null) {
+                appliedSeq = null;
+                apply();
+            } else {
+                pull.setRefreshing(false);
+            }
             return;
         }
         Page current = top;
@@ -1350,6 +1375,7 @@ final class TarnWebView implements NshComponent {
     private void emitMap(String event, Map<String, Object> data) {
         Host.onMain(() -> {
             if (destroyed) return;
+            if (ENDS_PULL.contains(event)) pull.setRefreshing(false);
             if (Hooks.LOGS) Hooks.log("tab " + tab + " event " + event + " " + (data.containsKey("png") ? data.keySet() : data));
             context.emit(event, data);
         });
@@ -1599,6 +1625,12 @@ final class TarnWebView implements NshComponent {
                     emitSameDocument(view, url);
                 }
             }
+        }
+
+        @Override
+        public void onFormResubmission(WebView view, Message dontResend, Message resend) {
+            pull.setRefreshing(false);
+            super.onFormResubmission(view, dontResend, resend);
         }
 
         @Override

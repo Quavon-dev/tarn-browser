@@ -166,6 +166,9 @@ Every shell's web view offers the same operations and reports the same events. T
   needs its window (a prompt, an overlay, another tab) and for a tab that is not the active one.
   iOS and Android WebView open their own full-screen window;
 - `DownloadFinished`, `DownloadFailed`, `DownloadsActive`;
+- `pullReload`: iOS and Android, the user pulled the page down from its top; the shell reloads that
+  tab as its Reload button does (`docs/mobile-plan.md` §2). macOS, Windows and Linux have no such
+  gesture and send none;
 - `pressed`: Linux, iOS and Android, a pointer or touch press on the page, which still reaches the
   page, so a split pane takes the focus. macOS and Windows see the same press through the shell's
   mouse monitor (`engine::menu::EventMonitor::on_mouse_down`);

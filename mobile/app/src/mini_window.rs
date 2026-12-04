@@ -97,6 +97,7 @@ impl<D: Platform> Shell<D> {
                 let profile = self.mini.as_ref().map(|m| (false, m.profile));
                 self.download(MINI_KEY, profile, data, browser_core::now());
             }
+            "pullReload" => return vec![("reload", Value::Null)],
             "prompt" => return data["id"].as_u64().map(|id| ("answer", json!({ "id": id, "accept": false }))).into_iter().collect(),
             "committed" | "finished" if !text("url").is_empty() => {
                 if let Some(mini) = self.mini.as_mut() {

@@ -33,6 +33,7 @@ android {
 
 dependencies {
     implementation(files("../build/tarn/nsh-classes.jar"))
+    implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.1.0")
     implementation("androidx.webkit:webkit:1.18.0")
     testImplementation("junit:junit:4.13.2")
 }
