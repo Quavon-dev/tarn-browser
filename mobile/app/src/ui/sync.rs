@@ -4,6 +4,7 @@
 use std::cell::RefCell;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Instant;
 
 use ai::Secrets;
 use ai::secrets::SERVICE;
@@ -34,6 +35,8 @@ struct State {
     picked: Option<String>,
     /// Sync panes on screen.
     panes: usize,
+    last_run: Option<Instant>,
+    seen: i64,
 }
 
 thread_local! {
@@ -110,6 +113,7 @@ pub fn run(ui: Ui) {
         return;
     };
     let Some(key) = with(|s| (!s.running).then(|| s.key.clone()).flatten()) else { return };
+    let before = ui.read_data(|s| s.core.disk.sync_revision().unwrap_or_default());
     with(|s| s.running = true);
     ui.synced.update(|n| *n += 1);
     detached(async move {
@@ -121,16 +125,27 @@ pub fn run(ui: Ui) {
         })
         .await
         .unwrap_or_else(|e| Err(e.to_string()));
-        finished(ui, config, report);
+        let seen = report.as_ref().map_or(before, |r| r.revision);
+        finished(ui, config, report, seen);
     });
+}
+
+pub fn tick(ui: Ui) {
+    let Some((last_run, seen)) = with(|s| (s.key.is_some() && !s.running).then_some((s.last_run, s.seen))) else { return };
+    let Ok(revision) = ui.read_data(|s| s.core.disk.sync_revision()) else { return };
+    if sync::due(last_run, (0, seen), (0, revision)) {
+        run(ui);
+    }
 }
 
 /// A round that ended: what it applied reaches the shell, and its outcome shows unless sync was
 /// turned off or moved while it ran.
-fn finished(ui: Ui, round: sync::Config, report: Result<sync::Report, String>) {
+fn finished(ui: Ui, round: sync::Config, report: Result<sync::Report, String>, seen: i64) {
     let current = ui.read_data(|s| sync::config(&s.core.disk)).as_ref() == Some(&round);
     with(|s| {
         s.running = false;
+        s.last_run = Some(Instant::now());
+        s.seen = seen;
         if !current {
             return;
         }
@@ -201,7 +216,8 @@ fn turn_on(ui: Ui, profile: Id, folder: Signal<Option<(String, String)>>, passph
                     s.key = Some(Arc::new(key));
                     s.name = Some(name);
                 });
-                finished(ui, sync::Config { profile, folder: grant }, Ok(report));
+                let seen = report.revision;
+                finished(ui, sync::Config { profile, folder: grant }, Ok(report), seen);
             }
             Err(e) => {
                 with(|s| {

@@ -391,6 +391,8 @@ pub struct Report {
     pub refused: usize,
     /// The profile's Shield level or a per-site level changed: the shell rereads them ([`crate::Core::refresh_levels`]).
     pub levels: bool,
+    /// [`Store::sync_revision`] read before this device's file was made: a later one means a change it missed.
+    pub revision: i64,
 }
 
 fn levels(store: &Store, profile: Id) -> Result<(shield::ShieldLevel, Vec<(String, shield::ShieldLevel)>)> {
@@ -474,6 +476,7 @@ pub fn run(store: &Store, dir: &dyn SyncDir, key: &SyncKey) -> Result<Report> {
     let now = crate::now();
     store.forget_sync_tombstones(now - TOMBSTONE_DAYS * 24 * 60 * 60 * 1000)?;
 
+    report.revision = store.sync_revision()?;
     let mut out = ::sync::validate(store.sync_snapshot(config.profile, &own)?)?;
     let digest: String = Sha256::digest(serde_json::to_vec(&out).unwrap_or_default()).iter().map(|b| format!("{b:02x}")).collect();
     let name = format!("{own}{EXTENSION}");
@@ -560,7 +563,9 @@ mod tests {
 
         b.delete_space(b_work.id).unwrap();
         run(&b, &dir, &key(1)).unwrap();
-        assert!(run(&a, &dir, &key(1)).unwrap().changed);
+        let applied = run(&a, &dir, &key(1)).unwrap();
+        assert!(applied.changed);
+        assert_eq!(applied.revision, a.sync_revision().unwrap(), "what a round applied is no change of its own");
         assert_eq!(names(&a, pa), ["Home"]);
         assert!(!run(&a, &dir, &key(1)).unwrap().changed);
 
