@@ -697,8 +697,8 @@ fn text_column() -> Div {
 /// A title over a muted detail; the detail wraps.
 pub fn text_block(title: impl Into<SharedString>, detail: impl Into<SharedString>) -> Div {
     let (title, detail) = (title.into(), detail.into());
-    let text = format!("{title} {detail}");
-    findable(titled(title, [detail]), &text)
+    let text = || format!("{title} {detail}");
+    findable(titled(title.clone(), [detail.clone()]), text)
 }
 
 type Found = Rc<Cell<Option<Bounds<Pixels>>>>;
@@ -718,10 +718,10 @@ pub fn find_in<R>(query: &str, found: Found, draw: impl FnOnce() -> R) -> R {
 }
 
 /// `element`, marked as what `find_in` looks for when `text` is the first to hold its query.
-pub fn findable(element: Div, text: &str) -> Div {
+pub fn findable(element: Div, text: impl FnOnce() -> String) -> Div {
     let found = FIND.with_borrow_mut(|find| {
         let (query, _) = find.as_ref()?;
-        browser_core::settings::words_match(query, text).then(|| find.take().map(|(_, found)| found)).flatten()
+        browser_core::settings::words_match(query, &text()).then(|| find.take().map(|(_, found)| found)).flatten()
     });
     element.when_some(found, |d, found| d.relative().child(gpui::canvas(move |bounds, _, _| found.set(Some(bounds)), |_, _, _, _| {}).absolute().inset_0()))
 }
@@ -775,9 +775,9 @@ pub fn focus_ring() -> Vec<BoxShadow> {
 pub const READABLE_WIDTH: f32 = 600.;
 
 pub fn section(title: impl Into<SharedString>) -> Div {
-    let title = title.into();
-    let text = title.to_string();
-    findable(div().pt_6().pb_2().px_1().text_size(px(TEXT)).font_weight(FontWeight::SEMIBOLD).text_color(Theme::text()).child(title), &text)
+    let title: SharedString = title.into();
+    let text = title.clone();
+    findable(div().pt_6().pb_2().px_1().text_size(px(TEXT)).font_weight(FontWeight::SEMIBOLD).text_color(Theme::text()).child(title), move || text.to_string())
 }
 
 /// Text to copy, such as a command or a config snippet: monospaced on a soft fill, with a Copy

@@ -647,8 +647,11 @@ impl SettingsWindow {
                 cx.notify();
             }));
         let heading = div().flex().items_center().gap_1p5().child(title).child(mark);
-        let text = format!("{title} {line} {more}");
-        ui::controls::findable(titled(heading, std::iter::once(line).chain(open.then_some(more))), &text)
+        let text = {
+            let (line, more) = (line.clone(), more.clone());
+            move || format!("{title} {line} {more}")
+        };
+        ui::controls::findable(titled(heading, std::iter::once(line).chain(open.then_some(more))), text)
     }
 
     pub(crate) fn set_pane(&mut self, pane: SettingsPane, cx: &mut Context<Self>) {
