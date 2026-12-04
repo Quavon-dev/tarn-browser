@@ -1010,10 +1010,14 @@ impl Browser {
                 let current = b.views.get(&key).and_then(|v| v.url());
                 if let Ok(page) = page
                     && current.as_ref() == Some(&page.url)
-                    && !b.dev_pages.get(&key).is_some_and(DevPage::is_source)
                 {
-                    b.dev_pages.insert(key, page);
-                    cx.notify();
+                    match b.dev_pages.get_mut(&key).filter(|p| p.is_source()) {
+                        Some(source) => source.cover(page),
+                        None => {
+                            b.dev_pages.insert(key, page);
+                            cx.notify();
+                        }
+                    }
                 }
             })
             .ok();
@@ -1053,14 +1057,17 @@ impl Browser {
             return self.show_toast("Tarn can't read this page's source.", None, cx);
         }
         if self.views.get(&key).and_then(|v| v.url()).as_ref() == Some(&url) {
-            self.dev_pages.insert(key, DevPage::source(url, text));
+            let under = self.dev_pages.remove(&key).and_then(|p| if p.is_source() { p.under() } else { Some(p) });
+            self.dev_pages.insert(key, DevPage::source(url, text, under));
             cx.notify();
         }
     }
 
     pub fn close_source(&mut self, key: TabKey, cx: &mut Context<Self>) {
         if self.dev_pages.get(&key).is_some_and(DevPage::is_source) {
-            self.dev_pages.remove(&key);
+            if let Some(under) = self.dev_pages.remove(&key).and_then(DevPage::under) {
+                self.dev_pages.insert(key, under);
+            }
             cx.notify();
         }
     }

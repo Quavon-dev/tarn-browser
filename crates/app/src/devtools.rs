@@ -24,8 +24,16 @@ pub struct DevPage {
 }
 
 enum Shown {
-    Json { tree: Tree, pretty: SharedString },
-    Source { text: SharedString, cut: bool },
+    Json {
+        tree: Tree,
+        pretty: SharedString,
+    },
+    /// `under` is the JSON view it covers, shown again when the source closes.
+    Source {
+        text: SharedString,
+        cut: bool,
+        under: Option<Box<DevPage>>,
+    },
 }
 
 impl DevPage {
@@ -34,9 +42,19 @@ impl DevPage {
         Ok(DevPage { url, shown: Shown::Json { pretty: tree.pretty.clone().into(), tree } })
     }
 
-    pub fn source(url: Url, text: String) -> Self {
+    pub fn source(url: Url, text: String, under: Option<DevPage>) -> Self {
         let cut = text.encode_utf16().count() >= SOURCE_MAX_CHARS;
-        DevPage { url, shown: Shown::Source { text: text.into(), cut } }
+        DevPage { url, shown: Shown::Source { text: text.into(), cut, under: under.map(Box::new) } }
+    }
+
+    pub fn cover(&mut self, page: DevPage) {
+        if let Shown::Source { under, .. } = &mut self.shown {
+            *under = Some(Box::new(page));
+        }
+    }
+
+    pub fn under(self) -> Option<DevPage> {
+        if let Shown::Source { under, .. } = self.shown { under.map(|p| *p) } else { None }
     }
 
     pub fn is_source(&self) -> bool {
@@ -59,7 +77,7 @@ impl DevPage {
 pub fn render(key: TabKey, page: &DevPage, cx: &mut Context<Browser>) -> AnyElement {
     match &page.shown {
         Shown::Json { tree, pretty } => render_json(key, tree, pretty, cx),
-        Shown::Source { text, cut } => render_source(key, text, *cut, cx),
+        Shown::Source { text, cut, .. } => render_source(key, text, *cut, cx),
     }
 }
 
@@ -170,8 +188,20 @@ mod tests {
     #[test]
     fn source_cut_at_the_limit_counts_as_javascript_does() {
         let url = Url::parse("https://example.com/").unwrap();
-        let cut = |text: String| matches!(DevPage::source(url.clone(), text).shown, Shown::Source { cut, .. } if cut);
+        let cut = |text: String| matches!(DevPage::source(url.clone(), text, None).shown, Shown::Source { cut, .. } if cut);
         assert!(cut("\u{1F600}".repeat(SOURCE_MAX_CHARS / 2)));
         assert!(!cut("a".repeat(SOURCE_MAX_CHARS - 1)));
+    }
+
+    #[test]
+    fn closing_the_source_brings_back_the_json_view_it_covers() {
+        let url = Url::parse("https://example.com/a.json").unwrap();
+        let json = |text| DevPage::parse(url.clone(), text).unwrap();
+        let under = DevPage::source(url.clone(), "<html>".into(), Some(json("[1]"))).under().unwrap();
+        assert!(!under.is_source());
+        let mut source = DevPage::source(url.clone(), "<html>".into(), None);
+        source.cover(json("{}"));
+        assert!(source.under().is_some_and(|p| !p.is_source()));
+        assert!(DevPage::source(url, "<html>".into(), None).under().is_none());
     }
 }
