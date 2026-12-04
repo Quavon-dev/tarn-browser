@@ -85,7 +85,7 @@ Linux runs Chrome Manifest V3 extensions within the subset `tarn_ext::manifest` 
 system of its own, so every package goes to the runtime and one outside the subset is refused when
 added, with the key named.
 
-- **Install, consent, enable, every-site, remove:** Settings › Extensions, the shared pane
+- **Install, consent, enable, every-site, remove:** Settings › Extensions & AI, the shared pane
   `tarn_nsh_shared::extensions` (file, GitHub repository, official catalog). A changed install
   reloads the profile's runtime (`linux/src/extensions`).
 - **Content scripts and CSS:** `webkit_user_script_new_for_world` and
@@ -178,7 +178,7 @@ Gaps, with their reason:
 |---|---|---|---|
 | **Secrets** (API token, sync key) | Keychain | Android Keystore | Secret Service (libsecret) |
 | **Data directory** | App container | App-private storage | `$XDG_DATA_HOME/tarn`, mode `0700` |
-| **Default browser** | `com.apple.developer.web-browser` entitlement | `ROLE_BROWSER` via `RoleManager` | `.desktop` file, set through GIO as the XDG default (`mimeapps.list`) for http, https and HTML; Settings › Profile offers Make Default when the installed `de.quavon.tarn.desktop` is not the default. Gap: not in the Flatpak, whose sandbox keeps its own `mimeapps.list` and no portal sets the default browser |
+| **Default browser** | `com.apple.developer.web-browser` entitlement | `ROLE_BROWSER` via `RoleManager` | `.desktop` file, set through GIO as the XDG default (`mimeapps.list`) for http, https and HTML; Settings › your profile offers Make Default when the installed `de.quavon.tarn.desktop` is not the default. Gap: not in the Flatpak, whose sandbox keeps its own `mimeapps.list` and no portal sets the default browser |
 | **Updates** | App Store | Play Store, plus a signed APK on GitHub | Distribution packages; engine updates come from the distribution |
 | **Nightly channel** | Gap: the App Store installs only what Apple reviewed; nightlies go to TestFlight's external `Nightly` group | Gap: the Play Store decides which build installs; nightlies go to its open testing track | Gap: the package manager installs from the repositories the user added; `linux-repo.yml` publishes releases only |
 | **System share** (share menu More…) | `UIActivityViewController` | `ACTION_SEND` chooser | Gap: Linux desktops have no system share sheet: xdg-desktop-portal has no share portal, and neither GTK 4 nor NSH has a share API, so the share menu leaves More… out |
@@ -311,7 +311,7 @@ icons and brand mark are `crates/ui`'s own files. Deviations:
   the first window also keeps its placement (`linux.window_placement`). GTK 4 sets no window
   position, so a new window does not open offset from the front one as on macOS. Evidence:
   `linux/evidence/backlog2-new-window.png`.
-- Import Browser Data follows macOS (History panel › Import, Settings › General › Downloads and import, the
+- Import Browser Data follows macOS (History panel › Import, Settings › your profile › Import, the
   command bar's "Import Browser Data…" in place of the Bookmarks menu): history, bookmarks and
   cookies from Chrome, Edge, Brave, Chromium and Firefox profiles in the native, Flatpak and
   (Chromium, Firefox) Snap and XDG folders, plus Firefox profiles that `profiles.ini` names
@@ -336,7 +336,7 @@ icons and brand mark are `crates/ui`'s own files. Deviations:
   hold more than `engine::lifecycle::BACKGROUND_BUDGET` (split between windows) sleep, heaviest
   first, as on macOS (`Browser::sleep_over_budget` in `linux/src/memory.rs`); a playing tab, one
   used in the last ten minutes (pinned: 30 minutes) or one in the split stays awake. "Tabs kept awake"
-  and "Sleep background tabs after" are in Settings › Tabs, as on macOS, with the macOS options
+  and "Sleep background tabs after" are in Settings › Browsing › Tabs, as on macOS, with the macOS options
   and defaults from `browser_core::settings`; Never stops idle sleeping and the memory budget,
   short of memory too. Before a background tab sleeps its page reports whether the user typed into a
   form field and where it is scrolled (`engine::page_scripts::PAGE_KEEP`, in the isolated world,
@@ -365,7 +365,7 @@ icons and brand mark are `crates/ui`'s own files. Deviations:
   claims no schemes, since NSH would make itself the default browser with `xdg-mime`. Launches
   after the window opens arrive.
 - Ctrl+Tab and Ctrl+Shift+Tab show the recent-tab switcher strip with site icons and titles in
-  place of snapshots, or step down the tab list when Settings › Shortcuts › Ctrl+Tab says so.
+  place of snapshots, or step down the tab list when Settings › Advanced › Shortcuts › Ctrl+Tab says so.
   NSH 0.5 reports no key release, so the shell asks GDK whether Ctrl is still held and switches
   once it is not (`linux/src/ui/switcher.rs`); Return or a click switches, Esc cancels.
 - A two-finger horizontal swipe over the sidebar switches to the previous or next space, never
@@ -374,9 +374,9 @@ icons and brand mark are `crates/ui`'s own files. Deviations:
   (nsh-platform-linux `wheel_event` drops GDK's zero-delta scroll-stop event, `gdk::ScrollEvent::is_stop`),
   so a gesture ends after 200 ms without scrolling and the list does not follow the fingers and
   spring back as with macOS `gestures::follow`. The direction follows the content, so it matches
-  the fingers with natural scrolling on. Settings › Tabs › Touchpad gestures turns it off
+  the fingers with natural scrolling on. Settings › Browsing › Tabs › Touchpad gestures turns it off
   (`browser_core::prefs::GESTURES`, on by default as on macOS).
-- Settings › Tabs also has "New tab opens" and "After closing a tab" from `browser_core::prefs`,
+- Settings › Browsing › Tabs also has "New tab opens" and "After closing a tab" from `browser_core::prefs`,
   with the macOS defaults.
   Command card opens the palette for a new tab: Enter opens what was typed in a new tab
   (`Browser::navigate_in`), Esc leaves the page as it was. Start page opens a blank tab with the
@@ -385,7 +385,7 @@ icons and brand mark are `crates/ui`'s own files. Deviations:
   stored by name as on macOS and applied over the theme's tokens with `prefs::accented`).
 - A two-finger horizontal swipe over the page goes back or forward, drawn by WebKitGTK
   (`enable-back-forward-navigation-gestures`, as WebKit's own swipe on macOS). As on macOS such a
-  step is the page's, not the user's history step, for the navigation policy. Settings › Tabs ›
+  step is the page's, not the user's history step, for the navigation policy. Settings › Browsing › Tabs ›
   Touchpad gestures does not turn this page swipe off yet; it covers the space swipe.
 - Take Screenshot (Ctrl+Alt+Shift+S, rebindable, or "Take Screenshot" in the command bar; macOS
   ⌘⌥S, whose Ctrl+Alt+S is Swap split panes on Linux) saves the visible page as a new PNG in

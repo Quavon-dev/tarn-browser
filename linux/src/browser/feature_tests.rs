@@ -1097,7 +1097,7 @@ fn clean_up_sorts_loose_tabs_into_groups_and_archives_unused_ones() {
     assert_eq!((group.name.as_str(), group.color.as_str()), ("Development", "indigo"));
     assert!(!crate::snapshot::snapshot(&b, true).cleanable);
     b.clean_up_tabs();
-    assert_eq!(b.toast.as_ref().unwrap().text, "Nothing to sort. Settings › Tabs can archive unused tabs too.");
+    assert_eq!(b.toast.as_ref().unwrap().text, "Nothing to sort. Settings › Browsing › Tabs can archive unused tabs too.");
 
     let old = b.new_tab("https://old.test/").unwrap();
     b.new_tab("https://new.test/").unwrap();

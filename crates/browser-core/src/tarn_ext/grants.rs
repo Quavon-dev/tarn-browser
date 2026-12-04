@@ -12,7 +12,7 @@ use crate::extensions::every_site;
 
 pub const ONCE: Duration = Duration::from_secs(3600);
 
-/// The API permissions with a switch per install in Settings › Extensions, and whether each
+/// The API permissions with a switch per install in Settings › Extensions & AI, and whether each
 /// starts on. Off, the install runs as if its manifest did not ask for it.
 pub const APIS: &[(&str, bool)] = &[
     ("storage", true),
@@ -35,7 +35,7 @@ pub fn switch_of(api: &str) -> &str {
     if api == "declarativeNetRequestWithHostAccess" { "declarativeNetRequest" } else { api }
 }
 
-/// Whether Settings › Extensions has a switch for `api`.
+/// Whether Settings › Extensions & AI has a switch for `api`.
 pub fn has_switch(api: &str) -> bool {
     APIS.iter().any(|(name, _)| *name == switch_of(api))
 }
@@ -61,7 +61,7 @@ pub fn starting(api: &str) -> String {
     }
 }
 
-pub const SWITCH_NOTE: &str = "Settings › Extensions turns each of these permissions off or on again.";
+pub const SWITCH_NOTE: &str = "Settings › Extensions & AI turns each of these permissions off or on again.";
 
 /// `switches` with `api` set to `on`.
 pub fn set_api(switches: &str, api: &str, on: bool) -> String {

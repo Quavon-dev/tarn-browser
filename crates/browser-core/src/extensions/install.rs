@@ -25,9 +25,9 @@ pub const STORE_LINK_INTERVAL: std::time::Duration = std::time::Duration::from_s
 pub const STORE_CONFIRM_DELAY: std::time::Duration = std::time::Duration::from_millis(700);
 pub const STORE_REFUSED: &str = "Extensions are not installed in private spaces, burner tabs or Lockdown.";
 pub const STORE_NO_CATALOG: &str = "The official catalog is not available in this build.";
-pub const STORE_DOWNLOADS_OFF: &str = "Extension downloads are off in Privacy settings.";
+pub const STORE_DOWNLOADS_OFF: &str = "Extension downloads are off in Protection › Connections Tarn makes.";
 pub const STORE_NEEDS_CATALOG: &str =
-    "Tarn has no current official catalog. Load it with Show Official Extensions in Settings › Extensions, then open the link again.";
+    "Tarn has no current official catalog. Load it with Show Official Extensions in Settings › Extensions & AI, then open the link again.";
 pub const STORE_BUSY: &str = "An extension install is already in progress.";
 pub const STORE_CHANGED: &str = "The official catalog changed since you opened the link; open it again.";
 pub const STORE_FETCH_NOTE: &str = "Tarn downloads it from GitHub only when you press Install.";

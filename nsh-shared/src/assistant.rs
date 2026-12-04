@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The assistant on Linux, iOS and Android: Settings › AI, the chat panel that draws
+//! The assistant on Linux, iOS and Android: Settings › Extensions & AI, the chat panel that draws
 //! `browser_core::assistant::view` and Clean Up's grouping. The core decides what a request
 //! carries; this module only runs a provider off the main thread and draws the answers.
 
@@ -29,6 +29,7 @@ use crate::controls::{
     section_with, segmented, signal_field, switch_row,
 };
 use crate::icons;
+use crate::panes::{Fold, fold};
 use crate::theme::{TEXT, TEXT_SMALL, TEXT_TITLE, Theme};
 
 pub const ABOUT: &str = "Answers questions in a chat beside the page. Never in a private space, a burner tab or on a Lockdown page.";
@@ -36,7 +37,7 @@ pub use browser_core::assistant::{NOT_CONNECTED, NOT_HERE, SENT};
 pub const CLAUDE: &str =
     "Claude API sends each request over HTTPS to Anthropic (api.anthropic.com) with your API key; Anthropic's terms apply to what it receives.";
 pub const OLLAMA: &str = "Ollama answers on this computer: requests go to 127.0.0.1 and never leave the device. Models that run in Ollama's cloud are refused.";
-pub const OFF: &str = "Turn on the assistant for this profile in Settings › AI.";
+pub const OFF: &str = "Turn on the assistant for this profile in Settings › Extensions & AI.";
 const FRAME: Duration = Duration::from_millis(33);
 
 /// What a client brings: its secret store, its transport and whether Ollama on loopback works.
@@ -588,7 +589,7 @@ impl CommandDraft {
     }
 }
 
-/// Settings › AI › Commands: the built-in commands, and the profile's own to add, edit and delete.
+/// Settings › Extensions & AI › Commands: the built-in commands, and the profile's own to add, edit and delete.
 fn commands_section<H: Host>(host: H, profile: Id) -> AnyElement {
     let rev = signal(0u64);
     let draft: Signal<Option<CommandDraft>> = signal(None);
@@ -669,7 +670,7 @@ fn commands_section<H: Host>(host: H, profile: Id) -> AnyElement {
         Some(
             view()
                 .gap_2()
-                .child(section_with("Commands", shown))
+                .child(hint(shown))
                 .child(built_in)
                 .child(section_with("Your commands", ""))
                 .child(if has_own { group().children(own) } else { group().child(empty(icons::COMMAND, "No commands of your own yet.", None)) })
@@ -680,13 +681,12 @@ fn commands_section<H: Host>(host: H, profile: Id) -> AnyElement {
     .into_element()
 }
 
-/// Settings › AI › Chats: how many chats the profile keeps, and Delete All Chats.
-fn chats_section<H: Host>(host: H, profile: Id) -> AnyElement {
-    let rev = signal(0u64);
+/// Settings › Extensions & AI › Chats: how many chats the profile keeps, and Delete All Chats.
+fn chats_section<H: Host>(host: H, profile: Id, rev: Signal<u64>) -> AnyElement {
     let failed: Signal<Option<String>> = signal(None);
     dynamic(move || {
         rev.get();
-        let count = host.with_store(|s| s.chat_titles(profile).map(|t| t.len()).unwrap_or_default());
+        let count = chat_count(host, profile);
         let delete = move || {
             confirm("Delete all chats?", "Every saved chat of this profile is removed. This cannot be undone.", "Delete All Chats", move || {
                 match host.with_store(|s| s.delete_chats(profile)) {
@@ -707,7 +707,7 @@ fn chats_section<H: Host>(host: H, profile: Id) -> AnyElement {
         Some(
             view()
                 .gap_2()
-                .child(section_with("Chats", "A chat is saved in this profile once it has an answer."))
+                .child(hint("A chat is saved in this profile once it has an answer."))
                 .child(group().child(list_row(0, "Saved chats", saved).when(count > 0, |v| v.child(pill("Delete All Chats", delete)))))
                 .child(dynamic(move || failed.get().map(|e| hint(e).text_color(Theme::accent_text)))),
         )
@@ -715,14 +715,27 @@ fn chats_section<H: Host>(host: H, profile: Id) -> AnyElement {
     .into_element()
 }
 
+fn chat_count<H: Host>(host: H, profile: Id) -> usize {
+    host.with_store(|s| s.chat_titles(profile).map(|t| t.len()).unwrap_or_default())
+}
+
+fn saved_chats(count: usize) -> String {
+    match count {
+        0 => "No saved chats".to_owned(),
+        1 => "1 saved chat".to_owned(),
+        n => format!("{n} saved chats"),
+    }
+}
+
 fn size(bytes: usize) -> String {
     if bytes < 1024 { format!("{bytes} bytes") } else { format!("{} KB", bytes.div_ceil(1024)) }
 }
 
-/// Settings › AI for the current profile: the switch, the provider, Connect and Disconnect, and
-/// what is sent where.
-pub fn settings_pane<H: Host>(host: H, chat: Chat) -> AnyElement {
+/// Settings › Extensions & AI for the current profile: the switch, the provider, Connect and Disconnect, and
+/// what is sent where, then the Commands and Chats folds under More.
+pub fn settings_pane<H: Host>(host: H, chat: Chat, folds: Signal<Vec<Fold>>) -> AnyElement {
     let rev = signal(0u64);
+    let chats = signal(0u64);
     let token = signal(String::new());
     let model = signal(host.with_store(settings::ollama_model));
     let cli = signal(String::new());
@@ -876,9 +889,19 @@ pub fn settings_pane<H: Host>(host: H, chat: Chat) -> AnyElement {
                         .child(dynamic(move || error.get().map(|e| hint(e).text_color(Theme::accent_text))))
                         .child(section_with("What is sent", ""))
                         .child(group().p_3().child(hint(SENT)))
-                        .child(commands_section(host, profile))
                 })
-                .child(chats_section(host, profile)),
+                .child(section_with("More", ""))
+                .when(on, |v| v.child(fold(folds, Fold::Commands, icons::COMMAND, None, move || commands_section(host, profile))))
+                .child(fold(
+                    folds,
+                    Fold::Chats,
+                    icons::HISTORY,
+                    move || {
+                        chats.get();
+                        Some(SharedString::from(saved_chats(chat_count(host, profile))))
+                    },
+                    move || chats_section(host, profile, chats),
+                )),
         )
     })
     .into_element()
@@ -1103,7 +1126,7 @@ fn chat_list<H: Host>(host: H, chat: Chat, open: Signal<bool>) -> AnyElement {
     .into_element()
 }
 
-/// The provider and, for Claude, the model, as Settings › AI offers them.
+/// The provider and, for Claude, the model, as Settings › Extensions & AI offers them.
 fn model_picker<H: Host>(host: H, rev: Signal<u64>) -> View {
     rev.get();
     let bump = move || rev.update(|r| *r += 1);

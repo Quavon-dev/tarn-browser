@@ -302,7 +302,7 @@ pub(super) fn store_link(ui: Ui, key: TabKey, payload: &str) {
     };
     match tarn_nsh_shared::extensions::store_link(Installs(ui), key, &id) {
         Ok(()) => {
-            ui.ext_pane.set(true);
+            ui.settings_pane.set(tarn_nsh_shared::panes::Pane::Extensions);
             ui.panel.set(Panel::Settings);
             act(ui, |_| {});
         }
@@ -325,7 +325,7 @@ pub(super) fn run_row(ui: Ui, row: CommandRow) {
         }
         CommandRow::Command(profile, install, name) => act(ui, |b| b.extension_command(profile, &install, &name)),
         CommandRow::Install => {
-            ui.ext_pane.set(true);
+            ui.settings_pane.set(tarn_nsh_shared::panes::Pane::Extensions);
             ui.panel.set(Panel::Settings);
             act(ui, |_| {});
             tarn_nsh_shared::extensions::choose_file(Installs(ui));
@@ -334,7 +334,7 @@ pub(super) fn run_row(ui: Ui, row: CommandRow) {
 }
 
 pub(super) fn pane(ui: Ui) -> AnyElement {
-    tarn_nsh_shared::extensions::extensions(Installs(ui))
+    tarn_nsh_shared::extensions::extensions(Installs(ui), ui.settings_folds)
 }
 
 #[cfg(test)]

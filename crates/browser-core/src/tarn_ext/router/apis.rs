@@ -36,7 +36,7 @@ pub(super) fn api_of(call: &str) -> Option<&'static str> {
 }
 
 fn off(api: &str) -> String {
-    format!("The \"{api}\" permission is switched off for this extension in Settings › Extensions.")
+    format!("The \"{api}\" permission is switched off for this extension in Settings › Extensions & AI.")
 }
 
 /// What the shell does with the profile's cookie jar for a `cookies` call; it answers with

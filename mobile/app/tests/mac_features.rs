@@ -39,6 +39,7 @@ fn the_mac_layout_offers_assistant_tabs_on_top_density_and_capture() {
     app.press("label:Menu").unwrap();
     app.wait_for("label:Settings").unwrap();
     app.press("label:Settings").unwrap();
+    app.press("label:Appearance").unwrap();
     app.wait_for("label:Mac").unwrap();
     app.press("label:Mac").unwrap();
     app.wait_for("label:Close Settings").unwrap();
@@ -78,6 +79,7 @@ fn the_mac_layout_offers_assistant_tabs_on_top_density_and_capture() {
     };
     let roomy = row(&app);
     settings_pane(&mut app, "Appearance");
+    app.press("label:Window and sidebar").unwrap();
     app.wait_for("label:Compact density: Off").unwrap();
     app.press("label:Compact density: Off").unwrap();
     app.wait_for("label:Compact density: On").unwrap();
@@ -85,6 +87,7 @@ fn the_mac_layout_offers_assistant_tabs_on_top_density_and_capture() {
     app.wait_for_gone("label:Close Settings", WAIT).unwrap();
     assert!(row(&app) < roomy, "compact density shortens sidebar rows: {roomy} -> {}", row(&app));
     settings_pane(&mut app, "Appearance");
+    app.press("label:Window and sidebar").unwrap();
     app.press("label:Compact density: On").unwrap();
     app.wait_for("label:Compact density: Off").unwrap();
     for row in ["Tabs", "Style", "Pinned sites", "Groups and folders", "label:Dim sleeping tabs: Off"] {
@@ -92,7 +95,7 @@ fn the_mac_layout_offers_assistant_tabs_on_top_density_and_capture() {
     }
     assert!(!app.screen().matches("label:Modern").unwrap(), "no Style preset: the sidebar has one layout");
 
-    app.press("label:AI").unwrap();
+    app.press("label:Extensions & AI").unwrap();
     app.wait_for("label:Use the assistant in this profile: Off").unwrap();
     app.press("label:Use the assistant in this profile: Off").unwrap();
     app.wait_for("label:Claude API").unwrap();

@@ -6,6 +6,15 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- Settings are shorter on every client. Six tabs replace the fourteen panes: your profile (Shield
+  card, Shield level and default browser), Browsing, Appearance, Protection, Extensions & AI and
+  Advanced. Each tab shows its main settings first; the rest sit in rows that open in place, and
+  Search opens the row that holds what you typed. Privacy is now Protection, and the site
+  permissions and certificate exceptions moved into its Sites row. No setting was removed. On
+  macOS and Windows, ⌘1–6 (Ctrl+1–6) switches tabs.
+
 ### Added
 
 - On macOS and Windows the link preview and the small window for links from other apps move when

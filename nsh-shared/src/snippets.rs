@@ -53,7 +53,7 @@ impl Draft {
     }
 }
 
-/// Settings › Snippets: the current profile's snippets, each with its name and first line, and
+/// Settings › Browsing › Snippets: the current profile's snippets, each with its name and first line, and
 /// a form to add or edit one.
 pub fn pane<H: Host>(host: H) -> AnyElement {
     let rev = signal(0u64);

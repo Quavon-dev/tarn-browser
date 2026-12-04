@@ -24,6 +24,8 @@ fn the_sync_pane_shows_a_synced_profile_turns_off_and_asks_for_a_folder() {
     app.wait_for("label:Settings").unwrap();
     app.press("label:Settings").unwrap();
     app.type_text("label:Search settings", "passphrase").unwrap();
+    app.wait_for("label:Sync").unwrap();
+    app.press("label:Sync").unwrap();
     app.wait_for("Syncing Personal").unwrap();
     app.wait_for("The sync key is missing from this device. Turn sync off and join again.").expect("this build keeps no key, so it cannot sync");
     assert!(app.screen().shows("Last synced just now"));

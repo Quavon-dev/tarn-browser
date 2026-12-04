@@ -15,6 +15,8 @@ use shield::catalog::Index;
 use store::{Id, InstalledExtension, Store};
 
 use crate::controls::{accent_pill, confirm, group, label, pill, secure_button, switch_row, target_size};
+use crate::icons;
+use crate::panes::{Fold, fold};
 use crate::theme::{Secure, TEXT_SMALL, Theme};
 
 /// What a client gives the Extensions pane.
@@ -129,7 +131,7 @@ impl<H: Host> Pane<H> {
         }
         let Some((profile, seed)) = self.host.profile() else { return drop_temp() };
         if what.needs_network() && !self.host.with_store(fetch::downloads_on) {
-            return self.say(true, "Theme and extension downloads are off in Privacy settings.");
+            return self.say(true, "Theme and extension downloads are off.");
         }
         let host = self.host;
         let slot = match host.with_store(|s| install::slot(s, profile, &host.root(), update_of.as_deref(), || host.new_id())) {
@@ -219,7 +221,7 @@ impl<H: Host> Pane<H> {
             return;
         }
         if !self.host.with_store(fetch::downloads_on) {
-            return self.say(true, "Theme and extension downloads are off in Privacy settings.");
+            return self.say(true, "Theme and extension downloads are off.");
         }
         let last = self.host.with_store(|s| s.setting(install::CATALOG_SEEN_SETTING).ok().flatten().and_then(|v| v.parse().ok()));
         let dir = self.host.catalog_dir();
@@ -443,9 +445,6 @@ fn github_row<H: Host>(pane: Pane<H>) -> View {
 }
 
 fn official<H: Host>(pane: Pane<H>, rows: &[InstalledExtension]) -> View {
-    if !install::catalog_configured() {
-        return group().child(row().child(small("The official catalog is not available in this build.")));
-    }
     let listed = pane.get(|s| s.catalog.clone()).map(|c| install::catalog_rows(&c, rows)).unwrap_or_default();
     group()
         .child(
@@ -460,18 +459,6 @@ fn official<H: Host>(pane: Pane<H>, rows: &[InstalledExtension]) -> View {
                 )
                 .child(pill("Show Official Extensions", move || pane.show_official())),
         )
-        .child(
-            row()
-                .child(
-                    view()
-                        .flex_col()
-                        .flex_1()
-                        .min_w(px(200.))
-                        .child(label("Browse the store"))
-                        .child(small("Official extensions with screenshots and search; Install in Tarn asks here first.")),
-                )
-                .child(pill("Open", move || pane.host.open_link(browser_core::extensions::STORE_URL))),
-        )
         .children(listed.into_iter().map(|(id, name, description, version, installed)| {
             row()
                 .child(view().flex_col().flex_1().min_w(px(200.)).child(label(name)).child(small(format!("{version} · {description}"))))
@@ -480,7 +467,7 @@ fn official<H: Host>(pane: Pane<H>, rows: &[InstalledExtension]) -> View {
         }))
 }
 
-fn body<H: Host>(pane: Pane<H>) -> View {
+fn body<H: Host>(pane: Pane<H>, folds: Signal<Vec<Fold>>) -> View {
     let host = pane.host;
     let mut page = view().flex_col();
     if host.profile().is_none() {
@@ -505,34 +492,54 @@ fn body<H: Host>(pane: Pane<H>) -> View {
     } else {
         page.children(rows.iter().cloned().map(|r| view().pb_2().child(installed(pane, r)).into_element()))
     };
-    let every = host.with_store(|s| every_site_setting(s.setting(EVERY_SITE_SETTING).ok().flatten().as_deref()));
-    page.child(view().pt_2().child(group().child(switch_row(
-        "App and Official extensions use every site they list",
-        move || every,
-        move || {
-            let saved = host.with_store(|s| s.set_setting(EVERY_SITE_SETTING, if every { "off" } else { "on" }).map_err(|e| e.to_string()));
-            pane.report(None, saved, "");
-        },
-    ))))
-    .child(view().pt_1().child(small("Unverified extensions always ask on each site.")))
-    .child(section("Add Extensions"))
-    .children(choice(pane))
-    .child(
-        group().child(github_row(pane)).child(
-            row()
+    page.child(section("Add"))
+        .children(choice(pane))
+        .child(
+            group()
                 .child(
-                    view()
-                        .flex_col()
-                        .flex_1()
-                        .min_w(px(200.))
-                        .child(label("A package file"))
-                        .child(small("A .zip or .crx extension package. Nobody reviewed it.")),
+                    row()
+                        .child(
+                            view()
+                                .flex_col()
+                                .flex_1()
+                                .child(label("Tarn's extension store"))
+                                .child(small("Official extensions with screenshots and search; Install in Tarn asks here first.")),
+                        )
+                        .child(pill("Open", move || host.open_link(browser_core::extensions::STORE_URL))),
                 )
-                .child(accent_pill("Choose File\u{2026}", move || pane.pick_file())),
-        ),
-    )
-    .child(section("Official Extensions"))
-    .child(official(pane, &rows))
+                .child(github_row(pane))
+                .child(
+                    row()
+                        .child(
+                            view()
+                                .flex_col()
+                                .flex_1()
+                                .min_w(px(200.))
+                                .child(label("A package file"))
+                                .child(small("A .zip or .crx extension package. Nobody reviewed it.")),
+                        )
+                        .child(accent_pill("Choose File\u{2026}", move || pane.pick_file())),
+                ),
+        )
+        .child(section("More"))
+        .children(install::catalog_configured().then(|| fold(folds, Fold::OfficialExtensions, icons::SHIELD_CHECK, None, move || official(pane, &pane.rows()))))
+        .child(fold(folds, Fold::ExtensionAccess, icons::LOCK, None, move || access(pane)))
+}
+
+fn access<H: Host>(pane: Pane<H>) -> View {
+    let host = pane.host;
+    let every = host.with_store(|s| every_site_setting(s.setting(EVERY_SITE_SETTING).ok().flatten().as_deref()));
+    view()
+        .flex_col()
+        .child(group().child(switch_row(
+            "App and Official extensions use every site they list",
+            move || every,
+            move || {
+                let saved = host.with_store(|s| s.set_setting(EVERY_SITE_SETTING, if every { "off" } else { "on" }).map_err(|e| e.to_string()));
+                pane.report(None, saved, "");
+            },
+        )))
+        .child(view().pt_1().child(small("Unverified extensions always ask on each site.")))
 }
 
 fn opened<H: Host>(host: H) -> Pane<H> {
@@ -544,9 +551,9 @@ fn opened<H: Host>(host: H) -> Pane<H> {
     pane
 }
 
-pub fn extensions<H: Host>(host: H) -> AnyElement {
+pub fn extensions<H: Host>(host: H, folds: Signal<Vec<Fold>>) -> AnyElement {
     let pane = opened(host);
-    dynamic(move || body(pane)).into_element()
+    dynamic(move || body(pane, folds)).into_element()
 }
 
 /// What a command bar searches an extension row by, besides its label.

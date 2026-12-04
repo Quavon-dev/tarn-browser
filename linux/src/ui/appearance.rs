@@ -80,7 +80,7 @@ pub(super) fn store_link(ui: Ui, key: browser_core::tabs::TabKey, id: &str) {
 }
 
 pub(super) fn pane(ui: Ui) -> AnyElement {
-    appearance(Looks(ui))
+    appearance(Looks(ui), ui.settings_folds)
 }
 
 fn choice(title: &str, about: impl Into<String>, more: Option<&str>, control: View) -> View {

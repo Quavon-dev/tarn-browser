@@ -10,12 +10,12 @@ is at https://tarnbrowser.com/privacy.
 
 ## What stays on your device
 
-History (and, only if you turn on Settings › Search › Search the text of visited pages, up to 4 KB
+History (and, only if you turn on Settings › Browsing › Search the text of visited pages, up to 4 KB
 of each visited page's text), cookies, cache, open tabs, permissions, downloads, favicons, settings,
 how often and when each shortcut tip was shown, your snippets, your notes, the assistant chats you had (your questions, its answers and the addresses of the pages you attached, without query, fragment or sign-in parts, kept so content from a site you later put in Lockdown can be removed), and the Shield card's counters (tracking parameters removed, pages upgraded to HTTPS, local-network
 visits blocked, pages on block lists stopped, pop-ups blocked and requests blocked by the Chromium
 engine's filter; in total, per day for the last seven days and per site for the sites protected
-most, unless you switch off Settings › Privacy › Remember which sites Shield protected, which also
+most, unless you switch off Settings › Protection › Remember which sites Shield protected, which also
 deletes that list and the per-site count in the Shield button) with its design value are stored only on your Mac, separately for each profile, in
 `~/Library/Application Support/Tarn` and in WebKit's per-profile website data stores in
 `~/Library/WebKit/de.quavon.tarn`; Chromium's data for the one profile that uses it lives in
@@ -66,10 +66,10 @@ Widevine provisioning service before a site's licence request. A private space, 
 are never asked and get no identifier. Chromium tabs and the Linux app play no protected content:
 Tarn downloads no content decryption module.
 
-On macOS and Windows, Settings › Privacy › Your data exports a profile's stored data as a JSON file
+On macOS and Windows, Settings › Protection › Your data exports a profile's stored data as a JSON file
 in your Downloads folder and deletes everything in a profile: spaces, tabs, snapshots, history, site
 icons, site settings, Shield counters and WebKit's cookies, cache and storage; deleted rows are
-overwritten in the database file. On Linux, Settings › Privacy offers Clear History, Clear Download
+overwritten in the database file. On Linux, Settings › Protection offers Clear History, Clear Download
 List and Clear Website Data; none of them clears the list of recently closed tabs. On iOS and
 Android, Clear Browsing Data removes history, the downloads list, closed tabs and website data; in
 the private space, website data goes when the space closes. Clearing history also removes kept page
@@ -78,18 +78,18 @@ text and the Shield card's list of protected sites. Files you downloaded are not
 ## Connections the browser itself makes
 
 Apart from the pages you open, Tarn's shell makes only these requests. They are listed in
-Settings › Privacy › Connections Tarn makes on macOS and Windows.
+Settings › Protection › Connections Tarn makes on macOS and Windows.
 
 | Connection | Receiver | What they see | Status |
 |---|---|---|---|
-| Update check | GitHub (Releases of this repository) | Your IP address and Tarn version (on Windows only your IP address: Tarn fetches the signed `windows-update.json` and, when it names a later version, downloads that installer; a portable Tarn downloads nothing and offers the release page); from the `nightly` release in place of the latest one while Settings › General › Nightly builds is on | Once a day while Settings › General › Check for updates automatically is on (the default; on Windows an hour after a check that failed), and when you choose Tarn › Check for Updates… or Settings › General › Check Now, on macOS and Windows |
-| Filter-list update | GitHub (Releases of this repository) | Your IP address. Every list is downloaded whatever you switched on, so the download does not reveal your blocking choices | Once a day, on macOS, Windows, Linux, iOS and Android (on iOS and Android while Tarn is open); switch off in Settings › Privacy (Download filter-list updates on Linux, iOS and Android) |
-| Fraudulent-website check | Apple, which relays Google Safe Browsing; done by WebKit itself, on macOS and iOS. On Android, Google directly, done by the system WebView's Safe Browsing | Shortened hashes of the addresses you visit, not the addresses | While "Block dangerous sites" is on (the default; Malware in Settings › Privacy on iOS and Android); off with that switch. Windows and Linux make no such check |
-| Extension catalog and downloads | GitHub (the repository you name, or the official catalog in `Quavon-dev/tarn-extensions`, not offered yet because its signing key is not set) | Your IP address and which repository or extension you install or check | Only when you click Install, Check for Updates or Show Official Extensions in Settings › Extensions; an Install in Tarn link from extensions.tarnbrowser.com makes no request until you click Install on the confirmation it opens there; switch off in Settings › Privacy (installing from a file keeps working) |
-| Theme catalog and downloads | GitHub (the repository you name, or the official catalog in `Quavon-dev/tarn-themes`) | Your IP address and which repository, theme, search bar effect or backdrop you install or check | Only when you click Install or Check for Updates in Settings › Appearance, or Continue or Install on the confirmation an Install in Tarn link from themes.tarnbrowser.com opens there (the link itself makes no request), on every client; on macOS and Windows switch off with the same Settings › Privacy switch as extensions; Linux, iOS and Android have no such switch yet (themes from a file or the clipboard keep working) |
+| Update check | GitHub (Releases of this repository) | Your IP address and Tarn version (on Windows only your IP address: Tarn fetches the signed `windows-update.json` and, when it names a later version, downloads that installer; a portable Tarn downloads nothing and offers the release page); from the `nightly` release in place of the latest one while Settings › Advanced › Nightly builds is on | Once a day while Settings › Advanced › Check for updates automatically is on (the default; on Windows an hour after a check that failed), and when you choose Tarn › Check for Updates… or Settings › Advanced › Check Now, on macOS and Windows |
+| Filter-list update | GitHub (Releases of this repository) | Your IP address. Every list is downloaded whatever you switched on, so the download does not reveal your blocking choices | Once a day, on macOS, Windows, Linux, iOS and Android (on iOS and Android while Tarn is open); switch off in Settings › Protection (Download filter-list updates on Linux, iOS and Android) |
+| Fraudulent-website check | Apple, which relays Google Safe Browsing; done by WebKit itself, on macOS and iOS. On Android, Google directly, done by the system WebView's Safe Browsing | Shortened hashes of the addresses you visit, not the addresses | While "Block dangerous sites" is on (the default; Malware in Settings › Protection on iOS and Android); off with that switch. Windows and Linux make no such check |
+| Extension catalog and downloads | GitHub (the repository you name, or the official catalog in `Quavon-dev/tarn-extensions`, not offered yet because its signing key is not set) | Your IP address and which repository or extension you install or check | Only when you click Install, Check for Updates or Show Official Extensions in Settings › Extensions & AI; an Install in Tarn link from extensions.tarnbrowser.com makes no request until you click Install on the confirmation it opens there; switch off in Settings › Protection (installing from a file keeps working) |
+| Theme catalog and downloads | GitHub (the repository you name, or the official catalog in `Quavon-dev/tarn-themes`) | Your IP address and which repository, theme, search bar effect or backdrop you install or check | Only when you click Install or Check for Updates in Settings › Appearance, or Continue or Install on the confirmation an Install in Tarn link from themes.tarnbrowser.com opens there (the link itself makes no request), on every client; on macOS and Windows switch off with the same Settings › Protection switch as extensions; Linux, iOS and Android have no such switch yet (themes from a file or the clipboard keep working) |
 | Site icon | The site you are on, or a server it already loaded from (such as its CDN, without cookies), through the tab's web engine with your Shield rules | Same as visiting the site | After a page loads over https; never under Lockdown; cleared with history |
 | Translation (builds with the `translation` feature) | Nobody: Apple's Translation framework runs on your Mac | Nothing. Only language packs you installed in System Settings › General › Language & Region › Translation Languages are used; Tarn never downloads one | Only when you click Translate on the banner; never under Lockdown |
-| AI request (only if you enable AI) | Anthropic (with your API key, or through your own Claude Code CLI, signed in as you; it runs restricted, ignoring your CLI settings files, while an administrator's managed settings still apply), OpenAI through your own Codex CLI if you choose it (signed in as you, with your Codex settings ignored); both CLIs on macOS, Windows and Linux (not in the Flatpak), and while you have given one all access in Settings › AI (off by default, asked twice) its own tools can also reach whatever your CLI can, and Claude Code then reads your CLI settings files; or Ollama on your own computer (loopback only, never one of Ollama's cloud models) | Your question, the earlier turns of that chat and only what you attach: a page's address without query or fragment, its title and text, or a note; when you ask it to sort tabs, the host name and title of each loose web tab in the space (never a path, a local file or a home-network page) | Only when you press Send, Retry, a command or Group with Assistant, in a profile whose switch in Settings › AI is on; never from a private space, a burner tab or a Lockdown page. On macOS, Windows, Linux, iOS and Android (Ollama on macOS, Windows and Linux only) |
+| AI request (only if you enable AI) | Anthropic (with your API key, or through your own Claude Code CLI, signed in as you; it runs restricted, ignoring your CLI settings files, while an administrator's managed settings still apply), OpenAI through your own Codex CLI if you choose it (signed in as you, with your Codex settings ignored); both CLIs on macOS, Windows and Linux (not in the Flatpak), and while you have given one all access in Settings › Extensions & AI (off by default, asked twice) its own tools can also reach whatever your CLI can, and Claude Code then reads your CLI settings files; or Ollama on your own computer (loopback only, never one of Ollama's cloud models) | Your question, the earlier turns of that chat and only what you attach: a page's address without query or fragment, its title and text, or a note; when you ask it to sort tabs, the host name and title of each loose web tab in the space (never a path, a local file or a home-network page) | Only when you press Send, Retry, a command or Group with Assistant, in a profile whose switch in Settings › Extensions & AI is on; never from a private space, a burner tab or a Lockdown page. On macOS, Windows, Linux, iOS and Android (Ollama on macOS, Windows and Linux only) |
 
 A local model makes no connection beyond your own device. "Local" means Apple's on-device model
 (builds with the `foundation-models` feature, on macOS and iOS; only the system's on-device model,
@@ -99,7 +99,7 @@ Tarn asks Ollama about the model first and refuses one that runs in Ollama's clo
 
 ## Agent control
 
-Off by default. When you turn on Settings › AI › Let AI agents control Tarn, an AI agent on your
+Off by default. When you turn on Settings › Extensions & AI › Agent control › Let AI agents control Tarn, an AI agent on your
 computer, such as Claude Code or Codex, can browse in a window of its own after you allow it there.
 Tarn makes no connection for this: it listens on a local socket that only your user account can
 open, and only while the switch is on. The agent's window uses a new profile that keeps nothing and
@@ -113,7 +113,7 @@ session stopped.
 
 ## Sync
 
-Off by default. When you turn it on in Settings › Sync, Tarn syncs one
+Off by default. When you turn it on in Settings › your profile › Sync, Tarn syncs one
 profile's spaces, folders, pinned tabs, tiles, bookmarks, Shield level and per-site Shield levels
 with your other devices through a folder you pick; a live folder syncs with its source address, its
 items do not. Tarn makes no connection for this: it writes one
@@ -132,7 +132,7 @@ you delete it.
 
 On Windows every tab uses Chromium, and its data lives in `%LOCALAPPDATA%\Tarn\Chromium`. On macOS
 WebKit is the default engine. You can open a tab in Chromium instead, or make Chromium the default
-in Settings › General, while automatic updates are on: Chromium's security fixes reach you only
+in Settings › Advanced, while automatic updates are on: Chromium's security fixes reach you only
 through them, and Chromium tabs close when this build's Chromium is 28 days old or no signed update
 check has succeeded for seven days, or none yet on a new install. Before the first Chromium tab,
 Tarn tells you that Chromium connects to Google. When a profile uses Chromium:
@@ -150,7 +150,7 @@ Tarn tells you that Chromium connects to Google. When a profile uses Chromium:
 - Chromium sends its own unmodified Chrome user agent, so sites see Chrome rather than Safari.
 - Chromium's time check with Google (`clients2.google.com`) and its check whether Google Search's AI
   Mode is available to you (`www.google.com`, with your language and country), both made when it
-  starts, are off; Settings › General turns either on.
+  starts, are off; Settings › Advanced turns either on.
 - Chromium's background networking, component updater and search-engine choice screen are off,
   third-party cookies are blocked, and every permission that would ask (location, camera, microphone, notifications, devices and others) defaults to "block". The list of hosts
   Chromium may contact on its own is not enforced.
@@ -172,7 +172,7 @@ you quit.
 
 The default search engine is DuckDuckGo. What you type in the command bar is sent to DuckDuckGo only
 when you press Enter on a search; search suggestions are off, so keystrokes are not sent while you
-type. No affiliate or tracking parameters are added. With Settings › Search › Search shortcuts on
+type. No affiliate or tracking parameters are added. With Settings › Browsing › Search shortcuts on
 (off by default), a `!key` such as `!yt` sends what you type to the site it names instead of your
 search engine, in every space including the private space, again only when you press Enter.
 
