@@ -1783,8 +1783,10 @@ pub(super) fn set_pref(switch: browser_core::prefs::Switch, on: bool) {
 fn window_icon(original: bool) {
     use nsh_platform_linux::gtk4::{self as gtk, prelude::*};
     let name = if original { "de.quavon.tarn-original" } else { crate::APP_ID };
-    gtk::Window::set_default_icon_name(name);
-    gtk::Window::list_toplevels().into_iter().filter_map(|w| w.downcast::<gtk::Window>().ok()).for_each(|w| w.set_icon_name(Some(name)));
+    drop(run_on_main_thread(move || {
+        gtk::Window::set_default_icon_name(name);
+        gtk::Window::list_toplevels().into_iter().filter_map(|w| w.downcast::<gtk::Window>().ok()).for_each(|w| w.set_icon_name(Some(name)));
+    }));
 }
 
 /// Runs `f` once, on a window's browser, for a change every window shows, and redraws them all.
