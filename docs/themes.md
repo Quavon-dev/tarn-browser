@@ -6,14 +6,15 @@ cannot run code, reach the network, or hide or fake security UI (origin chip, "N
 Shield, prompts and warnings use a fixed palette no token reaches). Parsing and all rules live in
 `browser_core::theme`; the shells only apply the result.
 
-Tarn, Tarn Light and High Contrast are built in, because safe mode, the fallback for a theme that
-cannot be used and accessibility must work offline; every other theme of Tarn's is in the official
-catalog, `Quavon-dev/tarn-themes`, listed at themes.tarnbrowser.com. Its Install in Tarn button
-opens a confirmation in Settings › Appearance built from Tarn's own signed catalog copy, as the
-extension store's does (`docs/shared-core.md` §1); Settings › Appearance links the site and checks
-installed official themes for updates when asked. A pick of a theme that moved
-there (Graphite, Ember) becomes its official copy, installed from the file compiled into Tarn
-(`theme::RETIRED`), which is byte for byte the catalog's, so catalog updates and withdrawals reach it.
+Tarn, Tarn Light, High Contrast, Lake and Lake Light are built in, because safe mode, the fallback
+for a theme that cannot be used and accessibility must work offline, and Lake keeps the blue look
+Tarn had before Slate; every other theme of Tarn's is in the official catalog,
+`Quavon-dev/tarn-themes`, listed at themes.tarnbrowser.com. Its Install in Tarn button opens a
+confirmation in Settings › Appearance built from Tarn's own signed catalog copy, as the extension
+store's does (`docs/shared-core.md` §1); Settings › Appearance links the site and checks installed
+official themes for updates when asked. A pick of a theme that moved there (Graphite, Ember) becomes
+its official copy, installed from the file compiled into Tarn (`theme::RETIRED`), which is byte for
+byte the catalog's, so catalog updates and withdrawals reach it.
 
 Sources: built-in themes, the official catalog (signed index), a GitHub release asset named
 `theme.css`, a local file, the colour editor, your own CSS in Settings › Appearance, or the colour
@@ -38,7 +39,7 @@ Tokens (defaults are Tarn's dark theme; a missing or invalid one keeps its defau
 | Token | Value |
 |---|---|
 | `--tarn-backdrop`, `--tarn-sidebar` | colour or `linear-gradient(<angle>deg, <colour>, <colour>)` |
-| `--tarn-sidebar-edge`, `--tarn-space-label`, `--tarn-surface`, `--tarn-surface-edge`, `--tarn-page`, `--tarn-panel`, `--tarn-panel-nav`, `--tarn-panel-row`, `--tarn-separator`, `--tarn-control`, `--tarn-raised`, `--tarn-group`, `--tarn-hover`, `--tarn-pressed`, `--tarn-hairline`, `--tarn-text`, `--tarn-muted`, `--tarn-faint`, `--tarn-accent`, `--tarn-fog-1`, `--tarn-fog-2`, `--tarn-fog-3`, `--tarn-fog-4` | `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()`, `hsl()`, `hsla()` (numbers only), a CSS colour name or `transparent` |
+| `--tarn-sidebar-edge`, `--tarn-space-label`, `--tarn-surface`, `--tarn-surface-edge`, `--tarn-page`, `--tarn-panel`, `--tarn-panel-nav`, `--tarn-panel-row`, `--tarn-separator`, `--tarn-control`, `--tarn-raised`, `--tarn-group`, `--tarn-hover`, `--tarn-pressed`, `--tarn-hairline`, `--tarn-selected`, `--tarn-text`, `--tarn-muted`, `--tarn-faint`, `--tarn-accent`, `--tarn-fog-1`, `--tarn-fog-2`, `--tarn-fog-3`, `--tarn-fog-4` | `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()`, `hsl()`, `hsla()` (numbers only), a CSS colour name or `transparent` |
 | `--tarn-radius-small`, `--tarn-radius-row`, `--tarn-radius-group`, `--tarn-radius-tile`, `--tarn-radius-panel`, `--tarn-radius-card` | `0` to `24px` |
 | `--tarn-shadow` | `0` to `1.5` |
 | `--tarn-fog` | `on`, `still` or `off` |
@@ -46,6 +47,10 @@ Tokens (defaults are Tarn's dark theme; a missing or invalid one keeps its defau
 | `--tarn-search-color` | a colour for the effect (its alpha is ignored); unset means the accent |
 | `--tarn-effect`, `--tarn-effect-colors`, `--tarn-effect-intensity`, `--tarn-effect-speed` | the effect a theme carries, as in an effect file (below); `--tarn-effect` names the same four kinds as `--tarn-search-effect` and wins over it |
 | `--tarn-font` | an installed font family |
+
+A theme that sets `--tarn-accent` but not `--tarn-selected` marks selected rows, segments and tabs
+in its accent at 32 % opacity, and the accent picked in Settings › Appearance replaces it there.
+The selection fill is held to 40 % opacity so it never hides the text of what it marks.
 
 No theme token makes the window see-through. The Glass design (Settings › Appearance › Style: under Window on desktop, under Design on iOS and Android)
 does that for any theme, in `browser_core::theme::glass`, holding transparency back until every

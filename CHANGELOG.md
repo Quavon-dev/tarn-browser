@@ -8,6 +8,12 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
+- Tarn's own look is calmer on every client: the Tarn and Tarn Light themes use a neutral slate
+  palette with a quieter blue accent, and selected rows, segments and tabs share one neutral
+  fill. The previous blue look stays as the built-in Lake and Lake Light themes, with slightly
+  deeper panels so security colours stay readable on them, and Settings › Appearance still
+  changes the accent and the theme. Themes can set the selection fill with `--tarn-selected`;
+  other themes keep selecting in their accent.
 - Settings are shorter on every client. Six tabs replace the fourteen panes: your profile (Shield
   card, Shield level and default browser), Browsing, Appearance, Protection, Extensions & AI and
   Advanced. Each tab shows its main settings first; the rest sit in rows that open in place, and

@@ -973,8 +973,8 @@ Google Play's open testing track (`docs/release.md`, "Store submission").
 
 ## 5. Design
 
-The mobile app looks like the macOS app: dark appearance (`nsh.json` `"appearance": "dark"`), the navy
-backdrop gradient in the brand mark's lake blues, flat opaque surface cards, the Tarn accent (`#1f75b0`, the default) and the eight macOS accents, the profile colours, the
+The mobile app looks like the macOS app: dark appearance (`nsh.json` `"appearance": "dark"`), the built-in
+theme's slate backdrop gradient, flat opaque surface cards, the theme's accent (the default), the Tarn accent and the eight macOS accents, the profile colours, the
 same radii and text sizes, and the same Lucide icons. `nsh-shared/src/theme.rs` (shared with the Linux app; `mobile/app/src/theme.rs` re-exports it and adds the touch sizes) holds the tokens of
 `crates/ui/src/theme.rs` under the same names (`Theme::backdrop`, `surface`, `surface_edge`, `control`, `pressed`, `text`, `muted`, `faint`, `accent`, `warning`, `elevation`, `RADIUS_*`,
 `TEXT*`, `TOOLBAR_HEIGHT`, `ROW_HEIGHT`, `ACCENTS`, `PROFILE_COLORS`), so they can move into a shared

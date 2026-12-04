@@ -66,6 +66,8 @@ pub struct Tokens {
     pub hover: u32,
     pub pressed: u32,
     pub hairline: u32,
+    /// The fill of a selected row, segment or tab.
+    pub selected: u32,
     pub text: u32,
     pub muted: u32,
     pub faint: u32,
@@ -89,28 +91,29 @@ pub struct Tokens {
 
 impl Tokens {
     pub const DARK: Tokens = Tokens {
-        backdrop: Gradient { angle: 160., from: 0x10243aff, to: 0x0c1d31ff },
-        sidebar: Gradient { angle: 180., from: 0x173a5aff, to: 0x112d48ff },
-        sidebar_edge: 0x8ed1f729,
-        space_label: 0x8ed1f7ff,
-        surface: 0x173350ff,
-        surface_edge: 0x8ed1f72e,
-        page: 0x0e2134ff,
-        panel: 0x10243aff,
-        panel_nav: 0x153049ff,
-        panel_row: 0x1a3854ff,
-        separator: 0x8ed1f71f,
-        control: 0xffffff1c,
-        raised: 0x8ed1f714,
-        group: 0x8ed1f717,
-        hover: 0x8ed1f71a,
-        pressed: 0x8ed1f733,
-        hairline: 0x8ed1f71f,
-        text: 0xf4f9fdff,
-        muted: 0xd9ecfabf,
-        faint: 0xd9ecfa9a,
-        accent: 0x1f75b0ff,
-        fog: [0x2a5478ff, 0x4f8bb8ff, 0xe3f3fdff, 0x8ed1f7ff],
+        backdrop: Gradient { angle: 160., from: 0x0f141bff, to: 0x0c1117ff },
+        sidebar: Gradient { angle: 180., from: 0x131a24ff, to: 0x10161fff },
+        sidebar_edge: 0xb4cdeb14,
+        space_label: 0x9fb0c4ff,
+        surface: 0x262e39ff,
+        surface_edge: 0xb4cdeb1a,
+        page: 0x0d1218ff,
+        panel: 0x121820ff,
+        panel_nav: 0x212833ff,
+        panel_row: 0x1a222dff,
+        separator: 0xb4cdeb14,
+        control: 0xb4cdeb17,
+        raised: 0xb4cdeb0f,
+        group: 0xb4cdeb0d,
+        hover: 0xb4cdeb10,
+        pressed: 0xb4cdeb24,
+        hairline: 0xb4cdeb17,
+        selected: 0xb4cdeb21,
+        text: 0xe8eef5ff,
+        muted: 0xc8d3e0b8,
+        faint: 0xc8d3e0a6,
+        accent: 0x336ccdff,
+        fog: [0x22344aff, 0x46678cff, 0xdfe8f2ff, 0x8fb3dfff],
         radius: [6., 9., 12., 14., 12., 16.],
         shadow: 1.,
         fog_mode: Fog::On,
@@ -123,28 +126,29 @@ impl Tokens {
     };
 
     pub const LIGHT: Tokens = Tokens {
-        backdrop: Gradient { angle: 160., from: 0xeef3f8ff, to: 0xe2eaf2ff },
-        sidebar: Gradient { angle: 180., from: 0xe4edf6ff, to: 0xd9e5f0ff },
-        sidebar_edge: 0x1567a326,
-        space_label: 0x1567a3ff,
+        backdrop: Gradient { angle: 160., from: 0xf1f4f7ff, to: 0xe9edf2ff },
+        sidebar: Gradient { angle: 180., from: 0xf5f7faff, to: 0xeef1f5ff },
+        sidebar_edge: 0x14284617,
+        space_label: 0x4a5868ff,
         surface: 0xffffffff,
-        surface_edge: 0x1567a32e,
-        page: 0xf7fafcff,
-        panel: 0xf1f5f9ff,
-        panel_nav: 0xe7eef5ff,
+        surface_edge: 0x1428461f,
+        page: 0xf8f9fbff,
+        panel: 0xf4f6f9ff,
+        panel_nav: 0xedf0f4ff,
         panel_row: 0xffffffff,
-        separator: 0x1567a31f,
-        control: 0x0f22360f,
+        separator: 0x14284617,
+        control: 0x1428460d,
         raised: 0xffffffb3,
-        group: 0x1567a30d,
-        hover: 0x1567a314,
-        pressed: 0x1567a329,
-        hairline: 0x1567a31f,
-        text: 0x0f2236ff,
-        muted: 0x1b3550c7,
-        faint: 0x1b3550b8,
-        accent: 0x1f75b0ff,
-        fog: [0xd6e4f1ff, 0xaac7e1ff, 0x4f7fa8ff, 0x1f75b0ff],
+        group: 0x1428460a,
+        hover: 0x1428460d,
+        pressed: 0x1428461f,
+        hairline: 0x1428461a,
+        selected: 0x14284614,
+        text: 0x0f1b28ff,
+        muted: 0x17263acc,
+        faint: 0x17263ab3,
+        accent: 0x2563c4ff,
+        fog: [0xdde4ecff, 0xb5c4d6ff, 0x56708fff, 0x2563c4ff],
         radius: [6., 9., 12., 14., 12., 16.],
         shadow: 0.6,
         fog_mode: Fog::On,
@@ -171,7 +175,7 @@ impl Tokens {
 
 type Slot = fn(&mut Tokens) -> &mut u32;
 
-const COLORS: [(&str, Slot); 23] = [
+const COLORS: [(&str, Slot); 24] = [
     ("sidebar-edge", |t| &mut t.sidebar_edge),
     ("space-label", |t| &mut t.space_label),
     ("surface", |t| &mut t.surface),
@@ -187,6 +191,7 @@ const COLORS: [(&str, Slot); 23] = [
     ("hover", |t| &mut t.hover),
     ("pressed", |t| &mut t.pressed),
     ("hairline", |t| &mut t.hairline),
+    ("selected", |t| &mut t.selected),
     ("text", |t| &mut t.text),
     ("muted", |t| &mut t.muted),
     ("faint", |t| &mut t.faint),
@@ -436,11 +441,17 @@ fn parse_inner(css: &str, source: Source, readable: bool) -> Result<Parsed, Them
             _ => warnings.push("Only :root, @tarn-theme, @tarn-site and @tarn-layer are read; another rule was ignored.".to_owned()),
         }
     }
-    let mut tokens = Tokens::of(meta.scheme);
+    let base = Tokens::of(meta.scheme);
+    let mut tokens = Tokens { selected: 0, ..base };
     let (mut font, mut named) = (None, EffectNamed::default());
     for body in root {
         read_tokens(body, &mut tokens, &mut font, &mut named, &mut warnings);
     }
+    tokens.selected = match tokens.selected {
+        0 if tokens.accent == base.accent => base.selected,
+        0 => accent_selection(tokens.accent),
+        s => s & 0xffffff00 | (s & 0xff).min(MAX_SELECTED_ALPHA),
+    };
     let adjusted = if readable { enforce_contrast(&mut tokens, meta.scheme) } else { Vec::new() };
     let mut sheets = Vec::new();
     let (mut rules, mut any_bytes) = (0, 0);
@@ -1107,7 +1118,27 @@ fn readable(fg: u32, backgrounds: &[u32], floor: f32) -> Option<u32> {
     std::iter::once(fg).chain(toward(0xffffff00)).chain(toward(0)).find(|c| passes(*c))
 }
 
+const MAX_SELECTED_ALPHA: u32 = 0x66;
+
+/// The selection fill of a theme that sets none: its accent, as before `--tarn-selected` existed.
+pub(crate) fn accent_selection(accent: u32) -> u32 {
+    accent & 0xffffff00 | 0x52
+}
+
 impl Tokens {
+    /// Replaces the accent with `rgb` (`0xRRGGBB`), the user's pick; a selection fill taken from
+    /// the old accent follows it.
+    pub fn set_accent(&mut self, rgb: u32) {
+        self.replace_accent(rgb << 8 | 0xff);
+    }
+
+    fn replace_accent(&mut self, accent: u32) {
+        if self.selected == accent_selection(self.accent) {
+            self.selected = accent_selection(accent);
+        }
+        self.accent = accent;
+    }
+
     /// Every background text sits on: opaque over the backdrop, or, in the Glass design, over the
     /// backdrop over a white and a black desktop.
     fn text_backgrounds(&self) -> Vec<u32> {
@@ -1253,17 +1284,31 @@ pub fn tinted(base: &Tokens, colours: [u32; 2], intensity: u8, angle: f32, schem
     let (a, b) = (shade(colours[0]), shade(colours[1]));
     let glow = toward(colours[0] << 8 | 0xff, 0xffffffff, 0.45);
     let mut t = *base;
+    t.set_accent(colours[0]);
     t.backdrop = Gradient { angle, from: toward(base.backdrop.from, a, k), to: toward(base.backdrop.to, b, k) };
     t.sidebar = Gradient { angle, from: toward(base.sidebar.from, a, k * 0.9), to: toward(base.sidebar.to, b, k * 0.9) };
     for slot in [&mut t.surface, &mut t.page, &mut t.panel, &mut t.panel_nav, &mut t.panel_row] {
         *slot = toward(*slot, a, k * 0.5);
     }
-    for slot in [&mut t.sidebar_edge, &mut t.surface_edge, &mut t.separator, &mut t.raised, &mut t.group, &mut t.hover, &mut t.pressed, &mut t.hairline] {
+    let follows_accent = t.selected == accent_selection(t.accent);
+    for slot in [
+        &mut t.sidebar_edge,
+        &mut t.surface_edge,
+        &mut t.separator,
+        &mut t.raised,
+        &mut t.group,
+        &mut t.hover,
+        &mut t.pressed,
+        &mut t.hairline,
+        &mut t.selected,
+    ] {
         *slot = toward(*slot, glow, k * 0.6);
+    }
+    if follows_accent {
+        t.selected = accent_selection(t.accent);
     }
     t.space_label = toward(t.space_label, glow, k * 0.5);
     t.fog = [toward(t.fog[0], a, k), toward(t.fog[1], b, k), t.fog[2], toward(t.fog[3], glow, k)];
-    t.accent = colours[0] << 8 | 0xff;
     t
 }
 
@@ -1404,10 +1449,12 @@ fn tokens_css(meta: &Meta, tokens: &Tokens, font: Option<&str>) -> String {
 
 /// Themes compiled into the app: id, CSS. The first is the default dark theme, the second the
 /// default light one.
-pub const BUILT_IN: [(&str, &str); 3] = [
+pub const BUILT_IN: [(&str, &str); 5] = [
     ("tarn", include_str!("../themes/tarn.css")),
     ("tarn-light", include_str!("../themes/tarn-light.css")),
     ("high-contrast", include_str!("../themes/high-contrast.css")),
+    ("lake", include_str!("../themes/lake.css")),
+    ("lake-light", include_str!("../themes/lake-light.css")),
 ];
 
 /// Themes that moved to the official catalog, byte for byte as published there, so a pick of one
@@ -1686,6 +1733,7 @@ pub fn set_color(store: &Store, id: Id, token: &str, value: &str, now: i64) -> R
         "sidebar-from" => parsed.tokens.sidebar.from = color,
         "sidebar-to" => parsed.tokens.sidebar.to = color,
         "search-color" => parsed.tokens.search_color = Some(color),
+        "accent" => parsed.tokens.replace_accent(color),
         name => *COLORS.iter().find(|(n, _)| *n == name).ok_or("Not a theme colour.")?.1(&mut parsed.tokens) = color,
     }
     save(store, id, "yours", &to_css(&parsed), Origin::default(), now).map(drop)
@@ -1764,6 +1812,42 @@ mod tests {
         for (id, _) in BUILT_IN.iter().chain(&RETIRED) {
             assert_glass_readable(&built_in_tokens(id), id);
         }
+    }
+
+    #[test]
+    fn a_theme_without_a_selection_fill_keeps_its_accent_tint() {
+        let red = parse(":root { --tarn-accent: #c0392b; }", Source::Unverified).unwrap().tokens;
+        assert_eq!(red.selected, 0xc0392b52);
+        let mut picked = red;
+        picked.set_accent(0x0a7aff);
+        assert_eq!((picked.accent, picked.selected), (0x0a7affff, 0x0a7aff52));
+        let mut slate = Tokens::DARK;
+        slate.set_accent(0x0a7aff);
+        assert_eq!(slate.selected, Tokens::DARK.selected);
+        for (id, css) in RETIRED {
+            let t = parse(css, Source::Official).unwrap().tokens;
+            assert_eq!(t.selected, t.accent & 0xffffff00 | 0x52, "{id}");
+        }
+    }
+
+    #[test]
+    fn a_selection_fill_never_hides_the_row_it_marks() {
+        let t = parse(":root { --tarn-selected: #e8eef5; }", Source::Unverified).unwrap().tokens;
+        assert_eq!(t.selected, 0xe8eef566);
+        let t = parse(":root { --tarn-selected: #e8eef533; }", Source::Unverified).unwrap().tokens;
+        assert_eq!(t.selected, 0xe8eef533);
+    }
+
+    #[test]
+    fn a_tint_reaches_the_selection_fill() {
+        let t = tinted(&Tokens::DARK, [0xc0392b, 0x8e44ad], 100, 160., Scheme::Dark);
+        assert_ne!(t.selected, Tokens::DARK.selected);
+        assert_eq!(t.accent, 0xc0392bff);
+        let lake = parse(BUILT_IN[3].1, Source::BuiltIn).unwrap().tokens;
+        let mut t = tinted(&lake, [0xc0392b, 0x8e44ad], 100, 160., Scheme::Dark);
+        assert_eq!(t.selected, 0xc0392b52);
+        t.set_accent(0x0a7aff);
+        assert_eq!(t.selected, 0x0a7aff52, "a tinted theme selecting in its accent follows a picked one");
     }
 
     #[test]
@@ -1857,7 +1941,7 @@ mod tests {
         assert_eq!((backing, effective, t.see_through), (Backing::Opaque, 0, false));
         assert_eq!((t.backdrop, t.text, t.panel), (classic.backdrop, classic.text, classic.panel));
         assert_eq!(t.radius, [10., 13., 16., 20., 22., 24.]);
-        assert_eq!(t.hairline & 0xff, (0x1f as f32 * 0.6).round() as u32);
+        assert_eq!(t.hairline & 0xff, ((classic.hairline & 0xff) as f32 * 0.6).round() as u32);
         assert_eq!(t.shadow, 1.15);
         let (theme_corners, ..) = glass(&classic, Glass { corners: Corners::Theme, ..Glass::default() }, Backing::Opaque);
         assert_eq!(theme_corners.radius, classic.radius);
@@ -2045,6 +2129,7 @@ mod tests {
             (0xffffffff, 0x654321ff, 0x000000aa),
             "edits keep the colours as written, not the readable fallback"
         );
+        assert_eq!(written.selected, 0x65432152, "a selection taken from the accent follows an edited accent");
         assert!(set_color(&store, copy, "accent", "url(x)", 2).is_err());
         assert!(set_color(&store, copy, "danger", "#000", 2).is_err());
 
@@ -2064,7 +2149,7 @@ mod tests {
         Selection { dark: ThemeRef::Stored(got), light: ThemeRef::Stored(got), match_system: true }.save(&store).unwrap();
         remove(&store, got).unwrap();
         assert_eq!(Selection::load(&store), Selection { dark: ThemeRef::DARK, light: ThemeRef::LIGHT, match_system: true });
-        assert!(editable_colors(&Tokens::DARK).iter().any(|(n, c)| *n == "accent" && *c == 0x1f75b0ff));
+        assert!(editable_colors(&Tokens::DARK).iter().any(|(n, c)| *n == "accent" && *c == Tokens::DARK.accent));
     }
 
     #[test]

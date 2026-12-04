@@ -951,10 +951,10 @@ mod tests {
     }
 
     #[test]
-    fn a_new_profile_offers_three_built_in_themes() {
+    fn a_new_profile_offers_the_built_in_themes() {
         let (_d, s) = store();
         let names: Vec<String> = cards(&s).into_iter().filter(|c| c.badge == "Built in").map(|c| c.name).collect();
-        assert_eq!(names, ["Tarn", "Tarn Light", "High Contrast"]);
+        assert_eq!(names, ["Tarn", "Tarn Light", "High Contrast", "Lake", "Lake Light"]);
     }
 
     #[test]

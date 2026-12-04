@@ -25,6 +25,7 @@
   --tarn-muted: #ffffffe6;
   --tarn-faint: #ffffffb3;
   --tarn-accent: #0060df;
+  --tarn-selected: #0060df52;
   --tarn-fog: off;
   --tarn-shadow: 0;
 }

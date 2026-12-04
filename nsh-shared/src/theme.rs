@@ -239,7 +239,7 @@ impl Theme {
         get(|t| rgba(t.hover))
     }
     pub fn selected() -> Rgba {
-        get(|t| rgba(t.accent & 0xffffff00 | 0x52))
+        get(|t| rgba(t.selected))
     }
     pub fn lifted() -> Rgba {
         if Self::is_light() { Self::surface() } else { Self::pressed() }
@@ -281,7 +281,7 @@ impl Theme {
         rgba(browser_core::theme::on_fill(packed(fill), packed(Self::surface())))
     }
     pub fn set_accent(color: u32) {
-        if update(|t| t.accent = color << 8 | 0xff) {
+        if update(|t| t.set_accent(color)) {
             changed();
         }
     }
@@ -467,7 +467,8 @@ mod tests {
         for line in [
             "pub fn asleep() -> Rgba {\n        Self::muted()",
             "rgba(t.accent_text())",
-            "t.accent & 0xffffff00 | 0x52",
+            "rgba(t.selected)",
+            "set_accent(color)",
             "t.accent & 0xffffff00 | 0x47",
             "rgb(0xf4f9fd)",
             "shadow(0.18, y * 3., blur * 3.), shadow(0.28, y, blur), shadow(0.25, 1., 2.)",
@@ -485,7 +486,7 @@ mod tests {
     fn a_hostile_theme_cannot_reach_security_colours() {
         let dark = [Secure::text(), Secure::chip(), Secure::warning(), Secure::danger(), Secure::shield_raised(), Secure::muted(), Secure::surface()];
         assert_eq!(hex(Theme::text()), Tokens::DARK.text);
-        assert_eq!(hex(Theme::accent()), 0x1f75b0ff);
+        assert_eq!(hex(Theme::accent()), Tokens::DARK.accent);
         assert_eq!(Theme::radius_card(), RADIUS_CARD);
         let hostile = browser_core::theme::parse(
             ":root { --tarn-text: #173350; --tarn-raised: #f4f9fd; --tarn-panel-nav: #f4f9fd; --tarn-surface: #f4f9fd; --tarn-accent: #d9ecfa; \
@@ -515,7 +516,7 @@ mod tests {
             assert!(contrast(hex(Secure::success()), hex(bg)) >= 3.);
         }
         Theme::set_accent(0x0a7aff);
-        assert_eq!((hex(Theme::accent()), hex(Theme::selected()), hex(Theme::accent_soft())), (0x0a7affff, 0x0a7aff52, 0x0a7aff47));
+        assert_eq!((hex(Theme::accent()), hex(Theme::selected()), hex(Theme::accent_soft())), (0x0a7affff, Tokens::LIGHT.selected, 0x0a7aff47));
         assert_eq!(Theme::search_effect().colors(), [0x0a7affff], "before the core chooses, the theme's effect in the accent");
         Theme::set_search_effect(Effect::Glow.into());
         assert_eq!(Theme::search_effect(), Effect::Glow.into(), "afterwards the style the core chose, unchanged");

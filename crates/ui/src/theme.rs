@@ -225,7 +225,7 @@ impl Theme {
         get(|t| rgba(t.hover))
     }
     pub fn selected() -> Rgba {
-        get(|t| rgba(t.accent & 0xffffff00 | 0x52))
+        get(|t| rgba(t.selected))
     }
     pub fn lifted() -> Rgba {
         if Self::is_light() { Self::surface() } else { Self::pressed() }
@@ -281,7 +281,7 @@ impl Theme {
     /// Replaces the theme's accent with `color` (`0xRRGGBB`), the user's pick in Settings.
     pub fn set_accent(color: u32) {
         let mut tokens = TOKENS.write().unwrap_or_else(PoisonError::into_inner);
-        tokens.accent = color << 8 | 0xff;
+        tokens.set_accent(color);
         ACCENT_TEXT.store(tokens.accent_text(), Ordering::Relaxed);
         drop(tokens);
         GENERATION.fetch_add(1, Ordering::Relaxed);
@@ -484,7 +484,7 @@ mod tests {
     fn a_hostile_theme_cannot_reach_security_colours() {
         let dark = [Secure::text(), Secure::chip(), Secure::warning(), Secure::danger(), Secure::shield_raised(), Secure::muted(), Secure::surface()];
         assert_eq!(hex(Theme::text()), Tokens::DARK.text, "the default look is today's");
-        assert_eq!(hex(Theme::accent()), 0x1f75b0ff);
+        assert_eq!(hex(Theme::accent()), Tokens::DARK.accent);
         assert_eq!(Theme::radius_card(), 16.);
         let hostile = browser_core::theme::parse(
             ":root { --tarn-text: #173350; --tarn-raised: #f4f9fd; --tarn-panel-nav: #f4f9fd; --tarn-surface: #f4f9fd; --tarn-accent: #d9ecfa; \
@@ -513,7 +513,7 @@ mod tests {
         readable();
         Theme::set_accent(0x0a7aff);
         assert_eq!(hex(Theme::accent()), 0x0a7affff);
-        assert_eq!(hex(Theme::selected()), 0x0a7aff52);
+        assert_eq!(hex(Theme::selected()), Tokens::LIGHT.selected, "a picked accent leaves the selection fill to the theme");
         Theme::set_tokens(Tokens::DARK, Scheme::Dark, None);
         assert_eq!(Theme::font(), SYSTEM_FONT);
     }
