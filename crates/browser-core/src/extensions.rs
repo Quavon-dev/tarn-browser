@@ -83,10 +83,11 @@ pub fn every_site(own: bool, global: bool, source: &str) -> bool {
 }
 
 /// Turns an install off whose files changed or were withdrawn: "every site" goes off and its site
-/// answers are removed.
+/// answers and server grants are removed.
 pub fn turn_off(store: &Store, row: &InstalledExtension) {
     store.put_extension(&InstalledExtension { enabled: false, all_sites: false, ..row.clone() }).ok();
     store.retain_extension_hosts(row.profile_id, &row.install_id, |_| false).ok();
+    store.retain_extension_page_origins(row.profile_id, &row.install_id, |_| false).ok();
 }
 
 fn version_parts(v: &str) -> Vec<u64> {
@@ -286,6 +287,20 @@ pub fn fetch_and_unpack(fetch: &dyn Fetch, what: Install, dir: PathBuf, revoked:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn turning_an_install_off_drops_its_site_answers_and_server_grants() {
+        let store = Store::open_in_memory().unwrap();
+        let p = store.create_profile("P", "uuid", false).unwrap();
+        let row = InstalledExtension { profile_id: p.id, install_id: "i1".into(), enabled: true, all_sites: true, ..Default::default() };
+        store.put_extension(&row).unwrap();
+        store.set_extension_host(p.id, "i1", "a.test", true).unwrap();
+        store.set_extension_page_origin(p.id, "i1", "https://vault.test", true).unwrap();
+        turn_off(&store, &row);
+        assert!(store.extension_hosts(p.id, "i1").unwrap().is_empty());
+        assert!(store.extension_page_origins(p.id, "i1").unwrap().is_empty());
+        assert!(!store.extensions(p.id).unwrap()[0].enabled);
+    }
 
     #[test]
     fn extensions_run_only_in_a_persistent_space_below_lockdown() {

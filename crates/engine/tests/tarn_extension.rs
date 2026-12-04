@@ -357,8 +357,16 @@ mod window {
                 }
             })
         };
-        let spec = PageSpec { world: world.clone(), origin: origin.into(), bootstrap: bootstrap(&config(true)), resources, inspectable: false };
-        let page = ExtensionPage::new(&host, &data, ShieldLevel::Standard, spec, page_sink, Rc::new(|| {})).unwrap();
+        let spec = PageSpec {
+            world: world.clone(),
+            origin: origin.into(),
+            bootstrap: bootstrap(&config(true)),
+            resources: resources.clone(),
+            inspectable: false,
+            rules: None,
+            cors: Vec::new(),
+        };
+        let page = ExtensionPage::new(&host, &data, ShieldLevel::Standard, spec, page_sink.clone(), Rc::new(|| {})).unwrap();
         page.load(&Url::parse(&format!("tarn-extension://{origin}/bg.html")).unwrap());
         spin(8.0, &|| page_messages.borrow().iter().any(|(_, _, j)| j.contains("from-background")));
         let got = page_messages.borrow().clone();
@@ -382,8 +390,44 @@ mod window {
             "an extension page frames its own pages, never a web page: {framed:?}"
         );
         assert_eq!(requested(&format!("127.0.0.1:{port} /sub?from-extension")), 0, "the web frame was never requested");
-
         drop(page);
+
+        let fetched = |page: &ExtensionPage| {
+            page_messages.borrow_mut().clear();
+            page.load(&Url::parse(&format!("tarn-extension://{origin}/fetch.html?port={port}")).unwrap());
+            let answer = || page_messages.borrow().iter().find_map(|(_, _, j)| j.contains("fetched:").then(|| j.clone()));
+            spin(10.0, &|| answer().is_some());
+            answer().expect("the page reports its fetches")
+        };
+        let granted_server = Url::parse(&format!("http://127.0.0.1:{port}")).unwrap();
+        let grant =
+            (Some(shield::rules::extension_page_rules(&ShieldLevel::Standard.policy(), false, &[granted_server], &[])), vec!["http://127.0.0.1/*".to_owned()]);
+        let page_with = |(rules, cors): (Option<String>, Vec<String>)| {
+            let spec = PageSpec {
+                world: world.clone(),
+                origin: origin.into(),
+                bootstrap: bootstrap(&config(true)),
+                resources: resources.clone(),
+                inspectable: false,
+                rules,
+                cors,
+            };
+            ExtensionPage::new(&host, &data, ShieldLevel::Standard, spec, page_sink.clone(), Rc::new(|| {})).unwrap()
+        };
+        let plain = page_with((None, Vec::new()));
+        assert!(fetched(&plain).contains("fetched:refused,refused"), "without a grant a page reaches no local server");
+        assert_eq!(requested(&format!("127.0.0.1:{port} /beacon?granted")), 0, "the private-network rule stopped it before the server");
+        plain.set_servers(&data, ShieldLevel::Standard, grant.0.clone(), &grant.1);
+        spin(2.0, &|| false);
+        assert!(fetched(&plain).contains("fetched:read:vault,refused"), "a grant reaches the open page, for its server only");
+        plain.set_servers(&data, ShieldLevel::Standard, None, &[]);
+        spin(2.0, &|| false);
+        assert!(fetched(&plain).contains("fetched:refused,refused"), "a removed grant leaves the open page");
+        drop(plain);
+        let opened = page_with(grant);
+        assert!(fetched(&opened).contains("fetched:read:vault,refused"), "a page opened with a grant reads its server across origins");
+        assert_eq!(requested(&format!("localhost:{port} /beacon?other")), 0, "another local host is never requested");
+        drop(opened);
         drop(views.borrow_mut().drain(..));
         drop((granted, other, ungated, tab, probe, locked, frames, twice));
         let asked: Rc<RefCell<Vec<String>>> = Rc::default();

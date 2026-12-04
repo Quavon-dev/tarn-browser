@@ -11,7 +11,7 @@
     const tabEvents = new Map(['onCreated', 'onUpdated', 'onActivated', 'onRemoved'].map(name => ['tabs.' + name, new Set()]));
     const alarmEvents = new Map([['alarms.onAlarm', new Set()]]);
     const navEvents = ['onBeforeNavigate', 'onCommitted', 'onDOMContentLoaded', 'onCompleted', 'onErrorOccurred', 'onHistoryStateUpdated', 'onReferenceFragmentUpdated', 'onCreatedNavigationTarget', 'onTabReplaced'];
-    const pageEvents = new Map(['contextMenus.onClicked', 'commands.onCommand', 'notifications.onClicked', 'notifications.onClosed', 'notifications.onButtonClicked', 'downloads.onChanged', 'downloads.onCreated', 'downloads.onErased', ...navEvents.map(name => 'webNavigation.' + name)].map(name => [name, new Set()]));
+    const pageEvents = new Map(['contextMenus.onClicked', 'commands.onCommand', 'notifications.onClicked', 'notifications.onClosed', 'notifications.onButtonClicked', 'downloads.onChanged', 'downloads.onCreated', 'downloads.onErased', 'permissions.onAdded', 'permissions.onRemoved', ...navEvents.map(name => 'webNavigation.' + name)].map(name => [name, new Set()]));
     const menuClicks = new Map();
     const areaChanged = new Map(['local', 'sync', 'session', 'managed'].map(area => [area, new Set()]));
     const NO_RECEIVER = 'Could not establish connection. Receiving end does not exist.';
@@ -274,6 +274,9 @@
         namespace('identity', ['launchWebAuthFlow', 'getRedirectURL'], []);
         if (chrome.cookies) chrome.cookies.onChanged = event(new Set());
         if (chrome.identity) chrome.identity.getRedirectURL = path => 'https://' + config.id + '.chromiumapp.org/' + String(path || '').replace(/^\/+/, '');
+        chrome.permissions = Object.fromEntries(['request', 'contains', 'getAll', 'remove'].map(op => [op, api('permissions.' + op)]));
+        chrome.permissions.onAdded = event(pageEvents.get('permissions.onAdded'));
+        chrome.permissions.onRemoved = event(pageEvents.get('permissions.onRemoved'));
         globalThis.addEventListener('load', () => post(JSON.stringify({ id: null, call: 'ready', args: [] })), { once: true });
     }
     globalThis.chrome = chrome;

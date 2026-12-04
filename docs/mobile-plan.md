@@ -242,6 +242,11 @@ v3 platform differences:
   are CSS on every platform there, so a zapped element can flash before the sheet applies;
   `addDocumentStartJavaScript` origin rules name a port or the default one, so a host's sheet reaches only
   its default ports (`https://host`, `http://host`), not `host:8080`;
+- extension servers on Android: an extension's own pages reach a granted server on the user's network
+  (`shouldInterceptRequest` judges them with the install's rules), but cannot read responses across
+  origins: Android WebView has no CORS allowlist, and the pages' origin is opaque, so a server cannot
+  allow it by name either. Fetching on the page's behalf would be a request by the shell, which the
+  exception forbids;
 - `pausable`: iOS (`WKDownload` resume data) yes; Linux no (WebKitGTK has no pause, only cancel); Android only
   for downloads the component makes itself, `false` for anything handed to the system's download manager;
 - `flagged` needs the malware domain set. Linux reads it from the installed filter bundle

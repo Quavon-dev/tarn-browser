@@ -574,6 +574,11 @@ impl Manifest {
         self.wanted().iter().any(|p| p.covers_host(host))
     }
 
+    /// The patterns a server grant for the extension's own pages rests on: `host_permissions` only.
+    pub fn server_patterns(&self) -> Vec<String> {
+        self.host_permissions.iter().map(|p| p.as_str().to_owned()).collect()
+    }
+
     /// What the consent prompt lists and the install row confirms: API permissions, then site patterns.
     /// An optional API permission is granted like the others; optional sites are listed apart in
     /// `optional_hosts` and never granted.

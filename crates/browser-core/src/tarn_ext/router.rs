@@ -18,6 +18,7 @@ use super::{Access, Package};
 
 mod apis;
 mod extras;
+mod permissions;
 pub use apis::{CookieOp, DOWNLOAD_START, MAX_NOTIFY, auth_redirect, auth_stops};
 pub use engine::tarn_ext::{MenuContext, MenuEntry, MenuGroup, MenuKind};
 pub use extras::{MAX_MENU_ITEMS, MAX_REGISTERED_BYTES, PageMenu, Registered};
@@ -221,6 +222,17 @@ pub enum Out {
     /// The install stopped while its auth window of `request` was open: the window closes; the
     /// install already heard that the user did not approve access.
     EndAuthFlow(u64),
+    /// Asks the user whether the install's pages may reach `servers` (stored forms, see
+    /// `tarn_ext::servers`); answered with `Router::servers_answered`.
+    AskServers {
+        install_id: String,
+        request: u64,
+        servers: Vec<String>,
+    },
+    /// The install stopped while its `AskServers` prompt was open: the prompt closes.
+    EndAskServers(u64),
+    /// The servers granted to the install's pages changed in the store.
+    ServersChanged(String),
     /// `ExtensionView::run_extension_script` in the tab's view; its answer goes to `Router::script_done`.
     RunScript {
         install_id: String,
@@ -255,6 +267,8 @@ struct Installed {
     popup: Option<String>,
     options: bool,
     sites: Vec<Pattern>,
+    /// `host_permissions`: the servers its pages may be granted (`tarn_ext::servers`).
+    hosts: Vec<Pattern>,
     scripting: bool,
     context_menus: bool,
     commands: Vec<super::manifest::Command>,
@@ -398,6 +412,8 @@ pub struct Router {
     downloads: HashMap<String, Vec<apis::Download>>,
     /// When the user last clicked each install's button, ran its command or chose its menu entry.
     gesture: HashMap<String, Instant>,
+    /// When the user last refused an install's `permissions.request`.
+    refused: HashMap<String, Instant>,
     /// Tabs whose main frame committed a document since the listing last showed it.
     committed: HashSet<TabId>,
     runs: HashMap<u64, extras::Run>,
@@ -472,6 +488,7 @@ impl Router {
                 popup: m.action.as_ref().and_then(|a| a.popup.clone()),
                 options: m.options.is_some(),
                 sites: m.wanted().into_iter().cloned().collect(),
+                hosts: m.host_permissions.clone(),
                 scripting: m.scripting,
                 context_menus: m.context_menus,
                 commands: m
@@ -497,6 +514,7 @@ impl Router {
 
     pub fn remove(&mut self, install_id: &str, env: &Env) -> Vec<Out> {
         let mut out = self.end_auth_flows(install_id);
+        out.extend(self.end_server_requests(install_id));
         if self.pages.remove(&(install_id.to_owned(), PageKind::Background)).is_some() {
             out.push(Out::StopBackground(install_id.to_owned()));
         }
@@ -767,6 +785,7 @@ impl Router {
             }
             c if c.starts_with("scripting.") && page && scripting_allowed => return self.scripting_call(sender, id, c, &arg(0), env),
             "commands.getAll" if page => Ok(self.commands_json(&sender.install_id)),
+            c if c.starts_with("permissions.") && page => return self.permissions_call(sender, id, c, &arg(0), env),
             c if page && apis::api_of(c).is_some() => return self.api_call(sender, id, c, args, env),
             _ => Err(format!("{call} is not available here.")),
         };

@@ -255,6 +255,9 @@ pub struct SettingsWindow {
     focus: FocusHandle,
     stored: Option<(StoredKey, Stored)>,
     repo_input: gpui::Entity<TextInput>,
+    server_input: gpui::Entity<TextInput>,
+    /// The install whose field for adding a server is open.
+    server_for: Option<String>,
     search: gpui::Entity<TextInput>,
     card: Option<(CardKey, Option<Card>)>,
     motion: CardMotion,
@@ -281,7 +284,7 @@ pub struct SettingsWindow {
     notes: notes::Pane,
     ai: ai::Pane,
     sync: sync::Pane,
-    _inputs: [Subscription; 2],
+    _inputs: [Subscription; 3],
     _observe: Option<Subscription>,
     _activation: Subscription,
     _window_buttons: [Subscription; 2],
@@ -331,6 +334,7 @@ impl SettingsWindow {
                 window.focus(&focus);
                 let repo_input = cx.new(|cx| TextInput::new("owner/repository, a github.com or Chrome Web Store address", cx));
                 let search = cx.new(|cx| TextInput::new("Search", cx));
+                let server_input = cx.new(|cx| TextInput::new("https://vault.example or http://192.168.1.10:8080", cx));
                 let inputs = [
                     cx.subscribe(&repo_input, |this: &mut SettingsWindow, _, event, cx| {
                         if matches!(event, TextInputEvent::Submit) {
@@ -338,6 +342,11 @@ impl SettingsWindow {
                         }
                     }),
                     cx.subscribe(&search, |this: &mut SettingsWindow, _, event, cx| this.on_search(event, cx)),
+                    cx.subscribe(&server_input, |this: &mut SettingsWindow, _, event, cx| match event {
+                        TextInputEvent::Submit => this.add_server(cx),
+                        TextInputEvent::Cancel => this.close_server_field(cx),
+                        _ => {}
+                    }),
                 ];
                 SettingsWindow {
                     browser,
@@ -346,6 +355,8 @@ impl SettingsWindow {
                     focus,
                     stored: None,
                     repo_input,
+                    server_input,
+                    server_for: None,
                     search,
                     motion: CardMotion::default(),
                     card: None,
@@ -582,6 +593,7 @@ impl SettingsWindow {
     pub(crate) fn set_pane(&mut self, pane: SettingsPane, cx: &mut Context<Self>) {
         let leaves = |this: &Self, p: SettingsPane| this.shows(p) && !visible(pane, p);
         if leaves(self, SettingsPane::Extensions) {
+            self.server_for = None;
             self.with_browser(cx, |b, _, cx| b.cancel_store_offer(cx));
         }
         if leaves(self, SettingsPane::Appearance) {

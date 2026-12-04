@@ -275,6 +275,20 @@ mod tests {
     }
 
     #[test]
+    fn extension_pages_reach_a_granted_server_and_nothing_else_local() {
+        let server = Url::parse("http://192.168.1.10:8080").unwrap();
+        let json = rules::extension_page_rules(&ShieldLevel::Standard.policy(), false, &[server], &[]);
+        let lists = [RuleList::parse(&json).unwrap()];
+        let page = Some("tarn-extension://0123456789abcdef0123456789abcdef/popup.html");
+        assert_eq!(verdict(&lists, "http://192.168.1.10:8080/api", page, ResourceKind::Fetch), Verdict::Allow);
+        for target in
+            ["http://192.168.1.10/api", "http://192.168.1.10:8081/", "http://192.168.1.11:8080/", "http://u@192.168.1.10:8080/", "http://127.0.0.1:8080/"]
+        {
+            assert_eq!(verdict(&lists, target, page, ResourceKind::Fetch), Verdict::Block, "{target}");
+        }
+    }
+
+    #[test]
     fn builtin_rules_block_local_network_from_public_pages_only() {
         let lists = [builtin(ShieldLevel::Standard)];
         let public = Some("https://example.com/");

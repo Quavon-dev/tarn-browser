@@ -103,6 +103,8 @@ pub struct Offer {
     /// Site patterns it lists as optional, which Tarn never grants.
     pub optional: Vec<String>,
     pub sites: Vec<String>,
+    /// What its server grants rest on (`Manifest::server_patterns`).
+    pub servers: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -149,6 +151,7 @@ pub fn fetch(net: &dyn Fetch, what: Install, slot: &Slot, revoked: &BTreeSet<(St
         apis,
         optional: package.manifest.optional_hosts.clone(),
         sites,
+        servers: package.manifest.server_patterns(),
     }))
 }
 
@@ -161,6 +164,7 @@ pub struct Pending {
     pub apis: Vec<String>,
     pub optional: Vec<String>,
     pub sites: Vec<String>,
+    pub servers: Vec<String>,
 }
 
 impl Pending {
@@ -256,11 +260,20 @@ impl Unpacked {
 }
 
 /// An update keeps its on switch and API switches, keeps "every site" unless it asks for more
-/// sites, and keeps only the site answers its patterns still cover.
-pub fn carry_over(store: &Store, row: InstalledExtension, prev: &InstalledExtension, hosts: &[String], optional_hosts: &[String]) -> InstalledExtension {
+/// sites, and keeps only the site answers its patterns and the server grants its `servers`
+/// (`Manifest::server_patterns`) still cover.
+pub fn carry_over(
+    store: &Store,
+    row: InstalledExtension,
+    prev: &InstalledExtension,
+    hosts: &[String],
+    optional_hosts: &[String],
+    servers: &[String],
+) -> InstalledExtension {
     let all_sites = prev.all_sites && !grew(prev, hosts, optional_hosts) && may_use_all_sites(&row.source);
     let asked: Vec<&String> = hosts.iter().chain(optional_hosts).collect();
     store.retain_extension_hosts(row.profile_id, &row.install_id, |host| asked.iter().any(|pattern| pattern_covers(pattern, host))).ok();
+    store.retain_extension_page_origins(row.profile_id, &row.install_id, |origin| crate::tarn_ext::servers::still_asked(servers, origin)).ok();
     InstalledExtension { all_sites, enabled: prev.enabled, api_switches: prev.api_switches.clone(), ..row }
 }
 
@@ -273,7 +286,7 @@ pub fn pending(slot: Slot, offer: Offer) -> Result<Pending, String> {
     }
     let permissions = offer.apis.iter().chain(&offer.sites).cloned().collect::<Vec<_>>().join("\n");
     let row = offer.unpacked.row(slot.profile_id, &slot.install_id, offer.name, offer.version, permissions, true);
-    Ok(Pending { slot, row, description: offer.description, apis: offer.apis, optional: offer.optional, sites: offer.sites })
+    Ok(Pending { slot, row, description: offer.description, apis: offer.apis, optional: offer.optional, sites: offer.sites, servers: offer.servers })
 }
 
 /// The tree must still hash as it did when it was offered; then the row is stored, an update keeps
@@ -285,7 +298,7 @@ pub fn confirm(store: &Store, p: &Pending) -> Result<bool, String> {
         return Err("The extension changed while you were deciding and was not installed.".to_owned());
     }
     let row = match &p.slot.previous {
-        Some(prev) => carry_over(store, p.row.clone(), prev, &p.sites, &[]),
+        Some(prev) => carry_over(store, p.row.clone(), prev, &p.sites, &[], &p.servers),
         None => p.row.clone(),
     };
     if let Err(e) = store.put_extension(&row) {
@@ -615,6 +628,29 @@ mod tests {
         let row = store.extensions(profile).unwrap().remove(0);
         set_enabled(&store, &row, false).unwrap();
         assert!(!install(&TARN.replace("\"1.0\"", "\"1.1\""), Some(&row.install_id)));
+    }
+
+    #[test]
+    fn an_update_keeps_only_the_server_grants_its_host_permissions_still_cover() {
+        let root = tempfile::tempdir().unwrap();
+        let (store, dir) = (Store::open(root.path()).unwrap(), root.path().join("Extensions"));
+        let profile = store.create_profile("P", "2fda0aba-1c3e-4e0b-9c51-4f7f1b2d3e4a", false).unwrap().id;
+        let install = |manifest: &str, update_of: Option<&str>| {
+            let file = root.path().join("helper.zip");
+            std::fs::write(&file, zip(manifest)).unwrap();
+            let slot = slot(&store, profile, &dir, update_of, || "0123456789abcdef0123456789abcdef".to_owned()).unwrap();
+            let Fetched::Offer(offer) = fetch(&NoNet, Install::File(file), &slot, &BTreeSet::new(), "seed", &[]).unwrap() else { panic!("no offer") };
+            confirm(&store, &pending(slot, offer).unwrap()).unwrap()
+        };
+        install(&TARN.replace("\"permissions\"", r#""host_permissions":["<all_urls>"],"permissions""#), None);
+        let id = store.extensions(profile).unwrap().remove(0).install_id;
+        for origin in [tarn_ext::servers::EVERY, "https://vault.test"] {
+            store.set_extension_page_origin(profile, &id, origin, true).unwrap();
+        }
+        assert_eq!(store.extension_page_origins(profile, &id).unwrap().len(), 2);
+        let moved = TARN.replace("\"1.0\"", "\"1.1\"").replace("*://*.shop.test/*", "<all_urls>");
+        install(&moved.replace("\"permissions\"", r#""host_permissions":["https://vault.test/*"],"permissions""#), Some(&id));
+        assert_eq!(store.extension_page_origins(profile, &id).unwrap(), ["https://vault.test"], "content-script matches grant no server");
     }
 
     #[test]

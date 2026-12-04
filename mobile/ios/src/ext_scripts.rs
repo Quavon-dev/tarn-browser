@@ -10,6 +10,8 @@ use engine::handover::js_string;
 pub const HANDLER: &str = "tarnExt";
 pub const MESSAGE: &str = "extensionMessage";
 pub const POST: &str = "extensionPost";
+/// The page closed itself: its own rules could not be compiled.
+pub const PAGE_FAILED: &str = "extensionPageFailed";
 pub const FRAME: &str = "extensionFrame";
 pub const RUN: &str = "extensionRun";
 pub const RUN_DONE: &str = "extensionScriptDone";

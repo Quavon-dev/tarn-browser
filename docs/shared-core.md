@@ -257,6 +257,11 @@ nothing. A view of the profile without a gate shares those scripts, so it record
 for each of its documents and holds it until it gets a gate or closes; a tab's answer for the same
 frame key is empty meanwhile. An engine's own setup messages start with `HELLO` and never reach the shell. Extension
 page views are made from a `PageSpec`; on macOS and Windows `engine::ExtensionPage` is that view.
+A page of an install the user granted servers (`Runtime::page_servers`) gets `Servers::rules` in place
+of the built-in rule list and `Servers::cors_patterns` as the engine's CORS allowlist. On
+`Effect::ServersChanged` and after a profile's or a site's Shield level changes, the shell applies
+them to the open pages (`ExtensionPage::set_servers` on macOS): the allowlist empties at once, and
+widens only once the new rule list is attached, before which nothing loads.
 Android WebView differs in three ways: its gate is asked at document start through a round trip to
 the shell thread (about 40 ms), so `document_start` scripts arrive slightly late; documents of the
 custom scheme get an opaque origin, so extension pages are served with their CSP's `'self'`

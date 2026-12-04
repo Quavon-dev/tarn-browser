@@ -14,8 +14,8 @@ use shield::ShieldLevel;
 use url::Url;
 use webkit6::prelude::*;
 use webkit6::{
-    NavigationPolicyDecision, PolicyDecision, PolicyDecisionType, ResponsePolicyDecision, URISchemeRequest, URISchemeResponse, UserContentInjectedFrames,
-    UserContentManager, UserScript, UserScriptInjectionTime, UserStyleLevel, UserStyleSheet, WebContext, WebView, gio, glib, soup,
+    NavigationPolicyDecision, PolicyDecision, PolicyDecisionType, ResponsePolicyDecision, URISchemeRequest, URISchemeResponse, UserContentFilter,
+    UserContentInjectedFrames, UserContentManager, UserScript, UserScriptInjectionTime, UserStyleLevel, UserStyleSheet, WebContext, WebView, gio, glib, soup,
 };
 
 use super::{State, VIEWS, filters};
@@ -541,6 +541,23 @@ pub struct PageView {
     web: WebView,
     origin: String,
     resources: Resources,
+    content: UserContentManager,
+    filters: RefCell<Vec<String>>,
+    /// Counts `attach` calls, so rules compiled for an older change never replace newer ones.
+    changes: Cell<u64>,
+    /// The change whose rules are attached; the page loads only while it is the latest.
+    attached: Cell<u64>,
+    pending: RefCell<Option<Url>>,
+    servers: RefCell<(Option<String>, Vec<String>)>,
+}
+
+impl PageView {
+    fn replace_filters(&self, filters: &[UserContentFilter]) {
+        let ids: Vec<String> = filters.iter().filter_map(|f| f.identifier().map(|i| i.to_string())).collect();
+        filters.iter().for_each(|f| self.content.add_filter(f));
+        self.filters.borrow().iter().filter(|old| !ids.contains(old)).for_each(|old| self.content.remove_filter_by_id(old));
+        *self.filters.borrow_mut() = ids;
+    }
 }
 
 impl Drop for PageView {
@@ -647,6 +664,9 @@ pub struct PageSpec {
     pub url: Url,
     pub bootstrap: String,
     pub resources: Resources,
+    /// The page's own content rules in place of the built-in list (`Servers::rules`).
+    pub rules: Option<String>,
+    pub cors: Vec<String>,
 }
 
 /// Makes page `page` from `spec`; its messages go to the shell as `Event::PageMessage`.
@@ -661,65 +681,131 @@ fn failed(id: u64) {
     tell(Event::PageFailed { page: id });
 }
 
-fn make_page(id: u64, spec: PageSpec) {
-    register_scheme();
-    PAGES.with_borrow_mut(|p| p.insert(id, None));
-    let PageSpec { key, level, lists, origin, url, bootstrap, resources } = spec;
+fn live_page(id: u64) -> Option<Rc<PageView>> {
+    PAGES.with_borrow(|p| p.get(&id).cloned().flatten())
+}
+
+/// The built-in list at `level`, or the page's own `rules` in its place, and the switched-on `lists`.
+fn page_filters(level: ShieldLevel, lists: Vec<String>, origin: String, rules: Option<String>, then: impl FnOnce(Option<Vec<UserContentFilter>>) + 'static) {
     filters::with_filters(level, lists, move |result| {
-        if !PAGES.with_borrow(|p| p.contains_key(&id)) {
+        let Ok(all) = result else { return then(None) };
+        let Some(json) = rules else { return then(Some(all)) };
+        let hash = shield::groups::hex(shield::lists::fingerprint(&[json.as_str()]));
+        filters::compile_one(format!("tarn-page-{origin}-{}", &hash[..16]), json, move |own| {
+            then(own.map(|own| std::iter::once(own).chain(all.into_iter().skip(1)).collect()));
+        });
+    });
+}
+
+/// Puts the rules of a new change in place once compiled, unless a later change came first; with
+/// `cors`, the change's own rules, it then sets them and loads what waits. A failure closes the page.
+fn attach_rules(id: u64, page: &PageView, level: ShieldLevel, lists: Vec<String>, rules: Option<String>, cors: Option<Vec<String>>) {
+    let change = page.changes.get() + 1;
+    page.changes.set(change);
+    page_filters(level, lists, page.origin.clone(), rules, move |found| {
+        let Some(page) = live_page(id) else { return };
+        let stale = if cors.is_some() { page.changes.get() != change } else { page.attached.get() > change };
+        if stale {
             return;
         }
-        let Ok(rules) = result else { return failed(id) };
-        let Some(session) = super::session::acquire(&key) else { return failed(id) };
-        let content = UserContentManager::new();
-        rules.iter().for_each(|f| content.add_filter(f));
-        let source = format!("{}{bootstrap}", page_transport());
-        let own_pages = format!("{SCHEME}://{origin}/*");
-        content.add_script(&UserScript::new(&source, UserContentInjectedFrames::TopFrame, UserScriptInjectionTime::Start, &[own_pages.as_str()], &[]));
-        content.register_script_message_handler(PAGE_HANDLER, None);
-        let web = WebView::builder().network_session(&session).user_content_manager(&content).build();
-        if let Some(settings) = WebViewExt::settings(&web) {
-            settings.set_enable_javascript(true);
-            settings.set_javascript_can_open_windows_automatically(false);
-            settings.set_enable_developer_extras(false);
+        let Some(found) = found else {
+            page.web.stop_loading();
+            return failed(id);
+        };
+        page.replace_filters(&found);
+        page.attached.set(change);
+        if let Some(cors) = cors {
+            set_cors(&page.web, &cors);
+            if let Some(url) = page.pending.take() {
+                page.web.load_uri(url.as_str());
+            }
         }
-        let page = Rc::new(PageView { web: web.clone(), origin: origin.clone(), resources });
-        PAGES.with_borrow_mut(|pages| pages.insert(id, Some(page.clone())));
-        let base = origin.clone();
-        web.connect_decide_policy(move |_, decision, kind| {
-            let uri = decision
-                .downcast_ref::<NavigationPolicyDecision>()
-                .and_then(|d| d.navigation_action())
-                .and_then(|a| a.request())
-                .and_then(|r| r.uri())
-                .map(|u| u.to_string());
-            match kind {
-                PolicyDecisionType::NavigationAction if uri.as_deref().is_some_and(|u| loads(u, &base, false)) => false,
-                PolicyDecisionType::NavigationAction | PolicyDecisionType::NewWindowAction => {
-                    decision.ignore();
-                    true
-                }
-                _ => false,
-            }
-        });
-        let base = origin.clone();
-        web.connect_load_changed(move |web, event| {
-            if event == webkit6::LoadEvent::Committed && !web.uri().is_some_and(|u| loads(&u, &base, true)) {
-                web.stop_loading();
-                on_gtk(move || failed(id));
-            }
-        });
-        let viewer = web.downgrade();
-        let base = origin.clone();
-        content.connect_script_message_received(Some(PAGE_HANDLER), move |_, value| {
-            let on_own_page = viewer.upgrade().and_then(|w| w.uri()).is_some_and(|u| loads(&u, &base, true));
-            if on_own_page && value.is_string() {
-                tell(Event::PageMessage { page: id, json: value.to_str().to_string() });
-            }
-        });
-        web.load_uri(url.as_str());
-        place(id, &page);
     });
+}
+
+fn set_cors(web: &WebView, cors: &[String]) {
+    web.set_cors_allowlist(&cors.iter().map(String::as_str).collect::<Vec<_>>());
+}
+
+/// Gives open page `page` new rules and CORS patterns (`PageSpec::rules`, `cors`). Until its new
+/// rules are attached it reads nothing across origins and keeps at least the built-in rules.
+pub fn set_servers(page: u64, level: ShieldLevel, lists: Vec<String>, rules: Option<String>, cors: Vec<String>) {
+    on_gtk(move || {
+        let Some(view) = live_page(page) else { return };
+        let given = (rules.clone(), cors.clone());
+        if *view.servers.borrow() == given && rules.is_some() {
+            return;
+        }
+        *view.servers.borrow_mut() = given;
+        set_cors(&view.web, &[]);
+        if rules.is_some() {
+            attach_rules(page, &view, level, lists.clone(), None, None);
+        }
+        attach_rules(page, &view, level, lists, rules, Some(cors));
+    });
+}
+
+fn make_page(id: u64, spec: PageSpec) {
+    register_scheme();
+    let PageSpec { key, level, lists, origin, url, bootstrap, resources, rules, cors } = spec;
+    let Some(session) = super::session::acquire(&key) else { return failed(id) };
+    let content = UserContentManager::new();
+    let source = format!("{}{bootstrap}", page_transport());
+    let own_pages = format!("{SCHEME}://{origin}/*");
+    content.add_script(&UserScript::new(&source, UserContentInjectedFrames::TopFrame, UserScriptInjectionTime::Start, &[own_pages.as_str()], &[]));
+    content.register_script_message_handler(PAGE_HANDLER, None);
+    let web = WebView::builder().network_session(&session).user_content_manager(&content).build();
+    if let Some(settings) = WebViewExt::settings(&web) {
+        settings.set_enable_javascript(true);
+        settings.set_javascript_can_open_windows_automatically(false);
+        settings.set_enable_developer_extras(false);
+    }
+    let page = Rc::new(PageView {
+        web: web.clone(),
+        origin: origin.clone(),
+        resources,
+        content: content.clone(),
+        filters: RefCell::default(),
+        changes: Cell::new(0),
+        attached: Cell::new(0),
+        pending: RefCell::new(Some(url)),
+        servers: RefCell::new((rules.clone(), cors.clone())),
+    });
+    PAGES.with_borrow_mut(|pages| pages.insert(id, Some(page.clone())));
+    let base = origin.clone();
+    web.connect_decide_policy(move |_, decision, kind| {
+        let uri = decision
+            .downcast_ref::<NavigationPolicyDecision>()
+            .and_then(|d| d.navigation_action())
+            .and_then(|a| a.request())
+            .and_then(|r| r.uri())
+            .map(|u| u.to_string());
+        match kind {
+            PolicyDecisionType::NavigationAction if uri.as_deref().is_some_and(|u| loads(u, &base, false)) => false,
+            PolicyDecisionType::NavigationAction | PolicyDecisionType::NewWindowAction => {
+                decision.ignore();
+                true
+            }
+            _ => false,
+        }
+    });
+    let base = origin.clone();
+    web.connect_load_changed(move |web, event| {
+        if event == webkit6::LoadEvent::Committed && !web.uri().is_some_and(|u| loads(&u, &base, true)) {
+            web.stop_loading();
+            on_gtk(move || failed(id));
+        }
+    });
+    let viewer = web.downgrade();
+    let base = origin;
+    content.connect_script_message_received(Some(PAGE_HANDLER), move |_, value| {
+        let on_own_page = viewer.upgrade().and_then(|w| w.uri()).is_some_and(|u| loads(&u, &base, true));
+        if on_own_page && value.is_string() {
+            tell(Event::PageMessage { page: id, json: value.to_str().to_string() });
+        }
+    });
+    attach_rules(id, &page, level, lists, rules, Some(cors));
+    place(id, &page);
 }
 
 #[cfg(test)]
