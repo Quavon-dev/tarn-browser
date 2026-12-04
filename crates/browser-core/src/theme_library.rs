@@ -920,7 +920,10 @@ mod tests {
     fn the_backdrop_is_the_themes_fog_or_layers_until_the_user_picks_another() {
         let (_d, s) = store();
         let active = current(&s, false, false);
-        assert_eq!((backdrop_choice(&s), scene(&s, &active)), (BackdropChoice::Theme, Scene::fog(&active.parsed.tokens)), "today's fog by default");
+        assert_eq!((backdrop_choice(&s), scene(&s, &active)), (BackdropChoice::Theme, scene_of_theme(&active)), "the Tarn theme's own backdrop by default");
+        add(&s, "@tarn-theme { name: P; }", 1).unwrap();
+        let active = current(&s, false, false);
+        assert_eq!(scene(&s, &active), Scene::fog(&active.parsed.tokens), "a theme without layers draws its fog");
         let layered = add(&s, "@tarn-theme { name: L; } :root { --tarn-fog-1: #010203; } @tarn-layer waves { count: 2; }", 1).unwrap();
         let active = current(&s, false, false);
         assert_eq!(active.id, ThemeRef::Stored(layered));

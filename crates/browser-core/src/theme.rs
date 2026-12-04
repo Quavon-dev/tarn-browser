@@ -1906,7 +1906,9 @@ mod tests {
             assert!(!p.meta.name.is_empty(), "{id}");
             assert!(contrast(0xf4f9fdff, p.tokens.accent) >= 4.5, "white on the accent of {id}");
         }
-        assert_eq!(parse(BUILT_IN[0].1, Source::BuiltIn).unwrap().tokens, Tokens::DARK);
+        let dark = parse(BUILT_IN[0].1, Source::BuiltIn).unwrap();
+        assert_eq!(dark.tokens, Tokens::DARK);
+        assert_eq!(dark.backdrop.map(|s| s.layers.len()), Some(4), "Tarn draws its peak over the tarn");
         let light = parse(BUILT_IN[1].1, Source::BuiltIn).unwrap();
         assert_eq!((light.tokens, light.meta.scheme), (Tokens::LIGHT, Scheme::Light));
     }
