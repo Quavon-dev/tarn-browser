@@ -28,6 +28,12 @@ fn press_in_view(app: &mut Headless, selector: &str) {
     panic!("{selector} never came into view");
 }
 
+fn tab_list(app: &mut Headless, tabs: &str, card: &str) {
+    app.press(&format!("label:{tabs}")).unwrap();
+    app.wait_for(&format!("label:{card}")).unwrap();
+    app.long_press(&format!("label:{card}")).unwrap();
+}
+
 #[test]
 fn the_phone_shell_opens_tabs_spaces_and_settings() {
     let dir = tempfile::tempdir().unwrap();
@@ -47,9 +53,14 @@ fn the_phone_shell_opens_tabs_spaces_and_settings() {
     app.wait_for("label:Close Setup").unwrap();
     app.press("label:Close Setup").unwrap();
     app.wait_for("label:Tabs 1").unwrap();
+    app.press("label:Menu").unwrap();
+    app.wait_for("label:Find in Page").unwrap();
     assert!(!app.screen().enabled("label:Back").unwrap(), "a new tab has nothing to go back to");
     assert!(!app.screen().enabled("label:Forward").unwrap());
+    app.press("label:Menu").unwrap();
+    app.wait_for_gone("label:Find in Page", WAIT).unwrap();
 
+    app.press("label:Search or enter an address").unwrap();
     app.type_text("id:address", "view-source:https://a.test").unwrap();
     app.submit("id:address").unwrap();
     assert!(app.screen().matches("label:Cancel").unwrap(), "an address Tarn cannot open keeps the field open");
@@ -57,12 +68,13 @@ fn the_phone_shell_opens_tabs_spaces_and_settings() {
     app.type_text("id:address", "6 * 7").unwrap();
     app.wait_for("= 42").unwrap();
     app.submit("id:address").unwrap();
-    app.wait_for("label:Share").unwrap();
+    app.wait_for("label:Address: duckduckgo.com").unwrap();
     assert!(!app.screen().shows("Copied"), "Enter searches for what was typed; only a picked answer row copies");
+    app.press("label:Address: duckduckgo.com").unwrap();
     app.clear("id:address").unwrap();
     app.type_text("id:address", "example.com").unwrap();
     app.submit("id:address").unwrap();
-    app.wait_for("label:Share").unwrap();
+    app.wait_for_gone("label:Cancel", WAIT).unwrap();
     app.press("label:New Tab").unwrap();
     app.wait_for("label:Cancel").unwrap();
     assert!(!app.screen().matches("label:Tabs 1").unwrap(), "the bar's buttons step aside while the field is open");
@@ -115,13 +127,13 @@ fn the_phone_shell_opens_tabs_spaces_and_settings() {
     app.submit("id:address").unwrap();
     app.wait_for("label:Tabs 2").unwrap();
     assert!(!app.screen().matches("label:Tabs 3").unwrap(), "opening an address from New Tab adds exactly one tab");
-    app.press("label:Tabs 2").unwrap();
+    tab_list(&mut app, "Tabs 2", "example.org");
     app.wait_for("label:Close Tab").unwrap();
     assert!(app.screen().shows("Clean Up"), "the phone Tabs sheet sorts two loose tabs");
     assert!(!app.screen().shows("Group with Assistant"), "Group with Assistant waits for AI in Settings");
     app.press("label:Close Tab >> nth=1").unwrap();
+    app.press("label:Back to Page").unwrap();
     app.wait_for("label:Tabs 1").unwrap();
-    app.press("Done").unwrap();
     app.press("label:Menu").unwrap();
     app.wait_for("Reopen Closed Tab").unwrap();
     app.press("Reopen Closed Tab").unwrap();
@@ -130,11 +142,11 @@ fn the_phone_shell_opens_tabs_spaces_and_settings() {
     app.press("label:Menu").unwrap();
     app.wait_for("Private Space").unwrap();
     app.press("Private Space").unwrap();
-    app.wait_for("label:Shield: Private, Standard").unwrap();
+    app.wait_for("label:Private space: kept in memory only").unwrap();
     app.press("label:Menu").unwrap();
     app.wait_for("Close Private Space").unwrap();
     app.press("Close Private Space").unwrap();
-    app.wait_for("label:Shield: Standard").unwrap();
+    app.wait_for_gone("label:Private space: kept in memory only", WAIT).unwrap();
 
     app.press("label:Menu").unwrap();
     app.wait_for("Spaces and Profiles").unwrap();
@@ -145,7 +157,7 @@ fn the_phone_shell_opens_tabs_spaces_and_settings() {
     app.type_text("id:Space Name", " Work").unwrap();
     app.scroll("Icon", Points(800.)).unwrap();
     app.press("Create Space").unwrap();
-    app.press("label:Tabs 1").unwrap();
+    tab_list(&mut app, "Tabs 1", "New Tab >> nth=0");
     app.wait_for("Space 2 Work").unwrap();
     app.press("Done").unwrap();
 
@@ -161,7 +173,6 @@ fn the_phone_shell_opens_tabs_spaces_and_settings() {
     press_in_view(&mut app, "label:Ads: On");
     app.wait_for("label:Ads: Off").unwrap();
     app.press("label:Done").unwrap();
-    app.wait_for("label:Shield: Strict").unwrap();
 
     app.press("label:Menu").unwrap();
     app.wait_for("label:Find in Page").unwrap();
@@ -170,12 +181,13 @@ fn the_phone_shell_opens_tabs_spaces_and_settings() {
     app.type_text("id:address", "example.org").unwrap();
     app.submit("id:address").unwrap();
     app.wait_for("label:Tabs 2").unwrap();
-    app.press("label:Tabs 2").unwrap();
+    app.wait_for("label:Shield: Strict").unwrap();
+    tab_list(&mut app, "Tabs 2", "example.org");
     app.wait_for("label:Close Tab").unwrap();
     assert!(!app.screen().shows("Open in Split View"), "a phone shows one page at a time");
     app.press("Done").unwrap();
     app.set_viewport(Size::new(Points(1024.), Points(768.))).unwrap();
-    app.press("label:Tabs 2").unwrap();
+    tab_list(&mut app, "Tabs 2", "example.org");
     app.wait_for("label:Open in Split View").unwrap();
     app.press("label:Open in Split View >> nth=0").unwrap();
     app.wait_for("label:Remove from Split View").unwrap();
@@ -198,7 +210,7 @@ fn the_phone_shell_opens_tabs_spaces_and_settings() {
     let across = if before < even { 600. } else { -600. };
     app.drag("label:Remove from Split View >> nth=0", point(px(across), px(200.))).unwrap();
     assert!((header_x(&app) - before).abs() > 200., "a header dropped on the other pane swaps the two");
-    app.press("label:Tabs 2").unwrap();
+    tab_list(&mut app, "Tabs 2", "example.org");
     app.wait_for("Rotate Layout").unwrap();
     app.press("Rotate Layout").unwrap();
     app.wait_for("Close Split View").unwrap();
