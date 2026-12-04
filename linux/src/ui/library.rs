@@ -504,7 +504,12 @@ pub fn reading_list_panel(ui: Ui) -> AnyElement {
 }
 
 pub fn archived_panel(ui: Ui) -> AnyElement {
-    folder_panel(ui, ARCHIVE_FOLDER, "Nothing archived. Settings › Tabs can close tabs you have not opened for a while.", ("Reading List", Panel::ReadingList))
+    folder_panel(
+        ui,
+        ARCHIVE_FOLDER,
+        "Nothing archived. Settings › Browsing › Tabs can close tabs you have not opened for a while.",
+        ("Reading List", Panel::ReadingList),
+    )
 }
 
 /// The pages in the bookmark folder `name`, to open or remove; `other` names the sibling panel.

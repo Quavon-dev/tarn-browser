@@ -53,7 +53,7 @@ struct Agent {
     listening: Option<engine::agent_socket::Server>,
     ticking: bool,
     enabled: bool,
-    /// Settings › Privacy › Open localhost links from other apps, read again for each tool call.
+    /// Settings › Browsing › Links from other apps › Open localhost links from other apps, read again for each tool call.
     localhost: bool,
     ctl: Controller<TabKey, Reply>,
     window: Option<Ui>,
@@ -89,7 +89,7 @@ pub(super) fn init() {
     }
 }
 
-/// Settings › AI turned agent control on or off. Off ends a session and closes the socket.
+/// Settings › Extensions & AI turned agent control on or off. Off ends a session and closes the socket.
 fn set_enabled(on: bool) {
     with(|a| a.enabled = on);
     if on {
@@ -425,7 +425,7 @@ pub(super) fn bar(ui: Ui) -> AnyElement {
     .into_element()
 }
 
-/// Settings › AI › Agent control, for every profile: the switch, how to connect an agent and what it did.
+/// Settings › Extensions & AI › Agent control, for every profile: the switch, how to connect an agent and what it did.
 pub(super) fn settings(ui: Ui) -> View {
     let on = SWITCH.on(&super::core().disk);
     let toggle = move || {
@@ -433,8 +433,7 @@ pub(super) fn settings(ui: Ui) -> View {
         act(ui, |b| b.set_pref(SWITCH, on));
         set_enabled(on);
     };
-    let mut out =
-        view().child(section_with("Agent control", "")).child(group().child(described(switch(on, "Let AI agents control Tarn", toggle), agent::DETAIL)));
+    let mut out = view().pt_2().child(group().child(described(switch(on, "Let AI agents control Tarn", toggle), agent::DETAIL)));
     if on {
         out = out.child(note(setup()));
         let entries = with(|a| a.ctl.log());

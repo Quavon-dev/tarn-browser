@@ -293,14 +293,14 @@ and redirects after a link click included. The shell takes at most one store lin
 `Core::admit_store_link`) and ignores the others without a sheet. It makes no request on the
 link: `extensions::install::store_step` (with `Core::store_link_allowed` for the tab, its store's host
 and the catalog copy the shell already holds) returns the entry, which the shell keeps in an
-`install::StoreSheet` and Settings › Extensions shows with `store_sheet`, or the notice the shell
-shows on the tab (no fresh catalog: load it in Settings › Extensions). A new store link replaces
+`install::StoreSheet` and Settings › Extensions & AI shows with `store_sheet`, or the notice the shell
+shows on the tab (no fresh catalog: load it in Settings › Extensions & AI). A new store link replaces
 the sheet under a new `StoreToken` (sequence number, id and SHA-256); closing the Extensions pane
 or Settings drops it. The Install button carries the token of the sheet it was drawn for, and
 `StoreSheet::take` hands the offer over only for that token and only `STORE_CONFIRM_DELAY` (700 ms)
 after the sheet appeared (on macOS and Windows also only while `Browser::layout_stable`); then
 `store_confirm` checks everything again (and the same entry), then `Install::Official(entry)`; when the unpacked package's source is that entry
-(`store_confirmed`) the shell confirms it without a second prompt. Settings › Extensions links
+(`store_confirmed`) the shell confirms it without a second prompt. Settings › Extensions & AI links
 `extensions::STORE_URL` on every client.
 
 A theme store link goes the same way into Settings › Appearance, with `theme_fetch::store_step`,
@@ -338,7 +338,7 @@ and never at Lockdown, where a due alarm waits.
 
 The options page (`manifest.options`, `PageKind::Options`) opens in the place the popup uses on each
 client: a popover or overlay at the top right of the window on macOS and Windows, the popup panel on Linux
-and the popup screen on mobile, from the Options control of Settings › Extensions or
+and the popup screen on mobile, from the Options control of Settings › Extensions & AI or
 `runtime.openOptionsPage` (`Effect::OpenOptions`, counted like a navigation and shown only over a window whose current space is that profile's persistent one). No engine matches on `PageKind`: the page is the same
 `PageSpec` view as the popup everywhere. `action.setPopup` changes the popup path for the whole extension
 (a file of the package, with an optional query or fragment; empty for none) and `action.setIcon` only records and checks the package paths it
@@ -451,7 +451,7 @@ Up they made, and `Model::pop_undo` gives the newest step still undoable; each c
 page took and for a toast's Undo, which first drops the step. Nothing of a private space or burner
 tab is kept (threat model S8).
 `browser_core::closed` has the reopen stack
-and the archive of unused tabs with its Settings › Tabs choice (`ARCHIVE_AFTER`, `archive_after`,
+and the archive of unused tabs with its Settings › Browsing › Tabs choice (`ARCHIVE_AFTER`, `archive_after`,
 `ARCHIVE_INTERVAL`); `browser_core::cleanup` is Clean Up (`plan`, `apply`, `cleanable`, `summary`; `cleanup::ai::request` and `sort_from` build an assistant grouping request from loose tabs' ids, hosts and titles, never in a private space, burner tab or Lockdown, and turn a checked proposal into the same undoable `Sort`); `Core::{level, has_override, web_engine}` resolve per tab. The
 GPUI `Browser` keeps the views and what only a shell has (pages, prompts, find, favicons,
 rendering, gestures, menus, text inputs, windows) and calls the model; it passes in what the
@@ -619,7 +619,7 @@ carry with their sizes, the notice and the send and cancel states. `browser_core
 `State::assistant` from `assistant::allowed` and the AI switch (`tabs::Model::assistant_offered`,
 with `assistant_origin` giving the active page's `Origin`). `sidebar::assistant_grouping` and
 `group_as_proposed` are Clean Up's Group with Assistant for a window's current space. Linux, iOS
-and Android share Settings › AI, the chat and the grouping run in `tarn_nsh_shared::assistant`
+and Android share Settings › Extensions & AI, the chat and the grouping run in `tarn_nsh_shared::assistant`
 (`Host` for the shell's store, origin and page text; `Platform` for its secret store, transport
 and whether Ollama works there): providers stream on a background thread and the chat takes what
 arrived once a frame.

@@ -82,7 +82,7 @@ pub(crate) fn init(cx: &mut App) {
     }
 }
 
-/// Settings › AI turned agent control on or off. Off ends a session and closes the socket.
+/// Settings › Extensions & AI turned agent control on or off. Off ends a session and closes the socket.
 pub(crate) fn set_enabled(on: bool, cx: &mut App) {
     cx.defer(move |cx| {
         if on {

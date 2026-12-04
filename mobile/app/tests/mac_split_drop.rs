@@ -29,6 +29,7 @@ fn a_tab_swiped_onto_the_page_splits_it_on_that_side_in_the_mac_layout() {
     app.press("label:Menu").unwrap();
     app.wait_for("label:Settings").unwrap();
     app.press("label:Settings").unwrap();
+    app.press("label:Appearance").unwrap();
     app.wait_for("label:Mac").unwrap();
     app.press("label:Mac").unwrap();
     app.wait_for("label:Close Settings").unwrap();

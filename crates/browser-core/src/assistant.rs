@@ -21,7 +21,8 @@ const WAIT: &str = "Wait a moment before sending again.";
 /// What an answer reads once it used content from a site now in Lockdown.
 pub const FORGOTTEN: &str = "Removed: this answer used content from a site now in Lockdown.";
 /// Why a new chat was not kept.
-pub const CHATS_FULL: &str = "This chat was not saved: the profile holds as many chats as it keeps. Delete some in the chat list or Settings › AI.";
+pub const CHATS_FULL: &str =
+    "This chat was not saved: the profile holds as many chats as it keeps. Delete some in the chat list or Settings › Extensions & AI.";
 /// Why a chat stopped being kept.
 pub const NOT_SAVED: &str = "This chat could not be saved: it was deleted or reached its size limit. Start a new chat to keep going.";
 
@@ -32,7 +33,7 @@ pub const SENT: &str = "Nothing is sent until you press Send or a command. A sen
 /// Why the assistant does not open in a private space, a burner tab or on a Lockdown page.
 pub const NOT_HERE: &str = "The assistant is not available in a private space, a burner tab or on a Lockdown page.";
 /// Why a send to the Claude API stopped before anything was sent.
-pub const NOT_CONNECTED: &str = "Connect a Claude API key in Settings › AI first.";
+pub const NOT_CONNECTED: &str = "Connect a Claude API key in Settings › Extensions & AI first.";
 
 /// A send through a command rather than a typed question; a local model answers it when one is available.
 pub fn on_device_task(template: &str) -> bool {
@@ -880,7 +881,7 @@ pub mod settings {
         store.set_setting(PROVIDER_KEY, provider.key()).is_ok()
     }
 
-    pub const NO_CLI: &str = "Choose your CLI in Settings › AI.";
+    pub const NO_CLI: &str = "Choose your CLI in Settings › Extensions & AI.";
     pub const BAD_CLI_PATH: &str = "Enter the full path of the program.";
     const MAX_PATH_CHARS: usize = 1024;
 

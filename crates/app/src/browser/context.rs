@@ -656,7 +656,7 @@ impl Browser {
         self.show_toast(text, Some(crate::toast::Action::Undo(serial)), cx);
     }
 
-    /// Archives the tabs unused for longer than Settings › Tabs allows; the number archived.
+    /// Archives the tabs unused for longer than Settings › Browsing › Tabs allows; the number archived.
     pub(crate) fn archive_unused_tabs(&mut self, cx: &mut Context<Self>) -> usize {
         let Some(max_age) = crate::prefs::archive_after(&self.core.disk) else { return 0 };
         let (core, now) = (self.core.clone(), now());
@@ -681,7 +681,7 @@ impl Browser {
     }
 
     /// Sorts the space's loose tabs into groups by what each page is and archives tabs unused for
-    /// longer than Settings › Tabs allows, all on this device.
+    /// longer than Settings › Browsing › Tabs allows, all on this device.
     pub fn clean_up_tabs(&mut self, cx: &mut Context<Self>) {
         if self.model.burner_shown() {
             return;

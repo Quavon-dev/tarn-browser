@@ -180,7 +180,7 @@ pub(super) fn run_row(ui: Ui, row: CommandRow) {
 }
 
 pub(super) fn pane(ui: Ui) -> AnyElement {
-    extensions(Exts(ui))
+    extensions(Exts(ui), ui.settings_folds)
 }
 
 /// Registers the frame gate, the UI locale and the timer that stops idle background pages.
