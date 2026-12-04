@@ -388,7 +388,7 @@ pub fn page_hang(ui: Ui) -> impl IntoElement {
     })
 }
 
-fn shield_glyph(burner: bool, level: Option<ShieldLevel>, private: bool) -> (&'static str, fn() -> Rgba) {
+pub(super) fn shield_glyph(burner: bool, level: Option<ShieldLevel>, private: bool) -> (&'static str, fn() -> Rgba) {
     match (burner, level) {
         (true, _) => (glyphs::FLAME, Secure::warning),
         (false, Some(ShieldLevel::Strict | ShieldLevel::Lockdown)) => (glyphs::SHIELD_CHECK, if private { Secure::warning } else { Secure::accent }),
@@ -481,6 +481,14 @@ fn menu_button(ui: Ui) -> impl IntoElement {
     tarn_nsh_shared::controls::glass_icon_button(view().text_color(Theme::text).child(glyphs::icon(glyphs::ELLIPSIS, ICON)), "Menu", move || {
         ui.toggle(Screen::Menu)
     })
+    .element_ref(&ui.popovers.menu)
+}
+
+pub(super) fn hold_menu(ui: Ui) {
+    if ui.read(|s| s.share_url().is_some()) {
+        tarn_nsh_shared::haptics::play(browser_core::haptics::Event::LongPress);
+        ui.show(Screen::Share);
+    }
 }
 
 pub fn bottom_bar(ui: Ui) -> impl IntoElement {

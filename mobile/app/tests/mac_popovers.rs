@@ -31,6 +31,7 @@ fn mac_popovers_anchor_under_their_buttons_and_close() {
     app.set_viewport(Size::new(Points(1376.), Points(1032.))).unwrap();
     app.wait_for("label:Menu").unwrap();
     app.press("label:Menu").unwrap();
+    app.press("label:More").unwrap();
     app.wait_for("label:Settings").unwrap();
     app.press("label:Settings").unwrap();
     app.press("label:Appearance").unwrap();

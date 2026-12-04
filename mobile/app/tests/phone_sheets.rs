@@ -50,6 +50,9 @@ fn press_in_view(app: &mut Headless, selector: &str) {
 
 fn from_menu(app: &mut Headless, entry: &str) {
     app.press("label:Menu").unwrap();
+    if matches!(entry, "Extensions" | "Settings") {
+        app.press("label:More").unwrap();
+    }
     app.wait_for(&format!("label:{entry}")).unwrap();
     press_in_view(app, &format!("label:{entry}"));
 }
@@ -75,6 +78,7 @@ fn phone_sheets_go_back_to_their_opener_and_show_what_applies() {
 
     from_menu(&mut app, "Extensions");
     app.wait_for("label:Back to Menu").unwrap();
+    app.wait_for_gone("label:Spaces and Profiles", WAIT).expect("Extensions opens as its own sheet, not More");
     done(&mut app, "label:Back to Menu");
 
     from_menu(&mut app, "Settings");

@@ -21,6 +21,7 @@ fn the_mac_layout_opens_a_file_from_the_palette_and_its_key() {
     app.on_pick(|_| vec![PickedFile::new("note.txt", "text/plain", ImageData::new(b"hello".to_vec()))]);
     app.wait_for("label:Menu").unwrap();
     app.press("label:Menu").unwrap();
+    app.press("label:More").unwrap();
     app.press("label:Settings").unwrap();
     app.press("label:Appearance").unwrap();
     app.wait_for("label:Mac").unwrap();

@@ -133,24 +133,6 @@ pub(super) trait PressStyle: Interactive + Styled + Sized {
 
 impl<T: Interactive + Styled> PressStyle for T {}
 
-pub(super) fn menu_actions(ui: Ui) -> impl IntoElement {
-    themed(move || {
-        super::surface(Theme::radius_panel())
-            .flex_row()
-            .justify_around()
-            .items_center()
-            .min_h(px(TOUCH_TARGET + 8.))
-            .child(bars::back(ui))
-            .child(bars::forward(ui))
-            .child(bars::reload(ui))
-            .child(
-                super::icon_button(icons::SHARE, "Share", move || ui.show(Screen::Share))
-                    .disabled(move || ui.read(|s| s.share_url().is_none()))
-                    .disabled_style(|s| s.opacity(0.35)),
-            )
-    })
-}
-
 pub(super) fn settle(value: AnimatedValue) {
     drop(value.spring(0., spring()));
 }

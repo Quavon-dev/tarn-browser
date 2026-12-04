@@ -8,6 +8,11 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
+- The page menu on iOS and Android is shorter and starts with the page: its site, Shield level and
+  a star that saves it to the Reading List, then Share, Copy Link, Reader and Find as big buttons
+  and the tab actions as one row. Capture and the less used items sit one step deeper, under
+  Capture and More. On iPad and wide windows it opens as a card above the menu button, and in the
+  Gestures layout holding the menu button opens Share.
 - Settings are shorter on every client. Six tabs replace the fourteen panes: your profile (Shield
   card, Shield level and default browser), Browsing, Appearance, Protection, Extensions & AI and
   Advanced. Each tab shows its main settings first; the rest sit in rows that open in place, and

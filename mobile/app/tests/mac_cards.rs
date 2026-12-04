@@ -39,6 +39,7 @@ fn the_mac_sidebar_has_tidy_cards_and_a_footer_with_the_space_and_profile_menus(
     app.press("label:Close Setup").unwrap();
     app.wait_for("label:Menu").unwrap();
     app.press("label:Menu").unwrap();
+    app.press("label:More").unwrap();
     app.wait_for("label:Settings").unwrap();
     app.press("label:Settings").unwrap();
     app.press("label:Appearance").unwrap();

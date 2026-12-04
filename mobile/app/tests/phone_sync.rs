@@ -21,6 +21,7 @@ fn the_sync_pane_shows_a_synced_profile_turns_off_and_asks_for_a_folder() {
     let mut app = Headless::start(config).unwrap();
     app.wait_for("label:Menu").unwrap();
     app.press("label:Menu").unwrap();
+    app.press("label:More").unwrap();
     app.wait_for("label:Settings").unwrap();
     app.press("label:Settings").unwrap();
     app.type_text("label:Search settings", "passphrase").unwrap();

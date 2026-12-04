@@ -12,6 +12,7 @@ mod filters;
 mod gesture;
 mod mac;
 mod media;
+mod menu;
 mod onboarding;
 mod panels;
 mod prompt;
@@ -82,6 +83,13 @@ pub enum Screen {
     Setup,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MenuPage {
+    Main,
+    Capture,
+    More,
+}
+
 thread_local! {
     static SHELL: RefCell<Option<AppShell>> = const { RefCell::new(None) };
     static VIEWS: RefCell<HashMap<TabKey, ElementRef>> = RefCell::new(HashMap::new());
@@ -135,6 +143,7 @@ pub struct Ui {
     pub settings_pane: Signal<tarn_nsh_shared::panes::Pane>,
     pub settings_folds: Signal<Vec<tarn_nsh_shared::panes::Fold>>,
     pub opener: Signal<Screen>,
+    pub menu_page: Signal<MenuPage>,
     pub settings_query: Signal<String>,
     pub setup: Signal<Option<onboarding::State>>,
     /// Moves when sync's state changes: a round ended, or sync was turned on or off.
@@ -249,6 +258,9 @@ impl Ui {
         let current = self.screen.get_untracked();
         if matches!(screen, Screen::Extensions | Screen::Qr) && current != screen {
             self.opener.set(current);
+        }
+        if screen != Screen::Menu && panels::parent(self, screen) != Some(Screen::Menu) {
+            self.menu_page.set(MenuPage::Main);
         }
         let in_settings = std::iter::successors(Some(screen), |&s| panels::parent(self, s)).any(|s| s == Screen::Settings);
         if !in_settings {
@@ -771,6 +783,10 @@ fn back(ui: Ui) -> bool {
             can
         }
         Screen::Settings if panels::settings_back(ui) => true,
+        Screen::Menu if ui.menu_page.get_untracked() != MenuPage::Main => {
+            ui.menu_page.set(MenuPage::Main);
+            true
+        }
         screen if ui.mac.get_untracked() && mac::owns(screen) => {
             ui.show(mac::back_from(screen));
             true
@@ -822,6 +838,7 @@ pub fn App() -> impl IntoElement {
         settings_pane: signal(tarn_nsh_shared::panes::Pane::Profile),
         settings_folds: signal(Vec::new()),
         opener: signal(Screen::Browse),
+        menu_page: signal(MenuPage::Main),
         settings_query: signal(String::new()),
         setup: signal(None),
         synced: signal(0),
@@ -1031,7 +1048,8 @@ pub fn App() -> impl IntoElement {
                 .child(bars::suggestions(ui))
                 .child(prompt::prompt_panel(ui))
                 .child(panels::panel(ui))
-                .child(panels::sheets(ui)),
+                .child(panels::sheets(ui))
+                .child(menu::card(ui)),
             move || {
                 view()
                     .style_when(move || panels::typing_in_sheet(ui), |s| s.hidden())

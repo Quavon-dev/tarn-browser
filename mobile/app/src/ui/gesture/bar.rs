@@ -265,10 +265,8 @@ fn menu_button(ui: Ui) -> impl IntoElement {
             light();
             ui.toggle(Screen::Menu);
         })
-        .on_long_press(move || {
-            play(Event::LongPress);
-            ui.show(Screen::Settings);
-        })
+        .element_ref(&ui.popovers.menu)
+        .on_long_press(move || bars::hold_menu(ui))
         .child(view().text_color(Theme::text()).child(glyphs::icon(glyphs::ELLIPSIS, ICON)))
 }
 
