@@ -41,6 +41,9 @@ const SWITCHES: &[&str] = &[
     // Tarn's runtime is the only extension runtime in Chromium tabs (S18); component extensions
     // such as the PDF viewer still load.
     "disable-extensions",
+    // Chrome's print preview draws in a `chrome://print` frame, which no Chromium page may load
+    // (`nav_policy::chromium_subframe_allowed`); printing opens the system's own dialog instead.
+    "disable-print-preview",
 ];
 /// Switches on Tarn's own argv that would turn off a sandbox, site isolation or web security, run
 /// another program in front of a child, or open a debugging channel; Chromium passes some of the
