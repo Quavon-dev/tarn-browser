@@ -360,7 +360,7 @@ pub(super) fn run_row(ui: Ui, row: CommandRow) {
             tarn_nsh_shared::extensions::choose_file(Installs(ui));
         }
         CommandRow::Server(_, install) => {
-            ui.ext_pane.set(true);
+            ui.settings_pane.set(tarn_nsh_shared::panes::Pane::Extensions);
             ui.panel.set(Panel::Settings);
             act(ui, |_| {});
             tarn_nsh_shared::extensions::add_server_for(Installs(ui), &install);
