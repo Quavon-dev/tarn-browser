@@ -267,6 +267,9 @@ All notable changes to Tarn are documented in this file. The format is based on
   for a plain HTTP page: the warning shortens before the host and is never cut from its start.
 - Find in page in Chromium tabs selects the first match as you type and shows "1 of 3", as in
   WebKit tabs, instead of only highlighting the matches until you press Enter.
+- On Windows, the keyboard shortcuts sheet and tooltips name Page Up, Page Down, the arrow keys,
+  Enter, Backspace and Delete in words instead of Mac symbols, and a long list of keys wraps
+  inside its column instead of running over the next one.
 - With tabs on top, a new tab opens at the end of the strip, after the tabs you have, as in other
   browsers, and a strip too full to show every tab scrolls to the tab you switch to. With tabs at
   the side, and on a phone, a new tab still opens at the top of the list.

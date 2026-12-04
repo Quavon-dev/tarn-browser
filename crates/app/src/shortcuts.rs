@@ -409,7 +409,7 @@ pub fn render(scroll: &ScrollHandle, cx: &mut Context<Browser>) -> AnyElement {
                         Keys::Bound(action) => gpui_action(*action).map_or(String::new(), |a| shown(a, cx)),
                         Keys::Fixed(keys) => (*keys).to_owned(),
                     })
-                    .flex_none()
+                    .max_w_full()
                     .ml_auto(),
                 )
             }))
