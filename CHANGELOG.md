@@ -306,9 +306,8 @@ All notable changes to Tarn are documented in this file. The format is based on
   loses its end instead of its start.
 - On macOS and Windows, deleting a note, snippet or AI command in Settings asks first, as on
   Linux, iOS and Android, instead of removing it at the first click.
-- On macOS and Windows, a page in a link peek or mini window that shows an alert, a confirmation
-  or a question moves into a tab and asks there, instead of the dialog being dropped or answered
-  Cancel.
+- On macOS and Windows, a page in a link peek that shows an alert, a confirmation or a question moves into
+  a tab and asks there, instead of the dialog being dropped or answered Cancel.
 - On Windows, a pop-up's page without a background of its own shows on white instead of dark grey
   with unreadable black text.
 - Chromium tabs no longer remember what you type into forms to suggest it again, and keep no

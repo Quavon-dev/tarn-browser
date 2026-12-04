@@ -69,9 +69,10 @@ Reference: `crates/engine/src/tarn_page_windows.rs` (`fit_popup`).
 
 ### A peeked page's dialogs (2026-12-04)
 
-What it does: when the page in a link peek or mini window calls `alert`, `confirm` or `prompt`,
-it moves into a tab, as Open in Tab does, and the dialog shows there with the tab's prompt card
-and origin chip, instead of being dropped (`alert`) or answered Cancel (`confirm`, `prompt`).
+What it does: when the page in a link peek calls `alert`, `confirm` or `prompt`, it moves into a
+tab, as Open in Tab does, and the dialog shows there with the tab's prompt card and origin chip,
+instead of being dropped (`alert`) or answered Cancel (`confirm`, `prompt`). In a mini window or
+over a burner tab the dialog is still declined, so a page never raises a window or replaces a tab.
 Shared API: `engine::Event::Prompt` with `PromptKind::{Alert, Confirm, Text}`.
 Reference: `crates/app/src/link_peek.rs` (`on_peek_event`, `move_link_peek_to_tab`).
 

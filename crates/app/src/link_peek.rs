@@ -245,9 +245,14 @@ impl Browser {
             Event::TitleChanged(title) => self.link_peek.title = title,
             Event::UrlChanged { url, .. } => self.link_peek.url = Some(url),
             Event::Closed => self.close_link_peek(cx),
-            // A page dialog needs the tab's prompt card and origin chip, so the page moves into a
-            // tab first; a prompt left behind declines when dropped.
-            Event::Prompt(prompt) if matches!(prompt.kind, PromptKind::Alert | PromptKind::Confirm | PromptKind::Text { .. }) => {
+            // A page dialog needs the tab's prompt card and origin chip, so a peek over this
+            // window's page moves into a tab first. A mini window or a burner would need the page to
+            // raise a window or replace a tab on its own, so there the prompt declines when dropped.
+            Event::Prompt(prompt)
+                if matches!(prompt.kind, PromptKind::Alert | PromptKind::Confirm | PromptKind::Text { .. })
+                    && self.link_peek.space.is_none()
+                    && !self.model.burner_shown() =>
+            {
                 if let Some(key) = self.move_link_peek_to_tab(window, cx) {
                     self.queue_prompt(key, prompt, window, cx);
                 }
