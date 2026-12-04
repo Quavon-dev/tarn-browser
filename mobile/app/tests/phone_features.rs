@@ -110,6 +110,8 @@ fn phone_snippets_assistant_tabs_capture_and_density() {
     open(&mut app, "example.com");
     open(&mut app, "example.org");
     app.press("label:Tabs 3").unwrap();
+    app.wait_for("label:example.org").unwrap();
+    app.long_press("label:example.org").unwrap();
     app.wait_for("label:Clean Up").unwrap();
     assert!(!app.screen().matches("label:Group with Assistant").unwrap(), "Group with Assistant waits for AI in Settings");
     app.press("Done").unwrap();
@@ -134,6 +136,8 @@ fn phone_snippets_assistant_tabs_capture_and_density() {
     app.press("label:Done").unwrap();
 
     app.press("label:Tabs 3").unwrap();
+    app.wait_for("label:example.org").unwrap();
+    app.long_press("label:example.org").unwrap();
     app.wait_for("label:Group with Assistant").expect("AI on offers Group with Assistant");
     assert!(app.screen().matches("label:Clean Up").unwrap());
     app.press("Done").unwrap();

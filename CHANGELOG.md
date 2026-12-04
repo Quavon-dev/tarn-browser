@@ -8,6 +8,10 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
+- On iOS and Android, Gestures is the main layout: a new install starts in it, and so does anyone
+  who never picked a layout, with one bar at the bottom and swipes between tabs. Anyone who picked
+  Touch keeps it, and Settings › Appearance › Layout still switches. A tablet's Mac layout falls
+  back to Gestures while the window is too narrow for it.
 - Settings are shorter on every client. Six tabs replace the fourteen panes: your profile (Shield
   card, Shield level and default browser), Browsing, Appearance, Protection, Extensions & AI and
   Advanced. Each tab shows its main settings first; the rest sit in rows that open in place, and
