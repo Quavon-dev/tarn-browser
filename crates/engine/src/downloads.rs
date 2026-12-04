@@ -312,7 +312,9 @@ pub fn folder(platform: Option<PathBuf>) -> Option<PathBuf> {
 fn folder_in(data: Option<std::ffi::OsString>, platform: Option<PathBuf>) -> Option<PathBuf> {
     let Some(data) = data.filter(|d| !d.is_empty()) else { return platform };
     let dir = PathBuf::from(data).join("Downloads");
-    std::fs::create_dir_all(&dir).ok().map(|()| dir)
+    // A failure surfaces when the file is written there; falling back would reach the user's own folder.
+    std::fs::create_dir_all(&dir).ok();
+    Some(dir)
 }
 
 /// `downloads/folder`, created when missing; `None` when the name is taken by anything but a real
@@ -407,6 +409,9 @@ mod tests {
         let own = super::folder_in(Some(data.path().into()), platform).unwrap();
         assert_eq!(own, data.path().join("Downloads"));
         assert!(own.is_dir());
+        let blocked = tempfile::tempdir().unwrap();
+        std::fs::write(blocked.path().join("Downloads"), "").unwrap();
+        assert_eq!(super::folder_in(Some(blocked.path().into()), Some("home/Downloads".into())), Some(blocked.path().join("Downloads")));
     }
 
     use super::*;
