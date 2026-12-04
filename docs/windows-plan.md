@@ -93,10 +93,11 @@ WebView2 plan and are kept for the security mapping; where they disagree, this s
   is handed to Windows. Shift-click opens a link in a peek; Ctrl- and middle-click and the page
   menu's Open Link in New Tab open a tab under the pop-up rules, its first load judged as the
   page's link (S10). The page menu keeps Chrome's editing, link, image and media items; saving
-  goes through Tarn's downloads. With developer tools on, the page menu's Inspect opens DevTools
-  in a window of its own (no debugging port, S22) whose client shows only `devtools://` pages,
-  cancels every web request it would make, refuses downloads and offers the links it opens in the
-  inspected tab, where the user's click opens them.
+  goes through Tarn's downloads. With developer tools on, the page menu's Inspect, F12 and
+  Ctrl+Shift+I open DevTools in a window of its own over the right part of Tarn's window (no
+  debugging port, S22); with them off, or on a site at Lockdown, those keys do nothing. Its client
+  shows only `devtools://` pages, cancels every web request it would make, refuses downloads and
+  offers the links it opens in the inspected tab, where the user's click opens them.
 - **Pop-up windows:** a clicked pop-up the site's rule and the block lists allow (`window.open`,
   `target=_blank`) is made by Chromium as a view of Tarn's own, hidden in the browser window, and
   the shell adopts it into a tab (`Event::Popup`, `WebView::adopt`), so it keeps `window.opener`
@@ -111,7 +112,7 @@ WebView2 plan and are kept for the security mapping; where they disagree, this s
   system's colour scheme. A page left is not kept in memory, so Back loads it again. Each
   Chromium profile also uses Chrome's light colour scheme, so the new view of a pop-up, and a tab
   before its first frame, are white too; pages take their colour scheme from the shell's theme. Only
-  while Chrome's own context menu is open does the scheme follow a dark shell theme, so the menu
+  while Chrome's own context menu is shown does the scheme follow a dark shell theme, so the menu
   matches it; a pop-up's page without a background shows dark grey until the menu closes.
 - **Page full screen:** a page's element full screen (a video) makes the window full screen with
   the page alone in it (`Event::FullScreen`) while Chrome's own bubble names the origin and Esc;
@@ -416,7 +417,9 @@ If item 1 fails, the fallback is a sidebar in its own WebView2 with the stricter
   frames attached as targets of their own), rules
   in the request filter, pages from `tarn-extension://` registered per request context, all through
   the in-process DevTools channel (S22). Their popup is a Chromium view placed under the toolbar
-  button that closes on a second click, not a native popover. For full extensions: CEF 158 (Chrome
+  button, or beside a button in the sidebar, sized to its page within Chrome's 25–800 × 25–600
+  points; it closes on a second click of the button or a click in the page or in Tarn, not a
+  native popover. For full extensions: CEF 158 (Chrome
   style, checked again for this release) still has no extension API: no per-request-context load,
   no host-permission or per-API callback, so neither Tarn's per-site grants nor its per-extension
   permission switches could gate a Chrome extension's APIs. A spike on CEF 156 found that

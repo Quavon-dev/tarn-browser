@@ -21,6 +21,35 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### Switching to an empty space puts the cursor in its start field (2026-12-04)
+
+What it does: switching to a space with no tabs, such as a new private space, opens the start
+page's field with the cursor in it, so the user can type an address straight away.
+Shared API: none; the shell opens its New Tab command once the switch leaves no active tab.
+Reference: `crates/app/src/browser/views.rs` (the deferred `open_command(CommandMode::NewTab, ..)`
+after a space switch).
+
+- [x] Windows
+- [x] macOS — shared code, not yet built or run on a Mac
+- [ ] Linux — `linux/src/browser/spaces.rs` (`switch_space_by_user`): focus the start page's field
+  when the space has no tab
+- [ ] iOS — `mobile/app/src/shell.rs` (`switch_space`): open the address field, or decide that a
+  touch client leaves the keyboard closed and tick it with the reason
+- [ ] Android — as iOS
+
+### Library search narrows the Library's own rows (2026-12-04)
+
+What it does: typing in the Library's search also narrows its History, Bookmarks, Downloads,
+Snapshots and Memory rows to those whose name matches, so "mem" and Return opens Memory.
+Shared API: none; each Library filters its rows by the query it already has.
+Reference: `crates/app/src/library/entries.rs` (`entries`, the `pages` list).
+
+- [x] Windows
+- [x] macOS — shared code, not yet built or run on a Mac
+- [ ] Linux — the panel links in `linux/src/ui/library.rs` stay listed whatever the search says
+- [ ] iOS — `mobile/app/src/ui/panels.rs`, if its Library lists these pages beside a search
+- [ ] Android — as iOS
+
 ### A new profile's first space takes the profile's name (2026-12-04)
 
 What it does: a profile made in the profile editor starts with one space named after the profile
@@ -94,7 +123,7 @@ Reference: `crates/engine/src/chromium/view.rs` (`on_before_close`, `Tab::releas
 `crates/engine/src/delegates.rs` (`webViewDidClose:`), `crates/app/src/browser/events.rs`.
 
 - [x] Windows
-- [ ] macOS — the WebKit `webViewDidClose:` delegate and the shared Chromium path are written but
+- [x] macOS — the WebKit `webViewDidClose:` delegate and the shared Chromium path are written but
   not yet built or run on a Mac
 - [ ] Linux — WebKitGTK's `close` signal in `linux/src/webview`, an NSH `closed` event closing the tab
 - [ ] iOS — `webViewDidClose:` in `mobile/ios`
