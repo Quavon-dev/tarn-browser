@@ -411,7 +411,7 @@ pub fn host_tail(host: &str, max: usize) -> String {
 /// Whether a host too wide for its place loses its start, as a name does to keep its registrable
 /// domain; an IP address loses its end.
 pub fn cuts_start(host: &str) -> bool {
-    host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).unwrap_or(host).parse::<std::net::IpAddr>().is_err()
+    !host.ends_with('…') && host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).unwrap_or(host).parse::<std::net::IpAddr>().is_err()
 }
 
 /// The host a page belongs to; a `blob:` page belongs to the host of the URL it wraps.
@@ -554,6 +554,7 @@ mod tests {
         assert!(super::cuts_start("mail.example.com"));
         assert!(!super::cuts_start("192.168.100.200"));
         assert!(!super::cuts_start("[fe80::1234:5678:9abc:def0]"));
+        assert!(!super::cuts_start(&super::host_tail("[1111:2222:3333:4444:5555:6666:7777:8888]", super::MAX_HOST)));
         assert_eq!(super::host_tail("192.168.100.200", 8), "192.168…");
         assert_eq!(super::host_tail("mail.example.com", 8), "…ple.com");
     }
