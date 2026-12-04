@@ -138,7 +138,7 @@ pub fn shake() -> MotionSpec {
 
 pub fn shake_on<E: Element>(missed: impl Fn() -> bool + 'static, element: E) -> E {
     let motion = motion();
-    let was = Cell::new(false);
+    let was = Cell::new(browser_core::motion::Onset::default());
     effect(move || {
         let (began, reduce) = (turned_on(&was, missed()), reduced());
         if reduce {
@@ -150,8 +150,11 @@ pub fn shake_on<E: Element>(missed: impl Fn() -> bool + 'static, element: E) -> 
     element.bind_motion(&motion)
 }
 
-fn turned_on(was: &Cell<bool>, now: bool) -> bool {
-    browser_core::motion::turned_on(was.replace(now), now)
+fn turned_on(was: &Cell<browser_core::motion::Onset>, now: bool) -> bool {
+    let mut onset = was.get();
+    let began = onset.turned_on(now);
+    was.set(onset);
+    began
 }
 
 pub fn fading<E: Element>(element: E) -> E {

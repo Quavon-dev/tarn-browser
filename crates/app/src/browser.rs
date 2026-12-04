@@ -347,7 +347,7 @@ pub struct Browser {
     /// Matches the last find counted, and the highlighted one when the engine reports it.
     pub find_count: Option<(usize, Option<usize>)>,
     pub(crate) find_missed: u64,
-    pub(crate) find_was_miss: bool,
+    pub(crate) find_miss: browser_core::motion::Onset,
     find_typing: Option<Task<()>>,
     /// A tab woken by Find in Tabs, searched once its page has finished loading.
     pub(crate) find_after_load: Option<TabKey>,
@@ -530,7 +530,7 @@ impl Browser {
                     }
                     Msg::Found(key, count, current) => {
                         if b.model.active == Some(key) {
-                            if browser_core::motion::turned_on(std::mem::replace(&mut b.find_was_miss, count == 0), count == 0) {
+                            if b.find_miss.turned_on(count == 0) {
                                 b.find_missed += 1;
                             }
                             b.find_count = Some((count, current));
@@ -619,7 +619,7 @@ impl Browser {
             find_input,
             find_count: None,
             find_missed: 0,
-            find_was_miss: false,
+            find_miss: Default::default(),
             find_typing: None,
             find_after_load: None,
             find_tabs: None,

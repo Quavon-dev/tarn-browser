@@ -351,7 +351,7 @@ impl Browser {
                 prev.clear_find();
             }
             self.find_count = None;
-            self.find_was_miss = false;
+            self.find_miss = Default::default();
             self.find_typing = None;
             self.find_after_load = None;
         }

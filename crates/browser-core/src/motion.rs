@@ -223,9 +223,16 @@ const REFLOW_STALE: Duration = Duration::from_millis(100);
 /// How long after a re-sort a row's new place still counts as part of it.
 const REFLOW_ARM: Duration = Duration::from_millis(250);
 
-/// Whether a state such as "no matches" has just begun, so its feedback plays once per start.
-pub fn turned_on(before: bool, now: bool) -> bool {
-    now && !before
+/// Tracks a state such as "no matches" so its feedback plays once each time the state begins.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Onset(bool);
+
+impl Onset {
+    /// Records `now` and says whether the state has just begun.
+    pub fn turned_on(&mut self, now: bool) -> bool {
+        let before = std::mem::replace(&mut self.0, now);
+        now && !before
+    }
 }
 
 #[cfg(test)]
@@ -234,8 +241,8 @@ mod tests {
 
     #[test]
     fn a_miss_after_a_match_shakes_again() {
-        let mut was = false;
-        let seen: Vec<bool> = [true, true, false, true, false, false, true].iter().map(|&now| turned_on(std::mem::replace(&mut was, now), now)).collect();
+        let mut miss = Onset::default();
+        let seen: Vec<bool> = [true, true, false, true, false, false, true].iter().map(|&now| miss.turned_on(now)).collect();
         assert_eq!(seen, [true, false, false, true, false, false, true]);
     }
 
