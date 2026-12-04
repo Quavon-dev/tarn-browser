@@ -351,7 +351,7 @@ fn start(
     control: Option<DownloadItemCallback>,
     requested: Option<Requested>,
 ) {
-    let Some(downloads) = std::env::home_dir().map(|home| home.join("Downloads")) else {
+    let Some(downloads) = crate::downloads::folder(std::env::home_dir().map(|home| home.join("Downloads"))) else {
         sink(Event::DownloadFailed { id: None, message: "Tarn could not find the Downloads folder.".into() });
         return;
     };

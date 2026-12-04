@@ -1716,11 +1716,10 @@ impl DownloadDelegate {
 
     /// A free path in Downloads (or its subfolder for the type) held until the caller releases it.
     fn reserve(&self, name: &str) -> Option<PathBuf> {
-        let Some(home) = std::env::home_dir() else {
+        let Some(downloads_dir) = downloads::folder(std::env::home_dir().map(|home| home.join("Downloads"))) else {
             (self.ivars().sink)(Event::DownloadFailed { id: None, message: "Tarn could not find the Downloads folder.".into() });
             return None;
         };
-        let downloads_dir = home.join("Downloads");
         let sorted = self.ivars().sort.get().then(|| downloads::folder_for(name)).flatten().and_then(|f| downloads::sorted_dir(&downloads_dir, f));
         let dir = sorted.unwrap_or(downloads_dir);
         Some(downloads::reserve(&dir, name))

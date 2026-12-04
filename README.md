@@ -281,7 +281,7 @@ cargo run -p app -- https://example.com   # open a URL in a new tab
 ```
 
 Profile data lives in `~/Library/Application Support/Tarn`; set `TARN_DATA_DIR` to use another
-directory. Debug builds also read `TARN_TEST_FILTER_KEY`, a 64-digit hex Ed25519 public key that
+directory, which then also receives downloads in its `Downloads` folder. Debug builds also read `TARN_TEST_FILTER_KEY`, a 64-digit hex Ed25519 public key that
 replaces the filter-list signing key so tests can install bundles they signed themselves, and
 `TARN_TEST_CATALOG_KEY`, which replaces the extension catalog's signing key in the same way;
 release builds ignore both.

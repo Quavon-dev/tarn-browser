@@ -303,6 +303,18 @@ pub fn folder_for(name: &str) -> Option<&'static str> {
     FOLDERS.iter().find(|(_, exts)| exts.contains(&ext.as_str())).map(|(folder, _)| *folder)
 }
 
+/// Where downloads go: `platform`, the user's Downloads folder, or a `Downloads` folder inside the
+/// data folder `TARN_DATA_DIR` names, so a run on throwaway data leaves the user's own alone.
+pub fn folder(platform: Option<PathBuf>) -> Option<PathBuf> {
+    folder_in(std::env::var_os("TARN_DATA_DIR"), platform)
+}
+
+fn folder_in(data: Option<std::ffi::OsString>, platform: Option<PathBuf>) -> Option<PathBuf> {
+    let Some(data) = data.filter(|d| !d.is_empty()) else { return platform };
+    let dir = PathBuf::from(data).join("Downloads");
+    std::fs::create_dir_all(&dir).ok().map(|()| dir)
+}
+
 /// `downloads/folder`, created when missing; `None` when the name is taken by anything but a real
 /// folder, so a link there is never followed.
 pub fn sorted_dir(downloads: &Path, folder: &str) -> Option<PathBuf> {
@@ -386,6 +398,16 @@ impl<D, R> Transfer<D, R> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_run_on_its_own_data_folder_downloads_into_it() {
+        let data = tempfile::tempdir().unwrap();
+        let platform = Some(std::path::PathBuf::from("home/Downloads"));
+        assert_eq!(super::folder_in(None, platform.clone()), platform);
+        assert_eq!(super::folder_in(Some("".into()), platform.clone()), platform);
+        let own = super::folder_in(Some(data.path().into()), platform).unwrap();
+        assert_eq!(own, data.path().join("Downloads"));
+        assert!(own.is_dir());
+    }
 
     use super::*;
 
