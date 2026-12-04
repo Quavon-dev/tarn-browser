@@ -65,6 +65,13 @@ pub struct Layout {
     pub tail: Vec<View>,
 }
 
+/// Which Check for Updates is running, so only its button spins.
+#[derive(Clone, Copy, PartialEq)]
+enum Check {
+    Catalog,
+    Theme(Id),
+}
+
 #[derive(Clone, Default)]
 struct State {
     message: Option<(bool, String)>,
@@ -72,6 +79,7 @@ struct State {
     colors: Option<Id>,
     watch: Option<(Id, PathBuf, Option<SystemTime>)>,
     busy: bool,
+    checking: Option<Check>,
     pending: Option<Pending>,
     catalog: Option<shield::catalog::Index>,
     sheet: StoreSheet<fetch::StoreOffer>,
@@ -256,7 +264,10 @@ impl<H: Host> Pane<H> {
         if !self.begin() {
             return;
         }
-        self.set(|s| s.pending = None);
+        self.set(|s| {
+            s.pending = None;
+            s.checking = existing.map(|(id, _)| Check::Theme(id));
+        });
         detached(async move {
             let result = Self::off_thread(move |net| match (named, existing) {
                 (Some(input), _) => fetch::fetch_theme(net, Release::Named(&input)),
@@ -266,7 +277,7 @@ impl<H: Host> Pane<H> {
             .await;
             let reviewed = self.host.with_store(|s| fetch::pending(s, result, existing.map(|(id, _)| id)));
             self.set(|s| {
-                s.busy = false;
+                (s.busy, s.checking) = (false, None);
                 match reviewed {
                     Ok(pending) => {
                         s.pending = Some(pending);
@@ -303,11 +314,12 @@ impl<H: Host> Pane<H> {
         if !self.begin() {
             return;
         }
+        self.set(|s| s.checking = Some(Check::Catalog));
         let (last, dir) = (self.host.with_store(fetch::last_catalog), self.host.catalog_dir());
         let now = (browser_core::now() / 1000) as u64;
         detached(async move {
             let result = Self::off_thread(move |net| fetch::fetch_catalog(net, &dir, last, now)).await;
-            self.set(|s| s.busy = false);
+            self.set(|s| (s.busy, s.checking) = (false, None));
             match result {
                 Ok(index) => {
                     let grew = self.host.with_store(|s| fetch::catalog_fetched(s, &index));
@@ -376,7 +388,7 @@ impl<H: Host> Pane<H> {
         detached(async move {
             let fetched = entry.clone();
             let result = Self::off_thread(move |net| fetch::fetch_official(net, &fetched)).await;
-            self.set(|s| s.busy = false);
+            self.set(|s| (s.busy, s.checking) = (false, None));
             let saved = self.host.with_store(|s| fetch::save_official(s, &entry, existing, result, browser_core::now()));
             match (&entry, existing) {
                 (fetch::Item::Effect(_) | fetch::Item::Backdrop(_), None) => self.report(saved.map(drop), "Installed."),
@@ -482,13 +494,21 @@ fn details<H: Host>(pane: Pane<H>, card: &Card) -> View {
         buttons = buttons.child(pill("Save as File", move || pane.save_file(id.clone(), name.clone())));
     }
     if let (Some(stored), Some(repo_id)) = (card.stored, card.repo_id) {
-        buttons = buttons.child(pill("Check for Updates", move || pane.fetch_github(None, Some((stored, repo_id)))));
+        buttons =
+            buttons.child(check_pill(pane, &format!("theme-update-{stored}"), Check::Theme(stored), move || pane.fetch_github(None, Some((stored, repo_id)))));
     }
     if let Some(stored) = card.stored {
         let question = format!("Remove the theme \u{201C}{}\u{201D}?", browser_core::text::bounded_title(&card.name));
         buttons = buttons.child(pill("Remove\u{2026}", move || confirm(question.clone(), "Its file is deleted.", "Remove", move || pane.remove(stored))));
     }
     out.child(buttons)
+}
+
+/// A Check for Updates button that spins while `check` runs and shows a tick once it ended well.
+fn check_pill<H: Host>(pane: Pane<H>, id: &str, check: Check, press: impl Fn() + 'static) -> nsh_base::ButtonElement {
+    let checking = move || pane.state.with_untracked(|s| s.checking == Some(check));
+    let well = move || !pane.state.with_untracked(|s| s.message.as_ref().is_some_and(|(error, _)| *error));
+    crate::progress::progress_pill(id, ["Check for Updates", "Checking", "Checked"], false, checking, well, press)
 }
 
 fn color_editor<H: Host>(pane: Pane<H>, id: Id) -> Option<View> {
@@ -787,7 +807,7 @@ fn official_section<H: Host>(pane: Pane<H>) -> Option<View> {
                         .child(label("Updates"))
                         .child(small("Tarn asks GitHub for the official list only when you press Check.")),
                 )
-                .child(pill("Check for Updates", move || pane.show_official()))
+                .child(check_pill(pane, "theme-catalog", Check::Catalog, move || pane.show_official()))
                 .into_element()
         }))
         .children(rows.into_iter().map(|r| {

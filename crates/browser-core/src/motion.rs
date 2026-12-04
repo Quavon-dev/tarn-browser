@@ -42,6 +42,23 @@ pub const ROLL: Duration = Duration::from_millis(420);
 /// How long a check mark stands in for a button's glyph after its action worked.
 pub const CONFIRM: Duration = Duration::from_millis(1200);
 
+/// A highlight or pill travelling to another control.
+pub const GLIDE: Duration = Duration::from_millis(420);
+/// How long the trailing edge of a gliding pill follows the leading one, so it stretches toward
+/// where it goes and then settles.
+pub const EDGE_LAG: Duration = Duration::from_millis(45);
+/// How long the pointer may cross the gap between two rows before their hover highlight goes.
+pub const ROW_GAP: Duration = Duration::from_millis(80);
+/// How far a held switch knob stretches toward the side it will move to.
+pub const KNOB_STRETCH: f32 = 4.;
+/// Toasts drawn in a stack, the newest in front; older ones peek out `STACK_PEEK` points above it,
+/// each `STACK_SHRINK` smaller and `STACK_DIM` fainter, and are `STACK_GAP` apart when spread.
+pub const STACK_SHOWN: usize = 3;
+pub const STACK_PEEK: f32 = 9.;
+pub const STACK_SHRINK: f32 = 0.05;
+pub const STACK_DIM: f32 = 0.18;
+pub const STACK_GAP: f32 = 8.;
+
 /// A critically damped spring, rescaled so it ends exactly at 1.
 pub fn spring(t: f32) -> f32 {
     let curve = |t: f32| 1. - (1. + 9. * t) * (-9. * t).exp();
@@ -113,6 +130,129 @@ impl Tween {
         }
         let from = if duration.is_zero() { to } else { self.value(now) };
         *self = Self { from, to, start: now, duration };
+    }
+
+    /// Moves the target to `to` without starting over: a settled tween is there at once, and one
+    /// still on its way keeps its pace and ends at `to`.
+    pub fn follow(&mut self, to: f32) {
+        self.to = to;
+    }
+}
+
+/// One axis of a pill gliding to a new place, such as a segment's thumb or the selected tab's
+/// highlight: the edge in the direction of travel leads and the other follows `EDGE_LAG` later.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Span {
+    start: Tween,
+    end: Tween,
+}
+
+impl Span {
+    pub fn at(start: f32, end: f32, now: Instant) -> Self {
+        Self { start: Tween::at(start, now), end: Tween::at(end, now) }
+    }
+
+    pub fn retarget(&mut self, start: f32, end: f32, reduced: bool, now: Instant) {
+        if reduced {
+            *self = Self::at(start, end, now);
+            return;
+        }
+        let forward = start > self.start.target() || end > self.end.target();
+        let (lead, trail) = if forward { (&mut self.end, &mut self.start) } else { (&mut self.start, &mut self.end) };
+        let (lead_to, trail_to) = if forward { (end, start) } else { (start, end) };
+        lead.retarget(lead_to, GLIDE, now);
+        if trail_to != trail.target() {
+            *trail = Tween { from: trail.value(now), to: trail_to, start: now + EDGE_LAG, duration: GLIDE };
+        }
+    }
+
+    /// The same item's bounds changed, as when it grows or the window is resized: both edges keep
+    /// the motion they have and end on the new bounds, with no lag and no new start.
+    pub fn follow(&mut self, start: f32, end: f32) {
+        self.start.follow(start);
+        self.end.follow(end);
+    }
+
+    pub fn value(&self, now: Instant) -> (f32, f32) {
+        (self.start.value(now), self.end.value(now))
+    }
+
+    pub fn settled(&self, now: Instant) -> bool {
+        self.start.settled(now) && self.end.settled(now)
+    }
+}
+
+/// A rectangle gliding to another control's bounds, such as a hover highlight:
+/// `[x, y, width, height]`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Glide([Tween; 4]);
+
+impl Glide {
+    pub fn at(rect: [f32; 4], now: Instant) -> Self {
+        Self(rect.map(|v| Tween::at(v, now)))
+    }
+
+    pub fn retarget(&mut self, rect: [f32; 4], reduced: bool, now: Instant) {
+        let duration = if reduced { Duration::ZERO } else { GLIDE };
+        for (tween, to) in self.0.iter_mut().zip(rect) {
+            tween.retarget(to, duration, now);
+        }
+    }
+
+    /// The same control's bounds changed: the rectangle ends on them without starting over.
+    pub fn follow(&mut self, rect: [f32; 4]) {
+        for (tween, to) in self.0.iter_mut().zip(rect) {
+            tween.follow(to);
+        }
+    }
+
+    pub fn value(&self, now: Instant) -> [f32; 4] {
+        self.0.map(|t| t.value(now))
+    }
+
+    pub fn settled(&self, now: Instant) -> bool {
+        self.0.iter().all(|t| t.settled(now))
+    }
+}
+
+/// Where a toast `depth` places behind the newest sits: how far it is raised, its scale and its
+/// opacity. Spread (under the pointer), each stands clear of the one in front; else they peek out.
+pub fn stacked(depth: usize, height: f32, spread: bool) -> (f32, f32, f32) {
+    let d = depth as f32;
+    if depth >= STACK_SHOWN {
+        return (0., 1. - STACK_SHRINK * d, 0.);
+    }
+    if spread { (d * (height + STACK_GAP), 1., 1.) } else { (d * STACK_PEEK, 1. - STACK_SHRINK * d, 1. - STACK_DIM * d) }
+}
+
+/// What a button whose action runs a while shows: its label, a spinner while the work runs, or a
+/// check mark until the instant held once the work ended well.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Progress {
+    #[default]
+    Idle,
+    Busy,
+    Done(Instant),
+}
+
+impl Progress {
+    /// What to show next, given whether the work runs and whether it ended well: a round that just
+    /// ended well shows its check mark for `CONFIRM`.
+    pub fn next(self, busy: bool, ok: bool, now: Instant) -> Self {
+        match self {
+            _ if busy => Self::Busy,
+            Self::Busy if ok => Self::Done(now + CONFIRM),
+            Self::Done(until) if now < until => self,
+            _ => Self::Idle,
+        }
+    }
+
+    /// When a check mark shown now is due to go.
+    pub fn until(self) -> Option<Instant> {
+        match self {
+            Self::Done(until) => Some(until),
+            _ => None,
+        }
     }
 }
 
@@ -247,6 +387,91 @@ mod tests {
     }
 
     const MS: fn(u64) -> Duration = Duration::from_millis;
+
+    #[test]
+    fn a_span_leads_with_the_edge_it_moves_toward() {
+        let t0 = Instant::now();
+        let mut span = Span::at(0., 40., t0);
+        span.retarget(60., 120., false, t0);
+        let (start, end) = span.value(t0 + MS(40));
+        assert_eq!(start, 0., "the trailing edge waits");
+        assert!(end > 50., "the leading edge is already moving");
+        assert!(span.value(t0 + MS(100)).1 - span.value(t0 + MS(100)).0 > 40., "stretched on the way");
+        assert_eq!(span.value(t0 + GLIDE + EDGE_LAG), (60., 120.));
+        assert!(span.settled(t0 + GLIDE + EDGE_LAG));
+
+        span.retarget(0., 40., false, t0 + MS(1000));
+        let (start, end) = span.value(t0 + MS(1040));
+        assert!(start < 60. && end == 120., "going back, the start edge leads");
+
+        span.retarget(10., 50., true, t0 + MS(1100));
+        assert_eq!(span.value(t0 + MS(1100)), (10., 50.), "reduced motion jumps");
+    }
+
+    #[test]
+    fn a_span_follows_its_own_item_without_lag_or_a_new_start() {
+        let t0 = Instant::now();
+        let mut span = Span::at(0., 40., t0);
+        span.follow(0., 60.);
+        assert_eq!(span.value(t0), (0., 60.), "settled: it is there at once");
+
+        span.retarget(100., 140., false, t0);
+        let before = span.value(t0 + MS(100));
+        span.follow(100., 150.);
+        let after = span.value(t0 + MS(100));
+        assert!((after.0 - before.0).abs() < 1e-3, "the trailing edge keeps its place: {before:?} {after:?}");
+        assert!(after.1 >= before.1 && after.1 - before.1 < 10., "the leading edge moves on smoothly: {before:?} {after:?}");
+        assert_eq!(span.value(t0 + GLIDE + EDGE_LAG), (100., 150.), "it ends on the new bounds as first planned");
+
+        let t1 = t0 + MS(2000);
+        let mut growing = Span::at(0., 0., t1);
+        for frame in 0..20 {
+            growing.follow(0., frame as f32 * 5.);
+            assert_eq!(growing.value(t1 + MS(frame * 16)), (0., frame as f32 * 5.), "a growing item is followed every frame");
+        }
+    }
+
+    #[test]
+    fn a_glide_follows_its_own_control() {
+        let t0 = Instant::now();
+        let mut ring = Glide::at([0., 0., 10., 10.], t0);
+        ring.follow([0., 0., 20., 10.]);
+        assert_eq!(ring.value(t0), [0., 0., 20., 10.]);
+    }
+
+    #[test]
+    fn a_progress_round_that_ends_well_shows_its_tick_for_a_while() {
+        let t0 = Instant::now();
+        assert_eq!(Progress::Idle.next(true, true, t0), Progress::Busy);
+        assert_eq!(Progress::Busy.next(false, true, t0), Progress::Done(t0 + CONFIRM));
+        assert_eq!(Progress::Done(t0 + CONFIRM).next(false, true, t0 + MS(10)), Progress::Done(t0 + CONFIRM), "a rebuild keeps the tick");
+        assert_eq!(Progress::Done(t0 + CONFIRM).next(false, true, t0 + CONFIRM), Progress::Idle);
+        assert_eq!(Progress::Done(t0 + CONFIRM).next(true, true, t0 + MS(10)), Progress::Busy, "a new round replaces the tick");
+        assert_eq!(Progress::Busy.next(false, false, t0), Progress::Idle, "a failed round goes back to the label");
+        assert_eq!(Progress::Idle.next(false, true, t0), Progress::Idle, "nothing ran: no tick");
+        assert_eq!((Progress::Done(t0).until(), Progress::Busy.until()), (Some(t0), None));
+    }
+
+    #[test]
+    fn a_glide_carries_a_rectangle_and_jumps_when_reduced() {
+        let t0 = Instant::now();
+        let mut ring = Glide::at([0., 0., 10., 10.], t0);
+        ring.retarget([100., 20., 30., 10.], false, t0);
+        let [x, ..] = ring.value(t0 + MS(100));
+        assert!(x > 0. && x < 100.);
+        assert_eq!(ring.value(t0 + GLIDE), [100., 20., 30., 10.]);
+        ring.retarget([5., 5., 5., 5.], true, t0 + GLIDE);
+        assert_eq!(ring.value(t0 + GLIDE), [5., 5., 5., 5.]);
+    }
+
+    #[test]
+    fn toasts_peek_behind_the_newest_and_spread_under_the_pointer() {
+        assert_eq!(stacked(0, 46., false), (0., 1., 1.));
+        let (rise, scale, opacity) = stacked(1, 46., false);
+        assert!(rise == STACK_PEEK && scale < 1. && opacity < 1.);
+        assert_eq!(stacked(2, 46., true), (2. * (46. + STACK_GAP), 1., 1.));
+        assert_eq!(stacked(STACK_SHOWN, 46., true).2, 0., "older ones fade out");
+    }
 
     #[test]
     fn curves_run_from_zero_to_one() {

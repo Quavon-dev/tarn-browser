@@ -776,6 +776,7 @@ pub fn reader_view(ui: Ui) -> AnyElement {
                     .child(pill("A−", move || ui.reader_size.update(|s| *s = s.saturating_sub(1))))
                     .child(pill("A+", move || ui.reader_size.update(|s| *s = (*s + 1).min(READER_SIZES.len() - 1))))
                     .child(crate::controls::segmented(
+                        "reader-width",
                         READER_WIDTHS.iter().enumerate().map(|(ix, (_, n))| (ix, (*n).to_owned())).collect(),
                         width,
                         move |ix| ui.reader_width.set(ix),

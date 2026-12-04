@@ -392,7 +392,11 @@ impl Render for Palette {
                 main.update(cx, |b, window, cx| b.submit_command(ix, window, cx)).ok();
             })
         });
-        let list = div().id("suggestion-rows").track_scroll(&b.suggestions_scroll).flex_1().min_h_0().overflow_y_scroll().py(px(PAD)).children(rows);
+        let list = ui::glide::rows(
+            "suggestion-glide",
+            div().id("suggestion-rows").track_scroll(&b.suggestions_scroll).flex_1().min_h_0().overflow_y_scroll().py(px(PAD)),
+        )
+        .children(rows);
         let footer = div()
             .h(px(FOOTER))
             .flex_none()

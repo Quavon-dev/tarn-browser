@@ -23,7 +23,7 @@ use tarn_nsh_shared::panes::Pane;
 use tarn_nsh_shared::popover::{self as pop, Anchor};
 use tarn_nsh_shared::sidebar::{
     BUTTON, CLOSE_GAP, CLOSE_WIDTH, GLYPH, INDENT, INNER_PAD, MARGIN, MENU_WIDTH, ROW_INSET, STATE_GLYPH, TILE_GAP, TILE_SPACING, WIDTH, chosen_icon,
-    glyph_button, group_avatar, group_color, menu_check, menu_heading, menu_item, menu_separator, progress_ring, tile_grid,
+    glyph_button, group_avatar, group_color, menu_check, menu_heading, menu_item, menu_list, menu_separator, progress_ring, tile_grid,
 };
 
 use super::super::{AppShell, Screen, Ui, bars, panels};
@@ -168,7 +168,16 @@ fn item(bar: Bar, name: impl Into<String>, enabled: bool, run: impl Fn(Ui) + 'st
 }
 
 fn menu_items(bar: Bar, target: Target) -> View {
-    let items = match target {
+    match target {
+        Target::FolderIcon(_) | Target::GroupIcon(_) => return icon_picker(bar, target),
+        Target::LiveSource(id) => return live_source_field(bar, id),
+        _ => {}
+    }
+    menu_list(move || view().flex_col().children(menu_entries(bar, target)))
+}
+
+fn menu_entries(bar: Bar, target: Target) -> Vec<AnyElement> {
+    match target {
         Target::Tab(key) => tab_items(bar, key),
         Target::Folder(id) => folder_items(bar, id),
         Target::Group(id) => group_items(bar, id),
@@ -180,10 +189,8 @@ fn menu_items(bar: Bar, target: Target) -> View {
             item(bar, "Customize in Settings…", true, |ui| open_settings(ui, Pane::Appearance)),
         ],
         Target::Profile => profile_items(bar),
-        Target::FolderIcon(_) | Target::GroupIcon(_) => return icon_picker(bar, target),
-        Target::LiveSource(id) => return live_source_field(bar, id),
-    };
-    view().flex_col().children(items)
+        Target::FolderIcon(_) | Target::GroupIcon(_) | Target::LiveSource(_) => Vec::new(),
+    }
 }
 
 fn tab_items(bar: Bar, key: TabKey) -> Vec<AnyElement> {
@@ -862,10 +869,6 @@ fn row(bar: Bar, r: &Row) -> View {
     }
 }
 
-fn rows(bar: Bar, list: impl Fn() -> Vec<Row> + 'static) -> AnyElement {
-    each(list, |r: &Row| r.clone(), move |r, _| row(bar, &r.get_untracked()))
-}
-
 fn folder_row(bar: Bar, id: Id, depth: usize) -> View {
     let ui = bar.ui;
     let card = bar.look.get_untracked().cards && depth == 0;
@@ -1134,9 +1137,13 @@ fn group_card(bar: Bar, id: Id) -> View {
     let name = move || group().0;
     let cards = bar.look.get_untracked().cards;
     let color = move || group_color(&group().1, id);
+    let opening = tarn_nsh_shared::motion::Opening::default();
     let header = pressable_view()
         .label(move || SharedString::from(name()))
-        .on_press(move || press(bar, Target::Group(id)))
+        .on_press(move || {
+            opening.open();
+            press(bar, Target::Group(id));
+        })
         .flex_row()
         .items_center()
         .h(move || px(Theme::tab_row() - 2.))
@@ -1192,7 +1199,11 @@ fn group_card(bar: Bar, id: Id) -> View {
             move || {
                 let inner = view().flex_col().gap(move || px(Theme::row_gap())).p(px(INNER_PAD)).overflow_hidden().rounded(px(Theme::radius_row() + INNER_PAD));
                 let inner = if cards { inner } else { inner.bg(Theme::raised).border_1().border_color(Theme::hairline) };
-                inner.child(rows(bar, tabs))
+                inner.child(each(
+                    tabs,
+                    |r: &Row| r.clone(),
+                    move |r, ix| view().flex_col().bind_motion(&opening.row(ix.get_untracked())).child(row(bar, &r.get_untracked())).into_element(),
+                ))
             },
         ));
     spot(bar, Spot::Group(id), card)

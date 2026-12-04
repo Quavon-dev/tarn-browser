@@ -195,7 +195,12 @@ fn hero(ui: Ui, card: Card, level: ShieldLevel, private: bool) -> View {
             )
             .child(view().flex_row().gap_3().children(numbers))
             .child(
-                view().flex_row().items_center().gap_2().child(label(level_name).flex_1()).child(segmented(levels(), level, move |l| super::pick_level(ui, l))),
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(label(level_name).flex_1())
+                    .child(segmented("default-shield", levels(), level, move |l| super::pick_level(ui, l))),
             )
             .child(super::lockdown_confirm(ui))
             .child(actions),
@@ -246,7 +251,7 @@ fn shortcut_rows(ui: Ui) -> View {
     out = out.child(group().child(described(
         setting_row(
             browser_core::onboarding::CTRL_TAB,
-            segmented(modes, mode, move |m| {
+            segmented("ctrl-tab", modes, mode, move |m| {
                 let result = read(ui, |b| shortcuts::set_ctrl_tab(&b.core.disk, m)).unwrap_or(Ok(()));
                 ui.shortcut_error.set(result.err());
                 ui.keys_rev.update(|r| *r += 1);
@@ -362,7 +367,12 @@ fn permissions(ui: Ui) -> View {
         };
         let forget = set.clone();
         list_row(ix, p.site.clone(), p.label.clone())
-            .child(segmented(vec![(true, "Allow".to_owned()), (false, "Block".to_owned())], p.allowed, move |allow| set(Some(allow))))
+            .child(segmented(
+                format!("permission-{}-{}", p.origin, p.kind),
+                vec![(true, "Allow".to_owned()), (false, "Block".to_owned())],
+                p.allowed,
+                move |allow| set(Some(allow)),
+            ))
             .child(row_action(icons::TRASH, format!("Forget {} for {}", p.label, p.site), move || forget(None)))
             .into_element()
     }))

@@ -30,7 +30,7 @@ impl SettingsWindow {
                     row(ix == 0)
                         .child(text_block(bounded_title(&p.site), p.label.clone()))
                         .child(
-                            segmented()
+                            segmented(("site-permission", ix))
                                 .child(segment(("allow", ix), "Allow", p.allowed).on_click(set(Some(true), p.origin.clone(), p.kind.clone())))
                                 .child(segment(("block", ix), "Block", !p.allowed).on_click(set(Some(false), p.origin.clone(), p.kind.clone()))),
                         )

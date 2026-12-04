@@ -102,7 +102,8 @@ pub fn while_active(period: Duration, running: impl Fn() -> bool + 'static, tick
 }
 
 pub use browser_core::motion::{
-    CONFIRM, EXIT, FADE, GROW, POP, POPUP_TRAVEL, RELOAD_SPIN, ROLL, SETTLE, SLIDE, SLIDE_TO, SPIN_TURN, STAGGER, SWEEP, TAB_IN, TAB_OUT, TILE_RISE,
+    CONFIRM, EXIT, FADE, GLIDE, GROW, KNOB_STRETCH, POP, POPUP_TRAVEL, PRESS, RELOAD_SPIN, ROLL, SETTLE, SLIDE, SLIDE_TO, SPIN_TURN, STAGGER, SWEEP, TAB_IN,
+    TAB_OUT, TILE_RISE,
 };
 pub const RISE: f32 = 5.;
 pub const SCRIM: f32 = 0.45;
@@ -120,13 +121,21 @@ pub trait Smooth: Styled + Sized {
 
 impl<S: Styled> Smooth for S {}
 
+/// The held state of a pressable: it goes in over `PRESS`, and the element's own transition
+/// carries it back out more slowly on release.
 pub fn pressed<S: Styled>(style: S) -> S {
-    style.scale(|| browser_core::motion::press_scale(1., reduced()))
+    style.scale(|| browser_core::motion::press_scale(1., reduced())).duration(|| transition_ms(PRESS))
 }
 
-/// A right chevron that turns down while `open`, and back from wherever it is when it changes again.
+/// A right chevron that turns down while `open` over `GROW`, as its rows open, and back from
+/// wherever it is when it changes again.
 pub fn chevron(open: impl Fn() -> bool + 'static, size: f32) -> View {
-    view().child(crate::icons::icon(crate::icons::CHEVRON_RIGHT, size)).rotate(move || radians(if open() { std::f32::consts::FRAC_PI_2 } else { 0. })).smooth()
+    view()
+        .child(crate::icons::icon(crate::icons::CHEVRON_RIGHT, size))
+        .rotate(move || radians(if open() { std::f32::consts::FRAC_PI_2 } else { 0. }))
+        .transition_transform()
+        .duration(|| transition_ms(GROW))
+        .ease_out()
 }
 
 /// One sideways shake of `palette::shake` over `SHAKE`.
@@ -497,6 +506,312 @@ impl Tween {
                 self.step(leg, id);
             }
         }));
+    }
+}
+
+/// Steps `frame` once a frame until it reports settled, while `run` still holds `id`.
+fn follow(owner: Owner, run: Stored<u64>, id: u64, frame: impl Fn(Instant) -> bool + 'static) {
+    fn next(run: Stored<u64>, id: u64, frame: Rc<dyn Fn(Instant) -> bool>) {
+        drop(request_animation_frame(move |now| {
+            if run.try_with(|r| *r) == Some(id) && !frame(now) {
+                next(run, id, frame);
+            }
+        }));
+    }
+    owner.run(|| next(run, id, Rc::new(frame)));
+}
+
+/// A pill on one axis, such as a segment's thumb or the selected tab's highlight, gliding to each
+/// new item with its leading edge first (`browser_core::motion::Span`) and following the same
+/// item's bounds as they change; the first place it takes and every place under Reduce Motion it
+/// takes at once.
+#[derive(Clone, Copy)]
+pub struct Pill {
+    span: Stored<Option<browser_core::motion::Span>>,
+    target: Stored<Option<(f32, f32)>>,
+    item: Stored<Option<u64>>,
+    shown: Signal<Option<(f32, f32)>>,
+    run: Stored<u64>,
+    owner: Owner,
+}
+
+impl Default for Pill {
+    fn default() -> Self {
+        Self { span: stored(None), target: stored(None), item: stored(None), shown: signal(None), run: stored(0), owner: Owner::current() }
+    }
+}
+
+impl Pill {
+    /// A pill that glides to its first place from `from`, where one drawn before it stood: a
+    /// control built again after the press that moved it.
+    pub fn from(from: Option<(f32, f32)>) -> Self {
+        let pill = Self::default();
+        let now = Instant::now();
+        pill.span.with(|s| *s = from.map(|(start, end)| browser_core::motion::Span::at(start, end, now)));
+        pill
+    }
+
+    /// Where its two edges are drawn, once it has a place.
+    pub fn get(&self) -> Option<(f32, f32)> {
+        self.shown.get()
+    }
+
+    /// Heads for `item`'s edges `start` and `end`.
+    pub fn to(&self, item: u64, start: f32, end: f32) {
+        if self.target.with(|t| t.replace((start, end))) == Some((start, end)) {
+            return;
+        }
+        let now = Instant::now();
+        if self.item.with(|i| i.replace(item)) == Some(item) {
+            let moving = self.span.with(|s| {
+                s.as_mut().map(|span| {
+                    span.follow(start, end);
+                    !span.settled(now)
+                })
+            });
+            match moving {
+                Some(true) => return,
+                Some(false) => return self.shown.set(Some((start, end))),
+                None => {}
+            }
+        }
+        let id = self.run.with(|r| {
+            *r += 1;
+            *r
+        });
+        let first = self.span.with(|s| match s {
+            Some(span) => {
+                span.retarget(start, end, reduced(), now);
+                false
+            }
+            None => {
+                *s = Some(browser_core::motion::Span::at(start, end, now));
+                true
+            }
+        });
+        if first || reduced() {
+            return self.shown.set(Some((start, end)));
+        }
+        self.shown.set(self.span.with(|s| s.map(|s| s.value(now))));
+        let (span, shown) = (self.span, self.shown);
+        follow(self.owner, self.run, id, move |now| {
+            let Some((value, settled)) = span.try_with(|s| s.map(|s| (s.value(now), s.settled(now)))).flatten() else { return true };
+            shown.set(Some(value));
+            settled
+        });
+    }
+}
+
+/// A hover highlight that glides from row to row (`browser_core::motion::Glide`):
+/// `[x, y, width, height]` in its container. It appears in place, fading in, glides only while it
+/// is shown and follows its row's bounds; Reduce Motion moves it at once.
+#[derive(Clone, Copy)]
+pub struct Ring {
+    glide: Stored<Option<browser_core::motion::Glide>>,
+    rect: Signal<Option<[f32; 4]>>,
+    lit: Signal<bool>,
+    item: Stored<Option<u64>>,
+    run: Stored<u64>,
+    owner: Owner,
+}
+
+impl Default for Ring {
+    fn default() -> Self {
+        Self { glide: stored(None), rect: signal(None), lit: signal(false), item: stored(None), run: stored(0), owner: Owner::current() }
+    }
+}
+
+impl Ring {
+    pub fn rect(&self) -> Option<[f32; 4]> {
+        self.rect.get()
+    }
+
+    pub fn lit(&self) -> bool {
+        self.lit.get()
+    }
+
+    /// Lights `item` at `rect`: the pointer is over it.
+    pub fn to(&self, item: u64, rect: [f32; 4]) {
+        let now = Instant::now();
+        let same = self.item.with(|i| i.replace(item)) == Some(item);
+        let id = self.run.with(|r| {
+            *r += 1;
+            *r
+        });
+        let jump = !self.lit.get_untracked() || reduced();
+        self.glide.with(|g| match g {
+            Some(glide) if !jump && same => glide.follow(rect),
+            Some(glide) if !jump => glide.retarget(rect, false, now),
+            _ => *g = Some(browser_core::motion::Glide::at(rect, now)),
+        });
+        if !self.lit.get_untracked() {
+            self.lit.set(true);
+        }
+        if jump {
+            return self.rect.set(Some(rect));
+        }
+        let (glide, shown) = (self.glide, self.rect);
+        follow(self.owner, self.run, id, move |now| {
+            let Some((value, settled)) = glide.try_with(|g| g.map(|g| (g.value(now), g.settled(now)))).flatten() else { return true };
+            shown.set(Some(value));
+            settled
+        });
+    }
+
+    pub fn hide(&self) {
+        self.item.with(|i| *i = None);
+        if self.lit.get_untracked() {
+            self.lit.set(false);
+        }
+    }
+
+    /// The pointer left `item`: the highlight goes unless it enters another row within `ROW_GAP`.
+    pub fn leave(&self, item: u64) {
+        if self.item.with(|i| *i) != Some(item) {
+            return;
+        }
+        let ring = *self;
+        let run = self.run.with(|r| *r);
+        self.owner.run(|| {
+            drop(set_timeout(browser_core::motion::ROW_GAP, move || {
+                if ring.run.try_with(|r| *r) == Some(run) && ring.item.with(|i| *i) == Some(item) {
+                    ring.hide();
+                }
+            }))
+        });
+    }
+
+    /// `item` was laid out at `rect`: a lit highlight on it follows.
+    pub fn moved(&self, item: u64, rect: [f32; 4]) {
+        if self.item.with(|i| *i) == Some(item) && self.lit.get_untracked() && self.rect.get_untracked() != Some(rect) {
+            self.to(item, rect);
+        }
+    }
+
+    /// `item` went away: a highlight on it goes too.
+    pub fn gone(&self, item: u64) {
+        if self.item.try_with(|i| *i) == Some(Some(item)) {
+            self.hide();
+        }
+    }
+
+    /// The layer drawn under the controls it highlights, filled with `fill`.
+    pub fn layer(self, fill: impl IntoReactive<AdaptiveColor>, radius: f32) -> View {
+        let at = move |i: usize| self.rect().map_or(0., |r| r[i]);
+        view()
+            .absolute()
+            .left(move || px(at(0)))
+            .top(move || px(at(1)))
+            .w(move || px(at(2)))
+            .h(move || px(at(3)))
+            .rounded(px(radius))
+            .bg(fill)
+            .pointer_events(PointerEvents::None)
+            .opacity(move || f32::from(u8::from(self.lit() && self.rect().is_some())))
+            .transition_opacity()
+            .duration(|| transition_ms(FADE))
+            .ease_out()
+    }
+}
+
+/// Rows side by side or one under another, such as tabs, whose selected highlight glides from
+/// row to row (`Pill`) and whose hover highlight follows the pointer (`Ring`), drawn once under
+/// them all instead of in each row.
+#[derive(Clone, Copy)]
+pub struct Track {
+    across: bool,
+    frames: Stored<std::collections::HashMap<u64, [f32; 4]>>,
+    laid: Signal<u64>,
+    chosen: Signal<Option<u64>>,
+    selected: Pill,
+    hover: Ring,
+}
+
+impl Track {
+    /// A track whose rows stand side by side when `across`, else one under another.
+    pub fn new(across: bool) -> Self {
+        let track =
+            Self { across, frames: stored(Default::default()), laid: signal(0), chosen: signal(None), selected: Pill::default(), hover: Ring::default() };
+        effect(move || {
+            if let Some(rect) = track.chosen_rect() {
+                let (start, length) = if across { (rect[0], rect[2]) } else { (rect[1], rect[3]) };
+                let item = track.chosen.get_untracked().unwrap_or_default();
+                untracked(|| track.selected.to(item, start, start + length));
+            }
+        });
+        track
+    }
+
+    fn chosen_rect(&self) -> Option<[f32; 4]> {
+        self.laid.get();
+        let id = self.chosen.get()?;
+        self.frames.with(|f| f.get(&id).copied())
+    }
+
+    /// Row `id` of the track, chosen while `chosen` holds.
+    pub fn row(self, id: u64, chosen: impl Fn() -> bool + 'static, row: View) -> View {
+        effect(move || {
+            let on = chosen();
+            let current = self.chosen.get_untracked();
+            if on && current != Some(id) {
+                self.chosen.set(Some(id));
+            } else if !on && current == Some(id) {
+                self.chosen.set(None);
+            }
+        });
+        cleanup(move || {
+            self.frames.try_with(|f| f.remove(&id));
+            self.hover.gone(id);
+            if untracked(|| self.chosen.try_get()).flatten() == Some(id) {
+                self.chosen.set(None);
+            }
+        });
+        let frame = move || self.frames.with(|f| f.get(&id).copied());
+        row.on_layout(move |b: &Bounds<Points>| {
+            let rect = [b.origin.x.0, b.origin.y.0, b.size.width.0, b.size.height.0];
+            if self.frames.with(|f| f.insert(id, rect)) != Some(rect) {
+                self.laid.update(|n| *n += 1);
+                self.hover.moved(id, rect);
+            }
+        })
+        .on_mouse_enter(move |_: &MouseEvent| {
+            if let Some(rect) = frame() {
+                self.hover.to(id, rect);
+            }
+        })
+        .on_mouse_leave(move |_: &MouseEvent| self.hover.leave(id))
+    }
+
+    /// `rows` over the track's highlights: the selected one filled with `fill` and edged with
+    /// `edge`, the hover one with `hover`.
+    pub fn around(
+        self,
+        fill: impl IntoReactive<AdaptiveColor>,
+        edge: impl IntoReactive<AdaptiveColor>,
+        hover: impl IntoReactive<AdaptiveColor>,
+        radius: f32,
+        rows: Vec<AnyElement>,
+    ) -> View {
+        let across = self.across;
+        let rect = computed(move || self.chosen_rect());
+        let edges = move || self.selected.get().unwrap_or_default();
+        let side = move |i: usize| rect.get().map_or(0., |r| r[i]);
+        let selected = view()
+            .absolute()
+            .left(move || px(if across { edges().0 } else { side(0) }))
+            .top(move || px(if across { side(1) } else { edges().0 }))
+            .w(move || px(if across { edges().1 - edges().0 } else { side(2) }))
+            .h(move || px(if across { side(3) } else { edges().1 - edges().0 }))
+            .rounded(px(radius))
+            .bg(fill)
+            .border_1()
+            .border_color(edge)
+            .pointer_events(PointerEvents::None)
+            .opacity(move || f32::from(u8::from(rect.get().is_some())))
+            .transition_opacity()
+            .duration(|| transition_ms(FADE))
+            .ease_out();
+        view().relative().on_mouse_leave(move |_: &MouseEvent| self.hover.hide()).child(self.hover.layer(hover, radius)).child(selected).children(rows)
     }
 }
 

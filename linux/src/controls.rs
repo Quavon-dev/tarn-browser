@@ -36,8 +36,8 @@ pub fn row<M>(name: impl IntoProp<Option<SharedString>, M>, on: impl Fn() + 'sta
     pressable(name, on).flex_row().items_center().gap_2().px_2().h(px(ROW_HEIGHT)).rounded(px(Theme::radius_row()))
 }
 
-pub fn segmented<T: Copy + PartialEq + 'static>(options: Vec<(T, String)>, selected: T, on: impl Fn(T) + Clone + 'static) -> View {
-    tarn_nsh_shared::controls::segmented(segments(options, selected, on))
+pub fn segmented<T: Copy + PartialEq + 'static>(id: impl Into<String>, options: Vec<(T, String)>, selected: T, on: impl Fn(T) + Clone + 'static) -> View {
+    tarn_nsh_shared::controls::segmented(id, segments(options, selected, on))
 }
 
 pub fn choices<T: Copy + PartialEq + 'static>(name: &str, options: Vec<(T, String)>, selected: T, on: impl Fn(T) + Clone + 'static) -> View {

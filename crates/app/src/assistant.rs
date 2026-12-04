@@ -1108,13 +1108,14 @@ fn open_settings_button(id: &'static str, cx: &mut Context<Browser>) -> gpui::St
 
 /// Where questions go, written to the same settings as Settings › Extensions & AI.
 fn model_picker(provider: Choice, model: usize, cx: &mut Context<Browser>) -> AnyElement {
-    let providers =
-        segmented().children(Choice::offered().filter(|c| !c.is_cli() || ai::Cli::available() || *c == provider).enumerate().map(|(ix, choice)| {
+    let providers = segmented("assistant-provider").children(
+        Choice::offered().filter(|c| !c.is_cli() || ai::Cli::available() || *c == provider).enumerate().map(|(ix, choice)| {
             tab_stop(segment(("assistant-provider", ix), choice.name(), choice == provider))
                 .on_click(cx.listener(move |b, _, _, cx| b.choose_model(choice, None, cx)))
-        }));
+        }),
+    );
     let models = matches!(provider, Choice::ClaudeApi | Choice::ClaudeCli).then(|| {
-        segmented().children(CLAUDE_MODELS.iter().enumerate().map(|(ix, (_, name))| {
+        segmented("assistant-model").children(CLAUDE_MODELS.iter().enumerate().map(|(ix, (_, name))| {
             tab_stop(segment(("assistant-claude-model", ix), *name, ix == model))
                 .on_click(cx.listener(move |b, _, _, cx| b.choose_model(provider, Some(ix), cx)))
         }))

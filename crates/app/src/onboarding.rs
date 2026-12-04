@@ -792,11 +792,11 @@ fn colour_body(s: &Setup, cx: &mut Context<Browser>) -> AnyElement {
     let angle = tint.as_ref().map_or(135, |t| t.angle);
     let light = tint.as_ref().is_some_and(|t| t.light);
     let base = tint.as_ref().and_then(|t| t.colours.first().copied()).unwrap_or(0x8c8c8c);
-    let direction = segmented().children(ANGLES.into_iter().enumerate().map(|(ix, (deg, arrow))| {
+    let direction = segmented("setup-angle").children(ANGLES.into_iter().enumerate().map(|(ix, (deg, arrow))| {
         segment(("setup-angle", ix), arrow, deg == angle)
             .on_click(cx.listener(move |b, _, window, cx| b.setup_choose(window, cx, |s| s.flow.choices.tint.get_or_insert_with(Tint::default).angle = deg)))
     }));
-    let scheme = segmented().children([(false, "Dark"), (true, "Light")].into_iter().enumerate().map(|(ix, (value, label))| {
+    let scheme = segmented("setup-scheme").children([(false, "Dark"), (true, "Light")].into_iter().enumerate().map(|(ix, (value, label))| {
         segment(("setup-scheme", ix), label, value == light)
             .on_click(cx.listener(move |b, _, window, cx| b.setup_choose(window, cx, |s| s.flow.choices.tint.get_or_insert_with(Tint::default).light = value)))
     }));

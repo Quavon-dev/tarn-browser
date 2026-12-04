@@ -11,7 +11,7 @@ use nsh_core::element::IntoProp;
 use nsh_core::prelude::*;
 
 use crate::icons;
-use crate::motion::{POP, SLIDE_TO, SPRING_DAMPING, ms, pressed, reduced, transition_ms};
+use crate::motion::{KNOB_STRETCH, POP, PRESS, SETTLE, SLIDE_TO, SPRING_DAMPING, ms, pressed, reduced, transition_ms};
 use crate::theme::{Paint, RADIUS_GROUP, SYSTEM_FONT, Secure, TEXT, TEXT_SMALL, TEXT_TITLE, Theme};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -114,10 +114,17 @@ fn icon_frame<M>(name: impl IntoProp<Option<SharedString>, M>, press: impl Fn() 
 
 fn pill_button(name: String, glyph: Option<&str>, press: impl Fn() + 'static, primary: bool) -> ButtonElement {
     let m = metrics();
+    pill_frame(name.clone(), press, primary)
+        .children(glyph.map(|g| view().text_color(Theme::muted).child(icons::icon(g, m.text))))
+        .child(pill_text(name, primary))
+}
+
+pub(crate) fn pill_frame(name: String, press: impl Fn() + 'static, primary: bool) -> ButtonElement {
+    let m = metrics();
     let button = if primary {
-        tab_stop(button().accessibility_label(name.clone()).on_press(press).smooth().hover(|s| s.opacity(0.88)).active(|s| pressed(s.opacity(0.7))))
+        tab_stop(button().accessibility_label(name).on_press(press).smooth().hover(|s| s.opacity(0.88)).active(|s| pressed(s.opacity(0.7))))
     } else {
-        pressable(name.clone(), press)
+        pressable(name, press)
     }
     .flex_row()
     .items_center()
@@ -135,13 +142,15 @@ fn pill_button(name: String, glyph: Option<&str>, press: impl Fn() + 'static, pr
         (None, false) => Theme::control(),
     })
     .child(crate::glass::backdrop(FULL, move || if primary { Theme::accent() } else { Theme::surface() }));
-    let text = label(name);
     match density() {
         Density::Touch => button.min_h(px(m.pill_height)).px_4().rounded_full(),
         Density::Desktop => button.h(px(m.pill_height)).px_3().rounded(px(m.pill_height / 2.)),
     }
-    .children(glyph.map(|g| view().text_color(Theme::muted).child(icons::icon(g, m.text))))
-    .child(if primary { text.font_weight(FontWeight::MEDIUM).text_color(|| Theme::on_fill(Theme::accent())) } else { text })
+}
+
+pub(crate) fn pill_text(name: impl IntoReactive<SharedString>, primary: bool) -> Text {
+    let text = label(name);
+    if primary { text.font_weight(FontWeight::MEDIUM).text_color(|| Theme::on_fill(Theme::accent())) } else { text }
 }
 
 pub fn secure_button(name: impl Into<String>, press: impl Fn() + 'static, primary: bool) -> ButtonElement {
@@ -223,35 +232,91 @@ pub fn pill_grid(pills: Vec<ButtonElement>) -> View {
 
 pub type Segment = (String, Box<dyn Fn() -> bool>, Box<dyn Fn()>);
 
-pub fn segmented(options: Vec<Segment>) -> View {
+/// The control's id, where its thumb stood and when.
+type Pressed = (String, (f32, f32), std::time::Instant);
+
+thread_local! {
+    static SEGMENT_PRESSED: std::cell::RefCell<Option<Pressed>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Where the thumb of the segmented control named `key` stood when one of its segments was pressed
+/// just now, for the same control built again by that press.
+fn pressed_from(key: &str) -> Option<(f32, f32)> {
+    SEGMENT_PRESSED.with_borrow(|p| p.as_ref().filter(|(k, _, at)| k == key && at.elapsed() < crate::motion::GLIDE).map(|(_, span, _)| *span))
+}
+
+/// Segments side by side with a thumb under the chosen one; `id` tells this control from every
+/// other on screen, so its thumb glides on its own.
+pub fn segmented(id: impl Into<String>, options: Vec<Segment>) -> View {
     let m = metrics();
     let touch = density() == Density::Touch;
+    let key: String = id.into();
+    let thumb = crate::motion::Pill::from(pressed_from(&key));
+    let key = Rc::new(key);
+    let frames = signal(vec![None::<Bounds<Points>>; options.len()]);
+    let mut picks: Vec<Rc<dyn Fn() -> bool>> = Vec::new();
     let segments: Vec<AnyElement> = options
         .into_iter()
-        .map(|(name, chosen, press)| {
-            let chosen = Rc::new(chosen);
+        .enumerate()
+        .map(|(ix, (name, chosen, press))| {
+            let chosen: Rc<dyn Fn() -> bool> = Rc::from(chosen);
+            picks.push(chosen.clone());
             let selected = chosen.clone();
             let bold = chosen.clone();
-            let shown = chosen.clone();
             let size = if touch { TEXT } else { TEXT_SMALL };
-            pressable(name.clone(), press)
+            let key = key.clone();
+            let press = move || {
+                if let Some(span) = untracked(|| thumb.get()) {
+                    SEGMENT_PRESSED.set(Some(((*key).clone(), span, std::time::Instant::now())));
+                }
+                press();
+            };
+            let segment = pressable(name.clone(), press)
                 .flex_grow(1.)
                 .min_h(px(m.segment_height))
                 .px(px(if touch { 8. } else { 12. }))
                 .items_center()
                 .justify_center()
                 .rounded(px(m.segment_radius))
-                .bg(move || if chosen() { Theme::selected() } else { Theme::clear() })
                 .selected(move || selected())
                 .child(
                     text(name)
                         .text_size(px(size))
                         .style_when(move || bold(), |s| s.font_weight(FontWeight::MEDIUM))
-                        .text_color(move || if shown() { Theme::text() } else { Theme::muted() }),
-                )
+                        .text_color(move || if chosen() { Theme::text() } else { Theme::muted() }),
+                );
+            view()
+                .flex_grow(1.)
+                .flex_row()
+                .on_layout(move |b: &Bounds<Points>| {
+                    if frames.with_untracked(|f| f[ix]) != Some(*b) {
+                        frames.update(|f| f[ix] = Some(*b));
+                    }
+                })
+                .child(segment)
                 .into_element()
         })
         .collect();
+    let chosen = computed(move || {
+        let ix = picks.iter().position(|chosen| chosen())?;
+        Some((ix, frames.with(|f| f[ix])?))
+    });
+    let target = computed(move || chosen.get().map(|(_, b)| b));
+    effect(move || {
+        if let Some((ix, b)) = chosen.get() {
+            untracked(|| thumb.to(ix as u64, b.origin.x.0, b.origin.x.0 + b.size.width.0));
+        }
+    });
+    let thumb = view()
+        .absolute()
+        .left(move || px(thumb.get().map_or(0., |(start, _)| start)))
+        .w(move || px(thumb.get().map_or(0., |(start, end)| end - start)))
+        .top(move || px(target.get().map_or(0., |b| b.origin.y.0)))
+        .h(move || px(target.get().map_or(0., |b| b.size.height.0)))
+        .opacity(move || f32::from(u8::from(target.get().is_some())))
+        .rounded(px(m.segment_radius))
+        .bg(Theme::selected)
+        .pointer_events(PointerEvents::None);
     let inset = if touch { SEGMENT_INSET } else { 2. };
     let many = segments.len() > MAX_SEGMENTS_IN_ROW;
     let group = view().flex_row().when(!many, |v| v.flex_wrap()).p(px(inset)).gap(px(inset));
@@ -261,12 +326,14 @@ pub fn segmented(options: Vec<Segment>) -> View {
     } else {
         crate::glass::behind(group.rounded_full().bg(Theme::control), FULL, Theme::surface)
     }
+    .child(thumb)
     .children(segments);
     if many { view().child(scroll().horizontal().scrollbar(false).child(group.min_w(relative(1.)))) } else { group }
 }
 
 pub fn choices(name: impl Into<String>, options: Vec<Segment>) -> View {
-    if in_menu(density(), options.iter().map(|(option, ..)| option.as_str())) { select(name, options) } else { segmented(options) }
+    let name = name.into();
+    if in_menu(density(), options.iter().map(|(option, ..)| option.as_str())) { select(name, options) } else { segmented(name, options) }
 }
 
 /// On touch, segments share the row's width, so only more of them than fit in one row go in a menu.
@@ -315,20 +382,23 @@ pub fn select(name: impl Into<String>, options: Vec<Segment>) -> View {
     let menu = move || {
         open.get().then(|| {
             let close = move || open.set(false);
-            let rows = options.iter().enumerate().map(|(ix, (option, chosen, _))| {
-                let options = options.clone();
-                crate::sidebar::menu_check(option.clone(), chosen(), move || {
-                    open.set(false);
-                    (options[ix].2)();
-                })
-                .when(density() == Density::Touch, |row| row.h(px(m.target)))
+            let rows = crate::sidebar::menu_list(|| {
+                view().flex_col().children(
+                    options
+                        .iter()
+                        .enumerate()
+                        .map(|(ix, (option, chosen, _))| {
+                            let options = options.clone();
+                            crate::sidebar::menu_check(option.clone(), chosen(), move || {
+                                open.set(false);
+                                (options[ix].2)();
+                            })
+                            .when(density() == Density::Touch, |row| row.h(px(m.target)))
+                        })
+                        .collect::<Vec<_>>(),
+                )
             });
-            crate::popover::popover(
-                crate::popover::Anchor::Below(anchor, Align::End),
-                crate::popover::SELECT_WIDTH,
-                close,
-                view().p_1().children(rows.collect::<Vec<_>>()),
-            )
+            crate::popover::popover(crate::popover::Anchor::Below(anchor, Align::End), crate::popover::SELECT_WIDTH, close, view().p_1().child(rows))
         })
     };
     view().child(button).child(dynamic(menu))
@@ -347,6 +417,9 @@ fn switch_with(glyph: Option<&'static str>, name: String, on: impl Fn() -> bool 
     let (width, height) = m.track;
     let spoken = name.clone();
     let knob = sliding_knob(move || if on() { width - height } else { 0. });
+    let held = crate::motion::Tween::new(0.);
+    let hold = move |down: bool| held.to(f32::from(u8::from(down)), if down { PRESS } else { SETTLE });
+    let stretch = move || held.get() * KNOB_STRETCH;
     tab_stop(button())
         .flex_row()
         .items_center()
@@ -358,6 +431,8 @@ fn switch_with(glyph: Option<&'static str>, name: String, on: impl Fn() -> bool 
         .smooth()
         .hover(|s| s.bg(Theme::hover()))
         .active(|s| s.bg(Theme::pressed()))
+        .on_press_down(move || hold(true))
+        .on_press_up(move || hold(false))
         .on_press(move || {
             crate::motion::animate_next(crate::motion::POP);
             crate::haptics::play(browser_core::haptics::Event::Toggle);
@@ -382,7 +457,8 @@ fn switch_with(glyph: Option<&'static str>, name: String, on: impl Fn() -> bool 
                 .duration(move || transition_ms(POP))
                 .child(
                     view()
-                        .w(px(m.thumb))
+                        .w(move || px(m.thumb + stretch()))
+                        .ml(move || px(if on() { -stretch() } else { 0. }))
                         .h(px(m.thumb))
                         .rounded_full()
                         .bg(move || if on() { Theme::on_fill(Theme::accent_text()) } else { Theme::on_accent() })

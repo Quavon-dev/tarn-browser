@@ -170,7 +170,7 @@ impl SettingsWindow {
                 }))
                 .into_any_element()
         };
-        let order = segmented().children(Sort::ALL.into_iter().enumerate().map(|(ix, choice)| {
+        let order = segmented("notes-order").children(Sort::ALL.into_iter().enumerate().map(|(ix, choice)| {
             tab_stop(segment(("note-sort", ix), choice.name(), choice == sort)).on_click(cx.listener(move |_, _, _, cx| {
                 choice.save(&crate::shared::core(cx).disk);
                 cx.notify();

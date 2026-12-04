@@ -656,6 +656,7 @@ fn levels(current: impl Fn() -> Option<ShieldLevel> + Copy + 'static, set: impl 
     .filter(|(_, l)| with_default || l.is_some())
     .collect();
     segmented(
+        if with_default { "site-shield" } else { "default-shield" },
         choices
             .into_iter()
             .map(|(name, level)| {
@@ -742,6 +743,7 @@ fn layout_choice(ui: Ui) -> impl IntoElement {
             .gap_2()
             .child(section("Layout"))
             .child(segmented(
+                "layout",
                 layouts
                     .into_iter()
                     .map(|layout| {
@@ -782,14 +784,17 @@ pub(super) fn layout_rows(ui: Ui) -> Vec<AnyElement> {
         })
     };
     let tabs = move || {
-        segmented(vec![
-            (
-                "Sidebar".to_owned(),
-                Box::new(move || !ui.read_data(|s| s.tabs_on_top())) as Box<dyn Fn() -> bool>,
-                Box::new(move || pick(false)) as Box<dyn Fn()>,
-            ),
-            ("Top".to_owned(), Box::new(move || ui.read_data(|s| s.tabs_on_top())) as Box<dyn Fn() -> bool>, Box::new(move || pick(true)) as Box<dyn Fn()>),
-        ])
+        segmented(
+            "tabs-on-top",
+            vec![
+                (
+                    "Sidebar".to_owned(),
+                    Box::new(move || !ui.read_data(|s| s.tabs_on_top())) as Box<dyn Fn() -> bool>,
+                    Box::new(move || pick(false)) as Box<dyn Fn()>,
+                ),
+                ("Top".to_owned(), Box::new(move || ui.read_data(|s| s.tabs_on_top())) as Box<dyn Fn() -> bool>, Box::new(move || pick(true)) as Box<dyn Fn()>),
+            ],
+        )
     };
     let set_margin = move |margin: u8| {
         ui.act(|s| {
@@ -803,6 +808,7 @@ pub(super) fn layout_rows(ui: Ui) -> Vec<AnyElement> {
     let margin = move || ui.read_data(|s| browser_core::frame::margin(&s.core.disk));
     let presets = move || {
         segmented(
+            "frame",
             browser_core::frame::Preset::ALL
                 .into_iter()
                 .map(|p| {
@@ -817,6 +823,7 @@ pub(super) fn layout_rows(ui: Ui) -> Vec<AnyElement> {
     };
     let thickness = move || {
         segmented(
+            "frame-thickness",
             browser_core::frame::STEPS
                 .into_iter()
                 .map(|m| {
@@ -864,6 +871,7 @@ fn mac_only<E: IntoElement>(ui: Ui, row: impl Fn() -> E + 'static) -> AnyElement
 
 fn switch_choice(ui: Ui, switch: browser_core::prefs::Switch, choices: [(&str, bool); 2]) -> View {
     segmented(
+        switch.key,
         choices
             .into_iter()
             .map(|(name, on)| -> Segment {
@@ -886,6 +894,7 @@ fn tile_shape_choice(ui: Ui) -> View {
     use browser_core::prefs::{SMALL_TILES, TileShape, WIDE_TILES};
     let shape = move || ui.read_data(|s| TileShape::new(s.switch_on(SMALL_TILES), s.switch_on(WIDE_TILES)));
     segmented(
+        "tile-shape",
         TileShape::NAMES
             .iter()
             .enumerate()
@@ -1219,6 +1228,7 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
             ))
             .child(section("New tab opens"))
             .child(segmented(
+                "new-tab-opens",
                 [("Address bar", false), ("Empty tab", true)]
                     .into_iter()
                     .map(|(name, empty)| {
@@ -1505,7 +1515,7 @@ fn permissions(ui: Ui) -> impl IntoElement {
                     )
                 };
                 list_row(ix, p.site.clone(), p.label.clone())
-                    .child(segmented(vec![choice("Allow", true), choice("Block", false)]))
+                    .child(segmented(format!("permission-{}-{}", p.origin, p.kind), vec![choice("Allow", true), choice("Block", false)]))
                     .child(row_action(glyphs::TRASH, format!("Forget {} for {}", p.label, p.site), set(p.origin.clone(), p.kind.clone(), None)))
                     .into_element()
             })

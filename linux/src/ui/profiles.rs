@@ -119,8 +119,8 @@ fn profile_card(ui: Ui, editing: Option<Id>) -> View {
         body = body
             .child(field(ui, "First Space", ui.card_space))
             .child(section("Protection and Search"))
-            .child(segmented(levels(), form.level, move |level| update(ui, move |f| f.level = level)))
-            .child(segmented(engines, form.engine, move |ix| update(ui, move |f| f.engine = ix)))
+            .child(segmented("profile-shield", levels(), form.level, move |level| update(ui, move |f| f.level = level)))
+            .child(segmented("profile-engine", engines, form.engine, move |ix| update(ui, move |f| f.engine = ix)))
             .child(note("How strictly this profile blocks trackers, and where it searches. Both can be changed later in Settings."));
         if !others.is_empty() {
             let first = others.first().map(|p| p.id);

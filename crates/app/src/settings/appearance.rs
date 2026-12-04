@@ -48,11 +48,19 @@ type ColorEditor = (Id, Vec<(&'static str, Entity<TextInput>)>, Vec<Subscription
 /// Cards cached for a pane revision and theme generation.
 type Cards = ((u32, u32), Rc<Vec<Card>>);
 
+/// Which Check for Updates is running, so only its button spins.
+#[derive(Clone, Copy, PartialEq)]
+enum Check {
+    Catalog,
+    Theme(Id),
+}
+
 pub(super) struct Pane {
     /// The official theme index, fetched or cached; `None` while this build has no catalog key.
     catalog: Option<shield::catalog::Index>,
     repo: Entity<TextInput>,
     busy: bool,
+    checking: Option<Check>,
     pending: Option<Pending>,
     focused: Option<ThemeRef>,
     colors: Option<ColorEditor>,
@@ -84,6 +92,7 @@ impl Pane {
             repo,
             clearness_track: Rc::default(),
             busy: false,
+            checking: None,
             pending: None,
             focused: None,
             colors: None,
@@ -192,6 +201,7 @@ impl SettingsWindow {
             return;
         }
         self.set_busy(true, cx);
+        self.appearance.checking = existing.map(|(id, _)| Check::Theme(id));
         self.appearance.pending = None;
         self.appearance.message = Some((false, "Asking GitHub\u{2026}".to_owned()));
         cx.notify();
@@ -241,6 +251,7 @@ impl SettingsWindow {
         let last = fetch::last_catalog(&core.disk);
         let now = (browser_core::now() / 1000) as u64;
         self.set_busy(true, cx);
+        self.appearance.checking = Some(Check::Catalog);
         self.appearance.message = Some((false, "Asking GitHub\u{2026}".to_owned()));
         cx.notify();
         let task =
@@ -303,6 +314,7 @@ impl SettingsWindow {
 
     fn set_busy(&mut self, busy: bool, cx: &mut Context<Self>) {
         self.appearance.busy = busy;
+        self.appearance.checking = None;
         crate::shared::core(cx).themes.borrow_mut().store_busy = busy;
     }
 
@@ -355,6 +367,11 @@ impl SettingsWindow {
         Some(div().child(section("Confirm")).child(card).into_any_element())
     }
 
+    /// The last check ended without an error.
+    fn checked_well(&self) -> bool {
+        !self.appearance.message.as_ref().is_some_and(|(error, _)| *error)
+    }
+
     fn official_section(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !crate::themes::catalog_configured() {
             return None;
@@ -376,9 +393,16 @@ impl SettingsWindow {
         let mut list = group();
         if official_installed {
             list = list.child(
-                row(true)
-                    .child(text_block("Updates", "Tarn asks GitHub for the official list only when you click."))
-                    .child(button("theme-catalog", "Check for Updates", false).on_click(cx.listener(|this, _, _, cx| this.fetch_official_catalog(cx)))),
+                row(true).child(text_block("Updates", "Tarn asks GitHub for the official list only when you click.")).child(
+                    ui::controls::progress_button(
+                        "theme-catalog",
+                        "Check for Updates",
+                        false,
+                        self.appearance.checking == Some(Check::Catalog),
+                        self.checked_well(),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.fetch_official_catalog(cx))),
+                ),
             );
         }
         for (ix, official) in rows.into_iter().enumerate() {
@@ -1034,8 +1058,9 @@ impl SettingsWindow {
                 );
         }
         if let (Some(stored), Some(repo_id)) = (card.stored, card.repo_id) {
+            let busy = self.appearance.checking == Some(Check::Theme(stored));
             actions = actions.child(
-                button("theme-update", "Check for Updates", false)
+                ui::controls::progress_button(SharedString::from(format!("theme-update-{stored}")), "Check for Updates", false, busy, self.checked_well())
                     .on_click(cx.listener(move |this, _, _, cx| this.fetch_github(None, Some((stored, repo_id)), cx))),
             );
         }

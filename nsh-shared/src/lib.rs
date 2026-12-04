@@ -17,6 +17,7 @@ pub mod notes;
 pub mod page_overlay;
 pub mod panes;
 pub mod popover;
+pub mod progress;
 pub mod qr;
 pub mod search_fx;
 pub mod sidebar;

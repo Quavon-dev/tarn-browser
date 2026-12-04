@@ -42,7 +42,7 @@ impl SettingsWindow {
                 cx.notify();
             }))
         });
-        pane = pane.child(group().child(wide_row(true, text_block(browser_core::onboarding::CTRL_TAB, mode.note()), segmented().children(ctrl_tab))));
+        pane = pane.child(group().child(wide_row(true, text_block(browser_core::onboarding::CTRL_TAB, mode.note()), segmented("ctrl-tab").children(ctrl_tab))));
         for (title, items) in crate::shortcuts::sections() {
             let mut list = group();
             for (ix, (name, keys)) in items.iter().enumerate() {

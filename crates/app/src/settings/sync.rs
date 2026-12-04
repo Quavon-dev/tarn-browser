@@ -102,7 +102,10 @@ impl SettingsWindow {
                             row(false)
                                 .child(leading_icon(Icon::Reload))
                                 .child(label(status))
-                                .child(tab_stop(button("sync-now", "Sync Now", false)).on_click(cx.listener(|_, _, _, cx| crate::sync::run(cx))))
+                                .child(
+                                    tab_stop(ui::controls::progress_button("sync-now", "Sync Now", false, busy, error.is_none()))
+                                        .on_click(cx.listener(|_, _, _, cx| crate::sync::run(cx))),
+                                )
                                 .child(tab_stop(button("sync-off", "Turn Off", false)).on_click(cx.listener(|this, _, window, cx| this.stop_sync(window, cx)))),
                         ),
                 )

@@ -494,9 +494,9 @@ fn protection(editor: &ProfileEditor, window: &Window, cx: &mut Context<Browser>
                 .on_click(cx.listener(move |b, _, _, cx| b.update_editor(cx, |e| e.level = level)))
         })))
         .child(div().pt_3().pb_1().child(caption("Search engine")))
-        .child(div().flex().ml(px(-4.)).child(focus_ring(div().flex(), ring(1)).child(segmented().children(ENGINES.iter().enumerate().map(|(ix, e)| {
-            segment(("profile-engine", ix), e.name, ix == engine).on_click(cx.listener(move |b, _, _, cx| b.update_editor(cx, |e| e.engine = ix)))
-        })))))
+        .child(div().flex().ml(px(-4.)).child(focus_ring(div().flex(), ring(1)).child(segmented("profile-engine").children(ENGINES.iter().enumerate().map(
+            |(ix, e)| segment(("profile-engine", ix), e.name, ix == engine).on_click(cx.listener(move |b, _, _, cx| b.update_editor(cx, |e| e.engine = ix))),
+        )))))
 }
 
 /// Title, subtitle, body, the footer's leading controls, the confirm label and whether it is enabled.

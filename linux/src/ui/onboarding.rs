@@ -511,8 +511,9 @@ fn colour_body(ui: Ui, s: &Setup) -> View {
     let base = tint.as_ref().and_then(|t| t.colours.first().copied()).unwrap_or(0x8c8c8c);
     let picked = rgb(setup::colour(hue, shade));
     let set_tint = move |f: Box<dyn FnOnce(&mut Tint)>| choose(ui, |c| f(c.tint.get_or_insert_with(Tint::default)));
-    let directions = segmented(ANGLES.map(|(a, n)| (a, n.to_owned())).to_vec(), angle, move |a| set_tint(Box::new(move |t| t.angle = a)));
-    let scheme = segmented(vec![(false, "Dark".to_owned()), (true, "Light".to_owned())], light, move |l| set_tint(Box::new(move |t| t.light = l)));
+    let directions = segmented("tint-angle", ANGLES.map(|(a, n)| (a, n.to_owned())).to_vec(), angle, move |a| set_tint(Box::new(move |t| t.angle = a)));
+    let scheme =
+        segmented("tint-scheme", vec![(false, "Dark".to_owned()), (true, "Light".to_owned())], light, move |l| set_tint(Box::new(move |t| t.light = l)));
     view().flex_col().gap_4().child(swatches).child(
         tarn_nsh_shared::controls::group()
             .p_4()

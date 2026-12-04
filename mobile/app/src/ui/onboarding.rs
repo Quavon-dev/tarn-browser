@@ -326,8 +326,9 @@ fn tile(name: String, logo: View, on: Rc<dyn Fn() -> bool>, press: impl Fn() + '
         .into_element()
 }
 
-fn segments<T: PartialEq + Copy + 'static>(ui: Ui, list: Vec<(String, T)>, read: fn(&State) -> T, set: fn(&mut State, T)) -> View {
+fn segments<T: PartialEq + Copy + 'static>(ui: Ui, id: &'static str, list: Vec<(String, T)>, read: fn(&State) -> T, set: fn(&mut State, T)) -> View {
     segmented(
+        id,
         list.into_iter()
             .map(|(name, value)| {
                 let on = picked(ui, read, value);
@@ -468,12 +469,14 @@ fn colour_body(ui: Ui) -> View {
         slider("Intensity", 0.05, at(Bar::Intensity), move || hex(base()), track(2, move |ix| if ix == 0 { 0x3a3a3c } else { base() }), set(Bar::Intensity));
     let direction = segments(
         ui,
+        "tint-angle",
         ANGLES.iter().map(|(a, n)| (n.to_string(), *a)).collect(),
         |s| s.flow.choices.tint.as_ref().map_or(135, |t| t.angle),
         |s, a| tint(s).angle = a,
     );
     let scheme = segments(
         ui,
+        "tint-scheme",
         vec![("Dark".to_owned(), false), ("Light".to_owned(), true)],
         |s| s.flow.choices.tint.as_ref().is_some_and(|t| t.light),
         |s, l| tint(s).light = l,

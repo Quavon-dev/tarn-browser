@@ -505,7 +505,7 @@ impl SiteSettingsWindow {
             .flex_col()
             .gap_1p5()
             .child(caption("SHIELD FOR THIS SITE").text_size(px(TEXT_TINY)).font_weight(FontWeight::BOLD).text_color(Theme::faint()))
-            .child(segmented().children(segments))
+            .child(segmented("site-shield").children(segments))
             .child(div().text_size(px(TEXT_SMALL)).text_color(Theme::muted()).child(browser_core::shield_card::site_level_line(site, default)))
     }
 
@@ -513,7 +513,7 @@ impl SiteSettingsWindow {
         row(first).h(px(ROW)).flex_none().py_0().gap_2p5().child(icon(glyph, 15., Theme::muted())).child(div().flex_1().one_line(label.into()))
     }
 
-    fn switch_item(id: gpui::ElementId, glyph: Icon, label: &'static str, on: bool) -> gpui::Stateful<gpui::Div> {
+    fn switch_item(id: gpui::ElementId, glyph: Icon, label: &'static str, on: bool) -> ui::motion::Hover<gpui::Stateful<gpui::Div>> {
         let body = div().flex_1().min_w_0().flex().items_center().gap_2p5().child(icon(glyph, 15., Theme::muted())).child(div().flex_1().one_line(label));
         switch_row(id, false, body, on).h(px(ROW)).py_0()
     }
@@ -621,7 +621,7 @@ impl SiteSettingsWindow {
         });
         let (origin, kind) = (row.origin.clone(), row.kind.clone());
         let glyph = Icon::named(browser_core::glyphs::glyph(&row.kind)).unwrap_or(Icon::Info);
-        Self::item(false, glyph, row.label.clone()).child(segmented().children(segments)).child(
+        Self::item(false, glyph, row.label.clone()).child(segmented(("site-permission", ix)).children(segments)).child(
             tab_stop(icon_button(("permission-remove", ix), Icon::Close, true)).tooltip(tooltip("Remove", None)).on_click(cx.listener(
                 move |this, _, _, cx| {
                     this.browser.update(cx, |b, cx| b.set_site_permission(key, &origin, &kind, None, cx)).ok();

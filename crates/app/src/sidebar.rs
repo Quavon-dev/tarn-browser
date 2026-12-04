@@ -612,7 +612,8 @@ fn list(b: &Browser, cx: &mut Context<Browser>) -> Stateful<Div> {
         .track_scroll(&scroll)
         .on_scroll_wheel(cx.listener(|b, _, _, _| b.motion.forget_pointer()))
         .px(px(TILE_GAP))
-        .pb_2()
+        .pb_2();
+    let rows = crate::tab_strip::tab_track("sidebar-glide", rows)
         .when(b.pref(Pref::SidebarChats), |d| d.children(chats(b, cx)))
         .when(b.pref(Pref::SidebarBookmarks), |d| d.children(bookmarks(b, cx)))
         .child(pinned(b, cx))
@@ -925,7 +926,7 @@ fn chevron_turn(open: bool, t: f32) -> gpui::Radians {
 /// wherever it is when clicked again midway.
 fn chevron(id: Id, open: bool) -> AnyElement {
     let glyph = icon(Icon::ChevronRight, ICON_SMALL, Theme::muted());
-    transition(("chevron", id as u64), open as u8 as f32, SLIDE_TO, glyph, |g, t| g.with_transformation(Transformation::rotate(chevron_turn(true, t))))
+    transition(("chevron", id as u64), open as u8 as f32, GROW, glyph, |g, t| g.with_transformation(Transformation::rotate(chevron_turn(true, t))))
         .into_any_element()
 }
 
@@ -1055,21 +1056,9 @@ fn tab_row_in_place(b: &Browser, t: &Tab, indent: f32, cx: &mut Context<Browser>
         .items_center()
         .gap_2p5()
         .rounded(px(Theme::radius_row()))
-        .map(|d| {
-            let highlight = || {
-                let d = div().absolute().inset_0().rounded(px(Theme::radius_row())).bg(Theme::selected()).border_1().border_color(Theme::surface_edge());
-                if active { ui::glass::control(d, Theme::radius_row()) } else { d }
-            };
-            // Grows from the row's middle when it turns active and shrinks back when it stops, turning
-            // round midway on a quick switch back.
-            d.child(transition(("tab-highlight", t.id as u64), active as u8 as f32, SLIDE_TO, highlight(), |el, p| {
-                let inset = |most: f32| px(most * (1. - p));
-                el.top(inset(Theme::tab_row() / 2. - 4.)).bottom(inset(Theme::tab_row() / 2. - 4.)).left(inset(12.)).right(inset(12.)).opacity(p)
-            }))
-        })
+        .child(ui::glide::spot(active, Theme::radius_row()).opacity(lit))
         // The other tabs of a split carry the edge too: in the accent for the split on screen.
         .when(!active && b.splits.contains(key), |d| d.child(edge(if b.in_split(key) { Theme::accent() } else { Theme::faint() })))
-        .when(!active, |d| d.relative().child(hover_fill(Theme::radius_row())))
         .opacity(lit)
         .when(closable && b.motion.rested.is_some() && b.motion.hovered.is_none(), |d| {
             let this = cx.entity().downgrade();
@@ -1717,12 +1706,28 @@ fn group_card_in_place(b: &Browser, ix: usize, g: &Group, cx: &mut Context<Brows
                     })),
             ),
         });
-    let toggling = b.motion.toggled_group.is_some_and(|(gid, at)| gid == id && at.elapsed() < FADE);
     let is_active = |t: &Tab| b.model.active == Some(b.model.key(t));
     let keys: Vec<TabKey> = b.model.tabs.iter().filter(|t| t.kind == TabKind::Ephemeral && t.group_id == Some(id)).map(|t| b.model.key(t)).collect();
+    let reduce = ui::motion::reduced();
+    // Open, the rows come in one after another and the last settles after the card has grown.
+    let settle = if g.collapsed || reduce { GROW } else { GROW.max(ui::motion::stagger_length(keys.len().saturating_sub(1))) };
+    let since = b.motion.toggled_group.filter(|(gid, _)| *gid == id).map(|(_, at)| at.elapsed());
+    let toggling = since.is_some_and(|elapsed| elapsed < settle);
     let all = keys.iter().filter(|k| b.splits.entry(**k, &keys).is_some()).count();
     let active = b.model.tabs.iter().filter(|t| t.group_id == Some(id) && is_active(t)).count();
     let tabs = rows(b, Some(id), |t| !g.collapsed || toggling || is_active(t), None, cx);
+    let opening = since.filter(|_| toggling && !g.collapsed && !reduce);
+    let tabs: Vec<AnyElement> = tabs
+        .into_iter()
+        .enumerate()
+        .map(|(ix, row)| match opening {
+            Some(elapsed) => {
+                let (shown, below) = ui::motion::staggered(elapsed, ix);
+                div().opacity(shown).relative().top(px(below)).child(row).into_any_element()
+            }
+            None => row,
+        })
+        .collect();
     let (from, to) = if g.collapsed { (inner_height(all), inner_height(active)) } else { (inner_height(active), inner_height(all)) };
     let inner = (!tabs.is_empty()).then(|| {
         let card = div()
@@ -1731,12 +1736,15 @@ fn group_card_in_place(b: &Browser, ix: usize, g: &Group, cx: &mut Context<Brows
             .gap(px(Theme::row_gap()))
             .p(px(INNER_PAD))
             // Clipped only while it opens or closes, so rows Tidy sorts in are seen arriving.
-            .when(toggling, |d| d.overflow_hidden())
+            .when(since.is_some_and(|elapsed| elapsed < GROW), |d| d.overflow_hidden())
+            .relative()
             .rounded(px(Theme::radius_row() + INNER_PAD))
             .when(!chrome, |d| d.bg(Theme::raised()).border_1().border_color(Theme::hairline()))
+            .child(ui::glide::surface())
             .children(tabs);
         let key = (if g.collapsed { "group-shut" } else { "group-open" }, id as u64);
-        animate(card, key, FADE, ui::motion::reduced(), move |el, t| if toggling { el.h(px(from + (to - from) * t)) } else { el })
+        let grown = GROW.as_secs_f32() / settle.as_secs_f32();
+        animate_linear(card, key, settle, reduce, move |el, t| if toggling { el.h(px(from + (to - from) * spring((t / grown).min(1.)))) } else { el })
     });
     let tint = Rgba { a: 0.2, ..group_color(g) };
     let card = div()

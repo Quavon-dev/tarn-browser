@@ -36,6 +36,16 @@ All notable changes to Tarn are documented in this file. The format is based on
   back. On macOS and Windows, bookmarking the shown tab briefly turns its star into a check mark, as
   Copy Link in the share menu already did. With Reduce Motion the count and progress jump and the
   check mark simply appears.
+- Controls move with more care on every client. The selected segment, tab, Settings section and menu
+  row glide to their new place, stretching toward it first, and a hover highlight follows the
+  pointer from row to row; tabs on iPad and phones do not glide yet. A switch's knob widens while
+  you hold it, buttons spring back when released, rows in a group or folder rise one after another
+  as it opens, and menus fill in from the top. On every client, Sync Now and the Check for Updates
+  buttons for official themes and for a theme from GitHub turn into a spinner while they work and
+  then into a check mark; Check for Updates under Extensions and Check Now for Tarn's own updates on
+  macOS and Windows do not yet. On macOS and Windows several notifications stack, the newest in
+  front; pointing at them spreads the stack and holds them. With Reduce Motion everything appears in
+  place.
 - Haptics on iOS and Android: a tap under the finger for a switch, a closed tab, Reload, a long
   press, a copied link and an address Tarn does not open, on top of the Gestures layout's own.
   Settings › Appearance › Motion › Haptics turns them off; they also follow the system's setting.

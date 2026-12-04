@@ -414,15 +414,17 @@ impl SettingsWindow {
         let providers = wide_row(
             true,
             text_block("Where questions go", "Only after you press Send."),
-            segmented().children(Provider::offered().filter(|p| !p.is_cli() || ai::Cli::available() || *p == provider).enumerate().map(|(ix, choice)| {
-                tab_stop(segment(("ai-provider", ix), choice.name(), provider == choice)).on_click(cx.listener(move |this, _, _, cx| {
-                    this.with_browser(cx, |b, _, _| {
-                        ai_settings::set_provider(&b.core.disk, choice);
-                    });
-                    this.ai.cli.update(cx, |t, cx| t.set_text("", cx));
-                    cx.notify();
-                }))
-            })),
+            segmented("ai-provider").children(Provider::offered().filter(|p| !p.is_cli() || ai::Cli::available() || *p == provider).enumerate().map(
+                |(ix, choice)| {
+                    tab_stop(segment(("ai-provider", ix), choice.name(), provider == choice)).on_click(cx.listener(move |this, _, _, cx| {
+                        this.with_browser(cx, |b, _, _| {
+                            ai_settings::set_provider(&b.core.disk, choice);
+                        });
+                        this.ai.cli.update(cx, |t, cx| t.set_text("", cx));
+                        cx.notify();
+                    }))
+                },
+            )),
         );
         page = page.child(section("Provider"));
         page = match provider {
@@ -498,7 +500,7 @@ impl SettingsWindow {
         wide_row(
             false,
             text_block("Model", detail),
-            segmented().children(CLAUDE_MODELS.iter().enumerate().map(|(ix, (_, name))| {
+            segmented("ai-model").children(CLAUDE_MODELS.iter().enumerate().map(|(ix, (_, name))| {
                 tab_stop(segment(("ai-claude-model", ix), *name, ix == s.claude_model)).on_click(cx.listener(move |this, _, _, cx| {
                     this.with_browser(cx, |b, _, cx| {
                         ai_settings::set_claude_model(&b.core.disk, ix);

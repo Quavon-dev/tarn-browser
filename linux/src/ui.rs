@@ -933,8 +933,10 @@ fn shown_row(item: ReadSignal<(bool, snapshot::Row)>) -> ReadSignal<snapshot::Ro
     row.read_only()
 }
 
-fn sidebar_rows(ui: Ui, pinned: bool) -> AnyElement {
-    each(
+/// The section's rows, with its loose tabs' highlights gliding between them.
+fn sidebar_rows(ui: Ui, pinned: bool) -> View {
+    let track = motion::Track::new(false);
+    let rows = each(
         move || {
             let rows: Vec<snapshot::Row> = ui.snap.with(|s| s.rows.iter().filter(|r| in_pinned_section(r) == pinned).cloned().collect());
             if pinned { rows.into_iter().map(|r| (false, r)).collect() } else { ui.leaving.around(&rows) }
@@ -942,9 +944,10 @@ fn sidebar_rows(ui: Ui, pinned: bool) -> AnyElement {
         |(gone, r)| (*gone, r.id()),
         move |item, _| match item.get_untracked() {
             (true, row) => leaving_row(ui, &row, MotionChannel::TranslateX, -motion::SWEEP * 1.5),
-            (false, _) => list_row(ui, pinned, shown_row(item)),
+            (false, _) => list_row(ui, pinned, shown_row(item), Some(track)),
         },
-    )
+    );
+    track.around(Theme::selected, Theme::surface_edge, Theme::hover, Theme::radius_row(), vec![rows]).flex_col().gap(px(2.))
 }
 
 /// The loose tab row after `key`'s, which a close under the pointer brings to where `key`'s was.
@@ -959,11 +962,11 @@ fn next_loose_tab(s: &Snapshot, key: TabKey) -> Option<TabKey> {
     tabs.iter().position(|k| *k == key).and_then(|ix| tabs.get(ix + 1).copied())
 }
 
-fn list_row(ui: Ui, pinned: bool, item: ReadSignal<snapshot::Row>) -> AnyElement {
+fn list_row(ui: Ui, pinned: bool, item: ReadSignal<snapshot::Row>, track: Option<motion::Track>) -> AnyElement {
     let kind = item.with_untracked(|r| r.kind.clone());
     let top = item.with_untracked(|r| r.depth) == 0;
     match kind {
-        RowKind::Tab(key) => tab_row(ui, pinned, key, item),
+        RowKind::Tab(key) => tab_row(ui, pinned, key, item, track),
         RowKind::Group(id) => groups::group_card(ui, id, item),
         RowKind::Split(_) => view()
             .flex_row()
@@ -973,7 +976,7 @@ fn list_row(ui: Ui, pinned: bool, item: ReadSignal<snapshot::Row>) -> AnyElement
                 |r| r.id(),
                 move |pane, _| {
                     let RowKind::Tab(key) = pane.with_untracked(|r| r.kind.clone()) else { return view().into_element() };
-                    view().flex_1().min_w(px(0.)).child(tab_row(ui, pinned, key, pane)).into_element()
+                    view().flex_1().min_w(px(0.)).child(tab_row(ui, pinned, key, pane, None)).into_element()
                 },
             ))
             .into_element(),
@@ -1025,7 +1028,11 @@ fn close_or_return(ui: Ui, key: TabKey, item: ReadSignal<snapshot::Row>, rest: b
     }
 }
 
-fn tab_row(ui: Ui, pinned: bool, key: TabKey, item: ReadSignal<snapshot::Row>) -> AnyElement {
+fn track_id(key: TabKey) -> u64 {
+    (key.id as u64) << 1 | u64::from(key.private)
+}
+
+fn tab_row(ui: Ui, pinned: bool, key: TabKey, item: ReadSignal<snapshot::Row>, track: Option<motion::Track>) -> AnyElement {
     let depth = indent(ui, item);
     let name = move || item.with(|r| r.label.clone());
     let active = move || item.with(|r| r.active);
@@ -1063,6 +1070,7 @@ fn tab_row(ui: Ui, pinned: bool, key: TabKey, item: ReadSignal<snapshot::Row>) -
     let closing = move || under() || active();
     let tab = keyboard_row(ui, item.with_untracked(snapshot::Row::id), row(move || Some(SharedString::from(name())), move || act(ui, |b| b.activate(key))))
         .on_press_down(move || ui.dragging.set(Some(key)))
+        .when(track.is_some(), |row| row.hover(|s| s.bg(rgba(0))))
         .h(move || px(Theme::tab_row()))
         .relative()
         .pl(move || px(10. + depth() * 16.))
@@ -1071,7 +1079,7 @@ fn tab_row(ui: Ui, pinned: bool, key: TabKey, item: ReadSignal<snapshot::Row>) -
         .bg(move || if dropping().is_some() { Theme::accent_soft() } else { rgba(0) })
         .border_1()
         .border_color(Theme::clear())
-        .child(motion::highlight(move || active() && dropping().is_none(), Theme::selected, Theme::surface_edge, Theme::radius_row()))
+        .child(motion::highlight(move || track.is_none() && active() && dropping().is_none(), Theme::selected, Theme::surface_edge, Theme::radius_row()))
         .child(dynamic(move || edge().map(|color| view().absolute().left(px(0.)).top(px(7.)).bottom(px(7.)).w(px(3.)).rounded_full().bg(color))))
         .child(when(move || dropping().is_some(), || view().absolute().inset_0().rounded(px(Theme::radius_row())).border_1().border_color(Theme::accent())))
         .child({
@@ -1149,8 +1157,12 @@ fn tab_row(ui: Ui, pinned: bool, key: TabKey, item: ReadSignal<snapshot::Row>) -
     let below = signal(false);
     // Where the dragged tab lands when dropped here: below this row over its lower half.
     let landing = move || ui.dragging.get().filter(|d| *d != key && hovered.get() && dropping().is_none()).map(|_| below.get());
-    view()
-        .relative()
+    let frame = view().relative();
+    let frame = match track {
+        Some(track) => track.row(track_id(key), active, frame),
+        None => frame,
+    };
+    frame
         .on_mouse_up(move |_: &MouseEvent| split::drop_on_row(ui, key, below.get_untracked()))
         .on_mouse_enter(move |e: &MouseEvent| {
             hover(true);
@@ -1805,6 +1817,7 @@ fn toggle_tabs_on_top(ui: Ui) {
 }
 
 fn tab_strip(ui: Ui) -> View {
+    let track = motion::Track::new(true);
     let tabs = each(
         move || ui.snap.with(|s| ui.strip_leaving.around(&s.strip)),
         |(gone, r)| (*gone, r.id()),
@@ -1812,17 +1825,15 @@ fn tab_strip(ui: Ui) -> View {
             (true, row) => {
                 view().flex_1().min_w(px(0.)).max_w(px(200.)).child(leaving_row(ui, &row, MotionChannel::TranslateY, motion::TILE_RISE)).into_element()
             }
-            (false, _) => strip_tab(ui, shown_row(item)),
+            (false, _) => strip_tab(ui, shown_row(item), track),
         },
     );
-    over_tabs(ui, view()).flex_row().items_center().gap(px(4.)).pb(px(8.)).min_w(px(0.)).accessible(true).label("Tabs").child(tabs).child(icon_button(
-        icons::PLUS,
-        "New tab",
-        move || new_tab(ui),
-    ))
+    let new = icon_button(icons::PLUS, "New tab", move || new_tab(ui)).into_element();
+    let tabs = track.around(Theme::selected, Theme::surface_edge, Theme::hover, Theme::radius_row(), vec![tabs, new]).flex_row().items_center().gap(px(4.));
+    over_tabs(ui, view()).flex_row().items_center().pb(px(8.)).min_w(px(0.)).accessible(true).label("Tabs").child(tabs.flex_1().min_w(px(0.)))
 }
 
-fn strip_tab(ui: Ui, item: ReadSignal<snapshot::Row>) -> AnyElement {
+fn strip_tab(ui: Ui, item: ReadSignal<snapshot::Row>, track: motion::Track) -> AnyElement {
     let RowKind::Tab(key) = item.with_untracked(|r| r.kind.clone()) else { return view().into_element() };
     let pinned = item.with_untracked(|r| r.pinned);
     let name = move || item.with(|r| r.label.clone());
@@ -1831,10 +1842,9 @@ fn strip_tab(ui: Ui, item: ReadSignal<snapshot::Row>) -> AnyElement {
     let chip = row(move || Some(SharedString::from(name())), move || act(ui, |b| b.activate(key)))
         .h(move || px(Theme::tab_row()))
         .gap_2()
-        .bg(move || if active() { Theme::selected() } else { rgba(0) })
+        .hover(|s| s.bg(rgba(0)))
         .border_1()
-        .border_color(move || if active() { Theme::surface_edge() } else { Theme::clear() })
-        .smooth()
+        .border_color(Theme::clear())
         .child(dynamic(move || {
             let (host, asleep) = item.with(|r| (r.host.clone(), r.asleep));
             site_tile(ui, &host, 16.).opacity(if asleep { 0.4_f32 } else { 1. })
@@ -1856,7 +1866,8 @@ fn strip_tab(ui: Ui, item: ReadSignal<snapshot::Row>) -> AnyElement {
             )
             .child(icon_button(icons::CLOSE, "Close tab", move || act(ui, |b| b.close_tab(key))))
     };
-    view()
+    track
+        .row(track_id(key), active, view())
         .bind_motion(&rise)
         .on_context_menu(move |_: &ContextMenuEvent| tab_menu(ui, key))
         .style_when(move || !pinned, |s| s.flex_1().min_w(px(0.)).max_w(px(200.)))
