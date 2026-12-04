@@ -14,9 +14,10 @@ fn the_page_menu_shows_tiles_and_opens_capture_and_more_in_place() {
     config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::now());
     let mut app = Headless::start(config).unwrap();
     app.wait_for("label:Tabs 1").unwrap();
+    app.press("label:New Tab").unwrap();
     app.type_text("id:address", "example.com").unwrap();
     app.submit("id:address").unwrap();
-    app.wait_for("label:Share").unwrap();
+    app.wait_for("label:Address: example.com").unwrap();
 
     app.press("label:Menu").unwrap();
     app.wait_for("label:Find in Page").unwrap();
@@ -67,6 +68,8 @@ fn the_page_menu_shows_tiles_and_opens_capture_and_more_in_place() {
     app.press("label:Menu").unwrap();
     app.wait_for_gone("label:Find in Tabs", WAIT).unwrap();
     app.press("label:Tabs 1").unwrap();
+    app.wait_for("label:example.com").unwrap();
+    app.long_press("label:example.com").unwrap();
     app.wait_for("label:Find in Tabs").unwrap();
     app.press("label:Find in Tabs").unwrap();
     app.wait_for("label:Back to Menu").unwrap();

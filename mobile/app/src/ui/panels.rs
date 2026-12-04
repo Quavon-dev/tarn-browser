@@ -167,6 +167,13 @@ pub(super) fn typing_in_sheet(ui: Ui) -> bool {
     keyboard_height().0 > 0. && !ui.editing.get() && !ui.mac.get() && !matches!(ui.screen.get(), Screen::Browse | Screen::Find | Screen::Share)
 }
 
+const GRABBER: f32 = 5.;
+
+pub(super) fn header_height(ui: Ui) -> f32 {
+    let grabber = if ui.wide() { 0. } else { 8. + GRABBER };
+    grabber + 8. + TOUCH_TARGET
+}
+
 fn sheet(ui: Ui, screen: Screen, body: AnyElement, leaving: impl Fn() -> bool + 'static) -> impl IntoElement {
     let name = title(screen);
     let inside = move || (screen == Screen::Settings && !ui.mac.get()).then(|| ui.settings_pane.get()).and_then(|pane| touch_up(pane).map(|up| (pane, up)));
@@ -206,7 +213,7 @@ fn sheet(ui: Ui, screen: Screen, body: AnyElement, leaving: impl Fn() -> bool + 
     let laid = height.clone();
     let reduced = tarn_nsh_shared::motion::reduced();
     let top = view()
-        .child(dynamic(move || (!ui.wide()).then(|| view().items_center().pt_2().child(view().w(px(36.)).h(px(5.)).rounded_full().bg(Theme::faint)))))
+        .child(dynamic(move || (!ui.wide()).then(|| view().items_center().pt_2().child(view().w(px(36.)).h(px(GRABBER)).rounded_full().bg(Theme::faint)))))
         .child(header)
         .claim_touches(TouchClaim::on_pan(PanActivation::vertical(px(moves::SLOP), px(moves::SLOP))))
         .pan_enabled(move || !ui.wide());

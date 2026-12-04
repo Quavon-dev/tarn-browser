@@ -1133,6 +1133,7 @@ pub fn App() -> impl IntoElement {
                     view()
                         .z_index(1)
                         .style_when(move || ui.browsing() || gesture::overview(ui), |s| s.absolute().top(px(0.)).left(px(0.)).right(px(0.)))
+                        .style_when(move || gesture::overview(ui), move |s| s.top(px(panels::header_height(ui))))
                         .child(notice(ui))
                         .child(sheets::picking_banner(ui))
                         .child(bars::page_error(ui))
