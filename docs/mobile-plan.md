@@ -1037,7 +1037,9 @@ and Touch; a stored Mac shows as Gestures there, and Settings marks Gestures, un
 
 Gestures, offered on every size, replaces the top and bottom bars with one bar at the bottom and gives the
 page the rest of the screen. Its deck of cards is the Tabs screen; a long press on a card opens the Tabs list,
-so every Tabs action stays reachable, and other long presses reach what the bar leaves out. In every layout,
+so every Tabs action stays reachable, and other long presses reach what the bar leaves out. Like the Tabs list, the
+deck shows the current space only: above it, the space's name opens Spaces, a field narrows the cards by title
+and address (`browser_core::find::matches`), and Close All closes the space's unpinned tabs with Undo. In every layout,
 pulling the page down from its top reloads it (`pullReload`). Which swipe
 switches tabs, opens or leaves the deck, tucks the bar away or closes a card is decided in the shared core, so
 a client that adds the layout reuses those thresholds rather than tuning its own. Deck previews are page

@@ -5,6 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
+use browser_core::find;
 use browser_core::gesture::{self as moves, DECK_GAP, DECK_REACH};
 use browser_core::haptics::Event;
 use browser_core::tabs::TabKey;
@@ -12,8 +13,8 @@ use nsh_core::prelude::*;
 use tarn_nsh_shared::haptics::play;
 use tarn_nsh_shared::motion as m;
 
-use super::super::{Screen, Ui, label};
-use super::{held, light, settle, spring};
+use super::super::{Screen, Ui, bars, label, pill, text_field};
+use super::{PressStyle, held, light, settle, spring};
 use crate::theme::{TEXT, TOUCH_TARGET, Theme};
 
 const WIDTH_SHARE: f32 = 0.76;
@@ -24,6 +25,8 @@ const TITLE_ICON: f32 = 18.;
 const PLACEHOLDER_ICON: f32 = 44.;
 const FLY: Duration = Duration::from_millis(200);
 const ZOOM: Duration = Duration::from_millis(260);
+const HEAD: f32 = TOUCH_TARGET + 16.;
+const SPACE_MAX: f32 = 140.;
 
 #[derive(Clone)]
 struct Deck {
@@ -64,10 +67,69 @@ fn card_size((width, height): (f32, f32)) -> (f32, f32) {
 }
 
 pub(in crate::ui) fn deck(ui: Ui) -> impl IntoElement {
-    let order = computed(move || ui.read(|s| s.model.visible_tab_order()));
+    let query = signal(String::new());
+    let any = computed(move || ui.read(|s| !s.model.visible_tab_order().is_empty()));
+    dynamic(move || {
+        if !any.get() {
+            return super::start(ui).into_element();
+        }
+        view().flex_1().child(head(ui, query)).child(cards(ui, query)).into_element()
+    })
+}
+
+fn head(ui: Ui, query: Signal<String>) -> View {
+    let name = move || ui.read(|s| s.model.current_space().map(|c| c.space.name.clone()).unwrap_or_default());
+    let shown = move || bars::mode_name(ui).map_or_else(name, str::to_owned);
+    let closable = move || query.with(|q| q.trim().is_empty()) && ui.read(|s| !s.model.ephemeral_keys().is_empty());
+    let space = held(move || SharedString::from(format!("Spaces: {}", shown())))
+        .h(px(TOUCH_TARGET))
+        .max_w(px(SPACE_MAX))
+        .flex_row()
+        .items_center()
+        .gap_1()
+        .px_3()
+        .rounded(px(Theme::radius_control(TOUCH_TARGET)))
+        .bg(Theme::control)
+        .smooth_press()
+        .on_press(move || {
+            light();
+            ui.show(Screen::Spaces);
+        })
+        .child(bars::private_label(ui))
+        .child(dynamic(move || bars::mode_name(ui).is_none().then(|| label(name()).number_of_lines(1).text_color(Theme::space_label))));
+    let search = text_field("Search tabs", "Search Tabs")
+        .flex_1()
+        .min_w_0()
+        .value(move || query.get())
+        .on_change(move |v: &str| query.set(v.to_owned()))
+        .return_key_type(ReturnKeyType::Search)
+        .auto_capitalize(AutoCapitalize::None)
+        .auto_correct(false)
+        .test_id("deck-search");
+    let close_all = dynamic(move || {
+        closable().then(|| {
+            pill("Close All", move || {
+                play(Event::TabClosed);
+                ui.act(|s| {
+                    let keys = s.model.ephemeral_keys();
+                    s.close_many(&keys);
+                    Vec::new()
+                });
+            })
+        })
+    });
+    view().h(px(HEAD)).flex_row().items_center().gap_2().px_3().child(space).child(search).child(close_all)
+}
+
+fn cards(ui: Ui, query: Signal<String>) -> impl IntoElement {
+    let order = computed(move || {
+        let query = query.get();
+        let query = query.trim();
+        ui.read(|s| s.model.visible_tab_order().into_iter().filter(|k| find::matches(query, &s.tab_title(*k), &s.tab_url(*k))).collect::<Vec<_>>())
+    });
     let size = computed(move || {
         let s = ui.area.get().size;
-        (s.width.0, s.height.0)
+        (s.width.0, (s.height.0 - HEAD).max(1.))
     });
     let (x, shift) = (animated_value(0.), animated_value(0.));
     let at = signal(None::<usize>);
@@ -83,7 +145,7 @@ pub(in crate::ui) fn deck(ui: Ui) -> impl IntoElement {
             closed.set(None);
         }
         if keys.is_empty() {
-            return super::start(ui).into_element();
+            return view().flex_1().items_center().pt_8().child(label("No tabs match").text_color(Theme::muted)).into_element();
         }
         let size = size.get();
         let deck = Deck { ui, x, shift, at, closed: closed.clone(), gone: gone.clone(), size, card: card_size(size), len: keys.len() };

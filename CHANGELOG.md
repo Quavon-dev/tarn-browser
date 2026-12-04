@@ -65,6 +65,9 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- On iOS and Android, the Gestures layout's deck of tab cards has a search field that narrows the
+  cards to tabs whose title or address match, a Close All button that closes the space's unpinned
+  tabs with Undo, and the space's name, marked when private, which opens Spaces to switch.
 - A new first run: after the opening glide, five short scenes ask what most people set once. Bring
   your bookmarks, history and sign-ins over from the browser you used, which is read only once you
   press Continue and then counts up what came over; pick a look (Night, Daylight or Dusk) with
