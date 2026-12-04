@@ -5,6 +5,7 @@
 //! store that loads only the install's `tarn-extension://` origin. The background page stays
 //! hidden; the popup is placed under the toolbar button until it is closed.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use shield::ShieldLevel;
@@ -14,6 +15,19 @@ use crate::tarn_ext::{PageSpec, SCHEME};
 use crate::{DataStore, Event, Host};
 
 const POPUP_SIZE: (f64, f64) = (360.0, 480.0);
+/// A toolbar button's height: the popup starts this far below the click, so it never covers the button.
+const BUTTON_HEIGHT: f64 = 28.0;
+
+thread_local! {
+    static SHOWN: RefCell<Option<Rc<dyn Fn()>>> = const { RefCell::new(None) };
+}
+
+/// Closes the open popup, as a click outside a transient popover does on macOS.
+pub(crate) fn dismiss_popup() {
+    if let Some(closed) = SHOWN.take() {
+        closed();
+    }
+}
 
 pub struct ExtensionPage {
     view: crate::chromium::WebView,
@@ -45,14 +59,18 @@ impl ExtensionPage {
         self.view.post_to_page(json);
     }
 
-    /// Shows the page below `x, y` (shell points, origin top-left), its right edge there, or its
-    /// left edge when the window has no room for it left of `x`, as for a button in the sidebar.
+    /// Shows the page below a click at `x, y` (shell points, origin top-left) on a toolbar button,
+    /// its right edge at `x`, or its left edge when the window has no room for it left of `x`, as
+    /// for a button in the sidebar.
     pub fn show_popup(&self, _host: &Host, x: f64, y: f64) {
+        self.forget();
+        dismiss_popup();
         let left = if x >= POPUP_SIZE.0 { x - POPUP_SIZE.0 } else { x };
-        self.view.set_frame(left, y, POPUP_SIZE.0, POPUP_SIZE.1);
+        self.view.set_frame(left, y + BUTTON_HEIGHT, POPUP_SIZE.0, POPUP_SIZE.1);
         self.view.set_visible(true);
         self.view.raise();
         self.view.focus();
+        SHOWN.set(Some(self.closed.clone()));
     }
 
     /// Shows the page at `frame` (shell points, origin top-left) of the window it was made for,
@@ -63,8 +81,23 @@ impl ExtensionPage {
         self.view.set_visible(true);
     }
 
+    fn forget(&self) {
+        SHOWN.with_borrow_mut(|shown| {
+            if shown.as_ref().is_some_and(|closed| Rc::ptr_eq(closed, &self.closed)) {
+                *shown = None;
+            }
+        });
+    }
+
     pub fn close_popup(&self) {
         self.view.set_visible(false);
+        self.forget();
         (self.closed)();
+    }
+}
+
+impl Drop for ExtensionPage {
+    fn drop(&mut self) {
+        self.forget();
     }
 }

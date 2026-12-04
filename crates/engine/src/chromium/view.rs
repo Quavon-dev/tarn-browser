@@ -636,6 +636,11 @@ wrap_client! {
             Some(TarnKeys::new(self.id))
         }
 
+        #[cfg(windows)]
+        fn focus_handler(&self) -> Option<FocusHandler> {
+            Some(TarnFocus::new(self.id))
+        }
+
         fn on_process_message_received(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, _source: ProcessId, message: Option<&mut ProcessMessage>) -> i32 {
             let Some(message) = message.filter(|m| CefString::from(&m.name()).to_string() == super::runtime::RENDERER_PID) else { return 0 };
             // Only the main frame's process counts, and a renderer is untrusted: the pid must name one of Tarn's own processes.
@@ -1954,6 +1959,21 @@ wrap_find_handler! {
             {
                 let script = crate::page_scripts::reveal_script((rect.x, rect.y, rect.width, rect.height), 1.2f64.powf(host.zoom_level()));
                 isolated(&tab, host, &script, false, |_| {});
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+wrap_focus_handler! {
+    struct TarnFocus {
+        id: u64,
+    }
+
+    impl FocusHandler {
+        fn on_got_focus(&self, _browser: Option<&mut Browser>) {
+            if tab(self.id).is_some_and(|t| t.tarn.borrow().page.is_none()) {
+                crate::tarn_page_windows::dismiss_popup();
             }
         }
     }
