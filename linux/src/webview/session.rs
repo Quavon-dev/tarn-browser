@@ -324,7 +324,8 @@ pub fn create_private_dir(dir: &Path) -> std::io::Result<()> {
 }
 
 pub fn downloads_dir() -> PathBuf {
-    glib::user_special_dir(glib::UserDirectory::Downloads).unwrap_or_else(|| glib::home_dir().join("Downloads"))
+    let platform = glib::user_special_dir(glib::UserDirectory::Downloads).unwrap_or_else(|| glib::home_dir().join("Downloads"));
+    engine::downloads::folder(Some(platform.clone())).unwrap_or(platform)
 }
 
 pub fn destination(dir: &Path, suggested: &str, sort: bool) -> PathBuf {

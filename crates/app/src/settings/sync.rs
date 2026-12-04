@@ -22,8 +22,8 @@ pub(super) struct Pane {
 impl Pane {
     pub(super) fn new(cx: &mut Context<SettingsWindow>) -> Pane {
         Pane {
-            passphrase: cx.new(|cx| TextInput::new("Passphrase", cx).masked()),
-            confirmation: cx.new(|cx| TextInput::new("Passphrase again, for a new sync set", cx).masked()),
+            passphrase: cx.new(|cx| TextInput::new("Passphrase", cx).tab_stop().masked()),
+            confirmation: cx.new(|cx| TextInput::new("Passphrase again, for a new sync set", cx).tab_stop().masked()),
             folder: None,
             message: None,
         }
@@ -143,10 +143,10 @@ impl SettingsWindow {
                     )
                     .child(
                         row(false)
-                            .child(div().flex_1().child(text_block(
+                            .child(text_block(
                                 if busy { "Making the key…" } else { "Start a new sync set, or join one" },
                                 "Join a set another device made in this folder with its passphrase. Each device needs a moment to make the key.",
-                            )))
+                            ))
                             .child(tab_stop(button("sync-join", "Join", false)).on_click(cx.listener(move |this, _, _, cx| this.start_sync(id, true, cx))))
                             .child(tab_stop(button("sync-new", "Start New", true)).on_click(cx.listener(move |this, _, _, cx| this.start_sync(id, false, cx)))),
                     ),

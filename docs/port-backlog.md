@@ -21,6 +21,114 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### Switching to an empty space puts the cursor in its start field (2026-12-04)
+
+What it does: switching to a space with no tabs, such as a new private space, opens the start
+page's field with the cursor in it, so the user can type an address straight away.
+Shared API: none; the shell opens its New Tab command once the switch leaves no active tab.
+Reference: `crates/app/src/browser/views.rs` (the deferred `open_command(CommandMode::NewTab, ..)`
+after a space switch).
+
+- [x] Windows
+- [x] macOS — shared code, not yet built or run on a Mac
+- [ ] Linux — `linux/src/browser/spaces.rs` (`switch_space_by_user`): focus the start page's field
+  when the space has no tab
+- [ ] iOS — `mobile/app/src/shell.rs` (`switch_space`): open the address field, or decide that a
+  touch client leaves the keyboard closed and tick it with the reason
+- [ ] Android — as iOS
+
+### Library search narrows the Library's own rows (2026-12-04)
+
+What it does: typing in the Library's search also narrows its History, Bookmarks, Downloads,
+Snapshots and Memory rows to those whose name matches, so "mem" and Return opens Memory.
+Shared API: none; each Library filters its rows by the query it already has.
+Reference: `crates/app/src/library/entries.rs` (`entries`, the `pages` list).
+
+- [x] Windows
+- [x] macOS — shared code, not yet built or run on a Mac
+- [ ] Linux — the panel links in `linux/src/ui/library.rs` stay listed whatever the search says
+- [ ] iOS — `mobile/app/src/ui/panels.rs`, if its Library lists these pages beside a search
+- [ ] Android — as iOS
+
+### A new profile's first space takes the profile's name (2026-12-04)
+
+What it does: a profile made in the profile editor starts with one space named after the profile
+instead of "Home", so the space switcher no longer lists several spaces called "Home".
+Shared API: `store::Store::create_profile` with the space names.
+Reference: `crates/app/src/profiles.rs` (the `None` arm that creates the profile).
+
+- [x] Windows
+- [x] macOS — shared code, not yet built or run on a Mac
+- [ ] Linux — `linux/src/ui/profiles.rs` fills the new profile's space field with "Home", and
+  `linux/src/browser/profiles.rs` creates `["Home", "", ""]`
+- [ ] iOS — `mobile/app` has no profile editor yet; name the first space after the profile when it gets one
+- [ ] Android — as iOS
+
+### View Page Source (2026-12-04)
+
+What it does: View Page Source in the command bar and the View menu shows the active tab's markup
+in place of the page, read from the document the tab holds, until the user closes it or leaves
+the page; nothing at Lockdown. Tarn still refuses `view-source:` addresses.
+Shared API: `palette::Command::ViewSource`, `engine::page_scripts::page_source_script` (the web
+view operation `page_source`, `docs/shared-core.md` §1).
+Reference: `crates/app/src/devtools.rs` (`render_source`), `crates/app/src/browser/events.rs`
+(`view_source`).
+
+- [x] Windows
+- [x] macOS — shared code and the WebKit `page_source`, not yet built or run on a Mac
+- [ ] Linux — the operation in `linux/src/webview` and the command in `linux/src/ui/tools.rs`
+  (`command_for` returns `None` today)
+- [ ] iOS — the operation in the WKWebView component and the command in `OFFERED`
+  (`mobile/app/src/ui/mac/toolbar.rs`)
+- [ ] Android — as iOS, in `TarnWebView`'s page world
+
+### An extension popup takes its page's size (2026-12-04)
+
+What it does: an extension's popup is as wide and tall as its page asks for, within Chrome's
+limits (25 to 800 points wide, 25 to 600 high), instead of a fixed 360 by 480 points.
+Shared API: `engine::page_scripts::{POPUP_SIZE_SCRIPT, popup_size}`, run in the popup's page once
+it has loaded.
+Reference: `crates/engine/src/tarn_page_windows.rs` (`fit_popup`).
+
+- [x] Windows
+- [ ] macOS — `crates/engine/src/tarn_webkit.rs` sets the popover's `contentSize` to `POPUP_SIZE`
+- [ ] Linux — `linux/src/ui/extensions.rs` (`POPUP_WIDTH`, `POPUP_HEIGHT`)
+- [ ] iOS — the popup screen (`show_popup`) in `mobile/app/src/extensions.rs`
+- [ ] Android — as iOS
+
+### A peeked page's dialogs (2026-12-04)
+
+What it does: when the page in a link peek calls `alert`, `confirm` or `prompt`, it moves into a
+tab, as Open in Tab does, and the dialog shows there with the tab's prompt card and origin chip,
+instead of being dropped (`alert`) or answered Cancel (`confirm`, `prompt`). In a mini window or
+over a burner tab the dialog is still declined, so a page never raises a window or replaces a tab.
+Shared API: `engine::Event::Prompt` with `PromptKind::{Alert, Confirm, Text}`.
+Reference: `crates/app/src/link_peek.rs` (`on_peek_event`, `move_link_peek_to_tab`).
+
+- [x] Windows
+- [x] macOS — shared code, not yet built or run on a Mac
+- [ ] Linux — `linux/src/browser/link_peek.rs` declines them (`on_peek_event`, "prompt"); Open in
+  Tab loads the page again, so the dialog would need a card in the peek itself
+  (`linux/src/ui/link_peek.rs`)
+- [x] iOS — no link peek
+- [x] Android — no link peek
+
+### A page that closes its window closes its tab (2026-12-04)
+
+What it does: when a page calls `window.close()` and the engine allows it (a window a script
+opened, such as a sign-in pop-up that is done, or a tab with one page in its history), its tab
+closes, instead of staying open on a blank view (Chromium) or on the page (WebKit).
+Shared API: `engine::Event::Closed`.
+Reference: `crates/engine/src/chromium/view.rs` (`on_before_close`, `Tab::released`),
+`crates/engine/src/delegates.rs` (`webViewDidClose:`), `crates/app/src/browser/events.rs`.
+
+- [x] Windows
+- [x] macOS — the WebKit `webViewDidClose:` delegate and the shared Chromium path are written but
+  not yet built or run on a Mac
+- [ ] Linux — WebKitGTK's `close` signal in `linux/src/webview`, an NSH `closed` event closing the tab
+- [ ] iOS — `webViewDidClose:` in `mobile/ios`
+- [ ] Android — `WebChromeClient.onCloseWindow` in `TarnWebView`
+
 ### Bookmarks in the sidebar and a Library that stays open (2026-12-03)
 
 What it does: the sidebar lists the profile's bookmarks under a folded Bookmarks header, folders

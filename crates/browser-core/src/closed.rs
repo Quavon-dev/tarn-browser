@@ -65,8 +65,8 @@ impl Closed {
         spaces.iter().position(|s| (s.private, s.space.profile_id, s.space.id) == (self.private, self.profile_id, self.space_id))
     }
 
-    /// Recreates the tabs at the end of their space, a closed group as a new group holding them,
-    /// and returns the last tab. A tab whose group still exists goes back into it; ids are
+    /// Recreates the tabs where they were in their space, a closed group as a new group holding
+    /// them, and returns the last tab. A tab whose group still exists goes back into it; ids are
     /// reused, so the name must match too.
     pub fn restore<D: WebsiteData>(&self, core: &Core<D>) -> Option<Id> {
         let store = core.store(self.private);
@@ -77,9 +77,21 @@ impl Closed {
             Some(group.id)
         });
         let groups = store.groups(self.space_id).unwrap_or_default();
+        let open: Vec<i64> = store
+            .tabs(self.space_id)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|t| t.kind == TabKind::Ephemeral && t.folder_id.is_none())
+            .map(|t| t.position)
+            .collect();
         let mut last = None;
-        for closed in &self.tabs {
+        let mut restored = 0;
+        let mut tabs: Vec<&ClosedTab> = self.tabs.iter().collect();
+        tabs.sort_by_key(|t| t.position);
+        for closed in tabs {
             let Ok(tab) = store.create_tab(self.space_id, TabKind::Ephemeral, None, &closed.url, &closed.title) else { continue };
+            store.move_tab(tab.id, TabKind::Ephemeral, None, open.iter().filter(|p| **p < closed.position).count() + restored).ok();
+            restored += 1;
             store.set_interaction_state(tab.id, closed.state.as_deref()).ok();
             if closed.web_engine.is_some() {
                 store.set_tab_web_engine(tab.id, closed.web_engine).ok();
@@ -479,6 +491,43 @@ mod tests {
         let tabs = store.tabs(space_id).unwrap();
         let group_of = |url: &str| tabs.iter().find(|t| t.url == url).unwrap().group_id;
         assert_eq!((group_of("https://c.test/"), group_of("https://d.test/")), (Some(kept), None));
+    }
+
+    #[test]
+    fn a_reopened_tab_returns_to_its_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = TestCore::open(dir.path(), false);
+        let profile = core.disk.create_profile("P", "u", false).unwrap().id;
+        let space_id = core.disk.create_space(profile, "Home", "").unwrap().id;
+        let made: Vec<_> =
+            ["a", "b", "c", "d"].map(|n| core.disk.create_tab(space_id, TabKind::Ephemeral, None, &format!("https://{n}.test/"), "").unwrap()).into();
+        core.disk.delete_tab(made[0].id).unwrap();
+        let c = core.disk.tab(made[2].id).unwrap();
+        core.disk.delete_tab(c.id).unwrap();
+        let mut closed = closed(false, profile, space_id, &c.url);
+        closed.tabs[0].position = c.position;
+        closed.restore(&core).unwrap();
+        let urls: Vec<_> = core.disk.tabs(space_id).unwrap().into_iter().map(|t| t.url).collect();
+        assert_eq!(urls, ["https://b.test/", "https://c.test/", "https://d.test/"], "a gap left by an earlier close does not shift it");
+    }
+
+    #[test]
+    fn reopened_tabs_return_to_their_places_in_any_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = TestCore::open(dir.path(), false);
+        let profile = core.disk.create_profile("P", "u", false).unwrap().id;
+        let space_id = core.disk.create_space(profile, "Home", "").unwrap().id;
+        let made: Vec<_> =
+            ["a", "b", "c", "d"].map(|n| core.disk.create_tab(space_id, TabKind::Ephemeral, None, &format!("https://{n}.test/"), "").unwrap()).into();
+        let gone: Vec<_> = [3, 1].map(|ix| core.disk.tab(made[ix].id).unwrap()).into();
+        let mut closed = closed(false, profile, space_id, &gone[0].url);
+        closed.tabs[0].position = gone[0].position;
+        let second = ClosedTab { url: gone[1].url.clone(), title: String::new(), state: None, position: gone[1].position, group: None, web_engine: None };
+        closed.tabs.push(second);
+        gone.iter().for_each(|t| core.disk.delete_tab(t.id).unwrap());
+        closed.restore(&core).unwrap();
+        let urls: Vec<_> = core.disk.tabs(space_id).unwrap().into_iter().map(|t| t.url).collect();
+        assert_eq!(urls, ["https://a.test/", "https://b.test/", "https://c.test/", "https://d.test/"]);
     }
 
     #[test]

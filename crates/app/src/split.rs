@@ -463,7 +463,7 @@ fn pane(b: &Browser, splits: &Rc<split::Splits<TabKey>>, ix: usize, key: TabKey,
 
     let view = b.views.get(&key).cloned();
     let blocked = b.pages.get(&key).and_then(|p| p.blocked.as_ref());
-    let json = b.json_pages.get(&key);
+    let json = b.dev_pages.get(&key);
     let capture = crate::capture_overlay::render(b, key, cx);
     let cert = if blocked.is_none() { crate::blocking::render_cert_page(b, key, cx) } else { None };
     let warned = blocked.is_some() || cert.is_some();
@@ -508,7 +508,7 @@ fn pane(b: &Browser, splits: &Rc<split::Splits<TabKey>>, ix: usize, key: TabKey,
         .children(match (blocked, json) {
             (Some(blocked), _) => Some(crate::blocking::render_blocked(blocked, cx)),
             _ if cert.is_some() => cert,
-            (None, Some(json)) => Some(crate::devtools::render_json(key, json, cx)),
+            (None, Some(json)) => Some(crate::devtools::render(key, json, cx)),
             (None, None) => None,
         })
         .children(capture)

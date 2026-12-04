@@ -251,6 +251,13 @@ pub fn into_private_network(target: &Url, from: Option<&Url>, user_started: bool
 /// page's script or a swipe does not count.
 pub const RESEND_STOPPED: &str = "A form was not sent again. Use Back, Forward or Reload to be asked whether to send it.";
 
+/// The page a main-frame navigation leaves, for `into_private_network`: the frame's URL, or, when
+/// the page's renderer ended and left none, the page a reload loads again. A redirect hop of that
+/// reload leaves an unknown page.
+pub fn page_left(frame: Option<Url>, target: &Url, reload: bool, redirect: bool) -> Option<Url> {
+    frame.or_else(|| (reload && !redirect).then(|| target.clone()))
+}
+
 /// The notice for a navigation `into_private_network` refused; shells offer to open it anyway.
 pub const LOCAL_NETWORK_BLOCKED: &str = "An address on your local network was blocked.";
 
@@ -468,6 +475,13 @@ mod tests {
             assert!(super::into_private_network(&u(name), Some(&public), false, true), "{name}");
         }
         assert!(super::into_private_network(&u("http://fritz.box/"), Some(&public), false, true), "a router's own name");
+        let router = u("http://192.168.1.1/");
+        let left = super::page_left(None, &router, true, false);
+        assert!(!super::into_private_network(&router, left.as_ref(), false, true), "a local page reloaded after its renderer ended");
+        let left = super::page_left(None, &router, true, true);
+        assert!(super::into_private_network(&router, left.as_ref(), false, true), "a redirect of that reload");
+        assert_eq!(super::page_left(None, &router, false, false), None, "not a reload");
+        assert_eq!(super::page_left(Some(public.clone()), &router, true, false), Some(public.clone()), "the frame's own page");
         assert!(!super::local_page(&u("http://fritz.box/")) && super::local_page(&u("http://nas.local/")), "a router name is a target only");
         assert!(super::into_private_network(&u("http://192.168.1.1/"), Some(&u("http://fritz.box/")), false, true));
         for public_name in ["https://shop.box/", "http://go/x", "https://box.com/"] {

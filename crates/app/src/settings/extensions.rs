@@ -115,10 +115,10 @@ impl SettingsWindow {
             .children(list("Lists as optional, which Tarn never grants", &c.ungranted).map(|d| row(false).child(d)))
             .children(list("Changes", &c.changes).map(|d| row(false).child(d)));
         if c.active_tab {
-            card = card.child(row(false).child(note("Clicking its toolbar button gives it the page you are on, in that tab.")));
+            card = card.child(row(false).child(note("Clicking its toolbar button gives it the page you are on, in that tab.").p_0()));
         }
         if c.switches {
-            card = card.child(row(false).child(note(browser_core::tarn_ext::SWITCH_NOTE)));
+            card = card.child(row(false).child(note(browser_core::tarn_ext::SWITCH_NOTE).p_0()));
         }
         if c.unreviewed {
             card = card.child(row(false).child(div().flex_1().text_color(Theme::warning()).child(crate::extensions::UNREVIEWED)));
@@ -176,7 +176,11 @@ impl SettingsWindow {
                 true,
                 Pref::ExtensionsEverySite,
                 "Allow extensions on every site",
-                "App and official extensions read and change every site they list without asking. Unverified extensions always ask per site.",
+                if cfg!(windows) {
+                    "Official extensions read and change every site they list without asking. Unverified extensions always ask per site."
+                } else {
+                    "App and official extensions read and change every site they list without asking. Unverified extensions always ask per site."
+                },
                 s.prefs.get(Pref::ExtensionsEverySite),
                 cx,
             ))
@@ -266,7 +270,12 @@ impl SettingsWindow {
 
     fn installed_extensions(&self, extensions: Vec<crate::extensions::Row>, window: &Window, cx: &mut Context<Self>) -> Div {
         if extensions.is_empty() {
-            empty_state(Icon::Braces, "No extensions yet. Apps with a Safari web extension, such as Bitwarden from the Mac App Store, appear here.")
+            let text = if cfg!(windows) {
+                "No extensions yet. Add one below from GitHub, the Chrome Web Store, a file or the official list."
+            } else {
+                "No extensions yet. Apps with a Safari web extension, such as Bitwarden from the Mac App Store, appear here."
+            };
+            empty_state(Icon::Braces, text)
         } else {
             let mut list = group();
             for (ix, e) in extensions.into_iter().enumerate() {

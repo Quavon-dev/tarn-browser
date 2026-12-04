@@ -958,6 +958,11 @@ define_class!(
     }
 
     unsafe impl WKUIDelegate for Delegate {
+        #[unsafe(method(webViewDidClose:))]
+        fn did_close(&self, _web_view: &WKWebView) {
+            self.emit(Event::Closed);
+        }
+
         #[unsafe(method(webView:runJavaScriptAlertPanelWithMessage:initiatedByFrame:completionHandler:))]
         fn js_alert(&self, _web_view: &WKWebView, message: &NSString, frame: &WKFrameInfo, handler: &DynBlock<dyn Fn()>) {
             self.page_prompt(frame, message, PromptKind::Alert, Reply::Alert(handler.copy()));
@@ -1711,11 +1716,10 @@ impl DownloadDelegate {
 
     /// A free path in Downloads (or its subfolder for the type) held until the caller releases it.
     fn reserve(&self, name: &str) -> Option<PathBuf> {
-        let Some(home) = std::env::home_dir() else {
+        let Some(downloads_dir) = downloads::default_folder() else {
             (self.ivars().sink)(Event::DownloadFailed { id: None, message: "Tarn could not find the Downloads folder.".into() });
             return None;
         };
-        let downloads_dir = home.join("Downloads");
         let sorted = self.ivars().sort.get().then(|| downloads::folder_for(name)).flatten().and_then(|f| downloads::sorted_dir(&downloads_dir, f));
         let dir = sorted.unwrap_or(downloads_dir);
         Some(downloads::reserve(&dir, name))

@@ -261,11 +261,23 @@ impl Browser {
     }
 
     /// "Go Back" on the warning page: the navigation never happened, so the tab still shows the
-    /// page it had, or nothing in a new tab.
-    pub fn leave_blocked(&mut self, cx: &mut Context<Self>) {
-        if let Some(page) = self.model.active.and_then(|k| self.pages.get_mut(&k)) {
-            page.blocked = None;
-            page.cert = None;
+    /// page it had, or nothing in a new tab. Chromium has already committed its own certificate
+    /// interstitial under the card, so there the tab steps to the page it came from, or closes
+    /// without one.
+    pub fn leave_blocked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(key) = self.model.active else { return };
+        let Some(page) = self.pages.get_mut(&key) else { return };
+        page.blocked = None;
+        if page.cert.take().is_some()
+            && let Some(view) = self.views.get(&key).filter(|v| cfg!(windows) || v.is_chromium())
+        {
+            if page.can_back {
+                view.back();
+            } else if page.can_forward {
+                view.forward();
+            } else {
+                return self.close_tab(key, window, cx);
+            }
         }
         cx.notify();
     }
@@ -496,7 +508,7 @@ pub fn render_blocked(page: &BlockedPage, cx: &mut Context<Browser>) -> gpui::An
                 .pt_2()
                 .flex()
                 .items_center()
-                .child(secure_button("blocked-back", "Go Back", true).on_click(cx.listener(|b, _, _, cx| b.leave_blocked(cx))))
+                .child(secure_button("blocked-back", "Go Back", true).on_click(cx.listener(|b, _, w, cx| b.leave_blocked(w, cx))))
                 .child(div().flex_1())
                 .when(malware, |d| d.child(secure_button("blocked-visit", "Visit Anyway", false).on_click(cx.listener(|b, _, w, cx| b.visit_anyway(w, cx))))),
         );
@@ -532,7 +544,7 @@ pub fn render_cert_error(cert: &CertError, step: Step, viewer: bool, may_continu
             .flex()
             .items_center()
             .gap_2()
-            .child(secure("cert-back", "Go Back", true).on_click(cx.listener(|b, _, _, cx| b.leave_blocked(cx))))
+            .child(secure("cert-back", "Go Back", true).on_click(cx.listener(|b, _, w, cx| b.leave_blocked(w, cx))))
             .child(div().flex_1())
             .child(
                 secure("cert-show", if viewer { "Hide Certificate" } else { "Show Certificate" }, false)

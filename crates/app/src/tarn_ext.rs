@@ -73,6 +73,8 @@ pub(crate) enum Msg {
 
 type Effects = Vec<Effect<ExtensionPage>>;
 
+const POPUP_RECLICK: Duration = Duration::from_millis(400);
+
 #[derive(Default)]
 pub(crate) struct Tarn {
     rt: Runtime<ExtensionPage, Arc<Image>>,
@@ -87,6 +89,8 @@ pub(crate) struct Tarn {
     holds: LoadHolds<Id>,
     /// The commands whose shortcuts are bound now.
     bound: Vec<(String, String, String)>,
+    /// The popup closed last and when: the mouse-down that closes it must not reopen it on the same click.
+    closed_popup: Option<(Id, String, Instant)>,
 }
 
 impl Tarn {
@@ -488,6 +492,13 @@ pub(crate) fn on_msg(msg: Msg, cx: &mut App) {
             let effects = core.tarn.borrow_mut().rt.script_done(profile, &world, request, result, Instant::now());
             run(&core, effects, cx);
         }
+        Msg::Page { profile, install, kind, event: Event::Closed } | Msg::PageClosed { profile, install, kind } => {
+            if kind == PageKind::Popup {
+                core.tarn.borrow_mut().closed_popup = Some((profile, install.clone(), Instant::now()));
+            }
+            let effects = core.tarn.borrow_mut().rt.page_closed(profile, &install, kind);
+            run(&core, effects, cx);
+        }
         Msg::Page { profile, install, kind, event } => match event {
             Event::ExtensionMessage { json, .. } => handle(&core, profile, Sender { install_id: install, from: From::Page(kind), origin: None }, &json, cx),
             Event::OpenTab { url, .. } => {
@@ -497,10 +508,6 @@ pub(crate) fn on_msg(msg: Msg, cx: &mut App) {
             }
             _ => {}
         },
-        Msg::PageClosed { profile, install, kind } => {
-            let effects = core.tarn.borrow_mut().rt.page_closed(profile, &install, kind);
-            run(&core, effects, cx);
-        }
         Msg::Answered(answer) => answered(&core, answer, cx),
         Msg::Clicked { profile, install, tab, host, x, y } => clicked(&core, profile, &install, tab, (&host, x, y), cx),
         Msg::Options { profile, install } => open_options(&core, profile, &install, PageKind::Options, true, cx),
@@ -625,6 +632,10 @@ fn clicked(core: &Rc<AppCore>, profile: Id, install: &str, tab: Option<u64>, (ho
     let open = core.tarn.borrow_mut().rt.take_page(profile, install, PageKind::Popup);
     if let Some(page) = open {
         page.close_popup();
+        return;
+    }
+    let just_closed = core.tarn.borrow().closed_popup.as_ref().is_some_and(|(p, i, at)| *p == profile && i == install && at.elapsed() < POPUP_RECLICK);
+    if just_closed {
         return;
     }
     let policy = policy(core, profile);
@@ -1169,7 +1180,9 @@ impl Browser {
         }
         if name == "_execute_action" {
             let size = window.viewport_size();
-            self.tarn_clicked(install, f64::from(size.width) - 48., 44.);
+            // A point on the toolbar's button row: Windows places the popup a button's height below it.
+            let y = if cfg!(windows) { 16. } else { 44. };
+            self.tarn_clicked(install, f64::from(size.width) - 48., y);
             return true;
         }
         let tab = self.model.active.filter(|k| !k.private).map(|k| k.id as u64);

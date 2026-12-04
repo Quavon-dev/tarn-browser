@@ -15,7 +15,7 @@ impl SettingsWindow {
         let body = if permissions.is_empty() {
             empty_state(
                 Icon::Camera,
-                "No site has asked yet. When a site asks for the camera, microphone, location or pop-ups and you choose Remember, the answer shows here.",
+                "No site has asked yet. When a site asks for the camera, microphone or pop-ups and you choose Remember, the answer shows here.",
             )
         } else {
             let mut list = group();
