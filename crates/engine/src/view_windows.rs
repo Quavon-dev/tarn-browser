@@ -213,6 +213,10 @@ impl WebView {
         self.view.json_text(origin, max_bytes, done);
     }
 
+    pub fn page_source(&self, origin: &Url, max_chars: usize, done: impl Fn(String) + 'static) {
+        self.view.page_source(origin, max_chars, done);
+    }
+
     /// On-device translation is macOS's Translation framework; there is none on Windows.
     pub fn translation_step(&self, _step: &crate::translation::Step, done: impl Fn(String) + 'static) {
         done(String::new());

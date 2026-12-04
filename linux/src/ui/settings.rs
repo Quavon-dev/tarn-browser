@@ -131,10 +131,8 @@ fn save_card(ui: Ui, card: Card) {
     let Some(png) = card_png(&svg) else {
         return act(ui, |b| b.show_toast("The card could not be drawn as an image", None));
     };
-    let mut dialog = SaveDialog::new().file_name("Tarn Shield card.png").filter(FileFilter::new("PNG image", ["png"]));
-    if let Some(downloads) = std::env::home_dir().map(|h| h.join("Downloads")) {
-        dialog = dialog.directory(downloads);
-    }
+    let dialog =
+        SaveDialog::new().file_name("Tarn Shield card.png").filter(FileFilter::new("PNG image", ["png"])).directory(crate::webview::session::downloads_dir());
     ui.root.run(|| {
         drop(spawn(async move {
             let Ok(Some(path)) = pick_save_path(dialog).await else { return };
@@ -411,10 +409,7 @@ fn export_profile(ui: Ui) {
         Some(Err(e)) => return act(ui, |b| b.notice = Some(Notice::Message(format!("Export failed: {e}.")))),
         None => return,
     };
-    let mut dialog = SaveDialog::new().file_name(name).filter(FileFilter::new("JSON", ["json"]));
-    if let Some(downloads) = std::env::home_dir().map(|h| h.join("Downloads")) {
-        dialog = dialog.directory(downloads);
-    }
+    let dialog = SaveDialog::new().file_name(name).filter(FileFilter::new("JSON", ["json"])).directory(crate::webview::session::downloads_dir());
     ui.root.run(|| {
         drop(spawn(async move {
             let Ok(Some(path)) = pick_save_path(dialog).await else { return };

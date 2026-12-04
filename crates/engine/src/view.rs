@@ -269,6 +269,10 @@ impl WebView {
         both!(self, v => v.live_items(origin, done))
     }
 
+    pub fn page_source(&self, origin: &Url, max_chars: usize, done: impl Fn(String) + 'static) {
+        both!(self, v => v.page_source(origin, max_chars, done))
+    }
+
     pub fn json_text(&self, origin: &Url, max_bytes: usize, done: impl Fn(String) + 'static) {
         webkit_only!(self, v => v.json_text(origin, max_bytes, done), done(String::new()))
     }

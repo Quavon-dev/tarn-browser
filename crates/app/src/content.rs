@@ -109,7 +109,7 @@ impl Browser {
         self.sync_toast(window, cx);
         self.sync_link_status(window, cx);
         let fade_done = self.page_fade.as_ref().is_some_and(|(_, at)| at.elapsed() >= FADE);
-        if fade_done || self.overlay_open() || self.model.active.is_none() || self.active_json().is_some() {
+        if fade_done || self.overlay_open() || self.model.active.is_none() || self.active_dev_page().is_some() {
             let active = self.active_view();
             if let Some((outgoing, _)) = self.page_fade.take().filter(|(v, _)| !active.as_ref().is_some_and(|a| Rc::ptr_eq(a, v))) {
                 outgoing.set_visible(false);
@@ -171,7 +171,7 @@ pub fn render(b: &mut Browser, window: &mut Window, cx: &mut Context<Browser>) -
         if let Some((title, card)) = prompt_card(b, window, cx) {
             push("prompt-card", title, Theme::text(), card);
         }
-        if b.find_open && b.active_json().is_none() {
+        if b.find_open && b.active_dev_page().is_none() {
             push("find-bar", String::new(), Theme::text(), find_bar(b, window, cx));
         }
     }
@@ -361,11 +361,11 @@ fn page_body(b: &mut Browser, window: &mut Window, blocked: Option<&crate::block
             view.set_frame(0., 0., 0., 0.);
         }
         cert
-    } else if let Some((key, json)) = b.active_json() {
+    } else if let Some((key, json)) = b.active_dev_page() {
         if let Some(view) = b.active_view() {
             view.set_frame(0., 0., 0., 0.);
         }
-        crate::devtools::render_json(key, json, cx)
+        crate::devtools::render(key, json, cx)
     } else if let Some(overlay) = b.model.active.and_then(|key| crate::capture_overlay::render(b, key, cx)) {
         if let Some(view) = b.active_view() {
             view.set_frame(0., 0., 0., 0.);

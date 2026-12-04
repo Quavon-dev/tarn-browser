@@ -33,7 +33,8 @@ actions!(
         CopyTitle,
         PictureInPicture,
         ToggleInspector,
-        MoveInspector
+        MoveInspector,
+        ViewSource
     ]
 );
 
@@ -49,6 +50,7 @@ pub fn listen(root: Div, cx: &mut Context<Browser>) -> Div {
         .on_action(cx.listener(|b, _: &PictureInPicture, _, cx| b.picture_in_picture(cx)))
         .on_action(cx.listener(|b, _: &ToggleInspector, _, _| b.active_view().iter().for_each(|v| v.toggle_inspector())))
         .on_action(cx.listener(|b, _: &MoveInspector, _, _| b.active_view().iter().for_each(|v| v.move_inspector())))
+        .on_action(cx.listener(|b, _: &ViewSource, _, cx| b.view_source(cx)))
 }
 
 impl Browser {
@@ -180,6 +182,6 @@ impl Browser {
 }
 
 pub(crate) fn write_download(name: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
-    let dir = std::env::home_dir().ok_or(std::io::ErrorKind::NotFound)?.join("Downloads");
+    let dir = engine::downloads::default_folder().ok_or(std::io::ErrorKind::NotFound)?;
     browser_core::capture::save_new(&dir, name, bytes)
 }

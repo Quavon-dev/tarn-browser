@@ -22,7 +22,7 @@ use ui::text_input::{TextInput, TextInputEvent};
 use url::Url;
 
 use crate::blocking::{BlockedPage, Offer};
-use crate::devtools::JsonPage;
+use crate::devtools::DevPage;
 use crate::filters;
 use crate::settings::SettingsWindow;
 use engine::favicon;
@@ -139,6 +139,7 @@ pub(crate) enum Msg {
     IconData(IconKey, String),
     PageText(Id, Id, String, String),
     Json(TabKey, Url, String),
+    Source(TabKey, Url, String),
     /// A live folder source's items: the tab, the address they were read from and the lines.
     LiveItems(TabKey, String, String),
     Zap(TabKey, Url, String),
@@ -390,7 +391,7 @@ pub struct Browser {
     zoom_before_responsive: HashMap<TabKey, f64>,
     clear_site_armed: Option<(TabKey, String)>,
     pub local_servers: Option<Vec<u16>>,
-    pub json_pages: HashMap<TabKey, JsonPage>,
+    pub dev_pages: HashMap<TabKey, DevPage>,
     pub(crate) events: mpsc::UnboundedSender<Msg>,
     pub(crate) focus: FocusHandle,
     _tasks: Vec<Task<()>>,
@@ -543,6 +544,7 @@ impl Browser {
                     Msg::IconData(icon, data) => b.store_favicon(icon, data, cx),
                     Msg::PageText(profile_id, visit, url, text) => b.store_page_text(profile_id, visit, &url, text),
                     Msg::Json(key, url, text) => b.show_json(key, url, text, cx),
+                    Msg::Source(key, url, text) => b.show_source(key, url, text, cx),
                     Msg::LiveItems(key, page, text) => b.fill_live_folders(key, &page, &text, cx),
                     Msg::Zap(key, page, selector) => b.zap_picked(key, page, selector, cx),
                     Msg::Article(key, url, probe, text) => b.on_article(key, url, probe, text, window, cx),
@@ -650,7 +652,7 @@ impl Browser {
             zoom_before_responsive: HashMap::new(),
             clear_site_armed: None,
             local_servers: None,
-            json_pages: HashMap::new(),
+            dev_pages: HashMap::new(),
             events: tx,
             focus: cx.focus_handle(),
             _tasks: vec![events_task],
@@ -1080,7 +1082,7 @@ impl Browser {
             }
         };
         view.set_visible(false);
-        self.json_pages.remove(&key);
+        self.dev_pages.remove(&key);
         self.drop_reader(key);
         self.view_generation.remove(&key);
         self.drop_prompts(key, cx);

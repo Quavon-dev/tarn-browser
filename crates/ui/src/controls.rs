@@ -172,6 +172,15 @@ fn windows_chord(glyphs: &str) -> String {
     let key = if key.len() > 1 { key.trim_start_matches('-').to_owned() } else { key };
     let key = match key.as_str() {
         "⇥" => "Tab".to_owned(),
+        "⇞" => "Page Up".to_owned(),
+        "⇟" => "Page Down".to_owned(),
+        "←" => "Left".to_owned(),
+        "→" => "Right".to_owned(),
+        "↑" => "Up".to_owned(),
+        "↓" => "Down".to_owned(),
+        "↩" => "Enter".to_owned(),
+        "⌫" => "Backspace".to_owned(),
+        "⌦" => "Delete".to_owned(),
         "F" if has('⌘') && has('⌃') => return "F11".to_owned(),
         _ => key,
     };
@@ -861,6 +870,9 @@ mod tests {
             ("⌃⌘N", "Alt+Shift+N"),
             ("⌃⌘F", "F11"),
             ("⌃⇥", "Ctrl+Tab"),
+            ("⌃⇟", "Ctrl+Page Down"),
+            ("⌥⌘←", "Ctrl+Alt+Left"),
+            ("⌘⌫", "Ctrl+Backspace"),
             ("Esc", "Esc"),
             ("⌘[  ⌘]", "Ctrl+[  Ctrl+]"),
             ("⇧-click", "Shift+click"),
