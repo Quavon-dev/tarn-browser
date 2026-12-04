@@ -70,14 +70,14 @@ impl SettingsWindow {
     fn card_frame(&mut self, card: &Card, reduce: bool, window: &mut Window, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
         const RATES: [f32; 5] = [12., 12., 8., 6.5, 25.];
         let m = &mut self.motion;
-        let key = (card.clone(), !Theme::is_light());
+        let key = card.clone();
         if m.faces.as_ref().is_none_or(|(k, _)| *k != key) && m.drawing.as_ref() != Some(&key) {
             m.drawing = Some(key.clone());
             let card = key;
             cx.spawn(async move |this, cx| {
                 let made = cx.background_spawn({
-                    let (card, dark) = card.clone();
-                    async move { shield_card::faces(&card, dark) }
+                    let card = card.clone();
+                    async move { shield_card::faces(&card) }
                 });
                 let Some(faces) = made.await else { return };
                 this.update(cx, |this, cx| {
@@ -305,10 +305,9 @@ impl SettingsWindow {
         let at = self.motion.bounds.get();
         cx.spawn(async move |this, cx| {
             let name = engine::downloads::sanitize_filename(&format!("Tarn Shield {}.png", card.name));
-            let dark = !Theme::is_light();
             let written = cx
                 .background_spawn(async move {
-                    let png = shield_card::card_png(&card, dark)?;
+                    let png = shield_card::card_png(&card)?;
                     let path = browser_core::shield_card::export_path(&name).ok()?;
                     std::fs::write(&path, png).ok()?;
                     url::Url::from_file_path(path).ok()

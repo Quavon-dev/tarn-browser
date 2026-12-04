@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use browser_core::shield_card::{Card, H, SHORT, W, back, day_totals, face, front, front_svg, thousands};
+use browser_core::shield_card::{Card, H, SHORT, W, back, day_totals, face, front, front_svg, stamps_text, thousands};
 use nsh_core::file_dialog::{FileFilter, SaveDialog};
 use nsh_core::prelude::*;
 use shield::{Category, ShieldLevel};
@@ -113,22 +113,21 @@ fn flip(ui: Ui) {
 fn shield_card(ui: Ui, card: Card) -> AnyElement {
     super::themed(move || {
         let flipped = ui.card_back.get_untracked();
-        let dark = !Theme::is_light();
-        let (sky, shapes, labels) = if flipped { back(&card, dark) } else { front(&card, true, dark) };
+        let (base, shapes, labels) = if flipped { back(&card) } else { front(&card, true) };
         let counts = card.counters.iter().map(|(name, n)| format!("{name}: {}", thousands((*n).max(0) as u64))).collect::<Vec<_>>().join(", ");
-        let name = if flipped { format!("Shield card, stamps side: {}", card.stamps.join(", ")) } else { format!("Shield card of {}: {counts}", card.name) };
+        let name = if flipped { format!("Shield card, stamps side: {}", stamps_text(&card.stamps)) } else { format!("Shield card of {}: {counts}", card.name) };
         crate::controls::pressable(name, move || flip(ui))
             .w(px(W as f32))
             .h(px(H as f32))
             .flex_none()
             .rounded(px(Theme::radius_card()))
             .shadow(Theme::elevation(10., 30.))
-            .child(tarn_nsh_shared::card::picture(&face(sky, &shapes), W as f32, H as f32, &words(&labels), 1.))
+            .child(tarn_nsh_shared::card::picture(&face(base, &shapes), W as f32, H as f32, &words(&labels), 1.))
     })
 }
 
 fn save_card(ui: Ui, card: Card) {
-    let svg = front_svg(&card, true, !Theme::is_light());
+    let svg = front_svg(&card, true);
     let Some(png) = card_png(&svg) else {
         return act(ui, |b| b.show_toast("The card could not be drawn as an image", None));
     };

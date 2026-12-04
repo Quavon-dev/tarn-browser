@@ -824,8 +824,7 @@ impl SettingsWindow {
         cx.notify();
         cx.spawn(async move |this, cx| {
             let name = engine::downloads::sanitize_filename(&format!("Tarn Shield {}.png", card.name));
-            let dark = !Theme::is_light();
-            let png = cx.background_spawn(async move { shield_card::card_png(&card, dark) }).await;
+            let png = cx.background_spawn(async move { shield_card::card_png(&card) }).await;
             let notice = match png.map(|png| crate::capture::write_download(&name, &png)) {
                 Some(Ok(path)) => format!("Saved to {}.", path.display()),
                 Some(Err(e)) => format!("Could not save the image: {e}."),
@@ -1035,9 +1034,9 @@ type CardKey = (u64, i64, Option<Profile>, Option<(bool, Id)>);
 /// The Shield card as it tilts under the pointer and flips on a click.
 #[derive(Default)]
 struct CardMotion {
-    faces: Option<((Card, bool), Arc<shield_card::Faces>)>,
+    faces: Option<(Card, Arc<shield_card::Faces>)>,
     /// The card whose faces are being drawn, or could not be.
-    drawing: Option<(Card, bool)>,
+    drawing: Option<Card>,
     bounds: Rc<Cell<Bounds<Pixels>>>,
     /// Where the pointer is over the card, each axis from -1 to 1.
     aim: (f32, f32),

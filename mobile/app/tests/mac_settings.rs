@@ -61,7 +61,11 @@ fn the_mac_settings_window_shows_one_pane_at_a_time() {
         app.wait_for(part).unwrap();
     }
     assert!(!app.screen().shows("Parameters removed"), "the card's numbers show once, beside the card");
-    assert_eq!(app.screen().texts().iter().filter(|t| t.starts_with("Protected ")).count(), 2, "the card and the column beside it say since when");
+    assert_eq!(
+        app.screen().texts().iter().filter(|t| t.starts_with("Protected ")).count(),
+        1,
+        "the column beside the card says since when; the card's back has the date"
+    );
     let (card, flip) = (bounds_of(&app, "label:/^Shield card of/"), bounds_of(&app, "label:Flip"));
     assert!(card.origin.x.0 + card.size.width.0 <= flip.origin.x.0, "the actions sit beside the card in a wide pane: {card:?} {flip:?}");
     let design = bounds_of(&app, "label:Change Design");
@@ -78,8 +82,8 @@ fn the_mac_settings_window_shows_one_pane_at_a_time() {
     assert!(levels.origin.x.0 >= card.origin.x.0 + card.size.width.0, "the Shield level sits in the column beside the card: {card:?} {levels:?}");
     assert!(levels.origin.y.0 >= below && levels.origin.y.0 + levels.size.height.0 <= flip.origin.y.0, "under the numbers, above the actions: {levels:?}");
     assert_eq!(app.screen().texts().iter().filter(|t| **t == "Shield level").count(), 1, "no second Shield level section");
-    let motto = |s: &nsh_testing::Screen| s.texts().iter().filter(|t| **t == "Trackers blocked, links cleaned").count() == 2;
-    assert!(motto(app.screen()), "the level's meaning shows under it as well as on the card");
+    let motto = |s: &nsh_testing::Screen| s.texts().iter().filter(|t| **t == "Trackers blocked, links cleaned").count() == 1;
+    assert!(motto(app.screen()), "the level's meaning shows under it, not on the card");
     assert!(!app.screen().shows("Counted on this device only and never sent anywhere."), "the header badge already says it");
     app.press("label:Strict").unwrap();
     app.wait_until("Strict is the profile's level", WAIT, |s| s.selected("label:Strict").unwrap_or(false)).unwrap();
