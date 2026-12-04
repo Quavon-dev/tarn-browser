@@ -92,7 +92,7 @@ fn the_mac_layout_answers_the_macos_keys() {
     assert_eq!(shown(app.screen()), last, "the cancelled switch leaves the tab");
     app.press_key("ctrl+pagedown").unwrap();
     app.wait_until("ctrl+page down moves to the next tab", WAIT, |s| shown(s) != last).unwrap();
-    app.press_key("mod+9").unwrap();
+    app.press_key("mod+1").unwrap();
     app.press_key("mod+w").unwrap();
     tabs(&mut app, 1);
 
