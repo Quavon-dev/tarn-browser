@@ -104,10 +104,10 @@ impl SettingsWindow {
             .children(list("Lists as optional, which Tarn never grants", &c.ungranted).map(|d| row(false).child(d)))
             .children(list("Changes", &c.changes).map(|d| row(false).child(d)));
         if c.active_tab {
-            card = card.child(row(false).child(note("Clicking its toolbar button gives it the page you are on, in that tab.")));
+            card = card.child(row(false).child(note("Clicking its toolbar button gives it the page you are on, in that tab.").p_0()));
         }
         if c.switches {
-            card = card.child(row(false).child(note(browser_core::tarn_ext::SWITCH_NOTE)));
+            card = card.child(row(false).child(note(browser_core::tarn_ext::SWITCH_NOTE).p_0()));
         }
         if c.unreviewed {
             card = card.child(row(false).child(div().flex_1().text_color(Theme::warning()).child(crate::extensions::UNREVIEWED)));
