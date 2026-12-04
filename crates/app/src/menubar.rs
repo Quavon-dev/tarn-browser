@@ -255,6 +255,7 @@ impl Browser {
         self.model.active.and_then(|k| self.return_url(k)).map(|u| u.host_str().map(str::to_owned)).hash(&mut hash);
         self.model.active.and_then(|k| self.model.pinned_drift(k, &self.tab_url(k)?)).is_some().hash(&mut hash);
         (self.model.active.is_some_and(|a| self.splits.contains(a)), self.site().is_some(), self.reader_shown()).hash(&mut hash);
+        self.active_dev_page().is_some_and(|(_, p)| p.is_source()).hash(&mut hash);
         (
             self.sidebar_open,
             self.tab_placement,
