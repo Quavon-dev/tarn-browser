@@ -68,6 +68,14 @@ pub struct Tokens {
     pub hairline: u32,
     /// The fill of a selected row, segment or tab.
     pub selected: u32,
+    /// The light along the top edge of a raised control or card.
+    pub lit: u32,
+    /// The fill of a sunken control: a text field, a segmented track, an off switch.
+    pub well: u32,
+    /// The shade along the top inside edge of a sunken control.
+    pub well_edge: u32,
+    /// The thin outer edge of a raised control or card, in place of an outline.
+    pub ring: u32,
     pub text: u32,
     pub muted: u32,
     pub faint: u32,
@@ -109,6 +117,10 @@ impl Tokens {
         pressed: 0xb4cdeb24,
         hairline: 0xb4cdeb17,
         selected: 0xb4cdeb21,
+        lit: 0xffffff17,
+        well: 0x0000003d,
+        well_edge: 0x00000073,
+        ring: 0x00000059,
         text: 0xe8eef5ff,
         muted: 0xc8d3e0b8,
         faint: 0xc8d3e0a6,
@@ -144,6 +156,10 @@ impl Tokens {
         pressed: 0x1428461f,
         hairline: 0x1428461a,
         selected: 0x14284614,
+        lit: 0xffffffe6,
+        well: 0x1428460e,
+        well_edge: 0x1428461f,
+        ring: 0x1428461a,
         text: 0x0f1b28ff,
         muted: 0x17263acc,
         faint: 0x17263ab3,
@@ -175,7 +191,7 @@ impl Tokens {
 
 type Slot = fn(&mut Tokens) -> &mut u32;
 
-const COLORS: [(&str, Slot); 24] = [
+const COLORS: [(&str, Slot); 28] = [
     ("sidebar-edge", |t| &mut t.sidebar_edge),
     ("space-label", |t| &mut t.space_label),
     ("surface", |t| &mut t.surface),
@@ -192,6 +208,10 @@ const COLORS: [(&str, Slot); 24] = [
     ("pressed", |t| &mut t.pressed),
     ("hairline", |t| &mut t.hairline),
     ("selected", |t| &mut t.selected),
+    ("lit", |t| &mut t.lit),
+    ("well", |t| &mut t.well),
+    ("well-edge", |t| &mut t.well_edge),
+    ("ring", |t| &mut t.ring),
     ("text", |t| &mut t.text),
     ("muted", |t| &mut t.muted),
     ("faint", |t| &mut t.faint),
@@ -1057,7 +1077,7 @@ pub const SHIELD_RAISED_LIGHT: u32 = 0x1567a3ff;
 
 /// The fill of a piece of security UI, such as the address field (`|t| t.panel_nav`) or a prompt
 /// (`|t| t.surface`): the theme's own only while it is opaque and every fixed colour drawn on it
-/// stays at least as readable, also under the fixed hover, pressed and button tints, as on Tarn's
+/// stays at least as readable, also under the fixed well, hover, pressed and button tints, as on Tarn's
 /// own fill (4.5:1 suffices), so a theme can recolour security UI but never hide what it says
 /// (threat model S29).
 pub fn secure_fill(tokens: &Tokens, light: bool, slot: fn(&Tokens) -> u32) -> u32 {
@@ -1067,7 +1087,7 @@ pub fn secure_fill(tokens: &Tokens, light: bool, slot: fn(&Tokens) -> u32) -> u3
         (&Tokens::DARK, [WARNING_DARK, DANGER_DARK, SUCCESS_DARK, SHIELD_RAISED_DARK])
     };
     let (fill, own) = (slot(tokens), slot(base));
-    let states = |fill: u32| [fill, over(base.hover, fill), over(base.pressed, fill), over(base.control, fill)];
+    let states = |fill: u32| [fill, over(base.well, fill), over(base.hover, fill), over(base.pressed, fill), over(base.control, fill)];
     let readable = |fg: u32| states(fill).into_iter().zip(states(own)).all(|(on, own)| contrast(fg, on) >= contrast(fg, own).min(4.5));
     if fill & 0xff == 0xff && [base.text, base.muted, base.faint, base.accent].into_iter().chain(fixed).all(readable) { fill } else { own }
 }
@@ -1142,11 +1162,14 @@ impl Tokens {
     /// Every background text sits on: opaque over the backdrop, or, in the Glass design, over the
     /// backdrop over a white and a black desktop.
     fn text_backgrounds(&self) -> Vec<u32> {
-        if self.see_through {
-            return self.text_backgrounds_over_desktops();
-        }
-        let base = self.backdrop.from | 0xff;
-        self.layers().iter().map(|bg| over(*bg, base)).collect()
+        let plain = if self.see_through {
+            self.text_backgrounds_over_desktops()
+        } else {
+            let base = self.backdrop.from | 0xff;
+            self.layers().iter().map(|bg| over(*bg, base)).collect()
+        };
+        let wells: Vec<u32> = plain.iter().map(|bg| over(self.well, *bg)).collect();
+        [plain, wells].concat()
     }
 
     /// The sidebar as Classic draws it, for a card over the page, where nothing may show through.
@@ -1349,6 +1372,55 @@ pub fn glass(tokens: &Tokens, glass: Glass, can: Backing) -> (Tokens, Backing, u
     (t, Backing::Opaque, 0)
 }
 
+/// Liquid Glass where the system draws none: what the shell paints under a glass control.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DrawnGlass {
+    pub tint: u32,
+    pub rim: u32,
+    pub rim_low: u32,
+    pub sheen: u32,
+}
+
+const DRAWN_GLASS_MOST_CLEAR: f32 = 0.45;
+
+/// What a drawn glass control lies over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Behind {
+    /// The window's own backdrop and sidebar, such as a toolbar button.
+    Window,
+    /// A web page of any colour, such as a pop-up or the command bar.
+    Page,
+}
+
+/// The surface as glass letting `clearness` percent of the most a drawn glass may show through,
+/// held back until every text colour stays readable on what lies `behind`: Tarn's backdrop and
+/// sidebar, also over a white and a black desktop while the window is see-through, or a white
+/// and a black page.
+pub fn drawn_glass(t: &Tokens, clearness: u8, behind: Behind) -> DrawnGlass {
+    let light = luminance(t.surface) > 0.5;
+    let mut opacity = 1. - f32::from(clearness.min(100)) / 100. * DRAWN_GLASS_MOST_CLEAR;
+    let tint = |opacity: f32| t.surface & 0xffffff00 | (opacity * 255.).round() as u32;
+    let desktops = [0xffffffff, 0x000000ff];
+    let unders: Vec<u32> = match behind {
+        Behind::Window if t.see_through => {
+            let windows: Vec<u32> = [t.backdrop.from, t.backdrop.to].iter().flat_map(|e| desktops.map(|d| over(*e, d))).collect();
+            let sidebars = windows.iter().flat_map(|w| [t.sidebar.from, t.sidebar.to].map(|s| over(s, *w)));
+            windows.iter().copied().chain(sidebars).collect()
+        }
+        Behind::Window => [t.backdrop.from, t.backdrop.to, t.sidebar.from, t.sidebar.to].iter().map(|c| over(*c, t.backdrop.from | 0xff)).collect(),
+        Behind::Page => desktops.to_vec(),
+    };
+    let readable_on = |tint: u32| {
+        let backgrounds: Vec<u32> = unders.iter().map(|u| over(tint, *u)).collect();
+        [t.text, t.muted, t.faint].iter().all(|fg| readable(*fg, &backgrounds, 4.5) == Some(*fg))
+    };
+    while opacity < 1. && !readable_on(tint(opacity)) {
+        opacity = (opacity + 0.02).min(1.);
+    }
+    let (rim, rim_low, sheen) = if light { (0xffffffe6, 0x14284614, 0xffffff99) } else { (0xffffff33, 0xffffff0d, 0xffffff1a) };
+    DrawnGlass { tint: tint(opacity), rim, rim_low, sheen }
+}
+
 /// Moves each text colour towards white or black until it reaches its floor on every background
 /// it sits on. When no colour can (light and dark backgrounds mixed), the text and background
 /// colours go back to the scheme's defaults. Returns what it changed.
@@ -1369,6 +1441,7 @@ fn enforce_contrast(t: &mut Tokens, scheme: Scheme) -> Vec<String> {
                 (t.page, t.panel, t.panel_nav, t.panel_row, t.surface, t.sidebar, t.backdrop) =
                     (d.page, d.panel, d.panel_nav, d.panel_row, d.surface, d.sidebar, d.backdrop);
                 (t.text, t.muted, t.space_label, t.faint) = (d.text, d.muted, d.space_label, d.faint);
+                (t.well, t.well_edge) = (d.well, d.well_edge);
                 return vec!["text and backgrounds".to_owned()];
             }
         }
@@ -1831,6 +1904,53 @@ mod tests {
     }
 
     #[test]
+    fn a_sunken_fill_never_hides_the_text_typed_into_it() {
+        let t = parse(":root { --tarn-well: #e8eef5; }", Source::Unverified).unwrap();
+        assert!(!t.adjusted.is_empty());
+        for bg in [t.tokens.panel_row, t.tokens.surface] {
+            assert!(contrast(t.tokens.text, over(t.tokens.well, over(bg, t.tokens.backdrop.from | 0xff))) >= 4.5);
+        }
+    }
+
+    #[test]
+    fn drawn_glass_shows_what_is_behind_but_keeps_text_readable() {
+        for t in [Tokens::DARK, Tokens::LIGHT] {
+            assert_eq!(drawn_glass(&t, 0, Behind::Window).tint & 0xff, 0xff);
+            let window = drawn_glass(&t, 70, Behind::Window);
+            assert!((0xa8..0xc0).contains(&(window.tint & 0xff)), "{:08x}", window.tint);
+            let page = drawn_glass(&t, 100, Behind::Page);
+            for under in [0xffffffff, 0x000000ff] {
+                for fg in [t.text, t.muted, t.faint] {
+                    assert!(contrast(fg, over(page.tint, under)) >= 4.5, "{fg:08x} over {under:08x}");
+                }
+            }
+        }
+        let pale = Tokens { surface: 0xf4f9fdff, text: 0xffffffff, ..Tokens::DARK };
+        assert_eq!(drawn_glass(&pale, 100, Behind::Window).tint & 0xff, 0xff, "glass that cannot keep text readable stays opaque");
+    }
+
+    #[test]
+    fn drawn_glass_on_a_see_through_window_keeps_text_readable_over_any_desktop() {
+        let clear = |g: Gradient| Gradient { from: g.from & 0xffffff00 | 0x20, to: g.to & 0xffffff00 | 0x20, ..g };
+        let glassy = glass(&Tokens::DARK, Glass { transparency: 100, ..Glass::default() }, Backing::Clear).0;
+        let thin = Tokens { see_through: true, backdrop: clear(Tokens::DARK.backdrop), sidebar: clear(Tokens::DARK.sidebar), ..Tokens::DARK };
+        for t in [glassy, thin] {
+            assert!(t.see_through);
+            let g = drawn_glass(&t, 100, Behind::Window);
+            for desktop in [0xffffffff, 0x000000ff] {
+                for end in [t.backdrop.from, t.backdrop.to] {
+                    let window = over(end, desktop);
+                    for under in [window, over(t.sidebar.from, window), over(t.sidebar.to, window)] {
+                        for fg in [t.text, t.muted, t.faint] {
+                            assert!(contrast(fg, over(g.tint, under)) >= 4.5, "{fg:08x} on {:08x} over {under:08x}", g.tint);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_selection_fill_never_hides_the_row_it_marks() {
         let t = parse(":root { --tarn-selected: #e8eef5; }", Source::Unverified).unwrap().tokens;
         assert_eq!(t.selected, 0xe8eef566);
@@ -2054,6 +2174,27 @@ mod tests {
         assert_eq!(Selection::load(&store).dark, s.dark, "an installed copy is reused");
         assert_eq!(store.themes().unwrap().len(), 2);
         assert_eq!(ThemeRef::parse("builtin:graphite"), None, "no longer built in");
+    }
+
+    #[test]
+    fn a_theme_fill_stays_readable_under_the_well_security_chips_draw_at_rest() {
+        for (light, base, fixed) in [
+            (false, Tokens::DARK, [WARNING_DARK, DANGER_DARK, SUCCESS_DARK, SHIELD_RAISED_DARK]),
+            (true, Tokens::LIGHT, [WARNING_LIGHT, DANGER_LIGHT, SUCCESS_LIGHT, SHIELD_RAISED_LIGHT]),
+        ] {
+            let own = over(base.well, base.panel_nav);
+            for v in 0..52u32 * 52 * 52 {
+                let c = |i: u32| (v / 52u32.pow(i) % 52) * 5;
+                let fill = c(0) << 24 | c(1) << 16 | c(2) << 8 | 0xff;
+                if secure_fill(&Tokens { panel_nav: fill, ..base }, light, |t| t.panel_nav) != fill {
+                    continue;
+                }
+                for fg in [base.text, base.muted, base.faint, base.accent].into_iter().chain(fixed) {
+                    let floor = contrast(fg, own).min(4.5);
+                    assert!(contrast(fg, over(base.well, fill)) >= floor, "{fill:08x} accepted, but {fg:08x} fades under the well");
+                }
+            }
+        }
     }
 
     #[test]

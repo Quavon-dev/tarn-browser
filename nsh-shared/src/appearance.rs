@@ -11,13 +11,14 @@ use browser_core::tabs::TabKey;
 use browser_core::theme::{self, Backing, Corners, Origin, Scheme, Selection, Source, ThemeRef};
 use browser_core::theme_fetch::{self as fetch, Pending, Release};
 use browser_core::theme_library::{self as library, BackdropChoice, Card, EffectChoice};
+use browser_core::type_scale;
 use nsh_base::input;
 use nsh_core::file_dialog::{FileFilter, SaveDialog};
 use nsh_core::picker::FilePickRequest;
 use nsh_core::prelude::*;
 use store::{Id, Store};
 
-use crate::controls::{Density, Segment, accent_pill, caps_label, confirm, density, group, label, pill, section, secure_button, switch_row, target_size};
+use crate::controls::{Density, Segment, accent_pill, confirm, density, group, label, pill, section, secure_button, switch_row, target_size, typeset};
 use crate::icons;
 use crate::panes::{Fold, fold};
 use crate::theme::{SYSTEM_FONT, Secure, TEXT_SMALL, Theme};
@@ -48,10 +49,6 @@ pub trait Host: Copy + 'static {
     }
     fn layout(self) -> Option<Layout> {
         None
-    }
-    /// Whether Settings offers Liquid Glass: only where the system draws it.
-    fn liquid_glass(self) -> bool {
-        crate::glass::available()
     }
     fn open_link(self, url: &'static str);
     fn store_link_allowed(self, tab: TabKey, store_url: &str) -> bool;
@@ -708,17 +705,17 @@ fn design_group<H: Host>(pane: Pane<H>, lead: Vec<View>) -> View {
     let about = if backing == Backing::Opaque { "Glass gives rounder, softer panels." } else { "Glass is translucent over your desktop, with softer panels." };
     let mut rows =
         group().children(lead).child(choice_row("Style", about, picks(pane, "Style", on, &[("Solid", false), ("Glass", true)], library::set_glass_on)));
-    if host.liquid_glass() {
-        let liquid = host.with_store(|s| library::LIQUID_GLASS.on(s));
-        rows = rows.child(switch_row("Liquid Glass", move || liquid, move || pane.quietly(saved(host.with_store(|s| library::LIQUID_GLASS.set(s, !liquid))))));
-        if liquid {
-            let clear = host.with_store(|s| library::LIQUID_CLEAR.on(s));
-            rows = rows.child(choice_row("Glass", GLASS_NOTE, picks(pane, "Glass", clear, &[("Frosted", false), ("Clear", true)], library::set_liquid_clear)));
-            let clearness = host.with_store(library::liquid_clearness);
-            let labels = CLEARNESS_STEPS.map(|v| format!("{} %", 100 - v));
-            let steps: Vec<(&str, u8)> = labels.iter().map(String::as_str).zip(CLEARNESS_STEPS).collect();
-            rows = rows.child(choice_row("Tint", TINT_NOTE, picks(pane, "Tint", clearness, &steps, library::set_liquid_clearness)));
-        }
+    let liquid = host.with_store(|s| library::LIQUID_GLASS.on(s));
+    rows = rows.child(switch_row("Liquid Glass", move || liquid, move || pane.quietly(saved(host.with_store(|s| library::LIQUID_GLASS.set(s, !liquid))))));
+    if liquid && crate::glass::available() {
+        let clear = host.with_store(|s| library::LIQUID_CLEAR.on(s));
+        rows = rows.child(choice_row("Glass", GLASS_NOTE, picks(pane, "Glass", clear, &[("Frosted", false), ("Clear", true)], library::set_liquid_clear)));
+    }
+    if liquid {
+        let clearness = host.with_store(library::liquid_clearness);
+        let labels = CLEARNESS_STEPS.map(|v| format!("{} %", 100 - v));
+        let steps: Vec<(&str, u8)> = labels.iter().map(String::as_str).zip(CLEARNESS_STEPS).collect();
+        rows = rows.child(choice_row("Tint", TINT_NOTE, picks(pane, "Tint", clearness, &steps, library::set_liquid_clearness)));
     }
     let corners = Corners::ALL.map(|c| (c.label(), c));
     if !on {
@@ -859,7 +856,7 @@ fn github_row<H: Host>(pane: Pane<H>) -> View {
 }
 
 fn heading(name: &str) -> View {
-    view().pt_4().pb_2().child(caps_label(name))
+    view().pt_4().pb_2().child(typeset(name.to_owned(), type_scale::SECTION).text_color(Theme::muted))
 }
 
 fn body<H: Host>(pane: Pane<H>, folds: Signal<Vec<Fold>>) -> View {
@@ -871,7 +868,7 @@ fn body<H: Host>(pane: Pane<H>, folds: Signal<Vec<Fold>>) -> View {
     let system = if host.desktop() { "the desktop" } else { "the system" };
     let mut page = view()
         .flex_col()
-        .child(view().pt_3().pb_2().child(caps_label("Theme")))
+        .child(heading("Theme").pt_3())
         .child(group().child(switch_row(
             "Match system appearance",
             move || match_system,

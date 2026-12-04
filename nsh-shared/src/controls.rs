@@ -12,7 +12,8 @@ use nsh_core::prelude::*;
 
 use crate::icons;
 use crate::motion::{KNOB_STRETCH, POP, PRESS, SETTLE, SLIDE_TO, SPRING_DAMPING, ms, pressed, reduced, transition_ms};
-use crate::theme::{Paint, RADIUS_GROUP, SYSTEM_FONT, Secure, TEXT, TEXT_SMALL, TEXT_TITLE, Theme};
+use crate::theme::{Paint, RADIUS_GROUP, SYSTEM_FONT, Secure, TEXT, TEXT_SMALL, Theme, secure_raise, secure_sink};
+use browser_core::type_scale::{self, Style};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Density {
@@ -34,7 +35,7 @@ struct Metrics {
 
 const TOUCH: Metrics = Metrics {
     target: 44.,
-    text: TEXT_TITLE,
+    text: TEXT + TOUCH_STEP,
     pill_height: 44.,
     segment_height: 44.,
     segment_radius: RADIUS_GROUP - SEGMENT_INSET,
@@ -45,6 +46,9 @@ const TOUCH: Metrics = Metrics {
 };
 
 const MAX_SEGMENTS_IN_ROW: usize = 4;
+
+/// How much larger touch sets every size of the type scale.
+pub const TOUCH_STEP: f32 = 2.;
 
 /// The group's padding around its segments and the gap between them, so their corners stay concentric.
 const SEGMENT_INSET: f32 = 4.;
@@ -82,6 +86,12 @@ pub fn icon_size() -> f32 {
 
 pub fn label(content: impl IntoReactive<SharedString>) -> Text {
     text(content).text_size(px(metrics().text)).text_color(Theme::text)
+}
+
+/// `content` in one of the shared type scale's styles, a step larger on touch.
+pub fn typeset(content: impl IntoReactive<SharedString>, style: Style) -> Text {
+    let step = if density() == Density::Touch { TOUCH_STEP } else { 0. };
+    text(content).text_size(px(style.size + step)).font_weight(FontWeight(style.weight))
 }
 
 pub fn pressable<M>(name: impl IntoProp<Option<SharedString>, M>, press: impl Fn() + 'static) -> ButtonElement {
@@ -130,18 +140,13 @@ pub(crate) fn pill_frame(name: String, press: impl Fn() + 'static, primary: bool
     .items_center()
     .justify_center()
     .gap_1p5()
-    .border_1()
-    .border_color(move || match (Theme::liquid(), primary) {
-        (Some(_), _) => Theme::clear(),
-        (None, true) => Theme::surface_edge(),
-        (None, false) => Theme::hairline(),
-    })
+    .style_with(|s| if Theme::liquid().is_some() { s } else { s.shadow(Theme::raise()) })
     .bg(move || match (Theme::liquid(), primary) {
         (Some(_), _) => Theme::clear(),
         (None, true) => Theme::accent(),
         (None, false) => Theme::control(),
     })
-    .child(crate::glass::backdrop(FULL, move || if primary { Theme::accent() } else { Theme::surface() }));
+    .child(if primary { crate::glass::filled_backdrop(FULL, Theme::accent) } else { crate::glass::backdrop(FULL, Theme::surface) });
     match density() {
         Density::Touch => button.min_h(px(m.pill_height)).px_4().rounded_full(),
         Density::Desktop => button.h(px(m.pill_height)).px_3().rounded(px(m.pill_height / 2.)),
@@ -156,15 +161,14 @@ pub(crate) fn pill_text(name: impl IntoReactive<SharedString>, primary: bool) ->
 pub fn secure_button(name: impl Into<String>, press: impl Fn() + 'static, primary: bool) -> ButtonElement {
     let name: String = name.into();
     let m = metrics();
-    let (fill, edge) = if primary { (Secure::accent(), Secure::surface_edge()) } else { (Secure::control(), Secure::hairline()) };
+    let fill = if primary { Secure::accent() } else { Secure::control() };
     let button = button()
         .accessibility_label(name.clone())
         .on_press(press)
         .flex_row()
         .items_center()
         .justify_center()
-        .border_1()
-        .border_color(edge)
+        .shadow(secure_raise())
         .bg(fill)
         .smooth()
         .hover(move |s| if primary { s.opacity(0.88) } else { s.bg(Secure::hover()) })
@@ -176,6 +180,34 @@ pub fn secure_button(name: impl Into<String>, press: impl Fn() + 'static, primar
         Density::Desktop => button.h(px(m.pill_height)).px_3().rounded(px(m.pill_height / 2.)),
     }
     .child(if primary { text.font_weight(FontWeight::MEDIUM) } else { text })
+}
+
+/// `icon_pill` in the fixed palette and sunk like the address field, for a Shield level
+/// (threat model S29).
+pub fn secure_icon_pill(glyph: &str, name: impl Into<String>, press: impl Fn() + 'static) -> ButtonElement {
+    let name: String = name.into();
+    let m = metrics();
+    let button = tab_stop(
+        button()
+            .accessibility_label(name.clone())
+            .on_press(press)
+            .flex_row()
+            .items_center()
+            .justify_center()
+            .gap_1p5()
+            .bg(Secure::chip())
+            .shadow(secure_sink())
+            .smooth()
+            .hover(|s| s.bg(Secure::hover()))
+            .active(|s| pressed(s.bg(Secure::pressed()))),
+    )
+    .text_color(Secure::muted())
+    .child(icons::icon(glyph, m.text))
+    .child(text(name).text_size(px(m.text)).font_family(SYSTEM_FONT).text_color(Secure::muted()));
+    match density() {
+        Density::Touch => button.min_h(px(m.pill_height)).px_4().rounded_full(),
+        Density::Desktop => button.h(px(m.pill_height)).px_3().rounded(px(m.pill_height / 2.)),
+    }
 }
 
 pub fn secure_ghost(name: impl Into<String>, press: impl Fn() + 'static) -> ButtonElement {
@@ -198,14 +230,7 @@ pub fn secure_ghost(name: impl Into<String>, press: impl Fn() + 'static) -> Butt
 }
 
 pub fn secure_surface(radius: f32) -> View {
-    view()
-        .rounded(px(radius))
-        .bg(Secure::surface())
-        .border_1()
-        .border_color(Secure::surface_edge())
-        .text_color(Secure::text())
-        .font_family(SYSTEM_FONT)
-        .overflow_hidden()
+    view().rounded(px(radius)).bg(Secure::surface()).shadow(secure_raise()).text_color(Secure::text()).font_family(SYSTEM_FONT).overflow_hidden()
 }
 
 pub fn pill(name: impl Into<String>, press: impl Fn() + 'static) -> ButtonElement {
@@ -315,16 +340,17 @@ pub fn segmented(id: impl Into<String>, options: Vec<Segment>) -> View {
         .h(move || px(target.get().map_or(0., |b| b.size.height.0)))
         .opacity(move || f32::from(u8::from(target.get().is_some())))
         .rounded(px(m.segment_radius))
-        .bg(Theme::selected)
+        .bg(Theme::lifted)
+        .raised()
         .pointer_events(PointerEvents::None);
     let inset = if touch { SEGMENT_INSET } else { 2. };
     let many = segments.len() > MAX_SEGMENTS_IN_ROW;
     let group = view().flex_row().when(!many, |v| v.flex_wrap()).p(px(inset)).gap(px(inset));
     // The glass goes in before the segments, so it lies under them.
     let group = if touch {
-        crate::glass::behind(group.rounded(px(Theme::radius_group())).bg(Theme::group), Theme::radius_group(), Theme::surface)
+        crate::glass::behind(group.rounded(px(Theme::radius_group())).sunken(), Theme::radius_group(), Theme::surface, || false)
     } else {
-        crate::glass::behind(group.rounded_full().bg(Theme::control), FULL, Theme::surface)
+        crate::glass::behind(group.rounded_full().sunken(), FULL, Theme::surface, || false)
     }
     .child(thumb)
     .children(segments);
@@ -374,9 +400,8 @@ pub fn select(name: impl Into<String>, options: Vec<Segment>) -> View {
         .pl_3()
         .pr_1()
         .rounded_full()
-        .border_1()
-        .border_color(Theme::hairline)
         .bg(Theme::control)
+        .raised()
         .child(label(move || SharedString::from(shown())).flex_1())
         .child(chip);
     let menu = move || {
@@ -448,11 +473,8 @@ fn switch_with(glyph: Option<&'static str>, name: String, on: impl Fn() -> bool 
                 .p(px((height - m.thumb) / 2.))
                 .rounded_full()
                 .flex_row()
-                .bg(move || match (on(), Theme::is_light()) {
-                    (true, _) => Theme::accent_text(),
-                    (false, true) => Theme::faint(),
-                    (false, false) => Theme::control(),
-                })
+                .bg(move || if on() { Theme::accent_text() } else { Theme::faint() })
+                .style_with(move |s| if on() { s } else { s.shadow(Theme::sink()) })
                 .transition_colors()
                 .duration(move || transition_ms(POP))
                 .child(
@@ -484,7 +506,6 @@ fn sliding_knob(at: impl Fn() -> f32 + 'static) -> AnimatedValue {
 }
 
 pub const GLYPH: f32 = 15.;
-pub const CAPS: f32 = 10.5;
 
 pub fn glyph_row(glyph: &'static str, name: impl Into<String>) -> View {
     view()
@@ -497,8 +518,9 @@ pub fn glyph_row(glyph: &'static str, name: impl Into<String>) -> View {
         .child(label(name.into()).flex_1())
 }
 
-pub fn caps_label(name: &str) -> Text {
-    text(name.to_uppercase()).text_size(px(CAPS)).font_weight(FontWeight::BOLD).text_color(Theme::faint)
+/// A small heading over a list, such as the sidebar's, in sentence case.
+pub fn small_label(name: &str) -> Text {
+    typeset(name.to_owned(), type_scale::LABEL).text_color(Theme::faint)
 }
 
 pub fn keys_of(shortcut: &str) -> Vec<String> {
@@ -521,9 +543,8 @@ pub fn key_caps(shortcut: &str) -> View {
                 .justify_center()
                 .rounded(px(4.))
                 .bg(Theme::control)
-                .border_1()
-                .border_color(Theme::hairline)
-                .child(text(key).text_size(px(CAPS)).font_weight(FontWeight::MEDIUM).text_color(Theme::muted))
+                .raised()
+                .child(typeset(key, type_scale::LABEL).text_color(Theme::muted))
                 .into_element()
         })
         .collect();
@@ -563,8 +584,37 @@ pub fn site_tile(icon: Option<String>, host: &str, size: f32) -> View {
     tile.bg(fill).child(text(letter).text_size(px((size * 0.62).round())).font_weight(FontWeight::BOLD).text_color(Theme::on_fill(fill)))
 }
 
+pub const START_MARK: f32 = 40.;
+const PIN_TILE: f32 = 40.;
+
+/// A pinned tab under the start card: its name, its site, its icon and what opens it.
+pub type Pin = (String, String, Option<String>, Box<dyn Fn()>);
+
+/// The pinned tabs as big tiles under the start card (`browser_core::sidebar::start_pins`);
+/// nothing without one.
+pub fn start_pins(pins: Vec<Pin>) -> Option<View> {
+    let tiles: Vec<AnyElement> = pins
+        .into_iter()
+        .map(|(name, host, icon, press)| {
+            pressable(name.clone(), press)
+                .flex_1()
+                .min_w(px(0.))
+                .items_center()
+                .gap(px(7.))
+                .px_1()
+                .pt(px(10.))
+                .pb(px(8.))
+                .rounded(px(Theme::radius_group()))
+                .child(view().rounded(px(PIN_TILE * 0.28)).raised().child(site_tile(icon, &host, PIN_TILE)))
+                .child(typeset(name, type_scale::DETAIL).text_color(Theme::muted).number_of_lines(1_u32))
+                .into_element()
+        })
+        .collect();
+    (!tiles.is_empty()).then(|| view().w_full().flex_row().gap(px(10.)).children(tiles))
+}
+
 pub fn section(name: impl IntoReactive<SharedString>) -> Text {
-    let header = label(name).font_weight(FontWeight::SEMIBOLD);
+    let header = typeset(name, type_scale::SECTION).text_color(Theme::muted);
     match density() {
         Density::Touch => header.pt_3(),
         Density::Desktop => header.pt_5().pb_2(),
@@ -659,7 +709,7 @@ pub fn empty_state(content: impl IntoReactive<SharedString>) -> Text {
 
 /// Small muted text under a control: what it does or why it cannot.
 pub fn hint(content: impl IntoReactive<SharedString>) -> Text {
-    text(content).text_size(px(TEXT_SMALL)).text_color(Theme::muted)
+    typeset(content, type_scale::DETAIL).text_color(Theme::muted)
 }
 
 pub fn field(name: &'static str, value: impl Fn() -> String + 'static, set: impl Fn(&str) + 'static) -> Input {
@@ -672,9 +722,7 @@ pub fn field(name: &'static str, value: impl Fn() -> String + 'static, set: impl
         .px(px(8.))
         .py(px(6.))
         .rounded(px(Theme::radius_row()))
-        .bg(Theme::raised())
-        .border_1()
-        .border_color(Theme::hairline())
+        .sunken()
         .text_color(Theme::text())
 }
 
@@ -710,12 +758,12 @@ fn row_frame(ix: usize) -> View {
 pub fn row_text(title: String, detail: String) -> View {
     view()
         .py_1()
-        .child(label(title).font_weight(FontWeight::MEDIUM).number_of_lines(1_u32))
+        .child(typeset(title, type_scale::ROW).text_color(Theme::text).number_of_lines(1_u32))
         .when(!detail.is_empty(), |v| v.child(hint(detail).number_of_lines(1_u32)))
 }
 
 pub fn group() -> View {
-    view().flex_col().rounded(px(Theme::radius_group())).bg(Theme::panel_row).border_1().border_color(Theme::surface_edge)
+    view().flex_col().rounded(px(Theme::radius_group())).bg(Theme::panel_row).raised()
 }
 
 pub fn glyph_tile(source: &str, size: f32, fill: impl Fn() -> Rgba + 'static, color: impl Fn() -> Rgba + 'static) -> View {
@@ -789,7 +837,7 @@ mod tests {
     #[test]
     fn touch_controls_reach_the_minimum_target_and_desktop_keeps_the_macos_sizes() {
         assert_eq!(density(), Density::Touch);
-        assert_eq!((metrics().target, metrics().pill_height, metrics().switch_row), (44., 44., 44.));
+        assert_eq!((metrics().target, metrics().pill_height, metrics().switch_row, metrics().text), (44., 44., 44., TEXT + TOUCH_STEP));
         set_density(Density::Desktop);
         assert_eq!((metrics().target, metrics().pill_height, metrics().segment_height, metrics().text), (28., 26., 22., TEXT));
         set_density(Density::Touch);

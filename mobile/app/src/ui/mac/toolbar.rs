@@ -13,12 +13,11 @@ use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 use serde_json::Value;
 use shield::ShieldLevel;
-use tarn_nsh_shared::controls::key_caps;
 use tarn_nsh_shared::icons as glyphs;
 use tarn_nsh_shared::motion::Opening;
 use tarn_nsh_shared::toolbar::{
-    address_text, badge_color, capsule, chip_button, extension_button, picked_fill, row, row_address, row_detail, row_glyph, row_name, row_section, row_site,
-    rows, search_slot, shield_chip, tool_button, tools,
+    address_text, badge_color, capsule, chip_button, extension_button, picked_fill, row, row_address, row_detail, row_glyph, row_keys, row_name, row_section,
+    row_site, rows, search_slot, shield_chip, tool_button, tools,
 };
 use url::Url;
 
@@ -723,7 +722,7 @@ fn command_rows(ui: Ui, opening: Opening) -> impl IntoElement {
                         .and_then(shortcuts::for_command)
                         .filter(|a| super::input::offered(*a))
                         .and_then(|a| shortcuts::keys_for(a, super::input::keyboard()))
-                        .map(|k| key_caps(&k)),
+                        .map(|k| row_keys(&k, move || picked(ui, ix + 1))),
                 )
         });
         view().flex_col().gap(px(tarn_nsh_shared::toolbar::TOOL_GAP)).children(shown.then(|| row_section("Commands"))).children(items)
@@ -768,7 +767,7 @@ fn action_rows(ui: Ui, item: Item, name: String) -> impl IntoElement {
             .bg(move || picked_fill(ui.picked.get() == Some(ix)))
             .child(row_glyph(glyph, move || ui.picked.get() == Some(ix)))
             .child(row_name(label, Theme::text()))
-            .children(keys.as_deref().filter(|_| action == palette::Action::Run).map(key_caps))
+            .children(keys.as_deref().filter(|_| action == palette::Action::Run).map(|k| row_keys(k, move || ui.picked.get() == Some(ix))))
     });
     view().flex_col().gap(px(tarn_nsh_shared::toolbar::TOOL_GAP)).child(row_section(&name)).children(rows_.collect::<Vec<_>>())
 }
@@ -778,7 +777,7 @@ fn section_rows(ui: Ui, sectioned: &Sectioned, opening: Opening) -> impl IntoEle
     let mut list = view().flex_col().gap(px(tarn_nsh_shared::toolbar::TOOL_GAP));
     for (ix, (section, entry)) in sectioned.iter().enumerate() {
         if ix == 0 || sectioned[ix - 1].0 != *section {
-            list = list.child(row_section(section.title()));
+            list = list.child(row_section(&browser_core::type_scale::sentence_case(section.title())));
         }
         let item = entry.item.clone();
         let row_ =
@@ -791,7 +790,7 @@ fn section_rows(ui: Ui, sectioned: &Sectioned, opening: Opening) -> impl IntoEle
                     shortcuts::for_command(*c)
                         .filter(|a| super::input::offered(*a))
                         .and_then(|a| shortcuts::keys_for(a, super::input::keyboard()))
-                        .map(|k| key_caps(&k)),
+                        .map(|k| row_keys(&k, move || ui.picked.get() == Some(ix))),
                 ),
             Item::Tab(_) | Item::Bookmark(_) | Item::History(_) => {
                 let url = match &entry.item {
@@ -885,7 +884,7 @@ pub(super) fn palette(ui: Ui) -> impl IntoElement {
                 });
                 tarn_nsh_shared::toolbar::palette(
                     palette_field(ui, completed, sectioned.clone(), caret),
-                    move || ui.address.with(|a| listing(a)),
+                    (move || ui.address.with(|a| listing(a)), move || ui.actions.with(Option::is_some)),
                     list,
                     move || close_palette(ui),
                 )

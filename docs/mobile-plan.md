@@ -953,8 +953,9 @@ home screen behind it, and the web views draw above the NSH views, so there is n
 Android could show the wallpaper instead (port backlog).
 Liquid Glass on iOS 26 and later uses NSH's `glassEffect` (`UIGlassEffect`) through
 `tarn_nsh_shared::glass`; a button takes it as a `backdrop` child, as glass set on a button itself
-shows on every other button. Gap on Android: it has no glass material, so Settings does not offer
-Liquid Glass there.
+shows on every other button. Android and iOS before 26 have no glass material, so Tarn draws Liquid
+Glass there (`browser_core::theme::drawn_glass`): a tinted fill with a sheen and light rims, without
+blur or refraction; Frosted and Clear are offered only where the system draws the glass.
 
 ### Install script and portable build
 

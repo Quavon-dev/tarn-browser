@@ -672,7 +672,7 @@ fn tab_row(bar: Bar, key: TabKey, depth: usize) -> View {
         .bind_motion(&sweep)
         // Glass behind the row, not around it, so its buttons are not drawn as glass of their own.
         .child(view().absolute().inset_0().rounded(px(Theme::radius_row())).liquid_when(active))
-        .child(motion::highlight(move || active() && Theme::liquid().is_none(), Theme::selected, Theme::surface_edge, Theme::radius_row()))
+        .child(motion::highlight(move || active() && Theme::liquid().is_none(), Theme::selected, Theme::radius_row()))
         // Over the highlight, so a press shows on the selected tab too.
         .child(view().absolute().inset_0().rounded(px(Theme::radius_row())).group_active(|s| s.bg(Theme::pressed())))
         .child(dynamic(move || {
@@ -927,8 +927,6 @@ fn pinned_block(bar: Bar, block: Vec<Row>) -> View {
             .p(px(INNER_PAD))
             .rounded(px(Theme::radius_tile()))
             .bg(Theme::group)
-            .border_1()
-            .border_color(Theme::hairline)
             .child(list)
             .child(when(move || empty() && bar.pointer.get(), hint));
         // Registered after its header, so the whole card, "Drag tabs here" included, takes the drop.
@@ -974,25 +972,18 @@ fn tiles(bar: Bar) -> View {
                 .items_center()
                 .justify_center()
                 .rounded(px(radius))
-                .bg(move || match (Theme::liquid(), active()) {
-                    (Some(_), _) => Theme::clear(),
-                    (None, true) => Theme::lifted(),
-                    (None, false) => Theme::raised(),
-                })
+                .style_with(move |s| if Theme::liquid().is_some() { s.bg(Theme::clear()) } else { tarn_nsh_shared::sidebar::tile_depth(s, active()) })
                 .child(backdrop(radius, move || if active() { Theme::lifted() } else { Theme::surface() }))
                 .smooth()
                 .hover(move |s| if active() { s } else { s.bg(Theme::hover()) })
                 .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed())))
                 .border_1()
                 .border_color(move || match (active(), split()) {
-                    (true, _) => Theme::surface_edge(),
                     (false, (_, true)) => Theme::accent(),
                     (false, (true, false)) => Theme::faint(),
-                    (false, (false, false)) if !Theme::is_light() => Theme::clear(),
-                    (false, (false, false)) => Theme::hairline(),
+                    _ => Theme::clear(),
                 })
                 .bind_motion(&if ui.arrived.take(key.id) { spring_in(MotionChannel::TranslateY, motion::TILE_RISE) } else { motion() })
-                .child(when(move || active() && Theme::is_light(), move || view().absolute().inset_0().rounded(px(radius)).shadow(Theme::elevation(1., 3.))))
                 .child(tab_icon(ui, key, glyph, 18.));
             draggable(bar, key, with_menu(bar, Target::Tab(key), crate::ui::split::swipe_to_page(ui, key, || false, tile)))
         },
@@ -1188,17 +1179,20 @@ fn group_card(bar: Bar, id: Id) -> View {
         .rounded(px(Theme::radius_tile()))
         .smooth()
         .bg(move || if cards && group().2 { Rgba { a: 0.2, ..color() } } else { Theme::group() })
-        .border_1()
-        .border_color(Theme::hairline)
         .map(|v| {
-            tarn_nsh_shared::glass::behind(v, Theme::radius_tile(), move || if cards && group().2 { Rgba { a: 0.5, ..color() } } else { Theme::surface() })
+            tarn_nsh_shared::glass::behind(
+                v,
+                Theme::radius_tile(),
+                move || if cards && group().2 { Rgba { a: 0.5, ..color() } } else { Theme::surface() },
+                move || cards && group().2,
+            )
         })
         .child(with_menu(bar, Target::Group(id), header).child(menu_anchor(bar, Target::GroupIcon(id))))
         .child(when(
             move || !tabs().is_empty(),
             move || {
                 let inner = view().flex_col().gap(move || px(Theme::row_gap())).p(px(INNER_PAD)).overflow_hidden().rounded(px(Theme::radius_row() + INNER_PAD));
-                let inner = if cards { inner } else { inner.bg(Theme::raised).border_1().border_color(Theme::hairline) };
+                let inner = if cards { inner } else { inner.bg(Theme::raised) };
                 inner.child(each(
                     tabs,
                     |r: &Row| r.clone(),
@@ -1596,8 +1590,7 @@ fn strip_chip(ui: Ui, (key, pinned): (TabKey, bool)) -> AnyElement {
         .rounded(px(Theme::radius_row()))
         .bg(move || if active() { Theme::selected() } else { Theme::clear() })
         .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed())))
-        .border_1()
-        .border_color(move || if active() { Theme::surface_edge() } else { Theme::clear() })
+        .style_with(move |s| if active() { s.shadow(Theme::raise()) } else { s })
         .smooth()
         .bind_motion(&rise)
         .child(view().w(px(GLYPH)).h(px(GLYPH)).flex_none().items_center().justify_center().child(tab_icon(ui, key, GLYPH, 14.)));

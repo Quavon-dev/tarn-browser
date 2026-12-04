@@ -353,6 +353,12 @@ pub fn rows(query: &str, state: State, offered: impl Fn(Command) -> bool, extra:
     ranked(query, &state, offered, extra).into_iter().take(room).collect()
 }
 
+/// The keys said under a list of suggestions and what each does, as key and name: on a row's
+/// actions, Esc goes back and nothing opens more actions.
+pub fn footer_hints(on_actions: bool) -> &'static [(&'static str, &'static str)] {
+    if on_actions { &[("esc", "Back"), ("\u{21a9}", "Open")] } else { &[("\u{21a9}", "Open"), ("\u{2192}", "Actions")] }
+}
+
 /// Whether the command bar shows `sections` instead of ranked rows: nothing typed yet.
 pub fn sectioned(query: &str) -> bool {
     query.trim().is_empty()
@@ -489,6 +495,14 @@ pub fn shake(t: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_footer_offers_a_way_back_from_a_rows_actions() {
+        let names = |on: bool| footer_hints(on).iter().map(|(_, name)| *name).collect::<Vec<_>>();
+        assert_eq!(names(false), ["Open", "Actions"]);
+        assert_eq!(names(true), ["Back", "Open"]);
+        assert_eq!(footer_hints(true)[0].0, "esc");
+    }
 
     fn names(query: &str, state: State) -> Vec<String> {
         rows(query, state, |_| true, &[]).into_iter().map(|(n, _)| n).collect()

@@ -3,6 +3,7 @@
 
 use crate::motion::Smooth;
 use nsh_base::{ButtonElement, button};
+use nsh_core::element::StyleRefinement;
 use nsh_core::prelude::*;
 
 use crate::controls::{icon_button, tip};
@@ -28,6 +29,11 @@ pub const TILE_ICON: f32 = 22.;
 pub const FOOTER_HEIGHT: f32 = 36.;
 pub const MENU_WIDTH: f32 = 230.;
 pub const MENU_ROW: f32 = 24.;
+
+/// A pinned tile's fill: raised while it is the active tab, sunken otherwise.
+pub fn tile_depth(s: StyleRefinement, active: bool) -> StyleRefinement {
+    if active { s.bg(Theme::lifted()).shadow(Theme::raise()) } else { s.bg(Theme::well()).shadow(Theme::sink()) }
+}
 
 pub fn tile_grid(width: f32) -> (usize, f32) {
     browser_core::tabs::tile_grid(width - 2. - 2. * TILE_GAP, TILE_SPACING)
@@ -172,7 +178,7 @@ pub fn menu_check(name: impl Into<String>, checked: bool, press: impl Fn() + 'st
 }
 
 pub fn menu_heading(name: impl Into<String>) -> View {
-    view().h(px(MENU_ROW)).px_2().justify_center().child(text(name.into()).text_size(px(TEXT_SMALL)).font_weight(FontWeight::SEMIBOLD).text_color(Theme::faint))
+    view().h(px(MENU_ROW)).px_2().justify_center().child(crate::controls::small_label(&name.into()))
 }
 
 pub fn menu_separator() -> View {

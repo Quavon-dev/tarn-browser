@@ -15,7 +15,45 @@ use crate::glide::spot;
 use crate::icon::{Icon, icon};
 use crate::motion::{Hover, hover_fill, hover_fill_with, hover_text, on_pointer, press_body, press_fill};
 use crate::text::OneLine;
-use crate::theme::{Elevation, ROW_HEIGHT, SYSTEM_FONT, Secure, TEXT, TEXT_SMALL, Theme};
+use crate::theme::{Elevation, ROW_HEIGHT, SYSTEM_FONT, Secure, TEXT, TEXT_LABEL, TEXT_SMALL, Theme, type_scale, weight};
+
+/// Depth: what you press is raised, with a light along its top and a thin edge in place of an
+/// outline; where you type is sunken into a well. Liquid Glass draws its own rims instead.
+pub trait Depth: Styled + ParentElement + Sized {
+    fn raised(self, radius: f32) -> Self {
+        if Theme::glass_on() { self } else { self.raised_in(radius, Theme::ring(), Theme::lit()) }
+    }
+
+    /// `raised` with the edge and light given, with Liquid Glass on or off, such as the fixed
+    /// security palette's, which no setting may change.
+    fn raised_in(self, radius: f32, ring: Rgba, lit: Rgba) -> Self {
+        self.border_1().border_color(ring).child(lit_top(radius - 1., lit))
+    }
+
+    fn sunken(self, radius: f32) -> Self {
+        self.bg(Theme::well()).border_1().border_color(gpui::transparent_black()).child(well_top(radius))
+    }
+}
+
+impl<E: Styled + ParentElement> Depth for E {}
+
+/// The light along the top edge of something raised, inside its `radius` corners.
+pub fn lit_top(radius: f32, lit: Rgba) -> Div {
+    div().absolute().inset_0().rounded(px(radius.max(0.))).border_t_1().border_color(lit)
+}
+
+fn well_top(radius: f32) -> Div {
+    div().absolute().inset_0().rounded(px((radius - 1.).max(0.))).border_t_1().border_color(Theme::well_edge())
+}
+
+/// Text set in one of `browser_core::type_scale`'s styles.
+pub trait Type: Styled + Sized {
+    fn type_style(self, style: type_scale::Style) -> Self {
+        self.text_size(px(style.size)).font_weight(weight(style))
+    }
+}
+
+impl<E: Styled> Type for E {}
 
 pub fn button(id: impl Into<ElementId>, text: impl Into<SharedString>, primary: bool) -> Stateful<Div> {
     themed_button(id, None, text, primary, true)
@@ -30,9 +68,8 @@ fn themed_button(id: impl Into<ElementId>, glyph: Option<Icon>, text: impl Into<
 }
 
 fn themed_pill(id: impl Into<ElementId>, glyph: Option<Icon>, content: AnyElement, primary: bool, enabled: bool) -> Stateful<Div> {
-    let colors =
-        if primary { (Theme::accent(), Theme::surface_edge(), Theme::on_fill(Theme::accent())) } else { (Theme::control(), Theme::hairline(), Theme::text()) };
-    pill(id, glyph, content, primary, enabled, colors, (Theme::hover(), Theme::pressed()))
+    let colors = if primary { (Theme::accent(), Theme::on_fill(Theme::accent())) } else { (Theme::control(), Theme::text()) };
+    pill(id, glyph, content, (primary, enabled, true), (colors.0, Theme::ring(), Theme::lit(), colors.1), (Theme::hover(), Theme::pressed()))
 }
 
 /// A button for an action that takes a while: while `busy` its label gives way to a spinner and
@@ -84,22 +121,29 @@ pub fn select<T: Clone + PartialEq + 'static>(
 
 /// A button on a security surface (prompts, banners, blocking pages), in colours no theme sets.
 pub fn secure_button(id: impl Into<ElementId>, text: impl Into<SharedString>, primary: bool) -> Stateful<Div> {
-    let colors = if primary { (Secure::accent(), Secure::surface_edge(), Theme::on_accent()) } else { (Secure::control(), Secure::hairline(), Secure::text()) };
-    pill(id, None, text.into().into_any_element(), primary, true, colors, (Secure::hover(), Secure::pressed())).font_family(SYSTEM_FONT)
+    let colors = if primary { (Secure::accent(), Theme::on_accent()) } else { (Secure::control(), Secure::text()) };
+    pill(
+        id,
+        None,
+        text.into().into_any_element(),
+        (primary, true, false),
+        (colors.0, Secure::ring(), Secure::lit(), colors.1),
+        (Secure::hover(), Secure::pressed()),
+    )
+    .font_family(SYSTEM_FONT)
 }
 
 pub fn secure_ghost_button(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Stateful<Div> {
-    pill(id, None, text.into().into_any_element(), false, true, (Secure::surface(), Secure::surface(), Secure::text()), (Secure::hover(), Secure::pressed()))
-        .font_family(SYSTEM_FONT)
+    let colors = (Secure::surface(), Secure::surface(), Secure::surface(), Secure::text());
+    pill(id, None, text.into().into_any_element(), (false, true, false), colors, (Secure::hover(), Secure::pressed())).font_family(SYSTEM_FONT)
 }
 
 fn pill(
     id: impl Into<ElementId>,
     glyph: Option<Icon>,
     content: AnyElement,
-    primary: bool,
-    enabled: bool,
-    (fill, edge, color): (Rgba, Rgba, Rgba),
+    (primary, enabled, themed): (bool, bool, bool),
+    (fill, edge, lit, color): (Rgba, Rgba, Rgba, Rgba),
     (hover, pressed): (Rgba, Rgba),
 ) -> Stateful<Div> {
     // A filled button lightens under the pointer and darkens when pressed; a plain one takes the fill.
@@ -115,12 +159,16 @@ fn pill(
         .gap_1p5()
         .rounded_full()
         .text_size(px(TEXT))
-        .when(primary, |d| d.font_weight(FontWeight::MEDIUM))
+        .font_weight(weight(type_scale::ROW))
         .text_color(color)
         .map(|d| if enabled { tab_stop(d.cursor_pointer()) } else { d.opacity(0.4) })
         .map(|d| {
-            let body = div().rounded_full().border_1().border_color(edge).bg(fill);
-            let body = if primary { crate::glass::tinted(body, 13., fill) } else { crate::glass::control(body, 13.) };
+            let body = div().rounded_full().bg(fill);
+            let body = match (themed, primary) {
+                (false, _) => body.raised_in(13., edge, lit),
+                (true, true) => crate::glass::tinted(body.raised(13.), 13., fill),
+                (true, false) => crate::glass::control(body.raised(13.), 13.),
+            };
             if enabled { d.child(press_body(body.child(hover_fill_with(999., hover, pressed)))) } else { d.child(body.absolute().inset_0()) }
         })
         .children(glyph.map(|g| icon(g, 13., Theme::muted())))
@@ -164,10 +212,9 @@ pub fn key_cap(key: impl Into<SharedString>) -> Div {
         .items_center()
         .justify_center()
         .rounded(px(Theme::radius_small()))
-        .border_1()
-        .border_color(Theme::hairline())
         .bg(Theme::control())
-        .text_size(px(TEXT_SMALL - 1.))
+        .raised(Theme::radius_small())
+        .text_size(px(TEXT_LABEL))
         .text_color(Theme::muted())
         .child(key.into())
 }
@@ -217,7 +264,7 @@ pub fn raised_surface(radius: f32, shadow: (f32, f32)) -> Div {
 
 /// `surface` without its fill under Liquid Glass, for a card that is glass itself.
 pub fn glass_surface(radius: f32) -> Div {
-    div().rounded(px(radius)).bg(Theme::surface()).border_1().border_color(Theme::surface_edge()).font_family(Theme::font()).overflow_hidden()
+    div().rounded(px(radius)).bg(Theme::surface()).raised(radius).font_family(Theme::font()).overflow_hidden()
 }
 
 /// The transparent margin a pop-up window keeps around its card, room for the card's shadow.
@@ -227,7 +274,7 @@ pub const POPOVER_INSET: f32 = 16.;
 /// top edge and `POPOVER_INSET` from the others.
 pub fn popover(radius: f32, top: f32) -> Div {
     let card = glass_surface(radius).absolute().top(px(top)).left(px(POPOVER_INSET)).right(px(POPOVER_INSET)).bottom(px(POPOVER_INSET));
-    if Theme::liquid().is_some() { crate::glass::control(card, radius) } else { card.shadow(Elevation::Popover.shadow()) }
+    if Theme::liquid().is_some() { crate::glass::floating(card, radius) } else { crate::glass::floating(card, radius).shadow(Elevation::Popover.shadow()) }
 }
 
 /// Opens a pop-up window at `bounds` without the system frame and shadow, clipped to its card
@@ -285,8 +332,7 @@ fn secure_base(radius: f32) -> Div {
     div()
         .rounded(px(radius))
         .bg(Secure::surface())
-        .border_1()
-        .border_color(Secure::surface_edge())
+        .raised_in(radius, Secure::ring(), Secure::lit())
         .text_color(Secure::text())
         .font_family(SYSTEM_FONT)
         .overflow_hidden()
@@ -303,7 +349,7 @@ pub fn raised_secure_surface(radius: f32, shadow: (f32, f32)) -> Div {
     crate::glass::card(secure_base(radius), radius, Secure::surface(), Some(shadow))
 }
 
-/// A text field frame with a macOS focus ring.
+/// A text field frame: sunken into a well, with a macOS focus ring.
 pub fn field(focused: bool) -> Div {
     // A shadow would tint the translucent fill, so the ring is a border just outside the field.
     let ring = div()
@@ -320,11 +366,9 @@ pub fn field(focused: bool) -> Div {
         .px_2p5()
         .py_1()
         .rounded(px(Theme::radius_row()))
-        .bg(Theme::raised())
+        .sunken(Theme::radius_row())
         .map(|d| crate::glass::control(d, Theme::radius_row()))
-        .border_1()
-        .border_color(if focused { Theme::accent_text() } else { Theme::hairline() })
-        .when(focused, |d| d.child(ring))
+        .when(focused, |d| d.border_color(Theme::accent_text()).child(ring))
 }
 
 pub fn switch(on: bool) -> Div {
@@ -335,9 +379,10 @@ pub fn switch(on: bool) -> Div {
         .flex()
         .items_center()
         .p(px(2.))
+        .relative()
         .rounded_full()
         .bg(if on { Theme::accent_text() } else { Theme::faint() })
-        .when(!on, |d| crate::glass::tinted(d, 10., Theme::faint()))
+        .when(!on, |d| crate::glass::tinted(d, 10., Theme::faint()).child(well_top(11.)))
         .when(on, |d| d.justify_end())
         .child(knob(if on { Theme::on_fill(Theme::accent_text()) } else { Theme::on_accent() }))
 }
@@ -355,11 +400,13 @@ fn held_switch(id: impl Into<ElementId>, on: bool, held: f32) -> gpui::AnyElemen
     let stretch = if crate::motion::reduced() { 0. } else { crate::motion::KNOB_STRETCH * held };
     crate::motion::transition(id, on as u8 as f32, crate::motion::SLIDE_TO, track, move |track, t| {
         let (off, on) = (Theme::on_accent(), Theme::on_fill(Theme::accent_text()));
-        let track = match Theme::liquid() {
-            Some(_) => crate::glass::tinted(track, 10., Theme::faint()).child(div().absolute().inset_0().rounded_full().bg(Theme::accent_text()).opacity(t)),
-            None => track.bg(crate::motion::mix(Theme::faint(), Theme::accent_text(), t)),
+        let track = match Theme::glass_on() {
+            true => crate::glass::tinted(track, 10., Theme::faint()).child(div().absolute().inset_0().rounded_full().bg(Theme::accent_text()).opacity(t)),
+            false => track.bg(crate::motion::mix(Theme::faint(), Theme::accent_text(), t)),
         };
-        track.child(knob(crate::motion::mix(off, on, t)).absolute().top(px(2.)).left(px(2. + (14. - stretch) * t)).w(px(16. + stretch)))
+        track
+            .child(well_top(11.).opacity(1. - t))
+            .child(knob(crate::motion::mix(off, on, t)).absolute().top(px(2.)).left(px(2. + (14. - stretch) * t)).w(px(16. + stretch)))
     })
     .into_any_element()
 }
@@ -374,8 +421,8 @@ fn rgba_black() -> Rgba {
 
 /// Segments in a row; the selected one's pill and the pointer's highlight glide between them.
 pub fn segmented(id: impl Into<ElementId>) -> crate::glide::Track<Div> {
-    let row = crate::glass::control(div().flex().flex_none().p(px(2.)).gap(px(2.)).rounded_full().bg(Theme::control()), 13.);
-    crate::glide::track(id, row).pill(|| div().rounded_full().bg(Theme::selected())).hover(|| div().rounded_full().bg(Theme::hover()))
+    let row = crate::glass::control(div().relative().flex().flex_none().p(px(1.)).gap(px(2.)).rounded_full().sunken(13.), 13.);
+    crate::glide::track(id, row).pill(|| div().rounded_full().bg(Theme::lifted()).raised(11.)).hover(|| div().rounded_full().bg(Theme::hover()))
 }
 
 pub fn segment(id: impl Into<ElementId>, text: impl Into<SharedString>, selected: bool) -> Hover<Stateful<Div>> {
@@ -390,7 +437,7 @@ pub fn segment(id: impl Into<ElementId>, text: impl Into<SharedString>, selected
         .text_size(px(TEXT_SMALL))
         .relative()
         .child(spot(selected, 999.))
-        .when(selected, |d| d.font_weight(FontWeight::MEDIUM))
+        .font_weight(weight(type_scale::ROW))
         .child(text.into());
     hover_text(id, segment, if selected { Theme::text() } else { Theme::muted() }, Theme::text())
 }
@@ -413,8 +460,7 @@ pub fn swatch(id: impl Into<ElementId>, color: Rgba, selected: bool, size: f32) 
         .rounded_full()
         .cursor_pointer()
         .bg(color)
-        .border_1()
-        .border_color(Theme::surface_edge())
+        .shadow(vec![ring(Theme::ring(), 1., 0.)])
         .when(selected, |d| d.shadow(vec![ring(Theme::text(), 2., 0.)]));
     on_pointer(id, swatch, |d, hovered, held| d.opacity(1. - 0.15 * hovered - 0.15 * held))
 }
@@ -514,9 +560,8 @@ pub struct Tooltip {
 
 impl Tooltip {
     fn card(&self) -> Div {
-        let card =
-            div().px_2().py(px(3.)).flex().gap_1p5().rounded(px(Theme::radius_small())).bg(Theme::surface()).border_1().border_color(Theme::surface_edge());
-        crate::glass::control(card, Theme::radius_small())
+        let card = div().relative().px_2().py(px(3.)).flex().gap_1p5().rounded(px(Theme::radius_small())).bg(Theme::surface()).raised(Theme::radius_small());
+        crate::glass::floating(card, Theme::radius_small())
             .text_size(px(TEXT_SMALL))
             .text_color(Theme::text())
             .child(self.text.clone())
@@ -675,9 +720,9 @@ pub fn group() -> Div {
         .flex()
         .flex_col()
         .rounded(px(Theme::radius_group()))
+        .relative()
         .panel(Theme::radius_group(), Theme::panel_row())
-        .border_1()
-        .border_color(Theme::surface_edge())
+        .raised(Theme::radius_group())
         .overflow_hidden()
 }
 
@@ -742,8 +787,8 @@ pub fn titled(title: impl IntoElement, details: impl IntoIterator<Item = SharedS
         .flex()
         .flex_col()
         .gap_0p5()
-        .child(title)
-        .children(details.into_iter().map(|d| div().text_size(px(TEXT_SMALL)).text_color(Theme::muted()).child(d)))
+        .child(div().font_weight(weight(type_scale::ROW)).child(title))
+        .children(details.into_iter().map(|d| div().type_style(type_scale::DETAIL).text_color(Theme::muted()).child(d)))
 }
 
 /// `text_block` kept to one line each, cut with an ellipsis, for list rows.
@@ -753,7 +798,7 @@ pub fn text_lines(title: impl Into<SharedString>, detail: impl Into<SharedString
 
 /// The heading of a group of rows in a pop-up or list, smaller and quieter than `section`.
 pub fn caption(title: impl Into<SharedString>) -> Div {
-    div().text_size(px(TEXT_SMALL)).font_weight(FontWeight::SEMIBOLD).text_color(Theme::muted()).child(title.into())
+    div().type_style(type_scale::LABEL).text_color(Theme::muted()).child(title.into())
 }
 
 /// What a list shows when it has nothing to list.
@@ -786,7 +831,7 @@ pub fn focus_ring() -> Vec<BoxShadow> {
 pub const READABLE_WIDTH: f32 = 600.;
 
 pub fn section(title: impl Into<SharedString>) -> Div {
-    div().pt_6().pb_2().px_1().text_size(px(TEXT)).font_weight(FontWeight::SEMIBOLD).text_color(Theme::text()).child(title.into())
+    div().pt_6().pb_2().px_1().type_style(type_scale::SECTION).text_color(Theme::muted()).child(title.into())
 }
 
 /// Text to copy, such as a command or a config snippet: monospaced on a soft fill, with a Copy
@@ -827,11 +872,7 @@ pub fn shown_on_hover(control: Stateful<Div>, group: &'static str) -> Stateful<D
 
 /// A row's leading glyph on a soft tile.
 pub fn leading_icon(glyph: Icon) -> Div {
-    div().w(px(28.)).h(px(28.)).flex().flex_none().items_center().justify_center().rounded(px(Theme::radius_row())).bg(Theme::control()).child(icon(
-        glyph,
-        14.,
-        Theme::muted(),
-    ))
+    div().w(px(28.)).h(px(28.)).flex().flex_none().items_center().justify_center().child(icon(glyph, 15., Theme::muted()))
 }
 
 /// What a card of rows shows while it has none: a glyph, one line and, from the caller, an action.

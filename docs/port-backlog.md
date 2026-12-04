@@ -165,8 +165,9 @@ Reference: `crates/app/src/content.rs` (`start_mark`, `contours`, the start card
 
 - [x] macOS
 - [ ] iOS — the start card and logo in `mobile/app` through `tarn_nsh_shared::glass`
-- Windows, Linux and Android have no glass material: documented gaps in `docs/windows-plan.md` §8,
-  `docs/nsh-plan.md` and `docs/mobile-plan.md`.
+- [ ] Windows — the start card in drawn glass (`ui::glass::floating`), as the other controls already are
+- [ ] Linux — the same through `tarn_nsh_shared::glass`
+- [ ] Android — the same through `tarn_nsh_shared::glass`
 
 ### Chrome extension APIs no client has yet (2026-12-03)
 

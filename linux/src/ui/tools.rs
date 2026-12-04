@@ -598,7 +598,7 @@ pub fn command_rows(ui: Ui, query: Signal<String>, opening: tarn_nsh_shared::mot
                     .child(super::row_glyph(ui, glyph, move || ix + 1))
                     .child(label(name).flex_1().truncate())
                     .children(detail.map(super::detail))
-                    .children(keys.map(|k| tarn_nsh_shared::controls::key_caps(&k)))
+                    .children(keys.map(|k| super::row_keys(ui, &k, move || ix + 1)))
                     .into_element()
             })
             .collect();

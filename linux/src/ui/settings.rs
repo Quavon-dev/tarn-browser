@@ -687,7 +687,7 @@ fn results(ui: Ui, current: Pane) -> AnyElement {
                 .gap(px(2.))
                 .pt_4()
                 .pb_4()
-                .child(tarn_nsh_shared::controls::caps_label("Found"))
+                .child(tarn_nsh_shared::controls::small_label("Found"))
                 .child(group().p_1().children(rows.collect::<Vec<_>>())),
         )
     })

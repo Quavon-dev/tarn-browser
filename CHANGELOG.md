@@ -8,6 +8,13 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
+- Tarn looks more finished on every client. Buttons, tiles and the selected row look raised, with a
+  light top edge and a soft shadow, and fields and switches look sunken, without outlines. Text
+  follows one tighter scale with headings in sentence case. The command bar is quieter: no boxes
+  behind icons, one grey shortcut label, "…" only on the highlighted row, and a footer that says what
+  Return and → do. The start page shows your pinned tabs under the search card, and hides them while
+  you type. Liquid Glass is offered on every client: the system's glass on macOS and iOS 26, a
+  see-through glass Tarn draws on Windows, Linux, Android and older systems.
 - Tarn's own look is calmer on every client: the Tarn and Tarn Light themes use a neutral slate
   palette with a quieter blue accent, and selected rows, segments and tabs share one neutral
   fill. The previous blue look stays as the built-in Lake and Lake Light themes, with slightly

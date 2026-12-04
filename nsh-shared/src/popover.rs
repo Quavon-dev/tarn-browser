@@ -6,6 +6,7 @@ use nsh_base::{ButtonElement, button};
 use nsh_core::prelude::*;
 
 use crate::controls::{GLYPH, card, glyph_tile, label};
+use crate::glass::Liquid;
 use crate::icons;
 use crate::theme::{Secure, TEXT, TEXT_SMALL, Theme};
 
@@ -76,6 +77,7 @@ pub fn fitted_live(
     };
     let popup = popup.margin(px(MARGIN)).pointer_events(pointer).on_cancel(close).on_position(move |p: &OverlayPosition| placed.set(Some(*p))).child(
         card()
+            .glass_over_page()
             .test_id("popover")
             .flex_col()
             .w(px(width))

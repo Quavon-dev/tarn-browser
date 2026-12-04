@@ -688,13 +688,13 @@ impl SettingsWindow {
     }
 
     fn liquid_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        if !crate::themes::liquid_available() {
-            return Vec::new();
-        }
         let disk = &crate::shared::core(cx).disk;
         let on = library::LIQUID_GLASS.on(disk);
+        let native = crate::themes::liquid_available();
+        let detail =
+            if native { "Buttons, the address field and tabs use the system's Liquid Glass." } else { "Buttons, the address field and tabs look like glass." };
         let mut rows = vec![
-            switch_row("liquid-glass", false, text_block("Liquid Glass", "Buttons, the address field and tabs use the system's Liquid Glass."), on)
+            switch_row("liquid-glass", false, text_block("Liquid Glass", detail), on)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let saved = library::LIQUID_GLASS.set(&crate::shared::core(cx).disk, !on);
                     this.report(if saved { Ok(()) } else { Err("The setting could not be saved.".to_owned()) }, "", cx);
@@ -702,7 +702,7 @@ impl SettingsWindow {
                 }))
                 .into_any_element(),
         ];
-        if on {
+        if on && native {
             let clear = library::LIQUID_CLEAR.on(disk);
             rows.push(
                 wide_row(
@@ -712,6 +712,8 @@ impl SettingsWindow {
                 )
                 .into_any_element(),
             );
+        }
+        if on {
             let value = library::liquid_clearness(disk);
             rows.push(
                 wide_row(
@@ -732,7 +734,9 @@ impl SettingsWindow {
             return;
         }
         match library::set_liquid_clearness(disk, value) {
-            Ok(()) => ui::theme::Theme::set_liquid(Some(value)),
+            Ok(()) => {
+                crate::themes::apply_glass(disk);
+            }
             Err(e) => self.appearance.message = Some((true, e)),
         }
         cx.refresh_windows();

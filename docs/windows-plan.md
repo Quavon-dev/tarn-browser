@@ -372,8 +372,10 @@ If item 1 fails, the fallback is a sidebar in its own WebView2 with the stricter
 
 ## 8. Open risks
 
-- **No Liquid Glass:** Windows has no counterpart of macOS 26's glass material
-  (`NSGlassEffectView`); Settings does not offer Liquid Glass there.
+- **Liquid Glass is drawn:** Windows has no counterpart of macOS 26's glass material
+  (`NSGlassEffectView`), so Tarn draws Liquid Glass itself (`browser_core::theme::drawn_glass`): a
+  tinted fill with a sheen and light rims, without the system's blur or refraction. Frosted and
+  Clear are not offered there; the clearness slider is.
 
 - **Hang pings and pointer motion:** macOS sends the hung-page ping only after a key press, click
   or scroll within `engine::lifecycle::PING_WHILE_USED`; Windows' `GetLastInputInfo` reports the

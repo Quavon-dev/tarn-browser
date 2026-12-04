@@ -99,7 +99,9 @@ pub fn render(b: &mut Browser, window: &mut Window, cx: &mut Context<Browser>) -
 pub(crate) fn tab_track<E: IntoElement + 'static>(id: &'static str, tabs: E) -> ui::glide::Track<E> {
     let radius = Theme::radius_row();
     ui::glide::track(id, tabs)
-        .pill(move || ui::glass::control(div().rounded(px(radius)).bg(Theme::selected()).border_1().border_color(Theme::surface_edge()), radius))
+        .pill(move || {
+            ui::glass::control(ui::controls::Depth::raised(div().rounded(px(radius)).bg(Theme::lifted()).shadow(Theme::lifted_shadow()), radius), radius)
+        })
         .hover(move || div().rounded(px(radius)).bg(Theme::hover()))
 }
 

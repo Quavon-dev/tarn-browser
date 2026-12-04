@@ -6,7 +6,9 @@ use std::cell::Cell;
 use browser_core::shield_card::{motto, thousands};
 use nsh_core::prelude::*;
 use shield::ShieldLevel;
-use tarn_nsh_shared::controls::{caps_label, empty_state, glyph_row, glyph_switch, group, icon_button, icon_pill, label, segmented, site_tile};
+use tarn_nsh_shared::controls::{
+    empty_state, glyph_row, glyph_switch, group, icon_button, icon_pill, label, secure_icon_pill, segmented, site_tile, small_label,
+};
 use tarn_nsh_shared::icons as glyphs;
 use tarn_nsh_shared::motion::{self, Smooth};
 use tarn_nsh_shared::popover::{self as pop, Anchor};
@@ -14,7 +16,7 @@ use tarn_nsh_shared::sidebar::{MENU_WIDTH, menu_check, menu_item};
 use tarn_nsh_shared::toolbar::small;
 
 use super::super::{Screen, Ui, panels, sheets};
-use crate::theme::{Secure, Theme};
+use crate::theme::{Paint, Secure, Theme};
 
 const SITE_HEADER: f32 = 60.;
 const FOOTER: f32 = 40.;
@@ -119,7 +121,7 @@ pub(in crate::ui) fn start_pills(ui: Ui) -> impl IntoElement {
                 .relative()
                 .child(dynamic(move || {
                     let (name, glyph) = space.get().unwrap_or_default();
-                    icon_pill(glyph, name, move || open.set(Some(true)))
+                    icon_pill(glyph, name, move || open.set(Some(true))).sunken()
                 }))
                 .child(menu(true)),
         )
@@ -127,7 +129,7 @@ pub(in crate::ui) fn start_pills(ui: Ui) -> impl IntoElement {
             view()
                 .relative()
                 .child(dynamic(move || {
-                    icon_pill(glyphs::SHIELD, motto(level.get()).0, move || open.set(Some(false)))
+                    secure_icon_pill(glyphs::SHIELD, motto(level.get()).0, move || open.set(Some(false)))
                         .accessibility_label(format!("Shield: {}", motto(level.get()).0))
                 }))
                 .child(menu(false)),
@@ -307,7 +309,7 @@ fn site_settings(ui: Ui, host: Option<String>, secure: bool) -> impl IntoElement
                 .flex_col()
                 .gap(px(6.))
                 .px_3()
-                .child(caps_label("Shield for this site"))
+                .child(small_label("Shield for this site"))
                 .child(segmented("site-shield", choices).test_id("site-levels"))
                 .child(small(meaning)),
         )

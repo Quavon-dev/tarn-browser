@@ -598,7 +598,8 @@ fn section_rows(ui: Ui, sectioned: &super::mac::Sectioned, rise: impl Fn(usize) 
     let mut list = view().flex_col();
     for (ix, (section, entry)) in sectioned.iter().enumerate() {
         if ix == 0 || sectioned[ix - 1].0 != *section {
-            list = list.child(view().px_3().pt_2().pb_1().child(tarn_nsh_shared::controls::caps_label(section.title())));
+            list = list
+                .child(view().px_3().pt_2().pb_1().child(tarn_nsh_shared::controls::small_label(&browser_core::type_scale::sentence_case(section.title()))));
         }
         let glyph = match &entry.item {
             browser_core::palette::Item::Command(_) => glyphs::glyph(browser_core::command::glyph(&entry.label)),

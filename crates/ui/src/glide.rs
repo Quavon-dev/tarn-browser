@@ -534,5 +534,7 @@ impl Element for Spot {
 /// from row to row.
 pub fn rows<E: IntoElement + 'static>(id: impl Into<ElementId>, list: E) -> Track<E> {
     let radius = Theme::radius_row();
-    track(id, list).pill(move || div().rounded(px(radius)).bg(Theme::selected())).hover(move || div().rounded(px(radius)).bg(Theme::hover()))
+    track(id, list)
+        .pill(move || div().rounded(px(radius)).bg(Theme::selected()).child(crate::controls::lit_top(radius, Theme::lit())))
+        .hover(move || div().rounded(px(radius)).bg(Theme::hover()))
 }

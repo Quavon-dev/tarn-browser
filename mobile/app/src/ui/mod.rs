@@ -37,11 +37,12 @@ use tarn_nsh_shared::motion::Shares;
 
 use crate::data::{Data, Platform};
 use crate::shell::{Effect, Shell, ViewProps};
-use crate::theme::{MARK_SIZE, Paint, Secure, Theme, WIDE_LAYOUT, themed};
+use crate::theme::{Paint, Secure, Theme, WIDE_LAYOUT, themed};
 pub use controls::{
     accent_pill, address_caption, caption, command_glyph, command_row, detail_row, framed, glass_icon_button, glyph_icon, glyph_row, heading, icon_button,
     icons, label, pill, row, section, segmented, small, surface, switch_row, text_field,
 };
+use tarn_nsh_shared::controls::START_MARK;
 
 pub type AppShell = Shell<Data>;
 /// Where the panes on screen stood before an action, and where it puts them.
@@ -717,12 +718,36 @@ fn start(ui: Ui) -> impl IntoElement {
                         let r = tarn_nsh_shared::backdrop::rect(b);
                         placed.set(browser_core::backdrop::Rect::new(r.x + SEARCH_SIDE, r.y, r.w - 2. * SEARCH_SIDE, r.h));
                     })
-                    .child(image(icons::MARK).w(px(MARK_SIZE)).h(px(MARK_SIZE)))
+                    .child(image(icons::MARK).w(px(START_MARK)).h(px(START_MARK)))
                     .child(themed(move || bars::private_badge(ui)))
-                    .child(themed(move || search_card(ui))),
+                    .child(themed(move || search_card(ui)))
+                    .child(themed(move || view().w_full().px(px(SEARCH_SIDE)).children(start_pins(ui)))),
             )
         },
     )
+}
+
+fn start_pins(ui: Ui) -> Option<View> {
+    if ui.editing.get() {
+        return None;
+    }
+    let pins = ui.read(|s| {
+        browser_core::sidebar::start_pins(&s.model)
+            .into_iter()
+            .filter_map(|key| {
+                let tab = s.model.tab(key)?;
+                let host = url::Url::parse(&tab.url).ok().and_then(|u| u.host_str().map(str::to_owned)).unwrap_or_default();
+                let open: Box<dyn Fn()> = Box::new(move || {
+                    ui.act(|s| {
+                        s.activate(key);
+                        Vec::new()
+                    })
+                });
+                Some((browser_core::command::display_title(&tab.custom_title, &tab.title, &tab.url), host, None, open))
+            })
+            .collect()
+    });
+    tarn_nsh_shared::controls::start_pins(pins)
 }
 
 fn search_card(ui: Ui) -> impl IntoElement {

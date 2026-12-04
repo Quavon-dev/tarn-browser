@@ -18,7 +18,7 @@ use browser_core::library::LIST_ROWS;
 use browser_core::shield_card::{motto, thousands};
 use browser_core::tab_menu;
 use store::TabKind;
-use tarn_nsh_shared::controls::{caps_label, glyph_row, glyph_switch};
+use tarn_nsh_shared::controls::{glyph_row, glyph_switch, small_label};
 
 const PANEL_WIDTH: f32 = 720.;
 const SITE_WIDTH: f32 = 340.;
@@ -193,7 +193,7 @@ fn shield_panel(ui: Ui) -> AnyElement {
             view()
                 .flex_col()
                 .gap(px(6.))
-                .child(caps_label("Shield for this site"))
+                .child(small_label("Shield for this site"))
                 .child(view().flex_row().child(segmented("site-shield", choices, chosen, set)))
                 .child(small(meaning).px_1()),
         )
@@ -878,7 +878,7 @@ fn shortcuts_panel(ui: Ui) -> AnyElement {
         });
         let fixed =
             shortcuts::FIXED.iter().filter(|(section, ..)| *section == name).map(|(_, row_label, keys)| line(*row_label).child(small(*keys)).into_element());
-        view().flex_col().w(px(250.)).gap_1().child(caps_label(name)).children(bound.chain(fixed).collect::<Vec<_>>()).into_element()
+        view().flex_col().w(px(250.)).gap_1().child(small_label(name)).children(bound.chain(fixed).collect::<Vec<_>>()).into_element()
     });
     let sheet = element_ref();
     super::peek::later(ui, std::time::Duration::ZERO, move || sheet.focus());

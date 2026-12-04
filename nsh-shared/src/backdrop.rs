@@ -19,6 +19,9 @@ const FONT: &str = "Menlo";
 #[cfg(not(target_os = "ios"))]
 const FONT: &str = "monospace";
 
+/// How strongly the start page shows the theme's backdrop, so the card stays the focus.
+const STRENGTH: f32 = 0.5;
+
 pub fn rect(b: &Bounds<Points>) -> Rect {
     Rect::new(b.origin.x.0, b.origin.y.0, b.size.width.0, b.size.height.0)
 }
@@ -26,7 +29,7 @@ pub fn rect(b: &Bounds<Points>) -> Rect {
 /// The theme's backdrop over the whole parent, with the start card at `card` in the same coordinates.
 pub fn backdrop(card: impl Fn() -> Rect + Copy + 'static) -> View {
     let kept = Rc::new(RefCell::new(None::<Rc<RefCell<Stage>>>));
-    view().absolute().inset_0().pointer_events(PointerEvents::BoxNone).child(themed(move || {
+    view().absolute().inset_0().opacity(STRENGTH).pointer_events(PointerEvents::BoxNone).child(themed(move || {
         let scene = Theme::scene();
         (!scene.layers.is_empty()).then(|| layer(scene, card, &kept))
     }))

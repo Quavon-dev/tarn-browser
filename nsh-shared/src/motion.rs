@@ -11,6 +11,8 @@ use nsh_core::platform::Lifecycle;
 use nsh_core::prelude::*;
 use nsh_core::{LayoutAnimation, LayoutCurve, LayoutTransition};
 
+use crate::theme::Paint;
+
 static REDUCED: AtomicBool = AtomicBool::new(false);
 static EPOCH: LazyLock<Instant> = LazyLock::new(Instant::now);
 static TOUCHED: AtomicU64 = AtomicU64::new(0);
@@ -784,14 +786,7 @@ impl Track {
 
     /// `rows` over the track's highlights: the selected one filled with `fill` and edged with
     /// `edge`, the hover one with `hover`.
-    pub fn around(
-        self,
-        fill: impl IntoReactive<AdaptiveColor>,
-        edge: impl IntoReactive<AdaptiveColor>,
-        hover: impl IntoReactive<AdaptiveColor>,
-        radius: f32,
-        rows: Vec<AnyElement>,
-    ) -> View {
+    pub fn around(self, fill: impl IntoReactive<AdaptiveColor>, hover: impl IntoReactive<AdaptiveColor>, radius: f32, rows: Vec<AnyElement>) -> View {
         let across = self.across;
         let rect = computed(move || self.chosen_rect());
         let edges = move || self.selected.get().unwrap_or_default();
@@ -804,8 +799,7 @@ impl Track {
             .h(move || px(if across { side(3) } else { edges().1 - edges().0 }))
             .rounded(px(radius))
             .bg(fill)
-            .border_1()
-            .border_color(edge)
+            .raised()
             .pointer_events(PointerEvents::None)
             .opacity(move || f32::from(u8::from(rect.get().is_some())))
             .transition_opacity()
@@ -1061,14 +1055,13 @@ fn fade_for(kept: bool, returning: bool, shown: bool, quick: bool) -> Fade {
 
 /// The selected row's fill as a layer of its own: it swells from the row's middle as `lit` turns
 /// on and fades as it turns off.
-pub fn highlight(lit: impl Fn() -> bool + Copy + 'static, fill: impl IntoReactive<AdaptiveColor>, edge: impl IntoReactive<AdaptiveColor>, radius: f32) -> View {
+pub fn highlight(lit: impl Fn() -> bool + Copy + 'static, fill: impl IntoReactive<AdaptiveColor>, radius: f32) -> View {
     view()
         .absolute()
         .inset_0()
         .rounded(px(radius))
         .bg(fill)
-        .border_1()
-        .border_color(edge)
+        .raised()
         .opacity(move || f32::from(u8::from(lit())))
         .scale_x(move || if lit() { 1. } else { 0.9_f32 })
         .scale_y(move || if lit() { 1. } else { 0.25_f32 })

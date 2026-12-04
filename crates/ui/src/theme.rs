@@ -6,8 +6,9 @@ use std::sync::{Arc, PoisonError, RwLock};
 
 use browser_core::backdrop::Scene;
 use browser_core::effects::Style;
-use browser_core::theme::{self, Scheme, Tokens};
-use gpui::{Background, BoxShadow, Rgba, SharedString, linear_color_stop, linear_gradient, point, px, rgb, rgba};
+use browser_core::theme::{self, Behind, DrawnGlass, Scheme, Tokens};
+pub use browser_core::type_scale;
+use gpui::{Background, BoxShadow, FontWeight, Rgba, SharedString, linear_color_stop, linear_gradient, point, px, rgb, rgba};
 
 pub struct Theme;
 
@@ -16,16 +17,19 @@ pub const ROW_HEIGHT: f32 = 34.;
 /// Sidebar and tab strip rows and the gap between them, regular then compact (`prefs::COMPACT`).
 pub const TAB_ROW: [f32; 2] = [30., 24.];
 pub const ROW_GAP: [f32; 2] = [1., 0.];
-pub const TEXT: f32 = 13.;
-pub const TEXT_SMALL: f32 = 11.5;
-pub const TEXT_TITLE: f32 = 15.;
+pub const TEXT: f32 = type_scale::BODY.size;
+pub const TEXT_SMALL: f32 = type_scale::DETAIL.size;
+pub const TEXT_LABEL: f32 = type_scale::LABEL.size;
+pub const TEXT_TITLE: f32 = type_scale::TITLE.size;
+/// What the user types into the start card and the command bar.
+pub const TEXT_QUERY: f32 = 15.;
 /// The system's monospaced font, for code.
 #[cfg(not(windows))]
 pub const MONO_FONT: &str = "Menlo";
 #[cfg(windows)]
 pub const MONO_FONT: &str = "Consolas";
 /// A modal card's heading.
-pub const TEXT_HEADING: f32 = 18.;
+pub const TEXT_HEADING: f32 = type_scale::TITLE.size;
 /// A letter in a small badge.
 pub const TEXT_TINY: f32 = 10.;
 /// Clearance for the window's traffic lights, matching `traffic_light_position` in the app.
@@ -65,6 +69,12 @@ const MONOGRAM: [u32; 10] = [0xff453a, 0xff9f0a, 0xe6b800, 0x30d158, 0x40c8e0, 0
 
 static LIQUID: AtomicU32 = AtomicU32::new(u32::MAX);
 static LIQUID_CLEAR: AtomicBool = AtomicBool::new(false);
+static DRAWN: RwLock<Option<(u8, [DrawnGlass; 2])>> = RwLock::new(None);
+
+/// `style`'s weight as GPUI takes it.
+pub fn weight(style: type_scale::Style) -> FontWeight {
+    FontWeight(f32::from(style.weight))
+}
 
 fn get<T>(f: impl FnOnce(&Tokens) -> T) -> T {
     f(&TOKENS.read().unwrap_or_else(PoisonError::into_inner))
@@ -89,6 +99,7 @@ impl Theme {
         SURFACE_FILL.store(browser_core::theme::secure_fill(&tokens, scheme == Scheme::Light, |t| t.surface), Ordering::Relaxed);
         *FONT.write().unwrap_or_else(PoisonError::into_inner) = font.map(SharedString::from);
         LIGHT.store(scheme == Scheme::Light, Ordering::Relaxed);
+        Theme::set_drawn_glass(Theme::drawn_clearness());
         GENERATION.fetch_add(1, Ordering::Relaxed);
     }
     /// Changes whenever the tokens change, for caches of drawn colours.
@@ -137,6 +148,21 @@ impl Theme {
     }
     pub fn set_liquid(clearness: Option<u8>) {
         LIQUID.store(clearness.map_or(u32::MAX, |v| u32::from(v.min(100))), Ordering::Relaxed);
+    }
+    /// Liquid Glass drawn by Tarn where the system has none, at `clearness` (0 to 100), or off.
+    pub fn set_drawn_glass(clearness: Option<u8>) {
+        *DRAWN.write().unwrap_or_else(PoisonError::into_inner) = drawn_for(&Self::tokens(), clearness);
+    }
+    fn drawn_clearness() -> Option<u8> {
+        DRAWN.read().unwrap_or_else(PoisonError::into_inner).map(|(c, _)| c)
+    }
+    /// The drawn Liquid Glass of a control over `behind`, while it is on.
+    pub fn drawn_glass(behind: Behind) -> Option<DrawnGlass> {
+        DRAWN.read().unwrap_or_else(PoisonError::into_inner).map(|(_, g)| g[usize::from(behind == Behind::Page)])
+    }
+    /// Liquid Glass is on, the system's or the drawn one.
+    pub fn glass_on() -> bool {
+        Self::liquid().is_some() || Self::drawn_clearness().is_some()
     }
     /// The theme's surface, as strong as Liquid Glass is tinted.
     pub fn liquid_tint() -> Option<Rgba> {
@@ -239,6 +265,18 @@ impl Theme {
     }
     pub fn hairline() -> Rgba {
         get(|t| rgba(t.hairline))
+    }
+    pub fn lit() -> Rgba {
+        get(|t| rgba(t.lit))
+    }
+    pub fn well() -> Rgba {
+        get(|t| rgba(t.well))
+    }
+    pub fn well_edge() -> Rgba {
+        get(|t| rgba(t.well_edge))
+    }
+    pub fn ring() -> Rgba {
+        get(|t| rgba(t.ring))
     }
     pub fn text() -> Rgba {
         get(|t| rgba(t.text))
@@ -414,6 +452,18 @@ impl Secure {
     pub fn hairline() -> Rgba {
         rgba(Self::base().hairline)
     }
+    pub fn ring() -> Rgba {
+        rgba(Self::base().ring)
+    }
+    pub fn lit() -> Rgba {
+        rgba(Self::base().lit)
+    }
+    pub fn well() -> Rgba {
+        rgba(Self::base().well)
+    }
+    pub fn well_edge() -> Rgba {
+        rgba(Self::base().well_edge)
+    }
     pub fn control() -> Rgba {
         rgba(Self::base().control)
     }
@@ -449,6 +499,12 @@ impl Secure {
     pub fn success() -> Rgba {
         Self::pick(theme::SUCCESS_DARK, theme::SUCCESS_LIGHT)
     }
+}
+
+/// The drawn glass over the window and over the page for `tokens`, worked out once per theme and
+/// clearness.
+fn drawn_for(tokens: &Tokens, clearness: Option<u8>) -> Option<(u8, [DrawnGlass; 2])> {
+    clearness.map(|c| (c, [Behind::Window, Behind::Page].map(|behind| theme::drawn_glass(tokens, c, behind))))
 }
 
 #[cfg(test)]
@@ -516,6 +572,16 @@ mod tests {
         assert_eq!(hex(Theme::selected()), Tokens::LIGHT.selected, "a picked accent leaves the selection fill to the theme");
         Theme::set_tokens(Tokens::DARK, Scheme::Dark, None);
         assert_eq!(Theme::font(), SYSTEM_FONT);
+    }
+
+    #[test]
+    fn drawn_glass_holds_more_back_over_the_page() {
+        for tokens in [Tokens::DARK, Tokens::LIGHT] {
+            let (clearness, [window, page]) = drawn_for(&tokens, Some(100)).unwrap();
+            assert_eq!(clearness, 100);
+            assert!(page.tint & 0xff >= window.tint & 0xff, "{:08x} {:08x}", page.tint, window.tint);
+            assert!(drawn_for(&tokens, None).is_none());
+        }
     }
 
     #[test]

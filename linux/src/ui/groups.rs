@@ -120,8 +120,6 @@ pub(super) fn group_card(ui: Ui, id: Id, item: ReadSignal<Row>) -> AnyElement {
         .p(px(INNER_PAD))
         .rounded(px(Theme::radius_row() + INNER_PAD))
         .bg(move || if cards() { Theme::clear() } else { Theme::raised() })
-        .border_1()
-        .border_color(move || if cards() { Theme::clear() } else { Theme::hairline() })
         .child(each(move || item.with(|r| r.panes.clone()), |r| r.id(), move |pane, ix| rising(opening, ix, list_row(ui, false, pane, None))));
     view()
         .flex_col()
@@ -135,7 +133,7 @@ pub(super) fn group_card(ui: Ui, id: Id, item: ReadSignal<Row>) -> AnyElement {
             (false, _) => Theme::group(),
         })
         .border_1()
-        .border_color(move || if target.get() && ui.dragging.with(Option::is_some) { Theme::accent() } else { Theme::hairline() })
+        .border_color(move || if target.get() && ui.dragging.with(Option::is_some) { Theme::accent() } else { Theme::clear() })
         .on_mouse_enter(move |_: &MouseEvent| target.set(true))
         .on_mouse_leave(move |_: &MouseEvent| target.set(false))
         .on_context_menu(move |_: &ContextMenuEvent| show(ui, Panel::Group(id)))
@@ -189,12 +187,10 @@ pub(super) fn folder_card(ui: Ui, id: Id, item: ReadSignal<Row>) -> AnyElement {
         .p(px(INNER_PAD))
         .rounded(px(Theme::radius_tile()))
         .bg(Theme::group())
-        .border_1()
-        .border_color(Theme::hairline())
         .on_context_menu(move |_: &ContextMenuEvent| show(ui, Panel::Folder(id)))
         .child(view().on_mouse_up(move |_: &MouseEvent| super::chrome::drop_into_folder(ui, id)).child(header))
         .child(each(move || item.with(|r| r.panes.clone()), |r| r.id(), move |pane, ix| rising(opening, ix, list_row(ui, true, pane, None))))
-        .child(when(move || item.with(|r| r.open && r.panes.is_empty()), move || empty.clone()))
+        .child(when(move || item.with(|r| r.open && r.panes.is_empty()) && ui.dragging.with(Option::is_some), move || empty.clone()))
         .into_element()
 }
 

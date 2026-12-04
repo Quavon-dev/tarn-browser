@@ -71,6 +71,7 @@ impl StartBackdrop {
 impl gpui::Render for StartBackdrop {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scene = Theme::scene();
+        let today_fog = !scene.layers.is_empty() && scene.layers.iter().all(|l| !l.dims);
         let reacts = !self.reduce && scene.reacts();
         let run = !self.reduce && scene.moves();
         let elapsed = self.motion.elapsed(run, scene.period(), window, cx);
@@ -117,6 +118,7 @@ impl gpui::Render for StartBackdrop {
         )
         .absolute()
         .size_full()
+        .opacity(if today_fog { 0.5 } else { 1. })
     }
 }
 

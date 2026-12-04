@@ -56,7 +56,7 @@ fn the_mac_toolbar_opens_a_command_palette() {
 
     app.press("label:Search or enter address").unwrap();
     app.wait_for("id:palette-field").unwrap();
-    for hint in ["Run", "Move", "Close"] {
+    for hint in ["Open", "Actions"] {
         assert!(app.screen().shows(hint), "{hint}");
     }
     app.type_text("id:palette-field", "example.com").unwrap();
@@ -82,7 +82,7 @@ fn the_mac_toolbar_opens_a_command_palette() {
     assert!(app.screen().shows("⌘D") || app.screen().shows("Ctrl+D"), "a command row shows its keys");
     app.clear("id:palette-field").unwrap();
     app.type_text("id:palette-field", "> reading").unwrap();
-    app.wait_for("COMMANDS").unwrap();
+    app.wait_for("Commands").unwrap();
     app.wait_for("label:Reading List").unwrap();
     assert!(!app.screen().shows("Search DuckDuckGo"), "a > list shows commands only");
     app.press_key("down").unwrap();
@@ -145,20 +145,20 @@ fn the_mac_toolbar_opens_a_command_palette() {
     app.press_key("mod+l").unwrap();
     app.wait_for("id:palette-field").unwrap();
     app.clear("id:palette-field").unwrap();
-    for section in ["NOW", "QUICK ACTIONS"] {
+    for section in ["Now", "Quick actions"] {
         app.wait_for(section).unwrap();
     }
     app.wait_for("label:Copy Link").unwrap();
     app.press_key("down").unwrap();
     app.press_key("right").unwrap();
     app.wait_for("label:Run").unwrap();
-    assert!(!app.screen().shows("QUICK ACTIONS"), "Right opens the picked row's actions");
+    assert!(!app.screen().shows("Quick actions"), "Right opens the picked row's actions");
     app.press_key("escape").unwrap();
-    app.wait_for("QUICK ACTIONS").unwrap();
+    app.wait_for("Quick actions").unwrap();
     app.press_key("right").unwrap();
     app.wait_for("label:Run").unwrap();
     app.press_key("left").unwrap();
-    app.wait_for("QUICK ACTIONS").unwrap();
+    app.wait_for("Quick actions").unwrap();
     app.press("label:Show History").unwrap();
     app.wait_for_gone("id:palette-field", WAIT).unwrap();
 

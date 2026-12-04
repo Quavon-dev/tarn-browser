@@ -13,6 +13,7 @@ use gpui::{
     StyledImage, Task, Transformation, Window, canvas, div, img, prelude::FluentBuilder, px, radians, rgb,
 };
 use store::{Folder, Group, Id, Tab, TabKind};
+use ui::controls::{Depth, Type};
 use ui::controls::{button, favicon, field, focus_ring, icon_button, spinner, tab_stop, tooltip};
 use ui::glass::GlassExt;
 use ui::icon::{ICON, ICON_SMALL, Icon, icon};
@@ -21,7 +22,7 @@ use ui::motion::{
 };
 use ui::text::OneLine;
 use ui::text::bounded_title;
-use ui::theme::{Elevation, PROFILE_COLORS, TEXT, TEXT_SMALL, TEXT_TINY, TOOLBAR_HEIGHT, TRAFFIC_LIGHT_INSET, Theme};
+use ui::theme::{Elevation, PROFILE_COLORS, TEXT, TEXT_SMALL, TEXT_TINY, TOOLBAR_HEIGHT, TRAFFIC_LIGHT_INSET, Theme, type_scale};
 
 use crate::browser::{Browser, SpaceRef, TabKey, folder_tree, tab_host};
 use crate::gestures::{Step, follow};
@@ -186,8 +187,8 @@ fn drag_chip(title: SharedString) -> Div {
         .py_1()
         .rounded(px(Theme::radius_row()))
         .bg(Theme::surface())
-        .border_1()
-        .border_color(Theme::surface_edge())
+        .relative()
+        .raised(Theme::radius_row())
         .text_color(Theme::text())
         .text_size(px(TEXT))
         .max_w(px(220.))
@@ -403,8 +404,6 @@ pub fn render(b: &mut Browser, window: &Window, cx: &mut Context<Browser>) -> An
         .m(px(SIDEBAR_MARGIN))
         .mr_0()
         .rounded(px(Theme::radius_tile()))
-        .border_1()
-        .border_color(Theme::sidebar_edge())
         .panel_fill(Theme::radius_tile(), bg, Some(Elevation::Page.offset_blur()), Theme::sidebar_tinted_gradient(current_tint(b), false))
         .child(resize_handle(cx))
         .into_any_element()
@@ -450,8 +449,6 @@ pub fn floating(b: &mut Browser, height: Pixels, closing: bool, cx: &mut Context
         .w(px(width))
         .h(height - px(SIDEBAR_MARGIN))
         .rounded(px(Theme::radius_tile()))
-        .border_1()
-        .border_color(Theme::sidebar_edge())
         .panel_fill(Theme::radius_tile(), bg, Some((2., GRACE / 3.)), Theme::sidebar_tinted_gradient(current_tint(b), true));
     let away = SIDEBAR_MARGIN + width + GRACE;
     let reduce = ui::motion::reduced();
@@ -540,9 +537,9 @@ fn pills(b: &Browser, window: &Window, cx: &mut Context<Browser>) -> Vec<Statefu
             .items_center()
             .gap_2()
             .rounded(px(20.))
+            .relative()
             .bg(Theme::raised())
-            .border_1()
-            .border_color(Theme::hairline())
+            .raised(20.)
     };
     let agent = crate::agent::status(window, cx).map(|(text, asking)| {
         pill("agent-pill")
@@ -672,7 +669,7 @@ fn chats(b: &Browser, cx: &mut Context<Browser>) -> Option<Div> {
         .items_center()
         .gap_1()
         .on_mouse_down(MouseButton::Right, cx.listener(|b, _, w, cx| b.chats_menu(w, cx)))
-        .child(div().flex().items_center().gap_1().child("Chats").child(icon(
+        .child(div().flex().items_center().gap_1().type_style(type_scale::LABEL).text_color(Theme::faint()).child("Chats").child(icon(
             if b.chats_open { Icon::ChevronDown } else { Icon::ChevronRight },
             ICON_SMALL,
             Theme::faint(),
@@ -805,7 +802,7 @@ fn tidy(b: &Browser, cx: &mut Context<Browser>) -> Div {
         .items_center()
         .gap_1()
         .rounded(px(Theme::radius_row()))
-        .text_size(px(TEXT_SMALL))
+        .type_style(type_scale::LABEL)
         .when(enabled, |d| d.cursor_pointer().relative().child(hover_fill(Theme::radius_row())))
         .child(icon(Icon::BroomSparkles, 13., rest))
         .child("Tidy")
@@ -968,7 +965,7 @@ fn tiles(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
                         "tile-rest",
                         (!active) as u8 as f32,
                         SLIDE_TO,
-                        div().absolute().inset_0().rounded(px(radius)).bg(Theme::raised()),
+                        div().absolute().inset_0().rounded(px(radius)).bg(Theme::well()).border_t_1().border_color(Theme::well_edge()),
                         |d, t| d.opacity(t),
                     ))
                 })
@@ -976,17 +973,19 @@ fn tiles(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
                     "tile-lift",
                     active as u8 as f32,
                     SLIDE_TO,
-                    div().absolute().inset_0().rounded(px(radius)).bg(Theme::lifted()).when(Theme::liquid().is_none(), |d| d.shadow(Theme::lifted_shadow())),
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(px(radius))
+                        .bg(Theme::lifted())
+                        .when(Theme::liquid().is_none(), |d| d.raised(radius).shadow(Theme::lifted_shadow())),
                     |d, t| d.opacity(t),
                 ))
                 .border_1()
                 .border_color(match (active, b.in_split(key), b.splits.contains(key)) {
-                    (true, _, _) => Theme::surface_edge(),
                     (false, true, _) => Theme::accent(),
                     (false, false, true) => Theme::faint(),
-                    // Dark themes need no edge; in light ones it keeps a white icon from vanishing into its tile.
-                    (false, false, false) if !Theme::is_light() => Rgba { a: 0., ..Theme::hairline() },
-                    (false, false, false) => Theme::hairline(),
+                    _ => gpui::rgba(0),
                 })
                 .when(!active, |d| d.child(hover_fill(radius)))
                 .cursor_pointer()
@@ -1366,9 +1365,8 @@ fn pinned(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
                     .flex()
                     .items_center()
                     .rounded(px(Theme::radius_row()))
-                    .border_1()
-                    .border_dashed()
-                    .border_color(Theme::hairline())
+                    .relative()
+                    .sunken(Theme::radius_row())
                     .text_size(px(TEXT_SMALL))
                     .text_color(Theme::faint())
                     .child("Drag tabs here to pin them"),
@@ -1443,7 +1441,7 @@ fn folder(b: &Browser, f: &Folder, depth: usize, cx: &mut Context<Browser>) -> A
         if depth > 0 {
             col
         } else if chrome {
-            col.my_0p5().p(px(INNER_PAD)).rounded(px(Theme::radius_tile())).bg(Theme::group()).border_1().border_color(Theme::hairline())
+            col.my_0p5().p(px(INNER_PAD)).rounded(px(Theme::radius_tile())).bg(Theme::group())
         } else {
             col.my_1().p(px(INNER_PAD)).rounded(px(Theme::radius_tile())).bg(Theme::group())
         }
@@ -1739,7 +1737,7 @@ fn group_card_in_place(b: &Browser, ix: usize, g: &Group, cx: &mut Context<Brows
             .when(since.is_some_and(|elapsed| elapsed < GROW), |d| d.overflow_hidden())
             .relative()
             .rounded(px(Theme::radius_row() + INNER_PAD))
-            .when(!chrome, |d| d.bg(Theme::raised()).border_1().border_color(Theme::hairline()))
+            .when(!chrome, |d| d.bg(Theme::raised()))
             .child(ui::glide::surface())
             .children(tabs);
         let key = (if g.collapsed { "group-shut" } else { "group-open" }, id as u64);
@@ -1756,7 +1754,7 @@ fn group_card_in_place(b: &Browser, ix: usize, g: &Group, cx: &mut Context<Brows
         .p(px(INNER_PAD))
         .rounded(px(Theme::radius_tile()))
         .border_1()
-        .border_color(Theme::hairline())
+        .border_color(gpui::transparent_black())
         .drag_over::<DraggedTab>(|s, _, _, _| s.border_color(Theme::accent()))
         .on_drop(cx.listener(tab_drop(TabKind::Ephemeral, None, Some(id), None)))
         .drag_over::<DraggedGroup>(|s, _, _, _| s.border_color(Theme::accent()))

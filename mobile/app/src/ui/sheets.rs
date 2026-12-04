@@ -79,7 +79,7 @@ pub fn insert_snippet(ui: Ui) -> impl IntoElement {
 }
 
 pub fn reader(ui: Ui) -> impl IntoElement {
-    let size = signal(TEXT_TITLE + 2.);
+    let size = signal(TEXT_TITLE);
     let speaking = signal(false);
     cleanup(crate::platform::stop_speaking);
     let article = move || ui.read(|s| s.reader.clone());
@@ -90,8 +90,8 @@ pub fn reader(ui: Ui) -> impl IntoElement {
                 .flex_row()
                 .flex_wrap()
                 .gap_2()
-                .child(pill("A−", move || size.update(|s| *s = (*s - 2.).max(TEXT_TITLE - 2.))).accessibility_label("Smaller Text"))
-                .child(pill("A+", move || size.update(|s| *s = (*s + 2.).min(TEXT_TITLE + 12.))).accessibility_label("Larger Text"))
+                .child(pill("A−", move || size.update(|s| *s = (*s - 2.).max(TEXT_TITLE - 4.))).accessibility_label("Smaller Text"))
+                .child(pill("A+", move || size.update(|s| *s = (*s + 2.).min(TEXT_TITLE + 10.))).accessibility_label("Larger Text"))
                 .child(dynamic(move || {
                     if speaking.get() {
                         accent_pill("Stop Reading", move || {

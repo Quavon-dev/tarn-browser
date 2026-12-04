@@ -145,7 +145,7 @@ link peek and a mini window for links from other apps (desktop and Android table
 
 ### 🎨 Yours to restyle
 Built-in themes, a colour editor and themes from a file, the clipboard, GitHub or the official
-[catalog](https://themes.tarnbrowser.com), and Liquid Glass controls on macOS and iOS 26 and later. A first-run setup picks tabs, colours, Glass or Classic, frame, ⌃Tab, search, Shield, the
+[catalog](https://themes.tarnbrowser.com), and Liquid Glass controls on every client (the system's glass on macOS and iOS 26 and later). A first-run setup picks tabs, colours, Glass or Classic, frame, ⌃Tab, search, Shield, the
 privacy switches and pinned apps, all on this device. Reader view, per-site zoom, dark mode and CSS, Picture in Picture and extensions.
 
 </td>

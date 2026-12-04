@@ -22,7 +22,7 @@ use ui::motion::{REOPEN_GUARD, popover_motion};
 use ui::text::OneLine;
 use ui::text::bounded_title;
 use ui::text_input::{TextInput, TextInputEvent};
-use ui::theme::{Secure, TEXT, TEXT_HEADING, TEXT_SMALL, TEXT_TINY, Theme};
+use ui::theme::{Secure, TEXT, TEXT_HEADING, TEXT_SMALL, Theme};
 use url::Url;
 
 use browser_core::permissions::{DECISIONS, PermissionRow};
@@ -504,7 +504,7 @@ impl SiteSettingsWindow {
             .flex()
             .flex_col()
             .gap_1p5()
-            .child(caption("SHIELD FOR THIS SITE").text_size(px(TEXT_TINY)).font_weight(FontWeight::BOLD).text_color(Theme::faint()))
+            .child(caption("Shield for this site"))
             .child(segmented("site-shield").children(segments))
             .child(div().text_size(px(TEXT_SMALL)).text_color(Theme::muted()).child(browser_core::shield_card::site_level_line(site, default)))
     }

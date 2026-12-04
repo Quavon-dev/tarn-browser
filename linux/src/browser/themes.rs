@@ -59,6 +59,7 @@ impl Browser {
         tarn_nsh_shared::motion::set_reduced(prefs::REDUCE_MOTION.on(store));
         Theme::set_compact(prefs::COMPACT.on(store));
         Theme::set_frame(browser_core::frame::margin(store));
+        Theme::set_liquid_from(store);
         self.themes.active = active;
         self.themes.window = look.window;
     }
