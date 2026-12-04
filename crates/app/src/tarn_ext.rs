@@ -1180,7 +1180,9 @@ impl Browser {
         }
         if name == "_execute_action" {
             let size = window.viewport_size();
-            self.tarn_clicked(install, f64::from(size.width) - 48., 44.);
+            // A point on the toolbar's button row: Windows places the popup a button's height below it.
+            let y = if cfg!(windows) { 16. } else { 44. };
+            self.tarn_clicked(install, f64::from(size.width) - 48., y);
             return true;
         }
         let tab = self.model.active.filter(|k| !k.private).map(|k| k.id as u64);

@@ -50,6 +50,7 @@ impl ExtensionPage {
         let (fits, pointed) = (fit.clone(), anchor.clone());
         let sink: Rc<dyn Fn(Event)> = Rc::new(move |event| {
             if matches!(event, Event::Finished { .. })
+                && pointed.get().is_some()
                 && let Some(view) = fits.borrow().upgrade()
             {
                 fit_popup(&view, &pointed);
