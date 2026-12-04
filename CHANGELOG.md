@@ -290,6 +290,8 @@ All notable changes to Tarn are documented in this file. The format is based on
   aimed at Reader no longer lands on Bookmark.
 - On macOS and Windows, Reopen Closed Tab puts a tab back where it was in the sidebar instead of
   at the end of the list.
+- Chromium tabs no longer remember what you type into forms to suggest it again, and keep no
+  addresses or cards for autofill, as WebKit tabs keep none.
 - In Chromium tabs, Print opens the system's print dialog instead of a print preview that never
   finished loading.
 - On Windows, an extension's popup opens below its button instead of over it, and closes when you
