@@ -698,6 +698,10 @@ pub(crate) fn with_store_context(key: String, shield: String, cache: Option<Path
                 ..Default::default()
             };
             let context = request_context_create_context(Some(&settings), Some(&mut super::filter::TarnContextFilter::new(shield.clone(), key.clone())))?;
+            // Chrome paints a view without a page background in its theme's colour, dark grey in
+            // dark mode: a pop-up and a tab before its first frame. Pages get their colour scheme
+            // from the shell's theme (`WebView::set_dark`), not from this.
+            context.set_chrome_color_scheme(ColorVariant::LIGHT, 0);
             CONTEXTS.with_borrow_mut(|c| c.insert(key.clone(), context.clone()));
             Some(context)
         });

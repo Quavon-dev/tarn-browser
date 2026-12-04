@@ -108,7 +108,9 @@ WebView2 plan and are kept for the security mapping; where they disagree, this s
 - **Page background:** Chromium's back-forward cache is off. With it, a navigation moves the page
   into a new view that Chrome paints in its theme's new-tab colour, so in dark mode every page
   without a background of its own showed on dark grey after a link or pop-up; pages still see the
-  system's colour scheme. A page left is not kept in memory, so Back loads it again.
+  system's colour scheme. A page left is not kept in memory, so Back loads it again. Each
+  Chromium profile also uses Chrome's light colour scheme, so the new view of a pop-up, and a tab
+  before its first frame, are white too; pages take their colour scheme from the shell's theme.
 - **Page full screen:** a page's element full screen (a video) makes the window full screen with
   the page alone in it (`Event::FullScreen`) while Chrome's own bubble names the origin and Esc;
   leaving, Esc, another tab, a crash, or anything the shell must show (a prompt, the address
