@@ -183,7 +183,14 @@ fn error_line(read: Read) -> AnyElement {
 fn column(narrow: bool, content: View) -> AnyElement {
     let content = content.items_center().px(px(if narrow { 16. } else { 32. }));
     if narrow {
-        scroll().absolute().inset_0().child(content.min_h(relative(1.)).justify_center().pt(px(72.)).pb(px(76.))).into_element()
+        scroll()
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .bottom(px(dots_band()))
+            .child(content.min_h(relative(1.)).justify_center().pt(px(72.)).pb(px(20.)))
+            .into_element()
     } else {
         view().absolute().inset_0().justify_center().child(content).into_element()
     }
@@ -538,6 +545,10 @@ fn card(read: Read, hooks: &Rc<Hooks>, narrow: bool, client: Client, size: Signa
     )
 }
 
+fn dots_band() -> f32 {
+    if touch() { 56. } else { 40. }
+}
+
 /// The brand, Skip and the progress dots, shown on every scene after the opening.
 fn chrome(read: Read, hooks: &Rc<Hooks>) -> View {
     let on = move || read.with(|s| s.as_ref().is_some_and(|s| s.scene.chrome()));
@@ -590,17 +601,7 @@ fn chrome(read: Read, hooks: &Rc<Hooks>) -> View {
                 .disabled(move || !on())
                 .child(text(SKIP).text_size(px(12.)).text_color(move || fg2(read))),
         )
-        .child(
-            view()
-                .absolute()
-                .left_0()
-                .right_0()
-                .bottom(px(if touch() { 12. } else { 20. }))
-                .flex_row()
-                .justify_center()
-                .gap(px(0.))
-                .children(dots.collect::<Vec<_>>()),
-        )
+        .child(view().absolute().left_0().right_0().bottom(px(dots_band() - target)).flex_row().justify_center().gap(px(0.)).children(dots.collect::<Vec<_>>()))
 }
 
 /// The tour over the whole parent. `glided`: the opening glide played, so Hello stands finished
