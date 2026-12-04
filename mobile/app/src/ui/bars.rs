@@ -106,7 +106,7 @@ fn shield_button(ui: Ui) -> impl IntoElement {
         .gap_1()
         .items_center()
         .justify_center()
-        .rounded(px(Theme::radius_row()))
+        .rounded(px(Theme::radius_control(TOUCH_TARGET)))
         .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed)))
         .on_press(move || ui.show(Screen::Shield))
         .child(dynamic(move || {
@@ -350,7 +350,7 @@ pub fn page_error(ui: Ui) -> impl IntoElement {
     dynamic(move || {
         let error = ui.read(|s| s.active_page().and_then(|p| p.error.clone()));
         error.filter(|_| ui.screen.get() == Screen::Browse && !ui.editing.get()).map(|e| {
-            surface(Theme::radius_panel())
+            surface(Theme::radius_control(TOUCH_TARGET + 16.))
                 .flex_row()
                 .items_center()
                 .gap_2()
@@ -371,7 +371,7 @@ pub fn page_hang(ui: Ui) -> impl IntoElement {
     dynamic(move || {
         let hung = ui.read(|s| s.hung() && s.active_page().is_none_or(|p| p.error.is_none()));
         (hung && ui.screen.get() == Screen::Browse && !ui.editing.get()).then(|| {
-            surface(Theme::radius_panel())
+            surface(Theme::radius_control(TOUCH_TARGET + 16.))
                 .flex_row()
                 .items_center()
                 .gap_2()

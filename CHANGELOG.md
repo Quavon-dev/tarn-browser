@@ -14,6 +14,9 @@ All notable changes to Tarn are documented in this file. The format is based on
   Search opens the row that holds what you typed. Privacy is now Protection, and the site
   permissions and certificate exceptions moved into its Sites row. No setting was removed. On
   macOS and Windows, ⌘1–6 (Ctrl+1–6) switches tabs.
+- Buttons, segmented controls, choice buttons, chips and toasts are pill-shaped on every client;
+  fields, rows, menus and cards keep their rounded corners. A theme can give controls other corners
+  with `--tarn-radius-control` (`pill` or `0` to `24px`), and Square corners keep them square.
 
 ### Added
 

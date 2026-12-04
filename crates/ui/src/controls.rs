@@ -17,26 +17,31 @@ use crate::text::OneLine;
 use crate::theme::{Elevation, ROW_HEIGHT, SYSTEM_FONT, Secure, TEXT, TEXT_SMALL, Theme};
 
 pub fn button(id: impl Into<ElementId>, text: impl Into<SharedString>, primary: bool) -> Stateful<Div> {
-    themed_button(id, None, text, primary, true)
+    themed_button(id, None, text, primary, BUTTON_HEIGHT)
+}
+
+/// `button` at `height`, for the one action a page leads with.
+pub fn tall_button(id: impl Into<ElementId>, text: impl Into<SharedString>, primary: bool, height: f32) -> Stateful<Div> {
+    themed_button(id, None, text, primary, height)
 }
 
 pub fn icon_text_button(id: impl Into<ElementId>, glyph: Icon, text: impl Into<SharedString>) -> Stateful<Div> {
-    themed_button(id, Some(glyph), text, false, true)
+    themed_button(id, Some(glyph), text, false, BUTTON_HEIGHT)
 }
 
-fn themed_button(id: impl Into<ElementId>, glyph: Option<Icon>, text: impl Into<SharedString>, primary: bool, enabled: bool) -> Stateful<Div> {
+fn themed_button(id: impl Into<ElementId>, glyph: Option<Icon>, text: impl Into<SharedString>, primary: bool, height: f32) -> Stateful<Div> {
     let colors =
         if primary { (Theme::accent(), Theme::surface_edge(), Theme::on_fill(Theme::accent())) } else { (Theme::control(), Theme::hairline(), Theme::text()) };
-    pill(id, glyph, text, primary, enabled, colors, (Theme::hover(), Theme::pressed()))
+    pill(id, glyph, text, primary, height, colors, (Theme::hover(), Theme::pressed()))
 }
 
 pub fn select_button(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Stateful<Div> {
-    let chip = div().size(px(18.)).flex().flex_none().items_center().justify_center().rounded_full().bg(Theme::accent()).child(icon(
+    let chip = div().size(px(18.)).flex().flex_none().items_center().justify_center().rounded(px(Theme::radius_control(18.))).bg(Theme::accent()).child(icon(
         Icon::ChevronsUpDown,
         11.,
         Theme::on_fill(Theme::accent()),
     ));
-    themed_button(id, None, text, false, true).pr(px(4.)).gap_2().child(chip)
+    themed_button(id, None, text, false, BUTTON_HEIGHT).pr(px(4.)).gap_2().child(chip)
 }
 
 pub fn select<T: Clone + PartialEq + 'static>(
@@ -71,11 +76,12 @@ pub fn select<T: Clone + PartialEq + 'static>(
 /// A button on a security surface (prompts, banners, blocking pages), in colours no theme sets.
 pub fn secure_button(id: impl Into<ElementId>, text: impl Into<SharedString>, primary: bool) -> Stateful<Div> {
     let colors = if primary { (Secure::accent(), Secure::surface_edge(), Theme::on_accent()) } else { (Secure::control(), Secure::hairline(), Secure::text()) };
-    pill(id, None, text, primary, true, colors, (Secure::hover(), Secure::pressed())).font_family(SYSTEM_FONT)
+    pill(id, None, text, primary, BUTTON_HEIGHT, colors, (Secure::hover(), Secure::pressed())).font_family(SYSTEM_FONT)
 }
 
 pub fn secure_ghost_button(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Stateful<Div> {
-    pill(id, None, text, false, true, (Secure::surface(), Secure::surface(), Secure::text()), (Secure::hover(), Secure::pressed())).font_family(SYSTEM_FONT)
+    pill(id, None, text, false, BUTTON_HEIGHT, (Secure::surface(), Secure::surface(), Secure::text()), (Secure::hover(), Secure::pressed()))
+        .font_family(SYSTEM_FONT)
 }
 
 fn pill(
@@ -83,30 +89,31 @@ fn pill(
     glyph: Option<Icon>,
     text: impl Into<SharedString>,
     primary: bool,
-    enabled: bool,
+    height: f32,
     (fill, edge, color): (Rgba, Rgba, Rgba),
     (hover, pressed): (Rgba, Rgba),
 ) -> Stateful<Div> {
     // A filled button lightens under the pointer and darkens when pressed; a plain one takes the fill.
     let (hover, pressed) = if primary { (gpui::rgba(0xffffff26), gpui::rgba(0x00000026)) } else { (hover, pressed) };
+    let radius = Theme::radius_control(height);
     div()
         .id(id)
         .relative()
         .flex_none()
-        .h(px(26.))
+        .h(px(height))
         .px(px(13.))
         .flex()
         .items_center()
         .gap_1p5()
-        .rounded_full()
+        .rounded(px(radius))
         .text_size(px(TEXT))
         .when(primary, |d| d.font_weight(FontWeight::MEDIUM))
         .text_color(color)
-        .map(|d| if enabled { tab_stop(d.cursor_pointer()) } else { d.opacity(0.4) })
+        .map(|d| tab_stop(d.cursor_pointer()))
         .map(|d| {
-            let body = div().rounded_full().border_1().border_color(edge).bg(fill);
-            let body = if primary { crate::glass::tinted(body, 13., fill) } else { crate::glass::control(body, 13.) };
-            if enabled { d.child(press_body(body.child(hover_fill_with(999., hover, pressed)))) } else { d.child(body.absolute().inset_0()) }
+            let body = div().rounded(px(radius)).border_1().border_color(edge).bg(fill);
+            let body = if primary { crate::glass::tinted(body, radius, fill) } else { crate::glass::control(body, radius) };
+            d.child(press_body(body.child(hover_fill_with(radius, hover, pressed))))
         })
         .children(glyph.map(|g| icon(g, 13., Theme::muted())))
         .child(text.into())
@@ -185,6 +192,8 @@ fn windows_chord(glyphs: &str) -> String {
     let mods = [(ctrl, "Ctrl"), (alt, "Alt"), (shift, "Shift")];
     mods.iter().filter(|(on, _)| *on).map(|(_, m)| *m).chain((!key.is_empty()).then_some(key.as_str())).collect::<Vec<_>>().join("+")
 }
+
+const BUTTON_HEIGHT: f32 = 26.;
 
 fn ring(color: Rgba, spread: f32, blur: f32) -> BoxShadow {
     BoxShadow { color: color.into(), offset: point(px(0.), px(0.)), blur_radius: px(blur), spread_radius: px(spread) }
@@ -351,23 +360,25 @@ fn rgba_black() -> Rgba {
 }
 
 pub fn segmented() -> Div {
-    crate::glass::control(div().flex().flex_none().p(px(2.)).gap(px(2.)).rounded_full().bg(Theme::control()), 13.)
+    let radius = Theme::radius_control(BUTTON_HEIGHT);
+    crate::glass::control(div().flex().flex_none().p(px(2.)).gap(px(2.)).rounded(px(radius)).bg(Theme::control()), radius)
 }
 
 pub fn segment(id: impl Into<ElementId>, text: impl Into<SharedString>, selected: bool) -> Hover<Stateful<Div>> {
     let id = id.into();
+    let radius = (Theme::radius_control(BUTTON_HEIGHT) - 2.).max(0.);
     let segment = tab_stop(div().id(id.clone()))
         .h(px(22.))
         .px_2p5()
         .flex()
         .items_center()
-        .rounded_full()
+        .rounded(px(radius))
         .cursor_pointer()
         .text_size(px(TEXT_SMALL))
         .relative()
-        .child(state_fill(selected, Theme::selected(), 999.))
+        .child(state_fill(selected, Theme::selected(), radius))
         .when(selected, |d| d.font_weight(FontWeight::MEDIUM))
-        .when(!selected, |d| d.child(press_fill(999.)))
+        .when(!selected, |d| d.child(press_fill(radius)))
         .child(text.into());
     hover_text(id, segment, if selected { Theme::text() } else { Theme::muted() }, Theme::text())
 }
@@ -456,16 +467,17 @@ pub fn spinner(size: f32, color: Rgba) -> Svg {
 }
 
 pub fn round_button(id: impl Into<ElementId>, size: f32) -> Stateful<Div> {
-    crate::glass::control(tab_stop(div().id(id)), size / 2.)
+    let radius = Theme::radius_control(size);
+    crate::glass::control(tab_stop(div().id(id)), radius)
         .size(px(size))
         .flex_none()
         .flex()
         .items_center()
         .justify_center()
-        .rounded_full()
+        .rounded(px(radius))
         .cursor_pointer()
         .relative()
-        .child(hover_fill(999.))
+        .child(hover_fill(radius))
 }
 
 /// An icon button's frame, for a glyph the caller draws itself, such as a spinning one.

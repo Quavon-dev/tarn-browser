@@ -1715,7 +1715,7 @@ pub(crate) fn render(b: &Browser, cx: &mut Context<Browser>) -> Option<AnyElemen
                     .on_click(cx.listener(|b, _, window, cx| b.setup_back(window, cx))),
             )
         })
-        .child(button("setup-continue", primary, true).h(px(34.)).px_6().on_click(cx.listener(|b, _, window, cx| b.setup_continue(window, cx))))
+        .child(ui::controls::tall_button("setup-continue", primary, true, 34.).px_6().on_click(cx.listener(|b, _, window, cx| b.setup_continue(window, cx))))
         .when(!last, |d| d.child(button("setup-skip", "Skip", false).on_click(cx.listener(|b, _, window, cx| b.setup_skip(window, cx)))))
         .child(div().flex_1())
         .child(caption(if windows_keys { "Enter to continue" } else { "Return to continue" }));

@@ -40,6 +40,7 @@ Tokens (defaults are Tarn's dark theme; a missing or invalid one keeps its defau
 | `--tarn-backdrop`, `--tarn-sidebar` | colour or `linear-gradient(<angle>deg, <colour>, <colour>)` |
 | `--tarn-sidebar-edge`, `--tarn-space-label`, `--tarn-surface`, `--tarn-surface-edge`, `--tarn-page`, `--tarn-panel`, `--tarn-panel-nav`, `--tarn-panel-row`, `--tarn-separator`, `--tarn-control`, `--tarn-raised`, `--tarn-group`, `--tarn-hover`, `--tarn-pressed`, `--tarn-hairline`, `--tarn-text`, `--tarn-muted`, `--tarn-faint`, `--tarn-accent`, `--tarn-fog-1`, `--tarn-fog-2`, `--tarn-fog-3`, `--tarn-fog-4` | `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()`, `hsl()`, `hsla()` (numbers only), a CSS colour name or `transparent` |
 | `--tarn-radius-small`, `--tarn-radius-row`, `--tarn-radius-group`, `--tarn-radius-tile`, `--tarn-radius-panel`, `--tarn-radius-card` | `0` to `24px` |
+| `--tarn-radius-control` | `pill` (the default) or `0` to `24px`: buttons, segmented controls, tabs in a bar and toasts |
 | `--tarn-shadow` | `0` to `1.5` |
 | `--tarn-fog` | `on`, `still` or `off` |
 | `--tarn-search-effect` | `none`, `glow`, `flames`, `aurora` or `sparkle`: drawn around the search field on the start page and in the command bar (one still frame with Reduce Motion); Settings › Appearance › Search Bar Effect overrides it |

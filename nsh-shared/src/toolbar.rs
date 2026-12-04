@@ -217,7 +217,7 @@ fn commands_badge() -> View {
         .gap_1()
         .h(px(22.))
         .px_2()
-        .rounded(px(Theme::radius_small()))
+        .rounded(px(Theme::radius_control(22.)))
         .bg(Theme::accent_soft)
         .text_color(Theme::space_label)
         .child(icons::icon(icons::COMMAND, 11.))

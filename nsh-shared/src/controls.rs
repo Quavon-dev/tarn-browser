@@ -12,7 +12,7 @@ use nsh_core::prelude::*;
 
 use crate::icons;
 use crate::motion::{POP, SLIDE_TO, SPRING_DAMPING, ms, pressed, reduced, transition_ms};
-use crate::theme::{Paint, RADIUS_GROUP, SYSTEM_FONT, Secure, TEXT, TEXT_SMALL, TEXT_TITLE, Theme};
+use crate::theme::{Paint, SYSTEM_FONT, Secure, TEXT, TEXT_SMALL, TEXT_TITLE, Theme};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Density {
@@ -25,37 +25,23 @@ struct Metrics {
     text: f32,
     pill_height: f32,
     segment_height: f32,
-    segment_radius: f32,
     switch_row: f32,
     track: (f32, f32),
     thumb: f32,
     icon: f32,
 }
 
-const TOUCH: Metrics = Metrics {
-    target: 44.,
-    text: TEXT_TITLE,
-    pill_height: 44.,
-    segment_height: 44.,
-    segment_radius: RADIUS_GROUP - SEGMENT_INSET,
-    switch_row: 44.,
-    track: (51., 31.),
-    thumb: 27.,
-    icon: 20.,
-};
+const TOUCH: Metrics =
+    Metrics { target: 44., text: TEXT_TITLE, pill_height: 44., segment_height: 44., switch_row: 44., track: (51., 31.), thumb: 27., icon: 20. };
 
 const MAX_SEGMENTS_IN_ROW: usize = 4;
 
 /// The group's padding around its segments and the gap between them, so their corners stay concentric.
 const SEGMENT_INSET: f32 = 4.;
 
-const DESKTOP: Metrics =
-    Metrics { target: 28., text: TEXT, pill_height: 26., segment_height: 22., segment_radius: 11., switch_row: 40., track: (34., 20.), thumb: 16., icon: 16. };
+const DESKTOP: Metrics = Metrics { target: 28., text: TEXT, pill_height: 26., segment_height: 22., switch_row: 40., track: (34., 20.), thumb: 16., icon: 16. };
 
 static DESKTOP_DENSITY: AtomicBool = AtomicBool::new(false);
-
-/// A corner radius that rounds any height fully, as `rounded_full`.
-const FULL: f32 = 9999.;
 
 pub fn set_density(density: Density) {
     DESKTOP_DENSITY.store(density == Density::Desktop, Ordering::Relaxed);
@@ -107,7 +93,7 @@ fn icon_frame<M>(name: impl IntoProp<Option<SharedString>, M>, press: impl Fn() 
     let m = metrics();
     let button = pressable(name, press).w(px(m.target)).h(px(m.target)).items_center().justify_center();
     match density() {
-        Density::Touch => (button.rounded_full().text_color(Theme::text), m.target / 2.),
+        Density::Touch => (button.rounded(px(Theme::radius_control(m.target))).text_color(Theme::text), Theme::radius_control(m.target)),
         Density::Desktop => (button.rounded(px(Theme::radius_row())).text_color(Theme::muted), Theme::radius_row()),
     }
 }
@@ -134,11 +120,11 @@ fn pill_button(name: String, glyph: Option<&str>, press: impl Fn() + 'static, pr
         (None, true) => Theme::accent(),
         (None, false) => Theme::control(),
     })
-    .child(crate::glass::backdrop(FULL, move || if primary { Theme::accent() } else { Theme::surface() }));
+    .child(crate::glass::backdrop(Theme::radius_control(m.pill_height), move || if primary { Theme::accent() } else { Theme::surface() }));
     let text = label(name);
     match density() {
-        Density::Touch => button.min_h(px(m.pill_height)).px_4().rounded_full(),
-        Density::Desktop => button.h(px(m.pill_height)).px_3().rounded(px(m.pill_height / 2.)),
+        Density::Touch => button.min_h(px(m.pill_height)).px_4().rounded(px(Theme::radius_control(m.pill_height))),
+        Density::Desktop => button.h(px(m.pill_height)).px_3().rounded(px(Theme::radius_control(m.pill_height))),
     }
     .children(glyph.map(|g| view().text_color(Theme::muted).child(icons::icon(g, m.text))))
     .child(if primary { text.font_weight(FontWeight::MEDIUM).text_color(|| Theme::on_fill(Theme::accent())) } else { text })
@@ -163,8 +149,8 @@ pub fn secure_button(name: impl Into<String>, press: impl Fn() + 'static, primar
     let button = tab_stop(button);
     let text = text(name).text_size(px(m.text)).font_family(SYSTEM_FONT).text_color(if primary { Theme::on_fill(Secure::accent()) } else { Secure::text() });
     match density() {
-        Density::Touch => button.min_h(px(m.pill_height)).px_4().rounded_full(),
-        Density::Desktop => button.h(px(m.pill_height)).px_3().rounded(px(m.pill_height / 2.)),
+        Density::Touch => button.min_h(px(m.pill_height)).px_4().rounded(px(Theme::radius_control(m.pill_height))),
+        Density::Desktop => button.h(px(m.pill_height)).px_3().rounded(px(Theme::radius_control(m.pill_height))),
     }
     .child(if primary { text.font_weight(FontWeight::MEDIUM) } else { text })
 }
@@ -180,7 +166,7 @@ pub fn secure_ghost(name: impl Into<String>, press: impl Fn() + 'static) -> Butt
             .justify_center()
             .h(px(m.pill_height))
             .px_3()
-            .rounded(px(m.pill_height / 2.))
+            .rounded(px(Theme::radius_control(m.pill_height)))
             .smooth()
             .hover(|s| s.bg(Secure::hover()))
             .active(|s| pressed(s.bg(Secure::pressed()))),
@@ -226,6 +212,8 @@ pub type Segment = (String, Box<dyn Fn() -> bool>, Box<dyn Fn()>);
 pub fn segmented(options: Vec<Segment>) -> View {
     let m = metrics();
     let touch = density() == Density::Touch;
+    let inset = if touch { SEGMENT_INSET } else { 2. };
+    let track = Theme::radius_control(m.segment_height + 2. * inset);
     let segments: Vec<AnyElement> = options
         .into_iter()
         .map(|(name, chosen, press)| {
@@ -237,10 +225,10 @@ pub fn segmented(options: Vec<Segment>) -> View {
             pressable(name.clone(), press)
                 .flex_grow(1.)
                 .min_h(px(m.segment_height))
-                .px(px(if touch { 8. } else { 12. }))
+                .px(px(12.))
                 .items_center()
                 .justify_center()
-                .rounded(px(m.segment_radius))
+                .rounded(px((track - inset).max(0.)))
                 .bg(move || if chosen() { Theme::selected() } else { Theme::clear() })
                 .selected(move || selected())
                 .child(
@@ -252,16 +240,11 @@ pub fn segmented(options: Vec<Segment>) -> View {
                 .into_element()
         })
         .collect();
-    let inset = if touch { SEGMENT_INSET } else { 2. };
     let many = segments.len() > MAX_SEGMENTS_IN_ROW;
     let group = view().flex_row().when(!many, |v| v.flex_wrap()).p(px(inset)).gap(px(inset));
     // The glass goes in before the segments, so it lies under them.
-    let group = if touch {
-        crate::glass::behind(group.rounded(px(Theme::radius_group())).bg(Theme::group), Theme::radius_group(), Theme::surface)
-    } else {
-        crate::glass::behind(group.rounded_full().bg(Theme::control), FULL, Theme::surface)
-    }
-    .children(segments);
+    let fill = if touch { Theme::group } else { Theme::control };
+    let group = crate::glass::behind(group.rounded(px(track)).bg(fill), track, Theme::surface).children(segments);
     if many { view().child(scroll().horizontal().scrollbar(false).child(group.min_w(relative(1.)))) } else { group }
 }
 
@@ -294,7 +277,7 @@ pub fn select(name: impl Into<String>, options: Vec<Segment>) -> View {
         .flex_none()
         .items_center()
         .justify_center()
-        .rounded_full()
+        .rounded(px(Theme::radius_control(18.)))
         .bg(Theme::accent)
         .text_color(|| Theme::on_fill(Theme::accent()))
         .child(icons::icon(icons::CHEVRONS_UP_DOWN, 11.));
@@ -306,7 +289,7 @@ pub fn select(name: impl Into<String>, options: Vec<Segment>) -> View {
         .h(px(m.pill_height))
         .pl_3()
         .pr_1()
-        .rounded_full()
+        .rounded(px(Theme::radius_control(m.pill_height)))
         .border_1()
         .border_color(Theme::hairline)
         .bg(Theme::control)
@@ -678,7 +661,7 @@ pub fn toast(tone: Tone) -> View {
         .pl(px(16.))
         .pr(px(6.))
         .py_1()
-        .rounded(px(Theme::radius_panel()))
+        .rounded(px(Theme::radius_control(44.)))
         .surface()
         .child(view().flex_none().text_color(color).child(crate::icons::icon(glyph, 16.)))
 }
@@ -692,7 +675,7 @@ pub fn toast_action(name: impl Into<String>, press: impl Fn() + 'static) -> Butt
         .justify_center()
         .min_h(px(metrics().target))
         .px(px(10.))
-        .rounded(px(Theme::radius_row()))
+        .rounded(px(Theme::radius_control(metrics().target)))
         .child(label(name).font_weight(FontWeight::MEDIUM).text_color(Theme::accent_text))
 }
 

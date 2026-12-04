@@ -287,7 +287,7 @@ fn plus_pill(ui: Ui) -> impl IntoElement {
         .h(px(TOUCH_TARGET))
         .items_center()
         .justify_center()
-        .rounded_full()
+        .rounded(px(Theme::radius_control(TOUCH_TARGET)))
         .bg(Theme::control())
         .border_1()
         .border_color(move || if bars::mode_name(ui).is_some() { Secure::warning() } else { Theme::hairline() })

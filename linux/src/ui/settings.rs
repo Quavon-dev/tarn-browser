@@ -29,6 +29,7 @@ use browser_core::settings::{self as prefs, LIVE_TABS, LIVE_TABS_KEY, SEARCH_SHO
 
 const SEARCH_WIDTH: f32 = 180.;
 const CONTENT_WIDTH: f32 = 720.;
+const TAB_HEIGHT: f32 = 52.;
 const CARD_SCALE: u32 = 3;
 
 #[derive(Clone, Copy)]
@@ -577,12 +578,12 @@ fn tab_button(name: String, glyph: &'static str, selected: bool, dimmed: bool, o
         .flex_col()
         .items_center()
         .gap_1()
+        .justify_center()
         .min_w(px(76.))
         .max_w(px(140.))
-        .px(px(10.))
-        .pt(px(6.))
-        .pb(px(4.))
-        .rounded(px(Theme::radius_row()))
+        .h(px(TAB_HEIGHT))
+        .px_3()
+        .rounded(px(Theme::radius_control(TAB_HEIGHT)))
         .bg(if selected { Theme::selected() } else { rgba(0) })
         .smooth()
         .hover(|s| s.bg(Theme::hover()))
@@ -797,7 +798,7 @@ fn pane_body(ui: Ui, pane: Pane, head: View) -> Option<View> {
                     .gap_1()
                     .h(px(24.))
                     .px_2()
-                    .rounded(px(Theme::radius_small()))
+                    .rounded(px(Theme::radius_control(24.)))
                     .border_1()
                     .border_color(Theme::hairline())
                     .text_color(Theme::muted())

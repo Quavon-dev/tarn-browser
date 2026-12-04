@@ -73,6 +73,8 @@ pub struct Tokens {
     pub fog: [u32; 4],
     /// small, row, group, tile, panel, card.
     pub radius: [f32; 6],
+    /// Buttons, segmented controls, tabs in a bar and toasts: `PILL` for a capsule, else 0 to 24.
+    pub control_radius: f32,
     pub shadow: f32,
     pub fog_mode: Fog,
     /// The decoration around the search field (`crate::effects`) and its colour; `None` means the
@@ -112,6 +114,7 @@ impl Tokens {
         accent: 0x1f75b0ff,
         fog: [0x2a5478ff, 0x4f8bb8ff, 0xe3f3fdff, 0x8ed1f7ff],
         radius: [6., 9., 12., 14., 12., 16.],
+        control_radius: PILL,
         shadow: 1.,
         fog_mode: Fog::On,
         search_effect: Effect::None,
@@ -146,6 +149,7 @@ impl Tokens {
         accent: 0x1f75b0ff,
         fog: [0xd6e4f1ff, 0xaac7e1ff, 0x4f7fa8ff, 0x1f75b0ff],
         radius: [6., 9., 12., 14., 12., 16.],
+        control_radius: PILL,
         shadow: 0.6,
         fog_mode: Fog::On,
         search_effect: Effect::None,
@@ -198,6 +202,9 @@ const COLORS: [(&str, Slot); 23] = [
 ];
 
 const RADII: [&str; 6] = ["small", "row", "group", "tile", "panel", "card"];
+
+/// A control radius that makes a capsule of any height.
+pub const PILL: f32 = f32::INFINITY;
 
 /// Security colours and anything else no theme may set (`ui::theme::Secure`).
 const FIXED: [&str; 3] = ["danger", "warning", "success"];
@@ -511,6 +518,13 @@ fn read_tokens(body: &[Node], tokens: &mut Tokens, font: &mut Option<String>, na
             })
         } else if key == "backdrop" || key == "sidebar" {
             gradient(value).map(|g| *if key == "backdrop" { &mut tokens.backdrop } else { &mut tokens.sidebar } = g).is_some()
+        } else if key == "radius-control" {
+            match text_value(value).as_deref() {
+                Some("pill") => Some(PILL),
+                _ => px(value).map(|v| v.clamp(0., 24.)),
+            }
+            .map(|v| tokens.control_radius = v)
+            .is_some()
         } else if let Some(i) = key.strip_prefix("radius-").and_then(|r| RADII.iter().position(|n| *n == r)) {
             px(value).map(|v| tokens.radius[i] = v.clamp(0., 24.)).is_some()
         } else if key == "shadow" {
@@ -1274,6 +1288,9 @@ pub fn tinted(base: &Tokens, colours: [u32; 2], intensity: u8, angle: f32, schem
 pub fn glass(tokens: &Tokens, glass: Glass, can: Backing) -> (Tokens, Backing, u8) {
     let mut t = *tokens;
     t.radius = glass.corners.apply(t.radius);
+    if glass.corners == Corners::Square {
+        t.control_radius = t.control_radius.min(t.radius[0]);
+    }
     for edge in [&mut t.sidebar_edge, &mut t.surface_edge, &mut t.hairline, &mut t.separator] {
         *edge = soften(*edge);
     }
@@ -1373,6 +1390,10 @@ fn tokens_css(meta: &Meta, tokens: &Tokens, font: Option<&str>) -> String {
     }
     for (name, r) in RADII.iter().zip(tokens.radius) {
         out.push_str(&format!("  --tarn-radius-{name}: {r}px;\n"));
+    }
+    match tokens.control_radius {
+        PILL => out.push_str("  --tarn-radius-control: pill;\n"),
+        r => out.push_str(&format!("  --tarn-radius-control: {r}px;\n")),
     }
     out.push_str(&format!("  --tarn-shadow: {};\n", tokens.shadow));
     let fog = match tokens.fog_mode {
@@ -1731,8 +1752,21 @@ mod tests {
         let reference = include_str!("../../../docs/themes.md");
         let reference = &reference[reference.find("## Authoring reference").unwrap()..];
         let names = COLORS.iter().map(|(n, _)| (*n).to_owned()).chain(RADII.iter().map(|r| format!("radius-{r}"))).chain(
-            ["backdrop", "sidebar", "shadow", "fog", "font", "search-effect", "search-color", "effect", "effect-colors", "effect-intensity", "effect-speed"]
-                .map(String::from),
+            [
+                "radius-control",
+                "backdrop",
+                "sidebar",
+                "shadow",
+                "fog",
+                "font",
+                "search-effect",
+                "search-color",
+                "effect",
+                "effect-colors",
+                "effect-intensity",
+                "effect-speed",
+            ]
+            .map(String::from),
         );
         for name in names {
             assert!(reference.contains(&format!("`--tarn-{name}`")), "--tarn-{name} is missing from the authoring reference");
@@ -1871,6 +1905,18 @@ mod tests {
         assert_eq!(t.shadow, 1.5);
         assert_eq!(Corners::Square.apply(hostile.radius), [2., 3., 4., 5., 6., 8.], "Square is the one choice that sharpens a theme");
         assert_eq!(Corners::Theme.apply(hostile.radius), hostile.radius);
+    }
+
+    #[test]
+    fn controls_are_pills_until_a_theme_or_square_corners_say_otherwise() {
+        assert_eq!((Tokens::DARK.control_radius, Tokens::LIGHT.control_radius), (PILL, PILL));
+        let theme = |value: &str| parse(&format!("@tarn-theme {{ name: R; }} :root {{ --tarn-radius-control: {value}; }}"), Source::Yours).unwrap().tokens;
+        assert_eq!((theme("8px").control_radius, theme("90px").control_radius, theme("0").control_radius), (8., 24., 0.));
+        assert_eq!((theme("pill").control_radius, theme("round").control_radius), (PILL, PILL), "an unknown value keeps the default");
+        let squared = |t: &Tokens| glass(t, Glass { corners: Corners::Square, ..Glass::default() }, Backing::Opaque).0.control_radius;
+        assert_eq!((squared(&Tokens::DARK), squared(&theme("1px"))), (2., 1.));
+        let rounder = glass(&theme("8px"), Glass { corners: Corners::Rounder, ..Glass::default() }, Backing::Opaque).0;
+        assert_eq!(rounder.control_radius, 8.);
     }
 
     #[test]

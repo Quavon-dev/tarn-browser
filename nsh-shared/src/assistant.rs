@@ -26,7 +26,7 @@ use url::Url;
 
 use crate::controls::{
     accent_pill, add_button, confirm, described, editor, editor_actions, empty, field, group, hint, label, list_row, open_row, pill, pressable, row_action,
-    section_with, segmented, signal_field, switch_row,
+    section_with, segmented, signal_field, switch_row, target_size,
 };
 use crate::icons;
 use crate::panes::{Fold, fold};
@@ -1165,7 +1165,7 @@ fn chip<H: Host>(host: H, chat: Chat, ix: usize, name: String) -> AnyElement {
         .gap_1()
         .pl_3()
         .max_w(relative(1.))
-        .rounded_full()
+        .rounded(px(Theme::radius_control(target_size())))
         .bg(Theme::control())
         .border_1()
         .border_color(Theme::hairline())
@@ -1214,7 +1214,7 @@ fn chat_body<H: Host, C: Fn() + Copy + 'static>(host: H, chat: Chat, close: Opti
                     .flex_shrink(1.)
                     .h(px(26.))
                     .px_2()
-                    .rounded_full()
+                    .rounded(px(Theme::radius_control(26.)))
                     .text_color(Theme::muted)
                     .child(text(name).text_size(px(TEXT_SMALL)).text_color(Theme::muted).number_of_lines(1_u32).flex_shrink(1.).min_w(px(0.)))
                     .child(icons::icon(if model_open.get() { icons::CHEVRON_DOWN } else { icons::CHEVRON_UP }, 10.)),
@@ -1333,7 +1333,7 @@ fn chat_body<H: Host, C: Fn() + Copy + 'static>(host: H, chat: Chat, close: Opti
             view()
                 .w(px(28.))
                 .h(px(28.))
-                .rounded_full()
+                .rounded(px(Theme::radius_control(28.)))
                 .items_center()
                 .justify_center()
                 .bg(fill)
