@@ -25,12 +25,14 @@ pub fn glide(start: Instant, hint: &'static str, end: impl Fn() + 'static) -> Vi
     let held = ticker.clone();
     *ticker.borrow_mut() = Some(set_interval(FRAME, move || {
         let now = (start.elapsed().as_secs_f32() / glide::DURATION.as_secs_f32()).min(1.);
-        t.set(now);
-        if now >= 1.
+        let gone = !t.try_set(now);
+        if (gone || now >= 1.)
             && let Some(done) = held.borrow_mut().take()
         {
             done.cancel();
-            end();
+            if !gone {
+                end();
+            }
         }
     }));
     let painter = move || {
