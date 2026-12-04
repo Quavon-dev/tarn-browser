@@ -15,7 +15,7 @@ use gpui::{ClipboardItem, InteractiveElement};
 use shield::{Category, youtube};
 use store::Id;
 use ui::controls::{secure_button, secure_ghost_button, tab_stop};
-use ui::icon::{ICON_LARGE, Icon, icon};
+use ui::icon::Icon;
 use ui::text::OneLine;
 use ui::theme::{Elevation, Secure, TEXT, TEXT_SMALL, TEXT_TITLE, Theme};
 use url::Url;
@@ -472,35 +472,43 @@ pub fn render_blocked(page: &BlockedPage, cx: &mut Context<Browser>) -> gpui::An
     let host = ui::text::bounded_origin(&page.url.origin().ascii_serialization());
     let malware = page.category == Category::Malware;
     let color = if malware { Theme::danger() } else { Theme::warning() };
-    let card = ui::controls::raised_secure_surface(Theme::radius_card(), Elevation::Modal.offset_blur())
-        .w(px(520.))
-        .max_w_full()
+    let body = div()
         .p_6()
         .flex()
         .flex_col()
         .gap_3()
-        .text_size(px(TEXT))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(icon(Icon::Shield, ICON_LARGE, color))
-                .child(div().text_size(px(TEXT_TITLE)).font_weight(FontWeight::SEMIBOLD).child(browser_core::site::warning_heading(page.category))),
-        )
-        .child(div().font_weight(FontWeight::SEMIBOLD).one_line(host))
+        .child(warning_head(Icon::Shield, color, browser_core::site::warning_heading(page.category), host))
         .child(div().text_color(Secure::muted()).child(browser_core::site::warning_reason(page.category, if cfg!(windows) { "PC" } else { "Mac" })))
-        .child(div().text_size(px(TEXT_SMALL)).text_color(Secure::faint()).child(browser_core::site::warning_source(page.category)))
-        .child(
-            div()
-                .pt_2()
-                .flex()
-                .items_center()
-                .child(secure_button("blocked-back", "Go Back", true).on_click(cx.listener(|b, _, _, cx| b.leave_blocked(cx))))
-                .child(div().flex_1())
-                .when(malware, |d| d.child(secure_button("blocked-visit", "Visit Anyway", false).on_click(cx.listener(|b, _, w, cx| b.visit_anyway(w, cx))))),
-        );
+        .child(div().text_size(px(TEXT_SMALL)).text_color(Secure::faint()).child(browser_core::site::warning_source(page.category)));
+    let actions = warning_band()
+        .child(secure_button("blocked-back", "Go Back", true).on_click(cx.listener(|b, _, _, cx| b.leave_blocked(cx))))
+        .child(div().flex_1())
+        .when(malware, |d| d.child(secure_button("blocked-visit", "Visit Anyway", false).on_click(cx.listener(|b, _, w, cx| b.visit_anyway(w, cx)))));
+    let card = ui::controls::lit_secure_surface(Theme::radius_card(), Elevation::Modal.offset_blur())
+        .w(px(520.))
+        .max_w_full()
+        .flex()
+        .flex_col()
+        .text_size(px(TEXT))
+        .child(body)
+        .child(actions);
     div().flex_1().flex().flex_col().items_center().pt(gpui::relative(0.18)).px_4().child(card).into_any_element()
+}
+
+fn warning_head(glyph: Icon, color: gpui::Rgba, heading: impl Into<gpui::SharedString>, site: impl Into<gpui::SharedString>) -> gpui::Div {
+    div().flex().items_center().gap_3().child(ui::controls::tinted_tile(glyph, 40., color)).child(
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .child(div().text_size(px(TEXT_TITLE)).font_weight(FontWeight::SEMIBOLD).child(heading.into()))
+            .child(div().font_weight(FontWeight::MEDIUM).text_color(Secure::muted()).one_line(site.into())),
+    )
+}
+
+fn warning_band() -> gpui::Div {
+    div().px_6().py_3p5().flex().items_center().gap_2().bg(Secure::hover())
 }
 
 /// The certificate error page of `key`'s tab, if it shows one.
@@ -516,22 +524,14 @@ pub fn render_cert_error(cert: &CertError, step: Step, viewer: bool, may_continu
     let color = if revoked { Theme::danger() } else { Theme::warning() };
     let secure = |id: &'static str, text: &'static str, primary: bool| tab_stop(secure_button(id, text, primary));
     let actions = if step == Step::Confirm {
-        div()
-            .pt_2()
-            .flex()
-            .items_center()
-            .gap_2()
+        warning_band()
             .child(secure("cert-cancel", "Cancel", true).on_click(cx.listener(|b, _, _, cx| b.set_cert_step(Step::Details, cx))))
             .child(div().flex_1())
             .child(secure("cert-trust", "Trust Certificate", false).on_click(cx.listener(|b, _, w, cx| b.trust_certificate(w, cx))))
     } else {
         let details = if step == Step::Details { "Hide Details" } else { "Details" };
         let next = if step == Step::Details { Step::Summary } else { Step::Details };
-        div()
-            .pt_2()
-            .flex()
-            .items_center()
-            .gap_2()
+        warning_band()
             .child(secure("cert-back", "Go Back", true).on_click(cx.listener(|b, _, _, cx| b.leave_blocked(cx))))
             .child(div().flex_1())
             .child(
@@ -568,28 +568,24 @@ pub fn render_cert_error(cert: &CertError, step: Step, viewer: bool, may_continu
                 .child(div().text_size(px(TEXT_SMALL)).text_color(Secure::faint()).child(OWNER_CHECK_HINT)),
         ),
     };
-    let card = ui::controls::raised_secure_surface(Theme::radius_card(), Elevation::Modal.offset_blur())
-        .flex_none()
-        .w(px(560.))
-        .max_w_full()
+    let body = div()
         .p_6()
         .flex()
         .flex_col()
         .gap_3()
-        .text_size(px(TEXT))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(icon(Icon::TriangleAlert, ICON_LARGE, color))
-                .child(div().text_size(px(TEXT_TITLE)).font_weight(FontWeight::SEMIBOLD).child(cert.heading())),
-        )
-        .child(div().font_weight(FontWeight::SEMIBOLD).one_line(cert.site()))
+        .child(warning_head(Icon::TriangleAlert, color, cert.heading(), cert.site()))
         .child(div().text_color(Secure::muted()).child(cert.reason(if cfg!(windows) { "PC" } else { "Mac" })))
         .when(!revoked, |d| d.child(div().text_size(px(TEXT_SMALL)).text_color(Secure::faint()).child(CertError::WARNING)))
         .children(way_through)
-        .when(viewer, |d| d.child(cert_viewer(cert)))
+        .when(viewer, |d| d.child(cert_viewer(cert)));
+    let card = ui::controls::lit_secure_surface(Theme::radius_card(), Elevation::Modal.offset_blur())
+        .flex_none()
+        .w(px(560.))
+        .max_w_full()
+        .flex()
+        .flex_col()
+        .text_size(px(TEXT))
+        .child(body)
         .child(actions);
     div().id("cert-page").flex_1().flex().flex_col().items_center().pt(gpui::relative(0.12)).pb_6().px_4().overflow_y_scroll().child(card).into_any_element()
 }

@@ -36,6 +36,7 @@ pub struct Address {
     pub(crate) field: Rc<Cell<Bounds<Pixels>>>,
     pub(crate) slot: Rc<Cell<Bounds<Pixels>>>,
     pub(crate) content: Rc<Cell<Bounds<Pixels>>>,
+    pub(crate) request: Rc<Cell<Bounds<Pixels>>>,
     popup: Option<Popups>,
     opening: bool,
     placed: Option<(Bounds<Pixels>, Bounds<Pixels>, Point<Pixels>)>,

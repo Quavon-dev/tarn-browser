@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use gpui::{
-    Bounds, Context, FocusHandle, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, PathBuilder, Render, StatefulInteractiveElement,
-    Styled, Subscription, WeakEntity, Window, WindowHandle, canvas, div, point, prelude::FluentBuilder, px, size, svg,
+    Bounds, Context, FocusHandle, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, StatefulInteractiveElement, Styled,
+    Subscription, WeakEntity, Window, WindowHandle, div, point, prelude::FluentBuilder, px, size, svg,
 };
 use store::{Download, Id};
 use ui::controls::{POPOVER_INSET, empty, icon_button, list_row, open_popup, popover, tab_stop, text_lines, tooltip};
@@ -113,25 +113,6 @@ pub(crate) fn bytes(n: u64) -> String {
 fn saved_share<'a>(transfers: impl Iterator<Item = &'a Transfer>) -> Option<f32> {
     let (done, total) = transfers.filter(|t| !t.paused).filter_map(|t| Some((t.done, t.total?))).fold((0, 0), |(d, s), (done, total)| (d + done, s + total));
     (total > 0).then(|| (done as f64 / total as f64) as f32)
-}
-
-/// An arc over the download icon's circle, clockwise from the top.
-fn ring(share: f32) -> impl IntoElement {
-    canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            let (center, radius) = (bounds.center(), px(16. * 10. / 24.));
-            let angle = std::f32::consts::TAU * share.clamp(0.02, 0.999) - std::f32::consts::FRAC_PI_2;
-            let mut path = PathBuilder::stroke(px(1.5));
-            path.move_to(point(center.x, center.y - radius));
-            path.arc_to(point(radius, radius), px(0.), share > 0.5, true, point(center.x + radius * angle.cos(), center.y + radius * angle.sin()));
-            if let Ok(path) = path.build() {
-                window.paint_path(path, Theme::accent());
-            }
-        },
-    )
-    .absolute()
-    .inset_0()
 }
 
 fn card_height(rows: usize) -> f32 {
@@ -270,7 +251,11 @@ pub fn header_button(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement
         .child(crate::address::measure(b.downloads_popover.button.clone()))
         .when(!b.downloads_popover.is_open(), |d| d.tooltip(crate::shortcuts::tip("Downloads", &crate::ToggleDownloads)))
         .when(b.downloads_popover.is_open(), |d| d.bg(Theme::selected()))
-        .when_some(share, |d, share| d.child(progress_to("download-ring", share, div().absolute().inset_0(), |d, at| d.child(ring(at)))))
+        .when_some(share, |d, share| {
+            d.child(progress_to("download-ring", share, div().absolute().inset_0(), |d, at| {
+                d.child(ui::controls::arc(at, 16. * 10. / 24., 1.5, Theme::accent()))
+            }))
+        })
         .when(share.is_none() && b.active_downloads() > 0, |d| {
             d.child(div().absolute().top(px(5.)).right(px(5.)).size(px(6.)).rounded_full().bg(Theme::accent()))
         })

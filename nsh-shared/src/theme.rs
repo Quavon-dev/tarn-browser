@@ -374,16 +374,7 @@ impl Theme {
         Secure::success()
     }
     pub fn elevation(y: f32, blur: f32) -> Vec<BoxShadow> {
-        let strength = get(|t| t.shadow);
-        let shadow = |alpha: f32, y: f32, blur: f32| BoxShadow {
-            offset_x: Points(0.),
-            offset_y: Points(y),
-            blur: Points(blur),
-            spread: Points(0.),
-            color: Color((alpha * strength * 255.).round().clamp(0., 255.) as u32),
-            inset: false,
-        };
-        vec![shadow(0.18, y * 3., blur * 3.), shadow(0.28, y, blur), shadow(0.25, 1., 2.)]
+        elevation(get(|t| t.shadow), y, blur)
     }
     pub fn profile_color(name: &str) -> Option<Rgba> {
         browser_core::space_card::color_rgb(name, &PROFILE_COLORS).map(rgb)
@@ -415,6 +406,36 @@ pub fn secure_raise() -> Vec<BoxShadow> {
 /// `Theme::sink` in the fixed palette.
 pub fn secure_sink() -> Vec<BoxShadow> {
     sink(Secure::well_edge())
+}
+
+pub fn faded(color: Rgba, alpha: f32) -> Rgba {
+    Rgba { a: color.a * alpha, ..color }
+}
+
+pub fn glow(fill: Rgba) -> BoxShadow {
+    layer(faded(fill, 0.45), 4., 12., -2., false)
+}
+
+pub fn tint_edge(color: Rgba) -> BoxShadow {
+    layer(faded(color, 0.35), 0., 0., 0.5, false)
+}
+
+fn elevation(strength: f32, y: f32, blur: f32) -> Vec<BoxShadow> {
+    let shadow = |alpha: f32, y: f32, blur: f32| BoxShadow {
+        offset_x: Points(0.),
+        offset_y: Points(y),
+        blur: Points(blur),
+        spread: Points(0.),
+        color: Color((alpha * strength * 255.).round().clamp(0., 255.) as u32),
+        inset: false,
+    };
+    vec![shadow(0.18, y * 3., blur * 3.), shadow(0.28, y, blur), shadow(0.25, 1., 2.)]
+}
+
+pub fn secure_lit((y, blur): (f32, f32)) -> Vec<BoxShadow> {
+    let mut shadow = vec![layer(Secure::lit(), 1., 0., 0., true)];
+    shadow.extend(elevation(Secure::base().shadow, y, blur));
+    shadow
 }
 
 /// How far a surface stands off what lies under it, as `Theme::elevation` takes it.

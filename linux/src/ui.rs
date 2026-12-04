@@ -212,6 +212,9 @@ pub struct Ui {
     reader_speed: Signal<usize>,
     speaking: Signal<bool>,
     toast_timer: Signal<u64>,
+    toast_clock: Signal<Option<browser_core::toast::Countdown>>,
+    pointer: tarn_nsh_shared::request::Pointer,
+    confirmations: tarn_nsh_shared::confirm::Confirmations,
     toast_hovered: Signal<bool>,
     reloaded: Signal<u64>,
     settings_pane: Signal<tarn_nsh_shared::panes::Pane>,
@@ -1646,6 +1649,7 @@ fn address(ui: Ui) -> View {
         .border_color(move || if ui.editing.get() { Theme::accent_text() } else { Theme::clear() })
         .font_family(SYSTEM_FONT)
         .text_color(Secure::faint)
+        .on_layout(move |_: &Bounds<Points>| tarn_nsh_shared::request::remeasure(ui.pointer))
         .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
         .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
         .child(themed(move || {
@@ -1656,9 +1660,16 @@ fn address(ui: Ui) -> View {
             }
         }))
         .child(view().flex_row().flex_1().min_w(px(0.)).h_full().on_context_menu(move |_: &ContextMenuEvent| address_menu(ui)).child(shown))
+        .child(request_mark(ui))
         .child(reader_chip(ui))
         .child(share_chip(ui, hovered));
     view().flex_row().flex_1().justify_center().child(capsule)
+}
+
+/// The glyph of the permission the page asks for, which the prompt's card points at.
+pub(super) fn request_mark(ui: Ui) -> AnyElement {
+    let kind = computed(move || ui.snap.with(|s| s.prompt.as_ref().filter(|p| p.is_permission()).map(|p| p.kind.clone())));
+    dynamic(move || kind.get().map(|kind| tarn_nsh_shared::request::request_mark(ui.pointer, &kind)))
 }
 
 fn reader_chip(ui: Ui) -> AnyElement {
@@ -1717,7 +1728,15 @@ fn toolbar(ui: Ui) -> View {
     };
     let compact = computed(move || ui.snap.with(|s| s.compact));
     let address = move || if compact.get() { compact_address(ui) } else { address(ui) };
-    view().flex_row().items_center().gap_2().h(px(TOOLBAR_HEIGHT)).child(themed(navigation)).child(dynamic(address)).child(themed(actions))
+    view()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .h(px(TOOLBAR_HEIGHT))
+        .on_layout(move |_: &Bounds<Points>| tarn_nsh_shared::request::remeasure(ui.pointer))
+        .child(themed(navigation))
+        .child(dynamic(address))
+        .child(themed(actions))
 }
 
 fn compact_address(ui: Ui) -> View {
@@ -1754,13 +1773,15 @@ fn compact_address(ui: Ui) -> View {
                     .child(small("—").text_color(Theme::faint()))
                     .child(small(title).text_color(Theme::muted()).max_w(px(COMPACT_TITLE)).truncate())
             })
-        }));
+        }))
+        .child(request_mark(ui));
     view()
         .flex_row()
         .flex_1()
         .min_w(px(0.))
         .items_center()
         .gap_1()
+        .on_layout(move |_: &Bounds<Points>| tarn_nsh_shared::request::remeasure(ui.pointer))
         .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
         .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
         .child(field)
@@ -2579,7 +2600,7 @@ fn silence_prompt(ui: Ui, id: u64) {
 /// keyboard, so typing cannot answer it; a permission prompt stays pointer-only.
 fn prompt_enter(ui: Ui, prompt: Memo<Option<browser_core::prompts::Prompt>>) -> AnyElement {
     dynamic(move || {
-        let id = prompt.with(|p| p.as_ref().filter(|p| matches!(p.kind.as_str(), "alert" | "confirm")).map(|p| p.id))?;
+        let id = prompt.with(|p| p.as_ref().filter(|p| browser_core::prompts::return_answers(&p.kind)).map(|p| p.id))?;
         if !ui.editing.get() && !ui.finding.get() && ui.panel.get() == Panel::None {
             on_key_with("enter", KeyOptions { when: nsh_core::keymap::When::NotEditing, ..KeyOptions::default() }, move |_| answer_prompt(ui, id, true));
         }
@@ -2624,19 +2645,13 @@ fn prompt_bar(ui: Ui) -> AnyElement {
             .gap_2()
             .child(tarn_nsh_shared::controls::secure_ghost("Block requests from this page", move || silence_prompt(ui, id)))
             .children(decline.map(|name| tarn_nsh_shared::controls::secure_ghost(name, move || reply(false))))
-            .child(secure_button(accept, move || reply(true), !remember))
+            .child(
+                secure_button(accept, move || reply(true), !remember)
+                    .child(browser_core::prompts::return_answers(&prompt.kind).then(tarn_nsh_shared::controls::return_hint).flatten()),
+            )
             .children(remember.then(|| secure_button("Always Allow", move || always_allow(ui, id), true)));
         let insecure = prompt.insecure.then(|| body("This connection is not secure: the password would be sent unencrypted.").text_color(Secure::warning()));
-        let tile = view()
-            .w(px(30.))
-            .h(px(30.))
-            .flex_none()
-            .rounded(px(8.))
-            .items_center()
-            .justify_center()
-            .bg(Secure::control())
-            .text_color(if glyph == icons::TRIANGLE_ALERT { Secure::warning() } else { Secure::accent() })
-            .child(icons::icon(glyph, 16.));
+        let tile = tarn_nsh_shared::controls::tinted_tile(glyph, 32., if glyph == icons::TRIANGLE_ALERT { Secure::warning() } else { Secure::accent() });
         let words = view()
             .flex_col()
             .flex_1()
@@ -2649,25 +2664,24 @@ fn prompt_bar(ui: Ui) -> AnyElement {
                     .items_baseline()
                     .gap_1()
                     .child(body(prompt.origin.clone()).font_weight(FontWeight::BOLD).text_color(Secure::text()))
-                    .child(body(ask).text_color(Secure::text())),
+                    .child(body(ask).text_color(Secure::muted())),
             )
             .children(insecure)
             .children(message.map(|m| small(m).text_color(Secure::muted())))
             .children(fields);
-        Some(tarn_nsh_shared::motion::popping_up(
-            secure_surface(PROMPT_RADIUS)
-                .flex_row()
-                .items_center()
-                .gap_3()
-                .px_3()
-                .py(px(10.))
-                .mb_2()
-                .shadow(Theme::elevation(6., 18.))
-                .role(AccessibilityRole::Alert)
-                .child(tile)
-                .child(words)
-                .child(buttons),
-        ))
+        let card = secure_surface(PROMPT_RADIUS)
+            .flex_row()
+            .items_center()
+            .gap_3()
+            .px_3()
+            .py(px(10.))
+            .shadow(Theme::elevation(6., 18.))
+            .role(AccessibilityRole::Alert)
+            .child(tile)
+            .child(words)
+            .child(buttons);
+        let card = if prompt.is_permission() { tarn_nsh_shared::request::pointing_card(ui.pointer, card) } else { card };
+        Some(tarn_nsh_shared::motion::popping_up(view().mb_2().child(card)))
     });
     view().child(enter).child(card).into_element()
 }
@@ -3326,6 +3340,9 @@ fn ui_for(window: u64, mut browser: Browser) -> Ui {
         reader_speed: signal(0),
         speaking: signal(false),
         toast_timer: signal(0),
+        toast_clock: signal(None),
+        pointer: tarn_nsh_shared::request::pointer(PROMPT_RADIUS),
+        confirmations: tarn_nsh_shared::confirm::confirmations(),
         toast_hovered: signal(false),
         reloaded: signal(0),
         settings_pane: signal(tarn_nsh_shared::panes::Pane::Profile),
@@ -3527,6 +3544,7 @@ fn browser_window(ui: Ui) -> AnyElement {
     let sidebar_out = computed(move || ui.slide.shown() > 0.);
     let folded = computed(move || ui.sidebar.get() && ui.snap.with(|s| s.chrome));
     let folded = move || folded.get();
+    let confirmations = tarn_nsh_shared::confirm::layer(ui.confirmations);
     tarn_nsh_shared::motion::watching(view())
         .flex_row()
         .size_full()
@@ -3541,6 +3559,7 @@ fn browser_window(ui: Ui) -> AnyElement {
                 ui.size.set((b.size.width.0, b.size.height.0));
             }
             peek::window_height(ui, b.size.height.0);
+            tarn_nsh_shared::request::remeasure(ui.pointer);
         })
         .child(when(move || sidebar_out.get() && !full.get(), move || sliding_sidebar(ui)))
         .child(when(move || !full.get(), move || themed(move || extensions::side_pane(ui))))
@@ -3568,6 +3587,7 @@ fn browser_window(ui: Ui) -> AnyElement {
         .child(bound_keys(ui))
         .child(extension_keys(ui))
         .child(split::edge_layer(ui))
+        .child(confirmations)
         .on_mouse_up(move |_: &MouseEvent| split::release(ui))
         .on_mouse_leave(move |e: &MouseEvent| {
             if e.pressed_button.is_some() {

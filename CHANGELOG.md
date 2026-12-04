@@ -26,6 +26,15 @@ All notable changes to Tarn are documented in this file. The format is based on
   into Tarn's sidebar; nothing is read or imported until you choose. On iOS and Android, pop-ups,
   menus and cards grow out of the button that opened them and shrink back into it, and a new tab
   and its address field come up from the bottom; with Reduce Motion everything shows in place.
+- The site pop-up is more compact: the green count in its header says how much Shield stopped on
+  the site, and the line under the Shield level starts with it. Permission prompts show the site in
+  bold, a tile tinted in the colour of what is asked, and point at a new request mark in the address
+  field. The answer Return gives shows a Return key. Confirmations are drawn by Tarn on Linux, iOS and
+  Android too, over a dimmed window. Notifications are pills whose close button is ringed by the time
+  left, which stops while the pointer rests on them; on macOS and Windows the close button is new. The assistant floats with raised chips, a sunken composer and a Send
+  button that lights up once there is something to send. Certificate and dangerous-site pages have
+  a lit card, a tinted warning tile with the site under the heading, and their buttons on a quiet
+  band; their colours and the way through stay as they were.
 - Tarn's own look is calmer on every client: the Tarn and Tarn Light themes use a neutral slate
   palette with a quieter blue accent, and selected rows, segments and tabs share one neutral
   fill. The previous blue look stays as the built-in Lake and Lake Light themes, with slightly

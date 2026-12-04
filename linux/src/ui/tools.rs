@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use browser_core::palette;
+use browser_core::toast::Countdown;
 use nsh_core::file_dialog::{FileFilter, SaveDialog};
 use nsh_core::prelude::*;
 
@@ -21,6 +22,8 @@ use store::TabKind;
 const TOAST_TIME: Duration = Duration::from_secs(5);
 /// A toast with a button stays longer, so there is time to reach it.
 const ACTION_TIME: Duration = Duration::from_secs(10);
+/// How often a toast under the pointer checks whether the pointer left.
+const HOVER_CHECK: Duration = Duration::from_secs(1);
 /// How many command rows the field lists before a `>` list scrolls.
 const LISTED: f32 = 8.;
 const READER_SIZES: [f32; 6] = [14., 16., 18., 20., 23., 26.];
@@ -510,19 +513,35 @@ pub fn expire_toast(ui: Ui) {
         return;
     }
     ui.toast_timer.set(serial);
-    toast_timer(ui, serial, if action { ACTION_TIME } else { TOAST_TIME });
+    ui.toast_clock.set(Some(Countdown::start(if action { ACTION_TIME } else { TOAST_TIME }, Instant::now())));
+    hold_toast(ui, ui.toast_hovered.get_untracked());
+    toast_timer(ui, serial, Duration::ZERO);
 }
 
-/// Ends toast `serial` after `time`, or waits again while the pointer is on it.
-fn toast_timer(ui: Ui, serial: u64, time: Duration) {
+/// Ends toast `serial` once its clock runs out; the clock stands still while the pointer is on it.
+fn toast_timer(ui: Ui, serial: u64, wait: Duration) {
     ui.root.run(|| {
-        drop(set_timeout(time, move || {
-            if ui.toast_hovered.get_untracked() {
-                toast_timer(ui, serial, TOAST_TIME);
-            } else {
-                act(ui, |b| b.expire_toast(serial));
+        drop(set_timeout(wait, move || {
+            if ui.toast_timer.get_untracked() != serial {
+                return;
+            }
+            let Some(clock) = ui.toast_clock.get_untracked() else { return };
+            match (clock.running(), clock.left(Instant::now())) {
+                (false, _) => toast_timer(ui, serial, HOVER_CHECK),
+                (true, Duration::ZERO) => act(ui, |b| b.expire_toast(serial)),
+                (true, left) => toast_timer(ui, serial, left),
             }
         }))
+    });
+}
+
+fn hold_toast(ui: Ui, held: bool) {
+    ui.toast_hovered.set(held);
+    let now = Instant::now();
+    ui.toast_clock.update(|clock| {
+        if let Some(clock) = clock {
+            if held { clock.hold(now) } else { clock.resume(now) }
+        }
     });
 }
 
@@ -540,17 +559,21 @@ pub fn toast_bar(ui: Ui) -> AnyElement {
     let shown = computed(move || ui.snap.with(|s| s.toast.clone()));
     dynamic(move || {
         let toast = shown.get()?;
+        let held = toast.held;
         let action = toast.action.map(|action| tarn_nsh_shared::controls::toast_action(action.label(), move || take_toast_action(ui)));
         Some(
             view().flex_row().justify_center().child(tarn_nsh_shared::motion::popping_up(
                 tarn_nsh_shared::controls::toast(toast.tone)
                     .mt_2()
                     .max_w(px(560.))
-                    .on_mouse_enter(move |_: &MouseEvent| ui.toast_hovered.set(true))
-                    .on_mouse_leave(move |_: &MouseEvent| ui.toast_hovered.set(false))
+                    .on_mouse_enter(move |_: &MouseEvent| hold_toast(ui, true))
+                    .on_mouse_leave(move |_: &MouseEvent| hold_toast(ui, false))
                     .child(label(toast.text).flex_shrink(1.).number_of_lines(2))
                     .children(action)
-                    .child(crate::controls::icon_button_at(icons::CLOSE, "Dismiss", Placement::Left, move || act(ui, |b| b.expire_toast(toast.serial)))),
+                    .child(tarn_nsh_shared::controls::toast_close(
+                        move || if held { None } else { ui.toast_clock.get() },
+                        move || act(ui, |b| b.expire_toast(toast.serial)),
+                    )),
             )),
         )
     })

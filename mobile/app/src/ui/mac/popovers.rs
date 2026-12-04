@@ -3,7 +3,7 @@
 
 use std::cell::Cell;
 
-use browser_core::shield_card::{motto, thousands};
+use browser_core::shield_card::{motto, site_shield_line, stopped_chip};
 use nsh_core::prelude::*;
 use shield::ShieldLevel;
 use tarn_nsh_shared::controls::{
@@ -203,9 +203,14 @@ fn site_header(ui: Ui, host: Option<String>, secure: bool) -> View {
         .h(px(SITE_HEADER))
         .px_3()
         .child(site_tile(ui.read(|s| s.site_icon(&url)), host.as_deref().unwrap_or_default(), 28.))
-        .child(view().flex_col().flex_1().min_w(px(0.)).child(label(name).font_weight(FontWeight::BOLD).number_of_lines(1)).children(
-            host.map(|_| view().flex_row().items_center().gap_1().text_color(tint).child(glyphs::icon(glyph, 11.)).child(small(connection).text_color(tint))),
-        ))
+        .child(
+            view().flex_col().flex_1().min_w(px(0.)).child(label(name).font_weight(FontWeight::BOLD).number_of_lines(1)).children(
+                host.as_ref().map(|_| {
+                    view().flex_row().items_center().gap_1().text_color(tint).child(glyphs::icon(glyph, 11.)).child(small(connection).text_color(tint))
+                }),
+            ),
+        )
+        .child(host.map(|_| dynamic(move || stopped_chip(ui.read(|s| s.site_shield_total())).map(tarn_nsh_shared::controls::stopped_chip))))
 }
 
 fn site_popover(ui: Ui) -> impl IntoElement {
@@ -246,21 +251,7 @@ fn site_settings(ui: Ui, host: Option<String>, secure: bool) -> impl IntoElement
             (name, Box::new(move || own() == level) as Box<dyn Fn() -> bool>, Box::new(move || set(level)) as Box<dyn Fn()>)
         })
         .collect();
-    let meaning = move || match own() {
-        Some(level) => motto(level).1.to_owned(),
-        None => {
-            let (name, words) = motto(ui.read_data(|s| s.default_level()));
-            format!("Follows the profile: {name} — {}", words.to_lowercase())
-        }
-    };
-    let summary = group()
-        .mx_3()
-        .px_3()
-        .py_2()
-        .child(
-            text(move || thousands(ui.read(|s| s.site_shield_total()).max(0) as u64)).text_size(px(22.)).font_weight(FontWeight::BOLD).text_color(Theme::text),
-        )
-        .child(small("stopped on this site in this profile"));
+    let meaning = move || site_shield_line(own(), ui.read_data(|s| s.default_level()), ui.read(|s| s.site_shield_total()));
     let zoom = move |delta: f64| ui.act(|s| s.zoom_by(delta));
     let list = group()
         .mx_3()
@@ -304,7 +295,6 @@ fn site_settings(ui: Ui, host: Option<String>, secure: bool) -> impl IntoElement
         .child(dynamic(move || glyphs::icon(if more.get() { glyphs::CHEVRON_DOWN } else { glyphs::CHEVRON_RIGHT }, 12.)));
     card.gap_3()
         .child(view().px_3().child(super::super::cert::trusted(ui)))
-        .child(summary)
         .child(
             view()
                 .flex_col()

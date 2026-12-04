@@ -15,7 +15,7 @@ use crate::shortcuts::{self, Action};
 use crate::theme::Theme;
 use crate::theme::{SYSTEM_FONT, Secure};
 use browser_core::library::LIST_ROWS;
-use browser_core::shield_card::{motto, thousands};
+use browser_core::shield_card::motto;
 use browser_core::tab_menu;
 use store::TabKind;
 use tarn_nsh_shared::controls::{glyph_row, glyph_switch, small_label};
@@ -99,28 +99,14 @@ fn shield_panel(ui: Ui) -> AnyElement {
                     .child(small(connection).text_color(color).font_family(SYSTEM_FONT)),
             ),
         )
+        .children(browser_core::shield_card::stopped_chip(total).map(tarn_nsh_shared::controls::stopped_chip))
         .child(icon_button(icons::CLOSE, "Close", move || show(ui, Panel::None)));
     let body = popover().gap_3().child(header);
-    let summary = view()
-        .flex_col()
-        .px_3()
-        .py_2()
-        .rounded(px(Theme::radius_group()))
-        .bg(Theme::panel_row())
-        .border_1()
-        .border_color(Theme::surface_edge())
-        .child(text(thousands(total.max(0) as u64)).text_size(px(22.)).font_weight(FontWeight::BOLD).text_color(Theme::text()))
-        .child(small("stopped on this site in this profile"));
     let mut choices = vec![(None, "Default".to_owned())];
     choices.extend(levels().into_iter().map(|(l, name)| (Some(l), name)));
     let effective = ShieldLevel::parse(&level).unwrap_or_default();
-    let meaning = if overridden {
-        motto(effective).1.to_owned()
-    } else {
-        let (name, words) = motto(default);
-        format!("Follows the profile: {name} — {}", words.to_lowercase())
-    };
     let chosen = overridden.then_some(effective);
+    let meaning = browser_core::shield_card::site_shield_line(chosen, default, total);
     let zoom_button = |icon: &'static str, name: &str, step: i32, limit: f64| {
         icon_button(icon, name, move || act(ui, move |b| b.zoom(step))).disabled((zoom - limit).abs() < 0.001).disabled_style(|s| s.text_color(Theme::faint()))
     };
@@ -188,19 +174,18 @@ fn shield_panel(ui: Ui) -> AnyElement {
     .text_color(Theme::accent_text())
     .child(small(if more { "Fewer site settings" } else { "More site settings" }).text_color(Theme::accent_text()))
     .child(icons::icon(if more { icons::CHEVRON_DOWN } else { icons::CHEVRON_RIGHT }, 12.));
-    body.child(summary)
-        .child(
-            view()
-                .flex_col()
-                .gap(px(6.))
-                .child(small_label("Shield for this site"))
-                .child(view().flex_row().child(segmented("site-shield", choices, chosen, set)))
-                .child(small(meaning).px_1()),
-        )
-        .child(list)
-        .child(view().flex_row().items_center().child(toggle).child(view().flex_1()).child(clear_site(ui, &host)))
-        .children(more.then(|| site_extras(ui, &host)))
-        .into_element()
+    body.child(
+        view()
+            .flex_col()
+            .gap(px(6.))
+            .child(small_label("Shield for this site"))
+            .child(view().flex_row().child(segmented("site-shield", choices, chosen, set)))
+            .child(small(meaning).px_1()),
+    )
+    .child(list)
+    .child(view().flex_row().items_center().child(toggle).child(view().flex_1()).child(clear_site(ui, &host)))
+    .children(more.then(|| site_extras(ui, &host)))
+    .into_element()
 }
 
 fn permission_row(ui: Ui, row: browser_core::permissions::PermissionRow) -> AnyElement {

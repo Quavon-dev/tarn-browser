@@ -259,6 +259,9 @@ impl tarn_nsh_shared::space_share::Host for SharedSpaces {
     fn say(self, text: &str) {
         act(self.0, |b| b.show_toast(text, None));
     }
+    fn confirmations(self) -> tarn_nsh_shared::confirm::Confirmations {
+        self.0.confirmations
+    }
 }
 
 pub fn open_space_files(ui: Ui, paths: &[std::path::PathBuf]) {

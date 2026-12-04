@@ -470,23 +470,19 @@ pub(super) fn set_default_level(ui: Ui, level: ShieldLevel, cancelled: impl FnOn
     };
     let Some(profile) = ui.read(|s| s.shield_wipes_data(level)) else { return set() };
     let asked = ui.read(|s| s.model.profile());
-    let answer = alert_dialog()
+    let options = alert_dialog()
         .title(browser_core::profiles::lockdown_question(&profile))
         .description(browser_core::profiles::LOCKDOWN_WIPE)
         .cancel("cancel", "Cancel")
         .destructive("confirm", "Use Lockdown")
-        .close_on_escape(true)
-        .show();
-    Owner::detached().run(|| {
-        drop(spawn(async move {
-            let confirmed = answer.await.is_ok_and(|a| a.action.as_deref() == Some("confirm"));
-            // The answer is about the profile it named; a space switch while it was up voids it.
-            if confirmed && ui.read(|s| s.model.profile()) == asked {
-                set();
-            } else {
-                cancelled();
-            }
-        }))
+        .close_on_escape(true);
+    tarn_nsh_shared::confirm::ask_in(Some(ui.confirmations), options, true, move |answer| {
+        // The answer is about the profile it named; a space switch while it was up voids it.
+        if answer.as_deref() == Some("confirm") && ui.read(|s| s.model.profile()) == asked {
+            set();
+        } else {
+            cancelled();
+        }
     });
 }
 
@@ -522,10 +518,20 @@ fn site_shield(ui: Ui) -> impl IntoElement {
     };
     view()
         .gap_3()
-        .child(label(move || match host() {
-            Some(host) => format!("Level for {host}"),
-            None => "Open a site to choose its level.".into(),
-        }))
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(label(move || match host() {
+                    Some(host) => format!("Level for {host}"),
+                    None => "Open a site to choose its level.".into(),
+                }))
+                .child(dynamic(move || {
+                    host()
+                        .and_then(|_| browser_core::shield_card::stopped_chip(ui.read(|s| s.site_shield_total())).map(tarn_nsh_shared::controls::stopped_chip))
+                })),
+        )
         .child(dynamic(move || {
             host().map(|_| {
                 levels(
@@ -541,7 +547,13 @@ fn site_shield(ui: Ui) -> impl IntoElement {
             })
         }))
         .child(super::cert::trusted(ui))
-        .child(caption(move || format!("Profile default: {}", super::bars::level_name(Some(ui.read_data(|s| s.default_level()))))))
+        .child(caption(move || {
+            let default = ui.read_data(|s| s.default_level());
+            match host() {
+                Some(_) => browser_core::shield_card::site_shield_line(own(), default, ui.read(|s| s.site_shield_total())),
+                None => format!("Profile default: {}", super::bars::level_name(Some(default))),
+            }
+        }))
         .child(caption(move || ui.read_data(|s| s.levels_note())))
         .child(sheets::site(ui))
 }

@@ -1015,6 +1015,7 @@ there is no motion yet, no tooltips (touch) and no accent picker (the stored mac
 macOS icon set has no share or ellipsis glyph, so Share uses `arrow-up-right` and Menu uses `sidebar`.
 Permission prompts offer Allow Once, Deny and Always Allow instead of the Mac's Allow and Deny with a Remember
 toggle, which would be a second tap target on a phone; Always Allow is what Remember saves.
+The Return hint on a prompt's or a confirmation's answer shows only in the Mac layout, where a keyboard is the main input.
 There is no Library pop-up: History, Downloads and the Reading List are sheets pushed from the menu, and the
 menu's Downloads and Reading List rows carry the Library's quiet counts of downloads in progress and saved pages
 (`browser_core::library::Counts`). Bookmarks and Memory have no page of their own on mobile, so their counts have

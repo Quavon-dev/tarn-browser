@@ -101,9 +101,7 @@ pub fn panel(ui: Ui) -> View {
         .rounded(px(Theme::radius_tile()))
         .overflow_hidden()
         .paint(Theme::sidebar())
-        .border_1()
-        .border_color(Theme::sidebar_edge())
-        .shadow(Theme::elevation(10., 30.))
+        .shadow(assistant::float())
         .child(assistant::card(Host(ui), ui.chat, move || ui.assistant.set(false)))
 }
 

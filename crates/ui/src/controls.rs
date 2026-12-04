@@ -8,7 +8,8 @@ use std::time::Duration;
 use gpui::{
     AnyElement, AnyView, AnyWindowHandle, App, AppContext, Bounds, BoxShadow, Context, DisplayId, Div, ElementId, FontWeight, InteractiveElement, IntoElement,
     MouseButton, ParentElement, Pixels, Render, Rgba, SharedString, Stateful, StatefulInteractiveElement, Styled, Subscription, Svg, Transformation, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, div, percentage, point, prelude::FluentBuilder, px,
+    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, canvas, div, linear_color_stop, linear_gradient, percentage, point,
+    prelude::FluentBuilder, px,
 };
 
 use crate::glide::spot;
@@ -146,6 +147,7 @@ pub fn secure_button(id: impl Into<ElementId>, text: impl Into<SharedString>, pr
         (Secure::hover(), Secure::pressed()),
     )
     .font_family(SYSTEM_FONT)
+    .when(primary, |d| d.shadow(glow(Secure::accent())))
 }
 
 pub fn secure_ghost_button(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Stateful<Div> {
@@ -220,6 +222,14 @@ fn windows_caps(chord: &str) -> Vec<String> {
 }
 
 pub fn key_cap(key: impl Into<SharedString>) -> Div {
+    cap(key).bg(Theme::control()).raised(Theme::radius_small()).text_color(Theme::muted())
+}
+
+pub fn key_cap_on(key: impl Into<SharedString>, color: Rgba) -> Div {
+    cap(key).bg(faded(color, 0.18)).text_color(faded(color, 0.85))
+}
+
+fn cap(key: impl Into<SharedString>) -> Div {
     div()
         .h(px(18.))
         .min_w(px(18.))
@@ -229,11 +239,53 @@ pub fn key_cap(key: impl Into<SharedString>) -> Div {
         .items_center()
         .justify_center()
         .rounded(px(Theme::radius_small()))
-        .bg(Theme::control())
-        .raised(Theme::radius_small())
         .text_size(px(TEXT_LABEL))
-        .text_color(Theme::muted())
         .child(key.into())
+}
+
+fn faded(color: Rgba, alpha: f32) -> Rgba {
+    Rgba { a: color.a * alpha, ..color }
+}
+
+pub fn glow(fill: Rgba) -> Vec<BoxShadow> {
+    vec![BoxShadow { color: faded(fill, 0.45).into(), offset: point(px(0.), px(4.)), blur_radius: px(12.), spread_radius: px(-2.) }]
+}
+
+pub fn tinted_tile(glyph: Icon, size: f32, color: Rgba) -> Div {
+    let tint = linear_gradient(180., linear_color_stop(faded(color, 0.26), 0.), linear_color_stop(faded(color, 0.1), 1.));
+    div()
+        .size(px(size))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .rounded(px((size * 0.28).round()))
+        .bg(tint)
+        .shadow(vec![ring(faded(color, 0.35), 0.5, 0.)])
+        .child(icon(glyph, (size * 0.5).round(), color))
+}
+
+pub fn glowing_tile(glyph: Icon, size: f32, color: Rgba) -> Div {
+    let glow = BoxShadow { color: faded(color, 0.45).into(), offset: point(px(0.), px(10.)), blur_radius: px(24.), spread_radius: px(-6.) };
+    tinted_tile(glyph, size, color).shadow(vec![ring(faded(color, 0.4), 0.5, 0.), glow])
+}
+
+pub fn arc(share: f32, radius: f32, width: f32, color: Rgba) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let (center, radius) = (bounds.center(), px(radius));
+            let angle = std::f32::consts::TAU * share.clamp(0.02, 0.999) - std::f32::consts::FRAC_PI_2;
+            let mut path = gpui::PathBuilder::stroke(px(width));
+            path.move_to(point(center.x, center.y - radius));
+            path.arc_to(point(radius, radius), px(0.), share > 0.5, true, point(center.x + radius * angle.cos(), center.y + radius * angle.sin()));
+            if let Ok(path) = path.build() {
+                window.paint_path(path, color);
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
 }
 
 /// A shortcut written with macOS glyphs (`⇧⌘J`) as the platform shows it. Windows writes
@@ -366,6 +418,10 @@ pub fn secure_surface(radius: f32) -> Div {
 /// `secure_surface` with a shadow, as `raised_surface`.
 pub fn raised_secure_surface(radius: f32, shadow: (f32, f32)) -> Div {
     crate::glass::card(secure_base(radius), radius, Secure::surface(), Some(shadow))
+}
+
+pub fn lit_secure_surface(radius: f32, shadow: (f32, f32)) -> Div {
+    raised_secure_surface(radius, shadow).border_color(gpui::transparent_black())
 }
 
 /// A text field frame: sunken into a well, with a macOS focus ring.

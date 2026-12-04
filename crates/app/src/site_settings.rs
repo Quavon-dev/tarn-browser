@@ -22,7 +22,7 @@ use ui::motion::{REOPEN_GUARD, popover_motion};
 use ui::text::OneLine;
 use ui::text::bounded_title;
 use ui::text_input::{TextInput, TextInputEvent};
-use ui::theme::{Secure, TEXT, TEXT_HEADING, TEXT_SMALL, Theme};
+use ui::theme::{Secure, TEXT, TEXT_LABEL, TEXT_SMALL, Theme};
 use url::Url;
 
 use browser_core::permissions::{DECISIONS, PermissionRow};
@@ -38,7 +38,6 @@ actions!(tarn, [SiteSettings]);
 
 const WIDTH: f32 = 340.;
 const HEADER: f32 = 60.;
-const SUMMARY: f32 = 68.;
 const ROW: f32 = 40.;
 const SHIELD: f32 = 92.;
 const FOOTER: f32 = 40.;
@@ -68,7 +67,7 @@ pub struct SitePopover {
 fn card_height(permissions: usize, more: Option<(bool, usize)>) -> f32 {
     let list = ROW * (4 + permissions) as f32 + 2.;
     let more = more.map_or(0., |(routable, zaps)| GAP + ROW * (1 + usize::from(routable) + zaps) as f32);
-    HEADER + SUMMARY + SHIELD + list + more + FOOTER + PAD
+    HEADER + SHIELD + list + more + FOOTER + PAD
 }
 
 fn setting_id(name: &'static str, scope: String) -> gpui::ElementId {
@@ -425,7 +424,7 @@ impl SiteSettingsWindow {
         url: &Url,
         host: &str,
         (paused, pause_host): (bool, String),
-        (profile, excepted): (String, bool),
+        (profile, excepted, stopped): (String, bool, i64),
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let (glyph, color, text) = if excepted {
@@ -466,24 +465,11 @@ impl SiteSettingsWindow {
                     .child(div().font_weight(FontWeight::BOLD).one_line(SharedString::from(host.to_owned())))
                     .child(div().flex().items_center().gap_1().text_size(px(TEXT_SMALL)).text_color(color).child(icon(glyph, 11., color)).child(text)),
             )
+            .children(browser_core::shield_card::stopped_chip(stopped).map(stopped_chip))
             .child(block)
     }
 
-    fn summary(stopped: i64) -> gpui::Div {
-        let caption = if stopped == 1 { "thing Shield stopped on this site" } else { "things Shield stopped on this site" };
-        div().h(px(SUMMARY)).flex_none().px_3().pb_2().child(
-            group().h_full().px_3().justify_center().gap_0p5().child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(div().text_size(px(TEXT_HEADING)).font_weight(FontWeight::BOLD).child(browser_core::shield_card::thousands(stopped.max(0) as u64)))
-                    .child(div().text_size(px(TEXT_SMALL)).text_color(Theme::muted()).child(caption)),
-            ),
-        )
-    }
-
-    fn shield(&self, host: &str, site: Option<ShieldLevel>, default: ShieldLevel, cx: &mut Context<Self>) -> gpui::Div {
+    fn shield(&self, host: &str, (site, default, stopped): (Option<ShieldLevel>, ShieldLevel, i64), cx: &mut Context<Self>) -> gpui::Div {
         let choices = [
             (None, "Default".to_owned()),
             (Some(ShieldLevel::Standard), "Standard".into()),
@@ -506,7 +492,7 @@ impl SiteSettingsWindow {
             .gap_1p5()
             .child(caption("Shield for this site"))
             .child(segmented("site-shield").children(segments))
-            .child(div().text_size(px(TEXT_SMALL)).text_color(Theme::muted()).child(browser_core::shield_card::site_level_line(site, default)))
+            .child(div().text_size(px(TEXT_SMALL)).text_color(Theme::muted()).child(browser_core::shield_card::site_shield_line(site, default, stopped)))
     }
 
     fn item(first: bool, glyph: Icon, label: impl Into<SharedString>) -> gpui::Div {
@@ -661,6 +647,24 @@ impl SiteSettingsWindow {
     }
 }
 
+fn stopped_chip(count: String) -> gpui::Div {
+    let tint = Secure::success();
+    div()
+        .h(px(20.))
+        .px(px(7.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_1()
+        .rounded_full()
+        .bg(gpui::Rgba { a: 0.13, ..tint })
+        .text_size(px(TEXT_LABEL))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(tint)
+        .child(icon(Icon::Shield, 11., tint))
+        .child(count)
+}
+
 impl Render for SiteSettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(browser) = self.browser.upgrade() else { return div().into_any_element() };
@@ -687,7 +691,7 @@ impl Render for SiteSettingsWindow {
         let favicon = crate::sidebar::site_icon(b, url.as_str(), 28.);
         let profile = format!("{}/{:?}", key.private, b.profile_of(key));
         let excepted = b.cert_excepted(key, &url);
-        let header = self.header(favicon, &url, &shown, (paused, pause_host), (profile.clone(), excepted), cx);
+        let header = self.header(favicon, &url, &shown, (paused, pause_host), (profile.clone(), excepted, stopped), cx);
         let permission_rows: Vec<_> = permissions.iter().enumerate().map(|(ix, row)| self.permission(key, ix, row, cx)).collect();
         let armed = self.armed.as_deref() == Some(host.as_str());
         let zap_rows: Vec<_> = zapped
@@ -733,8 +737,7 @@ impl Render for SiteSettingsWindow {
             .overflow_y_scroll()
             .flex()
             .flex_col()
-            .child(Self::summary(stopped))
-            .child(self.shield(&host, site_level, default, cx))
+            .child(self.shield(&host, (site_level, default, stopped), cx))
             .child(div().px_3().child(list))
             .when(more, |d| {
                 d.child(div().h(px(GAP)).flex_none())

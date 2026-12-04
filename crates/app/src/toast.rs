@@ -4,18 +4,19 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use browser_core::motion::{STACK_SHOWN, stacked};
-use browser_core::toast::Tone;
+use browser_core::toast::{Countdown, Tone};
 use gpui::{
     Bounds, Context, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, Render, Rgba, SharedString, StatefulInteractiveElement, Styled,
     Subscription, WeakEntity, Window, WindowHandle, actions, div, point, prelude::FluentBuilder, px, size,
 };
+use ui::controls::Depth;
 use ui::controls::{POPOVER_INSET, open_popup, popover};
-use ui::icon::{ICON_MEDIUM, Icon, icon};
+use ui::icon::{Icon, icon};
+use ui::motion::hover_fill_with;
 use ui::motion::{EXIT, POPUP_TRAVEL, SETTLE, animate, animate_linear, arrive, transition};
-use ui::motion::{hover_fill, hover_fill_with};
 use ui::theme::{Elevation, SYSTEM_FONT, Secure, TEXT, Theme};
 
 use crate::browser::Browser;
@@ -36,11 +37,12 @@ const LINE: f32 = 18.;
 /// The most lines a message wraps to; a download warning needs three at `MAX_WIDTH`.
 const MAX_LINES: usize = 3;
 const WRAP_MARGIN: f32 = 1.15;
-const PAD: f32 = 16.;
+const INSET: f32 = 9.;
 const GAP: f32 = 10.;
-/// The action's padding beside its label; the card's inset after it keeps the label `PAD` from the edge.
-const BUTTON_PAD: f32 = 10.;
-const BUTTON_HEIGHT: f32 = 28.;
+const DOT: f32 = 24.;
+const CLOSE: f32 = 26.;
+const BUTTON_PAD: f32 = 11.;
+const BUTTON_HEIGHT: f32 = 26.;
 /// The card's left and right border, and a pixel so rounding never cuts the message.
 const EDGES: f32 = 3.;
 /// Between the toast and the window's bottom edge.
@@ -99,6 +101,7 @@ pub struct Toast {
     /// The profile whose download or capture it reports: security UI (S29), dropped with that
     /// profile's data, and without a tab shown while that profile's space is.
     pub owner: Option<Owner>,
+    clock: Option<Countdown>,
 }
 
 /// The window's toasts and the PopUp window they show in at the bottom centre of the page, since
@@ -124,7 +127,7 @@ impl Toasts {
     /// Replaces any passing toast, or with `held` adds one that waits until dismissed; returns its serial.
     fn show(&mut self, tone: Tone, text: SharedString, action: Option<Action>, place: (Option<TabKey>, Option<Owner>), held: bool) -> u64 {
         self.serial += 1;
-        let toast = Toast { text, tone, action, serial: self.serial, closing: false, tab: place.0, owner: place.1 };
+        let toast = Toast { text, tone, action, serial: self.serial, closing: false, tab: place.0, owner: place.1, clock: None };
         if held {
             self.held.push(toast)
         } else {
@@ -294,11 +297,16 @@ impl Browser {
             self.core.tarn.borrow().send(crate::tarn_ext::Msg::Notification { profile, install, id, clicked: false });
         }
         let serial = self.toast.show(tone, text, action, place, false);
+        if let Some(toast) = self.toast.current.as_mut() {
+            toast.clock = Some(Countdown::start(wait, Instant::now()));
+        }
         cx.notify();
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(wait).await;
-            while this.update(cx, |b, _| b.toast_holds(serial)).unwrap_or(false) {
-                cx.background_executor().timer(HOVER_CHECK).await;
+            loop {
+                match this.update(cx, |b, _| b.toast_clock(serial)) {
+                    Ok(Some(left)) if !left.is_zero() => cx.background_executor().timer(left).await,
+                    _ => break,
+                }
             }
             let fade = this.update(cx, |b, cx| {
                 cx.notify();
@@ -357,6 +365,31 @@ impl Browser {
                 self.core.tarn.borrow().send(crate::tarn_ext::Msg::Notification { profile, install, id, clicked: true });
             }
             _ => {}
+        }
+        cx.notify();
+    }
+
+    /// Stops the passing toast `serial`'s clock while the pointer holds it and restarts it after;
+    /// how long until it is due, or until it is checked again while held.
+    fn toast_clock(&mut self, serial: u64) -> Option<Duration> {
+        let held = self.toast_holds(serial);
+        let clock = self.toast.current.as_mut().filter(|t| t.serial == serial)?.clock.as_mut()?;
+        let now = Instant::now();
+        if held {
+            clock.hold(now);
+            Some(HOVER_CHECK)
+        } else {
+            clock.resume(now);
+            Some(clock.left(now))
+        }
+    }
+
+    fn dismiss_toast(&mut self, serial: u64, cx: &mut Context<Self>) {
+        self.toast.hovered = false;
+        let Some(toast) = self.toast.take(serial) else { return };
+        if let Some(Action::Notification(n)) = toast.action {
+            let (profile, install, id) = *n;
+            self.core.tarn.borrow().send(crate::tarn_ext::Msg::Notification { profile, install, id, clicked: false });
         }
         cx.notify();
     }
@@ -457,8 +490,8 @@ fn toast_size(toast: &Toast, window: &Window) -> (f32, usize) {
         let run = style.to_run(text.len());
         f32::from(window.text_system().shape_line(text, px(TEXT), &[run], None).width)
     };
-    let action = toast.action.as_ref().map_or(PAD, |a| GAP + BUTTON_PAD + measure(a.label().into(), FontWeight::MEDIUM) + PAD);
-    let (text, rest) = (measure(toast.text.clone(), FontWeight::NORMAL), PAD + ICON_MEDIUM + GAP + action + EDGES);
+    let action = toast.action.as_ref().map_or(0., |a| 2. * BUTTON_PAD + measure(a.label().into(), FontWeight::MEDIUM) + GAP);
+    let (text, rest) = (measure(toast.text.clone(), FontWeight::NORMAL), INSET + DOT + GAP + GAP + action + CLOSE + INSET + EDGES);
     let width = (text + rest).ceil();
     // Words wrap short of the edge, hence the margin on the text's width.
     let lines = (text * WRAP_MARGIN / (MAX_WIDTH - rest)).ceil().clamp(1., MAX_LINES as f32) as usize;
@@ -494,6 +527,9 @@ impl Render for ToastWindow {
         let heights: Vec<f32> = stack.iter().map(|t| card_height(toast_size(t, window).1)).collect();
         let (front, tallest) = (heights[0], heights.iter().copied().fold(0., f32::max));
         let spread = b.toast.over;
+        if stack.iter().any(|t| t.clock.is_some_and(|c| c.running())) {
+            window.request_animation_frame();
+        }
         let cards = stack.iter().zip(heights).enumerate().rev().map(|(depth, (toast, height))| {
             let card = if toast.owner.is_some() { secure_card(toast, main) } else { card(toast, main) };
             let id = toast.serial;
@@ -552,24 +588,66 @@ impl Place {
 fn hover(main: WindowHandle<Browser>, hovered: bool, cx: &mut gpui::App) {
     main.update(cx, |b, _, cx| {
         (b.toast.hovered, b.toast.over) = (hovered, hovered);
+        if let Some(serial) = b.toast.current.as_ref().map(|t| t.serial) {
+            b.toast_clock(serial);
+        }
         cx.notify();
     })
     .ok();
 }
 
 fn card(toast: &Toast, main: WindowHandle<Browser>) -> gpui::Stateful<gpui::Div> {
-    let (label, serial) = (toast.action.as_ref().map(Action::label), toast.serial);
     let (glyph, color) = tone_icon(toast.tone);
-    popover(Theme::radius_control(HEIGHT), POPOVER_INSET)
-        .id("toast")
-        .pl(px(PAD))
-        .pr(px(if label.is_some() { PAD - BUTTON_PAD } else { PAD }))
+    let look = Look {
+        text: Theme::text(),
+        glyph: (glyph, color),
+        chip: (Theme::control(), Theme::accent_text(), Theme::ring(), Theme::lit()),
+        ring: (Theme::hairline(), Theme::accent_text(), Theme::muted()),
+        press: (Theme::hover(), Theme::pressed()),
+    };
+    pill(popover(Theme::radius_control(HEIGHT), POPOVER_INSET), toast, main, look)
+}
+
+struct Look {
+    text: Rgba,
+    glyph: (Icon, Rgba),
+    chip: (Rgba, Rgba, Rgba, Rgba),
+    ring: (Rgba, Rgba, Rgba),
+    press: (Rgba, Rgba),
+}
+
+fn pill(card: gpui::Div, toast: &Toast, main: WindowHandle<Browser>, look: Look) -> gpui::Stateful<gpui::Div> {
+    let (label, serial) = (toast.action.as_ref().map(Action::label), toast.serial);
+    let left = toast.clock.map(|clock| clock.share(Instant::now()));
+    let (glyph, tint) = look.glyph;
+    let (fill, chip_text, edge, lit) = look.chip;
+    let (track, arc, close) = look.ring;
+    let dot = div().size(px(DOT)).flex().flex_none().items_center().justify_center().rounded_full().bg(Rgba { a: 0.16, ..tint }).child(icon(glyph, 13., tint));
+    let ring = div()
+        .id("toast-close")
+        .size(px(CLOSE))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .relative()
+        .rounded_full()
+        .cursor_pointer()
+        .child(hover_fill_with(999., look.press.0, look.press.1))
+        .child(ui::controls::arc(1., 11., 2., track))
+        .children(left.map(|left| ui::controls::arc(left, 11., 2., arc)))
+        .child(icon(Icon::Close, 11., close))
+        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+            main.update(cx, |b, _, cx| b.dismiss_toast(serial, cx)).ok();
+        });
+    card.id("toast")
+        .px(px(INSET))
         .flex()
         .items_center()
         .gap(px(GAP))
         .text_size(px(TEXT))
-        .text_color(Theme::text())
-        .child(icon(glyph, ICON_MEDIUM, color))
+        .text_color(look.text)
+        .child(dot)
         .child(div().flex_1().min_w_0().overflow_hidden().line_clamp(MAX_LINES).text_ellipsis().child(toast.text.clone()))
         .when_some(label, |d, label| {
             d.child(
@@ -581,17 +659,20 @@ fn card(toast: &Toast, main: WindowHandle<Browser>) -> gpui::Stateful<gpui::Div>
                     .flex()
                     .items_center()
                     .rounded(px(Theme::radius_control(BUTTON_HEIGHT)))
+                    .bg(fill)
+                    .raised_in(Theme::radius_control(BUTTON_HEIGHT), edge, lit)
                     .cursor_pointer()
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(Theme::accent_text())
+                    .text_color(chip_text)
                     .relative()
-                    .child(hover_fill(Theme::radius_control(BUTTON_HEIGHT)))
+                    .child(hover_fill_with(Theme::radius_control(BUTTON_HEIGHT), look.press.0, look.press.1))
                     .child(label)
                     .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                         main.update(cx, |b, window, cx| b.take_toast_action(Some(serial), window, cx)).ok();
                     }),
             )
         })
+        .child(ring)
 }
 
 fn shifted(deck: gpui::Div, down: f32) -> gpui::Div {
@@ -600,57 +681,25 @@ fn shifted(deck: gpui::Div, down: f32) -> gpui::Div {
 
 /// An owner's toast reports a download, which is security UI (S29): it draws only from `Secure`.
 fn secure_card(toast: &Toast, main: WindowHandle<Browser>) -> gpui::Stateful<gpui::Div> {
-    let (label, serial) = (toast.action.as_ref().map(Action::label), toast.serial);
     let color = match toast.tone {
         Tone::Info => Secure::muted(),
         Tone::Success => Secure::success(),
         Tone::Warning => Secure::warning(),
     };
-    ui::controls::raised_secure_surface(Theme::radius_control(HEIGHT), Elevation::Popover.offset_blur())
+    let card = ui::controls::raised_secure_surface(Theme::radius_control(HEIGHT), Elevation::Popover.offset_blur())
         .absolute()
         .top(px(POPOVER_INSET))
         .left(px(POPOVER_INSET))
         .right(px(POPOVER_INSET))
-        .bottom(px(POPOVER_INSET))
-        .id("toast")
-        .pl(px(PAD))
-        .pr(px(if label.is_some() { PAD - BUTTON_PAD } else { PAD }))
-        .flex()
-        .items_center()
-        .gap(px(GAP))
-        .text_size(px(TEXT))
-        .child(icon(tone_icon(toast.tone).0, ICON_MEDIUM, color))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
-                .line_clamp(MAX_LINES)
-                .text_ellipsis()
-                .text_color(if toast.tone == Tone::Warning { color } else { Secure::text() })
-                .child(toast.text.clone()),
-        )
-        .when_some(label, |d, label| {
-            d.child(
-                div()
-                    .id("toast-action")
-                    .flex_none()
-                    .h(px(BUTTON_HEIGHT))
-                    .px(px(BUTTON_PAD))
-                    .flex()
-                    .items_center()
-                    .rounded(px(Theme::radius_control(BUTTON_HEIGHT)))
-                    .cursor_pointer()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(Secure::text())
-                    .relative()
-                    .child(hover_fill_with(Theme::radius_control(BUTTON_HEIGHT), Secure::hover(), Secure::pressed()))
-                    .child(label)
-                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                        main.update(cx, |b, window, cx| b.take_toast_action(Some(serial), window, cx)).ok();
-                    }),
-            )
-        })
+        .bottom(px(POPOVER_INSET));
+    let look = Look {
+        text: if toast.tone == Tone::Warning { color } else { Secure::text() },
+        glyph: (tone_icon(toast.tone).0, color),
+        chip: (Secure::control(), Secure::text(), Secure::ring(), Secure::lit()),
+        ring: (Secure::hairline(), Secure::accent(), Secure::muted()),
+        press: (Secure::hover(), Secure::pressed()),
+    };
+    pill(card, toast, main, look)
 }
 
 #[cfg(test)]

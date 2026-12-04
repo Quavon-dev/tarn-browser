@@ -90,6 +90,7 @@ fn address(ui: Ui) -> View {
         .border_1()
         .border_color(move || if ui.editing.get() { Theme::accent_text() } else { Theme::clear() })
         .font_family(SYSTEM_FONT)
+        .on_layout(move |_: &Bounds<Points>| tarn_nsh_shared::request::remeasure(ui.pointer))
         .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
         .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
         .on_context_menu(move |_: &ContextMenuEvent| super::address_menu(ui))
@@ -101,6 +102,7 @@ fn address(ui: Ui) -> View {
             }
         }))
         .child(shown)
+        .child(super::request_mark(ui))
         .child(super::reader_chip(ui))
         .child(super::share_chip(ui, hovered));
     view().flex_row().items_center().gap_1().px(px(2.)).child(pill).child(themed(move || extensions::buttons(ui)))

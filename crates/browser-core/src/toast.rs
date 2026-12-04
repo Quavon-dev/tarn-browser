@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use std::time::{Duration, Instant};
+
 /// How a toast reads, which sets its icon and tint on every client.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tone {
@@ -8,6 +10,45 @@ pub enum Tone {
     Info,
     Success,
     Warning,
+}
+
+/// A passing toast's time: it runs down while the toast shows and stands still while the pointer
+/// holds it, so the ring and the dismissal read the same clock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Countdown {
+    wait: Duration,
+    spent: Duration,
+    since: Option<Instant>,
+}
+
+impl Countdown {
+    pub fn start(wait: Duration, now: Instant) -> Countdown {
+        Countdown { wait, spent: Duration::ZERO, since: Some(now) }
+    }
+
+    pub fn hold(&mut self, now: Instant) {
+        if let Some(since) = self.since.take() {
+            self.spent += now.saturating_duration_since(since);
+        }
+    }
+
+    pub fn resume(&mut self, now: Instant) {
+        self.since.get_or_insert(now);
+    }
+
+    pub fn running(&self) -> bool {
+        self.since.is_some()
+    }
+
+    pub fn left(&self, now: Instant) -> Duration {
+        let running = self.since.map_or(Duration::ZERO, |since| now.saturating_duration_since(since));
+        self.wait.saturating_sub(self.spent + running)
+    }
+
+    /// The share of the time left, from 1 when shown to 0 when due.
+    pub fn share(&self, now: Instant) -> f32 {
+        if self.wait.is_zero() { 0. } else { self.left(now).as_secs_f32() / self.wait.as_secs_f32() }
+    }
 }
 
 /// The toast after saving a page to the Reading List.
@@ -72,6 +113,33 @@ mod tests {
             assert!(warning.find("trust").unwrap() < warning.find(&long).unwrap(), "{warning}");
         }
         assert_eq!(download("a.pdf", Err("disk full"), "macOS quarantine"), (Tone::Warning, "Download failed: disk full".into()));
+    }
+
+    #[test]
+    fn a_toast_ring_runs_down_over_its_time() {
+        let (wait, at) = (Duration::from_secs(5), Instant::now());
+        let clock = Countdown::start(wait, at);
+        assert_eq!(clock.share(at), 1.);
+        assert!((clock.share(at + Duration::from_millis(1_250)) - 0.75).abs() < 1e-6);
+        assert_eq!(clock.share(at + Duration::from_secs(9)), 0.);
+        assert_eq!(clock.left(at + Duration::from_secs(9)), Duration::ZERO);
+        assert_eq!(Countdown::start(Duration::ZERO, at).share(at), 0.);
+    }
+
+    #[test]
+    fn a_held_toast_keeps_the_time_it_had_left() {
+        let (wait, at) = (Duration::from_secs(5), Instant::now());
+        let mut clock = Countdown::start(wait, at);
+        clock.hold(at + Duration::from_secs(2));
+        assert!(!clock.running());
+        assert_eq!(clock.left(at + Duration::from_secs(30)), Duration::from_secs(3));
+        clock.hold(at + Duration::from_secs(40));
+        clock.resume(at + Duration::from_secs(60));
+        clock.resume(at + Duration::from_secs(61));
+        assert!(clock.running());
+        assert_eq!(clock.left(at + Duration::from_secs(61)), Duration::from_secs(2));
+        assert_eq!(clock.left(at + Duration::from_secs(62)), Duration::from_secs(1));
+        assert_eq!(clock.left(at + Duration::from_secs(70)), Duration::ZERO);
     }
 
     #[test]
