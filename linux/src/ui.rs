@@ -141,6 +141,7 @@ pub enum Panel {
     Card(Option<store::Id>),
     SpaceMenu(crate::browser::profiles::SpaceKey),
     Chats,
+    SidebarBookmarks,
     /// The footer's profile menu; `None` for a private space's profile.
     Profile(Option<store::Id>),
 }
@@ -828,6 +829,10 @@ fn keyboard_order(s: &Snapshot) -> Vec<String> {
         out.push("chats".to_owned());
         out.extend(chats.iter().map(|c| format!("chat-{}", c.id)));
     }
+    if let Some(marks) = &s.bookmarks {
+        out.push("bookmarks".to_owned());
+        out.extend(marks.iter().enumerate().map(|(ix, row)| chrome::bookmark_key(ix, row)));
+    }
     s.rows.iter().filter(|r| in_pinned_section(r)).for_each(|r| push(r, &mut out));
     out.push("tidy".to_owned());
     s.rows.iter().filter(|r| !in_pinned_section(r)).for_each(|r| push(r, &mut out));
@@ -1217,6 +1222,7 @@ fn sidebar(ui: Ui, card: bool) -> View {
         .px_1()
         .pb_2()
         .child(chrome::chats(ui))
+        .child(chrome::bookmarks(ui))
         .child(sidebar_rows(ui, true))
         .child(when(move || !empty(), move || chrome::tidy(ui)))
         .child(new_tab_row(ui))

@@ -30,9 +30,6 @@ pub const HOVER_CARDS: Switch = Switch { key: "tab_hover_cards", default: true }
 pub const PAGE_PREVIEWS: Switch = Switch { key: "tab_page_previews", default: true };
 /// Chromium may check the time with Google (`clients2.google.com`) when it starts; off by default.
 pub const CHROMIUM_NETWORK_TIME: Switch = Switch { key: "chromium_network_time", default: false };
-/// Chromium may ask Google (`www.google.com`), with the user's language and country, whether Google
-/// Search's AI Mode is available when it starts; off by default.
-pub const CHROMIUM_AI_MODE_CHECK: Switch = Switch { key: "chromium_ai_mode_check", default: false };
 /// A link from another app opens in a small window of its own, from which Open in Tarn moves it
 /// into a tab; off opens it in a new tab, as before.
 pub const MINI_WINDOW: Switch = Switch { key: "app_links_mini_window", default: true };
@@ -55,6 +52,8 @@ pub const COMPACT_TOOLBAR: Switch = Switch { key: "compact_toolbar", default: fa
 pub const SIDEBAR_TOOLBAR: Switch = Switch { key: "sidebar_toolbar", default: true };
 /// The profile's latest assistant chats under the pinned sites.
 pub const SIDEBAR_CHATS: Switch = Switch { key: "sidebar_chats", default: true };
+/// The profile's bookmarks in the sidebar, folded until opened.
+pub const SIDEBAR_BOOKMARKS: Switch = Switch { key: "sidebar_bookmarks", default: true };
 /// The compact row of pinned sites in place of square or wide tiles.
 pub const SMALL_TILES: Switch = Switch { key: "sidebar_small_tiles", default: false };
 /// Wide, short pinned tiles in place of square ones.

@@ -49,6 +49,65 @@ pub fn recent(bookmarks: &[Bookmark], limit: usize) -> Vec<&Bookmark> {
     pages
 }
 
+pub const SIDEBAR_SHOWN: usize = 50;
+const SIDEBAR_DEPTH: usize = 8;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SidebarRow {
+    Mark { bookmark: Bookmark, depth: usize, open: bool },
+    More { folder: Option<Id>, depth: usize, hidden: usize },
+}
+
+#[derive(Debug, Default)]
+pub struct SidebarFolders {
+    profile: Option<(bool, Id)>,
+    open: HashSet<Id>,
+}
+
+impl SidebarFolders {
+    pub fn shown(&mut self, profile: Option<(bool, Id)>) -> &HashSet<Id> {
+        if self.profile != profile {
+            *self = Self { profile, open: HashSet::new() };
+        }
+        &self.open
+    }
+
+    pub fn open(&self) -> &HashSet<Id> {
+        &self.open
+    }
+
+    pub fn toggle(&mut self, id: Id) {
+        if !self.open.remove(&id) {
+            self.open.insert(id);
+        }
+    }
+}
+
+pub fn sidebar_rows(bookmarks: &[Bookmark], open: &HashSet<Id>) -> Vec<SidebarRow> {
+    let mut rows = Vec::new();
+    sidebar_level(bookmarks, open, None, 0, &mut rows);
+    rows
+}
+
+fn sidebar_level(bookmarks: &[Bookmark], open: &HashSet<Id>, folder: Option<Id>, depth: usize, rows: &mut Vec<SidebarRow>) {
+    let inside: Vec<&Bookmark> = bookmarks.iter().filter(|b| b.parent_id == folder).collect();
+    for bookmark in inside.iter().take(SIDEBAR_SHOWN) {
+        let expand = bookmark.url.is_none() && open.contains(&bookmark.id);
+        rows.push(SidebarRow::Mark { bookmark: (*bookmark).clone(), depth, open: expand });
+        match (expand, depth < SIDEBAR_DEPTH) {
+            (true, true) => sidebar_level(bookmarks, open, Some(bookmark.id), depth + 1, rows),
+            (true, false) => match bookmarks.iter().filter(|b| b.parent_id == Some(bookmark.id)).count() {
+                0 => {}
+                hidden => rows.push(SidebarRow::More { folder: Some(bookmark.id), depth: depth + 1, hidden }),
+            },
+            (false, _) => {}
+        }
+    }
+    if inside.len() > SIDEBAR_SHOWN {
+        rows.push(SidebarRow::More { folder, depth, hidden: inside.len() - SIDEBAR_SHOWN });
+    }
+}
+
 pub fn search<'a>(bookmarks: &'a [Bookmark], query: &str, limit: usize) -> Vec<&'a Bookmark> {
     let hit = |b: &Bookmark| b.url.as_deref().is_some_and(|u| query.is_empty() || fuzzy_score(query, &format!("{} {u}", b.title)).is_some());
     bookmarks.iter().filter(|b| hit(b)).take(limit).collect()
@@ -170,6 +229,56 @@ mod tests {
         assert_eq!(inside, ["A", "b.test"]);
         let sub = new_folder(&store, p, Some(folder), 1).unwrap();
         assert_eq!(store.bookmarks(p).unwrap().iter().find(|b| b.id == sub).map(|b| (b.parent_id, b.title.clone())), Some((Some(folder), NEW_FOLDER.into())));
+    }
+
+    #[test]
+    fn sidebar_folders_toggle_open_and_closed_and_close_all_with_another_profile() {
+        let mut folders = SidebarFolders::default();
+        assert!(folders.shown(Some((false, 1))).is_empty());
+        folders.toggle(7);
+        folders.toggle(8);
+        folders.toggle(8);
+        assert_eq!(folders.shown(Some((false, 1))), &HashSet::from([7]));
+        assert!(folders.shown(Some((true, 1))).is_empty(), "the private store's profile 1 is another profile");
+        folders.toggle(7);
+        assert!(folders.shown(Some((false, 1))).is_empty());
+    }
+
+    #[test]
+    fn the_sidebar_lists_the_top_level_and_opens_only_the_folders_asked_for() {
+        let mut marks = vec![mark(1, None, None), mark(2, Some(1), None), mark(3, Some(2), Some("https://c.test/")), mark(4, None, Some("https://d.test/"))];
+        let rows = |marks: &[Bookmark], open: &[Id]| {
+            sidebar_rows(marks, &open.iter().copied().collect())
+                .into_iter()
+                .map(|r| match r {
+                    SidebarRow::Mark { bookmark, depth, open } => (bookmark.id, depth, open),
+                    SidebarRow::More { hidden, depth, .. } => (-(hidden as Id), depth, false),
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(rows(&marks, &[]), [(1, 0, false), (4, 0, false)]);
+        assert_eq!(rows(&marks, &[2]), [(1, 0, false), (4, 0, false)], "a folder inside a closed one stays hidden");
+        assert_eq!(rows(&marks, &[1, 2]), [(1, 0, true), (2, 1, true), (3, 2, false), (4, 0, false)]);
+        assert_eq!(rows(&marks, &[4]), [(1, 0, false), (4, 0, false)], "a page never opens");
+        marks.extend((10..10 + SIDEBAR_SHOWN as Id + 2).map(|id| mark(id, Some(1), Some("https://e.test/"))));
+        let open = rows(&marks, &[1]);
+        assert_eq!(open.len(), 1 + SIDEBAR_SHOWN + 1 + 1);
+        assert_eq!(open[SIDEBAR_SHOWN + 1], (-3, 1, false), "the rest of a long folder is counted, not listed");
+    }
+
+    #[test]
+    fn the_sidebar_stops_opening_folders_at_its_depth_even_in_a_cycle() {
+        let marks = [mark(1, Some(2), None), mark(2, Some(1), None), mark(3, None, None)];
+        let open: HashSet<Id> = [1, 2, 3].into();
+        assert_eq!(sidebar_rows(&marks, &open).len(), 1);
+        let deep: Vec<Bookmark> = (1..=20).map(|id| mark(id, (id > 1).then(|| id - 1), None)).collect();
+        let rows = sidebar_rows(&deep, &(1..=20).collect());
+        assert_eq!(rows.len(), SIDEBAR_DEPTH + 2);
+        assert_eq!(
+            rows.last(),
+            Some(&SidebarRow::More { folder: Some(SIDEBAR_DEPTH as Id + 1), depth: SIDEBAR_DEPTH + 1, hidden: 1 }),
+            "an open folder past the depth points to the Library"
+        );
     }
 
     #[test]

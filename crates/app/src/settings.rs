@@ -1170,16 +1170,15 @@ impl SettingsWindow {
     }
 
     fn google_requests(&self, s: &Snapshot, cx: &mut Context<Self>) -> Div {
-        const LATER: &str = "Applies the next time Tarn starts.";
-        let time = format!(
-            "When Chromium starts, it asks Google's time server (clients2.google.com) for the current time; Google sees the request and your IP address. {LATER}"
-        );
-        let ai_mode = format!(
-            "When Chromium starts, it asks Google (www.google.com) whether Google Search's AI Mode is available to you, sending your language and country along with your IP address. Tarn does not use the answer. {LATER}"
-        );
-        group()
-            .child(self.pref_row(true, Pref::ChromiumNetworkTime, "Check the time with Google", time, s.prefs.get(Pref::ChromiumNetworkTime), cx))
-            .child(self.pref_row(false, Pref::ChromiumAiModeCheck, "Ask Google about AI Mode", ai_mode, s.prefs.get(Pref::ChromiumAiModeCheck), cx))
+        const TIME: &str = "Off: Tarn blocks this request. When on, Chromium asks Google's time server (clients2.google.com) for the current time when it starts; Google sees the request and your IP address. Turn it on only if your computer's clock is often wrong. Applies to every profile, the next time Tarn starts.";
+        group().child(self.pref_row(
+            true,
+            Pref::ChromiumNetworkTime,
+            "Let Chromium check the time with Google",
+            TIME,
+            s.prefs.get(Pref::ChromiumNetworkTime),
+            cx,
+        ))
     }
 
     fn web_engine_row(&self, s: &Snapshot, cx: &mut Context<Self>) -> Div {
@@ -1358,6 +1357,14 @@ impl SettingsWindow {
                                     "Chats",
                                     "Your latest assistant chats, while the profile's AI is on.",
                                     s.prefs.get(Pref::SidebarChats),
+                                    cx,
+                                ))
+                                .child(self.pref_row(
+                                    false,
+                                    Pref::SidebarBookmarks,
+                                    "Bookmarks",
+                                    "The profile's bookmarks and folders, folded until you open them.",
+                                    s.prefs.get(Pref::SidebarBookmarks),
                                     cx,
                                 ))
                                 .child(self.pref_row(

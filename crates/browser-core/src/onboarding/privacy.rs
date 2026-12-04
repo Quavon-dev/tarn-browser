@@ -70,7 +70,7 @@ impl Choice {
     }
 }
 
-pub const CHOICES: [Choice; 10] = [
+pub const CHOICES: [Choice; 11] = [
     Choice {
         switch: UPDATE_CHECKS,
         name: "Check for updates daily",
@@ -126,6 +126,13 @@ pub const CHOICES: [Choice; 10] = [
         note: "Your latest chats under the pinned sites while AI is on, visible to anyone who sees your screen.",
         group: Group::Kept,
         reach: Reach::Sidebar,
+    },
+    Choice {
+        switch: prefs::SIDEBAR_BOOKMARKS,
+        name: "Bookmarks in the sidebar",
+        note: "Your bookmarks and folders, folded until you open them, visible to anyone who sees your screen.",
+        group: Group::Kept,
+        reach: Reach::Desktop,
     },
     Choice {
         switch: on(crate::settings::SUGGESTIONS),

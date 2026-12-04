@@ -105,6 +105,7 @@ impl LibraryWindow {
                 None => return,
             },
             "f10" if key.modifiers.shift => self.row_menu(r.item.clone(), r.named, window, cx),
+            "enter" if key.modifiers.secondary() => self.open_and_stay(r.item, window, cx),
             _ => return,
         }
         cx.stop_propagation();

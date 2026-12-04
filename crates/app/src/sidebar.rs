@@ -614,6 +614,7 @@ fn list(b: &Browser, cx: &mut Context<Browser>) -> Stateful<Div> {
         .px(px(TILE_GAP))
         .pb_2()
         .when(b.pref(Pref::SidebarChats), |d| d.children(chats(b, cx)))
+        .when(b.pref(Pref::SidebarBookmarks), |d| d.children(bookmarks(b, cx)))
         .child(pinned(b, cx))
         .children(b.model.top_group().and_then(|id| b.model.groups.iter().enumerate().find(|(_, g)| g.id == id)).map(|(ix, g)| group_card(b, ix, g, cx)))
         .when(!browser_core::sidebar::space_empty(&b.model), |d| d.child(tidy(b, cx)))
@@ -706,6 +707,90 @@ fn chats(b: &Browser, cx: &mut Context<Browser>) -> Option<Div> {
     });
     let header = ui::motion::hover_text("chats-header", header, Theme::muted(), Theme::text());
     Some(div().flex().flex_col().gap(px(Theme::row_gap())).mt_1().child(header).children(rows.collect::<Vec<_>>()))
+}
+
+fn bookmarks(b: &Browser, cx: &mut Context<Browser>) -> Option<Div> {
+    use browser_core::bookmarks::{SidebarRow, sidebar_rows, title_or_host};
+    if b.bookmarks.is_empty() {
+        return None;
+    }
+    let header = keyboard_row(div().id("bookmarks-header"), |b, w, cx| b.bookmarks_menu(w, cx), cx)
+        .rounded(px(Theme::radius_row()))
+        .cursor_pointer()
+        .relative()
+        .child(hover_fill(Theme::radius_row()))
+        .on_click(cx.listener(|b, _, _, cx| {
+            b.bookmarks_open = !b.bookmarks_open;
+            cx.notify();
+        }))
+        .h(px(Theme::tab_row()))
+        .pl(px(10.))
+        .flex()
+        .items_center()
+        .gap_1()
+        .on_mouse_down(MouseButton::Right, cx.listener(|b, _, w, cx| b.bookmarks_menu(w, cx)))
+        .child(div().flex().items_center().gap_1().child("Bookmarks").child(icon(
+            if b.bookmarks_open { Icon::ChevronDown } else { Icon::ChevronRight },
+            ICON_SMALL,
+            Theme::faint(),
+        )))
+        .child(div().flex_1())
+        .child(tab_stop(icon_button("manage-bookmarks", Icon::Library, true)).tooltip(tooltip("Manage Bookmarks", None)).on_click(cx.listener(
+            |b, _, window, cx| {
+                cx.stop_propagation();
+                b.open_library(crate::library::Page::Bookmarks(None), None, window, cx);
+            },
+        )));
+    let header = ui::motion::hover_text("bookmarks-header", header, Theme::muted(), Theme::text());
+    let rows = if b.bookmarks_open { sidebar_rows(&b.bookmarks, b.bookmark_folders_open.open()) } else { Vec::new() };
+    let rows = rows.into_iter().enumerate().map(|(ix, row)| {
+        let (depth, leading, title, row_id, open): (usize, AnyElement, String, _, _) = match row {
+            SidebarRow::Mark { bookmark, depth, open } => match bookmark.url {
+                Some(url) => {
+                    let title = title_or_host(&bookmark.title, &url);
+                    (depth, site_icon(b, &url, 16.), title, ("bookmark", bookmark.id as u64), BookmarkOpen::Page(url))
+                }
+                None => {
+                    let folder = icon(if open { Icon::FolderOpen } else { Icon::Folder }, ICON, Theme::muted()).into_any_element();
+                    (depth, folder, bookmark.title, ("bookmark", bookmark.id as u64), BookmarkOpen::Folder(bookmark.id))
+                }
+            },
+            SidebarRow::More { folder, depth, hidden } => {
+                let library = icon(Icon::Library, ICON, Theme::faint()).into_any_element();
+                (depth, library, format!("{hidden} more in the Library"), ("bookmark-more", ix as u64), BookmarkOpen::Library(folder))
+            }
+        };
+        keyboard_row(div().id(row_id), |b, w, cx| b.bookmarks_menu(w, cx), cx)
+            .h(px(Theme::tab_row()))
+            .pl(px(10. + 14. * depth as f32))
+            .pr_2p5()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_2p5()
+            .rounded(px(Theme::radius_row()))
+            .cursor_pointer()
+            .relative()
+            .child(hover_fill(Theme::radius_row()))
+            .child(div().size(px(16.)).flex_none().flex().items_center().justify_center().child(leading))
+            .child(div().flex_1().one_line(SharedString::from(bounded_title(&title))))
+            .on_mouse_down(MouseButton::Right, cx.listener(|b, _, w, cx| b.bookmarks_menu(w, cx)))
+            .on_click(cx.listener(move |b, _, window, cx| match &open {
+                BookmarkOpen::Page(url) => b.open_url(url, window, cx),
+                BookmarkOpen::Folder(id) => {
+                    b.bookmark_folders_open.toggle(*id);
+                    cx.notify();
+                }
+                BookmarkOpen::Library(folder) => b.open_library(crate::library::Page::Bookmarks(*folder), None, window, cx),
+            }))
+    });
+    Some(div().flex().flex_col().gap(px(Theme::row_gap())).mt_1().child(header).children(rows.collect::<Vec<_>>()))
+}
+
+enum BookmarkOpen {
+    Page(String),
+    Folder(Id),
+    Library(Option<Id>),
 }
 
 /// A rule across the list, with Tidy, which sorts the loose tabs into groups.

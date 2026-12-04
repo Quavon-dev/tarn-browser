@@ -719,9 +719,5 @@ pub(crate) fn window_closed(core: &AppCore, id: Id, cx: &mut App) {
 /// Hands Chromium the requests to Google the user allowed; they take effect when Chromium starts.
 #[cfg(any(feature = "chromium", windows))]
 pub(crate) fn allow_google_requests(prefs: Prefs) {
-    use crate::prefs::Pref;
-    engine::chromium::set_google_requests(engine::chromium::GoogleRequests {
-        network_time: prefs.get(Pref::ChromiumNetworkTime),
-        ai_mode: prefs.get(Pref::ChromiumAiModeCheck),
-    });
+    engine::chromium::set_google_time_check(prefs.get(crate::prefs::Pref::ChromiumNetworkTime));
 }
