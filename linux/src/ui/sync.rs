@@ -25,6 +25,7 @@ struct State {
     error: Option<String>,
     last_run: Option<Instant>,
     seen: (u64, i64),
+    stamping: bool,
 }
 
 thread_local! {
@@ -61,12 +62,14 @@ pub fn start(ui: Ui) {
         let Some(Some((config, revision))) = read(ui, |b| sync::config(&b.core.disk).map(|c| (c, b.core.disk.sync_revision().unwrap_or_default()))) else {
             return;
         };
-        if with(|s| s.running || s.key.is_none()) {
+        if with(|s| s.running || s.key.is_none() || std::mem::replace(&mut s.stamping, true)) {
             return;
         }
         Owner::detached().run(|| {
             drop(spawn(async move {
-                let Ok(stamp) = blocking(move || FsDir(PathBuf::from(config.folder)).stamp()).await else { return };
+                let stamp = blocking(move || FsDir(PathBuf::from(config.folder)).stamp()).await;
+                with(|s| s.stamping = false);
+                let Ok(stamp) = stamp else { return };
                 if with(|s| sync::due(s.last_run, s.seen, (stamp, revision))) {
                     run(ui, || {});
                 }
@@ -172,7 +175,7 @@ pub fn forget_stale_key(ui: Ui) {
     let holds = with(|s| s.key.is_some());
     if let Some(Some(account)) = read(ui, |b| sync::stale_key(&b.core.disk, holds)) {
         let error = Keyring.delete(SERVICE, &account).err().map(|e| format!("The key could not be deleted: {e}"));
-        with(|s| *s = State { error, ..State::default() });
+        with(|s| *s = State { error, stamping: s.stamping, ..State::default() });
     }
 }
 
@@ -182,7 +185,7 @@ fn turn_off(ui: Ui) -> Option<String> {
         sync::disable(&b.core.disk).and(account).map_err(|e| e.to_string())
     })
     .unwrap_or_else(|| Err("The browser window is closed.".into()));
-    with(|s| *s = State::default());
+    with(|s| *s = State { stamping: s.stamping, ..State::default() });
     account.and_then(|account| Keyring.delete(SERVICE, &account).map_err(|e| format!("The key could not be deleted: {e}"))).err()
 }
 

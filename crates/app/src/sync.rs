@@ -19,6 +19,7 @@ pub(crate) struct State {
     pub(crate) error: Option<String>,
     last_run: Option<Instant>,
     seen: (u64, i64),
+    stamping: bool,
 }
 
 impl Global for State {}
@@ -57,14 +58,16 @@ fn tick(cx: &mut App) {
     let disk = &crate::shared::core(cx).disk;
     let Some(config) = sync::config(disk) else { return };
     let state = cx.global::<State>();
-    if state.running || state.key.is_none() {
+    if state.running || state.stamping || state.key.is_none() {
         return;
     }
     let revision = disk.sync_revision().unwrap_or_default();
+    cx.global_mut::<State>().stamping = true;
     cx.spawn(async move |cx| {
         let stamp = cx.background_spawn(async move { FsDir(PathBuf::from(config.folder)).stamp() }).await;
         cx.update(|cx| {
-            let state = cx.global::<State>();
+            let state = cx.global_mut::<State>();
+            state.stamping = false;
             if sync::due(state.last_run, state.seen, (stamp, revision)) {
                 run(cx);
             }
@@ -183,7 +186,8 @@ pub(crate) fn forget_stale_key(cx: &mut App) {
     let holds = cx.try_global::<State>().is_some_and(|s| s.key.is_some());
     if let Some(account) = sync::stale_key(&crate::shared::core(cx).disk, holds) {
         let error = Keyring.delete(SERVICE, &account).err().map(|e| format!("The key could not be deleted: {e}"));
-        *cx.global_mut::<State>() = State { error, ..State::default() };
+        let state = cx.global_mut::<State>();
+        *state = State { error, stamping: state.stamping, ..State::default() };
         refresh_settings(cx);
     }
 }
@@ -196,7 +200,8 @@ pub(crate) fn turn_off(cx: &mut App) -> Option<String> {
         .and(account)
         .map_err(|e| e.to_string())
         .and_then(|account| Keyring.delete(SERVICE, &account).map_err(|e| format!("The key could not be deleted: {e}")));
-    *cx.global_mut::<State>() = State::default();
+    let state = cx.global_mut::<State>();
+    *state = State { stamping: state.stamping, ..State::default() };
     refresh_settings(cx);
     error.err()
 }
