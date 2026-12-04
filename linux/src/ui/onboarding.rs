@@ -581,8 +581,9 @@ fn body(ui: Ui, s: &Setup) -> View {
             let installed = |source: Source| source != Source::Fresh && s.icons.get(source as usize).is_some_and(Option::is_some);
             let mut order: Vec<Source> = Source::ALL.into_iter().filter(|s| s.here()).collect();
             order.sort_by_key(|source| (!installed(*source), *source == Source::Fresh));
-            let tiles =
-                order.into_iter().map(|source| tile(source.label(), source_logo(s, source, 36.), c.source == Some(source), move || choose(ui, |c| c.pick_source(source))));
+            let tiles = order
+                .into_iter()
+                .map(|source| tile(source.label(), source_logo(s, source, 36.), c.source == Some(source), move || choose(ui, |c| c.pick_source(source))));
             view()
                 .flex_col()
                 .gap_4()
