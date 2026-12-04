@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime};
 
 use browser_core::extensions::install::{StoreContext, StoreSheet, StoreToken};
 use browser_core::github::Hop;
-use browser_core::prefs::{self, ACCENTS, COMPACT, FEATURE_HINTS, HAPTICS, REDUCE_MOTION, THEME_ACCENT};
+use browser_core::prefs::{self, ACCENTS, COMPACT, FEATURE_HINTS, HAPTICS, LOGO_CHOICES, LOGO_NOTE, ORIGINAL_LOGO, REDUCE_MOTION, THEME_ACCENT};
 use browser_core::tabs::TabKey;
 use browser_core::theme::{self, Backing, Corners, Origin, Scheme, Selection, Source, ThemeRef};
 use browser_core::theme_fetch::{self as fetch, Pending, Release};
@@ -54,6 +54,8 @@ pub trait Host: Copy + 'static {
         crate::glass::available()
     }
     fn open_link(self, url: &'static str);
+    /// Saves the logo choice and shows it, in the app and as its icon where the platform allows.
+    fn set_logo(self, original: bool) -> bool;
     fn store_link_allowed(self, tab: TabKey, store_url: &str) -> bool;
 }
 
@@ -553,6 +555,21 @@ fn accent_row<H: Host>(pane: Pane<H>) -> View {
         .child(view().flex_row().flex_wrap().gap_2().children(swatches))
 }
 
+fn logo_row<H: Host>(pane: Pane<H>) -> View {
+    let host = pane.host;
+    let original = host.with_store(|s| ORIGINAL_LOGO.on(s));
+    let options = [(LOGO_CHOICES[0], false), (LOGO_CHOICES[1], true)]
+        .into_iter()
+        .map(|(name, value)| -> Segment {
+            let pick = move || {
+                pane.quietly(saved(host.set_logo(value)));
+            };
+            (name.to_owned(), Box::new(move || value == original), Box::new(pick))
+        })
+        .collect();
+    row().child(view().flex_col().flex_1().min_w(px(200.)).child(label("Logo")).child(small(LOGO_NOTE))).child(crate::controls::choices("Logo", options))
+}
+
 fn reduce_motion_row<H: Host>(pane: Pane<H>) -> View {
     let host = pane.host;
     let on = host.with_store(|s| REDUCE_MOTION.on(s));
@@ -858,9 +875,8 @@ fn body<H: Host>(pane: Pane<H>, folds: Signal<Vec<Fold>>) -> View {
             move || pane.quietly(host.with_store(|s| library::set_match_system(s, !match_system))),
         )))
         .child(view().pt_1().child(small(format!("Use one theme while {system} is light and another while it is dark."))));
-    if host.accent() {
-        page = page.child(view().pt_3().child(group().child(accent_row(pane))));
-    }
+    let accent = host.accent().then(|| accent_row(pane));
+    page = page.child(view().pt_3().child(group().children(accent).child(logo_row(pane))));
     if host.desktop()
         && let Some(l) = host.layout()
     {

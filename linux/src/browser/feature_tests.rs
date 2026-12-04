@@ -2446,3 +2446,14 @@ fn an_extension_download_goes_to_the_live_tab_in_front_of_its_profile() {
     assert!(b.on_extension_note(&Note::Download { profile, asked: 4, url, name: Some("a.zip".into()) }));
     assert_eq!(asked(&b, "download"), [json!({ "request": 4, "url": "https://files.test/a.zip", "name": "a.zip" })]);
 }
+
+#[test]
+fn the_logo_choice_is_kept_and_reaches_the_start_page() {
+    let (dir, mut b) = browser();
+    assert!(!crate::snapshot::snapshot(&b, true).original_logo, "Tarn's own mark by default");
+    b.set_pref(browser_core::prefs::ORIGINAL_LOGO, true);
+    assert!(crate::snapshot::snapshot(&b, true).original_logo);
+    drop(b);
+    let b = Browser::open(dir.path());
+    assert!(crate::snapshot::snapshot(&b, true).original_logo, "kept after a restart");
+}

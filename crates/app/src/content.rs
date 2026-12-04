@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::Instant;
 
@@ -12,7 +13,7 @@ use gpui::{
 };
 use ui::controls::{button, field, icon_button, list_row, secure_button, secure_ghost_button, surface, tab_stop, tooltip};
 use ui::glass::GlassExt;
-use ui::icon::{ICON_MEDIUM, ICON_SMALL, Icon, MARK, icon};
+use ui::icon::{ICON_MEDIUM, ICON_SMALL, Icon, MARK, MARK_ORIGINAL, icon};
 use ui::motion::{EXIT, FADE, SLIDE, pop_in, pop_out, progress};
 use ui::motion::{hover_fill, hover_fill_with};
 use ui::text::OneLine;
@@ -704,10 +705,27 @@ pub fn suggestion_rows(b: &Browser, more: impl Fn(usize, Stateful<gpui::Div>) ->
         .collect()
 }
 
-pub(crate) static MARK_IMAGE: LazyLock<Option<Arc<RenderImage>>> = LazyLock::new(|| mark_image(192));
+pub(crate) static MARK_IMAGES: [LazyLock<Option<Arc<RenderImage>>>; 2] =
+    [LazyLock::new(|| mark_image(MARK, 192)), LazyLock::new(|| mark_image(MARK_ORIGINAL, 192))];
 
-pub(crate) fn mark_image(side: u32) -> Option<Arc<RenderImage>> {
-    let svg = ui::icon::Assets.load(MARK).ok()??;
+static ORIGINAL_LOGO: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn set_original_logo(original: bool) {
+    ORIGINAL_LOGO.store(original, Ordering::Relaxed);
+}
+
+pub(crate) fn original_logo() -> bool {
+    ORIGINAL_LOGO.load(Ordering::Relaxed)
+}
+
+/// The brand mark the user chose, rasterized, or its SVG when that fails.
+pub(crate) fn chosen_mark() -> gpui::Img {
+    let original = original_logo();
+    MARK_IMAGES[usize::from(original)].clone().map_or_else(|| img(if original { MARK_ORIGINAL } else { MARK }), img)
+}
+
+pub(crate) fn mark_image(path: &str, side: u32) -> Option<Arc<RenderImage>> {
+    let svg = ui::icon::Assets.load(path).ok()??;
     pixmap_image(crate::shield_card::rasterize(std::str::from_utf8(&svg).ok()?, side, false)?)
 }
 
@@ -781,10 +799,10 @@ fn mark_radius(side: f32) -> f32 {
 fn start_mark() -> gpui::AnyElement {
     const SIDE: f32 = 64.;
     match (Theme::liquid(), GLASS_MARK_IMAGES[usize::from(Theme::is_light())].clone()) {
-        (Some(_), Some(mark)) => {
+        (Some(_), Some(mark)) if !original_logo() => {
             ui::glass::control(div().relative().size(px(SIDE)).flex_none(), mark_radius(SIDE)).child(img(mark).size_full()).into_any_element()
         }
-        _ => MARK_IMAGE.clone().map_or_else(|| img(MARK), img).w(px(SIDE)).h(px(SIDE)).flex_none().into_any_element(),
+        _ => chosen_mark().w(px(SIDE)).h(px(SIDE)).flex_none().into_any_element(),
     }
 }
 
@@ -1180,11 +1198,22 @@ impl gpui::Render for SearchFx {
 
 #[test]
 fn the_start_page_mark_is_drawn_ready() {
-    let mark = MARK_IMAGE.as_ref().expect("the bundled mark rasterizes");
-    assert_eq!(mark.size(0), gpui::size(gpui::DevicePixels(192), gpui::DevicePixels(192)));
+    for mark in &MARK_IMAGES {
+        let mark = mark.as_ref().expect("the bundled mark rasterizes");
+        assert_eq!(mark.size(0), gpui::size(gpui::DevicePixels(192), gpui::DevicePixels(192)));
+    }
 }
 
 #[test]
 fn the_glass_mark_is_drawn_from_the_brand_mark() {
     assert!(glass_mark(255.).is_some() && glass_mark(40.).is_some(), "the mark's tile is found and left out");
+}
+
+#[test]
+fn either_logo_is_drawn_as_chosen() {
+    assert!(MARK_IMAGES.iter().all(|image| image.is_some()), "both marks rasterize");
+    set_original_logo(true);
+    assert!(original_logo());
+    set_original_logo(false);
+    assert!(!original_logo());
 }

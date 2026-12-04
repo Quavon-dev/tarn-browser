@@ -1233,7 +1233,17 @@ impl SettingsWindow {
         };
         div()
             .child(section("Theme"))
-            .child(group().children(self.theme_rows(cx)).child(row(false).child(text_block("Accent", "Buttons, selection and focus.")).child(accents)))
+            .child(group().children(self.theme_rows(cx)).child(row(false).child(text_block("Accent", "Buttons, selection and focus.")).child(accents)).child(
+                self.choice_row(
+                    false,
+                    "Logo",
+                    browser_core::prefs::LOGO_NOTE,
+                    &browser_core::prefs::LOGO_CHOICES,
+                    s.prefs.get(Pref::OriginalLogo) as usize,
+                    |b, ix, cx| b.set_pref(Pref::OriginalLogo, ix == 1, cx),
+                    cx,
+                ),
+            ))
             .child(section("Layout"))
             .child(
                 group()

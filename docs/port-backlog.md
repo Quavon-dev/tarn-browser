@@ -116,10 +116,25 @@ Reference: `crates/engine/src/tarn_webkit.rs` (`ExtensionPage::set_servers`), `c
 - [x] iOS
 - [x] Android — private network only; cross-origin reads are a gap (`docs/mobile-plan.md`)
 
+### Original logo as the iOS home-screen icon (2026-12-04)
+
+What it does: Settings › Appearance › Logo › Original also puts the original icon on the home
+screen, as it already does in the Dock, the Windows taskbar and on Android.
+Shared API: `browser_core::prefs::ORIGINAL_LOGO`; `mobile/app/src/platform.rs` `set_app_icon`.
+Reference: Android's launcher aliases in `mobile/android/host/src/main/AndroidManifest.xml`, switched
+from `mobile/android/rust/src/system.rs`.
+
+- [ ] iOS — the bundle must declare the alternate icon (`CFBundleAlternateIcons`, from
+  `mobile/app/assets/brand/icon-original.png`); NSH's packager 0.5.0 refuses `CFBundleIcons` in
+  `ios.infoPlist`, so it needs packager support or a step after packaging; then call
+  `UIApplication.setAlternateIconName` from `mobile/ios/src/system.rs` and from `set_app_icon`
+
 ### Liquid Glass start page (2026-12-03)
 
 What it does: with Liquid Glass on, the start page's search card is glass and the logo is drawn as
-light contours on a glass tile (`GLASS_MARK_IMAGE`, the brand mark without its tile).
+light contours on a glass tile (`GLASS_MARK_IMAGE`, the brand mark without its tile). With
+Settings › Appearance › Logo › Original the start page shows the original logo as it is, since it
+has no separate tile to leave out.
 Shared API: `browser_core::theme_library::{LIQUID_GLASS, LIQUID_CLEAR}`.
 Reference: `crates/app/src/content.rs` (`start_mark`, `contours`, the start card).
 

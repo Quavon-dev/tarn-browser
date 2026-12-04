@@ -110,7 +110,7 @@ pub(super) fn start(ui: Ui) -> impl IntoElement {
                     view()
                         .pointer_events(PointerEvents::None)
                         .bind_motion(&arrive())
-                        .child(view().bind_motion(&float).child(image(icons::MARK).w(px(MARK)).h(px(MARK)))),
+                        .child(view().bind_motion(&float).child(image(super::logo(ui)).w(px(MARK)).h(px(MARK)))),
                 )
                 .child(themed(move || bars::private_badge(ui))),
         )

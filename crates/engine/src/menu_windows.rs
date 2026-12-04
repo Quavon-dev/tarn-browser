@@ -1,16 +1,24 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use windows_sys::Win32::Foundation::POINT;
+use std::sync::OnceLock;
+
+use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT};
 use windows_sys::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, ClientToScreen, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, HBITMAP, SelectObject,
 };
+use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconFromResourceEx, CreatePopupMenu, DI_NORMAL, DestroyIcon, DestroyMenu, DrawIconEx, GetCursorPos, HMENU, LR_DEFAULTCOLOR,
     MENUITEMINFOW, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MIIM_BITMAP, SM_CXSMICON, SetMenuItemInfoW, TPM_BOTTOMALIGN, TPM_RETURNCMD,
     TPM_RIGHTBUTTON, TrackPopupMenu,
 };
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    EnumThreadWindows, GCLP_HICON, GCLP_HICONSM, GW_OWNER, GetClassLongPtrW, GetClassNameW, GetSystemMetrics, GetWindow, ICON_BIG, ICON_SMALL, SM_CXICON,
+    SendMessageW, SetClassLongPtrW, WM_SETICON,
+};
+use windows_sys::core::BOOL;
 
 use crate::Host;
 use crate::host_windows::wide;
@@ -206,6 +214,64 @@ pub fn list_windows() {}
 
 pub fn disable_saved_application_state() {}
 
+/// Shows the icon in `ico` on every Tarn window of this thread and the windows it opens later, in
+/// the title bar and the taskbar, or the exe's own icon for `None`. `ico` is the same file on
+/// every call.
+pub fn set_app_icon(ico: Option<&'static [u8]>) {
+    static CHOSEN: OnceLock<(isize, isize)> = OnceLock::new();
+    let icons =
+        ico.map(|bytes| *CHOSEN.get_or_init(|| (ico_icon(bytes, SM_CXICON), ico_icon(bytes, SM_CXSMICON)))).filter(|&(big, small)| big != 0 && small != 0);
+    // SAFETY: the callback runs during this call, on this thread, and reads `icons` only then.
+    unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(set_window_icon), (&raw const icons) as LPARAM) };
+}
+
+unsafe extern "system" fn set_window_icon(hwnd: HWND, icons: LPARAM) -> BOOL {
+    static CLASS: OnceLock<(isize, isize)> = OnceLock::new();
+    // SAFETY: `hwnd` is a live window of this thread handed to the callback, and `icons` points to
+    // the `Option` that `set_app_icon` keeps alive for the enumeration.
+    unsafe {
+        let mut name = [0u16; 16];
+        let length = GetClassNameW(hwnd, name.as_mut_ptr(), name.len() as i32).max(0) as usize;
+        if !GetWindow(hwnd, GW_OWNER).is_null() || !"Zed::Window".encode_utf16().eq(name[..length].iter().copied()) {
+            return 1;
+        }
+        let icons = *(icons as *const Option<(isize, isize)>);
+        let class = *CLASS.get_or_init(|| (GetClassLongPtrW(hwnd, GCLP_HICON) as isize, GetClassLongPtrW(hwnd, GCLP_HICONSM) as isize));
+        let (big, small) = icons.unwrap_or(class);
+        SetClassLongPtrW(hwnd, GCLP_HICON, big);
+        SetClassLongPtrW(hwnd, GCLP_HICONSM, small);
+        let (big, small) = icons.unwrap_or_default();
+        SendMessageW(hwnd, WM_SETICON, ICON_BIG as usize, big);
+        SendMessageW(hwnd, WM_SETICON, ICON_SMALL as usize, small);
+    }
+    1
+}
+
+/// The image in an .ico file closest to `metric`'s size, from above, as an icon; 0 when none reads.
+fn ico_icon(ico: &[u8], metric: i32) -> isize {
+    // SAFETY: a plain system metric query.
+    let side = unsafe { GetSystemMetrics(metric) }.max(1) as u32;
+    let Some((offset, length)) = ico_entry(ico, side) else { return 0 };
+    let Some(image) = ico.get(offset..offset + length) else { return 0 };
+    // SAFETY: `image` outlives the call, which copies what it reads.
+    unsafe { CreateIconFromResourceEx(image.as_ptr(), image.len() as u32, 1, 0x0003_0000, side as i32, side as i32, LR_DEFAULTCOLOR) as isize }
+}
+
+/// The offset and length of the smallest image in an .ico file at least `side` pixels wide, or the
+/// largest one.
+fn ico_entry(ico: &[u8], side: u32) -> Option<(usize, usize)> {
+    let count = usize::from(u16::from_le_bytes(ico.get(4..6)?.try_into().ok()?));
+    let entries = (0..count).filter_map(|ix| {
+        let entry = ico.get(6 + ix * 16..6 + (ix + 1) * 16)?;
+        let width = if entry[0] == 0 { 256 } else { u32::from(entry[0]) };
+        let field = |at: usize| u32::from_le_bytes([entry[at], entry[at + 1], entry[at + 2], entry[at + 3]]) as usize;
+        Some((width, field(12), field(8)))
+    });
+    let (above, below): (Vec<_>, Vec<_>) = entries.partition(|(width, ..)| *width >= side);
+    let (_, offset, length) = above.into_iter().min_by_key(|e| e.0).or_else(|| below.into_iter().max_by_key(|e| e.0))?;
+    Some((offset, length))
+}
+
 /// Windows has no system-wide natural scrolling switch; touchpads scroll content with the fingers.
 pub fn natural_scrolling() -> bool {
     true
@@ -293,6 +359,16 @@ mod tests {
                 super::DeleteObject(bitmap);
             }
         }
+    }
+
+    #[test]
+    fn an_icon_takes_the_ico_image_nearest_its_size_from_above() {
+        let ico = include_bytes!("../../../packaging/windows/tarn-original.ico");
+        assert_eq!(super::ico_entry(ico, 16), Some((118, 723)));
+        assert_eq!(super::ico_entry(ico, 20), Some((841, 1176)));
+        assert_eq!(super::ico_entry(ico, 512), Some((18545, 19652)));
+        assert_eq!(super::ico_entry(&[0, 0, 1, 0, 9, 0], 16), None, "entries past the end are left out");
+        assert_ne!(super::ico_icon(ico, super::SM_CXICON), 0);
     }
 
     #[test]

@@ -76,7 +76,7 @@ pub fn take_link() -> Option<String> {
     crate::host::throwing("takeLink", "()Ljava/lang/String;", |_| Ok(Vec::new()), read).ok().flatten()
 }
 
-/// Reads a `.tarnspace` file another app opened Tarn with: `MainActivity` copied its content into
+/// Reads a `.tarnspace` file another app opened Tarn with: `BrowserActivity` copied its content into
 /// the app's cache for this one read, so the copy goes.
 pub fn read_opened(path: &std::path::Path) -> Result<browser_core::space_share::Shared, &'static str> {
     let read = browser_core::space_share::read_file(path);
@@ -88,4 +88,10 @@ pub fn read_opened(path: &std::path::Path) -> Result<browser_core::space_share::
 /// (`MiniActivity`).
 pub fn mini_windows() -> bool {
     crate::host::call_int("miniWindows") == Some(1)
+}
+
+/// Chooses the launcher entry with the original icon, or the one with Tarn's own; Android switches
+/// it once the user leaves Tarn.
+pub fn set_app_icon(original: bool) {
+    crate::host::call_string("setAppIcon", if original { "original" } else { "" });
 }

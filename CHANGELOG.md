@@ -255,6 +255,13 @@ All notable changes to Tarn are documented in this file. The format is based on
   logo, rises onto the new icon with the line "The calm, private browser.", and setup follows. A click, a tap, Return or Esc skips it, and it does
   not play with reduced motion. It replaces the dive into the logo on macOS and Windows and the
   night-sky intro on Linux, iOS and Android.
+- Settings › Appearance › Logo switches between the new logo, the default, and the original one, on
+  every client: on the start page and in setup, and as the app's icon in the Dock while Tarn runs,
+  on Tarn's windows and their taskbar buttons on Windows (a pinned button keeps the installed icon),
+  in the Android app list once you leave Tarn (some launchers then remove Tarn's home-screen
+  shortcut, which can be placed again), and on Linux windows where the desktop shows a window icon.
+  The iOS home-screen icon stays the new one for now, and with Liquid Glass the start page draws the
+  original logo without the glass outline.
 - With Chromium on macOS and Windows, the switch in Settings › Advanced that lets Chromium check the
   time with Google is now called Let Chromium check the time with Google and says that Tarn blocks
   the request while it is off. It is still off by default.

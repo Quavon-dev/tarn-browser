@@ -282,6 +282,15 @@ pub fn mini_windows() -> bool {
     false
 }
 
+/// Shows the original icon in the launcher, or Tarn's own (`prefs::ORIGINAL_LOGO`); Android only until
+/// the iOS bundle can declare the alternate icon (`docs/port-backlog.md`).
+pub fn set_app_icon(original: bool) {
+    #[cfg(target_os = "android")]
+    drop(run_on_main_thread(move || system::set_app_icon(original)));
+    #[cfg(not(target_os = "android"))]
+    let _ = original;
+}
+
 /// Reads a `.tarnspace` file the system opened Tarn with (`next_open_files`).
 pub fn read_space_file(path: &std::path::Path) -> Result<browser_core::space_share::Shared, &'static str> {
     #[cfg(any(target_os = "ios", target_os = "android"))]

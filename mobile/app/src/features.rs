@@ -630,6 +630,9 @@ impl<D: Platform> Shell<D> {
 
     pub fn set_switch(&mut self, switch: browser_core::prefs::Switch, on: bool) {
         switch.set(&self.core.disk, on);
+        if switch == browser_core::prefs::ORIGINAL_LOGO && !D::private_process() {
+            crate::platform::set_app_icon(on);
+        }
     }
 
     pub fn set_choice(&mut self, switch: browser_core::prefs::Switch, on: bool) {

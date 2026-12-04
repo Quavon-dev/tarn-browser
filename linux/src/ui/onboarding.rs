@@ -290,9 +290,13 @@ fn favicon(ui: Ui, url: &str) -> Option<String> {
     ui.icons.with(|i| i.find(&host)).map(|icon| icon.to_string())
 }
 
+fn mark(size: f32) -> Svg {
+    icons::logo(browser_core::prefs::ORIGINAL_LOGO.on(&super::core().disk), size)
+}
+
 fn source_logo(s: &Setup, source: Source, size: f32) -> AnyElement {
     if source == Source::Fresh {
-        return icons::mark(size).into_element();
+        return mark(size).into_element();
     }
     let ix = Source::ALL.iter().position(|x| *x == source).unwrap_or(0);
     logo(s.icons.get(ix).cloned().flatten(), source.brand(), source.monogram(), size)
@@ -1016,7 +1020,7 @@ fn from_to(s: &Setup, source: Option<Source>) -> View {
         let logo = view().rounded(px(22.)).shadow(Theme::elevation(8., 24.)).child(source_logo(s, source, 88.));
         view().flex_row().items_center().gap_3().child(popping(logo)).child(trail)
     });
-    let tarn = view().rounded(px(24.)).shadow(Theme::elevation(8., 24.)).child(icons::mark(96.));
+    let tarn = view().rounded(px(24.)).shadow(Theme::elevation(8., 24.)).child(mark(96.));
     let tarn = looping(tarn, || MotionSpec::new(cycle(0.).easing(Easing::EaseInOut)).values(MotionChannel::TranslateY, [0., -3., 0., 3., 0.]));
     view().flex_row().items_center().gap_3().children(from).child(tarn)
 }
@@ -1061,7 +1065,7 @@ fn constellation(ui: Ui, s: &Setup) -> View {
         Source::ALL.into_iter().filter(|s| *s != Source::Fresh).map(|source| (chip(source_logo(s, source, 34.), 54.), 54.)).collect();
     let step = 360. / browsers.len() as f32;
     let sites: Vec<(View, f32)> = [0usize, 7, 5, 10, 11, 3].into_iter().map(|app| (chip(app_logo(ui, s, app, 20.), 36.), 36.)).collect();
-    let centre = view().absolute().left(px(C - 48.)).top(px(C - 48.)).rounded(px(24.)).shadow(Theme::elevation(8., 24.)).child(icons::mark(96.));
+    let centre = view().absolute().left(px(C - 48.)).top(px(C - 48.)).rounded(px(24.)).shadow(Theme::elevation(8., 24.)).child(mark(96.));
     let centre = looping(centre, || MotionSpec::new(cycle(0.).easing(Easing::EaseInOut)).values(MotionChannel::TranslateY, [0., -3., 0., 3., 0.]));
     view()
         .relative()
@@ -1248,7 +1252,7 @@ fn preview(ui: Ui, s: &Setup) -> View {
             centre
                 .gap_6()
                 .child(mini_window(ui, s, 1, None))
-                .child(view().flex_row().items_center().gap_3().child(icons::mark(28.)).child(heading("Ready when you are", 20.))),
+                .child(view().flex_row().items_center().gap_3().child(mark(28.)).child(heading("Ready when you are", 20.))),
             560.,
         ),
         step => {

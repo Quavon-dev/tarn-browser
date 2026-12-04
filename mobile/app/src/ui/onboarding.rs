@@ -234,14 +234,14 @@ fn site_icon(ui: Ui, url: &str) -> Option<String> {
     untracked(|| ui.read(|s| s.site_icon(url)))
 }
 
-fn mark(size: f32) -> View {
-    view().flex_none().child(image(icons::MARK).w(px(size)).h(px(size)))
+fn mark(ui: Ui, size: f32) -> View {
+    view().flex_none().child(image(super::logo(ui)).w(px(size)).h(px(size)))
 }
 
 /// iOS and Android keep other apps' icons out of reach, so a browser shows its brand's glyph.
-fn source_logo(source: Source, size: f32) -> View {
+fn source_logo(ui: Ui, source: Source, size: f32) -> View {
     if source == Source::Fresh {
-        return mark(size);
+        return mark(ui, size);
     }
     logo(None, source.brand(), source.monogram(), size)
 }
@@ -526,7 +526,7 @@ fn body(ui: Ui, step: Step) -> AnyElement {
             .into_element(),
         Step::Source | Step::Import => {
             let tiles = view().flex_row().flex_wrap().gap_2().children(Source::ALL.into_iter().map(|source| {
-                tile(source.label().to_owned(), source_logo(source, 36.), picked(ui, |s| s.flow.choices.source, Some(source)), move || {
+                tile(source.label().to_owned(), source_logo(ui, source, 36.), picked(ui, |s| s.flow.choices.source, Some(source)), move || {
                     choose(ui, |s| s.flow.choices.pick_source(source))
                 })
             }));
@@ -925,7 +925,7 @@ fn constellation(ui: Ui, big: bool) -> View {
             .bind_motion(&turning(period, clockwise))
     };
     let (outer, inner) = (54. * k, 36. * k);
-    let browsers = Source::ALL.into_iter().filter(|s| *s != Source::Fresh).map(|source| (chip(source_logo(source, outer * 0.63), outer), outer)).collect();
+    let browsers = Source::ALL.into_iter().filter(|s| *s != Source::Fresh).map(|source| (chip(source_logo(ui, source, outer * 0.63), outer), outer)).collect();
     let sites = [0usize, 7, 5, 10, 11, 3].into_iter().map(|app| (chip(app_logo(ui, app, inner * 0.56), inner), inner)).collect();
     let lake = |d: f32, a: f32| view().absolute().left(px(c - d / 2.)).top(px(c - d / 2.)).w(px(d)).h(px(d)).rounded_full().bg(move || alpha(hex(LAKE), a));
     let centre = 96. * k;
@@ -937,19 +937,20 @@ fn constellation(ui: Ui, big: bool) -> View {
         .child(lake(150. * k, 0.07))
         .child(ring(104. * k, sites, 90, false))
         .child(ring(168. * k, browsers, 120, true))
-        .child(view().absolute().left(px(c - centre / 2.)).top(px(c - centre / 2.)).shadow(Theme::elevation(6., 18.)).child(mark(centre)))
+        .child(view().absolute().left(px(c - centre / 2.)).top(px(c - centre / 2.)).shadow(Theme::elevation(6., 18.)).child(mark(ui, centre)))
 }
 
 /// Where you come from, a trail of light, and Tarn.
-fn from_to(source: Option<Source>, big: bool) -> View {
+fn from_to(ui: Ui, source: Option<Source>, big: bool) -> View {
     let size = if big { 88. } else { 56. };
     let trail = view().flex_row().items_center().gap_1().children((0..if big { 7 } else { 4 }).map(|ix| {
         let dot = 4. + ix as f32 * 0.5;
         view().w(px(dot)).h(px(dot)).rounded_full().bg(Theme::accent_text).opacity(0.25 + ix as f32 * 0.1).into_element()
     }));
-    let from = source
-        .map(|source| view().flex_row().items_center().gap_3().child(view().shadow(Theme::elevation(6., 18.)).child(source_logo(source, size))).child(trail));
-    view().flex_row().items_center().gap_3().children(from).child(view().shadow(Theme::elevation(6., 18.)).child(mark(size * 1.1)))
+    let from = source.map(|source| {
+        view().flex_row().items_center().gap_3().child(view().shadow(Theme::elevation(6., 18.)).child(source_logo(ui, source, size))).child(trail)
+    });
+    view().flex_row().items_center().gap_3().children(from).child(view().shadow(Theme::elevation(6., 18.)).child(mark(ui, size * 1.1)))
 }
 
 fn shield_rings(big: bool) -> View {
@@ -1027,7 +1028,7 @@ fn preview(ui: Ui, step: Step, big: bool) -> AnyElement {
                 .gap_3()
                 .child(title(heading, if big { 30. } else { 22. }))
                 .child(preview_pill(c.source.map_or_else(|| "Private by default".to_owned(), Source::style)));
-            let subject = if Source::browser(c.source).is_some() { from_to(c.source, big) } else { constellation(ui, big) };
+            let subject = if Source::browser(c.source).is_some() { from_to(ui, c.source, big) } else { constellation(ui, big) };
             stage(centre.gap_6().child(subject).child(words), if big { 520. } else { 340. }).into_element()
         }
         Step::Search => {
@@ -1044,7 +1045,7 @@ fn preview(ui: Ui, step: Step, big: bool) -> AnyElement {
                 view()
                     .items_center()
                     .gap_4()
-                    .child(mark(if big { 56. } else { 44. }))
+                    .child(mark(ui, if big { 56. } else { 44. }))
                     .child(view().flex_row().gap_3().children(shown_pins(&c).into_iter().take(4).map(|ix| chip(app_logo(ui, ix, 22.), 40.).into_element())))
             } else {
                 search_field(view().child(image(icons::SEARCH).w(px(16.)).h(px(16.)).tint_color(Theme::faint)), "Search or enter an address".to_owned(), big)
@@ -1072,7 +1073,7 @@ fn preview(ui: Ui, step: Step, big: bool) -> AnyElement {
             centre
                 .gap_6()
                 .child(mini_window(ui, &c, window_width, 1))
-                .child(view().flex_row().items_center().gap_3().child(mark(28.)).child(title("Ready when you are", 20.))),
+                .child(view().flex_row().items_center().gap_3().child(mark(ui, 28.)).child(title("Ready when you are", 20.))),
             if big { 560. } else { 360. },
         )
         .into_element(),

@@ -180,6 +180,15 @@ pub fn natural_scrolling() -> bool {
     defaults.objectForKey(&key).is_none() || defaults.boolForKey(&key)
 }
 
+/// Shows `icns` as the app's icon in the Dock and the app switcher while Tarn runs, or the
+/// bundle's own icon for `None`.
+pub fn set_app_icon(icns: Option<&'static [u8]>) {
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    let image = icns.and_then(|bytes| NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(bytes)));
+    // SAFETY: AppKit documents nil as restoring the app's default icon.
+    unsafe { NSApplication::sharedApplication(mtm).setApplicationIconImage(image.as_deref()) };
+}
+
 fn build<T>(mtm: MainThreadMarker, target: &Retained<Target>, items: Vec<Item<T>>, values: &mut Vec<T>) -> Retained<NSMenu> {
     let menu = NSMenu::new(mtm);
     menu.setAutoenablesItems(false);

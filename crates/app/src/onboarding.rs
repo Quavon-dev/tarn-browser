@@ -1206,7 +1206,7 @@ fn keycap(text: &str) -> gpui::Div {
 }
 
 fn mark(size: f32) -> gpui::Img {
-    crate::content::MARK_IMAGE.clone().map_or_else(|| gpui::img(ui::icon::MARK), gpui::img).size(px(size)).flex_none()
+    crate::content::chosen_mark().size(px(size)).flex_none()
 }
 
 fn pill(text: impl Into<gpui::SharedString>) -> gpui::Div {
@@ -1342,7 +1342,7 @@ fn constellation(b: &Browser, s: &Setup, reduce: bool) -> AnyElement {
 }
 
 /// The app icon, drawn large enough to stay sharp where the intro lands it on a large window.
-static INTRO_ICON: LazyLock<Option<Arc<gpui::RenderImage>>> = LazyLock::new(|| crate::content::mark_image(768));
+static INTRO_ICON: LazyLock<Option<Arc<gpui::RenderImage>>> = LazyLock::new(|| crate::content::mark_image(ui::icon::MARK, 768));
 
 /// Builds the intro's scene and its icon at launch, before any window opens, when the intro is due.
 pub(crate) fn warm_intro() {

@@ -1774,6 +1774,17 @@ pub(super) fn set_pref(switch: browser_core::prefs::Switch, on: bool) {
             act(ui, |b| drop(b.model.reload_space(&b.core)));
         }
     }
+    if switch == browser_core::prefs::ORIGINAL_LOGO {
+        window_icon(on);
+    }
+}
+
+/// Names the original mark's icon, installed beside the app's own by `linux/packaging`.
+fn window_icon(original: bool) {
+    use nsh_platform_linux::gtk4::{self as gtk, prelude::*};
+    let name = if original { "de.quavon.tarn-original" } else { crate::APP_ID };
+    gtk::Window::set_default_icon_name(name);
+    gtk::Window::list_toplevels().into_iter().filter_map(|w| w.downcast::<gtk::Window>().ok()).for_each(|w| w.set_icon_name(Some(name)));
 }
 
 /// Runs `f` once, on a window's browser, for a change every window shows, and redraws them all.
@@ -2427,7 +2438,7 @@ fn start_card(ui: Ui) -> AnyElement {
                         .items_center()
                         .pointer_events(PointerEvents::BoxNone)
                         .on_layout(move |b: &Bounds<Points>| placed.set(tarn_nsh_shared::backdrop::rect(b)))
-                        .child(icons::mark(64.))
+                        .child(dynamic(move || Some(icons::logo(ui.snap.with(|s| s.original_logo), 64.))))
                         .child(view().relative().mt(px(28.)).child(tarn_nsh_shared::search_fx::search_fx(54.)).child(card))
                         .child(view().w(px(CARD_WIDTH)).child(devtools::server_strip(ui))),
                 )
@@ -3021,6 +3032,7 @@ fn core() -> Rc<Core<Data>> {
             let opened = Browser::open_core(&crate::data::root());
             crate::data::wipe_retired(&crate::data::root(), &opened.disk);
             crate::filter_updates::start(opened.clone());
+            window_icon(browser_core::prefs::ORIGINAL_LOGO.on(&opened.disk));
             opened
         })
         .clone()

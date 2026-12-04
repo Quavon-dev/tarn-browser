@@ -12,7 +12,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 
-public final class MainActivity extends ShellActivity {
+public final class BrowserActivity extends ShellActivity {
     /** One byte past the largest space file the shell reads (`browser_core::space_share`), so a larger one is refused there. */
     private static final int MAX_SPACE_FILE = (1 << 20) + 1;
     private static final String OPENED = "opened";
