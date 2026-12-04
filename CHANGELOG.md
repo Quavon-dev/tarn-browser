@@ -267,6 +267,8 @@ All notable changes to Tarn are documented in this file. The format is based on
   for a plain HTTP page: the warning shortens before the host and is never cut from its start.
 - Find in page in Chromium tabs selects the first match as you type and shows "1 of 3", as in
   WebKit tabs, instead of only highlighting the matches until you press Enter.
+- On Windows, Settings › Extensions no longer speaks of Safari extensions and the Mac App Store
+  when none are installed, and says which extensions "Allow extensions on every site" covers there.
 - On Windows, a page that closes its own window, such as a sign-in pop-up once you are signed in,
   closes its tab instead of leaving it open on a blank page; a link peek, an extension's sign-in
   window or an extension's pop-up that closes itself closes too.

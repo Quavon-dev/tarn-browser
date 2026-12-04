@@ -165,7 +165,11 @@ impl SettingsWindow {
                 true,
                 Pref::ExtensionsEverySite,
                 "Allow extensions on every site",
-                "App and official extensions read and change every site they list without asking. Unverified extensions always ask per site.",
+                if cfg!(windows) {
+                    "Official extensions read and change every site they list without asking. Unverified extensions always ask per site."
+                } else {
+                    "App and official extensions read and change every site they list without asking. Unverified extensions always ask per site."
+                },
                 s.prefs.get(Pref::ExtensionsEverySite),
                 cx,
             ))
@@ -183,7 +187,12 @@ impl SettingsWindow {
 
     fn installed_extensions(&self, extensions: Vec<crate::extensions::Row>, cx: &mut Context<Self>) -> Div {
         if extensions.is_empty() {
-            empty_state(Icon::Braces, "No extensions yet. Apps with a Safari web extension, such as Bitwarden from the Mac App Store, appear here.")
+            let text = if cfg!(windows) {
+                "No extensions yet. Add one below from GitHub, the Chrome Web Store, a file or the official list."
+            } else {
+                "No extensions yet. Apps with a Safari web extension, such as Bitwarden from the Mac App Store, appear here."
+            };
+            empty_state(Icon::Braces, text)
         } else {
             let mut list = group();
             for (ix, e) in extensions.into_iter().enumerate() {
