@@ -21,6 +21,65 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### Haptics on desktop trackpads (2026-12-03)
+
+What it does: a haptic trackpad answers a toggle, a closed tab, Reload, a copy or a rejected
+address with a tap, as iOS and Android do; Settings › Appearance › Haptics switches it off.
+Shared API: `browser_core::haptics` (events and their kind), `browser_core::prefs::HAPTICS`.
+Reference: `nsh-shared/src/haptics.rs`, the `play` call sites in `mobile/app/src/ui`.
+
+- [ ] macOS — `NSHapticFeedbackManager` through `crates/platform`, and the Haptics row in
+  `crates/app/src/settings.rs`
+- [ ] Windows — haptic touchpads through `Windows.Devices.Haptics`, with the same row
+- [x] iOS
+- [x] Android
+
+### Shield card fades in (2026-12-03)
+
+What it does: the Shield card in Settings fades in when it first appears instead of showing at
+once; Reduce Motion keeps it still.
+Shared API: `tarn_nsh_shared::motion::fading`.
+Reference: `crates/app/src/settings/profile_card.rs`, `mobile/app/src/ui/sheets.rs`.
+
+- [x] macOS
+- [x] Windows — same code in `crates/app`
+- [ ] Linux — `linux/src/ui/settings.rs` (`shield_card`): every `act` rebuilds the pane (`ui.rev` in
+  `linux/src/ui/panels.rs`), so a fade bound to the card replays on each flip; bind it to the pane
+  opening instead
+- [x] iOS
+- [x] Android
+
+### Capture selection fade-in (2026-12-03)
+
+What it does: the selection a user drags out to capture or measure part of a page fades in instead
+of appearing at once; Reduce Motion keeps it still.
+Shared API: `tarn_nsh_shared::motion::presence` or `fade_in`, on the outline and size label in
+`nsh-shared/src/page_overlay.rs` (they are rebuilt on every drag move, so the fade has to be bound
+to the selection appearing, not to each rebuild).
+Reference: `crates/app/src/capture_overlay.rs`.
+
+- [x] macOS
+- [x] Windows — same code in `crates/app`
+- [ ] Linux — `nsh-shared/src/page_overlay.rs`
+- [ ] iOS — same shared overlay
+- [ ] Android — same shared overlay
+
+### Check mark that confirms Copy Link and Bookmark (2026-12-03)
+
+What it does: after Copy Link in the share menu, or bookmarking the shown tab from its button or
+shortcut, the button's glyph turns into a check mark for a moment and then turns back; with Reduce
+Motion the check mark appears without rising in.
+Shared API: `browser_core::motion::CONFIRM` (how long the check mark stays).
+Reference: `crates/app/src/share.rs` (`copied`), `crates/app/src/toolbar.rs` (`bookmark_button`),
+`crates/app/src/library/browser_api.rs` (`bookmark_tab`, `bookmarked_at`).
+
+- [x] macOS
+- [x] Windows — same code in `crates/app`
+- [ ] Linux — the Copy Link rows in `linux/src/ui/panels.rs` and `linux/src/ui/tools.rs`, and the
+  Bookmark control there
+- [ ] iOS — the Copy Link row in `mobile/app/src/ui/mac/popovers.rs` and the Bookmark control (the
+  touch share sheet already shows it)
+- [ ] Android — as iOS
 ### Extension servers (2026-12-03)
 
 What it does: an extension's own pages read across origins from, and reach on the user's network, the
@@ -547,20 +606,18 @@ Reference: `crates/app/src/mini_player.rs`, `crates/app/src/sidebar.rs`.
 - [x] iOS — above the bottom bar on phones, in the sidebar on iPad
 - [x] Android — above the bottom bar
 
-### Springy pop-ups and cards (2026-11-21)
+### Springy previews, chevrons and the floating sidebar (2026-11-21)
 
-What it does: pop-ups, toasts, cards, link previews, hover cards, the Library's page turn, the
-floating sidebar, folder chevrons and switches spring into place instead of easing in flat, most
-with a small overshoot.
-Shared API: `ui::motion::{SETTLE, POPUP_TRAVEL, arrive, rise_in, popover_motion}` (GPUI).
-Reference: `crates/ui/src/motion.rs`, `crates/ui/src/controls.rs` (`sliding_switch`),
-`crates/app/src/toast.rs`, `crates/app/src/sidebar.rs` (`floating`, `chevron`).
+What it does: link previews, hover cards, the Library's page turn, the floating sidebar and folder
+chevrons spring into place instead of easing in flat, most with a small overshoot. Pop-ups, toasts,
+cards and switches already do on every client.
+Shared API: `browser_core::motion::{SETTLE, POPUP_TRAVEL, arrive}`; `tarn_nsh_shared::motion::popup_in`.
+Reference: `crates/app/src/link_peek.rs`, `crates/app/src/hover_card.rs`, `crates/app/src/sidebar.rs`
+(`floating`, `chevron`).
 
 - [x] Windows — same code in `crates/app`
-- [ ] Linux — `nsh-shared/src/motion.rs` `pop_in` and `nsh-shared/src/popover.rs` still ease in
-  flat; give pop-ups their own overshooting spec over `SETTLE` (not through `popping`, which also
-  moves small icons), keep opacity off the overshooting curve, and spring the switch knob in
-  `nsh-shared/src/controls.rs`
+- [ ] Linux — `linux/src/ui/link_peek.rs` and `linux/src/ui/peek.rs` fade in through `presence`;
+  `tarn_nsh_shared::motion::chevron` turns with `smooth()`; spring them as `popup_in` does
 - [ ] iOS — the same shared NSH change reaches `mobile/app`
 - [ ] Android — same as iOS
 
@@ -682,16 +739,16 @@ What it does: "New tab opens" (command card or start page), "After closing a tab
 previous), Touchpad gestures, the accent colour and Reduce motion, stored under the macOS keys.
 Shared API: `browser_core::prefs` (`NEW_TAB_START_PAGE`, `CLOSE_SELECTS_PREVIOUS`, `GESTURES`,
 `REDUCE_MOTION`, `accent_choice`, `accented`); `tarn_nsh_shared::motion::{set_reduced, reduced}`;
-the Accent and Reduce motion rows in `tarn_nsh_shared::appearance` show where
-`Host::accent_and_motion` is true.
+the Accent row in `tarn_nsh_shared::appearance` shows where `Host::accent` is true, the Reduce
+motion row where `Host::motion` is.
 macOS reference: `crates/app/src/settings.rs` (`appearance`, `tabs`), `crates/app/src/prefs.rs`.
 
 - [x] Windows — same code in `crates/app`
 - [x] Linux — `linux/src/ui/settings.rs`, `linux/src/ui.rs` (`new_tab`, `go`), `linux/src/browser/themes.rs`
-- [ ] iOS — `mobile/app`: `accent_and_motion` in `ui/appearance.rs`, `prefs::accented` and
-  `motion::set_reduced` in `themes.rs`, `motion::reduced` for its own `reduce_motion()` checks
-  (`ui/mod.rs`, `ui/bars.rs`),
-  `CLOSE_SELECTS_PREVIOUS` in `features.rs` (`close_neighbour`); new-tab and gesture rows where they apply
+- [ ] iOS — Reduce motion is done (`motion` in `ui/appearance.rs`, `motion::set_reduced` in
+  `themes.rs`). Still open in `mobile/app`: `accent` in `ui/appearance.rs` and `prefs::accented`
+  in `themes.rs`, `CLOSE_SELECTS_PREVIOUS` in `features.rs` (`close_neighbour`); new-tab and
+  gesture rows where they apply
 - [ ] Android — same as iOS
 
 ### Profile editor and space card (2026-11-17)

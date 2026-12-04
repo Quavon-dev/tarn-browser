@@ -232,7 +232,7 @@ fn sheet(ui: Ui, screen: Screen, body: AnyElement) -> impl IntoElement {
         .mb_2()
         .style_when(move || ui.mac.get() || !ui.editing.get() || (ui.wide() && !ui.gesture.get()), |s| s.mb_keyboard_plus(px(8.)))
         .overflow_hidden()
-        .bind_motion(&tarn_nsh_shared::motion::pop_in())
+        .bind_motion(&tarn_nsh_shared::motion::popup_in())
         .on_layout(move |b: &Bounds<Points>| laid.set(b.size.height.0))
         .child(top)
         .child(scroll().key(name).element_ref(&scroller).flex_1().keyboard_taps(KeyboardTaps::Handled).child(view().gap_3().px_3().pt_2().pb_6().child(body)));
@@ -417,6 +417,7 @@ fn tab_card(ui: Ui, key: TabKey, title: String, url: String) -> View {
                         })
                     }),
                     None => icon_button(icons::CLOSE, "Close Tab", move || {
+                        tarn_nsh_shared::haptics::play(browser_core::haptics::Event::TabClosed);
                         ui.act(|s| {
                             s.close_or_unload(key);
                             Vec::new()
@@ -433,7 +434,7 @@ fn tab_card(ui: Ui, key: TabKey, title: String, url: String) -> View {
                 .overflow_hidden()
                 .rounded(px(Theme::radius_row()))
                 .bg(Theme::page)
-                .active(|s| s.bg(Theme::panel_row))
+                .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::panel_row)))
                 .selected(current)
                 .on_press(move || {
                     ui.act(|s| {
@@ -720,6 +721,7 @@ pub fn share(ui: Ui, url: String) {
     spawn(async move {
         if !crate::platform::share(url.clone()).await {
             set_clipboard(url);
+            tarn_nsh_shared::haptics::play(browser_core::haptics::Event::Copied);
             ui.act(|s| {
                 s.toast_as(browser_core::toast::Tone::Success, "Link copied".into());
                 Vec::new()
@@ -1016,7 +1018,7 @@ fn nav_row(
         .py_2()
         .border_b_1()
         .border_color(Theme::separator)
-        .active(|s| s.bg(Theme::pressed))
+        .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed)))
         .on_press(press)
         .child(glyph_icon(glyph))
         .child(view().flex_1().min_w(px(0.)).child(label(title.to_owned()).number_of_lines(1)).child(small(summary).number_of_lines(0)))
@@ -1720,7 +1722,7 @@ fn spaces(ui: Ui) -> impl IntoElement {
                     .border_color(Theme::separator)
                     .bg(move || if current() == ix { Theme::selected() } else { Theme::clear() })
                     .selected(move || current() == ix)
-                    .active(|s| s.bg(Theme::pressed))
+                    .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed)))
                     .on_press(move || {
                         tarn_nsh_shared::motion::space_switch();
                         ui.act(|s| {
@@ -1758,7 +1760,7 @@ fn find(ui: Ui) -> impl IntoElement {
     let always = KeyOptions { when: When::Always, ..KeyOptions::default() };
     on_key_with("mod+g", always, move |_| search(false));
     on_key_with("shift+mod+g", always, move |_| search(true));
-    let shown = tarn_nsh_shared::motion::pop_in();
+    let shown = tarn_nsh_shared::motion::popup_in();
     let close = move || {
         ui.act_on_screen(|s| s.active_command("clearFind", Value::Null));
         tarn_nsh_shared::motion::pop_out(shown, 1., move || ui.show(Screen::Browse));
@@ -1776,7 +1778,8 @@ fn find(ui: Ui) -> impl IntoElement {
         .shadow(Theme::elevation(4., 14.))
         .bind_motion(&shown)
         .child(icon(icons::SEARCH, Theme::muted))
-        .child(
+        .child(tarn_nsh_shared::motion::shake_on(
+            move || count().is_some_and(|(n, _)| n == 0),
             input()
                 .flex_1()
                 .auto_focus(true)
@@ -1803,7 +1806,7 @@ fn find(ui: Ui) -> impl IntoElement {
                 .px_2()
                 .text_size(px(TEXT_TITLE))
                 .text_color(Theme::text),
-        )
+        ))
         .child(
             small(move || count().map_or_else(String::new, |(n, at)| browser_core::find::count_label(Some(n), at)))
                 .text_color(move || if count().is_some_and(|(n, _)| n == 0) { Theme::danger() } else { Theme::faint() }),

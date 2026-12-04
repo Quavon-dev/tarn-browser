@@ -665,7 +665,7 @@ impl Render for SiteSettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(browser) = self.browser.upgrade() else { return div().into_any_element() };
         let b = browser.read(cx);
-        let reduce = b.pref(Pref::ReduceMotion);
+        let reduce = ui::motion::reduced();
         let Some((key, url)) = b.site() else { return div().into_any_element() };
         let host = url.host_str().unwrap_or_default().to_owned();
         let shown = host_tail(host.trim_start_matches("www."), crate::toolbar::MAX_HOST);

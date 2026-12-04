@@ -97,7 +97,7 @@ pub(in crate::ui) fn start_pills(ui: Ui) -> impl IntoElement {
                     move || open.set(None),
                     view().flex_col().p_1().children(items),
                     None,
-                    fade,
+                    (fade, ui.read(|s| s.model.private())),
                     live,
                 ))
             },
@@ -148,7 +148,7 @@ pub(super) fn popovers(ui: Ui) -> impl IntoElement {
             let built = Cell::new(false);
             let live = move || shown.get().is_some();
             dynamic(move || {
-                let (screen, sidebar_shown, _) = current.get();
+                let (screen, sidebar_shown, private) = current.get();
                 untracked(|| {
                     if built.replace(true) && !motion::reduced() && !ui.read(|s| s.model.private()) {
                         drop(fade.play(
@@ -175,7 +175,7 @@ pub(super) fn popovers(ui: Ui) -> impl IntoElement {
                         }
                         _ => return None,
                     };
-                    Some(pop::fitted_live(anchor, width, move || ui.show(Screen::Browse), body, footer, fade, live))
+                    Some(pop::fitted_live(anchor, width, move || ui.show(Screen::Browse), body, footer, (fade, private), live))
                 })
             })
         },

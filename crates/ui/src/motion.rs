@@ -7,16 +7,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 pub use browser_core::motion::{
-    EXIT, FADE, GROW, HOVER_IN, HOVER_OUT, POP, PRESS, RELOAD_SPIN, SLIDE, SLIDE_TO, SPIN_TURN, STAGGER, SWEEP, TAB_IN, TAB_OUT, TILE_RISE, Tween, bounce,
-    spring,
+    CONFIRM, EXIT, FADE, GROW, HOVER_IN, HOVER_OUT, POP, POPUP_TRAVEL, PRESS, RELOAD_SPIN, ROLL, SETTLE, SLIDE, SLIDE_TO, SPIN_TURN, STAGGER, SWEEP, TAB_IN,
+    TAB_OUT, TILE_RISE, Tween, arrive, bounce, press_scale, spring,
 };
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Bounds, DispatchPhase, Element, ElementId, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId,
     IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Rgba, Styled, Window, div, px,
 };
 
-pub const SETTLE: Duration = Duration::from_millis(300);
-pub const POPUP_TRAVEL: f32 = 6.;
 pub const SHAKE: Duration = browser_core::palette::SHAKE;
 /// How soon after a pop-up closed a click on its button does not reopen it: the click that took
 /// the focus from the pop-up has already closed it.
@@ -74,10 +72,6 @@ pub fn pop_in<E: Styled + IntoElement + 'static>(element: E, id: impl Into<Eleme
     rise_in(element, id, POPUP_TRAVEL, reduce)
 }
 
-pub fn arrive(t: f32) -> (f32, f32) {
-    (spring(phase(t, 0., 0.45)), 1. - bounce(t))
-}
-
 pub fn rise_in<E: Styled + IntoElement + 'static>(element: E, id: impl Into<ElementId>, distance: f32, reduce: bool) -> AnyElement {
     animate_linear(element, id, SETTLE, reduce, move |e, t| {
         let (shown, ahead) = arrive(t);
@@ -133,12 +127,23 @@ pub fn transition<E: IntoElement + 'static>(
     element: E,
     step: impl Fn(E, f32) -> E + 'static,
 ) -> Transition<E> {
-    Transition { id: id.into(), target, duration, element: Some(element), step: Box::new(step) }
+    Transition { id: id.into(), target, duration, forward: false, element: Some(element), step: Box::new(step) }
+}
+
+/// `transition` for a share done: it eases forward and drops back at once, never running back.
+pub fn progress_to<E: IntoElement + 'static>(id: impl Into<ElementId>, target: f32, element: E, step: impl Fn(E, f32) -> E + 'static) -> Transition<E> {
+    Transition { forward: true, ..transition(id, target, SLIDE, element, step) }
+}
+
+/// `element` with a count that rolls through the numbers between when `n` changes.
+pub fn rolling<E: IntoElement + 'static>(id: impl Into<ElementId>, n: u64, element: E, step: impl Fn(E, u64) -> E + 'static) -> Transition<E> {
+    transition(id, n as f32, ROLL, element, move |e, v| step(e, browser_core::motion::rolled(v)))
 }
 
 pub struct Transition<E> {
     id: ElementId,
     target: f32,
+    forward: bool,
     duration: Duration,
     element: Option<E>,
     step: Box<dyn Fn(E, f32) -> E>,
@@ -166,10 +171,14 @@ impl<E: IntoElement + 'static> Element for Transition<E> {
 
     fn request_layout(&mut self, id: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, AnyElement) {
         let now = Instant::now();
-        let (target, duration) = (self.target, length(self.duration));
+        let (target, duration, forward) = (self.target, length(self.duration), self.forward);
         let (value, moving) = window.with_element_state(id.expect("a transition has an id"), |tween: Option<Tween>, _| {
             let mut tween = tween.unwrap_or_else(|| Tween::at(target, now));
-            tween.retarget(target, duration, now);
+            if forward {
+                browser_core::motion::eased_progress(&mut tween, target, duration, now);
+            } else {
+                tween.retarget(target, duration, now);
+            }
             ((tween.value(now), !tween.settled(now)), tween)
         });
         if moving {
@@ -228,6 +237,26 @@ pub fn hover_fill_with(radius: f32, hover: Rgba, pressed: Rgba) -> Hover<gpui::D
 pub fn hover_fill_in(fill: gpui::Div, hover: Rgba, pressed: Rgba) -> Hover<gpui::Div> {
     let clear = Rgba { a: 0., ..hover };
     on_pointer("hover-fill", fill.absolute().inset_0(), move |d, hovered, held| d.bg(mix(mix(clear, hover, hovered), pressed, held)))
+}
+
+pub fn press_fill(radius: f32) -> Hover<gpui::Div> {
+    press_fill_with(radius, crate::theme::Theme::hover(), crate::theme::Theme::pressed())
+}
+
+pub fn press_fill_with(radius: f32, hover: Rgba, pressed: Rgba) -> Hover<gpui::Div> {
+    let clear = Rgba { a: 0., ..hover };
+    on_pointer("hover-fill", div().rounded(px(radius)).absolute().inset_0(), move |d, hovered, held| {
+        pressed_in(d.bg(mix(mix(clear, hover, hovered), pressed, held)), held)
+    })
+}
+
+pub fn press_body(body: gpui::Div) -> Hover<gpui::Div> {
+    on_pointer("press-body", body.absolute().inset_0(), |d, _, held| pressed_in(d, held))
+}
+
+fn pressed_in<E: Styled>(element: E, held: f32) -> E {
+    let inset = gpui::relative((1. - press_scale(held, reduced())) / 2.);
+    element.top(inset).bottom(inset).left(inset).right(inset)
 }
 
 /// `element`'s text colour eases from `rest` to `hover` while the pointer is on it.

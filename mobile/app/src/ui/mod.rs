@@ -270,7 +270,7 @@ impl Ui {
                 Vec::new()
             });
         }
-        if screen != self.screen.get_untracked() && !untracked(reduce_motion) {
+        if screen != self.screen.get_untracked() && !untracked(tarn_nsh_shared::motion::reduced) {
             let fade = LayoutTransition::new(LayoutCurve::EaseOut, tarn_nsh_shared::motion::FADE.as_secs_f32() * 1000.);
             animate_layout(LayoutAnimation { create: Some(fade), ..LayoutAnimation::default() });
         }
@@ -292,6 +292,7 @@ impl Ui {
         });
         if let Some(link) = link {
             set_clipboard(link);
+            tarn_nsh_shared::haptics::play(browser_core::haptics::Event::Copied);
         }
     }
 
@@ -300,6 +301,7 @@ impl Ui {
     pub fn rejects(self, text: &str) -> bool {
         let rejected = untracked(|| self.read(|s| s.rejects(text)));
         if rejected {
+            tarn_nsh_shared::haptics::play(browser_core::haptics::Event::Rejected);
             self.rejected.update(|n| *n += 1);
         }
         rejected
@@ -309,7 +311,7 @@ impl Ui {
     pub fn shaking<E: Element>(self, field: E) -> E {
         let shake = motion();
         effect(move || {
-            if self.rejected.get() > 0 && !reduce_motion() {
+            if self.rejected.get() > 0 && !tarn_nsh_shared::motion::reduced() {
                 let spec = MotionSpec::new(KeyframeTiming::new(tarn_nsh_shared::motion::ms(tarn_nsh_shared::motion::SHAKE)).easing(Easing::Linear))
                     .values(MotionChannel::TranslateX, (0..=12).map(|i| browser_core::palette::shake(i as f32 / 12.)));
                 drop(untracked(|| shake.play(spec)));
@@ -321,7 +323,7 @@ impl Ui {
     /// The note that replaces the shake when motion is reduced.
     pub fn invalid_note(self) -> impl IntoElement {
         dynamic(move || {
-            (self.rejected.get() > 0 && reduce_motion())
+            (self.rejected.get() > 0 && tarn_nsh_shared::motion::reduced())
                 .then(|| text(browser_core::palette::INVALID_ADDRESS).text_size(px(crate::theme::TEXT)).text_color(Theme::danger()).px_3().py_1())
         })
     }
@@ -335,6 +337,7 @@ impl Ui {
 
     pub fn copy_answer(self, text: String) {
         set_clipboard(text);
+        tarn_nsh_shared::haptics::play(browser_core::haptics::Event::Copied);
         self.act(|s| {
             s.toast_as(browser_core::toast::Tone::Success, "Copied".into());
             Vec::new()
@@ -573,6 +576,7 @@ fn pane_header(ui: Ui, key: TabKey) -> impl IntoElement {
             })
         }))
         .child(icon_button(icons::CLOSE, "Close Tab", move || {
+            tarn_nsh_shared::haptics::play(browser_core::haptics::Event::TabClosed);
             let mac = ui.mac.get_untracked();
             ui.act(|s| {
                 if mac {
@@ -622,7 +626,7 @@ fn notice(ui: Ui) -> impl IntoElement {
                     } else {
                         tarn_nsh_shared::controls::toast(tone).self_center()
                     };
-                    base.bind_motion(&tarn_nsh_shared::motion::pop_in())
+                    base.bind_motion(&tarn_nsh_shared::motion::popup_in())
                         .mx_3()
                         .my_1()
                         .shadow(Theme::elevation(4., 14.))

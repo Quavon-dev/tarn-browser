@@ -709,7 +709,7 @@ impl Render for LibraryWindow {
         }
         let Some(browser) = self.browser.upgrade() else { return div().into_any_element() };
         let b = browser.read(cx);
-        let reduce = b.pref(Pref::ReduceMotion);
+        let reduce = ui::motion::reduced();
         let on_bookmarks = matches!(self.page, Page::Bookmarks(_));
         let entries = self.entries(b, cx);
         let tab_at = |shown: &[(usize, Row)], ix: usize| match shown.get(ix).map(|(_, r)| &r.item) {

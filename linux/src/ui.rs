@@ -1174,19 +1174,20 @@ fn tab_row(ui: Ui, pinned: bool, key: TabKey, item: ReadSignal<snapshot::Row>) -
 }
 
 fn downloads_button(ui: Ui) -> AnyElement {
+    let eased = tarn_nsh_shared::motion::progressing(move || ui.snap.with(|s| s.downloading.unwrap_or(0.)));
     dynamic(move || {
-        let progress = ui.snap.with(|s| s.downloading);
+        let saving = ui.snap.with(|s| s.downloading.is_some());
         let button = icon_button(icons::CIRCLE_ARROW_DOWN, "Downloads", move || show(ui, Panel::Downloads));
-        match progress {
-            Some(p) => view()
-                .flex_row()
-                .items_center()
-                .text_color(Theme::accent_text())
-                .child(button.text_color(Theme::accent_text()))
-                .child(small(format!("{:.0}%", p * 100.)).text_color(Theme::accent_text()))
-                .into_element(),
-            None => button.into_element(),
+        if !saving {
+            return button.into_element();
         }
+        view()
+            .flex_row()
+            .items_center()
+            .text_color(Theme::accent_text())
+            .child(button.text_color(Theme::accent_text()))
+            .child(small(move || format!("{:.0}%", eased() * 100.)).text_color(Theme::accent_text()))
+            .into_element()
     })
 }
 
@@ -1527,7 +1528,8 @@ pub(super) fn paste_and_go(ui: Ui) {
 fn shield_chip(ui: Ui) -> nsh_base::ButtonElement {
     let standard = move || ui.snap.with(|s| s.level == "standard");
     let color = move || if standard() { Secure::muted() } else { Secure::shield_raised() };
-    let count = move || ui.snap.with(|s| if s.site_total > 0 { browser_core::shield_card::thousands(s.site_total as u64) } else { String::new() });
+    let shown = tarn_nsh_shared::motion::rolling(move || ui.snap.with(|s| s.host.clone()), move || ui.snap.with(|s| s.site_total.max(0) as u64));
+    let count = move || browser_core::shield_card::thousands(shown());
     let name = move || {
         let (level, total) = ui.snap.with(|s| (panels::capitalised(&s.level), s.site_total));
         Some(SharedString::from(format!("Site settings: Shield {level}, {total} stopped on this site")))
@@ -1610,6 +1612,7 @@ fn address(ui: Ui) -> View {
             body(host).text_color(if ui.snap.with(|s| s.secure) { Secure::text() } else { Secure::warning() }).truncate()
         },
     ));
+    let has_host = computed(move || !ui.snap.with(|s| s.host.is_empty()));
     let capsule = view()
         .flex_row()
         .flex_1()
@@ -1626,7 +1629,7 @@ fn address(ui: Ui) -> View {
         .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
         .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
         .child(themed(move || {
-            if ui.snap.with(|s| s.host.is_empty()) {
+            if !has_host.get() {
                 view().w(px(28.)).items_center().child(icons::icon(icons::SEARCH, CHIP_GLYPH)).into_element()
             } else {
                 shield_chip(ui).into_element()
@@ -1701,6 +1704,7 @@ fn compact_address(ui: Ui) -> View {
     let host = move || ui.snap.with(|s| if s.url == START_URL || s.url.is_empty() { String::new() } else { crate::input::display_host(&s.url) });
     let title = move || ui.snap.with(|s| if s.host.is_empty() { String::new() } else { browser_core::text::bounded_title(&s.title) });
     let hovered = signal(false);
+    let has_host = computed(move || !ui.snap.with(|s| s.host.is_empty()));
     let field = controls::pressable("Address", move || open_palette(ui))
         .flex_1()
         .min_w(px(0.))
@@ -1710,7 +1714,7 @@ fn compact_address(ui: Ui) -> View {
         .items_center()
         .rounded(px(Theme::radius_row()))
         .font_family(SYSTEM_FONT)
-        .child(themed(move || (!ui.snap.with(|s| s.host.is_empty())).then(|| shield_chip(ui))))
+        .child(themed(move || has_host.get().then(|| shield_chip(ui))))
         .child(dynamic(move || {
             let host = host();
             if host.is_empty() {
@@ -2285,7 +2289,7 @@ fn palette(ui: Ui) -> AnyElement {
                 .items_center()
                 .child(tarn_nsh_shared::motion::fading(dim))
                 .child(view().flex_grow(1.))
-                .child(tarn_nsh_shared::motion::popping(card))
+                .child(tarn_nsh_shared::motion::popping_up(card))
                 .child(view().flex_grow(6.))
         },
     )
@@ -2366,7 +2370,7 @@ fn start_card(ui: Ui) -> AnyElement {
                     .bg(Secure::chip())
                     .smooth()
                     .hover(|s| s.bg(Secure::hover()))
-                    .active(|s| s.bg(Secure::pressed()))
+                    .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Secure::pressed())))
                     .border_color(Secure::hairline())
                     .text_color(Secure::muted())
                     .font_family(SYSTEM_FONT)
@@ -2615,7 +2619,7 @@ fn prompt_bar(ui: Ui) -> AnyElement {
             .children(insecure)
             .children(message.map(|m| small(m).text_color(Secure::muted())))
             .children(fields);
-        Some(tarn_nsh_shared::motion::popping(
+        Some(tarn_nsh_shared::motion::popping_up(
             secure_surface(PROMPT_RADIUS)
                 .flex_row()
                 .items_center()
@@ -2691,13 +2695,13 @@ fn find_bar(ui: Ui) -> AnyElement {
                 .shadow(Theme::elevation(6., 18.))
                 .text_color(Theme::muted())
                 .child(icons::icon(icons::SEARCH, 14.))
-                .child(field)
+                .child(tarn_nsh_shared::motion::shake_on(move || ui.snap.with(|s| s.found == Some(0)), field))
                 .child(small(matches).text_color(move || if ui.snap.with(|s| s.found == Some(0)) { Theme::danger() } else { Theme::faint() }))
                 .child(view().w(px(1.)).h(px(18.)).bg(Theme::hairline()))
                 .child(controls::icon_button_at(icons::CHEVRON_UP, &previous, Placement::Left, move || find_again(ui, true)))
                 .child(controls::icon_button_at(icons::CHEVRON_DOWN, &next, Placement::Left, move || find_again(ui, false)))
                 .child(controls::icon_button_at(icons::CLOSE, "Close find bar (Esc)", Placement::Left, move || close_find(ui)));
-            view().flex_row().justify_end().mb_2().child(tarn_nsh_shared::motion::popping(pill))
+            view().flex_row().justify_end().mb_2().child(tarn_nsh_shared::motion::popping_up(pill))
         },
     )
     .into_element()

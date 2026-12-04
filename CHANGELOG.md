@@ -17,6 +17,17 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- Settings › Appearance › Reduce motion on iOS and Android, as on macOS, Windows and Linux: pop-ups,
+  cards, tabs and the sidebar appear without animation even while the system setting is off.
+- Small moments of feedback: the number of things Shield stopped on a site rolls up to its new
+  count on every client, and the download progress eases forward instead of jumping, never running
+  back. On macOS and Windows, bookmarking the shown tab briefly turns its star into a check mark, as
+  Copy Link in the share menu already did. With Reduce Motion the count and progress jump and the
+  check mark simply appears.
+- Haptics on iOS and Android: a tap under the finger for a switch, a closed tab, Reload, a long
+  press, a copied link and an address Tarn does not open, on top of the Gestures layout's own.
+  Settings › Appearance › Motion › Haptics turns them off; they also follow the system's setting.
+  Nothing leaves the device.
 - An extension's own pages (popup, options, background) can reach servers you allow them, such as
   a self-hosted Vaultwarden, also on your own network: the extension asks with
   `permissions.request`, or you add one under the extension in Settings › Extensions (Add Server
@@ -220,6 +231,8 @@ All notable changes to Tarn are documented in this file. The format is based on
   tabs arrives with them and their folders, nested as in Arc, and Arc's Favorites join the bookmarks
   under Imported from Arc › Favorites. A space or folder of the same name is reused, so importing
   again adds nothing twice. On macOS and Windows.
+- Buttons, icon buttons, segments and list rows shrink a little while held down, on every client;
+  Reduce Motion keeps them still and shows the press in their fill.
 - The macOS app's binaries build to the same bytes from the same commit with the same Xcode and
   Rust, so a release's can be rebuilt and compared with the published ones (`docs/release.md`, "Reproducible builds").
 - Every release and nightly carries `Tarn-<tag>.intoto.jsonl`, SLSA build provenance for the
@@ -228,6 +241,14 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
+- Pop-ups, the address palette, prompts, toasts, the find bar and switches spring into place on
+  Linux, iOS and Android as on macOS and Windows, pop-ups with a small overshoot. Reduce Motion
+  turns it off.
+- More of Tarn moves instead of snapping: on macOS and Windows an in-window question fades its
+  backdrop in and rises into place, and a screenshot or measuring selection fades in under its
+  hint; on macOS and Windows the Shield card fades in, as it already did on iOS and Android;
+  on every client the find bar shakes when the page has no match. Reduce Motion keeps all of it
+  still.
 - Settings on Linux, iOS and Android are grouped more simply. Linux splits Appearance into Layout,
   Window and Sidebar, puts motion and shortcut tips in one section, and moves the filter-list
   update switch into the Shield group. iOS and Android show the two tab memory choices in one card,

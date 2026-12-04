@@ -486,7 +486,7 @@ impl SpacePopover {
 impl Render for SpacePopover {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(browser) = self.browser.upgrade() else { return div().into_any_element() };
-        let reduce = browser.read(cx).pref(Pref::ReduceMotion);
+        let reduce = ui::motion::reduced();
         let card = browser.update(cx, |b, cx| {
             let editor = b.profile_editor.as_ref().filter(|e| e.floating && e.space.is_some())?;
             Some(crate::profiles::editor_card(b, editor, window, cx))

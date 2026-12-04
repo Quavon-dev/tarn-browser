@@ -284,7 +284,7 @@ pub(super) fn window(ui: Ui) -> impl IntoElement {
                 .pointer_events(move || if live() { PointerEvents::Auto } else { PointerEvents::None })
                 .child(
                     view()
-                        .bind_motion(&tarn_nsh_shared::motion::pop_in())
+                        .bind_motion(&tarn_nsh_shared::motion::popup_in())
                         .relative()
                         .w(px(WIDTH))
                         .max_w(relative(WINDOW_SHARE))

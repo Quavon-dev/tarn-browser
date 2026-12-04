@@ -128,6 +128,7 @@ fn viewer_list(ui: Ui, cert: &CertError) -> View {
         let fingerprint = d.fingerprint.clone();
         let copy = secure_ghost("Copy SHA-256", move || {
             set_clipboard(fingerprint.clone());
+            tarn_nsh_shared::haptics::play(browser_core::haptics::Event::Copied);
             ui.act_on_screen(|s| {
                 s.toast_as(Tone::Success, "SHA-256 copied".into());
                 Vec::new()

@@ -513,7 +513,7 @@ pub fn space_card_parts(ui: Ui, editing: Option<usize>) -> (View, View) {
                 .border_color(Theme::separator)
                 .bg(move || if draft.get().profile == id { Theme::selected() } else { Theme::clear() })
                 .selected(move || draft.get().profile == id)
-                .active(|s| s.bg(Theme::pressed))
+                .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed)))
                 .on_press(move || draft.update(|d| d.profile = id))
                 .child(match color {
                     Some(color) => view()
@@ -547,7 +547,7 @@ pub fn space_card_parts(ui: Ui, editing: Option<usize>) -> (View, View) {
                 .bg(move || if chosen() { Theme::selected() } else { Theme::clear() })
                 .text_color(move || if chosen() { Theme::profile_color(&draft.get().color).unwrap_or_else(Theme::text) } else { Theme::muted() })
                 .selected(chosen)
-                .active(|s| s.bg(Theme::pressed))
+                .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed)))
                 .on_press(move || draft.update(|d| d.icon = (*name).to_owned()))
                 .child(glyphs::icon(source, ICON))
                 .into_element()
@@ -992,7 +992,7 @@ pub fn shield_card(ui: Ui) -> impl IntoElement {
                 .rounded(px(Theme::radius_card() * scale))
                 .overflow_hidden()
                 .shadow(Theme::elevation(6., 18.))
-                .active(|s| s.opacity(0.85))
+                .active(|s| tarn_nsh_shared::motion::pressed(s.opacity(0.85)))
                 .bind_motion(&fade)
                 .child(picture(&face(sky, &shapes), W as f32, H as f32, &shield_words(&labels), scale));
             let design = move || {

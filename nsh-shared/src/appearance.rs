@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime};
 
 use browser_core::extensions::install::{StoreContext, StoreSheet, StoreToken};
 use browser_core::github::Hop;
-use browser_core::prefs::{self, ACCENTS, COMPACT, FEATURE_HINTS, REDUCE_MOTION, THEME_ACCENT};
+use browser_core::prefs::{self, ACCENTS, COMPACT, FEATURE_HINTS, HAPTICS, REDUCE_MOTION, THEME_ACCENT};
 use browser_core::tabs::TabKey;
 use browser_core::theme::{self, Backing, Corners, Origin, Scheme, Selection, Source, ThemeRef};
 use browser_core::theme_fetch::{self as fetch, Pending, Release};
@@ -34,7 +34,13 @@ pub trait Host: Copy + 'static {
     fn system_light(self) -> bool;
     fn themes_dir(self) -> PathBuf;
     fn desktop(self) -> bool;
-    fn accent_and_motion(self) -> bool {
+    fn accent(self) -> bool {
+        false
+    }
+    fn motion(self) -> bool {
+        false
+    }
+    fn haptics(self) -> bool {
         false
     }
     fn backing(self) -> Backing {
@@ -573,6 +579,21 @@ struct Installable<C> {
     remove: fn(&Store, Id) -> Result<(), String>,
 }
 
+fn haptics_row<H: Host>(pane: Pane<H>) -> View {
+    let host = pane.host;
+    let on = host.with_store(|s| HAPTICS.on(s));
+    let toggle = move || {
+        let ok = host.with_store(|s| HAPTICS.set(s, !on));
+        if ok {
+            crate::haptics::set_on(!on);
+        }
+        pane.quietly(saved(ok));
+    };
+    view().flex_col().pb_2().child(switch_row("Haptics", move || on, toggle)).child(view().px_3().child(small(
+        "A tap under your finger for toggles, closed tabs, copies and addresses Tarn does not open. Also off while the system turns haptics off.",
+    )))
+}
+
 fn effect_rows<H: Host>(pane: Pane<H>) -> Vec<View> {
     let (chosen, rows, notice) = pane.host.with_store(|s| (library::effect_choice(s), library::effect_rows(s), library::effect_notice(s)));
     installable_rows(
@@ -837,7 +858,7 @@ fn body<H: Host>(pane: Pane<H>, folds: Signal<Vec<Fold>>) -> View {
             move || pane.quietly(host.with_store(|s| library::set_match_system(s, !match_system))),
         )))
         .child(view().pt_1().child(small(format!("Use one theme while {system} is light and another while it is dark."))));
-    if host.accent_and_motion() {
+    if host.accent() {
         page = page.child(view().pt_3().child(group().child(accent_row(pane))));
     }
     if host.desktop()
@@ -855,7 +876,7 @@ fn body<H: Host>(pane: Pane<H>, folds: Signal<Vec<Fold>>) -> View {
     if let Some((error, message)) = pane.get(|s| s.message.clone()) {
         page = page.child(view().pt_2().child(note(message, error)));
     }
-    let motion = host.accent_and_motion() || density() == Density::Desktop;
+    let motion = host.motion() || host.haptics() || density() == Density::Desktop;
     page.child(section("More"))
         .child(fold(folds, Fold::Themes, icons::PALETTE, None, move || themes(pane)))
         .child(fold(folds, Fold::Effects, icons::ZAP, None, move || group().children(effect_rows(pane)).children(backdrop_rows(pane))))
@@ -985,7 +1006,7 @@ fn motion_rows<H: Host>(pane: Pane<H>) -> View {
             .child(switch_row("Shortcut tips", move || hints, move || pane.quietly(saved(host.with_store(|s| FEATURE_HINTS.set(s, !hints))))))
             .child(view().px_3().child(small(browser_core::hints::NOTE)))
     });
-    group().children(host.accent_and_motion().then(|| reduce_motion_row(pane))).children(tips)
+    group().children(host.motion().then(|| reduce_motion_row(pane))).children(host.haptics().then(|| haptics_row(pane))).children(tips)
 }
 
 fn now_secs() -> u64 {

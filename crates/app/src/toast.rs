@@ -435,7 +435,7 @@ impl Render for ToastWindow {
         let Some(toast) = b.live_toast() else { return div().into_any_element() };
         let main = self.main;
         let card = if toast.owner.is_some() { secure_card(toast, main) } else { card(toast, main) };
-        let (reduce, id) = (b.pref(Pref::ReduceMotion), toast.serial as usize);
+        let (reduce, id) = (ui::motion::reduced(), toast.serial as usize);
         // The card's insets need a parent of the window's size; as the root it would grow to its text.
         div()
             .size_full()

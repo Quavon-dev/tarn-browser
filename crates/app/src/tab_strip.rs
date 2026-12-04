@@ -149,7 +149,7 @@ fn chip(b: &Browser, key: TabKey, pinned: bool, cx: &mut Context<Browser>) -> Op
                 }),
             )
     };
-    let reduce = b.pref(crate::prefs::Pref::ReduceMotion);
+    let reduce = ui::motion::reduced();
     if !b.motion.entering.iter().any(|(id, _)| *id == key.id) {
         return Some(row.into_any_element());
     }

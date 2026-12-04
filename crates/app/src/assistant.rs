@@ -935,7 +935,7 @@ pub(crate) fn render(b: &mut Browser, window: &mut Window, cx: &mut Context<Brow
     if shown < 1. {
         window.request_animation_frame();
     }
-    let reduce = b.pref(crate::prefs::Pref::ReduceMotion);
+    let reduce = ui::motion::reduced();
     b.sync_session();
     let body = match b.assistant.session.as_ref() {
         Some(session) if b.assistant.chats => chat_list(session.profile(), session.chat(), b, window, cx),

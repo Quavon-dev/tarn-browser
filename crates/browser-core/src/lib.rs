@@ -46,6 +46,7 @@ pub mod fullscreen;
 pub mod gesture;
 pub mod github;
 pub mod glyphs;
+pub mod haptics;
 pub mod hints;
 pub mod hover;
 pub mod icon;

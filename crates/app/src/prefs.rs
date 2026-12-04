@@ -324,6 +324,9 @@ impl Browser {
         };
         if saved {
             self.core.prefs.set(self.core.prefs.get().with(pref, on));
+            if pref == Pref::ReduceMotion {
+                ui::motion::set_reduced(self.pref(Pref::ReduceMotion));
+            }
             if pref == Pref::Gestures {
                 #[cfg(windows)]
                 engine::set_swipe_navigation(on);

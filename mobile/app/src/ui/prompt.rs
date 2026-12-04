@@ -133,7 +133,7 @@ fn keys(decline: impl Fn() + 'static, accept: Option<impl Fn() + 'static>) {
 }
 
 fn card() -> View {
-    secure_surface(RADIUS).flex_col().gap_3().p_3().m_3().shadow(Theme::elevation(4., 14.)).bind_motion(&tarn_nsh_shared::motion::pop_in())
+    secure_surface(RADIUS).flex_col().gap_3().p_3().m_3().shadow(Theme::elevation(4., 14.)).bind_motion(&tarn_nsh_shared::motion::popup_in())
 }
 
 pub fn prompt_panel(ui: Ui) -> impl IntoElement {

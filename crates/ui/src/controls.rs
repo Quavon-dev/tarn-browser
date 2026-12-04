@@ -12,7 +12,7 @@ use gpui::{
 };
 
 use crate::icon::{Icon, icon};
-use crate::motion::{Hover, hover_fill, hover_fill_with, hover_text, on_pointer, state_fill};
+use crate::motion::{Hover, hover_fill, hover_fill_with, hover_text, on_pointer, press_body, press_fill, state_fill};
 use crate::text::OneLine;
 use crate::theme::{Elevation, ROW_HEIGHT, SYSTEM_FONT, Secure, TEXT, TEXT_SMALL, Theme};
 
@@ -94,20 +94,20 @@ fn pill(
         .relative()
         .flex_none()
         .h(px(26.))
-        .px_3()
+        .px(px(13.))
         .flex()
         .items_center()
         .gap_1p5()
         .rounded_full()
         .text_size(px(TEXT))
-        .border_1()
-        .border_color(edge)
-        .bg(fill)
-        .map(|d| if primary { crate::glass::tinted(d, 13., fill) } else { crate::glass::control(d, 13.) })
         .when(primary, |d| d.font_weight(FontWeight::MEDIUM))
         .text_color(color)
         .map(|d| if enabled { tab_stop(d.cursor_pointer()) } else { d.opacity(0.4) })
-        .when(enabled, |d| d.child(hover_fill_with(999., hover, pressed)))
+        .map(|d| {
+            let body = div().rounded_full().border_1().border_color(edge).bg(fill);
+            let body = if primary { crate::glass::tinted(body, 13., fill) } else { crate::glass::control(body, 13.) };
+            if enabled { d.child(press_body(body.child(hover_fill_with(999., hover, pressed)))) } else { d.child(body.absolute().inset_0()) }
+        })
         .children(glyph.map(|g| icon(g, 13., Theme::muted())))
         .child(text.into())
 }
@@ -367,7 +367,7 @@ pub fn segment(id: impl Into<ElementId>, text: impl Into<SharedString>, selected
         .relative()
         .child(state_fill(selected, Theme::selected(), 999.))
         .when(selected, |d| d.font_weight(FontWeight::MEDIUM))
-        .when(!selected, |d| d.child(hover_fill(999.)))
+        .when(!selected, |d| d.child(press_fill(999.)))
         .child(text.into());
     hover_text(id, segment, if selected { Theme::text() } else { Theme::muted() }, Theme::text())
 }
@@ -480,7 +480,7 @@ pub fn icon_frame(id: impl Into<ElementId>, enabled: bool) -> Stateful<Div> {
         .justify_center()
         .relative()
         .rounded(px(Theme::radius_row()))
-        .when(enabled, |d| tab_stop(d.cursor_pointer().child(hover_fill(Theme::radius_row()))))
+        .when(enabled, |d| tab_stop(d.cursor_pointer().child(press_fill(Theme::radius_row()))))
 }
 
 #[derive(Clone)]
@@ -699,7 +699,7 @@ pub fn list_row(id: impl Into<ElementId>, selected: bool) -> Stateful<Div> {
         .rounded(px(Theme::radius_row()))
         .cursor_pointer()
         .child(state_fill(selected, Theme::selected(), Theme::radius_row()))
-        .when(!selected, |d| d.child(hover_fill(Theme::radius_row())))
+        .when(!selected, |d| d.child(press_fill(Theme::radius_row())))
 }
 
 /// The text column of a row: shrinks and wraps beside the row's control. `flex_1`'s relative

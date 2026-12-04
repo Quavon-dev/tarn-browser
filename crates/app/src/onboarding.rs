@@ -1517,7 +1517,7 @@ fn intro(size: gpui::Size<Pixels>, parts: IntroLayers) -> AnyElement {
 }
 
 fn animate_linear_once<E: IntoElement + 'static>(element: E, id: impl Into<ElementId>, step: impl Fn(E, f32) -> E + 'static) -> AnyElement {
-    element.with_animation(id, Animation::new(dive::DURATION), step).into_any_element()
+    ui::motion::animate_linear(element, id, dive::DURATION, false, step)
 }
 
 /// Rings that keep spreading out from the shield, as if it pushed trackers away.
@@ -1778,7 +1778,7 @@ fn up_next(step: Step) -> gpui::Div {
 /// Opening a tab leaves setup waiting until the start page shows again.
 pub(crate) fn render(b: &Browser, cx: &mut Context<Browser>) -> Option<AnyElement> {
     let s = b.setup.as_ref().filter(|_| b.setup_shown())?;
-    let reduce = b.pref(crate::prefs::Pref::ReduceMotion);
+    let reduce = ui::motion::reduced();
     let step = s.flow.step();
     let windows_keys = cfg!(windows);
     let last = s.flow.last();
@@ -1906,7 +1906,7 @@ pub(crate) fn render(b: &Browser, cx: &mut Context<Browser>) -> Option<AnyElemen
 
 /// The first-launch intro over the whole window while setup waits under it.
 pub(crate) fn intro_overlay(b: &Browser, size: gpui::Size<Pixels>, cx: &mut Context<Browser>) -> Option<AnyElement> {
-    let s = b.setup.as_ref().filter(|s| s.intro && !b.pref(crate::prefs::Pref::ReduceMotion))?;
+    let s = b.setup.as_ref().filter(|s| s.intro && !ui::motion::reduced())?;
     let skip = cx.listener(|b, _: &MouseDownEvent, _, cx| {
         if let Some(s) = &mut b.setup {
             s.intro = false;

@@ -158,7 +158,7 @@ pub fn render(b: &mut Browser, window: &mut Window, cx: &mut Context<Browser>) -
     if b.capture_overlay.as_ref().is_some_and(|o| b.model.active != Some(o.key)) {
         b.capture_overlay = None;
     }
-    let reduce = b.pref(Pref::ReduceMotion);
+    let reduce = ui::motion::reduced();
     let page = b.model.active.map(|k| b.page(k)).unwrap_or_default();
     let error = page.error;
     let mut items: Vec<(Ghost, gpui::Div)> = Vec::new();
@@ -283,7 +283,11 @@ fn find_bar(b: &Browser, window: &mut Window, cx: &mut Context<Browser>) -> gpui
         .items_center()
         .gap_2()
         .child(icon(Icon::Search, 14., Theme::muted()))
-        .child(div().flex_1().min_w_0().overflow_hidden().child(b.find_input.clone()))
+        .child(ui::motion::shake(
+            div().flex_1().min_w_0().overflow_hidden().child(b.find_input.clone()),
+            ("find-shake", b.find_missed),
+            b.find_missed == 0 || ui::motion::reduced(),
+        ))
         .child(
             div()
                 .flex_none()
@@ -695,7 +699,7 @@ pub fn suggestion_rows(b: &Browser, more: impl Fn(usize, Stateful<gpui::Div>) ->
                 .flex()
                 .flex_col()
                 .children(headers[ix].map(|h| crate::address::section_header(h.title())))
-                .child(ui::motion::stagger_in(suggestion_row(b, ix, s).children(actions), ("suggestion-in", ix), ix, b.pref(Pref::ReduceMotion)))
+                .child(ui::motion::stagger_in(suggestion_row(b, ix, s).children(actions), ("suggestion-in", ix), ix, ui::motion::reduced()))
         })
         .collect()
 }

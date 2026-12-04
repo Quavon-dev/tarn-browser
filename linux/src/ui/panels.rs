@@ -955,7 +955,7 @@ pub fn panel_view(ui: Ui) -> AnyElement {
             Side::Centre => area.items_center(),
             Side::End => area.items_end(),
         };
-        Some(area.child(tarn_nsh_shared::motion::popping(column)))
+        Some(area.child(tarn_nsh_shared::motion::popping_up(column)))
     })
     .into_element()
 }

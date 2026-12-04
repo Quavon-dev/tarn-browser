@@ -21,7 +21,6 @@ use ui::theme::{Elevation, TEXT_SMALL, Theme};
 use url::Url;
 
 use crate::browser::{Browser, TabKey};
-use crate::prefs::Pref;
 use crate::sidebar::DraggedTab;
 
 actions!(tarn, [ToggleSplitView, FocusNextPane, FocusPreviousPane, SwapPanes, RotateSplitLayout, RemoveFromSplitView, CloseSplitView]);
@@ -316,7 +315,7 @@ impl Browser {
         self.split_shown.panes = shown;
         let target = if self.overlay_open() { Vec::new() } else { split::on_screen(self.shown_split(), self.model.active) };
         let resized = std::mem::take(&mut self.split_shown.resized);
-        let still = resized || self.pref(Pref::ReduceMotion);
+        let still = resized || ui::motion::reduced();
         self.split_shown.retarget(target, still, Instant::now());
         if !self.split_shown.moving() {
             self.split_shown.moving = None;

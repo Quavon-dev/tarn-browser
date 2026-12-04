@@ -541,7 +541,7 @@ pub fn toast_bar(ui: Ui) -> AnyElement {
         let toast = shown.get()?;
         let action = toast.action.map(|action| tarn_nsh_shared::controls::toast_action(action.label(), move || take_toast_action(ui)));
         Some(
-            view().flex_row().justify_center().child(tarn_nsh_shared::motion::popping(
+            view().flex_row().justify_center().child(tarn_nsh_shared::motion::popping_up(
                 tarn_nsh_shared::controls::toast(toast.tone)
                     .mt_2()
                     .max_w(px(560.))

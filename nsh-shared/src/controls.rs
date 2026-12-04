@@ -11,7 +11,7 @@ use nsh_core::element::IntoProp;
 use nsh_core::prelude::*;
 
 use crate::icons;
-use crate::motion::{POP, transition_ms};
+use crate::motion::{POP, SLIDE_TO, SPRING_DAMPING, ms, pressed, reduced, transition_ms};
 use crate::theme::{Paint, RADIUS_GROUP, SYSTEM_FONT, Secure, TEXT, TEXT_SMALL, TEXT_TITLE, Theme};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,7 +85,7 @@ pub fn label(content: impl IntoReactive<SharedString>) -> Text {
 }
 
 pub fn pressable<M>(name: impl IntoProp<Option<SharedString>, M>, press: impl Fn() + 'static) -> ButtonElement {
-    tab_stop(button().accessibility_label(name).on_press(press).smooth().hover(|s| s.bg(Theme::hover())).active(|s| s.bg(Theme::pressed())))
+    tab_stop(button().accessibility_label(name).on_press(press).smooth().hover(|s| s.bg(Theme::hover())).active(|s| pressed(s.bg(Theme::pressed()))))
 }
 
 /// A button reached with Tab: ringed while the keyboard focus shows on it, dimmed while disabled.
@@ -115,7 +115,7 @@ fn icon_frame<M>(name: impl IntoProp<Option<SharedString>, M>, press: impl Fn() 
 fn pill_button(name: String, glyph: Option<&str>, press: impl Fn() + 'static, primary: bool) -> ButtonElement {
     let m = metrics();
     let button = if primary {
-        tab_stop(button().accessibility_label(name.clone()).on_press(press).smooth().hover(|s| s.opacity(0.88)).active(|s| s.opacity(0.7)))
+        tab_stop(button().accessibility_label(name.clone()).on_press(press).smooth().hover(|s| s.opacity(0.88)).active(|s| pressed(s.opacity(0.7))))
     } else {
         pressable(name.clone(), press)
     }
@@ -159,7 +159,7 @@ pub fn secure_button(name: impl Into<String>, press: impl Fn() + 'static, primar
         .bg(fill)
         .smooth()
         .hover(move |s| if primary { s.opacity(0.88) } else { s.bg(Secure::hover()) })
-        .active(move |s| if primary { s.opacity(0.7) } else { s.bg(Secure::pressed()) });
+        .active(move |s| pressed(if primary { s.opacity(0.7) } else { s.bg(Secure::pressed()) }));
     let button = tab_stop(button);
     let text = text(name).text_size(px(m.text)).font_family(SYSTEM_FONT).text_color(if primary { Theme::on_fill(Secure::accent()) } else { Secure::text() });
     match density() {
@@ -183,7 +183,7 @@ pub fn secure_ghost(name: impl Into<String>, press: impl Fn() + 'static) -> Butt
             .rounded(px(m.pill_height / 2.))
             .smooth()
             .hover(|s| s.bg(Secure::hover()))
-            .active(|s| s.bg(Secure::pressed())),
+            .active(|s| pressed(s.bg(Secure::pressed()))),
     )
     .child(text(name).text_size(px(m.text)).font_family(SYSTEM_FONT).font_weight(FontWeight::MEDIUM).text_color(Secure::text()))
 }
@@ -346,6 +346,7 @@ fn switch_with(glyph: Option<&'static str>, name: String, on: impl Fn() -> bool 
     let m = metrics();
     let (width, height) = m.track;
     let spoken = name.clone();
+    let knob = sliding_knob(move || if on() { width - height } else { 0. });
     tab_stop(button())
         .flex_row()
         .items_center()
@@ -359,6 +360,7 @@ fn switch_with(glyph: Option<&'static str>, name: String, on: impl Fn() -> bool 
         .active(|s| s.bg(Theme::pressed()))
         .on_press(move || {
             crate::motion::animate_next(crate::motion::POP);
+            crate::haptics::play(browser_core::haptics::Event::Toggle);
             toggle();
         })
         .gap(px(10.))
@@ -385,11 +387,24 @@ fn switch_with(glyph: Option<&'static str>, name: String, on: impl Fn() -> bool 
                         .rounded_full()
                         .bg(move || if on() { Theme::on_fill(Theme::accent_text()) } else { Theme::on_accent() })
                         .shadow(Theme::elevation(1., 2.))
-                        .translate_x(move || px(if on() { width - height } else { 0. }))
-                        .transition()
+                        .bind_translate_x(&knob)
+                        .transition_colors()
                         .duration(move || transition_ms(POP)),
                 ),
         )
+}
+
+fn sliding_knob(at: impl Fn() -> f32 + 'static) -> AnimatedValue {
+    let knob = animated_value(untracked(&at));
+    effect(move || {
+        let to = at();
+        if reduced() {
+            knob.set(to);
+        } else {
+            drop(knob.spring(to, Spring::new(ms(SLIDE_TO)).damping_ratio(SPRING_DAMPING)));
+        }
+    });
+    knob
 }
 
 pub const GLYPH: f32 = 15.;

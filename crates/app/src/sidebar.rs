@@ -279,7 +279,7 @@ impl Browser {
 
     pub(crate) fn note_motion(&mut self) {
         let loading = self.pages.iter().filter(|(_, p)| p.loading).map(|(k, _)| *k).collect();
-        self.motion.note(loading, self.pref(Pref::ReduceMotion), Instant::now());
+        self.motion.note(loading, ui::motion::reduced(), Instant::now());
     }
 
     /// Slides from the space at `from`, whose lists are given, to the current one, picking up
@@ -454,7 +454,7 @@ pub fn floating(b: &mut Browser, height: Pixels, closing: bool, cx: &mut Context
         .border_color(Theme::sidebar_edge())
         .panel_fill(Theme::radius_tile(), bg, Some((2., GRACE / 3.)), Theme::sidebar_tinted_gradient(current_tint(b), true));
     let away = SIDEBAR_MARGIN + width + GRACE;
-    let reduce = b.pref(Pref::ReduceMotion);
+    let reduce = ui::motion::reduced();
     if closing {
         animate(card, "peek-out", EXIT, reduce, move |el, t| el.left(px(SIDEBAR_MARGIN - away * t)).opacity(1. - t))
     } else {
@@ -846,7 +846,7 @@ fn chevron(id: Id, open: bool) -> AnyElement {
 
 fn tiles(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
     let tiles: Vec<&Tab> = b.model.tabs.iter().filter(|t| t.kind == TabKind::Tile).collect();
-    let reduce = b.pref(Pref::ReduceMotion);
+    let reduce = ui::motion::reduced();
     let shape = TileShape::new(b.pref(Pref::SmallTiles), b.pref(Pref::WideTiles));
     let dim = b.pref(Pref::DimSleeping);
     let (columns, side) = tile_grid(b.sidebar_width, tiles.len(), shape);
@@ -922,7 +922,7 @@ fn tiles(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
 }
 
 fn tab_row(b: &Browser, t: &Tab, indent: f32, cx: &mut Context<Browser>) -> AnyElement {
-    if b.pref(Pref::ReduceMotion) {
+    if ui::motion::reduced() {
         return tab_row_in_place(b, t, indent, cx);
     }
     let key = b.model.key(t);
@@ -1073,7 +1073,7 @@ fn tab_row_in_place(b: &Browser, t: &Tab, indent: f32, cx: &mut Context<Browser>
             .map(|glyph| {
                 let shown = div().flex_none().w(px(CLOSE_WIDTH)).flex().justify_center().child(glyph);
                 let shown = if closable { shown.group_hover("tab", |s| s.opacity(0.)) } else { shown };
-                animate(shown, ("state", t.id as u64), SLIDE, b.pref(Pref::ReduceMotion), |el, p| el.opacity(p))
+                animate(shown, ("state", t.id as u64), SLIDE, ui::motion::reduced(), |el, p| el.opacity(p))
             }),
         )
         .when(closable, |d| {
@@ -1099,7 +1099,7 @@ fn tab_row_in_place(b: &Browser, t: &Tab, indent: f32, cx: &mut Context<Browser>
                     b.close_tab(key, window, cx);
                 }
             }));
-            let reduce = b.pref(Pref::ReduceMotion);
+            let reduce = ui::motion::reduced();
             d.child(match (hovered, leaving) {
                 _ if active => button.into_any_element(),
                 (Some((at, from)), _) if at.elapsed() < FADE => {
@@ -1159,9 +1159,9 @@ fn tab_row_in_place(b: &Browser, t: &Tab, indent: f32, cx: &mut Context<Browser>
             }
         }));
     if !entering {
-        return animate(row, ("tab-in", t.id as u64), FADE, b.pref(Pref::ReduceMotion), move |el, p| el.opacity(p * lit));
+        return animate(row, ("tab-in", t.id as u64), FADE, ui::motion::reduced(), move |el, p| el.opacity(p * lit));
     }
-    animate_linear(row, ("tab-in", t.id as u64), TAB_IN, b.pref(Pref::ReduceMotion), move |el, p| {
+    animate_linear(row, ("tab-in", t.id as u64), TAB_IN, ui::motion::reduced(), move |el, p| {
         let (open, sweep) = (spring(phase(p, 0., 0.6)), phase(p, 0.15, 1.));
         el.h(px(Theme::tab_row() * open)).opacity(spring(sweep) * lit).left(px(-SWEEP * (1. - bounce(sweep))))
     })
@@ -1575,7 +1575,7 @@ fn inner_height(rows: usize) -> f32 {
 }
 
 fn group_card(b: &Browser, ix: usize, g: &Group, cx: &mut Context<Browser>) -> AnyElement {
-    if b.pref(Pref::ReduceMotion) {
+    if ui::motion::reduced() {
         return group_card_in_place(b, ix, g, cx);
     }
     let private = b.model.current_space().is_some_and(|s| s.private);
@@ -1651,7 +1651,7 @@ fn group_card_in_place(b: &Browser, ix: usize, g: &Group, cx: &mut Context<Brows
             .when(!chrome, |d| d.bg(Theme::raised()).border_1().border_color(Theme::hairline()))
             .children(tabs);
         let key = (if g.collapsed { "group-shut" } else { "group-open" }, id as u64);
-        animate(card, key, FADE, b.pref(Pref::ReduceMotion), move |el, t| if toggling { el.h(px(from + (to - from) * t)) } else { el })
+        animate(card, key, FADE, ui::motion::reduced(), move |el, t| if toggling { el.h(px(from + (to - from) * t)) } else { el })
     });
     let tint = Rgba { a: 0.2, ..group_color(g) };
     let card = div()

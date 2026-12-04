@@ -182,6 +182,7 @@ Gaps, with their reason:
 | **Updates** | App Store | Play Store, plus a signed APK on GitHub | Distribution packages; engine updates come from the distribution |
 | **Nightly channel** | Gap: the App Store installs only what Apple reviewed; nightlies go to TestFlight's external `Nightly` group | Gap: the Play Store decides which build installs; nightlies go to its open testing track | Gap: the package manager installs from the repositories the user added; `linux-repo.yml` publishes releases only |
 | **System share** (share menu More…) | `UIActivityViewController` | `ACTION_SEND` chooser | Gap: Linux desktops have no system share sheet: xdg-desktop-portal has no share portal, and neither GTK 4 nor NSH has a share API, so the share menu leaves More… out |
+| **Haptics** (Settings › Appearance › Haptics, on by default) | UIKit feedback generators through NSH's `haptic` | The view's haptic feedback through NSH's `haptic` | Gap: Linux desktops have no haptic engine for the screen or pointer, and NSH's `haptic` does nothing there, so Settings shows no Haptics switch |
 | **Claude Code and Codex CLI bridge** | Gap: an app cannot start a program the user installed (`docs/mobile-plan.md`) | Gap: as on iOS | `/usr/bin/tarn-cli-bridge` beside `tarn` in the deb, rpm and Arch packages, started as a child with pipes. Gap: not in the Flatpak, whose sandbox cannot start a program outside it |
 | **Sync** (M9) | Built: a folder picked in Files, kept through a security-scoped bookmark, key in the Keychain | Built: a Storage Access Framework tree with a persisted grant, key in the Keystore. Gap: a documents provider that cannot rename gets the file overwritten in place instead of replaced whole (threat model S19) | Built: folder dialog, `browser_core::sync`, key in the Secret Service |
 
@@ -285,9 +286,9 @@ icons and brand mark are `crates/ui`'s own files. Deviations:
   backdrop instead of the page.
 - The find pill shows the number of matches, not "3 of 17": WebKitGTK's find controller reports a count only.
 - The address field's inline completion (`suggest::edit`) runs only when one character was typed at the end of what was typed before (the first key replaces the address selected on focus), since NSH inputs report the new text but not the caret or the kind of edit, so a paste never completes; Enter on the completed text opens the visited page it completes to.
-- Motion uses `tarn_nsh_shared::motion` (POP, FADE, EXIT, SLIDE as on macOS): pop-ups, the palette, prompts, the find pill
-  and state glyphs pop in; tab rows grow and shrink, the sidebar and space switches move as layout animations; switch
-  knobs slide. All of it lands at once under the desktop's reduced motion or Settings › Appearance › Reduce motion
+- Motion uses `tarn_nsh_shared::motion` (POP, FADE, EXIT, SLIDE, SETTLE as on macOS): pop-ups, the palette, prompts,
+  toasts and the find pill rise into place with a small overshoot while they fade in without one; state glyphs pop in;
+  tab rows grow and shrink, the sidebar and space switches move as layout animations; switch knobs spring to their side. All of it lands at once under the desktop's reduced motion or Settings › Appearance › Reduce motion
   (`tarn_nsh_shared::motion::reduced`; NSH's own transitions follow only the desktop's). Pop-ups do not animate out (NSH removes a
   view at once) and a space switch does not slide its list sideways; the start-page backdrop, the tab close button and the reload and tab-row spinners (`tarn_nsh_shared::motion`, turned on the UI thread) move. The backdrop and spinners stand still while the window is not the active one (`lifecycle()`), as on macOS.
 - Pop-ups (panels, suggestions, popovers, tooltips) are views and NSH overlays inside the main window, and menus are

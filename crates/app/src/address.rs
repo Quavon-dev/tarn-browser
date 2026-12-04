@@ -181,7 +181,7 @@ impl Browser {
     pub(crate) fn sync_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let content = self.address.content.get();
         if !self.inline_editing() {
-            let reduce = self.pref(Pref::ReduceMotion);
+            let reduce = ui::motion::reduced();
             return self.address.close(reduce, cx);
         }
         let frame = palette_frame(content, self.palette_list());
@@ -208,7 +208,7 @@ impl Browser {
         let (frame, content) = (on_screen(frame), on_screen(content));
         let display = window.display(cx).map(|d| d.id());
         let browser = cx.entity().downgrade();
-        let reduce = self.pref(Pref::ReduceMotion);
+        let reduce = ui::motion::reduced();
         self.address.opening = true;
         cx.defer(move |cx| {
             let (dim, dim_host) = {
@@ -335,9 +335,9 @@ impl Render for Palette {
             .child(ui::motion::shake(
                 div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(ui::text_input::mirror(b.command.clone())),
                 ("palette-shake", b.rejected),
-                b.rejected == 0 || b.pref(Pref::ReduceMotion),
+                b.rejected == 0 || ui::motion::reduced(),
             ))
-            .when(b.rejected > 0 && b.pref(Pref::ReduceMotion), |d| {
+            .when(b.rejected > 0 && ui::motion::reduced(), |d| {
                 d.child(div().flex_none().text_size(px(TEXT_SMALL)).text_color(Theme::danger()).child(browser_core::palette::INVALID_ADDRESS))
             })
             .when_some(b.actions_page.as_ref().map(|(title, _)| title.clone()), |d, title| {
@@ -420,7 +420,7 @@ impl Render for Palette {
             .when(!b.suggestions.is_empty(), |d| d.child(list))
             .when(b.suggestions.is_empty(), |d| d.child(div().flex_1()))
             .child(footer);
-        popover_motion(card.relative(), "palette", self.leaving, b.pref(Pref::ReduceMotion))
+        popover_motion(card.relative(), "palette", self.leaving, ui::motion::reduced())
     }
 }
 
