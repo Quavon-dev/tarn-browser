@@ -4,8 +4,11 @@
 
 # Tarn
 
-**An open-source, keyboard-first browser with built-in tracker and ad blocking.**<br>
-Switch tabs by typing, browse with separate profiles, and set privacy controls per site. Built in Rust, with no telemetry or accounts.
+**An open-source, keyboard-first browser with built-in tracker and ad blocking.**
+
+Tarn is for people who live in their browser and would rather it worked for them than for anyone
+else. It blocks trackers and ads out of the box, keeps profiles fully apart, sends no telemetry and
+has no accounts. It is written in Rust and runs on macOS, Windows, Linux, iOS and Android.
 
 **[Download Tarn](https://tarnbrowser.com/download)** · **[Themes](https://themes.tarnbrowser.com)** · **[Extensions](https://extensions.tarnbrowser.com)** · **[Get the Nightly](https://github.com/Quavon-dev/tarn-browser/releases/tag/nightly)** · **[Nightly on TestFlight](https://testflight.apple.com/join/UgTccKWV)** · **[Nightly on Google Play](https://play.google.com/apps/testing/de.quavon.tarn)** · [See the demo](#demo) · [Contribute](CONTRIBUTING.md)
 
@@ -18,12 +21,12 @@ Switch tabs by typing, browse with separate profiles, and set privacy controls p
 ![Platforms](https://img.shields.io/badge/platforms-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux%20%C2%B7%20iOS%20%C2%B7%20Android-1f75b0.svg)
 <a href="https://www.opensourcealternatives.to"><img src="https://www.opensourcealternatives.to/badge-osa.svg" alt="As seen on Open Source Alternatives" height="20" /></a>
 
-[Get Tarn](#get-tarn) · [Themes and extensions](#themes-and-extensions) · [Features](#features) · [Screenshots](#screenshots) · [Platforms](#platforms) · [Build](#build-and-run) · [Shortcuts](#shortcuts) · [Development](#development) · [Roadmap](#roadmap) · [Contributing](#contributing) · [Privacy](#privacy-and-security)
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/media/hero-light.png" />
+  <img src="docs/media/hero.png" alt="Tarn on macOS in the Glass style: vertical tabs in the sidebar beside a page, with the address field and Shield badge above them" width="100%" />
+</picture>
 
-<a name="demo"></a>
-<img src="docs/media/demo.gif" alt="Tarn demo: the address field switching to an open tab, Split View opening, link peek, Reader, the Shield site card, the shortcut sheet and the Ember theme" width="100%" />
-
-<sub><a href="https://raw.githubusercontent.com/Quavon-dev/tarn-browser/main/docs/media/demo.mp4">Download the demo video (MP4)</a></sub>
+[Features](#features) · [Screenshots](#screenshots) · [Privacy](#the-privacy-promise) · [Get Tarn](#get-tarn) · [Build from source](#build-from-source) · [Shortcuts](#shortcuts) · [Contributing](#contributing) · [Security](#security) · [Licence](#licence-and-trademarks)
 
 </div>
 
@@ -36,6 +39,173 @@ Switch tabs by typing, browse with separate profiles, and set privacy controls p
 > View with up to four tabs, and imports Arc's history, bookmarks, spaces, pinned tabs and folders on macOS and Windows:
 > [move from Arc](https://tarnbrowser.com/guides/move-from-arc).
 
+## Features
+
+### Privacy and protection
+
+- **Shield** blocks trackers and ads, strips tracking parameters and keeps public pages off your
+  local network. **Strict** adds HTTPS-only and no cross-site referrer; **Lockdown** turns off
+  JavaScript and keeps no site data. Every level can be set per site, and the Shield badge in the
+  address field shows what was stopped on the page.
+- **Blocking you can switch:** ads (EasyList, AdGuard and uBlock filters, placeholders hidden),
+  trackers, cookie banners, YouTube ads, pop-ups and pop-up redirects, malware, phishing and scam
+  sites, and adult sites if you want. Lists are signed and updated daily; dangerous sites get a
+  warning page drawn by Tarn.
+- **Separate by design:** profiles keep cookies, history and site data fully apart. Private spaces
+  and burner tabs live in memory only.
+- **Off until you turn it on:** sync, the AI assistant, agent control and anything else that could
+  reveal something about you. Sync is encrypted with your passphrase and goes through a folder
+  you pick, such as one in iCloud Drive or Syncthing; Tarn connects to nobody for it.
+
+### Keyboard-first desktop
+
+- **One field** for addresses, search, open tabs and app actions, with inline completion. An
+  address already open offers Switch to Tab first; a leading `>` lists app actions with their
+  shortcuts.
+- **A shortcut for nearly everything,** most of them rebindable in Settings › Advanced ›
+  Shortcuts; <kbd>⌘</kbd><kbd>/</kbd> lists them all.
+- **Tabs that stay out of the way:** vertical tabs or tabs on top, pinned tabs that remember their
+  page, tiles, folders, tab groups, Split View with up to four tabs, link peek and a mini window for
+  links from other apps. Unused tabs sleep, and the heaviest background tabs sleep once they use
+  over 1 GB.
+- **Spaces,** each with its own name, colour, icon and theme. Hosts can be routed to a space, and
+  Share Space… saves a space's pinned tabs and folders as a file.
+
+### Five clients, one core
+
+Tarn is native on every platform: GPUI draws the macOS and Windows interface, Native Shell the
+Linux, iOS and Android apps, and pages render in each platform's own engine. State, decisions and
+policy live once in shared Rust crates, so Shield levels, page isolation and private-session
+cleanup hold the same on all five.
+
+| Platform | Interface | Web engine | Requires |
+|---|---|---|---|
+| **macOS** (lead client) | GPUI | System WebKit (Chromium optional) | macOS 14 Sonoma or later, Apple silicon or Intel |
+| **Windows** | GPUI | Chromium (CEF) | Windows 10 or 11, x64 |
+| **Linux** | [Native Shell](https://nsh.dev/) | WebKitGTK 6.0 | Debian 13, Ubuntu 26.04, Fedora 43 or Arch |
+| **iOS / iPadOS** | Native Shell | `WKWebView` | iOS 17 or later |
+| **Android** | Native Shell | System WebView | Android 9 or later |
+
+Shared by all of them: `browser-core` (state and decisions), `engine`, `shield` (blocking and
+policy), `store` and `ai`. Contract: [`docs/shared-core.md`](docs/shared-core.md); security model
+and per-platform differences: [`docs/threat-model.md`](docs/threat-model.md). Features some
+clients still lack are listed in [`docs/port-backlog.md`](docs/port-backlog.md).
+
+### Design and themes
+
+- **A calm look on every client:** a neutral slate palette, raised buttons and sunken fields,
+  pill-shaped controls and Settings in six short tabs. The previous blue look stays as the Lake
+  themes.
+- **Glass or Solid:** Settings › Appearance › Style › Glass turns the controls to glass, the
+  system's Liquid Glass on macOS 26 and iOS 26 and a glass Tarn draws elsewhere. Glass is the
+  default on macOS 26 and iOS 26 until you pick a style; Solid is the default elsewhere.
+- **A short first run:** five scenes bring your bookmarks, history and sign-ins over from your
+  previous browser (read only once you press Continue), pick a look, show Shield at work on a
+  sample page built into Tarn, and set its level. Esc skips the rest.
+- **Yours to restyle:** built-in themes, a colour editor, themes from a file, the clipboard, GitHub
+  or the official [catalog](https://themes.tarnbrowser.com), start-page backdrops, per-site CSS and
+  dark mode. A theme is CSS only and cannot restyle Tarn's security indicators.
+
+### iPhone, iPad and Android
+
+- **Gestures layout,** the default for a new install: one bar at the bottom, the page on the rest of
+  the screen, swipes between tabs and a deck of tab cards. Touch and, on tablets, a Mac layout with
+  the desktop sidebar remain in Settings › Appearance › Layout.
+- **Pull to reload** in every layout, haptics you can turn off, and a page menu that starts with the
+  site and its Shield level.
+- The same Shield levels, Shield card, profiles, private spaces, themes and encrypted sync as on
+  the desktop.
+
+### Assistant and library
+
+- **AI only when you ask:** an assistant that reads the page with you, through the Claude API, your
+  own Claude Code or Codex CLI on desktop, the system's on-device model where it can answer or, on
+  desktop, Ollama on your own computer. On desktop, agents can browse in a window of their own over
+  MCP (`tarn --mcp`) or shell commands (`tarn help`). Both are off until you turn them on in
+  Settings › Extensions & AI, and Tarn asks before each agent and site.
+- **One Library** for open tabs, history, bookmarks, Reading List and downloads, with notes per
+  profile. On desktop, import history and bookmarks from Firefox, Chrome and other Chromium
+  browsers, and cookies from Firefox everywhere and from Chromium browsers on macOS and Linux.
+  History, notes, cookies, passwords and site data never sync.
+- **Extensions** from the official [catalog](https://extensions.tarnbrowser.com), installed only
+  after Tarn has checked the signed catalog and you have confirmed.
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/media/address-bar.png" alt="The address field suggesting a search and open tabs to switch to" /></td>
+    <td width="50%"><img src="docs/media/command-bar.png" alt="App actions with their shortcuts listed in the command bar" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>One field</b> · addresses, search and Switch to Tab</sub></td>
+    <td align="center"><sub><b>Commands</b> · type <code>&gt;</code> or an action name</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/media/site-settings.png" alt="Site card with the connection, the Shield level, pop-ups, mute, dark mode and zoom for this site" /></td>
+    <td><img src="docs/media/reader.png" alt="A Wikipedia article in Reader view" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Site settings</b> · Shield level and permissions per site</sub></td>
+    <td align="center"><sub><b>Reader</b> · <kbd>⌥⌘R</kbd>, with Read Aloud</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/media/split-view.png" alt="Two tabs side by side in Split View" /></td>
+    <td><img src="docs/media/shortcuts.png" alt="The keyboard shortcut sheet" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Split View</b> · <kbd>⌃⌘N</kbd></sub></td>
+    <td align="center"><sub><b>Shortcut sheet</b> · <kbd>⌘/</kbd></sub></td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td width="25%"><img src="docs/media/store/ios-phone/02-browse.jpg" alt="Tarn on iPhone showing a Wikipedia article with the address bar at the bottom" /></td>
+    <td width="25%"><img src="docs/media/store/ios-phone/03-shield-card.jpg" alt="The Shield card on iPhone counting tracking parameters removed on this device" /></td>
+    <td width="25%"><img src="docs/media/store/android-phone/05-tabs.jpg" alt="The tab grid on Android" /></td>
+    <td width="25%"><img src="docs/media/store/android-phone/06-themes.jpg" alt="Tarn on Android in the Ember theme with the theme picker open" /></td>
+  </tr>
+</table>
+<table>
+  <tr>
+    <td width="50%"><img src="docs/media/store/ios-tablet/01-split.jpg" alt="Split View on iPad with the WebKit blog and a Wikipedia article side by side" /></td>
+    <td width="50%"><img src="docs/media/store/android-tablet/01-split.jpg" alt="Split View on an Android tablet with the WebKit blog and a Wikipedia article side by side" /></td>
+  </tr>
+</table>
+
+<sub>App Store and Google Play sets at their store sizes: <a href="docs/media/store/"><code>docs/media/store/</code></a>.</sub>
+
+<a name="demo"></a>
+<details>
+<summary><b>Demo</b></summary>
+
+<img src="docs/media/demo.gif" alt="Tarn demo: the address field switching to an open tab, Split View opening, link peek, Reader, the Shield site card, the shortcut sheet and the Ember theme" width="100%" />
+
+<sub><a href="https://raw.githubusercontent.com/Quavon-dev/tarn-browser/main/docs/media/demo.mp4">Download the demo video (MP4)</a></sub>
+
+</details>
+
+### Benchmarks
+
+Launch time, tab switching, power use at rest and during video, and three standard test suites,
+measured against other browsers on a MacBook Pro with an M2 Max, including the tests Tarn does not
+win: [`docs/benchmarks.md`](docs/benchmarks.md).
+
+## The privacy promise
+
+Tarn has no accounts, no telemetry and no servers of its own; browsing data stays on your device.
+
+- Every connection the browser makes on its own is listed in [`PRIVACY.md`](PRIVACY.md), and that
+  list does not grow by accident.
+- A feature that sends anything off the device, contacts a new party or keeps more about you is off
+  until you turn it on, and says what leaves the device and to whom.
+- Protections are the reverse: on by default, and yours to switch off.
+
+What Tarn will not do: telemetry, analytics, accounts or crash upload; a connection the browser makes
+on its own that `PRIVACY.md` does not list; a feature that reveals something about you and is on
+before you turn it on.
+
 ## Get Tarn
 
 | Platform | How |
@@ -46,7 +216,7 @@ Switch tabs by typing, browse with separate profiles, and set privacy controls p
 | **iOS / Android** | Still in testing; iPhone and iPad nightlies through [TestFlight](https://testflight.apple.com/join/UgTccKWV), Android nightlies through [Google Play testing](https://play.google.com/apps/testing/de.quavon.tarn) |
 | **Nightly** | Built from `main` each night it changes, newer than the latest release and less tested: `Tarn-nightly.dmg` (macOS), the Windows setup `.exe` or portable zip, and the Android APK from the [nightly release](https://github.com/Quavon-dev/tarn-browser/releases/tag/nightly); on iPhone and iPad, join the [TestFlight beta](https://testflight.apple.com/join/UgTccKWV); on Android, join the [Google Play test](https://play.google.com/apps/testing/de.quavon.tarn). On macOS and Windows, Settings › Advanced › Nightly builds keeps updating to the next nightly |
 
-Requirements are under [Platforms](#platforms); more installation options on [tarnbrowser.com/download](https://tarnbrowser.com/download).
+More installation options are on [tarnbrowser.com/download](https://tarnbrowser.com/download).
 
 **macOS, with Homebrew:**
 
@@ -80,255 +250,58 @@ saved passwords with your Windows account, so on another computer or account sit
 
 </details>
 
-## Themes and extensions
+### Themes and extensions
 
 Tarn's official themes and extensions live in repositories of their own, each with a signed catalog
 that Tarn checks before it installs anything:
 
 | | Browse | Repository |
 |---|---|---|
-| **Themes** and search bar effects | [themes.tarnbrowser.com](https://themes.tarnbrowser.com) | [Quavon-dev/tarn-themes](https://github.com/Quavon-dev/tarn-themes) |
+| **Themes**, backdrops and search bar effects | [themes.tarnbrowser.com](https://themes.tarnbrowser.com) | [Quavon-dev/tarn-themes](https://github.com/Quavon-dev/tarn-themes) |
 | **Extensions** | [extensions.tarnbrowser.com](https://extensions.tarnbrowser.com) | [Quavon-dev/tarn-extensions](https://github.com/Quavon-dev/tarn-extensions) |
 
 Install in Tarn on either site opens Tarn's own confirmation; nothing is downloaded until you
 confirm. To publish a theme or an extension, open a pull request in its repository; how to write
 one is in [`docs/themes.md`](docs/themes.md) and the extensions repository's README.
 
-## Features
+## Build from source
 
-<table>
-<tr>
-<td width="50%" valign="top">
+Each client is built from this repository. [`AGENTS.md`](AGENTS.md) has the full commands under
+"Running Tarn" and "Checks"; always start a development build on throwaway data.
 
-### 🛡️ Private by default
-**Shield** blocks trackers and ads, strips tracking parameters and keeps pages off your local
-network. **Strict** adds HTTPS-only and no cross-site referrer; **Lockdown** turns off JavaScript
-and keeps no site data. Every level can be set per site.
-
-</td>
-<td width="50%" valign="top">
-
-### 🧱 Blocking you can switch
-Ads (EasyList, AdGuard and uBlock filters, placeholders hidden), trackers, cookie banners, YouTube
-ads, pop-ups and pop-up redirects, malware, phishing and scam sites, and adult sites if you want.
-Lists are signed and updated daily; dangerous sites get a warning page drawn by Tarn.
-
-</td>
-</tr>
-<tr>
-<td valign="top">
-
-### ⌨️ Keyboard first
-One field for addresses, search, open tabs and app actions, with inline completion. A shortcut for
-nearly everything, most of them rebindable; <kbd>⌘</kbd><kbd>/</kbd> lists them all.
-
-</td>
-<td valign="top">
-
-### 🗂️ Spaces and profiles
-Each space has its own name, colour, icon and theme; profiles keep cookies, history and site data fully
-apart. Private spaces and burner tabs live in memory only; the Dock menu (the jump list on Windows)
-opens a New Private Window or a New Burner Window. Hosts can be routed to a space. Share Space…
-saves a space's pinned tabs and folders as a file; importing a newer file of it updates the copy.
-
-</td>
-</tr>
-<tr>
-<td valign="top">
-
-### 🪟 Tabs that stay out of the way
-Vertical tabs, pinned tabs that remember their page, tiles, folders, tab groups, Split View,
-link peek and a mini window for links from other apps (desktop and Android tablets). Unused tabs sleep, and the heaviest background tabs sleep once they use over 1 GB (desktop).
-
-</td>
-<td valign="top">
-
-### 🎨 Yours to restyle
-Built-in themes, a colour editor and themes from a file, the clipboard, GitHub or the official
-[catalog](https://themes.tarnbrowser.com), and Liquid Glass controls on every client (the system's glass on macOS and iOS 26 and later). A short first-run tour brings your things over and picks a look, tabs and Shield; "Set up every
-detail" then picks colours, Glass or Classic, frame, ⌃Tab, search, the privacy switches and pinned apps, all on this device. Reader view, per-site zoom, dark mode and CSS, Picture in Picture and extensions.
-
-</td>
-</tr>
-<tr>
-<td valign="top">
-
-### 🤖 AI only when you ask
-An assistant that reads the page with you, through the Claude API, your own Claude Code or Codex CLI on desktop, the system's on-device model
-where it can answer or, on desktop, Ollama on your own computer. On desktop, agents such as Claude Code or Codex can browse in a window of their own,
-over MCP (`tarn --mcp`) or with shell commands (`tarn help`). Both are off until you turn them on in Settings › Extensions & AI, and Tarn asks before each
-agent and site.
-
-</td>
-<td valign="top">
-
-### 📚 Your library, synced only if you choose
-Open tabs, history, bookmarks, Reading List and downloads in one Library, and notes per profile in
-Settings › Browsing › Notes. Settings › your profile › Sync, off by default on every client, syncs one profile's spaces,
-pinned tabs, tiles, bookmarks and Shield levels with your other devices through a folder you pick,
-such as one in iCloud Drive or Syncthing, encrypted with your passphrase; Tarn connects to nobody
-for it. History, notes, cookies, passwords and site data never sync. On desktop, import history and bookmarks from Firefox, Chrome and other Chromium
-browsers, and cookies from Firefox everywhere and from Chromium browsers on macOS and Linux.
-
-</td>
-</tr>
-</table>
-
-Native on every platform: GPUI draws the macOS and Windows interface, and the same Rust core runs
-the Linux, iOS and Android apps. Pages render in each platform's own engine.
-
-## Benchmarks
-
-On a MacBook Pro with an M2 Max, Tarn opens its window faster than Safari, Chrome, Brave, Arc, Dia,
-Helium, Firefox and Ardia, switches tabs fastest of those that could be measured (Tarn with Reduce
-Motion), and with WebKit uses the least CPU power with pages at rest in view and while playing
-video. Every test, including the ones Tarn does not win, and why:
-[docs/benchmarks.md](docs/benchmarks.md).
-
-<table>
-  <tr>
-    <td width="50%"><img src="docs/media/benchmarks/benchmark-launch.png" alt="Launch to window, lower is better: Tarn with WebKit 447 ms, Tarn with Chromium 449 ms, Ardia 485 ms, Helium 566 ms, Brave 577 ms, Chrome 600 ms, Safari 700 ms, Firefox 1,058 ms, Dia 1,772 ms, Arc 2,566 ms" /></td>
-    <td width="50%"><img src="docs/media/benchmarks/benchmark-tab-switch.png" alt="Tab switch, Tarn with Reduce Motion, lower is better: Tarn with Chromium 86.0 ms, Tarn with WebKit 93.3 ms, Chrome 95.5 ms, Ardia 95.9 ms, Helium 97.5 ms, Brave 97.7 ms, Firefox 110 ms, Dia 130 ms, Safari 137 ms" /></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="docs/media/benchmarks/benchmark-idle-power.png" alt="CPU power with 11 tabs at rest in view, lower is better: Tarn with WebKit 0.8 mW, Safari 1.2 mW, Tarn with Chromium 4.0 mW, Ardia 4.0 mW, Firefox 4.2 mW, Helium 4.9 mW, Dia 15.8 mW, Brave 17.3 mW, Chrome 20.6 mW, Arc 37.8 mW" /></td>
-    <td width="50%"><img src="docs/media/benchmarks/benchmark-video-power.png" alt="CPU power playing a 720p video, lower is better: Tarn with WebKit 18.3 mW, Safari 30.0 mW, Tarn with Chromium 35.1 mW, Chrome 40.2 mW, Arc 58.6 mW, Firefox 62.1 mW, Brave 68.1 mW, Helium 74.1 mW, Dia 76.2 mW, Ardia 127 mW" /></td>
-  </tr>
-</table>
-
-## Screenshots
-
-<table>
-  <tr>
-    <td width="50%"><img src="docs/media/hero.png" alt="Tarn on macOS with vertical tabs, pinned apps and a tab group in the sidebar" /></td>
-    <td width="50%"><img src="docs/media/address-bar.png" alt="The address field suggesting a search and open tabs to switch to" /></td>
-  </tr>
-  <tr>
-    <td align="center"><sub><b>Sidebar</b> · pinned apps, tabs and groups</sub></td>
-    <td align="center"><sub><b>One field</b> · addresses, search and Switch to Tab</sub></td>
-  </tr>
-  <tr>
-    <td><img src="docs/media/command-bar.png" alt="App actions with their shortcuts listed in the command bar" /></td>
-    <td><img src="docs/media/split-view.png" alt="Two tabs side by side in Split View" /></td>
-  </tr>
-  <tr>
-    <td align="center"><sub><b>Commands</b> · type <code>&gt;</code> or an action name</sub></td>
-    <td align="center"><sub><b>Split View</b> · <kbd>⌃⌘N</kbd></sub></td>
-  </tr>
-  <tr>
-    <td><img src="docs/media/site-settings.png" alt="Site card with the connection, the Shield level, pop-ups, mute, dark mode and zoom for this site" /></td>
-    <td><img src="docs/media/reader.png" alt="A Wikipedia article in Reader view" /></td>
-  </tr>
-  <tr>
-    <td align="center"><sub><b>Site settings</b> · Shield level and permissions per site</sub></td>
-    <td align="center"><sub><b>Reader</b> · <kbd>⌥⌘R</kbd>, with Read Aloud</sub></td>
-  </tr>
-  <tr>
-    <td><img src="docs/media/themes.png" alt="Appearance settings with the Ember theme applied to Tarn" /></td>
-    <td><img src="docs/media/shortcuts.png" alt="The keyboard shortcut sheet" /></td>
-  </tr>
-  <tr>
-    <td align="center"><sub><b>Themes</b> · Ember, one of the official themes, or your own CSS</sub></td>
-    <td align="center"><sub><b>Shortcut sheet</b> · <kbd>⌘/</kbd></sub></td>
-  </tr>
-</table>
-
-### iPhone, iPad and Android
-
-<table>
-  <tr>
-    <td width="25%"><img src="docs/media/store/ios-phone/02-browse.jpg" alt="Tarn on iPhone showing a Wikipedia article with the address bar at the bottom" /></td>
-    <td width="25%"><img src="docs/media/store/ios-phone/03-shield-card.jpg" alt="The Shield card on iPhone counting tracking parameters removed on this device" /></td>
-    <td width="25%"><img src="docs/media/store/android-phone/05-tabs.jpg" alt="The tab grid on Android" /></td>
-    <td width="25%"><img src="docs/media/store/android-phone/06-themes.jpg" alt="Tarn on Android in the Ember theme with the theme picker open" /></td>
-  </tr>
-</table>
-<table>
-  <tr>
-    <td width="50%"><img src="docs/media/store/ios-tablet/01-split.jpg" alt="Split View on iPad with the WebKit blog and a Wikipedia article side by side" /></td>
-    <td width="50%"><img src="docs/media/store/android-tablet/01-split.jpg" alt="Split View on an Android tablet with the WebKit blog and a Wikipedia article side by side" /></td>
-  </tr>
-</table>
-
-<sub>App Store and Google Play sets at their store sizes: <a href="docs/media/store/"><code>docs/media/store/</code></a>.</sub>
-
-## Platforms
-
-macOS is the lead client; every feature is meant to reach all five.
-
-| Platform | Interface | Web engine | Requires |
-|---|---|---|---|
-| **macOS** | GPUI | System WebKit (Chromium optional) | macOS 14 Sonoma or later, Apple silicon or Intel |
-| **Windows** | GPUI | Chromium (CEF) | Windows 10 or 11, x64 |
-| **Linux** | [Native Shell](https://nsh.dev/) | WebKitGTK 6.0 | Debian 13, Ubuntu 26.04, Fedora 43 or Arch |
-| **iOS / iPadOS** | Native Shell | `WKWebView` | iOS 17 or later |
-| **Android** | Native Shell | System WebView | Android 9 or later |
-
-Shared by all of them: `browser-core` (state and decisions), `engine`, `shield` (blocking and
-policy), `store` and `ai`. Contract: [`docs/shared-core.md`](docs/shared-core.md); security
-model and per-platform differences: [`docs/threat-model.md`](docs/threat-model.md).
-
-## Build and run
-
-### macOS
-
-Needs the Xcode command line tools and the Rust toolchain pinned in `rust-toolchain.toml` (rustup
-installs it on first use).
+**macOS** needs the Xcode command line tools and the Rust toolchain pinned in
+`rust-toolchain.toml` (rustup installs it on first use):
 
 ```sh
-cargo run -p app --release
-cargo run -p app -- https://example.com   # open a URL in a new tab
+TARN_DATA_DIR="$(mktemp -d)" cargo run -p app                            # WebKit
+TARN_DATA_DIR="$(mktemp -d)" cargo run -p app -- https://example.com     # open a URL in a new tab
 ```
 
-Profile data lives in `~/Library/Application Support/Tarn`; set `TARN_DATA_DIR` to use another
-directory, which then also receives downloads in its `Downloads` folder. Debug builds also read `TARN_TEST_FILTER_KEY`, a 64-digit hex Ed25519 public key that
-replaces the filter-list signing key so tests can install bundles they signed themselves, and
-`TARN_TEST_CATALOG_KEY`, which replaces the extension catalog's signing key in the same way;
-release builds ignore both.
+**Windows** builds from Git Bash with the MSVC toolchain; Chromium comes from the pinned CEF build
+(`export CEF_PATH="$(cygpath -w "$(scripts/fetch-cef.sh windows64)")"`, then as on macOS). Details,
+installer and signing: [`docs/windows-plan.md`](docs/windows-plan.md).
 
-### Windows
-
-From Git Bash with the MSVC toolchain; Chromium comes from the pinned CEF build:
-
-```sh
-export CEF_PATH="$(cygpath -w "$(scripts/fetch-cef.sh windows64)")"
-cargo run -p app --release
-```
-
-Details, installer and signing: [`docs/windows-plan.md`](docs/windows-plan.md).
-
-### Linux, iOS and Android
-
-Each has its own Cargo workspace on [Native Shell](https://nsh.dev/) 0.5.0, so NSH stays out of the
-root workspace.
+**Linux, iOS and Android** each have their own Cargo workspace on [Native Shell](https://nsh.dev/)
+0.5.0:
 
 | Directory | What |
 |---|---|
-| `nsh-shared/` | Theme tokens, icons and controls shared by the three apps (`cargo test` there) |
-| `linux/` | The Linux desktop app ([`linux/README.md`](linux/README.md)) |
+| `nsh-shared/` | Theme tokens, icons and controls shared by the three apps |
+| `linux/` | The Linux desktop app, built and tested in a Fedora container, no Linux desktop needed ([`linux/README.md`](linux/README.md)) |
 | `mobile/` | The phone and tablet app (`app/`), the iOS web view (`ios/`) and the Android host app (`android/`, [`mobile/android/README.md`](mobile/android/README.md)) |
 
 ```sh
-# Linux, in a Fedora 43 container (no Linux desktop needed)
 docker build -t tarn-linux-fedora -f linux/docker/fedora.Dockerfile linux/docker
-linux/scripts/cargo.sh test --locked && linux/scripts/test-display.sh
-linux/packaging/build-all.sh deb-debian|deb-ubuntu|rpm|arch    # .deb, .rpm, AUR package
-
-# Mobile (nsh 0.5.0 on PATH: https://nsh.dev/docs/installation)
-cd mobile && cargo test --locked                               # shell and UI tests on the host
+linux/scripts/env.sh && linux/scripts/app.sh                   # Linux app under Xvfb
 cd mobile/app && nsh package --target ios-simulator            # iOS simulator app
 mobile/android/build.sh                                        # debug APK (ANDROID_HOME, NDK, JDK 17+)
 ```
 
 The Linux app and its packages build with free and open-source tools only: the Fedora, Debian,
 Ubuntu and Arch containers (`linux/docker/`, `linux/packaging/`) bring GCC, Clang, GTK, WebKitGTK
-and Rust from their distributions and rustup, every crate has an open-source licence (`cargo
-deny`), and Docker runs them. The macOS and iOS clients need Apple's SDK and the Windows
-client Microsoft's MSVC toolchain.
-
-Packages: `.deb` for Debian 13 and Ubuntu 26.04, `.rpm` for Fedora 43 and an AUR `PKGBUILD`, each
-depending on the distribution's WebKitGTK 6.0; no Flatpak or AppImage. The iOS and Android apps have
-no signed or store builds yet. Plans: [`docs/nsh-plan.md`](docs/nsh-plan.md) and
+and Rust from their distributions and rustup, and every crate has an open-source licence (`cargo
+deny`). The macOS and iOS clients need Apple's SDK and the Windows client Microsoft's MSVC
+toolchain. Plans per client: [`docs/nsh-plan.md`](docs/nsh-plan.md) and
 [`docs/mobile-plan.md`](docs/mobile-plan.md).
 
 Verified so far: the Linux app in Docker under Xvfb (Fedora 43; packages installed and started on
@@ -336,6 +309,119 @@ Debian 13, Ubuntu 26.04, Fedora 43 and Arch); the mobile app in the iOS simulato
 Pro 13-inch) and the Android emulator (phone and 10-inch tablet, Android 16). Not yet: a real Linux
 desktop, HiDPI, IME, VoiceOver and TalkBack, physical iPhones, iPads or Android devices, and amd64
 Linux packages.
+
+### Development
+
+Profile data lives in `~/Library/Application Support/Tarn` on macOS; `TARN_DATA_DIR` points Tarn at
+another directory, which then also receives downloads in its `Downloads` folder. Debug builds also
+read `TARN_TEST_FILTER_KEY`, a 64-digit hex Ed25519 public key that replaces the filter-list signing
+key so tests can install bundles they signed themselves, and `TARN_TEST_CATALOG_KEY`, which replaces
+the extension catalog's signing key in the same way; release builds ignore both.
+
+Checks per workspace (each runs in its own directory; CI runs all of them):
+
+| Where | Command |
+|---|---|
+| root (`crates/*`) | `cargo fmt --all --check && cargo clippy --all-targets --locked -- -D warnings && cargo test --locked` |
+| `nsh-shared/` | same |
+| `mobile/` | same, plus `cargo clippy --target aarch64-apple-ios-sim --all-targets --locked -- -D warnings` |
+| `linux/` | same, plus `linux/scripts/display-tests.sh` |
+| Android build | `mobile/android/build.sh` |
+| Windows (Git Bash, MSVC) | `export CEF_PATH="$(cygpath -w "$(scripts/fetch-cef.sh windows64)")"; cargo clippy --workspace --all-targets --locked -- -D warnings && cargo test --workspace --locked` |
+
+`cargo deny check` runs where a workspace has a `deny.toml`. `unsafe` code is allowed only in
+`crates/engine` and `crates/platform`, plus one export in `crates/app-dll`, and in the platform
+bindings `mobile/ios` and `mobile/android/rust`; the other root crates, `linux/` and `nsh-shared/`
+forbid it.
+
+<details>
+<summary><b>On-device translation</b></summary>
+
+On-device translation is behind the `translation` feature (`cargo run -p app --features
+translation`; `TARN_EXTRA_FEATURES=app/translation scripts/bundle.sh` for a bundle); it needs a
+Swift toolchain with the macOS 26 SDK. Its build script reads `MACOSX_DEPLOYMENT_TARGET` (default
+`14.0`) for the Swift shim, which weak-links the Translation framework, and Cargo's own `OUT_DIR`
+and `CARGO_CFG_TARGET_ARCH`. `TARN_TEST_TRANSLATION=1` runs its integration test, which needs an
+installed German–English language pack. The framework must stay weak-linked so the app starts on
+macOS 14: `otool -l target/debug/tarn | grep -A2 LC_LOAD_WEAK_DYLIB` lists
+`Translation.framework`.
+
+</details>
+
+<details>
+<summary><b>Startup timing</b></summary>
+
+`TARN_STARTUP_TRACE=1` makes the app print `tarn-startup <unix ms> <ms since main> <step>` to
+stderr when each startup step first finishes: `main`, `store open`, `first window render`,
+`built-in rules attached`, `youtube rules attached`, `filter lists attached` and `first page
+commit`. Without the variable nothing is printed; the output never names a URL.
+`scripts/startup-trace.sh [runs] [url]` builds the release binary, launches it `runs` times
+(default 5) against a temporary data folder, restoring one tab of `url` (default
+`https://example.com/`), and prints each step's median. It opens windows and loads a page over the
+network, so it runs on a Mac desktop session, not in CI; compare its output before and after a
+startup change on the same machine. WebKit keeps the temporary profile's website data store under
+`~/Library/WebKit`.
+
+`scripts/mem-at-rest.sh [runs] [tabs]` measures Tarn at rest on a Mac: on a temporary data folder,
+with a blank window and then with `tabs` local pages, it prints the median footprint of Tarn and
+the WebKit or Chromium helpers it started, their number, and their CPU seconds over 60 s idle.
+`TARN_BIN` measures a given binary instead of building one, `FEATURES=chromium` builds with
+Chromium, and `SETTLE` sets the seconds waited before measuring (default 30).
+`linux/scripts/mem-at-rest.sh [runs] [binary]` measures Linux in its container under Xvfb (PSS instead
+of footprint): a blank window and then ten pages, 30 s after the last one opened. It builds nothing and
+takes no tab count, `SETTLE`, `TARN_BIN` or `FEATURES`: run `linux/scripts/cargo.sh build` first.
+`binary` is the path inside the container (default the debug build, `/target/debug/tarn`, passed to the container as `BIN`)
+and `TARN_LINUX_IMAGE` picks the image.
+
+`TARN_FRAME_TRACE=1` prints `tarn-frame <section> <µs>` to stderr for every render: the time
+since the previous one (`interval`), the whole render and its `sidebar`, `toolbar` and `content`
+parts, and `tarn-frame resize` or `tarn-frame move` each time a web view's native frame changes size
+or only position. Render times cover
+building the element tree; GPUI's layout and paint show in `interval`. Every client also prints
+`tab-switch`, `space-switch` and `palette-query` for each switch and each query typed into the
+address or command field. The output carries section names and numbers only.
+`cargo run --release -p engine --example frame-summary < log` prints each section's count, median
+and 95th percentile.
+
+</details>
+
+<details>
+<summary><b>Filter-list signing key</b></summary>
+
+`FILTER_SIGNING_KEY` holds the base64 Ed25519 seed that `filter-bundle build` signs filter-list
+bundles with. It lives only in a GitHub Actions secret used by the `Filter lists` workflow;
+`filter-bundle keygen` prints it once to the terminal during setup. Never store it in the
+repository. Setup and rotation: [`docs/filter-lists.md`](docs/filter-lists.md).
+
+</details>
+
+<details>
+<summary><b>Packaging</b></summary>
+
+```sh
+TARN_SIGN_IDENTITY=<team identity> scripts/bundle.sh   # target/release/Tarn.app with CEF, helpers and pinned Sparkle
+scripts/check-entitlements.sh   # fails if the signed entitlements differ from the expected set
+scripts/third-party-licenses.sh # regenerates the licence lists of all five clients in packaging/ after a dependency change
+linux/packaging/build-all.sh deb-debian|deb-ubuntu|rpm|arch    # .deb, .rpm, AUR package
+```
+
+`scripts/bundle.sh` builds for the Mac it runs on; there is no universal binary.
+`TARN_SIGN_IDENTITY=none` leaves the bundle unsigned for CI's signing job; an ad-hoc signature
+cannot load the CEF framework. The app runs without the App Sandbox (Chromium's helpers and
+WebKit's content processes keep theirs): its data lives in `~/Library/Application Support/Tarn`
+and `~/Library/WebKit/de.quavon.tarn`, and the first start after a sandboxed version moves it
+there once. WebKit stays the default engine; Chromium is offered while automatic updates are on.
+A bundle whose update feed it cannot reach (a private repository, or no release yet) never gets a
+verified check and so never opens Chromium; `TARN_LOCAL_CHROMIUM=1 TARN_SIGN_IDENTITY=<identity>
+scripts/bundle.sh` builds one that opens it until 28 days after its CEF release, for your own Mac.
+The bundle carries Chromium's credits, CEF's and Sparkle's licences and the Rust crates' licences
+(Settings › Advanced › About). Signing, notarisation and releases are described in
+[`docs/release.md`](docs/release.md).
+
+The Linux packages are `.deb` for Debian 13 and Ubuntu 26.04, `.rpm` for Fedora 43 and an AUR
+`PKGBUILD`, each depending on the distribution's WebKitGTK 6.0.
+
+</details>
 
 ## Shortcuts
 
@@ -457,6 +543,7 @@ WebKit tabs and Windows).
 - Rename… (or a double-click on the row) gives a tab its own title until Reset Title.
 - Resting the pointer on a tab row shows its full title, address and state.
 - Right-click a space (its name or icon) and choose Edit Space… to change its name, colour and icon.
+- The Dock menu (the jump list on Windows) opens a New Private Window or a New Burner Window.
 
 **Sleeping tabs and memory**
 
@@ -489,109 +576,6 @@ Wikipedia, `!wa` Wolfram|Alpha, `!gh` GitHub, `!so` Stack Overflow, `!mdn` MDN, 
 crates.io, `!npm` npm, `!r` Reddit, `!a` Amazon, `!gm` Google Maps, `!gt` Google Translate. The
 full list is `BANGS` in `crates/browser-core/src/command.rs`.
 
-## Development
-
-Checks per workspace (each runs in its own directory; CI runs all of them):
-
-| Where | Command |
-|---|---|
-| root (`crates/*`) | `cargo fmt --all --check && cargo clippy --all-targets --locked -- -D warnings && cargo test --locked` |
-| `nsh-shared/` | same |
-| `mobile/` | same, plus `cargo clippy --target aarch64-apple-ios-sim --all-targets --locked -- -D warnings` |
-| `linux/` | same, plus `linux/scripts/display-tests.sh` |
-| Android build | `mobile/android/build.sh` |
-| Windows (Git Bash, MSVC) | `export CEF_PATH="$(cygpath -w "$(scripts/fetch-cef.sh windows64)")"; cargo clippy --workspace --all-targets --locked -- -D warnings && cargo test --workspace --locked` |
-
-`cargo deny check` runs where a workspace has a `deny.toml`. `unsafe` code is allowed only in
-`crates/engine` and `crates/platform`, plus one export in `crates/app-dll`, and in the platform
-bindings `mobile/ios` and `mobile/android/rust`; the other root crates, `linux/` and `nsh-shared/`
-forbid it.
-
-<details>
-<summary><b>On-device translation</b></summary>
-
-On-device translation is behind the `translation` feature (`cargo run -p app --features
-translation`; `TARN_EXTRA_FEATURES=app/translation scripts/bundle.sh` for a bundle); it needs a
-Swift toolchain with the macOS 26 SDK. Its build script reads `MACOSX_DEPLOYMENT_TARGET` (default
-`14.0`) for the Swift shim, which weak-links the Translation framework, and Cargo's own `OUT_DIR`
-and `CARGO_CFG_TARGET_ARCH`. `TARN_TEST_TRANSLATION=1` runs its integration test, which needs an
-installed German–English language pack. The framework must stay weak-linked so the app starts on
-macOS 14: `otool -l target/debug/tarn | grep -A2 LC_LOAD_WEAK_DYLIB` lists
-`Translation.framework`.
-
-</details>
-
-<details>
-<summary><b>Startup timing</b></summary>
-
-`TARN_STARTUP_TRACE=1` makes the app print `tarn-startup <unix ms> <ms since main> <step>` to
-stderr when each startup step first finishes: `main`, `store open`, `first window render`,
-`built-in rules attached`, `youtube rules attached`, `filter lists attached` and `first page
-commit`. Without the variable nothing is printed; the output never names a URL.
-`scripts/startup-trace.sh [runs] [url]` builds the release binary, launches it `runs` times
-(default 5) against a temporary data folder, restoring one tab of `url` (default
-`https://example.com/`), and prints each step's median. It opens windows and loads a page over the
-network, so it runs on a Mac desktop session, not in CI; compare its output before and after a
-startup change on the same machine. WebKit keeps the temporary profile's website data store under
-`~/Library/WebKit`.
-
-`scripts/mem-at-rest.sh [runs] [tabs]` measures Tarn at rest on a Mac: on a temporary data folder,
-with a blank window and then with `tabs` local pages, it prints the median footprint of Tarn and
-the WebKit or Chromium helpers it started, their number, and their CPU seconds over 60 s idle.
-`TARN_BIN` measures a given binary instead of building one, `FEATURES=chromium` builds with
-Chromium, and `SETTLE` sets the seconds waited before measuring (default 30).
-`linux/scripts/mem-at-rest.sh [runs] [binary]` measures Linux in its container under Xvfb (PSS instead
-of footprint): a blank window and then ten pages, 30 s after the last one opened. It builds nothing and
-takes no tab count, `SETTLE`, `TARN_BIN` or `FEATURES`: run `linux/scripts/cargo.sh build` first.
-`binary` is the path inside the container (default the debug build, `/target/debug/tarn`, passed to the container as `BIN`)
-and `TARN_LINUX_IMAGE` picks the image.
-
-`TARN_FRAME_TRACE=1` prints `tarn-frame <section> <µs>` to stderr for every render: the time
-since the previous one (`interval`), the whole render and its `sidebar`, `toolbar` and `content`
-parts, and `tarn-frame resize` or `tarn-frame move` each time a web view's native frame changes size
-or only position. Render times cover
-building the element tree; GPUI's layout and paint show in `interval`. Every client also prints
-`tab-switch`, `space-switch` and `palette-query` for each switch and each query typed into the
-address or command field. The output carries section names and numbers only.
-`cargo run --release -p engine --example frame-summary < log` prints each section's count, median
-and 95th percentile.
-
-</details>
-
-<details>
-<summary><b>Filter-list signing key</b></summary>
-
-`FILTER_SIGNING_KEY` holds the base64 Ed25519 seed that `filter-bundle build` signs filter-list
-bundles with. It lives only in a GitHub Actions secret used by the `Filter lists` workflow;
-`filter-bundle keygen` prints it once to the terminal during setup. Never store it in the
-repository. Setup and rotation: [`docs/filter-lists.md`](docs/filter-lists.md).
-
-</details>
-
-<details>
-<summary><b>Packaging (macOS)</b></summary>
-
-```sh
-TARN_SIGN_IDENTITY=<team identity> scripts/bundle.sh   # target/release/Tarn.app with CEF, helpers and pinned Sparkle
-scripts/check-entitlements.sh   # fails if the signed entitlements differ from the expected set
-scripts/third-party-licenses.sh # regenerates the licence lists of all five clients in packaging/ after a dependency change
-```
-
-`scripts/bundle.sh` builds for the Mac it runs on; there is no universal binary.
-`TARN_SIGN_IDENTITY=none` leaves the bundle unsigned for CI's signing job; an ad-hoc signature
-cannot load the CEF framework. The app runs without the App Sandbox (Chromium's helpers and
-WebKit's content processes keep theirs): its data lives in `~/Library/Application Support/Tarn`
-and `~/Library/WebKit/de.quavon.tarn`, and the first start after a sandboxed version moves it
-there once. WebKit stays the default engine; Chromium is offered while automatic updates are on.
-A bundle whose update feed it cannot reach (a private repository, or no release yet) never gets a
-verified check and so never opens Chromium; `TARN_LOCAL_CHROMIUM=1 TARN_SIGN_IDENTITY=<identity>
-scripts/bundle.sh` builds one that opens it until 28 days after its CEF release, for your own Mac.
-The bundle carries Chromium's credits, CEF's and Sparkle's licences and the Rust crates' licences
-(Settings › Advanced › About). Signing, notarisation and releases are described in
-[`docs/release.md`](docs/release.md).
-
-</details>
-
 ## Roadmap
 
 For the next year, Tarn's work is to bring every feature to all five clients and to build what
@@ -603,10 +587,6 @@ the plan docs still mark as not built:
 - New features are proposed as issues and voted on by the maintainers
   ([`CONTRIBUTING.md`](CONTRIBUTING.md), "Voting").
 
-What Tarn will not do: telemetry, analytics, accounts or crash upload; a connection the browser
-makes on its own that [`PRIVACY.md`](PRIVACY.md) does not list; a feature that reveals something
-about the user and is on before they turn it on.
-
 ## Contributing
 
 Start with a [good first issue](https://github.com/Quavon-dev/tarn-browser/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
@@ -614,11 +594,11 @@ and read [`CONTRIBUTING.md`](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_
 AI-assisted contributions follow [`AGENTS.md`](AGENTS.md). All of Tarn's code, packaging and
 release automation live in this repository; no other repository is part of the codebase.
 
-## Privacy and security
+## Security
 
-Tarn sends no telemetry and has no accounts. The connections the browser itself makes are listed in
-[`PRIVACY.md`](PRIVACY.md); report vulnerabilities privately as described in
-[`SECURITY.md`](SECURITY.md).
+Report vulnerabilities privately as described in [`SECURITY.md`](SECURITY.md). The trust
+boundaries and how each is mitigated on every client are in
+[`docs/threat-model.md`](docs/threat-model.md).
 
 ### Passkeys
 
@@ -630,7 +610,7 @@ app, which Apple grants per developer team; a build without it offers security k
 cannot fill passwords from Apple Passwords: macOS gives third-party browsers no API to read them
 (AuthenticationServices' password APIs serve credential providers and an app's own domains).
 
-## Licence
+## Licence and trademarks
 
 Tarn is free software under the GNU General Public License, version 3 or (at your option) any later
 version (`GPL-3.0-or-later`); see [`LICENSE`](LICENSE). An additional permission in
