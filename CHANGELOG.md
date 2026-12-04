@@ -277,6 +277,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 - On Windows, the keyboard shortcuts sheet and tooltips name Page Up, Page Down, the arrow keys,
   Enter, Backspace and Delete in words instead of Mac symbols, and a long list of keys wraps
   inside its column instead of running over the next one.
+- In Chromium tabs, Go Back on the certificate warning returns to the page you came from, or
+  closes a tab that has none, instead of leaving Chromium's own warning page in the tab.
 - With tabs on top, a new tab opens at the end of the strip, after the tabs you have, as in other
   browsers, and a strip too full to show every tab scrolls to the tab you switch to. With tabs at
   the side, and on a phone, a new tab still opens at the top of the list.
