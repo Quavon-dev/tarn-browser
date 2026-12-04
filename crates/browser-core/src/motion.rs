@@ -4,6 +4,8 @@
 //! Motion shared by every shell: how long a change of state takes, the curves it follows, and
 //! `Tween`, which carries a change on from where it is when the next one arrives.
 
+pub mod migrate;
+
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -82,6 +84,59 @@ pub fn bounce(t: f32) -> f32 {
 pub fn arrive(t: f32) -> (f32, f32) {
     const SHOWN_BY: f32 = 0.45;
     (spring((t / SHOWN_BY).clamp(0., 1.)), 1. - bounce(t))
+}
+
+/// The smallest a pop-up starts as it grows out of a control smaller than it, so it reads as
+/// growing rather than appearing from a dot.
+pub const GROW_FLOOR: f32 = 0.2;
+
+/// How long after a press a pop-up that opens still grows out of where it was pressed.
+pub const PRESS_FRESH: Duration = Duration::from_millis(1000);
+
+/// Where something that opens starts and an exit ends, as a move and a scale about its own centre
+/// away from where it rests. `IN_PLACE` is no move at all, for Reduce Motion.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Origin {
+    pub dx: f32,
+    pub dy: f32,
+    pub scale: f32,
+}
+
+impl Origin {
+    pub const IN_PLACE: Origin = Origin { dx: 0., dy: 0., scale: 1. };
+
+    /// A pop-up, menu or card at `shown` that grows out of the control at `control`, both as
+    /// `[x, y, width, height]` on the same screen: it starts centred on the control, about its size.
+    pub fn control(control: [f32; 4], shown: [f32; 4]) -> Self {
+        let centre = |r: [f32; 4]| (r[0] + r[2] / 2., r[1] + r[3] / 2.);
+        let ((cx, cy), (sx, sy)) = (centre(control), centre(shown));
+        let fit = |c: f32, s: f32| if s > 0. { c / s } else { 1. };
+        let scale = fit(control[2], shown[2]).max(fit(control[3], shown[3])).clamp(GROW_FLOOR, 1.);
+        Origin { dx: cx - sx, dy: cy - sy, scale }
+    }
+
+    /// A new tab or the address field it opens, at `shown`, coming up from the bottom edge of a
+    /// screen `height` tall.
+    pub fn bottom(shown: [f32; 4], height: f32) -> Self {
+        Origin { dx: 0., dy: (height - shown[1]).max(0.), scale: 1. }
+    }
+
+    pub fn or_in_place(self, reduced: bool) -> Self {
+        if reduced { Origin::IN_PLACE } else { self }
+    }
+
+    /// The move, scale and opacity at progress `t` of an entry: from the origin to rest, landing with
+    /// `arrive`'s small swing. An exit plays the same frames backwards.
+    pub fn entering(self, t: f32) -> (f32, f32, f32, f32) {
+        let (shown, ahead) = arrive(t);
+        (self.dx * ahead, self.dy * ahead, self.scale * ahead + (1. - ahead), if self == Origin::IN_PLACE { 1. } else { shown })
+    }
+
+    /// The frames of an exit at progress `t`: the entry reversed, without its swing, so it ends at the origin.
+    pub fn leaving(self, t: f32) -> (f32, f32, f32, f32) {
+        let ahead = spring(t);
+        (self.dx * ahead, self.dy * ahead, self.scale * ahead + (1. - ahead), if self == Origin::IN_PLACE { 1. } else { 1. - ahead })
+    }
 }
 
 /// A value on its way to a target. A new target starts from wherever the value is, so a change
@@ -602,5 +657,47 @@ mod tests {
         r.arm(t0 + Duration::from_secs(3600));
         let placed = r.place(8, (0., 20.), true, t0 + Duration::from_secs(3600) + MS(10));
         assert!(placed.moving && placed.opacity == 1. && !placed.fresh, "glides after an hour idle: {placed:?}");
+    }
+
+    #[test]
+    fn a_pop_up_grows_out_of_the_centre_of_its_control_and_lands_at_rest() {
+        let origin = Origin::control([300., 10., 40., 40.], [100., 60., 400., 200.]);
+        assert_eq!((origin.dx, origin.dy), (20., -130.));
+        assert_eq!(origin.scale, GROW_FLOOR, "a 40 pt button under a 400 pt card starts at the floor");
+        assert_eq!(Origin::control([0., 0., 300., 150.], [0., 0., 400., 200.]).scale, 0.75);
+        assert_eq!(Origin::control([0., 0., 500., 10.], [0., 0., 400., 200.]).scale, 1., "never starts larger than it rests");
+        let (dx, dy, scale, opacity) = origin.entering(0.);
+        assert_eq!((dx, dy, scale, opacity), (20., -130., GROW_FLOOR, 0.));
+        let rest = origin.entering(1.);
+        assert!(rest.0.abs() < 1e-3 && rest.1.abs() < 1e-3 && (rest.2 - 1.).abs() < 1e-3 && rest.3 == 1., "{rest:?}");
+    }
+
+    #[test]
+    fn an_exit_reverses_the_entry_back_into_its_control() {
+        let origin = Origin::control([0., 0., 20., 20.], [100., 100., 200., 100.]);
+        assert_eq!(origin.leaving(0.), (0., 0., 1., 1.));
+        let gone = origin.leaving(1.);
+        assert_eq!((gone.0, gone.1, gone.2, gone.3), (origin.dx, origin.dy, origin.scale, 0.));
+        let half = origin.leaving(0.5);
+        assert!(half.1 < 0. && half.1 > origin.dy && half.2 < 1. && half.2 > origin.scale, "{half:?}");
+    }
+
+    #[test]
+    fn a_new_tab_comes_up_from_the_bottom_edge() {
+        let origin = Origin::bottom([0., 120., 390., 600.], 844.);
+        assert_eq!(origin, Origin { dx: 0., dy: 724., scale: 1. });
+        assert_eq!(origin.entering(0.).1, 724.);
+        assert_eq!(Origin::bottom([0., 900., 10., 10.], 844.).dy, 0.);
+    }
+
+    #[test]
+    fn reduce_motion_shows_everything_in_place() {
+        let origin = Origin::control([0., 0., 10., 10.], [50., 50., 100., 100.]).or_in_place(true);
+        assert_eq!(origin, Origin::IN_PLACE);
+        for t in [0., 0.3, 1.] {
+            assert_eq!(origin.entering(t), (0., 0., 1., 1.));
+            assert_eq!(origin.leaving(t), (0., 0., 1., 1.));
+        }
+        assert_ne!(Origin::bottom([0., 0., 1., 1.], 10.).or_in_place(false), Origin::IN_PLACE);
     }
 }

@@ -14,7 +14,7 @@ use gpui::{
     Subscription, Window, div, prelude::FluentBuilder, px, rgba,
 };
 use store::Id;
-use ui::controls::{button, field, group, note, radio, row, section, secure_button, swatch, switch_row, tab_stop, wide_row};
+use ui::controls::{Depth, button, field, group, note, radio, row, section, secure_button, swatch, switch_row, tab_stop, wide_row};
 use ui::motion::hover_fill;
 use ui::text::bounded_title;
 use ui::text_input::{TextInput, TextInputEvent};
@@ -988,9 +988,9 @@ impl SettingsWindow {
             .gap_1()
             .p_2()
             .rounded(px(Theme::radius_group()))
-            .border_1()
-            .border_color(if focused { Theme::accent() } else { Theme::surface_edge() })
             .bg(Theme::panel_row())
+            .raised(Theme::radius_group())
+            .when(focused, |d| d.border_color(Theme::accent()))
             .cursor_pointer()
             .relative()
             .child(hover_fill(Theme::radius_group()))

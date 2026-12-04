@@ -6,7 +6,7 @@ use nsh_base::ButtonElement;
 use nsh_core::element::IntoProp;
 use nsh_core::prelude::*;
 
-use crate::controls::{glass_icon_button, key_hint, pressable, site_tile, tip, typeset};
+use crate::controls::{glass_icon_button, pressable, site_tile, tip, typeset};
 use crate::icons;
 use crate::motion::{fading, popping, popping_up};
 use crate::theme::{Paint, SYSTEM_FONT, Secure, TEXT, TEXT_SMALL, Theme};
@@ -189,16 +189,7 @@ pub fn palette_footer(on_actions: impl Fn() -> bool + Copy + 'static) -> AnyElem
         || keyboard_height().0 == 0.,
         move || {
             dynamic(move || {
-                view()
-                    .flex_row()
-                    .items_center()
-                    .justify_end()
-                    .gap_4()
-                    .px_4()
-                    .h(px(FOOTER))
-                    .border_t_1()
-                    .border_color(Theme::hairline)
-                    .children(browser_core::palette::footer_hints(on_actions()).iter().map(|(key, does)| key_hint(key, does)))
+                crate::grouped::hint_row(browser_core::palette::footer_hints(on_actions())).px_4().h(px(FOOTER)).border_t_1().border_color(Theme::hairline)
             })
         },
     )
@@ -285,7 +276,7 @@ pub fn palette(
         .px_4()
         .child(fading(dim))
         .child(view().flex_grow(1.))
-        .child(popping_up(card))
+        .child(if crate::motion::from_origin() { crate::motion::Grow::from_press().bind(card) } else { popping_up(card) })
         .child(view().flex_grow(6.))
 }
 

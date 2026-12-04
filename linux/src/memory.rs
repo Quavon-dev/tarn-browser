@@ -16,7 +16,6 @@ use crate::browser::Browser;
 use crate::browser::pages::Request;
 
 const WINDOW: Duration = Duration::from_secs(60);
-const MB: f64 = (1u64 << 20) as f64;
 const TICK_NS: u64 = 10_000_000;
 const WEB_PROCESS: &str = "WebKitWebProces";
 const HEAVY_TABS: usize = 3;
@@ -75,10 +74,7 @@ pub fn costs<K: Copy + Eq + Hash>(tabs: &[(K, i32)], samples: &Samples) -> HashM
         .collect()
 }
 
-pub fn size(bytes: u64) -> String {
-    let mb = bytes as f64 / MB;
-    if mb < 1000. { format!("{mb:.0} MB") } else { format!("{:.1} GB", mb / 1024.) }
-}
+pub use browser_core::library::memory_size as size;
 
 pub fn detail(cost: Option<Cost>, asleep: bool) -> String {
     let Some(cost) = cost.filter(|_| !asleep) else { return if asleep { "Sleeping" } else { "Not measured" }.into() };
@@ -222,6 +218,12 @@ impl Browser {
 
     pub fn tab_costs(&self) -> HashMap<TabKey, Cost> {
         costs(&self.tab_processes(), &self.samples)
+    }
+
+    /// What the open tabs' page processes use together, once one has been measured; a process
+    /// several tabs share counts once.
+    pub fn memory_used(&self) -> Option<u64> {
+        browser_core::library::memory_used(self.tab_processes().into_iter().map(|(_, pid)| pid), |pid| self.samples.latest(pid).map(|u| u.footprint))
     }
 
     pub fn heavy_tabs(&self) -> HashSet<TabKey> {

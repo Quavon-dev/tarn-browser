@@ -396,6 +396,9 @@ decisions come from `browser_core::tarn_ext`.
 - **Gap: playing media on Android.** Android has no isolated world that runs as the user's gesture, so the
   `media` command's `play` is refused where the page's media needs one (`setMediaPlaybackRequiresUserGesture`);
   pause and seek work.
+- **Gap: importing from another browser.** iOS and Android keep each app's data inside its own
+  sandbox, so Tarn cannot find or read another browser's bookmarks, history or cookies there;
+  setup has no import step on either, and its pages never fly in.
 - **Gap: other browsers' icons in setup on iOS.** iOS keeps an installed app's icon out of
   another app's sandbox, so setup's browser and app tiles show the brand's glyph (or its letter)
   in place of the installed icon. Android could read installed icons through `PackageManager`
@@ -1010,6 +1013,11 @@ there is no motion yet, no tooltips (touch) and no accent picker (the stored mac
 macOS icon set has no share or ellipsis glyph, so Share uses `arrow-up-right` and Menu uses `sidebar`.
 Permission prompts offer Allow Once, Deny and Always Allow instead of the Mac's Allow and Deny with a Remember
 toggle, which would be a second tap target on a phone; Always Allow is what Remember saves.
+There is no Library pop-up: History, Downloads and the Reading List are sheets pushed from the menu, and the
+menu's Downloads and Reading List rows carry the Library's quiet counts of downloads in progress and saved pages
+(`browser_core::library::Counts`). Bookmarks and Memory have no page of their own on mobile, so their counts have
+no row to sit on. The sheets' rows take no keyboard selection, so the desktop Library's footer of what Return and
+⌘⌫ do has nothing to describe there.
 Settings › Browsing › Suggestions turns the history rows and the address field's inline completion off, as on macOS;
 both are computed on the device from local history.
 Screenshots: `mobile/ios/evidence/design/` (phone and iPad).

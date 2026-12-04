@@ -17,7 +17,7 @@ use crate::browser::{Browser, Notice};
 use crate::controls::{accent_pill, choices, group, group_row, icon_pill, label, pill, pill_grid, segmented, small, switch};
 use crate::icons;
 use crate::shortcuts;
-use crate::theme::Theme;
+use crate::theme::{Paint, Theme};
 use crate::webview;
 use browser_core::closed::ARCHIVE_AFTER;
 use browser_core::command::ENGINES;
@@ -470,8 +470,8 @@ fn data_row(name: &str, detail: &str, action: AnyElement) -> View {
         .px_3()
         .py_2()
         .min_h(px(40.))
-        .border_b_1()
-        .border_color(Theme::separator())
+        .relative()
+        .child(tarn_nsh_shared::grouped::rule())
         .child(view().flex_1().min_w(px(200.)).child(label(name.to_owned())).when(!detail.is_empty(), |v| v.child(small(detail.to_owned()))))
         .child(action)
 }
@@ -592,8 +592,9 @@ fn tab_button(name: String, glyph: &'static str, selected: bool, dimmed: bool, o
         .px(px(10.))
         .pt(px(6.))
         .pb(px(4.))
-        .rounded(px(Theme::radius_row()))
-        .bg(if selected { Theme::selected() } else { rgba(0) })
+        .rounded(px(Theme::radius_group()))
+        .bg(if selected { Theme::lifted() } else { rgba(0) })
+        .when(selected, |r| r.raised())
         .smooth()
         .hover(|s| s.bg(Theme::hover()))
         .when(dimmed, |r| r.opacity(0.4))
@@ -648,8 +649,6 @@ fn bar(ui: Ui, current: Pane) -> View {
         .flex_col()
         .gap_1()
         .pb_2()
-        .border_b_1()
-        .border_color(Theme::hairline())
         .child(
             view()
                 .flex_row()
@@ -753,9 +752,7 @@ pub fn settings_panel(ui: Ui) -> AnyElement {
         .p_4()
         .rounded(px(Theme::radius_card()))
         .bg(Theme::panel())
-        .border_1()
-        .border_color(Theme::surface_edge())
-        .shadow(Theme::elevation(18., 48.))
+        .shadow(Theme::raise().into_iter().chain(Theme::elevation(18., 48.)).collect::<Vec<_>>())
         .child(bar(ui, current))
         .child(
             scroll().flex_1().child(
@@ -808,8 +805,7 @@ fn pane_body(ui: Ui, pane: Pane, head: View) -> Option<View> {
                     .h(px(24.))
                     .px_2()
                     .rounded(px(Theme::radius_small()))
-                    .border_1()
-                    .border_color(Theme::hairline())
+                    .sunken()
                     .text_color(Theme::muted())
                     .child(crate::icons::icon(crate::icons::LOCK, 11.))
                     .child(small(kept));
@@ -851,8 +847,6 @@ fn pane_body(ui: Ui, pane: Pane, head: View) -> Option<View> {
                     Some(more) => described_more(row, note.to_owned(), more.to_owned()),
                     None => described(row, note.to_owned()),
                 }
-                .border_b_1()
-                .border_color(Theme::separator())
             };
             body.child(captioned("Memory", "Sleeping tabs reload when you return; pinned tabs and tabs playing media stay awake."))
                 .child(

@@ -439,9 +439,7 @@ pub fn glyph_switch(glyph: &'static str, name: impl Into<String>, on: impl Fn() 
 
 fn switch_with(glyph: Option<&'static str>, name: String, on: impl Fn() -> bool + Copy + 'static, toggle: impl Fn() + 'static) -> ButtonElement {
     let m = metrics();
-    let (width, height) = m.track;
     let spoken = name.clone();
-    let knob = sliding_knob(move || if on() { width - height } else { 0. });
     let held = crate::motion::Tween::new(0.);
     let hold = move |down: bool| held.to(f32::from(u8::from(down)), if down { PRESS } else { SETTLE });
     let stretch = move || held.get() * KNOB_STRETCH;
@@ -466,29 +464,36 @@ fn switch_with(glyph: Option<&'static str>, name: String, on: impl Fn() -> bool 
         .gap(px(10.))
         .children(glyph.map(|g| view().text_color(Theme::muted).child(icons::icon(g, GLYPH))))
         .child(label(name).flex_1())
+        .child(switch_track(on, stretch))
+}
+
+/// A switch's track and knob, which slides across as `on` changes and stretches by `stretch`.
+pub fn switch_track(on: impl Fn() -> bool + Copy + 'static, stretch: impl Fn() -> f32 + Copy + 'static) -> View {
+    let m = metrics();
+    let (width, height) = m.track;
+    let knob = sliding_knob(move || if on() { width - height } else { 0. });
+    view()
+        .w(px(width))
+        .h(px(height))
+        .flex_none()
+        .p(px((height - m.thumb) / 2.))
+        .rounded_full()
+        .flex_row()
+        .bg(move || if on() { Theme::accent_text() } else { Theme::faint() })
+        .style_with(move |s| if on() { s } else { s.shadow(Theme::sink()) })
+        .transition_colors()
+        .duration(move || transition_ms(POP))
         .child(
             view()
-                .w(px(width))
-                .h(px(height))
-                .p(px((height - m.thumb) / 2.))
+                .w(move || px(m.thumb + stretch()))
+                .ml(move || px(if on() { -stretch() } else { 0. }))
+                .h(px(m.thumb))
                 .rounded_full()
-                .flex_row()
-                .bg(move || if on() { Theme::accent_text() } else { Theme::faint() })
-                .style_with(move |s| if on() { s } else { s.shadow(Theme::sink()) })
+                .bg(move || if on() { Theme::on_fill(Theme::accent_text()) } else { Theme::on_accent() })
+                .shadow(Theme::elevation(1., 2.))
+                .bind_translate_x(&knob)
                 .transition_colors()
-                .duration(move || transition_ms(POP))
-                .child(
-                    view()
-                        .w(move || px(m.thumb + stretch()))
-                        .ml(move || px(if on() { -stretch() } else { 0. }))
-                        .h(px(m.thumb))
-                        .rounded_full()
-                        .bg(move || if on() { Theme::on_fill(Theme::accent_text()) } else { Theme::on_accent() })
-                        .shadow(Theme::elevation(1., 2.))
-                        .bind_translate_x(&knob)
-                        .transition_colors()
-                        .duration(move || transition_ms(POP)),
-                ),
+                .duration(move || transition_ms(POP)),
         )
 }
 
@@ -628,12 +633,13 @@ pub fn section_with(name: impl Into<String>, description: impl Into<String>) -> 
 }
 
 /// `control` inside a group with its short explanation right under it.
+/// A row of a group with a note under its control, and the group's line under both.
 pub fn described(control: impl IntoElement, note: impl IntoReactive<SharedString>) -> View {
-    view().child(control).child(view().px_3().pb_2().child(hint(note)))
+    view().relative().child(control).child(view().px_3().pb_2().child(hint(note))).child(crate::grouped::rule())
 }
 
 pub fn described_more(control: impl IntoElement, note: impl Into<SharedString>, more: impl Into<SharedString>) -> View {
-    view().child(control).child(view().px_3().pb_2().child(note_more(note, more)))
+    view().relative().child(control).child(view().px_3().pb_2().child(note_more(note, more))).child(crate::grouped::rule())
 }
 
 pub fn note_more(note: impl Into<SharedString>, more: impl Into<SharedString>) -> View {
@@ -752,7 +758,8 @@ fn row_frame(ix: usize) -> View {
         .px_3()
         .py_1()
         .min_h(px(metrics().switch_row))
-        .when(ix > 0, |v| v.border_t_1().border_color(Theme::separator))
+        .relative()
+        .when(ix > 0, |v| v.child(crate::grouped::rule_above()))
 }
 
 pub fn row_text(title: String, detail: String) -> View {
@@ -762,8 +769,10 @@ pub fn row_text(title: String, detail: String) -> View {
         .when(!detail.is_empty(), |v| v.child(hint(detail).number_of_lines(1_u32)))
 }
 
+/// Rows that share one raised card, without an outline; it clips, so the `grouped::rule` under
+/// its last row does not show.
 pub fn group() -> View {
-    view().flex_col().rounded(px(Theme::radius_group())).bg(Theme::panel_row).raised()
+    view().flex_col().rounded(px(Theme::radius_group())).bg(Theme::panel_row).raised().overflow_hidden()
 }
 
 pub fn glyph_tile(source: &str, size: f32, fill: impl Fn() -> Rgba + 'static, color: impl Fn() -> Rgba + 'static) -> View {

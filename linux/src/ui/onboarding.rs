@@ -14,16 +14,20 @@ use browser_core::shortcuts::CtrlTab;
 use browser_core::theme_library::Tint;
 use nsh_core::prelude::*;
 use shield::ShieldLevel;
+use tarn_nsh_shared::grouped::{self, Mark};
+use tarn_nsh_shared::import_scene;
 use tarn_nsh_shared::motion::{animates, popping, reduced};
 
 use super::tools::note;
 use super::{Panel, Ui, act, read, show};
 use crate::browser::Browser;
-use crate::controls::{accent_pill, label, pill, segmented, small};
+use crate::controls::{label, pill, segmented, small};
 use crate::icons;
 use crate::theme::{Paint, Theme};
 
 const LOOP: f32 = 2400.;
+const HEADING: f32 = 28.;
+const UP_NEXT: f32 = 0.75;
 const INTRO: f32 = intro::DURATION.as_millis() as f32;
 
 thread_local! {
@@ -38,6 +42,8 @@ pub struct Setup {
     intro: bool,
     /// Installed app icon files: `Source::ALL`, then `APPS`.
     icons: Vec<Option<String>>,
+    /// The profile's first bookmarks, whose stored icons the import step's pages show.
+    pages: Vec<String>,
 }
 
 /// What the panel shows of the flow, so the signal notices every change it draws.
@@ -82,15 +88,15 @@ pub fn open(ui: Ui) -> bool {
     let pending = ui.setup.get_untracked();
     ui.setup.set(None);
     let found = std::env::home_dir().map(|home| browser_core::import::sources(&home)).unwrap_or_default();
-    let Some(flow) = target(ui, |t| {
+    let Some((flow, pages)) = target(ui, |t| {
         setup::begin(t.store).ok();
-        Flow::new(t, Client::Desktop, found, browser_core::import::available())
+        (Flow::new(t, Client::Desktop, found, browser_core::import::available()), setup::import_step::pages(t.store, t.profile))
     }) else {
         ui.setup.set(pending);
         return false;
     };
     let icons = Source::ALL.iter().map(|s| installed_icon(s.desktop_icons())).chain((0..APPS.len()).map(|ix| installed_icon(setup::app_icons(ix).1))).collect();
-    ui.setup.set(Some(Setup { flow, error: None, intro: false, icons }));
+    ui.setup.set(Some(Setup { flow, error: None, intro: false, icons, pages }));
     let start = ui.snap.with_untracked(|s| !s.tab || s.blank);
     if start && ui.panel.get_untracked() != Panel::Setup {
         show(ui, Panel::Setup);
@@ -155,9 +161,6 @@ fn run(ui: Ui, action: impl FnOnce(&mut Setup, &Target<crate::shortcuts::Linux>)
     let on_shield = ui.setup.with_untracked(|s| s.as_ref().is_some_and(|s| s.flow.step() == Step::Shield));
     if !on_shield && ui.confirm.with_untracked(|c| c.as_deref() == Some("lockdown")) {
         ui.confirm.set(None);
-    }
-    if ui.setup.with_untracked(|s| s.as_ref().is_some_and(|s| s.flow.step() == Step::Import)) {
-        super::import::load(ui);
     }
 }
 
@@ -310,79 +313,37 @@ fn engine_logo(ui: Ui, ix: usize, size: f32) -> AnyElement {
     logo(ENGINES.get(ix).and_then(|e| favicon(ui, e.site())), setup::engine_brand(ix), setup::engine_mark(ix), size)
 }
 
-fn check_badge(on: bool) -> View {
-    let badge = view().w(px(20.)).h(px(20.)).flex_none().rounded_full().items_center().justify_center();
-    if on {
-        badge.bg(Theme::accent()).child(icons::icon(icons::CHECK, 12.).text_color(Theme::on_accent()))
-    } else {
-        badge.border_1().border_color(Theme::faint())
-    }
-}
-
 fn tile(name: &str, mark: AnyElement, on: bool, press: impl Fn() + 'static) -> AnyElement {
-    tarn_nsh_shared::controls::pressable(name.to_owned(), press)
+    let button = tarn_nsh_shared::controls::pressable(name.to_owned(), press)
         .selected(on)
-        .relative()
         .w(px(90.))
         .h(px(92.))
         .flex_col()
         .items_center()
         .justify_center()
         .gap_2()
-        .rounded(px(Theme::radius_tile()))
-        .bg(if on { Theme::accent_soft() } else { Theme::control() })
-        .border_1()
-        .border_color(if on { Theme::accent() } else { Theme::control() })
         .child(mark)
-        .child(label(name.to_owned()).text_color(if on { Theme::text() } else { Theme::muted() }))
-        .children(on.then(|| view().absolute().top(px(6.)).right(px(6.)).child(check_badge(true))))
-        .into_element()
+        .child(label(name.to_owned()).text_color(Theme::text()));
+    grouped::tile(button, move || on).into_element()
 }
 
 fn list() -> View {
-    view().flex_col().rounded(px(Theme::radius_group())).bg(Theme::panel_row()).border_1().border_color(Theme::surface_edge())
+    grouped::option_group()
 }
 
-/// One row of a choice list. The first and last rows round their own corners, since the list's
-/// rounding does not clip them.
-fn option(name: String, about: String, lead: Option<AnyElement>, on: bool, (first, last): (bool, bool), press: impl Fn() + 'static) -> AnyElement {
-    let corner = px((Theme::radius_group() - 1.).max(0.));
-    let words = view()
-        .flex_col()
-        .flex_1()
-        .gap(px(2.))
-        .child(label(name.clone()).font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM }))
-        .children((!about.is_empty()).then(|| caption(about.clone())));
-    tarn_nsh_shared::controls::pressable(name, press)
-        .selected(on)
-        .flex_row()
-        .items_center()
-        .gap_3()
-        .px_4()
-        .py_2()
-        .min_h(px(if about.is_empty() { 46. } else { 58. }))
-        .when(first, |d| d.rounded_t(corner))
-        .when(last, |d| d.rounded_b(corner))
-        .when(!first, |d| d.border_t_1().border_color(Theme::separator()))
-        .bg(if on { Theme::accent_soft() } else { rgba(0) })
-        .children(lead)
-        .child(words)
-        .child(check_badge(on))
-        .into_element()
+fn option(name: String, about: String, lead: Option<AnyElement>, (mark, on): (Mark, bool), press: impl Fn() + 'static) -> AnyElement {
+    grouped::option_row(name, about, lead, (mark, move || on), press).into_element()
 }
 
 fn options<T: Copy + PartialEq + 'static>(ui: Ui, list_of: Vec<(T, String, String)>, current: T, set: fn(&mut Choices, T)) -> View {
-    let n = list_of.len();
     list().children(
-        list_of
-            .into_iter()
-            .enumerate()
-            .map(|(ix, (value, name, about))| option(name, about, None, value == current, (ix == 0, ix + 1 == n), move || choose(ui, |c| set(c, value)))),
+        list_of.into_iter().map(|(value, name, about)| option(name, about, None, (Mark::Radio, value == current), move || choose(ui, |c| set(c, value)))),
     )
 }
 
+/// A small heading over a control or a group of rows.
 fn titled(name: &str, control: impl IntoElement) -> View {
-    view().flex_col().gap_2().child(caption(name)).child(control)
+    view().flex_col().gap(px(6.)).child(view().pl(px(2.)).child(caption(name).font_weight(FontWeight::SEMIBOLD))).child(control)
 }
 
 fn dot(name: String, colour: u32, on: bool, press: impl Fn() + 'static) -> AnyElement {
@@ -392,14 +353,12 @@ fn dot(name: String, colour: u32, on: bool, press: impl Fn() + 'static) -> AnyEl
         .h(px(24.))
         .rounded_full()
         .bg(rgb(colour))
-        .border_color(if on { Theme::text() } else { Theme::hairline() })
-        .when(on, |b| b.border_2())
-        .when(!on, |b| b.border_1())
+        .style_with(move |s| s.shadow(grouped::swatch_ring(on, Theme::panel())))
         .into_element()
 }
 
-/// A slider: a slim rounded track and a round knob filled with the value's own colour.
-fn bar(ui: Ui, which: Bar, name: &str, value: f32, fill: View, knob: Rgba) -> View {
+/// A slider: a track sunk into the surface and a raised white knob.
+fn bar(ui: Ui, which: Bar, name: &str, value: f32, fill: View) -> View {
     let width = Rc::new(Cell::new(0f32));
     let (laid, pressed, dragged) = (width.clone(), width.clone(), width);
     let at = move |x: f32, w: f32| {
@@ -419,7 +378,7 @@ fn bar(ui: Ui, which: Bar, name: &str, value: f32, fill: View, knob: Rgba) -> Vi
     }
     view()
         .relative()
-        .h(px(24.))
+        .h(px(grouped::SLIDER_TRACK))
         .w_full()
         .focusable(true)
         .accessible(true)
@@ -438,20 +397,13 @@ fn bar(ui: Ui, which: Bar, name: &str, value: f32, fill: View, knob: Rgba) -> Vi
             "decrement" => set_bar(ui, which, value - bar_step(which)),
             _ => {}
         })
-        .child(view().absolute().left_0().right_0().top(px(8.)).h(px(8.)).child(fill))
+        .child(grouped::slider_track(fill))
         .child(
-            view()
+            grouped::slider_knob()
                 .absolute()
-                .top(px(1.))
+                .top(px((grouped::SLIDER_TRACK - grouped::SLIDER_KNOB) / 2.))
                 .left(relative(value.clamp(0., 1.)))
-                .ml(px(-11.))
-                .w(px(22.))
-                .h(px(22.))
-                .rounded_full()
-                .bg(knob)
-                .border_2()
-                .border_color(rgb(0xffffff))
-                .shadow(Theme::elevation(1., 4.)),
+                .ml(px(-grouped::SLIDER_KNOB / 2.)),
         )
 }
 
@@ -462,8 +414,8 @@ fn gradient_fill(stops: &[u32]) -> View {
         view()
             .flex_1()
             .h_full()
-            .when(ix == 0, |d| d.rounded_l(px(4.)))
-            .when(ix + 1 == pieces, |d| d.rounded_r(px(4.)))
+            .when(ix == 0, |d| d.rounded_l(px(grouped::SLIDER_TRACK / 2.)))
+            .when(ix + 1 == pieces, |d| d.rounded_r(px(grouped::SLIDER_TRACK / 2.)))
             .bg_linear(deg(90.))
             .gradient_from(rgb(w[0]))
             .gradient_to(rgb(w[1]))
@@ -472,7 +424,7 @@ fn gradient_fill(stops: &[u32]) -> View {
 }
 
 fn level_fill(value: f32) -> View {
-    view().w_full().h_full().rounded_full().bg(Theme::control()).child(view().h_full().w(relative(value)).rounded_full().bg(Theme::accent()))
+    view().w_full().h_full().rounded_full().bg(alpha(Theme::text(), 0.12)).child(view().h_full().w(relative(value)).rounded_full().bg(Theme::accent()))
 }
 
 fn colour_body(ui: Ui, s: &Setup) -> View {
@@ -509,7 +461,6 @@ fn colour_body(ui: Ui, s: &Setup) -> View {
     let angle = tint.as_ref().map_or(135, |t| t.angle);
     let light = tint.as_ref().is_some_and(|t| t.light);
     let base = tint.as_ref().and_then(|t| t.colours.first().copied()).unwrap_or(0x8c8c8c);
-    let picked = rgb(setup::colour(hue, shade));
     let set_tint = move |f: Box<dyn FnOnce(&mut Tint)>| choose(ui, |c| f(c.tint.get_or_insert_with(Tint::default)));
     let directions = segmented("tint-angle", ANGLES.map(|(a, n)| (a, n.to_owned())).to_vec(), angle, move |a| set_tint(Box::new(move |t| t.angle = a)));
     let scheme =
@@ -519,11 +470,11 @@ fn colour_body(ui: Ui, s: &Setup) -> View {
             .p_4()
             .gap_4()
             .children((count > 0).then_some(colours))
-            .child(titled("Colour", bar(ui, Bar::Hue, "Colour", s.flow.bar(Bar::Hue), gradient_fill(&hues), picked)))
-            .child(titled("Shade", bar(ui, Bar::Shade, "Shade", s.flow.bar(Bar::Shade), gradient_fill(&shades), picked)))
+            .child(titled("Colour", bar(ui, Bar::Hue, "Colour", s.flow.bar(Bar::Hue), gradient_fill(&hues))))
+            .child(titled("Shade", bar(ui, Bar::Shade, "Shade", s.flow.bar(Bar::Shade), gradient_fill(&shades))))
             .child(titled(
                 &format!("Intensity · {intensity} %"),
-                bar(ui, Bar::Intensity, "Intensity", s.flow.bar(Bar::Intensity), gradient_fill(&[0x3a3a3c, base]), rgb(base)),
+                bar(ui, Bar::Intensity, "Intensity", s.flow.bar(Bar::Intensity), gradient_fill(&[0x3a3a3c, base])),
             ))
             .child(view().flex_row().flex_wrap().gap_6().child(titled("Direction", directions)).child(titled("Appearance", scheme))),
     )
@@ -555,23 +506,16 @@ fn body(ui: Ui, s: &Setup) -> View {
             c.archive,
             |c, v| c.archive = v,
         ),
-        Step::Habits => {
-            let shown: Vec<_> = setup::habits(Client::Desktop).collect();
-            let n = shown.len();
-            list().children(shown.into_iter().enumerate().map(|(row, (ix, habit))| {
-                option(habit.title.into(), habit.note.into(), None, c.habits[ix], (row == 0, row + 1 == n), move || {
-                    choose(ui, |c| c.habits[ix] = !c.habits[ix])
-                })
-            }))
-        }
+        Step::Habits => list().children(setup::habits(Client::Desktop).map(|(ix, habit)| {
+            option(habit.title.into(), habit.note.into(), None, (Mark::OnOff, c.habits[ix]), move || choose(ui, |c| c.habits[ix] = !c.habits[ix]))
+        })),
         Step::Privacy => view().flex_col().gap_5().children(privacy::Group::ALL.into_iter().filter_map(|group| {
             let shown = privacy_shown(group);
-            let n = shown.len();
-            (n > 0).then(|| {
+            (!shown.is_empty()).then(|| {
                 titled(
                     group.title(),
-                    list().children(shown.into_iter().enumerate().map(|(row, (ix, choice))| {
-                        option(choice.name.into(), choice.note.into(), None, c.privacy[ix], (row == 0, row + 1 == n), move || {
+                    list().children(shown.into_iter().map(|(ix, choice)| {
+                        option(choice.name.into(), choice.note.into(), None, (Mark::OnOff, c.privacy[ix]), move || {
                             choose(ui, |c| c.privacy[ix] = !c.privacy[ix])
                         })
                     })),
@@ -590,11 +534,10 @@ fn body(ui: Ui, s: &Setup) -> View {
                 .child(view().flex_row().flex_wrap().gap_2().children(tiles))
                 .children(c.source.map(|src| small(src.style()).text_color(Theme::accent_text())))
         }
-        Step::Import => view()
-            .flex_col()
-            .gap_3()
-            .child(note(format!("Tarn found {} on this computer. You choose what comes over.", c.source.map_or("", Source::label))))
-            .child(super::import::body(ui)),
+        Step::Import => {
+            let source = c.source.unwrap_or(Source::Fresh);
+            import_scene::found(source, source_logo(s, source, 36.), "this computer", pill("Choose What to Import…", move || super::import::open(ui)))
+        }
         Step::Tabs => options(
             ui,
             vec![
@@ -614,14 +557,12 @@ fn body(ui: Ui, s: &Setup) -> View {
         Step::Frame => {
             let list = options(ui, Preset::ALL.map(|p| (p, p.label().into(), p.note().into())).to_vec(), Preset::of(c.margin), |c, p| c.margin = p.margin());
             let value = s.flow.bar(Bar::Thickness);
-            let thickness = (c.margin > 0)
-                .then(|| titled(&format!("Thickness · {} pt", c.margin), bar(ui, Bar::Thickness, "Thickness", value, level_fill(value), Theme::accent())));
+            let thickness =
+                (c.margin > 0).then(|| titled(&format!("Thickness · {} pt", c.margin), bar(ui, Bar::Thickness, "Thickness", value, level_fill(value))));
             view().flex_col().gap_5().child(list).children(thickness)
         }
         Step::Search => list().children(ENGINES.iter().enumerate().map(|(ix, e)| {
-            option(e.name.to_owned(), String::new(), Some(engine_logo(ui, ix, 22.)), ix == c.engine, (ix == 0, ix + 1 == ENGINES.len()), move || {
-                choose(ui, |c| c.engine = ix)
-            })
+            option(e.name.to_owned(), String::new(), Some(engine_logo(ui, ix, 22.)), (Mark::Radio, ix == c.engine), move || choose(ui, |c| c.engine = ix))
         })),
         Step::Shield => {
             options(ui, ShieldLevel::ALL.map(|l| (l, setup::shield_label(l).into(), setup::shield_note(l).into())).to_vec(), c.shield, |c, v| c.shield = v)
@@ -633,17 +574,7 @@ fn body(ui: Ui, s: &Setup) -> View {
         ),
         Step::Ready => list().children(c.summary(&s.flow.steps, |p| p.offered(s.flow.client)).into_iter().enumerate().map(|(ix, line)| {
             let (what, value) = line.split_once(": ").unwrap_or((line.as_str(), ""));
-            view()
-                .flex_row()
-                .items_center()
-                .gap_3()
-                .px_4()
-                .h(px(40.))
-                .when(ix > 0, |d| d.border_t_1().border_color(Theme::separator()))
-                .child(icons::icon(icons::CHECK, 14.).text_color(Theme::accent_text()))
-                .child(label(what.to_owned()).flex_1().text_color(Theme::muted()))
-                .child(label(value.to_owned()).text_color(Theme::text()))
-                .into_element()
+            grouped::summary_row(what.to_owned(), value.to_owned(), ix == 0).into_element()
         })),
     }
 }
@@ -873,9 +804,7 @@ fn mini_window(ui: Ui, s: &Setup, active: usize, overlay: Option<View>) -> View 
         .rounded(px(Theme::radius_card()))
         .overflow_hidden()
         .paint(Theme::backdrop())
-        .border_1()
-        .border_color(Theme::surface_edge())
-        .shadow(Theme::elevation(8., 24.))
+        .shadow(grouped::floating())
         .child(body)
         .children(overlay)
 }
@@ -987,20 +916,8 @@ fn cycle(delay: f32) -> KeyframeTiming {
     KeyframeTiming::new(LOOP).easing(Easing::Linear).delay(delay).infinite()
 }
 
-/// A soft light behind the preview's subject: rings of the accent, faintest outside.
-fn glow(size: f32) -> View {
-    let ring = |scale: f32, a: f32| view().w(px(size * scale)).h(px(size * scale)).rounded_full().bg(alpha(Theme::accent(), a)).items_center().justify_center();
-    view()
-        .absolute()
-        .top(relative(0.5))
-        .left(relative(0.5))
-        .mt(px(-size / 2.))
-        .ml(px(-size / 2.))
-        .child(ring(1., 0.04).child(ring(0.72, 0.05).child(ring(0.46, 0.07))))
-}
-
 fn stage(subject: impl IntoElement, glow_size: f32) -> View {
-    view().relative().flex_col().items_center().child(glow(glow_size)).child(subject)
+    view().relative().flex_col().items_center().child(grouped::accent_glow(glow_size)).child(subject)
 }
 
 /// Where you come from, a trail of light, and Tarn.
@@ -1295,14 +1212,10 @@ fn preview(ui: Ui, s: &Setup) -> View {
             let subject = if Source::browser(c.source).is_some() { from_to(s, c.source) } else { constellation(ui, s) };
             stage(centre.gap_8().child(subject).child(words), 520.)
         }
-        Step::Import => stage(
-            centre
-                .gap_6()
-                .child(from_to(s, c.source))
-                .child(view().flex_col().gap_2().children(["Bookmarks", "History", "Sign-ins"].map(|k| check_row(k, true))))
-                .child(caption("Read from this device only")),
-            460.,
-        ),
+        Step::Import => {
+            let pages = s.pages.iter().map(|url| favicon(ui, url)).collect();
+            stage(centre.gap_6().child(import_scene::stage(c.source.unwrap_or(Source::Fresh), pages)).child(caption("Read from this device only")), 460.)
+        }
         Step::CtrlTab => {
             let (overlay, active) = match c.ctrl_tab {
                 CtrlTab::Recent => (switcher_overlay(ui, s), 0),
@@ -1375,6 +1288,7 @@ fn up_next(step: Step) -> View {
         .flex_col()
         .gap_1()
         .pt_10()
+        .opacity(UP_NEXT)
         .child(small("Up next").font_weight(FontWeight::SEMIBOLD).text_color(Theme::faint()))
         .child(heading(step.title(), 20.).text_color(Theme::muted()))
         .child(small(step.note()).text_color(Theme::faint()))
@@ -1405,42 +1319,42 @@ pub fn panel(ui: Ui) -> AnyElement {
                 .child(small(format!("Step {} of {}", s.flow.at + 1, s.flow.steps.len())).text_color(Theme::faint()).flex_1())
                 .child(crate::controls::icon_button(icons::CLOSE, "Close Setup (Esc)", move || close(ui))),
         )
-        .child(
-            view().flex_row().gap_1().children(
-                (0..s.flow.steps.len())
-                    .map(|ix| view().flex_1().h(px(4.)).rounded_full().bg(if ix <= s.flow.at { Theme::accent() } else { Theme::control() }).into_element()),
-            ),
-        );
+        .child(grouped::step_bar(s.flow.steps.len(), s.flow.at));
     let content = view()
         .flex_col()
         .gap_2()
-        .child(heading(step.title(), 30.).font_weight(FontWeight::SEMIBOLD))
+        .child(heading(step.title(), HEADING).font_weight(FontWeight::SEMIBOLD))
         .child(view().pb_5().child(note(step.note())))
         .child(body(ui, &s))
         .children(s.error.clone().map(|e| small(e).pt_2().text_color(Theme::warning())))
         .children((step == Step::Shield).then(|| view().pt_3().child(super::lockdown_confirm(ui))))
         .children(s.flow.steps.get(s.flow.at + 1).map(|n| up_next(*n)));
-    let mut footer = view().flex_row().items_center().gap_2().pt_3().border_t_1().border_color(Theme::separator());
+    let mut footer = grouped::band().px_6();
     if s.flow.at > 0 {
-        footer = footer.child(crate::controls::icon_button(icons::CHEVRON_LEFT, "Back (Alt+Left)", move || back(ui)));
+        footer = footer.child(grouped::raised_button(crate::controls::icon_button(icons::CHEVRON_LEFT, "Back (Alt+Left)", move || back(ui))));
     }
-    footer = footer.child(accent_pill(primary, move || next(ui)));
+    footer = footer.child(grouped::glow_pill(primary, move || next(ui)));
     if !last {
         footer = footer.child(pill("Skip", move || skip(ui)));
     }
     footer = footer.child(view().flex_1()).child(caption("Enter to continue"));
-    let questions =
-        view().flex_col().w(relative(0.46)).min_w(px(380.)).max_w(px(600.)).gap_4().p_6().child(header).child(scroll().flex_1().child(content)).child(footer);
+    let questions = view()
+        .flex_col()
+        .w(relative(0.46))
+        .min_w(px(380.))
+        .max_w(px(600.))
+        .child(view().flex_col().flex_1().min_h(px(0.)).gap_4().px_6().pt_6().pb_4().child(header).child(scroll().flex_1().child(content)))
+        .child(footer);
     let stage = view()
         .flex_1()
         .m_3()
+        .relative()
         .items_center()
         .justify_center()
         .rounded(px(Theme::radius_card()))
-        .bg(Theme::panel())
-        .border_1()
-        .border_color(Theme::surface_edge())
+        .bg(grouped::stage_fill())
         .overflow_hidden()
+        .child(grouped::stage_light())
         .child(preview(ui, &s));
     tarn_nsh_shared::controls::card().relative().flex_row().flex_1().child(questions).child(stage).children(s.intro.then(|| intro(ui))).into_element()
 }

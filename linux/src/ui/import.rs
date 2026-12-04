@@ -130,7 +130,7 @@ fn source_rows(ui: Ui, sources: &[Source]) -> View {
 }
 
 /// Loads the browsers found on this computer, for the import rows.
-pub fn load(ui: Ui) {
+fn load(ui: Ui) {
     let sources = std::env::home_dir().map(|home| data::sources(&home)).unwrap_or_default();
     ui.import.set(State { sources, step: Step::Sources });
 }

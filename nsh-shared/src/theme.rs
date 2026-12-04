@@ -386,7 +386,7 @@ impl Theme {
     }
 }
 
-fn layer(color: impl Into<Color>, y: f32, blur: f32, spread: f32, inset: bool) -> BoxShadow {
+pub(crate) fn layer(color: impl Into<Color>, y: f32, blur: f32, spread: f32, inset: bool) -> BoxShadow {
     BoxShadow { offset_x: Points(0.), offset_y: Points(y), blur: Points(blur), spread: Points(spread), color: color.into(), inset }
 }
 

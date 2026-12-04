@@ -15,7 +15,6 @@ use platform::memory::Usage;
 use crate::browser::{Browser, TabKey};
 
 const WINDOW: Duration = Duration::from_secs(60);
-const MB: f64 = (1u64 << 20) as f64;
 
 /// Each process's recent samples, oldest first; one at or before the start of the window stays as
 /// the baseline.
@@ -67,16 +66,10 @@ fn costs<K: Copy + Eq + Hash>(tabs: &[(K, i32)], samples: &Samples) -> HashMap<K
         .collect()
 }
 
-/// "312 MB", "1.4 GB".
-pub(crate) fn size(bytes: u64) -> String {
-    let mb = bytes as f64 / MB;
-    if mb < 1000. { format!("{mb:.0} MB") } else { format!("{:.1} GB", mb / 1024.) }
-}
-
 /// The library's line under a tab.
 pub(crate) fn detail(cost: Option<Cost>, asleep: bool) -> String {
     let Some(cost) = cost.filter(|_| !asleep) else { return if asleep { "Sleeping" } else { "Not measured" }.into() };
-    let mut parts = vec![size(cost.footprint)];
+    let mut parts = vec![browser_core::library::memory_size(cost.footprint)];
     parts.extend(cost.cpu.map(|cpu| format!("{cpu:.1}% CPU")));
     if cost.sharing > 1 {
         parts.push(format!("Process shared by {} tabs", cost.sharing));
@@ -155,6 +148,11 @@ impl Browser {
     pub(crate) fn tab_costs(&self) -> HashMap<TabKey, Cost> {
         costs(&self.tab_processes(), &self.samples)
     }
+
+    /// What the tabs' processes use together, each process counted once, once one was measured.
+    pub(crate) fn memory_used(&self) -> Option<u64> {
+        browser_core::library::memory_used(self.tab_processes().into_iter().map(|(_, pid)| pid), |pid| self.samples.latest(pid).map(|u| u.footprint))
+    }
 }
 
 #[cfg(test)]
@@ -215,8 +213,8 @@ mod tests {
 
     #[test]
     fn details_read_like_activity_monitor() {
-        assert_eq!(size(312 << 20), "312 MB");
-        assert_eq!(size(1500 << 20), "1.5 GB");
+        assert_eq!(browser_core::library::memory_size(312 << 20), "312 MB");
+        assert_eq!(browser_core::library::memory_size(1500 << 20), "1.5 GB");
         let cost = Cost { footprint: 200 << 20, cpu: Some(3.04), sharing: 1 };
         assert_eq!(detail(Some(cost), false), "200 MB · 3.0% CPU");
         assert_eq!(detail(Some(Cost { cpu: None, sharing: 3, ..cost }), false), "200 MB · Process shared by 3 tabs");

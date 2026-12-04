@@ -240,6 +240,9 @@ pub struct Ui {
     mark_query: Signal<String>,
     mark_edit: Signal<Option<library::MarkEdit>>,
     library_query: Signal<String>,
+    library_focus: Signal<Option<library::Focused>>,
+    /// The Library's Memory count, which `sample` keeps current while the rest of the panel stays.
+    memory_used: Signal<Option<String>>,
     /// The emoji field of the folder panel and the folder it belongs to.
     emoji: Signal<String>,
     emoji_for: Signal<String>,
@@ -435,16 +438,19 @@ fn pong(ui: Ui, key: TabKey, data: &serde_json::Value) {
 }
 
 fn sample(ui: Ui) {
-    let changed = BROWSERS.with_borrow_mut(|windows| {
+    let sampled = BROWSERS.with_borrow_mut(|windows| {
         let b = windows.get_mut(&ui.window)?;
         b.sample_processes();
         let slept = b.expire_keeps(std::time::Instant::now());
         let heavy = b.heavy_tabs();
         let changed = slept || heavy != b.heavy_shown;
         b.heavy_shown = heavy;
-        Some(changed)
+        let used = browser_core::library::Counts { memory: b.memory_used(), ..Default::default() }.label(browser_core::library::Shelf::Memory);
+        Some((changed, used))
     });
-    if changed == Some(true) || ui.panel.get_untracked() == Panel::Memory {
+    let Some((changed, used)) = sampled else { return };
+    ui.memory_used.set(used);
+    if changed || ui.panel.get_untracked() == Panel::Memory {
         act_quietly(ui, |_| {});
     }
 }
@@ -480,6 +486,7 @@ pub fn show(ui: Ui, panel: Panel) {
     ui.mark_query.set(String::new());
     ui.mark_edit.set(None);
     ui.library_query.set(String::new());
+    ui.library_focus.set(None);
     ui.settings_hit.set(None);
     ui.settings_search_fold.set(None);
     ui.emoji_for.set(String::new());
@@ -3326,6 +3333,8 @@ fn ui_for(window: u64, mut browser: Browser) -> Ui {
         mark_query: signal(String::new()),
         mark_edit: signal(None),
         library_query: signal(String::new()),
+        library_focus: signal(None),
+        memory_used: signal(None),
         emoji: signal(String::new()),
         emoji_for: signal(String::new()),
         live_source: signal(String::new()),

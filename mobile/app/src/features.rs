@@ -507,6 +507,11 @@ impl<D: Platform> Shell<D> {
         saved
     }
 
+    pub fn bookmarks(&self) -> Vec<Bookmark> {
+        let Some(id) = self.profile_id() else { return Vec::new() };
+        self.store().bookmarks(id).unwrap_or_default()
+    }
+
     pub fn reading_list(&self) -> Vec<Bookmark> {
         let Some(id) = self.profile_id() else { return Vec::new() };
         bookmarks::reading_list_pages(self.store().bookmarks(id).unwrap_or_default())

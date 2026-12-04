@@ -701,15 +701,13 @@ fn suggestion_row(b: &Browser, ix: usize, s: &Suggestion) -> Stateful<gpui::Div>
 
 /// What the keys do in a list of suggestions, said once under it (`browser_core::palette::footer_hints`).
 pub(crate) fn quiet_footer(on_actions: bool) -> gpui::Div {
-    let hint = |&(key, label): &(&'static str, &'static str)| div().flex().items_center().gap_1p5().child(label).child(ui::controls::key_cap(key));
-    div()
-        .flex()
-        .items_center()
-        .justify_end()
-        .gap_4()
-        .text_size(px(TEXT_SMALL))
-        .text_color(Theme::faint())
-        .children(browser_core::palette::footer_hints(on_actions).iter().map(hint))
+    key_footer(browser_core::palette::footer_hints(on_actions))
+}
+
+/// Each key beside what it does, quietly, at the foot of a list: the command bar's and the Library's.
+pub(crate) fn key_footer(hints: &[(&str, &str)]) -> gpui::Div {
+    let hint = |&(key, label): &(&str, &str)| div().flex().items_center().gap_1p5().child(label.to_owned()).child(ui::controls::key_cap(key.to_owned()));
+    div().flex().items_center().justify_end().gap_4().text_size(px(TEXT_SMALL)).text_color(Theme::faint()).children(hints.iter().map(hint))
 }
 
 pub fn suggestion_rows(b: &Browser, more: impl Fn(usize, Stateful<gpui::Div>) -> Stateful<gpui::Div>) -> Vec<Stateful<gpui::Div>> {

@@ -17,8 +17,8 @@ use std::time::{Duration, Instant};
 use store::{Id, Profile, WebEngine};
 use ui::command::ENGINES;
 use ui::controls::{
-    button, disabled_segment, field, group, icon_text_button, note, row, section, segment, segmented, swatch, switch, switch_row, tab_stop, text_block, titled,
-    wide_row,
+    Depth, button, disabled_segment, field, group, icon_text_button, note, row, section, segment, segmented, swatch, switch, switch_row, tab_stop, text_block,
+    titled, wide_row,
 };
 use ui::icon::{Icon, icon};
 use ui::motion::fade_in;
@@ -898,7 +898,7 @@ impl Render for SettingsWindow {
 
         let radius = Theme::radius_small();
         let tabs = ui::glide::track("settings-tab-glide", div().flex().items_end().gap_1())
-            .pill(move || ui::glass::control(div().rounded(px(radius)).bg(Theme::selected()), radius))
+            .pill(move || ui::glass::control(div().rounded(px(radius)).bg(Theme::lifted()).shadow(Theme::lifted_shadow()).raised(radius), radius))
             .hover(move || div().rounded(px(radius)).bg(Theme::hover()))
             .children(TABS.iter().enumerate().map(|(ix, t)| {
                 let selected = ix == tab;
@@ -939,8 +939,6 @@ impl Render for SettingsWindow {
             .items_end()
             .justify_center()
             .pb_2()
-            .border_b_1()
-            .border_color(Theme::separator())
             .map(|d| ui::glass::GlassExt::panel(d, 0., Theme::panel_nav()))
             .window_control_area(gpui::WindowControlArea::Drag)
             .child(tabs)

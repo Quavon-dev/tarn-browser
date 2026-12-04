@@ -230,7 +230,7 @@ impl Browser {
             self.close_peek(cx);
         }
         let anchor = self.main_bounds(window);
-        let room = f32::from(anchor.size.height) - 2. * inset - SPACE_ROW - TOOLBAR_HEIGHT - SEARCH_HEIGHT - 2.;
+        let room = f32::from(anchor.size.height) - 2. * inset - SPACE_ROW - TOOLBAR_HEIGHT - SEARCH_HEIGHT - FOOTER - 2.;
         let max_list = room.max(ROW * 3.);
         let downloads = self.downloads();
         let snapshots = self.snapshots();

@@ -6,6 +6,7 @@
 //! request: pinned apps are sleeping tiles until opened, and import reads local files only.
 
 pub mod dive;
+pub mod import_step;
 pub mod intro;
 pub mod privacy;
 
@@ -178,6 +179,18 @@ fn applies(step: Step, client: Client, importable: bool, side_tabs: bool) -> boo
         _ => true,
     }
 }
+
+/// How setup marks a choice that turns on by itself, on Habits and "What may Tarn do?".
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OnOff {
+    /// A square check box on the left of the row; the chosen row takes the accent's wash.
+    CheckBox,
+    /// A switch on the right of the row, which alone shows the state.
+    Switch,
+}
+
+/// The one place every client takes it from.
+pub const ON_OFF: OnOff = OnOff::CheckBox;
 
 pub struct Habit {
     pub switch: crate::prefs::Switch,

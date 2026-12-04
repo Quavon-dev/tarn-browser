@@ -19,7 +19,7 @@ use gpui::{
     actions, div, point, prelude::FluentBuilder, px, size,
 };
 use store::{Bookmark, Download, HistoryEntry, Id, Snapshot, Tab};
-use ui::controls::{button, caption, empty, icon_button, key_hint, surface, tooltip};
+use ui::controls::{Depth, button, caption, empty, icon_button, key_hint, surface, tooltip};
 use ui::icon::{ICON_SMALL, Icon, icon};
 use ui::motion::hover_fill;
 use ui::motion::{EXIT, POP, SETTLE, animate, animate_linear, arrive};
@@ -40,7 +40,8 @@ const SEARCH_HEIGHT: f32 = 44.;
 const HEADER_ROW: f32 = 26.;
 const BACK_ROW: f32 = 32.;
 const EMPTY_ROW: f32 = 44.;
-const DIVIDER: f32 = 13.;
+const GAP: f32 = 10.;
+const FOOTER: f32 = 30.;
 const ROW: f32 = 30.;
 const DETAIL_ROW: f32 = 40.;
 const PAGE_SHIFT: f32 = 14.;
@@ -76,6 +77,15 @@ fn download_row(store: &store::Store, d: &Download, now: i64) -> Entry {
 
 fn visit_row(store: &store::Store, h: &HistoryEntry, now: i64) -> Entry {
     Entry::Row(Row { item: Item::Url(h.url.clone()), title: title_or_host(&h.title, &h.url), named: None, detail: Some(ago(store, h.visited_at, now)) })
+}
+
+fn kind(r: &Row) -> library::RowKind {
+    match (r.named, visit(r)) {
+        (Some(Named::Bookmark(_)), _) => library::RowKind::Bookmark,
+        (Some(Named::Snapshot(_)), _) => library::RowKind::Snapshot,
+        (None, Some(_)) => library::RowKind::Visit,
+        (None, None) => library::RowKind::Other,
+    }
 }
 
 fn visit(r: &Row) -> Option<&str> {
@@ -155,7 +165,7 @@ struct Row {
 enum Entry {
     Header(&'static str, Option<usize>),
     Back(String),
-    Divider,
+    Gap,
     Empty(String),
     Row(Row),
 }
@@ -235,7 +245,7 @@ impl LibraryWindow {
             })
         }));
         cx.spawn(async move |this: WeakEntity<Self>, cx| {
-            while this.update(cx, |this, cx| this.sample_on_memory_page(cx)).is_ok() {
+            while this.update(cx, |this, cx| this.sample_memory(cx)).is_ok() {
                 cx.background_executor().timer(MEMORY_REFRESH).await;
             }
         })
@@ -355,8 +365,8 @@ impl LibraryWindow {
         cx.notify();
     }
 
-    fn sample_on_memory_page(&self, cx: &mut Context<Self>) {
-        if self.page == Page::Memory {
+    fn sample_memory(&self, cx: &mut Context<Self>) {
+        if matches!(self.page, Page::Memory | Page::Home) {
             self.browser.update(cx, |b, _| b.sample_processes()).ok();
             cx.notify();
         }
@@ -377,7 +387,7 @@ impl LibraryWindow {
         self.page = page;
         self.turn += 1;
         self.backward = false;
-        self.sample_on_memory_page(cx);
+        self.sample_memory(cx);
         self.selected = 0;
         self.query.update(cx, |q, cx| q.set_text("", cx));
         self.shown = self.rows(cx);
@@ -543,8 +553,9 @@ impl LibraryWindow {
             .flex_none()
             .items_center()
             .gap_2()
+            .relative()
             .rounded(px(Theme::radius_row()))
-            .bg(Theme::raised())
+            .sunken(Theme::radius_row())
             .child(icon(Icon::Search, 14., Theme::muted()))
             .child(div().flex_1().min_w_0().child(self.query.clone()))
             .when(empty_query, |d| d.child(key_hint(crate::shortcuts::shown(&crate::ToggleLibrary, cx))))
@@ -573,6 +584,23 @@ impl LibraryWindow {
         }
     }
 
+    /// The selected row while the delete keys remove it: not while a row is renamed, a dialog
+    /// is held or the search has text (`library::removes`).
+    fn removable(&self, cx: &App) -> Option<&Row> {
+        let (_, r) = self.shown.get(self.selected)?;
+        (self.renaming.is_none() && !self.holding && library::removes(Some(kind(r)), self.query.read(cx).text())).then_some(r)
+    }
+
+    fn footer_hints(&self, cx: &App) -> Vec<(&'static str, &'static str)> {
+        library::footer_hints(DELETE_KEY, self.removable(cx).map(kind), "")
+    }
+
+    fn counts(&self, b: Option<&Browser>) -> library::Counts {
+        let Some(b) = b else { return library::Counts::default() };
+        let stage = |t: &crate::downloads::Transfer| if t.paused { library::DownloadStage::Paused } else { library::DownloadStage::Saving };
+        library::Counts::new(&b.bookmarks, b.transfers().iter().map(|(_, t)| stage(t)), self.snapshots.len(), b.memory_used())
+    }
+
     fn row_aside(&self, r: &Row, b: Option<&Browser>) -> (Option<String>, Option<String>) {
         let inside = |folder: Option<Id>| b.map_or(0, |b| b.bookmarks.iter().filter(|bm| bm.parent_id == folder).count());
         // Shortened from the left like the toolbar's host (S5), so the registrable domain stays visible.
@@ -581,10 +609,8 @@ impl LibraryWindow {
         let aside = match &r.item {
             Item::Url(url) => host(Some(url.clone())),
             Item::Tab(key) if r.detail.is_none() => host(b.and_then(|b| b.tab_url(*key))),
-            Item::Page(Page::Bookmarks(None)) => tally(b.map_or(0, |b| b.bookmarks.iter().filter(|bm| bm.url.is_some()).count())),
-            Item::Page(Page::Bookmarks(Some(id))) | Item::Folder(id) => tally(inside(Some(*id))),
-            Item::Page(Page::Downloads) => tally(self.downloads.len()),
-            Item::Page(Page::Snapshots) => tally(self.snapshots.len()),
+            Item::Page(page) => shelf(*page).and_then(|shelf| self.counts(b).label(shelf)),
+            Item::Folder(id) => tally(inside(Some(*id))),
             _ => None,
         };
         // A row with a detail line shows its host there, so the title keeps the row's width.
@@ -626,7 +652,9 @@ impl LibraryWindow {
             .gap_2p5()
             .rounded(px(Theme::radius_row()))
             .cursor_pointer()
-            .when(selected, |d| d.bg(Theme::selected()))
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .when(selected, |d| d.relative().bg(Theme::lifted()).shadow(Theme::lifted_shadow()).raised(Theme::radius_row()))
             .when(!selected, |d| d.relative().child(hover_fill(Theme::radius_row())))
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                 let next = if *hovered { Some(ix) } else { this.hovered.filter(|h| *h != ix) };
@@ -693,6 +721,21 @@ impl LibraryWindow {
             }))
             .into_any_element()
     }
+}
+
+/// The page a Library home row opens, as the core counts it; the Reading List is the one folder
+/// the home lists.
+fn shelf(page: Page) -> Option<library::Shelf> {
+    Some(match page {
+        Page::Home => return None,
+        Page::History => library::Shelf::History,
+        Page::Bookmarks(None) => library::Shelf::Bookmarks,
+        Page::Bookmarks(Some(_)) => library::Shelf::ReadingList,
+        Page::Downloads => library::Shelf::Downloads,
+        Page::Snapshots => library::Shelf::Snapshots,
+        Page::Memory => library::Shelf::Memory,
+        Page::Import => library::Shelf::Import,
+    })
 }
 
 fn leading_icon(b: &Browser, item: &Item) -> AnyElement {
@@ -763,7 +806,7 @@ impl Render for LibraryWindow {
                     .children(n.and_then(tally).map(|n| div().font_weight(FontWeight::NORMAL).text_color(Theme::faint()).child(n)))
                     .into_any_element(),
                 Entry::Back(title) => self.back_row(title, listed_tally(listed, capped), on_bookmarks, cx),
-                Entry::Divider => div().mx_2().my_1p5().h(px(1.)).flex_none().bg(Theme::hairline()).into_any_element(),
+                Entry::Gap => div().h(px(GAP)).flex_none().into_any_element(),
                 Entry::Empty(text) => empty(text).h(px(EMPTY_ROW)).px_2().into_any_element(),
                 Entry::Row(r) => {
                     ix += 1;
@@ -785,7 +828,17 @@ impl Render for LibraryWindow {
         };
         // The card grows up from its bottom edge, the anchor, over content laid out at full height.
         let height = f32::from(window.bounds().size.height);
-        let body = div().absolute().left_0().right_0().bottom_0().h(px(height - 2.)).flex().flex_col().child(search).child(list);
+        let body = div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .h(px(height - 2.))
+            .flex()
+            .flex_col()
+            .child(search)
+            .child(list)
+            .child(crate::content::key_footer(&self.footer_hints(cx)).h(px(FOOTER)).flex_none().px_4());
         let card =
             surface(Theme::radius_panel()).absolute().left_0().right_0().bottom_0().h(px(height)).text_size(px(TEXT)).text_color(Theme::text()).child(body);
         let reveal = move |el: gpui::Div, t: f32| el.opacity(t).h(px(height * (0.9 + 0.1 * t)));
@@ -823,18 +876,20 @@ mod tests {
 
     #[test]
     fn a_cut_list_ends_below_a_row() {
-        let entries = [row(Item::Page(Page::History), String::new(), None), Entry::Divider, Entry::Header("Open Tabs", Some(0)), Entry::Empty(String::new())];
+        let entries =
+            [row(Item::Page(Page::History), String::new(), None), Entry::Gap, Entry::Header(library::OPEN_TABS, Some(0)), Entry::Empty(String::new())];
         assert_eq!(row_boundary(&entries, 1000.), 1000.);
-        assert_eq!(row_boundary(&entries, LIST_PAD + ROW + 1. + DIVIDER + 1. + HEADER_ROW + 10.), LIST_PAD + ROW);
+        assert_eq!(row_boundary(&entries, LIST_PAD + ROW + 1. + GAP + 1. + HEADER_ROW + 10.), LIST_PAD + ROW);
         assert_eq!(row_boundary(&entries[1..], 20.), 20., "nothing fits, so the cap stands");
     }
 
     #[test]
     fn card_fits_its_entries_up_to_the_cap() {
-        let entries = [Entry::Header("Open Tabs", Some(0)), Entry::Empty(String::new()), Entry::Divider, row(Item::Page(Page::History), String::new(), None)];
-        let list = HEADER_ROW + EMPTY_ROW + DIVIDER + ROW + 3. + LIST_PAD;
-        assert_eq!(card_height(&entries, 1000.), SEARCH_HEIGHT + 2. + list);
-        assert_eq!(card_height(&entries, 50.), SEARCH_HEIGHT + 2. + 50.);
+        let entries =
+            [Entry::Header(library::OPEN_TABS, Some(0)), Entry::Empty(String::new()), Entry::Gap, row(Item::Page(Page::History), String::new(), None)];
+        let list = HEADER_ROW + EMPTY_ROW + GAP + ROW + 3. + LIST_PAD;
+        assert_eq!(card_height(&entries, 1000.), SEARCH_HEIGHT + FOOTER + 2. + list);
+        assert_eq!(card_height(&entries, 50.), SEARCH_HEIGHT + FOOTER + 2. + 50.);
     }
 
     #[test]

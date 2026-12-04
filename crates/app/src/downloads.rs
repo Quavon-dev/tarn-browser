@@ -170,7 +170,7 @@ impl Browser {
     }
 
     /// The current space's downloads saving or paused, by id.
-    fn transfers(&self) -> Vec<(u64, Transfer)> {
+    pub(crate) fn transfers(&self) -> Vec<(u64, Transfer)> {
         let Some(s) = self.model.current_space() else { return Vec::new() };
         let (private, profile) = (s.private, s.space.profile_id);
         self.downloads_popover.transfers.range((private, profile, 0)..=(private, profile, u64::MAX)).map(|((.., id), t)| (*id, t.clone())).collect()

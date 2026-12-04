@@ -7,6 +7,7 @@ use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 use serde_json::Value;
 use shield::ShieldLevel;
+use tarn_nsh_shared::motion::Grows;
 
 use super::controls::icon;
 use super::{Screen, Ui, accent_pill, address_caption, detail_row, glass_icon_button, icons, label, pill, small, surface};
@@ -83,6 +84,7 @@ pub(super) fn open_new_tab(ui: Ui) {
         });
     }
     ui.show(Screen::Browse);
+    tarn_nsh_shared::motion::opening_new_tab();
     ui.new_tab.set(!empty);
     ui.edit_address();
 }
@@ -494,7 +496,15 @@ pub fn bottom_bar(ui: Ui) -> impl IntoElement {
                 .border_t_1()
                 .border_color(Theme::hairline)
                 .style_with(move |s| if ui.editing.get() { super::above_keyboard(s) } else { s.pb_safe_area() })
-                .child(view().flex_row().items_center().gap_1().child(view().flex_1().child(address_pill(ui))).child(cancel_button(ui)))
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap_1()
+                        .rises(tarn_nsh_shared::motion::Rise::new(move || ui.editing.get(), false))
+                        .child(view().flex_1().child(address_pill(ui)))
+                        .child(cancel_button(ui)),
+                )
                 .child(themed(move || {
                     view()
                         .flex_row()
@@ -633,10 +643,11 @@ fn section_rows(ui: Ui, sectioned: &super::mac::Sectioned, rise: impl Fn(usize) 
 pub fn suggestions(ui: Ui) -> impl IntoElement {
     let opening = tarn_nsh_shared::motion::Opening::default();
     let rise = move |ix: usize| opening.row(ix);
-    let open = computed(move || ui.editing.get() && !ui.mac.get());
-    let paged = move || ui.editing.get() && ui.actions.with(Option::is_some);
-    let sectioned = move || ui.editing.get() && !paged() && ui.address.with(|a| browser_core::palette::sectioned(a));
-    let action_list = dynamic(move || ui.actions.get().filter(|_| ui.editing.get()).map(|(item, name, _)| action_rows(ui, item, name)));
+    let sinks = tarn_nsh_shared::motion::Rise::new(move || ui.editing.get() && !ui.mac.get(), true);
+    let open = computed(move || sinks.visible());
+    let paged = move || sinks.visible() && ui.actions.with(Option::is_some);
+    let sectioned = move || sinks.visible() && !paged() && ui.address.with(|a| browser_core::palette::sectioned(a));
+    let action_list = dynamic(move || ui.actions.get().filter(|_| sinks.visible()).map(|(item, name, _)| action_rows(ui, item, name)));
     // Built before the rows below, once per opening, so the rows built as the field opens rise in
     // and rows a keystroke brings show at once.
     let section_list = dynamic(move || {
@@ -646,8 +657,8 @@ pub fn suggestions(ui: Ui) -> impl IntoElement {
             dynamic(move || sectioned().then(|| section_rows(ui, &listed, rise)))
         })
     });
-    let found = move || if ui.editing.get() && !paged() { ui.suggest.get() } else { Vec::new() };
-    let answers = move || if ui.editing.get() && !paged() { ui.address.with(|a| browser_core::palette::answers(a)) } else { Vec::new() };
+    let found = move || if sinks.visible() && !paged() { ui.suggest.get() } else { Vec::new() };
+    let answers = move || if sinks.visible() && !paged() { ui.address.with(|a| browser_core::palette::answers(a)) } else { Vec::new() };
     let answer_rows = each(
         answers,
         |a: &browser_core::palette::Answer| a.label.clone(),
@@ -696,7 +707,9 @@ pub fn suggestions(ui: Ui) -> impl IntoElement {
     );
     view()
         .flex_1()
-        .style_when(move || !ui.editing.get() || ui.mac.get(), |s| s.hidden())
+        .style_when(move || !sinks.visible(), |s| s.hidden())
+        .pointer_events(move || if ui.editing.get() { PointerEvents::Auto } else { PointerEvents::None })
+        .rises(sinks)
         .style_when(move || !ui.wide() || ui.gesture.get(), |s| s.justify_end())
         .child(list.keyboard_taps(KeyboardTaps::Handled))
 }

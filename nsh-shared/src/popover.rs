@@ -66,7 +66,14 @@ pub fn fitted_live(
     live: impl Fn() -> bool + Copy + 'static,
 ) -> View {
     let pointer = move || if live() { PointerEvents::Auto } else { PointerEvents::None };
-    let rise = if instant { motion() } else { crate::motion::popup_in() };
+    let grow = (!instant && crate::motion::from_origin()).then(|| {
+        match anchor {
+            Anchor::Below(at, _) | Anchor::Above(at, _) => crate::motion::Grow::from_control(at),
+            Anchor::Box(..) => crate::motion::Grow::from_press(),
+        }
+        .leave_when(move || !live())
+    });
+    let rise = if instant || grow.is_some() { motion() } else { crate::motion::popup_in() };
     let placed = signal(None::<OverlayPosition>);
     let fitting = move || fit(placed.get(), window(), keyboard_height());
     let backdrop = overlay().inset_0().focusable(false).pointer_events(pointer).on_press(close);
@@ -75,23 +82,26 @@ pub fn fitted_live(
         Anchor::Box(at, align) => overlay().anchor_bounds(move || at).align(align).offset(px(GAP)).placement(Placement::Bottom),
         Anchor::Above(at, align) => overlay().anchor(&at).align(align).offset(px(GAP)).placement(Placement::Top),
     };
-    let popup = popup.margin(px(MARGIN)).pointer_events(pointer).on_cancel(close).on_position(move |p: &OverlayPosition| placed.set(Some(*p))).child(
-        card()
-            .glass_over_page()
-            .test_id("popover")
-            .flex_col()
-            .w(px(width))
-            .max_h(move || fitting().0.map_or_else(|| relative(1.), |h| px(h).into()))
-            .relative()
-            .top(move || px(-fitting().1))
-            .overflow_hidden()
-            .text_size(px(TEXT))
-            .text_color(Theme::text)
-            .bind_opacity(&shown.value(MotionChannel::Opacity))
-            .bind_translate_y(&rise.value(MotionChannel::TranslateY))
-            .child(scroll().flex_shrink(1.).min_h(px(0.)).keyboard_taps(KeyboardTaps::Handled).child(body))
-            .children(footer.map(|f| view().flex_none().child(f))),
-    );
+    let card = card()
+        .glass_over_page()
+        .test_id("popover")
+        .flex_col()
+        .w(px(width))
+        .max_h(move || fitting().0.map_or_else(|| relative(1.), |h| px(h).into()))
+        .relative()
+        .top(move || px(-fitting().1))
+        .overflow_hidden()
+        .text_size(px(TEXT))
+        .text_color(Theme::text)
+        .bind_opacity(&shown.value(MotionChannel::Opacity))
+        .bind_translate_y(&rise.value(MotionChannel::TranslateY))
+        .child(scroll().flex_shrink(1.).min_h(px(0.)).keyboard_taps(KeyboardTaps::Handled).child(body))
+        .children(footer.map(|f| view().flex_none().child(f)));
+    let card = match grow {
+        Some(grow) => grow.bind(view().child(card)),
+        None => view().child(card),
+    };
+    let popup = popup.margin(px(MARGIN)).pointer_events(pointer).on_cancel(close).on_position(move |p: &OverlayPosition| placed.set(Some(*p))).child(card);
     view().child(backdrop).child(popup)
 }
 

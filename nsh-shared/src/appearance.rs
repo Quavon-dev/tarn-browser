@@ -669,7 +669,7 @@ fn installable_rows<H: Host, C: Copy + PartialEq + 'static>(pane: Pane<H>, k: In
 }
 
 pub fn choice_row(title: &'static str, about: impl Into<SharedString>, choices: View) -> View {
-    view().flex_col().gap_2().px_3().py_2().child(label(title)).child(small(about)).child(choices)
+    view().relative().flex_col().gap_2().px_3().py_2().child(label(title)).child(small(about)).child(choices).child(crate::grouped::rule())
 }
 
 fn picks<H: Host, T: Copy + PartialEq + 'static>(

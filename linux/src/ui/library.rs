@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use browser_core::bookmarks;
+use browser_core::library::{self, Counts, LIBRARY, OPEN_TABS, RowKind, Shelf};
 use browser_core::space_card::SpaceDraft;
 use browser_core::text::bounded_title;
 use browser_core::theme::ThemeRef;
 use browser_core::theme_library::space_choice;
 use nsh_core::prelude::*;
 use store::{Bookmark, Id, Profile, Schedule};
+use tarn_nsh_shared::grouped;
 use tarn_nsh_shared::icons::SPACE_ICONS;
 use tarn_nsh_shared::theme::PROFILE_COLORS;
 
@@ -23,11 +25,6 @@ use crate::theme::Theme;
 use browser_core::closed::ARCHIVE_FOLDER;
 use std::rc::Rc;
 
-thread_local! {
-    /// The Library row that holds each window's keyboard focus.
-    static FOCUSED_ROW: std::cell::RefCell<std::collections::HashMap<u64, Focused>> = std::cell::RefCell::default();
-}
-
 #[derive(Clone, PartialEq)]
 pub(super) enum Focused {
     Mark(Id),
@@ -38,13 +35,11 @@ pub(super) enum Focused {
 pub(super) fn focus_row(ui: Ui, row: nsh_base::ButtonElement, what: Focused) -> nsh_base::ButtonElement {
     let r = element_ref();
     let (into, out) = (what.clone(), what);
-    r.on_focus_in(move || drop(FOCUSED_ROW.with_borrow_mut(|f| f.insert(ui.window, into.clone()))));
+    r.on_focus_in(move || ui.library_focus.set(Some(into.clone())));
     r.on_focus_out(move || {
-        FOCUSED_ROW.with_borrow_mut(|f| {
-            if f.get(&ui.window) == Some(&out) {
-                f.remove(&ui.window);
-            }
-        })
+        if ui.library_focus.with_untracked(|f| f.as_ref() == Some(&out)) {
+            ui.library_focus.set(None);
+        }
     });
     row.element_ref(&r)
 }
@@ -53,7 +48,7 @@ pub(super) fn focus_row(ui: Ui, row: nsh_base::ButtonElement, what: Focused) -> 
 /// History row, only while `query` is empty, as the macOS Library does.
 pub(super) fn bind_row_keys(ui: Ui, query: Signal<String>) {
     let keys = KeyOptions { when: nsh_core::keymap::When::NotEditing, pass_through: true, ..KeyOptions::default() };
-    let focused = move || FOCUSED_ROW.with_borrow(|f| f.get(&ui.window).cloned());
+    let focused = move || ui.library_focus.get_untracked();
     on_key_with("f2", keys, move |_| {
         if let Some(Focused::Mark(id)) = focused() {
             ui.mark_edit.set(Some(MarkEdit::Rename(id)));
@@ -76,6 +71,8 @@ pub(super) fn bind_row_keys(ui: Ui, query: Signal<String>) {
 }
 
 const MAX_FOUND: usize = 200;
+/// The key that removes the Library row it is on (`bind_row_keys`).
+const REMOVE_KEY: &str = "Delete";
 const FIELD_WIDTH: f32 = 388.;
 const DAYS: [(&str, u8); 7] = [("Mon", 1), ("Tue", 2), ("Wed", 3), ("Thu", 4), ("Fri", 5), ("Sat", 6), ("Sun", 0)];
 
@@ -372,25 +369,45 @@ fn snapshot_rename(ui: Ui, id: store::Id, name: &str) -> View {
     }))
 }
 
+/// What Return and Delete do on the focused row of a Library list, said once under it while
+/// `query` is its search.
+pub(super) fn key_hints(ui: Ui, query: Signal<String>) -> AnyElement {
+    dynamic(move || {
+        let row = ui.library_focus.get().map(|f| match f {
+            Focused::Mark(_) => RowKind::Bookmark,
+            Focused::Visit(_) => RowKind::Visit,
+        });
+        Some(grouped::hint_row(&library::footer_hints(REMOVE_KEY, row, query.get().trim())).pt_1())
+    })
+}
+
 fn section_rows(name: &'static str, rows: Vec<AnyElement>) -> Option<View> {
     (!rows.is_empty()).then(|| view().flex_col().gap(px(1.)).child(section(name)).children(rows))
 }
 
-fn library_links(ui: Ui, reading_list: bool, private: bool) -> View {
-    let link = |glyph: &'static str, name: &'static str, panel: Panel| Some(super::panels::named_row(glyph, name, None, move || super::show(ui, panel)));
+fn library_links(ui: Ui, reading_list: bool, private: bool, counts: Counts) -> View {
+    let link = |glyph: &'static str, name: &'static str, shelf: Shelf, panel: Panel| {
+        let row = super::panels::named_row(glyph, name, None, move || super::show(ui, panel)).relative().child(tarn_nsh_shared::grouped::rule());
+        let row = match shelf {
+            Shelf::Memory => row.child(dynamic(move || ui.memory_used.get().map(grouped::quiet_count))),
+            _ => row.children(counts.label(shelf).map(grouped::quiet_count)),
+        };
+        Some(grouped::raised_when_focused(row))
+    };
     let links = [
-        link("history", "History", Panel::History),
-        link("bookmark", "Bookmarks", Panel::Bookmarks(None)),
-        reading_list.then(|| link("bookmark", "Reading List", Panel::ReadingList)).flatten(),
-        link("circle-arrow-down", "Downloads", Panel::Downloads),
-        (!private).then(|| link("group", "Snapshots", Panel::Space)).flatten(),
-        link("gauge", "Memory", Panel::Memory),
+        link("history", "History", Shelf::History, Panel::History),
+        link("bookmark", "Bookmarks", Shelf::Bookmarks, Panel::Bookmarks(None)),
+        reading_list.then(|| link("bookmark", "Reading List", Shelf::ReadingList, Panel::ReadingList)).flatten(),
+        link("circle-arrow-down", "Downloads", Shelf::Downloads, Panel::Downloads),
+        (!private).then(|| link("group", "Snapshots", Shelf::Snapshots, Panel::Space)).flatten(),
+        link("gauge", "Memory", Shelf::Memory, Panel::Memory),
     ];
-    view().flex_col().child(section("Library")).child(crate::controls::group().children(links.into_iter().flatten()))
+    view().flex_col().pt_3().child(section(LIBRARY)).child(crate::controls::group().children(links.into_iter().flatten()))
 }
 
-fn library_results(ui: Ui, history: &[store::HistoryEntry], query: &str) -> View {
-    let Some((found, reading_list, private)) = read(ui, |b| (b.library_search(query, history), b.has_reading_list(), b.model.private())) else {
+fn library_results(ui: Ui, history: &[store::HistoryEntry], home: (Counts, bool, bool), query: &str) -> View {
+    let (counts, reading_list, private) = home;
+    let Some(found) = read(ui, |b| b.library_search(query, history)) else {
         return view();
     };
     let nothing = !query.is_empty() && found.is_empty();
@@ -399,10 +416,10 @@ fn library_results(ui: Ui, history: &[store::HistoryEntry], query: &str) -> View
         .into_iter()
         .map(|(key, name, url)| {
             let host = url::Url::parse(&url).ok().and_then(|u| u.host_str().map(str::to_owned)).unwrap_or_default();
-            super::panels::library_row(ui, Some(SharedString::from(name.clone())), &host, name, move || {
+            grouped::raised_when_focused(super::panels::library_row(ui, Some(SharedString::from(name.clone())), &host, name, move || {
                 ui.panel.set(Panel::None);
                 act(ui, |b| b.activate(key));
-            })
+            }))
             .into_element()
         })
         .collect();
@@ -416,7 +433,7 @@ fn library_results(ui: Ui, history: &[store::HistoryEntry], query: &str) -> View
                     .flex_row()
                     .items_end()
                     .justify_between()
-                    .child(section("Open Tabs"))
+                    .child(section(OPEN_TABS))
                     .child(small(found.tab_count.to_string()).text_color(Theme::faint()).px_2().pb_2()),
             )
             .children(empty)
@@ -434,21 +451,29 @@ fn library_results(ui: Ui, history: &[store::HistoryEntry], query: &str) -> View
         .children(section_rows("History", links(found.history)))
         .children(section_rows("Downloads", downloads))
         .children(nothing.then(|| super::panels::no_results(query)))
-        .child(library_links(ui, reading_list, private))
+        .child(library_links(ui, reading_list, private, counts))
 }
 
 pub fn library_panel(ui: Ui) -> AnyElement {
     let history = std::rc::Rc::new(read(ui, Browser::library_history).unwrap_or_default());
+    let Some(home) = read(ui, |b| {
+        let (counts, reading_list) = b.library_home();
+        (counts, reading_list, b.model.private())
+    }) else {
+        return view().into_element();
+    };
+    ui.memory_used.set(home.0.label(Shelf::Memory));
     let results = dynamic(move || {
         let query = ui.library_query.get();
-        Some(library_results(ui, &history, query.trim()))
+        Some(library_results(ui, &history, home, query.trim()))
     });
     popover()
         .child(super::panels::heading(
             ui,
-            view().flex_row().items_center().gap_2().flex_1().child(title("Library").flex_1()).child(super::panels::search_field(ui)),
+            view().flex_row().items_center().gap_2().flex_1().child(title(LIBRARY).flex_1()).child(grouped::well(super::panels::search_field(ui))),
         ))
         .child(results)
+        .child(grouped::hint_row(&library::footer_hints(REMOVE_KEY, None, "")).pt_1())
         .into_element()
 }
 
@@ -720,10 +745,11 @@ pub fn bookmarks_panel(ui: Ui, folder: Option<store::Id>) -> AnyElement {
                 .child(pill("Bookmark All Tabs", move || bookmark_all_tabs(ui)))
                 .child(pill("History", move || super::show(ui, Panel::History))),
         ))
-        .child(super::text_field(ui.mark_query, "Search Bookmarks", 260.))
+        .child(grouped::well(super::text_field(ui.mark_query, "Search Bookmarks", 260.)))
         .child({
             bind_row_keys(ui, ui.mark_query);
             mark_list(ui, folder)
         })
+        .child(key_hints(ui, ui.mark_query))
         .into_element()
 }

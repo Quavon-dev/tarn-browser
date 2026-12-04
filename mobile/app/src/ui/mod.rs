@@ -33,7 +33,7 @@ use nsh_core::prelude::*;
 use nsh_core::{LayoutAnimation, LayoutCurve, LayoutTransition};
 use serde_json::{Value, json};
 use tarn_nsh_shared::controls::Density;
-use tarn_nsh_shared::motion::Shares;
+use tarn_nsh_shared::motion::{Grows, Shares};
 
 use crate::data::{Data, Platform};
 use crate::shell::{Effect, Shell, ViewProps};
@@ -271,7 +271,7 @@ impl Ui {
                 Vec::new()
             });
         }
-        if screen != self.screen.get_untracked() && !untracked(tarn_nsh_shared::motion::reduced) {
+        if screen == Screen::Browse && screen != self.screen.get_untracked() && !untracked(tarn_nsh_shared::motion::reduced) {
             let fade = LayoutTransition::new(LayoutCurve::EaseOut, tarn_nsh_shared::motion::FADE.as_secs_f32() * 1000.);
             animate_layout(LayoutAnimation { create: Some(fade), ..LayoutAnimation::default() });
         }
@@ -702,27 +702,56 @@ fn start_shown(ui: Ui) -> bool {
     ui.read(|s| s.active_url().is_empty()) && ui.read(|s| s.model.active).and_then(|a| ui.pane(a)).is_none() && ui.browsing()
 }
 
-fn start(ui: Ui) -> impl IntoElement {
+/// A start page that came up from the bottom for a new tab sinks back down when it goes.
+fn start_rise(ui: Ui, gesture: bool) -> tarn_nsh_shared::motion::Rise {
+    tarn_nsh_shared::motion::Rise::new(move || start_shown(ui) && ui.gesture.get() == gesture, true)
+}
+
+fn gesture_start(ui: Ui) -> impl IntoElement {
+    let rise = start_rise(ui, true);
     when(
-        move || start_shown(ui) && !ui.gesture.get(),
+        move || rise.visible(),
+        move || {
+            view()
+                .flex_1()
+                .rises(rise)
+                .pointer_events(move || if start_shown(ui) { PointerEvents::Auto } else { PointerEvents::None })
+                .child(gesture::start(ui))
+        },
+    )
+}
+
+fn start(ui: Ui) -> impl IntoElement {
+    let rise = start_rise(ui, false);
+    when(
+        move || rise.visible(),
         move || {
             let placed = signal(browser_core::backdrop::Rect::default());
-            view().flex_1().relative().items_center().justify_center().gap_3().child(tarn_nsh_shared::backdrop::backdrop(move || placed.get())).child(
-                view()
-                    .w_full()
-                    .max_w(px(SEARCH_WIDTH))
-                    .items_center()
-                    .gap_3()
-                    .pointer_events(PointerEvents::BoxNone)
-                    .on_layout(move |b: &Bounds<Points>| {
-                        let r = tarn_nsh_shared::backdrop::rect(b);
-                        placed.set(browser_core::backdrop::Rect::new(r.x + SEARCH_SIDE, r.y, r.w - 2. * SEARCH_SIDE, r.h));
-                    })
-                    .child(image(icons::MARK).w(px(START_MARK)).h(px(START_MARK)))
-                    .child(themed(move || bars::private_badge(ui)))
-                    .child(themed(move || search_card(ui)))
-                    .child(themed(move || view().w_full().px(px(SEARCH_SIDE)).children(start_pins(ui)))),
-            )
+            view()
+                .flex_1()
+                .relative()
+                .items_center()
+                .justify_center()
+                .gap_3()
+                .rises(rise)
+                .pointer_events(move || if start_shown(ui) { PointerEvents::Auto } else { PointerEvents::None })
+                .child(tarn_nsh_shared::backdrop::backdrop(move || placed.get()))
+                .child(
+                    view()
+                        .w_full()
+                        .max_w(px(SEARCH_WIDTH))
+                        .items_center()
+                        .gap_3()
+                        .pointer_events(PointerEvents::BoxNone)
+                        .on_layout(move |b: &Bounds<Points>| {
+                            let r = tarn_nsh_shared::backdrop::rect(b);
+                            placed.set(browser_core::backdrop::Rect::new(r.x + SEARCH_SIDE, r.y, r.w - 2. * SEARCH_SIDE, r.h));
+                        })
+                        .child(image(icons::MARK).w(px(START_MARK)).h(px(START_MARK)))
+                        .child(themed(move || bars::private_badge(ui)))
+                        .child(themed(move || search_card(ui)))
+                        .child(themed(move || view().w_full().px(px(SEARCH_SIDE)).children(start_pins(ui)))),
+                )
         },
     )
 }
@@ -811,6 +840,7 @@ fn back(ui: Ui) -> bool {
 pub fn App() -> impl IntoElement {
     // Before the shell opens, so its first theme already knows whether glass can be drawn.
     tarn_nsh_shared::glass::set_available(cfg!(target_os = "ios") && os_version().0 >= 26);
+    tarn_nsh_shared::motion::set_from_origin(true);
     open_shell();
     let ui = Ui {
         rev: signal(0),
@@ -1051,7 +1081,7 @@ pub fn App() -> impl IntoElement {
                 .child(capture::layer(ui))
                 .child(media::bar(ui, false))
                 .child(start(ui))
-                .child(when(move || start_shown(ui) && ui.gesture.get(), move || gesture::start(ui)))
+                .child(gesture_start(ui))
                 .child(cert::page(ui))
                 .child(bars::suggestions(ui))
                 .child(prompt::prompt_panel(ui))
