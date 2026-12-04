@@ -6,11 +6,13 @@ use nsh_core::{KeyboardTaps, MountItem};
 use nsh_engine::{EngineConfig, Root};
 use nsh_testing::{DialogAnswer, Headless, WAIT};
 
-fn settings(app: &mut Headless, search: &str) {
+fn settings(app: &mut Headless, search: &str, hit: &str) {
     app.press("label:Menu").unwrap();
     app.wait_for("label:Settings").unwrap();
     app.press("label:Settings").unwrap();
     app.type_text("label:Search settings", search).unwrap();
+    app.wait_for(&format!("label:{hit}")).unwrap();
+    app.press(&format!("label:{hit}")).unwrap();
 }
 
 fn open(app: &mut Headless, address: &str) {
@@ -52,7 +54,7 @@ fn phone_snippets_assistant_tabs_capture_and_density() {
     assert!(!app.screen().matches("label:Play").unwrap(), "no mini-player without media");
     assert!(!app.screen().matches("label:Pause").unwrap());
 
-    settings(&mut app, "Snippets");
+    settings(&mut app, "Snippets", "Snippets");
     app.wait_for("No snippets yet.").unwrap();
     app.press("label:Add Snippet").unwrap();
     app.wait_for("label:Name").unwrap();
@@ -75,13 +77,13 @@ fn phone_snippets_assistant_tabs_capture_and_density() {
     app.press("label:Cancel").unwrap();
     app.wait_for_gone("label:Cancel", WAIT).unwrap();
 
-    settings(&mut app, "Snippets");
+    settings(&mut app, "Snippets", "Snippets");
     app.wait_for("label:Delete sig").unwrap();
     app.press("label:Delete sig").unwrap();
     app.wait_for("No snippets yet.").unwrap();
     app.press("label:Done").unwrap();
 
-    settings(&mut app, "Density");
+    settings(&mut app, "Density", "Window and sidebar");
     app.wait_for("label:Match system appearance: Off").unwrap();
     assert_eq!(app.screen().count("label:Compact density: Off"), Ok(0), "compact density is for the Mac layout only");
     app.press("label:Match system appearance: Off").unwrap();
@@ -92,7 +94,7 @@ fn phone_snippets_assistant_tabs_capture_and_density() {
     assert_eq!(*appearance.lock().unwrap(), Some(Appearance::Dark), "the status bar follows Tarn Dark");
     app.press("label:Done").unwrap();
 
-    settings(&mut app, "licence");
+    settings(&mut app, "licence", "About Tarn");
     app.wait_for("label:Open-source licences").unwrap();
     app.press("label:Open-source licences").unwrap();
     app.wait_for("label:Back to Settings").unwrap();
@@ -121,7 +123,7 @@ fn phone_snippets_assistant_tabs_capture_and_density() {
     app.press("label:Menu").unwrap();
     app.wait_for_gone("label:Find in Page", WAIT).unwrap();
 
-    settings(&mut app, "AI");
+    settings(&mut app, "AI", "AI");
     app.wait_for("label:Use the assistant in this profile: Off").unwrap();
     assert!(!app.screen().shows("Provider"), "the provider waits for the switch");
     app.press("label:Use the assistant in this profile: Off").unwrap();

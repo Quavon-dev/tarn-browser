@@ -10,7 +10,7 @@ use ai::secrets::SERVICE;
 use browser_core::sync::{self, SyncKey};
 use nsh_core::prelude::*;
 use store::{Id, Store};
-use tarn_nsh_shared::controls::{empty, group, list_row, signal_field};
+use tarn_nsh_shared::controls::{empty, group, list_row, row_text, signal_field};
 use tarn_nsh_shared::icons as glyphs;
 
 use super::{Ui, accent_pill, caption, framed, pill};
@@ -323,7 +323,7 @@ pub fn pane(ui: Ui) -> View {
                 group()
                     .p_3()
                     .gap_2()
-                    .child(list_row(0, format!("Sync {}", profile.name), shown))
+                    .child(row_text(format!("Sync {}", profile.name), shown))
                     .child(view().flex_row().flex_wrap().gap_2().child(pill("Choose Folder…", choose)))
                     .child(signal_field("Passphrase", passphrase).masked(true).auto_correct(false))
                     .child(signal_field("Passphrase again, for a new sync set", confirmation).masked(true).auto_correct(false))

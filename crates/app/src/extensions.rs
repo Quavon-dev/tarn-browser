@@ -8,15 +8,13 @@ use std::sync::Arc;
 use engine::extensions::{Enabled, Extension, HostDecision};
 use engine::nav_policy::{self, Decision, Source};
 use gpui::{
-    App, AsyncApp, Context, Image, ImageFormat, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, img,
-    prelude::FluentBuilder, px,
+    App, AsyncApp, Context, Image, ImageFormat, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, img, prelude::FluentBuilder, px,
 };
 use shield::ShieldLevel;
 use shield::catalog::{self, Index};
 use store::{Id, InstalledExtension};
 use ui::controls::{icon_button, tooltip};
 use ui::icon::Icon;
-use ui::motion::hover_fill;
 use ui::theme::Theme;
 
 use crate::browser::{Browser, TabKey};
@@ -83,7 +81,7 @@ pub struct Consent {
     pub unreviewed: bool,
     /// For an update: what changed since the confirmed version.
     pub changes: Vec<String>,
-    /// Whether Settings › Extensions can switch its APIs off (Tarn's runtime).
+    /// Whether Settings › Extensions & AI can switch its APIs off (Tarn's runtime).
     pub switches: bool,
 }
 
@@ -126,6 +124,13 @@ impl Candidate {
     fn carried_patterns(&self) -> (Vec<String>, Vec<String>) {
         let (hosts, optional) = self.host_patterns();
         (hosts, if matches!(self, Candidate::Tarn(_)) { Vec::new() } else { optional })
+    }
+
+    fn server_patterns(&self) -> Vec<String> {
+        match self {
+            Candidate::Classic(_) => Vec::new(),
+            Candidate::Tarn(p) => p.manifest.server_patterns(),
+        }
     }
 
     /// What the row records as confirmed: a Tarn package's optional sites are never granted, so
@@ -189,6 +194,9 @@ pub struct Row {
     pub options: bool,
     /// The switch of each API a Tarn extension was granted (`tarn_ext::APIS`).
     pub apis: Vec<(&'static str, bool)>,
+    /// The servers its own pages may reach, and whether it may be given every server; `None`
+    /// where they cannot be granted any.
+    pub servers: Option<(Vec<String>, bool)>,
 }
 
 pub struct CatalogRow {
@@ -568,6 +576,7 @@ impl Browser {
                     options: tarn.has_options(id, &r.install_id)
                         || (r.source != "appex" && loaded.is_some_and(|e| e.has_options() && running.contains(&e.key))),
                     apis: if r.tarn_runtime || tarn.loaded(id, &r.install_id).is_some() { browser_core::tarn_ext::switches(r) } else { Vec::new() },
+                    servers: if cfg!(target_os = "macos") { tarn.server_grants(id, &r.install_id, &self.core.disk) } else { None },
                 }
             })
             .collect();
@@ -582,6 +591,7 @@ impl Browser {
                 all_sites: None,
                 options: false,
                 apis: Vec::new(),
+                servers: None,
             });
         }
         out
@@ -721,7 +731,7 @@ impl Browser {
             cx.notify();
         };
         if what.needs_network() && !self.extension_downloads() {
-            return fail(self, "Extension downloads are off in Privacy settings.".into(), cx);
+            return fail(self, "Extension downloads are off in Protection › Connections Tarn makes.".into(), cx);
         }
         let slot = match install::slot(&self.core.disk, profile_id, &root(), update_of.as_deref(), || uuid::Uuid::new_v4().simple().to_string()) {
             Ok(slot) => slot,
@@ -909,7 +919,7 @@ impl Browser {
         let row = match &p.slot.previous {
             Some(prev) => {
                 let (hosts, optional) = p.extension.carried_patterns();
-                install::carry_over(&self.core.disk, p.row.clone(), prev, &hosts, &optional)
+                install::carry_over(&self.core.disk, p.row.clone(), prev, &hosts, &optional, &p.extension.server_patterns())
             }
             None => p.row.clone(),
         };
@@ -1231,9 +1241,14 @@ impl Browser {
             return Vec::new();
         }
         let mut rows: Vec<(String, Box<dyn gpui::Action>)> = vec![("Install Extension\u{2026}".to_owned(), Box::new(crate::menubar::InstallExtension))];
-        for row in self.extension_rows().into_iter().filter(|r| r.options) {
-            if let Some(install_id) = row.install_id {
-                rows.push((format!("Extension Options: {}", ui::text::bounded_title(&row.name)), Box::new(crate::menubar::ExtensionOptions { install_id })));
+        for row in self.extension_rows() {
+            let Some(install_id) = row.install_id else { continue };
+            let name = ui::text::bounded_title(&row.name);
+            if row.options {
+                rows.push((format!("Extension Options: {name}"), Box::new(crate::menubar::ExtensionOptions { install_id: install_id.clone() })));
+            }
+            if row.servers.is_some() {
+                rows.push((format!("Add Server: {name}\u{2026}"), Box::new(crate::menubar::ExtensionServer { install_id })));
             }
         }
         let commands = self.current_profile_id().map(|p| self.core.tarn.borrow().commands_of(p)).unwrap_or_default();
@@ -1245,6 +1260,34 @@ impl Browser {
             .into_iter()
             .map(|ix| (rows[ix].0.clone(), rows[ix].1.boxed_clone()))
             .collect()
+    }
+
+    /// Grants or removes a server for the install's own pages (Settings › Extensions); a refusal
+    /// shows among the extension notices.
+    pub fn set_extension_server(&mut self, install_id: &str, server: &str, grant: bool, cx: &mut Context<Self>) {
+        let Some(profile) = self.current_profile_id().filter(|_| self.extensions_allowed()) else { return };
+        let (core, install, server) = (self.core.clone(), install_id.to_owned(), server.to_owned());
+        cx.defer(move |cx| {
+            if let Err(why) = crate::tarn_ext::set_server(&core, profile, &install, &server, grant, cx) {
+                core.extensions.borrow_mut().notices.push(why);
+            }
+            cx.refresh_windows();
+        });
+    }
+
+    /// Opens Settings › Extensions with the field that adds a server for the install.
+    pub fn open_extension_servers(&mut self, install_id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let id = install_id.clone();
+        if self.in_main(window, cx, move |b, window, cx| b.open_extension_servers(id, window, cx)) {
+            return;
+        }
+        self.open_settings_pane(crate::settings::SettingsPane::Extensions, window, cx);
+        let browser = cx.entity().downgrade();
+        cx.defer(move |cx| {
+            if let Some(handle) = browser.upgrade().and_then(|b| b.read(cx).settings_window) {
+                handle.update(cx, |settings, window, cx| settings.show_server_field(install_id, window, cx)).ok();
+            }
+        });
     }
 
     /// The Options control in Settings: the options page of a Tarn install or of a WebKit one.
@@ -1312,22 +1355,10 @@ pub fn buttons(b: &Browser, cx: &mut Context<Browser>) -> Option<impl IntoElemen
             name
         };
         let button = match icon {
-            Some(icon) => div()
-                .id(("extension", ix))
-                .w(px(28.))
-                .h(px(28.))
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .rounded(px(Theme::radius_row()))
-                .cursor_pointer()
-                .relative()
-                .child(hover_fill(Theme::radius_row()))
-                .child(img(icon).w(px(16.)).h(px(16.))),
+            Some(icon) => ui::controls::icon_frame(("extension", ix), true).child(img(icon).w(px(16.)).h(px(16.))),
             None => icon_button(("extension", ix), Icon::Braces, true),
         };
-        ui::glass::control(button, 14.)
+        ui::glass::control(button, Theme::radius_row())
             .relative()
             .when(denied, |d| d.child(div().absolute().top(px(3.)).right(px(3.)).w(px(6.)).h(px(6.)).rounded_full().bg(Theme::warning())))
             .when(b.extension_clicked != Some(ix), |d| d.tooltip(tooltip(name, None)))
@@ -1390,8 +1421,30 @@ mod tests {
         let row = store::InstalledExtension { profile_id: profile, install_id: "aa".into(), ..Default::default() };
         store.set_extension_host(profile, "aa", "b.test", true).unwrap();
         let (hosts, optional) = candidate.carried_patterns();
-        install::carry_over(&store, row.clone(), &row, &hosts, &optional);
+        install::carry_over(&store, row.clone(), &row, &hosts, &optional, &candidate.server_patterns());
         assert!(store.extension_hosts(profile, "aa").unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_update_keeps_only_the_server_grants_its_host_permissions_still_cover() {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest = serde_json::json!({
+            "manifest_version": 3, "name": "Helper", "version": "2", "browser_specific_settings": {"tarn": {"runtime": 1}},
+            "host_permissions": ["https://vault.test/*"],
+            "content_scripts": [{"matches": ["<all_urls>"], "js": ["c.js"]}],
+        });
+        std::fs::write(dir.path().join("manifest.json"), manifest.to_string()).unwrap();
+        std::fs::write(dir.path().join("c.js"), "").unwrap();
+        let candidate = Candidate::Tarn(Box::new(browser_core::tarn_ext::load(dir.path(), None, "aa", "SEED", &[]).unwrap()));
+        let store = store::Store::open_in_memory().unwrap();
+        let profile = store.create_profile("P", "SEED", false).unwrap().id;
+        let row = store::InstalledExtension { profile_id: profile, install_id: "aa".into(), ..Default::default() };
+        for origin in [browser_core::tarn_ext::servers::EVERY, "https://vault.test", "https://other.test"] {
+            store.set_extension_page_origin(profile, "aa", origin, true).unwrap();
+        }
+        let (hosts, optional) = candidate.carried_patterns();
+        install::carry_over(&store, row.clone(), &row, &hosts, &optional, &candidate.server_patterns());
+        assert_eq!(store.extension_page_origins(profile, "aa").unwrap(), ["https://vault.test"], "content-script matches grant no server");
     }
 
     #[test]

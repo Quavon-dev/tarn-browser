@@ -212,7 +212,7 @@ impl Browser {
 pub(crate) fn render(b: &Browser, cx: &mut Context<Browser>) -> Option<AnyElement> {
     let visible: Vec<TabKey> = b.model.active.into_iter().chain(b.mini_player.player.tab().filter(|k| b.in_split(*k))).collect();
     let now = Instant::now();
-    let reduce = b.pref(crate::prefs::Pref::ReduceMotion);
+    let reduce = ui::motion::reduced();
     let (key, state, ending) = b.mini_player.ending.borrow_mut().next(b.mini_player.player.shown(&visible), now, reduce)?;
     if ending == Some(now) {
         cx.spawn(async move |this, cx| {

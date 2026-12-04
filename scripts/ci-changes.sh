@@ -2,19 +2,23 @@
 # SPDX-FileCopyrightText: The Tarn contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Prints which CI jobs a change needs, as GitHub step outputs (code, shared, nsh, mobile, linux).
-# With --classify it reads changed paths from stdin; otherwise it diffs a pull request's merge commit
-# against its base. A push skips every job only when its tree is exactly the head of a merged pull
-# request whose latest CI run passed (that code was already checked); other pushes, manual runs and
+# With --classify it reads changed paths from stdin; otherwise it diffs a pull request's or merge
+# queue entry's merge commit against $BASE, else its first parent. A push skips every job only when
+# its commit passed the merge queue, or its tree is exactly the head of a merged pull request whose
+# latest CI run passed (that code was already checked); other pushes, manual and scheduled runs and
 # any API error run every job.
 set -euo pipefail
 
 all() { printf '%s=true\n' code shared nsh mobile linux; }
 none() { printf '%s=false\n' code shared nsh mobile linux; }
 
-# Prints the head SHA of a merged pull request whose tree equals $SHA's and whose latest CI run on
-# that head succeeded; prints nothing otherwise.
+# Prints $SHA when its latest merge queue run succeeded, else the head SHA of a merged pull request
+# whose tree equals $SHA's and whose latest CI run on that head succeeded; prints nothing otherwise.
 tested_head() {
   local tree head result
+  result=$(gh api "repos/$GH_REPO/actions/workflows/ci.yml/runs?head_sha=$SHA&event=merge_group" \
+    --jq '.workflow_runs | sort_by(.created_at) | last | "\(.status) \(.conclusion)"') &&
+    [[ "$result" == "completed success" ]] && { echo "$SHA"; return 0; }
   tree=$(gh api "repos/$GH_REPO/commits/$SHA" --jq .commit.tree.sha) || return 0
   for head in $(gh api "repos/$GH_REPO/commits/$SHA/pulls" --jq '.[] | select(.merged_at != null) | .head.sha'); do
     [[ "$(gh api "repos/$GH_REPO/commits/$head" --jq .commit.tree.sha)" == "$tree" ]] || continue
@@ -55,10 +59,10 @@ if [[ "${1:-}" == --classify ]]; then
 fi
 
 # --no-renames lists a moved file under its old path too, so moving code into docs/ still counts.
-if [[ "${EVENT:-}" == pull_request ]] && files="$(git diff --no-renames --name-only HEAD^1 HEAD)"; then
+if [[ "${EVENT:-}" == pull_request || "${EVENT:-}" == merge_group ]] && files="$(git diff --no-renames --name-only "${BASE:-HEAD^1}" HEAD)"; then
   classify <<<"$files"
 elif [[ "${EVENT:-}" == push && -n "${GH_REPO:-}" && "${SHA:-}" =~ ^[0-9a-f]{40}$ ]] && head="$(tested_head)" && [[ -n "$head" ]]; then
-  echo "pull request head $head has this exact tree and passed CI" >&2
+  echo "$head has this exact tree and passed CI" >&2
   none
 else
   all

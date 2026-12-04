@@ -8,6 +8,7 @@ use gpui::{
     hsla, px,
 };
 use ui::controls::button;
+use ui::motion::{FADE, animate, popover_motion, reduced};
 use ui::theme::{Elevation, TEXT, TEXT_TITLE, Theme};
 
 /// Asks in the window itself, in the app's theme. Only for windows without a web view, which
@@ -82,7 +83,8 @@ impl Render for Dialog {
             .child(div().text_size(px(TEXT_TITLE)).font_weight(FontWeight::SEMIBOLD).child(self.message.clone()))
             .children(self.detail.clone().map(|d| div().text_color(Theme::muted()).child(d)))
             .child(div().pt_3().flex().flex_wrap().justify_end().gap_2().children(buttons));
-        div()
+        let reduce = reduced();
+        let scrim = div()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
@@ -105,7 +107,10 @@ impl Render for Dialog {
             .items_center()
             .justify_center()
             .p_4()
-            .bg(hsla(0., 0., 0., 0.3))
-            .child(card)
+            .child(popover_motion(card.relative(), "dialog", false, reduce));
+        if reduce {
+            return scrim.bg(hsla(0., 0., 0., 0.3)).into_any_element();
+        }
+        animate(scrim, "dialog-scrim", FADE, false, |el, t| el.bg(hsla(0., 0., 0., 0.3 * t)))
     }
 }

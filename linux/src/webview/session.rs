@@ -651,7 +651,6 @@ mod tests {
 mod display_tests {
     use std::time::Duration;
 
-    use nsh_platform_linux::gtk4 as gtk;
     use webkit6::WebView;
 
     use super::*;
@@ -692,7 +691,10 @@ mod display_tests {
     #[test]
     #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
     fn the_ephemeral_store_writes_no_website_data_to_disk() {
-        gtk::init().expect("a display");
+        crate::webview::display_tests::on_display_thread(the_ephemeral_store_writes_no_website_data_to_disk_in_a_view);
+    }
+
+    fn the_ephemeral_store_writes_no_website_data_to_disk_in_a_view() {
         let home = PathBuf::from(std::env::var_os("HOME").expect("HOME"));
         let private = StoreKey::Ephemeral("display-test".into());
         let control = StoreKey::Persistent("display-control".into());

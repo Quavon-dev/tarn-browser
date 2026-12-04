@@ -4,7 +4,12 @@ on:
   push:
     branches: [main]
   pull_request:
+  merge_group:
   workflow_dispatch:
+  # A push that only lands a tree its pull request already tested builds nothing, so only this run
+  # rebuilds the caches main's jobs save once a key changes.
+  schedule:
+    - cron: "17 3 * * *"
 
 permissions:
   contents: read
@@ -37,9 +42,13 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
+      # A queue entry is compared with main itself, not with the entry queued before it.
+      - if: github.event_name == 'merge_group'
+        run: git fetch -q --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
       - id: diff
         env:
           EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event_name == 'merge_group' && 'refs/remotes/origin/main' || '' }}
           SHA: ${{ github.sha }}
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
@@ -47,7 +56,7 @@ jobs:
 
   # Every commit of a pull request certifies the DCO (CONTRIBUTING.md, "Contribution terms").
   dco:
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -55,8 +64,8 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
+          BASE: ${{ github.event.pull_request.base.sha || 'refs/remotes/origin/main' }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
         # The base branch's script, so a pull request cannot change the check that gates it; a base
         # branch without the script (one older than this check) runs the pull request's copy.
         run: |
@@ -82,7 +91,6 @@ jobs:
         with:
           toolchain: "1.99.1"
           components: clippy, rustfmt
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: for d in . nsh-shared mobile linux; do (cd "$d" && cargo fmt --all --check); done
       - run: scripts/check-workflows.sh && scripts/check-workflows.test.sh && scripts/ci-changes.test.sh && scripts/check-dco.test.sh && scripts/attestation.test.sh
       - run: python3 scripts/mobile-store.test.py
@@ -166,10 +174,6 @@ jobs:
         with:
           toolchain: "1.99.1"
           components: clippy
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: nsh-shared
-          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
 
@@ -362,10 +366,6 @@ jobs:
         with:
           toolchain: "1.99.1"
           components: llvm-tools-preview
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          key: coverage
-          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: |
           curl --proto '=https' --tlsv1.2 -fsSL -o "$RUNNER_TEMP/cargo-llvm-cov.tar.gz" \
             "https://github.com/taiki-e/cargo-llvm-cov/releases/download/v$LLVM_COV_VERSION/cargo-llvm-cov-x86_64-unknown-linux-gnu.tar.gz"

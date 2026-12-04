@@ -581,16 +581,7 @@ fn body(b: &Browser, s: &Setup, step: Step, cx: &mut Context<Browser>) -> AnyEle
             |s, v| s.flow.choices.address_in_sidebar = v,
             cx,
         ),
-        Step::NewTab => choices(
-            [
-                (false, "Straight to typing", "The command bar opens, ready for a search or an address"),
-                (true, "The start page", "Your pinned apps and recent pages first"),
-            ],
-            c.start_page,
-            "setup-new-tab",
-            |s, v| s.flow.choices.start_page = v,
-            cx,
-        ),
+        Step::NewTab => choices(browser_core::onboarding::NEW_TAB, c.start_page, "setup-new-tab", |s, v| s.flow.choices.start_page = v, cx),
         Step::Archive => {
             let count = browser_core::closed::ARCHIVE_AFTER.len();
             list()
@@ -1526,7 +1517,7 @@ fn intro(size: gpui::Size<Pixels>, parts: IntroLayers) -> AnyElement {
 }
 
 fn animate_linear_once<E: IntoElement + 'static>(element: E, id: impl Into<ElementId>, step: impl Fn(E, f32) -> E + 'static) -> AnyElement {
-    element.with_animation(id, Animation::new(dive::DURATION), step).into_any_element()
+    ui::motion::animate_linear(element, id, dive::DURATION, false, step)
 }
 
 /// Rings that keep spreading out from the shield, as if it pushed trackers away.
@@ -1573,8 +1564,8 @@ fn preview(b: &Browser, s: &Setup, reduce: bool) -> AnyElement {
             .child(pill(if c.address_in_sidebar { "Address in the sidebar" } else { "Address above the page" }))
             .into_any_element(),
         Step::NewTab => {
-            let (active, overlay, label) =
-                if c.start_page { (None, None, "New tab · start page") } else { (Some(1), Some(command_overlay()), "New tab · command bar") };
+            let (active, overlay) = if c.start_page { (None, None) } else { (Some(1), Some(command_overlay())) };
+            let label = format!("New tab · {}", browser_core::onboarding::new_tab_label(c.start_page));
             centre.child(mini_window(b, s, active, overlay)).child(pill(label)).into_any_element()
         }
         Step::Archive => {
@@ -1787,7 +1778,7 @@ fn up_next(step: Step) -> gpui::Div {
 /// Opening a tab leaves setup waiting until the start page shows again.
 pub(crate) fn render(b: &Browser, cx: &mut Context<Browser>) -> Option<AnyElement> {
     let s = b.setup.as_ref().filter(|_| b.setup_shown())?;
-    let reduce = b.pref(crate::prefs::Pref::ReduceMotion);
+    let reduce = ui::motion::reduced();
     let step = s.flow.step();
     let windows_keys = cfg!(windows);
     let last = s.flow.last();
@@ -1915,7 +1906,7 @@ pub(crate) fn render(b: &Browser, cx: &mut Context<Browser>) -> Option<AnyElemen
 
 /// The first-launch intro over the whole window while setup waits under it.
 pub(crate) fn intro_overlay(b: &Browser, size: gpui::Size<Pixels>, cx: &mut Context<Browser>) -> Option<AnyElement> {
-    let s = b.setup.as_ref().filter(|s| s.intro && !b.pref(crate::prefs::Pref::ReduceMotion))?;
+    let s = b.setup.as_ref().filter(|s| s.intro && !ui::motion::reduced())?;
     let skip = cx.listener(|b, _: &MouseDownEvent, _, cx| {
         if let Some(s) = &mut b.setup {
             s.intro = false;

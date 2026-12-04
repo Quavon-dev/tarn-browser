@@ -254,7 +254,7 @@ then writes them into Info.plist as `SUFeedURL` and `SUPublicEDKey` and refuses 
 an https URL or a key that is not 44 base64 characters. The app loads Sparkle only when both are
 present and valid (`platform::updater::configured`), so an unconfigured or unbundled build never
 starts it, and its delegate answers `feedURLStringForUpdater:` with the Info.plist feed, which
-Sparkle asks before any feed URL stored in user defaults; Settings › General then shows "Not set up in this build" and Tarn › Check for Updates…
+Sparkle asks before any feed URL stored in user defaults; Settings › Advanced then shows "Not set up in this build" and Tarn › Check for Updates…
 is disabled.
 
 Tarn installs an updater delegate (`platform::updater`). It records the time of each check whose
@@ -296,7 +296,7 @@ new install and loses it seven days after the last verified check on an updated 
 
 ### Update channels
 
-Settings › General › Nightly builds (macOS and Windows, setting `nightly_updates`) switches the
+Settings › Advanced › Nightly builds (macOS and Windows, setting `nightly_updates`) switches the
 updater to the same feed files in the `nightly` release (`platform::updater::nightly_feed`).
 Nightly builds have the version `<latest release>.<nightly run number>`, so each nightly is newer
 than the release it follows and older than the next one. The nightly feeds carry their channel
@@ -557,7 +557,7 @@ user's own Anthropic API key; it is not needed to review the app.
 4. External services: the websites the user opens (site icons come from those sites too); the
 fraudulent-website check WebKit performs through Apple, which relays Google Safe Browsing and
 sees only shortened hashes of addresses; GitHub (Releases of github.com/Quavon-dev/tarn-browser)
-once a day for the signed filter lists while Settings › Privacy › Download filter-list updates is
+once a day for the signed filter lists while Settings › Protection › Download filter-list updates is
 on (the default), and GitHub (that repository or one the user names) when the user installs, or
 checks for updates of, a theme or extension; Anthropic only if the user enables the AI assistant with their own key. There are
 no data providers, authentication services, payment processors or analytics.
@@ -631,9 +631,17 @@ Applied by hand in the repository and organisation settings; no workflow changes
       pushed, every review conversation resolved,
       CodeRabbit's included), require the status checks `check`, `macos`, `windows`, `nsh-shared`,
       `ios`, `android`, `linux`, `flatpak`, `deny`, `coverage` and `dco` from GitHub Actions (all
-      jobs of `ci.yml`, which runs on every pull request; a job the change does not touch is
-      skipped and counts as passed), require
-      code scanning results from CodeQL (security alerts high or higher, alerts errors), block force
+      jobs of `ci.yml`, which runs on every pull request and merge queue entry; a job the change
+      does not touch is skipped and counts as passed) without requiring the branch to be up to
+      date, require a merge queue that merges with merge commits (`dco` exempts a clean merge
+      commit, not a squash), one pull request at a time (build concurrency 1 and group size 1,
+      so each push to `main` is one pull request, as `chromium-update.yml`'s `tag` job and the
+      CI lookups of `nightly.yml` and `start-release.yml` expect) and "Only merge non-failing
+      pull requests" on, and tests each entry on top of `main`, so a pull request is never
+      pushed again, and re-approved, only to catch up with `main` (Scorecard counts the queue as
+      up-to-date branches from v5.7.0, `scorecard-action` v2.6.0); require code scanning results
+      from CodeQL (security alerts high or higher, alerts errors; `codeql.yml` runs on merge
+      queue entries too, or the queue waits for it forever), block force
       pushes, restrict deletions. No bypass, for people or apps: the update app's pull requests
       run CI and wait for review like any other. Never add GitHub Actions itself: every workflow
       token on every branch acts as GitHub Actions.
@@ -813,7 +821,7 @@ build. Renovate leaves `cef` and `cef-dll-sys` to this pipeline.
 
 `bundle.sh` copies Chromium's credits (`CREDITS.html` of the CEF archive), CEF's `LICENSE.txt`,
 Sparkle's licence and `packaging/third-party-licenses.txt` into `Contents/Resources`; Settings ›
-General › About shows them in Finder. `scripts/third-party-licenses.sh` writes that file from
+Advanced › About shows them in Finder. `scripts/third-party-licenses.sh` writes that file from
 `cargo metadata` (every crate compiled into the app, the Chromium helper and the CLI bridge on
 `aarch64-apple-darwin`, with its licence expression and the licence files it ships); the `check`
 CI job runs it with `--check`, so a dependency change must regenerate it.

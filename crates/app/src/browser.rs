@@ -347,6 +347,8 @@ pub struct Browser {
     pub find_input: Entity<TextInput>,
     /// Matches the last find counted, and the highlighted one when the engine reports it.
     pub find_count: Option<(usize, Option<usize>)>,
+    pub(crate) find_missed: u64,
+    pub(crate) find_miss: browser_core::motion::Onset,
     find_typing: Option<Task<()>>,
     /// A tab woken by Find in Tabs, searched once its page has finished loading.
     pub(crate) find_after_load: Option<TabKey>,
@@ -358,6 +360,8 @@ pub struct Browser {
     pub space_switched_at: Option<i64>,
     /// When Reload was last asked for, so its arrow spins at least `SPIN` even for a cached page.
     pub(crate) reload_spin: Option<(TabKey, Instant)>,
+    /// When the active tab was last bookmarked, so the star shows a check mark for `CONFIRM`.
+    pub(crate) bookmarked_at: Option<(TabKey, String, Instant)>,
     /// The address field under the pointer, which then shows its Share and Bookmark buttons.
     pub(crate) address_hovered: Option<&'static str>,
     pub(crate) pane_hovered: Option<TabKey>,
@@ -471,6 +475,8 @@ pub struct Browser {
     /// The sidebar's chats, read again once the store or the profile changes.
     pub(crate) chat_rows: std::cell::RefCell<browser_core::sidebar::ChatList>,
     pub(crate) chats_open: bool,
+    pub(crate) bookmarks_open: bool,
+    pub(crate) bookmark_folders_open: browser_core::bookmarks::SidebarFolders,
     pub reader: Option<crate::reader::Reader>,
     pub reader_layout: crate::reader::Layout,
     /// This window's row; its engine is the window engine.
@@ -527,6 +533,9 @@ impl Browser {
                     }
                     Msg::Found(key, count, current) => {
                         if b.model.active == Some(key) {
+                            if b.find_miss.turned_on(count == 0) {
+                                b.find_missed += 1;
+                            }
                             b.find_count = Some((count, current));
                             cx.notify();
                         }
@@ -613,12 +622,15 @@ impl Browser {
             find_open: false,
             find_input,
             find_count: None,
+            find_missed: 0,
+            find_miss: Default::default(),
             find_typing: None,
             find_after_load: None,
             find_tabs: None,
             refocus: false,
             space_switched_at: None,
             reload_spin: None,
+            bookmarked_at: None,
             address_hovered: None,
             pane_hovered: None,
             strip_hovered: None,
@@ -708,6 +720,8 @@ impl Browser {
             shortcuts_scroll: gpui::ScrollHandle::new(),
             chat_rows: Default::default(),
             chats_open: true,
+            bookmarks_open: false,
+            bookmark_folders_open: Default::default(),
             reader: None,
             reader_layout: Default::default(),
             saved,

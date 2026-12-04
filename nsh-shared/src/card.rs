@@ -112,7 +112,8 @@ pub fn picture(markup: &str, width: f32, height: f32, words: &[Words], scale: f3
                 .text_size(px(w.size * scale))
                 .font_weight(FontWeight(u16::try_from(w.weight).unwrap_or(400)))
                 .text_color(colour(w.fill, w.opacity))
-                .number_of_lines(1);
+                .number_of_lines(1)
+                .allow_font_scaling(false);
             let line = match w.anchor {
                 "middle" => line.text_center(),
                 "end" => line.text_right(),

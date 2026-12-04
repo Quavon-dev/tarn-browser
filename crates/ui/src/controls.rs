@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -12,7 +12,7 @@ use gpui::{
 };
 
 use crate::icon::{Icon, icon};
-use crate::motion::{Hover, hover_fill, hover_fill_with, hover_text, on_pointer, state_fill};
+use crate::motion::{Hover, hover_fill, hover_fill_with, hover_text, on_pointer, press_body, press_fill, state_fill};
 use crate::text::OneLine;
 use crate::theme::{Elevation, ROW_HEIGHT, SYSTEM_FONT, Secure, TEXT, TEXT_SMALL, Theme};
 
@@ -94,20 +94,20 @@ fn pill(
         .relative()
         .flex_none()
         .h(px(26.))
-        .px_3()
+        .px(px(13.))
         .flex()
         .items_center()
         .gap_1p5()
         .rounded_full()
         .text_size(px(TEXT))
-        .border_1()
-        .border_color(edge)
-        .bg(fill)
-        .map(|d| if primary { crate::glass::tinted(d, 13., fill) } else { crate::glass::control(d, 13.) })
         .when(primary, |d| d.font_weight(FontWeight::MEDIUM))
         .text_color(color)
         .map(|d| if enabled { tab_stop(d.cursor_pointer()) } else { d.opacity(0.4) })
-        .when(enabled, |d| d.child(hover_fill_with(999., hover, pressed)))
+        .map(|d| {
+            let body = div().rounded_full().border_1().border_color(edge).bg(fill);
+            let body = if primary { crate::glass::tinted(body, 13., fill) } else { crate::glass::control(body, 13.) };
+            if enabled { d.child(press_body(body.child(hover_fill_with(999., hover, pressed)))) } else { d.child(body.absolute().inset_0()) }
+        })
         .children(glyph.map(|g| icon(g, 13., Theme::muted())))
         .child(text.into())
 }
@@ -237,21 +237,32 @@ pub fn open_popup<V: Render + 'static>(
     build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
 ) -> (Option<WindowHandle<V>>, Option<engine::Host>) {
     hide_tooltip(cx);
-    popup_window(cx, bounds, display, focus, inset, radius, build)
+    popup_window(cx, popup_options(bounds, display, focus), inset, radius, build)
+}
+
+/// `open_popup` for a focused card the user can move, by `engine::Host::drag_window`.
+pub fn open_movable_popup<V: Render + 'static>(
+    cx: &mut App,
+    bounds: Bounds<Pixels>,
+    display: Option<DisplayId>,
+    inset: [f32; 4],
+    radius: f32,
+    build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
+) -> (Option<WindowHandle<V>>, Option<engine::Host>) {
+    hide_tooltip(cx);
+    popup_window(cx, WindowOptions { is_movable: true, ..popup_options(bounds, display, true) }, inset, radius, build)
 }
 
 fn popup_window<V: Render + 'static>(
     cx: &mut App,
-    bounds: Bounds<Pixels>,
-    display: Option<DisplayId>,
-    focus: bool,
+    options: WindowOptions,
     inset: [f32; 4],
     radius: f32,
     build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
 ) -> (Option<WindowHandle<V>>, Option<engine::Host>) {
     let mut popup = None;
     let handle = cx
-        .open_window(popup_options(bounds, display, focus), |window, cx| {
+        .open_window(options, |window, cx| {
             popup = engine::Host::from_window(window);
             if let Some(host) = &popup {
                 host.strip_frame();
@@ -365,7 +376,7 @@ pub fn segment(id: impl Into<ElementId>, text: impl Into<SharedString>, selected
         .relative()
         .child(state_fill(selected, Theme::selected(), 999.))
         .when(selected, |d| d.font_weight(FontWeight::MEDIUM))
-        .when(!selected, |d| d.child(hover_fill(999.)))
+        .when(!selected, |d| d.child(press_fill(999.)))
         .child(text.into());
     hover_text(id, segment, if selected { Theme::text() } else { Theme::muted() }, Theme::text())
 }
@@ -453,6 +464,19 @@ pub fn spinner(size: f32, color: Rgba) -> Svg {
     icon(Icon::Reload, size, color).with_transformation(Transformation::rotate(percentage(spin_turn(SPIN_EPOCH.elapsed()))))
 }
 
+pub fn round_button(id: impl Into<ElementId>, size: f32) -> Stateful<Div> {
+    crate::glass::control(tab_stop(div().id(id)), size / 2.)
+        .size(px(size))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .cursor_pointer()
+        .relative()
+        .child(hover_fill(999.))
+}
+
 /// An icon button's frame, for a glyph the caller draws itself, such as a spinning one.
 pub fn icon_frame(id: impl Into<ElementId>, enabled: bool) -> Stateful<Div> {
     div()
@@ -465,7 +489,7 @@ pub fn icon_frame(id: impl Into<ElementId>, enabled: bool) -> Stateful<Div> {
         .justify_center()
         .relative()
         .rounded(px(Theme::radius_row()))
-        .when(enabled, |d| tab_stop(d.cursor_pointer().child(hover_fill(Theme::radius_row()))))
+        .when(enabled, |d| tab_stop(d.cursor_pointer().child(press_fill(Theme::radius_row()))))
 }
 
 #[derive(Clone)]
@@ -557,7 +581,7 @@ impl Render for TooltipAnchor {
             let (display, shell) = (window.display(cx).map(|d| d.id()), engine::Host::from_window(window));
             let (tip, popup) = (tip.clone(), popup.clone());
             cx.defer(move |cx| {
-                let (handle, host) = popup_window(cx, bounds, display, false, [POPOVER_INSET; 4], Theme::radius_small(), |_, _| tip);
+                let (handle, host) = popup_window(cx, popup_options(bounds, display, false), [POPOVER_INSET; 4], Theme::radius_small(), |_, _| tip);
                 if let Some(host) = &host {
                     host.ignore_mouse();
                     if let Some(shell) = &shell {
@@ -684,7 +708,7 @@ pub fn list_row(id: impl Into<ElementId>, selected: bool) -> Stateful<Div> {
         .rounded(px(Theme::radius_row()))
         .cursor_pointer()
         .child(state_fill(selected, Theme::selected(), Theme::radius_row()))
-        .when(!selected, |d| d.child(hover_fill(Theme::radius_row())))
+        .when(!selected, |d| d.child(press_fill(Theme::radius_row())))
 }
 
 /// The text column of a row: shrinks and wraps beside the row's control. `flex_1`'s relative
@@ -696,34 +720,7 @@ fn text_column() -> Div {
 
 /// A title over a muted detail; the detail wraps.
 pub fn text_block(title: impl Into<SharedString>, detail: impl Into<SharedString>) -> Div {
-    let (title, detail) = (title.into(), detail.into());
-    let text = || format!("{title} {detail}");
-    findable(titled(title.clone(), [detail.clone()]), text)
-}
-
-type Found = Rc<Cell<Option<Bounds<Pixels>>>>;
-
-thread_local! {
-    static FIND: RefCell<Option<(String, Found)>> = const { RefCell::new(None) };
-}
-
-/// Draws with `draw`, and records in `found` where the first section or text block whose words
-/// hold every word of `query` is painted, so the caller can scroll to it.
-pub fn find_in<R>(query: &str, found: Found, draw: impl FnOnce() -> R) -> R {
-    found.set(None);
-    FIND.set((!query.trim().is_empty()).then(|| (query.to_owned(), found)));
-    let drawn = draw();
-    FIND.set(None);
-    drawn
-}
-
-/// `element`, marked as what `find_in` looks for when `text` is the first to hold its query.
-pub fn findable(element: Div, text: impl FnOnce() -> String) -> Div {
-    let found = FIND.with_borrow_mut(|find| {
-        let (query, _) = find.as_ref()?;
-        browser_core::settings::words_match(query, &text()).then(|| find.take().map(|(_, found)| found)).flatten()
-    });
-    element.when_some(found, |d, found| d.relative().child(gpui::canvas(move |bounds, _, _| found.set(Some(bounds)), |_, _, _, _| {}).absolute().inset_0()))
+    titled(title.into(), [detail.into()])
 }
 
 pub fn titled(title: impl IntoElement, details: impl IntoIterator<Item = SharedString>) -> Div {
@@ -775,9 +772,7 @@ pub fn focus_ring() -> Vec<BoxShadow> {
 pub const READABLE_WIDTH: f32 = 600.;
 
 pub fn section(title: impl Into<SharedString>) -> Div {
-    let title: SharedString = title.into();
-    let text = title.clone();
-    findable(div().pt_6().pb_2().px_1().text_size(px(TEXT)).font_weight(FontWeight::SEMIBOLD).text_color(Theme::text()).child(title), move || text.to_string())
+    div().pt_6().pb_2().px_1().text_size(px(TEXT)).font_weight(FontWeight::SEMIBOLD).text_color(Theme::text()).child(title.into())
 }
 
 /// Text to copy, such as a command or a config snippet: monospaced on a soft fill, with a Copy

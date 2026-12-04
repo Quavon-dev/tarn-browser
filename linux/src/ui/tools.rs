@@ -160,6 +160,7 @@ fn command_for(command: palette::Command) -> Option<Command> {
         C::NextBackdrop => Command::NextBackdrop,
         C::SidebarToolbar => Command::Pref(browser_core::prefs::SIDEBAR_TOOLBAR),
         C::SidebarChats => Command::Pref(browser_core::prefs::SIDEBAR_CHATS),
+        C::SidebarBookmarks => Command::Pref(browser_core::prefs::SIDEBAR_BOOKMARKS),
         C::ReloadFromOrigin => Command::Key(Action::ReloadFromOrigin),
         C::CloseWindow => Command::Key(Action::CloseWindow),
         C::KeyboardShortcuts => Command::Key(Action::ToggleShortcuts),
@@ -345,7 +346,6 @@ pub fn run(ui: Ui, command: Command) {
         Command::ImportBrowserData => super::import::open(ui),
         Command::SetUpTarn => super::onboarding::reopen(ui),
         Command::SyncSettings => {
-            ui.ext_pane.set(false);
             ui.settings_pane.set(tarn_nsh_shared::panes::Pane::Sync);
             show(ui, Panel::Settings);
         }
@@ -543,7 +543,7 @@ pub fn toast_bar(ui: Ui) -> AnyElement {
         let toast = shown.get()?;
         let action = toast.action.map(|action| tarn_nsh_shared::controls::toast_action(action.label(), move || take_toast_action(ui)));
         Some(
-            view().flex_row().justify_center().child(tarn_nsh_shared::motion::popping(
+            view().flex_row().justify_center().child(tarn_nsh_shared::motion::popping_up(
                 tarn_nsh_shared::controls::toast(toast.tone)
                     .mt_2()
                     .max_w(px(560.))

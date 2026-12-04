@@ -30,14 +30,26 @@ pub const TILE_RISE: f32 = 8.;
 pub const STAGGER: Duration = Duration::from_millis(22);
 /// A press deepening under the pointer.
 pub const PRESS: Duration = Duration::from_millis(40);
+pub const PRESS_SCALE: f32 = 0.97;
 /// One turn of a spinner, and how long Reload's arrow turns at least.
 pub const SPIN_TURN: Duration = Duration::from_millis(900);
 pub const RELOAD_SPIN: Duration = Duration::from_millis(600);
+/// A pop-up, toast or card springing into place, rising `POPUP_TRAVEL` points.
+pub const SETTLE: Duration = Duration::from_millis(300);
+pub const POPUP_TRAVEL: f32 = 6.;
+/// A count rolling through the numbers between to its new value.
+pub const ROLL: Duration = Duration::from_millis(420);
+/// How long a check mark stands in for a button's glyph after its action worked.
+pub const CONFIRM: Duration = Duration::from_millis(1200);
 
 /// A critically damped spring, rescaled so it ends exactly at 1.
 pub fn spring(t: f32) -> f32 {
     let curve = |t: f32| 1. - (1. + 9. * t) * (-9. * t).exp();
     (curve(t.clamp(0., 1.)) / curve(1.)).clamp(0., 1.)
+}
+
+pub fn press_scale(held: f32, reduced: bool) -> f32 {
+    if reduced { 1. } else { 1. - (1. - PRESS_SCALE) * held.clamp(0., 1.) }
 }
 
 /// A spring that overshoots a little before it settles at 1.
@@ -46,6 +58,13 @@ pub fn bounce(t: f32) -> f32 {
     let damped = omega * (1. - zeta * zeta).sqrt();
     let curve = |t: f32| 1. - (-zeta * omega * t).exp() * ((damped * t).cos() + zeta * omega / damped * (damped * t).sin());
     if t >= 1. { 1. } else { curve(t.max(0.)) / curve(1.) }
+}
+
+/// A pop-up's arrival at progress `t`: its opacity, on a curve that does not overshoot, and the share
+/// of its travel still ahead, which swings a little past zero before it settles.
+pub fn arrive(t: f32) -> (f32, f32) {
+    const SHOWN_BY: f32 = 0.45;
+    (spring((t / SHOWN_BY).clamp(0., 1.)), 1. - bounce(t))
 }
 
 /// A value on its way to a target. A new target starts from wherever the value is, so a change
@@ -95,6 +114,19 @@ impl Tween {
         let from = if duration.is_zero() { to } else { self.value(now) };
         *self = Self { from, to, start: now, duration };
     }
+}
+
+/// The whole number a rolling count shows at `value`.
+pub fn rolled(value: f32) -> u64 {
+    value.round().max(0.) as u64
+}
+
+/// Eases `tween` toward `target`, a share done, and returns the share to show: a rise eases over
+/// `duration`, a fall (a new transfer) jumps there, so the bar never runs backwards.
+pub fn eased_progress(tween: &mut Tween, target: f32, duration: Duration, now: Instant) -> f32 {
+    let back = target < tween.value(now);
+    tween.retarget(target, if back { Duration::ZERO } else { duration }, now);
+    tween.value(now)
 }
 
 /// Rows that change place after a re-sort (Tidy, its Undo) glide from where they were to where
@@ -191,9 +223,28 @@ const REFLOW_STALE: Duration = Duration::from_millis(100);
 /// How long after a re-sort a row's new place still counts as part of it.
 const REFLOW_ARM: Duration = Duration::from_millis(250);
 
+/// Tracks a state such as "no matches" so its feedback plays once each time the state begins.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Onset(bool);
+
+impl Onset {
+    /// Records `now` and says whether the state has just begun.
+    pub fn turned_on(&mut self, now: bool) -> bool {
+        let before = std::mem::replace(&mut self.0, now);
+        now && !before
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_miss_after_a_match_shakes_again() {
+        let mut miss = Onset::default();
+        let seen: Vec<bool> = [true, true, false, true, false, false, true].iter().map(|&now| miss.turned_on(now)).collect();
+        assert_eq!(seen, [true, false, false, true, false, false, true]);
+    }
 
     const MS: fn(u64) -> Duration = Duration::from_millis;
 
@@ -206,6 +257,22 @@ mod tests {
         assert!((bounce(0.97) - 1.).abs() < 0.01, "settled by the end");
         let peak = (0..=100).map(|i| bounce(i as f32 / 100.)).fold(0., f32::max);
         assert!((1.03..1.12).contains(&peak), "{peak}");
+    }
+
+    #[test]
+    fn an_arrival_overshoots_in_place_but_not_in_opacity() {
+        let frames: Vec<(f32, f32)> = (0..=100).map(|i| arrive(i as f32 / 100.)).collect();
+        assert_eq!((frames[0], frames[100]), ((0., 1.), (1., 0.)));
+        assert!(frames.windows(2).all(|w| w[0].0 <= w[1].0 && w[1].0 <= 1.));
+        assert!(frames.iter().any(|f| f.1 < 0.), "it swings past its place");
+    }
+
+    #[test]
+    fn a_press_shrinks_a_little_unless_motion_is_reduced() {
+        assert_eq!((press_scale(0., false), press_scale(1., false)), (1., PRESS_SCALE));
+        assert!((0.95..1.).contains(&PRESS_SCALE));
+        assert!((press_scale(0.5, false) - (1. + PRESS_SCALE) / 2.).abs() < 1e-6);
+        assert_eq!((press_scale(1., true), press_scale(2., false), press_scale(-1., false)), (1., PRESS_SCALE, 1.));
     }
 
     #[test]
@@ -243,6 +310,19 @@ mod tests {
         assert_eq!(t.value(t0 + MS(10)), 1.);
         t.retarget(0., Duration::ZERO, t0 + MS(10));
         assert!(t.settled(t0 + MS(10)) && t.value(t0 + MS(10)) == 0.);
+    }
+
+    #[test]
+    fn progress_eases_forward_and_never_runs_back() {
+        let t0 = Instant::now();
+        let mut t = Tween::at(0.2, t0);
+        assert_eq!(eased_progress(&mut t, 0.6, MS(200), t0), 0.2);
+        let mid = t.value(t0 + MS(50));
+        assert!(mid > 0.2 && mid < 0.6);
+        let samples: Vec<f32> = (0..=20).map(|i| eased_progress(&mut t, 0.6, MS(200), t0 + MS(i * 10))).collect();
+        assert!(samples.windows(2).all(|w| w[0] <= w[1]));
+        assert_eq!(eased_progress(&mut t, 0.1, MS(200), t0 + MS(300)), 0.1, "a new transfer starts low at once");
+        assert_eq!(eased_progress(&mut t, 0.9, Duration::ZERO, t0 + MS(300)), 0.9, "reduced motion jumps");
     }
 
     #[test]

@@ -8,11 +8,12 @@ use engine::{Event, Host, PromptKind, WebView};
 use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui::{
-    Bounds, Context, FocusHandle, FontWeight, InteractiveElement, IntoElement, ParentElement, Pixels, Point, Render, SharedString, StatefulInteractiveElement,
-    Styled, Subscription, WeakEntity, Window, WindowHandle, actions, div, point, px, size,
+    AppContext, Bounds, Context, CursorStyle, DragMoveEvent, Empty, FocusHandle, FontWeight, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
+    ParentElement, Pixels, Point, Render, SharedString, Size, StatefulInteractiveElement, Styled, Subscription, WeakEntity, Window, WindowHandle, actions, div,
+    point, prelude::FluentBuilder, px, size,
 };
 use store::{Id, TabKind};
-use ui::controls::{button, icon_button, open_popup, tooltip};
+use ui::controls::{button, icon_button, open_movable_popup, tooltip};
 use ui::icon::Icon;
 use ui::motion::{EXIT, POPUP_TRAVEL, pop_in, pop_out, progress};
 use ui::text::OneLine;
@@ -29,6 +30,7 @@ const MAX_WIDTH: f32 = 1100.;
 /// The mini window's card at most, for a link from another app.
 const MINI: (f32, f32) = (880., 640.);
 const MARGIN: f32 = 80.;
+const MIN_CARD: (f32, f32) = (320., 240.);
 pub(crate) const HEADER: f32 = 44.;
 pub(crate) const PAD: f32 = 8.;
 /// Room around the card for its own shadow; the window has none.
@@ -79,8 +81,23 @@ pub(crate) fn mini_layout(screen: Bounds<Pixels>) -> (Bounds<Pixels>, Frame) {
 /// The window around a `card_w` by `card_h` card at `card`, with room for its shadow.
 fn card_frame(card: Point<Pixels>, card_w: f32, card_h: f32) -> (Bounds<Pixels>, Frame) {
     let bounds = Bounds::new(point(card.x - px(SHADOW), card.y - px(SHADOW / 2.)), size(px(card_w + 2. * SHADOW), px(card_h + 1.5 * SHADOW)));
-    let page = (SHADOW + PAD, SHADOW / 2. + HEADER, card_w - 2. * PAD, card_h - HEADER - PAD);
-    (bounds, (page.0.into(), page.1.into(), page.2.into(), page.3.into()))
+    (bounds, page_frame(bounds.size))
+}
+
+fn page_frame(window: Size<Pixels>) -> Frame {
+    let (w, h) = (f32::from(window.width), f32::from(window.height));
+    let page = (SHADOW + PAD, SHADOW / 2. + HEADER, w - 2. * SHADOW - 2. * PAD, h - 1.5 * SHADOW - HEADER - PAD);
+    (page.0.into(), page.1.into(), page.2.into(), page.3.into())
+}
+
+/// The window size a resize that started at `from` with the window `start` big reaches at
+/// `to`, along the axes that `edges` (right, bottom) name: at most `max` unless it started larger,
+/// and never below the smallest card or the start, whichever is smaller.
+fn resized(start: Size<Pixels>, from: Point<Pixels>, to: Point<Pixels>, (right, bottom): (bool, bool), max: Size<Pixels>) -> Size<Pixels> {
+    let min = size(px(MIN_CARD.0 + 2. * SHADOW).min(start.width), px(MIN_CARD.1 + 1.5 * SHADOW).min(start.height));
+    let width = if right { (start.width + to.x - from.x).min(max.width.max(start.width)).max(min.width) } else { start.width };
+    let height = if bottom { (start.height + to.y - from.y).min(max.height.max(start.height)).max(min.height) } else { start.height };
+    size(width, height)
 }
 
 impl LinkPeek {
@@ -150,7 +167,7 @@ impl Browser {
         // The new window renders from the browser at once, so it must open after this update ends.
         cx.defer(move |cx| {
             let inset = [SHADOW / 2., SHADOW, SHADOW, SHADOW];
-            let (handle, popup) = open_popup(cx, bounds, display, true, inset, Theme::radius_panel(), |window, cx| {
+            let (handle, popup) = open_movable_popup(cx, bounds, display, inset, Theme::radius_panel(), |window, cx| {
                 LinkPeekWindow::new(browser.clone(), reduce, mini, window, cx)
             });
             let attached = match (handle, popup) {
@@ -398,7 +415,18 @@ pub struct LinkPeekWindow {
     header: (Option<String>, bool, String),
     /// The page, its frame and since when, while the card fades out with it.
     leaving: Option<(Rc<WebView>, Frame, Instant)>,
+    resizing: Option<(Point<Pixels>, Size<Pixels>)>,
+    host: Option<Host>,
     _subscriptions: Vec<Subscription>,
+}
+
+#[derive(Clone)]
+struct PeekResize(bool, bool);
+
+impl Render for PeekResize {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        Empty
+    }
 }
 
 impl LinkPeekWindow {
@@ -420,8 +448,62 @@ impl LinkPeekWindow {
                 }
             })
         });
-        let subscriptions = closes.into_iter().chain(browser.upgrade().map(|b| cx.observe(&b, |_, _, cx| cx.notify()))).collect();
-        LinkPeekWindow { browser, reduce, mini, focus, header: Default::default(), leaving: None, _subscriptions: subscriptions }
+        // A system close, such as Alt+F4, would otherwise remove the window behind the browser's back.
+        let weak = browser.clone();
+        window.on_window_should_close(cx, move |window, cx| {
+            let peek = window.window_handle().window_id();
+            let current = weak.update(cx, |b, cx| {
+                let current = b.link_peek.window.is_some_and(|w| w.window_id() == peek);
+                if current {
+                    b.close_link_peek(cx);
+                }
+                current
+            });
+            !current.unwrap_or(false)
+        });
+        let resized = cx.observe_window_bounds(window, |this, window, cx| {
+            let peek = window.window_handle().window_id();
+            let page = page_frame(window.viewport_size());
+            this.browser
+                .update(cx, |b, _| {
+                    if b.link_peek.window.is_some_and(|w| w.window_id() == peek) && b.link_peek.page != page {
+                        b.link_peek.page = page;
+                        if let Some(view) = &b.link_peek.view {
+                            view.set_frame(page.0, page.1, page.2, page.3);
+                        }
+                    }
+                })
+                .ok();
+        });
+        let subscriptions = closes.into_iter().chain([resized]).chain(browser.upgrade().map(|b| cx.observe(&b, |_, _, cx| cx.notify()))).collect();
+        let host = Host::from_window(window);
+        LinkPeekWindow { browser, reduce, mini, focus, header: Default::default(), leaving: None, resizing: None, host, _subscriptions: subscriptions }
+    }
+
+    fn resize_to(&mut self, to: Point<Pixels>, edges: (bool, bool), window: &Window, cx: &mut Context<Self>) {
+        let (Some((from, start)), Some(host)) = (self.resizing, self.host.clone()) else { return };
+        let max = window.display(cx).map_or(size(Pixels::MAX, Pixels::MAX), |display| {
+            let (screen, at) = (crate::shared::usable_bounds(&*display), window.bounds().origin);
+            size(screen.right() - at.x, screen.bottom() - at.y)
+        });
+        let target = resized(start, from, to, edges, max);
+        cx.spawn(async move |this, _| {
+            if this.upgrade().is_some() {
+                host.resize_keeping_top(f32::from(target.width).into(), f32::from(target.height).into());
+            }
+        })
+        .detach();
+    }
+
+    fn resize_edge(&self, id: &'static str, edges: (bool, bool), cursor: CursorStyle, cx: &mut Context<Self>) -> impl IntoElement {
+        let edge = div().id(id).absolute().cursor(cursor);
+        let edge = match edges {
+            (true, false) => edge.top(px(SHADOW / 2. + HEADER)).bottom(px(SHADOW + 2. * PAD)).right(px(SHADOW)).w(px(PAD)),
+            (false, true) => edge.left(px(SHADOW + 2. * PAD)).right(px(SHADOW + 2. * PAD)).bottom(px(SHADOW)).h(px(PAD)),
+            _ => edge.right(px(SHADOW)).bottom(px(SHADOW)).size(px(2. * PAD)),
+        };
+        edge.on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, window, _| this.resizing = Some((e.position, window.viewport_size()))))
+            .on_drag(PeekResize(edges.0, edges.1), |d, _, _, cx| cx.new(|_| d.clone()))
     }
 
     fn move_to_tab(&mut self, cx: &mut Context<Self>) {
@@ -483,8 +565,7 @@ impl Render for LinkPeekWindow {
             .flex()
             .items_center()
             .gap_2()
-            .child(peek_origin(host, insecure))
-            .child(div().flex_1().text_size(px(TEXT_SMALL)).text_color(Theme::muted()).one_line(SharedString::from(title)))
+            .child(drag_title(self.host.clone(), host, insecure, title))
             .child(
                 button("peek-open", if self.mini { "Open in Tarn" } else { "Open in Tab" }, true)
                     .tooltip(crate::shortcuts::tip(if self.mini { "Open in Tarn" } else { "Open in Tab" }, &crate::OpenFile))
@@ -513,12 +594,40 @@ impl Render for LinkPeekWindow {
             .on_action(cx.listener(|this, _: &crate::OpenFile, _, cx| this.move_to_tab(cx)))
             .on_action(cx.listener(|this, _: &OpenInTarn, _, cx| this.move_to_tab(cx)))
             .on_action(cx.listener(|this, _: &crate::CloseTab, _, cx| this.close(cx)))
-            .child(card);
+            .on_drag_move(cx.listener(|this, e: &DragMoveEvent<PeekResize>, window, cx| {
+                let PeekResize(right, bottom) = *e.drag(cx);
+                this.resize_to(e.event.position, (right, bottom), window, cx);
+            }))
+            .child(card)
+            .when(exit.is_none(), |d| {
+                d.child(self.resize_edge("peek-resize-right", (true, false), CursorStyle::ResizeLeftRight, cx))
+                    .child(self.resize_edge("peek-resize-bottom", (false, true), CursorStyle::ResizeUpDown, cx))
+                    .child(self.resize_edge("peek-resize-corner", (true, true), CursorStyle::ResizeUpLeftDownRight, cx))
+            });
         match exit {
             Some(t) => pop_out(card, t).into_any_element(),
             None => pop_in(card, "link-peek", self.reduce),
         }
     }
+}
+
+pub(crate) fn drag_title(window: Option<Host>, host: Option<String>, insecure: bool, title: String) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id("card-title")
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .flex()
+        .items_center()
+        .gap_2()
+        .window_control_area(gpui::WindowControlArea::Drag)
+        .on_mouse_down(MouseButton::Left, move |_, _, _| {
+            if let Some(window) = &window {
+                window.drag_window();
+            }
+        })
+        .child(peek_origin(host, insecure))
+        .child(div().flex_1().min_w_0().text_size(px(TEXT_SMALL)).text_color(Theme::muted()).one_line(SharedString::from(title)))
 }
 
 /// The peeked page's origin on a chip in the fixed security palette and the system font (threat
@@ -554,6 +663,27 @@ mod tests {
         assert_eq!(f32::from(small.size.width), 720. - 2. * MARGIN + 2. * SHADOW);
         let beside = layout(main, 260.).0;
         assert_eq!(f32::from(beside.origin.x) + f32::from(beside.size.width) / 2., 100. + 260. + 510.);
+    }
+
+    #[test]
+    fn a_resize_moves_only_the_dragged_edges_and_keeps_the_smallest_card() {
+        const NONE: Size<Pixels> = size(Pixels::MAX, Pixels::MAX);
+        let start = size(px(800.), px(600.));
+        let from = point(px(790.), px(590.));
+        assert_eq!(resized(start, from, point(px(890.), px(640.)), (true, true), NONE), size(px(900.), px(650.)));
+        assert_eq!(resized(start, from, point(px(890.), px(640.)), (true, false), NONE), size(px(900.), px(600.)));
+        assert_eq!(resized(start, from, point(px(0.), px(0.)), (true, true), NONE), size(px(MIN_CARD.0 + 2. * SHADOW), px(MIN_CARD.1 + 1.5 * SHADOW)));
+        let small = size(px(300.), px(200.));
+        assert_eq!(resized(small, from, point(px(789.), px(589.)), (true, true), NONE), small);
+        let room = size(px(850.), px(500.));
+        assert_eq!(resized(start, from, point(px(990.), px(790.)), (true, false), room), size(px(850.), px(600.)), "only the dragged edge stops at the screen");
+        assert_eq!(
+            resized(start, from, point(px(990.), px(790.)), (false, true), room),
+            size(px(800.), px(600.)),
+            "a window already past the screen keeps its size"
+        );
+        let (_, (_, _, w, h)) = card_frame(point(px(0.), px(0.)), 500., 400.);
+        assert_eq!((w, h), (f64::from(500. - 2. * PAD), f64::from(400. - HEADER - PAD)));
     }
 
     #[test]

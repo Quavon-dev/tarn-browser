@@ -38,12 +38,9 @@ struct Installable<C> {
     chosen: C,
     rows: Vec<library::EffectRow>,
     notice: Option<String>,
-    store: (&'static str, &'static str),
-    file: (&'static str, &'static str),
     note: &'static str,
     choose: fn(&store::Store, C) -> Result<(), String>,
     remove: fn(&store::Store, Id) -> Result<(), String>,
-    add: Add,
 }
 
 /// The colour editor's theme, one field per colour, and their subscriptions.
@@ -230,7 +227,7 @@ impl SettingsWindow {
         let core = crate::shared::core(cx);
         let on = fetch::downloads_on(&core.disk);
         if !on {
-            self.appearance.message = Some((true, "Theme and extension downloads are off in Privacy settings.".to_owned()));
+            self.appearance.message = Some((true, "Theme and extension downloads are off in Protection › Connections Tarn makes.".to_owned()));
             cx.notify();
         }
         on
@@ -334,7 +331,7 @@ impl SettingsWindow {
         }
     }
 
-    fn store_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn store_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (token, title, lines, label) = self.browser.upgrade()?.read(cx).theme_store_sheet()?;
         let mut card = ui::controls::secure_surface(Theme::radius_group())
             .p_3()
@@ -373,16 +370,13 @@ impl SettingsWindow {
             .filter(|r| r.existing.is_some())
             .collect();
         let official_installed = fetch::any_official(&core.disk);
-        let mut list = group().child(self.link_row(
-            "theme-store",
-            "Reviewed and signed by Tarn",
-            "Browse them at themes.tarnbrowser.com and press Install in Tarn there.",
-            engine::tarn_ext::THEME_STORE_URL,
-            cx,
-        ));
+        if rows.is_empty() && !official_installed {
+            return None;
+        }
+        let mut list = group();
         if official_installed {
             list = list.child(
-                row(false)
+                row(true)
                     .child(text_block("Updates", "Tarn asks GitHub for the official list only when you click."))
                     .child(button("theme-catalog", "Check for Updates", false).on_click(cx.listener(|this, _, _, cx| this.fetch_official_catalog(cx)))),
             );
@@ -390,7 +384,7 @@ impl SettingsWindow {
         for (ix, official) in rows.into_iter().enumerate() {
             let (entry, existing) = (official.entry, official.existing);
             list = list.child(
-                row(false).child(text_block(official.name, official.detail)).child(match official.action {
+                row(ix == 0 && !official_installed).child(text_block(official.name, official.detail)).child(match official.action {
                     Some(label) => button(("theme-official", ix), label, false)
                         .on_click(cx.listener(move |this, _, _, cx| this.install_official(entry.clone(), existing, cx)))
                         .into_any_element(),
@@ -398,7 +392,7 @@ impl SettingsWindow {
                 }),
             );
         }
-        Some(div().child(section("Official Themes")).child(list).into_any_element())
+        Some(div().child(section("Official themes")).child(list).into_any_element())
     }
 
     fn confirm_pending(&mut self, cx: &mut Context<Self>) {
@@ -836,12 +830,9 @@ impl SettingsWindow {
             chosen: library::effect_choice(&core.disk),
             rows: library::effect_rows(&core.disk),
             notice: core.themes.borrow().effect_notice.clone(),
-            store: ("Add Effects\u{2026}", "Browse effects at themes.tarnbrowser.com and press Install in Tarn there."),
-            file: ("Add Effect from File\u{2026}", "An effect.css from someone else, marked Unverified."),
             note: "On the start page and in the command bar.",
             choose: library::set_effect_choice,
             remove: library::remove_effect,
-            add: library::add_effect,
         };
         self.installable_section(section, cx)
     }
@@ -858,12 +849,9 @@ impl SettingsWindow {
             chosen: library::backdrop_choice(&core.disk),
             rows: library::backdrop_rows(&core.disk),
             notice: core.themes.borrow().backdrop_notice.clone(),
-            store: ("Add Backdrops\u{2026}", "Browse backdrops at themes.tarnbrowser.com and press Install in Tarn there."),
-            file: ("Add Backdrop from File\u{2026}", "A backdrop.css from someone else, marked Unverified."),
             note: "Behind the start page. A backdrop that reacts to the pointer sees it there only.",
             choose: library::set_backdrop_choice,
             remove: library::remove_backdrop,
-            add: library::add_backdrop,
         };
         self.installable_section(section, cx)
     }
@@ -878,7 +866,7 @@ impl SettingsWindow {
             removable.push(Some((item.id, format!("Remove the {} \u{201C}{}\u{201D}?", s.noun, item.name))));
             usable.push(!item.withdrawn);
         }
-        let (choose, remove, add) = (s.choose, s.remove, s.add);
+        let (choose, remove) = (s.choose, s.remove);
         let mut list = group();
         for (ix, (((choice, body), removal), usable)) in choices.into_iter().zip(removable).zip(usable).enumerate() {
             let mut item = row(ix == 0).id(("choice", ix)).child(radio(usable && choice == s.chosen)).child(body);
@@ -900,11 +888,6 @@ impl SettingsWindow {
             }
             list = list.child(item);
         }
-        list = list.child(self.link_row("store", s.store.0, s.store.1, engine::tarn_ext::THEME_STORE_URL, cx)).child(
-            row(false)
-                .child(text_block(s.file.0, s.file.1))
-                .child(button("import", "Choose File\u{2026}", false).on_click(cx.listener(move |this, _, _, cx| this.import_installable(add, cx)))),
-        );
         div()
             .id(s.key)
             .child(section(s.title))
@@ -1101,10 +1084,16 @@ impl SettingsWindow {
         )
     }
 
+    pub(super) fn effect_sections(&self, cx: &mut Context<Self>) -> AnyElement {
+        div().child(self.search_effect_section(cx)).child(self.backdrop_section(cx)).into_any_element()
+    }
+
+    pub(super) fn appearance_message(&self) -> Option<gpui::Div> {
+        let (error, message) = self.appearance.message.clone().filter(|(_, m)| !m.is_empty())?;
+        Some(div().pt_2().text_color(if error { Secure::warning() } else { Theme::muted() }).child(SharedString::from(message)))
+    }
+
     pub(super) fn theme_sections(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        if let Some(card) = self.store_card(cx) {
-            return card;
-        }
         let core = crate::shared::core(cx);
         let selection = Selection::load(&core.disk);
         let cards = self.cards(cx);
@@ -1166,9 +1155,7 @@ impl SettingsWindow {
         if let Some(notice) = notice {
             page = page.child(div().pt_2().text_color(Secure::warning()).child(notice));
         }
-        if let Some((error, message)) = self.appearance.message.clone().filter(|(_, m)| !m.is_empty()) {
-            page = page.child(div().pt_2().text_color(if error { Secure::warning() } else { Theme::muted() }).child(SharedString::from(message)));
-        }
+        page = page.children(self.appearance_message());
         if let Some(card) = focused {
             page = page.child(div().pt_3().child(self.theme_details(card, cx)));
         }
@@ -1180,15 +1167,22 @@ impl SettingsWindow {
         }
         let repo = self.appearance.repo.clone();
         let busy = self.appearance.busy;
-        page = page.child(self.search_effect_section(cx)).child(self.backdrop_section(cx));
         if let Some(official) = self.official_section(cx) {
             page = page.child(official);
         }
-        page.child(section("Add Themes"))
+        page.child(section("Add"))
             .child(
                 group()
+                    .child(self.link_row(
+                        true,
+                        "theme-store",
+                        "Tarn's theme gallery",
+                        "Themes, search bar effects and backdrops at themes.tarnbrowser.com, reviewed and signed by Tarn. Press Install there.",
+                        engine::tarn_ext::THEME_STORE_URL,
+                        cx,
+                    ))
                     .child(
-                        row(true)
+                        row(false)
                             .child(text_block("From GitHub", "The theme.css file of a repository's release. Tarn asks GitHub only when you click Install."))
                             .child(field(repo.focus_handle(cx).is_focused(window)).w(px(240.)).py_0p5().child(repo.clone()))
                             .child(button("theme-github", if busy { "Asking\u{2026}" } else { "Install" }, false).on_click(cx.listener(
@@ -1199,9 +1193,20 @@ impl SettingsWindow {
                             ))),
                     )
                     .child(
-                        row(false)
-                            .child(text_block("A theme file", "A .css theme from someone else. Its website styles stay off until you turn them on."))
-                            .child(button("theme-import", "Choose File\u{2026}", false).on_click(cx.listener(|this, _, _, cx| this.import_theme_file(cx)))),
+                        row(false).child(text_block("From a file", "A theme, effect or backdrop .css from someone else, marked Unverified.")).child(
+                            div()
+                                .flex()
+                                .gap_2()
+                                .child(button("theme-import", "Theme\u{2026}", false).on_click(cx.listener(|this, _, _, cx| this.import_theme_file(cx))))
+                                .child(
+                                    button("effect-import", "Effect\u{2026}", false)
+                                        .on_click(cx.listener(|this, _, _, cx| this.import_installable(library::add_effect, cx))),
+                                )
+                                .child(
+                                    button("backdrop-import", "Backdrop\u{2026}", false)
+                                        .on_click(cx.listener(|this, _, _, cx| this.import_installable(library::add_backdrop, cx))),
+                                ),
+                        ),
                     )
                     .child(row(false).child(text_block("From the clipboard", "Paste a theme you copied.")).child(
                         button("theme-paste", "Paste Theme", false).on_click(cx.listener(|this, _, _, cx| {

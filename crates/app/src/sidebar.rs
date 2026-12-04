@@ -279,7 +279,7 @@ impl Browser {
 
     pub(crate) fn note_motion(&mut self) {
         let loading = self.pages.iter().filter(|(_, p)| p.loading).map(|(k, _)| *k).collect();
-        self.motion.note(loading, self.pref(Pref::ReduceMotion), Instant::now());
+        self.motion.note(loading, ui::motion::reduced(), Instant::now());
     }
 
     /// Slides from the space at `from`, whose lists are given, to the current one, picking up
@@ -454,7 +454,7 @@ pub fn floating(b: &mut Browser, height: Pixels, closing: bool, cx: &mut Context
         .border_color(Theme::sidebar_edge())
         .panel_fill(Theme::radius_tile(), bg, Some((2., GRACE / 3.)), Theme::sidebar_tinted_gradient(current_tint(b), true));
     let away = SIDEBAR_MARGIN + width + GRACE;
-    let reduce = b.pref(Pref::ReduceMotion);
+    let reduce = ui::motion::reduced();
     if closing {
         animate(card, "peek-out", EXIT, reduce, move |el, t| el.left(px(SIDEBAR_MARGIN - away * t)).opacity(1. - t))
     } else {
@@ -577,16 +577,7 @@ fn footer(b: &Browser, titles: Div, cx: &mut Context<Browser>) -> Div {
         let color = Theme::profile_color(&color).unwrap_or(Theme::faint());
         let initial = SharedString::from(name.trim().chars().next().map(|c| c.to_uppercase().collect::<String>()).unwrap_or_default());
         let at = at.clone();
-        ui::glass::control(tab_stop(div().id("profile-menu")), 15.)
-            .size(px(30.))
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded_full()
-            .cursor_pointer()
-            .relative()
-            .child(hover_fill(999.))
+        ui::controls::round_button("profile-menu", 30.)
             .child(crate::address::measure(at.clone()))
             .tooltip(tooltip(SharedString::from(if name.is_empty() { "Profile".to_owned() } else { bounded_title(&name) }), None))
             .child(avatar(color, 22., initial))
@@ -623,6 +614,7 @@ fn list(b: &Browser, cx: &mut Context<Browser>) -> Stateful<Div> {
         .px(px(TILE_GAP))
         .pb_2()
         .when(b.pref(Pref::SidebarChats), |d| d.children(chats(b, cx)))
+        .when(b.pref(Pref::SidebarBookmarks), |d| d.children(bookmarks(b, cx)))
         .child(pinned(b, cx))
         .children(b.model.top_group().and_then(|id| b.model.groups.iter().enumerate().find(|(_, g)| g.id == id)).map(|(ix, g)| group_card(b, ix, g, cx)))
         .when(!browser_core::sidebar::space_empty(&b.model), |d| d.child(tidy(b, cx)))
@@ -715,6 +707,90 @@ fn chats(b: &Browser, cx: &mut Context<Browser>) -> Option<Div> {
     });
     let header = ui::motion::hover_text("chats-header", header, Theme::muted(), Theme::text());
     Some(div().flex().flex_col().gap(px(Theme::row_gap())).mt_1().child(header).children(rows.collect::<Vec<_>>()))
+}
+
+fn bookmarks(b: &Browser, cx: &mut Context<Browser>) -> Option<Div> {
+    use browser_core::bookmarks::{SidebarRow, sidebar_rows, title_or_host};
+    if b.bookmarks.is_empty() {
+        return None;
+    }
+    let header = keyboard_row(div().id("bookmarks-header"), |b, w, cx| b.bookmarks_menu(w, cx), cx)
+        .rounded(px(Theme::radius_row()))
+        .cursor_pointer()
+        .relative()
+        .child(hover_fill(Theme::radius_row()))
+        .on_click(cx.listener(|b, _, _, cx| {
+            b.bookmarks_open = !b.bookmarks_open;
+            cx.notify();
+        }))
+        .h(px(Theme::tab_row()))
+        .pl(px(10.))
+        .flex()
+        .items_center()
+        .gap_1()
+        .on_mouse_down(MouseButton::Right, cx.listener(|b, _, w, cx| b.bookmarks_menu(w, cx)))
+        .child(div().flex().items_center().gap_1().child("Bookmarks").child(icon(
+            if b.bookmarks_open { Icon::ChevronDown } else { Icon::ChevronRight },
+            ICON_SMALL,
+            Theme::faint(),
+        )))
+        .child(div().flex_1())
+        .child(tab_stop(icon_button("manage-bookmarks", Icon::Library, true)).tooltip(tooltip("Manage Bookmarks", None)).on_click(cx.listener(
+            |b, _, window, cx| {
+                cx.stop_propagation();
+                b.open_library(crate::library::Page::Bookmarks(None), None, window, cx);
+            },
+        )));
+    let header = ui::motion::hover_text("bookmarks-header", header, Theme::muted(), Theme::text());
+    let rows = if b.bookmarks_open { sidebar_rows(&b.bookmarks, b.bookmark_folders_open.open()) } else { Vec::new() };
+    let rows = rows.into_iter().enumerate().map(|(ix, row)| {
+        let (depth, leading, title, row_id, open): (usize, AnyElement, String, _, _) = match row {
+            SidebarRow::Mark { bookmark, depth, open } => match bookmark.url {
+                Some(url) => {
+                    let title = title_or_host(&bookmark.title, &url);
+                    (depth, site_icon(b, &url, 16.), title, ("bookmark", bookmark.id as u64), BookmarkOpen::Page(url))
+                }
+                None => {
+                    let folder = icon(if open { Icon::FolderOpen } else { Icon::Folder }, ICON, Theme::muted()).into_any_element();
+                    (depth, folder, bookmark.title, ("bookmark", bookmark.id as u64), BookmarkOpen::Folder(bookmark.id))
+                }
+            },
+            SidebarRow::More { folder, depth, hidden } => {
+                let library = icon(Icon::Library, ICON, Theme::faint()).into_any_element();
+                (depth, library, format!("{hidden} more in the Library"), ("bookmark-more", ix as u64), BookmarkOpen::Library(folder))
+            }
+        };
+        keyboard_row(div().id(row_id), |b, w, cx| b.bookmarks_menu(w, cx), cx)
+            .h(px(Theme::tab_row()))
+            .pl(px(10. + 14. * depth as f32))
+            .pr_2p5()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_2p5()
+            .rounded(px(Theme::radius_row()))
+            .cursor_pointer()
+            .relative()
+            .child(hover_fill(Theme::radius_row()))
+            .child(div().size(px(16.)).flex_none().flex().items_center().justify_center().child(leading))
+            .child(div().flex_1().one_line(SharedString::from(bounded_title(&title))))
+            .on_mouse_down(MouseButton::Right, cx.listener(|b, _, w, cx| b.bookmarks_menu(w, cx)))
+            .on_click(cx.listener(move |b, _, window, cx| match &open {
+                BookmarkOpen::Page(url) => b.open_url(url, window, cx),
+                BookmarkOpen::Folder(id) => {
+                    b.bookmark_folders_open.toggle(*id);
+                    cx.notify();
+                }
+                BookmarkOpen::Library(folder) => b.open_library(crate::library::Page::Bookmarks(*folder), None, window, cx),
+            }))
+    });
+    Some(div().flex().flex_col().gap(px(Theme::row_gap())).mt_1().child(header).children(rows.collect::<Vec<_>>()))
+}
+
+enum BookmarkOpen {
+    Page(String),
+    Folder(Id),
+    Library(Option<Id>),
 }
 
 /// A rule across the list, with Tidy, which sorts the loose tabs into groups.
@@ -855,7 +931,7 @@ fn chevron(id: Id, open: bool) -> AnyElement {
 
 fn tiles(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
     let tiles: Vec<&Tab> = b.model.tabs.iter().filter(|t| t.kind == TabKind::Tile).collect();
-    let reduce = b.pref(Pref::ReduceMotion);
+    let reduce = ui::motion::reduced();
     let shape = TileShape::new(b.pref(Pref::SmallTiles), b.pref(Pref::WideTiles));
     let dim = b.pref(Pref::DimSleeping);
     let (columns, side) = tile_grid(b.sidebar_width, tiles.len(), shape);
@@ -931,7 +1007,7 @@ fn tiles(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
 }
 
 fn tab_row(b: &Browser, t: &Tab, indent: f32, cx: &mut Context<Browser>) -> AnyElement {
-    if b.pref(Pref::ReduceMotion) {
+    if ui::motion::reduced() {
         return tab_row_in_place(b, t, indent, cx);
     }
     let key = b.model.key(t);
@@ -1082,7 +1158,7 @@ fn tab_row_in_place(b: &Browser, t: &Tab, indent: f32, cx: &mut Context<Browser>
             .map(|glyph| {
                 let shown = div().flex_none().w(px(CLOSE_WIDTH)).flex().justify_center().child(glyph);
                 let shown = if closable { shown.group_hover("tab", |s| s.opacity(0.)) } else { shown };
-                animate(shown, ("state", t.id as u64), SLIDE, b.pref(Pref::ReduceMotion), |el, p| el.opacity(p))
+                animate(shown, ("state", t.id as u64), SLIDE, ui::motion::reduced(), |el, p| el.opacity(p))
             }),
         )
         .when(closable, |d| {
@@ -1108,7 +1184,7 @@ fn tab_row_in_place(b: &Browser, t: &Tab, indent: f32, cx: &mut Context<Browser>
                     b.close_tab(key, window, cx);
                 }
             }));
-            let reduce = b.pref(Pref::ReduceMotion);
+            let reduce = ui::motion::reduced();
             d.child(match (hovered, leaving) {
                 _ if active => button.into_any_element(),
                 (Some((at, from)), _) if at.elapsed() < FADE => {
@@ -1168,9 +1244,9 @@ fn tab_row_in_place(b: &Browser, t: &Tab, indent: f32, cx: &mut Context<Browser>
             }
         }));
     if !entering {
-        return animate(row, ("tab-in", t.id as u64), FADE, b.pref(Pref::ReduceMotion), move |el, p| el.opacity(p * lit));
+        return animate(row, ("tab-in", t.id as u64), FADE, ui::motion::reduced(), move |el, p| el.opacity(p * lit));
     }
-    animate_linear(row, ("tab-in", t.id as u64), TAB_IN, b.pref(Pref::ReduceMotion), move |el, p| {
+    animate_linear(row, ("tab-in", t.id as u64), TAB_IN, ui::motion::reduced(), move |el, p| {
         let (open, sweep) = (spring(phase(p, 0., 0.6)), phase(p, 0.15, 1.));
         el.h(px(Theme::tab_row() * open)).opacity(spring(sweep) * lit).left(px(-SWEEP * (1. - bounce(sweep))))
     })
@@ -1584,7 +1660,7 @@ fn inner_height(rows: usize) -> f32 {
 }
 
 fn group_card(b: &Browser, ix: usize, g: &Group, cx: &mut Context<Browser>) -> AnyElement {
-    if b.pref(Pref::ReduceMotion) {
+    if ui::motion::reduced() {
         return group_card_in_place(b, ix, g, cx);
     }
     let private = b.model.current_space().is_some_and(|s| s.private);
@@ -1660,7 +1736,7 @@ fn group_card_in_place(b: &Browser, ix: usize, g: &Group, cx: &mut Context<Brows
             .when(!chrome, |d| d.bg(Theme::raised()).border_1().border_color(Theme::hairline()))
             .children(tabs);
         let key = (if g.collapsed { "group-shut" } else { "group-open" }, id as u64);
-        animate(card, key, FADE, b.pref(Pref::ReduceMotion), move |el, t| if toggling { el.h(px(from + (to - from) * t)) } else { el })
+        animate(card, key, FADE, ui::motion::reduced(), move |el, t| if toggling { el.h(px(from + (to - from) * t)) } else { el })
     });
     let tint = Rgba { a: 0.2, ..group_color(g) };
     let card = div()

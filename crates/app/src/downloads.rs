@@ -13,7 +13,7 @@ use store::{Download, Id};
 use ui::controls::{POPOVER_INSET, empty, icon_button, list_row, open_popup, popover, tab_stop, text_lines, tooltip};
 use ui::icon::{Icon, icon};
 use ui::motion::hover_fill;
-use ui::motion::{REOPEN_GUARD, popover_motion};
+use ui::motion::{REOPEN_GUARD, popover_motion, progress_to};
 use ui::text::OneLine;
 use ui::text::bounded_title;
 use ui::theme::{Secure, TEXT, TEXT_SMALL, Theme};
@@ -76,12 +76,12 @@ fn subtitle(d: &Download, size: Option<u64>) -> (String, bool) {
     }
 }
 
-/// A finished download whose file was moved or deleted since.
 /// The size of the file at `path`, or `None` when no file is there (moved, deleted or unreadable).
 pub(crate) fn file_size(path: &str) -> Option<u64> {
     std::fs::metadata(path).ok().filter(|m| m.is_file()).map(|m| m.len())
 }
 
+/// A finished download whose file was moved or deleted since.
 fn missing(d: &Download, file: Option<Option<u64>>) -> bool {
     file == Some(None) && d.state.starts_with("finished")
 }
@@ -265,12 +265,12 @@ impl Browser {
 /// or a dot when no size is known.
 pub fn header_button(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
     let share = saved_share(b.transfers().iter().map(|(_, t)| t));
-    ui::glass::control(icon_button("downloads", Icon::Download, true).when(Theme::liquid().is_some(), |d| d.size(px(30.))), 15.)
-        .relative()
+    ui::controls::round_button("downloads", 30.)
+        .child(icon(Icon::Download, 16., Theme::muted()))
         .child(crate::address::measure(b.downloads_popover.button.clone()))
         .when(!b.downloads_popover.is_open(), |d| d.tooltip(crate::shortcuts::tip("Downloads", &crate::ToggleDownloads)))
         .when(b.downloads_popover.is_open(), |d| d.bg(Theme::selected()))
-        .when_some(share, |d, share| d.child(ring(share)))
+        .when_some(share, |d, share| d.child(progress_to("download-ring", share, div().absolute().inset_0(), |d, at| d.child(ring(at)))))
         .when(share.is_none() && b.active_downloads() > 0, |d| {
             d.child(div().absolute().top(px(5.)).right(px(5.)).size(px(6.)).rounded_full().bg(Theme::accent()))
         })
@@ -434,7 +434,7 @@ impl Render for DownloadsWindow {
             .detach();
         }
         let b = browser.read(cx);
-        let (transfers, reduce) = (b.transfers(), b.pref(Pref::ReduceMotion));
+        let (transfers, reduce) = (b.transfers(), ui::motion::reduced());
         let header = div()
             .h(px(HEADER))
             .flex_none()

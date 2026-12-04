@@ -8,6 +8,25 @@ use super::*;
 const PAGE: &str = "<html><head><link rel=\"icon\" href=\"/i.png\" sizes=\"32x32\"></head><body><h1>Title</h1><div id=\"ad\" class=\"ad\">advert</div>\
     <p id=\"p\">The quick zebrafish swims past the reef while the tide turns slowly over the sand.</p></body></html>";
 
+/// Runs `test` on a thread that never exits, so nothing thread-local on it is ever dropped:
+/// WebKitGTK's run loop cleanup at thread exit can deadlock on a page that is still closing.
+pub(super) fn on_display_thread(test: impl FnOnce() + Send + std::panic::UnwindSafe + 'static) {
+    let (done, result) = std::sync::mpsc::channel();
+    let display = std::thread::Builder::new().name("display".into()).spawn(move || {
+        let _ = done.send(std::panic::catch_unwind(|| {
+            gtk::init().expect("a display");
+            test();
+        }));
+        loop {
+            std::thread::park();
+        }
+    });
+    display.expect("a display thread");
+    if let Err(panic) = result.recv().expect("the display thread reported") {
+        std::panic::resume_unwind(panic);
+    }
+}
+
 fn spin_until(done: impl Fn() -> bool, secs: u64) -> bool {
     let context = glib::MainContext::default();
     let end = Instant::now() + Duration::from_secs(secs);
@@ -63,7 +82,10 @@ fn ask(state: &Rc<State>, name: &str, args: JsonValue, answer: &str) -> JsonValu
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn contract_v3_scripts_run_in_the_tarn_world_and_styles_and_zaps_apply() {
-    gtk::init().expect("a display");
+    on_display_thread(contract_v3_scripts_run_in_the_tarn_world_and_styles_and_zaps_apply_in_a_view);
+}
+
+fn contract_v3_scripts_run_in_the_tarn_world_and_styles_and_zaps_apply_in_a_view() {
     let state = view(ShieldLevel::Standard, "burner:0123456789abcdef0123456789abcdef");
     let web = open(&state);
     assert!(spin_until(|| page_eval(&web, "getComputedStyle(document.getElementById('ad')).display") == "none", 20), "the zapped element is hidden");
@@ -103,7 +125,10 @@ fn contract_v3_scripts_run_in_the_tarn_world_and_styles_and_zaps_apply() {
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn insert_text_types_into_the_focused_field_only() {
-    gtk::init().expect("a display");
+    on_display_thread(insert_text_types_into_the_focused_field_only_in_a_view);
+}
+
+fn insert_text_types_into_the_focused_field_only_in_a_view() {
     let state = view(ShieldLevel::Standard, "burner:0123456789abcdef0123456789abcdef");
     let web = open(&state);
     let none = ask(&state, "insertText", json!({ "seq": 1, "text": "hello" }), "textInserted");
@@ -120,7 +145,10 @@ fn insert_text_types_into_the_focused_field_only() {
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn an_agent_script_answers_and_its_gate_stops_a_page_started_navigation() {
-    gtk::init().expect("a display");
+    on_display_thread(an_agent_script_answers_and_its_gate_stops_a_page_started_navigation_in_a_view);
+}
+
+fn an_agent_script_answers_and_its_gate_stops_a_page_started_navigation_in_a_view() {
     let state = view(ShieldLevel::Standard, "burner:0123456789abcdef0123456789abcdef");
     let web = open(&state);
     let answer = ask(&state, "agent", json!({ "seq": 3, "body": "return document.querySelector('h1').innerText;" }), "agentAnswer");
@@ -162,8 +190,11 @@ fn an_agent_script_answers_and_its_gate_stops_a_page_started_navigation() {
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn a_signed_in_snapshot_shows_only_values_the_agent_set() {
+    on_display_thread(a_signed_in_snapshot_shows_only_values_the_agent_set_in_a_view);
+}
+
+fn a_signed_in_snapshot_shows_only_values_the_agent_set_in_a_view() {
     use engine::agent_scripts::{Act, AgentScript};
-    gtk::init().expect("a display");
     let state = view(ShieldLevel::Standard, "burner:0123456789abcdef0123456789abcdef");
     let web = open(&state);
     let html = "<html><body><input id=\"a\" value=\"me@x.test\"><select id=\"s\"><option value=\"one\">One</option><option value=\"two\">Two</option></select><input id=\"c\">\
@@ -190,8 +221,11 @@ fn a_signed_in_snapshot_shows_only_values_the_agent_set() {
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn an_element_keeps_its_number_in_later_snapshots_of_its_document() {
+    on_display_thread(an_element_keeps_its_number_in_later_snapshots_of_its_document_in_a_view);
+}
+
+fn an_element_keeps_its_number_in_later_snapshots_of_its_document_in_a_view() {
     use engine::agent_scripts::AgentScript;
-    gtk::init().expect("a display");
     let state = view(ShieldLevel::Standard, "burner:0123456789abcdef0123456789abcdef");
     let web = open(&state);
     state.events.borrow_mut().clear();
@@ -209,8 +243,11 @@ fn an_element_keeps_its_number_in_later_snapshots_of_its_document() {
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn an_allowed_upload_reaches_the_pages_file_field_and_nothing_else() {
+    on_display_thread(an_allowed_upload_reaches_the_pages_file_field_and_nothing_else_in_a_view);
+}
+
+fn an_allowed_upload_reaches_the_pages_file_field_and_nothing_else_in_a_view() {
     use engine::agent_scripts::{Act, AgentScript};
-    gtk::init().expect("a display");
     let state = view(ShieldLevel::Standard, "burner:0123456789abcdef0123456789abcdef");
     let web = open(&state);
     let html = "<html><body><input type=\"file\" id=\"f\"><input id=\"t\"><p id=\"out\"></p>\
@@ -272,7 +309,10 @@ fn a_sign_in_window_stops_at_its_redirect_host_only() {
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn ask_assistant_reads_the_selection_with_its_command_but_never_a_secret_field() {
-    gtk::init().expect("a display");
+    on_display_thread(ask_assistant_reads_the_selection_with_its_command_but_never_a_secret_field_in_a_view);
+}
+
+fn ask_assistant_reads_the_selection_with_its_command_but_never_a_secret_field_in_a_view() {
     let state = view(ShieldLevel::Standard, "burner:0123456789abcdef0123456789abcdef");
     let web = open(&state);
     let asked = |command: Option<&str>| {
@@ -297,7 +337,10 @@ fn ask_assistant_reads_the_selection_with_its_command_but_never_a_secret_field()
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn the_selection_is_read_but_never_from_a_secret_field() {
-    gtk::init().expect("a display");
+    on_display_thread(the_selection_is_read_but_never_from_a_secret_field_in_a_view);
+}
+
+fn the_selection_is_read_but_never_from_a_secret_field_in_a_view() {
     let state = view(ShieldLevel::Standard, "burner:0123456789abcdef0123456789abcdef");
     let web = open(&state);
     page_eval(&web, "getSelection().selectAllChildren(document.getElementById('p')); 'ok'");
@@ -319,7 +362,10 @@ fn the_selection_is_read_but_never_from_a_secret_field() {
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn a_page_says_what_sleep_would_lose_and_scrolls_back_but_not_under_lockdown() {
-    gtk::init().expect("a display");
+    on_display_thread(a_page_says_what_sleep_would_lose_and_scrolls_back_but_not_under_lockdown_in_a_view);
+}
+
+fn a_page_says_what_sleep_would_lose_and_scrolls_back_but_not_under_lockdown_in_a_view() {
     let state = view(ShieldLevel::Standard, "burner:0123456789abcdef0123456789abcdef");
     let web = open(&state);
     page_eval(&web, "document.body.style.height = '5000px'; 'ok'");
@@ -336,7 +382,10 @@ fn a_page_says_what_sleep_would_lose_and_scrolls_back_but_not_under_lockdown() {
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn only_the_users_own_navigation_to_a_store_link_asks_to_install() {
-    gtk::init().expect("a display");
+    on_display_thread(only_the_users_own_navigation_to_a_store_link_asks_to_install_in_a_view);
+}
+
+fn only_the_users_own_navigation_to_a_store_link_asks_to_install_in_a_view() {
     let state = view(ShieldLevel::Standard, "burner:0123456789abcdef0123456789abcdef");
     let web = open(&state);
     let block: Rc<RefCell<Option<UserContentFilter>>> = Rc::default();
@@ -395,7 +444,10 @@ fn only_the_users_own_navigation_to_a_store_link_asks_to_install() {
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn only_the_shells_open_file_load_shows_a_local_file() {
-    gtk::init().expect("a display");
+    on_display_thread(only_the_shells_open_file_load_shows_a_local_file_in_a_view);
+}
+
+fn only_the_shells_open_file_load_shows_a_local_file_in_a_view() {
     let state = view(ShieldLevel::Standard, "burner:0123456789abcdef0123456789abcdef");
     let web = open(&state);
     let dir = tempfile::tempdir().unwrap();
@@ -421,7 +473,10 @@ fn only_the_shells_open_file_load_shows_a_local_file() {
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn nothing_runs_or_applies_under_lockdown() {
-    gtk::init().expect("a display");
+    on_display_thread(nothing_runs_or_applies_under_lockdown_in_a_view);
+}
+
+fn nothing_runs_or_applies_under_lockdown_in_a_view() {
     let state = view(ShieldLevel::Lockdown, "private:display-lockdown");
     let web = open(&state);
     spin_until(|| false, 2);
@@ -445,7 +500,10 @@ fn patched_on(state: &Rc<State>, base: &str) -> String {
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn youtube_and_netflix_scripts_run_only_on_their_hosts_and_never_under_lockdown() {
-    gtk::init().expect("a display");
+    on_display_thread(youtube_and_netflix_scripts_run_only_on_their_hosts_and_never_under_lockdown_in_a_view);
+}
+
+fn youtube_and_netflix_scripts_run_only_on_their_hosts_and_never_under_lockdown_in_a_view() {
     let built = |level: ShieldLevel, profile: &str, youtube: bool| {
         let state = Rc::new(State { container: Some(gtk::Box::new(gtk::Orientation::Vertical, 0)), ..State::default() });
         state.level.set(level);
@@ -530,7 +588,10 @@ fn slow_server(chunks: usize) -> String {
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn a_download_outlives_its_view_and_burned_store_and_cancels_by_id() {
-    gtk::init().expect("a display");
+    on_display_thread(a_download_outlives_its_view_and_burned_store_and_cancels_by_id_in_a_view);
+}
+
+fn a_download_outlives_its_view_and_burned_store_and_cancels_by_id_in_a_view() {
     let route = RefCell::new(session::route());
     let reports: RefCell<Vec<(String, JsonValue)>> = RefCell::default();
     let states = |id: &str| -> Vec<String> {
@@ -596,7 +657,10 @@ fn proxy_server() -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn an_extension_download_saves_under_its_name_and_never_requests_a_refused_redirect() {
-    gtk::init().expect("a display");
+    on_display_thread(an_extension_download_saves_under_its_name_and_never_requests_a_refused_redirect_in_a_view);
+}
+
+fn an_extension_download_saves_under_its_name_and_never_requests_a_refused_redirect_in_a_view() {
     let route = RefCell::new(session::route());
     let reports: RefCell<Vec<JsonValue>> = RefCell::default();
     let all = || {
@@ -631,7 +695,10 @@ fn an_extension_download_saves_under_its_name_and_never_requests_a_refused_redir
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn a_download_from_a_malware_site_waits_unsaved_until_kept() {
-    gtk::init().expect("a display");
+    on_display_thread(a_download_from_a_malware_site_waits_unsaved_until_kept_in_a_view);
+}
+
+fn a_download_from_a_malware_site_waits_unsaved_until_kept_in_a_view() {
     let route = RefCell::new(session::route());
     let reports: RefCell<Vec<JsonValue>> = RefCell::default();
     let all = || {
@@ -677,7 +744,10 @@ fn a_download_from_a_malware_site_waits_unsaved_until_kept() {
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn the_page_joins_the_window_only_once_its_area_has_a_size() {
-    gtk::init().expect("a display");
+    on_display_thread(the_page_joins_the_window_only_once_its_area_has_a_size_in_a_view);
+}
+
+fn the_page_joins_the_window_only_once_its_area_has_a_size_in_a_view() {
     let state = Rc::new(State { container: Some(gtk::Box::new(gtk::Orientation::Vertical, 0)), ..State::default() });
     let area = gtk::Fixed::new();
     area.put(state.container(), 0., 0.);
@@ -718,8 +788,11 @@ fn counting_listener(hold: Duration) -> (u16, std::sync::Arc<std::sync::atomic::
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn icon_candidates_stop_once_the_tab_leaves_the_origin() {
+    on_display_thread(icon_candidates_stop_once_the_tab_leaves_the_origin_in_a_view);
+}
+
+fn icon_candidates_stop_once_the_tab_leaves_the_origin_in_a_view() {
     use std::sync::atomic::Ordering;
-    gtk::init().expect("a display");
     let state = view(ShieldLevel::Standard, "private:display-icons");
     let web = state.web().unwrap();
     web.load_html(PAGE, Some("https://page.test/"));
@@ -741,7 +814,10 @@ fn icon_candidates_stop_once_the_tab_leaves_the_origin() {
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn save_pdf_prints_the_page_to_the_chosen_file_and_lists_it_as_a_download() {
-    gtk::init().expect("a display");
+    on_display_thread(save_pdf_prints_the_page_to_the_chosen_file_and_lists_it_as_a_download_in_a_view);
+}
+
+fn save_pdf_prints_the_page_to_the_chosen_file_and_lists_it_as_a_download_in_a_view() {
     let route = RefCell::new(session::route());
     let state = view(ShieldLevel::Standard, "private:display-pdf");
     *state.tab.borrow_mut() = "tab-pdf".to_owned();
@@ -825,7 +901,10 @@ fn a_snapshot_area_is_cut_inside_the_texture() {
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn a_muted_view_stays_muted_when_rebuilt_and_unmutes() {
-    gtk::init().expect("a display");
+    on_display_thread(a_muted_view_stays_muted_when_rebuilt_and_unmutes_in_a_view);
+}
+
+fn a_muted_view_stays_muted_when_rebuilt_and_unmutes_in_a_view() {
     let state = view(ShieldLevel::Standard, "burner:0123456789abcdef0123456789abcdee");
     assert!(!state.web().unwrap().is_muted());
     mute(&state, true);
@@ -842,8 +921,11 @@ fn a_muted_view_stays_muted_when_rebuilt_and_unmutes() {
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn the_gate_stops_a_listed_host_in_every_frame_and_redirect_before_any_request() {
+    on_display_thread(the_gate_stops_a_listed_host_in_every_frame_and_redirect_before_any_request_in_a_view);
+}
+
+fn the_gate_stops_a_listed_host_in_every_frame_and_redirect_before_any_request_in_a_view() {
     use std::sync::atomic::Ordering;
-    gtk::init().expect("a display");
     let (port, seen) = counting_listener(Duration::ZERO);
     let target = format!("http://127.0.0.1:{port}/page");
     list_malware(&["127.0.0.1"]);
@@ -897,7 +979,10 @@ fn the_gate_stops_a_listed_host_in_every_frame_and_redirect_before_any_request()
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn a_page_already_open_gets_the_warning_once_its_set_arrives() {
-    gtk::init().expect("a display");
+    on_display_thread(a_page_already_open_gets_the_warning_once_its_set_arrives_in_a_view);
+}
+
+fn a_page_already_open_gets_the_warning_once_its_set_arrives_in_a_view() {
     let state = view(ShieldLevel::Standard, "private:display-gate-late");
     VIEWS.with_borrow_mut(|views| views.push(Rc::downgrade(&state)));
     open(&state);
@@ -925,7 +1010,10 @@ fn a_sites_allow_never_covers_the_pop_ups_of_frames_it_embeds() {
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn blocking_a_pages_requests_declines_them_until_the_next_navigation() {
-    gtk::init().expect("a display");
+    on_display_thread(blocking_a_pages_requests_declines_them_until_the_next_navigation_in_a_view);
+}
+
+fn blocking_a_pages_requests_declines_them_until_the_next_navigation_in_a_view() {
     let state = view(ShieldLevel::Standard, "burner:0123456789abcdef0123456789abcdef");
     let web = open(&state);
     state.events.borrow_mut().clear();
@@ -945,7 +1033,10 @@ fn blocking_a_pages_requests_declines_them_until_the_next_navigation() {
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn only_a_page_without_frames_names_itself_as_the_top_origin() {
-    gtk::init().expect("a display");
+    on_display_thread(only_a_page_without_frames_names_itself_as_the_top_origin_in_a_view);
+}
+
+fn only_a_page_without_frames_names_itself_as_the_top_origin_in_a_view() {
     let state = view(ShieldLevel::Standard, "burner:0123456789abcdef0123456789abcdef");
     let web = state.web().unwrap();
     state.container().set_size_request(300, 200);
@@ -976,7 +1067,10 @@ fn only_a_page_without_frames_names_itself_as_the_top_origin() {
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn a_popup_shares_its_openers_prompt_and_popup_limits() {
-    gtk::init().expect("a display");
+    on_display_thread(a_popup_shares_its_openers_prompt_and_popup_limits_in_a_view);
+}
+
+fn a_popup_shares_its_openers_prompt_and_popup_limits_in_a_view() {
     let opener = Rc::new(State::default());
     *opener.tab.borrow_mut() = "false-1".to_owned();
     let mut popup = TarnWebView(Rc::new(State::default()));
@@ -994,7 +1088,10 @@ fn a_popup_shares_its_openers_prompt_and_popup_limits() {
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn a_snapshot_answers_and_a_scripted_shift_click_does_not_peek() {
-    gtk::init().expect("a display");
+    on_display_thread(a_snapshot_answers_and_a_scripted_shift_click_does_not_peek_in_a_view);
+}
+
+fn a_snapshot_answers_and_a_scripted_shift_click_does_not_peek_in_a_view() {
     let window = gtk::Window::new();
     let state = view(ShieldLevel::Standard, "burner:0123456789abcdef0123456789abcdef");
     window.set_child(Some(state.container()));
@@ -1020,7 +1117,10 @@ fn a_snapshot_answers_and_a_scripted_shift_click_does_not_peek() {
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn a_screenshot_saves_a_new_png_under_the_given_name_only() {
-    gtk::init().expect("a display");
+    on_display_thread(a_screenshot_saves_a_new_png_under_the_given_name_only_in_a_view);
+}
+
+fn a_screenshot_saves_a_new_png_under_the_given_name_only_in_a_view() {
     let state = view(ShieldLevel::Standard, "private:display-snapshot");
     let window = gtk::Window::builder().default_width(400).default_height(300).child(state.container()).build();
     window.present();
@@ -1070,8 +1170,11 @@ fn a_screenshot_saves_a_new_png_under_the_given_name_only() {
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn imported_cookies_land_in_the_profile_jar_with_every_attribute() {
+    on_display_thread(imported_cookies_land_in_the_profile_jar_with_every_attribute_in_a_view);
+}
+
+fn imported_cookies_land_in_the_profile_jar_with_every_attribute_in_a_view() {
     use engine::cookies::{Cookie, SameSite};
-    gtk::init().expect("a display");
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
     let cookie = |name: &str, domain: &str, host_only: bool, expires: Option<i64>| Cookie {
         name: name.into(),
@@ -1122,7 +1225,10 @@ fn imported_cookies_land_in_the_profile_jar_with_every_attribute() {
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn a_filter_update_with_a_group_that_does_not_compile_swaps_no_group() {
-    gtk::init().expect("a display");
+    on_display_thread(a_filter_update_with_a_group_that_does_not_compile_swaps_no_group_in_a_view);
+}
+
+fn a_filter_update_with_a_group_that_does_not_compile_swaps_no_group_in_a_view() {
     let ready = Rc::new(Cell::new(false));
     let flag = ready.clone();
     filters::when_groups_ready(Box::new(move || flag.set(true)));
@@ -1172,7 +1278,10 @@ fn a_filter_update_with_a_group_that_does_not_compile_swaps_no_group() {
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn closing_find_keeps_the_last_match_selected() {
-    gtk::init().expect("a display");
+    on_display_thread(closing_find_keeps_the_last_match_selected_in_a_view);
+}
+
+fn closing_find_keeps_the_last_match_selected_in_a_view() {
     let state = view(ShieldLevel::Standard, "burner:0123456789abcdef0123456789abcdef");
     let web = open(&state);
     state.events.borrow_mut().clear();
@@ -1188,7 +1297,10 @@ fn closing_find_keeps_the_last_match_selected() {
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn a_self_signed_site_shows_the_certificate_error_and_never_loads() {
-    gtk::init().expect("a display");
+    on_display_thread(a_self_signed_site_shows_the_certificate_error_and_never_loads_in_a_view);
+}
+
+fn a_self_signed_site_shows_the_certificate_error_and_never_loads_in_a_view() {
     let dir = tempfile::tempdir().unwrap();
     let (cert, key) = (dir.path().join("cert.pem"), dir.path().join("key.pem"));
     let made = std::process::Command::new("openssl")

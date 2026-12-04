@@ -299,7 +299,7 @@ fn save_official_theme(
 
 pub const STORE_REFUSED: &str = "Themes, effects and backdrops are not installed from links in private spaces, burner tabs or Lockdown.";
 pub const STORE_NO_CATALOG: &str = "The official theme catalog is not available in this build.";
-pub const STORE_DOWNLOADS_OFF: &str = "Theme, effect and backdrop downloads are off in Privacy settings.";
+pub const STORE_DOWNLOADS_OFF: &str = "Theme, effect and backdrop downloads are off in Protection › Connections Tarn makes.";
 pub const STORE_BUSY: &str = "An install is already in progress.";
 pub const STORE_UNKNOWN: &str = "This is not in the official catalog of themes, effects and backdrops.";
 pub const STORE_WITHDRAWN: &str = "This was withdrawn as unsafe and cannot be installed.";

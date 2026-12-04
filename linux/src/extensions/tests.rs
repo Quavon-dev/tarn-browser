@@ -364,6 +364,25 @@ fn the_options_page_has_a_spec_and_closes_like_the_popup() {
 }
 
 #[test]
+fn extension_pages_get_the_servers_granted_to_them_and_ask_in_the_servers_words() {
+    let f = fixture("official:fixture");
+    let spec = || with(|rt| rt.page_spec(f.profile, INSTALL, PageKind::Popup)).unwrap();
+    assert!(spec().rules.is_none() && spec().cors.is_empty(), "nothing is granted until the user grants it");
+    set_server(f.profile, INSTALL, "http://127.0.0.1:8080", true).unwrap();
+    assert_eq!(server_grants(f.profile, INSTALL), Some((vec!["http://127.0.0.1:8080".to_owned()], false)));
+    assert!(set_server(f.profile, INSTALL, "https://elsewhere.test", true).is_err(), "a server the manifest does not list is refused");
+    assert!(spec().rules.is_some(), "the page has its own rules in place of the built-in list");
+    assert_eq!(spec().cors, ["http://127.0.0.1/*"]);
+    set_site_level(&f, "127.0.0.1", Some(ShieldLevel::Lockdown));
+    assert!(spec().rules.is_none() && spec().cors.is_empty(), "a host at Lockdown is out of reach");
+    sent();
+    let servers = vec!["http://127.0.0.1:8080".to_owned()];
+    carry_out(vec![Effect::AskServers { profile: f.profile, install_id: INSTALL.into(), name: "Tarn Fixture".into(), request: 7, servers: servers.clone() }]);
+    let (title, detail) = browser_core::tarn_ext::servers::question("Tarn Fixture", &servers);
+    assert_eq!(sent(), [Note::AskServers { profile: f.profile, request: 7, title, detail }]);
+}
+
+#[test]
 fn every_window_reports_the_space_it_shows() {
     let f = fixture("official:fixture");
     let first = f.core.disk.tabs(f.core.disk.spaces(f.profile).unwrap()[0].id).unwrap()[0].space_id;

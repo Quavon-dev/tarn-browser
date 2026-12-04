@@ -53,7 +53,7 @@ impl Draft {
     }
 }
 
-/// Settings › Snippets: the current profile's snippets, each with its name and first line, and
+/// Settings › Browsing › Snippets: the current profile's snippets, each with its name and first line, and
 /// a form to add or edit one.
 pub fn pane<H: Host>(host: H) -> AnyElement {
     let rev = signal(0u64);
@@ -71,7 +71,7 @@ pub fn pane<H: Host>(host: H) -> AnyElement {
     dynamic(move || {
         rev.get();
         let Some(profile) = host.profile() else {
-            return Some(view().gap_2().child(section_with("Snippets", NOTE)).child(group().child(empty(
+            return Some(view().gap_2().child(section_with("Your snippets", NOTE)).child(group().child(empty(
                 icons::LOCK,
                 "Snippets belong to a profile. Edit them outside a private space.",
                 None,
@@ -126,11 +126,12 @@ pub fn pane<H: Host>(host: H) -> AnyElement {
             let set = move |f: &dyn Fn(&mut Draft)| draft.update(|d| d.iter_mut().for_each(f));
             Some(
                 editor(title)
-                    .child(field(
-                        "Name",
-                        move || draft.with(|d| d.as_ref().map(|d| d.name.clone()).unwrap_or_default()),
-                        move |v| set(&|d| d.name = v.to_owned()),
-                    ))
+                    .child(
+                        field("Name", move || draft.with(|d| d.as_ref().map(|d| d.name.clone()).unwrap_or_default()), move |v| set(&|d| d.name = v.to_owned()))
+                            .auto_focus(true)
+                            .auto_capitalize(AutoCapitalize::None)
+                            .auto_correct(false),
+                    )
                     .child(hint(NAME_RULE))
                     .child(
                         field("Text", move || draft.with(|d| d.as_ref().map(|d| d.body.clone()).unwrap_or_default()), move |v| set(&|d| d.body = v.to_owned()))
@@ -145,7 +146,7 @@ pub fn pane<H: Host>(host: H) -> AnyElement {
             view()
                 .gap_2()
                 .child(group().child(described(switch_row("Expand ;name in the address bar", move || expands, toggle), EXPAND_NOTE)))
-                .child(section_with("Snippets", NOTE))
+                .child(section_with("Your snippets", NOTE))
                 .when(has_snippets, |v| v.child(signal_field("Search snippets", query)))
                 .child(rows)
                 .child(dynamic(move || (has_snippets && !editing.get()).then(|| view().flex_row().child(add()))))

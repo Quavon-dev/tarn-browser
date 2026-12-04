@@ -101,7 +101,9 @@ pub fn while_active(period: Duration, running: impl Fn() -> bool + 'static, tick
     });
 }
 
-pub use browser_core::motion::{EXIT, FADE, GROW, POP, RELOAD_SPIN, SLIDE, SPIN_TURN, STAGGER, SWEEP, TAB_IN, TAB_OUT, TILE_RISE};
+pub use browser_core::motion::{
+    CONFIRM, EXIT, FADE, GROW, POP, POPUP_TRAVEL, RELOAD_SPIN, ROLL, SETTLE, SLIDE, SLIDE_TO, SPIN_TURN, STAGGER, SWEEP, TAB_IN, TAB_OUT, TILE_RISE,
+};
 pub const RISE: f32 = 5.;
 pub const SCRIM: f32 = 0.45;
 pub const SPRING_DAMPING: f32 = 1.;
@@ -118,6 +120,10 @@ pub trait Smooth: Styled + Sized {
 
 impl<S: Styled> Smooth for S {}
 
+pub fn pressed<S: Styled>(style: S) -> S {
+    style.scale(|| browser_core::motion::press_scale(1., reduced()))
+}
+
 /// A right chevron that turns down while `open`, and back from wherever it is when it changes again.
 pub fn chevron(open: impl Fn() -> bool + 'static, size: f32) -> View {
     view().child(crate::icons::icon(crate::icons::CHEVRON_RIGHT, size)).rotate(move || radians(if open() { std::f32::consts::FRAC_PI_2 } else { 0. })).smooth()
@@ -130,12 +136,37 @@ pub fn shake() -> MotionSpec {
         .values(MotionChannel::TranslateX, (0..=STEPS).map(|i| browser_core::palette::shake(f32::from(i) / f32::from(STEPS))))
 }
 
+pub fn shake_on<E: Element>(missed: impl Fn() -> bool + 'static, element: E) -> E {
+    let motion = motion();
+    let was = Cell::new(browser_core::motion::Onset::default());
+    effect(move || {
+        let (began, reduce) = (turned_on(&was, missed()), reduced());
+        if reduce {
+            untracked(|| motion.reset());
+        } else if began {
+            drop(untracked(|| motion.play(shake())));
+        }
+    });
+    element.bind_motion(&motion)
+}
+
+fn turned_on(was: &Cell<browser_core::motion::Onset>, now: bool) -> bool {
+    let mut onset = was.get();
+    let began = onset.turned_on(now);
+    was.set(onset);
+    began
+}
+
 pub fn fading<E: Element>(element: E) -> E {
     element.bind_motion(&fade_in())
 }
 
 pub fn popping<E: Element>(element: E) -> E {
     element.bind_motion(&pop_in())
+}
+
+pub fn popping_up<E: Element>(element: E) -> E {
+    element.bind_motion(&popup_in())
 }
 
 pub fn layout(duration: Duration) -> LayoutTransition {
@@ -178,7 +209,7 @@ pub fn spin() -> MotionSpec {
 pub fn spinner(size: f32, glyph: impl IntoElement) -> View {
     let turn = motion();
     effect(move || {
-        if animates(reduce_motion(), lifecycle()) {
+        if animates(reduced(), lifecycle()) {
             drop(untracked(|| turn.play(spin())));
         } else {
             turn.stop();
@@ -208,6 +239,16 @@ fn staggered(ix: usize) -> MotionSpec {
     MotionSpec::new(KeyframeTiming::new(ms(POP)).easing(Easing::EaseOut).delay(ms(STAGGER) * ix.min(8) as f32))
 }
 
+/// A pop-up, toast or card coming in: it rises `POPUP_TRAVEL` and springs a little past its place
+/// over `SETTLE`, while it fades in on a curve that does not overshoot.
+pub fn popup_in() -> Motion {
+    entering(arriving())
+}
+
+fn arriving() -> MotionSpec {
+    sprung(SETTLE, MotionChannel::TranslateY, POPUP_TRAVEL, browser_core::motion::arrive)
+}
+
 /// Comes in from `distance` along `channel` and lands with a small spring over `TAB_IN`: a new tab
 /// row sweeping in, a tile rising.
 pub fn spring_in(channel: MotionChannel, distance: f32) -> Motion {
@@ -215,11 +256,15 @@ pub fn spring_in(channel: MotionChannel, distance: f32) -> Motion {
 }
 
 fn springing(channel: MotionChannel, distance: f32) -> MotionSpec {
+    sprung(TAB_IN, channel, distance, |t| (browser_core::motion::spring(t), 1. - browser_core::motion::bounce(t)))
+}
+
+fn sprung(duration: Duration, channel: MotionChannel, distance: f32, curve: impl Fn(f32) -> (f32, f32)) -> MotionSpec {
     const STEPS: u16 = 24;
-    let at = |i: u16| f32::from(i) / f32::from(STEPS);
-    MotionSpec::new(KeyframeTiming::new(ms(TAB_IN)).easing(Easing::Linear))
-        .values(channel, (0..=STEPS).map(|i| distance * (1. - browser_core::motion::bounce(at(i)))))
-        .values(MotionChannel::Opacity, (0..=STEPS).map(|i| browser_core::motion::spring(at(i))))
+    let frames: Vec<(f32, f32)> = (0..=STEPS).map(|i| curve(f32::from(i) / f32::from(STEPS))).collect();
+    MotionSpec::new(KeyframeTiming::new(ms(duration)).easing(Easing::Linear))
+        .values(channel, frames.iter().map(|(_, ahead)| distance * ahead))
+        .values(MotionChannel::Opacity, frames.iter().map(|(shown, _)| *shown))
 }
 
 /// What `now` lists that `before` did not, when both belong to the same place (a space): after a
@@ -453,6 +498,42 @@ impl Tween {
             }
         }));
     }
+}
+
+/// The number to show for `count`: it rolls through the numbers between while `site` stays the
+/// same, and jumps when the site changes or Reduce Motion is on.
+pub fn rolling<K: PartialEq + 'static>(site: impl Fn() -> K + 'static, count: impl Fn() -> u64 + 'static) -> impl Fn() -> u64 + Copy + 'static {
+    let tween = Tween::new(0.);
+    let last = stored(None::<K>);
+    let target = stored(None::<f32>);
+    effect(move || {
+        let (key, n, reduce) = (site(), count() as f32, reduced());
+        let same = last.with(|l| l.replace(key)).is_some_and(|k| last.with(|l| l.as_ref() == Some(&k)));
+        let moved = target.with(|t| t.replace(n)) != Some(n);
+        if !same || reduce {
+            tween.from_to(n, n, Duration::ZERO);
+        } else if moved {
+            tween.from_to(tween.get_untracked(), n, ROLL);
+        }
+    });
+    move || browser_core::motion::rolled(tween.get())
+}
+
+/// The share to show for `share`, from 0 to 1: it eases forward and drops back at once, so it
+/// never runs backwards; Reduce Motion jumps.
+pub fn progressing(share: impl Fn() -> f32 + 'static) -> impl Fn() -> f32 + Copy + 'static {
+    let tween = Tween::new(0.);
+    let target = stored(None::<f32>);
+    effect(move || {
+        let (to, from) = (share(), tween.get_untracked());
+        match target.with(|t| t.replace(to)) {
+            _ if reduced() => tween.from_to(to, to, Duration::ZERO),
+            Some(last) if last == to => {}
+            Some(_) if to >= from => tween.from_to(from, to, SLIDE),
+            _ => tween.from_to(to, to, Duration::ZERO),
+        }
+    });
+    move || tween.get()
 }
 
 /// The sidebar's slide: how far it is shown, and the width the page area keeps while it moves, so
@@ -726,10 +807,30 @@ mod tests {
 
     #[test]
     fn the_durations_match_the_gpui_motion() {
-        for name in ["POP", "FADE", "EXIT", "SLIDE", "TAB_IN", "STAGGER", "SWEEP"] {
+        for name in ["POP", "FADE", "EXIT", "SLIDE", "TAB_IN", "STAGGER", "SWEEP", "SETTLE", "POPUP_TRAVEL"] {
             assert!(!include_str!("../../crates/ui/src/motion.rs").contains(&format!("pub const {name}:")), "{name} has one definition, in browser-core");
         }
         assert_eq!((ms(POP), layout(SLIDE).duration_ms), (160., 280.));
+    }
+
+    #[test]
+    fn the_durations_are_the_shared_motion_constants() {
+        use browser_core::motion as core;
+        let source = include_str!("motion.rs").split("#[cfg(test)]").next().unwrap();
+        assert!(!source.contains(": Duration = Duration::from"), "durations have one definition, in browser-core");
+        let timings = [
+            (staggered(0).timing.duration_ms, core::POP),
+            (staggered(1).timing.delay_ms, core::STAGGER),
+            (springing(MotionChannel::TranslateX, 1.).timing.duration_ms, core::TAB_IN),
+            (shake().timing.duration_ms, browser_core::palette::SHAKE),
+            (spin().timing.duration_ms, core::SPIN_TURN),
+            (layout(SLIDE).duration_ms, core::SLIDE),
+            (layout(EXIT).duration_ms, core::EXIT),
+            (layout(FADE).duration_ms, core::FADE),
+        ];
+        for (nsh, shared) in timings {
+            assert_eq!(nsh, shared.as_secs_f32() * 1000.);
+        }
     }
 
     #[test]
@@ -738,6 +839,17 @@ mod tests {
         let ends: Vec<_> = spec.tracks.iter().map(|(channel, frames)| (*channel, nsh_core::animation::keyframe_ends(frames, &spec.timing))).collect();
         assert_eq!(ends, [(MotionChannel::TranslateX, Some((-SWEEP, 0.))), (MotionChannel::Opacity, Some((0., 1.)))]);
         assert_eq!((staggered(2).timing.delay_ms, staggered(20).timing.delay_ms), (ms(STAGGER) * 2., ms(STAGGER) * 8.));
+    }
+
+    #[test]
+    fn a_popup_rises_past_its_place_while_its_opacity_only_climbs() {
+        let spec = arriving();
+        let track = |channel| spec.tracks.iter().find(|(c, _)| *c == channel).map(|(_, frames)| frames.iter().map(|f| f.value).collect::<Vec<f32>>()).unwrap();
+        let (rise, shown) = (track(MotionChannel::TranslateY), track(MotionChannel::Opacity));
+        assert_eq!((rise[0], rise[rise.len() - 1], shown[0], shown[shown.len() - 1]), (POPUP_TRAVEL, 0., 0., 1.));
+        assert!(rise.iter().any(|y| *y < 0.), "it swings past its place");
+        assert!(shown.windows(2).all(|w| w[0] <= w[1] && w[1] <= 1.));
+        assert_eq!(spec.timing.duration_ms, ms(SETTLE));
     }
 
     #[test]

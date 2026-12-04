@@ -192,12 +192,12 @@ pub(crate) fn render(b: &Browser, key: TabKey, cx: &mut Context<Browser>) -> Opt
     let bounds = overlay.bounds.clone();
     let f = |p: (f32, f32)| (f64::from(p.0), f64::from(p.1));
     let rect = overlay.drag.map(|(from, to)| drag_rect(f(from), f(to), f(overlay.page)).map(|v| v as f32));
-    let shade = match (overlay.purpose, rect) {
-        (Purpose::Measure, None) => Vec::new(),
+    let (shade, selection) = match (overlay.purpose, rect) {
+        (Purpose::Measure, None) => (Vec::new(), Vec::new()),
         (Purpose::Measure, Some([x, y, rw, rh])) => {
             let [px_, py_] = pill_origin([x, y, rw, rh], h);
             let css = measure::css_box(f(from_to(overlay).0), f(from_to(overlay).1), f(overlay.page), overlay.zoom);
-            vec![
+            let selection = vec![
                 band(x, y, rw, rh).border_1().border_color(Theme::accent()).bg(Theme::accent_soft()),
                 band(px_, py_, 0., 0.).child(
                     div()
@@ -211,17 +211,16 @@ pub(crate) fn render(b: &Browser, key: TabKey, cx: &mut Context<Browser>) -> Opt
                         .whitespace_nowrap()
                         .child(measure::label(css)),
                 ),
-            ]
+            ];
+            (Vec::new(), selection)
         }
-        (Purpose::Area, None) => vec![band(0., 0., w, h).bg(dim)],
-        (Purpose::Area, Some([x, y, rw, rh])) => vec![
-            band(0., 0., w, y).bg(dim),
-            band(0., y + rh, w, h - y - rh).bg(dim),
-            band(0., y, x, rh).bg(dim),
-            band(x + rw, y, w - x - rw, rh).bg(dim),
-            band(x, y, rw, rh).border_2().border_color(Theme::accent()),
-        ],
+        (Purpose::Area, None) => (vec![band(0., 0., w, h).bg(dim)], Vec::new()),
+        (Purpose::Area, Some([x, y, rw, rh])) => (
+            vec![band(0., 0., w, y).bg(dim), band(0., y + rh, w, h - y - rh).bg(dim), band(0., y, x, rh).bg(dim), band(x + rw, y, w - x - rw, rh).bg(dim)],
+            vec![band(x, y, rw, rh).border_2().border_color(Theme::accent())],
+        ),
     };
+    let reduce = ui::motion::reduced();
     let hint = ui::controls::raised_surface(Theme::radius_panel(), Elevation::Floating.offset_blur())
         .px_3()
         .py_1p5()
@@ -243,8 +242,11 @@ pub(crate) fn render(b: &Browser, key: TabKey, cx: &mut Context<Browser>) -> Opt
         .child(img(overlay.image.clone()).size_full().object_fit(ObjectFit::Fill))
         .child(canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {}).absolute().inset_0())
         .children(shade)
+        .when(!selection.is_empty(), |d| d.child(ui::motion::fade_in(div().absolute().inset_0().children(selection), "capture-selection", reduce)))
         .when(overlay.purpose == Purpose::Measure, |d| d.children(rulers(overlay)).children(crosshair(overlay).into_iter().flatten()))
-        .when(rect.is_none(), |d| d.child(div().absolute().top(px(hint_top)).left_0().right_0().flex().justify_center().child(hint)))
+        .when(rect.is_none(), |d| {
+            d.child(div().absolute().top(px(hint_top)).left_0().right_0().flex().justify_center().child(ui::motion::pop_in(hint, "capture-hint", reduce)))
+        })
         .on_mouse_down(MouseButton::Left, cx.listener(|b, e: &MouseDownEvent, _, cx| b.drag_capture(e.position, true, cx)))
         .on_mouse_move(cx.listener(|b, e: &MouseMoveEvent, _, cx| {
             if e.dragging() {

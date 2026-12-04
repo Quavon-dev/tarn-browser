@@ -12,7 +12,7 @@ use crate::{Core, WebsiteData};
 
 const MAX_CLOSED_TABS: usize = 20;
 pub const ARCHIVE_FOLDER: &str = "Archived Tabs";
-/// The setting that holds Settings › Tabs › "Close unused tabs after", by option name.
+/// The setting that holds Settings › Browsing › Tabs › "Close unused tabs after", by option name.
 pub const ARCHIVE_AFTER_SETTING: &str = "archive_after";
 const HOUR: i64 = 3_600_000;
 /// The choices for how long an unused tab stays open, in milliseconds; `None` keeps tabs open.

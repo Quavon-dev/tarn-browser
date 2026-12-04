@@ -54,6 +54,12 @@ pub struct ExtensionOptions {
 
 #[derive(Clone, PartialEq, Debug, Action)]
 #[action(namespace = tarn, no_json)]
+pub struct ExtensionServer {
+    pub install_id: String,
+}
+
+#[derive(Clone, PartialEq, Debug, Action)]
+#[action(namespace = tarn, no_json)]
 pub struct ExtensionCommand {
     pub install_id: String,
     pub name: String,
@@ -201,6 +207,7 @@ pub fn listen(root: Div, b: &Browser, cx: &mut Context<Browser>) -> Div {
             b.choose_extension_package(false, cx);
         }))
         .on_action(cx.listener(|b, a: &ExtensionOptions, _, _| b.open_extension_options(a.install_id.clone())))
+        .on_action(cx.listener(|b, a: &ExtensionServer, w, cx| b.open_extension_servers(a.install_id.clone(), w, cx)))
         .on_action(cx.listener(|b, a: &ExtensionCommand, window, cx| {
             if !b.extension_command(a.install_id.clone(), a.name.clone(), window) {
                 cx.propagate();
@@ -254,6 +261,7 @@ impl Browser {
             self.pref(crate::prefs::Pref::CompactToolbar),
             self.pref(crate::prefs::Pref::SidebarToolbar),
             self.pref(crate::prefs::Pref::SidebarChats),
+            self.pref(crate::prefs::Pref::SidebarBookmarks),
             self.pref(crate::prefs::Pref::AutoHideSidebar),
         )
             .hash(&mut hash);
@@ -432,6 +440,7 @@ impl Browser {
             view.item("Tabs on Top", Box::new(crate::ToggleTabsOnTop), None, self.tab_placement == browser_core::layout::TabPlacement::Top),
             view.item("Toolbar in Sidebar", Box::new(crate::ToggleSidebarToolbar), None, self.pref(crate::prefs::Pref::SidebarToolbar)),
             view.item("Chats in Sidebar", Box::new(crate::ToggleSidebarChats), None, self.pref(crate::prefs::Pref::SidebarChats)),
+            view.item("Bookmarks in Sidebar", Box::new(crate::ToggleSidebarBookmarks), None, self.pref(crate::prefs::Pref::SidebarBookmarks)),
             view.item("Compact Toolbar", Box::new(crate::ToggleCompactToolbar), None, compact),
             view.item("Auto-Hide Sidebar", Box::new(crate::ToggleAutoHideSidebar), None, auto_hide),
             view.item("Glass Design", Box::new(crate::ToggleGlassDesign), None, self.core.themes.borrow().glass),

@@ -6,11 +6,49 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- Settings are shorter on every client. Six tabs replace the fourteen panes: your profile (Shield
+  card, Shield level and default browser), Browsing, Appearance, Protection, Extensions & AI and
+  Advanced. Each tab shows its main settings first; the rest sit in rows that open in place, and
+  Search opens the row that holds what you typed. Privacy is now Protection, and the site
+  permissions and certificate exceptions moved into its Sites row. No setting was removed. On
+  macOS and Windows, ⌘1–6 (Ctrl+1–6) switches tabs.
+
 ### Added
 
 - On macOS and Windows, View Page Source, in the command bar and the View menu, shows the active
   tab's markup in place of the page until you close it or leave the page. It reads the page as the
   tab holds it, so nothing is requested again, and shows nothing at Lockdown.
+- Bookmarks in the sidebar, on by default and folded until you open them: every bookmark and
+  folder of the profile, folders opening in place and pages opening in a tab. View › Bookmarks in
+  Sidebar, the command palette, the section's menu and Settings › Appearance hide them. A profile
+  without bookmarks shows no section. On macOS, Windows and Linux.
+- In the Library, Ctrl-click or Ctrl-Enter (Command on macOS) opens a page or tab and keeps the
+  Library open, so you can open several bookmarks in a row. On macOS and Windows.
+- Settings › Appearance › Reduce motion on iOS and Android, as on macOS, Windows and Linux: pop-ups,
+  cards, tabs and the sidebar appear without animation even while the system setting is off.
+- Small moments of feedback: the number of things Shield stopped on a site rolls up to its new
+  count on every client, and the download progress eases forward instead of jumping, never running
+  back. On macOS and Windows, bookmarking the shown tab briefly turns its star into a check mark, as
+  Copy Link in the share menu already did. With Reduce Motion the count and progress jump and the
+  check mark simply appears.
+- Haptics on iOS and Android: a tap under the finger for a switch, a closed tab, Reload, a long
+  press, a copied link and an address Tarn does not open, on top of the Gestures layout's own.
+  Settings › Appearance › Motion › Haptics turns them off; they also follow the system's setting.
+  Nothing leaves the device.
+- An extension's own pages (popup, options, background) can reach servers you allow them, such as
+  a self-hosted Vaultwarden, also on your own network: the extension asks with
+  `permissions.request`, or you add one under the extension in Settings › Extensions (Add Server
+  in the command palette on desktop), where each can be removed again. Only servers the extension
+  lists, one scheme, host and port each, or every server for an extension that lists all sites,
+  which asks separately. Never in the private space, at Lockdown or for a site at Lockdown, and
+  "Allow extensions on every site" never grants it. On macOS, Linux and iOS; on Android an
+  extension page reaches a server on your network you allow it, but cannot read another
+  server's responses, which Android's web view does not allow. Windows follows.
+- On macOS and Windows the link preview and the small window for links from other apps move when
+  you drag their title, and resize from their right edge, bottom edge and bottom-right corner.
+- On macOS and Windows an extension's sign-in window moves when you drag its title.
 - Settings › Appearance › Liquid Glass, off by default, on macOS 26 and later: buttons, switches,
   menus, text fields, the address field, the active tab, pinned sites, group cards, tooltips, the find
   bar, the command bar and every pop-up use the system's Liquid Glass; pop-ups and the command bar
@@ -202,6 +240,8 @@ All notable changes to Tarn are documented in this file. The format is based on
   tabs arrives with them and their folders, nested as in Arc, and Arc's Favorites join the bookmarks
   under Imported from Arc › Favorites. A space or folder of the same name is reused, so importing
   again adds nothing twice. On macOS and Windows.
+- Buttons, icon buttons, segments and list rows shrink a little while held down, on every client;
+  Reduce Motion keeps them still and shows the press in their fill.
 - The macOS app's binaries build to the same bytes from the same commit with the same Xcode and
   Rust, so a release's can be rebuilt and compared with the published ones (`docs/release.md`, "Reproducible builds").
 - Every release and nightly carries `Tarn-<tag>.intoto.jsonl`, SLSA build provenance for the
@@ -210,6 +250,17 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
+- With Chromium on macOS and Windows, the switch in Settings › Advanced that lets Chromium check the
+  time with Google is now called Let Chromium check the time with Google and says that Tarn blocks
+  the request while it is off. It is still off by default.
+- Pop-ups, the address palette, prompts, toasts, the find bar and switches spring into place on
+  Linux, iOS and Android as on macOS and Windows, pop-ups with a small overshoot. Reduce Motion
+  turns it off.
+- More of Tarn moves instead of snapping: on macOS and Windows an in-window question fades its
+  backdrop in and rises into place, and a screenshot or measuring selection fades in under its
+  hint; on macOS and Windows the Shield card fades in, as it already did on iOS and Android;
+  on every client the find bar shakes when the page has no match. Reduce Motion keeps all of it
+  still.
 - Settings on Linux, iOS and Android are grouped more simply. Linux splits Appearance into Layout,
   Window and Sidebar, puts motion and shortcut tips in one section, and moves the filter-list
   update switch into the Shield group. iOS and Android show the two tab memory choices in one card,
@@ -255,6 +306,12 @@ All notable changes to Tarn are documented in this file. The format is based on
   outline in dark themes. Settings › Appearance › Pinned sites now picks Square, Wide (the
   earlier shorter tiles) or Compact. On every client with the tile sidebar.
 
+### Removed
+
+- The Ask Google about AI Mode switch. Tarn never used the answer, so Chromium's check whether
+  Google Search's AI Mode is available to you, which sent your language and country, is now always
+  blocked. On macOS and Windows.
+
 ### Fixed
 
 - First-run setup offers only browsers that exist for your system: Safari only on macOS and iOS,
@@ -296,8 +353,6 @@ All notable changes to Tarn are documented in this file. The format is based on
 - On Windows, an extension's popup closes when you click Tarn's sidebar or toolbar, and takes the
   size of what it shows instead of a fixed 360 by 480 points. Clicking the extension's button while
   its popup is open closes it instead of opening it again.
-- On macOS and Windows, Settings search scrolls to the first setting whose name or description
-  holds what you typed, instead of only showing the pane it is in.
 - On Windows, the menu you open by right-clicking a page follows Tarn's light or dark theme instead of
   Windows' own setting.
 - On Windows, DevTools opens over the right part of Tarn's window instead of in a small window at
@@ -328,6 +383,34 @@ All notable changes to Tarn are documented in this file. The format is based on
   after a crash, loads again instead of being stopped as a local network address.
 - In Chromium tabs, Go Back on the certificate warning returns to the page you came from, or
   closes a tab that has none, instead of leaving Chromium's own warning page in the tab.
+- On iOS and Android with a hardware keyboard, the address field you type into stays clear of the
+  system's home indicator instead of sitting under it.
+- Opening a note or snippet in Settings puts the cursor in its first field, so on iOS and Android the
+  editor scrolls into view above the keyboard; a snippet's name and a GitHub repository field no longer
+  capitalise or autocorrect what you type. The Sync card lines up its title with its fields on Linux,
+  iOS and Android. On iOS and Android, Site CSS is a multi-line field and the Shield sheet's
+  hidden-elements line matches the notes around it.
+- On iPhone and Android phones, the toolbar's buttons step aside while you type an address, so the
+  field sits on the keyboard and more suggestions show. Setup on a phone no longer offers Tighter rows,
+  which only changes the sidebar and tab strip of larger screens.
+- On iOS and Android, the first-launch intro plays over the whole setup card instead of behind its
+  questions (and, on iPad and tablets, its preview).
+- The downloads button in the sidebar is the same round button as the profile button again, so its
+  hover and open fill match its outline.
+- With Liquid Glass on, the toolbar's sidebar button and extension buttons have a hover and pressed
+  fill in the same shape as their glass.
+- On iOS and Android, settings headings line up with what they head and Extensions has a heading
+  like the others, and the banners above the page keep their buttons clear of the edge.
+- On iOS and Android, rows that put buttons beside a description (More effects, the official
+  extensions and themes, a package file) no longer squeeze the text into one letter per line, Snippets
+  and Notes show their name once, the Reading List says when it is empty, and a new tab in the tab
+  list shows Tarn's mark instead of an empty square. With large text, the Zoom row, the Share sheet
+  and the Shield card stay readable.
+- On iOS and Android, "Not Secure" has the warning colour in the gesture layout's folded handle and in
+  an extension's sign-in sheet, as in the address bar.
+- Setup names the new-tab choices the same way in its preview and summary as where you pick them, and
+  its colour step no longer mentions a sidebar on phones. On iOS and Android, Share and the menu use
+  the same names for Find in Page and Save to Reading List.
 - With tabs on top, a new tab opens at the end of the strip, after the tabs you have, as in other
   browsers, and a strip too full to show every tab scrolls to the tab you switch to. With tabs at
   the side, and on a phone, a new tab still opens at the top of the list.

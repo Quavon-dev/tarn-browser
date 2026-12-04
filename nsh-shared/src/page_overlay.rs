@@ -247,7 +247,7 @@ pub fn split_drop_zone(before: bool) -> View {
         .h(relative(1.))
         .p(px(6.))
         .pointer_events(PointerEvents::None)
-        .child(crate::motion::popping(
+        .child(crate::motion::popping_up(
             view()
                 .flex_1()
                 .flex_col()

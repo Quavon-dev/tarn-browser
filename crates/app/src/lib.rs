@@ -119,6 +119,7 @@ actions!(
         ToggleCompactToolbar,
         ToggleSidebarToolbar,
         ToggleSidebarChats,
+        ToggleSidebarBookmarks,
         ToggleGlassDesign,
         NextSearchEffect,
         NextBackdrop,
@@ -158,6 +159,7 @@ pub(crate) fn command_action(command: browser_core::palette::Command) -> Option<
         C::CompactToolbar => &ToggleCompactToolbar,
         C::SidebarToolbar => &ToggleSidebarToolbar,
         C::SidebarChats => &ToggleSidebarChats,
+        C::SidebarBookmarks => &ToggleSidebarBookmarks,
         C::GlassDesign => &ToggleGlassDesign,
         C::NextSearchEffect => &NextSearchEffect,
         C::NextBackdrop => &NextBackdrop,
@@ -542,6 +544,9 @@ impl Browser {
             }))
             .on_action(cx.listener(|b, _: &ToggleSidebarToolbar, _, cx| b.set_pref(prefs::Pref::SidebarToolbar, !b.pref(prefs::Pref::SidebarToolbar), cx)))
             .on_action(cx.listener(|b, _: &ToggleSidebarChats, _, cx| b.set_pref(prefs::Pref::SidebarChats, !b.pref(prefs::Pref::SidebarChats), cx)))
+            .on_action(
+                cx.listener(|b, _: &ToggleSidebarBookmarks, _, cx| b.set_pref(prefs::Pref::SidebarBookmarks, !b.pref(prefs::Pref::SidebarBookmarks), cx)),
+            )
             .on_action(cx.listener(|b, _: &NextSearchEffect, _, cx| {
                 if let Err(e) = browser_core::theme_library::next_effect(&b.core.disk) {
                     b.show_toast_as(browser_core::toast::Tone::Warning, e, None, cx);

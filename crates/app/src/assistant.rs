@@ -40,7 +40,7 @@ pub(crate) const WIDTH: f32 = 340.;
 /// Streamed text reaches the chat at most this often, about once a frame.
 const FRAME: Duration = Duration::from_millis(16);
 
-/// One answer from the provider chosen in Settings › AI, or the on-device model for a command
+/// One answer from the provider chosen in Settings › Extensions & AI, or the on-device model for a command
 /// (`ai::local::answer`), naming the model that answers first; blocks, so it runs off the UI thread.
 pub(crate) type Answer = Box<dyn FnOnce(&ai::Request, bool, &AtomicBool, &mut dyn FnMut(&str), &mut dyn FnMut(&str)) -> Result<(), ai::AiError> + Send>;
 
@@ -76,8 +76,8 @@ pub(crate) struct Assistant {
     session: Option<Session>,
     input: Entity<TextInput>,
     run: Option<Run>,
-    /// A send found no connected provider; the column offers Settings › AI.
-    /// What to set up in Settings › AI before a question can be sent.
+    /// A send found no connected provider; the column offers Settings › Extensions & AI.
+    /// What to set up in Settings › Extensions & AI before a question can be sent.
     connect: Option<&'static str>,
     /// The tab picker is open.
     picking: bool,
@@ -407,7 +407,7 @@ impl Browser {
         }
     }
 
-    /// Opens the chat with `note` as a pill, for Settings › Notes' Ask.
+    /// Opens the chat with `note` as a pill, for Settings › Browsing › Notes' Ask.
     pub(crate) fn ask_note(&mut self, note: &store::Note, window: &mut Window, cx: &mut Context<Self>) {
         window.activate_window();
         self.toggle_assistant(true, window, cx);
@@ -869,14 +869,14 @@ impl Browser {
 
 fn setup_notice(message: &str) -> Option<&'static str> {
     match message {
-        m if m == core::NOT_CONNECTED => Some("Connect the Claude API, or choose Ollama on this computer, in Settings › AI to send."),
-        m if m == ai_settings::NO_CLI => Some("Enter the full path of your CLI in Settings › AI to send."),
-        m if m == ai::cli::NO_HELPER => Some("This build of Tarn cannot run a CLI. Choose the Claude API or Ollama in Settings › AI to send."),
+        m if m == core::NOT_CONNECTED => Some("Connect the Claude API, or choose Ollama on this computer, in Settings › Extensions & AI to send."),
+        m if m == ai_settings::NO_CLI => Some("Enter the full path of your CLI in Settings › Extensions & AI to send."),
+        m if m == ai::cli::NO_HELPER => Some("This build of Tarn cannot run a CLI. Choose the Claude API or Ollama in Settings › Extensions & AI to send."),
         _ => None,
     }
 }
 
-/// The provider chosen in Settings › AI. The Claude API's token is read from the platform's secret
+/// The provider chosen in Settings › Extensions & AI. The Claude API's token is read from the platform's secret
 /// store only, on the answer's thread at the moment of a send; without one the answer fails with
 /// `NOT_CONNECTED` before anything is sent. Ollama answers only through
 /// `ai::local::answer`, so a local choice never reaches the cloud; with the Claude API or the user's
@@ -935,7 +935,7 @@ pub(crate) fn render(b: &mut Browser, window: &mut Window, cx: &mut Context<Brow
     if shown < 1. {
         window.request_animation_frame();
     }
-    let reduce = b.pref(crate::prefs::Pref::ReduceMotion);
+    let reduce = ui::motion::reduced();
     b.sync_session();
     let body = match b.assistant.session.as_ref() {
         Some(session) if b.assistant.chats => chat_list(session.profile(), session.chat(), b, window, cx),
@@ -1093,7 +1093,7 @@ fn centered(glyph: Icon, line: &'static str) -> gpui::Div {
 fn unavailable(b: &Browser, cx: &mut Context<Browser>) -> AnyElement {
     let (text, settings) = match b.page_origin() {
         Some((o, _)) if !core::allowed(o) => (core::NOT_HERE, false),
-        Some(_) => ("The assistant is off for this profile. Turn it on in Settings › AI; nothing is sent until you press Send.", true),
+        Some(_) => ("The assistant is off for this profile. Turn it on in Settings › Extensions & AI; nothing is sent until you press Send.", true),
         None => ("No profile is open.", false),
     };
     centered(Icon::Sparkles, "Assistant")
@@ -1103,10 +1103,10 @@ fn unavailable(b: &Browser, cx: &mut Context<Browser>) -> AnyElement {
 }
 
 fn open_settings_button(id: &'static str, cx: &mut Context<Browser>) -> gpui::Stateful<gpui::Div> {
-    tab_stop(button(id, "Open Settings › AI", false)).on_click(cx.listener(|b, _, w, cx| b.open_settings_pane(SettingsPane::Ai, w, cx)))
+    tab_stop(button(id, "Open Settings › Extensions & AI", false)).on_click(cx.listener(|b, _, w, cx| b.open_settings_pane(SettingsPane::Ai, w, cx)))
 }
 
-/// Where questions go, written to the same settings as Settings › AI.
+/// Where questions go, written to the same settings as Settings › Extensions & AI.
 fn model_picker(provider: Choice, model: usize, cx: &mut Context<Browser>) -> AnyElement {
     let providers =
         segmented().children(Choice::offered().filter(|c| !c.is_cli() || ai::Cli::available() || *c == provider).enumerate().map(|(ix, choice)| {

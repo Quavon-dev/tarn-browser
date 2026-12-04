@@ -21,7 +21,7 @@ use tarn_nsh_shared::extensions::{CommandRow, Host, extensions};
 use tarn_nsh_shared::theme::Secure;
 
 use super::{SHELL, Screen, Ui, glyph_row, label};
-use crate::extensions::{MESSAGE, POST, PageView, TICK};
+use crate::extensions::{MESSAGE, PAGE_FAILED, POST, PageView, TICK};
 use crate::platform::ext;
 use crate::theme::{TEXT_TITLE, TOUCH_TARGET, Theme};
 
@@ -111,6 +111,20 @@ impl Host for Exts {
     fn commands(self, profile: Id) -> Vec<(String, String, browser_core::tarn_ext::manifest::Command)> {
         self.0.read(|s| s.ext.rt.commands(profile))
     }
+    fn server_grants(self, profile: Id, install_id: &str) -> Option<(Vec<String>, bool)> {
+        self.0.read(|s| s.server_grants(profile, install_id))
+    }
+    fn set_server(self, profile: Id, install_id: &str, server: &str, grant: bool) -> Result<(), String> {
+        let mut result = Ok(());
+        self.0.act(|s| match s.set_extension_server(profile, install_id, server, grant) {
+            Ok(effects) => effects,
+            Err(why) => {
+                result = Err(why);
+                Vec::new()
+            }
+        });
+        result
+    }
     fn open_link(self, url: &str) {
         let url = url.to_owned();
         self.0.act(move |s| {
@@ -158,11 +172,15 @@ pub(super) fn run_row(ui: Ui, row: CommandRow) {
             ui.show(Screen::Extensions);
             tarn_nsh_shared::extensions::choose_file(Exts(ui));
         }
+        CommandRow::Server(_, install) => {
+            ui.show(Screen::Extensions);
+            tarn_nsh_shared::extensions::add_server_for(Exts(ui), &install);
+        }
     }
 }
 
 pub(super) fn pane(ui: Ui) -> AnyElement {
-    extensions(Exts(ui))
+    extensions(Exts(ui), ui.settings_folds)
 }
 
 /// Registers the frame gate, the UI locale and the timer that stops idle background pages.
@@ -200,6 +218,7 @@ fn page_view(ui: Ui, page: PageView, hidden: bool) -> impl IntoElement {
     let handle = element_ref();
     PAGES.with(|p| p.borrow_mut().insert((page.install_id.clone(), page.kind), handle));
     let (profile, install_id, kind) = (page.profile, page.install_id.clone(), page.kind);
+    let servers_of = install_id.clone();
     native("tarn.extpage")
         .element_ref(&handle)
         .prop("profile", json!(page.store_id))
@@ -216,11 +235,12 @@ fn page_view(ui: Ui, page: PageView, hidden: bool) -> impl IntoElement {
         .prop("bootstrap", json!(page.bootstrap))
         .prop("level", json!(page.level))
         .prop("lists", move || json!(ui.read_data(|s| shield::groups::switched_on(|k| s.core.disk.setting(k).ok().flatten()))))
+        .prop("servers", move || ui.read_data(|s| s.page_servers_prop(profile, &servers_of)))
         .prop("url", json!(page.url))
-        .on_native_event(move |e: &NativeEvent| {
-            if &*e.name == MESSAGE {
-                ui.act(|s| s.page_message(profile, &install_id, kind, &e.data, Instant::now()));
-            }
+        .on_native_event(move |e: &NativeEvent| match &*e.name {
+            MESSAGE => ui.act(|s| s.page_message(profile, &install_id, kind, &e.data, Instant::now())),
+            PAGE_FAILED => ui.act(|s| s.extension_page_failed(profile, &install_id, kind, Instant::now())),
+            _ => {}
         })
         .style_when(move || hidden, |s| s.hidden())
         .style_when(move || !hidden, |s| s.h(px(POPUP_HEIGHT)).w_full())
@@ -234,6 +254,33 @@ pub(super) fn backgrounds(ui: Ui) -> impl IntoElement {
         |p: &PageView| (p.profile, p.install_id.clone(), p.url.clone()),
         move |item, _| page_view(ui, item.get_untracked(), true),
     ))
+}
+
+/// Asks whether an extension's own pages may reach the servers they asked for, one request at a
+/// time; dismissing the question answers no.
+pub(super) fn servers_prompt(ui: Ui) -> impl IntoElement {
+    let asked = computed(move || ui.read(|s| s.servers_ask().cloned()));
+    let shown = std::cell::Cell::new(None);
+    effect(move || {
+        let Some(ask) = asked.get() else { return };
+        if shown.replace(Some((ask.profile, ask.request))) == Some((ask.profile, ask.request)) {
+            return;
+        }
+        let answer = nsh_base::alert_dialog()
+            .title(ask.title)
+            .description(ask.detail)
+            .cancel("deny", "Don\u{2019}t Allow")
+            .action("allow", "Allow")
+            .close_on_escape(true)
+            .show();
+        Owner::detached().run(|| {
+            drop(spawn(async move {
+                let allow = answer.await.is_ok_and(|a| a.action.as_deref() == Some("allow"));
+                ui.act(|s| s.answer_servers(ask.profile, ask.request, allow, Instant::now()));
+            }));
+        });
+    });
+    view().hidden()
 }
 
 /// The action popup, in a sheet with its title and Done.
@@ -315,7 +362,17 @@ fn sign_in_sheet(ui: Ui, profile: Id) -> View {
                 .pl_4()
                 .pr_2()
                 .min_h(px(TOUCH_TARGET))
-                .child(view().flex_1().child(label(site).font_weight(FontWeight::SEMIBOLD).number_of_lines(1)).child(super::caption(title).number_of_lines(1)))
+                .child(
+                    view()
+                        .flex_1()
+                        .child(
+                            label(site)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .number_of_lines(1)
+                                .text_color(move || if site().starts_with("Not Secure") { Secure::warning() } else { Secure::text() }),
+                        )
+                        .child(super::caption(title).number_of_lines(1)),
+                )
                 .child(
                     button()
                         .accessibility_label("Cancel")

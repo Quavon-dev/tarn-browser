@@ -2,7 +2,8 @@ name: Retry runs after a runner shortage
 
 # GitHub cancels a job it finds no hosted runner for ("The job was not acquired by Runner of type
 # hosted even after multiple attempts"), which happens to macOS jobs when Apple-silicon runners
-# are short. Such a run is retried twice; a run that failed for any other reason is left alone.
+# are short. Such a run is retried twice; a run that failed for any other reason is left alone, and
+# so is a merge queue run, whose entry the queue has already dropped: queue the pull request again.
 # Runs only gh on the run's ID; it checks out nothing.
 on:
   workflow_run:
@@ -13,7 +14,7 @@ permissions: {}
 
 jobs:
   retry:
-    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 3
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 3 && github.event.workflow_run.event != 'merge_group'
     runs-on: ubuntu-24.04
     permissions:
       actions: write

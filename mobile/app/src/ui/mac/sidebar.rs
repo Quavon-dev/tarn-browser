@@ -123,7 +123,7 @@ fn tab_icon(ui: Ui, key: TabKey, size: f32, spin: f32) -> AnyElement {
     });
     let built = Cell::new(false);
     dynamic(move || {
-        let glyph = if loading.get() && !untracked(reduce_motion) {
+        let glyph = if loading.get() && !untracked(tarn_nsh_shared::motion::reduced) {
             view().text_color(Theme::space_label).child(spinner(spin, glyphs::icon(glyphs::RELOAD, spin)))
         } else {
             view().child(dynamic(move || {
@@ -332,7 +332,7 @@ fn icon_picker(bar: Bar, target: Target) -> View {
                 .bg(if chosen { Theme::selected() } else { Theme::clear() })
                 .smooth()
                 .hover(|s| s.bg(Theme::hover()))
-                .active(|s| s.bg(Theme::pressed()))
+                .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed())))
                 .child(glyphs::icon(glyph, 14.))
                 .into_element(),
         )
@@ -579,7 +579,14 @@ fn with_menu(bar: Bar, target: Target, element: View) -> View {
         .on_mouse_enter(move |_: &MouseEvent| pointer.set(true))
         .on_mouse_leave(move |_: &MouseEvent| pointer.set(false))
         .on_context_menu(move |e: &ContextMenuEvent| open_menu(bar, target, e.position))
-        .on_long_press(move |e: &PressEvent| if pointer.get_untracked() { press(bar, target) } else { open_menu(bar, target, e.position) })
+        .on_long_press(move |e: &PressEvent| {
+            if pointer.get_untracked() {
+                press(bar, target)
+            } else {
+                tarn_nsh_shared::haptics::play(browser_core::haptics::Event::LongPress);
+                open_menu(bar, target, e.position)
+            }
+        })
         .child(menu_anchor(bar, target))
 }
 
@@ -877,7 +884,7 @@ fn folder_row(bar: Bar, id: Id, depth: usize) -> View {
         .rounded(px(Theme::radius_row()))
         .smooth()
         .hover(|s| s.bg(Theme::hover()))
-        .active(|s| s.bg(Theme::pressed()))
+        .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed())))
         .child(view().w(px(GLYPH)).h(px(GLYPH)).items_center().justify_center().text_color(if card { Theme::muted } else { Theme::space_label }).child(
             dynamic(move || {
                 let plain = if card && open() { glyphs::FOLDER_OPEN } else { glyphs::FOLDER };
@@ -972,7 +979,7 @@ fn tiles(bar: Bar) -> View {
                 .child(backdrop(radius, move || if active() { Theme::lifted() } else { Theme::surface() }))
                 .smooth()
                 .hover(move |s| if active() { s } else { s.bg(Theme::hover()) })
-                .active(|s| s.bg(Theme::pressed()))
+                .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed())))
                 .border_1()
                 .border_color(move || match (active(), split()) {
                     (true, _) => Theme::surface_edge(),
@@ -1008,7 +1015,7 @@ fn new_tab_row(bar: Bar) -> View {
         .text_color(Theme::muted)
         .smooth()
         .hover(|s| s.bg(Theme::hover()).text_color(Theme::text()))
-        .active(|s| s.bg(Theme::pressed()))
+        .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed())))
         .child(view().w(px(GLYPH)).h(px(GLYPH)).flex_none().items_center().justify_center().child(glyphs::icon(glyphs::PLUS, 14.)))
         .child(text("New tab").text_size(px(TEXT)).flex_1());
     let hint = move || view().pl(px(ROW_INSET + GLYPH + CLOSE_GAP)).child(text(bar::EMPTY_SPACE_HINT).text_size(px(TEXT_SMALL)).text_color(Theme::faint));
@@ -1053,7 +1060,7 @@ fn chats(bar: Bar) -> AnyElement {
             .rounded(px(Theme::radius_row()))
             .smooth()
             .hover(|s| s.bg(Theme::hover()))
-            .active(|s| s.bg(Theme::pressed()))
+            .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed())))
             .child(text("Chats").text_size(px(TEXT)).text_color(Theme::muted))
             .child(view().text_color(Theme::faint).child(glyphs::icon(if open { glyphs::CHEVRON_DOWN } else { glyphs::CHEVRON_RIGHT }, 12.)))
             .child(view().flex_1())
@@ -1073,7 +1080,7 @@ fn chats(bar: Bar) -> AnyElement {
                 .bg(if shown == Some(id) { Theme::selected() } else { Theme::clear() })
                 .smooth()
                 .hover(|s| s.bg(Theme::hover()))
-                .active(|s| s.bg(Theme::pressed()))
+                .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed())))
                 .child(
                     view()
                         .w(px(GLYPH))
@@ -1113,7 +1120,7 @@ fn tidy(bar: Bar) -> View {
         .text_color(tint)
         .smooth()
         .hover(|s| s.bg(Theme::hover()))
-        .active(|s| s.bg(Theme::pressed()))
+        .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed())))
         .child(glyphs::icon(glyphs::BROOM_SPARKLES, 13.))
         .child(text("Tidy").text_size(px(TEXT_SMALL)).text_color(tint));
     view().flex_row().items_center().gap_2().mx_2().my_1().child(view().flex_1().h(px(1.)).bg(Theme::hairline)).child(with_menu(bar, Target::Organize, button))
@@ -1139,7 +1146,7 @@ fn group_card(bar: Bar, id: Id) -> View {
         .rounded(px(Theme::radius_row()))
         .smooth()
         .hover(|s| s.bg(Theme::hover()))
-        .active(|s| s.bg(Theme::pressed()))
+        .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed())))
         .child(dynamic(move || {
             let (name, tint, collapsed, icon) = group();
             if !cards {
@@ -1311,6 +1318,7 @@ fn downloads_button(ui: Ui) -> View {
             (!saving.is_empty()).then(|| bar::saved_share(saving))
         })
     });
+    let eased = tarn_nsh_shared::motion::progressing(move || saving.get().flatten().unwrap_or(0.));
     view()
         .relative()
         .child(
@@ -1328,7 +1336,7 @@ fn downloads_button(ui: Ui) -> View {
                     .text_color(Theme::accent)
                     .accessible(true)
                     .label(format!("{}% saved", (share * 100.).round()))
-                    .child(progress_ring(share))
+                    .child(dynamic(move || progress_ring(eased())))
                     .into_element(),
                 None => view().absolute().top(px(5.)).right(px(5.)).w(px(6.)).h(px(6.)).rounded_full().bg(Theme::accent).into_element(),
             })
@@ -1353,7 +1361,7 @@ fn footer(bar: Bar) -> View {
         .rounded(px(Theme::radius_row()))
         .smooth()
         .hover(|s| s.bg(Theme::hover()))
-        .active(|s| s.bg(Theme::pressed()))
+        .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed())))
         .child(dynamic(move || {
             ui.read(|s| {
                 s.model.current_space().filter(|c| c.private).map(|c| if s.model.burner_shown() { glyphs::FLAME } else { glyphs::space_icon(&c.space.icon) })
@@ -1389,7 +1397,7 @@ fn footer(bar: Bar) -> View {
                 .rounded_full()
                 .smooth()
                 .hover(|s| s.bg(Theme::hover()))
-                .active(|s| s.bg(Theme::pressed()))
+                .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed())))
                 .child(
                     view()
                         .w(px(22.))
@@ -1576,7 +1584,7 @@ fn strip_chip(ui: Ui, (key, pinned): (TabKey, bool)) -> AnyElement {
         .gap(px(8.))
         .rounded(px(Theme::radius_row()))
         .bg(move || if active() { Theme::selected() } else { Theme::clear() })
-        .active(|s| s.bg(Theme::pressed()))
+        .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed())))
         .border_1()
         .border_color(move || if active() { Theme::surface_edge() } else { Theme::clear() })
         .smooth()

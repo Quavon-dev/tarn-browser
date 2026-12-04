@@ -224,39 +224,47 @@ pub fn qr(ui: Ui) -> impl IntoElement {
 }
 
 pub fn reading_list(ui: Ui) -> impl IntoElement {
-    let rows = move || ui.read_data(|s| s.reading_list());
-    view().gap_2().child(caption("Pages you saved for later, kept as bookmarks in the Reading List folder.")).child(framed(view().child(each(
-        rows,
-        |b: &store::Bookmark| b.id,
-        move |b, _| {
-            let b = b.get_untracked();
-            let (id, url) = (b.id, b.url.clone().unwrap_or_default());
-            let title = browser_core::text::bounded_title(&b.title);
-            view()
-                .flex_row()
-                .items_center()
-                .child(
-                    detail_row(None, browser_core::command::display_title("", &b.title, &url), Some(address_caption(&url, 2, true)), move || {
-                        ui.show(Screen::Browse);
-                        ui.act(|s| s.navigate(&url));
-                    })
-                    .flex_1(),
-                )
-                .child(icon_button(icons::TRASH, "Remove", move || {
-                    super::panels::confirm(
-                        format!("Remove \u{201C}{title}\u{201D} from the Reading List?"),
-                        "The page is no longer saved for later.",
-                        "Remove",
-                        move || {
-                            ui.act(|s| {
-                                s.remove_from_reading_list(id);
-                                Vec::new()
+    let rows = computed(move || ui.read_data(|s| s.reading_list()));
+    view().gap_2().child(caption("Pages you saved for later, kept as bookmarks in the Reading List folder.")).child(
+        when(
+            move || rows.with(Vec::is_empty),
+            || framed(group().child(tarn_nsh_shared::controls::empty(glyphs::BOOKMARK, "Nothing saved yet. Pages you save for later show here.", None))),
+        )
+        .otherwise(move || {
+            framed(view().child(each(
+                move || rows.get(),
+                |b: &store::Bookmark| b.id,
+                move |b, _| {
+                    let b = b.get_untracked();
+                    let (id, url) = (b.id, b.url.clone().unwrap_or_default());
+                    let title = browser_core::text::bounded_title(&b.title);
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .child(
+                            detail_row(None, browser_core::command::display_title("", &b.title, &url), Some(address_caption(&url, 2, true)), move || {
+                                ui.show(Screen::Browse);
+                                ui.act(|s| s.navigate(&url));
                             })
-                        },
-                    )
-                }))
-        },
-    ))))
+                            .flex_1(),
+                        )
+                        .child(icon_button(icons::TRASH, "Remove", move || {
+                            super::panels::confirm(
+                                format!("Remove \u{201C}{title}\u{201D} from the Reading List?"),
+                                "The page is no longer saved for later.",
+                                "Remove",
+                                move || {
+                                    ui.act(|s| {
+                                        s.remove_from_reading_list(id);
+                                        Vec::new()
+                                    })
+                                },
+                            )
+                        }))
+                },
+            )))
+        }),
+    )
 }
 
 pub fn site(ui: Ui) -> impl IntoElement {
@@ -291,6 +299,10 @@ pub fn site(ui: Ui) -> impl IntoElement {
                     .value(move || css.get())
                     .on_change(move |v: &str| css.set(v.to_owned()))
                     .auto_capitalize(AutoCapitalize::None)
+                    .auto_correct(false)
+                    .multiline(true)
+                    .h(px(96.))
+                    .py_2()
                     .test_id("Site CSS"),
             )
             .child(view().flex_row().gap_2().child(pill("Save CSS", move || {
@@ -303,7 +315,7 @@ pub fn site(ui: Ui) -> impl IntoElement {
                 })
             })))
             .child(section("Hidden elements"))
-            .child(label(move || match ui.read(|s| s.site_zaps()) {
+            .child(caption(move || match ui.read(|s| s.site_zaps()) {
                 0 => "No hidden elements on this site.".to_owned(),
                 1 => "1 element hidden on this site.".to_owned(),
                 n => format!("{n} elements hidden on this site."),
@@ -501,7 +513,7 @@ pub fn space_card_parts(ui: Ui, editing: Option<usize>) -> (View, View) {
                 .border_color(Theme::separator)
                 .bg(move || if draft.get().profile == id { Theme::selected() } else { Theme::clear() })
                 .selected(move || draft.get().profile == id)
-                .active(|s| s.bg(Theme::pressed))
+                .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed)))
                 .on_press(move || draft.update(|d| d.profile = id))
                 .child(match color {
                     Some(color) => view()
@@ -535,7 +547,7 @@ pub fn space_card_parts(ui: Ui, editing: Option<usize>) -> (View, View) {
                 .bg(move || if chosen() { Theme::selected() } else { Theme::clear() })
                 .text_color(move || if chosen() { Theme::profile_color(&draft.get().color).unwrap_or_else(Theme::text) } else { Theme::muted() })
                 .selected(chosen)
-                .active(|s| s.bg(Theme::pressed))
+                .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed)))
                 .on_press(move || draft.update(|d| d.icon = (*name).to_owned()))
                 .child(glyphs::icon(source, ICON))
                 .into_element()
@@ -840,7 +852,7 @@ fn numbers(card: &Card) -> View {
             .min_w(px(NUMBER_WIDTH))
             .test_id("profile-number")
             .child(text(thousands((*n).max(0) as u64)).text_size(px(TEXT_HEADING)).font_weight(FontWeight::BOLD).text_color(Theme::text))
-            .child(small(caption).number_of_lines(2))
+            .child(small(caption).number_of_lines(2).max_font_size_multiplier(1.6))
             .into_element()
     });
     view().flex_row().flex_wrap().gap_x(px(20.)).gap_y(px(8.)).children(cells)
@@ -913,16 +925,46 @@ fn share_card(ui: Ui, card: &Card, dark: bool) {
     });
 }
 
+fn read_card(ui: Ui) -> Option<(Card, bool)> {
+    ui.read(|s| {
+        let (private, id) = s.model.profile()?;
+        let store = s.core.store(private);
+        let name = if private { "Private".to_owned() } else { engine::view_policy::title(&store.profile(id).ok()?.name) };
+        browser_core::shield_card::read(store, id, private, name, browser_core::now()).map(|c| (c, private))
+    })
+}
+
+pub fn shield_week(ui: Ui) -> impl IntoElement {
+    let card = computed(move || read_card(ui));
+    themed(move || {
+        dynamic(move || {
+            let (card, private) = card.get()?;
+            let kept = if private {
+                "Counts stay in memory and are gone once the private space closes."
+            } else {
+                "Counted on this device only and never sent anywhere."
+            };
+            let stats = if ui.mac.get() {
+                view()
+                    .flex_row()
+                    .flex_wrap()
+                    .gap_3()
+                    .child(last_week(&card).flex_1().min_w(px(STATS_WIDTH)).test_id("profile-week"))
+                    .child(top_sites(ui, &card).flex_1().min_w(px(STATS_WIDTH)).test_id("profile-sites"))
+            } else {
+                view()
+                    .gap_3()
+                    .child(last_week(&card))
+                    .children((!card.sites.is_empty() || !ui.read_data(|s| browser_core::prefs::SHIELD_SITES.on(&s.core.disk))).then(|| top_sites(ui, &card)))
+            };
+            Some(view().gap_3().child(stats).child((!ui.mac.get()).then(|| caption(kept).number_of_lines(0))).into_element())
+        })
+    })
+}
+
 pub fn shield_card(ui: Ui) -> impl IntoElement {
     let flipped = signal(false);
-    let card = computed(move || {
-        ui.read(|s| {
-            let (private, id) = s.model.profile()?;
-            let store = s.core.store(private);
-            let name = if private { "Private".to_owned() } else { engine::view_policy::title(&store.profile(id).ok()?.name) };
-            browser_core::shield_card::read(store, id, private, name, browser_core::now()).map(|c| (c, private))
-        })
-    });
+    let card = computed(move || read_card(ui));
     // The face fades in when it shows and when it turns, not when its counts or the room change.
     let shown_side = stored(None::<bool>);
     themed(move || {
@@ -941,11 +983,6 @@ pub fn shield_card(ui: Ui) -> impl IntoElement {
             } else {
                 format!("Shield card of {}: {counts}. Tap to turn.", card.name)
             };
-            let kept = if private {
-                "Counts stay in memory and are gone once the private space closes."
-            } else {
-                "Counted on this device only and never sent anywhere."
-            };
             let flip = move || flipped.update(|b| *b = !*b);
             let shared = card.clone();
             let face = button()
@@ -955,7 +992,7 @@ pub fn shield_card(ui: Ui) -> impl IntoElement {
                 .rounded(px(Theme::radius_card() * scale))
                 .overflow_hidden()
                 .shadow(Theme::elevation(6., 18.))
-                .active(|s| s.opacity(0.85))
+                .active(|s| tarn_nsh_shared::motion::pressed(s.opacity(0.85)))
                 .bind_motion(&fade)
                 .child(picture(&face(sky, &shapes), W as f32, H as f32, &shield_words(&labels), scale));
             let design = move || {
@@ -1001,25 +1038,7 @@ pub fn shield_card(ui: Ui) -> impl IntoElement {
             } else {
                 view().gap_3().child(view().items_center().child(face)).child(column)
             };
-            Some(
-                view()
-                    .gap_3()
-                    .child(hero.test_id("profile-hero"))
-                    .child((!ui.mac.get()).then(|| caption(kept).number_of_lines(0)))
-                    .child(if ui.mac.get() {
-                        view()
-                            .flex_row()
-                            .flex_wrap()
-                            .gap_3()
-                            .child(last_week(&card).flex_1().min_w(px(STATS_WIDTH)).test_id("profile-week"))
-                            .child(top_sites(ui, &card).flex_1().min_w(px(STATS_WIDTH)).test_id("profile-sites"))
-                    } else {
-                        view().gap_3().child(last_week(&card)).children(
-                            (!card.sites.is_empty() || !ui.read_data(|s| browser_core::prefs::SHIELD_SITES.on(&s.core.disk))).then(|| top_sites(ui, &card)),
-                        )
-                    })
-                    .into_element(),
-            )
+            Some(hero.test_id("profile-hero").into_element())
         })
     })
 }
@@ -1039,8 +1058,8 @@ pub fn picking_banner(ui: Ui) -> impl IntoElement {
                 .mx_3()
                 .my_1()
                 .pl_4()
-                .pr_1()
-                .py_1()
+                .pr_2()
+                .py_2()
                 .shadow(Theme::elevation(4., 14.))
                 .child(label(hint).flex_1())
                 .child(pill("Cancel", move || ui.act(|s| s.cancel_pick())))

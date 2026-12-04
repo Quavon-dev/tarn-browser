@@ -165,8 +165,8 @@ thread_local! {
     /// The swipe navigation last given to Chromium (`set_swipe_navigation`).
     #[cfg(windows)]
     static SWIPE: Cell<Option<bool>> = const { Cell::new(None) };
-    /// Chromium's own requests to Google the user allowed (`set_google_requests`).
-    static GOOGLE: Cell<GoogleRequests> = const { Cell::new(GoogleRequests { network_time: false, ai_mode: false }) };
+    /// Whether the user allowed Chromium's time check with Google (`set_google_time_check`).
+    static GOOGLE_TIME: Cell<bool> = const { Cell::new(false) };
 }
 
 #[cfg(target_os = "macos")]
@@ -216,7 +216,7 @@ wrap_app! {
             // CEF disables features of its own here, which Chromium's children need.
             let name = CefString::from("disable-features");
             let old = CefString::from(&line.switch_value(Some(&name))).to_string();
-            let value = disabled_features(&old, GOOGLE.get());
+            let value = disabled_features(&old, GOOGLE_TIME.get());
             if value != old {
                 line.append_switch_with_value(Some(&name), Some(&CefString::from(value.as_str())));
             }
@@ -307,29 +307,23 @@ pub(crate) fn running() -> bool {
     STATE.get() == State::Running
 }
 
-/// Chromium's own requests to Google: a time check with `clients2.google.com`, and an AI Mode check
-/// with `www.google.com` that carries the user's language and country.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct GoogleRequests {
-    pub network_time: bool,
-    pub ai_mode: bool,
+/// Sets whether Chromium may check the time with `clients2.google.com`; read when Chromium starts.
+/// Its AI Mode check with `www.google.com`, which carries the user's language and country, is
+/// always off.
+pub fn set_google_time_check(allowed: bool) {
+    GOOGLE_TIME.set(allowed);
 }
 
-/// Sets which of Chromium's own requests to Google it may make; read when Chromium starts.
-pub fn set_google_requests(allowed: GoogleRequests) {
-    GOOGLE.set(allowed);
-}
-
-/// CEF's `disable-features` list `old` with Tarn's: the requests to Google not `allowed` and, on
-/// Windows, the back-forward cache.
-fn disabled_features(old: &str, allowed: GoogleRequests) -> String {
+/// CEF's `disable-features` list `old` with Tarn's: the requests to Google (the time check unless
+/// `time_check`) and, on Windows, the back-forward cache.
+fn disabled_features(old: &str, time_check: bool) -> String {
     // With the back-forward cache a navigation moves the page into a new view, which Chrome
     // paints in its theme's new-tab colour: dark grey behind every page without a background
     // of its own. Without it a navigation keeps its view, and a page left is not kept in memory.
     let ours = [
         (cfg!(windows), "BackForwardCache"),
-        (!allowed.network_time, "NetworkTimeServiceQuerying"),
-        (!allowed.ai_mode, "AimServerRequestOnStartupEnabled,AimServerRequestOnIdentityChangeEnabled,AimUrlNavigationFetchEnabled"),
+        (!time_check, "NetworkTimeServiceQuerying"),
+        (true, "AimServerRequestOnStartupEnabled,AimServerRequestOnIdentityChangeEnabled,AimUrlNavigationFetchEnabled"),
     ];
     let ours = ours.into_iter().filter_map(|(on, features)| on.then_some(features));
     std::iter::once(old).filter(|old| !old.is_empty()).chain(ours).collect::<Vec<_>>().join(",")
@@ -907,21 +901,18 @@ fn schedule(delay_ns: i64, work: extern "C" fn(*mut c_void)) {
 #[cfg(test)]
 mod tests {
     use super::{
-        GoogleRequests, HEARTBEAT_HZ, IDLE_HEARTBEAT_HZ, IN_USE, LOCKED, REFUSED, RESTING_PUMP_MS, SWITCHES, disabled_features, heartbeat_hz, lock_preferences,
-        pump_delay_ms, write_preferences,
+        HEARTBEAT_HZ, IDLE_HEARTBEAT_HZ, IN_USE, LOCKED, REFUSED, RESTING_PUMP_MS, SWITCHES, disabled_features, heartbeat_hz, lock_preferences, pump_delay_ms,
+        write_preferences,
     };
     use std::time::Duration;
 
     #[test]
     fn requests_to_google_stay_off_unless_allowed_and_cef_keeps_its_own_features() {
-        let none = GoogleRequests { network_time: false, ai_mode: false };
-        let off = disabled_features("CefOwn", none);
+        let off = disabled_features("CefOwn", false);
         assert!(off.starts_with("CefOwn,"), "{off}");
         assert!(off.split(',').any(|f| f == "NetworkTimeServiceQuerying"));
         assert!(off.split(',').any(|f| f == "AimServerRequestOnStartupEnabled"));
-        let all = disabled_features("CefOwn", GoogleRequests { network_time: true, ai_mode: true });
-        assert_eq!(all, if cfg!(windows) { "CefOwn,BackForwardCache" } else { "CefOwn" });
-        let time_only = disabled_features("", GoogleRequests { network_time: true, ai_mode: false });
+        let time_only = disabled_features("", true);
         assert!(!time_only.contains("NetworkTime") && time_only.contains("AimServerRequestOnStartupEnabled") && !time_only.starts_with(','));
     }
 

@@ -138,14 +138,47 @@ fn https_upgrade_rules() -> Vec<Value> {
 
 /// The built-in rule list for a policy, as WebKit content-blocker JSON.
 pub fn builtin_rules(policy: &Policy) -> String {
+    extension_page_rules(policy, false, &[], &[])
+}
+
+/// `builtin_rules` for an extension's own pages. Each granted server (`scheme://host[:port]`) is
+/// reachable on its own port only, past the private-network block; `every` lifts that block for
+/// every address. `blocked` hosts stay out of reach either way.
+pub fn extension_page_rules(policy: &Policy, every: bool, servers: &[Url], blocked: &[String]) -> String {
+    let block = |filter: String| json!({ "trigger": { "url-filter": filter }, "action": { "type": "block" } });
     let mut rules = Vec::new();
-    if policy.block_private_network {
+    if policy.block_private_network && !every {
         rules.extend(private_network_rules());
     }
+    let servers: Vec<(String, String)> = servers.iter().filter_map(server_patterns).collect();
+    rules.extend(servers.iter().map(|(host, _)| block(format!("{host}\\.?:[0-9]+/"))));
+    rules.extend(servers.iter().map(|(host, _)| block(format!("{host}\\.?/"))));
+    rules.extend(servers.into_iter().map(|(_, exact)| json!({ "trigger": { "url-filter": exact }, "action": { "type": "ignore-previous-rules" } })));
+    rules.extend(blocked.iter().filter_map(|h| plain_host(h)).map(|h| block(format!("^[^:]+://+([^/]*@)?{}\\.?[:/]", escape(&h)))));
     if policy.https_only {
         rules.extend(https_upgrade_rules());
     }
     Value::Array(rules).to_string()
+}
+
+fn plain_host(host: &str) -> Option<String> {
+    let host = Host::parse(host.trim_end_matches('.')).ok()?.to_string();
+    host.bytes().all(|b| b.is_ascii_alphanumeric() || b".-_:[]".contains(&b)).then_some(host)
+}
+
+fn escape(host: &str) -> String {
+    host.chars().flat_map(|c| if matches!(c, '.' | '[' | ']') { vec!['\\', c] } else { vec![c] }).collect()
+}
+
+/// For `server`: a pattern for its scheme and host in any form, credentials included, and one for
+/// its exact origin without them.
+fn server_patterns(server: &Url) -> Option<(String, String)> {
+    if !matches!(server.scheme(), "http" | "https") || !server.username().is_empty() || server.password().is_some() {
+        return None;
+    }
+    let (scheme, host) = (server.scheme(), escape(&plain_host(server.host_str()?)?));
+    let exact = server.port().map_or_else(|| format!("^{scheme}://{host}/"), |port| format!("^{scheme}://{host}:{port}/"));
+    Some((format!("^{scheme}://([^/]*@)?{host}"), exact))
 }
 
 /// The store identifier for `level`'s built-in list, `<prefix><level>.<key>`: the key follows the
@@ -300,6 +333,62 @@ mod tests {
             assert!(!matches(&top, url), "{url} must not lift the private-network block");
             assert!(!is_local(&Url::parse(url).unwrap(), false), "{url} must not lift the private-network block");
         }
+    }
+
+    #[test]
+    fn extension_pages_reach_only_the_servers_granted_to_them() {
+        let servers = ["https://192.168.1.10:8443", "http://100.64.0.7", "https://[fe80::1]", "https://vault.example", "https://user@10.0.0.2"]
+            .map(|u| Url::parse(u).unwrap());
+        let policy = ShieldLevel::Standard.policy();
+        let rules: Vec<Value> = serde_json::from_str(&extension_page_rules(&policy, false, &servers, &["Locked.example.".into()])).unwrap();
+        let filters = |kind: &str| -> Vec<String> {
+            rules.iter().filter(|r| r["action"]["type"] == kind).map(|r| r["trigger"]["url-filter"].as_str().unwrap().to_owned()).collect()
+        };
+        let lifted = filters("ignore-previous-rules");
+        assert_eq!(lifted, [r"^https://192\.168\.1\.10:8443/", r"^http://100\.64\.0\.7/", r"^https://\[fe80::1\]/", r"^https://vault\.example/"]);
+        let strict: Vec<Value> = serde_json::from_str(&extension_page_rules(&ShieldLevel::Strict.policy(), false, &servers, &[])).unwrap();
+        assert_eq!(strict.last().unwrap()["action"]["type"], "make-https", "the HTTPS rule still applies after the exceptions");
+        let reaches = |url: &str| {
+            let before: Vec<String> = rules
+                .iter()
+                .take_while(|r| r["action"]["type"] != "ignore-previous-rules")
+                .filter_map(|r| r["trigger"]["url-filter"].as_str().map(str::to_owned))
+                .collect();
+            let after: Vec<String> = rules
+                .iter()
+                .skip_while(|r| r["action"]["type"] != "ignore-previous-rules")
+                .filter(|r| r["action"]["type"] == "block")
+                .filter_map(|r| r["trigger"]["url-filter"].as_str().map(str::to_owned))
+                .collect();
+            (!matches(&before, url) || matches(&lifted, url)) && !matches(&after, url)
+        };
+        for url in ["https://192.168.1.10:8443/api", "http://100.64.0.7/x", "https://[fe80::1]/", "https://vault.example/api", "https://public.example/"] {
+            assert!(reaches(url), "{url} is reachable");
+        }
+        for url in [
+            "https://192.168.1.10/api",
+            "https://192.168.1.10:8444/api",
+            "http://192.168.1.10:8443/api",
+            "https://192.168.1.11:8443/",
+            "https://x@192.168.1.10:8443/",
+            "http://100.64.0.70/",
+            "https://vault.example:8443/",
+            "https://u@vault.example:9999/",
+            "https://u:p@vault.example/",
+            "https://vault.example.:9999/",
+            "https://10.0.0.2/",
+            "http://127.0.0.1/",
+            "https://locked.example/",
+        ] {
+            assert!(!reaches(url), "{url} is out of reach");
+        }
+        let every: Vec<Value> = serde_json::from_str(&extension_page_rules(&ShieldLevel::Strict.policy(), true, &[], &["locked.example".into()])).unwrap();
+        assert_eq!(
+            every.iter().map(|r| r["action"]["type"].as_str().unwrap()).collect::<Vec<_>>(),
+            ["block", "make-https"],
+            "every site lifts only the private-network block"
+        );
+        assert_eq!(builtin_rules(&ShieldLevel::Standard.policy()), extension_page_rules(&ShieldLevel::Standard.policy(), false, &[], &[]));
     }
 
     #[test]

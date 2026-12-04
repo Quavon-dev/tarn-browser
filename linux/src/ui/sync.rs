@@ -11,7 +11,7 @@ use browser_core::sync::{self, FsDir, SyncKey};
 use nsh_core::file_dialog::OpenDialog;
 use nsh_core::prelude::*;
 use store::{Id, Store};
-use tarn_nsh_shared::controls::{empty, hint, list_row, section_with, signal_field};
+use tarn_nsh_shared::controls::{empty, hint, list_row, row_text, section_with, signal_field};
 
 use super::{Ui, WINDOWS, act, read};
 use crate::controls::{accent_pill, group, pill};
@@ -255,7 +255,7 @@ pub fn pane(ui: Ui) -> View {
                     group()
                         .p_3()
                         .gap_2()
-                        .child(list_row(0, format!("Sync {}", profile.name), shown))
+                        .child(row_text(format!("Sync {}", profile.name), shown))
                         .child(view().flex_row().flex_wrap().gap_2().children(suggestions).child(pill("Choose Folder…", choose)))
                         .child(signal_field("Passphrase", passphrase).masked(true).auto_correct(false))
                         .child(signal_field("Passphrase again, for a new sync set", confirmation).masked(true).auto_correct(false))

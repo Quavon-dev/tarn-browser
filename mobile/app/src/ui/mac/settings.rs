@@ -7,7 +7,7 @@ use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 use tarn_nsh_shared::controls::{group, icon_button, label, pressable, section};
 use tarn_nsh_shared::icons as glyphs;
-use tarn_nsh_shared::panes::{self, GROUPS, Pane};
+use tarn_nsh_shared::panes::{self, Pane, TAB_ICONS, TABS};
 
 use super::super::{Screen, Ui, panels, sheets};
 use crate::theme::{TEXT, TEXT_SMALL, TEXT_TITLE, Theme};
@@ -21,7 +21,6 @@ const WINDOW_SHARE: f32 = 0.94;
 const PANE_INSET: f32 = 64.;
 const NAV_ROW: f32 = 30.;
 const NAV_GLYPH: f32 = 15.;
-const CAPTION: f32 = 10.;
 const LIGHT: f32 = 12.;
 const LIGHT_INSET: f32 = 18.;
 const LIGHT_TOP: f32 = 10.;
@@ -30,7 +29,6 @@ const CLOSE_RED: u32 = 0xff5f_57ff;
 const CLOSE_EDGE: u32 = 0xe044_3eff;
 const CLOSE_MARK: u32 = 0x4d00_00ff;
 const DIM: u32 = 0x0000_0059;
-const EXTENSIONS: &str = "Extensions";
 
 pub(super) fn owns(screen: Screen) -> bool {
     matches!(screen, Screen::Settings | Screen::Extensions | Screen::Licences | Screen::Licence(_))
@@ -40,9 +38,14 @@ fn private(ui: Ui) -> bool {
     ui.read(|s| s.model.private())
 }
 
-fn nav_row(name: &'static str, glyph: &'static str, selected: impl Fn() -> bool + Copy + 'static, press: impl Fn() + 'static) -> impl IntoElement {
+fn nav_row(
+    name: impl Fn() -> String + Copy + 'static,
+    glyph: &'static str,
+    selected: impl Fn() -> bool + Copy + 'static,
+    press: impl Fn() + 'static,
+) -> impl IntoElement {
     let color = move || if selected() { Theme::text() } else { Theme::muted() };
-    pressable(name, press)
+    pressable(move || SharedString::from(name()), press)
         .flex_row()
         .items_center()
         .gap_2()
@@ -57,38 +60,20 @@ fn nav_row(name: &'static str, glyph: &'static str, selected: impl Fn() -> bool 
 }
 
 fn nav(ui: Ui, pane: Signal<Pane>) -> impl IntoElement {
-    let shown = move |p: Pane| move || ui.screen.get() != Screen::Extensions && pane.get() == p;
-    let groups = GROUPS.iter().enumerate().map(move |(ix, (group, members))| {
-        view()
-            .gap(px(2.))
-            .child(
-                text(group.to_uppercase())
-                    .px_2()
-                    .pt(px(if ix == 0 { 4. } else { 12. }))
-                    .pb_1()
-                    .text_size(px(CAPTION))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(Theme::faint),
-            )
-            .children(
-                members
-                    .iter()
-                    .filter(move |p| **p != Pane::Developer && (**p != Pane::Ai || tarn_nsh_shared::assistant::offered(super::super::assistant::Host(ui))))
-                    .map(move |p| {
-                        let p = *p;
-                        nav_row(panes::name(p), panes::icon(p), shown(p), move || {
-                            pane.set(p);
-                            if ui.screen.get_untracked() != Screen::Settings {
-                                ui.show(Screen::Settings);
-                            }
-                        })
-                        .into_element()
-                    }),
-            )
-            .child(when(
-                move || last_group(ix) && !private(ui),
-                move || nav_row(EXTENSIONS, glyphs::BRACES, move || ui.screen.get() == Screen::Extensions, move || ui.show(Screen::Extensions)),
-            ))
+    let rows = (0..TABS.len()).map(move |ix| {
+        let shown = move || match ui.screen.get() {
+            Screen::Extensions => panes::tab_of(Pane::Extensions) == ix,
+            _ => panes::tab_of(pane.get()) == ix,
+        };
+        let name = move || panels::tab_name(ui, ix);
+        nav_row(name, TAB_ICONS[ix], shown, move || {
+            pane.set(panes::first(ix));
+            ui.settings_query.set(String::new());
+            if ui.screen.get_untracked() != Screen::Settings {
+                ui.show(Screen::Settings);
+            }
+        })
+        .into_element()
     });
     view()
         .w(px(NAV_WIDTH))
@@ -96,14 +81,12 @@ fn nav(ui: Ui, pane: Signal<Pane>) -> impl IntoElement {
         .h_full()
         .pt(px(HEADER_HEIGHT))
         .px_2()
+        .gap(px(2.))
         .bg(Theme::panel_nav)
         .border_r_1()
         .border_color(Theme::separator)
-        .child(scroll().flex_1().keyboard_taps(KeyboardTaps::Handled).child(view().pb_4().children(groups.collect::<Vec<_>>())))
-}
-
-fn last_group(ix: usize) -> bool {
-    ix + 1 == GROUPS.len()
+        .child(view().pb_2().child(panels::search_field(ui).h(px(NAV_ROW)).text_size(px(TEXT))))
+        .child(scroll().flex_1().keyboard_taps(KeyboardTaps::Handled).child(view().gap(px(2.)).pb_4().children(rows.collect::<Vec<_>>())))
 }
 
 fn traffic_lights(ui: Ui) -> impl IntoElement {
@@ -139,8 +122,8 @@ fn traffic_lights(ui: Ui) -> impl IntoElement {
 
 fn title(ui: Ui, pane: Signal<Pane>) -> String {
     match ui.screen.get() {
-        Screen::Extensions => EXTENSIONS.to_owned(),
-        screen => sheets::heading_for(screen).map_or_else(|| panes::name(pane.get()).to_owned(), str::to_owned),
+        Screen::Extensions => panes::name(Pane::Extensions).to_owned(),
+        screen => sheets::heading_for(screen).map_or_else(|| panels::tab_name(ui, panes::tab_of(pane.get())), str::to_owned),
     }
 }
 
@@ -188,7 +171,7 @@ fn header(ui: Ui, pane: Signal<Pane>) -> impl IntoElement {
             })
         }))
         .child(text(move || title(ui, pane)).flex_1().text_size(px(TEXT_TITLE)).font_weight(FontWeight::SEMIBOLD).text_color(Theme::text).number_of_lines(1))
-        .child(when(move || ui.screen.get() == Screen::Settings && pane.get() == Pane::Profile, move || kept_chip(ui)))
+        .child(when(move || ui.screen.get() == Screen::Settings && panes::tab_of(pane.get()) == 0, move || kept_chip(ui)))
 }
 
 fn shortcuts() -> View {
@@ -244,13 +227,17 @@ fn body(ui: Ui, pane: Signal<Pane>) -> AnyElement {
         Screen::Extensions => super::super::extensions::pane(ui),
         Screen::Licences => sheets::licences(ui).into_element(),
         Screen::Licence(ix) => sheets::licence(ix).into_element(),
-        _ => match pane.get() {
-            Pane::Shortcuts => shortcuts().into_element(),
-            Pane::Profile => view().pt_4().children(panels::pane_body(ui, Pane::Profile)).into_element(),
-            Pane::Privacy => view().children(panels::pane_body(ui, Pane::Privacy)).child(panels::your_data(ui)).into_element(),
-            Pane::General => view().child(profiles(ui)).children(panels::pane_body(ui, Pane::General)).into_element(),
-            p => view().children(panels::pane_body(ui, p)).into_element(),
-        },
+        _ if panels::searching(ui) => view().pt_4().child(panels::search_results(ui)).into_element(),
+        _ => panels::tab_body(ui, panes::tab_of(pane.get()), pane_body).pt_4().into_element(),
+    }
+}
+
+fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
+    match pane {
+        Pane::Shortcuts => Some(shortcuts()),
+        Pane::Profiles => Some(view().child(profiles(ui)).children(panels::pane_body(ui, pane))),
+        Pane::Extensions => Some(view().child(super::super::extensions::pane(ui))),
+        p => panels::pane_body(ui, p),
     }
 }
 
@@ -259,15 +246,15 @@ pub(super) fn pane_width() -> f32 {
 }
 
 fn content(ui: Ui, pane: Signal<Pane>) -> impl IntoElement {
-    let key = move || format!("{:?}{:?}", ui.screen.get(), pane.get());
+    let key = computed(move || format!("{:?}{:?}{}", ui.screen.get(), panes::tab_of(pane.get()), panels::searching(ui)));
     view().flex_1().min_w(px(0.)).h_full().child(header(ui, pane)).child(dynamic(move || {
-        let shown = key();
+        let shown = key.get();
         Some(
             scroll()
                 .key(shown)
                 .flex_1()
                 .keyboard_taps(KeyboardTaps::Handled)
-                .child(view().w_full().max_w(px(CONTENT_WIDTH)).self_center().px_8().pt_1().pb_8().child(body(ui, pane))),
+                .child(view().w_full().max_w(px(CONTENT_WIDTH)).self_center().px_8().pt_1().pb_8().child(untracked(|| body(ui, pane)))),
         )
     }))
 }
@@ -297,7 +284,7 @@ pub(super) fn window(ui: Ui) -> impl IntoElement {
                 .pointer_events(move || if live() { PointerEvents::Auto } else { PointerEvents::None })
                 .child(
                     view()
-                        .bind_motion(&tarn_nsh_shared::motion::pop_in())
+                        .bind_motion(&tarn_nsh_shared::motion::popup_in())
                         .relative()
                         .w(px(WIDTH))
                         .max_w(relative(WINDOW_SHARE))

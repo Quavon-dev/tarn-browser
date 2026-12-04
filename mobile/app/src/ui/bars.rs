@@ -52,7 +52,7 @@ fn tabs(ui: Ui) -> impl IntoElement {
         .items_center()
         .justify_center()
         .rounded_full()
-        .active(|s| s.bg(Theme::pressed))
+        .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed)))
         .on_press(move || ui.toggle(Screen::Tabs))
         .child(
             view()
@@ -107,7 +107,7 @@ fn shield_button(ui: Ui) -> impl IntoElement {
         .items_center()
         .justify_center()
         .rounded(px(Theme::radius_row()))
-        .active(|s| s.bg(Theme::pressed))
+        .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed)))
         .on_press(move || ui.show(Screen::Shield))
         .child(dynamic(move || {
             let (glyph, tint, _) = shield_look(ui);
@@ -156,6 +156,7 @@ pub(super) fn private_label(ui: Ui) -> impl IntoElement {
 pub(super) fn reload(ui: Ui) -> impl IntoElement {
     let reloaded = signal(0u64);
     let again = move || {
+        tarn_nsh_shared::haptics::play(browser_core::haptics::Event::Refresh);
         ui.act(|s| s.active_command("reload", Value::Null));
         reloaded.update(|n| *n += 1);
         let serial = reloaded.get_untracked();
@@ -182,7 +183,7 @@ pub(super) fn reload(ui: Ui) -> impl IntoElement {
             }
         };
         let name = if loading { "Stop Loading" } else { "Reload" };
-        if reduce_motion() {
+        if tarn_nsh_shared::motion::reduced() {
             return glass_icon_button(icons::CLOSE, name, press).into_element();
         }
         tarn_nsh_shared::controls::glass_icon_button(tarn_nsh_shared::motion::spinner(20., icon(icons::RELOAD, Theme::text)), name, press).into_element()
@@ -356,8 +357,8 @@ pub fn page_error(ui: Ui) -> impl IntoElement {
                 .mx_3()
                 .my_1()
                 .pl_4()
-                .pr_1()
-                .py_1()
+                .pr_2()
+                .py_2()
                 .shadow(Theme::elevation(4., 14.))
                 .child(label(format!("This page could not be loaded: {e}")).flex_1().test_id("page-error").text_color(Theme::danger))
                 .child(accent_pill("Retry", move || ui.act(|s| s.active_command("reload", Value::Null))))
@@ -377,8 +378,8 @@ pub fn page_hang(ui: Ui) -> impl IntoElement {
                 .mx_3()
                 .my_1()
                 .pl_4()
-                .pr_1()
-                .py_1()
+                .pr_2()
+                .py_2()
                 .shadow(Theme::elevation(4., 14.))
                 .child(label(engine::lifecycle::HANG_NOTE).flex_1().test_id("page-hang").text_color(Theme::warning))
                 .child(pill("Wait", move || ui.act(|s| s.wait_for_page())))
@@ -412,6 +413,7 @@ pub(super) fn shield_look(ui: Ui) -> (&'static str, fn() -> Rgba, SharedString) 
 fn shield_chip(ui: Ui) -> impl IntoElement {
     let level = computed(move || ui.read(|s| s.site_level()));
     let count = move || ui.read(|s| s.site_shield_total());
+    let shown = tarn_nsh_shared::motion::rolling(move || ui.read(|s| s.active_host()), move || count().max(0) as u64);
     let private = move || ui.read(|s| s.model.private());
     let burner = move || ui.read(|s| s.in_burner());
     // Memoised, so the glyph fades in when it changes and not on every page event.
@@ -427,7 +429,7 @@ fn shield_chip(ui: Ui) -> impl IntoElement {
         .justify_center()
         .rounded(px(PILL_RADIUS - 1. - CHIP_INSET))
         .bg(Secure::control)
-        .active(|s| s.bg(Secure::pressed()))
+        .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Secure::pressed())))
         .element_ref(&ui.popovers.shield)
         .on_press(move || ui.show(Screen::Shield))
         .child(dynamic(move || {
@@ -440,8 +442,7 @@ fn shield_chip(ui: Ui) -> impl IntoElement {
             raised.then(|| small(level_name(level.get())).text_color(Secure::accent).font_family(SYSTEM_FONT).font_weight(FontWeight::MEDIUM))
         }))
         .child(dynamic(move || {
-            let n = count();
-            (n > 0).then(|| small(browser_core::shield_card::thousands(n as u64)).text_color(Secure::muted).font_family(SYSTEM_FONT))
+            (count() > 0).then(|| small(move || browser_core::shield_card::thousands(shown())).text_color(Secure::muted).font_family(SYSTEM_FONT))
         }))
         .child(private_label(ui))
 }
@@ -492,13 +493,14 @@ pub fn bottom_bar(ui: Ui) -> impl IntoElement {
                 .gap_1()
                 .border_t_1()
                 .border_color(Theme::hairline)
-                .style_with(move |s| if ui.editing.get() { s.pb_keyboard_plus(px(8.)) } else { s.pb_safe_area() })
+                .style_with(move |s| if ui.editing.get() { super::above_keyboard(s) } else { s.pb_safe_area() })
                 .child(view().flex_row().items_center().gap_1().child(view().flex_1().child(address_pill(ui))).child(cancel_button(ui)))
                 .child(themed(move || {
                     view()
                         .flex_row()
                         .justify_around()
                         .items_center()
+                        .style_when(move || ui.editing.get(), |s| s.hidden())
                         .child(back(ui))
                         .child(forward(ui))
                         .child(reload(ui))
@@ -549,7 +551,7 @@ fn with_more(ui: Ui, row: impl IntoElement, item: browser_core::palette::Item, n
         .items_center()
         .justify_center()
         .rounded(px(Theme::radius_row()))
-        .active(|s| s.bg(Theme::pressed))
+        .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed)))
         .on_press(move || {
             ui.picked.set(None);
             ui.actions.set(Some((item.clone(), name.clone(), None)));
@@ -567,7 +569,7 @@ fn action_rows(ui: Ui, item: browser_core::palette::Item, name: String) -> View 
         .gap_2()
         .min_h(px(TOUCH_TARGET))
         .px_3()
-        .active(|s| s.bg(Theme::pressed))
+        .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed)))
         .on_press(move || ui.actions.set(None))
         .child(view().text_color(Theme::accent_text).child(glyphs::icon(glyphs::CHEVRON_LEFT, ICON)))
         .child(label(name).number_of_lines(1).flex_1());
@@ -582,7 +584,7 @@ fn action_rows(ui: Ui, item: browser_core::palette::Item, name: String) -> View 
             .min_h(px(TOUCH_TARGET))
             .px_3()
             .rounded(px(Theme::radius_row()))
-            .active(|s| s.bg(Theme::pressed))
+            .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed)))
             .on_press(move || super::mac::run_action(ui, item.clone(), action))
             .child(view().text_color(Theme::muted).child(glyphs::icon(glyph, ICON)))
             .child(label(name).number_of_lines(1).flex_1())
@@ -613,7 +615,7 @@ fn section_rows(ui: Ui, sectioned: &super::mac::Sectioned, rise: impl Fn(usize) 
             .min_h(px(TOUCH_TARGET))
             .px_3()
             .rounded(px(Theme::radius_row()))
-            .active(|s| s.bg(Theme::pressed))
+            .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed)))
             .on_press(move || super::mac::open_entry(ui, item.clone()))
             .child(view().text_color(Theme::muted).child(glyphs::icon(glyph, ICON)))
             .child(

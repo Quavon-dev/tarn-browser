@@ -50,7 +50,8 @@ pub fn warning_reason(category: Category, computer: &str) -> String {
             "This site is on a list of sites that spread malware, phishing or scams. Visiting it may put your passwords, payments or {computer} at risk."
         ),
         Category::Adult => {
-            "This site is on a list of adult websites, and adult content blocking is on. Turn it off in Settings › Privacy to visit such sites.".into()
+            "This site is on a list of adult websites, and adult content blocking is on. Turn it off in Settings › Protection › Blocking to visit such sites."
+                .into()
         }
         _ => "This site is blocked.".into(),
     }

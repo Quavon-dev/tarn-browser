@@ -44,7 +44,7 @@ Switch tabs by typing, browse with separate profiles, and set privacy controls p
 | **Linux** | `.deb`, `.rpm` or Arch `.pkg.tar.zst` from the [newest release that lists them](https://github.com/Quavon-dev/tarn-browser/releases); also in the AUR and Tarn's apt and dnf repositories |
 | **Windows** | Unsigned preview: setup `.exe` from the [newest release that lists them](https://github.com/Quavon-dev/tarn-browser/releases), PowerShell installer or portable zip (below) |
 | **iOS / Android** | Still in testing; iPhone and iPad nightlies through [TestFlight](https://testflight.apple.com/join/UgTccKWV), Android nightlies through [Google Play testing](https://play.google.com/apps/testing/de.quavon.tarn) |
-| **Nightly** | Built from `main` each night it changes, newer than the latest release and less tested: `Tarn-nightly.dmg` (macOS), the Windows setup `.exe` or portable zip, and the Android APK from the [nightly release](https://github.com/Quavon-dev/tarn-browser/releases/tag/nightly); on iPhone and iPad, join the [TestFlight beta](https://testflight.apple.com/join/UgTccKWV); on Android, join the [Google Play test](https://play.google.com/apps/testing/de.quavon.tarn). On macOS and Windows, Settings › General › Nightly builds keeps updating to the next nightly |
+| **Nightly** | Built from `main` each night it changes, newer than the latest release and less tested: `Tarn-nightly.dmg` (macOS), the Windows setup `.exe` or portable zip, and the Android APK from the [nightly release](https://github.com/Quavon-dev/tarn-browser/releases/tag/nightly); on iPhone and iPad, join the [TestFlight beta](https://testflight.apple.com/join/UgTccKWV); on Android, join the [Google Play test](https://play.google.com/apps/testing/de.quavon.tarn). On macOS and Windows, Settings › Advanced › Nightly builds keeps updating to the next nightly |
 
 Requirements are under [Platforms](#platforms); more installation options on [tarnbrowser.com/download](https://tarnbrowser.com/download).
 
@@ -156,7 +156,7 @@ privacy switches and pinned apps, all on this device. Reader view, per-site zoom
 ### 🤖 AI only when you ask
 An assistant that reads the page with you, through the Claude API, your own Claude Code or Codex CLI on desktop, the system's on-device model
 where it can answer or, on desktop, Ollama on your own computer. On desktop, agents such as Claude Code or Codex can browse in a window of their own,
-over MCP (`tarn --mcp`) or with shell commands (`tarn help`). Both are off until you turn them on in Settings › AI, and Tarn asks before each
+over MCP (`tarn --mcp`) or with shell commands (`tarn help`). Both are off until you turn them on in Settings › Extensions & AI, and Tarn asks before each
 agent and site.
 
 </td>
@@ -164,7 +164,7 @@ agent and site.
 
 ### 📚 Your library, synced only if you choose
 Open tabs, history, bookmarks, Reading List and downloads in one Library, and notes per profile in
-Settings › Notes. Settings › Sync, off by default on every client, syncs one profile's spaces,
+Settings › Browsing › Notes. Settings › your profile › Sync, off by default on every client, syncs one profile's spaces,
 pinned tabs, tiles, bookmarks and Shield levels with your other devices through a folder you pick,
 such as one in iCloud Drive or Syncthing, encrypted with your passphrase; Tarn connects to nobody
 for it. History, notes, cookies, passwords and site data never sync. On desktop, import history and bookmarks from Firefox, Chrome and other Chromium
@@ -340,7 +340,7 @@ Linux packages.
 ## Shortcuts
 
 The macOS defaults (Windows and Linux use <kbd>Ctrl</kbd> where macOS uses <kbd>⌘</kbd>). Most can
-be changed in Settings › Shortcuts; tab and space numbers, Esc, Undo/Redo and ⌘Q stay fixed. On
+be changed in Settings › Advanced › Shortcuts; tab and space numbers, Esc, Undo/Redo and ⌘Q stay fixed. On
 Linux, Reader is <kbd>Ctrl+Alt+E</kbd>, since <kbd>Ctrl+Alt+R</kbd> rotates the split layout.
 
 | | |
@@ -369,7 +369,7 @@ Linux, Reader is <kbd>Ctrl+Alt+E</kbd>, since <kbd>Ctrl+Alt+R</kbd> rotates the 
 | ⇧⌘T | Reopen closed tab |
 | ⇧⌘K | Close all tabs |
 | ⌘1 … ⌘8 / ⌘9 | Select tab 1–8 / the last tab (in sidebar order) |
-| ⌃⇥ / ⌃⇧⇥ | Recent-tab switcher: hold ⌃, press ⇥ to step through tabs, most recently used first; Settings › Shortcuts › ⌃Tab can make it step down the tab list instead |
+| ⌃⇥ / ⌃⇧⇥ | Recent-tab switcher: hold ⌃, press ⇥ to step through tabs, most recently used first; Settings › Advanced › Shortcuts › ⌃Tab can make it step down the tab list instead |
 | ⌃⇟ / ⌃⇞ | Next / previous tab (wraps around) |
 | ⇧⌘C | Copy link of the current tab |
 | ⌥⇧⌘C | Copy link as Markdown, `[title](url)` (Copy Title is in the Tabs menu) |
@@ -409,12 +409,12 @@ Linux, Reader is <kbd>Ctrl+Alt+E</kbd>, since <kbd>Ctrl+Alt+R</kbd> rotates the 
 | ⇧-click a link | Open it in a peek over the page; Open in Tab (⌘O) keeps its history, Esc, ⌘W or a click outside closes it |
 | ⌘O in a mini window | Open in Tarn: the link from another app moves with its history into a tab; Esc or ⌘W closes it |
 
-Trackpad (Settings › Tabs › Trackpad gestures): swipe left or right over the sidebar to switch
+Trackpad (Settings › Browsing › Tabs › Trackpad gestures): swipe left or right over the sidebar to switch
 spaces; swipe over the address field to step through tabs; swipe right over the toolbar to show the
 sidebar. The mouse's back and forward buttons always navigate.
 
 A video playing with sound moves into Picture in Picture when you switch to another tab, and back
-into its page when you return (Settings › Tabs › Picture in Picture when switching tabs; macOS
+into its page when you return (Settings › Browsing › Tabs › Picture in Picture when switching tabs; macOS
 WebKit tabs and Windows).
 
 </details>
@@ -437,8 +437,8 @@ WebKit tabs and Windows).
   is encrypted; the profile-wide level is set in Settings.
 - Its "Always open in" picks a space for the host: new tabs of it (links from other apps, ⌘-clicks,
   links that open a new window and addresses typed into a new tab) then open there, while a
-  script's pop-up (which keeps its opener) and links followed inside a tab stay put. Settings ›
-  Profiles › Space Rules lists and removes them; the private space neither sends tabs elsewhere nor
+  script's pop-up (which keeps its opener) and links followed inside a tab stay put. Settings › your
+  profile › Profiles › Space Rules lists and removes them; the private space neither sends tabs elsewhere nor
   receives them.
 - Mute Site (Tabs menu, a tab's menu or the toolbar's menu) silences a host in the profile; an
   unmute button shows in the address field while the page is muted.
@@ -482,7 +482,7 @@ WebKit tabs and Windows).
 
 ### Search shortcuts
 
-With Settings › Search › Search shortcuts on (it is off at first), a `!key` before or after your
+With Settings › Browsing › Search shortcuts on (it is off at first), a `!key` before or after your
 words searches that site instead of your search engine: `!yt cats` or `cats !yt`. A shortcut on its
 own opens the site. Common ones: `!g` Google, `!b` Bing, `!ddg` DuckDuckGo, `!yt` YouTube, `!w`
 Wikipedia, `!wa` Wolfram|Alpha, `!gh` GitHub, `!so` Stack Overflow, `!mdn` MDN, `!crates`
@@ -587,7 +587,7 @@ A bundle whose update feed it cannot reach (a private repository, or no release 
 verified check and so never opens Chromium; `TARN_LOCAL_CHROMIUM=1 TARN_SIGN_IDENTITY=<identity>
 scripts/bundle.sh` builds one that opens it until 28 days after its CEF release, for your own Mac.
 The bundle carries Chromium's credits, CEF's and Sparkle's licences and the Rust crates' licences
-(Settings › General › About). Signing, notarisation and releases are described in
+(Settings › Advanced › About). Signing, notarisation and releases are described in
 [`docs/release.md`](docs/release.md).
 
 </details>
@@ -622,7 +622,7 @@ Tarn sends no telemetry and has no accounts. The connections the browser itself 
 
 ### Passkeys
 
-Settings › Privacy › Passkeys and security keys (on at first) lets sites ask for a passkey or a
+Settings › Protection › Passkeys and security keys (on at first) lets sites ask for a passkey or a
 security key to sign you in (WebAuthn); off, WebKit tabs hide passkey sign-in from every site and
 open pages follow once they reload (macOS). Passkeys saved in Apple Passwords (iCloud Keychain)
 also need Apple's `com.apple.developer.web-browser.public-key-credential` entitlement in the signed

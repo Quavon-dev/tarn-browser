@@ -8,7 +8,7 @@ use nsh_core::prelude::*;
 
 use crate::controls::{glass_icon_button, glyph_tile, key_hint, pressable, site_tile, tip};
 use crate::icons;
-use crate::motion::{fading, popping};
+use crate::motion::{fading, popping, popping_up};
 use crate::theme::{Paint, SYSTEM_FONT, Secure, TEXT, TEXT_SMALL, Theme};
 
 pub const FIELD: f32 = 30.;
@@ -109,7 +109,7 @@ pub fn shield_chip(
         .bg(Secure::control)
         .smooth()
         .hover(|s| s.bg(Secure::hover()))
-        .active(|s| s.bg(Secure::pressed()))
+        .active(|s| crate::motion::pressed(s.bg(Secure::pressed())))
         .text_color(color)
         .child(dynamic(move || popping(view().child(icons::icon(if raised().is_some() { icons::SHIELD_CHECK } else { icons::SHIELD }, CHIP_GLYPH)))))
         .child(dynamic(move || raised().map(|level| small(level).text_color(color()).font_family(SYSTEM_FONT).font_weight(FontWeight::MEDIUM))))
@@ -127,7 +127,7 @@ pub fn chip_button(glyph: &str, name: &str, on: impl Fn() -> bool + 'static, pre
         .rounded(px(chip_radius()))
         .smooth()
         .hover(|s| s.bg(Secure::hover()))
-        .active(|s| s.bg(Secure::pressed()))
+        .active(|s| crate::motion::pressed(s.bg(Secure::pressed())))
         .text_color(move || if on() { Theme::accent() } else { Secure::muted() })
         .child(view().h_full().justify_center().tooltip(tip(name, Placement::Bottom)).child(icons::icon(glyph, CHIP_GLYPH)))
 }
@@ -261,5 +261,14 @@ pub fn palette(field: impl IntoElement, listing: impl Fn() -> bool + 'static, li
         .child(scroll().flex_shrink(1.).keyboard_taps(KeyboardTaps::Handled).child(list))
         .child(footer);
     let dim = nsh_base::button().accessibility_label("Close").on_press(close).absolute().inset_0().bg(rgba(PALETTE_DIM));
-    view().absolute().inset_0().flex_col().items_center().px_4().child(fading(dim)).child(view().flex_grow(1.)).child(popping(card)).child(view().flex_grow(6.))
+    view()
+        .absolute()
+        .inset_0()
+        .flex_col()
+        .items_center()
+        .px_4()
+        .child(fading(dim))
+        .child(view().flex_grow(1.))
+        .child(popping_up(card))
+        .child(view().flex_grow(6.))
 }

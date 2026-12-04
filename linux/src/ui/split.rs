@@ -125,7 +125,7 @@ pub(super) fn edge_layer(ui: Ui) -> AnyElement {
                 .rounded(px(Theme::radius_panel()))
                 .items_center()
                 .pt_3()
-                .child(tarn_nsh_shared::motion::popping(
+                .child(tarn_nsh_shared::motion::popping_up(
                     view()
                         .px_3()
                         .py_1()

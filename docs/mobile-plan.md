@@ -135,7 +135,7 @@ grants `RESOURCE_PROTECTED_MEDIA_ID`, which may give the site an identifier for 
 `TarnWebView` turns that request into a `protected media` prompt; the shell declines it without asking in
 the private space, a burner tab and at Lockdown (`browser_core::prompts::Prompt::refused`), and otherwise
 asks per site and remembers the answer like any other permission, listed with Allow, Ask and Deny under
-the site sheet's Permissions and in Settings › Permissions. Before its first licence for a site,
+the site sheet's Permissions and in Settings › Protection › Sites. Before its first licence for a site,
 Widevine may provision the device with Google's provisioning service; the WebView does that, not the
 shell (when, and whether only after the user allowed the site, is not checked on a device). WKWebView on iOS asks nothing: FairPlay comes with WebKit, as in Safari,
 including in the private space. Not checked: EME in the iOS app (simulator or device), and whether a
@@ -242,6 +242,11 @@ v3 platform differences:
   are CSS on every platform there, so a zapped element can flash before the sheet applies;
   `addDocumentStartJavaScript` origin rules name a port or the default one, so a host's sheet reaches only
   its default ports (`https://host`, `http://host`), not `host:8080`;
+- extension servers on Android: an extension's own pages reach a granted server on the user's network
+  (`shouldInterceptRequest` judges them with the install's rules), but cannot read responses across
+  origins: Android WebView has no CORS allowlist, and the pages' origin is opaque, so a server cannot
+  allow it by name either. Fetching on the page's behalf would be a request by the shell, which the
+  exception forbids;
 - `pausable`: iOS (`WKDownload` resume data) yes; Linux no (WebKitGTK has no pause, only cancel); Android only
   for downloads the component makes itself, `false` for anything handed to the system's download manager;
 - `flagged` needs the malware domain set. Linux reads it from the installed filter bundle
@@ -354,7 +359,7 @@ decisions come from `browser_core::tarn_ext`.
   (`Fetch.post` is HTTPS only), so Android has no local model and `ai::local::route` answers
   Unavailable for a local choice there.
 - **Gap: Ollama on iOS.** Ollama does not run on iOS, so nothing answers on `127.0.0.1` there;
-  Settings › AI offers the Claude API only and names this reason (`mobile/app/src/platform.rs`
+  Settings › Extensions & AI offers the Claude API only and names this reason (`mobile/app/src/platform.rs`
   `ASSISTANT`).
 - **Gap: the Claude Code and Codex CLIs.** Neither iOS nor Android lets an app start a program the user
   installed, so there is no CLI for `tarn-cli-bridge` to run; `assistant::settings::Provider::offered`
@@ -447,7 +452,7 @@ decisions come from `browser_core::tarn_ext`.
   held catalog entry; the shell takes at most one store link per 10 s (`Core::admit_store_link`, on every
   client), and nothing is requested or installed until the user presses Install on it. Android in `shouldOverrideUrlLoading` (main frame, `hasGesture`, not `isRedirect`) and
   in its shell load (`Native.storeInstall`); both emit `storeInstall`, and the shared shell checks
-  `Shell::store_link_allowed` and opens Settings › Extensions on the confirmation, or shows the notice on
+  `Shell::store_link_allowed` and opens Settings › Extensions & AI on the confirmation, or shows the notice on
   the tab (`tarn_nsh_shared::extensions::store_link`). A routed pop-up to the install address keeps its
   opener, so it never asks. Not yet run in the simulator or the emulator.
 - **Context menus.** Each tab's view keeps `Runtime::page_menu` as its `extensionMenu` prop; iOS lists
@@ -468,7 +473,7 @@ decisions come from `browser_core::tarn_ext`.
   commands, page posts, background start/stop, new tabs. A 5 s timer runs `Router::tick` (an idle background
   page stops after 30 s). Closing a tab ends its Once grants and pending replies; a main-frame commit ends an
   `activeTab` grant. The menu lists each extension with an action, its title and badge; choosing it opens the
-  popup in a sheet or sends `action.onClicked`. Settings › Extensions is `tarn_nsh_shared::extensions`
+  popup in a sheet or sends `action.onClicked`. Settings › Extensions & AI is `tarn_nsh_shared::extensions`
   (shared with Linux): install from a file (the system document picker), a GitHub repository or the official
   catalog (shown only in builds with a catalog key), the consent sheet from `manifest.consent()` with the
   source's trust label, on/off per profile, "every site it lists" for App and Official installs, forget site
@@ -516,7 +521,7 @@ Checked again on the same simulator with a fresh install and the local test serv
 with a throwaway CA added to the simulator's keychain only): everything listed for Android above, including
 the network rule acting only after the grant, cross-site frames, and Lockdown for the site and the profile.
 An open page keeps its message handlers when the shell sends the worlds again (any change in Settings ›
-Extensions); only an install that goes away loses its handler.
+Extensions & AI); only an install that goes away loses its handler.
 
 ## 3. Data stores (`browser_core::WebsiteData`)
 
@@ -561,7 +566,7 @@ same buttons sit in the top bar; Share sits at the right end of the address caps
 search engine, filter-list switches, clear data), history, downloads, spaces and profiles, private space, reopen
 closed tab, find bar and zoom. Share copies the link (NSH has no share sheet). Filter lists: the switches are
 stored with the desktop keys, and while updates are on and the app is active the shell checks once a day for
-a newer signed bundle, which it downloads, verifies and installs as the desktop clients do (`ui/filters.rs`, Settings › Privacy › Filter-list updates). Tests: `cargo test` in `mobile/` runs 14 shell tests on in-memory website data
+a newer signed bundle, which it downloads, verifies and installs as the desktop clients do (`ui/filters.rs`, Settings › Protection › Filter-list updates). Tests: `cargo test` in `mobile/` runs 14 shell tests on in-memory website data
 (`data::Memory`) and one headless NSH UI test (`tests/ui.rs`).
 
 **macOS features on mobile:** the shell (`app/src/features.rs`,
@@ -602,7 +607,7 @@ them. The background tab memory budget is a gap: neither iOS nor
 Android lets an app read the memory of the web content or renderer process, and both reclaim it
 themselves under pressure. For the same reason a phone keeps six tabs live by default
 (`shell::LIVE_TABS_DEFAULT`), not the desktop default of ten from `browser_core::settings`, to stay within a
-phone's memory; Settings › Tabs chooses three, six, ten or sixteen, and how long a temporary tab off screen
+phone's memory; Settings › Browsing › Tabs chooses three, six, ten or sixteen, and how long a temporary tab off screen
 waits before it sleeps (`Shell::sleep_idle_tabs`, once a minute). While the app is in front, every five seconds the shell asks the
 platform for the system's state (`platform::device_state`): iOS reports its memory warning
 (`UIApplicationDidReceiveMemoryWarningNotification`, one level, so `Pressure::Critical`) and Low Power Mode;
@@ -961,7 +966,7 @@ applies there.
 ### Nightly builds
 
 Not on iOS or Android, a platform gap: the stores decide which build a phone installs, so Settings ›
-General › Nightly builds (macOS and Windows, `docs/release.md` "Update channels") has no counterpart.
+Advanced › Nightly builds (macOS and Windows, `docs/release.md` "Update channels") has no counterpart.
 The nightly pre-release carries the unsigned iOS build and the signed Android APK for testers;
 after each nightly, `mobile-store.yml` uploads it to TestFlight's external `Nightly` group and to
 Google Play's open testing track (`docs/release.md`, "Store submission").
@@ -1004,7 +1009,7 @@ there is no motion yet, no tooltips (touch) and no accent picker (the stored mac
 macOS icon set has no share or ellipsis glyph, so Share uses `arrow-up-right` and Menu uses `sidebar`.
 Permission prompts offer Allow Once, Deny and Always Allow instead of the Mac's Allow and Deny with a Remember
 toggle, which would be a second tap target on a phone; Always Allow is what Remember saves.
-Settings › Search › Suggestions turns the history rows and the address field's inline completion off, as on macOS;
+Settings › Browsing › Suggestions turns the history rows and the address field's inline completion off, as on macOS;
 both are computed on the device from local history.
 Screenshots: `mobile/ios/evidence/design/` (phone and iPad).
 
@@ -1063,7 +1068,7 @@ well, so the sidebar tells a held trackpad click from a held finger by whether t
 a hovered row opens its tab on a long press, an unhovered one opens the menu. A hovering Apple Pencil
 therefore also opens the tab. The Settings window is a card inside the app's surface, since separate OS
 windows are desktop-only in NSH. For the same reason a tab dragged out of the window does not open a window
-of its own (a temporary or a full one, Settings › Tabs on the desktop clients), and the mobile Settings have
+of its own (a temporary or a full one, Settings › Browsing › Tabs on the desktop clients), and the mobile Settings have
 no such row.
 The Profile pane's Shield card offers Flip, Change Design and Share Card but no Save as Image: NSH
 0.5.0's save dialog answers at once with no path on iOS and Android (`nsh_core::file_dialog`), and the

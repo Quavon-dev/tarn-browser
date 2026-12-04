@@ -14,6 +14,7 @@ pub enum Pref {
     CompactToolbar,
     SidebarToolbar,
     SidebarChats,
+    SidebarBookmarks,
     SmallTiles,
     WideTiles,
     SidebarCards,
@@ -52,7 +53,6 @@ pub enum Pref {
     AgentTabs,
     AutoPictureInPicture,
     ChromiumNetworkTime,
-    ChromiumAiModeCheck,
     ShieldSites,
     MiniWindow,
 }
@@ -62,6 +62,7 @@ impl Pref {
         Pref::CompactToolbar,
         Pref::SidebarToolbar,
         Pref::SidebarChats,
+        Pref::SidebarBookmarks,
         Pref::SmallTiles,
         Pref::WideTiles,
         Pref::SidebarCards,
@@ -100,7 +101,6 @@ impl Pref {
         Pref::AgentTabs,
         Pref::AutoPictureInPicture,
         Pref::ChromiumNetworkTime,
-        Pref::ChromiumAiModeCheck,
         Pref::ShieldSites,
         Pref::MiniWindow,
     ];
@@ -110,6 +110,7 @@ impl Pref {
             Pref::CompactToolbar => browser_core::prefs::COMPACT_TOOLBAR.key,
             Pref::SidebarToolbar => browser_core::prefs::SIDEBAR_TOOLBAR.key,
             Pref::SidebarChats => browser_core::prefs::SIDEBAR_CHATS.key,
+            Pref::SidebarBookmarks => browser_core::prefs::SIDEBAR_BOOKMARKS.key,
             Pref::SmallTiles => browser_core::prefs::SMALL_TILES.key,
             Pref::WideTiles => browser_core::prefs::WIDE_TILES.key,
             Pref::SidebarCards => browser_core::prefs::SIDEBAR_CARDS.key,
@@ -148,7 +149,6 @@ impl Pref {
             Pref::AgentTabs => browser_core::agent::SETTING_TABS,
             Pref::AutoPictureInPicture => browser_core::prefs::AUTO_PICTURE_IN_PICTURE.key,
             Pref::ChromiumNetworkTime => browser_core::prefs::CHROMIUM_NETWORK_TIME.key,
-            Pref::ChromiumAiModeCheck => browser_core::prefs::CHROMIUM_AI_MODE_CHECK.key,
             Pref::ShieldSites => browser_core::prefs::SHIELD_SITES.key,
             Pref::MiniWindow => browser_core::prefs::MINI_WINDOW.key,
         }
@@ -161,6 +161,7 @@ impl Pref {
             Pref::Gestures
                 | Pref::SidebarToolbar
                 | Pref::SidebarChats
+                | Pref::SidebarBookmarks
                 | Pref::SidebarCards
                 | Pref::UnreadDots
                 | Pref::HoverCards
@@ -324,6 +325,9 @@ impl Browser {
         };
         if saved {
             self.core.prefs.set(self.core.prefs.get().with(pref, on));
+            if pref == Pref::ReduceMotion {
+                ui::motion::set_reduced(self.pref(Pref::ReduceMotion));
+            }
             if pref == Pref::Gestures {
                 #[cfg(windows)]
                 engine::set_swipe_navigation(on);
@@ -332,7 +336,7 @@ impl Browser {
                 crate::agent::set_enabled(on, cx);
             }
             #[cfg(any(feature = "chromium", windows))]
-            if matches!(pref, Pref::ChromiumNetworkTime | Pref::ChromiumAiModeCheck) {
+            if pref == Pref::ChromiumNetworkTime {
                 crate::shared::allow_google_requests(self.core.prefs.get());
             }
             if matches!(pref, Pref::AgentProfile | Pref::AgentTabs) {
@@ -601,6 +605,7 @@ mod tests {
             (Pref::CompactToolbar, prefs::COMPACT_TOOLBAR),
             (Pref::SidebarToolbar, prefs::SIDEBAR_TOOLBAR),
             (Pref::SidebarChats, prefs::SIDEBAR_CHATS),
+            (Pref::SidebarBookmarks, prefs::SIDEBAR_BOOKMARKS),
             (Pref::SmallTiles, prefs::SMALL_TILES),
             (Pref::WideTiles, prefs::WIDE_TILES),
             (Pref::SidebarCards, prefs::SIDEBAR_CARDS),
@@ -609,7 +614,6 @@ mod tests {
             (Pref::PullRequestGroup, prefs::PULL_REQUEST_GROUP),
             (Pref::PagePreviews, prefs::PAGE_PREVIEWS),
             (Pref::ChromiumNetworkTime, prefs::CHROMIUM_NETWORK_TIME),
-            (Pref::ChromiumAiModeCheck, prefs::CHROMIUM_AI_MODE_CHECK),
             (Pref::ShieldSites, prefs::SHIELD_SITES),
             (Pref::MiniWindow, prefs::MINI_WINDOW),
         ] {

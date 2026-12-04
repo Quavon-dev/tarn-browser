@@ -106,7 +106,7 @@ fn reload_button(ui: Ui) -> impl IntoElement {
             }
         };
         let name = if loading { "Stop Loading" } else { "Reload" };
-        if reduce_motion() {
+        if tarn_nsh_shared::motion::reduced() {
             return tool_button(glyphs::CLOSE, name, Placement::Right, press).into_element();
         }
         tarn_nsh_shared::controls::glass_icon_button(tarn_nsh_shared::motion::spinner(16., glyphs::icon(glyphs::RELOAD, 16.)), name, press)
@@ -173,7 +173,8 @@ fn shield(ui: Ui) -> impl IntoElement {
     let level = move || ui.read(|s| s.site_level()).unwrap_or(ShieldLevel::Standard);
     let raised = move || (level() != ShieldLevel::Standard).then(|| level_name(level()).to_owned());
     let total = move || ui.read(|s| s.site_shield_total());
-    let count = move || (total() > 0).then(|| browser_core::shield_card::thousands(total() as u64));
+    let shown = tarn_nsh_shared::motion::rolling(move || ui.read(|s| s.active_host()), move || total().max(0) as u64);
+    let count = move || (total() > 0).then(|| browser_core::shield_card::thousands(shown()));
     let name = move || SharedString::from(format!("Site settings: Shield {}, {} stopped on this site", level_name(level()), total().max(0)));
     shield_chip(name, raised, count, move || ui.toggle(Screen::Shield)).element_ref(&ui.popovers.shield)
 }

@@ -14,9 +14,9 @@ use browser_core::snapshot::{self, LoadError, SpaceSnapshot};
 use engine::menu::Item as MenuItem;
 use futures::channel::oneshot;
 use gpui::{
-    AnyElement, App, AppContext, Bounds, ClipboardItem, Context, Entity, Focusable, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    PromptLevel, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Subscription, WeakEntity, Window, WindowHandle, actions, div, point,
-    prelude::FluentBuilder, px, size,
+    AnyElement, App, AppContext, Bounds, ClickEvent, ClipboardItem, Context, Entity, Focusable, FontWeight, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, PromptLevel, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Subscription, WeakEntity, Window, WindowHandle,
+    actions, div, point, prelude::FluentBuilder, px, size,
 };
 use store::{Bookmark, Download, HistoryEntry, Id, Snapshot, Tab};
 use ui::controls::{button, caption, empty, icon_button, key_hint, surface, tooltip};
@@ -409,6 +409,14 @@ impl LibraryWindow {
         self.backward = true;
     }
 
+    fn open_and_stay(&mut self, item: Item, window: &mut Window, cx: &mut Context<Self>) {
+        match item {
+            Item::Tab(key) => drop(self.main.update(cx, |b, window, cx| b.switch_to(key, window, cx))),
+            Item::Url(url) => drop(self.main.update(cx, |b, window, cx| b.open_url(&url, window, cx))),
+            item => self.open(item, window, cx),
+        }
+    }
+
     fn open(&mut self, item: Item, window: &mut Window, cx: &mut Context<Self>) {
         match item {
             Item::Tab(key) => {
@@ -679,7 +687,10 @@ impl LibraryWindow {
             .when(!matches!(r.item, Item::Page(_) | Item::ClearDownloads | Item::SleepInactive | Item::Source(_)), |d| {
                 d.on_mouse_down(MouseButton::Right, cx.listener(move |this, _, window, cx| this.row_menu(menu_item.clone(), named, window, cx)))
             })
-            .on_click(cx.listener(move |this, _, window, cx| this.open(item.clone(), window, cx)))
+            .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| match e.modifiers().secondary() {
+                true => this.open_and_stay(item.clone(), window, cx),
+                false => this.open(item.clone(), window, cx),
+            }))
             .into_any_element()
     }
 }
@@ -709,7 +720,7 @@ impl Render for LibraryWindow {
         }
         let Some(browser) = self.browser.upgrade() else { return div().into_any_element() };
         let b = browser.read(cx);
-        let reduce = b.pref(Pref::ReduceMotion);
+        let reduce = ui::motion::reduced();
         let on_bookmarks = matches!(self.page, Page::Bookmarks(_));
         let entries = self.entries(b, cx);
         let tab_at = |shown: &[(usize, Row)], ix: usize| match shown.get(ix).map(|(_, r)| &r.item) {

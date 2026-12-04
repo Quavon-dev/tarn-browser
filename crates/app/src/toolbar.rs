@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use gpui::{
-    AnyElement, Context, Div, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement, SharedString, Stateful,
+    AnyElement, Context, Div, ElementId, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement, SharedString, Stateful,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 use shield::ShieldLevel;
 use store::WebEngine;
 use ui::controls::{focus_ring, icon_button, icon_frame, spinner, tab_stop, tooltip};
 use ui::icon::{ICON, Icon, icon};
-use ui::motion::{hover_fill, hover_fill_with};
+use ui::motion::{CONFIRM, hover_fill, hover_fill_with, rise_in, rolling};
 use ui::text::bounded_title;
 use ui::theme::{SYSTEM_FONT, Secure, TEXT, TEXT_SMALL, TOOLBAR_HEIGHT, TRAFFIC_LIGHT_INSET, Theme};
 use url::Url;
@@ -154,9 +154,11 @@ fn navigation(b: &Browser, page: &PageState, cx: &mut Context<Browser>) -> Div {
 
 pub(crate) fn sidebar_toggle(b: &Browser, cx: &mut Context<Browser>) -> Stateful<Div> {
     let tip = if b.sidebar_open { "Hide Sidebar" } else { "Show Sidebar" };
-    ui::glass::control(tab_stop(icon_button("toggle-sidebar", Icon::Sidebar, true)).when(Theme::liquid().is_some(), |d| d.size(px(32.))), 16.)
-        .tooltip(crate::shortcuts::tip(tip, &crate::ToggleSidebar))
-        .on_click(cx.listener(|b, _, _, cx| b.toggle_sidebar(cx)))
+    let button = match Theme::liquid() {
+        Some(_) => ui::controls::round_button("toggle-sidebar", 32.).child(ui::icon::icon(Icon::Sidebar, 16., Theme::muted())),
+        None => icon_button("toggle-sidebar", Icon::Sidebar, true),
+    };
+    button.tooltip(crate::shortcuts::tip(tip, &crate::ToggleSidebar)).on_click(cx.listener(|b, _, _, cx| b.toggle_sidebar(cx)))
 }
 
 /// Back, Forward and Reload.
@@ -382,7 +384,10 @@ fn shield_button(b: &Browser, site: &Site, radius: f32, size: f32, cx: &mut Cont
         })
         .child(icon(if level == ShieldLevel::Standard { Icon::Shield } else { Icon::ShieldCheck }, SHIELD_GLYPH, shield_color))
         .when(level != ShieldLevel::Standard, |d| d.child(div().font_weight(FontWeight::MEDIUM).child(shield_badge(level))))
-        .when_some(count, |d, n| d.child(browser_core::shield_card::thousands(n.unsigned_abs())))
+        .when_some(count, |d, n| {
+            let id = ElementId::Name(format!("shield-count-{}", site.host.as_deref().unwrap_or_default()).into());
+            d.child(rolling(id, n.unsigned_abs(), div(), |d, n| d.child(browser_core::shield_card::thousands(n))))
+        })
         .on_click(cx.listener(|b, _, window, cx| {
             cx.stop_propagation();
             b.toggle_site_settings(window, cx);
@@ -444,16 +449,26 @@ fn bookmark_button(b: &Browser, site: &Site, field: &'static str, cx: &mut Conte
     let url = site.url.as_ref().map(Url::to_string);
     let marked = url.as_deref().is_some_and(|u| b.is_bookmarked(u));
     let (glyph, tip) = if marked { (Icon::StarFill, "Remove Bookmark") } else { (Icon::Star, "Bookmark This Tab") };
-    on_hover(b, field, chip_button("bookmark", glyph, url.is_some()), marked)
-        .tooltip(tooltip(tip, (!marked).then(|| crate::shortcuts::shown(&crate::BookmarkTab, cx).into())))
-        .on_click(cx.listener(move |b, _, _, cx| {
+    let button = if marked
+        && b.bookmarked_at
+            .as_ref()
+            .is_some_and(|(k, at_url, at)| b.model.active == Some(*k) && b.tab_url(*k).as_deref() == Some(at_url) && at.elapsed() < CONFIRM)
+    {
+        let tick = rise_in(div().child(icon(Icon::Check, 14., Theme::accent())), "bookmark-confirm", 5., ui::motion::reduced());
+        chip_frame("bookmark", true).child(tick)
+    } else {
+        chip_button("bookmark", glyph, url.is_some())
+    };
+    on_hover(b, field, button, marked).tooltip(tooltip(tip, (!marked).then(|| crate::shortcuts::shown(&crate::BookmarkTab, cx).into()))).on_click(cx.listener(
+        move |b, _, _, cx| {
             cx.stop_propagation();
             if marked {
                 b.unbookmark_tab(None, cx);
             } else {
                 b.bookmark_tab(None, cx);
             }
-        }))
+        },
+    ))
 }
 
 fn reader_button(b: &Browser, cx: &mut Context<Browser>) -> Option<impl IntoElement> {

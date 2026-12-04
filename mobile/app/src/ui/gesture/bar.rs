@@ -6,11 +6,13 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use browser_core::gesture::{self as moves, Axis, Swipe};
+use browser_core::haptics::Event;
 use nsh_core::prelude::*;
+use tarn_nsh_shared::haptics::play;
 use tarn_nsh_shared::icons as glyphs;
 use tarn_nsh_shared::motion as m;
 
-use super::super::{Screen, Ui, bars, small};
+use super::super::{Screen, Ui, above_keyboard, bars, small};
 use super::{PressStyle, held, light, page_shown, remember, round, settle};
 use crate::theme::{ICON, Secure, TEXT_SMALL, TEXT_TITLE, TOUCH_TARGET, Theme, themed};
 
@@ -51,7 +53,7 @@ fn typing(ui: Ui) -> View {
     view()
         .px_2()
         .pt_2()
-        .pb_keyboard_plus(px(8.))
+        .style_with(above_keyboard)
         .bg(Theme::surface)
         .border_t_1()
         .border_color(Theme::hairline)
@@ -89,7 +91,7 @@ fn upright(ui: Ui, bar: View, rise: AnimatedValue, collapsed: bool) -> View {
                 Some(Swipe::Collapse) if overview => back_to_page(ui),
                 Some(_) if overview => {}
                 Some(Swipe::Overview) => {
-                    haptic(Haptic::Impact(HapticImpact::Medium));
+                    play(Event::Overview);
                     remember(ui);
                     ui.show(Screen::Tabs);
                 }
@@ -103,7 +105,7 @@ fn upright(ui: Ui, bar: View, rise: AnimatedValue, collapsed: bool) -> View {
 
 fn switch(ui: Ui, swipe: Swipe, slide: AnimatedValue, width: f32) {
     let Some(key) = ui.read(|s| moves::neighbour(&s.model.visible_tab_order(), s.model.active, swipe)) else { return settle(slide) };
-    haptic(Haptic::Selection);
+    play(Event::Snap);
     remember(ui);
     let activate = move || {
         ui.act(|s| {
@@ -181,7 +183,7 @@ fn full(ui: Ui) -> View {
 }
 
 fn handle(ui: Ui) -> View {
-    let host = move || ui.read(|s| browser_core::command::display_host(&s.active_url()));
+    let host = bars::resting(ui);
     let bar = held("Show Toolbar")
         .on_press(move || fold(ui, false))
         .min_h(px(TOUCH_TARGET))
@@ -192,11 +194,12 @@ fn handle(ui: Ui) -> View {
         .border_color(Theme::hairline)
         .bind_motion(&m::fade_in())
         .child(
-            view()
-                .h(px(HANDLE))
-                .items_center()
-                .justify_center()
-                .child(small(host).number_of_lines(1).text_color(Secure::muted).font_family(crate::theme::SYSTEM_FONT)),
+            view().h(px(HANDLE)).items_center().justify_center().child(
+                small(host)
+                    .number_of_lines(1)
+                    .text_color(move || if host().starts_with("Not Secure") { Secure::warning() } else { Secure::muted() })
+                    .font_family(crate::theme::SYSTEM_FONT),
+            ),
         );
     upright(ui, bar, animated_value(0.), true)
 }
@@ -205,7 +208,7 @@ fn stack(ui: Ui) -> impl IntoElement {
     let count = computed(move || ui.read(|s| s.tab_count()));
     round(move || SharedString::from(format!("Tabs {}", count.get())))
         .on_press(move || {
-            haptic(Haptic::Impact(HapticImpact::Medium));
+            play(Event::Overview);
             remember(ui);
             ui.toggle(Screen::Tabs);
         })
@@ -263,7 +266,7 @@ fn menu_button(ui: Ui) -> impl IntoElement {
             ui.toggle(Screen::Menu);
         })
         .on_long_press(move || {
-            haptic(Haptic::Impact(HapticImpact::Medium));
+            play(Event::LongPress);
             ui.show(Screen::Settings);
         })
         .child(view().text_color(Theme::text()).child(glyphs::icon(glyphs::ELLIPSIS, ICON)))
@@ -295,7 +298,7 @@ fn plus_pill(ui: Ui) -> impl IntoElement {
             if ui.read(|s| s.in_burner() || <crate::data::Data as crate::data::Platform>::private_process()) {
                 return;
             }
-            haptic(Haptic::Impact(HapticImpact::Medium));
+            play(Event::LongPress);
             ui.act(|s| {
                 s.open_burner();
                 Vec::new()
@@ -332,7 +335,6 @@ fn page_pill(ui: Ui) -> impl IntoElement {
             ui.edit_address();
         })
         .on_long_press(move || {
-            haptic(Haptic::Impact(HapticImpact::Medium));
             ui.copy_link(None, true);
         })
         .child(

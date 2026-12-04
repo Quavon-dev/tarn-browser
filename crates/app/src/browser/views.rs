@@ -50,6 +50,7 @@ impl Browser {
         }
         if profile != self.bookmarks_of {
             self.bookmarks_of = profile;
+            self.bookmark_folders_open.shown(profile);
             self.set_bookmarks(profile.map(|(private, id)| self.store(private).bookmarks(id).unwrap_or_default()).unwrap_or_default());
         }
     }
@@ -351,6 +352,7 @@ impl Browser {
                 prev.clear_find();
             }
             self.find_count = None;
+            self.find_miss = Default::default();
             self.find_typing = None;
             self.find_after_load = None;
         }

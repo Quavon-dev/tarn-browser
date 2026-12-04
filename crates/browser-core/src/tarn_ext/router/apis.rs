@@ -27,7 +27,7 @@ const MAX_NOTIFY_MESSAGE: usize = 1024;
 const MAX_COOKIE_BYTES: usize = 4096;
 const MAX_FILENAME: usize = 255;
 const NOTIFY_KEYS: &[&str] = &["type", "iconUrl", "title", "message", "contextMessage", "priority", "eventTime", "silent", "requireInteraction", "isClickable"];
-const NO_PRIVATE: &str = "is not available in a private profile.";
+pub(super) const NO_PRIVATE: &str = "is not available in a private profile.";
 
 /// The `SWITCHED_APIS` permission a call belongs to.
 pub(super) fn api_of(call: &str) -> Option<&'static str> {
@@ -36,7 +36,7 @@ pub(super) fn api_of(call: &str) -> Option<&'static str> {
 }
 
 fn off(api: &str) -> String {
-    format!("The \"{api}\" permission is switched off for this extension in Settings › Extensions.")
+    format!("The \"{api}\" permission is switched off for this extension in Settings › Extensions & AI.")
 }
 
 /// What the shell does with the profile's cookie jar for a `cookies` call; it answers with
@@ -56,12 +56,13 @@ pub(super) enum Pending {
     Written(Value),
     Download { url: Url },
     Auth { prefix: String },
+    Servers(Vec<String>),
 }
 
 pub(super) struct Request {
-    sender: Sender,
-    id: Option<u64>,
-    what: Pending,
+    pub(super) sender: Sender,
+    pub(super) id: Option<u64>,
+    pub(super) what: Pending,
     at: Instant,
 }
 
@@ -373,7 +374,7 @@ impl Router {
         Ok((Value::Null, vec![Out::OpenSidePanel(install_id.to_owned())]))
     }
 
-    fn pend(&mut self, sender: &Sender, id: Option<u64>, what: Pending, at: Instant) -> Result<u64, String> {
+    pub(super) fn pend(&mut self, sender: &Sender, id: Option<u64>, what: Pending, at: Instant) -> Result<u64, String> {
         if self.pending.values().filter(|r| r.sender.install_id == sender.install_id).count() >= MAX_PENDING {
             return Err(super::TOO_MANY.to_owned());
         }

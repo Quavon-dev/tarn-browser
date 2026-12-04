@@ -28,6 +28,7 @@ use std::time::{Duration, Instant};
 
 use browser_core::settings::Pressure;
 use browser_core::tabs::TabKey;
+use nsh_core::element::StyleRefinement;
 use nsh_core::prelude::*;
 use nsh_core::{LayoutAnimation, LayoutCurve, LayoutTransition};
 use serde_json::{Value, json};
@@ -130,8 +131,9 @@ pub struct Ui {
     pub popovers: mac::popovers::Anchors,
     pub switcher: Signal<Option<browser_core::switcher::Switcher>>,
     pub chat: tarn_nsh_shared::assistant::Chat,
-    /// The pane the Mac layout's Settings window shows.
+    /// The Settings pane open now; its tab is the one Settings shows.
     pub settings_pane: Signal<tarn_nsh_shared::panes::Pane>,
+    pub settings_folds: Signal<Vec<tarn_nsh_shared::panes::Fold>>,
     pub opener: Signal<Screen>,
     pub settings_query: Signal<String>,
     pub setup: Signal<Option<onboarding::State>>,
@@ -249,8 +251,8 @@ impl Ui {
             self.opener.set(current);
         }
         let in_settings = std::iter::successors(Some(screen), |&s| panels::parent(self, s)).any(|s| s == Screen::Settings);
-        if !in_settings && self.settings_query.with_untracked(|q| !q.is_empty()) {
-            self.settings_query.set(String::new());
+        if !in_settings {
+            panels::leave_settings(self);
         }
         let within = |up: Screen, down: Screen| up == Screen::Tabs && panels::parent(self, down) == Some(Screen::Tabs);
         if !within(current, screen) && !within(screen, current) {
@@ -268,7 +270,7 @@ impl Ui {
                 Vec::new()
             });
         }
-        if screen != self.screen.get_untracked() && !untracked(reduce_motion) {
+        if screen != self.screen.get_untracked() && !untracked(tarn_nsh_shared::motion::reduced) {
             let fade = LayoutTransition::new(LayoutCurve::EaseOut, tarn_nsh_shared::motion::FADE.as_secs_f32() * 1000.);
             animate_layout(LayoutAnimation { create: Some(fade), ..LayoutAnimation::default() });
         }
@@ -290,6 +292,7 @@ impl Ui {
         });
         if let Some(link) = link {
             set_clipboard(link);
+            tarn_nsh_shared::haptics::play(browser_core::haptics::Event::Copied);
         }
     }
 
@@ -298,6 +301,7 @@ impl Ui {
     pub fn rejects(self, text: &str) -> bool {
         let rejected = untracked(|| self.read(|s| s.rejects(text)));
         if rejected {
+            tarn_nsh_shared::haptics::play(browser_core::haptics::Event::Rejected);
             self.rejected.update(|n| *n += 1);
         }
         rejected
@@ -307,7 +311,7 @@ impl Ui {
     pub fn shaking<E: Element>(self, field: E) -> E {
         let shake = motion();
         effect(move || {
-            if self.rejected.get() > 0 && !reduce_motion() {
+            if self.rejected.get() > 0 && !tarn_nsh_shared::motion::reduced() {
                 let spec = MotionSpec::new(KeyframeTiming::new(tarn_nsh_shared::motion::ms(tarn_nsh_shared::motion::SHAKE)).easing(Easing::Linear))
                     .values(MotionChannel::TranslateX, (0..=12).map(|i| browser_core::palette::shake(i as f32 / 12.)));
                 drop(untracked(|| shake.play(spec)));
@@ -319,7 +323,7 @@ impl Ui {
     /// The note that replaces the shake when motion is reduced.
     pub fn invalid_note(self) -> impl IntoElement {
         dynamic(move || {
-            (self.rejected.get() > 0 && reduce_motion())
+            (self.rejected.get() > 0 && tarn_nsh_shared::motion::reduced())
                 .then(|| text(browser_core::palette::INVALID_ADDRESS).text_size(px(crate::theme::TEXT)).text_color(Theme::danger()).px_3().py_1())
         })
     }
@@ -333,6 +337,7 @@ impl Ui {
 
     pub fn copy_answer(self, text: String) {
         set_clipboard(text);
+        tarn_nsh_shared::haptics::play(browser_core::haptics::Event::Copied);
         self.act(|s| {
             s.toast_as(browser_core::toast::Tone::Success, "Copied".into());
             Vec::new()
@@ -366,6 +371,12 @@ impl Ui {
             && (!self.mac.get() || !self.switcher.with(|s| s.as_ref().is_some_and(|s| s.shown)))
             && self.read(|s| s.active_prompt().is_none() && s.external.is_none())
     }
+}
+
+/// A bar's bottom padding while text is typed into it: clear of an on-screen keyboard, or of the
+/// system's home indicator when a hardware keyboard leaves none.
+pub(super) fn above_keyboard(s: StyleRefinement) -> StyleRefinement {
+    if keyboard_height().0 > 0. { s.pb_keyboard_plus(px(8.)) } else { s.pb_safe_area_plus(px(8.)) }
 }
 
 /// A field's text after a `;name` expanded, with the caret after it.
@@ -565,6 +576,7 @@ fn pane_header(ui: Ui, key: TabKey) -> impl IntoElement {
             })
         }))
         .child(icon_button(icons::CLOSE, "Close Tab", move || {
+            tarn_nsh_shared::haptics::play(browser_core::haptics::Event::TabClosed);
             let mac = ui.mac.get_untracked();
             ui.act(|s| {
                 if mac {
@@ -610,11 +622,11 @@ fn notice(ui: Ui) -> impl IntoElement {
                 let (m, local, tone) = shown.get();
                 Some({
                     let base = if local {
-                        tarn_nsh_shared::controls::secure_surface(Theme::radius_panel()).flex_row().items_center().gap_2().pl_4().pr_1().py_1()
+                        tarn_nsh_shared::controls::secure_surface(Theme::radius_panel()).flex_row().items_center().gap_2().pl_4().pr_2().py_2()
                     } else {
                         tarn_nsh_shared::controls::toast(tone).self_center()
                     };
-                    base.bind_motion(&tarn_nsh_shared::motion::pop_in())
+                    base.bind_motion(&tarn_nsh_shared::motion::popup_in())
                         .mx_3()
                         .my_1()
                         .shadow(Theme::elevation(4., 14.))
@@ -758,6 +770,7 @@ fn back(ui: Ui) -> bool {
             }
             can
         }
+        Screen::Settings if panels::settings_back(ui) => true,
         screen if ui.mac.get_untracked() && mac::owns(screen) => {
             ui.show(mac::back_from(screen));
             true
@@ -807,6 +820,7 @@ pub fn App() -> impl IntoElement {
         switcher: signal(None),
         chat: tarn_nsh_shared::assistant::Chat::new(),
         settings_pane: signal(tarn_nsh_shared::panes::Pane::Profile),
+        settings_folds: signal(Vec::new()),
         opener: signal(Screen::Browse),
         settings_query: signal(String::new()),
         setup: signal(None),
@@ -814,14 +828,17 @@ pub fn App() -> impl IntoElement {
     };
     let extensions_open = std::cell::Cell::new(false);
     effect(move || {
-        let open = ui.screen.get() == Screen::Extensions;
+        let open = ui.screen.get() == Screen::Extensions
+            || (ui.mac.get()
+                && ui.screen.get() == Screen::Settings
+                && tarn_nsh_shared::panes::visible(ui.settings_pane.get(), tarn_nsh_shared::panes::Pane::Extensions));
         if extensions_open.replace(open) && !open {
             untracked(tarn_nsh_shared::extensions::close_store_sheet);
         }
     });
     let settings_open = std::cell::Cell::new(false);
     effect(move || {
-        let open = ui.screen.get() == Screen::Settings && (!ui.mac.get() || ui.settings_pane.get() == tarn_nsh_shared::panes::Pane::Appearance);
+        let open = ui.screen.get() == Screen::Settings && ui.settings_pane.get() == tarn_nsh_shared::panes::Pane::Appearance;
         if settings_open.replace(open) && !open {
             untracked(tarn_nsh_shared::appearance::close_store_sheet);
         }
@@ -1023,6 +1040,7 @@ pub fn App() -> impl IntoElement {
         ))
         .child(share::share_sheet(ui))
         .child(extensions::sign_in(ui))
+        .child(extensions::servers_prompt(ui))
         .child(extensions::backgrounds(ui))
         .child(mini_window(ui))
 }

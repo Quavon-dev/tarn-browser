@@ -186,6 +186,27 @@ pub enum Effect<P> {
         profile: Id,
         request: u64,
     },
+    /// Asks the user whether the pages of the extension named `name` may reach `servers`, each
+    /// shown with `servers::shown`; answered with `Runtime::servers_answered`.
+    AskServers {
+        profile: Id,
+        install_id: String,
+        name: String,
+        request: u64,
+        servers: Vec<String>,
+    },
+    /// The install of the `AskServers` prompt of `request` stopped: the shell closes that prompt
+    /// where it can; an answer that still comes is ignored.
+    EndAskServers {
+        profile: Id,
+        request: u64,
+    },
+    /// The servers granted to the install's pages changed: the shell applies
+    /// `Runtime::page_servers` to its open pages.
+    ServersChanged {
+        profile: Id,
+        install_id: String,
+    },
     /// `ExtensionView::run_extension_script` in the persistent tab `tab`'s view; the shell hands
     /// its answer, or `None` when the tab has no view, to `Runtime::script_done`.
     RunScript {
@@ -565,6 +586,12 @@ impl<P, I: Clone> Runtime<P, I> {
                 Out::Download { request, url, filename, .. } => Some(Effect::Download { profile, request, url, filename }),
                 Out::AuthFlow { request, url, redirect, .. } => Some(Effect::AuthFlow { profile, request, url, redirect }),
                 Out::EndAuthFlow(request) => Some(Effect::EndAuthFlow { profile, request }),
+                Out::AskServers { install_id, request, servers } => {
+                    let name = self.profiles.get(&profile)?.loaded.get(&install_id)?.row.name.clone();
+                    Some(Effect::AskServers { profile, install_id, name, request, servers })
+                }
+                Out::EndAskServers(request) => Some(Effect::EndAskServers { profile, request }),
+                Out::ServersChanged(install_id) => Some(Effect::ServersChanged { profile, install_id }),
             })
             .collect()
     }
@@ -703,6 +730,44 @@ impl<P, I: Clone> Runtime<P, I> {
     /// The auth window of an `Effect::AuthFlow` stopped at `redirect`, or closed (`None`).
     pub fn auth_flow_done(&mut self, profile: Id, request: u64, redirect: Option<&Url>) -> Vec<Effect<P>> {
         self.route_last(profile, None, |router, _| router.auth_flow_done(request, redirect))
+    }
+
+    /// The user answered an `Effect::AskServers`.
+    pub fn servers_answered(&mut self, profile: Id, request: u64, allow: bool, store: &Store, now: Instant) -> Vec<Effect<P>> {
+        self.route_last(profile, Some(now), |router, env| router.servers_answered(request, allow, store, env.now))
+    }
+
+    /// What the install's own pages may reach under `policy`, while it is loaded; a grant the
+    /// store cannot read counts as none.
+    pub fn page_servers(&self, profile: Id, install_id: &str, store: &Store, policy: &Policy) -> Option<super::servers::Servers> {
+        let loaded = self.profiles.get(&profile)?.loaded.get(install_id)?;
+        let stored = store.extension_page_origins(profile, install_id).unwrap_or_default();
+        Some(super::servers::servers(&loaded.package.manifest, &stored, policy))
+    }
+
+    /// What Settings › Extensions lists for the install: its stored server grants, and whether it
+    /// may be granted every server; `None` when it is not loaded or asks for no sites.
+    pub fn server_grants(&self, profile: Id, install_id: &str, store: &Store) -> Option<(Vec<String>, bool)> {
+        let manifest = &self.profiles.get(&profile)?.loaded.get(install_id)?.package.manifest;
+        if manifest.host_permissions.is_empty() {
+            return None;
+        }
+        Some((store.extension_page_origins(profile, install_id).unwrap_or_default(), super::servers::wants_every(manifest)))
+    }
+
+    /// Grants or removes a server (stored form) from Settings › Extensions; only one the
+    /// install's `host_permissions` reach may be granted.
+    pub fn set_server(&mut self, profile: Id, install_id: &str, server: &str, grant: bool, store: &Store) -> Result<Vec<Effect<P>>, String> {
+        let loaded = self.profiles.get(&profile).and_then(|p| p.loaded.get(install_id)).ok_or("The extension is not loaded.")?;
+        let server =
+            if server == super::servers::EVERY { server.to_owned() } else { super::servers::requested(server).ok_or("This is not a server address.")? };
+        if grant && !super::servers::grantable(&loaded.package.manifest.host_permissions, &server) {
+            return Err("The extension does not ask for this server.".to_owned());
+        }
+        let changed = store.set_extension_page_origin(profile, install_id, &server, grant).map_err(|e| e.to_string())?;
+        let changed: Vec<String> = changed.then_some(server).into_iter().collect();
+        let outs = self.profiles.get(&profile).map(|p| p.router.servers_event(install_id, grant, &changed)).unwrap_or_default();
+        Ok(self.effects(profile, outs))
     }
 
     /// The shell cannot carry out a request on this client: the call fails with `why`.
@@ -979,6 +1044,40 @@ mod tests {
 
     fn call() -> Call<'static> {
         Call { tabs: &[], store: None, policy: &STANDARD, now: Instant::now() }
+    }
+
+    #[test]
+    fn settings_grant_only_servers_the_install_asks_for_and_pages_see_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest = json!({"manifest_version": 3, "name": "Vault", "version": "1", "host_permissions": ["https://vault.test/*"], "background": {"service_worker": "bg.js"}});
+        std::fs::write(dir.path().join("manifest.json"), manifest.to_string()).unwrap();
+        std::fs::write(dir.path().join("bg.js"), "").unwrap();
+        let package = super::super::load(dir.path(), None, "vv", "SEED", &[]).unwrap();
+        let store = Store::open_in_memory().unwrap();
+        let profile = store.create_profile("P", "SEED", false).unwrap().id;
+        let mut rt = Rt::default();
+        rt.insert(InstalledExtension { profile_id: profile, ..row("vv", dir.path()) }, package, Vec::new(), None, Reason::Load, &call());
+        assert!(rt.set_server(profile, "vv", "https://other.test", true, &store).is_err());
+        let effects = rt.set_server(profile, "vv", "https://vault.test:8443", true, &store).unwrap();
+        assert!(matches!(effects.as_slice(), [Effect::ServersChanged { install_id, .. }] if install_id == "vv"));
+        assert_eq!(rt.server_grants(profile, "vv", &store), Some((vec!["https://vault.test:8443".to_owned()], false)));
+        let servers = rt.page_servers(profile, "vv", &store, &policy()).unwrap();
+        assert_eq!(servers.cors_patterns(), ["https://vault.test/*"]);
+        let locked = Policy { level: ShieldLevel::Lockdown, ..policy() };
+        assert!(rt.page_servers(profile, "vv", &store, &locked).unwrap().granted.is_empty());
+        rt.set_server(profile, "vv", "https://Vault.test:443/", true, &store).unwrap();
+        assert_eq!(store.extension_page_origins(profile, "vv").unwrap(), ["https://vault.test", "https://vault.test:8443"], "stored in one form");
+        rt.set_server(profile, "vv", "https://vault.test/", false, &store).unwrap();
+        assert!(rt.set_server(profile, "vv", "vault.test", true, &store).is_err());
+        assert!(rt.set_server(profile, "vv", "*", true, &store).is_err(), "every site needs <all_urls>");
+        store.set_extension_page_origin(profile, "vv", "*", true).unwrap();
+        let removed = rt.set_server(profile, "vv", "*", false, &store).unwrap();
+        assert!(matches!(removed.as_slice(), [Effect::ServersChanged { install_id, .. }] if install_id == "vv"), "an every-site grant can be removed");
+        assert!(!store.extension_page_origins(profile, "vv").unwrap().contains(&"*".to_owned()));
+        assert!(rt.set_server(profile, "vv", "*", false, &store).unwrap().is_empty(), "nothing changed, nothing to tell");
+        rt.set_server(profile, "vv", "https://vault.test:8443", false, &store).unwrap();
+        assert!(rt.page_servers(profile, "vv", &store, &policy()).unwrap().granted.is_empty());
+        assert!(rt.page_servers(profile, "gone", &store, &policy()).is_none());
     }
 
     #[test]

@@ -145,7 +145,7 @@ WebView2 plan and are kept for the security mapping; where they disagree, this s
 - **One Tarn per data folder** (`engine::instance`): a second launch hands its links to the
   running Tarn through `WM_COPYDATA` to a message-only window and exits, as a macOS app does. The
   taskbar jump list's New Window arrives the same way (`--dock-action N`).
-- **Agent control** (`engine::agent_socket`, threat model S31): while Settings › AI › Let AI agents
+- **Agent control** (`engine::agent_socket`, threat model S31): while Settings › Extensions & AI › Agent control › Let AI agents
   control Tarn is on, a named pipe `\\.\pipe\Tarn.Agent.<hash of the data folder>` of the current
   user's account that refuses remote clients stands in for the Unix socket; `tarn.exe --mcp` relays
   an agent's stdio to it, and `tarn.exe <command>` (`agent::cli`) makes one call after another on it.
@@ -217,8 +217,8 @@ WebView2 plan and are kept for the security mapping; where they disagree, this s
   listing the running version or a later one counts as verified for the staleness gate; a critical
   later one starts the two days. Only a later version is downloaded, into `<data>/updates/<version>`
   (kept across launches while it still verifies; older versions' folders go), and only after its
-  length, SHA-256 and Ed25519 signature check out. A toast, Settings › General and the Tarn menu
-  offer Restart to Update (Settings › General also has Check Now); otherwise a
+  length, SHA-256 and Ed25519 signature check out. A toast, Settings › Advanced and the Tarn menu
+  offer Restart to Update (Settings › Advanced also has Check Now); otherwise a
   normal quit installs it while automatic checks are on, as Sparkle does. On quit Tarn hashes the
   file again through a handle that bars writes and starts it with
   `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART` (plus `/TARNUPDATE` after Restart to Update, which makes
@@ -234,7 +234,7 @@ WebView2 plan and are kept for the security mapping; where they disagree, this s
   feed `windows-update.json` with the Sparkle Ed25519 key in CI (`docs/release.md` "Signing in
   CI"). No Authenticode certificate is set up; `scripts/sign-windows.ps1` (certificate by
   thumbprint or Azure Trusted Signing, SHA-256 with RFC 3161 timestamp, `signtool verify /pa`) signs
-  by hand once one is. Settings › General › Nightly builds switches to the `nightly` release's feed
+  by hand once one is. Settings › Advanced › Nightly builds switches to the `nightly` release's feed
   (`docs/release.md` "Update channels"). The installer, Start menu entry and uninstaller use `packaging/windows/tarn.ico`
   (from `packaging/Tarn.icns`), and so does `tarn.exe` (`scripts/set-exe-icon.ps1`, tested in the
   `windows` CI job); it still carries CEF's version resources.

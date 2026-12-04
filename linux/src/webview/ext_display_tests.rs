@@ -4,6 +4,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use super::display_tests::on_display_thread;
 use super::*;
 use crate::extensions::Note;
 use crate::extensions::tests::{Fixture, fixture, fixture_with};
@@ -163,20 +164,10 @@ fn shut_out(state: &State, f: &Fixture, url: &str, why: &str) {
     assert_eq!(eval(&web, "return String(window.blockedRan);", None), "1", "{why}: nor do the install's rules");
 }
 
-/// Runs `test`, then drops the extension runtime and its views and lets WebKit close their pages
-/// while the test thread still runs: a page left to the thread's exit deadlocks WebKitGTK there.
-fn settled(test: fn()) {
-    gtk::init().expect("a display");
-    test();
-    crate::extensions::tests::shut_down();
-    VIEWS.with_borrow_mut(Vec::clear);
-    spin_until(|| false, 2);
-}
-
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn a_tarn_extension_runs_isolated_messages_stores_and_blocks() {
-    settled(a_tarn_extension_runs_isolated_messages_stores_and_blocks_in_a_view);
+    on_display_thread(a_tarn_extension_runs_isolated_messages_stores_and_blocks_in_a_view);
 }
 
 fn a_tarn_extension_runs_isolated_messages_stores_and_blocks_in_a_view() {
@@ -264,7 +255,7 @@ fn a_tarn_extension_runs_isolated_messages_stores_and_blocks_in_a_view() {
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn nothing_runs_in_a_private_or_lockdown_view_or_before_a_grant() {
-    settled(nothing_runs_in_a_private_or_lockdown_view_or_before_a_grant_in_a_view);
+    on_display_thread(nothing_runs_in_a_private_or_lockdown_view_or_before_a_grant_in_a_view);
 }
 
 fn nothing_runs_in_a_private_or_lockdown_view_or_before_a_grant_in_a_view() {
@@ -304,7 +295,7 @@ fn nothing_runs_in_a_private_or_lockdown_view_or_before_a_grant_in_a_view() {
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn an_unmodified_extension_connects_a_port_and_fires_an_alarm() {
-    settled(an_unmodified_extension_connects_a_port_and_fires_an_alarm_in_a_view);
+    on_display_thread(an_unmodified_extension_connects_a_port_and_fires_an_alarm_in_a_view);
 }
 
 fn an_unmodified_extension_connects_a_port_and_fires_an_alarm_in_a_view() {
@@ -364,7 +355,7 @@ fn an_unmodified_extension_connects_a_port_and_fires_an_alarm_in_a_view() {
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn a_cross_site_frame_runs_all_frames_scripts_only_with_a_grant_for_its_own_host() {
-    settled(a_cross_site_frame_runs_all_frames_scripts_only_with_a_grant_for_its_own_host_in_a_view);
+    on_display_thread(a_cross_site_frame_runs_all_frames_scripts_only_with_a_grant_for_its_own_host_in_a_view);
 }
 
 fn a_cross_site_frame_runs_all_frames_scripts_only_with_a_grant_for_its_own_host_in_a_view() {
@@ -397,7 +388,7 @@ fn a_cross_site_frame_runs_all_frames_scripts_only_with_a_grant_for_its_own_host
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn a_first_load_waits_for_the_installs_rules_at_most_the_limit() {
-    settled(a_first_load_waits_for_the_installs_rules_at_most_the_limit_in_a_view);
+    on_display_thread(a_first_load_waits_for_the_installs_rules_at_most_the_limit_in_a_view);
 }
 
 fn a_first_load_waits_for_the_installs_rules_at_most_the_limit_in_a_view() {
@@ -443,7 +434,7 @@ fn a_first_load_waits_for_the_installs_rules_at_most_the_limit_in_a_view() {
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn a_once_grant_that_ends_or_a_deny_stops_scripts_messages_and_rules() {
-    settled(a_once_grant_that_ends_or_a_deny_stops_scripts_messages_and_rules_in_a_view);
+    on_display_thread(a_once_grant_that_ends_or_a_deny_stops_scripts_messages_and_rules_in_a_view);
 }
 
 fn a_once_grant_that_ends_or_a_deny_stops_scripts_messages_and_rules_in_a_view() {
@@ -486,7 +477,7 @@ fn a_once_grant_that_ends_or_a_deny_stops_scripts_messages_and_rules_in_a_view()
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn the_runtime_on_the_shell_thread_drives_views_on_the_gtk_thread() {
-    settled(the_runtime_on_the_shell_thread_drives_views_on_the_gtk_thread_in_a_view);
+    on_display_thread(the_runtime_on_the_shell_thread_drives_views_on_the_gtk_thread_in_a_view);
 }
 
 type Job = Box<dyn FnOnce() + Send>;
@@ -625,7 +616,7 @@ fn allows_localhost(state: &State) -> bool {
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn a_frames_late_answer_allows_nothing_under_the_next_page() {
-    settled(a_frames_late_answer_allows_nothing_under_the_next_page_in_a_view);
+    on_display_thread(a_frames_late_answer_allows_nothing_under_the_next_page_in_a_view);
 }
 
 fn a_frames_late_answer_allows_nothing_under_the_next_page_in_a_view() {
@@ -671,7 +662,7 @@ fn a_frames_late_answer_allows_nothing_under_the_next_page_in_a_view() {
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn a_frame_runs_nothing_when_the_shell_cannot_be_asked() {
-    settled(a_frame_runs_nothing_when_the_shell_cannot_be_asked_in_a_view);
+    on_display_thread(a_frame_runs_nothing_when_the_shell_cannot_be_asked_in_a_view);
 }
 
 fn a_frame_runs_nothing_when_the_shell_cannot_be_asked_in_a_view() {
@@ -713,7 +704,7 @@ fn a_frame_runs_nothing_when_the_shell_cannot_be_asked_in_a_view() {
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn a_frame_of_the_page_still_shown_is_gated_against_that_page() {
-    settled(a_frame_of_the_page_still_shown_is_gated_against_that_page_in_a_view);
+    on_display_thread(a_frame_of_the_page_still_shown_is_gated_against_that_page_in_a_view);
 }
 
 fn a_frame_of_the_page_still_shown_is_gated_against_that_page_in_a_view() {
@@ -782,7 +773,7 @@ fn a_frame_of_the_page_still_shown_is_gated_against_that_page_in_a_view() {
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn a_page_restored_from_the_back_forward_cache_is_still_heard() {
-    settled(a_page_restored_from_the_back_forward_cache_is_still_heard_in_a_view);
+    on_display_thread(a_page_restored_from_the_back_forward_cache_is_still_heard_in_a_view);
 }
 
 fn a_page_restored_from_the_back_forward_cache_is_still_heard_in_a_view() {
@@ -826,7 +817,7 @@ fn a_page_restored_from_the_back_forward_cache_is_still_heard_in_a_view() {
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn execute_script_runs_in_the_installs_world_of_the_top_frame_and_answers() {
-    settled(execute_script_runs_in_the_installs_world_of_the_top_frame_and_answers_in_a_view);
+    on_display_thread(execute_script_runs_in_the_installs_world_of_the_top_frame_and_answers_in_a_view);
 }
 
 fn execute_script_runs_in_the_installs_world_of_the_top_frame_and_answers_in_a_view() {

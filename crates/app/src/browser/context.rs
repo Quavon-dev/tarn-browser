@@ -49,6 +49,8 @@ pub enum Cmd {
     Library,
     SwitchSpace(usize),
     SidebarChats(bool),
+    SidebarBookmarks(bool),
+    ManageBookmarks,
     Settings,
     Rename(RenameTarget),
     ChangeIcon(RenameTarget),
@@ -276,6 +278,16 @@ impl Browser {
         self.show_menu(items, window, cx);
     }
 
+    pub fn bookmarks_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let items = vec![
+            Item::action("Manage Bookmarks", Cmd::ManageBookmarks),
+            Item::action("Hide Bookmarks in Sidebar", Cmd::SidebarBookmarks(false)),
+            Item::Separator,
+            Item::action("Customize in Settings…", Cmd::Settings).key(crate::shortcuts::keys(&crate::Settings, cx)),
+        ];
+        self.show_menu(items, window, cx);
+    }
+
     /// `id` is `None` for a private space's profile, which cannot be edited.
     pub fn profile_menu(&mut self, id: Option<Id>, window: &mut Window, cx: &mut Context<Self>) {
         let mut items = vec![
@@ -491,6 +503,8 @@ impl Browser {
             Cmd::Library => self.toggle_library(window, cx),
             Cmd::SwitchSpace(ix) => self.switch_space(ix, window, cx),
             Cmd::SidebarChats(on) => self.set_pref(Pref::SidebarChats, on, cx),
+            Cmd::SidebarBookmarks(on) => self.set_pref(Pref::SidebarBookmarks, on, cx),
+            Cmd::ManageBookmarks => self.open_library(crate::library::Page::Bookmarks(None), None, window, cx),
             Cmd::Settings => self.open_settings_pane(SettingsPane::Appearance, window, cx),
             Cmd::Rename(target) => self.begin_rename(target, window, cx),
             Cmd::ChangeIcon(target) => self.begin_icon(target, window, cx),
@@ -656,7 +670,7 @@ impl Browser {
         self.show_toast(text, Some(crate::toast::Action::Undo(serial)), cx);
     }
 
-    /// Archives the tabs unused for longer than Settings › Tabs allows; the number archived.
+    /// Archives the tabs unused for longer than Settings › Browsing › Tabs allows; the number archived.
     pub(crate) fn archive_unused_tabs(&mut self, cx: &mut Context<Self>) -> usize {
         let Some(max_age) = crate::prefs::archive_after(&self.core.disk) else { return 0 };
         let (core, now) = (self.core.clone(), now());
@@ -681,7 +695,7 @@ impl Browser {
     }
 
     /// Sorts the space's loose tabs into groups by what each page is and archives tabs unused for
-    /// longer than Settings › Tabs allows, all on this device.
+    /// longer than Settings › Browsing › Tabs allows, all on this device.
     pub fn clean_up_tabs(&mut self, cx: &mut Context<Self>) {
         if self.model.burner_shown() {
             return;
