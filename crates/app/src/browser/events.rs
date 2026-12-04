@@ -1010,6 +1010,7 @@ impl Browser {
                 let current = b.views.get(&key).and_then(|v| v.url());
                 if let Ok(page) = page
                     && current.as_ref() == Some(&page.url)
+                    && !b.dev_pages.get(&key).is_some_and(DevPage::is_source)
                 {
                     b.dev_pages.insert(key, page);
                     cx.notify();
