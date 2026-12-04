@@ -290,6 +290,9 @@ All notable changes to Tarn are documented in this file. The format is based on
   aimed at Reader no longer lands on Bookmark.
 - On macOS and Windows, Reopen Closed Tab puts a tab back where it was in the sidebar instead of
   at the end of the list.
+- On macOS and Windows, a page in a link peek or mini window that shows an alert, a confirmation
+  or a question moves into a tab and asks there, instead of the dialog being dropped or answered
+  Cancel.
 - On Windows, a pop-up's page without a background of its own shows on white instead of dark grey
   with unreadable black text.
 - Chromium tabs no longer remember what you type into forms to suggest it again, and keep no

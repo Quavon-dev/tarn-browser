@@ -21,6 +21,22 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### A peeked page's dialogs (2026-12-04)
+
+What it does: when the page in a link peek or mini window calls `alert`, `confirm` or `prompt`,
+it moves into a tab, as Open in Tab does, and the dialog shows there with the tab's prompt card
+and origin chip, instead of being dropped (`alert`) or answered Cancel (`confirm`, `prompt`).
+Shared API: `engine::Event::Prompt` with `PromptKind::{Alert, Confirm, Text}`.
+Reference: `crates/app/src/link_peek.rs` (`on_peek_event`, `move_link_peek_to_tab`).
+
+- [x] Windows
+- [ ] macOS — the shared code is written but not yet built or run on a Mac
+- [ ] Linux — `linux/src/browser/link_peek.rs` declines them (`on_peek_event`, "prompt"); Open in
+  Tab loads the page again, so the dialog would need a card in the peek itself
+  (`linux/src/ui/link_peek.rs`)
+- [x] iOS — no link peek
+- [x] Android — no link peek
+
 ### A page that closes its window closes its tab (2026-12-04)
 
 What it does: when a page calls `window.close()` and the engine allows it (a window a script

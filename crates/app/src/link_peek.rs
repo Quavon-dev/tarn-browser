@@ -4,7 +4,7 @@
 use std::rc::Rc;
 use std::time::Instant;
 
-use engine::{Event, Host, WebView};
+use engine::{Event, Host, PromptKind, WebView};
 use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui::{
@@ -245,6 +245,13 @@ impl Browser {
             Event::TitleChanged(title) => self.link_peek.title = title,
             Event::UrlChanged { url, .. } => self.link_peek.url = Some(url),
             Event::Closed => self.close_link_peek(cx),
+            // A page dialog needs the tab's prompt card and origin chip, so the page moves into a
+            // tab first; a prompt left behind declines when dropped.
+            Event::Prompt(prompt) if matches!(prompt.kind, PromptKind::Alert | PromptKind::Confirm | PromptKind::Text { .. }) => {
+                if let Some(key) = self.move_link_peek_to_tab(window, cx) {
+                    self.queue_prompt(key, prompt, window, cx);
+                }
+            }
             Event::PeekLink(url, from) => {
                 self.link_peek.opener = from;
                 if let Some(view) = &self.link_peek.view {
@@ -291,6 +298,11 @@ impl Browser {
     /// Moves the peeked page, with its history, into a new tab of the current space, or of the
     /// space a mini window's page belongs to.
     pub fn link_peek_to_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_link_peek_to_tab(window, cx);
+    }
+
+    /// As `link_peek_to_tab`; the new tab's key when the page itself moved.
+    fn move_link_peek_to_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<TabKey> {
         if self.link_peek.space.is_some() {
             self.switch_to_mini_space(window, cx);
             window.activate_window();
@@ -298,7 +310,8 @@ impl Browser {
         if self.model.burner_shown() {
             let url = self.link_peek.url.clone();
             self.close_link_peek(cx);
-            return url.into_iter().for_each(|url| self.navigate(&url, window, cx));
+            url.into_iter().for_each(|url| self.navigate(&url, window, cx));
+            return None;
         }
         let target = self.model.current_space().map(|s| (s.private, s.space.profile_id, s.space.id));
         let view = self.link_peek.view.take().and_then(|v| Rc::try_unwrap(v).ok());
@@ -307,8 +320,8 @@ impl Browser {
         let space = target.filter(|(private, profile, _)| Some((*private, *profile)) == self.link_peek.profile);
         let web_engine = self.link_peek.web_engine;
         self.close_link_peek(cx);
-        let (Some(view), Some(host), Some(url), Some((private, _, space_id))) = (view, self.host.clone(), url, space) else { return };
-        let Ok(tab) = self.store(private).create_tab(space_id, TabKind::Ephemeral, None, url.as_str(), &title) else { return };
+        let (Some(view), Some(host), Some(url), Some((private, _, space_id))) = (view, self.host.clone(), url, space) else { return None };
+        let tab = self.store(private).create_tab(space_id, TabKind::Ephemeral, None, url.as_str(), &title).ok()?;
         self.store(private).set_tab_web_engine(tab.id, web_engine).ok();
         let key = TabKey { private, id: tab.id };
         let view = view.rehost(&host, self.sink(key));
@@ -317,6 +330,7 @@ impl Browser {
         self.attach_tarn(key);
         self.reload_space();
         self.activate(key, window, cx);
+        Some(key)
     }
 
     /// Closes the peek or mini window of `profile`, whose data is about to go.
