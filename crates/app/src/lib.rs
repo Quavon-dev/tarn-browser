@@ -501,6 +501,7 @@ impl Browser {
         {
             use engine::chromium::EditCommand as E;
             root = root
+                .capture_any_mouse_down(|_, _, _| engine::dismiss_extension_popup())
                 .on_action(cx.listener(|b, _: &text_input::Redo, w, _| b.edit_page(E::Redo, w)))
                 .on_action(cx.listener(|b, _: &text_input::Cut, w, _| b.edit_page(E::Cut, w)))
                 .on_action(cx.listener(|b, _: &text_input::Copy, w, _| b.edit_page(E::Copy, w)))

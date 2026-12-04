@@ -3055,6 +3055,12 @@ impl WebView {
         self.0.tab.tarn.borrow_mut().page = Some(spec);
     }
 
+    /// The size an extension page view's document asks for as a popup (`page_scripts::popup_size`).
+    #[cfg(windows)]
+    pub(crate) fn popup_size(&self, done: impl Fn(Option<(f64, f64)>) + 'static) {
+        self.run_isolated(crate::page_scripts::POPUP_SIZE_SCRIPT, move |answer| done(crate::page_scripts::popup_size(&answer)));
+    }
+
     /// Sends `json` to an extension page view's own page.
     pub fn post_to_page(&self, json: &str) {
         let world = self.0.tab.tarn.borrow().page.as_ref().map(|s| s.world.clone());

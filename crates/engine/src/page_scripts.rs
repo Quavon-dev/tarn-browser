@@ -413,6 +413,24 @@ pub fn site_styles(css: Vec<(String, String)>, dark: Vec<String>) -> Vec<(String
     styles.into_iter().collect()
 }
 
+/// The width and height an extension popup's document asks for, as `[width, height]` in CSS
+/// pixels: its widest line without wrapping, and its height at that width. An async function body
+/// for the engine's isolated world; `popup_size` reads the answer.
+pub const POPUP_SIZE_SCRIPT: &str = r"const root = document.documentElement, kept = root.style.width;
+    root.style.width = 'max-content';
+    const width = Math.ceil(root.getBoundingClientRect().width);
+    root.style.width = width + 'px';
+    const height = Math.ceil(root.getBoundingClientRect().height);
+    root.style.width = kept;
+    return JSON.stringify([width, height]);";
+
+/// The popup's size from `POPUP_SIZE_SCRIPT`'s answer, held to what Chrome allows a popup
+/// (25 to 800 points wide, 25 to 600 high); `None` for an answer that is no size.
+pub fn popup_size(answer: &str) -> Option<(f64, f64)> {
+    let [width, height] = serde_json::from_str::<[f64; 2]>(answer).ok()?;
+    (width.is_finite() && height.is_finite() && width > 0. && height > 0.).then(|| (width.clamp(25., 800.), height.clamp(25., 600.)))
+}
+
 /// The page's JSON as text when it is a JSON document of at most `max_bytes`, else empty; empty
 /// once the tab shows another origin. An async function body for the engine's isolated world.
 pub fn json_text_script(origin: &Url, max_bytes: usize) -> Option<String> {
@@ -666,6 +684,14 @@ pub fn reveal_script((x, y, width, height): (i32, i32, i32, i32), zoom: f64) -> 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_popup_takes_the_size_its_page_asks_for_within_chromes_limits() {
+        assert_eq!(super::popup_size("[300,120]"), Some((300., 120.)));
+        assert_eq!(super::popup_size("[2000,4]"), Some((800., 25.)));
+        assert_eq!(super::popup_size("[0,200]"), None);
+        assert_eq!(super::popup_size(""), None);
+    }
+
     #[test]
     fn page_keep_reads_the_verdict_and_a_sane_offset() {
         assert_eq!(page_keep(r#"{"edited":true,"x":0,"y":1200.5}"#), PageKeep { edited: true, scroll: (0., 1200.5) });

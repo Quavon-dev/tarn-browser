@@ -21,6 +21,20 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### An extension popup takes its page's size (2026-12-04)
+
+What it does: an extension's popup is as wide and tall as its page asks for, within Chrome's
+limits (25 to 800 points wide, 25 to 600 high), instead of a fixed 360 by 480 points.
+Shared API: `engine::page_scripts::{POPUP_SIZE_SCRIPT, popup_size}`, run in the popup's page once
+it has loaded.
+Reference: `crates/engine/src/tarn_page_windows.rs` (`fit_popup`).
+
+- [x] Windows
+- [ ] macOS — `crates/engine/src/tarn_webkit.rs` sets the popover's `contentSize` to `POPUP_SIZE`
+- [ ] Linux — `linux/src/ui/extensions.rs` (`POPUP_WIDTH`, `POPUP_HEIGHT`)
+- [ ] iOS — the popup screen (`show_popup`) in `mobile/app/src/extensions.rs`
+- [ ] Android — as iOS
+
 ### A peeked page's dialogs (2026-12-04)
 
 What it does: when the page in a link peek or mini window calls `alert`, `confirm` or `prompt`,
