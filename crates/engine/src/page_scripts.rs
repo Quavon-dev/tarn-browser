@@ -651,6 +651,19 @@ pub fn scroll_script((x, y): (f64, f64)) -> String {
     )
 }
 
+/// Centres the viewport on a find match at `(x, y, width, height)` in view pixels when the match
+/// lies outside it; Chromium reports a match below the fold without scrolling to it.
+pub fn reveal_script((x, y, width, height): (i32, i32, i32, i32), zoom: f64) -> String {
+    let zoom = if zoom.is_finite() && zoom > 0. { zoom } else { 1. };
+    let (x, y) = (f64::from(x), f64::from(y));
+    let (left, top, right, bottom) = (x / zoom, y / zoom, (x + f64::from(width)) / zoom, (y + f64::from(height)) / zoom);
+    format!(
+        r"const out = (a, b, size) => a < 0 || b > size ? (a + b - size) / 2 : 0;
+            scrollBy({{ left: out({left}, {right}, innerWidth), top: out({top}, {bottom}, innerHeight), behavior: 'instant' }});
+            return '';"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -660,6 +673,10 @@ mod tests {
         assert_eq!(page_keep(""), PageKeep::default(), "Lockdown and failed scripts answer empty");
         assert!(scroll_script((f64::NAN, -3.)).contains("left: 0, top: 0,"));
         assert!(scroll_script((0., 640.)).contains("left: 0, top: 640,"));
+        assert!(reveal_script((28, 1573, 28, 17), 1.).contains("out(1573, 1590, innerHeight)"));
+        assert!(reveal_script((30, 300, 30, 60), 1.5).contains("out(20, 40, innerWidth), top: out(200, 240,"));
+        assert!(reveal_script((0, 10, 0, 0), f64::NAN).contains("out(10, 10, innerHeight)"));
+        assert!(reveal_script((i32::MAX, 0, i32::MAX, 0), 1.).contains("out(2147483647, 4294967294, innerWidth)"));
     }
 
     #[test]

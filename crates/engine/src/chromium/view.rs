@@ -1927,15 +1927,16 @@ wrap_find_handler! {
     }
 
     impl FindHandler {
-        fn on_find_result(&self, browser: Option<&mut Browser>, _identifier: i32, count: i32, _selection_rect: Option<&Rect>, active_match_ordinal: i32, final_update: i32) {
+        fn on_find_result(&self, browser: Option<&mut Browser>, _identifier: i32, count: i32, selection_rect: Option<&Rect>, active_match_ordinal: i32, final_update: i32) {
             let Some(tab) = tab(self.id) else { return };
             if final_update != 1 {
                 return;
             }
+            let host = browser.and_then(|b| b.host());
             if count > 0
                 && active_match_ordinal < 1
                 && let Some(forward) = tab.select_first.take()
-                && let Some(host) = browser.and_then(|b| b.host())
+                && let Some(host) = &host
             {
                 host.find(Some(&CefString::from(tab.last_find.borrow().as_str())), i32::from(forward), 0, 1);
                 return;
@@ -1943,6 +1944,16 @@ wrap_find_handler! {
             if let Some(found) = tab.found.borrow().as_ref() {
                 let count = usize::try_from(count).unwrap_or(0).min(crate::page_scripts::FIND_COUNT_MAX);
                 found(count, usize::try_from(active_match_ordinal).ok().filter(|at| (1..=count).contains(at)));
+            }
+            #[cfg(windows)]
+            if tab.lockdown_view.get() {
+                return;
+            }
+            if active_match_ordinal >= 1
+                && let (Some(rect), Some(host)) = (selection_rect, host)
+            {
+                let script = crate::page_scripts::reveal_script((rect.x, rect.y, rect.width, rect.height), 1.2f64.powf(host.zoom_level()));
+                isolated(&tab, host, &script, false, |_| {});
             }
         }
     }
