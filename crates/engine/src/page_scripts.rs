@@ -436,13 +436,15 @@ pub fn popup_size(answer: &str) -> Option<(f64, f64)> {
 /// an inert one, so nothing is requested again and none of the page's code runs. An async function
 /// body for the engine's isolated world.
 pub fn page_source_script(origin: &Url, max_chars: usize) -> Option<String> {
-    let origin = script_string(&origin.origin().ascii_serialization())?;
+    // A file's origin is opaque to `url`; both engines report it to the page as "file://".
+    let origin = script_string(&if origin.scheme() == "file" { "file://".to_owned() } else { origin.origin().ascii_serialization() })?;
     Some(format!(
         r"if (location.origin !== {origin} || !document.documentElement) return '';
             const type = document.doctype ? new XMLSerializer().serializeToString(document.doctype) + '\n' : '';
             const root = document.implementation.createHTMLDocument('').importNode(document.documentElement, true);
             root.querySelectorAll('style[data-tarn-site]').forEach(e => e.remove());
-            return (type + root.outerHTML).slice(0, {max_chars});"
+            const all = type + root.outerHTML;
+            return all.slice(0, /[\uD800-\uDBFF]/.test(all.charAt({max_chars} - 1)) ? {max_chars} + 1 : {max_chars});"
     ))
 }
 
@@ -703,7 +705,9 @@ mod tests {
     fn page_source_reads_only_the_origin_it_was_asked_for() {
         let script = super::page_source_script(&url::Url::parse("https://a.test/x?y").unwrap(), 10).unwrap();
         assert!(script.contains(r#"location.origin !== "https://a.test""#));
-        assert!(script.contains(".slice(0, 10)"));
+        let file = super::page_source_script(&url::Url::parse("file:///tmp/a.html").unwrap(), 10).unwrap();
+        assert!(file.contains(r#"location.origin !== "file://""#));
+        assert!(script.contains("charAt(10 - 1)) ? 10 + 1 : 10)"), "a cut never splits a surrogate pair");
         assert!(script.contains("style[data-tarn-site]"), "Shield's own styles are not the page's");
         assert!(script.contains("createHTMLDocument('').importNode"), "a copy in the live document would load its images");
     }
