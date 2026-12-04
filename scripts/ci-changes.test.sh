@@ -26,20 +26,24 @@ expect "code mobile" mobile/app/src/lib.rs
 expect "code mobile" mobile/app/assets/brand/icon.png
 expect "code nsh mobile linux" nsh-shared/src/theme.rs
 [[ "$(EVENT=workflow_dispatch "$script" | grep -c '=true')" == 5 ]] || { echo "ci-changes: manual runs must run every job" >&2; status=1; }
-for event in push workflow_dispatch; do
+for event in push workflow_dispatch schedule; do
   [[ "$(EVENT=$event "$script" | grep -c '=true')" == 5 ]] || { echo "ci-changes: $event must run every job" >&2; status=1; }
 done
 repo="$(mktemp -d)"
-(
-  cd "$repo"
-  git init -q
-  mkdir -p crates/x && seq 1 50 > crates/x/sec.rs && git add . && git -c commit.gpgsign=false -c user.name=t -c user.email=t@t commit -qm a
-  mkdir docs && git mv crates/x/sec.rs docs/sec.rs && git -c commit.gpgsign=false -c user.name=t -c user.email=t@t commit -qm b
-  [[ "$(EVENT=pull_request "$script" | grep -c '=true')" == 5 ]]
-) || { echo "ci-changes: moving code into docs/ must still run every job" >&2; status=1; }
+trap 'rm -rf "$repo" "${fake:-}"' EXIT
+commit() { git -C "$repo" -c commit.gpgsign=false -c user.name=t -c user.email=t@t commit -qm "$1"; }
+in_repo() { (cd "$repo" && env "$@" "$script" | grep -c '=true') || true; }
+git -C "$repo" init -q
+mkdir -p "$repo/crates/x" && seq 1 50 > "$repo/crates/x/sec.rs" && git -C "$repo" add . && commit a
+mkdir "$repo/docs" && git -C "$repo" mv crates/x/sec.rs docs/sec.rs && commit b
+[[ "$(in_repo EVENT=pull_request)" == 5 ]] || { echo "ci-changes: moving code into docs/ must still run every job" >&2; status=1; }
+[[ "$(in_repo EVENT=merge_group)" == 5 ]] || { echo "ci-changes: a queue entry moving code into docs/ must still run every job" >&2; status=1; }
+echo note > "$repo/docs/note.md" && git -C "$repo" add . && commit c
+[[ "$(in_repo EVENT=merge_group)" == 0 ]] || { echo "ci-changes: a merge queue entry that changes only docs must skip the builds" >&2; status=1; }
+[[ "$(in_repo EVENT=merge_group BASE="$(git -C "$repo" rev-list --max-parents=0 HEAD)")" == 5 ]] \
+  || { echo "ci-changes: a merge queue entry must count every change since main" >&2; status=1; }
 # A push reuses a pull request's CI only for the exact tree that passed; anything else runs every job.
 fake="$(mktemp -d)"
-trap 'rm -rf "$repo" "$fake"' EXIT
 cat > "$fake/gh" <<'GH'
 #!/usr/bin/env bash
 [[ "${FAKE_FAIL:-}" == 1 ]] && exit 1
@@ -47,6 +51,7 @@ case "$2" in
   */commits/*/pulls) echo "${FAKE_PR_HEAD:-}" ;;
   */commits/"$SHA") echo tree-main ;;
   */commits/*) echo "${FAKE_HEAD_TREE:-tree-main}" ;;
+  *event=merge_group) echo "${FAKE_QUEUE_RUN:-}" ;;
   */runs*) echo "${FAKE_RUN:-completed success}" ;;
 esac
 GH
@@ -58,4 +63,7 @@ push() { env PATH="$fake:$PATH" EVENT=push GH_REPO=o/r SHA=012345678901234567890
 [[ "$(push FAKE_PR_HEAD=abc FAKE_HEAD_TREE=tree-other)" == 5 ]] || { echo "ci-changes: another tree must run every job" >&2; status=1; }
 [[ "$(push FAKE_PR_HEAD=)" == 5 ]] || { echo "ci-changes: a push without a merged pull request must run every job" >&2; status=1; }
 [[ "$(push FAKE_PR_HEAD=abc FAKE_FAIL=1)" == 5 ]] || { echo "ci-changes: an API error must run every job" >&2; status=1; }
+[[ "$(push FAKE_PR_HEAD= FAKE_QUEUE_RUN='completed success')" == 0 ]] || { echo "ci-changes: a push of a commit that passed the merge queue must skip" >&2; status=1; }
+[[ "$(push FAKE_PR_HEAD= FAKE_QUEUE_RUN='completed failure')" == 5 ]] || { echo "ci-changes: a failed merge queue run must not be reused" >&2; status=1; }
+[[ "$(push FAKE_PR_HEAD= FAKE_QUEUE_RUN='in_progress null')" == 5 ]] || { echo "ci-changes: an unfinished merge queue run must not be reused" >&2; status=1; }
 exit "$status"

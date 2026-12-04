@@ -631,9 +631,17 @@ Applied by hand in the repository and organisation settings; no workflow changes
       pushed, every review conversation resolved,
       CodeRabbit's included), require the status checks `check`, `macos`, `windows`, `nsh-shared`,
       `ios`, `android`, `linux`, `flatpak`, `deny`, `coverage` and `dco` from GitHub Actions (all
-      jobs of `ci.yml`, which runs on every pull request; a job the change does not touch is
-      skipped and counts as passed), require
-      code scanning results from CodeQL (security alerts high or higher, alerts errors), block force
+      jobs of `ci.yml`, which runs on every pull request and merge queue entry; a job the change
+      does not touch is skipped and counts as passed) without requiring the branch to be up to
+      date, require a merge queue that merges with merge commits (`dco` exempts a clean merge
+      commit, not a squash), one pull request at a time (build concurrency 1 and group size 1,
+      so each push to `main` is one pull request, as `chromium-update.yml`'s `tag` job and the
+      CI lookups of `nightly.yml` and `start-release.yml` expect) and "Only merge non-failing
+      pull requests" on, and tests each entry on top of `main`, so a pull request is never
+      pushed again, and re-approved, only to catch up with `main` (Scorecard counts the queue as
+      up-to-date branches from v5.7.0, `scorecard-action` v2.6.0); require code scanning results
+      from CodeQL (security alerts high or higher, alerts errors; `codeql.yml` runs on merge
+      queue entries too, or the queue waits for it forever), block force
       pushes, restrict deletions. No bypass, for people or apps: the update app's pull requests
       run CI and wait for review like any other. Never add GitHub Actions itself: every workflow
       token on every branch acts as GitHub Actions.
