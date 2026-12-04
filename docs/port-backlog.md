@@ -21,6 +21,20 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### A new profile's first space takes the profile's name (2026-12-04)
+
+What it does: a profile made in the profile editor starts with one space named after the profile
+instead of "Home", so the space switcher no longer lists several spaces called "Home".
+Shared API: `store::Store::create_profile` with the space names.
+Reference: `crates/app/src/profiles.rs` (the `None` arm that creates the profile).
+
+- [x] Windows
+- [x] macOS — shared code, not yet built or run on a Mac
+- [ ] Linux — `linux/src/ui/profiles.rs` fills the new profile's space field with "Home", and
+  `linux/src/browser/profiles.rs` creates `["Home", "", ""]`
+- [ ] iOS — `mobile/app` has no profile editor yet; name the first space after the profile when it gets one
+- [ ] Android — as iOS
+
 ### View Page Source (2026-12-04)
 
 What it does: View Page Source in the command bar and the View menu shows the active tab's markup
@@ -48,7 +62,7 @@ Reference: `crates/ui/src/controls.rs` (`find_in`, `findable`), `crates/app/src/
 (`scroll_to_found`).
 
 - [x] Windows
-- [ ] macOS — the shared code is written but not yet built or run on a Mac
+- [x] macOS — shared code, not yet built or run on a Mac
 - [ ] Linux — `linux/src/ui/settings.rs` filters panes only (`found`)
 - [ ] iOS — `mobile/app/src/ui/panels.rs` filters panes only
 - [ ] Android — as iOS
@@ -77,7 +91,7 @@ Shared API: `engine::Event::Prompt` with `PromptKind::{Alert, Confirm, Text}`.
 Reference: `crates/app/src/link_peek.rs` (`on_peek_event`, `move_link_peek_to_tab`).
 
 - [x] Windows
-- [ ] macOS — the shared code is written but not yet built or run on a Mac
+- [x] macOS — shared code, not yet built or run on a Mac
 - [ ] Linux — `linux/src/browser/link_peek.rs` declines them (`on_peek_event`, "prompt"); Open in
   Tab loads the page again, so the dialog would need a card in the peek itself
   (`linux/src/ui/link_peek.rs`)

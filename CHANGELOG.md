@@ -264,7 +264,7 @@ All notable changes to Tarn are documented in this file. The format is based on
   while a page has the keyboard, where Ctrl+Y stays the page's Redo; F5 reloads also when the
   sidebar or the address field has the keyboard. Tarn's own keys still work; a custom shortcut
   you had set to Ctrl+H or Ctrl+J goes back to its default.
-- On Windows and in Chromium tabs on macOS, Chrome's own download bubble no longer opens over the
+- On Windows, Chrome's own download bubble no longer opens over the
   page when a download starts; Tarn's download notice and list show it, as in WebKit tabs.
 - On macOS and Windows, a narrow address field no longer cuts "Not Secure — " down to "Secure — "
   for a plain HTTP page: the warning shortens before the host and is never cut from its start.
@@ -291,20 +291,20 @@ All notable changes to Tarn are documented in this file. The format is based on
 - On macOS and Windows, the Reader, Mute and engine buttons in the address field stay where they
   are when the pointer reaches the field; Share and Bookmark appear to their left, so a click
   aimed at Reader no longer lands on Bookmark.
-- On macOS and Windows, Reopen Closed Tab puts a tab back where it was in the sidebar instead of
+- Reopen Closed Tab puts a tab back where it was in the sidebar instead of
   at the end of the list.
 - On Windows, an extension's popup closes when you click Tarn's sidebar or toolbar, and takes the
   size of what it shows instead of a fixed 360 by 480 points. Clicking the extension's button while
-  its popup is open closes it, on macOS too, instead of opening it again.
+  its popup is open closes it instead of opening it again.
 - On macOS and Windows, Settings search scrolls to the first setting whose name or description
   holds what you typed, instead of only showing the pane it is in.
 - On Windows, the menu you open by right-clicking a page follows Tarn's light or dark theme instead of
   Windows' own setting.
 - On Windows, DevTools opens over the right part of Tarn's window instead of in a small window at
   the screen's top left corner.
-- On macOS and Windows, an IP address too long for the address field or a split view's header
+- An IP address too long for the address field or a split view's header
   loses its end instead of its start.
-- On macOS and Windows, deleting a note, snippet or AI command in Settings asks first, as on
+- Deleting a note, snippet or AI command in Settings asks first, as on
   Linux, iOS and Android, instead of removing it at the first click.
 - On macOS and Windows, a page in a link peek that shows an alert, a confirmation or a question moves into
   a tab and asks there, instead of the dialog being dropped or answered Cancel.
