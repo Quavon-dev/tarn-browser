@@ -216,15 +216,24 @@ define_class!(
                 Some(inner) => {
                     let policy = inner.decide(web, action, preferences, self.ivars().level);
                     // SAFETY: plain property reads on the live navigation action and its frame, on the main thread.
-                    let resend = unsafe { action.navigationType() == WKNavigationType::FormResubmitted && action.targetFrame().is_none_or(|f| f.isMainFrame()) };
+                    let main = unsafe { action.targetFrame().is_none_or(|f| f.isMainFrame()) };
+                    // SAFETY: a plain property read on the live navigation action, on the main thread.
+                    let resend = main && unsafe { action.navigationType() == WKNavigationType::FormResubmitted };
                     if policy != WKNavigationActionPolicy::Allow {
                         inner.end_popup();
+                        if main {
+                            inner.end_pull();
+                        }
                     } else if resend {
                         // SAFETY: the request of a live navigation action, read on the main thread.
                         let url = ns_url(unsafe { action.request() }.URL());
                         let (handler, preferences, web, action, weak) = (handler.copy(), preferences.retain(), web.retain(), action.retain(), Rc::downgrade(&inner));
                         let reply = RcBlock::new(move |send: Bool| {
-                            let inner = weak.upgrade().filter(|_| send.as_bool());
+                            let alive = weak.upgrade();
+                            if let Some(i) = alive.as_ref().filter(|_| !send.as_bool()) {
+                                i.end_pull();
+                            }
+                            let inner = alive.filter(|_| send.as_bool());
                             if inner.as_ref().is_some_and(|i| i.defer_frame(&web, &action, &preferences, &handler)) {
                                 return;
                             }
@@ -409,6 +418,11 @@ define_class!(
     }
 
     impl Handler {
+        #[unsafe(method(pullReload:))]
+        fn pull_reload(&self, _control: &AnyObject) {
+            self.emit("pullReload", json!(null));
+        }
+
         #[unsafe(method(observeValueForKeyPath:ofObject:change:context:))]
         fn observe(&self, path: Option<&NSString>, object: Option<&AnyObject>, _change: Option<&NSDictionary>, _context: *mut c_void) {
             let Some(web) = object.and_then(|o| o.downcast_ref::<WebView>()) else { return };

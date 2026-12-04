@@ -14,7 +14,7 @@ use objc2::rc::Retained;
 use objc2::runtime::{Bool, NSObjectProtocol, ProtocolObject};
 use objc2::{MainThreadMarker, msg_send, sel};
 use objc2_foundation::{NSError, NSInteger, NSOperationQueue, NSString, NSURL, NSURLCredential, NSURLCredentialPersistence, NSURLRequest};
-use objc2_ui_kit::{UIUserInterfaceStyle, UIView, UIViewAutoresizing};
+use objc2_ui_kit::{UIColor, UIControlEvents, UIRefreshControl, UIUserInterfaceStyle, UIView, UIViewAutoresizing};
 use objc2_web_kit::{
     WKContentRuleList, WKContentRuleListStore, WKContentWorld, WKNavigationAction, WKNavigationActionPolicy, WKNavigationType, WKPermissionDecision,
     WKUserContentController, WKWebViewConfiguration, WKWebpagePreferences,
@@ -72,6 +72,7 @@ pub(crate) struct Props {
     file: bool,
     active: bool,
     dark: bool,
+    accent: Option<[f64; 4]>,
     pub(crate) split_links: bool,
     /// The certificates the user confirmed in this profile (threat model S7).
     pub(crate) cert_exceptions: engine::cert::Exceptions,
@@ -146,7 +147,17 @@ fn page_origin(web: &WebView) -> String {
 
 impl Inner {
     pub fn emit(&self, name: &str, data: Value) {
+        if matches!(name, "finished" | "failed" | "stopped" | "certificate_error" | "crashed") {
+            self.end_pull();
+        }
         self.context.emit(name, data);
+    }
+
+    pub(crate) fn end_pull(&self) {
+        let Ok(built) = self.built.try_borrow() else { return };
+        if let Some(pull) = built.as_ref().and_then(|b| b.web.scroll_view().refreshControl()).filter(|p| p.isRefreshing()) {
+            pull.endRefreshing();
+        }
     }
 
     /// Whether this tab may start another download now (`view_policy::DOWNLOAD_BURST`).
@@ -302,6 +313,14 @@ impl Inner {
         web.set_back_forward_gestures(true);
         apply_dark(&web, self.props.borrow().dark);
         let handler = Handler::new(mtm, Rc::downgrade(self), level);
+        let pull = UIRefreshControl::new(mtm);
+        apply_accent(&pull, self.props.borrow().accent);
+        // SAFETY: `Handler` implements `pullReload:`; the control holds its target unretained, and
+        // `teardown` takes the control off the view before the built view drops the handler.
+        unsafe { pull.addTarget_action_forControlEvents(Some(&handler), sel!(pullReload:), UIControlEvents::ValueChanged) };
+        let scroll = web.scroll_view();
+        scroll.setAlwaysBounceVertical(true);
+        scroll.setRefreshControl(Some(&pull));
         web.set_navigation_delegate(Some(ProtocolObject::from_ref(&*handler)));
         web.set_ui_delegate(Some(ProtocolObject::from_ref(&*handler)));
         for path in OBSERVED {
@@ -355,6 +374,7 @@ impl Inner {
             }
             old.web.set_navigation_delegate(None);
             old.web.set_ui_delegate(None);
+            old.web.scroll_view().setRefreshControl(None);
             old.web.stop_loading();
             old.web.removeFromSuperview();
         }
@@ -593,6 +613,7 @@ impl Inner {
                     let started = if name == "reload" { web.reload() } else { web.reload_from_origin() };
                     if started.is_none() {
                         self.shell_history.set(false);
+                        self.end_pull();
                         let wanted = {
                             let props = self.props.borrow();
                             let url = props.load.as_ref().and_then(|(u, _)| Url::parse(u).ok());
@@ -652,6 +673,12 @@ impl Inner {
             settle(pending, false, &Value::Null);
         }
     }
+}
+
+fn apply_accent(pull: &UIRefreshControl, accent: Option<[f64; 4]>) {
+    let color = accent.map(|[r, g, b, a]| UIColor::colorWithRed_green_blue_alpha(r, g, b, a));
+    // SAFETY: main thread (a main-thread-only control); a nil tint restores the default.
+    unsafe { pull.setTintColor(color.as_deref()) };
 }
 
 fn apply_dark(web: &WebView, dark: bool) {
@@ -726,6 +753,14 @@ impl NativeComponent for TarnWebView {
                 "tab" => props.tab = text(),
                 "active" => props.active = value.and_then(Value::as_bool).unwrap_or(false),
                 "dark" => props.dark = value.and_then(Value::as_bool).unwrap_or(false),
+                "accent" => {
+                    props.accent =
+                        value.and_then(Value::as_array).and_then(|c| <[f64; 4]>::try_from(c.iter().map(Value::as_f64).collect::<Option<Vec<_>>>()?).ok());
+                    if let Some(pull) = self.0.web().and_then(|web| web.scroll_view().refreshControl()) {
+                        apply_accent(&pull, props.accent);
+                    }
+                    return;
+                }
                 "splitLinks" => {
                     props.split_links = value.and_then(Value::as_bool).unwrap_or(false);
                     return;

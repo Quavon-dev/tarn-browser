@@ -176,6 +176,7 @@ impl Ui {
         if &*e.name == "pressed" && self.read(|s| s.model.active == Some(key)) {
             return;
         }
+        pulled(&e.name);
         if &*e.name == browser_core::extensions::STORE_EVENT {
             extensions::store_link(self, key, e.data["id"].as_str().unwrap_or_default());
         }
@@ -501,6 +502,13 @@ fn web_view(ui: Ui, item: ReadSignal<ViewProps>) -> impl IntoElement {
         .child(page)
 }
 
+/// iOS's refresh control plays its own haptic; Android's does not.
+fn pulled(name: &str) {
+    if cfg!(target_os = "android") && name == "pullReload" {
+        tarn_nsh_shared::haptics::play(browser_core::haptics::Event::Refresh);
+    }
+}
+
 fn page_props(page: NativeView, ui: Ui, item: impl Fn() -> ViewProps + Copy + 'static) -> NativeView {
     page.prop("tab", move || json!(item().tab))
         .prop("profile", move || json!(item().profile))
@@ -514,6 +522,10 @@ fn page_props(page: NativeView, ui: Ui, item: impl Fn() -> ViewProps + Copy + 's
         .prop("safeBrowsing", move || json!(item().safe_browsing))
         .prop("certExceptions", move || engine::cert::Exception::list_to_json(&item().cert_exceptions))
         .prop("dark", move || json!(!Theme::is_light()))
+        .prop("accent", move || {
+            let accent = Theme::accent();
+            json!([accent.r, accent.g, accent.b, accent.a])
+        })
         .prop("splitLinks", move || json!(ui.wide()))
         .prop("assistantMenu", move || json!(item().assistant))
         .prop("extensionMenu", move || item().extension_menu)
@@ -541,6 +553,7 @@ fn mini_window(ui: Ui) -> impl IntoElement {
                 .prop("miniTitle", move || json!(heading.get().0))
                 .prop("miniSite", move || json!(heading.get().1))
                 .on_native_event(move |e: &NativeEvent| {
+                    pulled(&e.name);
                     let mut commands = Vec::new();
                     let moves = matches!(&*e.name, crate::mini_window::EVENT | "blocked");
                     ui.run(

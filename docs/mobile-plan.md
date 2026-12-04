@@ -53,6 +53,7 @@ after the device owner's check, and there is no remote debugging.
 | command | `find` | `{text, backwards}` | Emits `found` |
 | command | `clearFind` | none | Removes the highlight a `find` left, when the find bar closes or its text is emptied: iOS removes the marks (`clearAllDecoratedFoundText`; the current match was only marked, so nothing stays selected), Android `clearMatches()`, which clears it (gap below). Emits nothing |
 | prop | `dark` | bool | The colour scheme pages see (`prefers-color-scheme`), from the shell's theme, not the system's: iOS the web view's `overrideUserInterfaceStyle`, Android the theme of the context the WebView is made with (see the differences below). Default false |
+| prop | `accent` | `[r, g, b, a]` | The theme's accent (0 to 1), which the pull-to-reload spinner takes. Default the platform's colour |
 | prop | `splitLinks` | bool | Whether a link's long-press menu offers Open Link in Split View next to Open Link in New Tab (both take the pop-up checks of `popup`): true while the layout is wide enough for splits. iOS adds both to WebKit's menu (`webView:contextMenuConfigurationForElement:completionHandler:`), Android shows them as the WebView's context menu. Default false |
 | command | `answer` | `{id, accept, text?, user?, password?, silence?}` | Answers a `prompt`; an unanswered prompt is declined when the component is destroyed. `silence: true` ("Block requests from this page") declines it and every other pending prompt, and the page's later dialogs and permission requests, until its next navigation (S23). Linux only so far; iOS and Android still need it |
 | command | `zoom` | `{factor}` | 0.5 to 3.0 (`engine::view_policy::zoom_factor`); 1.0 is the page's own size |
@@ -68,6 +69,7 @@ after the device owner's check, and there is no remote debugging.
 | event | `found` | `{matched, current?}` | The number of matches, 0 for none; `current` (from 1) is the highlighted match, on iOS and Android (`browser_core::find::count_label` shows "1 of 2") |
 | event | `history` | `{canGoBack, canGoForward}` | The back/forward list changed without a commit: a same-document navigation (`pushState`, a fragment). iOS observes `canGoBack`/`canGoForward`, Android sends it from `doUpdateVisitedHistory` |
 | event | `pressed` | none | A touch went down on the page; it still reaches the page. A split pane on a tablet takes the focus. iOS reports it from the component's view (`hitTest:withEvent:` for touches, not hover), Android from the web view's touch listener |
+| event | `pullReload` | none | The user pulled the page down from its top; the shell reloads the tab as its Reload button does, and the spinner stops when the load finishes, fails or stops. iOS: a `UIRefreshControl` on the web view's scroll view; Android: a `SwipeRefreshLayout` around the WebView that starts only for a touch beginning at the page's top that the page hands past it (`onOverScrolled`), so a page scrolling an element of its own, or one with `overscroll-behavior` off, keeps the gesture. Android plays Tarn's Refresh haptic when haptics are on; gap on iOS: `UIRefreshControl` plays the system's own haptic, which has no switch, even with Tarn's haptics off |
 | event | `crashed` | none | The content process ended; the shell reloads at most once per minute |
 
 Store ids: an ephemeral store lives as long as the shell holds its `Data` (until the private space closes, Clear
@@ -1024,7 +1026,8 @@ and Touch; a stored Mac shows as Gestures there, and Settings marks Gestures, un
 
 Gestures, offered on every size, replaces the top and bottom bars with one bar at the bottom and gives the
 page the rest of the screen. Its deck of cards is the Tabs screen; a long press on a card opens the Tabs list,
-so every Tabs action stays reachable, and other long presses reach what the bar leaves out. Which swipe
+so every Tabs action stays reachable, and other long presses reach what the bar leaves out. In every layout,
+pulling the page down from its top reloads it (`pullReload`). Which swipe
 switches tabs, opens or leaves the deck, tucks the bar away or closes a card is decided in the shared core, so
 a client that adds the layout reuses those thresholds rather than tuning its own. Deck previews are page
 captures held in memory only, a few at a time, taken when the deck opens or a swipe leaves a tab, and dropped

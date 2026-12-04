@@ -428,6 +428,21 @@ fn a_crashed_tab_reloads_once_until_a_page_finishes() {
 }
 
 #[test]
+fn pulling_a_page_down_reloads_the_tab_it_shows() {
+    let (_dir, mut shell) = open();
+    shell.set_wide(true);
+    let a = active(&shell);
+    let b = shell.new_tab(Some("https://b.example/")).unwrap();
+    assert_eq!(shell.event(b, "pullReload", &Value::Null, 1), shell.active_command("reload", Value::Null));
+    shell.activate(a);
+    shell.split_with(b);
+    shell.activate(a);
+    assert_eq!(shell.event(b, "pullReload", &Value::Null, 2), vec![Effect::Command(b, "reload", Value::Null)], "a split pane reloads itself");
+    shell.close_tab(b);
+    assert_eq!(shell.event(b, "pullReload", &Value::Null, 3), vec![], "a closed tab reloads nothing");
+}
+
+#[test]
 fn popups_open_tabs_and_failures_show() {
     let (_dir, mut shell) = open();
     shell.navigate("https://opener.test/");
@@ -1514,6 +1529,7 @@ fn a_single_link_from_another_app_opens_in_a_mini_window_on_a_tablet_and_open_in
     shell.mini_event("committed", &page);
     assert_eq!(shell.mini_heading(), Some(("Docs".to_owned(), "docs.test".to_owned())));
     assert_eq!(shell.mini_event("prompt", &json!({ "id": 7, "kind": "alert" })), vec![("answer", json!({ "id": 7, "accept": false }))]);
+    assert_eq!(shell.mini_event("pullReload", &Value::Null), vec![("reload", Value::Null)]);
     shell.mini_event(tarn_mobile::mini_window::EVENT, &json!({ "action": "open" }));
     assert!(shell.mini.is_none() && shell.mini_view().is_none());
     assert_eq!(shell.tab_count(), 6);
