@@ -626,6 +626,8 @@ pub(crate) fn bind_keys(cx: &mut App, keymap: &[(String, &'static dyn gpui::Acti
     ]);
     if cfg!(windows) {
         cx.bind_keys([
+            KeyBinding::new("alt-left", Back, None),
+            KeyBinding::new("alt-right", Forward, None),
             KeyBinding::new("f5", Reload, None),
             KeyBinding::new("ctrl-h", menubar::ShowHistory, None),
             KeyBinding::new("ctrl-j", ToggleDownloads, None),

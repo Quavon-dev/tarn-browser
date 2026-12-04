@@ -1957,7 +1957,7 @@ wrap_keyboard_handler! {
         #[cfg(windows)]
         fn on_pre_key_event(&self, _browser: Option<&mut Browser>, event: Option<&KeyEvent>, os_event: Option<&mut sys::MSG>, _is_keyboard_shortcut: Option<&mut i32>) -> i32 {
             let (Some(event), Some(msg)) = (event, os_event) else { return 0 };
-            if event.type_ == KeyEventType::RAWKEYDOWN && forwarded(event.modifiers, event.windows_key_code) {
+            if event.type_ == KeyEventType::RAWKEYDOWN && forwarded(event.modifiers, event.windows_key_code) && !history_key(event.modifiers, event.windows_key_code) {
                 // SAFETY: `msg.hwnd` is Chromium's window inside the shell window, on this thread; the key
                 // state the shell reads is still this key press's.
                 unsafe {
@@ -2007,6 +2007,15 @@ fn once_per_key_press(event: &NSEvent, perform: impl FnOnce() -> bool) -> bool {
     let handled = perform();
     LAST.set((event.timestamp(), handled));
     handled
+}
+
+/// Alt+Left and Alt+Right: Chromium steps a page's own history with them, after the page may
+/// take them, so they reach the shell's Back and Forward only from outside a page.
+#[cfg(windows)]
+fn history_key(modifiers: u32, key: i32) -> bool {
+    use sys::cef_event_flags_t as F;
+    let others = F::EVENTFLAG_CONTROL_DOWN.0 | F::EVENTFLAG_SHIFT_DOWN.0 | F::EVENTFLAG_COMMAND_DOWN.0;
+    u64::from(modifiers) & F::EVENTFLAG_ALT_DOWN.0 as u64 != 0 && u64::from(modifiers) & others as u64 == 0 && matches!(key, 0x25 | 0x27)
 }
 
 /// Whether a key press with these CEF modifiers and Windows virtual-key code also goes to the shell:
@@ -3571,6 +3580,8 @@ mod tests {
         assert!(super::forwarded(ctrl, i32::from(b'L')));
         assert!(super::forwarded(ctrl | shift, i32::from(b'T')));
         assert!(super::forwarded(alt, 0x25));
+        assert!(super::history_key(alt, 0x25) && super::history_key(alt, 0x27), "Alt+Left and Alt+Right");
+        assert!(!super::history_key(alt | shift, 0x25) && !super::history_key(ctrl | alt, 0x27) && !super::history_key(alt, 0x26));
         assert!(!super::forwarded(ctrl | alt, i32::from(b'Q')), "AltGr types characters");
         assert!(!super::forwarded(ctrl, 0x11), "Ctrl alone");
         assert!(!super::forwarded(alt, 0x12), "Alt alone");

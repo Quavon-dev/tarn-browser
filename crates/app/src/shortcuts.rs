@@ -23,9 +23,11 @@ pub(crate) enum Keys {
     Fixed(&'static str),
 }
 
-pub(crate) const FIXED: [(Shortcut, &str, &str); 14] = [
+pub(crate) const FIXED: [(Shortcut, &str, &str); 16] = [
     (Shortcut::CloseAllTabs, "Select tab 1–8", "⌘1 ⌘2 ⌘3 ⌘4 ⌘5 ⌘6 ⌘7 ⌘8"),
     (Shortcut::PreviousTab, "Next or previous tab, other keys", "⌘} ⌘{ ⌥⌘→ ⌥⌘←"),
+    (Shortcut::Back, "Back, other key", "⌥←"),
+    (Shortcut::Forward, "Forward, other key", "⌥→"),
     (Shortcut::Reload, "Reload, other key", "F5"),
     (Shortcut::ZoomIn, "Zoom in, other key", "⌘+"),
     (Shortcut::Print, "Open link in a peek", "⇧-click"),
@@ -40,7 +42,7 @@ pub(crate) const FIXED: [(Shortcut, &str, &str); 14] = [
     (Shortcut::ToggleShortcuts, "Quit", "⌘Q"),
 ];
 
-const WINDOWS_ONLY: [&str; 4] = ["F10", "F5", "⌃J", "⌃H"];
+const WINDOWS_ONLY: [&str; 6] = ["F10", "⌥←", "⌥→", "F5", "⌃J", "⌃H"];
 
 pub(crate) fn sections() -> Vec<(&'static str, Vec<(&'static str, Keys)>)> {
     core::SECTIONS
