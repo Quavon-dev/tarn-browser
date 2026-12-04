@@ -432,7 +432,11 @@ fn bookmark_button(b: &Browser, site: &Site, field: &'static str, cx: &mut Conte
     let url = site.url.as_ref().map(Url::to_string);
     let marked = url.as_deref().is_some_and(|u| b.is_bookmarked(u));
     let (glyph, tip) = if marked { (Icon::StarFill, "Remove Bookmark") } else { (Icon::Star, "Bookmark This Tab") };
-    let button = if marked && b.bookmarked_at.is_some_and(|(k, at)| b.model.active == Some(k) && at.elapsed() < CONFIRM) {
+    let button = if marked
+        && b.bookmarked_at
+            .as_ref()
+            .is_some_and(|(k, at_url, at)| b.model.active == Some(*k) && b.tab_url(*k).as_deref() == Some(at_url) && at.elapsed() < CONFIRM)
+    {
         let tick = rise_in(div().child(icon(Icon::Check, 14., Theme::accent())), "bookmark-confirm", 5., ui::motion::reduced());
         chip_frame("bookmark", true).child(tick)
     } else {

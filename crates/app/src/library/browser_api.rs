@@ -46,7 +46,7 @@ impl Browser {
         let id = bookmarks::bookmark(self.store(space.private), space.space.profile_id, &self.bookmarks, &url, &title, now())?;
         self.reload_bookmarks(cx);
         if let Some(active) = self.model.active.filter(|a| key.is_none_or(|k| k == *a)) {
-            self.bookmarked_at = Some((active, std::time::Instant::now()));
+            self.bookmarked_at = Some((active, url.to_string(), std::time::Instant::now()));
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(ui::motion::CONFIRM).await;
                 this.update(cx, |_, cx| cx.notify()).ok();

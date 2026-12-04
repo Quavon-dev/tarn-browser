@@ -360,7 +360,7 @@ pub struct Browser {
     /// When Reload was last asked for, so its arrow spins at least `SPIN` even for a cached page.
     pub(crate) reload_spin: Option<(TabKey, Instant)>,
     /// When the active tab was last bookmarked, so the star shows a check mark for `CONFIRM`.
-    pub(crate) bookmarked_at: Option<(TabKey, Instant)>,
+    pub(crate) bookmarked_at: Option<(TabKey, String, Instant)>,
     /// The address field under the pointer, which then shows its Share and Bookmark buttons.
     pub(crate) address_hovered: Option<&'static str>,
     pub(crate) pane_hovered: Option<TabKey>,
@@ -530,10 +530,9 @@ impl Browser {
                     }
                     Msg::Found(key, count, current) => {
                         if b.model.active == Some(key) {
-                            if count == 0 && !b.find_was_miss {
+                            if browser_core::motion::turned_on(std::mem::replace(&mut b.find_was_miss, count == 0), count == 0) {
                                 b.find_missed += 1;
                             }
-                            b.find_was_miss = count == 0;
                             b.find_count = Some((count, current));
                             cx.notify();
                         }

@@ -148,8 +148,7 @@ pub fn shake_on<E: Element>(missed: impl Fn() -> bool + 'static, element: E) -> 
 }
 
 fn turned_on(was: &Cell<bool>, now: bool) -> bool {
-    let before = was.replace(now);
-    now && !before
+    browser_core::motion::turned_on(was.replace(now), now)
 }
 
 pub fn fading<E: Element>(element: E) -> E {
@@ -204,7 +203,7 @@ pub fn spin() -> MotionSpec {
 pub fn spinner(size: f32, glyph: impl IntoElement) -> View {
     let turn = motion();
     effect(move || {
-        if animates(reduce_motion(), lifecycle()) {
+        if animates(reduced(), lifecycle()) {
             drop(untracked(|| turn.play(spin())));
         } else {
             turn.stop();
@@ -502,10 +501,10 @@ pub fn rolling<K: PartialEq + 'static>(site: impl Fn() -> K + 'static, count: im
     let last = stored(None::<K>);
     let target = stored(None::<f32>);
     effect(move || {
-        let (key, n) = (site(), count() as f32);
+        let (key, n, reduce) = (site(), count() as f32, reduced());
         let same = last.with(|l| l.replace(key)).is_some_and(|k| last.with(|l| l.as_ref() == Some(&k)));
         let moved = target.with(|t| t.replace(n)) != Some(n);
-        if !same {
+        if !same || reduce {
             tween.from_to(n, n, Duration::ZERO);
         } else if moved {
             tween.from_to(tween.get_untracked(), n, ROLL);
@@ -522,6 +521,7 @@ pub fn progressing(share: impl Fn() -> f32 + 'static) -> impl Fn() -> f32 + Copy
     effect(move || {
         let (to, from) = (share(), tween.get_untracked());
         match target.with(|t| t.replace(to)) {
+            _ if reduced() => tween.from_to(to, to, Duration::ZERO),
             Some(last) if last == to => {}
             Some(_) if to >= from => tween.from_to(from, to, SLIDE),
             _ => tween.from_to(to, to, Duration::ZERO),
@@ -784,13 +784,6 @@ pub fn transition_ms(duration: Duration) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_miss_after_a_match_shakes_again() {
-        let was = Cell::new(false);
-        let seen: Vec<bool> = [true, true, false, true, false, false, true].iter().map(|&now| turned_on(&was, now)).collect();
-        assert_eq!(seen, [true, false, false, true, false, false, true]);
-    }
 
     #[test]
     fn motion_runs_only_in_the_foreground_without_reduce_motion() {
