@@ -311,6 +311,11 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- Sync picks up changes from your other devices within seconds on macOS, Windows and Linux, as
+  soon as their file in the sync folder changes, instead of up to a minute later; on iOS and
+  Android it also syncs each time Tarn comes back to the foreground. On macOS, Settings › Sync
+  now finds Google Drive's My Drive under the name your system's language gives it; on Windows it
+  also offers iCloud Drive.
 - On iOS and Android with a hardware keyboard, the address field you type into stays clear of the
   system's home indicator instead of sitting under it.
 - Opening a note or snippet in Settings puts the cursor in its first field, so on iOS and Android the

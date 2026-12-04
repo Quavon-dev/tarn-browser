@@ -4,7 +4,7 @@
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use ai::secrets::{Keyring, SERVICE, Secrets};
 use browser_core::sync::{self, FsDir, SyncKey};
@@ -18,17 +18,13 @@ use crate::controls::{accent_pill, group, pill};
 use crate::icons;
 use crate::theme::Theme;
 
-/// How often Tarn looks at the folder, and how soon after a local change it writes.
-const EVERY: Duration = Duration::from_secs(60);
-const AFTER_CHANGE: Duration = Duration::from_secs(10);
-
 #[derive(Default)]
 struct State {
     key: Option<Arc<SyncKey>>,
     running: bool,
     error: Option<String>,
     last_run: Option<Instant>,
-    changes_seen: i64,
+    seen: (u64, i64),
 }
 
 thread_local! {
@@ -40,7 +36,7 @@ fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
     STATE.with_borrow_mut(f)
 }
 
-/// Once per run: loads the key when sync is on, then syncs every minute and soon after local changes.
+/// Once per run: loads the key when sync is on, then syncs soon after the folder or the profile changes, and every minute.
 pub fn start(ui: Ui) {
     if STARTED.replace(true) {
         return;
@@ -59,48 +55,53 @@ pub fn start(ui: Ui) {
             }))
         });
     }
-    drop(set_interval(AFTER_CHANGE, || {
+    drop(set_interval(sync::CHECK_EVERY, || {
         let Some(ui) = WINDOWS.with_borrow(|w| w.first().copied()) else { return };
         forget_stale_key(ui);
-        if read(ui, |b| sync::config(&b.core.disk)).flatten().is_none() {
+        let Some(Some((config, revision))) = read(ui, |b| sync::config(&b.core.disk).map(|c| (c, b.core.disk.sync_revision().unwrap_or_default()))) else {
+            return;
+        };
+        if with(|s| s.running || s.key.is_none()) {
             return;
         }
-        let changes = read(ui, |b| b.core.disk.sync_revision().ok()).flatten().unwrap_or_default();
-        if with(|s| s.last_run.is_none_or(|at| at.elapsed() >= EVERY) || changes != s.changes_seen) {
-            run(ui, || {});
-        }
+        Owner::detached().run(|| {
+            drop(spawn(async move {
+                let Ok(stamp) = blocking(move || FsDir(PathBuf::from(config.folder)).stamp()).await else { return };
+                if with(|s| sync::due(s.last_run, s.seen, (stamp, revision))) {
+                    run(ui, || {});
+                }
+            }))
+        });
     }));
 }
 
 /// One sync round on a connection of its own, off the UI thread; every window reloads what it applied.
+/// What the round started from counts as seen, so a change made while it ran brings another.
 pub fn run(ui: Ui, done: impl FnOnce() + 'static) {
     let Some(Some(config)) = read(ui, |b| sync::config(&b.core.disk)) else { return };
     let Some(key) = with(|s| (!s.running).then(|| s.key.clone()).flatten()) else { return };
-    let changes = read(ui, |b| b.core.disk.sync_revision().ok()).flatten().unwrap_or_default();
-    with(|s| {
-        s.running = true;
-        s.changes_seen = changes;
-    });
+    with(|s| s.running = true);
+    let revision = read(ui, |b| b.core.disk.sync_revision().ok()).flatten().unwrap_or_default();
     Owner::detached().run(|| {
         drop(spawn(async move {
-            let report = blocking(move || {
-                let store = Store::open(&crate::data::root()).map_err(|e| e.to_string())?;
-                sync::run(&store, &FsDir(PathBuf::from(config.folder)), &key).map_err(|e| e.to_string())
+            let (stamp, report) = blocking(move || {
+                let dir = FsDir(PathBuf::from(config.folder));
+                let stamp = dir.stamp();
+                (stamp, Store::open(&crate::data::root()).map_err(|e| e.to_string()).and_then(|store| sync::run(&store, &dir, &key).map_err(|e| e.to_string())))
             })
             .await
-            .unwrap_or_else(|e| Err(e.to_string()));
-            finished(ui, report);
+            .unwrap_or_else(|e| (0, Err(e.to_string())));
+            finished(ui, report, (stamp, revision));
             done();
         }))
     });
 }
 
-fn finished(ui: Ui, report: Result<sync::Report, String>) {
-    let changes = read(ui, |b| b.core.disk.sync_revision().ok()).flatten().unwrap_or_default();
+fn finished(ui: Ui, report: Result<sync::Report, String>, seen: (u64, i64)) {
     with(|s| {
         s.running = false;
         s.last_run = Some(Instant::now());
-        s.changes_seen = changes;
+        s.seen = seen;
         s.error = match &report {
             Ok(r) if r.refused > 0 => Some(format!("{} sync file(s) could not be opened or were older than before, and were left out.", r.refused)),
             Ok(_) => None,
@@ -152,7 +153,7 @@ fn turn_on(ui: Ui, profile: Id, folder: PathBuf, passphrase: String, join: bool,
             match outcome {
                 Ok((key, report)) => {
                     with(|s| s.key = Some(Arc::new(key)));
-                    finished(ui, Ok(report));
+                    finished(ui, Ok(report), (0, 0));
                 }
                 Err(e) => {
                     with(|s| s.running = false);

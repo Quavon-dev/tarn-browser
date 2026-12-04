@@ -946,6 +946,7 @@ pub fn App() -> impl IntoElement {
     });
     effect(move || {
         if lifecycle() == nsh_core::platform::Lifecycle::Active {
+            untracked(|| sync::run(ui));
             spawn(async {
                 crate::platform::device_state().await;
             });
