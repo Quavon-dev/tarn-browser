@@ -118,7 +118,7 @@ fn fill(paint: Paint, r: Rect, reach: f32) -> CanvasPaint {
     }
 }
 
-fn paint(p: Painter, prim: &Prim, page: Rgba) -> Painter {
+pub(crate) fn paint(p: Painter, prim: &Prim, page: Rgba) -> Painter {
     match *prim {
         Prim::Rect { rect, radius, paint } => {
             p.fill_style(fill(paint, rect, rect.w.hypot(rect.h) / 2.)).begin_path().round_rect(bounds(rect), Points(radius)).fill()

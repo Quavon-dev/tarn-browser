@@ -5,8 +5,7 @@
 //! and writing each choice through the setting that already holds it. Nothing here makes a
 //! request: pinned apps are sleeping tiles until opened, and import reads local files only.
 
-pub mod dive;
-pub mod intro;
+pub mod glide;
 pub mod privacy;
 
 use shield::ShieldLevel;
@@ -17,6 +16,8 @@ use crate::layout::TabPlacement;
 use crate::shortcuts::{CtrlTab, Keystrokes, ctrl_tab, set_ctrl_tab};
 use crate::theme_library::{self, Tint};
 
+/// The lake blue of setup's pictures, as `0xRRGGBB`.
+pub const LAKE: u32 = 0x4a9be8;
 pub const SETTING: &str = "onboarding";
 const PENDING: &str = "pending";
 

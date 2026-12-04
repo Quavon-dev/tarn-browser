@@ -375,6 +375,11 @@ If item 1 fails, the fallback is a sidebar in its own WebView2 with the stricter
 - **No Liquid Glass:** Windows has no counterpart of macOS 26's glass material
   (`NSGlassEffectView`); Settings does not offer Liquid Glass there.
 
+- **Logo choice and pinned icons:** Settings › Appearance › Logo sets the icon of Tarn's windows and
+  their taskbar buttons (`WM_SETICON` and the window class). A pinned taskbar button and the Start
+  menu entry show the shortcut's icon, which the installer sets from `tarn.ico`, and an app cannot
+  change a pinned shortcut's icon per user setting.
+
 - **Hang pings and pointer motion:** macOS sends the hung-page ping only after a key press, click
   or scroll within `engine::lifecycle::PING_WHILE_USED`; Windows' `GetLastInputInfo` reports the
   last input of any kind and cannot leave out pointer motion, so there a moving pointer keeps the

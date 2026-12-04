@@ -73,7 +73,7 @@ pub const PANES: [PaneInfo; 14] = [
         pane: Pane::Appearance,
         name: "Appearance",
         summary: "Theme, accent and layout.",
-        words: "theme dark light match system accent colour color layout touch gestures rows design toolbar tabs top",
+        words: "theme dark light match system accent colour color logo icon mark original layout touch gestures rows design toolbar tabs top",
     },
     PaneInfo { pane: Pane::Privacy, name: "Protection", summary: "Blocking, sites and your data.", words: "privacy history clear export delete data" },
     PaneInfo {

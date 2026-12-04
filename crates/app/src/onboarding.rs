@@ -3,21 +3,20 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, LazyLock};
+use std::time::{Duration, Instant};
 
 use browser_core::command::ENGINES;
 use browser_core::layout::TabPlacement;
-use browser_core::onboarding::dive::{self, Layer};
-use browser_core::onboarding::intro::LAKE;
+use browser_core::onboarding::glide;
 use browser_core::onboarding::privacy;
-use browser_core::onboarding::{self as setup, ANGLES, APPS, Bar, Client, Flow, Follow, Pace, SAMPLE_TABS, Source, Step, Target};
+use browser_core::onboarding::{self as setup, ANGLES, APPS, Bar, Client, Flow, Follow, LAKE, Pace, SAMPLE_TABS, Source, Step, Target};
 use browser_core::shortcuts::CtrlTab;
 use browser_core::theme_library::Tint;
 use gpui::{
     Animation, AnimationExt, AnyElement, Bounds, Context, ElementId, FocusHandle, FontWeight, Image, ImageFormat, InteractiveElement, IntoElement,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point, Rgba, Stateful, StatefulInteractiveElement, Styled, Window,
-    canvas, div, linear_color_stop, linear_gradient, prelude::FluentBuilder, px, relative, rgb,
+    canvas, div, linear_color_stop, linear_gradient, prelude::FluentBuilder, px, relative, rgb, rgba,
 };
 use shield::ShieldLevel;
 use ui::controls::{button, group, segment, segmented, swatch, tab_stop};
@@ -39,12 +38,9 @@ pub(crate) struct Setup {
     dragging: Option<Bar>,
     /// Installed app icons: `Source::ALL`, then `APPS`.
     icons: Icons,
-    /// The first-launch intro plays over the window; its timer starts with its first frame, once
-    /// the mark's parts are rendered (`intro_layers`, kept only while setup lasts).
+    /// The first-launch intro plays over the window from its first frame.
     intro: bool,
-    intro_timed: Cell<bool>,
-    intro_layers: Option<IntroLayers>,
-    intro_rendering: bool,
+    intro_start: Cell<Option<Instant>>,
     /// The tab that was showing when setup opened over it, shown again when setup ends.
     resume: Option<browser_core::tabs::TabKey>,
 }
@@ -86,9 +82,7 @@ impl Browser {
             dragging: None,
             icons: Vec::new(),
             intro: false,
-            intro_timed: Cell::new(false),
-            intro_layers: None,
-            intro_rendering: false,
+            intro_start: Cell::new(None),
             resume,
         });
         cx.spawn(async move |this, cx| {
@@ -110,7 +104,7 @@ impl Browser {
         self.model.active.is_none() && self.command_mode.is_none() && !self.overlay_open() && self.setup_target().is_some()
     }
 
-    /// The first launch opens setup behind a short intro: the view falls into the mark's lake.
+    /// The first launch opens setup behind a short intro: the view glides over a lake to the mark.
     pub(crate) fn play_setup_intro(&mut self) {
         if self.pref(crate::prefs::Pref::ReduceMotion) {
             return;
@@ -120,35 +114,9 @@ impl Browser {
         }
     }
 
-    /// Renders the mark's parts off the main thread, so they are ready when the dive begins.
-    pub(crate) fn warm_intro_layers(&mut self, cx: &mut Context<Self>) {
-        let Some(s) = self.setup.as_mut().filter(|s| s.intro && !s.intro_rendering) else { return };
-        s.intro_rendering = true;
-        let started = PRERENDER.lock().ok().and_then(|mut p| p.take());
-        cx.spawn(async move |this, cx| {
-            let layers = cx
-                .background_executor()
-                .spawn(async move {
-                    match started {
-                        Some(render) => render.join().ok().flatten(),
-                        None => render_layers().map(Arc::new),
-                    }
-                })
-                .await;
-            this.update(cx, |b, cx| {
-                if let Some(s) = &mut b.setup {
-                    s.intro_layers = Some(layers);
-                    cx.notify();
-                }
-            })
-            .ok();
-        })
-        .detach();
-    }
-
     fn end_intro_later(cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(dive::DURATION).await;
+            cx.background_executor().timer(glide::DURATION).await;
             this.update(cx, |b, cx| {
                 if let Some(s) = &mut b.setup {
                     s.intro = false;
@@ -1238,7 +1206,7 @@ fn keycap(text: &str) -> gpui::Div {
 }
 
 fn mark(size: f32) -> gpui::Img {
-    crate::content::MARK_IMAGE.clone().map_or_else(|| gpui::img(ui::icon::MARK), gpui::img).size(px(size)).flex_none()
+    crate::content::chosen_mark().size(px(size)).flex_none()
 }
 
 fn pill(text: impl Into<gpui::SharedString>) -> gpui::Div {
@@ -1373,151 +1341,72 @@ fn constellation(b: &Browser, s: &Setup, reduce: bool) -> AnyElement {
         .into_any_element()
 }
 
-/// The mark's parts as images, back to front: mountains, ridge, foreground and lake, each drawn
-/// where it sits in the mark; `None` when the mark could not be drawn.
-type IntroLayers = Option<Arc<[Arc<gpui::RenderImage>; 4]>>;
-static PRERENDER: std::sync::Mutex<Option<std::thread::JoinHandle<IntroLayers>>> = std::sync::Mutex::new(None);
+/// The app icon, drawn large enough to stay sharp where the intro lands it on a large window.
+static INTRO_ICON: LazyLock<Option<Arc<gpui::RenderImage>>> = LazyLock::new(|| crate::content::mark_image(ui::icon::MARK, 768));
 
-/// Lets go of a launch render nobody took, when the intro did not play after all.
-pub(crate) fn drop_prerender() {
-    drop(PRERENDER.lock().ok().and_then(|mut p| p.take()));
-}
-
-/// Starts rendering the mark's parts at launch, before any window opens, when the intro is due.
-pub(crate) fn prerender_intro_layers() {
-    if let Ok(mut pending) = PRERENDER.lock() {
-        *pending = Some(std::thread::spawn(|| render_layers().map(Arc::new)));
-    }
-}
-const LAYER_SIDE: u32 = 1600;
-
-fn mark_parts(svg: &str) -> Option<Vec<resvg::usvg::Group>> {
-    let tree = resvg::usvg::Tree::from_str(svg, &resvg::usvg::Options::default()).ok()?;
-    // The parts are the groups beside the mark's background, inside its app-icon clip.
-    fn find(group: &resvg::usvg::Group) -> Option<Vec<resvg::usvg::Group>> {
-        let parts: Vec<resvg::usvg::Group> =
-            group.children().iter().filter_map(|n| if let resvg::usvg::Node::Group(g) = n { Some((**g).clone()) } else { None }).collect();
-        if parts.len() == 4 && matches!(group.children().first(), Some(resvg::usvg::Node::Path(_))) {
-            return Some(parts);
-        }
-        group.children().iter().find_map(|n| if let resvg::usvg::Node::Group(g) = n { find(g) } else { None })
-    }
-    find(tree.root())
-}
-
-fn render_layers() -> Option<[Arc<gpui::RenderImage>; 4]> {
-    use gpui::AssetSource;
-    let svg = ui::icon::Assets.load(ui::icon::MARK).ok()??;
-    let parts = mark_parts(std::str::from_utf8(&svg).ok()?)?;
-    let scale = LAYER_SIDE as f32 / 1024.;
-    let render = |part: &resvg::usvg::Group| {
-        let node = resvg::usvg::Node::Group(Box::new(part.clone()));
-        let bbox = node.abs_layer_bounding_box()?;
-        let mut pixmap = resvg::tiny_skia::Pixmap::new(LAYER_SIDE, LAYER_SIDE)?;
-        let transform = resvg::tiny_skia::Transform::from_scale(scale, scale).pre_translate(bbox.x(), bbox.y());
-        resvg::render_node(&node, transform, &mut pixmap.as_mut())?;
-        Some(pixmap)
-    };
-    let pixmaps: Vec<Option<resvg::tiny_skia::Pixmap>> = std::thread::scope(|scope| {
-        parts.iter().map(|part| scope.spawn(move || render(part))).collect::<Vec<_>>().into_iter().map(|h| h.join().ok().flatten()).collect()
+/// Builds the intro's scene and its icon at launch, before any window opens, when the intro is due.
+pub(crate) fn warm_intro() {
+    std::thread::spawn(|| {
+        glide::warm();
+        LazyLock::force(&INTRO_ICON);
     });
-    let images: Option<Vec<Arc<gpui::RenderImage>>> = pixmaps.into_iter().map(|p| crate::content::pixmap_image(p?)).collect();
-    images?.try_into().ok()
 }
 
-/// The first-launch dive over the whole window, as `browser_core::onboarding::dive` choreographs it.
-fn intro(size: gpui::Size<Pixels>, parts: IntroLayers) -> AnyElement {
+/// The first-launch glide over the whole window at progress `t`, as `browser_core::onboarding::glide`
+/// choreographs it.
+fn intro(size: gpui::Size<Pixels>, t: f32) -> AnyElement {
     let (w, h) = (f32::from(size.width), f32::from(size.height));
-    let white = |a: f32| alpha(rgb(0xffffff), a);
-    let mark_layers = [Layer::Mountains, Layer::Ridge, Layer::Front, Layer::Lake].into_iter().enumerate().filter_map(|(ix, layer)| {
-        let image = parts.as_ref()?[ix].clone();
-        Some(animate_linear_once(div().absolute().child(gpui::img(image).size_full()), ("setup-dive-mark", ix), move |e, t| {
-            let p = dive::pose(layer, t);
-            let (side, lake_x, lake_y) = dive::place(w, h, t);
-            let shown = side * p.scale;
-            e.opacity(p.opacity).left(px(lake_x - dive::FOCUS.0 * shown + p.x * side)).top(px(lake_y - dive::FOCUS.1 * shown + p.y * side)).size(px(shown))
-        }))
-    });
-    let water = animate_linear_once(div().absolute().inset_0(), "setup-dive-water", |e, t| {
-        let [top, bottom] = dive::water(t);
-        e.opacity(dive::pose(Layer::Water, t).opacity).bg(linear_gradient(180., linear_color_stop(rgb(top), 0.), linear_color_stop(rgb(bottom), 1.)))
-    });
-    let half = |angle: f32| div().flex_1().w_full().bg(linear_gradient(angle, linear_color_stop(white(0.), 0.), linear_color_stop(white(0.75), 1.)));
-    let surface = animate_linear_once(
-        div().absolute().left_0().right_0().h(px(h * 0.3)).flex().flex_col().child(half(180.)).child(half(0.)),
-        "setup-dive-surface",
-        move |e, t| {
-            let p = dive::pose(Layer::Surface, t);
-            e.opacity(p.opacity).top(px(h * p.y - h * 0.15))
+    let scene = canvas(
+        |_, _, _| {},
+        move |bounds, _, window, cx| {
+            let mut alphabet = None;
+            for prim in glide::frame(w, h, t) {
+                crate::content::backdrop::paint(&prim, bounds.origin, &mut alphabet, window, cx);
+            }
         },
-    );
-    let glow = animate_linear_once(
-        div().absolute().left_0().right_0().h(px(h * 0.7)).bg(linear_gradient(180., linear_color_stop(white(0.32), 0.), linear_color_stop(white(0.), 1.))),
-        "setup-dive-glow",
-        move |e, t| {
-            let p = dive::pose(Layer::Glow, t);
-            e.opacity(p.opacity).top(px(h * (p.y + 0.12)))
-        },
-    );
-    let motes = (0..dive::MOTES).map(move |ix| {
-        let (x, y, d) = dive::spot(Layer::Mote(ix));
-        animate_linear_once(div().absolute().size(px(d)).rounded_full().bg(white(1.)).left(px(x * w)), ("setup-dive-mote", ix), move |e, t| {
-            let p = dive::pose(Layer::Mote(ix), t);
-            e.opacity(p.opacity).top(px((y + p.y) * h))
-        })
+    )
+    .absolute()
+    .size_full();
+    let (rect, shown) = glide::icon(w, h, t);
+    let icon = (shown > 0.).then(|| {
+        INTRO_ICON.clone().map_or_else(|| gpui::img(ui::icon::MARK), gpui::img).absolute().left(px(rect.x)).top(px(rect.y)).size(px(rect.w)).opacity(shown)
     });
-    let line = animate_linear_once(
-        div().absolute().left_0().right_0().flex().justify_center().font_family("Georgia").text_size(px(34.)).text_color(white(0.94)).child(dive::LINE),
-        "setup-dive-line",
-        move |e, t| {
-            let p = dive::pose(Layer::Line, t);
-            e.opacity(p.opacity).top(px(h * (0.46 + p.y)))
-        },
-    );
-    let fade_in = |a: f32| linear_gradient(90., linear_color_stop(white(0.), 0.), linear_color_stop(white(a), 1.));
-    let trail = animate_linear_once(
+    let label = |l: glide::Label, text: &'static str, colour: u32, weight: FontWeight| {
         div()
             .absolute()
-            .left(px(w * 0.06))
-            .bottom(px(h * 0.12))
-            .h(px(8.))
+            .left(px(l.centre_x - w))
+            .w(px(2. * w))
+            .top(px(l.top))
             .flex()
-            .items_center()
-            .child(div().absolute().left_0().right_0().h(px(8.)).rounded_full().bg(fade_in(0.12)))
-            .child(div().absolute().left_0().right_0().h(px(2.)).rounded_full().bg(fade_in(0.9))),
-        "setup-dive-trail",
-        move |e, t| {
-            let p = dive::pose(Layer::Trail, t);
-            e.opacity(p.opacity).w(px(w * 0.6 * p.scale))
-        },
-    );
-    let hint = animate_linear_once(
-        div().absolute().bottom_6().left_0().right_0().flex().justify_center().text_size(px(TEXT_SMALL)).child("Press any key to skip"),
-        "setup-dive-hint",
-        move |e, t| {
-            let p = dive::pose(Layer::Hint, t);
-            let deep = dive::pose(Layer::Water, t).opacity > 0.5;
-            e.opacity(p.opacity).text_color(if deep { white(0.7) } else { alpha(rgb(0x5b6478), 1.) })
-        },
-    );
-    let veil = div()
+            .justify_center()
+            .text_size(px(l.size))
+            .line_height(relative(1.))
+            .font_weight(weight)
+            .text_color(rgba(colour))
+            .opacity(l.opacity)
+            .child(text)
+    };
+    let hint = div()
+        .absolute()
+        .bottom_6()
+        .left_0()
+        .right_0()
+        .flex()
+        .justify_center()
+        .text_size(px(TEXT_SMALL))
+        .text_color(alpha(rgba(glide::HINT_COLOR), glide::hint(t)))
+        .child("Press any key to skip");
+    div()
         .absolute()
         .inset_0()
         .overflow_hidden()
-        .bg(rgb(dive::SKY))
-        .children(mark_layers)
-        .child(water)
-        .child(glow)
-        .children(motes)
-        .child(surface)
-        .child(line)
-        .child(trail)
-        .child(hint);
-    animate_linear_once(veil, "setup-dive", |e, t| e.opacity(dive::pose(Layer::Veil, t).opacity))
-}
-
-fn animate_linear_once<E: IntoElement + 'static>(element: E, id: impl Into<ElementId>, step: impl Fn(E, f32) -> E + 'static) -> AnyElement {
-    ui::motion::animate_linear(element, id, dive::DURATION, false, step)
+        .opacity(glide::veil(t))
+        .child(scene)
+        .children(icon)
+        .child(label(glide::name(w, h, t), glide::NAME, glide::NAME_COLOR, FontWeight::BOLD))
+        .child(label(glide::tagline(w, h, t), glide::TAGLINE, glide::TAGLINE_COLOR, FontWeight::NORMAL))
+        .child(hint)
+        .into_any_element()
 }
 
 /// Rings that keep spreading out from the shield, as if it pushed trackers away.
@@ -1905,7 +1794,7 @@ pub(crate) fn render(b: &Browser, cx: &mut Context<Browser>) -> Option<AnyElemen
 }
 
 /// The first-launch intro over the whole window while setup waits under it.
-pub(crate) fn intro_overlay(b: &Browser, size: gpui::Size<Pixels>, cx: &mut Context<Browser>) -> Option<AnyElement> {
+pub(crate) fn intro_overlay(b: &Browser, window: &mut Window, cx: &mut Context<Browser>) -> Option<AnyElement> {
     let s = b.setup.as_ref().filter(|s| s.intro && !ui::motion::reduced())?;
     let skip = cx.listener(|b, _: &MouseDownEvent, _, cx| {
         if let Some(s) = &mut b.setup {
@@ -1913,19 +1802,24 @@ pub(crate) fn intro_overlay(b: &Browser, size: gpui::Size<Pixels>, cx: &mut Cont
         }
         cx.notify();
     });
-    let overlay = div().id("setup-intro").absolute().inset_0().occlude().on_mouse_down(MouseButton::Left, skip);
-    let Some(layers) = s.intro_layers.clone() else { return Some(overlay.bg(rgb(dive::SKY)).into_any_element()) };
-    if !s.intro_timed.replace(true) {
+    let start = s.intro_start.get().unwrap_or_else(|| {
+        let now = Instant::now();
+        s.intro_start.set(Some(now));
         Browser::end_intro_later(cx);
-    }
-    Some(overlay.child(intro(size, layers)).into_any_element())
+        now
+    });
+    let t = (start.elapsed().as_secs_f32() / glide::DURATION.as_secs_f32()).min(1.);
+    window.request_animation_frame();
+    let overlay = div().id("setup-intro").absolute().inset_0().occlude().on_mouse_down(MouseButton::Left, skip);
+    Some(overlay.child(intro(window.viewport_size(), t)).into_any_element())
 }
 
 #[cfg(test)]
 mod tests {
     #[test]
-    fn intro_layers_come_from_the_four_parts_of_the_mark() {
-        assert!(super::render_layers().is_some(), "mountains, ridge, foreground and lake");
+    fn the_intro_icon_is_drawn_sharp() {
+        let icon = super::INTRO_ICON.as_ref().expect("the bundled mark rasterizes");
+        assert_eq!(icon.size(0), gpui::size(gpui::DevicePixels(768), gpui::DevicePixels(768)));
     }
 
     #[test]

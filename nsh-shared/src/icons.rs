@@ -107,6 +107,7 @@ pub const SQUARE: &str = include_str!("../../crates/ui/icons/square.svg");
 pub const MESSAGE_CIRCLE: &str = include_str!("../../crates/ui/icons/message-circle.svg");
 pub const SQUARE_PEN: &str = include_str!("../../crates/ui/icons/square-pen.svg");
 pub const MARK: &str = include_str!("../../crates/ui/brand/mark.svg");
+pub const MARK_ORIGINAL: &str = include_str!("../../crates/ui/brand/mark-original.svg");
 
 pub const NAMED: &[(&str, &str)] = &[
     ("app-window", APP_WINDOW),
@@ -261,7 +262,12 @@ pub fn picture(markup: &str, width: f32, height: f32) -> Svg {
 }
 
 pub fn mark(size: f32) -> Svg {
-    svg(ImageSrc::svg_markup(MARK)).w(px(size)).h(px(size))
+    logo(false, size)
+}
+
+/// The mark the user picked in Settings › Appearance › Logo.
+pub fn logo(original: bool, size: f32) -> Svg {
+    svg(ImageSrc::svg_markup(if original { MARK_ORIGINAL } else { MARK })).w(px(size)).h(px(size))
 }
 
 #[cfg(test)]

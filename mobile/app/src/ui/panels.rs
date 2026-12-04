@@ -374,7 +374,7 @@ fn tab_card(ui: Ui, key: TabKey, title: String, url: String) -> View {
                     move || {
                         let host = browser_core::command::host_of(&url).unwrap_or_default();
                         if host.is_empty() {
-                            return image(icons::MARK).w(px(TAB_ICON)).h(px(TAB_ICON)).mr_2().into_element();
+                            return image(super::logo(ui)()).w(px(TAB_ICON)).h(px(TAB_ICON)).mr_2().into_element();
                         }
                         tarn_nsh_shared::controls::site_tile(ui.read(|s| s.site_icon(&url)), &host, TAB_ICON).mr_2().into_element()
                     }

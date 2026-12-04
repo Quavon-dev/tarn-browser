@@ -116,10 +116,25 @@ Reference: `crates/engine/src/tarn_webkit.rs` (`ExtensionPage::set_servers`), `c
 - [x] iOS
 - [x] Android — private network only; cross-origin reads are a gap (`docs/mobile-plan.md`)
 
+### Original logo as the iOS home-screen icon (2026-12-04)
+
+What it does: Settings › Appearance › Logo › Original also puts the original icon on the home
+screen, as it already does in the Dock, the Windows taskbar and on Android.
+Shared API: `browser_core::prefs::ORIGINAL_LOGO`; `mobile/app/src/platform.rs` `set_app_icon`.
+Reference: Android's launcher aliases in `mobile/android/host/src/main/AndroidManifest.xml`, switched
+from `mobile/android/rust/src/system.rs`.
+
+- [ ] iOS — the bundle must declare the alternate icon (`CFBundleAlternateIcons`, from
+  `mobile/app/assets/brand/icon-original.png`); NSH's packager 0.5.0 refuses `CFBundleIcons` in
+  `ios.infoPlist`, so it needs packager support or a step after packaging; then call
+  `UIApplication.setAlternateIconName` from `mobile/ios/src/system.rs` and from `set_app_icon`
+
 ### Liquid Glass start page (2026-12-03)
 
 What it does: with Liquid Glass on, the start page's search card is glass and the logo is drawn as
-light contours on a glass tile (`GLASS_MARK_IMAGE`, the brand mark without its sky).
+light contours on a glass tile (`GLASS_MARK_IMAGE`, the brand mark without its tile). With
+Settings › Appearance › Logo › Original the start page shows the original logo as it is, since it
+has no separate tile to leave out.
 Shared API: `browser_core::theme_library::{LIQUID_GLASS, LIQUID_CLEAR}`.
 Reference: `crates/app/src/content.rs` (`start_mark`, `contours`, the start card).
 
@@ -245,20 +260,6 @@ Reference: `crates/app/src/tabs.rs` (`ping_page`), `engine::input_idle` (macOS a
 - [ ] Linux — call `ping_while_used` in `linux/src/browser/tab_actions.rs` with the session's idle time
 - [ ] iOS — gate the ping in `mobile/app/src/shell.rs` on the time since the last touch
 - [ ] Android — as iOS
-
-### Dive intro on first launch (2026-11-29)
-
-What it does: the first-launch intro falls into the Tarn mark. Its four parts (mountains, ridge,
-foreground, lake) zoom and part around the lake, the view dives through the surface into water
-that darkens, and one line appears before setup.
-Shared API: `browser_core::onboarding::dive` (`pose`, `place`, `zoom`, `water`, `spot`, `FOCUS`,
-`DURATION`, `LINE`). Remove `onboarding::intro` once every client draws the dive.
-Reference: `crates/app/src/onboarding.rs` (`intro`, `mark_parts`, `render_layers`).
-
-- [x] Windows: the same code in `crates/app`
-- [ ] Linux: `linux/src/ui/onboarding.rs` needs the mark's parts as images and the `dive` poses
-- [ ] iOS: `mobile/app/src/ui/onboarding.rs`, the same
-- [ ] Android: the same
 
 ### Icons for apps pinned in first-run setup (2026-11-29)
 

@@ -397,6 +397,9 @@ fn open_shell() {
             std::fs::create_dir_all(&dir).ok();
             let mut shell = AppShell::open(&dir);
             shell.mini_windows = !Data::private_process() && crate::platform::mini_windows();
+            if !Data::private_process() {
+                crate::platform::set_app_icon(shell.switch_on(browser_core::prefs::ORIGINAL_LOGO));
+            }
             *s.borrow_mut() = Some(shell);
         }
     });
@@ -701,6 +704,10 @@ fn start_shown(ui: Ui) -> bool {
     ui.read(|s| s.active_url().is_empty()) && ui.read(|s| s.model.active).and_then(|a| ui.pane(a)).is_none() && ui.browsing()
 }
 
+fn logo(ui: Ui) -> impl Fn() -> ImageAsset {
+    move || if ui.read_data(|s| s.switch_on(browser_core::prefs::ORIGINAL_LOGO)) { icons::MARK_ORIGINAL } else { icons::MARK }
+}
+
 fn start(ui: Ui) -> impl IntoElement {
     when(
         move || start_shown(ui) && !ui.gesture.get(),
@@ -717,7 +724,7 @@ fn start(ui: Ui) -> impl IntoElement {
                         let r = tarn_nsh_shared::backdrop::rect(b);
                         placed.set(browser_core::backdrop::Rect::new(r.x + SEARCH_SIDE, r.y, r.w - 2. * SEARCH_SIDE, r.h));
                     })
-                    .child(image(icons::MARK).w(px(MARK_SIZE)).h(px(MARK_SIZE)))
+                    .child(image(logo(ui)).w(px(MARK_SIZE)).h(px(MARK_SIZE)))
                     .child(themed(move || bars::private_badge(ui)))
                     .child(themed(move || search_card(ui))),
             )

@@ -44,6 +44,7 @@ pub mod icons {
     pub const SMARTPHONE: ImageAsset = asset!("icons/smartphone.svg");
     pub const FOLDER_OPEN: ImageAsset = asset!("icons/folder-open.svg");
     pub const MARK: ImageAsset = asset!("brand/mark.svg");
+    pub const MARK_ORIGINAL: ImageAsset = asset!("brand/mark-original.svg");
 }
 
 pub fn icon(asset: ImageAsset, color: impl Fn() -> Rgba + 'static) -> impl IntoElement {
