@@ -76,7 +76,8 @@ pub fn start(ui: Ui) {
 }
 
 /// One sync round on a connection of its own, off the UI thread; every window reloads what it applied.
-/// What the round started from counts as seen, so a change made while it ran brings another.
+/// The folder as the round found it and the profile as it sent it count as seen, so a change made
+/// while it ran brings another.
 pub fn run(ui: Ui, done: impl FnOnce() + 'static) {
     let Some(Some(config)) = read(ui, |b| sync::config(&b.core.disk)) else { return };
     let Some(key) = with(|s| (!s.running).then(|| s.key.clone()).flatten()) else { return };
@@ -91,7 +92,8 @@ pub fn run(ui: Ui, done: impl FnOnce() + 'static) {
             })
             .await
             .unwrap_or_else(|e| (0, Err(e.to_string())));
-            finished(ui, report, (stamp, revision));
+            let seen = (stamp, report.as_ref().map_or(revision, |r| r.revision));
+            finished(ui, report, seen);
             done();
         }))
     });
@@ -140,7 +142,7 @@ fn turn_on(ui: Ui, profile: Id, folder: PathBuf, passphrase: String, join: bool,
                 let key = if join { sync::join_key(&store, &dir, &passphrase) } else { sync::new_key(&passphrase) }.map_err(|e| e.to_string())?;
                 Keyring.set(SERVICE, &account, &key.export()).map_err(|e| format!("The key could not be stored: {e}"))?;
                 match sync::enable(&store, &dir, profile, &folder.to_string_lossy(), &key) {
-                    Ok(report) => Ok((key, report)),
+                    Ok(report) => Ok((key, (dir.stamp(), report.revision), report)),
                     Err(e) => {
                         Keyring.delete(SERVICE, &account).ok();
                         sync::disable(&store).ok();
@@ -151,9 +153,9 @@ fn turn_on(ui: Ui, profile: Id, folder: PathBuf, passphrase: String, join: bool,
             .await
             .unwrap_or_else(|e| Err(e.to_string()));
             match outcome {
-                Ok((key, report)) => {
+                Ok((key, seen, report)) => {
                     with(|s| s.key = Some(Arc::new(key)));
-                    finished(ui, Ok(report), (0, 0));
+                    finished(ui, Ok(report), seen);
                 }
                 Err(e) => {
                     with(|s| s.running = false);
