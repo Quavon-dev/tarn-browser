@@ -269,9 +269,8 @@ tests use a test-signed bundle and no network).
   | Find, zoom 125 % | Pass: 5 matches | `find.png`, `zoom-125.png`, `find-zoom.txt` |
   | AT-SPI tree | Pass for names: every button, segment and switch is named; switches are checkable (`check box`) | `atspi-tree.txt`, `settings.png` |
 
-*Design:* the Linux app follows the macOS app (`crates/ui/src/theme.rs`): navy
-backdrop gradient in the brand mark's lake blues, an inset sidebar card with the blue gradient,
-lake-blue 16 % edge and elevation shadow, a Safari-style address capsule that shows the host at rest (`Not Secure — host`
+*Design:* the Linux app follows the macOS app (`crates/ui/src/theme.rs`): the built-in theme's
+slate backdrop gradient, an inset sidebar card with its gradient, a faint cool edge and elevation shadow, a Safari-style address capsule that shows the host at rest (`Not Secure — host`
 in amber for http, long hosts cut at the start), a Spotlight-style start card with the brand mark over
 the theme's backdrop, the drifting ASCII fog by default (`tarn_nsh_shared::backdrop`, a canvas redrawn every `browser_core::backdrop::Scene::period` that holds its frame after `browser_core::effects::IDLE`
 without input, one still frame under the desktop's reduced motion), an accent edge on the active tab row, an accent-tinted New Tab
@@ -499,7 +498,8 @@ windows get NSH's `transparent` attribute and the theme's backdrop lets the desk
 transparency the core keeps readable. Without a compositor only the rounder corners and softer edges
 apply, and Settings offers no Transparency. Gap: no blur behind the window, because GTK 4 and NSH have no
 API to ask for one; a compositor set to blur translucent windows on its own may still do it.
-Gap: no Liquid Glass, as GTK 4 has no glass material like macOS 26's; Settings does not offer it.
+GTK 4 has no glass material like macOS 26's, so Liquid Glass is drawn by Tarn (`browser_core::theme::drawn_glass`):
+a tinted fill with a sheen and light rims, without blur or refraction; Frosted and Clear are not offered.
 
 ### Agent control on Linux
 

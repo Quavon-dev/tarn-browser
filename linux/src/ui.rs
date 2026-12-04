@@ -71,6 +71,7 @@ const CHIP_GLYPH: f32 = 14.;
 /// The sidebar list's width inside its border and padding.
 const LIST_WIDTH: f32 = SIDEBAR_WIDTH - 2. - 16.;
 use crate::webview;
+use browser_core::type_scale::sentence_case;
 
 const PLACEMENT: &str = "linux.window_placement";
 thread_local! {
@@ -239,6 +240,9 @@ pub struct Ui {
     mark_query: Signal<String>,
     mark_edit: Signal<Option<library::MarkEdit>>,
     library_query: Signal<String>,
+    library_focus: Signal<Option<library::Focused>>,
+    /// The Library's Memory count, which `sample` keeps current while the rest of the panel stays.
+    memory_used: Signal<Option<String>>,
     /// The emoji field of the folder panel and the folder it belongs to.
     emoji: Signal<String>,
     emoji_for: Signal<String>,
@@ -434,16 +438,19 @@ fn pong(ui: Ui, key: TabKey, data: &serde_json::Value) {
 }
 
 fn sample(ui: Ui) {
-    let changed = BROWSERS.with_borrow_mut(|windows| {
+    let sampled = BROWSERS.with_borrow_mut(|windows| {
         let b = windows.get_mut(&ui.window)?;
         b.sample_processes();
         let slept = b.expire_keeps(std::time::Instant::now());
         let heavy = b.heavy_tabs();
         let changed = slept || heavy != b.heavy_shown;
         b.heavy_shown = heavy;
-        Some(changed)
+        let used = browser_core::library::Counts { memory: b.memory_used(), ..Default::default() }.label(browser_core::library::Shelf::Memory);
+        Some((changed, used))
     });
-    if changed == Some(true) || ui.panel.get_untracked() == Panel::Memory {
+    let Some((changed, used)) = sampled else { return };
+    ui.memory_used.set(used);
+    if changed || ui.panel.get_untracked() == Panel::Memory {
         act_quietly(ui, |_| {});
     }
 }
@@ -479,6 +486,7 @@ pub fn show(ui: Ui, panel: Panel) {
     ui.mark_query.set(String::new());
     ui.mark_edit.set(None);
     ui.library_query.set(String::new());
+    ui.library_focus.set(None);
     ui.settings_hit.set(None);
     ui.settings_search_fold.set(None);
     ui.emoji_for.set(String::new());
@@ -784,7 +792,7 @@ fn tiles(ui: Ui) -> View {
                 .px_0()
                 .justify_center()
                 .rounded(radius)
-                .bg(move || if active() { Theme::lifted() } else { Theme::raised() })
+                .style_with(move |s| tarn_nsh_shared::sidebar::tile_depth(s, active()))
                 .child(dynamic(move || {
                     let host = item.with(|r| r.host.clone());
                     let glyph = look.get().1.glyph();
@@ -796,16 +804,9 @@ fn tiles(ui: Ui) -> View {
                 .bind_motion(&rise)
                 .w(width)
                 .rounded(radius)
-                .border_1()
-                .border_color(move || match (active(), Theme::is_light()) {
-                    (true, _) => Theme::surface_edge(),
-                    (false, true) => Theme::hairline(),
-                    (false, false) => Theme::clear(),
-                })
                 .on_mouse_enter(move |e: &MouseEvent| peek::hover_row(ui, key, true, e.page_position.y.0))
                 .on_mouse_leave(move |_: &MouseEvent| peek::hover_row(ui, key, false, 0.))
                 .on_context_menu(move |_: &ContextMenuEvent| tab_menu(ui, key))
-                .child(when(move || active() && Theme::is_light(), move || view().absolute().inset_0().rounded(radius).shadow(Theme::elevation(1., 3.))))
                 .child(tile)
                 .into_element()
         },
@@ -933,8 +934,10 @@ fn shown_row(item: ReadSignal<(bool, snapshot::Row)>) -> ReadSignal<snapshot::Ro
     row.read_only()
 }
 
-fn sidebar_rows(ui: Ui, pinned: bool) -> AnyElement {
-    each(
+/// The section's rows, with its loose tabs' highlights gliding between them.
+fn sidebar_rows(ui: Ui, pinned: bool) -> View {
+    let track = motion::Track::new(false);
+    let rows = each(
         move || {
             let rows: Vec<snapshot::Row> = ui.snap.with(|s| s.rows.iter().filter(|r| in_pinned_section(r) == pinned).cloned().collect());
             if pinned { rows.into_iter().map(|r| (false, r)).collect() } else { ui.leaving.around(&rows) }
@@ -942,9 +945,10 @@ fn sidebar_rows(ui: Ui, pinned: bool) -> AnyElement {
         |(gone, r)| (*gone, r.id()),
         move |item, _| match item.get_untracked() {
             (true, row) => leaving_row(ui, &row, MotionChannel::TranslateX, -motion::SWEEP * 1.5),
-            (false, _) => list_row(ui, pinned, shown_row(item)),
+            (false, _) => list_row(ui, pinned, shown_row(item), Some(track)),
         },
-    )
+    );
+    track.around(Theme::selected, Theme::hover, Theme::radius_row(), vec![rows]).flex_col().gap(px(2.))
 }
 
 /// The loose tab row after `key`'s, which a close under the pointer brings to where `key`'s was.
@@ -959,11 +963,11 @@ fn next_loose_tab(s: &Snapshot, key: TabKey) -> Option<TabKey> {
     tabs.iter().position(|k| *k == key).and_then(|ix| tabs.get(ix + 1).copied())
 }
 
-fn list_row(ui: Ui, pinned: bool, item: ReadSignal<snapshot::Row>) -> AnyElement {
+fn list_row(ui: Ui, pinned: bool, item: ReadSignal<snapshot::Row>, track: Option<motion::Track>) -> AnyElement {
     let kind = item.with_untracked(|r| r.kind.clone());
     let top = item.with_untracked(|r| r.depth) == 0;
     match kind {
-        RowKind::Tab(key) => tab_row(ui, pinned, key, item),
+        RowKind::Tab(key) => tab_row(ui, pinned, key, item, track),
         RowKind::Group(id) => groups::group_card(ui, id, item),
         RowKind::Split(_) => view()
             .flex_row()
@@ -973,7 +977,7 @@ fn list_row(ui: Ui, pinned: bool, item: ReadSignal<snapshot::Row>) -> AnyElement
                 |r| r.id(),
                 move |pane, _| {
                     let RowKind::Tab(key) = pane.with_untracked(|r| r.kind.clone()) else { return view().into_element() };
-                    view().flex_1().min_w(px(0.)).child(tab_row(ui, pinned, key, pane)).into_element()
+                    view().flex_1().min_w(px(0.)).child(tab_row(ui, pinned, key, pane, None)).into_element()
                 },
             ))
             .into_element(),
@@ -1025,7 +1029,11 @@ fn close_or_return(ui: Ui, key: TabKey, item: ReadSignal<snapshot::Row>, rest: b
     }
 }
 
-fn tab_row(ui: Ui, pinned: bool, key: TabKey, item: ReadSignal<snapshot::Row>) -> AnyElement {
+fn track_id(key: TabKey) -> u64 {
+    (key.id as u64) << 1 | u64::from(key.private)
+}
+
+fn tab_row(ui: Ui, pinned: bool, key: TabKey, item: ReadSignal<snapshot::Row>, track: Option<motion::Track>) -> AnyElement {
     let depth = indent(ui, item);
     let name = move || item.with(|r| r.label.clone());
     let active = move || item.with(|r| r.active);
@@ -1063,6 +1071,7 @@ fn tab_row(ui: Ui, pinned: bool, key: TabKey, item: ReadSignal<snapshot::Row>) -
     let closing = move || under() || active();
     let tab = keyboard_row(ui, item.with_untracked(snapshot::Row::id), row(move || Some(SharedString::from(name())), move || act(ui, |b| b.activate(key))))
         .on_press_down(move || ui.dragging.set(Some(key)))
+        .when(track.is_some(), |row| row.hover(|s| s.bg(rgba(0))))
         .h(move || px(Theme::tab_row()))
         .relative()
         .pl(move || px(10. + depth() * 16.))
@@ -1071,7 +1080,7 @@ fn tab_row(ui: Ui, pinned: bool, key: TabKey, item: ReadSignal<snapshot::Row>) -
         .bg(move || if dropping().is_some() { Theme::accent_soft() } else { rgba(0) })
         .border_1()
         .border_color(Theme::clear())
-        .child(motion::highlight(move || active() && dropping().is_none(), Theme::selected, Theme::surface_edge, Theme::radius_row()))
+        .child(motion::highlight(move || track.is_none() && active() && dropping().is_none(), Theme::selected, Theme::radius_row()))
         .child(dynamic(move || edge().map(|color| view().absolute().left(px(0.)).top(px(7.)).bottom(px(7.)).w(px(3.)).rounded_full().bg(color))))
         .child(when(move || dropping().is_some(), || view().absolute().inset_0().rounded(px(Theme::radius_row())).border_1().border_color(Theme::accent())))
         .child({
@@ -1149,8 +1158,12 @@ fn tab_row(ui: Ui, pinned: bool, key: TabKey, item: ReadSignal<snapshot::Row>) -
     let below = signal(false);
     // Where the dragged tab lands when dropped here: below this row over its lower half.
     let landing = move || ui.dragging.get().filter(|d| *d != key && hovered.get() && dropping().is_none()).map(|_| below.get());
-    view()
-        .relative()
+    let frame = view().relative();
+    let frame = match track {
+        Some(track) => track.row(track_id(key), active, frame),
+        None => frame,
+    };
+    frame
         .on_mouse_up(move |_: &MouseEvent| split::drop_on_row(ui, key, below.get_untracked()))
         .on_mouse_enter(move |e: &MouseEvent| {
             hover(true);
@@ -1628,8 +1641,9 @@ fn address(ui: Ui) -> View {
         .h(px(FIELD))
         .rounded(move || px(Theme::radius_row()))
         .bg(Secure::chip)
+        .shadow(tarn_nsh_shared::theme::secure_sink())
         .border_1()
-        .border_color(move || if ui.editing.get() { Theme::accent_text() } else { Secure::hairline() })
+        .border_color(move || if ui.editing.get() { Theme::accent_text() } else { Theme::clear() })
         .font_family(SYSTEM_FONT)
         .text_color(Secure::faint)
         .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
@@ -1816,6 +1830,7 @@ fn toggle_tabs_on_top(ui: Ui) {
 }
 
 fn tab_strip(ui: Ui) -> View {
+    let track = motion::Track::new(true);
     let tabs = each(
         move || ui.snap.with(|s| ui.strip_leaving.around(&s.strip)),
         |(gone, r)| (*gone, r.id()),
@@ -1823,17 +1838,15 @@ fn tab_strip(ui: Ui) -> View {
             (true, row) => {
                 view().flex_1().min_w(px(0.)).max_w(px(200.)).child(leaving_row(ui, &row, MotionChannel::TranslateY, motion::TILE_RISE)).into_element()
             }
-            (false, _) => strip_tab(ui, shown_row(item)),
+            (false, _) => strip_tab(ui, shown_row(item), track),
         },
     );
-    over_tabs(ui, view()).flex_row().items_center().gap(px(4.)).pb(px(8.)).min_w(px(0.)).accessible(true).label("Tabs").child(tabs).child(icon_button(
-        icons::PLUS,
-        "New tab",
-        move || new_tab(ui),
-    ))
+    let new = icon_button(icons::PLUS, "New tab", move || new_tab(ui)).into_element();
+    let tabs = track.around(Theme::selected, Theme::hover, Theme::radius_row(), vec![tabs, new]).flex_row().items_center().gap(px(4.));
+    over_tabs(ui, view()).flex_row().items_center().pb(px(8.)).min_w(px(0.)).accessible(true).label("Tabs").child(tabs.flex_1().min_w(px(0.)))
 }
 
-fn strip_tab(ui: Ui, item: ReadSignal<snapshot::Row>) -> AnyElement {
+fn strip_tab(ui: Ui, item: ReadSignal<snapshot::Row>, track: motion::Track) -> AnyElement {
     let RowKind::Tab(key) = item.with_untracked(|r| r.kind.clone()) else { return view().into_element() };
     let pinned = item.with_untracked(|r| r.pinned);
     let name = move || item.with(|r| r.label.clone());
@@ -1842,10 +1855,9 @@ fn strip_tab(ui: Ui, item: ReadSignal<snapshot::Row>) -> AnyElement {
     let chip = row(move || Some(SharedString::from(name())), move || act(ui, |b| b.activate(key)))
         .h(move || px(Theme::tab_row()))
         .gap_2()
-        .bg(move || if active() { Theme::selected() } else { rgba(0) })
+        .hover(|s| s.bg(rgba(0)))
         .border_1()
-        .border_color(move || if active() { Theme::surface_edge() } else { Theme::clear() })
-        .smooth()
+        .border_color(Theme::clear())
         .child(dynamic(move || {
             let (host, asleep) = item.with(|r| (r.host.clone(), r.asleep));
             site_tile(ui, &host, 16.).opacity(if asleep { 0.4_f32 } else { 1. })
@@ -1867,7 +1879,8 @@ fn strip_tab(ui: Ui, item: ReadSignal<snapshot::Row>) -> AnyElement {
             )
             .child(icon_button(icons::CLOSE, "Close tab", move || act(ui, |b| b.close_tab(key))))
     };
-    view()
+    track
+        .row(track_id(key), active, view())
         .bind_motion(&rise)
         .on_context_menu(move |_: &ContextMenuEvent| tab_menu(ui, key))
         .style_when(move || !pinned, |s| s.flex_1().min_w(px(0.)).max_w(px(200.)))
@@ -1989,20 +2002,16 @@ pub(super) fn suggestion_row(name: String, press: impl Fn() + 'static) -> nsh_ba
     controls::pressable(name, press).flex_row().items_center().gap_3().mx(px(6.)).h(px(PALETTE_ROW)).px(px(6.)).rounded(px(Theme::radius_row()))
 }
 
-pub(super) fn row_glyph(ui: Ui, glyph: &str, row: impl Fn() -> usize + Copy + 'static) -> View {
-    let picked = move || ui.picked.get() == row();
-    tarn_nsh_shared::controls::glyph_tile(
-        glyph,
-        28.,
-        move || if picked() { Theme::accent() } else { Theme::control() },
-        move || {
-            if picked() { Theme::on_fill(Theme::accent()) } else { Theme::muted() }
-        },
-    )
+pub(super) fn row_glyph(ui: Ui, glyph: &str, row: impl Fn() -> usize + 'static) -> View {
+    tarn_nsh_shared::toolbar::row_glyph(glyph, move || ui.picked.get() == row())
+}
+
+pub(super) fn row_keys(ui: Ui, keys: &str, row: impl Fn() -> usize + 'static) -> Text {
+    tarn_nsh_shared::toolbar::row_keys(keys, move || ui.picked.get() == row())
 }
 
 pub(super) fn row_section(name: &str) -> View {
-    view().px(px(12.)).pt_2().pb_1().child(tarn_nsh_shared::controls::caps_label(name))
+    view().px(px(12.)).pt_2().pb_1().child(tarn_nsh_shared::controls::small_label(name))
 }
 
 pub(super) fn detail(content: impl IntoReactive<SharedString>) -> Text {
@@ -2058,13 +2067,19 @@ fn pick_keys(ui: Ui, query: Signal<String>, address: bool) {
     }
 }
 
-/// A list row with a trailing button that opens its actions page, as Right does.
-fn with_actions(ui: Ui, query: Signal<String>, row: impl Fn() -> usize + 'static, name: &str, content: impl IntoElement) -> View {
-    let more = icon_button(icons::ELLIPSIS, &format!("Actions for {name}"), move || {
-        ui.picked.set(row());
-        actions::open(ui, query);
-    })
-    .mr(px(6.));
+/// A list row whose button for its actions page, as Right opens, shows while it is picked.
+fn with_actions(ui: Ui, query: Signal<String>, row: impl Fn() -> usize + Copy + 'static, name: &str, content: impl IntoElement) -> View {
+    let name = format!("Actions for {name}");
+    let more = when(
+        move || ui.picked.get() == row(),
+        move || {
+            icon_button(icons::ELLIPSIS, &name, move || {
+                ui.picked.set(row());
+                actions::open(ui, query);
+            })
+            .mr(px(6.))
+        },
+    );
     view().flex_row().items_center().child(view().flex_1().min_w(px(0.)).child(content)).child(more)
 }
 
@@ -2096,7 +2111,7 @@ fn section_rows(ui: Ui, query: Signal<String>, address: bool, opening: motion::O
                 view()
                     .flex_col()
                     .bind_motion(&opening.row(ix))
-                    .children(section.map(|s| row_section(s.title())))
+                    .children(section.map(|s| row_section(&sentence_case(s.title()))))
                     .child(with_actions(
                         ui,
                         query,
@@ -2108,7 +2123,7 @@ fn section_rows(ui: Ui, query: Signal<String>, address: bool, opening: motion::O
                             .child(tile)
                             .child(label(entry.label.clone()).flex_1().truncate())
                             .children((!entry.detail.is_empty()).then(|| detail(entry.detail)))
-                            .children(keys.map(|k| tarn_nsh_shared::controls::key_caps(&k))),
+                            .children(keys.map(|k| row_keys(ui, &k, move || row))),
                     ))
                     .into_element()
             })
@@ -2130,7 +2145,7 @@ fn suggestion_rows(ui: Ui, query: Signal<String>, address: bool, opening: motion
         .py(px(6.))
         .child(input_row(ui, query, opening))
         .child(tools::command_rows(ui, query, opening))
-        .child(when(move || !tabs().is_empty(), || row_section(Section::Tabs.title())))
+        .child(when(move || !tabs().is_empty(), || row_section(&sentence_case(Section::Tabs.title()))))
         .child(each(
             tabs,
             |row| format!("{}-{}", row.key.private, row.key.id),
@@ -2147,7 +2162,7 @@ fn suggestion_rows(ui: Ui, query: Signal<String>, address: bool, opening: motion
                 with_actions(ui, query, row_ix, &row.title, content).bind_motion(&rise)
             },
         ))
-        .child(when(move || !listed().is_empty(), || row_section(Section::History.title())))
+        .child(when(move || !listed().is_empty(), || row_section(&sentence_case(Section::History.title()))))
         .child(each(
             listed,
             |(_, url)| url.clone(),
@@ -2264,31 +2279,16 @@ fn palette(ui: Ui) -> AnyElement {
                     view().into_element()
                 }
             });
-            let hint = tarn_nsh_shared::controls::key_hint;
-            let footer = view()
-                .flex_row()
-                .items_center()
-                .gap_4()
-                .px_4()
-                .h(px(36.))
-                .border_t_1()
-                .border_color(Theme::hairline())
-                .child(hint("↵", "Run"))
-                .child(hint("↑+↓", "Move"))
-                .child(hint("→", "Actions"))
-                .child(view().flex_1())
-                .child(hint("Esc", "Close"));
             let card = view()
                 .flex_col()
                 .w(px(PALETTE_WIDTH))
                 .rounded(px(Theme::radius_card()))
-                .surface()
-                .shadow(Theme::elevation(18., 48.))
+                .lifted((18., 48.))
                 .overflow_hidden()
                 .child(head)
                 .child(invalid_note(ui))
                 .child(rows)
-                .child(footer);
+                .child(tarn_nsh_shared::toolbar::palette_footer(move || ui.actions.with(Option::is_some)));
             let dim = nsh_base::button()
                 .accessibility_label(move || (!ui.new_tab_card.get()).then(|| SharedString::from("Close")))
                 .on_press(move || {
@@ -2314,14 +2314,7 @@ fn palette(ui: Ui) -> AnyElement {
 }
 
 fn chip<M>(name: impl IntoProp<Option<SharedString>, M>, on: impl Fn() + 'static) -> nsh_base::ButtonElement {
-    controls::pressable(name, on)
-        .h(px(28.))
-        .px(px(10.))
-        .justify_center()
-        .rounded(px(Theme::radius_control(28.)))
-        .border_1()
-        .border_color(Theme::surface_edge())
-        .text_color(Theme::muted())
+    controls::pressable(name, on).h(px(28.)).px(px(10.)).rounded(px(Theme::radius_control(28.))).text_color(Theme::muted())
 }
 
 fn chip_content(name: &'static str) -> View {
@@ -2379,12 +2372,14 @@ fn start_card(ui: Ui) -> AnyElement {
                 .px_3()
                 .pb_3()
                 .child(
-                    chip(move || Some(SharedString::from(ui.snap.with(|s| format!("Space: {}", s.space_name)))), move || show(ui, Panel::Space)).child(
-                        chip_content("Space Options")
-                            .child(dot)
-                            .child(icons::icon(icons::FOLDER, 12.))
-                            .child(small(move || ui.snap.with(|s| s.space_name.clone()))),
-                    ),
+                    chip(move || Some(SharedString::from(ui.snap.with(|s| format!("Space: {}", s.space_name)))), move || show(ui, Panel::Space))
+                        .sunken()
+                        .child(
+                            chip_content("Space Options")
+                                .child(dot)
+                                .child(icons::icon(icons::FOLDER, 12.))
+                                .child(small(move || ui.snap.with(|s| s.space_name.clone()))),
+                        ),
                 )
                 .child(
                     chip(
@@ -2392,10 +2387,10 @@ fn start_card(ui: Ui) -> AnyElement {
                         move || show(ui, Panel::Shield),
                     )
                     .bg(Secure::chip())
+                    .shadow(tarn_nsh_shared::theme::secure_sink())
                     .smooth()
                     .hover(|s| s.bg(Secure::hover()))
                     .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Secure::pressed())))
-                    .border_color(Secure::hairline())
                     .text_color(Secure::muted())
                     .font_family(SYSTEM_FONT)
                     .child(
@@ -2417,8 +2412,7 @@ fn start_card(ui: Ui) -> AnyElement {
                 .flex_col()
                 .w(px(CARD_WIDTH))
                 .rounded(px(Theme::radius_card()))
-                .surface()
-                .shadow(Theme::elevation(18., 48.))
+                .lifted((18., 48.))
                 .child(input_row)
                 .child(invalid_note(ui))
                 .child(when(typing, move || suggestion_rows(ui, ui.command, false, opening).mb_1().border_t_1().border_color(Theme::hairline())))
@@ -2445,15 +2439,32 @@ fn start_card(ui: Ui) -> AnyElement {
                         .items_center()
                         .pointer_events(PointerEvents::BoxNone)
                         .on_layout(move |b: &Bounds<Points>| placed.set(tarn_nsh_shared::backdrop::rect(b)))
-                        .child(dynamic(move || Some(icons::logo(ui.snap.with(|s| s.original_logo), 64.))))
-                        .child(view().relative().mt(px(28.)).child(tarn_nsh_shared::search_fx::search_fx(54.)).child(card))
-                        .child(view().w(px(CARD_WIDTH)).child(devtools::server_strip(ui))),
+                        .child(dynamic(move || Some(icons::logo(ui.snap.with(|s| s.original_logo), tarn_nsh_shared::controls::START_MARK))))
+                        .child(view().relative().mt(px(22.)).child(tarn_nsh_shared::search_fx::search_fx(54.)).child(card))
+                        .child(view().w(px(CARD_WIDTH)).child(devtools::server_strip(ui)))
+                        .child(view().w(px(CARD_WIDTH)).mt(px(22.)).child(dynamic(move || if typing() { None } else { start_pins(ui) }))),
                 )
                 .child(view().flex_grow(0.78_f32));
             view().flex_col().flex_1().relative().child(tarn_nsh_shared::backdrop::backdrop(move || placed.get())).child(column)
         },
     )
     .into_element()
+}
+
+fn start_pins(ui: Ui) -> Option<View> {
+    let pins = ui.snap.with(|s| {
+        s.start_pins
+            .iter()
+            .filter_map(|r| match r.kind {
+                RowKind::Tab(key) => {
+                    let open: Box<dyn Fn()> = Box::new(move || act(ui, |b| b.activate(key)));
+                    Some((r.label.clone(), r.host.clone(), ui.icons.with(|i| i.find(&r.host)).map(|icon| icon.to_string()), open))
+                }
+                _ => None,
+            })
+            .collect()
+    });
+    tarn_nsh_shared::controls::start_pins(pins)
 }
 
 pub fn bar() -> View {
@@ -2715,8 +2726,7 @@ fn find_bar(ui: Ui) -> AnyElement {
                 .pl_3()
                 .pr_1()
                 .rounded(px(FIND_RADIUS))
-                .surface()
-                .shadow(Theme::elevation(6., 18.))
+                .lifted((6., 18.))
                 .text_color(Theme::muted())
                 .child(icons::icon(icons::SEARCH, 14.))
                 .child(tarn_nsh_shared::motion::shake_on(move || ui.snap.with(|s| s.found == Some(0)), field))
@@ -3335,6 +3345,8 @@ fn ui_for(window: u64, mut browser: Browser) -> Ui {
         mark_query: signal(String::new()),
         mark_edit: signal(None),
         library_query: signal(String::new()),
+        library_focus: signal(None),
+        memory_used: signal(None),
         emoji: signal(String::new()),
         emoji_for: signal(String::new()),
         live_source: signal(String::new()),

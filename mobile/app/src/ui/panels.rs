@@ -16,6 +16,7 @@ use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 use serde_json::{Value, json};
 use shield::ShieldLevel;
+use tarn_nsh_shared::motion::Grows;
 
 use super::controls::icon;
 use super::sheets;
@@ -134,7 +135,7 @@ pub fn sheets(ui: Ui) -> impl IntoElement {
                 .pointer_events(move || if leaving() { PointerEvents::None } else { PointerEvents::Auto })
                 .child(dynamic(move || {
                     let screen = shown.get();
-                    sheet_body(ui, screen).map(|body| sheet(ui, screen, body).into_element())
+                    sheet_body(ui, screen).map(|body| sheet(ui, screen, body, leaving).into_element())
                 }))
         },
     )
@@ -166,7 +167,7 @@ pub(super) fn typing_in_sheet(ui: Ui) -> bool {
     keyboard_height().0 > 0. && !ui.editing.get() && !ui.mac.get() && !matches!(ui.screen.get(), Screen::Browse | Screen::Find | Screen::Share)
 }
 
-fn sheet(ui: Ui, screen: Screen, body: AnyElement) -> impl IntoElement {
+fn sheet(ui: Ui, screen: Screen, body: AnyElement, leaving: impl Fn() -> bool + 'static) -> impl IntoElement {
     let name = title(screen);
     let inside = move || (screen == Screen::Settings && !ui.mac.get()).then(|| ui.settings_pane.get()).and_then(|pane| touch_up(pane).map(|up| (pane, up)));
     let header = view().flex_row().items_center().pt_2();
@@ -233,13 +234,12 @@ fn sheet(ui: Ui, screen: Screen, body: AnyElement) -> impl IntoElement {
         .mb_2()
         .style_when(move || ui.mac.get() || !ui.editing.get() || (ui.wide() && !ui.gesture.get()), |s| s.mb_keyboard_plus(px(8.)))
         .overflow_hidden()
-        .bind_motion(&tarn_nsh_shared::motion::popup_in())
         .on_layout(move |b: &Bounds<Points>| laid.set(b.size.height.0))
         .child(top)
         .child(scroll().key(name).element_ref(&scroller).flex_1().keyboard_taps(KeyboardTaps::Handled).child(view().gap_3().px_3().pt_2().pb_6().child(body)));
     let holder = view().flex_1();
     let holder = if reduced { holder } else { holder.bind_translate_y(&pulled.interpolate(&[0., 4000.], &[0., 4000.])) };
-    holder.child(card)
+    holder.child(tarn_nsh_shared::motion::Grow::from_press().leave_when(leaving).bind(card))
 }
 
 pub(super) fn group() -> View {
@@ -501,6 +501,7 @@ fn levels(current: impl Fn() -> Option<ShieldLevel> + Copy + 'static, set: impl 
     .filter(|(_, l)| with_default || l.is_some())
     .collect();
     segmented(
+        if with_default { "site-shield" } else { "default-shield" },
         choices
             .into_iter()
             .map(|(name, level)| {
@@ -587,6 +588,7 @@ fn layout_choice(ui: Ui) -> impl IntoElement {
             .gap_2()
             .child(section("Layout"))
             .child(segmented(
+                "layout",
                 layouts
                     .into_iter()
                     .map(|layout| {
@@ -627,14 +629,17 @@ pub(super) fn layout_rows(ui: Ui) -> Vec<AnyElement> {
         })
     };
     let tabs = move || {
-        segmented(vec![
-            (
-                "Sidebar".to_owned(),
-                Box::new(move || !ui.read_data(|s| s.tabs_on_top())) as Box<dyn Fn() -> bool>,
-                Box::new(move || pick(false)) as Box<dyn Fn()>,
-            ),
-            ("Top".to_owned(), Box::new(move || ui.read_data(|s| s.tabs_on_top())) as Box<dyn Fn() -> bool>, Box::new(move || pick(true)) as Box<dyn Fn()>),
-        ])
+        segmented(
+            "tabs-on-top",
+            vec![
+                (
+                    "Sidebar".to_owned(),
+                    Box::new(move || !ui.read_data(|s| s.tabs_on_top())) as Box<dyn Fn() -> bool>,
+                    Box::new(move || pick(false)) as Box<dyn Fn()>,
+                ),
+                ("Top".to_owned(), Box::new(move || ui.read_data(|s| s.tabs_on_top())) as Box<dyn Fn() -> bool>, Box::new(move || pick(true)) as Box<dyn Fn()>),
+            ],
+        )
     };
     let set_margin = move |margin: u8| {
         ui.act(|s| {
@@ -648,6 +653,7 @@ pub(super) fn layout_rows(ui: Ui) -> Vec<AnyElement> {
     let margin = move || ui.read_data(|s| browser_core::frame::margin(&s.core.disk));
     let presets = move || {
         segmented(
+            "frame",
             browser_core::frame::Preset::ALL
                 .into_iter()
                 .map(|p| {
@@ -662,6 +668,7 @@ pub(super) fn layout_rows(ui: Ui) -> Vec<AnyElement> {
     };
     let thickness = move || {
         segmented(
+            "frame-thickness",
             browser_core::frame::STEPS
                 .into_iter()
                 .map(|m| {
@@ -709,6 +716,7 @@ fn mac_only<E: IntoElement>(ui: Ui, row: impl Fn() -> E + 'static) -> AnyElement
 
 fn switch_choice(ui: Ui, switch: browser_core::prefs::Switch, choices: [(&str, bool); 2]) -> View {
     segmented(
+        switch.key,
         choices
             .into_iter()
             .map(|(name, on)| -> Segment {
@@ -731,6 +739,7 @@ fn tile_shape_choice(ui: Ui) -> View {
     use browser_core::prefs::{SMALL_TILES, TileShape, WIDE_TILES};
     let shape = move || ui.read_data(|s| TileShape::new(s.switch_on(SMALL_TILES), s.switch_on(WIDE_TILES)));
     segmented(
+        "tile-shape",
         TileShape::NAMES
             .iter()
             .enumerate()
@@ -861,8 +870,8 @@ fn nav_row(
         .min_h(px(TOUCH_TARGET))
         .px_3()
         .py_2()
-        .border_b_1()
-        .border_color(Theme::separator)
+        .relative()
+        .child(tarn_nsh_shared::grouped::rule())
         .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed)))
         .on_press(press)
         .child(glyph_icon(glyph))
@@ -1047,15 +1056,11 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
             .child(section_with("Memory", "Sleeping tabs reload when you return; pinned tabs, tiles and tabs playing media stay awake."))
             .child(framed(
                 group()
-                    .child(
-                        choice_row(
-                            "Tabs kept awake",
-                            "Fewer saves memory.",
-                            tab_choices(ui, "Tabs kept awake", LIVE_TABS_KEY, LIVE_TABS.to_vec(), LIVE_TABS_DEFAULT),
-                        )
-                        .border_b_1()
-                        .border_color(Theme::separator),
-                    )
+                    .child(choice_row(
+                        "Tabs kept awake",
+                        "Fewer saves memory.",
+                        tab_choices(ui, "Tabs kept awake", LIVE_TABS_KEY, LIVE_TABS.to_vec(), LIVE_TABS_DEFAULT),
+                    ))
                     .child(choice_row(
                         "Sleep background tabs after",
                         "Sooner when memory is short or the device saves power.",
@@ -1064,6 +1069,7 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
             ))
             .child(section("New tab opens"))
             .child(segmented(
+                "new-tab-opens",
                 [("Address bar", false), ("Empty tab", true)]
                     .into_iter()
                     .map(|(name, empty)| {
@@ -1114,23 +1120,19 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
             .child(panes::fold(ui.settings_folds, Fold::SearchMore, glyphs::ZAP, None, move || {
                 framed(
                     group()
-                        .child(
-                            described(
-                                switch_row(
-                                    "Search the text of visited pages",
-                                    move || ui.read_data(|s| s.setting_on(crate::scripts::HISTORY_TEXT)),
-                                    move || {
-                                        ui.act(|s| {
-                                            let on = s.setting_on(crate::scripts::HISTORY_TEXT);
-                                            s.set_setting_on(crate::scripts::HISTORY_TEXT, !on)
-                                        })
-                                    },
-                                ),
-                                "Keeps up to 4 KB of each page's text on this device for History search. Never in a private space; turning it off deletes it.",
-                            )
-                            .border_b_1()
-                            .border_color(Theme::separator),
-                        )
+                        .child(described(
+                            switch_row(
+                                "Search the text of visited pages",
+                                move || ui.read_data(|s| s.setting_on(crate::scripts::HISTORY_TEXT)),
+                                move || {
+                                    ui.act(|s| {
+                                        let on = s.setting_on(crate::scripts::HISTORY_TEXT);
+                                        s.set_setting_on(crate::scripts::HISTORY_TEXT, !on)
+                                    })
+                                },
+                            ),
+                            "Keeps up to 4 KB of each page's text on this device for History search. Never in a private space; turning it off deletes it.",
+                        ))
                         .child(described(
                             switch_row(
                                 "Search shortcuts",
@@ -1222,8 +1224,8 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                                                 super::filters::switched(ui);
                                             },
                                         )
-                                        .border_b_1()
-                                        .border_color(Theme::separator)
+                                        .relative()
+                                        .child(tarn_nsh_shared::grouped::rule())
                                     })
                                     .collect::<Vec<_>>(),
                             ),
@@ -1350,7 +1352,7 @@ fn permissions(ui: Ui) -> impl IntoElement {
                     )
                 };
                 list_row(ix, p.site.clone(), p.label.clone())
-                    .child(segmented(vec![choice("Allow", true), choice("Block", false)]))
+                    .child(segmented(format!("permission-{}-{}", p.origin, p.kind), vec![choice("Allow", true), choice("Block", false)]))
                     .child(row_action(glyphs::TRASH, format!("Forget {} for {}", p.label, p.site), set(p.origin.clone(), p.kind.clone(), None)))
                     .into_element()
             })
@@ -1430,14 +1432,13 @@ fn history(ui: Ui) -> impl IntoElement {
                     view()
                         .flex_row()
                         .items_center()
-                        .border_b_1()
-                        .border_color(Theme::separator)
+                        .relative()
+                        .child(tarn_nsh_shared::grouped::rule())
                         .child(
                             detail_row(Some(icons::GLOBE), name, Some(caption(format!("{when} · {host}")).number_of_lines(1).into_element()), move || {
                                 ui.show(Screen::Browse);
                                 ui.act(|s| s.navigate(&open));
                             })
-                            .border_b(px(0.))
                             .flex_1(),
                         )
                         .child(tarn_nsh_shared::controls::icon_button(glyph_icon(glyphs::TRASH), "Remove from History", remove(url)))
@@ -1523,8 +1524,8 @@ fn downloads(ui: Ui) -> impl IntoElement {
                         .min_h(px(TOUCH_TARGET))
                         .px_3()
                         .py_1()
-                        .border_b_1()
-                        .border_color(Theme::separator)
+                        .relative()
+                        .child(tarn_nsh_shared::grouped::rule())
                         .child(sheets::file_tile(&d.url, false))
                         .child(
                             view()
@@ -1563,8 +1564,8 @@ fn spaces(ui: Ui) -> impl IntoElement {
                     .gap_3()
                     .min_h(px(TOUCH_TARGET))
                     .px_3()
-                    .border_b_1()
-                    .border_color(Theme::separator)
+                    .relative()
+                    .child(tarn_nsh_shared::grouped::rule())
                     .bg(move || if current() == ix { Theme::selected() } else { Theme::clear() })
                     .selected(move || current() == ix)
                     .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed)))
@@ -1605,10 +1606,10 @@ fn find(ui: Ui) -> impl IntoElement {
     let always = KeyOptions { when: When::Always, ..KeyOptions::default() };
     on_key_with("mod+g", always, move |_| search(false));
     on_key_with("shift+mod+g", always, move |_| search(true));
-    let shown = tarn_nsh_shared::motion::popup_in();
+    let shown = tarn_nsh_shared::motion::Grow::from_press();
     let close = move || {
         ui.act_on_screen(|s| s.active_command("clearFind", Value::Null));
-        tarn_nsh_shared::motion::pop_out(shown, 1., move || ui.show(Screen::Browse));
+        shown.leave(move || ui.show(Screen::Browse));
     };
     on_key_with("escape", always, move |_| close());
     surface(FIND_RADIUS)
@@ -1621,7 +1622,7 @@ fn find(ui: Ui) -> impl IntoElement {
         .items_center()
         .pl_3()
         .shadow(Theme::elevation(4., 14.))
-        .bind_motion(&shown)
+        .grows(shown)
         .child(icon(icons::SEARCH, Theme::muted))
         .child(tarn_nsh_shared::motion::shake_on(
             move || count().is_some_and(|(n, _)| n == 0),

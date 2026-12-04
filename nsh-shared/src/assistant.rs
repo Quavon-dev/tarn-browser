@@ -496,6 +496,7 @@ fn providers<H: Host>(host: H, changed: impl Fn() + Copy + 'static) -> View {
     let chosen = host.with_store(settings::provider);
     let gap = host.platform().ollama_gap;
     segmented(
+        "ai-provider",
         Provider::offered()
             .filter(|p| *p != Provider::Ollama || gap.is_none())
             .filter(|p| !p.is_cli() || Cli::available() || *p == chosen)
@@ -514,6 +515,7 @@ fn providers<H: Host>(host: H, changed: impl Fn() + Copy + 'static) -> View {
 fn claude_models<H: Host>(host: H, changed: impl Fn() + Copy + 'static) -> View {
     let chosen = host.with_store(settings::claude_model);
     segmented(
+        "ai-claude-model",
         settings::CLAUDE_MODELS
             .iter()
             .enumerate()

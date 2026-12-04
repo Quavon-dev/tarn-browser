@@ -18,7 +18,7 @@ use browser_core::library::LIST_ROWS;
 use browser_core::shield_card::{motto, thousands};
 use browser_core::tab_menu;
 use store::TabKind;
-use tarn_nsh_shared::controls::{caps_label, glyph_row, glyph_switch};
+use tarn_nsh_shared::controls::{glyph_row, glyph_switch, small_label};
 
 const PANEL_WIDTH: f32 = 720.;
 const SITE_WIDTH: f32 = 340.;
@@ -78,7 +78,7 @@ fn shield_panel(ui: Ui) -> AnyElement {
     let set = move |level: Option<ShieldLevel>| act(ui, |b| b.set_site_level(level));
     if host.is_empty() {
         let profile = heading(ui, label("Shield level").font_weight(FontWeight::BOLD));
-        let levels = segmented(levels(), default, move |l| super::pick_level(ui, l));
+        let levels = segmented("site-default-shield", levels(), default, move |l| super::pick_level(ui, l));
         return popover().gap_3().child(profile).child(levels).child(super::lockdown_confirm(ui)).child(small(motto(default).1)).into_element();
     }
     let (glyph, color, connection) =
@@ -146,7 +146,7 @@ fn shield_panel(ui: Ui) -> AnyElement {
         )
         .child(
             glyph_row(icons::APP_WINDOW, "Pop-ups")
-                .child(segmented(popup_choices, popups, move |rule| act(ui, move |b| b.set_site_popups(rule))))
+                .child(segmented("site-popups", popup_choices, popups, move |rule| act(ui, move |b| b.set_site_popups(rule))))
                 .border_b_1()
                 .border_color(Theme::separator()),
         )
@@ -193,8 +193,8 @@ fn shield_panel(ui: Ui) -> AnyElement {
             view()
                 .flex_col()
                 .gap(px(6.))
-                .child(caps_label("Shield for this site"))
-                .child(view().flex_row().child(segmented(choices, chosen, set)))
+                .child(small_label("Shield for this site"))
+                .child(view().flex_row().child(segmented("site-shield", choices, chosen, set)))
                 .child(small(meaning).px_1()),
         )
         .child(list)
@@ -212,7 +212,7 @@ fn permission_row(ui: Ui, row: browser_core::permissions::PermissionRow) -> AnyE
     glyph_row(glyph, row.label)
         .border_t_1()
         .border_color(Theme::separator())
-        .child(segmented(choices, decision, move |d| {
+        .child(segmented(format!("permission-{}-{}", row.origin, row.kind), choices, decision, move |d| {
             let (origin, kind) = (origin.clone(), kind.clone());
             act(ui, move |b| b.set_site_permission(&origin, &kind, Some(d)));
         }))
@@ -281,14 +281,12 @@ fn site_extras(ui: Ui, host: &str) -> View {
         .child(editor)
         .child(view().flex_row().justify_end().child(pill("Save", save)));
     if !private {
-        out = out.child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .child(label("Always open in").flex_1())
-                .child(segmented(routes, routed, move |id| act(ui, |b| b.route_site(&route_host, id)))),
-        );
+        out = out.child(view().flex_row().items_center().gap_2().child(label("Always open in").flex_1()).child(segmented(
+            "site-route",
+            routes,
+            routed,
+            move |id| act(ui, |b| b.route_site(&route_host, id)),
+        )));
     }
     if zappable {
         out = out.child(view().flex_row().items_center().child(label("Hidden elements").flex_1()).child(pill("Zap Element", move || {
@@ -396,8 +394,9 @@ fn history_panel(ui: Ui) -> AnyElement {
                 .children(browser_core::import::available().then(|| pill("Import", move || super::import::open(ui))))
                 .children(clear),
         ))
-        .child(search_field(ui))
+        .child(tarn_nsh_shared::grouped::well(search_field(ui)))
         .child(scroll().flex_1().child(view().flex_col().gap(px(1.)).children(closed).child(rows)))
+        .child(super::library::key_hints(ui, ui.library_query))
         .into_element()
 }
 
@@ -880,7 +879,7 @@ fn shortcuts_panel(ui: Ui) -> AnyElement {
         });
         let fixed =
             shortcuts::FIXED.iter().filter(|(section, ..)| *section == name).map(|(_, row_label, keys)| line(*row_label).child(small(*keys)).into_element());
-        view().flex_col().w(px(250.)).gap_1().child(caps_label(name)).children(bound.chain(fixed).collect::<Vec<_>>()).into_element()
+        view().flex_col().w(px(250.)).gap_1().child(small_label(name)).children(bound.chain(fixed).collect::<Vec<_>>()).into_element()
     });
     let sheet = element_ref();
     super::peek::later(ui, std::time::Duration::ZERO, move || sheet.focus());

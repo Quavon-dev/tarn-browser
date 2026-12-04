@@ -8,6 +8,30 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
+- Tarn looks more finished on every client. Buttons, tiles and the selected row look raised, with a
+  light top edge and a soft shadow, and fields and switches look sunken, without outlines. Text
+  follows one tighter scale with headings in sentence case. The command bar is quieter: no boxes
+  behind icons, one grey shortcut label, "…" only on the highlighted row, and a footer that says what
+  Return and → do. The start page shows your pinned tabs under the search card, and hides them while
+  you type. Liquid Glass is offered on every client: the system's glass on macOS and iOS 26, a
+  see-through glass Tarn draws on Windows, Linux, Android and older systems. Settings groups the
+  rows of each section on one raised card, as System Settings does, with sunken pickers and the
+  selected tab as a raised pill; on iPad and phones the same groups open as a pushed list. The
+  Library has a sunken search field, sentence-case sections with space between them, a quiet count
+  beside each page (bookmarks, Reading List, downloads in progress, snapshots, memory used) and a
+  footer that says what Return does, and what the remove key does on a bookmark, snapshot or
+  History row. First-run setup shows its options in one raised group with radio dots, a glowing
+  main button, a quiet footer and its preview on a soft accent glow; its tiles, swatches, sliders
+  and summary share that look, and the import step plays your old browser's saved pages flying
+  into Tarn's sidebar; nothing is read or imported until you choose. On iOS and Android, pop-ups,
+  menus and cards grow out of the button that opened them and shrink back into it, and a new tab
+  and its address field come up from the bottom; with Reduce Motion everything shows in place.
+- Tarn's own look is calmer on every client: the Tarn and Tarn Light themes use a neutral slate
+  palette with a quieter blue accent, and selected rows, segments and tabs share one neutral
+  fill. The previous blue look stays as the built-in Lake and Lake Light themes, with slightly
+  deeper panels so security colours stay readable on them, and Settings › Appearance still
+  changes the accent and the theme. Themes can set the selection fill with `--tarn-selected`;
+  other themes keep selecting in their accent.
 - The page menu on iOS and Android is shorter and starts with the page: its site, Shield level and
   a star that saves it to the Reading List, then Share, Copy Link, Reader and Find as big buttons
   and the tab actions as one row. Capture and the less used items sit one step deeper, under
@@ -45,6 +69,16 @@ All notable changes to Tarn are documented in this file. The format is based on
   back. On macOS and Windows, bookmarking the shown tab briefly turns its star into a check mark, as
   Copy Link in the share menu already did. With Reduce Motion the count and progress jump and the
   check mark simply appears.
+- Controls move with more care on every client. The selected segment, tab, Settings section and menu
+  row glide to their new place, stretching toward it first, and a hover highlight follows the
+  pointer from row to row; tabs on iPad and phones do not glide yet. A switch's knob widens while
+  you hold it, buttons spring back when released, rows in a group or folder rise one after another
+  as it opens, and menus fill in from the top. On every client, Sync Now and the Check for Updates
+  buttons for official themes and for a theme from GitHub turn into a spinner while they work and
+  then into a check mark; Check for Updates under Extensions and Check Now for Tarn's own updates on
+  macOS and Windows do not yet. On macOS and Windows several notifications stack, the newest in
+  front; pointing at them spreads the stack and holds them. With Reduce Motion everything appears in
+  place.
 - Haptics on iOS and Android: a tap under the finger for a switch, a closed tab, Reload, a long
   press, a copied link and an address Tarn does not open, on top of the Gestures layout's own.
   Settings › Appearance › Motion › Haptics turns them off; they also follow the system's setting.

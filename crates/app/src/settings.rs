@@ -17,8 +17,8 @@ use std::time::{Duration, Instant};
 use store::{Id, Profile, WebEngine};
 use ui::command::ENGINES;
 use ui::controls::{
-    button, disabled_segment, field, group, icon_text_button, note, row, section, segment, segmented, swatch, switch, switch_row, tab_stop, text_block, titled,
-    wide_row,
+    Depth, button, disabled_segment, field, group, icon_text_button, note, row, section, segment, segmented, swatch, switch, switch_row, tab_stop, text_block,
+    titled, wide_row,
 };
 use ui::icon::{Icon, icon};
 use ui::motion::fade_in;
@@ -523,7 +523,15 @@ impl SettingsWindow {
         self.main.update(cx, |b, window, cx| f(b, window, cx)).ok();
     }
 
-    fn pref_row(&self, first: bool, pref: Pref, title: &'static str, detail: impl Into<Detail>, on: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn pref_row(
+        &self,
+        first: bool,
+        pref: Pref,
+        title: &'static str,
+        detail: impl Into<Detail>,
+        on: bool,
+        cx: &mut Context<Self>,
+    ) -> ui::motion::Hover<Stateful<Div>> {
         switch_row(title, first, self.described(title, detail, cx), on)
             .on_click(cx.listener(move |this, _, _, cx| this.with_browser(cx, |b, _, cx| b.set_pref(pref, !on, cx))))
     }
@@ -559,7 +567,7 @@ impl SettingsWindow {
             })
             .into_any_element();
         }
-        segmented()
+        segmented(key)
             .children(choices.into_iter().enumerate().map(|(ix, (label, value))| {
                 tab_stop(segment((key, ix), label, value == current)).on_click(cx.listener(move |this, _, _, cx| pick(this, value, cx)))
             }))
@@ -888,36 +896,39 @@ impl Render for SettingsWindow {
             window.focus(&self.focus);
         }
 
-        let tabs = div().flex().items_end().gap_1().children(TABS.iter().enumerate().map(|(ix, t)| {
-            let selected = ix == tab;
-            let name: SharedString = if ix == 0 { profile.clone().unwrap_or_else(|| "You".into()).into() } else { t.name.into() };
-            let colour = if selected { Theme::accent_text() } else { Theme::muted() };
-            let matched = !searching || found.iter().any(|h| tab_of(h.pane) == ix);
-            div()
-                .id(("settings-tab", ix))
-                .occlude()
-                .relative()
-                .min_w(px(76.))
-                .max_w(px(140.))
-                .h(px(TAB_HEIGHT))
-                .px_3()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap_1()
-                .rounded(px(Theme::radius_control(TAB_HEIGHT)))
-                .cursor_pointer()
-                .when(!matched, |d| d.opacity(0.4))
-                .child(ui::motion::state_fill(selected, Theme::selected(), Theme::radius_control(TAB_HEIGHT)))
-                .when(!selected, |d| d.child(press_fill(Theme::radius_control(TAB_HEIGHT))))
-                .child(icon(TAB_ICONS[ix], 20., colour))
-                .child(div().max_w_full().text_size(px(TEXT_SMALL)).text_color(colour).when(selected, |d| d.font_weight(FontWeight::MEDIUM)).one_line(name))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    window.focus(&this.focus);
-                    this.set_tab(ix, cx);
-                }))
-        }));
+        let radius = Theme::radius_control(TAB_HEIGHT);
+        let tabs = ui::glide::track("settings-tab-glide", div().flex().items_end().gap_1())
+            .pill(move || ui::glass::control(div().rounded(px(radius)).bg(Theme::lifted()).shadow(Theme::lifted_shadow()).raised(radius), radius))
+            .hover(move || div().rounded(px(radius)).bg(Theme::hover()))
+            .children(TABS.iter().enumerate().map(|(ix, t)| {
+                let selected = ix == tab;
+                let name: SharedString = if ix == 0 { profile.clone().unwrap_or_else(|| "You".into()).into() } else { t.name.into() };
+                let colour = if selected { Theme::accent_text() } else { Theme::muted() };
+                let matched = !searching || found.iter().any(|h| tab_of(h.pane) == ix);
+                div()
+                    .id(("settings-tab", ix))
+                    .occlude()
+                    .relative()
+                    .min_w(px(76.))
+                    .max_w(px(140.))
+                    .h(px(TAB_HEIGHT))
+                    .px_3()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap_1()
+                    .rounded(px(radius))
+                    .cursor_pointer()
+                    .when(!matched, |d| d.opacity(0.4))
+                    .child(ui::glide::spot(selected, radius).opacity(if matched { 1. } else { 0.4 }))
+                    .child(icon(TAB_ICONS[ix], 20., colour))
+                    .child(div().max_w_full().text_size(px(TEXT_SMALL)).text_color(colour).when(selected, |d| d.font_weight(FontWeight::MEDIUM)).one_line(name))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        window.focus(&this.focus);
+                        this.set_tab(ix, cx);
+                    }))
+            }));
 
         let bar = div()
             .h(px(TAB_BAR_HEIGHT))
@@ -928,8 +939,6 @@ impl Render for SettingsWindow {
             .items_end()
             .justify_center()
             .pb_2()
-            .border_b_1()
-            .border_color(Theme::separator())
             .map(|d| ui::glass::GlassExt::panel(d, 0., Theme::panel_nav()))
             .window_control_area(gpui::WindowControlArea::Drag)
             .child(tabs)
@@ -1203,7 +1212,7 @@ impl SettingsWindow {
                 .when(available, |d| d.on_click(cx.listener(move |this, _, _, cx| this.with_browser(cx, |b, w, cx| b.set_default_web_engine(engine, w, cx)))))
                 .into_any_element()
         });
-        wide_row(true, text_block("Default web engine", detail), segmented().children(options))
+        wide_row(true, text_block("Default web engine", detail), segmented("default-engine").children(options))
     }
 
     fn appearance(&self, s: &Snapshot, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {

@@ -39,7 +39,7 @@ pub(super) fn entries(
         Page::Home => {
             let tabs = library::open_tabs(&b.model.tabs, query);
             if query.is_empty() || !tabs.is_empty() {
-                out.push(Entry::Header("Open Tabs", Some(tabs.len())));
+                out.push(Entry::Header(library::OPEN_TABS, Some(tabs.len())));
             }
             if query.is_empty() && tabs.is_empty() {
                 out.push(Entry::Empty("No open tabs".into()));
@@ -56,7 +56,8 @@ pub(super) fn entries(
                     out.push(Entry::Empty(empty_text(page, query)));
                 }
             }
-            out.push(Entry::Header("Library", None));
+            out.push(Entry::Gap);
+            out.push(Entry::Header(library::LIBRARY, None));
             out.push(row(Item::Page(Page::History), "History".into(), None));
             out.push(row(Item::Page(Page::Bookmarks(None)), "Bookmarks".into(), None));
             if let Some(folder) = b.reading_list() {
@@ -97,7 +98,7 @@ pub(super) fn entries(
             out.push(Entry::Back("Downloads".into()));
             out.extend(downloads(MAX_LIST));
             if out.len() > 1 && query.is_empty() {
-                out.push(Entry::Divider);
+                out.push(Entry::Gap);
                 out.push(row(Item::ClearDownloads, "Clear List".into(), None));
             }
         }
@@ -141,7 +142,7 @@ fn memory_entries(b: &Browser, query: &str, out: &mut Vec<Entry>) {
         Entry::Row(Row { item: Item::Tab(key), title: title_or_host(&t.title, &t.url), named: None, detail: Some(detail) })
     }));
     if out.len() > 1 && query.is_empty() {
-        out.push(Entry::Divider);
+        out.push(Entry::Gap);
         out.push(row(Item::SleepInactive, "Sleep All Inactive Tabs".into(), None));
     }
 }
@@ -174,14 +175,14 @@ pub(super) fn entry_height(entry: &Entry) -> f32 {
         Entry::Header(..) => HEADER_ROW,
         Entry::Back(_) => BACK_ROW,
         Entry::Empty(_) => EMPTY_ROW,
-        Entry::Divider => DIVIDER,
+        Entry::Gap => GAP,
         Entry::Row(r) if r.detail.is_some() => DETAIL_ROW,
         Entry::Row(_) => ROW,
     }
 }
 
 /// The tallest list up to `max_list` that ends below a row, so a cut list never shows a heading or
-/// divider without the row under it, or half a row; `max_list` when the whole list fits.
+/// gap without the row under it, or half a row; `max_list` when the whole list fits.
 pub(super) fn row_boundary(entries: &[Entry], max_list: f32) -> f32 {
     let mut end = LIST_PAD;
     let mut fit = None;
@@ -190,7 +191,7 @@ pub(super) fn row_boundary(entries: &[Entry], max_list: f32) -> f32 {
         if end > max_list {
             return fit.unwrap_or(max_list);
         }
-        if !matches!(entry, Entry::Header(..) | Entry::Divider) {
+        if !matches!(entry, Entry::Header(..) | Entry::Gap) {
             fit = Some(end);
         }
     }
@@ -200,5 +201,5 @@ pub(super) fn row_boundary(entries: &[Entry], max_list: f32) -> f32 {
 /// The card's height for `entries`, with the list capped at `max_list`.
 pub(super) fn card_height(entries: &[Entry], max_list: f32) -> f32 {
     let list: f32 = entries.iter().map(entry_height).sum::<f32>() + entries.len().saturating_sub(1) as f32 + LIST_PAD;
-    SEARCH_HEIGHT + 2. + list.min(max_list)
+    SEARCH_HEIGHT + FOOTER + 2. + list.min(max_list)
 }

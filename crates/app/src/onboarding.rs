@@ -19,12 +19,14 @@ use gpui::{
     canvas, div, linear_color_stop, linear_gradient, prelude::FluentBuilder, px, relative, rgb, rgba,
 };
 use shield::ShieldLevel;
-use ui::controls::{button, group, segment, segmented, swatch, tab_stop};
+use ui::controls::{Depth, button, group, segment, segmented, tab_stop};
 use ui::icon::{Icon, icon};
 use ui::motion::{animate, hover_fill, pop_in, stagger_in};
 use ui::theme::{Elevation, TEXT, TEXT_SMALL, Theme};
 
 use crate::browser::Browser;
+
+mod import_scene;
 
 const LOOP: Duration = Duration::from_millis(2400);
 
@@ -43,6 +45,8 @@ pub(crate) struct Setup {
     intro_start: Cell<Option<Instant>>,
     /// The tab that was showing when setup opened over it, shown again when setup ends.
     resume: Option<browser_core::tabs::TabKey>,
+    /// The profile's first bookmarks, whose stored icons the import step's pages show.
+    pages: Vec<String>,
 }
 
 fn installed_icons() -> Icons {
@@ -84,6 +88,7 @@ impl Browser {
             intro: false,
             intro_start: Cell::new(None),
             resume,
+            pages: setup::import_step::pages(&core.disk, profile),
         });
         cx.spawn(async move |this, cx| {
             let icons = cx.background_executor().spawn(async { installed_icons() }).await;
@@ -401,12 +406,10 @@ fn engine_logo(b: &Browser, ix: usize, size: f32) -> AnyElement {
     logo(ENGINES.get(ix).and_then(|e| b.favicon(e.site())), setup::engine_brand(ix), setup::engine_mark(ix), size)
 }
 
-fn check_badge(on: bool) -> gpui::Div {
-    let badge = div().size(px(20.)).flex_none().rounded_full().flex().items_center().justify_center();
-    if on { badge.bg(Theme::accent()).child(icon(Icon::Check, 12., Theme::on_accent())) } else { badge.border_1().border_color(Theme::faint()) }
-}
-
+/// A raised tile with a logo; the chosen one takes the accent's wash, a ring and a small check.
 fn tile(id: (&'static str, usize), label: &str, mark: AnyElement, on: bool) -> Stateful<gpui::Div> {
+    let wash = linear_gradient(180., linear_color_stop(alpha(Theme::accent(), 0.16), 0.), linear_color_stop(alpha(Theme::accent(), 0.05), 1.));
+    let tick = div().size(px(16.)).rounded_full().bg(Theme::accent()).flex().items_center().justify_center().child(icon(Icon::Check, 10., Theme::on_accent()));
     tab_stop(div().id(id))
         .relative()
         .h(px(92.))
@@ -416,24 +419,45 @@ fn tile(id: (&'static str, usize), label: &str, mark: AnyElement, on: bool) -> S
         .justify_center()
         .gap_2()
         .px_1()
-        .rounded(px(Theme::radius_tile()))
-        .bg(if on { Theme::accent_soft() } else { Theme::control() })
-        .border_1()
-        .border_color(if on { Theme::accent() } else { Theme::control() })
+        .rounded(px(LIST_RADIUS))
+        .bg(Theme::panel_row())
+        .map(|d| match on {
+            true => d
+                .border(px(1.5))
+                .border_color(Theme::accent())
+                .shadow(vec![gpui::BoxShadow {
+                    color: alpha(Theme::accent(), 0.5).into(),
+                    offset: gpui::point(px(0.), px(4.)),
+                    blur_radius: px(12.),
+                    spread_radius: px(-4.),
+                }])
+                .child(div().absolute().inset_0().rounded(px(LIST_RADIUS - 1.5)).bg(wash)),
+            false => d.raised(LIST_RADIUS).child(hover_fill(LIST_RADIUS - 1.)),
+        })
         .cursor_pointer()
-        .when(!on, |d| d.child(hover_fill(Theme::radius_tile() - 1.)))
         .text_size(px(TEXT_SMALL))
         .font_weight(FontWeight::MEDIUM)
-        .text_color(if on { Theme::text() } else { Theme::muted() })
+        .text_color(Theme::text())
         .child(mark)
         .child(div().text_center().child(label.to_owned()))
-        .when(on, |d| d.child(div().absolute().top(px(6.)).right(px(6.)).child(check_badge(true))))
+        .when(on, |d| d.child(div().absolute().top(px(6.)).right(px(6.)).child(tick)))
 }
 
-/// One row of a choice list: an optional icon, the title and its note, then the choice mark. The
-/// first and last rows round their own corners, since the list's rounding does not clip them.
-fn option(id: (&'static str, usize), lead: Option<AnyElement>, title: &str, note: &str, on: bool, (first, last): (bool, bool)) -> Stateful<gpui::Div> {
-    let corner = px((Theme::radius_group() - 1.).max(0.));
+/// How a row of a choice list is marked: a radio dot where one of the rows is picked, or what
+/// `setup::ON_OFF` picks where each turns on by itself.
+#[derive(Clone, Copy)]
+enum Mark {
+    Radio(bool),
+    OnOff(bool),
+}
+
+/// One row of a choice list: its mark, an optional icon, the title and its note. The chosen row
+/// takes a soft wash of the accent fading to the right, unless a switch shows its state.
+fn option(id: (&'static str, usize), lead: Option<AnyElement>, title: &str, note: &str, mark: Mark, (first, last): (bool, bool)) -> Stateful<gpui::Div> {
+    let (Mark::Radio(on) | Mark::OnOff(on)) = mark;
+    let switch = matches!(mark, Mark::OnOff(_)) && setup::ON_OFF == setup::OnOff::Switch;
+    let washed = on && !switch;
+    let corner = px(LIST_RADIUS - 1.);
     let text = div()
         .flex_1()
         .min_w_0()
@@ -442,56 +466,91 @@ fn option(id: (&'static str, usize), lead: Option<AnyElement>, title: &str, note
         .gap_0p5()
         .child(div().font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM }).text_color(Theme::text()).child(title.to_owned()))
         .when(!note.is_empty(), |d| d.child(div().text_size(px(TEXT_SMALL)).text_color(Theme::muted()).child(note.to_owned())));
+    let wash = linear_gradient(90., linear_color_stop(alpha(Theme::accent(), 0.12), 0.), linear_color_stop(alpha(Theme::accent(), 0.04), 1.));
+    let mark_box = match mark {
+        Mark::Radio(on) => Some(radio_dot(on)),
+        Mark::OnOff(on) => (!switch).then(|| check_box(on)),
+    };
     tab_stop(div().id(id))
         .flex()
-        .items_center()
-        .gap_3()
-        .px_4()
-        .min_h(px(if note.is_empty() { 46. } else { 58. }))
-        .py_2()
+        .items_start()
+        .gap(px(OPTION_GAP))
+        .px(px(OPTION_PAD))
+        .py_3()
         .when(first, |d| d.rounded_t(corner))
         .when(last, |d| d.rounded_b(corner))
-        .when(!first, |d| d.border_t_1().border_color(Theme::separator()))
-        .when(on, |d| d.bg(Theme::accent_soft()))
-        .when(!on, |d| {
+        .relative()
+        .when(!first, |d| d.child(div().absolute().top_0().left(px(OPTION_PAD + MARK + OPTION_GAP)).right_0().h(px(1.)).bg(Theme::separator())))
+        .when(washed, |d| d.bg(wash))
+        .when(!washed, |d| {
             let fill = div().when(first, |d| d.rounded_t(corner)).when(last, |d| d.rounded_b(corner));
-            d.relative().child(ui::motion::hover_fill_in(fill, Theme::hover(), Theme::hover()))
+            d.child(ui::motion::hover_fill_in(fill, Theme::hover(), Theme::hover()))
         })
         .cursor_pointer()
         .text_size(px(TEXT))
+        .children(mark_box.map(|m| m.mt(px(1.))))
         .children(lead)
         .child(text)
-        .child(check_badge(on))
+        .when(switch, |d| d.child(ui::controls::switch(on).mt(px(1.))))
+}
+
+const LIST_RADIUS: f32 = 12.;
+const OPTION_PAD: f32 = 14.;
+const OPTION_GAP: f32 = 11.;
+const MARK: f32 = 16.;
+
+/// A radio dot: a faint ring, or a thick ring of the accent with a soft halo when chosen.
+fn radio_dot(on: bool) -> gpui::Div {
+    let dot = div().size(px(MARK)).flex_none().rounded_full();
+    if on { dot.border(px(5.)).border_color(Theme::accent()).shadow(halo()) } else { dot.border(px(1.5)).border_color(alpha(Theme::text(), 0.35)) }
+}
+
+/// A square check box: a faint outline, or filled with the accent and checked, with a soft halo.
+fn check_box(on: bool) -> gpui::Div {
+    let square = div().size(px(MARK)).flex_none().rounded(px(4.)).flex().items_center().justify_center();
+    if on {
+        square.bg(Theme::accent()).shadow(halo()).child(icon(Icon::Check, 11., Theme::on_accent()))
+    } else {
+        square.border(px(1.5)).border_color(alpha(Theme::text(), 0.35))
+    }
+}
+
+fn halo() -> Vec<gpui::BoxShadow> {
+    vec![gpui::BoxShadow { color: alpha(Theme::accent(), 0.2).into(), offset: gpui::point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(3.) }]
 }
 
 fn list() -> gpui::Div {
-    div().flex().flex_col().rounded(px(Theme::radius_group())).bg(Theme::panel_row()).border_1().border_color(Theme::surface_edge())
+    div().flex().flex_col().relative().rounded(px(LIST_RADIUS)).bg(Theme::panel_row()).raised(LIST_RADIUS).overflow_hidden()
 }
 
-/// A slider: a slim rounded track and a round knob filled with the value's own colour.
-fn bar(s: &Setup, which: Bar, fill: AnyElement, knob: Rgba, cx: &mut Context<Browser>) -> Stateful<gpui::Div> {
+const TRACK: f32 = 22.;
+const KNOB: f32 = 20.;
+
+/// A slider: a track sunk into the surface and a raised white knob.
+fn bar(s: &Setup, which: Bar, fill: AnyElement, cx: &mut Context<Browser>) -> Stateful<gpui::Div> {
     let bounds = s.bars[which as usize].clone();
     let value = s.flow.bar(which);
+    let knob = div()
+        .absolute()
+        .top(px((TRACK - KNOB) / 2.))
+        .left(relative(value.clamp(0., 1.)))
+        .ml(px(-KNOB / 2.))
+        .size(px(KNOB))
+        .rounded_full()
+        .bg(gpui::white())
+        .border(px(0.5))
+        .border_color(gpui::hsla(0., 0., 0., 0.2))
+        .shadow(vec![gpui::BoxShadow { color: gpui::hsla(0., 0., 0., 0.35), offset: gpui::point(px(0.), px(1.)), blur_radius: px(3.), spread_radius: px(0.) }]);
     tab_stop(div().id(("setup-bar", which as usize)))
         .relative()
-        .h(px(24.))
+        .h(px(TRACK))
         .w_full()
         .cursor_pointer()
-        .child(div().absolute().left_0().right_0().top(px(8.)).h(px(8.)).child(fill))
+        .child(div().absolute().inset_0().child(fill))
+        .child(div().absolute().inset_0().rounded_full().border_1().border_color(Theme::ring()))
+        .child(div().absolute().inset_0().rounded_full().border_t_1().border_color(Theme::well_edge()))
         .child(canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {}).absolute().inset_0())
-        .child(
-            div()
-                .absolute()
-                .top(px(1.))
-                .left(relative(value.clamp(0., 1.)))
-                .ml(px(-11.))
-                .size(px(22.))
-                .rounded_full()
-                .bg(knob)
-                .border_2()
-                .border_color(gpui::white())
-                .shadow(Elevation::Popover.shadow()),
-        )
+        .child(knob)
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |b, e: &MouseDownEvent, window, cx| {
@@ -521,7 +580,7 @@ fn gradient_fill(stops: &[u32]) -> AnyElement {
         .size_full()
         .flex()
         .children(stops.windows(2).enumerate().map(|(ix, w)| {
-            div().flex_1().h_full().when(ix == 0, |d| d.rounded_l(px(4.))).when(ix + 1 == pieces, |d| d.rounded_r(px(4.))).bg(linear_gradient(
+            div().flex_1().h_full().when(ix == 0, |d| d.rounded_l(px(TRACK / 2.))).when(ix + 1 == pieces, |d| d.rounded_r(px(TRACK / 2.))).bg(linear_gradient(
                 90.,
                 linear_color_stop(rgb(w[0]), 0.),
                 linear_color_stop(rgb(w[1]), 1.),
@@ -531,11 +590,34 @@ fn gradient_fill(stops: &[u32]) -> AnyElement {
 }
 
 fn level_fill(value: f32) -> AnyElement {
-    div().size_full().rounded_full().bg(Theme::control()).child(div().h_full().w(relative(value)).rounded_full().bg(Theme::accent())).into_any_element()
+    div()
+        .size_full()
+        .rounded_full()
+        .bg(alpha(Theme::text(), 0.12))
+        .child(div().h_full().w(relative(value)).rounded_full().bg(Theme::accent()))
+        .into_any_element()
 }
 
+/// A small heading over a control or a group of rows.
 fn labelled(label: &str, control: impl IntoElement) -> gpui::Div {
-    div().flex().flex_col().gap_2().child(div().text_size(px(TEXT_SMALL)).text_color(Theme::muted()).child(label.to_owned())).child(control)
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .child(div().pl(px(2.)).text_size(px(TEXT_SMALL)).font_weight(FontWeight::SEMIBOLD).text_color(Theme::muted()).child(label.to_owned()))
+        .child(control)
+}
+
+/// A colour to pick: the chosen one ringed in the accent, apart from it by a sliver of the surface.
+fn colour_dot(id: impl Into<ElementId>, colour: Rgba, on: bool, size: f32) -> ui::motion::Hover<Stateful<gpui::Div>> {
+    let id = id.into();
+    let ring = |c: Rgba, spread: f32| gpui::BoxShadow { color: c.into(), offset: gpui::point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(spread) };
+    let dot = tab_stop(div().id(id.clone())).size(px(size)).flex_none().rounded_full().cursor_pointer().bg(colour).shadow(if on {
+        vec![ring(Theme::accent(), 4.), ring(Theme::panel(), 2.)]
+    } else {
+        vec![ring(Theme::ring(), 1.)]
+    });
+    ui::motion::on_pointer(id, dot, |d, hovered, held| d.opacity(1. - 0.15 * hovered - 0.15 * held))
 }
 
 fn body(b: &Browser, s: &Setup, step: Step, cx: &mut Context<Browser>) -> AnyElement {
@@ -554,7 +636,7 @@ fn body(b: &Browser, s: &Setup, step: Step, cx: &mut Context<Browser>) -> AnyEle
             let count = browser_core::closed::ARCHIVE_AFTER.len();
             list()
                 .children((0..count).map(|ix| {
-                    option(("setup-archive", ix), None, setup::archive_label(ix), "", ix == c.archive, (ix == 0, ix + 1 == count))
+                    option(("setup-archive", ix), None, setup::archive_label(ix), "", Mark::Radio(ix == c.archive), (ix == 0, ix + 1 == count))
                         .on_click(cx.listener(move |b, _, window, cx| b.setup_choose(window, cx, |s| s.flow.choices.archive = ix)))
                 }))
                 .into_any_element()
@@ -564,7 +646,7 @@ fn body(b: &Browser, s: &Setup, step: Step, cx: &mut Context<Browser>) -> AnyEle
             let count = habits.len();
             list()
                 .children(habits.into_iter().enumerate().map(|(row, (ix, habit))| {
-                    option(("setup-habit", ix), None, habit.title, habit.note, c.habits[ix], (row == 0, row + 1 == count))
+                    option(("setup-habit", ix), None, habit.title, habit.note, Mark::OnOff(c.habits[ix]), (row == 0, row + 1 == count))
                         .on_click(cx.listener(move |b, _, window, cx| b.setup_choose(window, cx, |s| s.flow.choices.habits[ix] ^= true)))
                 }))
                 .into_any_element()
@@ -580,7 +662,7 @@ fn body(b: &Browser, s: &Setup, step: Step, cx: &mut Context<Browser>) -> AnyEle
                     labelled(
                         group.title(),
                         list().children(rows.into_iter().enumerate().map(|(row, (ix, choice))| {
-                            option(("setup-privacy", ix), None, choice.name, choice.note, c.privacy[ix], (row == 0, row + 1 == count))
+                            option(("setup-privacy", ix), None, choice.name, choice.note, Mark::OnOff(c.privacy[ix]), (row == 0, row + 1 == count))
                                 .on_click(cx.listener(move |b, _, window, cx| b.setup_choose(window, cx, |s| s.flow.choices.privacy[ix] ^= true)))
                         })),
                     )
@@ -605,19 +687,13 @@ fn body(b: &Browser, s: &Setup, step: Step, cx: &mut Context<Browser>) -> AnyEle
                 .into_any_element()
         }
         Step::Import => {
-            let name = c.source.map_or("", Source::label);
-            div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(div().text_color(Theme::muted()).child(format!("Tarn found {name} on {}. You choose what comes over.", ui::controls::THIS_DEVICE)))
-                .child(
-                    div().child(
-                        button("setup-import", "Choose What to Import…", true)
-                            .on_click(cx.listener(|b, _, window, cx| b.open_library(crate::library::Page::Import, None, window, cx))),
-                    ),
-                )
-                .into_any_element()
+            let source = c.source.unwrap_or(Source::Fresh);
+            import_scene::found(
+                source,
+                source_logo(s, source, 36.),
+                button("setup-import", "Choose What to Import…", false)
+                    .on_click(cx.listener(|b, _, window, cx| b.open_library(crate::library::Page::Import, None, window, cx))),
+            )
         }
         Step::Tabs => choices(
             [
@@ -651,14 +727,12 @@ fn body(b: &Browser, s: &Setup, step: Step, cx: &mut Context<Browser>) -> AnyEle
                 .flex_col()
                 .gap_5()
                 .child(list)
-                .when(c.margin > 0, |d| {
-                    d.child(labelled(&format!("Thickness · {} pt", c.margin), bar(s, Bar::Thickness, level_fill(value), Theme::accent(), cx)))
-                })
+                .when(c.margin > 0, |d| d.child(labelled(&format!("Thickness · {} pt", c.margin), bar(s, Bar::Thickness, level_fill(value), cx))))
                 .into_any_element()
         }
         Step::Search => list()
             .children(ENGINES.iter().enumerate().map(|(ix, engine)| {
-                option(("setup-engine", ix), Some(engine_logo(b, ix, 22.)), engine.name, "", ix == c.engine, (ix == 0, ix + 1 == ENGINES.len()))
+                option(("setup-engine", ix), Some(engine_logo(b, ix, 22.)), engine.name, "", Mark::Radio(ix == c.engine), (ix == 0, ix + 1 == ENGINES.len()))
                     .on_click(cx.listener(move |b, _, window, cx| b.setup_choose(window, cx, |s| s.flow.choices.engine = ix)))
             }))
             .into_any_element(),
@@ -686,13 +760,13 @@ fn body(b: &Browser, s: &Setup, step: Step, cx: &mut Context<Browser>) -> AnyEle
                     div()
                         .flex()
                         .items_center()
-                        .gap_3()
-                        .px_4()
-                        .h(px(40.))
+                        .gap(px(10.))
+                        .px(px(OPTION_PAD))
+                        .min_h(px(40.))
                         .when(ix > 0, |d| d.border_t_1().border_color(Theme::separator()))
                         .child(icon(Icon::Check, 14., Theme::accent_text()))
                         .child(div().flex_1().text_color(Theme::muted()).child(what.to_owned()))
-                        .child(one_line(div()).max_w(relative(0.6)).text_color(Theme::text()).child(value.to_owned()))
+                        .child(one_line(div()).max_w(relative(0.6)).font_weight(FontWeight::MEDIUM).text_color(Theme::text()).child(value.to_owned()))
                 }))
                 .into_any_element()
         }
@@ -708,7 +782,7 @@ fn choices<T: Copy + PartialEq + 'static, const N: usize>(
 ) -> AnyElement {
     list()
         .children(choices.into_iter().enumerate().map(|(ix, (value, title, note))| {
-            option((key, ix), None, title, note, value == current, (ix == 0, ix + 1 == N))
+            option((key, ix), None, title, note, Mark::Radio(value == current), (ix == 0, ix + 1 == N))
                 .on_click(cx.listener(move |b, _, window, cx| b.setup_choose(window, cx, |s| set(s, value))))
         }))
         .into_any_element()
@@ -721,7 +795,7 @@ fn colour_body(s: &Setup, cx: &mut Context<Browser>) -> AnyElement {
     let current = tint.as_ref().and_then(|t| t.colours.get(editing).copied());
     let swatches = div().flex().flex_wrap().gap_2().children(ui::theme::ACCENTS.iter().enumerate().map(|(ix, (name, colour))| {
         let colour = *colour;
-        swatch(("setup-swatch", ix), rgb(colour), current == Some(colour), 30.)
+        colour_dot(("setup-swatch", ix), rgb(colour), current == Some(colour), 24.)
             .tooltip(ui::controls::tooltip(*name, None))
             .on_click(cx.listener(move |b, _, window, cx| b.pick_swatch(colour, window, cx)))
     }));
@@ -737,7 +811,7 @@ fn colour_body(s: &Setup, cx: &mut Context<Browser>) -> AnyElement {
         .child(format!("Colour {} of {count}", editing + 1))
         .children((0..count).map(|ix| {
             let colour = tint.as_ref().and_then(|t| t.colours.get(ix).copied()).unwrap_or(0);
-            swatch(("setup-editing", ix), rgb(colour), ix == editing, 20.).on_click(cx.listener(move |b, _, _, cx| {
+            colour_dot(("setup-editing", ix), rgb(colour), ix == editing, 20.).on_click(cx.listener(move |b, _, _, cx| {
                 if let Some(s) = &mut b.setup {
                     s.flow.edit_colour(ix);
                 }
@@ -760,22 +834,21 @@ fn colour_body(s: &Setup, cx: &mut Context<Browser>) -> AnyElement {
     let angle = tint.as_ref().map_or(135, |t| t.angle);
     let light = tint.as_ref().is_some_and(|t| t.light);
     let base = tint.as_ref().and_then(|t| t.colours.first().copied()).unwrap_or(0x8c8c8c);
-    let direction = segmented().children(ANGLES.into_iter().enumerate().map(|(ix, (deg, arrow))| {
+    let direction = segmented("setup-angle").children(ANGLES.into_iter().enumerate().map(|(ix, (deg, arrow))| {
         segment(("setup-angle", ix), arrow, deg == angle)
             .on_click(cx.listener(move |b, _, window, cx| b.setup_choose(window, cx, |s| s.flow.choices.tint.get_or_insert_with(Tint::default).angle = deg)))
     }));
-    let scheme = segmented().children([(false, "Dark"), (true, "Light")].into_iter().enumerate().map(|(ix, (value, label))| {
+    let scheme = segmented("setup-scheme").children([(false, "Dark"), (true, "Light")].into_iter().enumerate().map(|(ix, (value, label))| {
         segment(("setup-scheme", ix), label, value == light)
             .on_click(cx.listener(move |b, _, window, cx| b.setup_choose(window, cx, |s| s.flow.choices.tint.get_or_insert_with(Tint::default).light = value)))
     }));
-    let picked = rgb(setup::colour(hue, shade));
     let editor = group()
         .p_4()
         .gap_4()
         .when(count > 0, |d| d.child(colours_row))
-        .child(labelled("Colour", bar(s, Bar::Hue, gradient_fill(&hues), picked, cx)))
-        .child(labelled("Shade", bar(s, Bar::Shade, gradient_fill(&shades), picked, cx)))
-        .child(labelled(&format!("Intensity · {intensity} %"), bar(s, Bar::Intensity, gradient_fill(&[0x3a3a3c, base]), rgb(base), cx)))
+        .child(labelled("Colour", bar(s, Bar::Hue, gradient_fill(&hues), cx)))
+        .child(labelled("Shade", bar(s, Bar::Shade, gradient_fill(&shades), cx)))
+        .child(labelled(&format!("Intensity · {intensity} %"), bar(s, Bar::Intensity, gradient_fill(&[0x3a3a3c, base]), cx)))
         .child(div().flex().flex_wrap().gap_6().child(labelled("Direction", direction)).child(labelled("Appearance", scheme)));
     div().flex().flex_col().gap_4().child(swatches).child(editor).into_any_element()
 }
@@ -1062,10 +1135,11 @@ fn mini_window(b: &Browser, s: &Setup, active: Option<usize>, overlay: Option<An
         .rounded(px(Theme::radius_card()))
         .bg(Theme::backdrop())
         .border_1()
-        .border_color(Theme::surface_edge())
-        .shadow(Elevation::Page.shadow())
+        .border_color(Theme::ring())
+        .shadow(floating())
         .overflow_hidden()
         .relative()
+        .child(ui::controls::lit_top(Theme::radius_card() - 1., Theme::lit()))
         .child(body)
         .children(overlay)
 }
@@ -1238,15 +1312,42 @@ fn glow(size: f32) -> gpui::Div {
     let ring = |scale: f32, a: f32| div().size(px(size * scale)).rounded_full().bg(alpha(Theme::accent(), a)).flex().items_center().justify_center();
     div()
         .absolute()
-        .top(relative(0.5))
+        .top(relative(0.3))
         .left(relative(0.5))
         .mt(px(-size / 2.))
         .ml(px(-size / 2.))
         .child(ring(1., 0.04).child(ring(0.72, 0.05).child(ring(0.46, 0.07))))
 }
 
-fn stage(subject: impl IntoElement, glow_size: f32) -> gpui::Div {
-    div().relative().flex().flex_col().items_center().gap_5().child(glow(glow_size)).child(subject)
+/// The light the main button gives off, in the accent.
+fn accent_glow() -> Vec<gpui::BoxShadow> {
+    vec![gpui::BoxShadow { color: alpha(Theme::accent(), 0.45).into(), offset: gpui::point(px(0.), px(4.)), blur_radius: px(12.), spread_radius: px(-2.) }]
+}
+
+/// The main button's sheen: white fading down from its top.
+fn sheen() -> gpui::Div {
+    let white = |a: f32| Rgba { r: 1., g: 1., b: 1., a };
+    div().absolute().inset_0().rounded_full().bg(linear_gradient(180., linear_color_stop(white(0.14), 0.), linear_color_stop(white(0.), 1.)))
+}
+
+/// The soft shadow the preview card floats on: deep in the dark, light in the light.
+fn floating() -> Vec<gpui::BoxShadow> {
+    let shadow = |colour: Rgba, y: f32, blur: f32, spread: f32| gpui::BoxShadow {
+        color: colour.into(),
+        offset: gpui::point(px(0.), px(y)),
+        blur_radius: px(blur),
+        spread_radius: px(spread),
+    };
+    let black = |a: f32| Rgba { r: 0., g: 0., b: 0., a };
+    if Theme::is_light() {
+        vec![shadow(Rgba { r: 20. / 255., g: 40. / 255., b: 70. / 255., a: 0.22 }, 22., 44., -10.)]
+    } else {
+        vec![shadow(black(0.18), 2., 6., 0.), shadow(black(0.55), 22., 48., -10.)]
+    }
+}
+
+fn stage(subject: impl IntoElement) -> gpui::Div {
+    div().relative().flex().flex_col().items_center().gap_5().child(subject)
 }
 
 /// Where you come from, a trail of light, and Tarn.
@@ -1445,8 +1546,7 @@ fn preview(b: &Browser, s: &Setup, reduce: bool) -> AnyElement {
                 .gap_3()
                 .child(heading("Welcome to Tarn", 30.).font_weight(FontWeight::SEMIBOLD))
                 .child(pill(c.pace.label()));
-            stage(centre.gap_8().child(constellation(b, s, reduce)).child(pop_in(words, ("setup-pace-title", c.pace as usize), reduce)), 520.)
-                .into_any_element()
+            stage(centre.gap_8().child(constellation(b, s, reduce)).child(pop_in(words, ("setup-pace-title", c.pace as usize), reduce))).into_any_element()
         }
         Step::Address => centre
             .child(mini_window(b, s, Some(1), None))
@@ -1486,26 +1586,14 @@ fn preview(b: &Browser, s: &Setup, reduce: bool) -> AnyElement {
                     .gap_8()
                     .child(if Source::browser(c.source).is_some() { from_to(s, c.source, reduce) } else { constellation(b, s, reduce) })
                     .child(pop_in(words, ("setup-from-title", c.source.map_or(9, |x| x as usize)), reduce)),
-                520.,
             )
             .into_any_element()
         }
-        Step::Import => stage(
-            centre
-                .gap_6()
-                .child(from_to(s, c.source, reduce))
-                .child(div().flex().flex_col().gap_2().children(["Bookmarks", "History", "Sign-ins"].into_iter().enumerate().map(|(ix, k)| {
-                    stagger_in(
-                        div().flex().items_center().gap_2().text_color(Theme::text()).child(icon(Icon::Check, 14., Theme::accent_text())).child(k),
-                        ("setup-import-row", ix),
-                        ix,
-                        reduce,
-                    )
-                })))
-                .child(caption("Read from this device only")),
-            460.,
-        )
-        .into_any_element(),
+        Step::Import => {
+            let icons = s.pages.iter().map(|url| b.favicon(url)).collect();
+            stage(centre.gap_6().child(import_scene::stage(c.source.unwrap_or(Source::Fresh), icons, reduce)).child(caption("Read from this device only")))
+                .into_any_element()
+        }
         Step::CtrlTab => {
             let (overlay, active) = match c.ctrl_tab {
                 CtrlTab::Recent => (switcher_overlay(), 0),
@@ -1542,8 +1630,7 @@ fn preview(b: &Browser, s: &Setup, reduce: bool) -> AnyElement {
                 .child(engine_logo(b, c.engine, 22.))
                 .child(div().flex_1().text_color(Theme::muted()).child(format!("Search with {engine}")))
                 .child(icon(Icon::Search, 16., Theme::faint()));
-            stage(centre.child(pop_in(field, ("setup-engine-field", c.engine), reduce)).child(caption("Nothing is sent until you search")), 480.)
-                .into_any_element()
+            stage(centre.child(pop_in(field, ("setup-engine-field", c.engine), reduce)).child(caption("Nothing is sent until you search"))).into_any_element()
         }
         Step::Shield => {
             let key = ShieldLevel::ALL.iter().position(|l| *l == c.shield).unwrap_or(0);
@@ -1601,7 +1688,6 @@ fn preview(b: &Browser, s: &Setup, reduce: bool) -> AnyElement {
                 .gap_6()
                 .child(mini_window(b, s, Some(1), None))
                 .child(div().flex().items_center().gap_3().child(mark(28.)).child(heading("Ready when you are", 20.))),
-            560.,
         )
         .into_any_element(),
         Step::Tabs | Step::Colour | Step::Design | Step::Frame => {
@@ -1623,7 +1709,11 @@ fn progress_bar(s: &Setup, reduce: bool) -> gpui::Div {
     let at = s.flow.at;
     div().flex().gap_1().w_full().children((0..count).map(move |ix| {
         let lead = ix as f32 / count.max(1) as f32 * 0.55;
-        let track = div().relative().flex_1().h(px(4.)).rounded_full().overflow_hidden().bg(if ix < at { Theme::accent() } else { Theme::control() });
+        let track = div().relative().flex_1().h(px(4.)).rounded_full().overflow_hidden().bg(if ix < at {
+            alpha(Theme::accent(), 0.55)
+        } else {
+            alpha(Theme::text(), 0.12)
+        });
         let track = if ix == at {
             track.child(ui::motion::animate(
                 div().absolute().top_0().left_0().h_full().w_full().bg(Theme::accent()),
@@ -1642,6 +1732,10 @@ fn progress_bar(s: &Setup, reduce: bool) -> gpui::Div {
     }))
 }
 
+/// The questions column's side and bottom padding, which the footer band reaches across.
+const QUESTIONS_X: f32 = 40.;
+const QUESTIONS_BOTTOM: f32 = 24.;
+
 /// How long a step takes to fade in.
 const STEP_FADE: Duration = Duration::from_millis(360);
 
@@ -1653,6 +1747,7 @@ fn step_in<E: Styled + IntoElement + 'static>(element: E, id: impl Into<ElementI
 /// What the next step asks, readable below the current one, so the column is never empty.
 fn up_next(step: Step) -> gpui::Div {
     div()
+        .opacity(0.75)
         .pt_10()
         .flex()
         .flex_col()
@@ -1696,7 +1791,7 @@ pub(crate) fn render(b: &Browser, cx: &mut Context<Browser>) -> Option<AnyElemen
         .flex()
         .flex_col()
         .gap_2()
-        .child(heading(step.title(), 30.).font_weight(FontWeight::SEMIBOLD))
+        .child(heading(step.title(), 28.).font_weight(FontWeight::SEMIBOLD))
         .child(div().text_color(Theme::muted()).pb_5().child(step.note()))
         .child(body(b, s, step, cx))
         .children(s.error.clone().map(|e| div().pt_2().text_size(px(TEXT_SMALL)).text_color(Theme::warning()).child(e)))
@@ -1705,17 +1800,29 @@ pub(crate) fn render(b: &Browser, cx: &mut Context<Browser>) -> Option<AnyElemen
         .flex()
         .items_center()
         .gap_2()
-        .pt_4()
-        .border_t_1()
-        .border_color(Theme::separator())
+        .mx(px(-QUESTIONS_X))
+        .mb(px(-QUESTIONS_BOTTOM))
+        .px(px(QUESTIONS_X))
+        .py(px(14.))
+        .bg(alpha(Theme::text(), 0.035))
         .when(s.flow.at > 0, |d| {
             d.child(
                 ui::controls::icon_button("setup-back", Icon::ChevronLeft, true)
+                    .relative()
+                    .rounded(px(Theme::radius_row()))
+                    .bg(Theme::raised())
+                    .raised(Theme::radius_row())
                     .tooltip(ui::controls::tooltip("Back", Some(if windows_keys { "Alt+Left" } else { "⌘[" }.into())))
                     .on_click(cx.listener(|b, _, window, cx| b.setup_back(window, cx))),
             )
         })
-        .child(ui::controls::tall_button("setup-continue", primary, true, 34.).px_6().on_click(cx.listener(|b, _, window, cx| b.setup_continue(window, cx))))
+        .child(
+            ui::controls::tall_button("setup-continue", primary, true, 34.)
+                .px_6()
+                .shadow(accent_glow())
+                .child(sheen())
+                .on_click(cx.listener(|b, _, window, cx| b.setup_continue(window, cx))),
+        )
         .when(!last, |d| d.child(button("setup-skip", "Skip", false).on_click(cx.listener(|b, _, window, cx| b.setup_skip(window, cx)))))
         .child(div().flex_1())
         .child(caption(if windows_keys { "Enter to continue" } else { "Return to continue" }));
@@ -1727,9 +1834,9 @@ pub(crate) fn render(b: &Browser, cx: &mut Context<Browser>) -> Option<AnyElemen
         .flex()
         .flex_col()
         .gap_6()
-        .px_10()
+        .px(px(QUESTIONS_X))
         .pt_8()
-        .pb_6()
+        .pb(px(QUESTIONS_BOTTOM))
         .child(header)
         .child(div().id("setup-scroll").flex_1().min_h_0().overflow_y_scroll().child(step_in(content, ("setup-step", s.flow.at), reduce)))
         .child(footer);
@@ -1738,13 +1845,13 @@ pub(crate) fn render(b: &Browser, cx: &mut Context<Browser>) -> Option<AnyElemen
         .min_w_0()
         .m_3()
         .rounded(px(Theme::radius_card()))
-        .bg(Theme::panel())
-        .border_1()
-        .border_color(Theme::surface_edge())
+        .bg(alpha(Theme::text(), 0.03))
         .flex()
         .items_center()
         .justify_center()
         .overflow_hidden()
+        .relative()
+        .child(glow(560.))
         .child(step_in(div().child(preview(b, s, reduce)), ("setup-preview", s.flow.at), reduce));
     Some(
         div()

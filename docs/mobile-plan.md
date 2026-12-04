@@ -398,6 +398,9 @@ decisions come from `browser_core::tarn_ext`.
 - **Gap: playing media on Android.** Android has no isolated world that runs as the user's gesture, so the
   `media` command's `play` is refused where the page's media needs one (`setMediaPlaybackRequiresUserGesture`);
   pause and seek work.
+- **Gap: importing from another browser.** iOS and Android keep each app's data inside its own
+  sandbox, so Tarn cannot find or read another browser's bookmarks, history or cookies there;
+  setup has no import step on either, and its pages never fly in.
 - **Gap: other browsers' icons in setup on iOS.** iOS keeps an installed app's icon out of
   another app's sandbox, so setup's browser and app tiles show the brand's glyph (or its letter)
   in place of the installed icon. Android could read installed icons through `PackageManager`
@@ -955,8 +958,9 @@ home screen behind it, and the web views draw above the NSH views, so there is n
 Android could show the wallpaper instead (port backlog).
 Liquid Glass on iOS 26 and later uses NSH's `glassEffect` (`UIGlassEffect`) through
 `tarn_nsh_shared::glass`; a button takes it as a `backdrop` child, as glass set on a button itself
-shows on every other button. Gap on Android: it has no glass material, so Settings does not offer
-Liquid Glass there.
+shows on every other button. Android and iOS before 26 have no glass material, so Tarn draws Liquid
+Glass there (`browser_core::theme::drawn_glass`): a tinted fill with a sheen and light rims, without
+blur or refraction; Frosted and Clear are offered only where the system draws the glass.
 
 ### Install script and portable build
 
@@ -975,8 +979,8 @@ Google Play's open testing track (`docs/release.md`, "Store submission").
 
 ## 5. Design
 
-The mobile app looks like the macOS app: dark appearance (`nsh.json` `"appearance": "dark"`), the navy
-backdrop gradient in the brand mark's lake blues, flat opaque surface cards, the Tarn accent (`#1f75b0`, the default) and the eight macOS accents, the profile colours, the
+The mobile app looks like the macOS app: dark appearance (`nsh.json` `"appearance": "dark"`), the built-in
+theme's slate backdrop gradient, flat opaque surface cards, the theme's accent (the default), the Tarn accent and the eight macOS accents, the profile colours, the
 same radii and text sizes, and the same Lucide icons. `nsh-shared/src/theme.rs` (shared with the Linux app; `mobile/app/src/theme.rs` re-exports it and adds the touch sizes) holds the tokens of
 `crates/ui/src/theme.rs` under the same names (`Theme::backdrop`, `surface`, `surface_edge`, `control`, `pressed`, `text`, `muted`, `faint`, `accent`, `warning`, `elevation`, `RADIUS_*`,
 `TEXT*`, `TOOLBAR_HEIGHT`, `ROW_HEIGHT`, `ACCENTS`, `PROFILE_COLORS`), so they can move into a shared
@@ -1011,6 +1015,11 @@ there is no motion yet, no tooltips (touch) and no accent picker (the stored mac
 macOS icon set has no share or ellipsis glyph, so Share uses `arrow-up-right` and Menu uses `sidebar`.
 Permission prompts offer Allow Once, Deny and Always Allow instead of the Mac's Allow and Deny with a Remember
 toggle, which would be a second tap target on a phone; Always Allow is what Remember saves.
+There is no Library pop-up: History, Downloads and the Reading List are sheets pushed from the menu, and the
+menu's Downloads and Reading List rows carry the Library's quiet counts of downloads in progress and saved pages
+(`browser_core::library::Counts`). Bookmarks and Memory have no page of their own on mobile, so their counts have
+no row to sit on. The sheets' rows take no keyboard selection, so the desktop Library's footer of what Return and
+⌘⌫ do has nothing to describe there.
 Settings › Browsing › Suggestions turns the history rows and the address field's inline completion off, as on macOS;
 both are computed on the device from local history.
 Screenshots: `mobile/ios/evidence/design/` (phone and iPad).

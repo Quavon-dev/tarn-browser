@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 pub use browser_core::motion::{
-    CONFIRM, EXIT, FADE, GROW, HOVER_IN, HOVER_OUT, POP, POPUP_TRAVEL, PRESS, RELOAD_SPIN, ROLL, SETTLE, SLIDE, SLIDE_TO, SPIN_TURN, STAGGER, SWEEP, TAB_IN,
-    TAB_OUT, TILE_RISE, Tween, arrive, bounce, press_scale, spring,
+    CONFIRM, EXIT, FADE, GLIDE, GROW, HOVER_IN, HOVER_OUT, KNOB_STRETCH, POP, POPUP_TRAVEL, PRESS, RELOAD_SPIN, ROLL, SETTLE, SLIDE, SLIDE_TO, SPIN_TURN,
+    STAGGER, SWEEP, TAB_IN, TAB_OUT, TILE_RISE, Tween, arrive, bounce, press_scale, spring,
 };
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Bounds, DispatchPhase, Element, ElementId, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId,
@@ -59,13 +59,23 @@ pub fn phase(t: f32, from: f32, to: f32) -> f32 {
 }
 
 pub fn stagger_in<E: Styled + IntoElement + 'static>(element: E, id: impl Into<ElementId>, ix: usize, reduce: bool) -> AnyElement {
-    let delay = STAGGER.as_secs_f32() * ix.min(8) as f32;
-    let total = POP.as_secs_f32() * 1.4 + delay;
-    let start = delay / total;
-    animate_linear(element, id, Duration::from_secs_f32(total), reduce, move |e, t| {
-        let p = phase(t, start, 1.);
-        e.opacity(spring(p)).relative().top(px((1. - bounce(p)) * 6.))
+    let total = stagger_length(ix);
+    animate_linear(element, id, total, reduce, move |e, t| {
+        let (shown, below) = staggered(total.mul_f32(t), ix);
+        e.opacity(shown).relative().top(px(below))
     })
+}
+
+/// How long row `ix` of a list whose rows come in one after another takes, its wait included.
+pub fn stagger_length(ix: usize) -> Duration {
+    POP.mul_f32(1.4) + STAGGER * ix.min(8) as u32
+}
+
+/// Row `ix` of such a list `elapsed` into its arrival: its opacity, and how far below its place it is.
+pub fn staggered(elapsed: Duration, ix: usize) -> (f32, f32) {
+    let total = stagger_length(ix).as_secs_f32();
+    let p = phase(elapsed.as_secs_f32() / total, (STAGGER * ix.min(8) as u32).as_secs_f32() / total, 1.);
+    (spring(p), (1. - bounce(p)) * 6.)
 }
 
 pub fn pop_in<E: Styled + IntoElement + 'static>(element: E, id: impl Into<ElementId>, reduce: bool) -> AnyElement {
@@ -351,7 +361,7 @@ impl<E: IntoElement + 'static> Element for Hover<E> {
             let hovered = p.hovered.get();
             p.hover.retarget(hovered as u8 as f32, length(if hovered { HOVER_IN } else { HOVER_OUT }), now);
             let pressed = p.pressed.get() && hovered;
-            p.press.retarget(pressed as u8 as f32, length(if pressed { PRESS } else { HOVER_IN }), now);
+            p.press.retarget(pressed as u8 as f32, length(if pressed { PRESS } else { SETTLE }), now);
             (p.clone(), p)
         });
         if !pointer.hover.settled(now) || !pointer.press.settled(now) {

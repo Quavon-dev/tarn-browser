@@ -49,12 +49,12 @@ fn the_mac_layout_offers_assistant_tabs_on_top_density_and_capture() {
     assert!(!app.screen().matches("label:Play").unwrap(), "no mini-player without media");
 
     palette(&mut app, "");
-    app.wait_for("QUICK ACTIONS").unwrap();
+    app.wait_for("Quick actions").unwrap();
     app.press_key("right").unwrap();
     app.wait_for("label:Run").unwrap();
-    assert!(!app.screen().shows("QUICK ACTIONS"), "the actions page replaces the list");
+    assert!(!app.screen().shows("Quick actions"), "the actions page replaces the list");
     app.press_key("left").unwrap();
-    app.wait_for("QUICK ACTIONS").unwrap();
+    app.wait_for("Quick actions").unwrap();
     app.press_key("escape").unwrap();
     app.wait_for_gone("id:palette-field", WAIT).unwrap();
 

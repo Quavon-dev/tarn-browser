@@ -372,8 +372,10 @@ If item 1 fails, the fallback is a sidebar in its own WebView2 with the stricter
 
 ## 8. Open risks
 
-- **No Liquid Glass:** Windows has no counterpart of macOS 26's glass material
-  (`NSGlassEffectView`); Settings does not offer Liquid Glass there.
+- **Liquid Glass is drawn:** Windows has no counterpart of macOS 26's glass material
+  (`NSGlassEffectView`), so Tarn draws Liquid Glass itself (`browser_core::theme::drawn_glass`): a
+  tinted fill with a sheen and light rims, without the system's blur or refraction. Frosted and
+  Clear are not offered there; the clearness slider is.
 
 - **Logo choice and pinned icons:** Settings › Appearance › Logo sets the icon of Tarn's windows and
   their taskbar buttons (`WM_SETICON` and the window class). A pinned taskbar button and the Start

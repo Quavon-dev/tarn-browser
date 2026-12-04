@@ -7,10 +7,11 @@ use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 use tarn_nsh_shared::controls::{group, icon_button, label, pressable, section};
 use tarn_nsh_shared::icons as glyphs;
+use tarn_nsh_shared::motion::Grows;
 use tarn_nsh_shared::panes::{self, Pane, TAB_ICONS, TABS};
 
 use super::super::{Screen, Ui, panels, sheets};
-use crate::theme::{TEXT, TEXT_SMALL, TEXT_TITLE, Theme};
+use crate::theme::{Paint, TEXT, TEXT_SMALL, TEXT_TITLE, Theme};
 
 const WIDTH: f32 = 1000.;
 const HEIGHT: f32 = 700.;
@@ -52,7 +53,8 @@ fn nav_row(
         .h(px(NAV_ROW))
         .px_2()
         .rounded(px(Theme::radius_small()))
-        .bg(move || if selected() { Theme::selected() } else { Theme::clear() })
+        .bg(move || if selected() { Theme::lifted() } else { Theme::clear() })
+        .style_with(move |s| if selected() { s.shadow(Theme::raise()) } else { s })
         .selected(selected)
         .text_color(color)
         .child(glyphs::icon(glyph, NAV_GLYPH))
@@ -136,8 +138,7 @@ fn kept_chip(ui: Ui) -> impl IntoElement {
         .px_2()
         .py(px(2.))
         .rounded_full()
-        .border_1()
-        .border_color(Theme::hairline)
+        .sunken()
         .text_color(Theme::muted)
         .child(glyphs::icon(glyphs::LOCK, 11.))
         .child(text(move || if private(ui) { "Kept in memory only" } else { "Counted on this device only" }).text_size(px(TEXT_SMALL)).text_color(Theme::muted))
@@ -160,8 +161,6 @@ fn header(ui: Ui, pane: Signal<Pane>) -> impl IntoElement {
         .gap_2()
         .h(px(HEADER_HEIGHT))
         .px_8()
-        .border_b_1()
-        .border_color(Theme::separator)
         .child(dynamic(move || {
             up().map(|to| {
                 icon_button(glyphs::icon(glyphs::CHEVRON_LEFT, NAV_GLYPH), "Back", move || {
@@ -186,7 +185,8 @@ fn shortcuts() -> View {
                     .gap_3()
                     .min_h(px(40.))
                     .px_3()
-                    .when(ix > 0, |v| v.border_t_1().border_color(Theme::separator))
+                    .relative()
+                    .when(ix > 0, |v| v.child(tarn_nsh_shared::grouped::rule_above()))
                     .child(label(does).flex_1().number_of_lines(1))
                     .child(text(keys).text_size(px(TEXT)).text_color(Theme::muted))
                     .into_element()
@@ -211,7 +211,8 @@ fn profiles(ui: Ui) -> View {
             .gap_3()
             .min_h(px(40.))
             .px_3()
-            .when(ix > 0, |v| v.border_t_1().border_color(Theme::separator))
+            .relative()
+            .when(ix > 0, |v| v.child(tarn_nsh_shared::grouped::rule_above()))
             .child(view().w(px(14.)).items_center().child(mark))
             .child(label(p.name.clone()).flex_1().number_of_lines(1))
             .child(this.then(|| value("This window")))
@@ -284,7 +285,7 @@ pub(super) fn window(ui: Ui) -> impl IntoElement {
                 .pointer_events(move || if live() { PointerEvents::Auto } else { PointerEvents::None })
                 .child(
                     view()
-                        .bind_motion(&tarn_nsh_shared::motion::popup_in())
+                        .grows(tarn_nsh_shared::motion::Grow::from_press().leave_when(move || !live()))
                         .relative()
                         .w(px(WIDTH))
                         .max_w(relative(WINDOW_SHARE))
@@ -294,9 +295,7 @@ pub(super) fn window(ui: Ui) -> impl IntoElement {
                         .rounded(px(Theme::radius_card()))
                         .overflow_hidden()
                         .bg(Theme::panel)
-                        .border_1()
-                        .border_color(Theme::hairline)
-                        .shadow(Theme::elevation(16., 40.))
+                        .style_with(|s| s.shadow(Theme::raise().into_iter().chain(Theme::elevation(16., 40.))))
                         .child(nav(ui, pane))
                         .child(content(ui, pane))
                         .child(traffic_lights(ui)),

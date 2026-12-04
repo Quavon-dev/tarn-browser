@@ -5,7 +5,7 @@ use nsh_base::{Input, button, input};
 use nsh_core::prelude::*;
 pub use tarn_nsh_shared::controls::{accent_pill, label, pill, section, segmented, surface, switch_row};
 
-use crate::theme::{ICON, TEXT, TEXT_HEADING, TEXT_SMALL, TEXT_TITLE, TOUCH_TARGET, Theme};
+use crate::theme::{ICON, Paint, TEXT, TEXT_HEADING, TEXT_SMALL, TEXT_TITLE, TOUCH_TARGET, Theme};
 
 pub mod icons {
     use nsh_core::prelude::*;
@@ -104,8 +104,8 @@ fn row_with(icon: impl IntoElement, text_: impl Into<String>, press: impl Fn() +
         .gap_3()
         .min_h(px(TOUCH_TARGET))
         .px_3()
-        .border_b_1()
-        .border_color(Theme::separator)
+        .relative()
+        .child(tarn_nsh_shared::grouped::rule())
         .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed)))
         .on_press(press)
         .child(icon)
@@ -132,8 +132,8 @@ pub fn detail_row(asset: Option<ImageAsset>, name: String, detail: Option<AnyEle
         .min_h(px(TOUCH_TARGET))
         .px_3()
         .py_1()
-        .border_b_1()
-        .border_color(Theme::separator)
+        .relative()
+        .child(tarn_nsh_shared::grouped::rule())
         .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed)))
         .on_press(press)
         .child(asset.map(|a| icon(a, Theme::muted)))
@@ -152,9 +152,7 @@ pub fn text_field(placeholder: &'static str, name: &'static str) -> Input {
         .h(px(TOUCH_TARGET))
         .px_3()
         .rounded(px(Theme::radius_row()))
-        .bg(Theme::raised)
-        .border_1()
-        .border_color(Theme::hairline)
+        .sunken()
         .text_size(px(TEXT_TITLE))
         .text_color(Theme::text)
 }

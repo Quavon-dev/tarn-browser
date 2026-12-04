@@ -1,9 +1,12 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use std::cell::RefCell;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::Duration;
 
+use browser_core::motion::{STACK_SHOWN, stacked};
 use browser_core::toast::Tone;
 use gpui::{
     Bounds, Context, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, Render, Rgba, SharedString, StatefulInteractiveElement, Styled,
@@ -11,7 +14,7 @@ use gpui::{
 };
 use ui::controls::{POPOVER_INSET, open_popup, popover};
 use ui::icon::{ICON_MEDIUM, Icon, icon};
-use ui::motion::{EXIT, POPUP_TRAVEL, SETTLE, animate, animate_linear, arrive};
+use ui::motion::{EXIT, POPUP_TRAVEL, SETTLE, animate, animate_linear, arrive, transition};
 use ui::motion::{hover_fill, hover_fill_with};
 use ui::theme::{Elevation, SYSTEM_FONT, Secure, TEXT, Theme};
 
@@ -113,6 +116,8 @@ pub struct Toasts {
     opening: bool,
     /// The pointer is over the toast, which then stays.
     pub(crate) hovered: bool,
+    /// The pointer is over the stack, which then spreads.
+    over: bool,
 }
 
 impl Toasts {
@@ -128,9 +133,9 @@ impl Toasts {
         self.serial
     }
 
-    /// Starts fading the toast `serial` out, unless a newer one replaced it or the pointer holds it.
-    fn fade(&mut self, serial: u64) -> bool {
-        let Some(toast) = self.current.as_mut().filter(|t| t.serial == serial && !self.hovered) else { return false };
+    /// Starts fading the toast `serial` out, unless a newer one replaced it or the pointer `held` it.
+    fn fade(&mut self, serial: u64, held: bool) -> bool {
+        let Some(toast) = self.current.as_mut().filter(|t| t.serial == serial && !held) else { return false };
         toast.closing = true;
         true
     }
@@ -149,6 +154,21 @@ impl Toasts {
         self.current.take_if(|t| t.action.as_ref() == Some(action)).is_some()
     }
 
+    /// Whether the pointer holds the toast `serial`: it is over the stack and that toast is in it.
+    fn holds(&self, serial: u64, newest_closed: Option<u64>, active: Option<TabKey>, space: Option<Owner>) -> bool {
+        self.hovered && self.stack(newest_closed, active, space).iter().any(|t| t.serial == serial)
+    }
+
+    /// Takes the toast `serial` away if it is in the stack, or the front one without a serial.
+    fn take_shown(&mut self, serial: Option<u64>, newest_closed: Option<u64>, active: Option<TabKey>, space: Option<Owner>) -> Option<Toast> {
+        let stack = self.stack(newest_closed, active, space);
+        let serial = match serial {
+            Some(serial) => stack.iter().find(|t| t.serial == serial)?.serial,
+            None => stack.first()?.serial,
+        };
+        self.take(serial)
+    }
+
     /// Takes the toast `serial` away, passing or held.
     fn take(&mut self, serial: u64) -> Option<Toast> {
         if self.current.as_ref().is_some_and(|t| t.serial == serial) {
@@ -162,12 +182,16 @@ impl Toasts {
     /// Undo always reopens something; a tab's toast only while that tab is `active`, and an
     /// owner's toast without a tab only while the window shows that owner's `space`.
     pub fn live(&self, newest_closed: Option<u64>, active: Option<TabKey>, space: Option<Owner>) -> Option<&Toast> {
-        let shown = |t: &&Toast| match t.tab {
-            Some(tab) => active == Some(tab) && t.owner.is_none_or(|owner| space == Some(owner)),
-            None => t.owner.is_none_or(|owner| space == Some(owner)),
-        };
+        let shown = |t: &&Toast| shown(t, active, space);
         let passing = self.current.as_ref().filter(|t| !matches!(t.action, Some(Action::Undo(serial)) if newest_closed != Some(serial)));
         passing.filter(shown).or_else(|| self.held.iter().find(shown))
+    }
+
+    /// The toasts on screen, the live one first and the held ones waiting behind it.
+    pub fn stack(&self, newest_closed: Option<u64>, active: Option<TabKey>, space: Option<Owner>) -> Vec<&Toast> {
+        let Some(front) = self.live(newest_closed, active, space) else { return Vec::new() };
+        let behind = self.held.iter().filter(|t| t.serial != front.serial && shown(t, active, space));
+        std::iter::once(front).chain(behind).take(STACK_SHOWN).collect()
     }
 
     /// The tabs held warnings belong to.
@@ -187,8 +211,15 @@ impl Toasts {
     }
 }
 
+fn shown(t: &Toast, active: Option<TabKey>, space: Option<Owner>) -> bool {
+    match t.tab {
+        Some(tab) => active == Some(tab) && t.owner.is_none_or(|owner| space == Some(owner)),
+        None => t.owner.is_none_or(|owner| space == Some(owner)),
+    }
+}
+
 pub fn listen(root: gpui::Div, cx: &mut Context<Browser>) -> gpui::Div {
-    root.on_action(cx.listener(|b, _: &ToastAction, w, cx| b.take_toast_action(w, cx)))
+    root.on_action(cx.listener(|b, _: &ToastAction, w, cx| b.take_toast_action(None, w, cx)))
 }
 
 impl Browser {
@@ -239,6 +270,16 @@ impl Browser {
         self.toast.live(self.model.closed_tabs.newest(), self.model.active, space)
     }
 
+    fn toast_holds(&self, serial: u64) -> bool {
+        let space = self.model.current_space().map(|s| (s.private, s.space.profile_id));
+        self.toast.holds(serial, self.model.closed_tabs.newest(), self.model.active, space)
+    }
+
+    fn toast_stack(&self) -> Vec<&Toast> {
+        let space = self.model.current_space().map(|s| (s.private, s.space.profile_id));
+        self.toast.stack(self.model.closed_tabs.newest(), self.model.active, space)
+    }
+
     fn show_toast_for(
         &mut self,
         tone: Tone,
@@ -256,12 +297,13 @@ impl Browser {
         cx.notify();
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
-            while this.update(cx, |b, _| b.toast.hovered && b.toast.current.as_ref().is_some_and(|t| t.serial == serial)).unwrap_or(false) {
+            while this.update(cx, |b, _| b.toast_holds(serial)).unwrap_or(false) {
                 cx.background_executor().timer(HOVER_CHECK).await;
             }
             let fade = this.update(cx, |b, cx| {
                 cx.notify();
-                (b.toast.fade(serial) && !b.pref(Pref::ReduceMotion)).then_some(EXIT)
+                let held = b.toast_holds(serial);
+                (b.toast.fade(serial, held) && !b.pref(Pref::ReduceMotion)).then_some(EXIT)
             });
             if let Ok(Some(fade)) = fade {
                 cx.background_executor().timer(fade).await;
@@ -288,9 +330,11 @@ impl Browser {
         Some(format!("{} — {}", toast.action.as_ref()?.label(), toast.text))
     }
 
-    pub fn take_toast_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Runs the button of the toast `serial`, or of the front one without a serial.
+    pub fn take_toast_action(&mut self, serial: Option<u64>, window: &mut Window, cx: &mut Context<Self>) {
         self.toast.hovered = false;
-        let Some(toast) = self.live_toast().map(|t| t.serial).and_then(|serial| self.toast.take(serial)) else { return };
+        let space = self.model.current_space().map(|s| (s.private, s.space.profile_id));
+        let Some(toast) = self.toast.take_shown(serial, self.model.closed_tabs.newest(), self.model.active, space) else { return };
         match toast.action {
             Some(Action::Undo(serial)) if self.model.closed_tabs.newest() == Some(serial) => {
                 self.run_undo(browser_core::undo::Step::Closed(serial), false, window, cx)
@@ -321,17 +365,20 @@ impl Browser {
     pub(crate) fn sync_toast(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let gone: Vec<TabKey> = self.toast.held_tabs().into_iter().filter(|key| !self.tab_in_window(*key) || crate::shared::live_elsewhere(*key, cx)).collect();
         self.toast.release(&gone);
-        let Some((width, lines)) = self.live_toast().map(|t| toast_size(t, window)) else {
-            self.toast.hovered = false;
+        let sizes: Vec<(f32, usize)> = self.toast_stack().into_iter().map(|t| toast_size(t, window)).collect();
+        let Some(&(_, lines)) = sizes.first() else {
+            (self.toast.hovered, self.toast.over) = (false, false);
             return self.close_toast_window(cx);
         };
+        let width = sizes.iter().map(|(w, _)| *w).fold(0., f32::max);
+        let tallest = sizes.iter().map(|(_, l)| card_height(*l)).fold(0., f32::max);
         if self.toast.opening {
             return;
         }
         let frame = window.bounds();
         let left = (self.sidebar_width + SIDEBAR_MARGIN) * self.sidebar_shown();
         let x = (left + (f32::from(frame.size.width) - left - width) / 2.).clamp(0., (f32::from(frame.size.width) - width).max(0.)) - POPOVER_INSET;
-        let card = HEIGHT + LINE * (lines - 1) as f32;
+        let card = card_height(lines) + stacked(sizes.len() - 1, tallest, self.toast.over).0;
         let y = f32::from(frame.size.height) - card - MARGIN - POPOVER_INSET;
         let (width, height) = (width + 2. * POPOVER_INSET, card + 2. * POPOVER_INSET);
         if self.toast.window.is_some() {
@@ -388,6 +435,10 @@ impl Browser {
     }
 }
 
+fn card_height(lines: usize) -> f32 {
+    HEIGHT + LINE * (lines - 1) as f32
+}
+
 fn tone_icon(tone: Tone) -> (Icon, Rgba) {
     match tone {
         Tone::Info => (Icon::Info, Theme::muted()),
@@ -429,41 +480,88 @@ impl ToastWindow {
 }
 
 impl Render for ToastWindow {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(browser) = self.browser.upgrade() else { return div().into_any_element() };
         let b = browser.read(cx);
-        let Some(toast) = b.live_toast() else { return div().into_any_element() };
+        let stack = b.toast_stack();
+        if stack.is_empty() {
+            return div().into_any_element();
+        }
         let main = self.main;
-        let card = if toast.owner.is_some() { secure_card(toast, main) } else { card(toast, main) };
-        let (reduce, id) = (ui::motion::reduced(), toast.serial as usize);
-        // The card's insets need a parent of the window's size; as the root it would grow to its text.
-        div()
-            .size_full()
-            .child(if toast.closing {
-                animate(card, ("toast-out", id), EXIT, reduce, |el, t| shifted(el.opacity(1. - t), POPUP_TRAVEL * t)).into_any_element()
+        let reduce = ui::motion::reduced();
+        let area = window.viewport_size();
+        let (inner_width, total) = (f32::from(area.width) - 2. * POPOVER_INSET, f32::from(area.height));
+        let heights: Vec<f32> = stack.iter().map(|t| card_height(toast_size(t, window).1)).collect();
+        let (front, tallest) = (heights[0], heights.iter().copied().fold(0., f32::max));
+        let spread = b.toast.over;
+        let cards = stack.iter().zip(heights).enumerate().rev().map(|(depth, (toast, height))| {
+            let card = if toast.owner.is_some() { secure_card(toast, main) } else { card(toast, main) };
+            let id = toast.serial;
+            let place = Place { inner_width, total, front, tallest, height };
+            let card = Rc::new(RefCell::new(Some(card)));
+            let deck = transition(("toast-depth", id), depth as f32, SETTLE, div().absolute().inset_0(), move |deck, at| {
+                let card = card.borrow_mut().take().expect("laid out once");
+                deck.child(transition(("toast-spread", id), spread as u8 as f32, SETTLE, card, move |card, open| place.card(card, at, open)))
+            });
+            let deck = div().absolute().inset_0().child(deck);
+            let (closing, id) = (toast.closing, id as usize);
+            if closing {
+                animate(deck, ("toast-out", id), EXIT, reduce, |el, t| shifted(el.opacity(1. - t), POPUP_TRAVEL * t)).into_any_element()
             } else {
-                animate_linear(card, ("toast-in", id), SETTLE, reduce, |el, t| {
+                animate_linear(deck, ("toast-in", id), SETTLE, reduce, |el, t| {
                     let (shown, ahead) = arrive(t);
                     shifted(el.opacity(shown), POPUP_TRAVEL * ahead)
                 })
                 .into_any_element()
-            })
-            .into_any_element()
+            }
+        });
+        // The cards' insets need a parent of the window's size; as the root it would grow to its text.
+        div().id("toast-stack").size_full().on_hover(move |hovered, _, cx| hover(main, *hovered, cx)).children(cards).into_any_element()
     }
 }
 
-/// Only the passing toast's timer waits for the pointer; a held one has none.
-fn hover(main: WindowHandle<Browser>, serial: u64, hovered: bool, cx: &mut gpui::App) {
-    main.update(cx, |b, _, _| b.toast.hovered = hovered && b.toast.current.as_ref().is_some_and(|t| t.serial == serial)).ok();
+/// Where a card goes in the stack, by the window's size and the cards' heights.
+#[derive(Clone, Copy)]
+struct Place {
+    inner_width: f32,
+    total: f32,
+    front: f32,
+    tallest: f32,
+    height: f32,
+}
+
+impl Place {
+    /// The card at `depth` behind the front one, `open` of the way to spread, both eased.
+    fn card(self, card: gpui::Stateful<gpui::Div>, depth: f32, open: f32) -> gpui::Stateful<gpui::Div> {
+        let at = |d: usize| {
+            let (closed, spread) = (stacked(d, self.tallest, false), stacked(d, self.tallest, true));
+            let mix = |a: f32, b: f32| a + (b - a) * open;
+            (mix(closed.0, spread.0), mix(closed.1, spread.1), mix(closed.2, spread.2))
+        };
+        let (below, above, share) = (at(depth.floor() as usize), at(depth.ceil() as usize), depth.fract());
+        let blend = |a: f32, b: f32| a + (b - a) * share;
+        let (rise, scale, opacity) = (blend(below.0, above.0), blend(below.1, above.1), blend(below.2, above.2));
+        let height = self.front + (self.height - self.front) * open.min(depth);
+        let bottom = POPOVER_INSET + rise;
+        let side = POPOVER_INSET + self.inner_width * (1. - scale) / 2.;
+        card.top(px(self.total - bottom - height)).bottom(px(bottom)).left(px(side)).right(px(side)).opacity(opacity)
+    }
+}
+
+/// The pointer on the stack spreads it and holds the passing toast's timer; a held one has none.
+fn hover(main: WindowHandle<Browser>, hovered: bool, cx: &mut gpui::App) {
+    main.update(cx, |b, _, cx| {
+        (b.toast.hovered, b.toast.over) = (hovered, hovered);
+        cx.notify();
+    })
+    .ok();
 }
 
 fn card(toast: &Toast, main: WindowHandle<Browser>) -> gpui::Stateful<gpui::Div> {
-    let serial = toast.serial;
-    let label = toast.action.as_ref().map(Action::label);
+    let (label, serial) = (toast.action.as_ref().map(Action::label), toast.serial);
     let (glyph, color) = tone_icon(toast.tone);
     popover(Theme::radius_control(HEIGHT), POPOVER_INSET)
         .id("toast")
-        .on_hover(move |hovered, _, cx| hover(main, serial, *hovered, cx))
         .pl(px(PAD))
         .pr(px(if label.is_some() { PAD - BUTTON_PAD } else { PAD }))
         .flex()
@@ -490,20 +588,19 @@ fn card(toast: &Toast, main: WindowHandle<Browser>) -> gpui::Stateful<gpui::Div>
                     .child(hover_fill(Theme::radius_control(BUTTON_HEIGHT)))
                     .child(label)
                     .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                        main.update(cx, |b, window, cx| b.take_toast_action(window, cx)).ok();
+                        main.update(cx, |b, window, cx| b.take_toast_action(Some(serial), window, cx)).ok();
                     }),
             )
         })
 }
 
-fn shifted(card: gpui::Stateful<gpui::Div>, down: f32) -> gpui::Stateful<gpui::Div> {
-    card.top(px(POPOVER_INSET + down)).bottom(px(POPOVER_INSET - down))
+fn shifted(deck: gpui::Div, down: f32) -> gpui::Div {
+    deck.top(px(down)).bottom(px(-down))
 }
 
 /// An owner's toast reports a download, which is security UI (S29): it draws only from `Secure`.
 fn secure_card(toast: &Toast, main: WindowHandle<Browser>) -> gpui::Stateful<gpui::Div> {
-    let serial = toast.serial;
-    let label = toast.action.as_ref().map(Action::label);
+    let (label, serial) = (toast.action.as_ref().map(Action::label), toast.serial);
     let color = match toast.tone {
         Tone::Info => Secure::muted(),
         Tone::Success => Secure::success(),
@@ -516,7 +613,6 @@ fn secure_card(toast: &Toast, main: WindowHandle<Browser>) -> gpui::Stateful<gpu
         .right(px(POPOVER_INSET))
         .bottom(px(POPOVER_INSET))
         .id("toast")
-        .on_hover(move |hovered, _, cx| hover(main, serial, *hovered, cx))
         .pl(px(PAD))
         .pr(px(if label.is_some() { PAD - BUTTON_PAD } else { PAD }))
         .flex()
@@ -551,7 +647,7 @@ fn secure_card(toast: &Toast, main: WindowHandle<Browser>) -> gpui::Stateful<gpu
                     .child(hover_fill_with(Theme::radius_control(BUTTON_HEIGHT), Secure::hover(), Secure::pressed()))
                     .child(label)
                     .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                        main.update(cx, |b, window, cx| b.take_toast_action(window, cx)).ok();
+                        main.update(cx, |b, window, cx| b.take_toast_action(Some(serial), window, cx)).ok();
                     }),
             )
         })
@@ -566,9 +662,9 @@ mod tests {
         let mut toasts = Toasts::default();
         let first = toasts.show(Tone::Info, "Link copied".into(), None, (None, None), false);
         let second = toasts.show(Tone::Info, "Screenshot saved".into(), Some(Action::Reveal(PathBuf::from("/tmp/a.png"))), (None, None), false);
-        assert!(!toasts.fade(first) && !toasts.expire(first));
+        assert!(!toasts.fade(first, false) && !toasts.expire(first));
         assert_eq!(toasts.live(None, None, None).map(|t| (t.text.as_ref(), t.closing)), Some(("Screenshot saved", false)));
-        assert!(toasts.fade(second));
+        assert!(toasts.fade(second, false));
         assert!(toasts.live(None, None, None).is_some_and(|t| t.closing));
         assert!(toasts.expire(second));
         assert!(toasts.live(None, None, None).is_none());
@@ -605,8 +701,8 @@ mod tests {
         let warning = toasts.show(Tone::Warning, "Downloaded “a.app”".into(), Some(Action::Dismiss), (Some(a), Some((false, 1))), true);
         let copied = toasts.show(Tone::Success, "Link copied".into(), None, (None, None), false);
         assert_eq!(toasts.live(None, Some(a), Some((false, 1))).map(|t| t.serial), Some(copied));
-        assert!(toasts.fade(copied) && toasts.expire(copied));
-        assert!(!toasts.fade(warning) && !toasts.expire(warning), "no timer takes a warning away");
+        assert!(toasts.fade(copied, false) && toasts.expire(copied));
+        assert!(!toasts.fade(warning, false) && !toasts.expire(warning), "no timer takes a warning away");
         assert_eq!(toasts.live(None, Some(a), Some((false, 1))).map(|t| t.serial), Some(warning));
         assert!(toasts.take(warning).is_some() && toasts.live(None, Some(a), Some((false, 1))).is_none());
     }
@@ -644,9 +740,34 @@ mod tests {
         let mut toasts = Toasts::default();
         let serial = toasts.show(Tone::Info, "Tab closed".into(), Some(Action::Undo(1)), (None, None), false);
         toasts.hovered = true;
-        assert!(!toasts.fade(serial));
+        assert!(!toasts.fade(serial, toasts.holds(serial, Some(1), None, None)));
         toasts.hovered = false;
-        assert!(toasts.fade(serial));
+        assert!(toasts.fade(serial, toasts.holds(serial, Some(1), None, None)));
+    }
+
+    #[test]
+    fn a_hidden_toast_is_not_held_by_the_pointer_on_the_stack() {
+        let (a, b) = (TabKey { private: false, id: 1 }, TabKey { private: false, id: 2 });
+        let mut toasts = Toasts::default();
+        toasts.show(Tone::Warning, "Blocked a.exe".into(), None, (None, Some((false, 1))), true);
+        let other_tab = toasts.show(Tone::Info, "Copied".into(), None, (Some(b), Some((false, 1))), false);
+        toasts.hovered = true;
+        assert!(!toasts.holds(other_tab, None, Some(a), Some((false, 1))), "the front card is the held warning");
+        assert!(toasts.holds(other_tab, None, Some(b), Some((false, 1))));
+        assert!(toasts.fade(other_tab, toasts.holds(other_tab, None, Some(a), Some((false, 1)))));
+    }
+
+    #[test]
+    fn a_card_behind_the_front_one_takes_its_own_action() {
+        let a = TabKey { private: false, id: 1 };
+        let mut toasts = Toasts::default();
+        let warning = toasts.show(Tone::Warning, "Blocked a.exe".into(), Some(Action::Dismiss), (Some(a), Some((false, 1))), true);
+        let undo = toasts.show(Tone::Info, "Tab closed".into(), Some(Action::Undo(4)), (None, None), false);
+        let seen = (Some(4), Some(a), Some((false, 1)));
+        assert_eq!(toasts.take_shown(Some(warning), seen.0, seen.1, seen.2).map(|t| t.serial), Some(warning));
+        assert_eq!(toasts.live(seen.0, seen.1, seen.2).map(|t| t.serial), Some(undo), "the front toast stays");
+        assert!(toasts.take_shown(Some(99), seen.0, seen.1, seen.2).is_none(), "a toast not on screen does nothing");
+        assert_eq!(toasts.take_shown(None, seen.0, seen.1, seen.2).map(|t| t.serial), Some(undo), "no serial takes the front one");
     }
 
     #[test]
@@ -674,5 +795,25 @@ mod tests {
         toasts.show(Tone::Info, "Sorted 2 tabs into groups".into(), Some(Action::UndoSort(Box::new((false, record)))), (None, None), false);
         toasts.show(Tone::Info, "Link copied".into(), None, (None, None), false);
         assert!(toasts.live(None, None, None).is_some_and(|t| t.action.is_none()), "a newer toast takes the undo with the old one");
+    }
+
+    #[test]
+    fn held_warnings_stack_behind_the_passing_toast() {
+        let (a, b) = (TabKey { private: false, id: 1 }, TabKey { private: false, id: 2 });
+        let mut toasts = Toasts::default();
+        let mine = toasts.show(Tone::Warning, "Blocked a.exe".into(), None, (Some(a), Some((false, 1))), true);
+        toasts.show(Tone::Warning, "Blocked b.exe".into(), None, (Some(b), Some((false, 1))), true);
+        let passing = toasts.show(Tone::Info, "Link copied".into(), None, (None, None), false);
+        let serials = |t: &Toasts| t.stack(None, Some(a), Some((false, 1))).iter().map(|t| t.serial).collect::<Vec<_>>();
+        assert_eq!(serials(&toasts), [passing, mine], "another tab's warning stays out of the stack");
+        for n in 0..STACK_SHOWN {
+            toasts.show(Tone::Warning, format!("Blocked {n}.exe").into(), None, (None, Some((false, 1))), true);
+        }
+        assert_eq!(serials(&toasts).len(), STACK_SHOWN);
+        assert_eq!(
+            toasts.stack(None, Some(b), Some((false, 2))).iter().map(|t| t.serial).collect::<Vec<_>>(),
+            [passing],
+            "another profile's warnings stay out"
+        );
     }
 }

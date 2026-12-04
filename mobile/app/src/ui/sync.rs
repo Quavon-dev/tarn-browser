@@ -291,7 +291,14 @@ pub fn pane(ui: Ui) -> View {
                                 message.set(turn_off(ui));
                             }
                         }))
-                        .child(accent_pill("Sync Now", move || run(ui))),
+                        .child(tarn_nsh_shared::progress::progress_pill(
+                            "sync-now",
+                            ["Sync Now", "Syncing", "Synced"],
+                            true,
+                            || with(|s| s.running),
+                            || with(|s| s.error.is_none()),
+                            move || run(ui),
+                        )),
                 )
                 .child(problem.map(|p| caption(p).number_of_lines(0).text_color(Theme::accent_text)))
                 .into_element();

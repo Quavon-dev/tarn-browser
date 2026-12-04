@@ -49,20 +49,20 @@ fn mac_popovers_anchor_under_their_buttons_and_close() {
     let page_shown = |app: &Headless| app.screen().layout_nodes().iter().any(|n| n.kind == ViewKind::Native && !n.hidden && n.bounds.size.height.0 > 0.);
     assert!(page_shown(&app));
     app.press("label:Site settings: Shield Standard, 0 stopped on this site").unwrap();
-    app.wait_for("SHIELD FOR THIS SITE").unwrap();
+    app.wait_for("Shield for this site").unwrap();
     assert!(page_shown(&app), "the page stays visible behind the Shield popover");
     assert!(!app.screen().shows("Done"), "the touch sheet gives way to the popover");
     let (chip, card) = (bounds_of(&app, "label:Site settings: Shield Standard, 0 stopped on this site"), bounds(&app, "popover"));
     assert_eq!(card.size.width, Points(340.));
     let levels = bounds(&app, "site-levels");
-    assert!((levels.size.width.0 - (card.size.width.0 - 26.)).abs() < 1., "the Shield levels span the card like the rows below: {levels:?} {card:?}");
+    assert!((levels.size.width.0 - (card.size.width.0 - 24.)).abs() < 1., "the Shield levels span the card like the rows below: {levels:?} {card:?}");
     let last = bounds_of(&app, "label:Lockdown");
     assert!((levels.origin.x.0 + levels.size.width.0 - (last.origin.x.0 + last.size.width.0)).abs() < 3., "the segments fill their track: {levels:?} {last:?}");
     assert!((card.origin.y.0 - (chip.origin.y.0 + chip.size.height.0 + 4.)).abs() < 0.5, "4 pt under the chip: {chip:?} {card:?}");
     let centre = |b: Bounds<Points>| b.origin.x.0 + b.size.width.0 / 2.;
     assert!((centre(card) - centre(chip)).abs() < 0.5 || card.origin.x.0 <= 8.5, "centred under the chip: {chip:?} {card:?}");
     app.press_key("escape").unwrap();
-    app.wait_for_gone("SHIELD FOR THIS SITE", WAIT).unwrap();
+    app.wait_for_gone("Shield for this site", WAIT).unwrap();
 
     app.wait_for("label:Downloads").unwrap();
     app.press("label:Downloads").unwrap();

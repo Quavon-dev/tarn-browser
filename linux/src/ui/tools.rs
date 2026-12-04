@@ -598,7 +598,7 @@ pub fn command_rows(ui: Ui, query: Signal<String>, opening: tarn_nsh_shared::mot
                     .child(super::row_glyph(ui, glyph, move || ix + 1))
                     .child(label(name).flex_1().truncate())
                     .children(detail.map(super::detail))
-                    .children(keys.map(|k| tarn_nsh_shared::controls::key_caps(&k)))
+                    .children(keys.map(|k| super::row_keys(ui, &k, move || ix + 1)))
                     .into_element()
             })
             .collect();
@@ -776,6 +776,7 @@ pub fn reader_view(ui: Ui) -> AnyElement {
                     .child(pill("A−", move || ui.reader_size.update(|s| *s = s.saturating_sub(1))))
                     .child(pill("A+", move || ui.reader_size.update(|s| *s = (*s + 1).min(READER_SIZES.len() - 1))))
                     .child(crate::controls::segmented(
+                        "reader-width",
                         READER_WIDTHS.iter().enumerate().map(|(ix, (_, n))| (ix, (*n).to_owned())).collect(),
                         width,
                         move |ix| ui.reader_width.set(ix),

@@ -11,13 +11,14 @@ use browser_core::tabs::TabKey;
 use browser_core::theme::{self, Backing, Corners, Origin, Scheme, Selection, Source, ThemeRef};
 use browser_core::theme_fetch::{self as fetch, Pending, Release};
 use browser_core::theme_library::{self as library, BackdropChoice, Card, EffectChoice};
+use browser_core::type_scale;
 use nsh_base::input;
 use nsh_core::file_dialog::{FileFilter, SaveDialog};
 use nsh_core::picker::FilePickRequest;
 use nsh_core::prelude::*;
 use store::{Id, Store};
 
-use crate::controls::{Density, Segment, accent_pill, caps_label, confirm, density, group, label, pill, section, secure_button, switch_row, target_size};
+use crate::controls::{Density, Segment, accent_pill, confirm, density, group, label, pill, section, secure_button, switch_row, target_size, typeset};
 use crate::icons;
 use crate::panes::{Fold, fold};
 use crate::theme::{SYSTEM_FONT, Secure, TEXT_SMALL, Theme};
@@ -49,10 +50,6 @@ pub trait Host: Copy + 'static {
     fn layout(self) -> Option<Layout> {
         None
     }
-    /// Whether Settings offers Liquid Glass: only where the system draws it.
-    fn liquid_glass(self) -> bool {
-        crate::glass::available()
-    }
     fn open_link(self, url: &'static str);
     /// Saves the logo choice and shows it, in the app and as its icon where the platform allows.
     fn set_logo(self, original: bool) -> bool;
@@ -67,6 +64,13 @@ pub struct Layout {
     pub tail: Vec<View>,
 }
 
+/// Which Check for Updates is running, so only its button spins.
+#[derive(Clone, Copy, PartialEq)]
+enum Check {
+    Catalog,
+    Theme(Id),
+}
+
 #[derive(Clone, Default)]
 struct State {
     message: Option<(bool, String)>,
@@ -74,6 +78,7 @@ struct State {
     colors: Option<Id>,
     watch: Option<(Id, PathBuf, Option<SystemTime>)>,
     busy: bool,
+    checking: Option<Check>,
     pending: Option<Pending>,
     catalog: Option<shield::catalog::Index>,
     sheet: StoreSheet<fetch::StoreOffer>,
@@ -258,7 +263,10 @@ impl<H: Host> Pane<H> {
         if !self.begin() {
             return;
         }
-        self.set(|s| s.pending = None);
+        self.set(|s| {
+            s.pending = None;
+            s.checking = existing.map(|(id, _)| Check::Theme(id));
+        });
         detached(async move {
             let result = Self::off_thread(move |net| match (named, existing) {
                 (Some(input), _) => fetch::fetch_theme(net, Release::Named(&input)),
@@ -268,7 +276,7 @@ impl<H: Host> Pane<H> {
             .await;
             let reviewed = self.host.with_store(|s| fetch::pending(s, result, existing.map(|(id, _)| id)));
             self.set(|s| {
-                s.busy = false;
+                (s.busy, s.checking) = (false, None);
                 match reviewed {
                     Ok(pending) => {
                         s.pending = Some(pending);
@@ -305,11 +313,12 @@ impl<H: Host> Pane<H> {
         if !self.begin() {
             return;
         }
+        self.set(|s| s.checking = Some(Check::Catalog));
         let (last, dir) = (self.host.with_store(fetch::last_catalog), self.host.catalog_dir());
         let now = (browser_core::now() / 1000) as u64;
         detached(async move {
             let result = Self::off_thread(move |net| fetch::fetch_catalog(net, &dir, last, now)).await;
-            self.set(|s| s.busy = false);
+            self.set(|s| (s.busy, s.checking) = (false, None));
             match result {
                 Ok(index) => {
                     let grew = self.host.with_store(|s| fetch::catalog_fetched(s, &index));
@@ -378,7 +387,7 @@ impl<H: Host> Pane<H> {
         detached(async move {
             let fetched = entry.clone();
             let result = Self::off_thread(move |net| fetch::fetch_official(net, &fetched)).await;
-            self.set(|s| s.busy = false);
+            self.set(|s| (s.busy, s.checking) = (false, None));
             let saved = self.host.with_store(|s| fetch::save_official(s, &entry, existing, result, browser_core::now()));
             match (&entry, existing) {
                 (fetch::Item::Effect(_) | fetch::Item::Backdrop(_), None) => self.report(saved.map(drop), "Installed."),
@@ -484,13 +493,21 @@ fn details<H: Host>(pane: Pane<H>, card: &Card) -> View {
         buttons = buttons.child(pill("Save as File", move || pane.save_file(id.clone(), name.clone())));
     }
     if let (Some(stored), Some(repo_id)) = (card.stored, card.repo_id) {
-        buttons = buttons.child(pill("Check for Updates", move || pane.fetch_github(None, Some((stored, repo_id)))));
+        buttons =
+            buttons.child(check_pill(pane, &format!("theme-update-{stored}"), Check::Theme(stored), move || pane.fetch_github(None, Some((stored, repo_id)))));
     }
     if let Some(stored) = card.stored {
         let question = format!("Remove the theme \u{201C}{}\u{201D}?", browser_core::text::bounded_title(&card.name));
         buttons = buttons.child(pill("Remove\u{2026}", move || confirm(question.clone(), "Its file is deleted.", "Remove", move || pane.remove(stored))));
     }
     out.child(buttons)
+}
+
+/// A Check for Updates button that spins while `check` runs and shows a tick once it ended well.
+fn check_pill<H: Host>(pane: Pane<H>, id: &str, check: Check, press: impl Fn() + 'static) -> nsh_base::ButtonElement {
+    let checking = move || pane.state.with_untracked(|s| s.checking == Some(check));
+    let well = move || !pane.state.with_untracked(|s| s.message.as_ref().is_some_and(|(error, _)| *error));
+    crate::progress::progress_pill(id, ["Check for Updates", "Checking", "Checked"], false, checking, well, press)
 }
 
 fn color_editor<H: Host>(pane: Pane<H>, id: Id) -> Option<View> {
@@ -669,7 +686,7 @@ fn installable_rows<H: Host, C: Copy + PartialEq + 'static>(pane: Pane<H>, k: In
 }
 
 pub fn choice_row(title: &'static str, about: impl Into<SharedString>, choices: View) -> View {
-    view().flex_col().gap_2().px_3().py_2().child(label(title)).child(small(about)).child(choices)
+    view().relative().flex_col().gap_2().px_3().py_2().child(label(title)).child(small(about)).child(choices).child(crate::grouped::rule())
 }
 
 fn picks<H: Host, T: Copy + PartialEq + 'static>(
@@ -705,17 +722,17 @@ fn design_group<H: Host>(pane: Pane<H>, lead: Vec<View>) -> View {
     let about = if backing == Backing::Opaque { "Glass gives rounder, softer panels." } else { "Glass is translucent over your desktop, with softer panels." };
     let mut rows =
         group().children(lead).child(choice_row("Style", about, picks(pane, "Style", on, &[("Solid", false), ("Glass", true)], library::set_glass_on)));
-    if host.liquid_glass() {
-        let liquid = host.with_store(|s| library::LIQUID_GLASS.on(s));
-        rows = rows.child(switch_row("Liquid Glass", move || liquid, move || pane.quietly(saved(host.with_store(|s| library::LIQUID_GLASS.set(s, !liquid))))));
-        if liquid {
-            let clear = host.with_store(|s| library::LIQUID_CLEAR.on(s));
-            rows = rows.child(choice_row("Glass", GLASS_NOTE, picks(pane, "Glass", clear, &[("Frosted", false), ("Clear", true)], library::set_liquid_clear)));
-            let clearness = host.with_store(library::liquid_clearness);
-            let labels = CLEARNESS_STEPS.map(|v| format!("{} %", 100 - v));
-            let steps: Vec<(&str, u8)> = labels.iter().map(String::as_str).zip(CLEARNESS_STEPS).collect();
-            rows = rows.child(choice_row("Tint", TINT_NOTE, picks(pane, "Tint", clearness, &steps, library::set_liquid_clearness)));
-        }
+    let liquid = host.with_store(|s| library::LIQUID_GLASS.on(s));
+    rows = rows.child(switch_row("Liquid Glass", move || liquid, move || pane.quietly(saved(host.with_store(|s| library::LIQUID_GLASS.set(s, !liquid))))));
+    if liquid && crate::glass::available() {
+        let clear = host.with_store(|s| library::LIQUID_CLEAR.on(s));
+        rows = rows.child(choice_row("Glass", GLASS_NOTE, picks(pane, "Glass", clear, &[("Frosted", false), ("Clear", true)], library::set_liquid_clear)));
+    }
+    if liquid {
+        let clearness = host.with_store(library::liquid_clearness);
+        let labels = CLEARNESS_STEPS.map(|v| format!("{} %", 100 - v));
+        let steps: Vec<(&str, u8)> = labels.iter().map(String::as_str).zip(CLEARNESS_STEPS).collect();
+        rows = rows.child(choice_row("Tint", TINT_NOTE, picks(pane, "Tint", clearness, &steps, library::set_liquid_clearness)));
     }
     let corners = Corners::ALL.map(|c| (c.label(), c));
     if !on {
@@ -804,7 +821,7 @@ fn official_section<H: Host>(pane: Pane<H>) -> Option<View> {
                         .child(label("Updates"))
                         .child(small("Tarn asks GitHub for the official list only when you press Check.")),
                 )
-                .child(pill("Check for Updates", move || pane.show_official()))
+                .child(check_pill(pane, "theme-catalog", Check::Catalog, move || pane.show_official()))
                 .into_element()
         }))
         .children(rows.into_iter().map(|r| {
@@ -856,7 +873,7 @@ fn github_row<H: Host>(pane: Pane<H>) -> View {
 }
 
 fn heading(name: &str) -> View {
-    view().pt_4().pb_2().child(caps_label(name))
+    view().pt_4().pb_2().child(typeset(name.to_owned(), type_scale::SECTION).text_color(Theme::muted))
 }
 
 fn body<H: Host>(pane: Pane<H>, folds: Signal<Vec<Fold>>) -> View {
@@ -868,7 +885,7 @@ fn body<H: Host>(pane: Pane<H>, folds: Signal<Vec<Fold>>) -> View {
     let system = if host.desktop() { "the desktop" } else { "the system" };
     let mut page = view()
         .flex_col()
-        .child(view().pt_3().pb_2().child(caps_label("Theme")))
+        .child(heading("Theme").pt_3())
         .child(group().child(switch_row(
             "Match system appearance",
             move || match_system,

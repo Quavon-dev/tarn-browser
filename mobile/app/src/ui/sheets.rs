@@ -79,7 +79,7 @@ pub fn insert_snippet(ui: Ui) -> impl IntoElement {
 }
 
 pub fn reader(ui: Ui) -> impl IntoElement {
-    let size = signal(TEXT_TITLE + 2.);
+    let size = signal(TEXT_TITLE);
     let speaking = signal(false);
     cleanup(crate::platform::stop_speaking);
     let article = move || ui.read(|s| s.reader.clone());
@@ -90,8 +90,8 @@ pub fn reader(ui: Ui) -> impl IntoElement {
                 .flex_row()
                 .flex_wrap()
                 .gap_2()
-                .child(pill("A−", move || size.update(|s| *s = (*s - 2.).max(TEXT_TITLE - 2.))).accessibility_label("Smaller Text"))
-                .child(pill("A+", move || size.update(|s| *s = (*s + 2.).min(TEXT_TITLE + 12.))).accessibility_label("Larger Text"))
+                .child(pill("A−", move || size.update(|s| *s = (*s - 2.).max(TEXT_TITLE - 4.))).accessibility_label("Smaller Text"))
+                .child(pill("A+", move || size.update(|s| *s = (*s + 2.).min(TEXT_TITLE + 10.))).accessibility_label("Larger Text"))
                 .child(dynamic(move || {
                     if speaking.get() {
                         accent_pill("Stop Reading", move || {
@@ -364,7 +364,7 @@ pub fn site(ui: Ui) -> impl IntoElement {
                             }) as Box<dyn Fn()>,
                         )
                     }));
-                    view().gap_2().child(section("Open new tabs of this site in")).child(segmented(options))
+                    view().gap_2().child(section("Open new tabs of this site in")).child(segmented("site-route", options))
                 })
             }))
             .child(dynamic(move || {
@@ -376,6 +376,7 @@ pub fn site(ui: Ui) -> impl IntoElement {
 
 /// A remembered answer of the site or a frame in it, with Allow, Ask, Deny and Remove.
 fn site_permission(ui: Ui, row: browser_core::permissions::PermissionRow) -> View {
+    let id = format!("permission-{}-{}", row.origin, row.kind);
     let options = browser_core::permissions::DECISIONS
         .iter()
         .map(|&(decision, name)| {
@@ -399,7 +400,7 @@ fn site_permission(ui: Ui, row: browser_core::permissions::PermissionRow) -> Vie
             Vec::new()
         })
     });
-    view().gap_1().child(view().flex_row().items_center().child(label(row.label).flex_1()).child(remove)).child(segmented(options))
+    view().gap_1().child(view().flex_row().items_center().child(label(row.label).flex_1()).child(remove)).child(segmented(id, options))
 }
 
 pub fn move_tab(ui: Ui, key: TabKey) -> impl IntoElement {
@@ -694,7 +695,7 @@ fn schedule(draft: Signal<SpaceDraft>) -> View {
     view()
         .gap_2()
         .child(section("Schedule"))
-        .child(segmented(days))
+        .child(segmented("schedule-days", days))
         .child(stepper("From", true))
         .child(stepper("To", false))
         .child(caption("On these days and hours each window switches to this space, unless you changed space in the last hour. No days, no schedule."))

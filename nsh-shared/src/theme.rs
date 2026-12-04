@@ -7,6 +7,7 @@ use std::sync::{PoisonError, RwLock};
 use browser_core::backdrop::Scene;
 use browser_core::effects::Style;
 use browser_core::theme::{self, Scheme, Tokens};
+use browser_core::type_scale;
 use nsh_core::element::{BoxShadow, Color};
 use nsh_core::prelude::*;
 
@@ -23,9 +24,9 @@ pub const TOOLBAR_HEIGHT: f32 = 46.;
 pub const ROW_HEIGHT: f32 = 34.;
 pub const TAB_ROW: [f32; 2] = [30., 24.];
 pub const ROW_GAP: [f32; 2] = [1., 0.];
-pub const TEXT: f32 = 13.;
-pub const TEXT_SMALL: f32 = 11.5;
-pub const TEXT_TITLE: f32 = 15.;
+pub const TEXT: f32 = type_scale::BODY.size;
+pub const TEXT_SMALL: f32 = type_scale::DETAIL.size;
+pub const TEXT_TITLE: f32 = type_scale::TITLE.size;
 
 pub use browser_core::prefs::ACCENTS;
 
@@ -125,6 +126,12 @@ impl Theme {
     pub fn liquid() -> Option<u8> {
         track();
         u8::try_from(LIQUID.load(Ordering::Relaxed)).ok().filter(|v| *v <= 100)
+    }
+    /// Liquid Glass as the store has it: the system's where it draws one, else Tarn's own.
+    pub fn set_liquid_from(store: &store::Store) {
+        use browser_core::theme_library as library;
+        Theme::set_liquid(library::LIQUID_GLASS.on(store).then(|| library::liquid_clearness(store)));
+        Theme::set_liquid_clear(library::LIQUID_CLEAR.on(store));
     }
     pub fn set_liquid(clearness: Option<u8>) {
         let value = clearness.map_or(u32::MAX, |v| u32::from(v.min(100)));
@@ -243,7 +250,7 @@ impl Theme {
         get(|t| rgba(t.hover))
     }
     pub fn selected() -> Rgba {
-        get(|t| rgba(t.accent & 0xffffff00 | 0x52))
+        get(|t| rgba(t.selected))
     }
     pub fn lifted() -> Rgba {
         if Self::is_light() { Self::surface() } else { Self::pressed() }
@@ -253,6 +260,26 @@ impl Theme {
     }
     pub fn hairline() -> Rgba {
         get(|t| rgba(t.hairline))
+    }
+    pub fn well() -> Rgba {
+        get(|t| rgba(t.well))
+    }
+    /// A raised control's top light, outer edge and soft shadow.
+    pub fn raise() -> Vec<BoxShadow> {
+        raise(Theme::lit(), Theme::ring(), get(|t| t.shadow))
+    }
+    /// A sunken control's shade along its top inside edge.
+    pub fn sink() -> Vec<BoxShadow> {
+        sink(Theme::well_edge())
+    }
+    pub fn ring() -> Rgba {
+        get(|t| rgba(t.ring))
+    }
+    pub fn lit() -> Rgba {
+        get(|t| rgba(t.lit))
+    }
+    pub fn well_edge() -> Rgba {
+        get(|t| rgba(t.well_edge))
     }
     pub fn text() -> Rgba {
         get(|t| rgba(t.text))
@@ -285,7 +312,7 @@ impl Theme {
         rgba(browser_core::theme::on_fill(packed(fill), packed(Self::surface())))
     }
     pub fn set_accent(color: u32) {
-        if update(|t| t.accent = color << 8 | 0xff) {
+        if update(|t| t.set_accent(color)) {
             changed();
         }
     }
@@ -367,6 +394,32 @@ impl Theme {
     }
 }
 
+pub(crate) fn layer(color: impl Into<Color>, y: f32, blur: f32, spread: f32, inset: bool) -> BoxShadow {
+    BoxShadow { offset_x: Points(0.), offset_y: Points(y), blur: Points(blur), spread: Points(spread), color: color.into(), inset }
+}
+
+fn raise(lit: Rgba, ring: Rgba, strength: f32) -> Vec<BoxShadow> {
+    let low = (0.25 * strength * 255.).round().clamp(0., 255.) as u32;
+    vec![layer(lit, 1., 0., 0., true), layer(ring, 0., 0., 1., false), layer(Color(low), 1., 2., 0., false)]
+}
+
+fn sink(well_edge: Rgba) -> Vec<BoxShadow> {
+    vec![layer(well_edge, 1., 2., 0., true)]
+}
+
+/// `Theme::raise` in the fixed palette, for controls a theme cannot restyle.
+pub fn secure_raise() -> Vec<BoxShadow> {
+    raise(Secure::lit(), Secure::ring(), Secure::base().shadow)
+}
+
+/// `Theme::sink` in the fixed palette.
+pub fn secure_sink() -> Vec<BoxShadow> {
+    sink(Secure::well_edge())
+}
+
+/// How far a surface stands off what lies under it, as `Theme::elevation` takes it.
+pub const SURFACE_LIFT: (f32, f32) = (4., 12.);
+
 pub struct Secure;
 
 impl Secure {
@@ -387,6 +440,18 @@ impl Secure {
     }
     pub fn hairline() -> Rgba {
         rgba(Self::base().hairline)
+    }
+    pub fn ring() -> Rgba {
+        rgba(Self::base().ring)
+    }
+    pub fn lit() -> Rgba {
+        rgba(Self::base().lit)
+    }
+    pub fn well() -> Rgba {
+        rgba(Self::base().well)
+    }
+    pub fn well_edge() -> Rgba {
+        rgba(Self::base().well_edge)
     }
     pub fn control() -> Rgba {
         rgba(Self::base().control)
@@ -429,7 +494,22 @@ pub trait Paint: Styled + Sized {
     }
 
     fn surface(self) -> Self {
-        self.bg(Theme::surface()).border_1().border_color(Theme::surface_edge()).shadow(Theme::elevation(4., 12.))
+        self.lifted(SURFACE_LIFT)
+    }
+
+    /// `surface` standing `(y, blur)` off what lies under it, as `Theme::elevation` takes them.
+    fn lifted(self, (y, blur): (f32, f32)) -> Self {
+        self.bg(Theme::surface()).style_with(move |s| s.shadow(Theme::raise().into_iter().chain(Theme::elevation(y, blur))))
+    }
+
+    /// Pressable: a top light, an outer edge and a soft shadow, with no outline.
+    fn raised(self) -> Self {
+        self.style_with(|s| s.shadow(Theme::raise()))
+    }
+
+    /// A place to type or pick in: the well fill, shaded along its top inside edge.
+    fn sunken(self) -> Self {
+        self.bg(Theme::well).style_with(|s| s.shadow(Theme::sink()))
     }
 }
 
@@ -475,7 +555,8 @@ mod tests {
         for line in [
             "pub fn asleep() -> Rgba {\n        Self::muted()",
             "rgba(t.accent_text())",
-            "t.accent & 0xffffff00 | 0x52",
+            "rgba(t.selected)",
+            "set_accent(color)",
             "t.accent & 0xffffff00 | 0x47",
             "rgb(0xf4f9fd)",
             "shadow(0.18, y * 3., blur * 3.), shadow(0.28, y, blur), shadow(0.25, 1., 2.)",
@@ -483,8 +564,13 @@ mod tests {
             assert!(gpui.contains(line) && source.contains(line), "{line}");
         }
         assert_eq!([RADIUS_SMALL, RADIUS_ROW, RADIUS_GROUP, RADIUS_TILE, RADIUS_PANEL, RADIUS_CARD], [6., 9., 12., 14., 12., 16.]);
-        assert_eq!((TEXT, TEXT_SMALL, TEXT_TITLE, ROW_HEIGHT, TOOLBAR_HEIGHT), (13., 11.5, 15., 34., 46.));
-        for line in ["TOOLBAR_HEIGHT: f32 = 46.;", "ROW_HEIGHT: f32 = 34.;", "TEXT: f32 = 13.;", "TEXT_SMALL: f32 = 11.5;", "TEXT_TITLE: f32 = 15.;"] {
+        assert_eq!(
+            (TEXT, TEXT_SMALL, TEXT_TITLE),
+            (type_scale::BODY.size, type_scale::DETAIL.size, type_scale::TITLE.size),
+            "text sizes come from the shared type scale"
+        );
+        assert_eq!((ROW_HEIGHT, TOOLBAR_HEIGHT), (34., 46.));
+        for line in ["TOOLBAR_HEIGHT: f32 = 46.;", "ROW_HEIGHT: f32 = 34.;"] {
             assert!(gpui.contains(line) && source.contains(line), "{line}");
         }
     }
@@ -493,7 +579,7 @@ mod tests {
     fn a_hostile_theme_cannot_reach_security_colours() {
         let dark = [Secure::text(), Secure::chip(), Secure::warning(), Secure::danger(), Secure::shield_raised(), Secure::muted(), Secure::surface()];
         assert_eq!(hex(Theme::text()), Tokens::DARK.text);
-        assert_eq!(hex(Theme::accent()), 0x1f75b0ff);
+        assert_eq!(hex(Theme::accent()), Tokens::DARK.accent);
         assert_eq!(Theme::radius_card(), RADIUS_CARD);
         let hostile = browser_core::theme::parse(
             ":root { --tarn-text: #173350; --tarn-raised: #f4f9fd; --tarn-panel-nav: #f4f9fd; --tarn-surface: #f4f9fd; --tarn-accent: #d9ecfa; \
@@ -523,7 +609,7 @@ mod tests {
             assert!(contrast(hex(Secure::success()), hex(bg)) >= 3.);
         }
         Theme::set_accent(0x0a7aff);
-        assert_eq!((hex(Theme::accent()), hex(Theme::selected()), hex(Theme::accent_soft())), (0x0a7affff, 0x0a7aff52, 0x0a7aff47));
+        assert_eq!((hex(Theme::accent()), hex(Theme::selected()), hex(Theme::accent_soft())), (0x0a7affff, Tokens::LIGHT.selected, 0x0a7aff47));
         assert_eq!(Theme::search_effect().colors(), [0x0a7affff], "before the core chooses, the theme's effect in the accent");
         Theme::set_search_effect(Effect::Glow.into());
         assert_eq!(Theme::search_effect(), Effect::Glow.into(), "afterwards the style the core chose, unchanged");

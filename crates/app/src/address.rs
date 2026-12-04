@@ -12,10 +12,10 @@ use gpui::{
     ParentElement, Pixels, Point, Render, StatefulInteractiveElement, Styled, Subscription, WeakEntity, Window, WindowHandle, canvas, div, point,
     prelude::FluentBuilder, px, size,
 };
-use ui::controls::key_cap;
+use ui::controls::Type;
 use ui::icon::{ICON_MEDIUM, ICON_SMALL, Icon, icon};
 use ui::motion::{EXIT, FADE, animate, popover_motion};
-use ui::theme::{TEXT, TEXT_SMALL, TEXT_TITLE, Theme};
+use ui::theme::{TEXT, TEXT_QUERY, TEXT_SMALL, Theme};
 
 use crate::browser::Browser;
 use crate::content::{SECTION_HEADER, SHOWN_SUGGESTIONS, SUGGESTION_ROW, suggestion_rows};
@@ -311,10 +311,6 @@ impl Palette {
     }
 }
 
-fn hint(keys: &[&'static str], label: &'static str) -> impl IntoElement {
-    div().flex().items_center().gap_1().children(keys.iter().map(|k| key_cap(*k))).child(div().pl_0p5().child(label))
-}
-
 impl Render for Palette {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(browser) = self.browser.upgrade() else { return div().into_any_element() };
@@ -330,7 +326,7 @@ impl Render for Palette {
             .gap_3()
             .border_b_1()
             .border_color(Theme::hairline())
-            .text_size(px(TEXT_TITLE))
+            .text_size(px(TEXT_QUERY))
             .child(icon(Icon::Search, ICON_MEDIUM, Theme::muted()))
             .child(ui::motion::shake(
                 div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(ui::text_input::mirror(b.command.clone())),
@@ -351,8 +347,6 @@ impl Render for Palette {
                         .items_center()
                         .gap_1()
                         .rounded(px(Theme::radius_control(22.)))
-                        .border_1()
-                        .border_color(Theme::hairline())
                         .bg(Theme::accent_soft())
                         .text_size(px(TEXT_SMALL))
                         .font_weight(FontWeight::MEDIUM)
@@ -371,8 +365,6 @@ impl Render for Palette {
                         .items_center()
                         .gap_1()
                         .rounded(px(Theme::radius_control(22.)))
-                        .border_1()
-                        .border_color(Theme::hairline())
                         .bg(Theme::accent_soft())
                         .text_size(px(TEXT_SMALL))
                         .font_weight(FontWeight::MEDIUM)
@@ -392,24 +384,13 @@ impl Render for Palette {
                 main.update(cx, |b, window, cx| b.submit_command(ix, window, cx)).ok();
             })
         });
-        let list = div().id("suggestion-rows").track_scroll(&b.suggestions_scroll).flex_1().min_h_0().overflow_y_scroll().py(px(PAD)).children(rows);
-        let footer = div()
-            .h(px(FOOTER))
-            .flex_none()
-            .px_3()
-            .flex()
-            .items_center()
-            .gap_4()
-            .border_t_1()
-            .border_color(Theme::hairline())
-            .text_size(px(TEXT_SMALL))
-            .text_color(Theme::faint())
-            .child(hint(&["↵"], "Run"))
-            .child(hint(&["↑", "↓"], "Move"))
-            .when(b.actions_page.is_none(), |d| d.child(hint(&["\u{2192}"], "Actions")))
-            .child(div().flex_1())
-            .child(hint(&["esc"], if b.actions_page.is_some() { "Back" } else { "Close" }));
-        let card = ui::glass::control(ui::controls::glass_surface(Theme::radius_card()), Theme::radius_card())
+        let list = ui::glide::rows(
+            "suggestion-glide",
+            div().id("suggestion-rows").track_scroll(&b.suggestions_scroll).flex_1().min_h_0().overflow_y_scroll().py(px(PAD)),
+        )
+        .children(rows);
+        let footer = crate::content::quiet_footer(b.actions_page.is_some()).h(px(FOOTER)).flex_none().px_4().border_t_1().border_color(Theme::hairline());
+        let card = ui::glass::floating(ui::controls::glass_surface(Theme::radius_card()), Theme::radius_card())
             .size_full()
             .flex()
             .flex_col()
@@ -431,11 +412,10 @@ pub(crate) fn section_header(title: &'static str) -> AnyElement {
         .pt_1p5()
         .flex()
         .items_center()
-        .text_size(px(10.5))
-        .font_weight(FontWeight::BOLD)
+        .type_style(ui::theme::type_scale::LABEL)
         .text_color(Theme::faint())
         .block_mouse_except_scroll()
-        .child(title)
+        .child(browser_core::type_scale::sentence_case(title))
         .into_any_element()
 }
 

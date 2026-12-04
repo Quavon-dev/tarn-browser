@@ -114,10 +114,7 @@ impl LibraryWindow {
     /// Deletes the selected row for Delete or ⌘⌫ while the search field is empty, before the
     /// field, which holds the focus, takes the key.
     pub(super) fn delete_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((_, r)) = self.shown.get(self.selected).cloned() else { return cx.propagate() };
-        if self.renaming.is_some() || self.holding || !self.query.read(cx).text().is_empty() {
-            return cx.propagate();
-        }
+        let Some(r) = self.removable(cx).cloned() else { return cx.propagate() };
         match (r.named, visit(&r)) {
             (Some(named), _) => self.delete(named, window, cx),
             (None, Some(url)) => self.remove_history(url.to_owned(), cx),
@@ -162,7 +159,7 @@ impl LibraryWindow {
     ) -> oneshot::Receiver<usize> {
         self.holding = true;
         if let Some(fit) = &self.fit {
-            self.place(SEARCH_HEIGHT + 2. + fit.max_list, window, cx);
+            self.place(SEARCH_HEIGHT + FOOTER + 2. + fit.max_list, window, cx);
         }
         crate::dialog::ask(level, message, detail, answers, window, cx)
     }

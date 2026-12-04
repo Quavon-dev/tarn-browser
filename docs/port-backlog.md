@@ -52,6 +52,46 @@ Reference: `crates/app/src/sidebar.rs` (`bookmarks`), `crates/app/src/library.rs
   and `Command::SidebarBookmarks` in `OFFERED`
 - [ ] Android — the same in `mobile/app`
 
+### Gliding highlights on iPad and phone tabs (2026-12-04)
+
+What it does: the selected tab's highlight glides to the newly selected tab, its leading edge
+first, and a hover highlight follows the pointer from tab to tab, as in the desktop sidebars.
+Reduce Motion moves them at once.
+Shared API: `browser_core::motion::{Span, Glide}`, through `tarn_nsh_shared::motion::Track`
+(`Track::row`, `Track::around`).
+Reference: `crates/app/src/sidebar.rs`, `crates/app/src/tab_strip.rs`, `linux/src/ui.rs`
+(`sidebar_rows`, `tab_strip`).
+
+- [ ] iOS — the iPad sidebar's tab rows and the phone tab switcher in `mobile/app/src/ui`
+- [ ] Android — as iOS
+
+### Progress on the other Check for Updates buttons (2026-12-04)
+
+What it does: Check for Updates under Extensions and Check Now for Tarn's own updates turn into a
+spinner while they check and into a check mark once the check worked, like Sync Now.
+Shared API: `browser_core::motion::Progress`, through `ui::controls::progress_button`.
+Reference: `crates/app/src/settings/appearance.rs` (`Check`, `checked_well`).
+
+- [ ] macOS — Extensions needs a busy and result state for one check across the catalog fetch and
+  the queued updates (`crates/app/src/extensions.rs`, `check_extension_updates`); Check Now needs
+  Sparkle to report when a check it was asked for ends, which `platform::updater::Report` lacks on
+  macOS
+- [ ] Windows — Extensions as macOS; Check Now can follow `Report::{UpToDate, CheckFailed,
+  UpdateReady}`
+
+### Stacked notifications (2026-12-04)
+
+What it does: when several notifications are waiting, they stack with the newest in front and the
+older ones peeking above it, smaller and dimmer; pointing at the stack spreads it and holds every
+notification until the pointer leaves. Reduce Motion shows the stack without moving it.
+Shared API: `browser_core::motion::{stacked, STACK_SHOWN}`; the queue of held notifications still
+lives in the macOS shell and moves into `browser-core` with the first NSH port.
+Reference: `crates/app/src/toast.rs`.
+
+- [ ] Linux — `linux/src` holds a single toast; needs the shared queue and the stack drawing
+- [ ] iOS — `mobile/app/src/ui`, the same queue and stack
+- [ ] Android — as iOS
+
 ### Haptics on desktop trackpads (2026-12-03)
 
 What it does: a haptic trackpad answers a toggle, a closed tab, Reload, a copy or a rejected
@@ -153,8 +193,9 @@ Reference: `crates/app/src/content.rs` (`start_mark`, `contours`, the start card
 
 - [x] macOS
 - [ ] iOS — the start card and logo in `mobile/app` through `tarn_nsh_shared::glass`
-- Windows, Linux and Android have no glass material: documented gaps in `docs/windows-plan.md` §8,
-  `docs/nsh-plan.md` and `docs/mobile-plan.md`.
+- [ ] Windows — the start card in drawn glass (`ui::glass::floating`), as the other controls already are
+- [ ] Linux — the same through `tarn_nsh_shared::glass`
+- [ ] Android — the same through `tarn_nsh_shared::glass`
 
 ### Chrome extension APIs no client has yet (2026-12-03)
 

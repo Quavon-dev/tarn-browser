@@ -5,14 +5,13 @@ use nsh_base::button;
 use nsh_core::prelude::*;
 use tarn_nsh_shared::controls::group;
 use tarn_nsh_shared::icons as glyphs;
-use tarn_nsh_shared::motion::{SCRIM, fade_to, pop_out, slide_up};
+use tarn_nsh_shared::motion::{Grow, Grows, SCRIM, fade_to, pop_out};
 
 use super::{Screen, Ui, caption, label};
 use crate::theme::{ICON, SHEET_WIDTH, TEXT_SMALL, TOUCH_TARGET, Theme};
 
 const TARGET: f32 = 52.;
 const TILE: f32 = 40.;
-const TRAVEL: f32 = 420.;
 
 fn glyph(source: &'static str, size: f32) -> View {
     view().items_center().justify_center().child(glyphs::icon(source, size))
@@ -64,14 +63,11 @@ pub fn share_sheet(ui: Ui) -> impl IntoElement {
 
 fn sheet(ui: Ui) -> impl IntoElement {
     let scrim = fade_to(SCRIM);
-    let panel = slide_up(TRAVEL);
-    let close =
-        move |next: Screen| {
-            pop_out(scrim, SCRIM, move || ui.show(next));
-            drop(panel.play(
-                MotionSpec::new(KeyframeTiming::new(tarn_nsh_shared::motion::EXIT.as_secs_f32() * 1000.)).values(MotionChannel::TranslateY, [0., TRAVEL]),
-            ));
-        };
+    let panel = Grow::from_press();
+    let close = move |next: Screen| {
+        pop_out(scrim, SCRIM, || {});
+        panel.leave(move || ui.show(next));
+    };
     let copied = signal(false);
     let page = ui.read(|s| (s.share_url(), s.active_page().map(|p| browser_core::text::bounded_title(&p.title)).unwrap_or_default()));
     let (url, title) = page;
@@ -124,7 +120,7 @@ fn sheet(ui: Ui) -> impl IntoElement {
                 .border_color(Theme::surface_edge)
                 .shadow(Theme::elevation(-4., 24.))
                 .pb_safe_area_plus(px(12.))
-                .bind_motion(&panel)
+                .grows(panel)
                 .child(view().items_center().pt_2().child(view().w(px(36.)).h(px(5.)).rounded_full().bg(Theme::faint)))
                 .child(
                     view()

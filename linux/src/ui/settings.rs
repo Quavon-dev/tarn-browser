@@ -17,7 +17,7 @@ use crate::browser::{Browser, Notice};
 use crate::controls::{accent_pill, choices, group, group_row, icon_pill, label, pill, pill_grid, segmented, small, switch};
 use crate::icons;
 use crate::shortcuts;
-use crate::theme::Theme;
+use crate::theme::{Paint, Theme};
 use crate::webview;
 use browser_core::closed::ARCHIVE_AFTER;
 use browser_core::command::ENGINES;
@@ -196,7 +196,12 @@ fn hero(ui: Ui, card: Card, level: ShieldLevel, private: bool) -> View {
             )
             .child(view().flex_row().gap_3().children(numbers))
             .child(
-                view().flex_row().items_center().gap_2().child(label(level_name).flex_1()).child(segmented(levels(), level, move |l| super::pick_level(ui, l))),
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(label(level_name).flex_1())
+                    .child(segmented("default-shield", levels(), level, move |l| super::pick_level(ui, l))),
             )
             .child(super::lockdown_confirm(ui))
             .child(actions),
@@ -247,7 +252,7 @@ fn shortcut_rows(ui: Ui) -> View {
     out = out.child(group().child(described(
         setting_row(
             browser_core::onboarding::CTRL_TAB,
-            segmented(modes, mode, move |m| {
+            segmented("ctrl-tab", modes, mode, move |m| {
                 let result = read(ui, |b| shortcuts::set_ctrl_tab(&b.core.disk, m)).unwrap_or(Ok(()));
                 ui.shortcut_error.set(result.err());
                 ui.keys_rev.update(|r| *r += 1);
@@ -363,7 +368,12 @@ fn permissions(ui: Ui) -> View {
         };
         let forget = set.clone();
         list_row(ix, p.site.clone(), p.label.clone())
-            .child(segmented(vec![(true, "Allow".to_owned()), (false, "Block".to_owned())], p.allowed, move |allow| set(Some(allow))))
+            .child(segmented(
+                format!("permission-{}-{}", p.origin, p.kind),
+                vec![(true, "Allow".to_owned()), (false, "Block".to_owned())],
+                p.allowed,
+                move |allow| set(Some(allow)),
+            ))
             .child(row_action(icons::TRASH, format!("Forget {} for {}", p.label, p.site), move || forget(None)))
             .into_element()
     }))
@@ -461,8 +471,8 @@ fn data_row(name: &str, detail: &str, action: AnyElement) -> View {
         .px_3()
         .py_2()
         .min_h(px(40.))
-        .border_b_1()
-        .border_color(Theme::separator())
+        .relative()
+        .child(tarn_nsh_shared::grouped::rule())
         .child(view().flex_1().min_w(px(200.)).child(label(name.to_owned())).when(!detail.is_empty(), |v| v.child(small(detail.to_owned()))))
         .child(action)
 }
@@ -582,9 +592,10 @@ fn tab_button(name: String, glyph: &'static str, selected: bool, dimmed: bool, o
         .min_w(px(76.))
         .max_w(px(140.))
         .h(px(TAB_HEIGHT))
-        .px_3()
+        .px(px(12.))
         .rounded(px(Theme::radius_control(TAB_HEIGHT)))
-        .bg(if selected { Theme::selected() } else { rgba(0) })
+        .bg(if selected { Theme::lifted() } else { rgba(0) })
+        .when(selected, |r| r.raised())
         .smooth()
         .hover(|s| s.bg(Theme::hover()))
         .when(dimmed, |r| r.opacity(0.4))
@@ -639,8 +650,6 @@ fn bar(ui: Ui, current: Pane) -> View {
         .flex_col()
         .gap_1()
         .pb_2()
-        .border_b_1()
-        .border_color(Theme::hairline())
         .child(
             view()
                 .flex_row()
@@ -678,7 +687,7 @@ fn results(ui: Ui, current: Pane) -> AnyElement {
                 .gap(px(2.))
                 .pt_4()
                 .pb_4()
-                .child(tarn_nsh_shared::controls::caps_label("Found"))
+                .child(tarn_nsh_shared::controls::small_label("Found"))
                 .child(group().p_1().children(rows.collect::<Vec<_>>())),
         )
     })
@@ -744,9 +753,7 @@ pub fn settings_panel(ui: Ui) -> AnyElement {
         .p_4()
         .rounded(px(Theme::radius_card()))
         .bg(Theme::panel())
-        .border_1()
-        .border_color(Theme::surface_edge())
-        .shadow(Theme::elevation(18., 48.))
+        .shadow(Theme::raise().into_iter().chain(Theme::elevation(18., 48.)).collect::<Vec<_>>())
         .child(bar(ui, current))
         .child(
             scroll().flex_1().child(
@@ -799,8 +806,7 @@ fn pane_body(ui: Ui, pane: Pane, head: View) -> Option<View> {
                     .h(px(24.))
                     .px_2()
                     .rounded(px(Theme::radius_control(24.)))
-                    .border_1()
-                    .border_color(Theme::hairline())
+                    .sunken()
                     .text_color(Theme::muted())
                     .child(crate::icons::icon(crate::icons::LOCK, 11.))
                     .child(small(kept));
@@ -842,8 +848,6 @@ fn pane_body(ui: Ui, pane: Pane, head: View) -> Option<View> {
                     Some(more) => described_more(row, note.to_owned(), more.to_owned()),
                     None => described(row, note.to_owned()),
                 }
-                .border_b_1()
-                .border_color(Theme::separator())
             };
             body.child(captioned("Memory", "Sleeping tabs reload when you return; pinned tabs and tabs playing media stay awake."))
                 .child(

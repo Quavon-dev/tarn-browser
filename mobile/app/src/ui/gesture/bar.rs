@@ -11,6 +11,7 @@ use nsh_core::prelude::*;
 use tarn_nsh_shared::haptics::play;
 use tarn_nsh_shared::icons as glyphs;
 use tarn_nsh_shared::motion as m;
+use tarn_nsh_shared::motion::Grows;
 
 use super::super::{Screen, Ui, above_keyboard, bars, small};
 use super::{PressStyle, held, light, page_shown, remember, round, settle};
@@ -33,8 +34,9 @@ pub(in crate::ui) fn bottom(ui: Ui) -> impl IntoElement {
         Handle,
         Full,
     }
+    let typed = m::Rise::new(move || ui.editing.get(), true);
     let mode = computed(move || {
-        if ui.editing.get() {
+        if typed.visible() {
             Mode::Typing
         } else if ui.collapsed.get() && page_shown(ui) {
             Mode::Handle
@@ -43,13 +45,13 @@ pub(in crate::ui) fn bottom(ui: Ui) -> impl IntoElement {
         }
     });
     dynamic(move || match (m::reduced(), mode.get()).1 {
-        Mode::Typing => typing(ui).into_element(),
+        Mode::Typing => typing(ui, typed).into_element(),
         Mode::Handle => handle(ui).into_element(),
         Mode::Full => full(ui).into_element(),
     })
 }
 
-fn typing(ui: Ui) -> View {
+fn typing(ui: Ui, typed: m::Rise) -> View {
     view()
         .px_2()
         .pt_2()
@@ -57,7 +59,7 @@ fn typing(ui: Ui) -> View {
         .bg(Theme::surface)
         .border_t_1()
         .border_color(Theme::hairline)
-        .bind_motion(&m::fade_in())
+        .rises(typed)
         .child(view().flex_row().items_center().gap_1().child(view().flex_1().child(bars::address_pill(ui))).child(bars::cancel_button(ui)))
 }
 

@@ -8,7 +8,7 @@ use gpui::{
     ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, actions, div, point, px,
 };
 use ui::controls::key_hint;
-use ui::theme::{Elevation, TEXT, TEXT_SMALL, TEXT_TITLE, Theme};
+use ui::theme::{Elevation, TEXT, TEXT_TITLE, Theme};
 
 use browser_core::shortcuts::{self as core, Action as Shortcut, Keyboard, Keystrokes};
 
@@ -389,22 +389,16 @@ impl Browser {
 
 pub fn render(scroll: &ScrollHandle, cx: &mut Context<Browser>) -> AnyElement {
     let column = |(title, items): &(&'static str, Vec<(&'static str, Keys)>)| {
-        div()
-            .w(px(250.))
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(div().pb_1().text_size(px(TEXT_SMALL)).font_weight(FontWeight::SEMIBOLD).text_color(Theme::muted()).child(title.to_uppercase()))
-            .children(items.iter().map(|(action, keys)| {
-                div().flex().flex_wrap().gap_x_3().child(div().max_w_full().child(*action)).child(
-                    key_hint(match keys {
-                        Keys::Bound(action) => gpui_action(*action).map_or(String::new(), |a| shown(a, cx)),
-                        Keys::Fixed(keys) => (*keys).to_owned(),
-                    })
-                    .flex_none()
-                    .ml_auto(),
-                )
-            }))
+        div().w(px(250.)).flex().flex_col().gap_1().child(ui::controls::caption(*title).pb_1()).children(items.iter().map(|(action, keys)| {
+            div().flex().flex_wrap().gap_x_3().child(div().max_w_full().child(*action)).child(
+                key_hint(match keys {
+                    Keys::Bound(action) => gpui_action(*action).map_or(String::new(), |a| shown(a, cx)),
+                    Keys::Fixed(keys) => (*keys).to_owned(),
+                })
+                .flex_none()
+                .ml_auto(),
+            )
+        }))
     };
     let card = ui::controls::raised_surface(Theme::radius_card(), Elevation::Modal.offset_blur())
         .id("shortcuts")

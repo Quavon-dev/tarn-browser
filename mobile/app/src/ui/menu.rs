@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use browser_core::library::{Counts, Shelf};
 use nsh_base::{ButtonElement, button};
 use nsh_core::prelude::*;
 use tarn_nsh_shared::controls::{icon_pill, site_tile};
@@ -92,9 +93,15 @@ fn main(ui: Ui) -> View {
         .child(super::extensions::actions(ui))
         .child(framed(
             panels::group()
-                .child(command_row("Reading List", glyphs::BOOKMARK, move || ui.show(Screen::ReadingList)))
+                .child(command_row("Reading List", glyphs::BOOKMARK, move || ui.show(Screen::ReadingList)).child(dynamic(move || {
+                    let marks = ui.read_data(|s| s.bookmarks());
+                    menu_count(Counts::new(&marks, [], 0, None), Shelf::ReadingList)
+                })))
                 .child(command_row("History", glyphs::HISTORY, move || ui.show(Screen::History)))
-                .child(command_row("Downloads", glyphs::CIRCLE_ARROW_DOWN, move || ui.show(Screen::Downloads)))
+                .child(command_row("Downloads", glyphs::CIRCLE_ARROW_DOWN, move || ui.show(Screen::Downloads)).child(dynamic(move || {
+                    let stages = ui.read(|s| s.transfers.iter().map(|t| t.state.stage()).collect::<Vec<_>>());
+                    menu_count(Counts::new(&[], stages, 0, None), Shelf::Downloads)
+                })))
                 .child(submenu_row(ui, "More", glyphs::ELLIPSIS, MenuPage::More)),
         ))
 }
@@ -281,6 +288,11 @@ fn pills(ui: Ui) -> impl IntoElement {
     })
 }
 
+/// The Library's quiet count of what `shelf` holds, at the end of its menu row.
+fn menu_count(counts: Counts, shelf: Shelf) -> Option<Text> {
+    counts.label(shelf).map(tarn_nsh_shared::grouped::quiet_count)
+}
+
 fn zoom(ui: Ui) -> View {
     let zoom = move |delta: f64| ui.act(|s| s.zoom_by(delta));
     let level = computed(move || ui.read(|s| (s.active_page().map_or(1.0, |p| p.zoom) * 100.).round() as i64));
@@ -292,8 +304,8 @@ fn zoom(ui: Ui) -> View {
         .px_3()
         .py_1()
         .min_h(px(TOUCH_TARGET))
-        .border_b_1()
-        .border_color(Theme::separator)
+        .relative()
+        .child(tarn_nsh_shared::grouped::rule())
         .child(glyph_icon(glyphs::ZOOM_IN))
         .child(label("Zoom").number_of_lines(1).flex_1().min_w(px(96.)))
         .child(

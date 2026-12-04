@@ -115,7 +115,7 @@ impl SettingsWindow {
     pub(super) fn profile_tab(&mut self, s: &Snapshot, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let level = s.profile.as_ref().map(|p| p.shield_level).unwrap_or_default();
         let name = s.profile.as_ref().map(|p| bounded_title(&p.name)).unwrap_or_default();
-        let picker = segmented().children(ShieldLevel::ALL.into_iter().enumerate().map(|(ix, l)| {
+        let picker = segmented("profile-shield-level").children(ShieldLevel::ALL.into_iter().enumerate().map(|(ix, l)| {
             let name = name.clone();
             tab_stop(segment(("shield-level", ix), shield_badge(l), l == level)).on_click(cx.listener(move |this, _, window, cx| {
                 if l != level {

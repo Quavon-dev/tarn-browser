@@ -18,6 +18,7 @@ use shield::ShieldLevel;
 use store::{Id, Store};
 use tarn_nsh_shared::controls::{secure_button, secure_surface};
 use tarn_nsh_shared::extensions::{CommandRow, Host, extensions};
+use tarn_nsh_shared::motion::Grows;
 use tarn_nsh_shared::theme::Secure;
 
 use super::{SHELL, Screen, Ui, glyph_row, label};
@@ -295,6 +296,7 @@ pub(super) fn popup(ui: Ui) -> impl IntoElement {
                 .mt_1()
                 .mb_2()
                 .overflow_hidden()
+                .grows(tarn_nsh_shared::motion::Grow::from_press())
                 .child(
                     view().flex_row().items_center().pl_4().pr_2().pt_2().child(label(page.title.clone()).flex_1().font_weight(FontWeight::BOLD)).child(
                         button()

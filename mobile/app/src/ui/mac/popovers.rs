@@ -6,7 +6,9 @@ use std::cell::Cell;
 use browser_core::shield_card::{motto, thousands};
 use nsh_core::prelude::*;
 use shield::ShieldLevel;
-use tarn_nsh_shared::controls::{caps_label, empty_state, glyph_row, glyph_switch, group, icon_button, icon_pill, label, segmented, site_tile};
+use tarn_nsh_shared::controls::{
+    empty_state, glyph_row, glyph_switch, group, icon_button, icon_pill, label, secure_icon_pill, segmented, site_tile, small_label,
+};
 use tarn_nsh_shared::icons as glyphs;
 use tarn_nsh_shared::motion::{self, Smooth};
 use tarn_nsh_shared::popover::{self as pop, Anchor};
@@ -14,7 +16,7 @@ use tarn_nsh_shared::sidebar::{MENU_WIDTH, menu_check, menu_item};
 use tarn_nsh_shared::toolbar::small;
 
 use super::super::{Screen, Ui, panels, sheets};
-use crate::theme::{Secure, Theme};
+use crate::theme::{Paint, Secure, Theme};
 
 const SITE_HEADER: f32 = 60.;
 const FOOTER: f32 = 40.;
@@ -49,54 +51,56 @@ pub(in crate::ui) fn start_pills(ui: Ui) -> impl IntoElement {
             move |_| ui.read(|s| s.model.private()),
             move |_, fade| {
                 let live = move || open.get() == Some(space);
-                let items: Vec<AnyElement> = untracked(|| {
-                    if space {
-                        let private = ui.read(|s| s.model.current_space().is_none_or(|c| c.private));
-                        vec![
-                            menu_item("Edit Space…", !private, move || {
-                                open.set(None);
-                                ui.show(Screen::SpaceEdit(ui.read(|s| s.model.space_ix)));
-                            })
-                            .into_element(),
-                            menu_item("New Space…", ui.read(|s| s.can_add_space()), move || {
-                                open.set(None);
-                                ui.show(Screen::SpaceNew);
-                            })
-                            .into_element(),
-                            menu_item("Share Space…", !private, move || {
-                                open.set(None);
-                                crate::ui::space_share::share(ui, ui.read(|s| s.model.space_ix));
-                            })
-                            .into_element(),
-                            menu_item("Import Space…", !private && ui.read(|s| s.can_add_space()), move || {
-                                open.set(None);
-                                crate::ui::space_share::import(ui);
-                            })
-                            .into_element(),
-                        ]
-                    } else {
-                        let current = ui.read_data(|s| s.default_level());
-                        ShieldLevel::ALL
-                            .into_iter()
-                            .map(|level| {
-                                menu_check(motto(level).0, level == current, move || {
+                let items = tarn_nsh_shared::sidebar::menu_list(|| {
+                    view().flex_col().children(untracked(|| -> Vec<AnyElement> {
+                        if space {
+                            let private = ui.read(|s| s.model.current_space().is_none_or(|c| c.private));
+                            vec![
+                                menu_item("Edit Space…", !private, move || {
                                     open.set(None);
-                                    ui.act(|s| {
-                                        s.set_default_level(level);
-                                        Vec::new()
-                                    });
+                                    ui.show(Screen::SpaceEdit(ui.read(|s| s.model.space_ix)));
                                 })
-                                .into_element()
-                            })
-                            .collect()
-                    }
+                                .into_element(),
+                                menu_item("New Space…", ui.read(|s| s.can_add_space()), move || {
+                                    open.set(None);
+                                    ui.show(Screen::SpaceNew);
+                                })
+                                .into_element(),
+                                menu_item("Share Space…", !private, move || {
+                                    open.set(None);
+                                    crate::ui::space_share::share(ui, ui.read(|s| s.model.space_ix));
+                                })
+                                .into_element(),
+                                menu_item("Import Space…", !private && ui.read(|s| s.can_add_space()), move || {
+                                    open.set(None);
+                                    crate::ui::space_share::import(ui);
+                                })
+                                .into_element(),
+                            ]
+                        } else {
+                            let current = ui.read_data(|s| s.default_level());
+                            ShieldLevel::ALL
+                                .into_iter()
+                                .map(|level| {
+                                    menu_check(motto(level).0, level == current, move || {
+                                        open.set(None);
+                                        ui.act(|s| {
+                                            s.set_default_level(level);
+                                            Vec::new()
+                                        });
+                                    })
+                                    .into_element()
+                                })
+                                .collect()
+                        }
+                    }))
                 });
                 let point = element_ref();
                 view().absolute().right(px(0.)).bottom(px(0.)).w(px(0.)).h(px(0.)).element_ref(&point).child(pop::fitted_live(
                     Anchor::Below(point, Align::End),
                     MENU_WIDTH,
                     move || open.set(None),
-                    view().flex_col().p_1().children(items),
+                    view().p_1().child(items),
                     None,
                     (fade, ui.read(|s| s.model.private())),
                     live,
@@ -118,7 +122,7 @@ pub(in crate::ui) fn start_pills(ui: Ui) -> impl IntoElement {
                 .relative()
                 .child(dynamic(move || {
                     let (name, glyph) = space.get().unwrap_or_default();
-                    icon_pill(glyph, name, move || open.set(Some(true)))
+                    icon_pill(glyph, name, move || open.set(Some(true))).sunken()
                 }))
                 .child(menu(true)),
         )
@@ -126,7 +130,7 @@ pub(in crate::ui) fn start_pills(ui: Ui) -> impl IntoElement {
             view()
                 .relative()
                 .child(dynamic(move || {
-                    icon_pill(glyphs::SHIELD, motto(level.get()).0, move || open.set(Some(false)))
+                    secure_icon_pill(glyphs::SHIELD, motto(level.get()).0, move || open.set(Some(false)))
                         .accessibility_label(format!("Shield: {}", motto(level.get()).0))
                 }))
                 .child(menu(false)),
@@ -306,8 +310,8 @@ fn site_settings(ui: Ui, host: Option<String>, secure: bool) -> impl IntoElement
                 .flex_col()
                 .gap(px(6.))
                 .px_3()
-                .child(caps_label("Shield for this site"))
-                .child(segmented(choices).test_id("site-levels"))
+                .child(small_label("Shield for this site"))
+                .child(segmented("site-shield", choices).test_id("site-levels"))
                 .child(small(meaning)),
         )
         .child(list)
