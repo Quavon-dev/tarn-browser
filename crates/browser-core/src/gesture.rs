@@ -10,6 +10,7 @@ pub const DROP: f32 = 24.;
 pub const FLING: f32 = 550.;
 pub const RESISTANCE: f32 = 0.25;
 pub const MAX_LIFT: f32 = 72.;
+pub const STEP: f32 = 48.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Axis {
@@ -47,6 +48,30 @@ pub fn released(axis: Axis, (dx, dy): (f32, f32), (vx, vy): (f32, f32), width: f
         Axis::Upright if dy < 0. && (-dy >= RISE || vy <= -FLING) => Some(if collapsed { Swipe::Restore } else { Swipe::Overview }),
         Axis::Upright if dy > 0. && !collapsed && (dy >= DROP || vy >= FLING) => Some(Swipe::Collapse),
         Axis::Upright => None,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    Back,
+    Forward,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Across {
+    Switch(Swipe),
+    Step(Step),
+}
+
+pub fn across(on_page: bool, (dx, vx): (f32, f32), width: f32, (back, forward): (bool, bool)) -> Option<Across> {
+    if !on_page {
+        return released(Axis::Sideways, (dx, 0.), (vx, 0.), width, false).map(Across::Switch);
+    }
+    let far = dx.abs() >= STEP || (vx.abs() >= FLING && vx.signum() == dx.signum());
+    match far.then_some(if dx > 0. { Step::Back } else { Step::Forward })? {
+        Step::Back if back => Some(Across::Step(Step::Back)),
+        Step::Forward if forward => Some(Across::Step(Step::Forward)),
+        _ => None,
     }
 }
 
@@ -173,6 +198,21 @@ mod tests {
         assert_eq!(released(Axis::Sideways, (-60., 0.), (-900., 0.), width, false), Some(Swipe::Next), "a fling commits");
         assert_eq!(released(Axis::Sideways, (-60., 0.), (900., 0.), width, false), None, "turned back before lifting");
         assert_eq!(released(Axis::Sideways, (-300., 0.), (0., 0.), width, true), None, "a collapsed bar does not switch");
+    }
+
+    #[test]
+    fn a_swipe_from_the_page_pill_steps_through_history_and_from_the_bar_switches_tabs() {
+        let (width, both) = (400., (true, true));
+        assert_eq!(across(true, (60., 0.), width, both), Some(Across::Step(Step::Back)));
+        assert_eq!(across(true, (-60., 0.), width, both), Some(Across::Step(Step::Forward)));
+        assert_eq!(across(true, (20., 900.), width, both), Some(Across::Step(Step::Back)), "a flick steps");
+        assert_eq!(across(true, (30., 0.), width, both), None, "short and slow springs back");
+        assert_eq!(across(true, (20., -900.), width, both), None, "turned back before lifting");
+        assert_eq!(across(true, (60., 0.), width, (false, true)), None, "nothing to go back to");
+        assert_eq!(across(true, (-300., 0.), width, (true, false)), None, "nothing ahead, and no tab switch either");
+        assert_eq!(across(false, (-300., 0.), width, both), Some(Across::Switch(Swipe::Next)));
+        assert_eq!(across(false, (120., 0.), width, both), Some(Across::Switch(Swipe::Previous)));
+        assert_eq!(across(false, (60., 0.), width, both), None, "the bar keeps its longer switch distance");
     }
 
     #[test]

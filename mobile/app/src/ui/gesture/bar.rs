@@ -5,9 +5,11 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use browser_core::gesture::{self as moves, Axis, Swipe};
+use browser_core::gesture::{self as moves, Across, Axis, Step, Swipe};
 use browser_core::haptics::Event;
 use nsh_core::prelude::*;
+use nsh_core::{AccessibilityActionDef, TouchEvent, TouchPhase};
+use serde_json::Value;
 use tarn_nsh_shared::haptics::play;
 use tarn_nsh_shared::icons as glyphs;
 use tarn_nsh_shared::motion as m;
@@ -64,24 +66,41 @@ fn typing(ui: Ui, typed: m::Rise) -> View {
         .child(view().flex_row().items_center().gap_1().child(view().flex_1().child(bars::address_pill(ui))).child(bars::cancel_button(ui)))
 }
 
-fn sideways(ui: Ui, row: View, slide: AnimatedValue) -> View {
+#[derive(Default)]
+struct Origin {
+    pill: Cell<bool>,
+    on_page: Cell<bool>,
+}
+
+fn sideways(ui: Ui, row: View, slide: AnimatedValue, origin: Rc<Origin>) -> View {
     let width = Rc::new(Cell::new(0.));
     let laid = width.clone();
     let (fade, turns) = (animated_value(1.), Rc::new(Cell::new(0)));
     let (live, pin) = (animated_value(1.), animated_value(0.));
+    let (started, picked) = (origin.clone(), origin.clone());
     row.on_layout(move |b: &Bounds<Points>| laid.set(b.size.width.0))
+        .on_touch(move |e: &TouchEvent| {
+            if e.phase == TouchPhase::Start {
+                started.on_page.set(started.pill.replace(false));
+            }
+        })
         .claim_touches(TouchClaim::on_pan(PanActivation::horizontal(px(moves::SLOP), px(moves::SLOP))))
         .pan_values(Some(&slide), None)
         .on_pan_start(move |_: &PanEvent| {
-            turns.set(turns.get() + 1);
-            follow(ui, Swiping { slide, fade, live, pin, previous: None, next: None, turn: turns.get() });
+            if !picked.on_page.get() {
+                turns.set(turns.get() + 1);
+                follow(ui, Swiping { slide, fade, live, pin, previous: None, next: None, turn: turns.get() });
+            }
         })
         .on_pan_end(move |e: &PanEvent| {
-            let swipe = (!e.cancelled)
-                .then(|| moves::released(Axis::Sideways, (e.translation.x.0, e.translation.y.0), (e.velocity_x, e.velocity_y), width.get(), false));
-            match swipe.flatten() {
-                Some(swipe @ (Swipe::Previous | Swipe::Next)) => switch(ui, swipe, slide, width.get()),
-                _ => spring_back(ui, slide),
+            let across = (!e.cancelled).then(|| moves::across(origin.on_page.get(), (e.translation.x.0, e.velocity_x), width.get(), history(ui)));
+            match across.flatten() {
+                Some(Across::Switch(swipe)) => switch(ui, swipe, slide, width.get()),
+                Some(Across::Step(step)) => {
+                    settle(slide);
+                    go(ui, step);
+                }
+                None => spring_back(ui, slide),
             }
         })
 }
@@ -114,6 +133,21 @@ fn spring_back(ui: Ui, slide: AnimatedValue) {
         slide.spring(0., spring()).await;
         followed(ui, turn);
     });
+}
+
+fn history(ui: Ui) -> (bool, bool) {
+    ui.read(|s| s.active_page().map_or((false, false), |p| (p.back, p.forward)))
+}
+
+fn go(ui: Ui, step: Step) {
+    let (back, forward) = history(ui);
+    let command = match step {
+        Step::Back if back => "back",
+        Step::Forward if forward => "forward",
+        _ => return,
+    };
+    light();
+    ui.act_on_screen(|s| s.active_command(command, Value::Null));
 }
 
 fn upright(ui: Ui, bar: View, rise: AnimatedValue, collapsed: bool) -> View {
@@ -192,6 +226,8 @@ fn full(ui: Ui) -> View {
         slide.set(0.);
         ui.swiping.set(None);
     });
+    let origin = Rc::new(Origin::default());
+    let touched = origin.clone();
     let overview = computed(move || super::overview(ui));
     let page = computed(move || page_shown(ui) && !overview.get());
     let near = computed(move || {
@@ -210,7 +246,8 @@ fn full(ui: Ui) -> View {
             pill.bind_translate_x(&slide.interpolate(&[-reach, 0., reach], &[moves::follow(-reach, next), 0., moves::follow(reach, previous)]))
                 .bind_opacity(&slide.interpolate(&[-320., 0., 320.], &[0.35, 1., 0.35]))
         };
-        pill.child(themed(move || centre(ui, page)))
+        let touched = touched.clone();
+        pill.child(themed(move || centre(ui, page, touched.clone())))
     });
     let row = view()
         .flex_row()
@@ -231,7 +268,7 @@ fn full(ui: Ui) -> View {
         })
         .border_t_1()
         .border_color(move || if page.get() { Theme::hairline() } else { Theme::hairline().opacity(0.) })
-        .child(sideways(ui, row, slide).pan_enabled(move || !overview.get()));
+        .child(sideways(ui, row, slide, origin).pan_enabled(move || !overview.get()));
     upright(ui, bar, rise, false)
 }
 
@@ -323,8 +360,8 @@ fn menu_button(ui: Ui) -> impl IntoElement {
         .child(view().text_color(Theme::text()).child(glyphs::icon(glyphs::ELLIPSIS, ICON)))
 }
 
-fn centre(ui: Ui, page: Memo<bool>) -> AnyElement {
-    dynamic(move || if page.get() { page_pill(ui).into_element() } else { plus_pill(ui).into_element() })
+fn centre(ui: Ui, page: Memo<bool>, origin: Rc<Origin>) -> AnyElement {
+    dynamic(move || if page.get() { page_pill(ui, origin.clone()).into_element() } else { plus_pill(ui).into_element() })
 }
 
 fn new_tab(ui: Ui) {
@@ -370,7 +407,7 @@ fn inner(name: impl IntoReactive<SharedString>, press: impl Fn() + 'static) -> V
         .on_press(press)
 }
 
-fn page_pill(ui: Ui) -> impl IntoElement {
+fn page_pill(ui: Ui, origin: Rc<Origin>) -> impl IntoElement {
     let excepted = super::super::cert::excepted(ui);
     let host = bars::resting(ui);
     let loading = move || ui.read(|s| s.active_page().is_some_and(|p| p.loading));
@@ -388,6 +425,14 @@ fn page_pill(ui: Ui) -> impl IntoElement {
         .on_long_press(move || {
             ui.copy_link(None, true);
         })
+        .accessibility_actions(
+            [("back", "Back"), ("forward", "Forward")].map(|(name, label)| AccessibilityActionDef { name: name.into(), label: Some(label.into()) }).to_vec(),
+        )
+        .on_accessibility_action(move |action: &str| match action {
+            "back" => go(ui, Step::Back),
+            "forward" => go(ui, Step::Forward),
+            _ => {}
+        })
         .child(
             view().flex_row().items_center().justify_center().gap_1().min_w_0().child(bars::private_label(ui)).child(
                 text(host)
@@ -401,6 +446,11 @@ fn page_pill(ui: Ui) -> impl IntoElement {
             ),
         );
     view()
+        .on_touch(move |e: &TouchEvent| {
+            if e.phase == TouchPhase::Start {
+                origin.pill.set(true);
+            }
+        })
         .flex_row()
         .items_center()
         .w_full()

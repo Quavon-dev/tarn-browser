@@ -1039,14 +1039,18 @@ Gestures, offered on every size, replaces the top and bottom bars with one bar a
 page the rest of the screen. Its deck of cards is the Tabs screen; a long press on a card opens the Tabs list,
 so every Tabs action stays reachable, and other long presses reach what the bar leaves out. Like the Tabs list, the
 deck shows the current space only: above it, the space's name opens Spaces, a field narrows the cards by title
-and address (`browser_core::find::matches`), and Close All closes the space's unpinned tabs with Undo. In every layout,
+and address (`browser_core::find::matches`), and Close All closes the space's unpinned tabs with Undo. The bar
+has no Back or Forward buttons: a short swipe that starts on the page pill goes Back (right) or Forward (left), a
+swipe on the rest of the bar switches tabs, and screen readers get Back and Forward as actions on the pill.
+In every layout,
 pulling the page down from its top reloads it (`pullReload`). Which swipe
-switches tabs, opens or leaves the deck, tucks the bar away or closes a card is decided in the shared core, so
+steps through history, switches tabs, opens or leaves the deck, tucks the bar away or closes a card is decided in the shared core, so
 a client that adds the layout reuses those thresholds rather than tuning its own. Deck previews are page
-captures held in memory only, a few at a time, taken when the deck opens or a sideways swipe starts, and dropped
-with their tab, on a space change or when the layout is left. While a sideways swipe runs, the live page
+captures held in memory only, a few at a time, taken when the deck opens or a swipe that switches tabs starts, and dropped
+with their tab, on a space change or when the layout is left. While a sideways swipe that switches tabs runs, the live page
 follows the finger and the neighbour's capture slides in beside it (`browser_core::gesture::pages`); a neighbour
-with no capture shows its icon and title instead, and with Reduce Motion the switch cross-fades.
+with no capture shows its icon and title instead, and with Reduce Motion the switch cross-fades. A swipe on the
+page pill moves only the pill.
 
 The Mac layout mirrors the macOS surfaces: the sidebar (space switcher, Downloads, tiles that fill their row,
 pinned tabs, folders and groups with their icons and Change Icon…, Clean Up by category with Undo Sort, tab rows with one tab menu in the macOS order, footer); the toolbar
