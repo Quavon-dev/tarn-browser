@@ -50,6 +50,10 @@ pub trait Host: Copy + 'static {
     fn layout(self) -> Option<Layout> {
         None
     }
+    /// Whether the app offers tips where it is now: shortcut tips at desktop density.
+    fn tips(self) -> bool {
+        density() == Density::Desktop
+    }
     /// Where a theme file is saved by default.
     fn save_dir(self) -> Option<PathBuf> {
         std::env::home_dir().map(|h| h.join("Downloads"))
@@ -1035,7 +1039,7 @@ fn window<H: Host>(pane: Pane<H>) -> View {
 fn motion_rows<H: Host>(pane: Pane<H>) -> View {
     let host = pane.host;
     let hints = host.with_store(|s| FEATURE_HINTS.on(s));
-    let tips = (density() == Density::Desktop).then(|| {
+    let tips = host.tips().then(|| {
         view()
             .flex_col()
             .pb_2()

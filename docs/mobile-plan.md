@@ -1055,6 +1055,12 @@ with their tab, on a space change or when the layout is left. While a sideways s
 follows the finger and the neighbour's capture slides in beside it (`browser_core::gesture::pages`); a neighbour
 with no capture shows its icon and title instead, and with Reduce Motion the switch cross-fades. A swipe on the
 page pill moves only the pill.
+The swipes have no visible control, so a tip by the bar teaches them once each: Back and Forward on the pill and
+switching tabs from the bar's ends once two tabs are open, the deck after a few page loads. Which tip is due is
+`browser_core::hints::Throttle::gesture`: one at a time and ten minutes apart, never during first-run setup,
+in a private space or once Settings turns tips off, and a swipe made without its tip retires it. The tip
+fades after a few seconds or at a touch on the bar, shows only while the bar is up, and with VoiceOver or
+TalkBack on is read out instead. Tucking the bar away has no tip, since the bar tucks itself while reading.
 
 The Mac layout mirrors the macOS surfaces: the sidebar (space switcher, Downloads, tiles that fill their row,
 pinned tabs, folders and groups with their icons and Change Icon…, Clean Up by category with Undo Sort, tab rows with one tab menu in the macOS order, footer); the toolbar

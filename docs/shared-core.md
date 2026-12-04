@@ -500,7 +500,9 @@ Counters live in the profile's `feature_hints` rows, which go with the profile; 
 burner tab offers none (`Core::feature_hint` takes the space's `(private, id)`, and the store
 refuses to count for a private profile). macOS and Windows offer one after a command bar command, Linux after a
 command bar or panel menu command, the iPad keyboard layout after a command bar command; a command
-that showed its own toast gets none.
+that showed its own toast gets none. The Gestures layout teaches its swipes the same way
+(`Throttle::gesture`, `hints::Gesture`): each tip once, from the first day, `SPACED` after the profile's last
+tip, under the same switch and counters.
 
 **Hung pages:** `engine::lifecycle::Hang` decides when the shown page counts as hung: each shell
 pings it every `PING_EVERY` with `engine::page_scripts::PING`, which reads nothing and answers

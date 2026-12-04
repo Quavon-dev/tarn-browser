@@ -3,6 +3,7 @@
 
 mod bar;
 mod deck;
+mod hint;
 mod pages;
 
 use std::cell::RefCell;

@@ -137,6 +137,8 @@ pub struct Ui {
     pub stills: Signal<u64>,
     pub swiping: Signal<Option<gesture::Swiping>>,
     pub page_slide: gesture::PageSlide,
+    /// The Gestures layout's tip shown by the bar.
+    pub hint: Signal<Option<browser_core::hints::Gesture>>,
     pub listing: Signal<bool>,
     pub page_overlay: Signal<Option<tarn_nsh_shared::page_overlay::Overlay>>,
     pub popovers: mac::popovers::Anchors,
@@ -935,6 +937,7 @@ pub fn App() -> impl IntoElement {
         stills: signal(0),
         swiping: signal(None),
         page_slide: Default::default(),
+        hint: signal(None),
         listing: signal(false),
         root: Owner::current(),
         page_overlay: signal(None),

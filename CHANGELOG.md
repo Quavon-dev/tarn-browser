@@ -80,6 +80,11 @@ All notable changes to Tarn are documented in this file. The format is based on
   it back, as do a new page, another tab, the keyboard, a menu and the deck. Small jitters do
   nothing, and with Reduce Motion the bar fades instead of sliding. Tarn reads the scrolling from
   the system's own scroll view, so the page learns nothing.
+- On iOS and Android, the Gestures layout teaches its swipes: once two tabs are open, a short tip by
+  the bar says to swipe the address to go back or forward and the bar's ends to switch tabs, and
+  after a few pages, to swipe up to see all tabs. Each shows once and fades after a few seconds or
+  at a touch, VoiceOver and TalkBack read it out instead, and Settings › Appearance › Shortcut tips
+  turns them off.
 - A new first run: after the opening glide, five short scenes ask what most people set once. Bring
   your bookmarks, history and sign-ins over from the browser you used, which is read only once you
   press Continue and then counts up what came over; pick a look (Night, Daylight or Dusk) with

@@ -199,6 +199,8 @@ pub struct Shell<D: Platform> {
     /// What sleeping would lose on each background tab's committed page, read as the tab left the screen.
     pub(crate) kept: HashMap<TabKey, (String, engine::page_scripts::PageKeep)>,
     scroll_back: HashMap<TabKey, (String, (f64, f64))>,
+    /// Web pages finished loading since launch.
+    pub(crate) finished_loads: u32,
     pub saving_power: bool,
     pub(crate) seq: u64,
     pub themes: crate::themes::Themes,
@@ -285,6 +287,7 @@ impl<D: Platform> Shell<D> {
             used: HashMap::new(),
             kept: HashMap::new(),
             scroll_back: HashMap::new(),
+            finished_loads: 0,
             saving_power: false,
             seq: 0,
             themes,

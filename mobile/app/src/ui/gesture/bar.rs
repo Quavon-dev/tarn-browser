@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use browser_core::gesture::{self as moves, Across, Axis, Step, Swipe};
 use browser_core::haptics::Event;
+use browser_core::hints::Gesture;
 use browser_core::tabs::TabKey;
 use nsh_core::prelude::*;
 use nsh_core::{AccessibilityActionDef, TouchEvent, TouchPhase};
@@ -17,7 +18,7 @@ use tarn_nsh_shared::motion as m;
 use tarn_nsh_shared::motion::Grows;
 
 use super::super::{Screen, Ui, above_keyboard, bars, small};
-use super::{FOLLOW, PressStyle, Swiping, held, light, page_shown, remember, round, settle, spring};
+use super::{FOLLOW, PressStyle, Swiping, held, hint, light, page_shown, remember, round, settle, spring};
 use crate::theme::{ICON, Secure, TEXT_SMALL, TEXT_TITLE, TOUCH_TARGET, Theme, themed};
 
 const ROW: f32 = 58.;
@@ -180,6 +181,7 @@ fn upright(ui: Ui, bar: View, rise: AnimatedValue, collapsed: bool) -> View {
                 Some(Swipe::Collapse) if overview => back_to_page(ui),
                 Some(_) if overview => {}
                 Some(Swipe::Overview) => {
+                    hint::done(ui, Gesture::Overview);
                     play(Event::Overview);
                     remember(ui);
                     ui.show(Screen::Tabs);
@@ -194,6 +196,7 @@ fn upright(ui: Ui, bar: View, rise: AnimatedValue, collapsed: bool) -> View {
 
 fn switch(ui: Ui, swipe: Swipe, slide: AnimatedValue, width: f32) {
     let Some(key) = ui.read(|s| moves::neighbour(&s.model.visible_tab_order(), s.model.active, swipe)) else { return spring_back(ui, slide) };
+    hint::done(ui, Gesture::Switch);
     play(Event::Snap);
     let following = ui.swiping.get_untracked();
     let reduced = m::reduced();
@@ -250,6 +253,7 @@ pub(in crate::ui) fn scrolled(ui: Ui, key: TabKey, y: f32, end: bool) {
 }
 
 fn full(ui: Ui) -> View {
+    hint::watch(ui);
     let (slide, rise) = (ui.page_slide.slide, animated_value(0.));
     cleanup(move || {
         ui.page_slide.stay();
@@ -290,6 +294,8 @@ fn full(ui: Ui) -> View {
         .child(themed(move || menu_button(ui)));
     let bar = view()
         .test_id("gesture-bar")
+        .relative()
+        .on_touch(move |_: &nsh_core::TouchEvent| ui.hint.set(None))
         .pb_safe_area()
         .bg(move || match (page.get(), overview.get()) {
             (true, _) => Theme::surface(),
@@ -298,7 +304,8 @@ fn full(ui: Ui) -> View {
         })
         .border_t_1()
         .border_color(move || if page.get() { Theme::hairline() } else { Theme::hairline().opacity(0.) })
-        .child(sideways(ui, row, slide, origin).pan_enabled(move || !overview.get()));
+        .child(sideways(ui, row, slide, origin).pan_enabled(move || !overview.get()))
+        .child(hint::callout(ui));
     let bar = if m::reduced() { bar.bind_motion(&m::fade_in()) } else { bar };
     upright(ui, bar, rise, false)
 }
