@@ -110,7 +110,9 @@ WebView2 plan and are kept for the security mapping; where they disagree, this s
   without a background of its own showed on dark grey after a link or pop-up; pages still see the
   system's colour scheme. A page left is not kept in memory, so Back loads it again. Each
   Chromium profile also uses Chrome's light colour scheme, so the new view of a pop-up, and a tab
-  before its first frame, are white too; pages take their colour scheme from the shell's theme.
+  before its first frame, are white too; pages take their colour scheme from the shell's theme. Only
+  while Chrome's own context menu is open does the scheme follow a dark shell theme, so the menu
+  matches it; a pop-up's page without a background shows dark grey until the menu closes.
 - **Page full screen:** a page's element full screen (a video) makes the window full screen with
   the page alone in it (`Event::FullScreen`) while Chrome's own bubble names the origin and Esc;
   leaving, Esc, another tab, a crash, or anything the shell must show (a prompt, the address

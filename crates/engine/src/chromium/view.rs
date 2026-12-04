@@ -140,6 +140,9 @@ struct Tab {
     /// The restore's own load, which keeps the restored forward list.
     #[cfg(windows)]
     restoring: Cell<bool>,
+    /// The shell's theme is dark (`WebView::set_dark`).
+    #[cfg(windows)]
+    dark: Cell<bool>,
     tarn: RefCell<tarn::TarnTab>,
     /// DevTools docked beside the page, in a window of its own, and whether it sits on the left.
     #[cfg(target_os = "macos")]
@@ -1242,6 +1245,16 @@ fn place_inspector(page: windows_sys::Win32::Foundation::HWND, inspector: window
     }
 }
 
+/// Chrome's colour scheme for the profile of `browser`. It stays light, as in its dark scheme
+/// Chrome shows a pop-up's page without a background of its own on dark grey; only while Chrome's
+/// own context menu is open does it follow the shell's dark theme, so the menu matches it.
+#[cfg(windows)]
+fn menu_scheme(browser: Option<&Browser>, scheme: ColorVariant) {
+    if let Some(context) = browser.and_then(Browser::host).and_then(|h| h.request_context()) {
+        context.set_chrome_color_scheme(scheme, 0);
+    }
+}
+
 wrap_download_handler! {
     struct NoDownloads;
 
@@ -1877,7 +1890,13 @@ wrap_context_menu_handler! {
     }
 
     impl ContextMenuHandler {
-        fn on_before_context_menu(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>, params: Option<&mut ContextMenuParams>, model: Option<&mut MenuModel>) {
+        fn on_before_context_menu(&self, browser: Option<&mut Browser>, _frame: Option<&mut Frame>, params: Option<&mut ContextMenuParams>, model: Option<&mut MenuModel>) {
+            #[cfg(windows)]
+            if tab(self.id).is_some_and(|t| t.dark.get()) {
+                menu_scheme(browser.as_deref(), ColorVariant::DARK);
+            }
+            #[cfg(target_os = "macos")]
+            let _ = browser;
             let Some(model) = model else { return };
             let params = params.as_deref();
             let inspectable = tab(self.id).is_some_and(|t| t.inspectable.get());
@@ -1921,6 +1940,11 @@ wrap_context_menu_handler! {
                 add_extension_items(model, &mut groups);
                 *tab.extension_shown.borrow_mut() = (crate::tarn_ext::menu_choices(&groups), ctx.unread());
             }
+        }
+
+        #[cfg(windows)]
+        fn on_context_menu_dismissed(&self, browser: Option<&mut Browser>, _frame: Option<&mut Frame>) {
+            menu_scheme(browser.as_deref(), ColorVariant::LIGHT);
         }
 
         fn on_context_menu_command(&self, browser: Option<&mut Browser>, _frame: Option<&mut Frame>, params: Option<&mut ContextMenuParams>, command_id: i32, _event_flags: EventFlags) -> i32 {
@@ -2479,6 +2503,8 @@ impl WebView {
             restored_started: Cell::new(false),
             #[cfg(windows)]
             restoring: Cell::new(false),
+            #[cfg(windows)]
+            dark: Cell::new(false),
             tarn: RefCell::default(),
             #[cfg(target_os = "macos")]
             inspector: RefCell::new(None),
@@ -3311,6 +3337,8 @@ impl WebView {
     /// The colour scheme pages see (`prefers-color-scheme`): the shell's theme, not the system's.
     pub fn set_dark(&self, dark: bool) {
         self.0.dark.set(Some(dark));
+        #[cfg(windows)]
+        self.0.tab.dark.set(dark);
         if let Some(host) = self.browser_host() {
             let scheme = if dark { "dark" } else { "light" };
             let params = format!("{{\"features\":[{{\"name\":\"prefers-color-scheme\",\"value\":\"{scheme}\"}}]}}");
