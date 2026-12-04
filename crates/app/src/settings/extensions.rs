@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
+use browser_core::settings_layout::Fold;
 use ui::controls::{empty_state, leading_icon, row_action};
 
-const OFF: &str = "Extension downloads are off in Privacy settings.";
+const OFF: &str = "Extension downloads are off in Protection › Connections Tarn makes.";
 
 impl SettingsWindow {
     pub(super) fn extensions(&self, s: Snapshot, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -24,18 +25,28 @@ impl SettingsWindow {
         }
         page = self.extension_progress(page, &s, cx);
         let access = self.extension_access(&s, cx);
-        let installed = self.installed_extensions(s.extensions, cx);
+        let installed = self.installed_extensions(s.extensions, window, cx);
         let downloads = s.extension_downloads;
         let add = self.add_extension(downloads, window, cx);
-        page = page.child(section("Installed")).child(installed).child(section("Access")).child(access).child(section("Add")).child(add);
+        page = page.child(section("Installed")).child(installed).child(section("Add")).child(add);
         if !downloads {
-            page = page.child(note("Extension downloads are off in Privacy settings; installing from a file still works."));
+            page = page.child(note("Extension downloads are off in Protection › Connections Tarn makes; installing from a file still works."));
         }
-        if crate::extensions::catalog_configured() {
-            page = self.official_extensions(page, s.catalog, downloads, cx);
-        }
-        page.child(note("Extensions run in tabs of this profile only (on macOS, one that needs more than Tarn's own extension support, or was added with an earlier version of Tarn, runs in WebKit tabs only; removing and adding it again moves an earlier one that Tarn's support covers, without its data, and leaves one that needs more in WebKit tabs), never in the private space or in Lockdown profiles, and never on sites set to Lockdown. An extension that may not use every site asks for each site when it first meets it. Open pages reload when an extension is turned on or off."))
-            .into_any_element()
+        let official = (crate::extensions::catalog_configured() && !self.folded(Fold::OfficialExtensions))
+            .then(|| self.official_extensions(s.catalog, downloads, cx).into_any_element());
+        page = page
+            .child(section("More"))
+            .when(crate::extensions::catalog_configured(), |d| {
+                d.child(self.fold(Fold::OfficialExtensions, Icon::ShieldCheck, None, official, cx))
+            })
+            .child(self.fold(
+                Fold::ExtensionAccess,
+                Icon::Lock,
+                None,
+                (!self.folded(Fold::ExtensionAccess)).then(|| div().pt_2().child(access).child(note("Extensions run in tabs of this profile only (on macOS, one that needs more than Tarn's own extension support, or was added with an earlier version of Tarn, runs in WebKit tabs only; removing and adding it again moves an earlier one that Tarn's support covers, without its data, and leaves one that needs more in WebKit tabs), never in the private space or in Lockdown profiles, and never on sites set to Lockdown. An extension that may not use every site asks for each site when it first meets it. Open pages reload when an extension is turned on or off.")).into_any_element()),
+                cx,
+            ));
+        page.into_any_element()
     }
 
     fn extension_notices(&self, mut page: Div, s: &Snapshot, cx: &mut Context<Self>) -> Div {
@@ -181,7 +192,79 @@ impl SettingsWindow {
             })
     }
 
-    fn installed_extensions(&self, extensions: Vec<crate::extensions::Row>, cx: &mut Context<Self>) -> Div {
+    /// The servers an install's own pages may reach, each with Remove, and the controls that add one.
+    fn extension_servers(&self, ix: usize, id: &str, name: &str, (granted, every): (Vec<String>, bool), window: &Window, cx: &mut Context<Self>) -> Div {
+        use browser_core::tarn_ext::servers::{self, EVERY};
+        let small = || div().text_size(px(TEXT_SMALL)).text_color(Theme::muted());
+        let mut list = div().flex().flex_col().gap_1().child(small().child(if granted.is_empty() {
+            "Its own pages reach no server beyond what sites allow them."
+        } else {
+            "Servers its own pages may reach:"
+        }));
+        for (j, server) in granted.iter().enumerate() {
+            let shown = if server == EVERY { "Every server, including those on your network".to_owned() } else { server.clone() };
+            let (id, server) = (id.to_owned(), server.clone());
+            list = list.child(div().flex().items_center().gap_2().child(div().flex_1().min_w_0().text_size(px(TEXT_SMALL)).child(shown)).child(
+                row_action(gpui::ElementId::Name(format!("extension-server-remove-{ix}-{j}").into()), Icon::Close, "Remove").on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        let (id, server) = (id.clone(), server.clone());
+                        this.with_browser(cx, move |b, _, cx| b.set_extension_server(&id, &server, false, cx))
+                    },
+                )),
+            ));
+        }
+        let mut controls = div().flex().items_center().gap_2();
+        let open = self.server_for.as_deref() == Some(id);
+        if open {
+            let focused = self.server_input.focus_handle(cx).is_focused(window);
+            controls = controls
+                .child(field(focused).flex_1().py_0p5().child(self.server_input.clone()))
+                .child(button(("extension-server-add", ix), "Add", false).on_click(cx.listener(|this, _, _, cx| this.add_server(cx))))
+                .child(button(("extension-server-cancel", ix), "Cancel", true).on_click(cx.listener(|this, _, _, cx| this.close_server_field(cx))));
+        } else {
+            let install = id.to_owned();
+            controls = controls.child(
+                row_action(("extension-server-new", ix), Icon::Plus, "Add Server\u{2026}")
+                    .on_click(cx.listener(move |this, _, window, cx| this.show_server_field(install.clone(), window, cx))),
+            );
+        }
+        if every && !open && !granted.iter().any(|s| s == EVERY) {
+            let (question, detail) = servers::question(name, &[EVERY.to_owned()]);
+            let install = id.to_owned();
+            controls = controls.child(row_action(("extension-server-every", ix), Icon::Globe, "Allow Every Server\u{2026}").on_click(cx.listener(
+                move |this, _, window, cx| {
+                    let install = install.clone();
+                    this.ask(&question, Some(&detail), &["Allow"], window, cx, move |this, _, cx| {
+                        this.with_browser(cx, move |b, _, cx| b.set_extension_server(&install, EVERY, true, cx))
+                    });
+                },
+            )));
+        }
+        list.child(controls)
+    }
+
+    pub(crate) fn show_server_field(&mut self, install: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.server_for = Some(install);
+        self.server_input.update(cx, |input, cx| input.set_text("", cx));
+        window.focus(&self.server_input.focus_handle(cx));
+        cx.notify();
+    }
+
+    pub(super) fn close_server_field(&mut self, cx: &mut Context<Self>) {
+        self.server_for = None;
+        cx.notify();
+    }
+
+    pub(super) fn add_server(&mut self, cx: &mut Context<Self>) {
+        let server = self.server_input.read(cx).text().trim().to_owned();
+        if server.is_empty() {
+            return;
+        }
+        let Some(install) = self.server_for.take() else { return };
+        self.with_browser(cx, move |b, _, cx| b.set_extension_server(&install, &server, true, cx));
+    }
+
+    fn installed_extensions(&self, extensions: Vec<crate::extensions::Row>, window: &Window, cx: &mut Context<Self>) -> Div {
         if extensions.is_empty() {
             empty_state(Icon::Braces, "No extensions yet. Apps with a Safari web extension, such as Bitwarden from the Mac App Store, appear here.")
         } else {
@@ -236,7 +319,7 @@ impl SettingsWindow {
                             this.with_browser(cx, move |b, w, cx| b.forget_extension_answers(&id, w, cx))
                         })));
                 }
-                if let Some(id) = e.install_id {
+                if let Some(id) = e.install_id.clone() {
                     let question = format!("Remove the extension \u{201C}{}\u{201D}?", bounded_title(&e.name));
                     actions =
                         actions.child(row_action(("extension-remove", ix), Icon::Trash, "Remove\u{2026}").on_click(cx.listener(move |this, _, window, cx| {
@@ -246,6 +329,10 @@ impl SettingsWindow {
                             });
                         })));
                 }
+                let servers = match (e.servers, e.install_id) {
+                    (Some((granted, every)), Some(id)) => Some(self.extension_servers(ix, &id, &e.name, (granted, every), window, cx)),
+                    _ => None,
+                };
                 let r = row(ix == 0)
                     .child(leading_icon(Icon::Braces))
                     .child(
@@ -256,7 +343,8 @@ impl SettingsWindow {
                             .flex_col()
                             .gap_1p5()
                             .child(text_block(format!("{} \u{00B7} {}", e.name, e.badge), e.permissions).flex_initial())
-                            .child(actions),
+                            .child(actions)
+                            .children(servers),
                     )
                     .child(tab_stop(div().id(("extension-switch", ix))).cursor_pointer().child(switch(on)).on_click(cx.listener(move |this, _, _, cx| {
                         let (install_id, app_path) = (install_id.clone(), app_path.clone());
@@ -276,7 +364,15 @@ impl SettingsWindow {
         let input = self.repo_input.clone();
         let focused = input.focus_handle(cx).is_focused(window);
         group()
-            .child(row(true).child(leading_icon(Icon::Code)).child(field(focused).flex_1().py_0p5().child(input)).child(available(
+            .child(self.link_row(
+                true,
+                "extension-store",
+                "Tarn's extension store",
+                "Official extensions with screenshots and search; Install in Tarn asks here first.",
+                browser_core::extensions::STORE_URL,
+                cx,
+            ))
+            .child(row(false).child(leading_icon(Icon::Code)).child(field(focused).flex_1().py_0p5().child(input)).child(available(
                 button("install-github", "Install", false).when(downloads, |d| d.on_click(cx.listener(|this, _, _, cx| this.install_from_github(cx)))),
                 downloads,
                 OFF,
@@ -296,7 +392,7 @@ impl SettingsWindow {
             )
     }
 
-    fn official_extensions(&self, mut page: Div, catalog: (Vec<crate::extensions::CatalogRow>, bool), downloads: bool, cx: &mut Context<Self>) -> Div {
+    fn official_extensions(&self, catalog: (Vec<crate::extensions::CatalogRow>, bool), downloads: bool, cx: &mut Context<Self>) -> Div {
         let (rows, old) = catalog;
         let mut official = group().child(
             row(true).child(leading_icon(Icon::ShieldCheck)).child(label("Reviewed and signed by Tarn")).child(available(
@@ -324,14 +420,7 @@ impl SettingsWindow {
                 .into_any_element()
             }));
         }
-        official = official.child(self.link_row(
-            "extension-store",
-            "Browse the store",
-            "Official extensions with screenshots and search; Install in Tarn asks here first.",
-            browser_core::extensions::STORE_URL,
-            cx,
-        ));
-        page = page.child(section("Official")).child(official);
+        let mut page = div().pt_2().child(official);
         if old {
             page = page.child(note("This list is more than 30 days old. Show official extensions to get the current one."));
         }

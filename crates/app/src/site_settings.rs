@@ -89,7 +89,7 @@ impl Browser {
         browser_core::permissions::site_rows(self.store(key.private), profile_id, url)
     }
 
-    /// The current profile's remembered permissions, for Settings › Permissions.
+    /// The current profile's remembered permissions, for Settings › Protection › Sites.
     pub fn profile_permissions(&self) -> Vec<browser_core::permissions::SitePermission> {
         let Some((private, profile_id)) = self.model.profile() else { return Vec::new() };
         browser_core::permissions::list(self.store(private), profile_id)

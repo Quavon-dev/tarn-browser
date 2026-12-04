@@ -380,12 +380,18 @@ const MIGRATIONS: &[&str] = &[
          installed_at INTEGER NOT NULL,
          updated_at INTEGER NOT NULL
      );",
+    "CREATE TABLE extension_page_origins (
+         profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+         install_id TEXT NOT NULL,
+         origin TEXT NOT NULL,
+         PRIMARY KEY (profile_id, install_id, origin)
+     );",
 ];
 /// Tables that belong to no profile: never exported, reset or synced with one.
 #[cfg(test)]
 const PROFILE_NEUTRAL: [&str; 6] = ["settings", "themes", "effects", "backdrops", "windows", "sqlite_sequence"];
 /// Every table holding profile data, with the filter that selects one profile's rows.
-const PROFILE_TABLES: [(&str, &str); 34] = [
+const PROFILE_TABLES: [(&str, &str); 35] = [
     ("profiles", "id = ?1"),
     ("sync_tombstones", "profile_id = ?1"),
     ("spaces", "profile_id = ?1"),
@@ -403,6 +409,7 @@ const PROFILE_TABLES: [(&str, &str); 34] = [
     ("muted_sites", "profile_id = ?1"),
     ("paused_sites", "profile_id = ?1"),
     ("extension_permissions", "profile_id = ?1"),
+    ("extension_page_origins", "profile_id = ?1"),
     ("shield_stats", "profile_id = ?1"),
     ("history_text", "rowid IN (SELECT id FROM history WHERE profile_id = ?1)"),
     ("shield_daily", "profile_id = ?1"),
@@ -2295,6 +2302,7 @@ impl Store {
     pub fn delete_extension(&self, profile_id: Id, install_id: &str) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
         tx.execute("DELETE FROM extension_permissions WHERE profile_id = ?1 AND install_id = ?2", params![profile_id, install_id])?;
+        tx.execute("DELETE FROM extension_page_origins WHERE profile_id = ?1 AND install_id = ?2", params![profile_id, install_id])?;
         tx.execute(
             "DELETE FROM extension_storage WHERE profile_id = ?1 AND (install_id = ?2 OR install_id = ?3)",
             params![profile_id, install_id, Self::sync_key(install_id)],
@@ -2328,6 +2336,33 @@ impl Store {
                     "DELETE FROM extension_permissions WHERE profile_id = ?1 AND install_id = ?2 AND host = ?3",
                     params![profile_id, install_id, host],
                 )?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The servers the user granted an install's own pages: `scheme://host:port`, or `*` for every site.
+    pub fn extension_page_origins(&self, profile_id: Id, install_id: &str) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare("SELECT origin FROM extension_page_origins WHERE profile_id = ?1 AND install_id = ?2 ORDER BY origin")?;
+        let rows = stmt.query_map(params![profile_id, install_id], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Whether the stored grants changed.
+    pub fn set_extension_page_origin(&self, profile_id: Id, install_id: &str, origin: &str, granted: bool) -> Result<bool> {
+        let sql = if granted {
+            "INSERT OR IGNORE INTO extension_page_origins (profile_id, install_id, origin) VALUES (?1, ?2, ?3)"
+        } else {
+            "DELETE FROM extension_page_origins WHERE profile_id = ?1 AND install_id = ?2 AND origin = ?3"
+        };
+        Ok(self.conn.execute(sql, params![profile_id, install_id, origin])? > 0)
+    }
+
+    /// Keeps only the server grants that pass `keep`, for an update that no longer asks for the others.
+    pub fn retain_extension_page_origins(&self, profile_id: Id, install_id: &str, keep: impl Fn(&str) -> bool) -> Result<()> {
+        for origin in self.extension_page_origins(profile_id, install_id)? {
+            if !keep(&origin) {
+                self.set_extension_page_origin(profile_id, install_id, &origin, false)?;
             }
         }
         Ok(())
@@ -3136,10 +3171,21 @@ mod tests {
         store.set_extension_host(p.id, "i1", "b.test", false).unwrap();
         store.retain_extension_hosts(p.id, "i1", |h| h != "b.test").unwrap();
         assert_eq!(store.extension_hosts(p.id, "i1").unwrap(), [("a.test".to_owned(), true)]);
+        store.set_extension_page_origin(p.id, "i1", "https://vault.test:443", true).unwrap();
+        assert!(store.set_extension_page_origin(p.id, "i1", "*", true).unwrap());
+        assert!(!store.set_extension_page_origin(p.id, "i1", "*", true).unwrap(), "already granted");
+        assert!(store.set_extension_page_origin(p.id, "i1", "*", false).unwrap());
+        assert!(!store.set_extension_page_origin(p.id, "i1", "*", false).unwrap(), "already gone");
+        store.set_extension_page_origin(p.id, "i1", "https://gone.test", true).unwrap();
+        store.retain_extension_page_origins(p.id, "i1", |o| o != "https://gone.test").unwrap();
+        assert_eq!(store.extension_page_origins(p.id, "i1").unwrap(), ["https://vault.test:443"]);
+        assert!(store.extension_page_origins(p.id, "i2").unwrap().is_empty());
         store.reset_profile(p.id, "S").unwrap();
         assert!(store.extension_hosts(p.id, "i1").unwrap().is_empty());
+        assert!(store.extension_page_origins(p.id, "i1").unwrap().is_empty());
         assert_eq!(store.extensions(p.id).unwrap().len(), 1);
         store.set_extension_host(p.id, "i1", "a.test", true).unwrap();
+        store.set_extension_page_origin(p.id, "i1", "https://vault.test:443", true).unwrap();
         store.change_extension_storage(p.id, "i1", &[("k".into(), Some("1".into())), ("j".into(), Some("[2]".into()))]).unwrap();
         store.change_extension_storage(p.id, "i1", &[("j".into(), None)]).unwrap();
         assert_eq!(store.extension_storage(p.id, "i1").unwrap(), [("k".to_owned(), "1".to_owned())]);
@@ -3147,6 +3193,7 @@ mod tests {
         assert!(store.extension_storage(p.id, "i1").unwrap().is_empty());
         assert!(store.extensions(p.id).unwrap().is_empty());
         assert!(store.extension_hosts(p.id, "i1").unwrap().is_empty());
+        assert!(store.extension_page_origins(p.id, "i1").unwrap().is_empty());
     }
 
     #[test]

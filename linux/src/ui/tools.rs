@@ -344,7 +344,6 @@ pub fn run(ui: Ui, command: Command) {
         Command::ImportBrowserData => super::import::open(ui),
         Command::SetUpTarn => super::onboarding::reopen(ui),
         Command::SyncSettings => {
-            ui.ext_pane.set(false);
             ui.settings_pane.set(tarn_nsh_shared::panes::Pane::Sync);
             show(ui, Panel::Settings);
         }

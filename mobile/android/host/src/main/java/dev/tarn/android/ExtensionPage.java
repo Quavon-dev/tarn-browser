@@ -59,6 +59,7 @@ final class ExtensionPage implements NshComponent {
     private volatile String servedStore;
     private volatile String servedHost;
     private volatile int level = Native.LOCKDOWN;
+    private volatile String serverRules;
 
     ExtensionPage(NshComponentContext context) {
         this.context = context;
@@ -73,6 +74,10 @@ final class ExtensionPage implements NshComponent {
 
     @Override
     public void setProp(String name, Object value) {
+        if ("servers".equals(name)) {
+            serverRules = value instanceof Map<?, ?> map ? Prompts.text(map, "rules") : null;
+            return;
+        }
         String text = value instanceof String s ? s : null;
         switch (name) {
             case "profile" -> store = text;
@@ -243,7 +248,7 @@ final class ExtensionPage implements NshComponent {
             if (!"http".equals(scheme) && !"https".equals(scheme)) return null;
             int kind = TarnWebView.kind(request);
             if (kind == Native.MAIN_FRAME || kind == Native.SUB_FRAME) return refused();
-            if (Native.verdict(target, null, kind, level) == Native.VERDICT_ALLOW) return null;
+            if (Native.extensionPageVerdict(serverRules, target, kind, level) == Native.VERDICT_ALLOW) return null;
             Hooks.log("extension page request refused " + target);
             return refused();
         }

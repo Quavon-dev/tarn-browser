@@ -213,10 +213,16 @@ pub struct Ui {
     toast_hovered: Signal<bool>,
     reloaded: Signal<u64>,
     settings_pane: Signal<tarn_nsh_shared::panes::Pane>,
+    settings_folds: Signal<Vec<tarn_nsh_shared::panes::Fold>>,
+    /// The settings search result shown now, which Up and Down move from.
+    settings_hit: Signal<Option<tarn_nsh_shared::panes::Hit>>,
+    /// The fold settings search opened, closed again when search moves on.
+    settings_search_fold: Signal<Option<tarn_nsh_shared::panes::Fold>>,
+    /// A search result was opened, so the rebuilt settings search field takes the focus back.
+    settings_refocus: Signal<bool>,
     ext_popup: Signal<Option<(store::Id, String, u64, engine::tarn_ext::PageKind)>>,
     /// The extension side panel docked beside the sidebar: profile, install and page.
     ext_side: Signal<Option<(store::Id, String, u64)>>,
-    ext_pane: Signal<bool>,
     remember: Signal<bool>,
     /// The suggestion row the arrow keys chose; 0 is what was typed.
     picked: Signal<usize>,
@@ -472,6 +478,8 @@ pub fn show(ui: Ui, panel: Panel) {
     ui.mark_query.set(String::new());
     ui.mark_edit.set(None);
     ui.library_query.set(String::new());
+    ui.settings_hit.set(None);
+    ui.settings_search_fold.set(None);
     ui.emoji_for.set(String::new());
     ui.live_source.set(String::new());
     ui.space_draft.set(None);
@@ -3051,7 +3059,6 @@ fn apply_color_scheme(ui: Ui, light: bool) {
 
 fn open_settings(ui: Ui, pane: tarn_nsh_shared::panes::Pane) {
     ui.settings_pane.set(pane);
-    ui.ext_pane.set(false);
     if ui.panel.get_untracked() == Panel::Settings {
         act(ui, |_| {});
     } else {
@@ -3285,9 +3292,12 @@ fn ui_for(window: u64, mut browser: Browser) -> Ui {
         toast_hovered: signal(false),
         reloaded: signal(0),
         settings_pane: signal(tarn_nsh_shared::panes::Pane::Profile),
+        settings_folds: signal(Vec::new()),
+        settings_hit: signal(None),
+        settings_search_fold: signal(None),
+        settings_refocus: signal(false),
         ext_popup: signal(None),
         ext_side: signal(None),
-        ext_pane: signal(false),
         remember: signal(false),
         picked: signal(0),
         history: signal(Default::default()),
@@ -3336,14 +3346,14 @@ fn ui_for(window: u64, mut browser: Browser) -> Ui {
     });
     let extensions_open = std::cell::Cell::new(false);
     effect(move || {
-        let open = ui.panel.get() == Panel::Settings && ui.ext_pane.get();
+        let open = ui.panel.get() == Panel::Settings && tarn_nsh_shared::panes::visible(ui.settings_pane.get(), tarn_nsh_shared::panes::Pane::Extensions);
         if extensions_open.replace(open) && !open {
             untracked(tarn_nsh_shared::extensions::close_store_sheet);
         }
     });
     let appearance_open = std::cell::Cell::new(false);
     effect(move || {
-        let open = ui.panel.get() == Panel::Settings && !ui.ext_pane.get() && ui.settings_pane.get() == tarn_nsh_shared::panes::Pane::Appearance;
+        let open = ui.panel.get() == Panel::Settings && ui.settings_pane.get() == tarn_nsh_shared::panes::Pane::Appearance;
         if appearance_open.replace(open) && !open {
             untracked(tarn_nsh_shared::appearance::close_store_sheet);
         }

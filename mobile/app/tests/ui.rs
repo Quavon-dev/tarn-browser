@@ -154,7 +154,10 @@ fn the_phone_shell_opens_tabs_spaces_and_settings() {
     app.press("label:Settings").unwrap();
     app.wait_for("label:Strict").unwrap();
     press_in_view(&mut app, "label:Strict");
+    press_in_view(&mut app, "label:Protection");
     app.wait_for("label:Clear Browsing Data…").unwrap();
+    press_in_view(&mut app, "label:Blocking");
+    app.wait_for("label:Ads: On").unwrap();
     press_in_view(&mut app, "label:Ads: On");
     app.wait_for("label:Ads: Off").unwrap();
     app.press("label:Done").unwrap();

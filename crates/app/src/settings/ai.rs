@@ -20,7 +20,8 @@ use ui::theme::{TEXT_SMALL, Theme};
 
 use crate::prefs::Pref;
 
-use super::{SettingsWindow, Snapshot, editor_actions, editor_row, label, list_heading, value, warning};
+use super::{SettingsWindow, Snapshot, editor_actions, editor_row, label, value, warning};
+use browser_core::settings_layout::Fold;
 
 pub(super) struct Pane {
     token: Entity<TextInput>,
@@ -297,7 +298,7 @@ impl SettingsWindow {
         let open = editing || pane.adding;
         let add = (!open)
             .then(|| icon_text_button("command-add", Icon::Plus, "Add Command").on_click(cx.listener(|this, _, window, cx| this.add_command(window, cx))));
-        let page = div().child(list_heading("Commands", add)).child(group().children(built_in).children(custom));
+        let page = div().child(div().flex().justify_end().pt_2().children(add)).child(group().children(built_in).children(custom));
         if !open {
             return page;
         }
@@ -324,7 +325,27 @@ impl SettingsWindow {
     }
 
     pub(super) fn ai(&mut self, s: &Snapshot, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        div().child(self.full_access(s, cx)).child(self.ai_features(s, window, cx)).into_any_element()
+        let profile = s.profile.as_ref().filter(|_| !s.private && !s.burner);
+        let chats = profile.map(|p| p.id);
+        let commands = profile.filter(|p| p.ai_enabled && p.shield_level != ShieldLevel::Lockdown).map(|p| p.id);
+        let commands = commands.map(|id| {
+            let open = !self.folded(Fold::Commands);
+            self.fold(Fold::Commands, Icon::Command, None, open.then(|| self.commands(s, id, window, cx).into_any_element()), cx)
+        });
+        let chats = chats.map(|id| {
+            let open = !self.folded(Fold::Chats);
+            self.fold(Fold::Chats, Icon::History, Some(chat_count(s.chats)), open.then(|| self.chats(s, id, cx).into_any_element()), cx)
+        });
+        let agent_open = !self.folded(Fold::AgentControl);
+        let agent = self.fold(Fold::AgentControl, Icon::Code, None, agent_open.then(|| self.agent_control(s, cx).into_any_element()), cx);
+        div()
+            .child(self.full_access(s, cx))
+            .child(self.ai_features(s, window, cx))
+            .child(section("More"))
+            .children(commands)
+            .children(chats)
+            .child(agent)
+            .into_any_element()
     }
 
     /// One switch for every AI feature this window can turn on; the questions Tarn asks stay.
@@ -336,6 +357,7 @@ impl SettingsWindow {
             true,
             div()
                 .flex_1()
+                .flex_basis(px(0.))
                 .min_w_0()
                 .flex()
                 .items_center()
@@ -352,24 +374,18 @@ impl SettingsWindow {
                 b.set_pref(Pref::AgentControl, !full, cx);
             })
         }));
-        div().pt_6().child(group().child(full_row))
+        div().child(section("AI")).child(group().child(full_row))
     }
 
     fn ai_features(&mut self, s: &Snapshot, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let agent = self.agent_control(s, cx);
         let Some(profile) = s.profile.clone() else {
-            return div().pt_6().child(empty_state(Icon::Person, "No profile is open.")).child(agent).into_any_element();
+            return div().pt_6().child(empty_state(Icon::Person, "No profile is open.")).into_any_element();
         };
         if s.private || s.burner {
-            return div().pt_6().child(empty_state(Icon::Lock, browser_core::assistant::NOT_HERE)).child(agent).into_any_element();
+            return div().pt_6().child(empty_state(Icon::Lock, browser_core::assistant::NOT_HERE)).into_any_element();
         }
         if profile.shield_level == ShieldLevel::Lockdown {
-            return div()
-                .pt_6()
-                .child(empty_state(Icon::Lock, browser_core::assistant::NOT_HERE))
-                .child(self.chats(s, profile.id, cx))
-                .child(agent)
-                .into_any_element();
+            return div().pt_6().child(empty_state(Icon::Lock, browser_core::assistant::NOT_HERE)).into_any_element();
         }
         let provider = s.ai_provider;
         let on = profile.ai_enabled;
@@ -382,7 +398,7 @@ impl SettingsWindow {
                         switch_row(
                             "ai-enabled",
                             true,
-                            div().flex_1().min_w_0().flex().items_center().gap_3().child(leading_icon(Icon::Sparkles)).child(text_block(
+                            div().flex_1().flex_basis(px(0.)).min_w_0().flex().items_center().gap_3().child(leading_icon(Icon::Sparkles)).child(text_block(
                                 format!("Assistant for {}", bounded_title(&profile.name)),
                                 "Each profile has its own switch; it starts off.",
                             )),
@@ -393,7 +409,7 @@ impl SettingsWindow {
                 )
                 .child(note(browser_core::assistant::SENT));
         if !on {
-            return page.child(self.chats(s, id, cx)).child(agent).into_any_element();
+            return page.into_any_element();
         }
         let providers = wide_row(
             true,
@@ -475,7 +491,7 @@ impl SettingsWindow {
             }
         };
         page = page.children(self.ai.message.clone().map(warning));
-        page.child(self.commands(s, id, window, cx)).child(self.chats(s, id, cx)).child(agent).into_any_element()
+        page.into_any_element()
     }
 
     fn claude_models(&self, s: &Snapshot, detail: &'static str, cx: &mut Context<Self>) -> gpui::Div {
@@ -498,14 +514,8 @@ impl SettingsWindow {
     fn agent_control(&self, s: &Snapshot, cx: &mut Context<Self>) -> gpui::Div {
         let on = s.prefs.get(Pref::AgentControl);
         let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "tarn".into());
-        let mut out = div().child(section("Agent control")).child(group().child(self.pref_row(
-            true,
-            Pref::AgentControl,
-            "Let AI agents control Tarn",
-            browser_core::agent::DETAIL,
-            on,
-            cx,
-        )));
+        let mut out =
+            div().pt_2().child(group().child(self.pref_row(true, Pref::AgentControl, "Let AI agents control Tarn", browser_core::agent::DETAIL, on, cx)));
         if on && crate::agent::SIGNED_IN {
             let (profile, tabs) = (s.prefs.get(Pref::AgentProfile), s.prefs.get(Pref::AgentTabs));
             out = out.child(
@@ -537,19 +547,22 @@ impl SettingsWindow {
 
     /// The profile's saved chats, which can be deleted whether or not the assistant is on.
     fn chats(&self, s: &Snapshot, id: Id, cx: &mut Context<Self>) -> gpui::Div {
-        let chats = match s.chats {
-            0 => "No saved chats".to_owned(),
-            1 => "1 saved chat".to_owned(),
-            n => format!("{n} saved chats"),
-        };
         let delete = (s.chats > 0).then(|| {
             tab_stop(button("ai-delete-chats", "Delete All Chats", false)).on_click(cx.listener(move |this, _, window, cx| this.delete_chats(id, window, cx)))
         });
         div()
-            .child(section("Chats"))
-            .child(group().child(row(true).child(leading_icon(Icon::History)).child(label(chats)).children(delete)))
+            .pt_2()
+            .child(group().child(row(true).child(label(chat_count(s.chats))).children(delete)))
             .child(note("Chats are kept on this computer for this profile, and reopened from the chat list in the assistant."))
             .children(self.ai.chats_error.clone().map(warning))
+    }
+}
+
+fn chat_count(chats: usize) -> String {
+    match chats {
+        0 => "No saved chats".to_owned(),
+        1 => "1 saved chat".to_owned(),
+        n => format!("{n} saved chats"),
     }
 }
 

@@ -20,9 +20,13 @@ fn the_reduce_motion_setting_holds_the_address_field_still() {
     app.press("label:Menu").unwrap();
     app.wait_for("label:Settings").unwrap();
     app.press("label:Settings").unwrap();
+    app.press("label:Appearance").unwrap();
     app.wait_for("label:Mac").unwrap();
     app.press("label:Mac").unwrap();
+    app.wait_for("label:Motion and tips").unwrap();
+    app.press("label:Motion and tips").unwrap();
     app.wait_for("label:Reduce motion: Off").unwrap();
+    app.wait_for("label:Haptics: On").unwrap();
     assert_eq!(app.screen().count("label:Accent"), Ok(0), "mobile shows the motion switch without the accent picker");
     app.press("label:Reduce motion: Off").unwrap();
     app.wait_for("label:Reduce motion: On").unwrap();

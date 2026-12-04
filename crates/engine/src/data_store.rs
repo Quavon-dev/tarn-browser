@@ -744,7 +744,7 @@ type RuleListHandler = DynBlock<dyn Fn(*mut WKContentRuleList, *mut NSError)>;
 
 /// Compiled rule lists of one group, stored by WebKit under `tarn.lists.<group>.<key>.<index>`.
 #[derive(Clone)]
-pub struct FilterLists(Rc<Vec<Retained<WKContentRuleList>>>);
+pub struct FilterLists(pub(crate) Rc<Vec<Retained<WKContentRuleList>>>);
 
 impl FilterLists {
     /// Finds lists compiled in an earlier run; fails if any of the `count` lists is missing.

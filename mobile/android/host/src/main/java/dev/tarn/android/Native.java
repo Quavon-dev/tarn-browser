@@ -167,5 +167,7 @@ final class Native {
 
     static native int extensionVerdict(String store, String url, String top, int level, String next, int nextLevel, int kind);
 
+    static native int extensionPageVerdict(String rules, String url, int kind, int level);
+
     static native Object[] extensionResource(String store, String url);
 }

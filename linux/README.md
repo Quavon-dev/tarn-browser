@@ -54,7 +54,7 @@ Same store schema and setting keys as macOS (`block_annoyances`, `history_text`,
 `keymap.tarn::<Action>`):
 - tabs: Mute Site (`muted` prop, WebKitGTK `is-muted`; saved per profile, a Lockdown mute lasts
   while the tab stays on the host; a speaker mark on the tab row, the site panel's switch and the
-  Muted sites list in Settings › Privacy), Rename Tab and Reset Title, Return to Pinned URL and Set
+  Muted sites list in Settings › Protection), Rename Tab and Reset Title, Return to Pinned URL and Set
   Pinned URL to Current Page, Duplicate Tab, Close All Tabs (`Ctrl+Shift+K`), Close Other Tabs and
   Close Tabs Below, Sleep Tab, Sleep Other Tabs and Sleep All Inactive Tabs (Memory panel), closing
   a pinned tab unloads it (Unload Tab), reopening a chosen tab from Recently Closed in the History
@@ -75,7 +75,7 @@ Same store schema and setting keys as macOS (`block_annoyances`, `history_text`,
 - tab groups: a card per group with its colour, collapse and close, New Tab Group in the New Tab row
   (`Ctrl+Alt+G`), Add to Group and Remove from Group in the tab panel, rename, colour, Ungroup and
   Close Group in the group's panel, a dropped tab joins the group it lands in; Clean Up in the New
-  Tab row (`browser_core::cleanup`); Settings › Tabs closes unused tabs into the `Archived Tabs`
+  Tab row (`browser_core::cleanup`); Settings › Browsing › Tabs closes unused tabs into the `Archived Tabs`
   bookmark folder (`Model::archive_unused`, every 10 minutes and on launch), listed in the
   Archived Tabs panel next to the Reading List and as a folder in the Bookmarks panel;
 - spaces: schedules by weekday and hour with the one-hour manual hold, snapshots (save, restore in a
@@ -85,7 +85,7 @@ Same store schema and setting keys as macOS (`block_annoyances`, `history_text`,
   Rename, Edit, New and Delete, and `Alt+1` … `Alt+9` for spaces 1–9 (macOS's ⌃1 … ⌃9, as on Windows);
 - profiles (`browser_core::profiles`): Create Profile (name, colour, first space, Shield level, search
   engine, shared data) and Edit Profile, the switcher with colour dots, New Profile… and Manage
-  Profiles… in the Space panel, and the Settings › Profiles list with Edit…, Delete… (asks once
+  Profiles… in the Space panel, and the Settings › your profile › Profiles list with Edit…, Delete… (asks once
   more) and the Developer badge. Deleting retires the profile's own store like macOS: its
   `NetworkSession` is released, the folder is listed in `retired_stores` and removed three seconds
   later or at the next launch;
@@ -125,11 +125,11 @@ Same store schema and setting keys as macOS (`block_annoyances`, `history_text`,
   with, and those of a later launch once the window is open (`docs/nsh-plan.md` has the gap), which NSH's single instance hands the running Tarn over D-Bus
   (GApplication `command-line`; not while `TARN_DATA_DIR` is set, so a throwaway profile never
   hands its links to the running Tarn), open as new tabs in the focused window that shows no burner tab,
-  or a single one in a mini window while Settings › General › Open links from other apps in says Mini
+  or a single one in a mini window while Settings › Browsing › Links from other apps › Open links from other apps in says Mini
   Window (the default): Ctrl+O or Open in Tarn loads it in a tab of the space it would open in, Esc or
   Ctrl+W closes it;
   only what `nav_policy` allows from another app, at most 10 in 10 s, each loaded as a page's link
-  (S10) unless it is a loopback link and Settings › Privacy › Open localhost links from other apps
+  (S10) unless it is a loopback link and Settings › Browsing › Links from other apps › Open localhost links from other apps
   is on (the default). A desktop launch cannot be told from a terminal one, so every argument counts
   as another app's link;
 - address field: open tabs as "Switch to Tab" rows under a Tabs header (also tabs of the profile's
@@ -146,7 +146,7 @@ Same store schema and setting keys as macOS (`block_annoyances`, `history_text`,
   drag and even out on a double click, drops on a sidebar row's middle, a pane header or a page;
   a click in a pane's page focuses it through `pressed` (a Linux addition the component emits from
   a click it does not claim), as WebKitGTK keeps the page's pointer events from the shell;
-- layout (Settings › Appearance › Layout, keys `compact_toolbar` and `auto_hide_sidebar`): the compact
+- layout (Settings › Appearance › Layout for `compact_toolbar`, Settings › Appearance › Window and sidebar for `auto_hide_sidebar`): the compact
   toolbar puts Shield, host and page title into one slim field; with the sidebar hidden, resting the
   pointer at the window's left edge slides it in over the page (`browser_core::hover::Hover`) and it
   closes once the pointer has left it;

@@ -6,6 +6,15 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- Settings are shorter on every client. Six tabs replace the fourteen panes: your profile (Shield
+  card, Shield level and default browser), Browsing, Appearance, Protection, Extensions & AI and
+  Advanced. Each tab shows its main settings first; the rest sit in rows that open in place, and
+  Search opens the row that holds what you typed. Privacy is now Protection, and the site
+  permissions and certificate exceptions moved into its Sites row. No setting was removed. On
+  macOS and Windows, ⌘1–6 (Ctrl+1–6) switches tabs.
+
 ### Added
 
 - Settings › Appearance › Reduce motion on iOS and Android, as on macOS, Windows and Linux: pop-ups,
@@ -19,6 +28,15 @@ All notable changes to Tarn are documented in this file. The format is based on
   press, a copied link and an address Tarn does not open, on top of the Gestures layout's own.
   Settings › Appearance › Motion › Haptics turns them off; they also follow the system's setting.
   Nothing leaves the device.
+- An extension's own pages (popup, options, background) can reach servers you allow them, such as
+  a self-hosted Vaultwarden, also on your own network: the extension asks with
+  `permissions.request`, or you add one under the extension in Settings › Extensions (Add Server
+  in the command palette on desktop), where each can be removed again. Only servers the extension
+  lists, one scheme, host and port each, or every server for an extension that lists all sites,
+  which asks separately. Never in the private space, at Lockdown or for a site at Lockdown, and
+  "Allow extensions on every site" never grants it. On macOS, Linux and iOS; on Android an
+  extension page reaches a server on your network you allow it, but cannot read another
+  server's responses, which Android's web view does not allow. Windows follows.
 - On macOS and Windows the link preview and the small window for links from other apps move when
   you drag their title, and resize from their right edge, bottom edge and bottom-right corner.
 - On macOS and Windows an extension's sign-in window moves when you drag its title.

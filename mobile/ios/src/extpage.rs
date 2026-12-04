@@ -12,8 +12,8 @@ use engine::tarn_ext::SCHEME;
 use nsh_platform_ios::{ComponentContext, Components, NativeComponent};
 use objc2::rc::Retained;
 use objc2::runtime::{NSObjectProtocol, ProtocolObject};
-use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
-use objc2_foundation::{NSData, NSDictionary, NSError, NSHTTPURLResponse, NSObject, NSString, NSURL, NSURLRequest};
+use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
+use objc2_foundation::{NSArray, NSData, NSDictionary, NSError, NSHTTPURLResponse, NSObject, NSString, NSURL, NSURLRequest};
 use objc2_ui_kit::{UIView, UIViewAutoresizing};
 use objc2_web_kit::{
     WKContentRuleList, WKContentRuleListStore, WKContentWorld, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKScriptMessage,
@@ -25,7 +25,7 @@ use shield::rules::builtin_rules;
 use url::Url;
 
 use crate::data::{StoreKind, store_kind};
-use crate::ext_scripts::{HANDLER, MESSAGE, POST, page_script};
+use crate::ext_scripts::{HANDLER, MESSAGE, PAGE_FAILED, POST, page_script};
 use crate::webkit::WebView;
 use crate::{stores, tarn_ext};
 
@@ -47,7 +47,12 @@ struct Built {
     _scheme: Retained<SchemeHandler>,
     props: Props,
     lists: Vec<Retained<WKContentRuleList>>,
+    /// The built-in list, or the page's own while it may reach servers.
+    rules: Retained<WKContentRuleList>,
 }
+
+/// The page's own rules in place of the built-in list (`None` keeps that) and its CORS patterns.
+type Servers = (Option<String>, Vec<String>);
 
 pub(crate) struct Page {
     mtm: MainThreadMarker,
@@ -57,6 +62,13 @@ pub(crate) struct Page {
     built: RefCell<Option<Built>>,
     compiling: Cell<bool>,
     groups: RefCell<Vec<String>>,
+    servers: RefCell<Servers>,
+    /// Counts the changes of `servers`, so rules compiled for an older one never replace newer ones.
+    changes: Cell<u64>,
+    /// The change whose rules are attached; the page loads only while it is the latest.
+    attached: Cell<u64>,
+    /// What to load once the latest change's rules are attached.
+    pending: RefCell<Option<Retained<NSURL>>>,
 }
 
 thread_local! {
@@ -69,6 +81,15 @@ pub(crate) fn each(apply: impl Fn(&Page)) {
         p.iter().filter_map(Weak::upgrade).collect()
     });
     pages.iter().for_each(|page| apply(page));
+}
+
+fn set_cors(web: &WebView, cors: &[String]) {
+    if web.respondsToSelector(sel!(_setCORSDisablingPatterns:)) {
+        let patterns: Vec<_> = cors.iter().map(|p| NSString::from_str(p)).collect();
+        let patterns = NSArray::from_retained_slice(&patterns);
+        // SAFETY: main thread; the view answers the selector, which takes an NSArray of NSString and returns nothing.
+        let _: () = unsafe { msg_send![web, _setCORSDisablingPatterns: &*patterns] };
+    }
 }
 
 fn ns_url(url: Option<Retained<NSURL>>) -> Option<Url> {
@@ -165,13 +186,105 @@ impl Page {
         web.setAutoresizingMask(UIViewAutoresizing::FlexibleWidth | UIViewAutoresizing::FlexibleHeight);
         web.set_navigation_delegate(Some(ProtocolObject::from_ref(&*delegate)));
         self.root.addSubview(&web);
-        if let Some(ns_url) = NSURL::URLWithString(&NSString::from_str(url.as_str())) {
-            web.load_request(&NSURLRequest::requestWithURL(&ns_url));
+        *self.built.borrow_mut() = Some(Built { web, controller, _delegate: delegate, _scheme: scheme, props, lists, rules: list.retain() });
+        self.apply_servers();
+        *self.pending.borrow_mut() = NSURL::URLWithString(&NSString::from_str(url.as_str()));
+        self.load_pending();
+    }
+
+    fn set_servers(self: &Rc<Self>, servers: Servers) {
+        if *self.servers.borrow() == servers && servers.0.is_some() {
+            return;
         }
-        *self.built.borrow_mut() = Some(Built { web, controller, _delegate: delegate, _scheme: scheme, props, lists });
+        *self.servers.borrow_mut() = servers;
+        self.apply_servers();
+    }
+
+    /// Gives the built page its servers: until its own rules are attached it reads nothing across
+    /// origins and keeps at least the built-in list; if they fail to compile, the page closes.
+    fn apply_servers(self: &Rc<Self>) {
+        let (rules, cors) = self.servers.borrow().clone();
+        let level = {
+            let mut built = self.built.borrow_mut();
+            let Some(built) = built.as_mut() else { return };
+            set_cors(&built.web, &[]);
+            ShieldLevel::parse(&built.props.level).unwrap_or(ShieldLevel::Lockdown)
+        };
+        let change = self.changes.get() + 1;
+        self.changes.set(change);
+        let Some(builtin) = stores::rule_list(level) else { return self.failed() };
+        self.attach(&builtin);
+        let Some(json) = rules else { return self.attached(change, &cors) };
+        // SAFETY: main thread (marker); the default store exists in an app container.
+        let Some(store) = (unsafe { WKContentRuleListStore::defaultStore(self.mtm) }) else { return self.failed() };
+        let this = Rc::downgrade(self);
+        let done = RcBlock::new(move |list: *mut WKContentRuleList, _error: *mut NSError| {
+            // SAFETY: WebKit passes a valid rule list or null, retained for the duration of the call.
+            let list = unsafe { Retained::retain(list) };
+            let Some(page) = this.upgrade().filter(|p| p.changes.get() == change) else { return };
+            match list {
+                Some(list) => {
+                    page.attach(&list);
+                    page.attached(change, &cors);
+                }
+                None => page.failed(),
+            }
+        });
+        let id = format!("tarn.page.{}.{:016x}", self.origin().unwrap_or_default(), crate::scripts::fnv(&json));
+        // SAFETY: main thread; the arguments are valid and WebKit copies the block.
+        unsafe {
+            store.compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler(
+                Some(&NSString::from_str(&id)),
+                Some(&NSString::from_str(&json)),
+                Some(&done),
+            );
+        }
+    }
+
+    /// Puts `list` in place of the page's rules, adding it before the old one goes.
+    fn attach(&self, list: &WKContentRuleList) {
+        let mut built = self.built.borrow_mut();
+        let Some(built) = built.as_mut() else { return };
+        // SAFETY: main thread; both lists are live and the controller is the view's own.
+        unsafe {
+            if built.rules.identifier() == list.identifier() {
+                return;
+            }
+            built.controller.addContentRuleList(list);
+            built.controller.removeContentRuleList(&built.rules);
+        }
+        built.rules = list.retain();
+    }
+
+    /// The rules of `change` are attached: the page may read across origins and load what waits.
+    fn attached(&self, change: u64, cors: &[String]) {
+        self.attached.set(change);
+        if let Some(built) = self.built.borrow().as_ref() {
+            set_cors(&built.web, cors);
+        }
+        self.load_pending();
+    }
+
+    fn load_pending(&self) {
+        if self.attached.get() != self.changes.get() {
+            return;
+        }
+        let built = self.built.borrow();
+        let (Some(built), Some(url)) = (built.as_ref(), self.pending.take()) else { return };
+        built.web.load_request(&NSURLRequest::requestWithURL(&url));
+    }
+
+    /// The page's rules could not be attached: nothing loads and the page closes.
+    fn failed(&self) {
+        if self.built.borrow().is_none() {
+            return;
+        }
+        self.teardown();
+        self.context.emit(PAGE_FAILED, json!({}));
     }
 
     fn teardown(&self) {
+        self.pending.take();
         if let Some(old) = self.built.borrow_mut().take() {
             // SAFETY: main thread; the handler was added under this name in the page world.
             unsafe { old.controller.removeScriptMessageHandlerForName_contentWorld(&NSString::from_str(HANDLER), &WKContentWorld::pageWorld(self.mtm)) };
@@ -332,6 +445,11 @@ impl NativeComponent for TarnExtPage {
             *self.0.groups.borrow_mut() = crate::filter_lists::groups(value);
             return self.0.apply_lists();
         }
+        if name == "servers" {
+            let rules = value.and_then(|v| v.get("rules")).and_then(Value::as_str).map(str::to_owned);
+            let cors = value.and_then(|v| v.get("cors")).and_then(Value::as_array).map(|c| c.iter().filter_map(Value::as_str).map(str::to_owned).collect());
+            return self.0.set_servers((rules, cors.unwrap_or_default()));
+        }
         let text = value.and_then(Value::as_str).unwrap_or_default().to_owned();
         {
             let mut props = self.0.props.borrow_mut();
@@ -373,6 +491,10 @@ pub fn register(components: &Components) {
                 built: RefCell::new(None),
                 compiling: Cell::new(false),
                 groups: RefCell::default(),
+                servers: RefCell::default(),
+                changes: Cell::new(0),
+                attached: Cell::new(0),
+                pending: RefCell::default(),
             });
             PAGES.with_borrow_mut(|p| p.push(Rc::downgrade(&page)));
             Box::new(TarnExtPage(page))

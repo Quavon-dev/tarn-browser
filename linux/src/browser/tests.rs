@@ -428,7 +428,7 @@ fn a_top_page_permission_is_remembered_at_standard_only() {
     b.on_event(key, "prompt", &ask(2));
     assert!(b.pages[&key].prompts.is_empty(), "not asked again");
     assert_eq!(b.outbox.last().map(|(_, n, a)| (*n, a.clone())), Some(("answer", json!({ "id": 2, "accept": true }))));
-    assert_eq!(b.permissions().len(), 1, "listed in Settings › Permissions");
+    assert_eq!(b.permissions().len(), 1, "listed in Settings › Protection › Sites");
     b.on_event(key, "committed", &json!({ "url": "https://cam.test/", "title": "", "canGoBack": false }));
     b.set_site_level(Some(ShieldLevel::Strict));
     b.outbox.clear();

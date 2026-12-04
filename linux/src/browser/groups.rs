@@ -97,7 +97,7 @@ impl Browser {
         }
     }
 
-    /// Archives the tabs unused for longer than Settings › Tabs allows; the number archived.
+    /// Archives the tabs unused for longer than Settings › Browsing › Tabs allows; the number archived.
     pub fn archive_unused_tabs(&mut self) -> usize {
         let Some(max_age) = closed::archive_after(&self.core.disk) else { return 0 };
         let (core, now) = (self.core.clone(), now());
@@ -121,7 +121,7 @@ impl Browser {
     }
 
     /// Sorts the space's loose tabs into groups by what each page is and archives tabs unused for
-    /// longer than Settings › Tabs allows, all on this device.
+    /// longer than Settings › Browsing › Tabs allows, all on this device.
     pub fn clean_up_tabs(&mut self) {
         if self.model.burner_shown() {
             return;

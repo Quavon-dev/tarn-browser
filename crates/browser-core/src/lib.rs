@@ -73,6 +73,7 @@ pub mod prompts;
 pub mod routing;
 pub mod schedule;
 pub mod settings;
+pub mod settings_layout;
 pub mod shield_card;
 pub mod shortcuts;
 pub mod sidebar;

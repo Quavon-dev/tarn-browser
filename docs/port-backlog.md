@@ -80,6 +80,23 @@ Reference: `crates/app/src/share.rs` (`copied`), `crates/app/src/toolbar.rs` (`b
 - [ ] iOS — the Copy Link row in `mobile/app/src/ui/mac/popovers.rs` and the Bookmark control (the
   touch share sheet already shows it)
 - [ ] Android — as iOS
+### Extension servers (2026-12-03)
+
+What it does: an extension's own pages read across origins from, and reach on the user's network, the
+servers the user granted that extension, through `permissions.request` or Settings › Extensions.
+Shared API: `browser_core::tarn_ext::servers` (`Servers::rules`, `cors_patterns`, `question`) and
+`Runtime::{page_servers, server_grants, set_server, servers_answered}`.
+Reference: `crates/engine/src/tarn_webkit.rs` (`ExtensionPage::set_servers`), `crates/app/src/tarn_ext.rs`
+(`refresh_servers`, `ask_servers`), `crates/app/src/settings/extensions.rs` (`extension_servers`).
+
+- [x] macOS
+- [ ] Windows — CEF: `cef_add_cross_origin_whitelist_entry` per granted server for the page's origin,
+  removed on revoke, and the install's rules (`Servers::rules`) for the page's requests in
+  `crates/engine/src/chromium`; then drop the `cfg(windows)` refusals in `crates/app/src/tarn_ext.rs`
+  and show the Settings list
+- [x] Linux
+- [x] iOS
+- [x] Android — private network only; cross-origin reads are a gap (`docs/mobile-plan.md`)
 
 ### Liquid Glass start page (2026-12-03)
 
@@ -114,7 +131,7 @@ Reference: none yet; the top-frame `run_extension_script` (`docs/shared-core.md`
 
 What it does: a single link from another app opens in a small floating window with the page, its
 site and title; Open in Tarn moves it with its history into a tab of the space it would open in,
-and close dismisses it. Settings › General › Open links from other apps in: Mini Window (default) or
+and close dismisses it. Settings › Browsing › Links from other apps › Open links from other apps in: Mini Window (default) or
 New Tab.
 Shared API: `browser_core::prefs::{MINI_WINDOW, MINI_WINDOW_CHOICES}`,
 `browser_core::incoming::in_mini_window`, `browser_core::palette::Command::OpenInTarn` with
@@ -138,7 +155,7 @@ Reference: `crates/app/src/link_peek.rs` (`open_mini_window`, `link_peek_to_tab`
 ### Warning page, Visit Anyway and the adult and pop-up switches for listed sites (2026-12-01)
 
 What it does: a site on the malware or adult list gets a full warning page in place of the tab's
-page (malware with Visit Anyway, remembered until quit), and Settings › Privacy switches adult
+page (malware with Visit Anyway, remembered until quit), and Settings › Protection switches adult
 content and pop-up sites on and off. iOS and Android stop such loads now with a notice and use the
 default categories (malware and pop-ups on, adult off).
 Shared API: `browser_core::site::{warning_heading, warning_reason, warning_source, SET_SWITCHES,
@@ -248,7 +265,7 @@ Reference: `crates/app/src/onboarding.rs` (`installed_icons`), `engine::app_icon
   needs the browsers' registered executables (`StartMenuInternet`) and their icons
 ### Install an extension from a folder (2026-11-29)
 
-What it does: Settings › Extensions installs an unpacked extension folder through the same consent as a
+What it does: Settings › Extensions & AI installs an unpacked extension folder through the same consent as a
 .zip or .crx file.
 Shared API: `browser_core::extensions::Install::File` with a directory, packed by
 `browser_core::ext_package::zip_folder`.
@@ -362,7 +379,7 @@ Reference: `crates/engine/src/chromium/view.rs` (`TarnBrowserViewDelegate`, `rel
 
 ### Agent setup as code with Copy (2026-11-26)
 
-What it does: Settings › AI lists the command for Claude Code and the config for Codex as code,
+What it does: Settings › Extensions & AI lists the command for Claude Code and the config for Codex as code,
 each with a Copy button.
 Shared API: `browser_core::agent::setup_steps`.
 Reference: `crates/app/src/settings/ai.rs` (`agent_control`), `ui::controls::code_block`.
@@ -387,7 +404,7 @@ Reference: `crates/app/src/toolbar.rs` (`share_button`, `on_hover`), `linux/src/
 
 ### Give AI full access (2026-11-26)
 
-What it does: one switch at the top of Settings › AI turns on, or off, agent control and the
+What it does: one switch at the top of Settings › Extensions & AI turns on, or off, agent control and the
 profile's assistant; the profile and tabs modes keep their own switches. Every question Tarn asks
 an agent stays.
 Shared API: `browser_core::agent::{FULL_ACCESS, DETAIL_FULL_ACCESS}`, the existing
@@ -430,7 +447,7 @@ Reference: `crates/app/src/themes.rs` (`window_background`), `linux/src/browser/
 ### Picture in Picture on tab switch (2026-11-24)
 
 What it does: a video playing with sound moves into Picture in Picture when its tab leaves the
-screen, and back into the page when the tab returns; on by default, a switch in Settings › Tabs.
+screen, and back into the page when the tab returns; on by default, a switch in Settings › Browsing › Tabs.
 Shared API: `browser_core::prefs::AUTO_PICTURE_IN_PICTURE`, `browser_core::media::AutoPip`,
 `engine::page_scripts::picture_in_picture_script(PipMode)`.
 Reference: `crates/app/src/mini_player.rs` (`settle_screen`, called on every render from
@@ -457,7 +474,7 @@ resubmission page; Android's WebView never sends the form again.
 
 ### Agent control in the user's profile or tabs (2026-11-24)
 
-What it does: two more opt-in settings in Settings › AI let the user approve an agent to open its
+What it does: two more opt-in settings in Settings › Extensions & AI let the user approve an agent to open its
 own tabs in their front window's profile (Use My Logins) or to work in their open tabs outside
 private spaces (Use My Tabs); per-site approval, no extensions, passkeys or history in the agent's
 window, a bar with Stop on every tab the agent controls (threat model S22, S31).
@@ -470,7 +487,7 @@ Reference: `crates/app/src/agent.rs`, `crates/app/src/settings/ai.rs`.
   turn passkeys off (`engine::WebView::set_passkeys` does nothing there), so WebAuthn must be
   refused per view before the modes can be offered. The same holds for Chromium tabs on macOS,
   which Use My Tabs refuses and an agent's window never uses.
-- [ ] Linux — the two switches in Settings › AI, `Ctx::{profile_on, profile, tabs_on, yours}` from the front window's
+- [ ] Linux — the two switches in Settings › Extensions & AI, `Ctx::{profile_on, profile, tabs_on, yours}` from the front window's
   profile and the user's windows in `linux/src/ui/agent.rs`, `Effect::Switch` (today it ends the
   session), a per-tab gate and the bar in every window, no extensions or history in the agent's
   window.
@@ -572,7 +589,7 @@ Reference: `crates/app/src/capture_overlay.rs`, `linux/src/ui/capture.rs`.
 
 - [x] Windows — same code in `crates/app`
 - [x] Linux
-- [ ] iOS — needs the Settings › Developer pane first (entry below); then a two-tap distance on the
+- [ ] iOS — needs the Settings › Advanced › Developer pane first (entry below); then a two-tap distance on the
   shared overlay in `mobile/app`, with `State::developer` from `devkit::SETTING`
 - [ ] Android — same as iOS
 
@@ -622,7 +639,7 @@ Reference: `crates/app/src/browser/views.rs` (`notify_download`), `crates/app/sr
 
 ### Passkeys and security keys switch (2026-11-20)
 
-What it does: Settings › Privacy › Passkeys and security keys (on by default) turns WebAuthn sign-in
+What it does: Settings › Protection › Passkeys and security keys (on by default) turns WebAuthn sign-in
 on or off for pages; off, `PublicKeyCredential` is gone from pages once they reload.
 Shared API: `browser_core::settings::{PASSKEYS, PASSKEYS_NOTE, passkeys}`; `engine::WebView::set_passkeys`.
 Reference: `crates/app/src/browser/context.rs` (`view_prefs`), `crates/app/src/settings/privacy.rs` (Sign-in and links),
@@ -648,7 +665,7 @@ Reference: `crates/app/src/lib.rs` (`set_dock_menu`), `crates/app/src/shared.rs`
 - [ ] iOS — Home Screen quick actions (`UIApplicationShortcutItem`)
 - [ ] Android — launcher shortcuts (`ShortcutManager` / `shortcuts.xml`) for `PrivateActivity` and a burner tab
 
-### Settings › Developer (2026-11-17)
+### Settings › Advanced › Developer (2026-11-17)
 
 What it does: a switch for the developer tools (Web Inspector through Inspect Element, the JSON viewer,
 responsive sizes, local servers) and the Developer profile; the Web Inspector never opens on Lockdown
@@ -699,7 +716,7 @@ macOS reference: `crates/app/src/library.rs` (`Page::Bookmarks`), `crates/app/sr
 ### Tab actions and Mute Site (2026-11-17)
 
 What it does: Mute Site (saved per profile, a Lockdown mute lasts while the tab stays on the host;
-a mark on the tab and a Muted sites list in Settings › Privacy), Rename Tab and Reset Title,
+a mark on the tab and a Muted sites list in Settings › Protection), Rename Tab and Reset Title,
 Return to Pinned URL and Set Pinned URL to Current Page, Duplicate Tab, Close All, Other and Below,
 Sleep Tab, Other and All Inactive Tabs, reopening a chosen recently closed tab, Delete Folder,
 the sidebar menu, and closing a pinned tab unloads it.
@@ -738,7 +755,7 @@ macOS reference: `crates/app/src/settings.rs` (`appearance`, `tabs`), `crates/ap
 
 What it does: Create and Edit Profile (name, colour, first space, Shield level, search engine,
 shared data), Delete Profile with its website data retired, the profile switcher with colour dots
-and Manage Profiles, the Settings › Profiles list with the Developer badge, Delete Space…, the
+and Manage Profiles, the Settings › your profile › Profiles list with the Developer badge, Delete Space…, the
 space context menu (Rename, Edit Space, New Space, Delete), and switching to space 1–9 by key.
 Shared API: `browser_core::profiles::{create, delete, deletable, profile_name, retired_stores,
 set_retired}`; `browser_core::space_card::SpaceDraft` for the New/Edit Space card;
@@ -773,7 +790,7 @@ What it does: Tidy, on the rule above the loose tabs, sorts the space's loose ta
 is (on this device: a known site decides, else host labels, path and title words), into the user's own
 group when that group already holds two or more tabs of the same host and no other group does,
 orders category groups and keeps tabs of one host together; Undo Sort in its toast puts the layout
-back. It also archives tabs unused for longer than Settings › Tabs allows.
+back. It also archives tabs unused for longer than Settings › Browsing › Tabs allows.
 Shared API: `browser_core::cleanup::{plan, apply, undo, category}`. `apply` and `undo` each run one
 `Store::apply_layout` transaction; `plan` and `category` take no `Store`. Archiving goes through
 `Model::archive_unused`.
@@ -781,7 +798,7 @@ macOS reference: `crates/app/src/browser/context.rs` (`clean_up_tabs`, `undo_sor
 (`Action::UndoSort`), `crates/app/src/sidebar.rs` (`tidy`).
 
 - [x] Windows — same code in `crates/app`
-- [x] Linux — `linux/src/ui/chrome.rs` (`tidy`), `linux/src/ui/groups.rs` (group card and panel), `linux/src/browser/groups.rs` (`clean_up_tabs`, `undo_sort`, `ToastAction::UndoSort`), Settings › Tabs in `linux/src/ui/settings.rs`
+- [x] Linux — `linux/src/ui/chrome.rs` (`tidy`), `linux/src/ui/groups.rs` (group card and panel), `linux/src/browser/groups.rs` (`clean_up_tabs`, `undo_sort`, `ToastAction::UndoSort`), Settings › Browsing › Tabs in `linux/src/ui/settings.rs`
 - [ ] iOS — the tablet Mac layout sorts by category with Undo Sort in its toast
   (`mobile/app/src/ui/mac/sidebar.rs`, `browser_core::sidebar::{clean_up, undo_sort}`); archiving unused tabs and the
   phone and Touch layouts are still missing
@@ -805,7 +822,7 @@ macOS reference: `crates/app/src/sidebar.rs` (`tiles`), `crates/app/src/browser/
 ### YouTube ad script and Netflix visibility script (2026-11-15)
 
 What it does: on YouTube the ad placements are stripped from the page's own data before the
-player reads them (Settings › Privacy, block YouTube ads); on Netflix the page always reports
+player reads them (Settings › Protection, block YouTube ads); on Netflix the page always reports
 itself visible, so playback does not pause when the window loses focus.
 Shared API: `browser_core` `youtube_script` (the script the app builds), `engine::page_scripts::ALWAYS_VISIBLE`;
 both run at document start in the page world, the YouTube one only where blocking is not paused

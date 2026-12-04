@@ -174,13 +174,18 @@ pub(crate) fn resource_kind(kind: i32) -> ResourceKind {
 }
 
 pub fn verdict(url: &str, top: Option<&str>, kind: i32, level_index: i32) -> i32 {
+    verdict_with(builtin(level(level_index)), url, top, kind)
+}
+
+/// `verdict` with `list` in place of the built-in rules of a level.
+pub fn verdict_with(list: &RuleList, url: &str, top: Option<&str>, kind: i32) -> i32 {
     let Ok(parsed) = Url::parse(url) else {
         return VERDICT_BLOCK;
     };
     let top_url = top.and_then(|t| Url::parse(t).ok());
     let (kind, adblock_kind) = kind_names(kind);
     let request = Request { url: &parsed, top: top_url.as_ref(), kind };
-    let verdict = content_rules::evaluate([builtin(level(level_index))], &request);
+    let verdict = content_rules::evaluate([list], &request);
     if verdict == Verdict::Block {
         return VERDICT_BLOCK;
     }

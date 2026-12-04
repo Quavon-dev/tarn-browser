@@ -29,8 +29,8 @@ pub const MAX_UPLOAD_BYTES: u64 = 10 * 1024 * 1024;
 const MAX_LOG: usize = 200;
 const MAX_URL_BYTES: usize = 2048;
 
-pub const OFF: &str = "Agent control is off. Turn it on in Tarn: Settings › AI › Let AI agents control Tarn.";
-pub const NOT_RUNNING: &str = "Tarn is not running, or agent control is off in Settings › AI.";
+pub const OFF: &str = "Agent control is off. Turn it on in Tarn: Settings › Extensions & AI › Agent control › Let AI agents control Tarn.";
+pub const NOT_RUNNING: &str = "Tarn is not running, or agent control is off in Settings › Extensions & AI.";
 pub const DENIED: &str = "The user denied this.";
 pub const NO_ANSWER: &str = "The user did not answer in time. Ask again later or use ask_user.";
 pub const STOPPED: &str = "The user stopped the agent session.";
@@ -45,10 +45,10 @@ pub const STILL_RUNNING: &str = "The agent's previous call is still running; try
 /// The answer to a connection over the socket's limit.
 pub const FULL: &str = "Too many agent connections are open.";
 pub const LOCKED: &str = "Tarn cannot read or act on this page (Lockdown, or no page loaded).";
-/// The switch's description in Settings › AI, as every client shows it.
+/// The switch's description in Settings › Extensions & AI, as every client shows it.
 pub const DETAIL: &str = "An AI agent on this computer, such as Claude Code or Codex, can browse for you in a window of its own that keeps nothing. You allow each agent, each site and each click on a page with a filled password or payment field; it never types passwords. Pause or Stop it in the bar at the top of its window.";
 pub const DETAIL_PROFILE: &str = "When an agent connects, you may let it open its own tabs in the profile of your front window, signed in with that profile's cookies. It still needs your approval for each site, gets no extensions, passkeys or saved passwords, and leaves no history.";
-/// The switch in Settings › AI that turns on every AI feature at once, as every client shows it.
+/// The switch in Settings › Extensions & AI that turns on every AI feature at once, as every client shows it.
 pub const FULL_ACCESS: &str = "Give AI full access";
 pub const DETAIL_FULL_ACCESS: &str = "Turns on, at once, agent control and, where the assistant is offered, the assistant for this profile. Letting agents use your profile or your tabs keeps its own switch. Tarn still asks you before each agent, each site, each file upload and each click on a page with a filled password or payment field.";
 pub const DETAIL_TABS: &str = "When an agent connects, you may let it use the web pages in your open tabs, private ones excepted. It still needs your approval for each site, and a bar with Stop shows in every window while it does.";

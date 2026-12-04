@@ -237,6 +237,11 @@ pub struct PageSpec {
     pub bootstrap: String,
     pub resources: Resources,
     pub inspectable: bool,
+    /// The page's content rules in place of the profile's built-in list, while it may reach
+    /// servers the user granted it; `None` keeps the built-in list.
+    pub rules: Option<String>,
+    /// What the page may read across origins, as match patterns without a port.
+    pub cors: Vec<String>,
 }
 
 /// What every web view implements for Tarn extensions, beside `Event::ExtensionMessage`.

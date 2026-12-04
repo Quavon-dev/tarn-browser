@@ -15,6 +15,8 @@ use shield::catalog::Index;
 use store::{Id, InstalledExtension, Store};
 
 use crate::controls::{accent_pill, confirm, group, label, pill, secure_button, switch_row, target_size};
+use crate::icons;
+use crate::panes::{Fold, fold};
 use crate::theme::{Secure, TEXT_SMALL, Theme};
 
 /// What a client gives the Extensions pane.
@@ -47,6 +49,11 @@ pub trait Host: Copy + 'static {
     fn store_link_allowed(self, tab: TabKey, store_url: &str) -> bool;
     /// The commands of the profile's running installs: install id, extension name and command.
     fn commands(self, profile: Id) -> Vec<(String, String, browser_core::tarn_ext::manifest::Command)>;
+    /// The servers the install's own pages may reach and whether it may be given every server
+    /// (`Runtime::server_grants`); `None` where it cannot be granted any.
+    fn server_grants(self, profile: Id, install_id: &str) -> Option<(Vec<String>, bool)>;
+    /// Grants or removes a server for the install's own pages; the error is shown to the user.
+    fn set_server(self, profile: Id, install_id: &str, server: &str, grant: bool) -> Result<(), String>;
 }
 
 /// A command bar row of the Extensions section.
@@ -56,6 +63,8 @@ pub enum CommandRow {
     Options(Id, String),
     /// An install's manifest command: profile, install id and command name.
     Command(Id, String, String),
+    /// The field that adds a server for an install's own pages.
+    Server(Id, String),
 }
 
 #[derive(Clone, Default)]
@@ -67,16 +76,22 @@ struct State {
     catalog: Option<Index>,
     sheet: install::StoreSheet,
     confirmed: Option<String>,
+    /// The install whose field for adding a server is open.
+    server_for: Option<String>,
 }
 
 #[derive(Clone, Default)]
 struct Repo(String);
+
+#[derive(Clone, Default)]
+struct Server(String);
 
 #[derive(Clone, Copy)]
 struct Pane<H: Host> {
     host: H,
     state: Signal<State>,
     repo: Signal<Repo>,
+    server: Signal<Server>,
 }
 
 fn detached(future: impl Future<Output = ()> + 'static) {
@@ -129,7 +144,7 @@ impl<H: Host> Pane<H> {
         }
         let Some((profile, seed)) = self.host.profile() else { return drop_temp() };
         if what.needs_network() && !self.host.with_store(fetch::downloads_on) {
-            return self.say(true, "Theme and extension downloads are off in Privacy settings.");
+            return self.say(true, "Theme and extension downloads are off.");
         }
         let host = self.host;
         let slot = match host.with_store(|s| install::slot(s, profile, &host.root(), update_of.as_deref(), || host.new_id())) {
@@ -219,7 +234,7 @@ impl<H: Host> Pane<H> {
             return;
         }
         if !self.host.with_store(fetch::downloads_on) {
-            return self.say(true, "Theme and extension downloads are off in Privacy settings.");
+            return self.say(true, "Theme and extension downloads are off.");
         }
         let last = self.host.with_store(|s| s.setting(install::CATALOG_SEEN_SETTING).ok().flatten().and_then(|v| v.parse().ok()));
         let dir = self.host.catalog_dir();
@@ -282,6 +297,21 @@ impl<H: Host> Pane<H> {
         }
     }
 
+    fn set_server(self, row: &InstalledExtension, server: &str, grant: bool) {
+        if let Err(why) = self.host.set_server(row.profile_id, &row.install_id, server, grant) {
+            self.say(true, why);
+        }
+    }
+
+    fn add_server(self, row: &InstalledExtension) {
+        let server = self.server.with_untracked(|s| s.0.trim().to_owned());
+        if server.is_empty() {
+            return;
+        }
+        self.set(|s| s.server_for = None);
+        self.set_server(row, &server, true);
+    }
+
     fn remove(self, row: &InstalledExtension) {
         let root = self.host.root();
         self.report(Some(row.profile_id), self.host.with_store(|s| install::remove(s, &root, row)), "Removed.");
@@ -328,6 +358,9 @@ fn installed<H: Host>(pane: Pane<H>, r: InstalledExtension) -> View {
             move || pane.report(Some(r.profile_id), host.with_store(|s| install::set_api_switch(s, &r, api, !api_on)), ""),
         ));
     }
+    if let Some(grants) = host.server_grants(r.profile_id, &r.install_id) {
+        out = out.child(servers(pane, &r, grants));
+    }
     let (forget, update, remove) = (r.clone(), r.clone(), r.clone());
     let mut buttons = row();
     if host.has_options(r.profile_id, &r.install_id) {
@@ -347,6 +380,59 @@ fn installed<H: Host>(pane: Pane<H>, r: InstalledExtension) -> View {
         confirm(question.clone(), "Its files and the data it stored are deleted.", "Remove", move || pane.remove(&remove));
     }));
     out.child(buttons)
+}
+
+/// The servers the install's own pages may reach, each with Remove, and the controls that add one.
+fn servers<H: Host>(pane: Pane<H>, r: &InstalledExtension, (granted, every): (Vec<String>, bool)) -> View {
+    use browser_core::tarn_ext::servers::{EVERY, question};
+    let mut out = view().flex_col().child(row().child(small(if granted.is_empty() {
+        "Its own pages reach no server beyond what sites allow them."
+    } else {
+        "Servers its own pages may reach:"
+    })));
+    for server in &granted {
+        let shown = if server == EVERY { "Every server, including those on your network".to_owned() } else { server.clone() };
+        let (r, server) = (r.clone(), server.clone());
+        out = out.child(row().child(label(shown).flex_1()).child(pill("Remove", move || pane.set_server(&r, &server, false))));
+    }
+    let open = pane.get(|s| s.server_for.as_deref() == Some(r.install_id.as_str()));
+    let mut controls = row();
+    if open {
+        let (add, submit) = (r.clone(), r.clone());
+        let field = input()
+            .value(move || pane.server.with(|s| s.0.clone()))
+            .on_change(move |v: &str| pane.server.set(Server(v.to_owned())))
+            .on_submit(move |_: &str| pane.add_server(&submit))
+            .auto_capitalize(AutoCapitalize::None)
+            .placeholder("https://vault.example or http://192.168.1.10:8080")
+            .label("Server address")
+            .min_w(px(180.))
+            .flex_1()
+            .h(px(target_size()))
+            .px(px(8.))
+            .rounded(px(Theme::radius_row()))
+            .bg(Theme::raised())
+            .border_1()
+            .border_color(Theme::hairline())
+            .text_color(Theme::text());
+        controls =
+            controls.child(field).child(accent_pill("Add", move || pane.add_server(&add))).child(pill("Cancel", move || pane.set(|s| s.server_for = None)));
+    } else {
+        let install = r.install_id.clone();
+        controls = controls.child(pill("Add Server\u{2026}", move || {
+            pane.server.set(Server::default());
+            pane.set(|s| s.server_for = Some(install.clone()));
+        }));
+    }
+    if every && !open && !granted.iter().any(|s| s == EVERY) {
+        let (title, detail) = question(&shown(&r.name), &[EVERY.to_owned()]);
+        let r = r.clone();
+        controls = controls.child(pill("Allow Every Server\u{2026}", move || {
+            let r = r.clone();
+            confirm(title.clone(), detail.clone(), "Allow", move || pane.set_server(&r, EVERY, true));
+        }));
+    }
+    out.child(controls)
 }
 
 fn consent<H: Host>(pane: Pane<H>) -> Option<View> {
@@ -443,9 +529,6 @@ fn github_row<H: Host>(pane: Pane<H>) -> View {
 }
 
 fn official<H: Host>(pane: Pane<H>, rows: &[InstalledExtension]) -> View {
-    if !install::catalog_configured() {
-        return group().child(row().child(small("The official catalog is not available in this build.")));
-    }
     let listed = pane.get(|s| s.catalog.clone()).map(|c| install::catalog_rows(&c, rows)).unwrap_or_default();
     group()
         .child(
@@ -460,18 +543,6 @@ fn official<H: Host>(pane: Pane<H>, rows: &[InstalledExtension]) -> View {
                 )
                 .child(pill("Show Official Extensions", move || pane.show_official())),
         )
-        .child(
-            row()
-                .child(
-                    view()
-                        .flex_col()
-                        .flex_1()
-                        .min_w(px(200.))
-                        .child(label("Browse the store"))
-                        .child(small("Official extensions with screenshots and search; Install in Tarn asks here first.")),
-                )
-                .child(pill("Open", move || pane.host.open_link(browser_core::extensions::STORE_URL))),
-        )
         .children(listed.into_iter().map(|(id, name, description, version, installed)| {
             row()
                 .child(view().flex_col().flex_1().min_w(px(200.)).child(label(name)).child(small(format!("{version} · {description}"))))
@@ -480,7 +551,7 @@ fn official<H: Host>(pane: Pane<H>, rows: &[InstalledExtension]) -> View {
         }))
 }
 
-fn body<H: Host>(pane: Pane<H>) -> View {
+fn body<H: Host>(pane: Pane<H>, folds: Signal<Vec<Fold>>) -> View {
     let host = pane.host;
     let mut page = view().flex_col();
     if host.profile().is_none() {
@@ -505,38 +576,58 @@ fn body<H: Host>(pane: Pane<H>) -> View {
     } else {
         page.children(rows.iter().cloned().map(|r| view().pb_2().child(installed(pane, r)).into_element()))
     };
-    let every = host.with_store(|s| every_site_setting(s.setting(EVERY_SITE_SETTING).ok().flatten().as_deref()));
-    page.child(view().pt_2().child(group().child(switch_row(
-        "App and Official extensions use every site they list",
-        move || every,
-        move || {
-            let saved = host.with_store(|s| s.set_setting(EVERY_SITE_SETTING, if every { "off" } else { "on" }).map_err(|e| e.to_string()));
-            pane.report(None, saved, "");
-        },
-    ))))
-    .child(view().pt_1().child(small("Unverified extensions always ask on each site.")))
-    .child(section("Add Extensions"))
-    .children(choice(pane))
-    .child(
-        group().child(github_row(pane)).child(
-            row()
+    page.child(section("Add"))
+        .children(choice(pane))
+        .child(
+            group()
                 .child(
-                    view()
-                        .flex_col()
-                        .flex_1()
-                        .min_w(px(200.))
-                        .child(label("A package file"))
-                        .child(small("A .zip or .crx extension package. Nobody reviewed it.")),
+                    row()
+                        .child(
+                            view()
+                                .flex_col()
+                                .flex_1()
+                                .child(label("Tarn's extension store"))
+                                .child(small("Official extensions with screenshots and search; Install in Tarn asks here first.")),
+                        )
+                        .child(pill("Open", move || host.open_link(browser_core::extensions::STORE_URL))),
                 )
-                .child(accent_pill("Choose File\u{2026}", move || pane.pick_file())),
-        ),
-    )
-    .child(section("Official Extensions"))
-    .child(official(pane, &rows))
+                .child(github_row(pane))
+                .child(
+                    row()
+                        .child(
+                            view()
+                                .flex_col()
+                                .flex_1()
+                                .min_w(px(200.))
+                                .child(label("A package file"))
+                                .child(small("A .zip or .crx extension package. Nobody reviewed it.")),
+                        )
+                        .child(accent_pill("Choose File\u{2026}", move || pane.pick_file())),
+                ),
+        )
+        .child(section("More"))
+        .children(install::catalog_configured().then(|| fold(folds, Fold::OfficialExtensions, icons::SHIELD_CHECK, None, move || official(pane, &pane.rows()))))
+        .child(fold(folds, Fold::ExtensionAccess, icons::LOCK, None, move || access(pane)))
+}
+
+fn access<H: Host>(pane: Pane<H>) -> View {
+    let host = pane.host;
+    let every = host.with_store(|s| every_site_setting(s.setting(EVERY_SITE_SETTING).ok().flatten().as_deref()));
+    view()
+        .flex_col()
+        .child(group().child(switch_row(
+            "App and Official extensions use every site they list",
+            move || every,
+            move || {
+                let saved = host.with_store(|s| s.set_setting(EVERY_SITE_SETTING, if every { "off" } else { "on" }).map_err(|e| e.to_string()));
+                pane.report(None, saved, "");
+            },
+        )))
+        .child(view().pt_1().child(small("Unverified extensions always ask on each site.")))
 }
 
 fn opened<H: Host>(host: H) -> Pane<H> {
-    let pane = Pane { host, state: global::<State>(), repo: global::<Repo>() };
+    let pane = Pane { host, state: global::<State>(), repo: global::<Repo>(), server: global::<Server>() };
     if install::catalog_configured() && pane.state.with_untracked(|s| s.catalog.is_none()) {
         let cached = install::cached_catalog(&host.catalog_dir(), &install::catalog_key());
         pane.set(|s| s.catalog = cached);
@@ -544,9 +635,9 @@ fn opened<H: Host>(host: H) -> Pane<H> {
     pane
 }
 
-pub fn extensions<H: Host>(host: H) -> AnyElement {
+pub fn extensions<H: Host>(host: H, folds: Signal<Vec<Fold>>) -> AnyElement {
     let pane = opened(host);
-    dynamic(move || body(pane)).into_element()
+    dynamic(move || body(pane, folds)).into_element()
 }
 
 /// What a command bar searches an extension row by, besides its label.
@@ -557,13 +648,25 @@ pub const COMMAND_KEYWORDS: &str = "extension add-on install options settings";
 pub fn command_rows<H: Host>(host: H) -> Vec<(String, CommandRow)> {
     let Some((profile, _)) = host.profile() else { return Vec::new() };
     let installed = host.with_store(|s| s.extensions(profile).unwrap_or_default());
-    let options = installed.into_iter().filter(|r| host.has_options(profile, &r.install_id));
-    let rows = options.map(|r| (format!("Extension Options: {}", browser_core::text::bounded_title(&r.name)), CommandRow::Options(profile, r.install_id)));
+    let options = installed.iter().filter(|r| host.has_options(profile, &r.install_id));
+    let rows =
+        options.map(|r| (format!("Extension Options: {}", browser_core::text::bounded_title(&r.name)), CommandRow::Options(profile, r.install_id.clone())));
+    let servers = installed
+        .iter()
+        .filter(|r| host.server_grants(profile, &r.install_id).is_some())
+        .map(|r| (format!("Add Server: {}\u{2026}", browser_core::text::bounded_title(&r.name)), CommandRow::Server(profile, r.install_id.clone())));
     let commands = host
         .commands(profile)
         .into_iter()
         .map(|(install, name, command)| (browser_core::tarn_ext::command_label(&name, &command), CommandRow::Command(profile, install, command.name)));
-    std::iter::once(("Install Extension\u{2026}".to_owned(), CommandRow::Install)).chain(rows).chain(commands).collect()
+    std::iter::once(("Install Extension\u{2026}".to_owned(), CommandRow::Install)).chain(rows).chain(servers).chain(commands).collect()
+}
+
+/// Opens the field that adds a server for `install`, as its Add Server button does.
+pub fn add_server_for<H: Host>(host: H, install: &str) {
+    let pane = opened(host);
+    pane.server.set(Server::default());
+    pane.set(|s| s.server_for = Some(install.to_owned()));
 }
 
 /// Asks for a package file and starts its install, as the Choose File button does.

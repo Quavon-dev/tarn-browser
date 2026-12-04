@@ -77,18 +77,14 @@ impl Host for Looks {
 }
 
 pub(super) fn pane(ui: Ui) -> AnyElement {
-    appearance(Looks(ui))
+    appearance(Looks(ui), ui.settings_folds)
 }
 
 pub(super) fn store_link(ui: Ui, key: browser_core::tabs::TabKey, id: &str) {
     match tarn_nsh_shared::appearance::store_link(Looks(ui), key, id) {
         Ok(()) => {
-            let pane = tarn_nsh_shared::panes::Pane::Appearance;
-            ui.settings_pane.set(pane);
+            ui.settings_pane.set(tarn_nsh_shared::panes::Pane::Appearance);
             ui.show(super::Screen::Settings);
-            if !ui.mac.get_untracked() {
-                ui.settings_query.set(tarn_nsh_shared::panes::name(pane).to_owned());
-            }
         }
         Err(why) => ui.act_on_screen(|s| {
             s.notice = Some(why);
