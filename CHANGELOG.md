@@ -281,6 +281,8 @@ All notable changes to Tarn are documented in this file. The format is based on
   the page has it, and step one page at a time.
 - On Windows, an extension's popup opened from a button in the sidebar opens beside it, whole,
   instead of over the sidebar with its right part hidden behind the page.
+- On macOS and Windows, a new profile's first space takes the profile's name instead of "Home", so
+  the space switcher no longer lists several spaces called "Home".
 - On Windows, an extension's popup opens below its button instead of over it, and closes when you
   click the page, as on macOS, instead of staying open half hidden behind the page.
 - On Windows, F12 and Chromium's other DevTools keys open DevTools only while Settings ›
