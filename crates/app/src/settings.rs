@@ -350,6 +350,11 @@ pub struct SettingsWindow {
     notes: notes::Pane,
     ai: ai::Pane,
     sync: sync::Pane,
+    body_scroll: gpui::ScrollHandle,
+    /// Where the setting the search found is drawn.
+    found_row: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// The search changed: the next frame scrolls to what it finds.
+    reveal: bool,
     _inputs: [Subscription; 2],
     _observe: Option<Subscription>,
     _activation: Subscription,
@@ -429,6 +434,9 @@ impl SettingsWindow {
                     notes: notes::Pane::new(cx),
                     ai: ai::Pane::new(cx),
                     sync: sync::Pane::new(cx),
+                    body_scroll: gpui::ScrollHandle::new(),
+                    found_row: Rc::default(),
+                    reveal: false,
                     _inputs: inputs,
                     _observe: observe,
                     _activation: activation,
@@ -639,7 +647,8 @@ impl SettingsWindow {
                 cx.notify();
             }));
         let heading = div().flex().items_center().gap_1p5().child(title).child(mark);
-        titled(heading, std::iter::once(line).chain(open.then_some(more)))
+        let text = format!("{title} {line} {more}");
+        ui::controls::findable(titled(heading, std::iter::once(line).chain(open.then_some(more))), &text)
     }
 
     pub(crate) fn set_pane(&mut self, pane: SettingsPane, cx: &mut Context<Self>) {
@@ -682,10 +691,20 @@ impl SettingsWindow {
             }
             _ => None,
         };
+        self.reveal = !matches!(event, TextInputEvent::Cancel);
         match pick {
             Some(pane) => self.set_pane(*pane, cx),
             None => cx.notify(),
         }
+    }
+
+    /// Scrolls the pane so the setting the search found sits near its top.
+    fn scroll_to_found(&mut self, cx: &mut Context<Self>) {
+        let Some(row) = self.found_row.take() else { return };
+        let (view, offset) = (self.body_scroll.bounds(), self.body_scroll.offset());
+        let y = (offset.y - (row.top() - view.top() - px(16.))).min(px(0.));
+        self.body_scroll.set_offset(point(offset.x, y));
+        cx.notify();
     }
 
     fn install_from_github(&mut self, cx: &mut Context<Self>) {
@@ -861,7 +880,8 @@ impl Render for SettingsWindow {
                 caption.into_iter().chain([item])
             }));
 
-        let body = match (current, snapshot) {
+        let query = if self.reveal { self.search.read(cx).text().to_owned() } else { String::new() };
+        let body = ui::controls::find_in(&query, self.found_row.clone(), || match (current, snapshot) {
             (_, None) => note("The browser window is closed.").into_any_element(),
             (SettingsPane::Profile, Some(s)) => self.profile_tab(&s, window, cx),
             (SettingsPane::General, Some(s)) => self.general(&s, cx),
@@ -878,7 +898,10 @@ impl Render for SettingsWindow {
             (SettingsPane::Shortcuts, Some(_)) => self.shortcuts(cx),
             (SettingsPane::Ai, Some(s)) => self.ai(&s, window, cx),
             (SettingsPane::Sync, Some(s)) => self.sync_pane(&s, window, cx),
-        };
+        });
+        if std::mem::take(&mut self.reveal) && !query.trim().is_empty() {
+            cx.on_next_frame(window, |this, _, cx| this.scroll_to_found(cx));
+        }
         let (name, subtitle) = PANES.iter().find(|(p, ..)| *p == current).map_or(("", ""), |(_, _, t, sub, _)| (*t, *sub));
 
         let content = div()
@@ -916,6 +939,7 @@ impl Render for SettingsWindow {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .track_scroll(&self.body_scroll)
                     .child(div().w_full().max_w(px(CONTENT_WIDTH)).mx_auto().px_8().pb_10().child(body)),
                 name,
                 reduce,

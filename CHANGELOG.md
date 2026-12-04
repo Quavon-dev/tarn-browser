@@ -293,6 +293,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 - On Windows, an extension's popup closes when you click Tarn's sidebar or toolbar, and takes the
   size of what it shows instead of a fixed 360 by 480 points. Clicking the extension's button while
   its popup is open closes it, on macOS too, instead of opening it again.
+- On macOS and Windows, Settings search scrolls to the first setting whose name or description
+  holds what you typed, instead of only showing the pane it is in.
 - On Windows, the menu you open by right-clicking a page follows Tarn's light or dark theme instead of
   Windows' own setting.
 - On Windows, DevTools opens over the right part of Tarn's window instead of in a small window at

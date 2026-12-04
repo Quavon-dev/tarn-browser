@@ -21,6 +21,20 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### Settings search scrolls to the setting (2026-12-04)
+
+What it does: searching Settings opens the matching pane and scrolls to the first section or
+setting whose name or description holds every word typed, instead of leaving the pane at its top.
+Shared API: `browser_core::settings::words_match` on each setting's name and description.
+Reference: `crates/ui/src/controls.rs` (`find_in`, `findable`), `crates/app/src/settings.rs`
+(`scroll_to_found`).
+
+- [x] Windows
+- [ ] macOS — the shared code is written but not yet built or run on a Mac
+- [ ] Linux — `linux/src/ui/settings.rs` filters panes only (`found`)
+- [ ] iOS — `mobile/app/src/ui/panels.rs` filters panes only
+- [ ] Android — as iOS
+
 ### An extension popup takes its page's size (2026-12-04)
 
 What it does: an extension's popup is as wide and tall as its page asks for, within Chrome's
