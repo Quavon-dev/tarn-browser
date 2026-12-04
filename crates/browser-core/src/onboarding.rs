@@ -7,7 +7,9 @@
 
 pub mod glide;
 pub mod import_step;
+pub mod lake;
 pub mod privacy;
+pub mod tour;
 
 use shield::ShieldLevel;
 use store::{Id, Store, TabKind};
@@ -16,6 +18,7 @@ use crate::command::{ENGINES, engine_key};
 use crate::layout::TabPlacement;
 use crate::shortcuts::{CtrlTab, Keystrokes, ctrl_tab, set_ctrl_tab};
 use crate::theme_library::{self, Tint};
+pub use tour::{Look, Scene};
 
 pub const SETTING: &str = "onboarding";
 const PENDING: &str = "pending";
@@ -28,8 +31,9 @@ pub fn needed(store: &Store) -> bool {
 const INTRO: &str = "onboarding_intro";
 const INTRO_DUE: &str = "due";
 
-/// The settings that mark a new install: setup is pending and the first-launch intro still to play.
-pub const FRESH: [(&str, &str); 2] = [(SETTING, PENDING), (INTRO, INTRO_DUE)];
+/// The settings that mark a new install: setup is pending, the first-launch intro still to play
+/// and the theme follows the system's appearance.
+pub const FRESH: [(&str, &str); 3] = [(SETTING, PENDING), (INTRO, INTRO_DUE), (crate::theme::MATCH_SYSTEM_SETTING, "on")];
 
 /// Whether a new install's intro is still to play, without using it up.
 pub fn intro_due(store: &Store) -> bool {
@@ -58,7 +62,6 @@ pub enum Client {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Step {
-    Welcome,
     Source,
     Import,
     Tabs,
@@ -80,7 +83,6 @@ pub enum Step {
 impl Step {
     pub fn title(self) -> &'static str {
         match self {
-            Step::Welcome => "Make Tarn yours",
             Step::Source => "Where are you coming from?",
             Step::Import => "Bring your things over",
             Step::Tabs => "Where do your tabs go?",
@@ -108,7 +110,6 @@ impl Step {
 
     pub fn note(self) -> &'static str {
         match self {
-            Step::Welcome => "Pick how much to set up now. Everything stays on this device, and all of it can change later.",
             Step::Source => "Tarn sets itself up the way you're used to.",
             Step::Import => "Bookmarks, history and sign-ins, read from this device only.",
             Step::Tabs => "Your window changes as you pick.",
@@ -129,49 +130,19 @@ impl Step {
     }
 }
 
-/// How much setup asks: a few questions with the rest taken from the browser someone comes
-/// from, or every step.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum Pace {
-    Quick,
-    #[default]
-    Full,
-}
-
-impl Pace {
-    pub const ALL: [Pace; 2] = [Pace::Quick, Pace::Full];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Pace::Quick => "Quick start",
-            Pace::Full => "Every detail",
-        }
-    }
-
-    pub fn note(self) -> &'static str {
-        match self {
-            Pace::Quick => "A handful of questions. Layout and keys follow the browser you came from.",
-            Pace::Full => "Layout, keys, habits and looks, one question at a time.",
-        }
-    }
-}
-
-/// The steps a client shows. Import shows only where a profile of the chosen browser was found;
-/// Address only with tabs in the sidebar, which is where it can move.
-pub fn steps(client: Client, pace: Pace, importable: bool, side_tabs: bool) -> Vec<Step> {
+/// The steps of "Set up every detail": everything the tour did not already ask. Address shows
+/// only with tabs in the sidebar, which is where it can move.
+pub fn steps(client: Client, side_tabs: bool) -> Vec<Step> {
     use Step::*;
-    let quick = [Welcome, Source, Import, Search, Shield, Privacy, Apps, Ready];
-    [Welcome, Source, Import, Tabs, Address, NewTab, CtrlTab, Archive, Habits, Colour, Design, Frame, Search, Shield, Privacy, Apps, Ready]
+    [Address, NewTab, CtrlTab, Archive, Habits, Colour, Design, Frame, Search, Privacy, Apps, Ready]
         .into_iter()
-        .filter(|step| pace == Pace::Full || quick.contains(step))
-        .filter(|step| applies(*step, client, importable, side_tabs))
+        .filter(|step| applies(*step, client, side_tabs))
         .collect()
 }
 
-fn applies(step: Step, client: Client, importable: bool, side_tabs: bool) -> bool {
+fn applies(step: Step, client: Client, side_tabs: bool) -> bool {
     match step {
-        Step::Import => importable && client != Client::Phone,
-        Step::Tabs | Step::Frame => client != Client::Phone,
+        Step::Import | Step::Tabs | Step::Frame => client != Client::Phone,
         Step::CtrlTab | Step::Archive => client == Client::Desktop,
         Step::Address => client == Client::Desktop && side_tabs,
         Step::Habits => habits(client).next().is_some(),
@@ -341,10 +312,6 @@ impl Source {
         }
     }
 
-    pub fn importable(self, found: &[import::Source]) -> bool {
-        found.iter().any(|s| self.browsers().contains(&s.browser))
-    }
-
     pub fn preset(self) -> Preset {
         let (tabs, ctrl_tab, glass, margin) = match self {
             Source::Arc | Source::Zen | Source::Fresh => (TabPlacement::Side, CtrlTab::Recent, false, crate::frame::DEFAULT),
@@ -451,7 +418,6 @@ pub fn pin_label(count: usize) -> String {
 /// Everything setup can set. `tint: None` keeps the current theme.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Choices {
-    pub pace: Pace,
     pub source: Option<Source>,
     pub tabs: TabPlacement,
     pub address_in_sidebar: bool,
@@ -461,6 +427,8 @@ pub struct Choices {
     pub habits: [bool; HABITS.len()],
     pub privacy: [bool; privacy::CHOICES.len()],
     pub tint: Option<Tint>,
+    /// The look the tour picked; `None` keeps the current theme.
+    pub look: Option<Look>,
     pub glass: bool,
     pub ctrl_tab: CtrlTab,
     pub margin: u8,
@@ -483,7 +451,6 @@ impl Choices {
         let engine = t.store.setting(&engine_key(false, t.profile)).ok().flatten();
         let shield = t.store.profile(t.profile).map_or(ShieldLevel::default(), |p| p.shield_level);
         Choices {
-            pace: Pace::default(),
             source: None,
             tabs: TabPlacement::load(t.store),
             address_in_sidebar: crate::prefs::SIDEBAR_TOOLBAR.on(t.store),
@@ -492,6 +459,7 @@ impl Choices {
             habits: HABITS.each_ref().map(|h| h.switch.on(t.store)),
             privacy: privacy::CHOICES.each_ref().map(|c| c.switch.on(t.store)),
             tint: theme_library::your_colours(t.store).filter(|_| theme_library::your_colours_active(t.store)),
+            look: Look::current(t.store),
             glass: theme_library::glass_on(t.store),
             ctrl_tab: ctrl_tab(t.keys, t.store),
             margin: crate::frame::margin(t.store),
@@ -528,14 +496,14 @@ impl Choices {
                 let side = self.tabs == TabPlacement::Side;
                 let mut first_error = Ok(());
                 for step in [Step::Tabs, Step::Address, Step::NewTab, Step::Design, Step::CtrlTab, Step::Archive, Step::Frame] {
-                    if applies(step, client, false, side || step == Step::Address) {
+                    if applies(step, client, side || step == Step::Address) {
                         let written = self.write(t, step, client, follow);
                         first_error = first_error.and(written);
                     }
                 }
                 first_error?;
             }
-            Step::Welcome | Step::Import | Step::Ready => {}
+            Step::Import | Step::Ready => {}
             Step::Address => {
                 switch(crate::prefs::SIDEBAR_TOOLBAR, self.address_in_sidebar)?;
                 follow.prefs = true;
@@ -723,6 +691,8 @@ pub struct Flow {
     pub steps: Vec<Step>,
     pub at: usize,
     pub choices: Choices,
+    /// The tour scene showing; `None` once setup moved on to every detail.
+    scene: Option<Scene>,
     /// Which of the tint's colours the picker edits, and each colour's hue and shade, kept apart
     /// from the colour so a grey keeps the hue it was dragged from.
     editing: usize,
@@ -734,7 +704,7 @@ pub struct Flow {
     pub space: Id,
     found: Vec<import::Source>,
     importable: bool,
-    /// The theme and accent before setup, which Skip on the colour step puts back.
+    /// The theme and accent as the current step or scene found them, which Skip puts back.
     colours_before: (crate::theme::Selection, usize),
 }
 
@@ -745,8 +715,9 @@ impl Flow {
         let picker = std::array::from_fn(|ix| choices.tint.as_ref().and_then(|t| t.colours.get(ix)).map_or((200., 0.5), |c| hue_shade(*c)));
         Flow {
             client,
-            steps: steps(client, choices.pace, false, choices.tabs == TabPlacement::Side),
+            steps: steps(client, choices.tabs == TabPlacement::Side),
             at: 0,
+            scene: Some(Scene::Hello),
             editing: 0,
             picker,
             entered: choices.clone(),
@@ -776,8 +747,7 @@ impl Flow {
     }
 
     fn rebuild_steps(&mut self) {
-        let importable = self.importable && self.choices.source.is_some_and(|s| s.importable(&self.found));
-        self.steps = steps(self.client, self.choices.pace, importable, self.choices.tabs == TabPlacement::Side);
+        self.steps = steps(self.client, self.choices.tabs == TabPlacement::Side);
     }
 
     /// The tint colour the picker edits.
@@ -877,8 +847,8 @@ impl Flow {
         if self.choices == before {
             return Follow::default();
         }
-        if matches!(step, Step::Welcome | Step::Source | Step::Tabs) {
-            self.rebuild_steps();
+        if self.scene.is_some() {
+            return self.choose_in_scene(t, &before);
         }
         if !live(step) {
             return Follow::default();
@@ -886,9 +856,6 @@ impl Flow {
         let follow = self.write_step(t, step);
         if follow.error.is_some() {
             self.reload(t);
-            if matches!(step, Step::Welcome | Step::Source | Step::Tabs) {
-                self.rebuild_steps();
-            }
         }
         follow
     }
@@ -896,19 +863,20 @@ impl Flow {
     /// After a write failed, shows what the store holds, so picking the same choice tries again.
     fn reload<K: Keystrokes>(&mut self, t: &Target<K>) {
         let kept = self.choices.clone();
-        self.choices = Choices { pace: kept.pace, source: kept.source, apps: kept.apps, ..Choices::current(t) };
+        self.choices = Choices { source: kept.source, apps: kept.apps, ..Choices::current(t) };
         self.sync_picker();
     }
 
-    fn moved(&mut self, at: usize) {
+    fn moved<K: Keystrokes>(&mut self, t: &Target<K>, at: usize) {
         self.at = at;
         self.sync_picker();
         self.entered = self.choices.clone();
+        self.colours_before = (crate::theme::Selection::load(t.store), crate::prefs::accent_choice(t.store));
     }
 
     fn moved_on<K: Keystrokes>(&mut self, t: &Target<K>, at: usize) {
         self.sync_shield(t);
-        self.moved(at);
+        self.moved(t, at);
     }
 
     /// Shows the level the profile really has; the shell calls it when Lockdown was not confirmed.
@@ -928,6 +896,9 @@ impl Flow {
 
     /// Continue: writes a waiting step, then moves on or ends setup after the last.
     pub fn next<K: Keystrokes>(&mut self, t: &Target<K>) -> Follow {
+        if let Some(scene) = self.scene {
+            return self.next_scene(t, scene);
+        }
         let step = self.step();
         let mut follow = if live(step) { Follow::default() } else { self.write_step(t, step) };
         if follow.error.is_some() {
@@ -943,25 +914,28 @@ impl Flow {
 
     /// Back: a waiting choice that was never written is dropped.
     pub fn back<K: Keystrokes>(&mut self, t: &Target<K>) {
+        if let Some(scene) = self.scene {
+            return self.go(t, Scene::ALL[scene.index().saturating_sub(1)]);
+        }
         self.sync_privacy(t);
         if !live(self.step()) {
             self.choices = self.entered.clone();
         }
         self.sync_shield(t);
-        self.moved(self.at.saturating_sub(1));
+        if self.at == 0 {
+            return self.go(t, Scene::Card);
+        }
+        self.moved(t, self.at - 1);
     }
 
     /// Skip: the step goes back to how it was when it opened, then setup moves on.
     pub fn skip<K: Keystrokes>(&mut self, t: &Target<K>) -> Follow {
+        if self.scene.is_some() {
+            return self.skip_tour(t);
+        }
         let step = self.step();
         let staged = self.choices.clone();
         self.sync_privacy(t);
-        if step == Step::Shield {
-            // Skip never sets a level: another window may have changed it since, and a level is
-            // only ever changed on purpose.
-            self.sync_shield(t);
-            self.entered.shield = self.choices.shield;
-        }
         let changed = self.choices != self.entered;
         self.choices = self.entered.clone();
         let mut follow = Follow::default();
@@ -982,14 +956,9 @@ impl Flow {
         if follow.error.is_some() {
             self.choices = staged;
         }
-        if matches!(step, Step::Welcome | Step::Source | Step::Tabs) {
-            self.rebuild_steps();
-        }
         if follow.error.is_none() {
             if self.last() {
                 follow.merge(self.close(t));
-            } else if follow.shield.is_some() {
-                self.moved(self.at + 1);
             } else {
                 self.moved_on(t, self.at + 1);
             }
@@ -1080,7 +1049,7 @@ mod tests {
     use super::*;
     use crate::shortcuts::Keyboard;
 
-    struct Keys;
+    pub(super) struct Keys;
     impl Keystrokes for Keys {
         fn keyboard(&self) -> Keyboard {
             Keyboard::Linux
@@ -1102,7 +1071,7 @@ mod tests {
         }
     }
 
-    fn target(store: &Store) -> Target<'_, Keys> {
+    pub(super) fn target(store: &Store) -> Target<'_, Keys> {
         let profile = store.create_profile("P", "uuid-p", false).unwrap();
         let space = store.create_space(profile.id, "Home", "").unwrap();
         Target { store, keys: &Keys, profile: profile.id, space: space.id, now: 1 }
@@ -1124,48 +1093,43 @@ mod tests {
         FRESH.iter().for_each(|(key, value)| store.set_setting(key, value).unwrap());
         assert!(intro_due(&store) && intro_due(&store), "asking does not use the intro up");
         assert!(take_intro(&store) && !take_intro(&store) && !intro_due(&store), "a new install plays it once");
+        assert!(crate::theme::Selection::load(&store).match_system, "a new install follows the system's appearance");
     }
 
     #[test]
     fn each_client_gets_the_steps_it_can_use() {
-        let desktop = steps(Client::Desktop, Pace::Full, true, true);
-        assert_eq!(desktop.len(), 17);
-        assert!(!steps(Client::Desktop, Pace::Full, false, true).contains(&Step::Import));
-        assert!(!steps(Client::Desktop, Pace::Full, true, false).contains(&Step::Address), "the address field moves only beside side tabs");
-        let tablet = steps(Client::Tablet, Pace::Full, true, true);
+        assert_eq!(steps(Client::Desktop, true).len(), 12);
+        assert!(!steps(Client::Desktop, false).contains(&Step::Address), "the address field moves only beside side tabs");
+        let tablet = steps(Client::Tablet, true);
         assert!(tablet.contains(&Step::Frame) && ![Step::CtrlTab, Step::Archive, Step::Address].iter().any(|s| tablet.contains(s)));
-        let phone = steps(Client::Phone, Pace::Full, true, true);
-        assert!(
-            ![Step::Import, Step::Tabs, Step::CtrlTab, Step::Frame, Step::Habits].iter().any(|s| phone.contains(s)),
-            "a phone skips what it has no use for"
-        );
-        assert_eq!((phone[0], phone[1], *phone.last().unwrap()), (Step::Welcome, Step::Source, Step::Ready));
-        let quick = steps(Client::Desktop, Pace::Quick, true, true);
-        assert_eq!(quick, [Step::Welcome, Step::Source, Step::Import, Step::Search, Step::Shield, Step::Privacy, Step::Apps, Step::Ready]);
+        let phone = steps(Client::Phone, true);
+        assert!(![Step::CtrlTab, Step::Frame, Step::Habits].iter().any(|s| phone.contains(s)), "a phone skips what it has no use for");
+        assert_eq!(*phone.last().unwrap(), Step::Ready);
         assert_eq!((habits(Client::Tablet).count(), habits(Client::Phone).count()), (3, 0), "each client offers the habits it has");
     }
 
     fn flow(store: &Store) -> (Target<'_, Keys>, Flow) {
         let t = target(store);
         let mut flow = Flow::new(&t, Client::Desktop, vec![import::Source { browser: import::Browser::Brave, label: String::new(), dir: "/b".into() }], true);
-        assert_eq!(flow.step(), Step::Welcome);
-        flow.next(&t);
+        flow.go(&t, Scene::Bring);
+        (t, flow)
+    }
+
+    fn detail(store: &Store) -> (Target<'_, Keys>, Flow) {
+        let (t, mut flow) = flow(store);
+        flow.every_detail(&t);
         (t, flow)
     }
 
     #[test]
-    fn quick_start_still_sets_up_what_it_skips() {
+    fn a_source_sets_up_the_layout_it_comes_with() {
         let store = Store::open_in_memory().unwrap();
-        let t = target(&store);
-        let mut flow = Flow::new(&t, Client::Desktop, Vec::new(), false);
-        flow.choose(&t, |c| c.pace = Pace::Quick);
-        assert!(!flow.steps.contains(&Step::Habits));
-        flow.next(&t);
-        let follow = flow.choose(&t, |c| c.pick_source(Source::Arc));
+        let (t, mut flow) = flow(&store);
+        let follow = flow.pick_source(&t, Source::Arc);
         assert!(follow.prefs && follow.tabs);
         assert!(crate::prefs::SIDEBAR_TOOLBAR.on(&store) && !crate::prefs::NEW_TAB_START_PAGE.on(&store));
         assert_eq!(crate::closed::archive_after_index(&store), 1, "Arc tidies tabs after 12 hours");
-        flow.choose(&t, |c| c.pick_source(Source::Chrome));
+        flow.pick_source(&t, Source::Chrome);
         assert!(crate::prefs::NEW_TAB_START_PAGE.on(&store) && crate::closed::archive_after_index(&store) == 0);
         assert!(!crate::prefs::SIDEBAR_TOOLBAR.on(&store), "a source with tabs on top still sets the address field");
     }
@@ -1186,7 +1150,7 @@ mod tests {
     #[test]
     fn habits_and_the_picker_write_through_the_flow() {
         let store = Store::open_in_memory().unwrap();
-        let (t, mut flow) = flow(&store);
+        let (t, mut flow) = detail(&store);
         flow.at = flow.steps.iter().position(|s| *s == Step::Habits).unwrap();
         flow.choose(&t, |c| c.habits[2] = !c.habits[2]);
         assert_eq!(crate::prefs::DIM_SLEEPING.on(&store), flow.choices.habits[2]);
@@ -1217,7 +1181,7 @@ mod tests {
             let now = Choices::current(&t);
             let p = source.preset();
             assert_eq!((now.tabs, now.ctrl_tab, now.glass, now.margin), (p.tabs, p.ctrl_tab, p.glass, p.margin), "{source:?}");
-            assert_eq!(f.steps.contains(&Step::Import), source == Source::BraveOrEdge, "{source:?}");
+            assert_eq!(f.import_from().is_some(), source == Source::BraveOrEdge, "{source:?}");
         }
         let touch = Flow::new(&t, Client::Phone, Vec::new(), false);
         assert!(!touch.steps.contains(&Step::CtrlTab));
@@ -1232,25 +1196,16 @@ mod tests {
         assert!(!follow.keys);
         assert_eq!(crate::shortcuts::stored(&store)["keymap.tarn::NextTab"], "ctrl+alt+n");
         let mut phone = Flow::new(&t, Client::Phone, Vec::new(), false);
+        phone.go(&t, Scene::Bring);
         phone.choose(&t, |c| c.pick_source(Source::Chrome));
         assert_eq!(crate::shortcuts::stored(&store)["keymap.tarn::NextTab"], "ctrl+alt+n", "a touch client writes no keys");
     }
 
     #[test]
-    fn waiting_steps_write_on_continue_and_back_drops_them() {
+    fn the_shield_scene_leaves_the_level_to_the_shell() {
         let store = Store::open_in_memory().unwrap();
         let (t, mut f) = flow(&store);
-        f.at = f.steps.iter().position(|s| *s == Step::Search).unwrap();
-        f.entered = f.choices.clone();
-        f.choose(&t, |c| c.engine = 4);
-        assert_eq!(Choices::current(&t).engine, 0, "nothing written before Continue");
-        f.back(&t);
-        assert_eq!(f.choices.engine, 0, "Back drops the unwritten pick");
-        f.moved(f.at + 1);
-        f.choose(&t, |c| c.engine = 4);
-        f.next(&t);
-        assert_eq!(Choices::current(&t).engine, 4);
-        assert_eq!(f.step(), Step::Shield);
+        f.go(&t, Scene::Shield);
         let follow = f.choose(&t, |c| c.shield = ShieldLevel::Lockdown);
         assert_eq!(follow.shield, Some(ShieldLevel::Lockdown), "the shell asks before Lockdown while Shield still shows");
         assert_eq!(Choices::current(&t).shield, ShieldLevel::Standard);
@@ -1260,15 +1215,27 @@ mod tests {
         store.set_profile_shield_level(t.profile, ShieldLevel::Lockdown).unwrap();
         assert_eq!(f.next(&t).shield, None, "Continue sets nothing again");
         f.back(&t);
-        assert_eq!((f.step(), f.choices.shield), (Step::Shield, ShieldLevel::Lockdown), "Back shows the level the shell set");
-        f.choose(&t, |c| c.shield = ShieldLevel::Strict);
-        store.set_profile_shield_level(t.profile, ShieldLevel::Strict).unwrap();
-        assert_eq!(f.skip(&t).shield, None, "Skip leaves the level the profile has");
-        assert_eq!(f.choices.shield, ShieldLevel::Strict);
-        f.back(&t);
+        assert_eq!((f.scene(), f.choices.shield), (Some(Scene::Shield), ShieldLevel::Lockdown), "Back shows the level the shell set");
         f.choose(&t, |c| c.shield = ShieldLevel::Strict);
         store.set_profile_shield_level(t.profile, ShieldLevel::Standard).unwrap();
         assert_eq!(f.skip(&t).shield, None, "Skip keeps a level another window set since");
+        assert_eq!(Choices::current(&t).shield, ShieldLevel::Standard);
+    }
+
+    #[test]
+    fn waiting_steps_write_on_continue_and_back_drops_them() {
+        let store = Store::open_in_memory().unwrap();
+        let (t, mut f) = detail(&store);
+        f.at = f.steps.iter().position(|s| *s == Step::Search).unwrap();
+        f.entered = f.choices.clone();
+        f.choose(&t, |c| c.engine = 4);
+        assert_eq!(Choices::current(&t).engine, 0, "nothing written before Continue");
+        f.back(&t);
+        assert_eq!(f.choices.engine, 0, "Back drops the unwritten pick");
+        f.moved(&t, f.at + 1);
+        f.choose(&t, |c| c.engine = 4);
+        f.next(&t);
+        assert_eq!(Choices::current(&t).engine, 4);
         assert_eq!(f.step(), Step::Privacy);
         let suggest = privacy::CHOICES.iter().position(|c| c.switch.key == crate::settings::SUGGESTIONS).unwrap();
         f.choose(&t, |c| c.privacy[suggest] = false);
@@ -1279,7 +1246,7 @@ mod tests {
         assert_eq!(f.step(), Step::Privacy);
         store.set_setting(crate::settings::SUGGESTIONS, "on").unwrap();
         f.back(&t);
-        f.moved(f.at + 1);
+        f.moved(&t, f.at + 1);
         assert!(f.choices.privacy[suggest], "Back shows the store too");
         let dangerous = privacy::CHOICES.iter().position(|c| c.switch == privacy::BLOCK_DANGEROUS).unwrap();
         f.choose(&t, |c| c.privacy[dangerous] = false);
@@ -1299,16 +1266,9 @@ mod tests {
     #[test]
     fn skip_puts_a_step_back_and_closing_keeps_the_rest() {
         let store = Store::open_in_memory().unwrap();
-        let (t, mut f) = flow(&store);
+        let (t, mut f) = detail(&store);
         begin(&store).unwrap();
-        f.choose(&t, |c| c.pick_source(Source::BraveOrEdge));
-        assert!(f.steps.contains(&Step::Import));
-        f.skip(&t);
-        assert_eq!(f.choices.source, None);
-        assert!(!f.steps.contains(&Step::Import), "a skipped source offers no import");
-        assert_eq!(Choices::current(&t).tabs, TabPlacement::Side);
-        assert_eq!(f.step(), Step::Tabs);
-        f.moved(f.steps.iter().position(|s| *s == Step::Colour).unwrap());
+        f.moved(&t, f.steps.iter().position(|s| *s == Step::Colour).unwrap());
         let before = crate::theme::Selection::load(&store);
         f.choose(&t, |c| c.tint = Some(Tint { colours: vec![0xa550a7], intensity: 50, angle: 90, light: false }));
         assert_ne!(crate::theme::Selection::load(&store), before);
@@ -1321,7 +1281,7 @@ mod tests {
     #[test]
     fn the_last_step_sums_up_what_this_client_shows() {
         let store = Store::open_in_memory().unwrap();
-        let (t, mut f) = flow(&store);
+        let (t, mut f) = detail(&store);
         begin(&store).unwrap();
         f.at = f.steps.len() - 1;
         assert_eq!(f.step(), Step::Ready);

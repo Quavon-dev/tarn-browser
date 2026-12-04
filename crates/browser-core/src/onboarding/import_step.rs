@@ -42,6 +42,20 @@ pub fn came_over(kinds: &[Kind]) -> String {
     }
 }
 
+/// What each of `kinds` brought over, as the import's own report counts it; a kind that failed or
+/// was not read brought none.
+pub fn brought(kinds: &[Kind], report: &crate::import::Report) -> Vec<usize> {
+    let imported = |kind: &Option<Result<crate::import::Outcome, crate::import::Error>>| kind.as_ref().and_then(|r| r.as_ref().ok()).map_or(0, |o| o.imported);
+    kinds
+        .iter()
+        .map(|kind| match kind {
+            Kind::Bookmarks => imported(&report.bookmarks) + imported(&report.spaces),
+            Kind::History => imported(&report.history),
+            Kind::SignIns => imported(&report.cookies),
+        })
+        .collect()
+}
+
 pub fn found_on(device: &str) -> String {
     format!("Found on {device}")
 }
@@ -92,6 +106,15 @@ mod tests {
         assert_eq!(came_over(&[Kind::Bookmarks, Kind::History]), "Bookmarks and history");
         assert_eq!(came_over(&[Kind::History]), "History");
         assert_eq!(came_over(&[]), "");
+    }
+
+    #[test]
+    fn the_counts_are_what_the_import_brought() {
+        use crate::import::{Error, Outcome, Report};
+        let outcome = |imported| Some(Ok(Outcome { imported, skipped: 3, failed: 1 }));
+        let report = Report { bookmarks: outcome(12), spaces: outcome(2), history: outcome(480), cookies: Some(Err(Error::Closed)) };
+        assert_eq!(brought(&[Kind::Bookmarks, Kind::History, Kind::SignIns], &report), [14, 480, 0]);
+        assert_eq!(brought(&[Kind::History], &Report::default()), [0]);
     }
 
     #[test]

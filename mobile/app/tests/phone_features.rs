@@ -49,8 +49,13 @@ fn phone_snippets_assistant_tabs_capture_and_density() {
     });
     app.wait_for("label:Menu").unwrap();
     assert!(passes.load(std::sync::atomic::Ordering::Relaxed), "an address suggestion takes the first tap while the keyboard is up");
-    app.wait_for("label:Close Setup").unwrap();
-    app.press("label:Close Setup").unwrap();
+    app.wait_for("label:Get started").unwrap();
+    if app.screen().matches("label:Skip Intro").unwrap() {
+        app.press("label:Skip Intro").unwrap();
+    }
+    app.press("label:Get started").unwrap();
+    app.wait_for("label:Skip").unwrap();
+    app.press("label:Skip").unwrap();
     assert!(!app.screen().matches("label:Play").unwrap(), "no mini-player without media");
     assert!(!app.screen().matches("label:Pause").unwrap());
 
@@ -88,14 +93,14 @@ fn phone_snippets_assistant_tabs_capture_and_density() {
     app.press("label:Done").unwrap();
 
     settings(&mut app, "Density", "Window and sidebar");
-    app.wait_for("label:Match system appearance: Off").unwrap();
-    assert_eq!(app.screen().count("label:Compact density: Off"), Ok(0), "compact density is for the Mac layout only");
-    app.press("label:Match system appearance: Off").unwrap();
     app.wait_for("label:Match system appearance: On").unwrap();
-    assert_eq!(*appearance.lock().unwrap(), Some(Appearance::System), "matching the system leaves the appearance to it");
+    assert_eq!(app.screen().count("label:Compact density: Off"), Ok(0), "compact density is for the Mac layout only");
     app.press("label:Match system appearance: On").unwrap();
     app.wait_for("label:Match system appearance: Off").unwrap();
     assert_eq!(*appearance.lock().unwrap(), Some(Appearance::Dark), "the status bar follows Tarn Dark");
+    app.press("label:Match system appearance: Off").unwrap();
+    app.wait_for("label:Match system appearance: On").unwrap();
+    assert_eq!(*appearance.lock().unwrap(), Some(Appearance::System), "matching the system leaves the appearance to it");
     app.press("label:Done").unwrap();
 
     settings(&mut app, "licence", "About Tarn");

@@ -10,6 +10,7 @@ pub enum Tone {
     Info,
     Success,
     Warning,
+    Undo,
 }
 
 /// A passing toast's time: it runs down while the toast shows and stands still while the pointer

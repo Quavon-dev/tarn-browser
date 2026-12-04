@@ -82,10 +82,10 @@ pub(crate) fn follow_space(pick: Option<ThemeRef>, cx: &mut App) {
     refresh(cx);
 }
 
-/// Turns Liquid Glass on as the user set it: the system's where it has one, else Tarn's drawn one.
-/// Returns whether the system's is on.
+/// Glass controls follow the Glass style: the system's Liquid Glass where it has one, else Tarn's
+/// drawn glass. Returns whether the system's is on.
 pub(crate) fn apply_glass(disk: &store::Store) -> bool {
-    let on = browser_core::theme_library::LIQUID_GLASS.on(disk).then(|| browser_core::theme_library::liquid_clearness(disk));
+    let on = browser_core::theme_library::glass_on(disk).then(|| browser_core::theme_library::liquid_clearness(disk));
     let native = liquid_available();
     Theme::set_liquid(on.filter(|_| native));
     Theme::set_drawn_glass(on.filter(|_| !native));

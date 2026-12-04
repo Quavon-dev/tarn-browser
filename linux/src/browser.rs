@@ -646,7 +646,7 @@ impl Browser {
         if !burner && !closed.is_empty() {
             let text = browser_core::toast::closed(group.is_some(), closed.len());
             let serial = self.model.push_closed(Closed { private, profile_id, space_id: first.space_id, tabs: closed, group });
-            self.show_toast(text, Some(ToastAction::Undo(serial)));
+            self.show_toast_as(browser_core::toast::Tone::Undo, text, Some(ToastAction::Undo(serial)));
         }
         self.model.reload_space(&self.core);
         // A tab still open and still the next one stays active, with its Reader.

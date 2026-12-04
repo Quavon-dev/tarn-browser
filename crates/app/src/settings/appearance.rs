@@ -14,7 +14,7 @@ use gpui::{
     Subscription, Window, div, prelude::FluentBuilder, px, rgba,
 };
 use store::Id;
-use ui::controls::{Depth, button, field, group, note, radio, row, section, secure_button, swatch, switch_row, tab_stop, wide_row};
+use ui::controls::{Depth, button, field, group, last_row, note, radio, row, row_fill, section, secure_button, swatch, switch_row, tab_stop, wide_row};
 use ui::motion::hover_fill;
 use ui::text::bounded_title;
 use ui::text_input::{TextInput, TextInputEvent};
@@ -637,19 +637,14 @@ impl SettingsWindow {
         let mut rows = vec![
             wide_row(
                 first,
-                text_block(
-                    "Style",
-                    if cfg!(target_os = "macos") {
-                        "Glass is translucent over your desktop, with softer panels."
-                    } else {
-                        "Glass gives rounder, softer panels."
-                    },
-                ),
+                text_block("Style", library::style_note(cfg!(target_os = "macos"), crate::themes::liquid_available())),
                 Self::picks("design", on, [("Solid", false), ("Glass", true)], library::set_glass_on, cx),
             )
             .into_any_element(),
         ];
-        rows.extend(self.liquid_rows(cx));
+        if on {
+            rows.extend(self.liquid_rows(cx));
+        }
         let picked = if on { glass.corners } else { library::classic_corners(&core.disk) };
         let corners = browser_core::theme::Corners::ALL.map(|c| (c.label(), c));
         let corners = wide_row(
@@ -689,20 +684,8 @@ impl SettingsWindow {
 
     fn liquid_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let disk = &crate::shared::core(cx).disk;
-        let on = library::LIQUID_GLASS.on(disk);
-        let native = crate::themes::liquid_available();
-        let detail =
-            if native { "Buttons, the address field and tabs use the system's Liquid Glass." } else { "Buttons, the address field and tabs look like glass." };
-        let mut rows = vec![
-            switch_row("liquid-glass", false, text_block("Liquid Glass", detail), on)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let saved = library::LIQUID_GLASS.set(&crate::shared::core(cx).disk, !on);
-                    this.report(if saved { Ok(()) } else { Err("The setting could not be saved.".to_owned()) }, "", cx);
-                    this.appearance.message = this.appearance.message.take().filter(|(error, _)| *error);
-                }))
-                .into_any_element(),
-        ];
-        if on && native {
+        let mut rows = Vec::new();
+        if crate::themes::liquid_available() {
             let clear = library::LIQUID_CLEAR.on(disk);
             rows.push(
                 wide_row(
@@ -713,17 +696,15 @@ impl SettingsWindow {
                 .into_any_element(),
             );
         }
-        if on {
-            let value = library::liquid_clearness(disk);
-            rows.push(
-                wide_row(
-                    false,
-                    text_block("Tint", format!("{} %: how strongly the theme's colours tint the glass.", 100 - value)),
-                    self.clearness_slider(value, cx),
-                )
-                .into_any_element(),
-            );
-        }
+        let value = library::liquid_clearness(disk);
+        rows.push(
+            wide_row(
+                false,
+                text_block("Tint", format!("{} %: how strongly the theme's colours tint the glass.", 100 - value)),
+                self.clearness_slider(value, cx),
+            )
+            .into_any_element(),
+        );
         rows
     }
 
@@ -896,10 +877,11 @@ impl SettingsWindow {
         }
         let (choose, remove) = (s.choose, s.remove);
         let mut list = group();
+        let last = choices.len() - 1;
         for (ix, (((choice, body), removal), usable)) in choices.into_iter().zip(removable).zip(usable).enumerate() {
             let mut item = row(ix == 0).id(("choice", ix)).child(radio(usable && choice == s.chosen)).child(body);
             if usable {
-                item = tab_stop(item.cursor_pointer().child(hover_fill(0.)).on_click(cx.listener(move |this, _, _, cx| {
+                item = tab_stop(item.cursor_pointer().child(row_fill(ix == 0, ix == last)).on_click(cx.listener(move |this, _, _, cx| {
                     let saved = choose(&crate::shared::core(cx).disk, choice);
                     this.report(saved, "", cx);
                     this.appearance.message = this.appearance.message.take().filter(|(error, _)| *error);
@@ -995,18 +977,25 @@ impl SettingsWindow {
             .relative()
             .child(hover_fill(Theme::radius_group()))
             .child(
-                div().h(px(46.)).flex().rounded(px(Theme::radius_row())).overflow_hidden().child(div().w(px(36.)).h_full().bg(rgba(sidebar))).child(
-                    div()
-                        .flex_1()
-                        .h_full()
-                        .bg(rgba(surface))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .gap_1()
-                        .child(div().w(px(22.)).h(px(10.)).rounded_full().bg(rgba(accent)))
-                        .child(div().w(px(30.)).h(px(4.)).rounded_full().bg(rgba(text))),
-                ),
+                div()
+                    .h(px(46.))
+                    .flex()
+                    .rounded(px(Theme::radius_row()))
+                    .overflow_hidden()
+                    .child(div().w(px(36.)).h_full().rounded_l(px(Theme::radius_row())).bg(rgba(sidebar)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .h_full()
+                            .rounded_r(px(Theme::radius_row()))
+                            .bg(rgba(surface))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .gap_1()
+                            .child(div().w(px(22.)).h(px(10.)).rounded_full().bg(rgba(accent)))
+                            .child(div().w(px(30.)).h(px(4.)).rounded_full().bg(rgba(text))),
+                    ),
             )
             .child(div().one_line(card.name.clone()))
             .child(badge_line(if in_use.is_empty() { card.badge.clone() } else { format!("{} · {}", in_use.join(", "), card.badge) }))
@@ -1154,7 +1143,7 @@ impl SettingsWindow {
             page = page.child(
                 div().pt_3().child(
                     group().child(
-                        switch_row(
+                        last_row(switch_row(
                             "theme-pages-profile",
                             true,
                             text_block(
@@ -1162,7 +1151,7 @@ impl SettingsWindow {
                                 format!("In the {} profile, for themes that bring them. Never in private spaces, burner tabs or Lockdown; pages pick up changes as they load.", bounded_title(&profile.name)),
                             ),
                             on,
-                        )
+                        ))
                         .on_click(cx.listener(move |this, _, _, cx| {
                                 let core = crate::shared::core(cx);
                                 let saved = core.disk.set_setting(&browser_core::theme::pages_setting(id), if on { "off" } else { "on" }).map_err(|e| e.to_string());

@@ -75,16 +75,21 @@ pub fn floating<E: Styled + ParentElement>(el: E, radius: f32) -> E {
 
 fn glass<E: Styled + ParentElement>(el: E, radius: f32, behind: Behind) -> E {
     match (Theme::liquid_tint(), Theme::drawn_glass(behind)) {
-        (Some(tint), _) => el.bg(gpui::transparent_black()).border_color(gpui::transparent_black()).child(glass_backing(radius, Some(tint), Theme::control())),
+        (Some(tint), _) => clear(el).child(glass_backing(radius, Some(tint), Theme::control())),
         (None, Some(g)) => drawn(el, radius, g, gpui::rgba(g.tint)),
         (None, None) => el,
     }
 }
 
+/// Clears the fill, edge and shadow the glass replaces; a shadow left under the clear fill shows as a grey stain.
+fn clear<E: Styled>(el: E) -> E {
+    el.bg(gpui::transparent_black()).border_color(gpui::transparent_black()).shadow(Vec::new())
+}
+
 /// A control on Liquid Glass tinted with `color` when it is on, such as a filled button.
 pub fn tinted<E: Styled + ParentElement>(el: E, radius: f32, color: Rgba) -> E {
     match (Theme::liquid_tint_of(color), Theme::drawn_glass(Behind::Window)) {
-        (Some(tint), _) => el.bg(gpui::transparent_black()).border_color(gpui::transparent_black()).child(glass_backing(radius, Some(tint), color)),
+        (Some(tint), _) => clear(el).child(glass_backing(radius, Some(tint), color)),
         (None, Some(g)) => drawn(el, radius, g, color),
         (None, None) => el,
     }

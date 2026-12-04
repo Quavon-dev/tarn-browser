@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use nsh_core::element::IntoProp;
+use std::rc::Rc;
+
 use nsh_core::prelude::*;
 use shield::ShieldLevel;
 
@@ -15,6 +17,7 @@ use crate::shortcuts::{self, Action};
 use crate::theme::Theme;
 use crate::theme::{SYSTEM_FONT, Secure};
 use browser_core::library::LIST_ROWS;
+use browser_core::menus;
 use browser_core::shield_card::motto;
 use browser_core::tab_menu;
 use store::TabKind;
@@ -31,7 +34,7 @@ enum Side {
 }
 
 pub(super) fn levels() -> Vec<(ShieldLevel, String)> {
-    ShieldLevel::ALL.iter().map(|l| (*l, capitalised(l.as_str()))).collect()
+    ShieldLevel::ALL.iter().map(|l| (*l, l.label().to_owned())).collect()
 }
 
 pub(super) fn capitalised(s: &str) -> String {
@@ -362,7 +365,7 @@ fn history_panel(ui: Ui) -> AnyElement {
         .collect();
     let closed = (!closed.is_empty())
         .then(|| view().flex_col().gap(px(1.)).child(section("Recently Closed".to_owned())).children(closed).child(section("History".to_owned())));
-    let clear = (count > 0).then(|| super::clear_history_choice(ui, "Clear History…"));
+    let clear = (count > 0).then(|| super::clear_history_choice(ui, "Clear history…"));
     popover()
         .flex_1()
         .child(heading(
@@ -790,51 +793,124 @@ fn organize_panel(ui: Ui) -> AnyElement {
 }
 
 fn sidebar_panel(ui: Ui) -> AnyElement {
-    let Some((reopenable, tabs, unpinned, duplicates, keymap)) = read(ui, |b| {
-        (
-            b.model.closed_tabs.newest().is_some(),
-            !b.model.tabs.is_empty(),
-            !b.model.ephemeral_keys().is_empty(),
-            !b.duplicate_tabs().is_empty(),
-            shortcuts::keymap(&shortcuts::stored(&b.core.disk)),
-        )
+    let Some((state, active)) = read(ui, |b| {
+        let state = menus::Sidebar {
+            reopenable: b.model.closed_tabs.newest().is_some(),
+            tabs: !b.model.tabs.is_empty(),
+            sidebar_open: ui.sidebar.get_untracked(),
+            auto_hide: b.auto_hide_sidebar(),
+            profiles: b.saved_profiles().into_iter().map(|p| (p.id, browser_core::text::bounded_title(&p.name))).collect(),
+            current_profile: b.current_profile(),
+            unpinned: !b.model.ephemeral_keys().is_empty(),
+            duplicates: !b.duplicate_tabs().is_empty(),
+        };
+        (state, b.model.active)
     }) else {
         return view().into_element();
     };
-    let keys = |action: Action| keymap.iter().find(|(_, a)| *a == action).map(|(k, _)| shortcuts::display(k));
-    let closing = |name: &str, keys: Option<String>, run: fn(&mut Browser)| {
-        menu_row(name, keys, move || {
-            ui.panel.set(Panel::None);
-            act(ui, run);
-        })
+    let run = move |command| {
+        use menus::Command as C;
+        ui.panel.set(Panel::None);
+        match command {
+            C::NewTab => super::run_action(ui, Action::NewTab),
+            C::ReopenClosed => act(ui, Browser::reopen),
+            C::NewFolder => act(ui, |b| b.new_folder(None)),
+            C::NewGroup => super::groups::new_group(ui, active),
+            C::BookmarkAll => super::library::bookmark_all_tabs(ui),
+            C::ToggleSidebar => super::run_action(ui, Action::ToggleSidebar),
+            C::AutoHideSidebar => super::set_auto_hide_sidebar(ui),
+            C::NewProfile => super::profiles::open_profile_card(ui, None),
+            C::EditProfile(id) => super::profiles::open_profile_card(ui, Some(id)),
+            C::CloseAll => act(ui, Browser::close_all_tabs),
+            C::CloseDuplicates => act(ui, Browser::close_duplicates),
+            _ => {}
+        }
     };
-    let tab_rows = group()
-        .child(menu_row("New Tab", keys(Action::NewTab), move || super::run_action(ui, Action::NewTab)))
-        .children(reopenable.then(|| closing("Reopen Closed Tab", keys(Action::ReopenClosedTab), Browser::reopen)));
-    let list_rows = group()
-        .child(closing("New Folder", None, |b| b.new_folder(None)))
-        .children(tabs.then(|| {
-            menu_row("Bookmark All Tabs", None, move || {
+    popover().child(heading(ui, title("Tabs"))).children(menu_rows(ui, menus::sidebar(&state), Rc::new(run))).into_element()
+}
+
+pub(super) fn toolbar_menu(ui: Ui) -> AnyElement {
+    let site = ui.snap.with_untracked(|s| !s.host.is_empty());
+    let Some((state, active)) = read(ui, |b| {
+        let state = menus::Toolbar {
+            sidebar: b.pref(browser_core::prefs::SIDEBAR_TOOLBAR),
+            compact: b.compact_toolbar(),
+            active: b.model.active.map(|k| (site, b.can_mute(k).then(|| b.tab_muted(k)))),
+        };
+        (state, b.model.active)
+    }) else {
+        return view().into_element();
+    };
+    let run = move |command| {
+        use menus::Command as C;
+        ui.panel.set(Panel::None);
+        match command {
+            C::SidebarToolbar(on) => super::set_pref(browser_core::prefs::SIDEBAR_TOOLBAR, on),
+            C::CompactToolbar(on) => {
+                super::set_pref(browser_core::prefs::SIDEBAR_TOOLBAR, false);
+                super::set_pref(browser_core::prefs::COMPACT_TOOLBAR, on);
+            }
+            C::Settings => super::open_settings(ui, tarn_nsh_shared::panes::Pane::Appearance),
+            C::SiteSettings => show(ui, Panel::Shield),
+            C::ToggleMute => act(ui, |b| active.into_iter().for_each(|k| b.toggle_site_muted(k))),
+            _ => {}
+        }
+    };
+    popover().child(heading(ui, title("Toolbar"))).children(menu_rows(ui, menus::toolbar(&state), Rc::new(run))).into_element()
+}
+
+/// The Shield levels of the profile on screen; Lockdown asks first when it deletes website data.
+pub(super) fn shield_menu(ui: Ui) -> AnyElement {
+    let current = read(ui, |b| b.default_level()).unwrap_or_default();
+    let run = move |command| {
+        if let menus::Command::Shield(level) = command {
+            super::pick_level(ui, level);
+            if ui.confirm.with_untracked(|c| c.as_deref() != Some("lockdown")) {
                 ui.panel.set(Panel::None);
-                super::library::bookmark_all_tabs(ui);
-            })
-        }))
-        .child(menu_row("Hide Tabs", keys(Action::ToggleSidebar), move || {
-            ui.panel.set(Panel::None);
-            super::run_action(ui, Action::ToggleSidebar);
-        }));
-    let profile_rows = group()
-        .child(menu_row("New Profile…", None, move || {
-            ui.panel.set(Panel::None);
-            super::profiles::open_profile_card(ui, None);
-        }))
-        .child(menu_row("Edit Profile", None, move || super::open_settings(ui, tarn_nsh_shared::panes::Pane::Profile)));
-    let close_rows = (unpinned || duplicates).then(|| {
-        group()
-            .children(unpinned.then(|| closing("Close All Tabs", keys(Action::CloseAllTabs), Browser::close_all_tabs)))
-            .children(duplicates.then(|| closing("Close Duplicate Tabs", None, Browser::close_duplicates)))
-    });
-    popover().child(heading(ui, title("Tabs"))).child(tab_rows).child(list_rows).child(profile_rows).children(close_rows).into_element()
+            }
+        }
+    };
+    popover()
+        .child(heading(ui, title("Shield Level")))
+        .children(menu_rows(ui, menus::shield(current), Rc::new(run)))
+        .child(super::lockdown_confirm(ui))
+        .into_element()
+}
+
+/// Rows of a menu the shared core lists; a submenu becomes a titled list of choices.
+pub(super) fn menu_rows(ui: Ui, items: Vec<menus::Item>, run: Rc<dyn Fn(menus::Command)>) -> Vec<View> {
+    rows_of(ui, items, &run, false)
+}
+
+fn rows_of(ui: Ui, items: Vec<menus::Item>, run: &Rc<dyn Fn(menus::Command)>, choices: bool) -> Vec<View> {
+    let mut out = Vec::new();
+    let mut rows = Vec::new();
+    for item in items {
+        match item {
+            menus::Item::Command { command, label, enabled, checked, key } => {
+                let (run, keys) = (run.clone(), key.and_then(|a| super::shortcut_of(ui, a)));
+                let choice = choices || checked || matches!(command, menus::Command::SwitchSpace(_) | menus::Command::Shield(_));
+                let row = if choice { choice_row(&label, checked, keys, move || run(command)) } else { menu_row(&label, keys, move || run(command)) };
+                rows.push(row.disabled(move || !enabled).disabled_style(|s| s.text_color(Theme::faint())).into_element());
+            }
+            menus::Item::Separator => out.extend((!rows.is_empty()).then(|| group().children(std::mem::take(&mut rows)))),
+            menus::Item::Submenu(name, inner) => {
+                out.extend((!rows.is_empty()).then(|| group().children(std::mem::take(&mut rows))));
+                out.push(view().flex_col().child(section(name.to_owned())).children(rows_of(ui, inner, run, true)));
+            }
+        }
+    }
+    out.extend((!rows.is_empty()).then(|| group().children(rows)));
+    out
+}
+
+fn choice_row(name: &str, checked: bool, keys: Option<String>, press: impl Fn() + 'static) -> nsh_base::ButtonElement {
+    crate::controls::row(name.to_owned(), press)
+        .px_2()
+        .gap(px(10.))
+        .child(view().w(px(16.)).items_center().text_color(Theme::accent_text()).children(checked.then(|| icons::icon(icons::CHECK, 14.))))
+        .child(label(name.to_owned()).flex_1())
+        .children(keys.map(|k| tarn_nsh_shared::controls::key_caps(&k)))
 }
 
 fn address_panel(ui: Ui) -> AnyElement {
@@ -907,6 +983,8 @@ pub fn panel_view(ui: Ui) -> AnyElement {
             Panel::Chats => super::chrome::chats_menu(ui),
             Panel::SidebarBookmarks => super::chrome::bookmarks_menu(ui),
             Panel::Profile(id) => super::chrome::profile_menu(ui, id),
+            Panel::Toolbar => toolbar_menu(ui),
+            Panel::ShieldLevel => shield_menu(ui),
         };
         let panel = ui.panel.get_untracked();
         let (width, side) = match panel {
@@ -917,6 +995,7 @@ pub fn panel_view(ui: Ui) -> AnyElement {
             Panel::NewSpace => (SPACE_CARD_WIDTH, Side::Centre),
             Panel::Downloads => (380., Side::Start),
             Panel::Sidebar | Panel::Organize | Panel::Chats | Panel::SidebarBookmarks | Panel::Profile(_) | Panel::SpaceMenu(_) => (320., Side::Start),
+            Panel::Toolbar | Panel::ShieldLevel => (320., Side::Centre),
             Panel::Settings => (PANEL_WIDTH + 200., Side::Centre),
             _ => (PANEL_WIDTH, Side::Centre),
         };

@@ -1591,7 +1591,8 @@ impl ThemeRef {
 }
 
 /// Which theme shows in dark and in light appearance, and whether macOS's appearance picks
-/// between them; off by default, so the dark theme always shows.
+/// between them. A new install and Reset Appearance turn it on; unset, it is off and the dark
+/// theme always shows, so an install from before keeps its look.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Selection {
     pub dark: ThemeRef,

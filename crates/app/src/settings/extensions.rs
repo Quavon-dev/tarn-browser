@@ -3,7 +3,7 @@
 
 use super::*;
 use browser_core::settings_layout::Fold;
-use ui::controls::{empty_state, leading_icon, row_action};
+use ui::controls::{empty_state, last_row, leading_icon, row_action};
 
 const OFF: &str = "Extension downloads are off in Protection › Connections Tarn makes.";
 
@@ -36,14 +36,18 @@ impl SettingsWindow {
             .then(|| self.official_extensions(s.catalog, downloads, cx).into_any_element());
         page = page
             .child(section("More"))
-            .when(crate::extensions::catalog_configured(), |d| {
-                d.child(self.fold(Fold::OfficialExtensions, Icon::ShieldCheck, None, official, cx))
-            })
-            .child(self.fold(
+            .child(self.folds(
+                SettingsPane::Extensions,
+                crate::extensions::catalog_configured()
+                    .then(|| FoldRow::Fold(Fold::OfficialExtensions, Icon::ShieldCheck, None, official))
+                    .into_iter()
+                    .chain([FoldRow::Fold(
                 Fold::ExtensionAccess,
                 Icon::Lock,
                 None,
                 (!self.folded(Fold::ExtensionAccess)).then(|| div().pt_2().child(access).child(note("Extensions run in tabs of this profile only (on macOS, one that needs more than Tarn's own extension support, or was added with an earlier version of Tarn, runs in WebKit tabs only; removing and adding it again moves an earlier one that Tarn's support covers, without its data, and leaves one that needs more in WebKit tabs), never in the private space or in Lockdown profiles, and never on sites set to Lockdown. An extension that may not use every site asks for each site when it first meets it. Open pages reload when an extension is turned on or off.")).into_any_element()),
+                    )])
+                    .collect(),
                 cx,
             ));
         page.into_any_element()
@@ -183,16 +187,16 @@ impl SettingsWindow {
                 },
                 s.prefs.get(Pref::ExtensionsEverySite),
                 cx,
-            ))
+            ).when(!cfg!(target_os = "macos"), last_row))
             .when(cfg!(target_os = "macos"), |g| {
-                g.child(self.pref_row(
+                g.child(last_row(self.pref_row(
                     false,
                     Pref::ExtensionsBitwarden,
                     "Bitwarden integration",
                     "Lets Bitwarden's app extension unlock with Touch ID through the Bitwarden app, use the clipboard and offer passkeys on sites. Off, it runs like any other app extension.",
                     s.prefs.get(Pref::ExtensionsBitwarden),
                     cx,
-                ))
+                )))
             })
     }
 
@@ -445,7 +449,7 @@ impl SettingsWindow {
             .when(current, |d| d.child(value("This window")))
             .when(p.is_private, |d| d.child(value("Private, not saved")))
             .when(p.is_dev, |d| d.child(value("Developer")))
-            .child(value(shield_badge(p.shield_level)))
+            .child(value(p.shield_level.label()))
             .when(!p.is_private, |d| {
                 d.child(
                     row_action(("edit-profile", ix), Icon::Pencil, "Edit…")

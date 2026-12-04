@@ -16,7 +16,7 @@ use store::{Id, InstalledExtension, Store};
 
 use crate::controls::{accent_pill, confirm, group, label, pill, secure_button, secure_confirm, switch_row, target_size};
 use crate::icons;
-use crate::panes::{Fold, fold};
+use crate::panes::{Fold, Folds};
 use crate::theme::{Secure, TEXT_SMALL, Theme};
 
 /// What a client gives the Extensions pane.
@@ -606,8 +606,15 @@ fn body<H: Host>(pane: Pane<H>, folds: Signal<Vec<Fold>>) -> View {
                 ),
         )
         .child(section("More"))
-        .children(install::catalog_configured().then(|| fold(folds, Fold::OfficialExtensions, icons::SHIELD_CHECK, None, move || official(pane, &pane.rows()))))
-        .child(fold(folds, Fold::ExtensionAccess, icons::LOCK, None, move || access(pane)))
+        .child({
+            let more = Folds::default();
+            let more = if install::catalog_configured() {
+                more.fold(folds, Fold::OfficialExtensions, icons::SHIELD_CHECK, None, move || official(pane, &pane.rows()))
+            } else {
+                more
+            };
+            more.fold(folds, Fold::ExtensionAccess, icons::LOCK, None, move || access(pane)).view()
+        })
 }
 
 fn access<H: Host>(pane: Pane<H>) -> View {

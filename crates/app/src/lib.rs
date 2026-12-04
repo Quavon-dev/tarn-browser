@@ -333,6 +333,7 @@ impl Browser {
             )
             .children(assistant::render(self, window, cx))
             .child(watch)
+            .children(onboarding::tour_overlay(self, window, cx))
             .children(onboarding::intro_overlay(self, window, cx))
             .into_any_element()
     }

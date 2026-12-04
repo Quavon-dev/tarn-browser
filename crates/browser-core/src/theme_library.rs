@@ -23,7 +23,6 @@ pub const CORNERS_SETTING: &str = "design.corners";
 /// Classic's corners, apart from Glass's, so each design keeps its own.
 pub const CLASSIC_CORNERS_SETTING: &str = "design.classic_corners";
 pub const GLASS_BLUR: Switch = Switch { key: "design.blur", default: true };
-pub const LIQUID_GLASS: Switch = Switch { key: "design.liquid", default: false };
 pub const LIQUID_CLEARNESS_SETTING: &str = "design.liquid.clearness";
 /// Liquid Glass in the system's clear style instead of frosted.
 pub const LIQUID_CLEAR: Switch = Switch { key: "design.liquid.clear", default: false };
@@ -400,6 +399,16 @@ pub fn glass_on(store: &Store) -> bool {
     store.setting(DESIGN_SETTING).ok().flatten().as_deref() == Some("glass")
 }
 
+pub fn style_note(translucent: bool, system_glass: bool) -> String {
+    let window = if translucent { "makes the window translucent over your desktop" } else { "softens the panels" };
+    let controls = if system_glass {
+        "gives buttons, tabs and the address field the system's Liquid Glass"
+    } else {
+        "makes buttons, tabs and the address field look like glass"
+    };
+    format!("Glass {window} and {controls}.")
+}
+
 pub fn set_glass_on(store: &Store, on: bool) -> Result<(), String> {
     store.set_setting(DESIGN_SETTING, if on { "glass" } else { "classic" }).map_err(|e| e.to_string())
 }
@@ -419,7 +428,7 @@ pub fn transparency_note(requested: u8, reached: u8, safe: bool) -> String {
     match reached {
         _ if safe => "Safe mode keeps the window opaque until Tarn restarts.".to_owned(),
         0 if requested > 0 => "This theme's text cannot stay readable over the desktop, so the window stays opaque.".to_owned(),
-        r if r < requested => format!("Held at {r} % so text stays readable on light and dark desktops."),
+        r if r < requested => format!("Set to {requested} %, held at {r} % so text stays readable on light and dark desktops."),
         _ => "How much of the desktop shows through.".to_owned(),
     }
 }
@@ -610,7 +619,7 @@ pub fn reset(store: &Store) -> Result<(), String> {
     for key in [DESIGN_SETTING, TRANSPARENCY_SETTING, CORNERS_SETTING, CLASSIC_CORNERS_SETTING, GLASS_BLUR.key, crate::frame::SETTING] {
         store.delete_setting(key).map_err(|e| e.to_string())?;
     }
-    Selection { dark: ThemeRef::DARK, light: ThemeRef::LIGHT, match_system: false }.save(store).map_err(|e| e.to_string())
+    Selection { dark: ThemeRef::DARK, light: ThemeRef::LIGHT, match_system: true }.save(store).map_err(|e| e.to_string())
 }
 
 pub const YOUR_COLOURS_SETTING: &str = "your_colours";
@@ -758,9 +767,9 @@ mod tests {
     }
 
     #[test]
-    fn liquid_glass_starts_off_and_keeps_its_clearness_in_range() {
+    fn glass_starts_off_and_keeps_its_clearness_in_range() {
         let (_d, s) = store();
-        assert!(!LIQUID_GLASS.on(&s));
+        assert!(!glass_on(&s), "Solid until the user picks Glass");
         assert!(!LIQUID_CLEAR.on(&s), "frosted until the user picks clear");
         set_liquid_clear(&s, true).unwrap();
         assert!(LIQUID_CLEAR.on(&s));
@@ -968,7 +977,7 @@ mod tests {
         select(&s, ThemeRef::BuiltIn("high-contrast"), Scheme::Dark).unwrap();
         assert_eq!(current(&s, false, false).id, ThemeRef::BuiltIn("high-contrast"));
         reset(&s).unwrap();
-        assert_eq!(Selection::load(&s), Selection { dark: ThemeRef::DARK, light: ThemeRef::LIGHT, match_system: false });
+        assert_eq!(Selection::load(&s), Selection { dark: ThemeRef::DARK, light: ThemeRef::LIGHT, match_system: true });
     }
 
     #[test]
@@ -1097,7 +1106,7 @@ mod tests {
         assert!(transparency_note(60, 0, true).starts_with("Safe mode"));
         assert!(transparency_note(60, 0, false).contains("stays opaque"));
         assert_eq!(transparency_note(0, 0, false), "How much of the desktop shows through.");
-        assert!(transparency_note(80, 40, false).starts_with("Held at 40 %"));
+        assert!(transparency_note(80, 40, false).starts_with("Set to 80 %, held at 40 %"));
         assert_eq!(transparency_note(60, 60, false), "How much of the desktop shows through.");
     }
 

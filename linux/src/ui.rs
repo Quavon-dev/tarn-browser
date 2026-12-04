@@ -145,6 +145,8 @@ pub enum Panel {
     SidebarBookmarks,
     /// The footer's profile menu; `None` for a private space's profile.
     Profile(Option<store::Id>),
+    Toolbar,
+    ShieldLevel,
 }
 
 #[derive(Clone, Copy)]
@@ -1734,6 +1736,7 @@ fn toolbar(ui: Ui) -> View {
         .gap_2()
         .h(px(TOOLBAR_HEIGHT))
         .on_layout(move |_: &Bounds<Points>| tarn_nsh_shared::request::remeasure(ui.pointer))
+        .on_context_menu(move |_: &ContextMenuEvent| show(ui, Panel::Toolbar))
         .child(themed(navigation))
         .child(dynamic(address))
         .child(themed(actions))
@@ -1818,8 +1821,10 @@ pub(super) fn set_pref(switch: browser_core::prefs::Switch, on: bool) {
 fn window_icon(original: bool) {
     use nsh_platform_linux::gtk4::{self as gtk, prelude::*};
     let name = if original { "de.quavon.tarn-original" } else { crate::APP_ID };
-    gtk::Window::set_default_icon_name(name);
-    gtk::Window::list_toplevels().into_iter().filter_map(|w| w.downcast::<gtk::Window>().ok()).for_each(|w| w.set_icon_name(Some(name)));
+    drop(run_on_main_thread(move || {
+        gtk::Window::set_default_icon_name(name);
+        gtk::Window::list_toplevels().into_iter().filter_map(|w| w.downcast::<gtk::Window>().ok()).for_each(|w| w.set_icon_name(Some(name)));
+    }));
 }
 
 /// Runs `f` once, on a window's browser, for a change every window shows, and redraws them all.
@@ -2385,15 +2390,24 @@ fn start_card(ui: Ui) -> AnyElement {
                 .text_size(px(TEXT_TITLE))
                 .text_color(Theme::text());
             let typing = move || !ui.command.with(|c| c.trim().is_empty()) && ui.actions.with(Option::is_none);
-            let dot = view().w(px(8.)).h(px(8.)).rounded_full().bg(move || ui.snap.with(|s| Theme::profile_color(&s.profile_color).unwrap_or(Theme::faint())));
-            let footer = view()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .px_3()
-                .pb_3()
-                .child(
-                    chip(move || Some(SharedString::from(ui.snap.with(|s| format!("Space: {}", s.space_name)))), move || show(ui, Panel::Space))
+            let footer = move || {
+                let dot =
+                    view().w(px(8.)).h(px(8.)).rounded_full().bg(move || ui.snap.with(|s| Theme::profile_color(&s.profile_color).unwrap_or(Theme::faint())));
+                view()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .px_3()
+                    .pb_3()
+                    .child(
+                        chip(
+                            move || Some(SharedString::from(ui.snap.with(|s| format!("Space: {}", s.space_name)))),
+                            move || {
+                                if let Some(key) = read(ui, |b| b.model.current_space().map(|s| (s.private, s.space.id))).flatten() {
+                                    show(ui, Panel::SpaceMenu(key));
+                                }
+                            },
+                        )
                         .sunken()
                         .child(
                             chip_content("Space Options")
@@ -2401,25 +2415,26 @@ fn start_card(ui: Ui) -> AnyElement {
                                 .child(icons::icon(icons::FOLDER, 12.))
                                 .child(small(move || ui.snap.with(|s| s.space_name.clone()))),
                         ),
-                )
-                .child(
-                    chip(
-                        move || Some(SharedString::from(ui.snap.with(|s| format!("Shield level: {}", panels::capitalised(&s.level))))),
-                        move || show(ui, Panel::Shield),
                     )
-                    .bg(Secure::chip())
-                    .shadow(tarn_nsh_shared::theme::secure_sink())
-                    .smooth()
-                    .hover(|s| s.bg(Secure::hover()))
-                    .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Secure::pressed())))
-                    .text_color(Secure::muted())
-                    .font_family(SYSTEM_FONT)
                     .child(
-                        chip_content("Shield Level")
-                            .child(icons::icon(icons::SHIELD, 12.))
-                            .child(small(move || ui.snap.with(|s| panels::capitalised(&s.level))).text_color(Secure::muted())),
-                    ),
-                );
+                        chip(
+                            move || Some(SharedString::from(ui.snap.with(|s| format!("Shield level: {}", panels::capitalised(&s.level))))),
+                            move || show(ui, Panel::ShieldLevel),
+                        )
+                        .bg(Secure::chip())
+                        .shadow(tarn_nsh_shared::theme::secure_sink())
+                        .smooth()
+                        .hover(|s| s.bg(Secure::hover()))
+                        .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Secure::pressed())))
+                        .text_color(Secure::muted())
+                        .font_family(SYSTEM_FONT)
+                        .child(
+                            chip_content("Shield Level")
+                                .child(icons::icon(icons::SHIELD, 12.))
+                                .child(small(move || ui.snap.with(|s| panels::capitalised(&s.level))).text_color(Secure::muted())),
+                        ),
+                    )
+            };
             let input_row = shaking(ui, view())
                 .flex_row()
                 .items_center()
@@ -2445,7 +2460,8 @@ fn start_card(ui: Ui) -> AnyElement {
                     move || ui.actions.with(Option::is_some),
                     move || view().mb_1().border_t_1().border_color(Theme::hairline()).child(actions::rows(ui, false)),
                 ))
-                .child(footer);
+                .child(when(move || !typing(), footer))
+                .child(when(typing, move || tarn_nsh_shared::toolbar::palette_footer(move || ui.actions.with(Option::is_some))));
             let placed = signal(browser_core::backdrop::Rect::default());
             let column = view()
                 .flex_col()
@@ -2503,9 +2519,9 @@ pub(super) fn text_field_multiline(ui: Ui, placeholder: &str) -> nsh_base::Input
         .px(px(10.))
         .py(px(6.))
         .rounded(px(Theme::radius_row()))
-        .bg(Theme::raised())
+        .sunken()
         .border_1()
-        .border_color(Theme::hairline())
+        .border_color(Theme::clear())
         .focus(|s| s.border_color(Theme::accent_text()))
         .text_color(Theme::text())
 }
@@ -2524,9 +2540,9 @@ pub(super) fn bound_field(value: impl Fn() -> String + 'static, change: impl Fn(
         .h(px(26.))
         .px(px(10.))
         .rounded(px(Theme::radius_row()))
-        .bg(Theme::raised())
+        .sunken()
         .border_1()
-        .border_color(Theme::hairline())
+        .border_color(Theme::clear())
         .focus(|s| s.border_color(Theme::accent_text()))
         .text_color(Theme::text())
 }
@@ -2894,6 +2910,12 @@ fn run_action(ui: Ui, action: Action) {
         Action::LastTab => act(ui, |b| b.slot(9)),
         Action::CopyMarkdownLink => tools::copy_page(ui, true),
         Action::ToggleShortcuts => show(ui, Panel::Shortcuts),
+        Action::ToggleLibrary => show(ui, Panel::Library),
+        Action::Minimize => {
+            if let Some(here) = WINDOW_REFS.with_borrow(|refs| refs.get(&ui.window).cloned()) {
+                here.minimize();
+            }
+        }
         Action::CloseWindow => {
             if let Some(here) = WINDOW_REFS.with_borrow(|refs| refs.get(&ui.window).cloned()) {
                 close_window(ui, &here);
@@ -2906,8 +2928,6 @@ fn run_action(ui: Ui, action: Action) {
         | Action::FindNext
         | Action::FindPrevious
         | Action::PictureInPicture
-        | Action::ToggleLibrary
-        | Action::Minimize
         | Action::ToggleFullScreen
         | Action::HideTarn
         | Action::HideOthers
@@ -3584,6 +3604,7 @@ fn browser_window(ui: Ui) -> AnyElement {
         .child(peek::edge(ui))
         .child(peek::floating(ui))
         .child(peek::card(ui))
+        .child(onboarding::tour_layer(ui))
         .child(bound_keys(ui))
         .child(extension_keys(ui))
         .child(split::edge_layer(ui))

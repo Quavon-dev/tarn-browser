@@ -328,6 +328,12 @@ fn windows_chord(glyphs: &str) -> String {
 
 const BUTTON_HEIGHT: f32 = 26.;
 
+/// A ring `width` wide just outside a round parent, which must be `relative`. A spread shadow
+/// would keep the parent's own corner radius, a rounded square around a circle.
+pub fn ring_outside(width: f32, colour: Rgba) -> Div {
+    div().absolute().top(px(-width)).left(px(-width)).right(px(-width)).bottom(px(-width)).rounded_full().border(px(width)).border_color(colour)
+}
+
 fn ring(color: Rgba, spread: f32, blur: f32) -> BoxShadow {
     BoxShadow { color: color.into(), offset: point(px(0.), px(0.)), blur_radius: px(blur), spread_radius: px(spread) }
 }
@@ -468,7 +474,7 @@ pub fn switch(on: bool) -> Div {
         .bg(if on { Theme::accent_text() } else { Theme::faint() })
         .when(!on, |d| crate::glass::tinted(d, 10., Theme::faint()).child(well_top(11.)))
         .when(on, |d| d.justify_end())
-        .child(knob(if on { Theme::on_fill(Theme::accent_text()) } else { Theme::on_accent() }))
+        .child(knob(Theme::on_accent()))
 }
 
 /// A switch whose knob slides and whose track blends to its new state, turning round from
@@ -483,14 +489,13 @@ fn held_switch(id: impl Into<ElementId>, on: bool, held: f32) -> gpui::AnyElemen
     let track = div().relative().w(px(34.)).h(px(20.)).flex_none().rounded_full();
     let stretch = if crate::motion::reduced() { 0. } else { crate::motion::KNOB_STRETCH * held };
     crate::motion::transition(id, on as u8 as f32, crate::motion::SLIDE_TO, track, move |track, t| {
-        let (off, on) = (Theme::on_accent(), Theme::on_fill(Theme::accent_text()));
         let track = match Theme::glass_on() {
             true => crate::glass::tinted(track, 10., Theme::faint()).child(div().absolute().inset_0().rounded_full().bg(Theme::accent_text()).opacity(t)),
             false => track.bg(crate::motion::mix(Theme::faint(), Theme::accent_text(), t)),
         };
         track
             .child(well_top(11.).opacity(1. - t))
-            .child(knob(crate::motion::mix(off, on, t)).absolute().top(px(2.)).left(px(2. + (14. - stretch) * t)).w(px(16. + stretch)))
+            .child(knob(Theme::on_accent()).absolute().top(px(2.)).left(px(2. + (14. - stretch) * t)).w(px(16. + stretch)))
     })
     .into_any_element()
 }
@@ -508,7 +513,10 @@ pub fn segmented(id: impl Into<ElementId>) -> crate::glide::Track<Div> {
     let (track, inner) = segment_radii();
     let row = crate::glass::control(div().relative().flex().flex_none().p(px(1.)).gap(px(2.)).rounded(px(track)).sunken(track), track);
     crate::glide::track(id, row)
-        .pill(move || div().rounded(px(inner)).bg(Theme::lifted()).raised(inner))
+        .pill(move || match Theme::glass_on() {
+            true => div().rounded(px(inner)).bg(faded(Theme::text(), 0.12)),
+            false => div().rounded(px(inner)).bg(Theme::lifted()).raised(inner),
+        })
         .hover(move || div().rounded(px(inner)).bg(Theme::hover()))
 }
 
@@ -550,11 +558,11 @@ pub fn swatch(id: impl Into<ElementId>, color: Rgba, selected: bool, size: f32) 
         .flex_none()
         .items_center()
         .justify_center()
+        .relative()
         .rounded_full()
         .cursor_pointer()
         .bg(color)
-        .shadow(vec![ring(Theme::ring(), 1., 0.)])
-        .when(selected, |d| d.shadow(vec![ring(Theme::text(), 2., 0.)]));
+        .child(if selected { ring_outside(2., Theme::text()) } else { ring_outside(1., Theme::ring()) });
     on_pointer(id, swatch, |d, hovered, held| d.opacity(1. - 0.15 * hovered - 0.15 * held))
 }
 
@@ -789,7 +797,10 @@ pub fn radio(on: bool) -> Div {
         .border_1()
         .border_color(if on { Theme::accent() } else { Theme::faint() })
         .when(on, |d| {
-            d.bg(Theme::accent()).shadow(vec![ring(Theme::accent_soft(), 2., 0.)]).child(div().w(px(6.)).h(px(6.)).rounded_full().bg(Theme::on_accent()))
+            d.relative()
+                .bg(Theme::accent())
+                .child(ring_outside(2., Theme::accent_soft()))
+                .child(div().w(px(6.)).h(px(6.)).rounded_full().bg(Theme::on_accent()))
         })
 }
 
@@ -820,8 +831,25 @@ pub fn group() -> Div {
         .overflow_hidden()
 }
 
+/// The corner of a row's fill where it meets the top or bottom of a `group`.
+pub fn group_corner() -> Pixels {
+    px((Theme::radius_group() - 1.).max(0.))
+}
+
+/// The last row of a `group`, its fill rounded to the group's bottom corners.
+pub fn last_row<E: Styled>(row: E) -> E {
+    row.rounded_b(group_corner())
+}
+
+/// A row's hover and press fill, keeping the group's corners where the row is `first` or `last`.
+pub fn row_fill(first: bool, last: bool) -> Hover<Div> {
+    let fill = div().when(first, |d| d.rounded_t(group_corner())).when(last, |d| d.rounded_b(group_corner()));
+    crate::motion::hover_fill_in(fill, Theme::hover(), Theme::pressed())
+}
+
 pub fn row(first: bool) -> Div {
     div()
+        .when(first, |d| d.rounded_t(group_corner()))
         .relative()
         .min_h(px(40.))
         .px_3()
@@ -843,8 +871,12 @@ pub fn wide_row(first: bool, text: Div, control: impl IntoElement) -> Div {
 pub fn switch_row(id: impl Into<ElementId>, first: bool, body: impl IntoElement, on: bool) -> Hover<Stateful<Div>> {
     let id = id.into();
     let switch = ElementId::NamedChild(Box::new(id.clone()), "switch".into());
-    let row = tab_stop(row(first).id(id.clone()).cursor_pointer().child(hover_fill(0.)).child(body));
-    on_pointer(id, row, move |row, _, held| row.child(held_switch(switch.clone(), on, held)))
+    let (hover, pressed) = (Theme::hover(), Theme::pressed());
+    let clear = Rgba { a: 0., ..hover };
+    let row = tab_stop(row(first).id(id.clone()).cursor_pointer().child(body));
+    on_pointer(id, row, move |row, hovered, held| {
+        row.bg(crate::motion::mix(crate::motion::mix(clear, hover, hovered), pressed, held)).child(held_switch(switch.clone(), on, held))
+    })
 }
 
 /// An interactive list row: one line high (`ROW_HEIGHT`), highlighted while `selected`,

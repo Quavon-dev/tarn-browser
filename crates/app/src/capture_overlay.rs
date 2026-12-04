@@ -239,7 +239,7 @@ pub(crate) fn render(b: &Browser, key: TabKey, cx: &mut Context<Browser>) -> Opt
         .overflow_hidden()
         .rounded(px((Theme::radius_page() - 1.).max(0.)))
         .cursor(CursorStyle::Crosshair)
-        .child(img(overlay.image.clone()).size_full().object_fit(ObjectFit::Fill))
+        .child(img(overlay.image.clone()).size_full().rounded(px((Theme::radius_page() - 1.).max(0.))).object_fit(ObjectFit::Fill))
         .child(canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {}).absolute().inset_0())
         .children(shade)
         .when(!selection.is_empty(), |d| d.child(ui::motion::fade_in(div().absolute().inset_0().children(selection), "capture-selection", reduce)))

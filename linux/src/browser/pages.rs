@@ -395,6 +395,9 @@ impl Browser {
             done: old.as_ref().map_or(0, |o| o.done),
             total: old.as_ref().and_then(|o| o.total),
         };
+        if known && item.state == "finished" && engine::downloads::is_dangerous(&item.name) {
+            self.show_warning(browser_core::toast::download(&browser_core::text::bounded_title(&item.name), Ok((true, true)), "").1);
+        }
         let wiped = |p: Id| self.core.wiped_at.borrow().get(&(private, p)).is_some_and(|at| started < *at);
         let keeps = owner.filter(|p| self.core.keeps_records(private, *p) && !wiped(*p));
         if record && let Some(profile) = keeps {

@@ -63,7 +63,7 @@ pub(super) fn entries(
             }
             pages.push((Page::Memory, "Memory".to_owned()));
             if query.is_empty() && data::available() {
-                pages.push((Page::Import, "Import Browser Data".to_owned()));
+                pages.push((Page::Import, "Import browser data".to_owned()));
             }
             pages.retain(|(_, name)| matches(name, ""));
             if !pages.is_empty() {
@@ -99,7 +99,7 @@ pub(super) fn entries(
             out.extend(downloads(MAX_LIST));
             if out.len() > 1 && query.is_empty() {
                 out.push(Entry::Gap);
-                out.push(row(Item::ClearDownloads, "Clear List".into(), None));
+                out.push(row(Item::ClearDownloads, "Clear list".into(), None));
             }
         }
         Page::Snapshots => {
@@ -115,7 +115,7 @@ pub(super) fn entries(
         }
         Page::Memory => memory_entries(b, query, &mut out),
         Page::Import => {
-            out.push(Entry::Back("Import Browser Data".into()));
+            out.push(Entry::Back("Import browser data".into()));
             if sources.is_empty() {
                 out.push(Entry::Empty("No supported browser found".into()));
             }
@@ -143,7 +143,7 @@ fn memory_entries(b: &Browser, query: &str, out: &mut Vec<Entry>) {
     }));
     if out.len() > 1 && query.is_empty() {
         out.push(Entry::Gap);
-        out.push(row(Item::SleepInactive, "Sleep All Inactive Tabs".into(), None));
+        out.push(row(Item::SleepInactive, "Sleep all inactive tabs".into(), None));
     }
 }
 

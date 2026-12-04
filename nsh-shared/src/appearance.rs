@@ -20,7 +20,7 @@ use store::{Id, Store};
 
 use crate::controls::{Density, Segment, accent_pill, confirm, density, group, label, pill, section, secure_button, switch_row, target_size, typeset};
 use crate::icons;
-use crate::panes::{Fold, fold};
+use crate::panes::{Fold, Folds};
 use crate::theme::{SYSTEM_FONT, Secure, TEXT_SMALL, Theme};
 
 pub trait Host: Copy + 'static {
@@ -723,16 +723,14 @@ fn design_group<H: Host>(pane: Pane<H>, lead: Vec<View>) -> View {
         let active = library::current(s, host.system_light(), host.safe());
         (library::glass_on(s), library::glass_settings(s), library::look(s, &active, host.safe(), backing).transparency)
     });
-    let about = if backing == Backing::Opaque { "Glass gives rounder, softer panels." } else { "Glass is translucent over your desktop, with softer panels." };
+    let about = library::style_note(backing != Backing::Opaque, crate::glass::available());
     let mut rows =
         group().children(lead).child(choice_row("Style", about, picks(pane, "Style", on, &[("Solid", false), ("Glass", true)], library::set_glass_on)));
-    let liquid = host.with_store(|s| library::LIQUID_GLASS.on(s));
-    rows = rows.child(switch_row("Liquid Glass", move || liquid, move || pane.quietly(saved(host.with_store(|s| library::LIQUID_GLASS.set(s, !liquid))))));
-    if liquid && crate::glass::available() {
+    if on && crate::glass::available() {
         let clear = host.with_store(|s| library::LIQUID_CLEAR.on(s));
         rows = rows.child(choice_row("Glass", GLASS_NOTE, picks(pane, "Glass", clear, &[("Frosted", false), ("Clear", true)], library::set_liquid_clear)));
     }
-    if liquid {
+    if on {
         let clearness = host.with_store(library::liquid_clearness);
         let labels = CLEARNESS_STEPS.map(|v| format!("{} %", 100 - v));
         let steps: Vec<(&str, u8)> = labels.iter().map(String::as_str).zip(CLEARNESS_STEPS).collect();
@@ -914,11 +912,12 @@ fn body<H: Host>(pane: Pane<H>, folds: Signal<Vec<Fold>>) -> View {
         page = page.child(view().pt_2().child(note(message, error)));
     }
     let motion = host.motion() || host.haptics() || density() == Density::Desktop;
-    page.child(section("More"))
-        .child(fold(folds, Fold::Themes, icons::PALETTE, None, move || themes(pane)))
-        .child(fold(folds, Fold::Effects, icons::ZAP, None, move || group().children(effect_rows(pane)).children(backdrop_rows(pane))))
-        .child(fold(folds, Fold::Window, icons::APP_WINDOW, None, move || window(pane)))
-        .children(motion.then(|| fold(folds, Fold::Motion, icons::SPARKLES, None, move || motion_rows(pane))))
+    let more = Folds::default()
+        .fold(folds, Fold::Themes, icons::PALETTE, None, move || themes(pane))
+        .fold(folds, Fold::Effects, icons::ZAP, None, move || group().children(effect_rows(pane)).children(backdrop_rows(pane)))
+        .fold(folds, Fold::Window, icons::APP_WINDOW, None, move || window(pane));
+    let more = if motion { more.fold(folds, Fold::Motion, icons::SPARKLES, None, move || motion_rows(pane)) } else { more };
+    page.child(section("More")).child(more.view())
 }
 
 fn themes<H: Host>(pane: Pane<H>) -> View {

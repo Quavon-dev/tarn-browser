@@ -9,7 +9,9 @@ use browser_core::command::ENGINES;
 use browser_core::frame::Preset;
 use browser_core::layout::TabPlacement;
 use browser_core::onboarding::glide;
-use browser_core::onboarding::{self as setup, ANGLES, APPS, Bar, Choices, Client, Flow, Follow, Pace, SAMPLE_TABS, Source, Step, Target, privacy};
+use browser_core::onboarding::{
+    self as setup, ANGLES, APPS, Bar, Choices, Client, Flow, Follow, SAMPLE_TABS, Scene, Source, Step, Target, import_step, privacy,
+};
 use browser_core::shortcuts::CtrlTab;
 use browser_core::theme_library::Tint;
 use nsh_core::prelude::*;
@@ -17,6 +19,8 @@ use shield::ShieldLevel;
 use tarn_nsh_shared::grouped::{self, Mark};
 use tarn_nsh_shared::import_scene;
 use tarn_nsh_shared::motion::{animates, popping, reduced};
+use tarn_nsh_shared::tour::{self, Hooks, Shown};
+use tarn_nsh_shared::tour_art::turning_card;
 
 use super::tools::note;
 use super::{Panel, Ui, act, read, show};
@@ -43,12 +47,20 @@ pub struct Setup {
     icons: Vec<Option<String>>,
     /// The profile's first bookmarks, whose stored icons the import step's pages show.
     pages: Vec<String>,
+    /// The glide played, so Hello stands where it landed.
+    glided: bool,
+    importing: bool,
+    /// What the Bring scene's import brought of each kind.
+    brought: Option<Vec<usize>>,
 }
 
 /// What the panel shows of the flow, so the signal notices every change it draws.
 impl PartialEq for Setup {
     fn eq(&self, o: &Self) -> bool {
-        let shown = |s: &Setup| (s.flow.at, s.flow.steps.clone(), s.flow.choices.clone(), s.flow.editing(), s.flow.hue_shade(), s.error.clone(), s.intro);
+        let shown = |s: &Setup| {
+            let flow = (s.flow.scene(), s.flow.at, s.flow.steps.clone(), s.flow.choices.clone(), s.flow.editing(), s.flow.hue_shade());
+            (flow, s.error.clone(), s.intro, s.glided, s.importing, s.brought.clone())
+        };
         shown(self) == shown(o)
     }
 }
@@ -95,7 +107,7 @@ pub fn open(ui: Ui) -> bool {
         return false;
     };
     let icons = Source::ALL.iter().map(|s| installed_icon(s.desktop_icons())).chain((0..APPS.len()).map(|ix| installed_icon(setup::app_icons(ix).1))).collect();
-    ui.setup.set(Some(Setup { flow, error: None, intro: None, icons, pages }));
+    ui.setup.set(Some(Setup { flow, error: None, intro: None, icons, pages, glided: false, importing: false, brought: None }));
     let start = ui.snap.with_untracked(|s| !s.tab || s.blank);
     if start && ui.panel.get_untracked() != Panel::Setup {
         show(ui, Panel::Setup);
@@ -116,7 +128,12 @@ pub fn play_intro(ui: Ui) {
         return;
     }
     std::thread::spawn(glide::warm);
-    ui.setup.update(|s| s.iter_mut().for_each(|s| s.intro = Some(Instant::now())));
+    ui.setup.update(|s| {
+        s.iter_mut().for_each(|s| {
+            s.intro = Some(Instant::now());
+            s.glided = true;
+        })
+    });
 }
 
 /// Runs `action` on the flow with this window's target, then does what it asks of the shell.
@@ -157,7 +174,7 @@ fn run(ui: Ui, action: impl FnOnce(&mut Setup, &Target<crate::shortcuts::Linux>)
             show(ui, Panel::None);
         }
     }
-    let on_shield = ui.setup.with_untracked(|s| s.as_ref().is_some_and(|s| s.flow.step() == Step::Shield));
+    let on_shield = ui.setup.with_untracked(|s| s.as_ref().is_some_and(|s| s.flow.step() == Step::Shield || s.flow.scene() == Some(Scene::Shield)));
     if !on_shield && ui.confirm.with_untracked(|c| c.as_deref() == Some("lockdown")) {
         ui.confirm.set(None);
     }
@@ -167,10 +184,14 @@ fn choose(ui: Ui, change: impl FnOnce(&mut Choices)) {
     run(ui, |s, t| s.flow.choose(t, change));
 }
 
-/// Close and Esc end setup; in a private space, where nothing else of it is written, too.
+/// Close and Esc end setup; in a private space, where nothing else of it is written, too. In the
+/// tour Esc is Skip.
 pub fn close(ui: Ui) {
     if ui.setup.with_untracked(|s| s.as_ref().is_some_and(|s| s.intro.is_some())) {
         return end_intro(ui);
+    }
+    if target(ui, |_| ()).is_some() && ui.setup.with_untracked(|s| s.as_ref().is_some_and(|s| s.flow.scene().is_some())) {
+        return skip(ui);
     }
     if target(ui, |_| ()).is_some() {
         return run(ui, |s, t| s.flow.close(t));
@@ -201,8 +222,40 @@ pub fn follow(ui: Ui) {
     });
 }
 
+/// Continue; on the Bring scene the first press imports from the browser picked.
 pub fn next(ui: Ui) {
-    run(ui, |s, t| s.flow.next(t));
+    let bring = ui.setup.with_untracked(|s| {
+        s.as_ref().filter(|s| s.flow.scene() == Some(Scene::Bring) && s.brought.is_none()).map(|s| (s.importing, s.flow.import_from().cloned()))
+    });
+    match bring {
+        Some((true, _)) => {}
+        Some((false, Some(source))) => bring_over(ui, source),
+        _ => run(ui, |s, t| s.flow.next(t)),
+    }
+}
+
+fn bring_over(ui: Ui, source: browser_core::import::Source) {
+    let kinds = ui.setup.with_untracked(|s| s.as_ref().map(|s| s.flow.bring_kinds())).unwrap_or_default();
+    let set = move |f: &dyn Fn(&mut Setup)| ui.setup.update(|s| s.iter_mut().for_each(f));
+    set(&|s| s.importing = true);
+    let started = super::import::import_all(ui, source, move |report| {
+        let (brought, error) = match report {
+            Ok(Some(report)) => (import_step::brought(&kinds, &report), None),
+            Ok(None) => (vec![0; kinds.len()], Some(browser_core::import::summary("", None))),
+            Err(refused) => (vec![0; kinds.len()], Some(refused)),
+        };
+        set(&|s| {
+            s.importing = false;
+            s.brought = Some(brought.clone());
+            s.error.clone_from(&error);
+        });
+    });
+    if !started {
+        set(&|s| {
+            s.importing = false;
+            s.error = Some("An import is already running.".into());
+        });
+    }
 }
 
 pub fn back(ui: Ui) {
@@ -490,7 +543,6 @@ fn privacy_shown(group: privacy::Group) -> Vec<(usize, &'static privacy::Choice)
 fn body(ui: Ui, s: &Setup) -> View {
     let c = &s.flow.choices;
     match s.flow.step() {
-        Step::Welcome => options(ui, Pace::ALL.map(|p| (p, p.label().into(), p.note().into())).to_vec(), c.pace, |c, v| c.pace = v),
         Step::Address => options(
             ui,
             vec![
@@ -1004,15 +1056,6 @@ fn preview(ui: Ui, s: &Setup) -> View {
     let c = &s.flow.choices;
     let centre = view().flex_col().items_center().gap_4();
     match s.flow.step() {
-        Step::Welcome => {
-            let words = view()
-                .flex_col()
-                .items_center()
-                .gap_3()
-                .child(heading("Welcome to Tarn", 30.).font_weight(FontWeight::SEMIBOLD))
-                .child(pill_label(c.pace.label()));
-            centre.gap_8().child(constellation(ui, s)).child(words)
-        }
         Step::NewTab => {
             let overlay = if c.start_page { start_overlay(ui, s) } else { command_overlay() };
             centre.child(mini_window(ui, s, 1, Some(overlay))).child(pill_label(format!("New tab · {}", setup::new_tab_label(c.start_page))))
@@ -1137,7 +1180,7 @@ fn preview(ui: Ui, s: &Setup) -> View {
         })),
         Step::Ready => centre
             .gap_6()
-            .child(mini_window(ui, s, 1, None))
+            .children(card(ui).map(|c| turning_card(c, 1., true)))
             .child(view().flex_row().items_center().gap_3().child(mark(28.)).child(heading("Ready when you are", 20.))),
         step => {
             let caption = match step {
@@ -1164,18 +1207,108 @@ fn up_next(step: Step) -> View {
         .child(small(step.note()).text_color(Theme::faint()))
 }
 
-/// Questions on the left, a preview drawn from the choices on the right; the window around both
-/// follows live.
+/// Setup: the tour's scenes, then every detail.
 pub fn panel(ui: Ui) -> AnyElement {
-    let Some(s) = ui.setup.get() else { return view().into_element() };
+    let touring = computed(move || ui.setup.with(|s| s.as_ref().map(|s| s.flow.scene().is_some())));
     let not_editing = KeyOptions { when: nsh_core::keymap::When::NotEditing, ..KeyOptions::default() };
     on_key_with(
         "enter",
         not_editing,
         move |_| if ui.setup.with_untracked(|s| s.as_ref().is_some_and(|s| s.intro.is_some())) { end_intro(ui) } else { next(ui) },
     );
-    on_key_with("left", KeyOptions { pass_through: true, ..not_editing }, move |_| nudge(ui, -1.));
+    on_key_with(
+        "left",
+        KeyOptions { pass_through: true, ..not_editing },
+        move |_| if touring.get_untracked() == Some(true) { back(ui) } else { nudge(ui, -1.) },
+    );
     on_key_with("right", KeyOptions { pass_through: true, ..not_editing }, move |_| nudge(ui, 1.));
+    dynamic(move || (touring.get() == Some(false)).then(|| steps_panel(ui))).into_element()
+}
+
+/// The tour's scenes over the whole window while setup shows them; every detail stays a panel.
+pub fn tour_layer(ui: Ui) -> AnyElement {
+    let touring = computed(move || ui.panel.get() == Panel::Setup && ui.setup.with(|s| s.as_ref().is_some_and(|s| s.flow.scene().is_some())));
+    dynamic(move || touring.get().then(|| view().absolute().inset_0().child(tour_panel(ui)))).into_element()
+}
+
+fn shown(s: &Setup) -> Option<Shown> {
+    Some(Shown {
+        scene: s.flow.scene()?,
+        look: s.flow.shown_look(!dark()),
+        tabs: s.flow.offers_tabs().then_some(s.flow.choices.tabs),
+        source: s.flow.choices.source,
+        kinds: s.flow.bring_kinds(),
+        brought: s.brought.clone(),
+        importing: s.importing,
+        shield: s.flow.choices.shield,
+        error: s.error.clone(),
+    })
+}
+
+/// The setup profile's Shield card.
+fn card(ui: Ui) -> Option<browser_core::shield_card::Card> {
+    target(ui, |t| {
+        let name = engine::view_policy::title(&t.store.profile(t.profile).ok()?.name);
+        browser_core::shield_card::read(t.store, t.profile, false, name, t.now)
+    })
+    .flatten()
+}
+
+/// The tour's scenes, the glide over them on the first launch.
+fn tour_panel(ui: Ui) -> AnyElement {
+    let read = computed(move || ui.setup.with(|s| s.as_ref().and_then(shown)));
+    let glided = ui.setup.with_untracked(|s| s.as_ref().is_some_and(|s| s.glided));
+    let playing = computed(move || ui.setup.with(|s| s.as_ref().and_then(|s| s.intro)));
+    let hooks = Hooks {
+        next: Box::new(move || next(ui)),
+        skip: Box::new(move || skip(ui)),
+        go: Box::new(move |scene| {
+            run(ui, |s, t| {
+                s.flow.go(t, scene);
+                Follow::default()
+            })
+        }),
+        source: Box::new(move |source| {
+            run(ui, |s, t| {
+                s.brought = None;
+                s.flow.pick_source(t, source)
+            })
+        }),
+        fresh: Box::new(move || {
+            run(ui, |s, t| {
+                s.brought = None;
+                s.flow.start_fresh(t)
+            })
+        }),
+        look: Box::new(move |look| choose(ui, |c| c.pick_look(look))),
+        tabs: Box::new(move |tabs| choose(ui, |c| c.tabs = tabs)),
+        level: Box::new(move |level| choose(ui, |c| c.shield = level)),
+        every_detail: Box::new(move || {
+            run(ui, |s, t| {
+                s.flow.every_detail(t);
+                Follow::default()
+            })
+        }),
+        logo: Box::new(move |source, size| {
+            ui.setup.with_untracked(|s| s.as_ref().map(|s| source_logo(s, source, size))).unwrap_or_else(|| mark(size).into_element())
+        }),
+        mark: Box::new(|size| mark(size).into_element()),
+        card: Box::new(move || card(ui)),
+        below_levels: Some(Box::new(move || super::lockdown_confirm(ui))),
+    };
+    view()
+        .relative()
+        .flex_1()
+        .overflow_hidden()
+        .child(tour::tour(read, Rc::new(hooks), Client::Desktop, glided))
+        .child(dynamic(move || playing.get().map(|start| intro(ui, start))))
+        .into_element()
+}
+
+/// Every detail: questions on the left, a preview drawn from the choices on the right; the window
+/// around both follows live.
+fn steps_panel(ui: Ui) -> AnyElement {
+    let Some(s) = ui.setup.get() else { return view().into_element() };
     let step = s.flow.step();
     let last = s.flow.last();
     let primary = match step {
@@ -1203,10 +1336,8 @@ pub fn panel(ui: Ui) -> AnyElement {
         .children(s.error.clone().map(|e| small(e).pt_2().text_color(Theme::warning())))
         .children((step == Step::Shield).then(|| view().pt_3().child(super::lockdown_confirm(ui))))
         .children(s.flow.steps.get(s.flow.at + 1).map(|n| up_next(*n)));
-    let mut footer = grouped::band().px_6();
-    if s.flow.at > 0 {
-        footer = footer.child(grouped::raised_button(crate::controls::icon_button(icons::CHEVRON_LEFT, "Back (Alt+Left)", move || back(ui))));
-    }
+    let mut footer =
+        grouped::band().px_6().child(grouped::raised_button(crate::controls::icon_button(icons::CHEVRON_LEFT, "Back (Alt+Left)", move || back(ui))));
     footer = footer.child(grouped::glow_pill(primary, move || next(ui)));
     if !last {
         footer = footer.child(pill("Skip", move || skip(ui)));
@@ -1217,7 +1348,17 @@ pub fn panel(ui: Ui) -> AnyElement {
         .w(relative(0.46))
         .min_w(px(380.))
         .max_w(px(600.))
-        .child(view().flex_col().flex_1().min_h(px(0.)).gap_4().px_6().pt_6().pb_4().child(header).child(scroll().flex_1().child(content)))
+        .child(
+            view()
+                .flex_col()
+                .flex_1()
+                .min_h(px(0.))
+                .gap_4()
+                .px_6()
+                .pt_6()
+                .child(header)
+                .child(view().relative().flex_1().min_h(px(0.)).child(scroll().flex_1().child(view().pb_6().child(content))).child(grouped::band_fade())),
+        )
         .child(footer);
     let stage = view()
         .flex_1()

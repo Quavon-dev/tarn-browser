@@ -178,7 +178,7 @@ pub(crate) fn paint(prim: &Prim, origin: Point<Pixels>, alphabet: &mut Option<Al
                 *alphabet = Some(Alphabet::new(*size, window));
             }
             let Some(a) = alphabet.as_ref() else { return };
-            for (col, b) in text.bytes().enumerate() {
+            for (col, b) in text.bytes().enumerate().filter(|(_, b)| *b != b' ') {
                 if let Some((font, glyph)) = a.glyphs[usize::from(b - ASCII.start)] {
                     let at = at(*origin) + point(px(col as f32 * size * CELL.0), a.baseline);
                     let _ = window.paint_glyph(at, font, glyph, px(*size), rgba(*color).into());

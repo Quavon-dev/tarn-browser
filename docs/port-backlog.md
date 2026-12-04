@@ -292,11 +292,11 @@ from `mobile/android/rust/src/system.rs`.
 
 ### Liquid Glass start page (2026-12-03)
 
-What it does: with Liquid Glass on, the start page's search card is glass and the logo is drawn as
+What it does: with the Glass style on, the start page's search card is glass and the logo is drawn as
 light contours on a glass tile (`GLASS_MARK_IMAGE`, the brand mark without its tile). With
 Settings › Appearance › Logo › Original the start page shows the original logo as it is, since it
 has no separate tile to leave out.
-Shared API: `browser_core::theme_library::{LIQUID_GLASS, LIQUID_CLEAR}`.
+Shared API: `browser_core::theme_library::{glass_on, LIQUID_CLEAR}`.
 Reference: `crates/app/src/content.rs` (`start_mark`, `contours`, the start card).
 
 - [x] macOS
@@ -578,7 +578,7 @@ Shared API: none; layout only.
 Reference: `crates/app/src/toolbar.rs` (`share_button`, `on_hover`), `linux/src/ui.rs` (`share_chip`).
 
 - [x] Windows — same code in `crates/app`
-- [x] Linux — Share only; its address field has no star
+- [ ] Linux — Share sits in the address field (`share_chip`); the bookmark star is still missing there
 - [ ] iOS — the desktop-style toolbar in `mobile/app/src/ui/mac/toolbar.rs` (iPad with a pointer)
   still shows Share as its own button
 - [ ] Android — the same toolbar on tablets with a pointer
@@ -606,8 +606,9 @@ Shared API: the clients' existing `find` / `clear_find` (`clearFind`) operations
 Reference: `crates/app/src/browser/views.rs` (`activate`) and the `find_after_load` handling in
 `crates/app/src/browser/events.rs`.
 
-- [ ] Linux — `linux/src/ui.rs`: on a tab switch with `ui.finding` set, `clear_find` the old tab and
-  `find_typed` the text in the new one.
+- [ ] Linux — `linux/src/ui.rs` already clears the old tab and searches the new one on a switch;
+  still missing: searching again once a tab that was asleep, or that navigated, has loaded (the
+  `find_after_load` of macOS).
 - [ ] iOS — `mobile/app/src/ui/panels.rs` (`find`): the same when the active tab changes while the
   find panel shows.
 - [ ] Android — as iOS, shared `mobile/app` code.
@@ -773,19 +774,6 @@ Reference: `crates/app/src/capture_overlay.rs`, `linux/src/ui/capture.rs`.
 - [ ] iOS — needs the Settings › Advanced › Developer pane first (entry below); then a two-tap distance on the
   shared overlay in `mobile/app`, with `State::developer` from `devkit::SETTING`
 - [ ] Android — same as iOS
-
-### Mini-player while the sidebar is hidden (2026-11-22)
-
-What it does: the mini-player of a tab left playing stays reachable when the sidebar is hidden,
-as on macOS, where the floating sidebar shows it.
-Shared API: `browser_core::media::Player`; `tarn_nsh_shared::mini_player`.
-Reference: `crates/app/src/mini_player.rs`, `crates/app/src/sidebar.rs`.
-
-- [x] Windows — same code in `crates/app`
-- [ ] Linux — `linux/src/ui.rs` draws the mini-player and runs its poll timer in the sidebar only;
-  show it (and keep the timer) while the sidebar is hidden
-- [x] iOS — above the bottom bar on phones, in the sidebar on iPad
-- [x] Android — above the bottom bar
 
 ### Springy previews, chevrons and the floating sidebar (2026-11-21)
 

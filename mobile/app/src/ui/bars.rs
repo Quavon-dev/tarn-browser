@@ -24,11 +24,7 @@ const CHIP_GLYPH: f32 = 15.;
 const BURNER: &str = "Burner";
 
 pub(super) fn level_name(level: Option<ShieldLevel>) -> &'static str {
-    match level {
-        Some(ShieldLevel::Standard) | None => "Standard",
-        Some(ShieldLevel::Strict) => "Strict",
-        Some(ShieldLevel::Lockdown) => "Lockdown",
-    }
+    level.unwrap_or_default().label()
 }
 
 fn history_button(ui: Ui, asset: ImageAsset, name: &'static str, command: &'static str, can: fn(&Page) -> bool) -> impl IntoElement {

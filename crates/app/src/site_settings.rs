@@ -39,7 +39,8 @@ actions!(tarn, [SiteSettings]);
 const WIDTH: f32 = 340.;
 const HEADER: f32 = 60.;
 const ROW: f32 = 40.;
-const SHIELD: f32 = 92.;
+const SHIELD: f32 = 92. + SECTION_GAP;
+const SECTION_GAP: f32 = 12.;
 const FOOTER: f32 = 40.;
 const PAD: f32 = 8.;
 const GAP: f32 = 4.;
@@ -487,6 +488,7 @@ impl SiteSettingsWindow {
             .h(px(SHIELD))
             .flex_none()
             .px_3()
+            .pb(px(SECTION_GAP))
             .flex()
             .flex_col()
             .gap_1p5()

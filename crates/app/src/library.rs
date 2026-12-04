@@ -52,6 +52,7 @@ const MEMORY_REFRESH: Duration = Duration::from_secs(2);
 const DELETE_KEY: &str = if cfg!(windows) { "Delete" } else { "⌘⌫" };
 
 mod actions;
+pub(crate) use actions::run_import;
 mod browser_api;
 mod entries;
 use entries::*;

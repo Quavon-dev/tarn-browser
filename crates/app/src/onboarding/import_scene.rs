@@ -98,7 +98,7 @@ pub(super) fn stage(source: Source, icons: Vec<Option<Arc<Image>>>, reduce: bool
 fn page(icons: &[Option<Arc<Image>>], ix: usize, size: f32) -> gpui::Div {
     let square = div().size(px(size)).flex_none().rounded(px(size / 3.)).overflow_hidden();
     match icons.get(ix).cloned().flatten() {
-        Some(image) => square.child(gpui::img(image).size_full()),
+        Some(image) => square.child(gpui::img(image).size_full().rounded(px(size / 3.))),
         None => square.bg(rgb(PAGE_COLOURS[ix])),
     }
 }

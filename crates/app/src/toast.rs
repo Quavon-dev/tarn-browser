@@ -43,6 +43,7 @@ const DOT: f32 = 24.;
 const CLOSE: f32 = 26.;
 const BUTTON_PAD: f32 = 11.;
 const BUTTON_HEIGHT: f32 = 26.;
+const BUTTON_EDGE: f32 = 1.;
 /// The card's left and right border, and a pixel so rounding never cuts the message.
 const EDGES: f32 = 3.;
 /// Between the toast and the window's bottom edge.
@@ -475,6 +476,7 @@ fn card_height(lines: usize) -> f32 {
 fn tone_icon(tone: Tone) -> (Icon, Rgba) {
     match tone {
         Tone::Info => (Icon::Info, Theme::muted()),
+        Tone::Undo => (Icon::Undo, Theme::accent_text()),
         Tone::Success => (Icon::CircleCheck, Theme::success()),
         Tone::Warning => (Icon::TriangleAlert, Theme::warning()),
     }
@@ -490,7 +492,7 @@ fn toast_size(toast: &Toast, window: &Window) -> (f32, usize) {
         let run = style.to_run(text.len());
         f32::from(window.text_system().shape_line(text, px(TEXT), &[run], None).width)
     };
-    let action = toast.action.as_ref().map_or(0., |a| 2. * BUTTON_PAD + measure(a.label().into(), FontWeight::MEDIUM) + GAP);
+    let action = toast.action.as_ref().map_or(0., |a| 2. * (BUTTON_PAD + BUTTON_EDGE) + measure(a.label().into(), FontWeight::MEDIUM) + GAP);
     let (text, rest) = (measure(toast.text.clone(), FontWeight::NORMAL), INSET + DOT + GAP + GAP + action + CLOSE + INSET + EDGES);
     let width = (text + rest).ceil();
     // Words wrap short of the edge, hence the margin on the text's width.
@@ -683,6 +685,7 @@ fn shifted(deck: gpui::Div, down: f32) -> gpui::Div {
 fn secure_card(toast: &Toast, main: WindowHandle<Browser>) -> gpui::Stateful<gpui::Div> {
     let color = match toast.tone {
         Tone::Info => Secure::muted(),
+        Tone::Undo => Secure::accent(),
         Tone::Success => Secure::success(),
         Tone::Warning => Secure::warning(),
     };

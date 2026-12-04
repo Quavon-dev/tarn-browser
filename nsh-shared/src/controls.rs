@@ -241,7 +241,7 @@ pub fn warning_head(glyph: &str, color: Rgba, heading: String, site: String) -> 
 }
 
 pub fn warning_band(row: bool) -> View {
-    let band = view().gap_2().px_6().py_3().bg(Secure::hover());
+    let band = view().gap_2().px_6().py_3().rounded_bl(px(Theme::radius_card())).rounded_br(px(Theme::radius_card())).bg(Secure::hover());
     if row { band.flex_row().flex_wrap().items_center() } else { band }
 }
 
@@ -534,11 +534,9 @@ pub fn switch_track(on: impl Fn() -> bool + Copy + 'static, stretch: impl Fn() -
                 .ml(move || px(if on() { -stretch() } else { 0. }))
                 .h(px(m.thumb))
                 .rounded_full()
-                .bg(move || if on() { Theme::on_fill(Theme::accent_text()) } else { Theme::on_accent() })
+                .bg(Theme::on_accent())
                 .shadow(Theme::elevation(1., 2.))
-                .bind_translate_x(&knob)
-                .transition_colors()
-                .duration(move || transition_ms(POP)),
+                .bind_translate_x(&knob),
         )
 }
 
@@ -834,6 +832,7 @@ pub fn card() -> View {
 pub fn toast(tone: Tone) -> View {
     let (glyph, color) = match tone {
         Tone::Info => (crate::icons::INFO, Theme::muted()),
+        Tone::Undo => (crate::icons::UNDO_2, Theme::accent_text()),
         Tone::Success => (crate::icons::CIRCLE_CHECK, Theme::success()),
         Tone::Warning => (crate::icons::TRIANGLE_ALERT, Theme::warning()),
     };

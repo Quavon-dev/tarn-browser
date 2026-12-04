@@ -16,10 +16,6 @@ use crate::fog::{RAMP, fbm, hash};
 pub const DURATION: Duration = Duration::from_millis(10_800);
 pub const NAME: &str = "Tarn";
 pub const TAGLINE: &str = "The calm, private browser.";
-/// Colours as `0xRRGGBBAA`.
-pub const NAME_COLOR: u32 = 0xf3f7fcff;
-pub const TAGLINE_COLOR: u32 = 0xe1ecfa9e;
-pub const HINT_COLOR: u32 = 0xe1ecfaff;
 /// The size of the name and the tagline at a scale of 1, in points.
 pub const NAME_SIZE: f32 = 72.;
 pub const TAGLINE_SIZE: f32 = 17.;
@@ -60,12 +56,58 @@ const SETTLE: f32 = 8.25;
 const TAGLINE_AT: f32 = 8.85;
 const FADE: (f32, f32) = (10.2, 10.8);
 
-/// The night sky from top to bottom, as `0xRRGGBBAA`; a shell fills its overlay with the lower
-/// one until the first frame is painted.
-pub const SKY: [u32; 2] = [0x0b1a2eff, 0x050b16ff];
-const TONES: [u32; 4] = [0x2a5478, 0x4f8bb8, 0xe3f3fd, 0x8ed1f7];
-const LIT: u32 = 0xd6ecff;
-const LINE: u32 = 0xd6ecff;
+/// The glide's colours: `0xRRGGBBAA` where a field has an alpha, `0xRRGGBB` otherwise.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Palette {
+    /// The sky from top to bottom (RRGGBBAA); a shell fills its overlay with the lower one until
+    /// the first frame is painted.
+    pub sky: [u32; 2],
+    /// The three lights behind the range (RRGGBBAA).
+    glows: [u32; 3],
+    tones: [u32; 4],
+    lit: u32,
+    line: u32,
+    /// The shade behind the name and its strongest opacity.
+    hush: (u32, f32),
+    pub name: u32,
+    pub tagline: u32,
+    pub hint: u32,
+    stars: bool,
+}
+
+/// The glide on a dark system.
+pub const NIGHT: Palette = Palette {
+    sky: [0x0b1a2eff, 0x050b16ff],
+    glows: [0x2f7fd659, 0x5aa8f029, 0x0e3a6e73],
+    tones: [0x2a5478, 0x4f8bb8, 0xe3f3fd, 0x8ed1f7],
+    lit: 0xd6ecff,
+    line: 0xd6ecff,
+    hush: (0x050b16, 0.72),
+    name: 0xf3f7fcff,
+    tagline: 0xe1ecfa9e,
+    hint: 0xe1ecfaff,
+    stars: true,
+};
+
+/// The glide on a light system.
+pub const DAY: Palette = Palette {
+    sky: [0xf4f6f9ff, 0xe6ecf3ff],
+    glows: [0x9cc4ee49, 0xc9ddf321, 0xb9d3ef5e],
+    tones: [0xb7c8d9, 0x7e9fc0, 0x1f4a78, 0x3f7fc0],
+    lit: 0x2f7fd6,
+    line: 0x2f7fd6,
+    hush: (0xf6f8fb, 0.85),
+    name: 0x14233aff,
+    tagline: 0x14233a99,
+    hint: 0x14233aff,
+    stars: false,
+};
+
+impl Palette {
+    pub fn of(light: bool) -> Palette {
+        if light { DAY } else { NIGHT }
+    }
+}
 
 const SHAPE_RIGHT: [[(f32, f32); 4]; 5] = [
     [(50., 21.), (53.4, 21.), (55.6, 23.2), (57.6, 26.4)],
@@ -346,7 +388,7 @@ fn mark_box(s: f32) -> (f32, f32, f32) {
     (mix(REST.0, ICON.0), mix(REST.1, ICON.1), mix(REST.2, ICON.2))
 }
 
-fn ascii(s: f32, w: f32, h: f32, prims: &mut Vec<Prim>) {
+fn ascii(palette: &Palette, s: f32, w: f32, h: f32, prims: &mut Vec<Prim>) {
     let scene = &*SCENE;
     let (k, ox, oy) = fit(w, h);
     if k < 0.05 {
@@ -361,16 +403,17 @@ fn ascii(s: f32, w: f32, h: f32, prims: &mut Vec<Prim>) {
     let (c0, c1) = ((-ox / k / CW).floor() as i32, ((w - ox) / k / CW).ceil() as i32);
     let (r0, r1) = ((-oy / k / RH).floor() as i32, ((h - oy) / k / RH).ceil() as i32);
     let n = (c1 - c0).max(0) as usize;
+    let tones = palette.tones;
     let colors: [u32; 9] = [
-        with_alpha(TONES[0], shown),
-        with_alpha(TONES[1], shown),
-        with_alpha(TONES[2], shown),
-        with_alpha(TONES[3], shown),
-        with_alpha(TONES[0], shown * peak),
-        with_alpha(TONES[1], shown * peak),
-        with_alpha(TONES[2], shown * peak),
-        with_alpha(TONES[3], shown * peak),
-        with_alpha(LIT, shown * lit * 0.55),
+        with_alpha(tones[0], shown),
+        with_alpha(tones[1], shown),
+        with_alpha(tones[2], shown),
+        with_alpha(tones[3], shown),
+        with_alpha(tones[0], shown * peak),
+        with_alpha(tones[1], shown * peak),
+        with_alpha(tones[2], shown * peak),
+        with_alpha(tones[3], shown * peak),
+        with_alpha(palette.lit, shown * lit * 0.55),
     ];
     let size = CW * k / CELL.0;
     for r in r0..r1 {
@@ -388,7 +431,7 @@ fn ascii(s: f32, w: f32, h: f32, prims: &mut Vec<Prim>) {
                         put(8, cell.ch);
                     }
                     Some(cell) => put(cell.tone as usize, cell.ch),
-                    None if hash(c * 3 + 1, (r - star_shift) * 13 + 5) > 0.9965 => put(2, b'*'),
+                    None if palette.stars && hash(c * 3 + 1, (r - star_shift) * 13 + 5) > 0.9965 => put(2, b'*'),
                     None => {}
                 }
                 continue;
@@ -435,7 +478,7 @@ fn ascii(s: f32, w: f32, h: f32, prims: &mut Vec<Prim>) {
     }
 }
 
-fn outline(s: f32, w: f32, h: f32, prims: &mut Vec<Prim>) {
+fn outline(colour: u32, s: f32, w: f32, h: f32, prims: &mut Vec<Prim>) {
     let opacity = 1. - phase(s, SETTLE, 0.9);
     if s < TRACE || opacity <= 0. {
         return;
@@ -461,34 +504,35 @@ fn outline(s: f32, w: f32, h: f32, prims: &mut Vec<Prim>) {
                 }
                 let u = (left / len).min(1.);
                 let to = (p[0].0 + u * (p[1].0 - p[0].0), p[0].1 + u * (p[1].1 - p[0].1));
-                prims.push(Prim::Line { from: place(p[0]), to: place(to), width, color: with_alpha(LINE, alpha * opacity) });
+                prims.push(Prim::Line { from: place(p[0]), to: place(to), width, color: with_alpha(colour, alpha * opacity) });
                 left -= len;
             }
         }
     }
 }
 
-/// What a shell paints for the progress `t` in a `w` × `h` window, back to front: the night sky,
-/// the range and the lake, the shade behind the name, and the outline of the mark.
-pub fn frame(w: f32, h: f32, t: f32) -> Vec<Prim> {
+/// What a shell paints for the progress `t` in a `w` × `h` window, back to front: the sky, the
+/// range and the lake, the shade behind the name, and the outline of the mark.
+pub fn frame_in(palette: &Palette, w: f32, h: f32, t: f32) -> Vec<Prim> {
     let s = seconds(t);
     let (k, ox, oy) = fit(w, h);
     let stage = |x: f32, y: f32| (ox + x * k, oy + y * k);
-    let mut prims = vec![Prim::Rect { rect: Rect::new(0., 0., w, h), radius: 0., paint: Paint::Linear { angle: 180., from: SKY[0], to: SKY[1] } }];
-    for (x, y, radius, color) in [(190., 50., 400., 0x2f7fd659), (900., 310., 330., 0x5aa8f029), (650., 760., 420., 0x0e3a6e73)] {
+    let sky = palette.sky;
+    let mut prims = vec![Prim::Rect { rect: Rect::new(0., 0., w, h), radius: 0., paint: Paint::Linear { angle: 180., from: sky[0], to: sky[1] } }];
+    for ((x, y, radius), color) in [(190., 50., 400.), (900., 310., 330.), (650., 760., 420.)].into_iter().zip(palette.glows) {
         prims.push(Prim::Circle { center: stage(x, y), radius: radius * k, paint: Paint::Radial { inner: color, outer: color & 0xffffff00 } });
     }
-    ascii(s, w, h, &mut prims);
+    ascii(palette, s, w, h, &mut prims);
     let hush = ease_in_out(phase(s, FLY, 1.4));
     if hush > 0. {
         let (x, y) = stage(180., 58.);
         prims.push(Prim::Rect {
             rect: Rect::new(x, y, 760. * k, 640. * k),
             radius: 0.,
-            paint: Paint::Radial { inner: with_alpha(0x050b16, 0.72 * hush), outer: 0x050b1600 },
+            paint: Paint::Radial { inner: with_alpha(palette.hush.0, palette.hush.1 * hush), outer: palette.hush.0 << 8 },
         });
     }
-    outline(s, w, h, &mut prims);
+    outline(palette.line, s, w, h, &mut prims);
     prims
 }
 
@@ -583,7 +627,7 @@ mod tests {
 
     #[test]
     fn the_outline_draws_from_the_summit_then_flies_onto_the_icon() {
-        let lines = |s: f32| frame(1440., 900., at(s)).into_iter().filter(|p| matches!(p, Prim::Line { .. })).count();
+        let lines = |s: f32| frame_in(&NIGHT, 1440., 900., at(s)).into_iter().filter(|p| matches!(p, Prim::Line { .. })).count();
         assert_eq!(lines(TRACE - 0.1), 0);
         assert!(lines(TRACE + 0.5) > 0 && lines(TRACE + 0.5) < lines(FLY));
         assert_eq!(mark_box(FLY), REST);
@@ -610,7 +654,7 @@ mod tests {
     fn every_window_is_filled_and_nothing_leaves_it() {
         for (w, h) in WINDOWS {
             for s in [0.5, 2., 4., 6., 8., 10.] {
-                let prims = frame(w, h, at(s));
+                let prims = frame_in(&NIGHT, w, h, at(s));
                 assert!(prims.len() < 4000, "{w}×{h} at {s}s: {} prims", prims.len());
                 let texts: Vec<_> = prims.iter().filter_map(|p| if let Prim::Text { origin, .. } = p { Some(origin.1) } else { None }).collect();
                 assert!(!texts.is_empty() && texts.iter().all(|y| *y > -20. && *y < h + 20.), "{w}×{h} at {s}s");
@@ -621,9 +665,30 @@ mod tests {
     }
 
     #[test]
+    fn a_light_system_glides_by_day_without_stars() {
+        assert_eq!(Palette::of(false), NIGHT);
+        let stars = |palette: &Palette| {
+            (0..=10).any(|s| {
+                frame_in(palette, 1440., 900., at(s as f32))
+                    .iter()
+                    .any(|p| matches!(p, Prim::Text { text, color, .. } if color >> 8 == palette.tones[2] && text.contains('*')))
+            })
+        };
+        assert!(stars(&NIGHT) && !stars(&DAY));
+        let day = frame_in(&DAY, 1440., 900., at(9.));
+        assert!(matches!(day[0], Prim::Rect { paint: Paint::Linear { from: 0xf4f6f9ff, to: 0xe6ecf3ff, .. }, .. }));
+        let tones: Vec<u32> = DAY.tones.iter().chain([&DAY.lit]).copied().collect();
+        assert!(day.iter().all(|p| match p {
+            Prim::Text { color, .. } => tones.contains(&(color >> 8)),
+            Prim::Line { color, .. } => color >> 8 == 0x2f7fd6,
+            _ => true,
+        }));
+    }
+
+    #[test]
     fn an_empty_window_draws_nothing() {
         for (w, h) in [(800., 0.), (800., 1.), (0., 600.), (0., 0.)] {
-            assert!(frame(w, h, at(4.)).iter().all(|p| !matches!(p, Prim::Text { .. })), "{w}×{h}");
+            assert!(frame_in(&NIGHT, w, h, at(4.)).iter().all(|p| !matches!(p, Prim::Text { .. })), "{w}×{h}");
         }
     }
 

@@ -520,7 +520,7 @@ fn warning_head(glyph: Icon, color: gpui::Rgba, heading: impl Into<gpui::SharedS
 }
 
 fn warning_band() -> gpui::Div {
-    div().px_6().py_3p5().flex().items_center().gap_2().bg(Secure::hover())
+    div().px_6().py_3p5().flex().items_center().gap_2().rounded_b(px(Theme::radius_card() - 1.)).bg(Secure::hover())
 }
 
 /// The certificate error page of `key`'s tab, if it shows one.

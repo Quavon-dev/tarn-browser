@@ -10,12 +10,14 @@ use browser_core::frame::Preset;
 use browser_core::layout::TabPlacement;
 use browser_core::onboarding::glide;
 use browser_core::onboarding::privacy::{self, Choice, Group};
-use browser_core::onboarding::{self as setup, ANGLES, APPS, Bar, Client, Flow, Follow, Pace, SAMPLE_TABS, Source, Step, Target};
+use browser_core::onboarding::{self as setup, ANGLES, APPS, Bar, Client, Flow, Follow, Look, SAMPLE_TABS, Source, Step, Target};
 use browser_core::theme_library::Tint;
 use nsh_core::prelude::*;
 use shield::ShieldLevel;
 use tarn_nsh_shared::controls::{group, pressable, segmented};
 use tarn_nsh_shared::grouped::{self, Mark};
+use tarn_nsh_shared::tour::{self, Hooks, Shown};
+use tarn_nsh_shared::tour_art::turning_card;
 
 use super::mac::TouchKeys;
 use super::{Screen, Ui, caption, icons, pill, small};
@@ -32,12 +34,14 @@ pub struct State {
     error: Option<String>,
     /// The first-launch intro plays over the card.
     intro: Option<Instant>,
+    /// The glide played, so Hello stands where it landed.
+    glided: bool,
 }
 
 impl PartialEq for State {
     fn eq(&self, o: &Self) -> bool {
         let f = (&self.flow, &o.flow);
-        (f.0.at, &f.0.steps, &f.0.choices) == (f.1.at, &f.1.steps, &f.1.choices)
+        (f.0.scene(), f.0.at, &f.0.steps, &f.0.choices, self.glided) == (f.1.scene(), f.1.at, &f.1.steps, &f.1.choices, o.glided)
             && (f.0.editing(), f.0.hue_shade(), &self.error, self.intro) == (f.1.editing(), f.1.hue_shade(), &o.error, o.intro)
     }
 }
@@ -78,11 +82,12 @@ pub fn open(ui: Ui) {
     let Some(flow) = ui.read_data(|s| {
         let (profile, space) = s.setup_target()?;
         setup::begin(&s.core.disk).ok();
-        Some(Flow::new(&Target { store: &s.core.disk, keys: &TouchKeys::current(), profile, space, now: browser_core::now() }, client(ui), Vec::new(), false))
+        let t = Target { store: &s.core.disk, keys: &TouchKeys::current(), profile, space, now: browser_core::now() };
+        Some(Flow::new(&t, client(ui), Vec::new(), false))
     }) else {
         return;
     };
-    ui.setup.set(Some(State { flow, error: None, intro: None }));
+    ui.setup.set(Some(State { flow, error: None, intro: None, glided: false }));
     ui.show(Screen::Setup);
 }
 
@@ -111,6 +116,7 @@ pub fn watch(ui: Ui) {
         if first && !tarn_nsh_shared::motion::reduced() {
             std::thread::spawn(glide::warm);
             set_intro(ui, Some(Instant::now()));
+            ui.setup.update(|s| s.iter_mut().for_each(|s| s.glided = true));
         }
     }
 }
@@ -435,9 +441,6 @@ fn plain<T>(list: impl IntoIterator<Item = (T, &'static str, &'static str)>) -> 
 
 fn body(ui: Ui, step: Step) -> AnyElement {
     match step {
-        Step::Welcome => {
-            options(ui, plain(Pace::ALL.map(|p| (p, p.label(), p.note()))), |s| s.flow.choices.pace, |s, v| s.flow.choices.pace = v).into_element()
-        }
         Step::NewTab => options(ui, plain(setup::NEW_TAB), |s| s.flow.choices.start_page, |s, v| s.flow.choices.start_page = v).into_element(),
         Step::Habits => grouped::option_group()
             .children(setup::habits(client(ui)).map(|(ix, habit)| {
@@ -907,7 +910,6 @@ fn preview(ui: Ui, step: Step, big: bool) -> AnyElement {
                 .child(image(icons::SEARCH).w(px(16.)).h(px(16.)).tint_color(Theme::faint));
             centre.child(field).child(small("Nothing is sent until you search").text_color(Theme::muted)).into_element()
         }
-        Step::Welcome => centre.gap_6().child(constellation(ui, big)).child(preview_pill(c.pace.label().to_owned())).into_element(),
         Step::NewTab => {
             let subject = if c.start_page {
                 view()
@@ -953,7 +955,7 @@ fn preview(ui: Ui, step: Step, big: bool) -> AnyElement {
         }
         Step::Ready => centre
             .gap_6()
-            .child(mini_window(ui, &c, window_width, 1))
+            .children(card(ui).map(|card| turning_card(card, if big { 1. } else { 0.8 }, false)))
             .child(view().flex_row().items_center().gap_3().child(mark(ui, 28.)).child(title("Ready when you are", 20.)))
             .into_element(),
         _ => {
@@ -983,9 +985,95 @@ fn up_next(step: Step) -> View {
         .child(small(step.note()))
 }
 
-/// Setup in the page area: on a tablet the questions sit beside a live preview; a phone stacks
-/// them with a compact preview and keeps the buttons at the bottom.
+/// Every detail in the page area, once the tour hands over to it.
 pub fn page(ui: Ui) -> impl IntoElement {
+    let touring = computed(move || ui.setup.with(|s| s.as_ref().map(|s| s.flow.scene().is_some())));
+    dynamic(move || (touring.get() == Some(false)).then(|| steps_page(ui)))
+}
+
+/// The tour's scenes over the whole screen while setup shows them; every detail stays a page.
+pub fn tour_layer(ui: Ui) -> impl IntoElement {
+    let touring = computed(move || ui.screen.get() == Screen::Setup && ui.setup.with(|s| s.as_ref().is_some_and(|s| s.flow.scene().is_some())));
+    dynamic(move || touring.get().then(|| tour_page(ui)))
+}
+
+/// The setup profile's Shield card.
+fn card(ui: Ui) -> Option<browser_core::shield_card::Card> {
+    ui.read_data(|s| {
+        let (profile, _) = s.setup_target()?;
+        let name = engine::view_policy::title(&s.core.disk.profile(profile).ok()?.name);
+        browser_core::shield_card::read(&s.core.disk, profile, false, name, browser_core::now())
+    })
+}
+
+fn shown(ui: Ui) -> Option<Shown> {
+    let opened_in = ui.setup.with(|s| s.as_ref().map(|s| (s.flow.profile, s.flow.space)));
+    if opened_in.is_none() || ui.read_data(|s| s.setup_target()) != opened_in {
+        return None;
+    }
+    ui.setup.with(|s| {
+        let s = s.as_ref()?;
+        Some(Shown {
+            scene: s.flow.scene()?,
+            look: s.flow.shown_look(!dark()),
+            tabs: s.flow.offers_tabs().then_some(s.flow.choices.tabs),
+            source: s.flow.choices.source,
+            kinds: s.flow.bring_kinds(),
+            brought: None,
+            importing: false,
+            shield: s.flow.choices.shield,
+            error: s.error.clone(),
+        })
+    })
+}
+
+/// The tour's scenes: stacked on a phone, centred as on desktop on a tablet; the glide over them
+/// on the first launch.
+fn tour_page(ui: Ui) -> AnyElement {
+    let read = computed(move || shown(ui));
+    let glided = ui.setup.with_untracked(|s| s.as_ref().is_some_and(|s| s.glided));
+    let playing = computed(move || ui.setup.with(|s| s.as_ref().and_then(|s| s.intro)));
+    let hooks = Hooks {
+        next: Box::new(move || act(ui, |s, t| s.flow.next(t))),
+        skip: Box::new(move || act(ui, |s, t| s.flow.skip(t))),
+        go: Box::new(move |scene| {
+            act(ui, move |s, t| {
+                s.flow.go(t, scene);
+                Follow::default()
+            })
+        }),
+        source: Box::new(move |source| act(ui, move |s, t| s.flow.pick_source(t, source))),
+        fresh: Box::new(move || act(ui, |s, t| s.flow.start_fresh(t))),
+        look: Box::new(move |look| act(ui, move |s, t| s.flow.choose(t, |c| c.pick_look(look)))),
+        tabs: Box::new(move |tabs| act(ui, move |s, t| s.flow.choose(t, |c| c.tabs = tabs))),
+        level: Box::new(move |level| act(ui, move |s, t| s.flow.choose(t, |c| c.shield = level))),
+        every_detail: Box::new(move || {
+            act(ui, |s, t| {
+                s.flow.every_detail(t);
+                Follow::default()
+            })
+        }),
+        logo: Box::new(move |source, size| source_logo(ui, source, size).into_element()),
+        mark: Box::new(move |size| mark(ui, size).into_element()),
+        card: Box::new(move || card(ui)),
+        below_levels: None,
+    };
+    let stage = move |ix: usize| read.with(|s| s.as_ref().map_or(Look::Night, |s| s.look)).colours().stage[ix];
+    view()
+        .absolute()
+        .inset_0()
+        .p_safe_area()
+        .bg_linear(deg(180.))
+        .gradient_from(move || rgb(stage(0)))
+        .gradient_to(move || rgb(stage(1)))
+        .child(tour::tour(read, Rc::new(hooks), client(ui), glided))
+        .child(dynamic(move || playing.get().map(|start| intro_veil(ui, start))))
+        .into_element()
+}
+
+/// Every detail: on a tablet the questions sit beside a live preview; a phone stacks them with a
+/// compact preview and keeps the buttons at the bottom.
+fn steps_page(ui: Ui) -> AnyElement {
     let shown = computed(move || {
         let opened_in = ui.setup.with(|s| s.as_ref().map(|s| (s.flow.profile, s.flow.space)));
         if opened_in.is_none() || ui.read_data(|s| s.setup_target()) != opened_in {
@@ -1035,20 +1123,24 @@ pub fn page(ui: Ui) -> impl IntoElement {
             }));
         let footer = grouped::band()
             .px_4()
-            .children((at > 0).then(|| {
-                grouped::raised_button(super::icon_button(icons::BACK, "Back", move || {
-                    act(ui, |s, t| {
-                        s.flow.back(t);
-                        Follow::default()
-                    })
-                }))
-            }))
+            .child(grouped::raised_button(super::icon_button(icons::BACK, "Back", move || {
+                act(ui, |s, t| {
+                    s.flow.back(t);
+                    Follow::default()
+                })
+            })))
             .child(grouped::glow_pill(primary, move || act(ui, |s, t| s.flow.next(t))).flex_1())
             .children((at + 1 < count).then(|| pill("Skip", move || act(ui, |s, t| s.flow.skip(t)))));
         let column = view()
             .flex_1()
             .child(
-                view().flex_1().gap_3().px_4().pt_4().child(header).child(scroll().key(format!("setup-{at}")).flex_1().child(view().pb_4().child(questions))),
+                view().flex_1().gap_3().px_4().pt_4().child(header).child(
+                    view()
+                        .relative()
+                        .flex_1()
+                        .child(scroll().key(format!("setup-{at}")).flex_1().child(view().pb_6().child(questions)))
+                        .child(grouped::band_fade()),
+                ),
             )
             .child(footer);
         let card = super::surface(Theme::radius_card()).flex_1().mx_2().mt_1().mb_2().overflow_hidden().bind_motion(&tarn_nsh_shared::motion::popup_in());
@@ -1095,12 +1187,21 @@ mod tests {
             follow
         };
         step(&mut shell, &mut |f, t| {
-            assert_eq!(f.step(), Step::Welcome);
+            assert_eq!(f.scene(), Some(setup::Scene::Hello));
             f.next(t)
         });
-        step(&mut shell, &mut |f, t| f.choose(t, |c| c.pick_source(Source::Chrome)));
+        step(&mut shell, &mut |f, t| f.pick_source(t, Source::Chrome));
         assert_eq!((shell.tab_placement, browser_core::frame::margin(&shell.core.disk)), (TabPlacement::Top, 0));
-        let mut shield = None;
+        let mut shield = step(&mut shell, &mut |f, t| {
+            f.go(t, setup::Scene::Shield);
+            let picked = f.choose(t, |c| c.shield = ShieldLevel::Lockdown);
+            assert_eq!(picked.shield, Some(ShieldLevel::Lockdown), "Lockdown asks on its own scene");
+            f.sync_shield(t);
+            assert_eq!(f.choices.shield, ShieldLevel::default(), "a cancelled question shows the level the profile kept");
+            f.every_detail(t);
+            picked
+        })
+        .shield;
         let mut finished = false;
         while !finished {
             let follow = step(&mut shell, &mut |f, t| match f.step() {
@@ -1128,13 +1229,6 @@ mod tests {
                 Step::Apps => {
                     f.choose(t, |c| c.apps = vec![0, 5]);
                     f.next(t)
-                }
-                Step::Shield => {
-                    let picked = f.choose(t, |c| c.shield = ShieldLevel::Lockdown);
-                    assert_eq!(picked.shield, Some(ShieldLevel::Lockdown), "Lockdown asks on its own step");
-                    f.sync_shield(t);
-                    assert_eq!(f.choices.shield, ShieldLevel::default(), "a cancelled question shows the level the profile kept");
-                    Follow { shield: picked.shield, ..f.next(t) }
                 }
                 _ => f.next(t),
             });

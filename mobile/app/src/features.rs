@@ -45,6 +45,9 @@ impl<D: Platform> Shell<D> {
     }
 
     pub fn notice_tone(&self) -> browser_core::toast::Tone {
+        if self.can_undo() {
+            return browser_core::toast::Tone::Undo;
+        }
         self.tone.as_ref().filter(|(text, _)| self.notice.as_ref() == Some(text)).map_or_else(Default::default, |(_, tone)| *tone)
     }
 

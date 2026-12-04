@@ -29,8 +29,13 @@ fn the_original_logo_pref_shows_the_original_mark() {
         }
     });
     app.wait_for("label:Menu").unwrap();
-    app.wait_for("label:Close Setup").unwrap();
-    app.press("label:Close Setup").unwrap();
+    app.wait_for("label:Get started").unwrap();
+    if app.screen().matches("label:Skip Intro").unwrap() {
+        app.press("label:Skip Intro").unwrap();
+    }
+    app.press("label:Get started").unwrap();
+    app.wait_for("label:Skip").unwrap();
+    app.press("label:Skip").unwrap();
     app.wait_for("label:Menu").unwrap();
     let marks = marks.lock().unwrap();
     assert!(!marks.is_empty() && marks.iter().all(|&original| original), "only the original mark shows: {marks:?}");

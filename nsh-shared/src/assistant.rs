@@ -29,7 +29,7 @@ use crate::controls::{
     row_action, section_with, segmented, signal_field, switch_row, target_size,
 };
 use crate::icons;
-use crate::panes::{Fold, fold};
+use crate::panes::{Fold, Folds};
 use crate::theme::{Paint, TEXT, TEXT_SMALL, TEXT_TITLE, Theme, faded, glow};
 
 pub const ABOUT: &str = "Answers questions in a chat beside the page. Never in a private space, a burner tab or on a Lockdown page.";
@@ -745,7 +745,8 @@ fn size(bytes: usize) -> String {
 
 /// Settings › Extensions & AI for the current profile: the switch, the provider, Connect and Disconnect, and
 /// what is sent where, then the Commands and Chats folds under More.
-pub fn settings_pane<H: Host>(host: H, chat: Chat, folds: Signal<Vec<Fold>>) -> AnyElement {
+/// `more` adds the client's own folds to the group under More.
+pub fn settings_pane<H: Host>(host: H, chat: Chat, folds: Signal<Vec<Fold>>, more: impl Fn(Folds) -> Folds + Copy + 'static) -> AnyElement {
     let rev = signal(0u64);
     let chats = signal(0u64);
     let token = signal(String::new());
@@ -778,7 +779,9 @@ pub fn settings_pane<H: Host>(host: H, chat: Chat, folds: Signal<Vec<Fold>>) -> 
     dynamic(move || {
         rev.get();
         let Some(profile) = host.origin().filter(|o| o.kind == ProfileKind::Normal).map(|o| o.profile) else {
-            return Some(view().gap_2().child(hint(ABOUT)).child(group().child(empty(icons::LOCK, NOT_HERE, None))));
+            let more = more(Folds::default());
+            let more = (!more.is_empty()).then(|| view().child(section_with("More", "")).child(more.view()));
+            return Some(view().gap_2().child(hint(ABOUT)).child(group().child(empty(icons::LOCK, NOT_HERE, None))).children(more));
         };
         let on = ai_on(host, profile);
         let chosen = host.with_store(settings::provider);
@@ -903,17 +906,21 @@ pub fn settings_pane<H: Host>(host: H, chat: Chat, folds: Signal<Vec<Fold>>) -> 
                         .child(group().p_3().child(hint(SENT)))
                 })
                 .child(section_with("More", ""))
-                .when(on, |v| v.child(fold(folds, Fold::Commands, icons::COMMAND, None, move || commands_section(host, profile))))
-                .child(fold(
-                    folds,
-                    Fold::Chats,
-                    icons::HISTORY,
-                    move || {
-                        chats.get();
-                        Some(SharedString::from(saved_chats(chat_count(host, profile))))
-                    },
-                    move || chats_section(host, profile, chats),
-                )),
+                .child({
+                    let rows = Folds::default();
+                    let rows = if on { rows.fold(folds, Fold::Commands, icons::COMMAND, None, move || commands_section(host, profile)) } else { rows };
+                    more(rows.fold(
+                        folds,
+                        Fold::Chats,
+                        icons::HISTORY,
+                        move || {
+                            chats.get();
+                            Some(SharedString::from(saved_chats(chat_count(host, profile))))
+                        },
+                        move || chats_section(host, profile, chats),
+                    ))
+                    .view()
+                }),
         )
     })
     .into_element()

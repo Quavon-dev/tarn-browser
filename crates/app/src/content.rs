@@ -34,7 +34,6 @@ use crate::browser::{Browser, CommandMode, Suggestion, Target};
 use crate::prefs::Pref;
 use crate::profiles::profile_dot;
 use crate::sidebar::site_icon;
-use crate::toolbar::shield_badge;
 
 fn floating() -> gpui::Div {
     ui::controls::raised_secure_surface(Theme::radius_panel(), Elevation::Floating.offset_blur()).mb_2().flex_none().text_size(px(TEXT))
@@ -133,6 +132,10 @@ pub(crate) fn held_width(held: &RefCell<HeldWidths>, view: &Rc<WebView>, width: 
 /// How much the page area's left gutter narrows as the sidebar shows; the sidebar's share of the
 /// page's width is its own width less this.
 const GUTTER_SHIFT: f32 = 2.;
+
+pub(crate) fn page_left(b: &Browser) -> f32 {
+    Theme::frame() - gutter_shift() * b.sidebar_shown()
+}
 
 fn gutter_shift() -> f32 {
     GUTTER_SHIFT.min(Theme::frame())
@@ -330,7 +333,7 @@ fn floating_panel(b: &mut Browser, items: Vec<(Ghost, gpui::Div)>, reduce: bool,
         cards.insert((*ix).min(cards.len()), ghost.into_any_element());
     }
     let frame = Theme::frame();
-    let left = frame - gutter_shift() * b.sidebar_shown();
+    let left = page_left(b);
     let area = div().absolute().top_0().bottom(px(frame)).left(px(left)).right(px(frame)).child(crate::address::measure(b.address.content.clone()));
     div().flex_1().min_h_0().relative().flex().flex_col().p(px(frame)).pt_0().pl(px(left)).text_color(Theme::text()).child(area).children(cards)
 }
@@ -344,7 +347,7 @@ fn page_body(b: &mut Browser, window: &mut Window, blocked: Option<&crate::block
 
     if let Some(editor) = crate::profiles::render_editor(b, window, cx) {
         leaving(editor)
-    } else if let Some(setup) = crate::onboarding::render(b, cx) {
+    } else if let Some(setup) = crate::onboarding::render(b, window, cx) {
         setup
     } else if b.shortcuts_open {
         leaving(pop_in(div().flex_1().min_h_0().flex().flex_col().child(crate::shortcuts::render(&b.shortcuts_scroll, cx)), "shortcuts", reduce))
@@ -1214,16 +1217,16 @@ fn start_shield(level: shield::ShieldLevel) -> Stateful<gpui::Div> {
         .gap_1p5()
         .rounded(px(Theme::radius_control(28.)))
         .bg(Secure::chip())
-        .child(div().absolute().inset_0().rounded(px(Theme::radius_control(28.))).bg(Secure::well()).border_t_1().border_color(Secure::well_edge()))
+        .map(|d| crate::toolbar::secure_field(d, Theme::radius_control(28.)))
         .cursor_pointer()
         .relative()
         .child(hover_fill_with(Theme::radius_control(28.), Secure::hover(), Secure::pressed()))
-        .tooltip(tooltip(format!("Shield: {} — Change Level", shield_badge(level)), None))
+        .tooltip(tooltip(format!("Shield: {} — Change Level", level.label()), None))
         .font_family(ui::theme::SYSTEM_FONT)
         .text_size(px(TEXT_SMALL))
         .text_color(Secure::muted())
         .child(icon(Icon::Shield, 12., Secure::muted()))
-        .child(shield_badge(level))
+        .child(level.label())
 }
 
 /// Height of the search row the effect frames; flames rise from its top edge.

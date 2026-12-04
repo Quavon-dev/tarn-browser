@@ -10,8 +10,8 @@ use gpui::{
 use shield::ShieldLevel;
 use store::{AiCommand, Id};
 use ui::controls::{
-    button, empty_state, field, group, icon_text_button, leading_icon, note, row, row_action, section, segment, segmented, switch_row, tab_stop, text_block,
-    text_lines, wide_row,
+    button, empty_state, field, group, icon_text_button, last_row, leading_icon, note, row, row_action, section, segment, segmented, switch_row, tab_stop,
+    text_block, text_lines, wide_row,
 };
 use ui::icon::Icon;
 use ui::text::bounded_title;
@@ -20,7 +20,7 @@ use ui::theme::{TEXT_SMALL, Theme};
 
 use crate::prefs::Pref;
 
-use super::{SettingsWindow, Snapshot, editor_actions, editor_row, label, value, warning};
+use super::{FoldRow, SettingsPane, SettingsWindow, Snapshot, editor_actions, editor_row, label, value, warning};
 use browser_core::settings_layout::Fold;
 
 pub(super) struct Pane {
@@ -334,21 +334,19 @@ impl SettingsWindow {
         let commands = profile.filter(|p| p.ai_enabled && p.shield_level != ShieldLevel::Lockdown).map(|p| p.id);
         let commands = commands.map(|id| {
             let open = !self.folded(Fold::Commands);
-            self.fold(Fold::Commands, Icon::Command, None, open.then(|| self.commands(s, id, window, cx).into_any_element()), cx)
+            FoldRow::Fold(Fold::Commands, Icon::Command, None, open.then(|| self.commands(s, id, window, cx).into_any_element()))
         });
         let chats = chats.map(|id| {
             let open = !self.folded(Fold::Chats);
-            self.fold(Fold::Chats, Icon::History, Some(chat_count(s.chats)), open.then(|| self.chats(s, id, cx).into_any_element()), cx)
+            FoldRow::Fold(Fold::Chats, Icon::History, Some(chat_count(s.chats)), open.then(|| self.chats(s, id, cx).into_any_element()))
         });
         let agent_open = !self.folded(Fold::AgentControl);
-        let agent = self.fold(Fold::AgentControl, Icon::Code, None, agent_open.then(|| self.agent_control(s, cx).into_any_element()), cx);
+        let agent = FoldRow::Fold(Fold::AgentControl, Icon::Code, None, agent_open.then(|| self.agent_control(s, cx).into_any_element()));
         div()
             .child(self.full_access(s, cx))
             .child(self.ai_features(s, window, cx))
             .child(section("More"))
-            .children(commands)
-            .children(chats)
-            .child(agent)
+            .child(self.folds(SettingsPane::Ai, commands.into_iter().chain(chats).chain([agent]).collect(), cx))
             .into_any_element()
     }
 
@@ -356,7 +354,7 @@ impl SettingsWindow {
     fn full_access(&self, s: &Snapshot, cx: &mut Context<Self>) -> gpui::Div {
         let assistant = s.profile.as_ref().filter(|p| !s.private && !s.burner && p.shield_level != ShieldLevel::Lockdown).map(|p| (p.id, p.ai_enabled));
         let full = s.prefs.get(Pref::AgentControl) && assistant.is_none_or(|(_, ai)| ai);
-        let full_row = switch_row(
+        let full_row = last_row(switch_row(
             "ai-full-access",
             true,
             div()
@@ -369,7 +367,7 @@ impl SettingsWindow {
                 .child(leading_icon(Icon::Sparkles))
                 .child(text_block(browser_core::agent::FULL_ACCESS, browser_core::agent::DETAIL_FULL_ACCESS)),
             full,
-        )
+        ))
         .on_click(cx.listener(move |this, _, _, cx| {
             this.with_browser(cx, |b, _, cx| {
                 if let Some((id, _)) = assistant {
@@ -399,7 +397,7 @@ impl SettingsWindow {
                 .child(section("Assistant"))
                 .child(
                     group().child(
-                        switch_row(
+                        last_row(switch_row(
                             "ai-enabled",
                             true,
                             div().flex_1().flex_basis(px(0.)).min_w_0().flex().items_center().gap_3().child(leading_icon(Icon::Sparkles)).child(text_block(
@@ -407,7 +405,7 @@ impl SettingsWindow {
                                 "Each profile has its own switch; it starts off.",
                             )),
                             on,
-                        )
+                        ))
                         .on_click(cx.listener(move |this, _, _, cx| this.with_browser(cx, |b, _, cx| b.set_profile_ai(id, !on, cx)))),
                     ),
                 )
@@ -461,12 +459,12 @@ impl SettingsWindow {
                     .child(div().flex_1().child(field(focused).py_0p5().child(self.ai.cli.clone())))
                     .child(tab_stop(button("ai-cli", "Save", false)).on_click(cx.listener(move |this, _, _, cx| this.save_cli(cli, cx))));
                 let all_access = s.all_access;
-                let access = switch_row(
+                let access = last_row(switch_row(
                     "ai-all-access",
                     false,
                     div().flex_1().min_w_0().child(text_block(ai_settings::ALL_ACCESS_TITLE, ai_settings::ALL_ACCESS_DETAIL)),
                     all_access,
-                )
+                ))
                 .on_click(cx.listener(move |this, _, window, cx| this.toggle_all_access(cli, !all_access, window, cx)));
                 let mut cli_group = group().child(providers).child(path);
                 if cli == Provider::ClaudeCli {
@@ -520,14 +518,20 @@ impl SettingsWindow {
     fn agent_control(&self, s: &Snapshot, cx: &mut Context<Self>) -> gpui::Div {
         let on = s.prefs.get(Pref::AgentControl);
         let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "tarn".into());
-        let mut out =
-            div().pt_2().child(group().child(self.pref_row(true, Pref::AgentControl, "Let AI agents control Tarn", browser_core::agent::DETAIL, on, cx)));
+        let mut out = div().pt_2().child(group().child(last_row(self.pref_row(
+            true,
+            Pref::AgentControl,
+            "Let AI agents control Tarn",
+            browser_core::agent::DETAIL,
+            on,
+            cx,
+        ))));
         if on && crate::agent::SIGNED_IN {
             let (profile, tabs) = (s.prefs.get(Pref::AgentProfile), s.prefs.get(Pref::AgentTabs));
             out = out.child(
                 group()
                     .child(self.pref_row(true, Pref::AgentProfile, "Let agents use your profile", browser_core::agent::DETAIL_PROFILE, profile, cx))
-                    .child(self.pref_row(false, Pref::AgentTabs, "Let agents use your tabs", browser_core::agent::DETAIL_TABS, tabs, cx)),
+                    .child(last_row(self.pref_row(false, Pref::AgentTabs, "Let agents use your tabs", browser_core::agent::DETAIL_TABS, tabs, cx))),
             );
         }
         if on {

@@ -13,8 +13,9 @@ All notable changes to Tarn are documented in this file. The format is based on
   follows one tighter scale with headings in sentence case. The command bar is quieter: no boxes
   behind icons, one grey shortcut label, "…" only on the highlighted row, and a footer that says what
   Return and → do. The start page shows your pinned tabs under the search card, and hides them while
-  you type. Liquid Glass is offered on every client: the system's glass on macOS and iOS 26, a
-  see-through glass Tarn draws on Windows, Linux, Android and older systems. Settings groups the
+  you type. Style › Glass now also turns the controls to glass on every client: the system's Liquid
+  Glass on macOS and iOS 26, a see-through glass Tarn draws on Windows, Linux, Android and older
+  systems; there is no separate Liquid Glass switch. Settings groups the
   rows of each section on one raised card, as System Settings does, with sunken pickers and the
   selected tab as a raised pill; on iPad and phones the same groups open as a pushed list. The
   Library has a sunken search field, sentence-case sections with space between them, a quiet count
@@ -64,6 +65,15 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- A new first run: after the opening glide, five short scenes ask what most people set once. Bring
+  your bookmarks, history and sign-ins over from the browser you used, which is read only once you
+  press Continue and then counts up what came over; pick a look (Night, Daylight or Dusk) with
+  tabs on the side or on top; see Shield stop trackers on a sample page built into Tarn and pick
+  Standard, Strict or Lockdown; then meet your Shield card. From there, Start browsing keeps every
+  choice, or Set up every detail opens the full step-by-step setup, whose last step now shows your
+  Shield card. Return goes on, ← goes back and Esc skips, keeping Tarn's defaults. A new install
+  follows the system's light or dark appearance until you pick a look.
+
 - Pull to reload on iOS and Android: pulling a page down from its very top reloads it, with the
   platform's own spinner in the theme's accent, in every layout. Pulling further down the page
   just scrolls.
@@ -110,14 +120,14 @@ All notable changes to Tarn are documented in this file. The format is based on
 - On macOS and Windows the link preview and the small window for links from other apps move when
   you drag their title, and resize from their right edge, bottom edge and bottom-right corner.
 - On macOS and Windows an extension's sign-in window moves when you drag its title.
-- Settings › Appearance › Liquid Glass, off by default, on macOS 26 and later: buttons, switches,
+- Settings › Appearance › Style › Glass (Solid by default) on macOS 26 and later: buttons, switches,
   menus, text fields, the address field, the active tab, pinned sites, group cards, tooltips, the find
   bar, the command bar and every pop-up use the system's Liquid Glass; pop-ups and the command bar
   float over the page as glass. Clearness sets how much of what sits behind shows through, from
-  tinted with the theme's colours to clear. The window and the sidebar look as before.
-- Settings › Appearance › Liquid Glass on iOS 26 and later, off by default: toolbar buttons, the
-  address field, pills, segmented controls, the selected tab, pinned sites and group cards use the
-  system's Liquid Glass, with the same Clearness as on macOS.
+  tinted with the theme's colours to clear.
+- Settings › Appearance › Style › Glass on iOS 26 and later: toolbar buttons, the address field, pills, segmented
+  controls, the selected tab, pinned sites and group cards use the system's Liquid Glass, with the
+  same Clearness as on macOS.
 - Backdrops can hold creatures: animals that Tarn simulates as a flock and draws on the start
   page's cell grid, built from parts and animated by short maths formulas, so anyone can write new
   ones as a file. They can shy away from your pointer or come to a click. On every client.

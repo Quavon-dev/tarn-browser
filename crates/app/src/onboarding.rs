@@ -10,7 +10,7 @@ use browser_core::command::ENGINES;
 use browser_core::layout::TabPlacement;
 use browser_core::onboarding::glide;
 use browser_core::onboarding::privacy;
-use browser_core::onboarding::{self as setup, ANGLES, APPS, Bar, Client, Flow, Follow, Pace, SAMPLE_TABS, Source, Step, Target};
+use browser_core::onboarding::{self as setup, ANGLES, APPS, Bar, Client, Flow, Follow, SAMPLE_TABS, Source, Step, Target};
 use browser_core::shortcuts::CtrlTab;
 use browser_core::theme_library::Tint;
 use gpui::{
@@ -27,6 +27,7 @@ use ui::theme::{Elevation, TEXT, TEXT_SMALL, Theme};
 use crate::browser::Browser;
 
 mod import_scene;
+mod tour;
 
 const LOOP: Duration = Duration::from_millis(2400);
 
@@ -43,10 +44,13 @@ pub(crate) struct Setup {
     /// The first-launch intro plays over the window from its first frame.
     intro: bool,
     intro_start: Cell<Option<Instant>>,
+    /// The intro's colours, from the system's appearance when setup opened.
+    palette: glide::Palette,
     /// The tab that was showing when setup opened over it, shown again when setup ends.
     resume: Option<browser_core::tabs::TabKey>,
     /// The profile's first bookmarks, whose stored icons the import step's pages show.
     pages: Vec<String>,
+    tour: tour::Tour,
 }
 
 fn installed_icons() -> Icons {
@@ -72,6 +76,7 @@ impl Browser {
         let t = Target { store: &core.disk, keys: &crate::shortcuts::MAC, profile, space, now: browser_core::now() };
         let found = std::env::home_dir().map(|home| browser_core::import::sources(&home)).unwrap_or_default();
         let flow = Flow::new(&t, Client::Desktop, found, browser_core::import::available());
+        warm_intro();
         if let Some(view) = self.active_view() {
             view.set_visible(false);
         }
@@ -87,8 +92,10 @@ impl Browser {
             icons: Vec::new(),
             intro: false,
             intro_start: Cell::new(None),
+            palette: glide::Palette::of(matches!(window.appearance(), gpui::WindowAppearance::Light | gpui::WindowAppearance::VibrantLight)),
             resume,
             pages: setup::import_step::pages(&core.disk, profile),
+            tour: tour::Tour::new(),
         });
         cx.spawn(async move |this, cx| {
             let icons = cx.background_executor().spawn(async { installed_icons() }).await;
@@ -297,14 +304,17 @@ impl Browser {
         self.setup_act(window, cx, |s, t| s.flow.pick_swatch(t, colour));
     }
 
-    /// Esc, bound to `CloseOverlay`, ends the intro or else closes setup.
+    /// Esc, bound to `CloseOverlay`, ends the intro, skips the tour or closes setup.
     pub(crate) fn setup_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(s) = self.setup.as_mut().filter(|s| s.intro) {
             s.intro = false;
             return cx.notify();
         }
         if self.setup.is_some() && self.setup_shown() {
-            self.finish_setup(window, cx);
+            match self.setup.as_ref().and_then(|s| s.flow.scene()) {
+                Some(_) => self.setup_skip(window, cx),
+                None => self.finish_setup(window, cx),
+            }
         }
     }
 
@@ -319,9 +329,11 @@ impl Browser {
             return cx.stop_propagation();
         }
         let on_control = window.focused(cx).is_some_and(|f| f != s.focus && f != self.focus);
+        let in_tour = s.flow.scene().is_some();
         let k = &e.keystroke;
         match k.key.as_str() {
-            "enter" if !on_control && !k.modifiers.modified() => self.setup_continue(window, cx),
+            "enter" if !on_control && !k.modifiers.modified() => self.tour_primary(window, cx),
+            "left" if in_tour && !on_control && !k.modifiers.modified() => self.setup_back(window, cx),
             "[" if k.modifiers.platform || k.modifiers.control => self.setup_back(window, cx),
             "left" if k.modifiers.alt => self.setup_back(window, cx),
             _ => return,
@@ -492,7 +504,7 @@ fn option(id: (&'static str, usize), lead: Option<AnyElement>, title: &str, note
         })
         .cursor_pointer()
         .text_size(px(TEXT))
-        .children(mark_box.map(|m| m.mt(px(1.))))
+        .children(mark_box)
         .children(lead)
         .child(text)
         .when(switch, |d| d.child(ui::controls::switch(on).mt(px(1.))))
@@ -502,25 +514,40 @@ const LIST_RADIUS: f32 = 12.;
 const OPTION_PAD: f32 = 14.;
 const OPTION_GAP: f32 = 11.;
 const MARK: f32 = 16.;
+const MARK_TOP: f32 = 1.;
+const FOOTER_BUTTON: f32 = 34.;
 
 /// A radio dot: a faint ring, or a thick ring of the accent with a soft halo when chosen.
 fn radio_dot(on: bool) -> gpui::Div {
     let dot = div().size(px(MARK)).flex_none().rounded_full();
-    if on { dot.border(px(5.)).border_color(Theme::accent()).shadow(halo()) } else { dot.border(px(1.5)).border_color(alpha(Theme::text(), 0.35)) }
+    if on {
+        halo(dot.border(px(5.)).border_color(Theme::accent()), MARK / 2.)
+    } else {
+        dot.mt(px(MARK_TOP)).border(px(1.5)).border_color(alpha(Theme::text(), 0.35))
+    }
 }
 
 /// A square check box: a faint outline, or filled with the accent and checked, with a soft halo.
 fn check_box(on: bool) -> gpui::Div {
     let square = div().size(px(MARK)).flex_none().rounded(px(4.)).flex().items_center().justify_center();
     if on {
-        square.bg(Theme::accent()).shadow(halo()).child(icon(Icon::Check, 11., Theme::on_accent()))
+        halo(square.bg(Theme::accent()).child(icon(Icon::Check, 11., Theme::on_accent())), 4.)
     } else {
-        square.border(px(1.5)).border_color(alpha(Theme::text(), 0.35))
+        square.mt(px(MARK_TOP)).border(px(1.5)).border_color(alpha(Theme::text(), 0.35))
     }
 }
 
-fn halo() -> Vec<gpui::BoxShadow> {
-    vec![gpui::BoxShadow { color: alpha(Theme::accent(), 0.2).into(), offset: gpui::point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(3.) }]
+fn halo(mark: gpui::Div, radius: f32) -> gpui::Div {
+    const SPREAD: f32 = 3.;
+    div()
+        .flex_none()
+        .mt(px(MARK_TOP - SPREAD))
+        .mx(px(-SPREAD))
+        .mb(px(-SPREAD))
+        .p(px(SPREAD))
+        .rounded(px(radius + SPREAD))
+        .bg(alpha(Theme::accent(), 0.2))
+        .child(mark)
 }
 
 fn list() -> gpui::Div {
@@ -615,19 +642,21 @@ fn labelled(label: &str, control: impl IntoElement) -> gpui::Div {
 /// A colour to pick: the chosen one ringed in the accent, apart from it by a sliver of the surface.
 fn colour_dot(id: impl Into<ElementId>, colour: Rgba, on: bool, size: f32) -> ui::motion::Hover<Stateful<gpui::Div>> {
     let id = id.into();
-    let ring = |c: Rgba, spread: f32| gpui::BoxShadow { color: c.into(), offset: gpui::point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(spread) };
-    let dot = tab_stop(div().id(id.clone())).size(px(size)).flex_none().rounded_full().cursor_pointer().bg(colour).shadow(if on {
-        vec![ring(Theme::accent(), 4.), ring(Theme::panel(), 2.)]
-    } else {
-        vec![ring(Theme::ring(), 1.)]
-    });
+    let ring = ui::controls::ring_outside;
+    let dot = tab_stop(div().id(id.clone()))
+        .size(px(size))
+        .flex_none()
+        .relative()
+        .rounded_full()
+        .cursor_pointer()
+        .bg(colour)
+        .map(|d| if on { d.child(ring(4., Theme::accent())).child(ring(2., Theme::panel())) } else { d.child(ring(1., Theme::ring())) });
     ui::motion::on_pointer(id, dot, |d, hovered, held| d.opacity(1. - 0.15 * hovered - 0.15 * held))
 }
 
 fn body(b: &Browser, s: &Setup, step: Step, cx: &mut Context<Browser>) -> AnyElement {
     let c = &s.flow.choices;
     match step {
-        Step::Welcome => choices(Pace::ALL.map(|p| (p, p.label(), p.note())), c.pace, "setup-pace", |s, v| s.flow.choices.pace = v, cx),
         Step::Address => choices(
             [(true, "In the sidebar", "Above your tabs, out of the page's way"), (false, "Above the page", "A toolbar across the top of the page")],
             c.address_in_sidebar,
@@ -1311,16 +1340,32 @@ fn looping<E: IntoElement + 'static>(element: E, id: impl Into<ElementId>, reduc
     element.with_animation(id, Animation::new(LOOP).repeat(), step).into_any_element()
 }
 
-/// A soft light of the accent a little above the stage's middle, fading out with no edge.
-fn glow(size: f32) -> gpui::Div {
-    let (w, h) = (size * 0.6, size * 0.4);
-    let light = gpui::BoxShadow {
-        color: alpha(Theme::accent(), 0.55).into(),
-        offset: gpui::point(px(0.), px(0.)),
-        blur_radius: px(size * 0.45),
-        spread_radius: px(0.),
-    };
-    div().absolute().top(relative(0.3)).left(relative(0.5)).mt(px(-h / 2.)).ml(px(-w / 2.)).w(px(w)).h(px(h)).rounded_full().shadow(vec![light; 3])
+/// A soft light of the accent a little above the stage's middle, at most `size` wide and fading
+/// out before the stage's edges: the stage clips square, so light reaching it would show past its
+/// rounded corners.
+fn glow(size: f32) -> impl IntoElement {
+    const CENTRE: f32 = 0.42;
+    const BLUR: f32 = 0.25;
+    const FADED: f32 = 2.5;
+    canvas(
+        |_, _, _| {},
+        move |b, _, window, _| {
+            let (w, h) = (f32::from(b.size.width), f32::from(b.size.height));
+            let room = (CENTRE * h / (0.2 + FADED * BLUR)).min(w / 2. / (0.3 + FADED * BLUR));
+            let size = size.min(room);
+            let centre = b.origin + gpui::point(px(w / 2.), px(CENTRE * h));
+            let core = Bounds::centered_at(centre, gpui::size(px(size * 0.6), px(size * 0.4)));
+            let light = gpui::BoxShadow {
+                color: alpha(Theme::accent(), 0.55).into(),
+                offset: gpui::point(px(0.), px(0.)),
+                blur_radius: px(size * BLUR),
+                spread_radius: px(0.),
+            };
+            window.paint_shadows(core, gpui::Corners::all(px(size * 0.2)), &[light.clone(), light.clone(), light]);
+        },
+    )
+    .absolute()
+    .size_full()
 }
 
 /// The light the main button gives off, in the accent.
@@ -1445,13 +1490,13 @@ pub(crate) fn warm_intro() {
 
 /// The first-launch glide over the whole window at progress `t`, as `browser_core::onboarding::glide`
 /// choreographs it.
-fn intro(size: gpui::Size<Pixels>, t: f32) -> AnyElement {
+fn intro(size: gpui::Size<Pixels>, t: f32, palette: glide::Palette) -> AnyElement {
     let (w, h) = (f32::from(size.width), f32::from(size.height));
     let scene = canvas(
         |_, _, _| {},
         move |bounds, _, window, cx| {
             let mut alphabet = None;
-            for prim in glide::frame(w, h, t) {
+            for prim in glide::frame_in(&palette, w, h, t) {
                 crate::content::backdrop::paint(&prim, bounds.origin, &mut alphabet, window, cx);
             }
         },
@@ -1485,35 +1530,26 @@ fn intro(size: gpui::Size<Pixels>, t: f32) -> AnyElement {
         .flex()
         .justify_center()
         .text_size(px(TEXT_SMALL))
-        .text_color(alpha(rgba(glide::HINT_COLOR), glide::hint(t)))
+        .text_color(alpha(rgba(palette.hint), glide::hint(t)))
         .child("Press any key to skip");
     div()
         .absolute()
         .inset_0()
         .overflow_hidden()
         .opacity(glide::veil(t))
+        .bg(rgba(palette.sky[1]))
         .child(scene)
         .children(icon)
-        .child(label(glide::name(w, h, t), glide::NAME, glide::NAME_COLOR, FontWeight::BOLD))
-        .child(label(glide::tagline(w, h, t), glide::TAGLINE, glide::TAGLINE_COLOR, FontWeight::NORMAL))
+        .child(label(glide::name(w, h, t), glide::NAME, palette.name, FontWeight::BOLD))
+        .child(label(glide::tagline(w, h, t), glide::TAGLINE, palette.tagline, FontWeight::NORMAL))
         .child(hint)
         .into_any_element()
 }
 
-fn preview(b: &Browser, s: &Setup, reduce: bool) -> AnyElement {
+fn preview(b: &Browser, s: &Setup, card: Option<AnyElement>, reduce: bool) -> AnyElement {
     let c = &s.flow.choices;
     let centre = div().flex().flex_col().items_center().gap_4();
     match s.flow.step() {
-        Step::Welcome => {
-            let words = div()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap_3()
-                .child(heading("Welcome to Tarn", 30.).font_weight(FontWeight::SEMIBOLD))
-                .child(pill(c.pace.label()));
-            stage(centre.gap_8().child(constellation(b, s, reduce)).child(pop_in(words, ("setup-pace-title", c.pace as usize), reduce))).into_any_element()
-        }
         Step::Address => centre
             .child(mini_window(b, s, Some(1), None))
             .child(pill(if c.address_in_sidebar { "Address in the sidebar" } else { "Address above the page" }))
@@ -1665,13 +1701,10 @@ fn preview(b: &Browser, s: &Setup, reduce: bool) -> AnyElement {
                 n => format!("{n} pinned · asleep until you open them"),
             }))
             .into_any_element(),
-        Step::Ready => stage(
-            centre
-                .gap_6()
-                .child(mini_window(b, s, Some(1), None))
-                .child(div().flex().items_center().gap_3().child(mark(28.)).child(heading("Ready when you are", 20.))),
-        )
-        .into_any_element(),
+        Step::Ready => {
+            stage(centre.gap_6().children(card).child(div().flex().items_center().gap_3().child(mark(28.)).child(heading("Ready when you are", 20.))))
+                .into_any_element()
+        }
         Step::Tabs | Step::Colour | Step::Design | Step::Frame => {
             let label = match s.flow.step() {
                 Step::Tabs => if c.tabs == TabPlacement::Top { "Tabs across the top" } else { "Tabs in the sidebar" }.to_owned(),
@@ -1698,7 +1731,7 @@ fn progress_bar(s: &Setup, reduce: bool) -> gpui::Div {
         });
         let track = if ix == at {
             track.child(ui::motion::animate(
-                div().absolute().top_0().left_0().h_full().w_full().bg(Theme::accent()),
+                div().absolute().top_0().left_0().h_full().w_full().rounded_full().bg(Theme::accent()),
                 ("setup-progress-fill", at),
                 STEP_FADE,
                 reduce,
@@ -1717,6 +1750,8 @@ fn progress_bar(s: &Setup, reduce: bool) -> gpui::Div {
 /// The questions column's side and bottom padding, which the footer band reaches across.
 const QUESTIONS_X: f32 = 40.;
 const QUESTIONS_BOTTOM: f32 = 24.;
+/// How far above the footer band the questions fade out as they scroll under it.
+const QUESTIONS_FADE: f32 = 24.;
 
 /// How long a step takes to fade in.
 const STEP_FADE: Duration = Duration::from_millis(360);
@@ -1742,9 +1777,20 @@ fn up_next(step: Step) -> gpui::Div {
 /// The setup card in place of the start page while setup runs: the questions on the left, a
 /// preview drawn from the choices on the right, and the window around both follows live.
 /// Opening a tab leaves setup waiting until the start page shows again.
-pub(crate) fn render(b: &Browser, cx: &mut Context<Browser>) -> Option<AnyElement> {
-    let s = b.setup.as_ref().filter(|_| b.setup_shown())?;
+pub(crate) fn render(b: &mut Browser, window: &mut Window, cx: &mut Context<Browser>) -> Option<AnyElement> {
+    b.setup.as_ref().filter(|_| b.setup_shown())?;
+    if b.setup.as_ref().is_some_and(|s| s.flow.scene().is_some()) {
+        return Some(div().flex_1().into_any_element());
+    }
+    tour::arrive(b, window, cx);
     let reduce = ui::motion::reduced();
+    let ready = b.setup.as_ref().is_some_and(|s| s.flow.step() == Step::Ready);
+    let card = if ready { tour::card(b, "setup-card", reduce, window, cx) } else { None };
+    if ready && !reduce {
+        window.request_animation_frame();
+    }
+    let b = &*b;
+    let s = b.setup.as_ref()?;
     let step = s.flow.step();
     let windows_keys = cfg!(windows);
     let last = s.flow.last();
@@ -1786,26 +1832,30 @@ pub(crate) fn render(b: &Browser, cx: &mut Context<Browser>) -> Option<AnyElemen
         .mb(px(-QUESTIONS_BOTTOM))
         .px(px(QUESTIONS_X))
         .py(px(14.))
+        .rounded_bl(px(Theme::radius_page() - 1.))
         .bg(alpha(Theme::text(), 0.035))
-        .when(s.flow.at > 0, |d| {
-            d.child(
-                ui::controls::icon_button("setup-back", Icon::ChevronLeft, true)
-                    .relative()
-                    .rounded(px(Theme::radius_row()))
-                    .bg(Theme::raised())
-                    .raised(Theme::radius_row())
-                    .tooltip(ui::controls::tooltip("Back", Some(if windows_keys { "Alt+Left" } else { "⌘[" }.into())))
-                    .on_click(cx.listener(|b, _, window, cx| b.setup_back(window, cx))),
-            )
-        })
         .child(
-            ui::controls::tall_button("setup-continue", primary, true, 34.)
+            ui::controls::icon_button("setup-back", Icon::ChevronLeft, true)
+                .relative()
+                .size(px(FOOTER_BUTTON))
+                .rounded_full()
+                .bg(Theme::raised())
+                .raised(FOOTER_BUTTON / 2.)
+                .tooltip(ui::controls::tooltip("Back", Some(if windows_keys { "Alt+Left" } else { "⌘[" }.into())))
+                .on_click(cx.listener(|b, _, window, cx| b.setup_back(window, cx))),
+        )
+        .child(
+            ui::controls::tall_button("setup-continue", primary, true, FOOTER_BUTTON)
                 .px_6()
                 .shadow(accent_glow())
                 .child(sheen())
                 .on_click(cx.listener(|b, _, window, cx| b.setup_continue(window, cx))),
         )
-        .when(!last, |d| d.child(button("setup-skip", "Skip", false).on_click(cx.listener(|b, _, window, cx| b.setup_skip(window, cx)))))
+        .when(!last, |d| {
+            d.child(
+                ui::controls::tall_button("setup-skip", "Skip", false, FOOTER_BUTTON).px_6().on_click(cx.listener(|b, _, window, cx| b.setup_skip(window, cx))),
+            )
+        })
         .child(div().flex_1())
         .child(caption(if windows_keys { "Enter to continue" } else { "Return to continue" }));
     let questions = div()
@@ -1820,7 +1870,18 @@ pub(crate) fn render(b: &Browser, cx: &mut Context<Browser>) -> Option<AnyElemen
         .pt_8()
         .pb(px(QUESTIONS_BOTTOM))
         .child(header)
-        .child(div().id("setup-scroll").flex_1().min_h_0().overflow_y_scroll().child(step_in(content, ("setup-step", s.flow.at), reduce)))
+        .child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .relative()
+                .child(div().id("setup-scroll").size_full().overflow_y_scroll().child(step_in(content, ("setup-step", s.flow.at), reduce)))
+                .child(div().absolute().left_0().right_0().bottom(px(-24.)).h(px(QUESTIONS_FADE + 24.)).bg(linear_gradient(
+                    180.,
+                    linear_color_stop(alpha(Theme::page(), 0.), 0.),
+                    linear_color_stop(Theme::page(), QUESTIONS_FADE / (QUESTIONS_FADE + 24.)),
+                ))),
+        )
         .child(footer);
     let stage = div()
         .flex_1()
@@ -1834,7 +1895,7 @@ pub(crate) fn render(b: &Browser, cx: &mut Context<Browser>) -> Option<AnyElemen
         .overflow_hidden()
         .relative()
         .child(glow(560.))
-        .child(step_in(div().child(preview(b, s, reduce)), ("setup-preview", s.flow.at), reduce));
+        .child(step_in(div().child(preview(b, s, card, reduce)), ("setup-preview", s.flow.at), reduce));
     Some(
         div()
             .id("setup")
@@ -1882,6 +1943,23 @@ pub(crate) fn render(b: &Browser, cx: &mut Context<Browser>) -> Option<AnyElemen
     )
 }
 
+/// The tour's scenes over the whole window, under the intro.
+pub(crate) fn tour_overlay(b: &mut Browser, window: &mut Window, cx: &mut Context<Browser>) -> Option<AnyElement> {
+    b.setup.as_ref().filter(|s| s.flow.scene().is_some() && b.setup_shown())?;
+    tour::render(b, window, cx)
+}
+
+fn intro_progress(start: Instant) -> f32 {
+    (start.elapsed().as_secs_f32() / glide::DURATION.as_secs_f32()).min(1.)
+}
+
+impl Setup {
+    /// Whether the intro hides everything under it.
+    fn intro_covers(&self) -> bool {
+        self.intro && !ui::motion::reduced() && self.intro_start.get().is_some_and(|start| glide::veil(intro_progress(start)) >= 1.)
+    }
+}
+
 /// The first-launch intro over the whole window while setup waits under it.
 pub(crate) fn intro_overlay(b: &Browser, window: &mut Window, cx: &mut Context<Browser>) -> Option<AnyElement> {
     let s = b.setup.as_ref().filter(|s| s.intro && !ui::motion::reduced())?;
@@ -1897,10 +1975,10 @@ pub(crate) fn intro_overlay(b: &Browser, window: &mut Window, cx: &mut Context<B
         Browser::end_intro_later(cx);
         now
     });
-    let t = (start.elapsed().as_secs_f32() / glide::DURATION.as_secs_f32()).min(1.);
+    let t = intro_progress(start);
     window.request_animation_frame();
     let overlay = div().id("setup-intro").absolute().inset_0().occlude().on_mouse_down(MouseButton::Left, skip);
-    Some(overlay.child(intro(window.viewport_size(), t)).into_any_element())
+    Some(overlay.child(intro(window.viewport_size(), t, s.palette)).into_any_element())
 }
 
 #[cfg(test)]

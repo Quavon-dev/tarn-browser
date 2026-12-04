@@ -27,6 +27,7 @@ const DONE: f32 = 0.55;
 const TRACK: f32 = 0.12;
 const BAND: f32 = 0.035;
 const BAND_PAD: f32 = 14.;
+const BAND_FADE: f32 = 24.;
 const GLOW: f32 = 0.45;
 const STAGE_TINT: f32 = 0.03;
 const STAGE_GLOW: f32 = 0.14;
@@ -245,6 +246,21 @@ pub fn band() -> View {
     view().flex_row().items_center().gap_2().py(px(BAND_PAD)).bg(move || tint(Theme::text(), BAND))
 }
 
+/// Where a column's content scrolls under the band, it fades out over this much above it; the
+/// parent of the scrolling content needs `relative`.
+pub fn band_fade() -> View {
+    view()
+        .absolute()
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .h(px(BAND_FADE))
+        .bg_linear(deg(180.))
+        .gradient_from(move || tint(Theme::surface(), 0.))
+        .gradient_to(Theme::surface)
+        .pointer_events(PointerEvents::None)
+}
+
 /// One segment per step: the steps done in a lighter accent, the current one in the accent and
 /// the ones to come on a faint track.
 pub fn step_bar(count: usize, at: usize) -> View {
@@ -318,7 +334,7 @@ pub fn glow_pill(name: impl Into<String>, press: impl Fn() + 'static) -> ButtonE
 
 /// A button beside the main one, such as Back: raised off the band.
 pub fn raised_button(button: ButtonElement) -> ButtonElement {
-    button.bg(Theme::raised).raised()
+    button.rounded_full().bg(Theme::raised).raised()
 }
 
 fn tint(colour: Rgba, a: f32) -> Rgba {

@@ -400,7 +400,8 @@ decisions come from `browser_core::tarn_ext`.
   pause and seek work.
 - **Gap: importing from another browser.** iOS and Android keep each app's data inside its own
   sandbox, so Tarn cannot find or read another browser's bookmarks, history or cookies there;
-  setup has no import step on either, and its pages never fly in.
+  the tour's Bring scene keeps the browser the user picks but shows no import sheet and brings
+  nothing over.
 - **Gap: other browsers' icons in setup on iOS.** iOS keeps an installed app's icon out of
   another app's sandbox, so setup's browser and app tiles show the brand's glyph (or its letter)
   in place of the installed icon. Android could read installed icons through `PackageManager`
@@ -952,14 +953,14 @@ the simulator's keychain; evidence in
 `mobile/evidence/themes-github/`. Android carries theme sheets in the page world, as it does
 site CSS (S28/S29).
 The Glass design (Settings › Appearance › Design; Glass Design in the command bar of the tablet's
-Mac layout) gives rounder corners and softer edges only: the core is asked for `Backing::Opaque`, so
+Mac layout) gives rounder corners, softer edges and glass controls, but no see-through window: the core is asked for `Backing::Opaque`, so
 Settings offers Corners but no Transparency or Blur. Gap on iOS: a full-screen app has nothing of the
 home screen behind it, and the web views draw above the NSH views, so there is nothing to see through.
 Android could show the wallpaper instead (port backlog).
-Liquid Glass on iOS 26 and later uses NSH's `glassEffect` (`UIGlassEffect`) through
+Its glass controls on iOS 26 and later use NSH's `glassEffect` (`UIGlassEffect`) through
 `tarn_nsh_shared::glass`; a button takes it as a `backdrop` child, as glass set on a button itself
-shows on every other button. Android and iOS before 26 have no glass material, so Tarn draws Liquid
-Glass there (`browser_core::theme::drawn_glass`): a tinted fill with a sheen and light rims, without
+shows on every other button. Android and iOS before 26 have no glass material, so Tarn draws the
+glass there (`browser_core::theme::drawn_glass`): a tinted fill with a sheen and light rims, without
 blur or refraction; Frosted and Clear are offered only where the system draws the glass.
 
 ### Install script and portable build

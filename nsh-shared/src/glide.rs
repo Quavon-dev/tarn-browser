@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use browser_core::onboarding::glide::{self, Label};
+use browser_core::onboarding::glide::{self, Label, Palette};
 use nsh_core::canvas::{CanvasTextAlign, CanvasTextBaseline};
 use nsh_core::prelude::*;
 
@@ -16,7 +16,9 @@ const FRAME: Duration = Duration::from_micros(16_667);
 
 /// The first-launch glide over the whole parent, as `browser_core::onboarding::glide` lays it out,
 /// from `start` to the end of `glide::DURATION`, when it calls `end`; `hint` tells how to skip it.
+/// It keeps the system's appearance it starts in.
 pub fn glide(start: Instant, hint: &'static str, end: impl Fn() + 'static) -> View {
+    let palette = Palette::of(!untracked(dark));
     let size = signal((0f32, 0f32));
     let t = signal(0f32);
     let ticker: Rc<RefCell<Option<Spawned<()>>>> = Rc::default();
@@ -34,9 +36,8 @@ pub fn glide(start: Instant, hint: &'static str, end: impl Fn() + 'static) -> Vi
     let painter = move || {
         let ((w, h), t) = (size.get(), t.get());
         let page = Theme::page();
-        let scene = glide::frame(w, h, t).iter().fold(Painter::new().text_baseline(CanvasTextBaseline::Top), |p, prim| paint(p, prim, page));
-        let scene = label(scene, glide::NAME, "bold", glide::name(w, h, t), glide::NAME_COLOR);
-        label(scene, glide::TAGLINE, "normal", glide::tagline(w, h, t), glide::TAGLINE_COLOR)
+        let scene = glide::frame_in(&palette, w, h, t).iter().fold(Painter::new().text_baseline(CanvasTextBaseline::Top), |p, prim| paint(p, prim, page));
+        wordmark(scene, (w, h, t), rgba(palette.name), rgba(palette.tagline))
     };
     let icon = move || {
         let (w, h) = size.get();
@@ -47,7 +48,7 @@ pub fn glide(start: Instant, hint: &'static str, end: impl Fn() + 'static) -> Vi
         .absolute()
         .inset_0()
         .overflow_hidden()
-        .bg(rgba(glide::SKY[1]))
+        .bg(rgba(palette.sky[1]))
         .opacity(move || glide::veil(t.get()))
         .on_layout(move |b: &Bounds<Points>| {
             let next = (b.size.width.0, b.size.height.0);
@@ -66,18 +67,25 @@ pub fn glide(start: Instant, hint: &'static str, end: impl Fn() + 'static) -> Vi
                 .items_center()
                 .pointer_events(PointerEvents::None)
                 .opacity(move || glide::hint(t.get()))
-                .child(text(hint).text_size(px(12.)).text_color(rgba(glide::HINT_COLOR))),
+                .child(text(hint).text_size(px(12.)).text_color(rgba(palette.hint))),
         )
 }
 
-fn label(p: Painter, text: &str, weight: &str, l: Label, color: u32) -> Painter {
+/// The name and the tagline as the glide draws them at `t` in a `w` × `h` parent, so the scene
+/// after it can draw them in exactly the same place.
+pub fn wordmark(p: Painter, (w, h, t): (f32, f32, f32), name: Rgba, tagline: Rgba) -> Painter {
+    let p = label(p.text_baseline(CanvasTextBaseline::Top), glide::NAME, "bold", glide::name(w, h, t), name);
+    label(p, glide::TAGLINE, "normal", glide::tagline(w, h, t), tagline)
+}
+
+fn label(p: Painter, text: &str, weight: &str, l: Label, color: Rgba) -> Painter {
     if l.opacity <= 0. {
         return p;
     }
     p.font(&format!("{weight} {}px system-ui", l.size))
         .text_align(CanvasTextAlign::Center)
         .global_alpha(l.opacity)
-        .fill_style(rgba(color))
+        .fill_style(color)
         .fill_text(text, l.centre_x, l.top)
         .global_alpha(1.)
         .text_align(CanvasTextAlign::Start)

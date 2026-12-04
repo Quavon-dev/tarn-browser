@@ -1158,6 +1158,7 @@ pub fn App() -> impl IntoElement {
                     .child(when(move || ui.gesture.get(), move || gesture::bottom(ui)).otherwise(move || bars::bottom_bar(ui)))
             },
         ))
+        .child(onboarding::tour_layer(ui))
         .child(share::share_sheet(ui))
         .child(extensions::sign_in(ui))
         .child(extensions::servers_prompt(ui))

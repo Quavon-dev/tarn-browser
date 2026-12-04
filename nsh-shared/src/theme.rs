@@ -127,10 +127,10 @@ impl Theme {
         track();
         u8::try_from(LIQUID.load(Ordering::Relaxed)).ok().filter(|v| *v <= 100)
     }
-    /// Liquid Glass as the store has it: the system's where it draws one, else Tarn's own.
+    /// Glass controls follow the Glass style: the system's Liquid Glass where it draws one, else Tarn's own.
     pub fn set_liquid_from(store: &store::Store) {
         use browser_core::theme_library as library;
-        Theme::set_liquid(library::LIQUID_GLASS.on(store).then(|| library::liquid_clearness(store)));
+        Theme::set_liquid(library::glass_on(store).then(|| library::liquid_clearness(store)));
         Theme::set_liquid_clear(library::LIQUID_CLEAR.on(store));
     }
     pub fn set_liquid(clearness: Option<u8>) {

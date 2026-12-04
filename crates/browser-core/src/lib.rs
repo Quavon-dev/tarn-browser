@@ -59,6 +59,7 @@ pub mod link_status;
 pub mod live_folder;
 pub mod measure;
 pub mod media;
+pub mod menus;
 pub mod motion;
 pub mod notes;
 pub mod onboarding;

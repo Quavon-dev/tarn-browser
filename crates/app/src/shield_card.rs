@@ -5,12 +5,20 @@
 //! random value stored with the profile, and the card as a PNG for "Save as image".
 //! Everything is drawn on this Mac.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
+use std::time::Instant;
 
 use crate::browser::Browser;
 pub use browser_core::shield_card::{Card, H, W, back_svg, engraving_svg, front_svg};
+use gpui::{
+    AppContext, Bounds, Context, InteractiveElement, MouseButton, MouseMoveEvent, ParentElement, Pixels, RenderImage, StatefulInteractiveElement, Styled,
+    Window, canvas, div, img, px,
+};
 use resvg::tiny_skia::Pixmap;
+use ui::theme::Theme;
 
 /// Room around the card in a tilted frame, so its near edge is not cut off.
 pub const MARGIN: u32 = 14;
@@ -77,6 +85,159 @@ pub fn frame(faces: &Faces, pose: &ui::tilt::Pose) -> image::RgbaImage {
     let raised = (&texture(&faces.engraving), 0., 0., LIFT);
     let bytes = ui::tilt::frame(&texture(&faces.front), &texture(&faces.back), raised, MARGIN * 2, pose);
     image::RgbaImage::from_raw((W + 2 * MARGIN) * 2, (H + 2 * MARGIN) * 2, bytes).expect("the frame is the card and its margin")
+}
+
+/// The card as it tilts under the pointer and flips on a click.
+#[derive(Default)]
+pub struct Motion {
+    faces: Option<(Card, Arc<Faces>)>,
+    /// The card whose faces are being drawn, or could not be.
+    drawing: Option<Card>,
+    pub bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// Where the pointer is over the card, each axis from -1 to 1.
+    aim: (f32, f32),
+    pub hover: bool,
+    pub pressed: bool,
+    pub flipped: bool,
+    /// Tilt across and down, glow, flip and press as drawn now; each eases towards its goal.
+    at: [f32; 5],
+    stepped: Option<Instant>,
+    drawn: Option<([f32; 5], Arc<Faces>, Arc<RenderImage>)>,
+}
+
+impl Motion {
+    /// Where the pointer is over the card, each axis from -1 to 1, while it is over it.
+    pub fn aim(&self) -> Option<(f32, f32)> {
+        self.hover.then_some(self.aim)
+    }
+
+    /// How far the card has turned over as drawn now, 0 for the front and 1 for the back.
+    pub fn turned(&self) -> f32 {
+        self.at[3]
+    }
+
+    fn frame<V: 'static>(
+        view: &mut V,
+        get: fn(&mut V) -> Option<&mut Motion>,
+        card: &Card,
+        reduce: bool,
+        window: &mut Window,
+        cx: &mut Context<V>,
+    ) -> Option<Arc<RenderImage>> {
+        const RATES: [f32; 5] = [12., 12., 8., 6.5, 25.];
+        let m = get(view)?;
+        let key = card.clone();
+        if m.faces.as_ref().is_none_or(|(k, _)| *k != key) && m.drawing.as_ref() != Some(&key) {
+            m.drawing = Some(key.clone());
+            cx.spawn(async move |this, cx| {
+                let made = cx.background_spawn({
+                    let card = key.clone();
+                    async move { faces(&card) }
+                });
+                let Some(faces) = made.await else { return };
+                this.update(cx, |this, cx| {
+                    if let Some(m) = get(this).filter(|m| m.drawing.as_ref() == Some(&key)) {
+                        m.drawing = None;
+                        m.faces = Some((key, Arc::new(faces)));
+                        cx.notify();
+                    }
+                })
+                .ok();
+            })
+            .detach();
+        }
+        let faces = m.faces.as_ref()?.1.clone();
+        let flip = if m.flipped { 1. } else { 0. };
+        let goal = if reduce || !m.hover { [0., 0., 0., flip, 0.] } else { [m.aim.0, m.aim.1, 1., flip, if m.pressed { 1. } else { 0. }] };
+        let passed = m.stepped.replace(Instant::now()).map_or(0.05, |t| t.elapsed().as_secs_f32()).min(0.05);
+        for ((at, goal), rate) in m.at.iter_mut().zip(goal).zip(RATES) {
+            *at = if reduce || (goal - *at).abs() < 0.002 { goal } else { *at + (goal - *at) * (1. - (-passed * rate).exp()) };
+        }
+        if m.at != goal {
+            window.request_animation_frame();
+        }
+        if m.drawn.as_ref().is_none_or(|(at, from, _)| *at != m.at || !Arc::ptr_eq(from, &faces)) {
+            let [across, down, glow, flip, press] = m.at;
+            let image = Arc::new(RenderImage::new([image::Frame::new(frame(&faces, &ui::tilt::Pose { tilt: (across, down), glow, flip, press }))]));
+            if let Some((_, _, old)) = m.drawn.replace((m.at, faces, image)) {
+                cx.drop_image(old, Some(window));
+            }
+        }
+        m.drawn.as_ref().map(|(_, _, image)| image.clone())
+    }
+}
+
+/// The card at its size, leaning towards the pointer and turning over on a click; `get` finds
+/// its motion in the view.
+pub fn face<V: 'static>(
+    view: &mut V,
+    id: &'static str,
+    card: &Card,
+    reduce: bool,
+    window: &mut Window,
+    cx: &mut Context<V>,
+    get: fn(&mut V) -> Option<&mut Motion>,
+) -> gpui::Stateful<gpui::Div> {
+    let frame = Motion::frame(view, get, card, reduce, window, cx);
+    let (at, bounds) = get(view).map(|m| (m.at, m.bounds.clone())).unwrap_or_default();
+    let [_, _, glow, flip, _] = at;
+    let facing = (flip * std::f32::consts::PI).cos().abs();
+    let (width, height, margin) = (W as f32, H as f32, MARGIN as f32);
+    div()
+        .id(id)
+        .relative()
+        .w(px(width))
+        .h(px(height))
+        .cursor_pointer()
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .h_full()
+                .left(px(width / 2. * (1. - facing)))
+                .w(px(width * facing))
+                .rounded(px(18.))
+                .shadow(Theme::elevation(5. + 5. * glow, 9. + 7. * glow)),
+        )
+        .children(frame.map(|f| {
+            ui::motion::fade_in(
+                img(f).absolute().left(px(-margin)).top(px(-margin)).w(px(width + 2. * margin)).h(px(height + 2. * margin)),
+                (id, 1usize),
+                reduce,
+            )
+        }))
+        .child(canvas(move |at, _, _| bounds.set(at), |_, _, _, _| {}).absolute().size_full())
+        .on_mouse_move(cx.listener(move |v, moved: &MouseMoveEvent, _, cx| {
+            if let Some(m) = get(v) {
+                let card = m.bounds.get();
+                let from_centre = moved.position - card.center();
+                m.aim = ((from_centre.x / (card.size.width / 2.)).clamp(-1., 1.), (from_centre.y / (card.size.height / 2.)).clamp(-1., 1.));
+                cx.notify();
+            }
+        }))
+        .on_hover(cx.listener(move |v, over: &bool, _, cx| {
+            if let Some(m) = get(v) {
+                m.hover = *over;
+                m.pressed &= *over;
+                cx.notify();
+            }
+        }))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |v, _, _, cx| {
+                if let Some(m) = get(v) {
+                    m.pressed = true;
+                    cx.notify();
+                }
+            }),
+        )
+        .on_click(cx.listener(move |v, _, _, cx| {
+            if let Some(m) = get(v) {
+                m.pressed = false;
+                m.flipped ^= true;
+                cx.notify();
+            }
+        }))
 }
 
 #[cfg(test)]

@@ -4,25 +4,21 @@
 use browser_core::library::HistoryRange;
 use browser_core::prefs::TileShape;
 use gpui::{
-    AnyElement, App, AppContext, Bounds, Context, Div, FocusHandle, Focusable, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
-    MouseMoveEvent, ParentElement, Pixels, PromptLevel, Render, RenderImage, ScrollAnchor, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement,
-    Styled, Subscription, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions, canvas, div, img, point, prelude::FluentBuilder, px,
-    rgb, size,
+    AnyElement, App, AppContext, Bounds, Context, Div, FocusHandle, Focusable, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
+    PromptLevel, Render, ScrollAnchor, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement, Styled, Subscription, TitlebarOptions, WeakEntity,
+    Window, WindowBounds, WindowHandle, WindowOptions, div, point, prelude::FluentBuilder, px, rgb, size,
 };
 use shield::ShieldLevel;
-use std::cell::Cell;
 use std::rc::Rc;
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use store::{Id, Profile, WebEngine};
 use ui::command::ENGINES;
 use ui::controls::{
-    Depth, button, disabled_segment, field, group, icon_text_button, note, row, section, segment, segmented, swatch, switch, switch_row, tab_stop, text_block,
-    titled, wide_row,
+    Depth, button, disabled_segment, field, group, icon_text_button, last_row, note, row, row_fill, section, segment, segmented, swatch, switch, switch_row,
+    tab_stop, text_block, titled, wide_row,
 };
 use ui::icon::{Icon, icon};
 use ui::motion::fade_in;
-use ui::motion::press_fill;
 use ui::text::OneLine;
 use ui::text::bounded_title;
 use ui::text_input::{TextInput, TextInputEvent};
@@ -44,7 +40,6 @@ use crate::prefs::{Choice, LIVE_TABS, Pref, Prefs};
 use crate::profiles::{EditProfile, NewProfile, profile_dot};
 use crate::shield_card::{self, Card};
 use crate::shortcuts::Keys::{Bound, Fixed};
-use crate::toolbar::shield_badge;
 use crate::{CloseOverlay, CloseTab};
 use browser_core::shortcuts::{self as keymap, Action as Shortcut};
 
@@ -70,9 +65,22 @@ fn pane_icon(pane: SettingsPane) -> Icon {
     }
 }
 
-/// These panes end with folded groups under a More heading of their own.
-fn headed(first: SettingsPane) -> bool {
-    matches!(first, SettingsPane::Profile | SettingsPane::Search | SettingsPane::Appearance | SettingsPane::General)
+/// A row of a [`SettingsWindow::folds`] group: a fold with its summary and, while open, its
+/// content; or a plain row drawn with whether it comes first.
+enum FoldRow {
+    Fold(Fold, Icon, Option<String>, Option<AnyElement>),
+    Row(Box<dyn FnOnce(bool) -> Div>),
+}
+
+fn fold_head(title: &'static str, glyph: Icon, summary: String, open: bool, first: bool, last: bool) -> Stateful<Div> {
+    tab_stop(row(first).id(title))
+        .when(last, last_row)
+        .cursor_pointer()
+        .gap_3()
+        .child(row_fill(first, last))
+        .child(icon(glyph, 16., Theme::muted()))
+        .child(text_block(title, summary).flex_1())
+        .child(icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 14., Theme::faint()))
 }
 
 const TAB_ICONS: [Icon; 6] = [Icon::Person, Icon::Globe, Icon::Palette, Icon::Shield, Icon::Braces, Icon::Gear];
@@ -260,7 +268,7 @@ pub struct SettingsWindow {
     server_for: Option<String>,
     search: gpui::Entity<TextInput>,
     card: Option<(CardKey, Option<Card>)>,
-    motion: CardMotion,
+    motion: shield_card::Motion,
     /// `None` until asked; asking LaunchServices on every render would be wasteful.
     default_browser: Option<Option<bool>>,
     polling_default: bool,
@@ -358,7 +366,7 @@ impl SettingsWindow {
                     server_input,
                     server_for: None,
                     search,
-                    motion: CardMotion::default(),
+                    motion: shield_card::Motion::default(),
                     card: None,
                     default_browser: None,
                     polling_default: false,
@@ -658,52 +666,52 @@ impl SettingsWindow {
         !self.folds.contains(&fold)
     }
 
-    /// A row that opens what it summarises below it; `content` is `None` while it is closed.
-    fn fold(&self, fold: Fold, glyph: Icon, summary: Option<String>, content: Option<AnyElement>, cx: &mut Context<Self>) -> Stateful<Div> {
-        let open = content.is_some();
-        let info = layout::fold_info(fold);
-        let head = tab_stop(row(true).id(info.title))
-            .cursor_pointer()
-            .gap_3()
-            .child(press_fill(Theme::radius_row()))
-            .child(icon(glyph, 16., Theme::muted()))
-            .child(text_block(info.title, summary.unwrap_or_else(|| info.summary.to_owned())).flex_1())
-            .child(icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 14., Theme::faint()))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.search_fold = this.search_fold.filter(|f| *f != fold);
-                this.folds = if this.folds.contains(&fold) {
-                    this.folds.iter().copied().filter(|f| *f != fold).collect()
-                } else {
-                    [this.folds.as_slice(), &[fold]].concat()
-                };
-                cx.notify();
-            }));
-        let anchor = self.anchor.as_ref().filter(|(f, _)| *f == fold).map(|(_, a)| a.clone());
-        div()
-            .id(SharedString::from(format!("fold-{}", info.title)))
-            .pt_2()
-            .anchor_scroll(anchor)
-            .child(group().child(head))
-            .children(content.map(|c| div().pl_3().child(c)))
+    fn toggle_fold(&mut self, fold: Fold, cx: &mut Context<Self>) {
+        self.search_fold = self.search_fold.filter(|f| *f != fold);
+        self.folds =
+            if self.folds.contains(&fold) { self.folds.iter().copied().filter(|f| *f != fold).collect() } else { [self.folds.as_slice(), &[fold]].concat() };
+        cx.notify();
     }
 
-    /// A pane kept under More: its row opens it below, and a second click closes it.
-    fn more_row(&self, pane: SettingsPane, cx: &mut Context<Self>) -> Stateful<Div> {
-        let info = layout::info(pane);
-        let open = self.pane == pane;
-        let main = layout::first(tab_of(pane));
-        tab_stop(row(true).id(info.name))
-            .cursor_pointer()
-            .gap_3()
-            .child(press_fill(Theme::radius_row()))
-            .child(icon(pane_icon(pane), 16., Theme::muted()))
-            .child(text_block(info.name, info.summary).flex_1())
-            .child(icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 14., Theme::faint()))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.hit = None;
-                this.search_fold = None;
-                this.set_pane(if open { main } else { pane }, cx)
-            }))
+    /// One group of rows that each open what they summarise below the group; the tab's More
+    /// panes join it as its last rows when `owner` is the tab's last main pane.
+    fn folds(&self, owner: SettingsPane, rows: Vec<FoldRow>, cx: &mut Context<Self>) -> Div {
+        let tab = &TABS[tab_of(owner)];
+        let panes = if tab.main.last() == Some(&owner) { tab.more } else { &[] };
+        let count = rows.len() + panes.len();
+        let mut heads: Vec<AnyElement> = Vec::with_capacity(count);
+        let mut opened = Vec::new();
+        for (ix, r) in rows.into_iter().enumerate() {
+            let (first, last) = (ix == 0, ix + 1 == count);
+            heads.push(match r {
+                FoldRow::Fold(fold, glyph, summary, content) => {
+                    let info = layout::fold_info(fold);
+                    let anchor = self.anchor.as_ref().filter(|(f, _)| *f == fold).map(|(_, a)| a.clone());
+                    let head = fold_head(info.title, glyph, summary.unwrap_or_else(|| info.summary.to_owned()), content.is_some(), first, last)
+                        .anchor_scroll(anchor)
+                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(fold, cx)));
+                    opened.extend(content);
+                    head.into_any_element()
+                }
+                FoldRow::Row(row) => row(first).when(last, last_row).into_any_element(),
+            });
+        }
+        for (ix, &pane) in panes.iter().enumerate() {
+            let info = layout::info(pane);
+            let open = self.pane == pane;
+            let main = tab.main[0];
+            let at = heads.len();
+            heads.push(
+                fold_head(info.name, pane_icon(pane), info.summary.to_owned(), open, at == 0, ix + 1 == panes.len())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.hit = None;
+                        this.search_fold = None;
+                        this.set_pane(if open { main } else { pane }, cx)
+                    }))
+                    .into_any_element(),
+            );
+        }
+        div().pt_2().child(group().children(heads)).children(opened.into_iter().map(|c| div().pl_3().child(c)))
     }
 
     fn found(&self, cx: &App) -> Vec<layout::Hit> {
@@ -727,8 +735,7 @@ impl SettingsWindow {
     fn open_hit(&mut self, hit: layout::Hit, cx: &mut Context<Self>) {
         self.set_pane(hit.pane, cx);
         let tab = &TABS[tab_of(hit.pane)];
-        let row = |ix| tab.main.len() + usize::from(!headed(tab.main[0])) + ix;
-        let item = tab.main.iter().position(|p| *p == hit.pane).or_else(|| tab.more.iter().position(|p| *p == hit.pane).map(row));
+        let item = tab.main.iter().position(|p| *p == hit.pane).or_else(|| tab.more.contains(&hit.pane).then_some(tab.main.len()));
         self.scroll.scroll_to_top_of_item(item.unwrap_or(0));
         self.anchor = hit.fold.map(|f| (f, ScrollAnchor::for_handle(self.scroll.clone())));
         self.scroll_to_anchor = self.anchor.is_some();
@@ -957,16 +964,8 @@ impl Render for SettingsWindow {
         let mut items: Vec<AnyElement> = main.iter().map(|&pane| self.pane_body(pane, window, cx)).collect();
         if searching && found.is_empty() {
             items = vec![note("No settings match.").pt_6().into_any_element()];
-        } else if !more.is_empty() {
-            if !headed(main[0]) {
-                items.push(section("More").into_any_element());
-            }
-            for &pane in more {
-                items.push(div().pt_2().child(group().child(self.more_row(pane, cx))).into_any_element());
-                if pane == current {
-                    items.push(div().pl_3().child(self.pane_body(pane, window, cx)).into_any_element());
-                }
-            }
+        } else if more.contains(&current) {
+            items.push(div().pl_3().child(self.pane_body(current, window, cx)).into_any_element());
         }
 
         let content = fade_in(
@@ -1031,24 +1030,6 @@ impl Render for SettingsWindow {
 /// The minute is part of the key so the days shown move on, on the next repaint, without a new count.
 type CardKey = (u64, i64, Option<Profile>, Option<(bool, Id)>);
 
-/// The Shield card as it tilts under the pointer and flips on a click.
-#[derive(Default)]
-struct CardMotion {
-    faces: Option<(Card, Arc<shield_card::Faces>)>,
-    /// The card whose faces are being drawn, or could not be.
-    drawing: Option<Card>,
-    bounds: Rc<Cell<Bounds<Pixels>>>,
-    /// Where the pointer is over the card, each axis from -1 to 1.
-    aim: (f32, f32),
-    hover: bool,
-    pressed: bool,
-    flipped: bool,
-    /// Tilt across and down, glow, flip and press as drawn now; each eases towards its goal.
-    at: [f32; 5],
-    stepped: Option<Instant>,
-    drawn: Option<([f32; 5], Arc<shield_card::Faces>, Arc<RenderImage>)>,
-}
-
 /// Whether Tarn is the default browser; `None` outside an app bundle.
 fn default_browser() -> Option<bool> {
     engine::bundle_identifier().map(|_| engine::is_default_browser())
@@ -1102,23 +1083,33 @@ impl SettingsWindow {
                 ),
             ))
             .child(section("More"))
-            .when(cfg!(windows) || cfg!(feature = "chromium"), |d| {
-                d.child(self.fold(
-                    Fold::Engine,
-                    Icon::Globe,
-                    cfg!(windows).then(|| "Chromium, and what it may ask Google.".to_owned()),
-                    (!self.folded(Fold::Engine)).then(|| {
-                        div()
-                            .when(cfg!(feature = "chromium"), |d| d.child(section("Default engine")).child(group().child(self.web_engine_row(s, cx))))
-                            .when(cfg!(windows) || (cfg!(feature = "chromium") && s.chromium_allowed), |d| {
-                                d.child(section("Chromium and Google")).child(self.google_requests(s, cx))
-                            })
-                            .into_any_element()
-                    }),
+            .child(
+                self.folds(
+                    SettingsPane::General,
+                    (cfg!(windows) || cfg!(feature = "chromium"))
+                        .then(|| {
+                            FoldRow::Fold(
+                                Fold::Engine,
+                                Icon::Globe,
+                                cfg!(windows).then(|| "Chromium, and what it may ask Google.".to_owned()),
+                                (!self.folded(Fold::Engine)).then(|| {
+                                    div()
+                                        .when(cfg!(feature = "chromium"), |d| {
+                                            d.child(section("Default engine")).child(group().child(self.web_engine_row(s, cx)))
+                                        })
+                                        .when(cfg!(windows) || (cfg!(feature = "chromium") && s.chromium_allowed), |d| {
+                                            d.child(section("Chromium and Google")).child(self.google_requests(s, cx))
+                                        })
+                                        .into_any_element()
+                                }),
+                            )
+                        })
+                        .into_iter()
+                        .chain([FoldRow::Fold(Fold::About, Icon::Info, None, (!self.folded(Fold::About)).then(|| self.about(cx)))])
+                        .collect(),
                     cx,
-                ))
-            })
-            .child(self.fold(Fold::About, Icon::Info, None, (!self.folded(Fold::About)).then(|| self.about(cx)), cx))
+                ),
+            )
             .into_any_element()
     }
 
@@ -1180,14 +1171,14 @@ impl SettingsWindow {
 
     fn google_requests(&self, s: &Snapshot, cx: &mut Context<Self>) -> Div {
         const TIME: &str = "Off: Tarn blocks this request. When on, Chromium asks Google's time server (clients2.google.com) for the current time when it starts; Google sees the request and your IP address. Turn it on only if your computer's clock is often wrong. Applies to every profile, the next time Tarn starts.";
-        group().child(self.pref_row(
+        group().child(last_row(self.pref_row(
             true,
             Pref::ChromiumNetworkTime,
             "Let Chromium check the time with Google",
             TIME,
             s.prefs.get(Pref::ChromiumNetworkTime),
             cx,
-        ))
+        )))
     }
 
     fn web_engine_row(&self, s: &Snapshot, cx: &mut Context<Self>) -> Div {
@@ -1290,148 +1281,152 @@ impl SettingsWindow {
             )
             .child(section("More"))
             .children(self.folded(Fold::Themes).then(|| self.appearance_message()).flatten())
-            .child(self.fold(Fold::Themes, Icon::Palette, None, (!self.folded(Fold::Themes)).then(|| self.theme_sections(window, cx).into_any_element()), cx))
-            .child(self.fold(Fold::Effects, Icon::Zap, None, (!self.folded(Fold::Effects)).then(|| self.effect_sections(cx)), cx))
-            .child(self.fold(
-                Fold::Window,
-                Icon::AppWindow,
-                None,
-                (!self.folded(Fold::Window)).then(|| {
-                    div()
-                        .pt_2()
-                        .child(
-                            group()
-                                .child(self.pref_row(
-                                    true,
-                                    Pref::CompactDensity,
-                                    "Compact density",
-                                    browser_core::prefs::COMPACT_NOTE,
-                                    s.prefs.get(Pref::CompactDensity),
-                                    cx,
-                                ))
-                                .child(self.pref_row(
+            .child(self.folds(
+                SettingsPane::Appearance,
+                vec![
+                    FoldRow::Fold(Fold::Themes, Icon::Palette, None, (!self.folded(Fold::Themes)).then(|| self.theme_sections(window, cx).into_any_element())),
+                    FoldRow::Fold(Fold::Effects, Icon::Zap, None, (!self.folded(Fold::Effects)).then(|| self.effect_sections(cx))),
+                    FoldRow::Fold(
+                        Fold::Window,
+                        Icon::AppWindow,
+                        None,
+                        (!self.folded(Fold::Window)).then(|| {
+                            div()
+                                .pt_2()
+                                .child(
+                                    group()
+                                        .child(self.pref_row(
+                                            true,
+                                            Pref::CompactDensity,
+                                            "Compact density",
+                                            browser_core::prefs::COMPACT_NOTE,
+                                            s.prefs.get(Pref::CompactDensity),
+                                            cx,
+                                        ))
+                                        .child(last_row(self.pref_row(
+                                            false,
+                                            Pref::AutoHideSidebar,
+                                            "Hide sidebar automatically",
+                                            (
+                                                "It slides in at the window's left edge.",
+                                                format!(
+                                                    "While the sidebar is hidden ({}), resting the pointer at the left edge slides it in over the page.",
+                                                    crate::shortcuts::shown(&crate::ToggleSidebar, cx)
+                                                ),
+                                            ),
+                                            s.prefs.get(Pref::AutoHideSidebar),
+                                            cx,
+                                        ))),
+                                )
+                                .child(section("Window"))
+                                .child(group().children(self.design_rows(true, cx)))
+                                .child(section("Sidebar"))
+                                .child(
+                                    group()
+                                        .child(self.choice_row(
+                                            true,
+                                            "Pinned sites",
+                                            TileShape::NOTE,
+                                            &TileShape::NAMES,
+                                            TileShape::new(s.prefs.get(Pref::SmallTiles), s.prefs.get(Pref::WideTiles)).index(),
+                                            |b, ix, cx| {
+                                                let shape = TileShape::from_index(ix);
+                                                b.set_pref(Pref::SmallTiles, shape == TileShape::Compact, cx);
+                                                b.set_pref(Pref::WideTiles, shape == TileShape::Wide, cx);
+                                            },
+                                            cx,
+                                        ))
+                                        .child(self.choice_row(
+                                            false,
+                                            "Groups and folders",
+                                            browser_core::settings::GROUPS_NOTE,
+                                            &["Cards", "Classic"],
+                                            !s.prefs.get(Pref::SidebarCards) as usize,
+                                            |b, ix, cx| b.set_pref(Pref::SidebarCards, ix == 0, cx),
+                                            cx,
+                                        ))
+                                        .child(self.choice_row(
+                                            false,
+                                            "Tab previews",
+                                            browser_core::settings::PREVIEWS_NOTE,
+                                            &["Page", "Title", "Off"],
+                                            if !s.prefs.get(Pref::HoverCards) {
+                                                2
+                                            } else if s.prefs.get(Pref::PagePreviews) {
+                                                0
+                                            } else {
+                                                1
+                                            },
+                                            |b, ix, cx| {
+                                                b.set_pref(Pref::HoverCards, ix < 2, cx);
+                                                b.set_pref(Pref::PagePreviews, ix == 0, cx);
+                                                b.hide_hover_card(cx);
+                                            },
+                                            cx,
+                                        ))
+                                        .child(self.pref_row(
+                                            false,
+                                            Pref::SidebarChats,
+                                            "Chats",
+                                            "Your latest assistant chats, while the profile's AI is on.",
+                                            s.prefs.get(Pref::SidebarChats),
+                                            cx,
+                                        ))
+                                        .child(self.pref_row(
+                                            false,
+                                            Pref::SidebarBookmarks,
+                                            "Bookmarks",
+                                            "The profile's bookmarks and folders, folded until you open them.",
+                                            s.prefs.get(Pref::SidebarBookmarks),
+                                            cx,
+                                        ))
+                                        .child(self.pref_row(
+                                            false,
+                                            Pref::UnreadDots,
+                                            "Mark changed tabs",
+                                            browser_core::settings::UNREAD_NOTE,
+                                            s.prefs.get(Pref::UnreadDots),
+                                            cx,
+                                        ))
+                                        .child(self.pref_row(
+                                            false,
+                                            Pref::PullRequestGroup,
+                                            "Group pull requests",
+                                            "Pull and merge request tabs you open from now on gather under the pinned tabs.",
+                                            s.prefs.get(Pref::PullRequestGroup),
+                                            cx,
+                                        ))
+                                        .child(last_row(self.pref_row(
+                                            false,
+                                            Pref::DimSleeping,
+                                            "Dim sleeping tabs",
+                                            "Greyed icons with a moon beside them.",
+                                            s.prefs.get(Pref::DimSleeping),
+                                            cx,
+                                        ))),
+                                )
+                                .into_any_element()
+                        }),
+                    ),
+                    FoldRow::Fold(
+                        Fold::Motion,
+                        Icon::Sparkles,
+                        None,
+                        (!self.folded(Fold::Motion)).then(|| {
+                            div()
+                                .pt_2()
+                                .child(group().child(reduce_motion).child(last_row(self.pref_row(
                                     false,
-                                    Pref::AutoHideSidebar,
-                                    "Hide sidebar automatically",
-                                    (
-                                        "It slides in at the window's left edge.",
-                                        format!(
-                                            "While the sidebar is hidden ({}), resting the pointer at the left edge slides it in over the page.",
-                                            crate::shortcuts::shown(&crate::ToggleSidebar, cx)
-                                        ),
-                                    ),
-                                    s.prefs.get(Pref::AutoHideSidebar),
+                                    Pref::FeatureHints,
+                                    "Shortcut tips",
+                                    browser_core::hints::NOTE,
+                                    s.prefs.get(Pref::FeatureHints),
                                     cx,
-                                )),
-                        )
-                        .child(section("Window"))
-                        .child(group().children(self.design_rows(true, cx)))
-                        .child(section("Sidebar"))
-                        .child(
-                            group()
-                                .child(self.choice_row(
-                                    true,
-                                    "Pinned sites",
-                                    TileShape::NOTE,
-                                    &TileShape::NAMES,
-                                    TileShape::new(s.prefs.get(Pref::SmallTiles), s.prefs.get(Pref::WideTiles)).index(),
-                                    |b, ix, cx| {
-                                        let shape = TileShape::from_index(ix);
-                                        b.set_pref(Pref::SmallTiles, shape == TileShape::Compact, cx);
-                                        b.set_pref(Pref::WideTiles, shape == TileShape::Wide, cx);
-                                    },
-                                    cx,
-                                ))
-                                .child(self.choice_row(
-                                    false,
-                                    "Groups and folders",
-                                    browser_core::settings::GROUPS_NOTE,
-                                    &["Cards", "Classic"],
-                                    !s.prefs.get(Pref::SidebarCards) as usize,
-                                    |b, ix, cx| b.set_pref(Pref::SidebarCards, ix == 0, cx),
-                                    cx,
-                                ))
-                                .child(self.choice_row(
-                                    false,
-                                    "Tab previews",
-                                    browser_core::settings::PREVIEWS_NOTE,
-                                    &["Page", "Title", "Off"],
-                                    if !s.prefs.get(Pref::HoverCards) {
-                                        2
-                                    } else if s.prefs.get(Pref::PagePreviews) {
-                                        0
-                                    } else {
-                                        1
-                                    },
-                                    |b, ix, cx| {
-                                        b.set_pref(Pref::HoverCards, ix < 2, cx);
-                                        b.set_pref(Pref::PagePreviews, ix == 0, cx);
-                                        b.hide_hover_card(cx);
-                                    },
-                                    cx,
-                                ))
-                                .child(self.pref_row(
-                                    false,
-                                    Pref::SidebarChats,
-                                    "Chats",
-                                    "Your latest assistant chats, while the profile's AI is on.",
-                                    s.prefs.get(Pref::SidebarChats),
-                                    cx,
-                                ))
-                                .child(self.pref_row(
-                                    false,
-                                    Pref::SidebarBookmarks,
-                                    "Bookmarks",
-                                    "The profile's bookmarks and folders, folded until you open them.",
-                                    s.prefs.get(Pref::SidebarBookmarks),
-                                    cx,
-                                ))
-                                .child(self.pref_row(
-                                    false,
-                                    Pref::UnreadDots,
-                                    "Mark changed tabs",
-                                    browser_core::settings::UNREAD_NOTE,
-                                    s.prefs.get(Pref::UnreadDots),
-                                    cx,
-                                ))
-                                .child(self.pref_row(
-                                    false,
-                                    Pref::PullRequestGroup,
-                                    "Group pull requests",
-                                    "Pull and merge request tabs you open from now on gather under the pinned tabs.",
-                                    s.prefs.get(Pref::PullRequestGroup),
-                                    cx,
-                                ))
-                                .child(self.pref_row(
-                                    false,
-                                    Pref::DimSleeping,
-                                    "Dim sleeping tabs",
-                                    "Greyed icons with a moon beside them.",
-                                    s.prefs.get(Pref::DimSleeping),
-                                    cx,
-                                )),
-                        )
-                        .into_any_element()
-                }),
-                cx,
-            ))
-            .child(self.fold(
-                Fold::Motion,
-                Icon::Sparkles,
-                None,
-                (!self.folded(Fold::Motion)).then(|| {
-                    div()
-                        .pt_2()
-                        .child(group().child(reduce_motion).child(self.pref_row(
-                            false,
-                            Pref::FeatureHints,
-                            "Shortcut tips",
-                            browser_core::hints::NOTE,
-                            s.prefs.get(Pref::FeatureHints),
-                            cx,
-                        )))
-                        .into_any_element()
-                }),
+                                ))))
+                                .into_any_element()
+                        }),
+                    ),
+                ],
                 cx,
             ))
             .into_any_element()
@@ -1519,7 +1514,7 @@ impl SettingsWindow {
                         s.prefs.get(Pref::Gestures),
                         cx,
                     ))
-                    .child(self.pref_row(
+                    .child(last_row(self.pref_row(
                         false,
                         Pref::AutoPictureInPicture,
                         "Picture in Picture when switching tabs",
@@ -1529,7 +1524,7 @@ impl SettingsWindow {
                         ),
                         s.prefs.get(Pref::AutoPictureInPicture),
                         cx,
-                    )),
+                    ))),
             )
             .into_any_element()
     }
@@ -1544,95 +1539,101 @@ impl SettingsWindow {
             .child(section("Engine"))
             .child(engines)
             .child(section("Suggestions"))
-            .child(group().child(self.pref_row(
+            .child(group().child(last_row(self.pref_row(
                 true,
                 Pref::Suggestions,
                 "Suggest open tabs and history",
                 format!("Nothing you type leaves {} before you press {}.", ui::controls::THIS_DEVICE, if cfg!(windows) { "Enter" } else { "Return" }),
                 s.prefs.get(Pref::Suggestions),
                 cx,
-            )))
+            ))))
             .child(section("More"))
-            .child(self.fold(
-                Fold::SearchMore,
-                Icon::Zap,
-                None,
-                (!self.folded(Fold::SearchMore)).then(|| {
-                    group()
-                        .child(self.pref_row(
-                            true,
-                            Pref::SearchShortcuts,
-                            "Search shortcuts",
-                            browser_core::settings::SEARCH_SHORTCUTS_NOTE,
-                            s.prefs.get(Pref::SearchShortcuts),
-                            cx,
-                        ))
-                        .child(self.pref_row(
-                            false,
-                            Pref::HistoryText,
-                            "Search the text of visited pages",
-                            (format!("Keeps up to 4 KB of each page's text on {}.", ui::controls::THIS_DEVICE), browser_core::settings::HISTORY_TEXT_MORE),
-                            s.prefs.get(Pref::HistoryText),
-                            cx,
-                        ))
-                        .into_any_element()
-                }),
-                cx,
-            ))
-            .child(self.fold(
-                Fold::Links,
-                Icon::Link,
-                None,
-                (!self.folded(Fold::Links)).then(|| {
-                    group()
-                        .mt_2()
-                        .child(self.choice_row(
-                            true,
-                            "Open links from other apps in",
-                            browser_core::prefs::MINI_WINDOW_NOTE,
-                            &browser_core::prefs::MINI_WINDOW_CHOICES,
-                            if s.prefs.get(Pref::MiniWindow) { 0 } else { 1 },
-                            |b, ix, cx| b.set_pref(Pref::MiniWindow, ix == 0, cx),
-                            cx,
-                        ))
-                        .child(self.pref_row(
-                            false,
-                            Pref::LocalhostFromApps,
-                            "Open localhost links from other apps",
-                            (
-                                format!(
-                                    "A link to {} opens like a typed address and may lead elsewhere on your network. Off: Tarn refuses it.",
-                                    ui::controls::THIS_DEVICE
-                                ),
-                                format!("{} Applies to every profile.", browser_core::settings::LOCALHOST_MORE),
-                            ),
-                            s.prefs.get(Pref::LocalhostFromApps),
-                            cx,
-                        ))
-                        .into_any_element()
-                }),
-                cx,
-            ))
-            .child(self.fold(
-                Fold::Downloads,
-                Icon::Download,
-                None,
-                (!self.folded(Fold::Downloads)).then(|| {
-                    group()
-                        .mt_2()
-                        .child(self.pref_row(
-                            true,
-                            Pref::SortDownloads,
-                            "Sort downloads into folders",
-                            (
-                                "Images, Videos, Documents and more, inside Downloads.",
-                                "Audio, Archives and Installers get folders too; other types stay at the top.",
-                            ),
-                            s.prefs.get(Pref::SortDownloads),
-                            cx,
-                        ))
-                        .into_any_element()
-                }),
+            .child(self.folds(
+                SettingsPane::Search,
+                vec![
+                    FoldRow::Fold(
+                        Fold::SearchMore,
+                        Icon::Zap,
+                        None,
+                        (!self.folded(Fold::SearchMore)).then(|| {
+                            group()
+                                .child(self.pref_row(
+                                    true,
+                                    Pref::SearchShortcuts,
+                                    "Search shortcuts",
+                                    browser_core::settings::SEARCH_SHORTCUTS_NOTE,
+                                    s.prefs.get(Pref::SearchShortcuts),
+                                    cx,
+                                ))
+                                .child(last_row(self.pref_row(
+                                    false,
+                                    Pref::HistoryText,
+                                    "Search the text of visited pages",
+                                    (
+                                        format!("Keeps up to 4 KB of each page's text on {}.", ui::controls::THIS_DEVICE),
+                                        browser_core::settings::HISTORY_TEXT_MORE,
+                                    ),
+                                    s.prefs.get(Pref::HistoryText),
+                                    cx,
+                                )))
+                                .into_any_element()
+                        }),
+                    ),
+                    FoldRow::Fold(
+                        Fold::Links,
+                        Icon::Link,
+                        None,
+                        (!self.folded(Fold::Links)).then(|| {
+                            group()
+                                .mt_2()
+                                .child(self.choice_row(
+                                    true,
+                                    "Open links from other apps in",
+                                    browser_core::prefs::MINI_WINDOW_NOTE,
+                                    &browser_core::prefs::MINI_WINDOW_CHOICES,
+                                    if s.prefs.get(Pref::MiniWindow) { 0 } else { 1 },
+                                    |b, ix, cx| b.set_pref(Pref::MiniWindow, ix == 0, cx),
+                                    cx,
+                                ))
+                                .child(last_row(self.pref_row(
+                                    false,
+                                    Pref::LocalhostFromApps,
+                                    "Open localhost links from other apps",
+                                    (
+                                        format!(
+                                            "A link to {} opens like a typed address and may lead elsewhere on your network. Off: Tarn refuses it.",
+                                            ui::controls::THIS_DEVICE
+                                        ),
+                                        format!("{} Applies to every profile.", browser_core::settings::LOCALHOST_MORE),
+                                    ),
+                                    s.prefs.get(Pref::LocalhostFromApps),
+                                    cx,
+                                )))
+                                .into_any_element()
+                        }),
+                    ),
+                    FoldRow::Fold(
+                        Fold::Downloads,
+                        Icon::Download,
+                        None,
+                        (!self.folded(Fold::Downloads)).then(|| {
+                            group()
+                                .mt_2()
+                                .child(last_row(self.pref_row(
+                                    true,
+                                    Pref::SortDownloads,
+                                    "Sort downloads into folders",
+                                    (
+                                        "Images, Videos, Documents and more, inside Downloads.",
+                                        "Audio, Archives and Installers get folders too; other types stay at the top.",
+                                    ),
+                                    s.prefs.get(Pref::SortDownloads),
+                                    cx,
+                                )))
+                                .into_any_element()
+                        }),
+                    ),
+                ],
                 cx,
             ))
             .into_any_element()

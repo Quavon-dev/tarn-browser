@@ -91,6 +91,11 @@ pub enum Command {
     AskPage,
     OpenInTarn,
     CloseSidePanel,
+    NewProfile,
+    EditProfile,
+    AutoHideSidebar,
+    CompactToolbar,
+    Share,
 }
 
 fn command_for(command: palette::Command) -> Option<Command> {
@@ -167,18 +172,13 @@ fn command_for(command: palette::Command) -> Option<Command> {
         C::ReloadFromOrigin => Command::Key(Action::ReloadFromOrigin),
         C::CloseWindow => Command::Key(Action::CloseWindow),
         C::KeyboardShortcuts => Command::Key(Action::ToggleShortcuts),
-        C::NewProfile
-        | C::EditProfile
-        | C::AutoHideSidebar
-        | C::CompactToolbar
-        | C::ShowLibrary
-        | C::ReloadInChromium
-        | C::ReloadInWebKit
-        | C::PictureInPicture
-        | C::ToggleInspector
-        | C::MoveInspector
-        | C::ViewSource
-        | C::Share => return None,
+        C::NewProfile => Command::NewProfile,
+        C::EditProfile => Command::EditProfile,
+        C::AutoHideSidebar => Command::AutoHideSidebar,
+        C::CompactToolbar => Command::CompactToolbar,
+        C::ShowLibrary => Command::Key(Action::ToggleLibrary),
+        C::Share => Command::Share,
+        C::ReloadInChromium | C::ReloadInWebKit | C::PictureInPicture | C::ToggleInspector | C::MoveInspector | C::ViewSource => return None,
         C::OpenInTarn => Command::OpenInTarn,
         C::CloseSidePanel => Command::CloseSidePanel,
         C::SyncSettings => Command::SyncSettings,
@@ -409,6 +409,19 @@ pub fn run(ui: Ui, command: Command) {
         Command::ReturnToPinned => act(ui, |b| b.model.active.into_iter().for_each(|k| b.return_to_pinned(k))),
         Command::SetPinnedUrl => act(ui, |b| b.model.active.into_iter().for_each(|k| b.set_pinned_url(k))),
         Command::SleepOthers => act(ui, |b| b.model.active.into_iter().for_each(|k| b.sleep_tabs(b.model.other_tabs(k)))),
+        Command::NewProfile => super::profiles::open_profile_card(ui, None),
+        Command::EditProfile => {
+            if let Some(id) = read(ui, Browser::current_profile).flatten() {
+                super::profiles::open_profile_card(ui, Some(id));
+            }
+        }
+        Command::AutoHideSidebar => super::set_auto_hide_sidebar(ui),
+        Command::CompactToolbar => {
+            let compact = read(ui, |b| b.compact_toolbar() && !b.pref(browser_core::prefs::SIDEBAR_TOOLBAR)).unwrap_or_default();
+            super::set_pref(browser_core::prefs::SIDEBAR_TOOLBAR, false);
+            super::set_pref(browser_core::prefs::COMPACT_TOOLBAR, !compact);
+        }
+        Command::Share => show(ui, Panel::Share),
     }
 }
 

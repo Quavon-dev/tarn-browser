@@ -217,25 +217,10 @@ impl LibraryWindow {
                 .ok();
                 return;
             }
-            let kinds = Kinds::chosen(&source, everything);
-            let browser_kind = source.browser;
-            let mut read = cx.background_executor().spawn(async move { data::read(&source, kinds) }).await;
-            if let Some(mut pending) = data::PendingHistory::take(&mut read, &core.disk, profile_id) {
-                while core.import_history_batch(profile_id, &mut pending) {
-                    cx.background_executor().timer(data::BATCH_PAUSE).await;
-                }
-                pending.finish(&mut read);
-            }
-            let (tx, rx) = oneshot::channel();
-            let summary = match core.import(profile_id, browser_kind, read, move |r| drop(tx.send(r))) {
-                // The engine answers each cookie write; a store closed meanwhile may never answer.
-                Ok(()) => match futures::future::select(rx, cx.background_executor().timer(IMPORT_TIMEOUT)).await {
-                    futures::future::Either::Left((report, _)) => data::summary(name, report.ok().as_ref()),
-                    futures::future::Either::Right(_) => data::summary(name, None),
-                },
+            let summary = match run_import(&core, source, everything, profile_id, cx.background_executor().clone()).await {
+                Ok(report) => data::summary(name, report.as_ref()),
                 Err(_) => "Nothing was imported: this profile can no longer take imported data.".into(),
             };
-            core.importing.set(false);
             let same_profile = weak_browser
                 .update(cx, |b, cx| {
                     cx.defer(|cx| crate::shared::each(cx, |b, window, cx| b.sync_shared(window, cx)));
@@ -370,4 +355,36 @@ impl LibraryWindow {
         })
         .detach();
     }
+}
+
+/// Reads what `source` holds in the background and writes it into `profile_id`. The report is
+/// `None` when the engine never answered for the cookies; `Err` when the profile refused it.
+pub(crate) async fn run_import(
+    core: &Rc<crate::shared::AppCore>,
+    source: Source,
+    everything: bool,
+    profile_id: Id,
+    executor: gpui::BackgroundExecutor,
+) -> Result<Option<data::Report>, data::Refused> {
+    let kinds = Kinds::chosen(&source, everything);
+    let browser_kind = source.browser;
+    let mut read = executor.spawn(async move { data::read(&source, kinds) }).await;
+    if let Some(mut pending) = data::PendingHistory::take(&mut read, &core.disk, profile_id) {
+        while core.import_history_batch(profile_id, &mut pending) {
+            executor.timer(data::BATCH_PAUSE).await;
+        }
+        pending.finish(&mut read);
+    }
+    let (tx, rx) = oneshot::channel();
+    let started = core.import(profile_id, browser_kind, read, move |r| drop(tx.send(r)));
+    let report = match started {
+        // The engine answers each cookie write; a store closed meanwhile may never answer.
+        Ok(()) => match futures::future::select(rx, executor.timer(IMPORT_TIMEOUT)).await {
+            futures::future::Either::Left((report, _)) => Ok(report.ok()),
+            futures::future::Either::Right(_) => Ok(None),
+        },
+        Err(refused) => Err(refused),
+    };
+    core.importing.set(false);
+    report
 }

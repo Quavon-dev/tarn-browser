@@ -31,3 +31,5 @@ pub mod space_share;
 pub mod switcher;
 pub mod theme;
 pub mod toolbar;
+pub mod tour;
+pub mod tour_art;

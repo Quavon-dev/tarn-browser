@@ -57,8 +57,9 @@ No theme token makes the window see-through. The Glass design (Settings › Appe
 does that for any theme, in `browser_core::theme::glass`, holding transparency back until every
 text colour stays readable over a white and a black desktop.
 
-Liquid Glass (macOS 26 and later, `browser_core::theme_library::LIQUID_GLASS`) puts the system's
-glass under controls with `ui::glass`. The glass is a native view below GPUI's layer, so it shows
+The Glass design also puts glass under controls with `ui::glass`, from the same setting
+(`browser_core::theme_library::glass_on`): Tarn's drawn glass (`browser_core::theme::drawn_glass`),
+or on macOS 26 and later the system's Liquid Glass. The glass is a native view below GPUI's layer, so it shows
 only where nothing GPUI draws covers it: while it is on, the fills under controls (the window's
 backdrop, the sidebar, cards, the settings window) are drawn as native layers too, with their alpha
 raised to what GPUI's summed alpha would show, and the theme's colours tint the glass. The system's
