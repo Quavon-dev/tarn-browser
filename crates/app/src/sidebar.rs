@@ -742,7 +742,7 @@ fn bookmarks(b: &Browser, cx: &mut Context<Browser>) -> Option<Div> {
             },
         )));
     let header = ui::motion::hover_text("bookmarks-header", header, Theme::muted(), Theme::text());
-    let rows = if b.bookmarks_open { sidebar_rows(&b.bookmarks, &b.bookmark_folders_open) } else { Vec::new() };
+    let rows = if b.bookmarks_open { sidebar_rows(&b.bookmarks, b.bookmark_folders_open.open()) } else { Vec::new() };
     let rows = rows.into_iter().enumerate().map(|(ix, row)| {
         let (depth, leading, title, row_id, open): (usize, AnyElement, String, _, _) = match row {
             SidebarRow::Mark { bookmark, depth, open } => match bookmark.url {
@@ -778,9 +778,7 @@ fn bookmarks(b: &Browser, cx: &mut Context<Browser>) -> Option<Div> {
             .on_click(cx.listener(move |b, _, window, cx| match &open {
                 BookmarkOpen::Page(url) => b.open_url(url, window, cx),
                 BookmarkOpen::Folder(id) => {
-                    if !b.bookmark_folders_open.remove(id) {
-                        b.bookmark_folders_open.insert(*id);
-                    }
+                    b.bookmark_folders_open.toggle(*id);
                     cx.notify();
                 }
                 BookmarkOpen::Library(folder) => b.open_library(crate::library::Page::Bookmarks(*folder), None, window, cx),

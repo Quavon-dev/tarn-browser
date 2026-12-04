@@ -58,6 +58,31 @@ pub enum SidebarRow {
     More { folder: Option<Id>, depth: usize, hidden: usize },
 }
 
+#[derive(Debug, Default)]
+pub struct SidebarFolders {
+    profile: Option<(bool, Id)>,
+    open: HashSet<Id>,
+}
+
+impl SidebarFolders {
+    pub fn shown(&mut self, profile: Option<(bool, Id)>) -> &HashSet<Id> {
+        if self.profile != profile {
+            *self = Self { profile, open: HashSet::new() };
+        }
+        &self.open
+    }
+
+    pub fn open(&self) -> &HashSet<Id> {
+        &self.open
+    }
+
+    pub fn toggle(&mut self, id: Id) {
+        if !self.open.remove(&id) {
+            self.open.insert(id);
+        }
+    }
+}
+
 pub fn sidebar_rows(bookmarks: &[Bookmark], open: &HashSet<Id>) -> Vec<SidebarRow> {
     let mut rows = Vec::new();
     sidebar_level(bookmarks, open, None, 0, &mut rows);
@@ -204,6 +229,19 @@ mod tests {
         assert_eq!(inside, ["A", "b.test"]);
         let sub = new_folder(&store, p, Some(folder), 1).unwrap();
         assert_eq!(store.bookmarks(p).unwrap().iter().find(|b| b.id == sub).map(|b| (b.parent_id, b.title.clone())), Some((Some(folder), NEW_FOLDER.into())));
+    }
+
+    #[test]
+    fn sidebar_folders_toggle_open_and_closed_and_close_all_with_another_profile() {
+        let mut folders = SidebarFolders::default();
+        assert!(folders.shown(Some((false, 1))).is_empty());
+        folders.toggle(7);
+        folders.toggle(8);
+        folders.toggle(8);
+        assert_eq!(folders.shown(Some((false, 1))), &HashSet::from([7]));
+        assert!(folders.shown(Some((true, 1))).is_empty(), "the private store's profile 1 is another profile");
+        folders.toggle(7);
+        assert!(folders.shown(Some((false, 1))).is_empty());
     }
 
     #[test]

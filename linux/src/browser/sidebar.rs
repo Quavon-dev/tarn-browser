@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::collections::HashSet;
-
 use browser_core::bookmarks::{SidebarRow, sidebar_rows};
 use browser_core::prefs;
 use browser_core::sidebar::ChatRow;
@@ -25,7 +23,7 @@ impl Browser {
     }
 
     pub fn sidebar_bookmarks(&self) -> Option<Vec<SidebarRow>> {
-        drop(self.open_bookmark_folders());
+        self.bookmark_folders_open.borrow_mut().shown(self.model.profile());
         let rows = self.read_sidebar_bookmarks();
         if rows.as_ref().is_none_or(Vec::is_empty) {
             self.sidebar_marks.take();
@@ -43,22 +41,13 @@ impl Browser {
         if cache.as_ref().is_none_or(|(of, seen, _)| *of != (private, profile) || *seen != signature) {
             *cache = Some(((private, profile), signature, self.bookmarks()));
         }
-        cache.as_ref().map(|(_, _, marks)| sidebar_rows(marks, &self.open_bookmark_folders().1))
-    }
-
-    fn open_bookmark_folders(&self) -> std::cell::RefMut<'_, super::OpenFolders> {
-        let mut folders = self.bookmark_folders_open.borrow_mut();
-        if folders.0 != self.model.profile() {
-            *folders = (self.model.profile(), HashSet::new());
-        }
-        folders
+        cache.as_ref().map(|(_, _, marks)| sidebar_rows(marks, self.bookmark_folders_open.borrow_mut().shown(Some((private, profile)))))
     }
 
     pub fn toggle_bookmark_folder(&mut self, id: Id) {
-        let mut folders = self.open_bookmark_folders();
-        if !folders.1.remove(&id) {
-            folders.1.insert(id);
-        }
+        let folders = self.bookmark_folders_open.get_mut();
+        folders.shown(self.model.profile());
+        folders.toggle(id);
     }
 }
 

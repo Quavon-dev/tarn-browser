@@ -475,7 +475,7 @@ pub struct Browser {
     pub(crate) chat_rows: std::cell::RefCell<browser_core::sidebar::ChatList>,
     pub(crate) chats_open: bool,
     pub(crate) bookmarks_open: bool,
-    pub(crate) bookmark_folders_open: std::collections::HashSet<store::Id>,
+    pub(crate) bookmark_folders_open: browser_core::bookmarks::SidebarFolders,
     pub reader: Option<crate::reader::Reader>,
     pub reader_layout: crate::reader::Layout,
     /// This window's row; its engine is the window engine.
