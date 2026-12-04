@@ -182,6 +182,6 @@ impl Browser {
 }
 
 pub(crate) fn write_download(name: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
-    let dir = std::env::home_dir().ok_or(std::io::ErrorKind::NotFound)?.join("Downloads");
+    let dir = engine::downloads::folder(std::env::home_dir().map(|home| home.join("Downloads"))).ok_or(std::io::ErrorKind::NotFound)?;
     browser_core::capture::save_new(&dir, name, bytes)
 }
