@@ -309,6 +309,11 @@ pub fn folder(platform: Option<PathBuf>) -> Option<PathBuf> {
     folder_in(std::env::var_os("TARN_DATA_DIR"), platform)
 }
 
+/// `folder` for the Downloads folder in the user's home folder.
+pub fn default_folder() -> Option<PathBuf> {
+    folder(std::env::home_dir().map(|home| home.join("Downloads")))
+}
+
 fn folder_in(data: Option<std::ffi::OsString>, platform: Option<PathBuf>) -> Option<PathBuf> {
     let Some(data) = data.filter(|d| !d.is_empty()) else { return platform };
     let dir = PathBuf::from(data).join("Downloads");

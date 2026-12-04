@@ -541,7 +541,7 @@ impl SettingsWindow {
     fn save_theme_file(&mut self, id: ThemeRef, name: String, cx: &mut Context<Self>) {
         let core = crate::shared::core(cx);
         let Some(css) = theme::css_of(&core.disk, &id) else { return };
-        let dir = std::env::home_dir().map(|h| h.join("Downloads")).unwrap_or_default();
+        let dir = engine::downloads::default_folder().unwrap_or_default();
         let file_name: String = name.chars().map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' { c } else { '_' }).collect();
         let path = cx.prompt_for_new_path(&dir, Some(&format!("{}.css", file_name.trim())));
         cx.spawn(async move |this, cx| {

@@ -24,6 +24,9 @@ impl Host for Looks {
     fn catalog_dir(self) -> PathBuf {
         crate::browser::themes::catalog_dir()
     }
+    fn save_dir(self) -> Option<PathBuf> {
+        Some(crate::webview::session::downloads_dir())
+    }
     fn with_store<R>(self, f: impl FnOnce(&Store) -> R) -> R {
         f(&super::core().disk)
     }

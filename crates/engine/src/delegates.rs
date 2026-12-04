@@ -1716,7 +1716,7 @@ impl DownloadDelegate {
 
     /// A free path in Downloads (or its subfolder for the type) held until the caller releases it.
     fn reserve(&self, name: &str) -> Option<PathBuf> {
-        let Some(downloads_dir) = downloads::folder(std::env::home_dir().map(|home| home.join("Downloads"))) else {
+        let Some(downloads_dir) = downloads::default_folder() else {
             (self.ivars().sink)(Event::DownloadFailed { id: None, message: "Tarn could not find the Downloads folder.".into() });
             return None;
         };

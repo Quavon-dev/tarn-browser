@@ -53,6 +53,10 @@ pub trait Host: Copy + 'static {
     fn liquid_glass(self) -> bool {
         crate::glass::available()
     }
+    /// Where a theme file is saved by default.
+    fn save_dir(self) -> Option<PathBuf> {
+        std::env::home_dir().map(|h| h.join("Downloads"))
+    }
     fn open_link(self, url: &'static str);
     fn store_link_allowed(self, tab: TabKey, store_url: &str) -> bool;
 }
@@ -219,7 +223,7 @@ impl<H: Host> Pane<H> {
         };
         let file: String = name.chars().map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' { c } else { '_' }).collect();
         let mut dialog = SaveDialog::new().file_name(format!("{}.css", file.trim())).filter(FileFilter::new("Theme", ["css"]));
-        if let Some(downloads) = std::env::home_dir().map(|h| h.join("Downloads")) {
+        if let Some(downloads) = self.host.save_dir() {
             dialog = dialog.directory(downloads);
         }
         detached(async move {

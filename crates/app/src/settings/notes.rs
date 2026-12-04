@@ -102,7 +102,7 @@ impl SettingsWindow {
 
     /// Writes every note as one Markdown file where the person picks; nothing leaves this computer.
     fn export_notes(&mut self, notes: Vec<Note>, cx: &mut Context<Self>) {
-        let dir = std::env::home_dir().map(|h| h.join("Downloads")).unwrap_or_default();
+        let dir = engine::downloads::default_folder().unwrap_or_default();
         let path = cx.prompt_for_new_path(&dir, Some(EXPORT_NAME));
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(path))) = path.await else { return };

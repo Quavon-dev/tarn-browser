@@ -305,7 +305,7 @@ impl Browser {
         let store = self.store(private);
         let name = store.profile(profile_id).map_err(|e| e.to_string())?.name;
         let json = store.export_profile(profile_id).map_err(|e| e.to_string())?;
-        let dir = engine::downloads::folder(std::env::home_dir().map(|home| home.join("Downloads"))).ok_or("no home folder")?;
+        let dir = engine::downloads::default_folder().ok_or("no home folder")?;
         let file = browser_core::profile_data::export_name(&name);
         let path = engine::downloads::free_path(&dir, &file, |_| false);
         let mut options = std::fs::OpenOptions::new();
