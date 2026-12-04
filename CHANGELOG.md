@@ -285,6 +285,9 @@ All notable changes to Tarn are documented in this file. The format is based on
   Snapshots and Memory rows to those that match, so typing "mem" and Return opens Memory.
 - On macOS and Windows, a new profile's first space takes the profile's name instead of "Home", so
   the space switcher no longer lists several spaces called "Home".
+- On macOS and Windows, the Reader, Mute and engine buttons in the address field stay where they
+  are when the pointer reaches the field; Share and Bookmark appear to their left, so a click
+  aimed at Reader no longer lands on Bookmark.
 - On Windows, an extension's popup opens below its button instead of over it, and closes when you
   click the page, as on macOS, instead of staying open half hidden behind the page.
 - On Windows, F12 and Chromium's other DevTools keys open DevTools only while Settings ›

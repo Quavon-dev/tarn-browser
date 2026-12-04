@@ -239,10 +239,10 @@ pub(crate) fn sidebar_address(b: &Browser, cx: &mut Context<Browser>) -> Div {
                     .flex_none()
                     .items_center()
                     .when(!trailing_shown, |d| d.ml(px(-FIELD_GAP)))
+                    .when(site.controls, |d| d.child(share_button(b, "sidebar", cx)).child(bookmark_button(b, &site, "sidebar", cx)))
                     .children(reader)
                     .children(mute)
-                    .children(engine)
-                    .when(site.controls, |d| d.child(share_button(b, "sidebar", cx)).child(bookmark_button(b, &site, "sidebar", cx))),
+                    .children(engine),
             );
     div()
         .flex()
@@ -545,10 +545,10 @@ fn origin_chip(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
                 .flex()
                 .items_center()
                 .justify_end()
+                .when(site.controls, |d| d.child(share_button(b, "origin", cx)).child(bookmark_button(b, &site, "origin", cx)))
                 .children(reader_button(b, cx))
                 .children(mute_button(b, cx))
-                .children(engine_badge(b, cx))
-                .when(site.controls, |d| d.child(share_button(b, "origin", cx)).child(bookmark_button(b, &site, "origin", cx))),
+                .children(engine_badge(b, cx)),
         )
 }
 
@@ -600,10 +600,10 @@ fn render_compact(b: &Browser, cx: &mut Context<Browser>) -> Div {
                             .flex()
                             .items_center()
                             .justify_end()
+                            .when(site.controls, |d| d.child(share_button(b, "compact", cx)).child(bookmark_button(b, &site, "compact", cx)))
                             .children(reader_button(b, cx))
                             .children(mute_button(b, cx))
-                            .children(engine_badge(b, cx))
-                            .when(site.controls, |d| d.child(share_button(b, "compact", cx)).child(bookmark_button(b, &site, "compact", cx))),
+                            .children(engine_badge(b, cx)),
                     ),
             ),
         )
