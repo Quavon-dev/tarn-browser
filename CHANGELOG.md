@@ -288,6 +288,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 - On macOS and Windows, the Reader, Mute and engine buttons in the address field stay where they
   are when the pointer reaches the field; Share and Bookmark appear to their left, so a click
   aimed at Reader no longer lands on Bookmark.
+- On macOS and Windows, Reopen Closed Tab puts a tab back where it was in the sidebar instead of
+  at the end of the list.
 - On Windows, an extension's popup opens below its button instead of over it, and closes when you
   click the page, as on macOS, instead of staying open half hidden behind the page.
 - On Windows, F12 and Chromium's other DevTools keys open DevTools only while Settings ›

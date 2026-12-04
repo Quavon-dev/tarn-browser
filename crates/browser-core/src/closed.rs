@@ -77,9 +77,19 @@ impl Closed {
             Some(group.id)
         });
         let groups = store.groups(self.space_id).unwrap_or_default();
+        let open: Vec<i64> = store
+            .tabs(self.space_id)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|t| t.kind == TabKind::Ephemeral && t.folder_id.is_none())
+            .map(|t| t.position)
+            .collect();
         let mut last = None;
+        let mut restored = 0;
         for closed in &self.tabs {
             let Ok(tab) = store.create_tab(self.space_id, TabKind::Ephemeral, None, &closed.url, &closed.title) else { continue };
+            store.move_tab(tab.id, TabKind::Ephemeral, None, open.iter().filter(|p| **p < closed.position).count() + restored).ok();
+            restored += 1;
             store.set_interaction_state(tab.id, closed.state.as_deref()).ok();
             if closed.web_engine.is_some() {
                 store.set_tab_web_engine(tab.id, closed.web_engine).ok();
@@ -479,6 +489,24 @@ mod tests {
         let tabs = store.tabs(space_id).unwrap();
         let group_of = |url: &str| tabs.iter().find(|t| t.url == url).unwrap().group_id;
         assert_eq!((group_of("https://c.test/"), group_of("https://d.test/")), (Some(kept), None));
+    }
+
+    #[test]
+    fn a_reopened_tab_returns_to_its_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = TestCore::open(dir.path(), false);
+        let profile = core.disk.create_profile("P", "u", false).unwrap().id;
+        let space_id = core.disk.create_space(profile, "Home", "").unwrap().id;
+        let made: Vec<_> =
+            ["a", "b", "c", "d"].map(|n| core.disk.create_tab(space_id, TabKind::Ephemeral, None, &format!("https://{n}.test/"), "").unwrap()).into();
+        core.disk.delete_tab(made[0].id).unwrap();
+        let c = core.disk.tab(made[2].id).unwrap();
+        core.disk.delete_tab(c.id).unwrap();
+        let mut closed = closed(false, profile, space_id, &c.url);
+        closed.tabs[0].position = c.position;
+        closed.restore(&core).unwrap();
+        let urls: Vec<_> = core.disk.tabs(space_id).unwrap().into_iter().map(|t| t.url).collect();
+        assert_eq!(urls, ["https://b.test/", "https://c.test/", "https://d.test/"], "a gap left by an earlier close does not shift it");
     }
 
     #[test]
