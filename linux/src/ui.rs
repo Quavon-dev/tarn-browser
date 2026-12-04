@@ -1612,6 +1612,7 @@ fn address(ui: Ui) -> View {
             body(host).text_color(if ui.snap.with(|s| s.secure) { Secure::text() } else { Secure::warning() }).truncate()
         },
     ));
+    let has_host = computed(move || !ui.snap.with(|s| s.host.is_empty()));
     let capsule = view()
         .flex_row()
         .flex_1()
@@ -1628,7 +1629,7 @@ fn address(ui: Ui) -> View {
         .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
         .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
         .child(themed(move || {
-            if ui.snap.with(|s| s.host.is_empty()) {
+            if !has_host.get() {
                 view().w(px(28.)).items_center().child(icons::icon(icons::SEARCH, CHIP_GLYPH)).into_element()
             } else {
                 shield_chip(ui).into_element()

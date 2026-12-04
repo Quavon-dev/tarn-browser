@@ -74,6 +74,7 @@ fn address(ui: Ui) -> View {
                 .child(body(host).text_color(if ui.snap.with(|s| s.secure) { Secure::text() } else { Secure::warning() }).flex_shrink(0.))
                 .child(view().flex_1())
         }));
+    let has_host = computed(move || !ui.snap.with(|s| s.host.is_empty()));
     let pill = view()
         .flex_row()
         .flex_1()
@@ -92,7 +93,7 @@ fn address(ui: Ui) -> View {
         .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
         .on_context_menu(move |_: &ContextMenuEvent| super::address_menu(ui))
         .child(themed(move || {
-            if ui.snap.with(|s| s.host.is_empty()) {
+            if !has_host.get() {
                 view().w(px(28.)).items_center().text_color(Secure::muted()).child(icons::icon(icons::SEARCH, 16.)).into_element()
             } else {
                 super::shield_chip(ui).rounded_full().h(px(SHIELD)).min_w(px(SHIELD)).px(px((SHIELD - super::CHIP_GLYPH) / 2.)).justify_center().into_element()
