@@ -201,7 +201,7 @@ pub const FOLDS: [FoldInfo; 19] = [
         pane: Pane::Appearance,
         title: "Motion and tips",
         summary: "Reduce motion, and the toasts that name a shortcut.",
-        words: "reduce motion animation tips hints",
+        words: "reduce motion animation haptics vibration tips hints",
     },
     FoldInfo {
         fold: Fold::Blocking,

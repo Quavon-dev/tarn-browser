@@ -1018,7 +1018,7 @@ fn nav_row(
         .py_2()
         .border_b_1()
         .border_color(Theme::separator)
-        .active(|s| s.bg(Theme::pressed))
+        .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed)))
         .on_press(press)
         .child(glyph_icon(glyph))
         .child(view().flex_1().min_w(px(0.)).child(label(title.to_owned()).number_of_lines(1)).child(small(summary).number_of_lines(0)))

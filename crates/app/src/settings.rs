@@ -22,7 +22,7 @@ use ui::controls::{
 };
 use ui::icon::{Icon, icon};
 use ui::motion::fade_in;
-use ui::motion::hover_fill;
+use ui::motion::press_fill;
 use ui::text::OneLine;
 use ui::text::bounded_title;
 use ui::text_input::{TextInput, TextInputEvent};
@@ -657,6 +657,7 @@ impl SettingsWindow {
         let head = tab_stop(row(true).id(info.title))
             .cursor_pointer()
             .gap_3()
+            .child(press_fill(Theme::radius_row()))
             .child(icon(glyph, 16., Theme::muted()))
             .child(text_block(info.title, summary.unwrap_or_else(|| info.summary.to_owned())).flex_1())
             .child(icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 14., Theme::faint()))
@@ -686,6 +687,7 @@ impl SettingsWindow {
         tab_stop(row(true).id(info.name))
             .cursor_pointer()
             .gap_3()
+            .child(press_fill(Theme::radius_row()))
             .child(icon(pane_icon(pane), 16., Theme::muted()))
             .child(text_block(info.name, info.summary).flex_1())
             .child(icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 14., Theme::faint()))
@@ -908,7 +910,7 @@ impl Render for SettingsWindow {
                 .cursor_pointer()
                 .when(!matched, |d| d.opacity(0.4))
                 .child(ui::motion::state_fill(selected, Theme::selected(), Theme::radius_small()))
-                .when(!selected, |d| d.child(hover_fill(Theme::radius_small())))
+                .when(!selected, |d| d.child(press_fill(Theme::radius_small())))
                 .child(icon(TAB_ICONS[ix], 20., colour))
                 .child(div().max_w_full().text_size(px(TEXT_SMALL)).text_color(colour).when(selected, |d| d.font_weight(FontWeight::MEDIUM)).one_line(name))
                 .on_click(cx.listener(move |this, _, window, cx| {
