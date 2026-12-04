@@ -23,8 +23,8 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ### Haptics on desktop trackpads (2026-12-03)
 
-What it does: a haptic trackpad answers a toggle, a closed tab, a copy or a rejected address with a
-tap, as iOS and Android do; Settings › Appearance › Haptics switches it off.
+What it does: a haptic trackpad answers a toggle, a closed tab, Reload, a copy or a rejected
+address with a tap, as iOS and Android do; Settings › Appearance › Haptics switches it off.
 Shared API: `browser_core::haptics` (events and their kind), `browser_core::prefs::HAPTICS`.
 Reference: `nsh-shared/src/haptics.rs`, the `play` call sites in `mobile/app/src/ui`.
 

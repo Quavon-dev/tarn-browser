@@ -1703,6 +1703,7 @@ fn compact_address(ui: Ui) -> View {
     let host = move || ui.snap.with(|s| if s.url == START_URL || s.url.is_empty() { String::new() } else { crate::input::display_host(&s.url) });
     let title = move || ui.snap.with(|s| if s.host.is_empty() { String::new() } else { browser_core::text::bounded_title(&s.title) });
     let hovered = signal(false);
+    let has_host = computed(move || !ui.snap.with(|s| s.host.is_empty()));
     let field = controls::pressable("Address", move || open_palette(ui))
         .flex_1()
         .min_w(px(0.))
@@ -1712,7 +1713,7 @@ fn compact_address(ui: Ui) -> View {
         .items_center()
         .rounded(px(Theme::radius_row()))
         .font_family(SYSTEM_FONT)
-        .child(themed(move || (!ui.snap.with(|s| s.host.is_empty())).then(|| shield_chip(ui))))
+        .child(themed(move || has_host.get().then(|| shield_chip(ui))))
         .child(dynamic(move || {
             let host = host();
             if host.is_empty() {

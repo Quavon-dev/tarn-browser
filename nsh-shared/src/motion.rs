@@ -140,7 +140,10 @@ pub fn shake_on<E: Element>(missed: impl Fn() -> bool + 'static, element: E) -> 
     let motion = motion();
     let was = Cell::new(false);
     effect(move || {
-        if turned_on(&was, missed()) && !reduced() {
+        let (began, reduce) = (turned_on(&was, missed()), reduced());
+        if reduce {
+            untracked(|| motion.reset());
+        } else if began {
             drop(untracked(|| motion.play(shake())));
         }
     });
