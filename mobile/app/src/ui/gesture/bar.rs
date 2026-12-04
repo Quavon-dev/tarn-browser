@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use browser_core::gesture::{self as moves, Across, Axis, Step, Swipe};
 use browser_core::haptics::Event;
+use browser_core::tabs::TabKey;
 use nsh_core::prelude::*;
 use nsh_core::{AccessibilityActionDef, TouchEvent, TouchPhase};
 use serde_json::Value;
@@ -16,7 +17,7 @@ use tarn_nsh_shared::motion as m;
 use tarn_nsh_shared::motion::Grows;
 
 use super::super::{Screen, Ui, above_keyboard, bars, small};
-use super::{PressStyle, Swiping, held, light, page_shown, remember, round, settle, spring};
+use super::{FOLLOW, PressStyle, Swiping, held, light, page_shown, remember, round, settle, spring};
 use crate::theme::{ICON, Secure, TEXT_SMALL, TEXT_TITLE, TOUCH_TARGET, Theme, themed};
 
 const ROW: f32 = 58.;
@@ -45,6 +46,18 @@ pub(in crate::ui) fn bottom(ui: Ui) -> impl IntoElement {
             Mode::Handle
         } else {
             Mode::Full
+        }
+    });
+    let scene = computed(move || moves::Scene {
+        tab: ui.read(|s| s.model.active),
+        loading: ui.read(|s| s.active_page().is_some_and(|p| p.loading)),
+        typing: ui.editing.get(),
+        covered: ui.screen.get() != Screen::Browse,
+    });
+    effect(move || {
+        let scene = scene.get();
+        if FOLLOW.with(|f| f.borrow_mut().seen(scene)) && ui.collapsed.get_untracked() {
+            tuck(ui, false);
         }
     });
     dynamic(move || match (m::reduced(), mode.get()).1 {
@@ -218,8 +231,22 @@ fn back_to_page(ui: Ui) {
 
 fn fold(ui: Ui, collapse: bool) {
     light();
+    FOLLOW.with(|f| f.borrow_mut().folded());
+    tuck(ui, collapse);
+}
+
+fn tuck(ui: Ui, collapse: bool) {
     m::animate_next(m::SLIDE);
     ui.collapsed.set(collapse);
+}
+
+pub(in crate::ui) fn scrolled(ui: Ui, key: TabKey, y: f32, end: bool) {
+    if !ui.gesture.get_untracked() || ui.read(|s| s.model.active != Some(key)) {
+        return;
+    }
+    if let Some(collapse) = FOLLOW.with(|f| f.borrow_mut().scrolled(y, end, ui.collapsed.get_untracked())) {
+        tuck(ui, collapse);
+    }
 }
 
 fn full(ui: Ui) -> View {
@@ -272,6 +299,7 @@ fn full(ui: Ui) -> View {
         .border_t_1()
         .border_color(move || if page.get() { Theme::hairline() } else { Theme::hairline().opacity(0.) })
         .child(sideways(ui, row, slide, origin).pan_enabled(move || !overview.get()));
+    let bar = if m::reduced() { bar.bind_motion(&m::fade_in()) } else { bar };
     upright(ui, bar, rise, false)
 }
 

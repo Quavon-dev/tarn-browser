@@ -156,6 +156,13 @@ final class TarnWebView implements NshComponent {
     private boolean documentStarted;
     private volatile boolean javaScriptOn;
     private boolean skipCache;
+    /** Mirrors {@code browser_core::gesture::scroll_due}. */
+    private static final long SCROLL_EVERY_MS = 100;
+    private static final float AT_TOP = 4f;
+    private boolean touchedSinceLoad;
+    private float scrolledY = Float.NaN;
+    private boolean scrolledEnd;
+    private long scrolledAt;
 
     TarnWebView(NshComponentContext context, boolean noPersonalizedLearning) {
         this.context = context;
@@ -789,9 +796,13 @@ final class TarnWebView implements NshComponent {
             extensionMenu(menu, view);
         });
         view.setOnTouchListener((touched, event) -> {
-            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) emit("pressed");
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                touchedSinceLoad = true;
+                emit("pressed");
+            }
             return false;
         });
+        view.setOnScrollChangeListener((scrolling, x, y, oldX, oldY) -> scrolled(y / scrolling.getResources().getDisplayMetrics().density, !scrolling.canScrollVertically(1)));
         view.setFindListener((activeMatch, matches, done) -> {
             if (!done) return;
             if (matches > 0) {
@@ -1366,6 +1377,18 @@ final class TarnWebView implements NshComponent {
         return true;
     }
 
+    private void scrolled(float y, boolean end) {
+        if (!touchedSinceLoad) return;
+        long now = SystemClock.elapsedRealtime();
+        boolean due = Float.isNaN(scrolledY)
+            || (y != scrolledY && (now - scrolledAt >= SCROLL_EVERY_MS || (y <= AT_TOP && scrolledY > AT_TOP) || (end && !scrolledEnd)));
+        if (!due) return;
+        scrolledY = y;
+        scrolledEnd = end;
+        scrolledAt = now;
+        emit("scrolled", "y", (double) y, "end", end);
+    }
+
     private void emit(String event, Object... pairs) {
         Map<String, Object> data = new LinkedHashMap<>();
         for (int i = 0; i + 1 < pairs.length; i += 2) data.put((String) pairs[i], pairs[i + 1]);
@@ -1550,6 +1573,7 @@ final class TarnWebView implements NshComponent {
         public void onPageStarted(WebView view, String url, Bitmap favicon) {
             Hooks.log("started " + url);
             documentStarted = true;
+            touchedSinceLoad = false;
             String answered = refusedFrame;
             refusedFrame = null;
             Page started = pending;

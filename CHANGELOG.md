@@ -75,6 +75,11 @@ All notable changes to Tarn are documented in this file. The format is based on
 - On iOS and Android, the Gestures layout's page pill goes Back with a short swipe to the right and
   Forward with one to the left, and the page stays put while it does; a swipe on the rest of the
   bar still switches tabs. VoiceOver and TalkBack offer Back and Forward as actions on the pill.
+- On iOS and Android, the Gestures layout's bar follows the page as in Safari: reading on tucks it
+  into the small handle with the site's name, and scrolling up a little or reaching the top or the end brings
+  it back, as do a new page, another tab, the keyboard, a menu and the deck. Small jitters do
+  nothing, and with Reduce Motion the bar fades instead of sliding. Tarn reads the scrolling from
+  the system's own scroll view, so the page learns nothing.
 - A new first run: after the opening glide, five short scenes ask what most people set once. Bring
   your bookmarks, history and sign-ins over from the browser you used, which is read only once you
   press Continue and then counts up what came over; pick a look (Night, Daylight or Dusk) with

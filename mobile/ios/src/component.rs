@@ -13,7 +13,10 @@ use nsh_platform_ios::{ComponentContext, Components, NativeComponent};
 use objc2::rc::Retained;
 use objc2::runtime::{Bool, NSObjectProtocol, ProtocolObject};
 use objc2::{MainThreadMarker, msg_send, sel};
-use objc2_foundation::{NSError, NSInteger, NSOperationQueue, NSString, NSURL, NSURLCredential, NSURLCredentialPersistence, NSURLRequest};
+use objc2_foundation::{
+    NSError, NSInteger, NSKeyValueObservingOptions, NSObjectNSKeyValueObserverRegistration, NSOperationQueue, NSString, NSURL, NSURLCredential,
+    NSURLCredentialPersistence, NSURLRequest,
+};
 use objc2_ui_kit::{UIColor, UIControlEvents, UIRefreshControl, UIUserInterfaceStyle, UIView, UIViewAutoresizing};
 use objc2_web_kit::{
     WKContentRuleList, WKContentRuleListStore, WKContentWorld, WKNavigationAction, WKNavigationActionPolicy, WKNavigationType, WKPermissionDecision,
@@ -34,6 +37,7 @@ const MAX_DIALOGS: u32 = 10;
 /// The web view's properties the handler reports: the title, and the history a same-document
 /// navigation (`pushState`, a fragment) changes without a `committed`.
 const OBSERVED: [&str; 3] = ["title", "canGoBack", "canGoForward"];
+const SCROLLED: &str = "contentOffset";
 
 thread_local! {
     static NEXT_PROMPT: Cell<u64> = const { Cell::new(1) };
@@ -326,6 +330,10 @@ impl Inner {
         for path in OBSERVED {
             web.add_observer(&handler, &NSString::from_str(path), 1, std::ptr::null_mut());
         }
+        // SAFETY: `teardown` removes the observer before the built view drops the handler.
+        unsafe {
+            scroll.addObserver_forKeyPath_options_context(&handler, &NSString::from_str(SCROLLED), NSKeyValueObservingOptions::empty(), std::ptr::null_mut())
+        };
         self.root.addSubview(&web);
         *self.built.borrow_mut() = Some(Built {
             web,
@@ -374,6 +382,8 @@ impl Inner {
             }
             old.web.set_navigation_delegate(None);
             old.web.set_ui_delegate(None);
+            // SAFETY: the handler was added as this observer when the view was built.
+            unsafe { old.web.scroll_view().removeObserver_forKeyPath(&old.handler, &NSString::from_str(SCROLLED)) };
             old.web.scroll_view().setRefreshControl(None);
             old.web.stop_loading();
             old.web.removeFromSuperview();

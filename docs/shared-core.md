@@ -168,6 +168,10 @@ Every shell's web view offers the same operations and reports the same events. T
   needs its window (a prompt, an overlay, another tab) and for a tab that is not the active one.
   iOS and Android WebView open their own full-screen window;
 - `DownloadFinished`, `DownloadFailed`, `DownloadsActive`;
+- `Scrolled` (`scrolled {y, end}` on NSH): iOS and Android, the user scrolled the page; the offset of its
+  top and whether it reached the end, throttled by `browser_core::gesture::scroll_due` and read from the native scroll view, never
+  the page, so the Gestures bar follows it (`docs/mobile-plan.md` §2). macOS, Windows and Linux have
+  no bar that tucks away and send none;
 - `pullReload`: iOS and Android, the user pulled the page down from its top; the shell reloads that
   tab as its Reload button does (`docs/mobile-plan.md` §2). macOS, Windows and Linux have no such
   gesture and send none;

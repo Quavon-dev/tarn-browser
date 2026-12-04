@@ -181,6 +181,12 @@ impl Ui {
         if &*e.name == "pressed" && self.read(|s| s.model.active == Some(key)) {
             return;
         }
+        if &*e.name == "scrolled" {
+            if let Some(y) = e.data["y"].as_f64() {
+                gesture::scrolled(self, key, y as f32, e.data["end"].as_bool().unwrap_or(false));
+            }
+            return;
+        }
         pulled(&e.name);
         if &*e.name == browser_core::extensions::STORE_EVENT {
             extensions::store_link(self, key, e.data["id"].as_str().unwrap_or_default());

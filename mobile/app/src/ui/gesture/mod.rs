@@ -5,9 +5,11 @@ mod bar;
 mod deck;
 mod pages;
 
+use std::cell::RefCell;
 use std::sync::Arc;
 use std::time::Duration;
 
+use browser_core::gesture::Follow;
 use browser_core::haptics::Event;
 use browser_core::tabs::TabKey;
 use nsh_base::button;
@@ -20,12 +22,16 @@ use super::{Screen, Ui, bars};
 use crate::shell::Effect;
 use crate::theme::{MARK_SIZE, Paint, TOUCH_TARGET, Theme, themed};
 
-pub(super) use bar::bottom;
+pub(super) use bar::{bottom, scrolled};
 pub(super) use deck::{deck, top_of_face};
 pub(super) use pages::{PageSlide, Swiping, following};
 
 const MARK: f32 = MARK_SIZE * 1.3;
 const BREATH: Duration = Duration::from_millis(3200);
+
+thread_local! {
+    static FOLLOW: RefCell<Follow<TabKey>> = RefCell::new(Follow::default());
+}
 
 pub(super) fn spring() -> Spring {
     Spring::new(420.).damping_ratio(0.8)

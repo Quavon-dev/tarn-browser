@@ -97,6 +97,64 @@ pub fn lift(dy: f32) -> f32 {
     (dy * 0.5).clamp(-MAX_LIFT, 0.)
 }
 
+pub const TUCK: f32 = 32.;
+pub const REVEAL: f32 = 16.;
+pub const AT_TOP: f32 = 4.;
+pub const SCROLL_EVERY_MS: u64 = 100;
+
+pub fn scroll_due(last: Option<(f32, bool)>, since_ms: u64, (y, end): (f32, bool)) -> bool {
+    last.is_none_or(|(last, was_end)| y != last && (since_ms >= SCROLL_EVERY_MS || (y <= AT_TOP && last > AT_TOP) || (end && !was_end)))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Scene<K> {
+    pub tab: Option<K>,
+    pub loading: bool,
+    pub typing: bool,
+    pub covered: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Follow<K> {
+    turn: Option<f32>,
+    scene: Scene<K>,
+}
+
+impl<K> Default for Follow<K> {
+    fn default() -> Self {
+        Follow { turn: None, scene: Scene { tab: None, loading: false, typing: false, covered: false } }
+    }
+}
+
+impl<K: Copy + PartialEq> Follow<K> {
+    pub fn seen(&mut self, scene: Scene<K>) -> bool {
+        let before = std::mem::replace(&mut self.scene, scene);
+        let shows = scene.typing || scene.covered || before.tab != scene.tab || (scene.loading && !before.loading);
+        if shows {
+            self.turn = None;
+        }
+        shows
+    }
+
+    pub fn folded(&mut self) {
+        self.turn = None;
+    }
+
+    pub fn scrolled(&mut self, y: f32, end: bool, tucked: bool) -> Option<bool> {
+        if self.scene.typing || self.scene.covered {
+            return None;
+        }
+        if y <= AT_TOP || end {
+            self.turn = Some(y);
+            return tucked.then_some(false);
+        }
+        let turn = self.turn.map_or(y, |t| if tucked { t.max(y) } else { t.min(y) });
+        let flips = if tucked { turn - y >= REVEAL } else { y - turn >= TUCK };
+        self.turn = Some(if flips { y } else { turn });
+        flips.then_some(!tucked)
+    }
+}
+
 pub const CLOSE_SHARE: f32 = 0.3;
 pub const DECK_REACH: i32 = 3;
 pub const DECK_GAP: f32 = 24.;
@@ -341,5 +399,66 @@ mod tests {
         assert!(!stills.answer(1, Some(2), Some(png)), "the closed tab's late answer is not taken");
         assert_eq!(stills.get(1), None);
         assert_eq!(stills.get(2).as_deref(), Some(png), "other tabs keep theirs");
+    }
+
+    #[test]
+    fn reading_on_tucks_the_bar_and_a_little_scroll_up_brings_it_back() {
+        let mut follow = Follow::<u8>::default();
+        let mut tucked = false;
+        let mut to = |follow: &mut Follow<u8>, y: f32| {
+            let flip = follow.scrolled(y, false, tucked);
+            if let Some(t) = flip {
+                tucked = t;
+            }
+            flip
+        };
+        assert_eq!(to(&mut follow, 0.), None, "at the top and shown");
+        assert_eq!(to(&mut follow, 20.), None, "inside the dead zone");
+        assert_eq!(to(&mut follow, 10.), None, "jitter does nothing");
+        assert_eq!(to(&mut follow, 10. + TUCK), Some(true), "read on past the dead zone from where it turned");
+        assert_eq!(to(&mut follow, 400.), None, "stays tucked");
+        assert_eq!(to(&mut follow, 400. - REVEAL + 1.), None, "too little back");
+        assert_eq!(to(&mut follow, 400. - REVEAL), Some(false), "a little up shows it");
+        assert_eq!(to(&mut follow, 300.), None, "stays shown going up");
+        assert_eq!(to(&mut follow, 300. + TUCK - 1.), None);
+        assert_eq!(to(&mut follow, 300. + TUCK), Some(true));
+        assert_eq!(to(&mut follow, -30.), Some(false), "the top, even bouncing past it, shows it");
+        assert_eq!(to(&mut follow, AT_TOP), None);
+        assert_eq!(to(&mut follow, 200.), Some(true));
+        assert_eq!(follow.scrolled(900., true, true), Some(false), "the end of the page shows it");
+        assert_eq!(follow.scrolled(880., false, false), None, "the taller bar pulling the page back does not tuck it");
+    }
+
+    #[test]
+    fn a_load_a_switch_the_keyboard_or_a_cover_brings_the_bar_back() {
+        let page = Scene { tab: Some(1), loading: false, typing: false, covered: false };
+        let mut follow = Follow::default();
+        assert!(follow.seen(page), "the first tab");
+        assert!(!follow.seen(page), "nothing changed");
+        assert!(follow.seen(Scene { loading: true, ..page }), "a load");
+        assert!(!follow.seen(Scene { loading: true, ..page }), "still the same load");
+        assert!(!follow.seen(page), "a load ending keeps it as it is");
+        assert!(follow.seen(Scene { tab: Some(2), ..page }), "another tab");
+        assert!(follow.seen(Scene { tab: Some(2), typing: true, ..page }), "the keyboard");
+        assert_eq!(follow.scrolled(500., false, false), None, "no tucking while typing");
+        assert!(follow.seen(Scene { tab: Some(2), covered: true, ..page }), "a menu or the deck");
+        assert_eq!(follow.scrolled(500., false, false), None, "no tucking under a menu");
+        assert!(!follow.seen(Scene { tab: Some(2), ..page }));
+        assert_eq!(follow.scrolled(500., false, false), None, "a scroll after a reveal starts afresh");
+        assert_eq!(follow.scrolled(500. + TUCK, false, false), Some(true));
+        follow.folded();
+        assert_eq!(follow.scrolled(520., false, false), None, "the user's own swipe up starts afresh too");
+    }
+
+    #[test]
+    fn scroll_reports_are_throttled_but_reaching_the_top_always_counts() {
+        assert!(scroll_due(None, 0, (300., false)), "the first one");
+        assert!(!scroll_due(Some((300., false)), 16, (340., false)), "within one interval");
+        assert!(scroll_due(Some((300., false)), SCROLL_EVERY_MS, (340., false)));
+        assert!(!scroll_due(Some((300., false)), SCROLL_EVERY_MS, (300., false)), "nothing moved");
+        assert!(scroll_due(Some((300., false)), 16, (0., false)), "the top, at once");
+        assert!(!scroll_due(Some((0., false)), 16, (-3., false)), "already at the top");
+        assert!(scroll_due(Some((300., false)), 16, (340., true)), "the end, at once");
+        assert!(!scroll_due(Some((340., true)), 16, (360., true)), "already at the end");
     }
 }
