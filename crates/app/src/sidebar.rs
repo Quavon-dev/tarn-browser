@@ -184,6 +184,7 @@ impl Render for DraggedFolder {
 pub struct DraggedBookmark {
     id: Id,
     title: SharedString,
+    private: bool,
 }
 
 impl Render for DraggedBookmark {
@@ -747,7 +748,11 @@ fn bookmarks(b: &Browser, cx: &mut Context<Browser>) -> Option<Div> {
         .gap_1()
         .on_mouse_down(MouseButton::Right, cx.listener(|b, _, w, cx| b.bookmarks_menu(w, cx)))
         .drag_over::<DraggedBookmark>(|s, _, _, _| s.bg(Theme::accent_soft()))
-        .on_drop(cx.listener(|b, dragged: &DraggedBookmark, _, cx| b.bookmark_to_top(dragged.id, cx)))
+        .on_drop(cx.listener(|b, dragged: &DraggedBookmark, _, cx| {
+            if dragged.private == b.model.private() {
+                b.bookmark_to_top(dragged.id, cx);
+            }
+        }))
         .child(div().flex().items_center().gap_1().child("Bookmarks").child(icon(
             if b.bookmarks_open { Icon::ChevronDown } else { Icon::ChevronRight },
             ICON_SMALL,
@@ -815,7 +820,8 @@ fn bookmarks(b: &Browser, cx: &mut Context<Browser>) -> Option<Div> {
 
 fn bookmark_drag(b: &Browser, row: Stateful<Div>, id: Id, children_below: bool, folder: bool, title: SharedString, cx: &mut Context<Browser>) -> Stateful<Div> {
     use browser_core::bookmarks::{Place, drop_place, subtree};
-    row.on_drag(DraggedBookmark { id, title }, |d, _, _, cx| cx.new(|_| d.clone()))
+    let private = b.model.private();
+    row.on_drag(DraggedBookmark { id, title, private }, |d, _, _, cx| cx.new(|_| d.clone()))
         .map(|d| match b.bookmark_drop.filter(|(t, _)| *t == id).map(|(_, place)| place) {
             None => d,
             Some(Place::Into) => d.bg(Theme::accent_soft()),
@@ -834,7 +840,7 @@ fn bookmark_drag(b: &Browser, row: Stateful<Div>, id: Id, children_below: bool, 
             }
         }))
         .on_drop(cx.listener(move |b, dragged: &DraggedBookmark, _, cx| {
-            if let Some((_, place)) = b.bookmark_drop.take().filter(|(t, _)| *t == id) {
+            if let Some((_, place)) = b.bookmark_drop.take().filter(|(t, _)| *t == id && dragged.private == b.model.private()) {
                 b.drop_bookmark(dragged.id, id, place, cx);
             }
         }))
