@@ -34,12 +34,11 @@ pub fn icon(pane: Pane) -> &'static str {
     }
 }
 
-/// One group of rows that each open what they summarise below it; a row added with
+/// One group of rows that each open what they summarise right below it; a row added with
 /// [`Folds::row`] brings its own `grouped::rule`.
 #[derive(Default)]
 pub struct Folds {
-    heads: Vec<AnyElement>,
-    bodies: Vec<AnyElement>,
+    rows: Vec<AnyElement>,
 }
 
 impl Folds {
@@ -79,25 +78,24 @@ impl Folds {
             .child(dynamic(move || {
                 Some(view().text_color(Theme::faint).child(icons::icon(if shown.get() { icons::CHEVRON_DOWN } else { icons::CHEVRON_RIGHT }, 14.)))
             }));
-        self.heads.push(head.into_element());
-        self.bodies.push(
-            dynamic(move || shown.get().then(|| untracked(|| view().flex_col().pt_2().pl(px(if touch { 8. } else { 12. })).child(content())))).into_element(),
-        );
+        let inset = if touch { 8. } else { 12. };
+        let body = dynamic(move || shown.get().then(|| untracked(|| view().flex_col().relative().p(px(inset)).child(content()).child(crate::grouped::rule()))));
+        self.rows.push(view().flex_col().child(head).child(body).into_element());
         self
     }
 
     pub fn row(mut self, row: impl IntoElement) -> Self {
-        self.heads.push(row.into_element());
+        self.rows.push(row.into_element());
         self
     }
 
     pub fn is_empty(&self) -> bool {
-        self.heads.is_empty()
+        self.rows.is_empty()
     }
 
     pub fn view(self) -> View {
         let touch = density() == Density::Touch;
-        view().flex_col().when(!touch, |v| v.pt_2()).child(group().children(self.heads)).children(self.bodies)
+        view().flex_col().when(!touch, |v| v.pt_2()).child(group().children(self.rows))
     }
 }
 
