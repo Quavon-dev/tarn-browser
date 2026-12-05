@@ -9,7 +9,7 @@ use browser_core::command::ENGINES;
 use browser_core::frame::Preset;
 use browser_core::layout::TabPlacement;
 use browser_core::onboarding::glide;
-use browser_core::onboarding::tour::{Bring, Proceed};
+use browser_core::onboarding::tour::{ArrowKey, Bring, Look, Proceed, TourFocus, arrow_key};
 use browser_core::onboarding::{
     self as setup, ANGLES, APPS, Bar, Choices, Client, Flow, Follow, SAMPLE_TABS, Scene, Source, Step, Target, import_step, privacy,
 };
@@ -1224,13 +1224,34 @@ pub fn panel(ui: Ui) -> AnyElement {
         not_editing,
         move |_| if ui.setup.with_untracked(|s| s.as_ref().is_some_and(|s| s.intro.is_some())) { end_intro(ui) } else { next(ui) },
     );
-    on_key_with(
-        "left",
-        KeyOptions { pass_through: true, ..not_editing },
-        move |_| if touring.get_untracked() == Some(true) { back(ui) } else { nudge(ui, -1.) },
-    );
-    on_key_with("right", KeyOptions { pass_through: true, ..not_editing }, move |_| nudge(ui, 1.));
+    on_key_with("left", KeyOptions { pass_through: true, ..not_editing }, move |_| {
+        if !tour_arrow(ui, "left") {
+            nudge(ui, -1.)
+        }
+    });
+    on_key_with("right", KeyOptions { pass_through: true, ..not_editing }, move |_| {
+        if !tour_arrow(ui, "right") {
+            nudge(ui, 1.)
+        }
+    });
     dynamic(move || (touring.get() == Some(false)).then(|| steps_panel(ui))).into_element()
+}
+
+/// Left or Right while the tour shows, as `arrow_key` decides; false outside the tour.
+fn tour_arrow(ui: Ui, key: &str) -> bool {
+    let Some((scene, look)) = ui.setup.with_untracked(|s| s.as_ref().and_then(|s| Some((s.flow.scene()?, s.flow.shown_look(!dark()))))) else { return false };
+    let focus = tour::focus();
+    match arrow_key(key, scene, focus, Look::ALL.iter().position(|l| *l == look).unwrap_or(0)) {
+        Some(ArrowKey::Look(to)) => {
+            choose(ui, |c| c.pick_look(Look::ALL[to]));
+            if matches!(focus, TourFocus::Look(_)) {
+                tour::focus_look(to);
+            }
+        }
+        Some(ArrowKey::Back) => back(ui),
+        None => {}
+    }
+    true
 }
 
 /// The tour's scenes over the whole window while setup shows them; every detail stays a panel.

@@ -132,6 +132,37 @@ pub fn sample_stopped(level: ShieldLevel) -> u32 {
     }
 }
 
+/// What has the keyboard in the tour: nothing, the look card at an index of `Look::ALL`, or
+/// another control.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TourFocus {
+    Nothing,
+    Look(usize),
+    Other,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArrowKey {
+    Look(usize),
+    Back,
+}
+
+/// What a plain Left or Right does in the tour while `scene` shows `Look::ALL[look]`.
+pub fn arrow_key(key: &str, scene: Scene, focus: TourFocus, look: usize) -> Option<ArrowKey> {
+    let at = match focus {
+        TourFocus::Nothing => look,
+        TourFocus::Look(ix) => ix,
+        TourFocus::Other => return None,
+    };
+    if scene == Scene::Look
+        && matches!(key, "left" | "right")
+        && let Some(to) = crate::focus::arrow_choice(key, at, Look::ALL.len())
+    {
+        return Some(ArrowKey::Look(to));
+    }
+    (key == "left" && (scene != Scene::Look || at == 0)).then_some(ArrowKey::Back)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Look {
     Night,
@@ -504,6 +535,23 @@ mod tests {
     use super::*;
     use crate::onboarding::tests::{Keys, target};
     use crate::onboarding::{begin, needed, take_intro};
+
+    #[test]
+    fn left_goes_back_only_from_the_first_look_or_no_control() {
+        use TourFocus::*;
+        assert_eq!(arrow_key("left", Scene::Look, Nothing, 0), Some(ArrowKey::Back));
+        assert_eq!(arrow_key("left", Scene::Look, Nothing, 1), Some(ArrowKey::Look(0)));
+        assert_eq!(arrow_key("right", Scene::Look, Nothing, 0), Some(ArrowKey::Look(1)));
+        assert_eq!(arrow_key("right", Scene::Look, Nothing, 2), None);
+        assert_eq!(arrow_key("left", Scene::Look, Look(0), 1), Some(ArrowKey::Back));
+        assert_eq!(arrow_key("left", Scene::Look, Look(1), 0), Some(ArrowKey::Look(0)));
+        assert_eq!(arrow_key("right", Scene::Look, Look(2), 2), None);
+        assert_eq!(arrow_key("left", Scene::Look, Other, 0), None);
+        assert_eq!(arrow_key("left", Scene::Shield, Nothing, 0), Some(ArrowKey::Back));
+        assert_eq!(arrow_key("left", Scene::Shield, Other, 0), None);
+        assert_eq!(arrow_key("right", Scene::Shield, Nothing, 0), None);
+        assert_eq!(arrow_key("up", Scene::Look, Nothing, 1), None);
+    }
 
     fn tour(store: &Store, client: Client) -> (Target<'_, Keys>, Flow) {
         let t = target(store);

@@ -410,12 +410,11 @@ pub fn render(scroll: &ScrollHandle, cx: &mut Context<Browser>) -> AnyElement {
             )
         }))
     };
-    let card = ui::controls::raised_surface(Theme::radius_card(), Elevation::Modal.offset_blur())
+    let list = div()
         .id("shortcuts")
         .track_scroll(scroll)
-        .w(px(1100.))
-        .max_w_full()
-        .max_h_full()
+        .flex_shrink()
+        .min_h_0()
         .overflow_y_scroll()
         .p_5()
         .flex()
@@ -431,6 +430,8 @@ pub fn render(scroll: &ScrollHandle, cx: &mut Context<Browser>) -> AnyElement {
                 .child(key_hint("Esc to close")),
         )
         .child(div().flex().flex_wrap().gap_6().children(sections().iter().map(column)));
+    let card =
+        ui::controls::raised_surface(Theme::radius_card(), Elevation::Modal.offset_blur()).w(px(1100.)).max_w_full().max_h_full().flex().flex_col().child(list);
     // A click beside the sheet closes it, as one outside a pop-up does.
     div()
         .flex_1()

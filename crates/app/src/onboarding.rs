@@ -10,6 +10,7 @@ use browser_core::command::ENGINES;
 use browser_core::layout::TabPlacement;
 use browser_core::onboarding::glide;
 use browser_core::onboarding::privacy;
+use browser_core::onboarding::tour::{ArrowKey, Look, Scene, TourFocus, arrow_key};
 use browser_core::onboarding::{self as setup, ANGLES, APPS, Bar, Client, Flow, Follow, SAMPLE_TABS, Source, Step, Target};
 use browser_core::shortcuts::CtrlTab;
 use browser_core::theme_library::Tint;
@@ -318,6 +319,24 @@ impl Browser {
         }
     }
 
+    /// Tab and Shift-Tab stay among setup's controls while it shows, off the browser under it;
+    /// false when setup is not showing.
+    pub(crate) fn setup_tab(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(scope) = self.setup.as_ref().filter(|_| self.setup_shown()).map(|s| s.focus.clone()) else { return false };
+        for _ in 0..64 {
+            if back {
+                window.focus_prev();
+            } else {
+                window.focus_next();
+            }
+            if scope.contains_focused(window, cx) {
+                return true;
+            }
+        }
+        window.focus(&scope);
+        true
+    }
+
     /// Return continues, unless a control has the keyboard, which keeps its own Return.
     pub(crate) fn setup_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(s) = self.setup.as_ref().filter(|_| self.setup_shown()) else { return };
@@ -328,17 +347,43 @@ impl Browser {
             cx.notify();
             return cx.stop_propagation();
         }
-        let on_control = window.focused(cx).is_some_and(|f| f != s.focus && f != self.focus);
-        let in_tour = s.flow.scene().is_some();
-        let k = &e.keystroke;
-        match k.key.as_str() {
-            "enter" if !on_control && !k.modifiers.modified() => self.tour_primary(window, cx),
-            "left" if in_tour && !on_control && !k.modifiers.modified() => self.setup_back(window, cx),
-            "[" if k.modifiers.platform || k.modifiers.control => self.setup_back(window, cx),
-            "left" if k.modifiers.alt => self.setup_back(window, cx),
-            _ => return,
+        let on_control = s.focus.contains_focused(window, cx) && !s.focus.is_focused(window);
+        let look = Look::ALL.iter().position(|l| *l == s.tour.shown_look()).unwrap_or(0);
+        match tour_key(&e.keystroke, s.flow.scene(), on_control, look) {
+            Some(TourKey::Look(to)) => self.setup_choose(window, cx, |s| s.flow.choices.pick_look(Look::ALL[to])),
+            Some(TourKey::Primary) => self.tour_primary(window, cx),
+            Some(TourKey::Back) => self.setup_back(window, cx),
+            None => return,
         }
         cx.stop_propagation();
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum TourKey {
+    Look(usize),
+    Primary,
+    Back,
+}
+
+/// What a key does in setup when no control used it: `on_control` is true while one of setup's
+/// controls has the keyboard, and `look` is the look shown.
+fn tour_key(k: &gpui::Keystroke, scene: Option<Scene>, on_control: bool, look: usize) -> Option<TourKey> {
+    let plain = !k.modifiers.modified();
+    let focus = if on_control { TourFocus::Other } else { TourFocus::Nothing };
+    if let Some(scene) = scene.filter(|_| plain)
+        && let Some(arrow) = arrow_key(&k.key, scene, focus, look)
+    {
+        return Some(match arrow {
+            ArrowKey::Look(to) => TourKey::Look(to),
+            ArrowKey::Back => TourKey::Back,
+        });
+    }
+    match k.key.as_str() {
+        "enter" if !on_control && plain => Some(TourKey::Primary),
+        "[" if k.modifiers.platform || k.modifiers.control => Some(TourKey::Back),
+        "left" if k.modifiers.alt => Some(TourKey::Back),
+        _ => None,
     }
 }
 
@@ -813,12 +858,35 @@ fn choices<T: Copy + PartialEq + 'static, const N: usize>(
     set: fn(&mut Setup, T),
     cx: &mut Context<Browser>,
 ) -> AnyElement {
+    let values = choices.map(|(value, ..)| value);
     list()
         .children(choices.into_iter().enumerate().map(|(ix, (value, title, note))| {
-            option((key, ix), None, title, note, Mark::Radio(value == current), (ix == 0, ix + 1 == N))
-                .on_click(cx.listener(move |b, _, window, cx| b.setup_choose(window, cx, |s| set(s, value))))
+            let row = option((key, ix), None, title, note, Mark::Radio(value == current), (ix == 0, ix + 1 == N))
+                .on_click(cx.listener(move |b, _, window, cx| b.setup_choose(window, cx, |s| set(s, value))));
+            arrow_keys(row, ix, N, cx, move |b, to, window, cx| b.setup_choose(window, cx, |s| set(s, values[to])))
         }))
         .into_any_element()
+}
+
+/// Arrow keys on the `ix`th of `len` choices pick its neighbour and move the keyboard to it, as
+/// in a radio group.
+fn arrow_keys<E: InteractiveElement>(
+    el: E,
+    ix: usize,
+    len: usize,
+    cx: &mut Context<Browser>,
+    pick: impl Fn(&mut Browser, usize, &mut Window, &mut Context<Browser>) + 'static,
+) -> E {
+    el.on_key_down(cx.listener(move |b, e: &KeyDownEvent, window, cx| {
+        let Some(to) = browser_core::focus::arrow_choice(&e.keystroke.key, ix, len).filter(|_| !e.keystroke.modifiers.modified()) else { return };
+        pick(b, to, window, cx);
+        if to > ix {
+            window.focus_next();
+        } else {
+            window.focus_prev();
+        }
+        cx.stop_propagation();
+    }))
 }
 
 fn colour_body(s: &Setup, cx: &mut Context<Browser>) -> AnyElement {
@@ -2004,5 +2072,18 @@ mod tests {
         }
         assert_eq!(privacy_setter(privacy::BLOCK_DANGEROUS), Some(PrivacySetter::Pref(crate::prefs::Pref::BlockMalware)));
         assert_eq!(privacy_setter(privacy::UPDATE_CHECKS), Some(PrivacySetter::Pref(crate::prefs::Pref::UpdateChecks)));
+    }
+
+    #[test]
+    fn left_goes_back_only_when_no_control_keeps_it() {
+        use super::{Scene, TourKey, tour_key};
+        let key = |k: &str| gpui::Keystroke::parse(k).unwrap();
+        assert_eq!(tour_key(&key("left"), Some(Scene::Look), false, 0), Some(TourKey::Back));
+        assert_eq!(tour_key(&key("left"), Some(Scene::Look), false, 1), Some(TourKey::Look(0)));
+        assert_eq!(tour_key(&key("right"), Some(Scene::Look), false, 0), Some(TourKey::Look(1)));
+        assert_eq!(tour_key(&key("left"), Some(Scene::Look), true, 0), None);
+        assert_eq!(tour_key(&key("left"), Some(Scene::Shield), true, 0), None);
+        assert_eq!(tour_key(&key("alt-left"), Some(Scene::Look), true, 0), Some(TourKey::Back));
+        assert_eq!(tour_key(&key("enter"), Some(Scene::Look), true, 0), None);
     }
 }

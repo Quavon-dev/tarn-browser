@@ -253,13 +253,16 @@ impl Theme {
         get(|t| rgba(t.selected))
     }
     pub fn lifted() -> Rgba {
-        if Self::is_light() { Self::surface() } else { Self::pressed() }
+        rgba(browser_core::theme::lifted(&Self::tokens(), Self::is_light()))
     }
     pub fn pressed() -> Rgba {
         get(|t| rgba(t.pressed))
     }
     pub fn hairline() -> Rgba {
         get(|t| rgba(t.hairline))
+    }
+    pub fn switch_off() -> Rgba {
+        rgba(browser_core::theme::switch_off(&Self::tokens(), Self::is_light()))
     }
     pub fn well() -> Rgba {
         get(|t| rgba(t.well))

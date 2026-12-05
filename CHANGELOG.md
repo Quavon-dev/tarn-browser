@@ -497,6 +497,21 @@ All notable changes to Tarn are documented in this file. The format is based on
   or scatters it, and things that follow or avoid your finger still track it.
 - On Linux, iOS and Android, an installed backdrop or a theme's own backdrop is drawn in full, as on
   macOS and Windows, instead of at half strength; today's fog stays at half everywhere.
+- In light themes a switch that is off shows a grey track, on every client; it looked switched on.
+  On a solid background the track keeps 3:1 contrast with the window, the card and its row,
+  hovered, pressed or focused; where a custom theme's colours allow no such track, it takes the
+  lighter or darker shade closest to 3:1 that still sets off the knob. Over Liquid Glass the
+  contrast depends on what shows through the glass. The Shield card's "Since" date is your local
+  date, not the date in UTC.
+- While Settings is in front, New Tab, Open Location, Open File, the private space, a burner tab and
+  Reopen Closed Tab work from their shortcuts on macOS and Windows, and from the menu bar on macOS,
+  in the browser window you used last. On both, first-run setup keeps Tab inside it, and arrow keys
+  pick a look, the tab placement and the Shield level. On macOS, Windows and Linux, Left in the
+  tour goes back a step only when no control other than a look card has the keyboard, and among
+  the looks only from the first; on Linux, Left and Right also pick a look, as on the other desktop
+  clients. On macOS, the shortcuts overlay scrolls inside its panel, and with Liquid Glass the Lockdown confirmation in Settings, the start page's
+  search card and two stacked notifications no longer show what lies behind them through their
+  glass. A tab set to Chromium says once when Chromium cannot start and tabs open in WebKit.
 - On Linux, a finished download of a file that can run code shows a warning until you dismiss it,
   Settings › Protection › Connections Tarn makes lists every connection with its switch, as on the
   other desktop clients, Ctrl+Shift+A opens the Library and Ctrl+M minimises the window.

@@ -35,6 +35,18 @@ Reference: `crates/app/src/toolbar.rs` (`Theme::glass_on`).
   reload button is glass; check its other buttons and the address capsule
 - [ ] Android — as iOS
 
+### Arrow keys in first-run setup (2026-12-05)
+
+What it does: in first-run setup the arrow keys move between the looks, the tab placements and the
+Shield levels and pick the one they land on, and Tab stays inside setup instead of reaching the
+browser behind it.
+Shared API: `browser_core::focus::arrow_choice`, and `browser_core::onboarding::tour::arrow_key`
+for Left and Right on the looks.
+Reference: `crates/app/src/onboarding.rs` (`arrow_keys`, `setup_tab`), `crates/app/src/onboarding/tour.rs`.
+
+- [ ] Linux — the looks have it (`tour_arrow` in `linux/src/ui/onboarding.rs`); the tab placements
+  and Shield levels still need it; check that Tab cannot leave the tour
+
 ### Gliding highlights on iPad and phone tabs (2026-12-04)
 
 What it does: the selected tab's highlight glides to the newly selected tab, its leading edge

@@ -894,7 +894,14 @@ pub(crate) fn pixmap_image(pixmap: resvg::tiny_skia::Pixmap) -> Option<Arc<Rende
     Some(Arc::new(RenderImage::new([image::Frame::new(image::RgbaImage::from_raw(width, height, bgra)?)])))
 }
 
+/// The card is built without Liquid Glass: the platform draws its glass below the start page's
+/// backdrop, which would show through the card.
 fn start(b: &Browser, reduce: bool, cx: &mut Context<Browser>) -> AnyElement {
+    let mark = start_mark();
+    Theme::without_liquid(|| start_card(b, reduce, mark, cx))
+}
+
+fn start_card(b: &Browser, reduce: bool, mark: AnyElement, cx: &mut Context<Browser>) -> AnyElement {
     let typing = b.command_mode.is_some() && !b.inline_editing();
     let input: AnyElement =
         if typing { b.command.clone().into_any_element() } else { div().text_color(Theme::faint()).child("Search or enter address").into_any_element() };
@@ -1045,7 +1052,7 @@ fn start(b: &Browser, reduce: bool, cx: &mut Context<Browser>) -> AnyElement {
         .px_4()
         .pb_4()
         .gap(px(22.))
-        .child(start_mark())
+        .child(mark)
         .child(pop_in(
             div()
                 .relative()

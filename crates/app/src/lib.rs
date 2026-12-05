@@ -396,18 +396,16 @@ impl Browser {
             }))
             .on_key_down(cx.listener(|b, e: &gpui::KeyDownEvent, w, cx| b.prompt_key(e, w, cx)))
             .on_key_down(cx.listener(|b, e: &gpui::KeyDownEvent, w, cx| b.setup_key(e, w, cx)))
-            .on_key_down(|e: &gpui::KeyDownEvent, w, cx| {
+            .on_key_down(cx.listener(|b, e: &gpui::KeyDownEvent, w, cx| {
                 let m = e.keystroke.modifiers;
                 let in_field = w.context_stack().iter().any(|c| c.contains("TextInput"));
                 if e.keystroke.key == "tab" && !(m.control || m.platform || m.alt || m.function) && !in_field {
-                    if m.shift {
-                        w.focus_prev()
-                    } else {
-                        w.focus_next()
+                    if !b.setup_tab(m.shift, w, cx) {
+                        if m.shift { w.focus_prev() } else { w.focus_next() }
                     }
                     cx.stop_propagation();
                 }
-            })
+            }))
             .on_drag_move(cx.listener(|b, e: &gpui::DragMoveEvent<sidebar::DraggedTab>, w, cx| {
                 let dragged = e.drag(cx).clone();
                 b.tab_drag = Some(dragged.key);

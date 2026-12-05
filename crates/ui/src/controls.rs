@@ -43,6 +43,11 @@ pub fn lit_top(radius: f32, lit: Rgba) -> Div {
     div().absolute().inset_0().rounded(px(radius.max(0.))).border_t_1().border_color(lit)
 }
 
+/// Liquid Glass tints too faintly to show the off track's colour, so it is laid over the glass.
+fn off_over_liquid(opacity: f32) -> Option<Div> {
+    Theme::liquid().map(|_| div().absolute().inset_0().rounded_full().bg(Theme::switch_off()).opacity(opacity))
+}
+
 fn well_top(radius: f32) -> Div {
     div().absolute().inset_0().rounded(px((radius - 1.).max(0.))).border_t_1().border_color(Theme::well_edge())
 }
@@ -471,8 +476,8 @@ pub fn switch(on: bool) -> Div {
         .p(px(2.))
         .relative()
         .rounded_full()
-        .bg(if on { Theme::accent_text() } else { Theme::faint() })
-        .when(!on, |d| crate::glass::tinted(d, 10., Theme::faint()).child(well_top(11.)))
+        .bg(if on { Theme::accent_text() } else { Theme::switch_off() })
+        .when(!on, |d| crate::glass::tinted(d, 10., Theme::switch_off()).children(off_over_liquid(1.)).child(well_top(11.)))
         .when(on, |d| d.justify_end())
         .child(knob(Theme::on_accent()))
 }
@@ -490,8 +495,10 @@ fn held_switch(id: impl Into<ElementId>, on: bool, held: f32) -> gpui::AnyElemen
     let stretch = if crate::motion::reduced() { 0. } else { crate::motion::KNOB_STRETCH * held };
     crate::motion::transition(id, on as u8 as f32, crate::motion::SLIDE_TO, track, move |track, t| {
         let track = match Theme::glass_on() {
-            true => crate::glass::tinted(track, 10., Theme::faint()).child(div().absolute().inset_0().rounded_full().bg(Theme::accent_text()).opacity(t)),
-            false => track.bg(crate::motion::mix(Theme::faint(), Theme::accent_text(), t)),
+            true => crate::glass::tinted(track, 10., Theme::switch_off())
+                .children(off_over_liquid(1. - t))
+                .child(div().absolute().inset_0().rounded_full().bg(Theme::accent_text()).opacity(t)),
+            false => track.bg(crate::motion::mix(Theme::switch_off(), Theme::accent_text(), t)),
         };
         track
             .child(well_top(11.).opacity(1. - t))

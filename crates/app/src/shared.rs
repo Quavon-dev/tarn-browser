@@ -365,8 +365,13 @@ pub(crate) fn count_chromium_blocks(core: &AppCore) {
     }
 }
 
+/// The browser window used last, in front of every other browser window.
+pub(crate) fn front_browser(cx: &App) -> Option<gpui::WindowHandle<Browser>> {
+    cx.window_stack().unwrap_or_else(|| cx.windows()).into_iter().find_map(|w| w.downcast::<Browser>())
+}
+
 fn toast_front(tone: browser_core::toast::Tone, text: impl Into<gpui::SharedString>, action: Option<crate::toast::Action>, cx: &mut App) {
-    let front = cx.window_stack().unwrap_or_else(|| cx.windows()).into_iter().find_map(|w| w.downcast::<Browser>());
+    let front = front_browser(cx);
     if let Some(handle) = front {
         handle.update(cx, |b, _, cx| b.show_toast_as(tone, text, action, cx)).ok();
     }
@@ -513,7 +518,7 @@ pub(crate) fn new_window(start: WindowStart, cx: &mut App) {
 }
 
 pub(crate) fn open_new_window(start: WindowStart, cx: &mut App) -> Option<gpui::WindowHandle<Browser>> {
-    let front = cx.window_stack().unwrap_or_else(|| cx.windows()).into_iter().find_map(|w| w.downcast::<Browser>());
+    let front = front_browser(cx);
     let placed = front.and_then(|h| h.update(cx, |_, window, cx| (window_frame(window), window.display(cx).map(|d| d.id()))).ok());
     let (row, display) = match placed {
         Some(([x, y, width, height], display)) => {

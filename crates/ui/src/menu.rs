@@ -459,18 +459,14 @@ mod windows {
                 crate::motion::stagger_in(div().flex_none().child(row), ("menu-in", ix), ix, reduce)
             });
             let radius = Theme::radius_row();
+            let list = div().id("menu").size_full().p(px(PAD)).flex().flex_col().overflow_y_scroll().track_scroll(&level.scroll);
+            let list = crate::glide::track("menu-glide", list).pill(move || div().rounded(px(radius)).bg(Theme::hover())).children(rows);
             let panel = crate::glass::control(crate::controls::glass_surface(Theme::radius_card()), Theme::radius_card())
-                .id("menu")
                 .size_full()
-                .p(px(PAD))
-                .flex()
-                .flex_col()
-                .overflow_y_scroll()
-                .track_scroll(&level.scroll)
                 .when(Theme::liquid().is_none(), |d| d.shadow(Elevation::Floating.shadow()))
                 .text_size(px(TEXT))
-                .text_color(Theme::text());
-            let panel = crate::glide::track("menu-glide", panel).pill(move || div().rounded(px(radius)).bg(Theme::hover())).children(rows);
+                .text_color(Theme::text())
+                .child(list);
             crate::motion::fade_in(panel, "menu-open", reduce)
         }
     }

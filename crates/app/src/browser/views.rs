@@ -3,6 +3,9 @@
 
 use super::*;
 
+#[cfg(feature = "chromium")]
+static CHROMIUM_FAILURE_SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 impl Browser {
     pub(crate) fn store(&self, private: bool) -> &Store {
         self.core.store(private)
@@ -201,6 +204,10 @@ impl Browser {
             .then(|| self.runtime(private, profile_id))
             .flatten()
             .and_then(|rt| WebView::chromium(&host, &rt.data, &data_dir().join("Chromium"), &rt.own_store, developer || rt.profile.is_dev, sink.clone()));
+        #[cfg(feature = "chromium")]
+        if wants_chromium && chromium.is_none() && engine::chromium::failed() && !CHROMIUM_FAILURE_SHOWN.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            self.notify_offer(key, "Chromium could not start, so this tab is open in WebKit.".to_owned(), None);
+        }
         #[cfg(not(feature = "chromium"))]
         let chromium = None;
         #[cfg(feature = "chromium")]
