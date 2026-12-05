@@ -79,18 +79,20 @@ pub fn read(store: &store::Store, profile_id: store::Id, private: bool, name: St
     let stats = store.shield_stats(profile_id).ok()?;
     let created = (!private && stats.created_at > 0).then_some(stats.created_at);
     let total = [stats.tracking_params, stats.https_upgrades, stats.local_blocked].iter().map(|n| (*n).max(0)).sum();
+    let local = |ms: i64| store.local_date(ms).unwrap_or_else(|_| date(ms));
+    let (first, today) = (created.map(local), local(now));
     Some(Card {
         name,
         level: profile.shield_level,
         seed: stats.seed,
-        since: created.map(|c| long_date(&date(c))),
-        days: created.map(|c| (now - c).max(0) / DAY_MS + 1),
+        since: first.as_deref().map(long_date),
+        days: first.as_deref().map(|f| days_on(f, &today)),
         counters: [
             ("Tracking parameters removed", stats.tracking_params),
             ("Pages upgraded to HTTPS", stats.https_upgrades),
             ("Local network visits blocked", stats.local_blocked),
         ],
-        stamps: stamps(created.map(date).as_deref(), &date(now), total),
+        stamps: stamps(first.as_deref(), &today, total),
         week: store.shield_week(profile_id).unwrap_or_default(),
         sites: store.shield_sites(profile_id, 5).unwrap_or_default(),
     })
@@ -122,11 +124,19 @@ fn ymd(iso: &str) -> Option<(i64, i64, i64)> {
     Some((parts.next()??, parts.next()??, parts.next()??))
 }
 
-fn weekday(iso: &str) -> Option<usize> {
+fn day_number(iso: &str) -> Option<i64> {
     let (y, m, d) = ymd(iso)?;
     let (y, m) = if m <= 2 { (y - 1, m + 12) } else { (y, m) };
-    let days = 365 * y + y / 4 - y / 100 + y / 400 + (153 * (m - 3) + 2) / 5 + d - 307;
-    Some(days.rem_euclid(7) as usize)
+    Some(365 * y + y / 4 - y / 100 + y / 400 + (153 * (m - 3) + 2) / 5 + d - 307)
+}
+
+fn weekday(iso: &str) -> Option<usize> {
+    Some(day_number(iso)?.rem_euclid(7) as usize)
+}
+
+/// On which calendar day `today` falls since `first`, both local dates: 1 on the first day.
+fn days_on(first: &str, today: &str) -> i64 {
+    day_number(today).zip(day_number(first)).map_or(1, |(t, f)| (t - f).max(0) + 1)
 }
 
 pub fn thousands(n: u64) -> String {
@@ -606,6 +616,7 @@ mod tests {
         store.count(profile.id, store::Counter::HttpsUpgrades, -500, None).unwrap();
         let card = read(&store, profile.id, false, "Personal".into(), crate::now()).unwrap();
         assert!(card.stamps[1].earned, "a negative counter does not cancel what another one counted");
+        assert_eq!(card.since, Some(long_date(&store.local_date(store.shield_stats(profile.id).unwrap().created_at).unwrap())), "the local date");
         assert_eq!(date(0), "1970-01-01");
         assert_eq!(date(951_782_400_000), "2000-02-29");
         assert_eq!(date(1_794_441_600_000), "2026-11-12");
@@ -631,6 +642,10 @@ mod tests {
         assert_eq!(thousands(1_234_567), "1,234,567");
         assert_eq!(days_text(1), "1 day");
         assert_eq!(days_text(1200), "1,200 days");
+        assert_eq!(days_on("2026-12-05", "2026-12-05"), 1);
+        assert_eq!(days_on("2026-12-04", "2026-12-05"), 2, "a new calendar day, however few hours later");
+        assert_eq!(days_on("2026-12-31", "2027-01-01"), 2);
+        assert_eq!(days_on("2026-11-30", "2026-12-05"), 6);
         assert_eq!(protected_text(1, "18 Nov 2026"), "Protected since today");
         assert_eq!(protected_text(2, "17 Nov 2026"), "Protected for 2 days · since 17 Nov 2026");
         assert_eq!(long_date("2025-03-02"), "2 Mar 2025");
