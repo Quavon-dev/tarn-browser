@@ -457,8 +457,16 @@ impl Browser {
             .when(stop, |d| d.on_action(cx.listener(|b, _: &StopLoading, _, cx| b.stop_loading(cx))))
             .when(back, |d| d.on_action(cx.listener(|b, _: &Back, _, _| b.back())))
             .when(forward, |d| d.on_action(cx.listener(|b, _: &Forward, _, _| b.forward())))
-            .when(back, |d| d.on_action(cx.listener(|b, _: &page_history::ShowBackHistory, w, cx| b.history_menu(true, w, cx))))
-            .when(forward, |d| d.on_action(cx.listener(|b, _: &page_history::ShowForwardHistory, w, cx| b.history_menu(false, w, cx))))
+            .when(back, |d| {
+                d.on_action(cx.listener(|b, _: &page_history::ShowBackHistory, w, cx| {
+                    b.history_menu(true, w, cx);
+                }))
+            })
+            .when(forward, |d| {
+                d.on_action(cx.listener(|b, _: &page_history::ShowForwardHistory, w, cx| {
+                    b.history_menu(false, w, cx);
+                }))
+            })
             .when(!self.idle(&ZoomIn), |d| {
                 d.on_action(cx.listener(|b, _: &ZoomIn, _, cx| b.zoom(Some(1.1), cx)))
                     .on_action(cx.listener(|b, _: &ZoomOut, _, cx| b.zoom(Some(1.0 / 1.1), cx)))

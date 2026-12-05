@@ -331,7 +331,11 @@ impl Browser {
             );
             history_items.push(MenuItem::separator());
         }
-        history_items.push(history.action("Show History", ShowHistory));
+        history_items.extend([
+            history.action("Show History", ShowHistory),
+            history.action(browser_core::page_history::BACK_COMMAND, crate::page_history::ShowBackHistory),
+            history.action(browser_core::page_history::FORWARD_COMMAND, crate::page_history::ShowForwardHistory),
+        ]);
 
         let pinned = self.model.active_tab().is_some_and(|t| t.kind != TabKind::Ephemeral);
         let muted = self.model.active.is_some_and(|k| self.tab_muted(k));
