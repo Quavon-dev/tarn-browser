@@ -1247,9 +1247,11 @@ impl Tokens {
     }
 
     /// Whether the edge of a raised card or control is an outline in its own right, at least 3:1
-    /// against the rows it frames, as in High Contrast; Glass keeps such edges as they are.
+    /// against the rows it frames (`panel_row` on `panel`, over a white and a black desktop), as
+    /// in High Contrast; Glass keeps such edges as they are. It reads no colour `glass` changes,
+    /// so the answer is the same before and after it.
     pub fn outlined(&self) -> bool {
-        contrast(self.ring, over(self.panel_row, self.backdrop.from | 0xff)) >= 3.
+        [0xffffffff, 0x000000ff].into_iter().all(|desktop| contrast(self.ring, over(self.panel_row, over(self.panel, desktop))) >= 3.)
     }
 
     /// The accent where it is text or a focus ring: the accent itself while it keeps
@@ -2147,6 +2149,18 @@ mod tests {
                 (hc.ring, hc.hairline, hc.separator, hc.surface_edge, hc.sidebar_edge)
             );
             assert!(t.outlined());
+        }
+    }
+
+    #[test]
+    fn outlines_are_decided_the_same_before_and_after_glass() {
+        let translucent = ":root { --tarn-backdrop: #30303040; --tarn-panel-row: #ffffff20; --tarn-ring: #808080; }";
+        let themes = BUILT_IN.iter().map(|(_, css)| *css).chain([translucent]);
+        for css in themes {
+            let t = parse(css, Source::Yours).unwrap().tokens;
+            for can in [Backing::Opaque, Backing::Clear, Backing::Blurred] {
+                assert_eq!(glass(&t, Glass::default(), can).0.outlined(), t.outlined(), "{css}");
+            }
         }
     }
 
