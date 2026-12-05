@@ -75,15 +75,15 @@ pub fn floating<E: Styled + ParentElement>(el: E, radius: f32) -> E {
 
 fn glass<E: Styled + ParentElement>(el: E, radius: f32, behind: Behind) -> E {
     match (Theme::liquid_tint(), Theme::drawn_glass(behind)) {
-        (Some(tint), _) => clear(el).child(glass_backing(radius, Some(tint), Theme::control())),
-        (None, Some(g)) => drawn(el, radius, g, gpui::rgba(g.tint)),
+        (Some(tint), _) => clear(el, edge()).child(glass_backing(radius, Some(tint), Theme::control())),
+        (None, Some(g)) => drawn(el, radius, g, gpui::rgba(g.tint), edge()),
         (None, None) => el,
     }
 }
 
 /// Clears the fill, edge and shadow the glass replaces; a shadow left under the clear fill shows as a grey stain.
-fn clear<E: Styled>(el: E) -> E {
-    el.bg(gpui::transparent_black()).border_color(edge()).shadow(Vec::new())
+fn clear<E: Styled>(el: E, edge: gpui::Hsla) -> E {
+    el.bg(gpui::transparent_black()).border_color(edge).shadow(Vec::new())
 }
 
 /// The edge of a control on glass: none, or the theme's outline where it keeps one.
@@ -93,20 +93,29 @@ fn edge() -> gpui::Hsla {
 
 /// A control on Liquid Glass tinted with `color` when it is on, such as a filled button.
 pub fn tinted<E: Styled + ParentElement>(el: E, radius: f32, color: Rgba) -> E {
+    tinted_with_edge(el, radius, color, edge())
+}
+
+/// `tinted` for security UI, such as the address field: its edge never takes a theme colour.
+pub fn secure<E: Styled + ParentElement>(el: E, radius: f32, fill: Rgba) -> E {
+    tinted_with_edge(el, radius, fill, gpui::transparent_black())
+}
+
+fn tinted_with_edge<E: Styled + ParentElement>(el: E, radius: f32, color: Rgba, edge: gpui::Hsla) -> E {
     match (Theme::liquid_tint_of(color), Theme::drawn_glass(Behind::Window)) {
-        (Some(tint), _) => clear(el).child(glass_backing(radius, Some(tint), color)),
-        (None, Some(g)) => drawn(el, radius, g, color),
+        (Some(tint), _) => clear(el, edge).child(glass_backing(radius, Some(tint), color)),
+        (None, Some(g)) => drawn(el, radius, g, color, edge),
         (None, None) => el,
     }
 }
 
 /// Glass where the system draws none: the tinted fill, a sheen fading down from the top, a light
 /// rim along the top and a low one along the bottom.
-fn drawn<E: Styled + ParentElement>(el: E, radius: f32, g: DrawnGlass, fill: Rgba) -> E {
+fn drawn<E: Styled + ParentElement>(el: E, radius: f32, g: DrawnGlass, fill: Rgba, edge: gpui::Hsla) -> E {
     let layer = || div().absolute().inset_0().rounded(px(radius));
     let sheen = linear_gradient(180., linear_color_stop(gpui::rgba(g.sheen), 0.), linear_color_stop(gpui::transparent_black(), 0.6));
     el.bg(fill)
-        .border_color(edge())
+        .border_color(edge)
         .child(layer().bg(sheen))
         .child(layer().border_t_1().border_color(gpui::rgba(g.rim)))
         .child(layer().border_b_1().border_color(gpui::rgba(g.rim_low)))

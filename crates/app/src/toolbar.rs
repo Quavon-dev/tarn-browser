@@ -609,7 +609,7 @@ fn compact_chip() -> (f32, f32) {
 
 pub(crate) fn secure_field<E: Styled + ParentElement>(el: E, radius: f32) -> E {
     match Theme::glass_on() {
-        true => ui::glass::tinted(el, radius, Secure::chip()),
+        true => ui::glass::secure(el, radius, Secure::chip()),
         false => el.bg(Secure::chip()).child(div().absolute().inset_0().rounded(px(radius)).bg(Secure::well()).border_t_1().border_color(Secure::well_edge())),
     }
 }
@@ -798,6 +798,28 @@ mod tests {
             }
         }
         assert!(checked > 7);
+    }
+
+    /// The address field and origin chip take their glass edge from `Secure`, never the theme's
+    /// outline (threat model S29).
+    #[test]
+    fn secure_glass_takes_no_theme_edge() {
+        let body = |source: &str, name: &str| {
+            let source = source.replace("\r\n", "\n");
+            let start = source.find(name).unwrap_or_else(|| panic!("{name} not found"));
+            source[start..start + source[start..].find("\n}\n").unwrap()].to_owned()
+        };
+        let field = body(include_str!("toolbar.rs"), "pub(crate) fn secure_field<");
+        assert!(field.contains("ui::glass::secure(") && !field.contains("glass::tinted("), "the address field takes the secure glass");
+        let glass = include_str!("../../ui/src/glass.rs");
+        assert!(body(glass, "pub fn secure<").contains("gpui::transparent_black())"), "the secure glass has no edge");
+        for name in ["fn tinted_with_edge<", "fn clear<", "fn drawn<"] {
+            let body = body(glass, name);
+            for line in body.lines().filter(|l| l.contains("border_color(")) {
+                assert!(!line.contains("Theme::") && !line.contains("edge()"), "{name} sets a themed border: {line}");
+            }
+            assert!(!body.contains("Theme::ring") && !body.contains("Theme::outlined"), "{name} reads the theme's outline");
+        }
     }
 
     #[test]
