@@ -564,6 +564,9 @@ All notable changes to Tarn are documented in this file. The format is based on
 - The command bar on a blank new tab no longer offers Copy Link, Bookmark Tab, Pin Tab or Show
   Reader, which have no page to act on.
 
+- The Shield card shows its whole mark, above its counters, the same on every client; it was cut
+  off at the bottom on iOS, Android, Linux and in the saved image.
+
 - The warning after downloading a file that can run code now says to open it only if you trust the
   site it came from, not just "the site".
 

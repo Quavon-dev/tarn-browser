@@ -275,9 +275,11 @@ fn look(seed: i64) -> Look {
 
 fn outline(look: &Look, back: bool) -> String {
     let (w, h) = (W as f32, H as f32);
-    let size = 0.84 * w * look.scale;
-    let left = 1.22 * w - size + look.shift.0;
-    let top = -0.3 * h + look.shift.1;
+    let full = 0.84 * w * look.scale;
+    let size = if back { full } else { 0.62 * w * look.scale };
+    let left = 1.22 * w - (full + size) / 2. + look.shift.0;
+    let left = if back { left } else { left.min(w - 8. - 0.79 * size) };
+    let top = if back { -0.3 * h + look.shift.1 } else { COUNTER_ROW as f32 - 6. - 0.718 * size };
     let k = size / 100.;
     let (place, opacity) = if back {
         (format!("translate({:.1} {top:.1}) scale({:.3} {k:.3})", w - left, -k), 0.55)
@@ -375,6 +377,7 @@ const BASE: &str = "#2457C9";
 const INK: &str = "#FFFFFF";
 const MUTED: &str = "#E6F2FF";
 const INSET: u32 = 22;
+const COUNTER_ROW: u32 = 132;
 const STAMP_ROW: u32 = 96;
 const STAMP_GAP: u32 = 85;
 const TILTS: [i32; 4] = [-8, 6, -4, 9];
@@ -562,6 +565,25 @@ mod tests {
         let (with, without) = (front(&card("Personal"), true).1, front(&card("Personal"), false).1);
         assert!(with.contains(PEAK) && !without.contains(PEAK) && engraving_svg(&card("Personal")).contains(PEAK));
         assert!(back_svg(&card("Personal")).contains(r#"opacity="0.55""#), "the back shows the mark mirrored and fainter");
+    }
+
+    #[test]
+    fn the_whole_mark_ends_above_the_counters() {
+        for seed in 0..200 {
+            let place = outline(&look(seed), false);
+            let at = place.split("translate(").nth(1).unwrap();
+            let (top, k): (f32, f32) = (
+                at.split(')').next().unwrap().split(' ').nth(1).unwrap().parse().unwrap(),
+                at.split("scale(").nth(1).unwrap().split(')').next().unwrap().parse().unwrap(),
+            );
+            assert!(top + 71.8 * k <= COUNTER_ROW as f32, "seed {seed}: the mark ends at {}", top + 71.8 * k);
+            assert!(top + 21. * k >= 2., "seed {seed}: the peak's tip is cut off at {}", top + 21. * k);
+            let left: f32 = at.split(' ').next().unwrap().parse().unwrap();
+            assert!(left + 79. * k <= W as f32 - 2., "seed {seed}: the peak runs off the right edge at {}", left + 79. * k);
+        }
+        let (_, _, labels) = front(&card("Personal"), true);
+        assert!(labels.iter().filter(|l| l.y == 160 || l.y == 176).all(|l| l.y - l.size as u32 >= COUNTER_ROW));
+        assert!(!front_svg(&card("Personal"), true).contains("clip-path=\"url(#clear)\""), "nothing clips the mark");
     }
 
     #[test]
