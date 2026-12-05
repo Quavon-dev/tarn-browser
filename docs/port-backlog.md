@@ -21,6 +21,16 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### Arrow keys in first-run setup (2026-12-05)
+
+What it does: in first-run setup the arrow keys move between the looks, the tab placements and the
+Shield levels and pick the one they land on, and Tab stays inside setup instead of reaching the
+browser behind it.
+Shared API: `browser_core::focus::arrow_choice`.
+Reference: `crates/app/src/onboarding.rs` (`arrow_keys`, `setup_tab`), `crates/app/src/onboarding/tour.rs`.
+
+- [ ] Linux — the choice rows in `linux/src/ui/onboarding.rs`; check that Tab cannot leave the tour
+
 ### Gliding highlights on iPad and phone tabs (2026-12-04)
 
 What it does: the selected tab's highlight glides to the newly selected tab, its leading edge
