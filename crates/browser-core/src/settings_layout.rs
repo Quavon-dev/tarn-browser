@@ -194,7 +194,7 @@ pub const FOLDS: [FoldInfo; 19] = [
         pane: Pane::Appearance,
         title: "Window and sidebar",
         summary: "Density, frame, pinned sites, groups and tab previews.",
-        words: "density compact hide sidebar automatically window frame margin edge thickness glass liquid solid style transparency translucent tint blur corners round square pinned sites tiles wide favorites groups folders cards chats bookmarks unread dots sleeping dim hover preview snapshot",
+        words: "density compact hide sidebar automatically window frame margin edge thickness glass liquid solid style see-through transparency translucent tint blur corners round square pinned sites tiles wide favorites groups folders cards chats bookmarks unread dots sleeping dim hover preview snapshot",
     },
     FoldInfo {
         fold: Fold::Motion,

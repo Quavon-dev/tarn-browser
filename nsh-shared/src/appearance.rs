@@ -715,47 +715,37 @@ fn picks<H: Host, T: Copy + PartialEq + 'static>(
     )
 }
 
-/// Steps of Liquid Glass's tint on touch, as clearness (its reverse) from most tinted to clear.
-const CLEARNESS_STEPS: [u8; 5] = [0, 30, 50, 70, 100];
-const TINT_NOTE: &str = "How strongly the theme's colours tint the glass.";
 const GLASS_NOTE: &str = "Frosted blurs what sits behind; clear lets it show, as in the system's own setting.";
 
 fn design_group<H: Host>(pane: Pane<H>, lead: Vec<View>) -> View {
     let host = pane.host;
     let backing = host.backing();
-    let (on, glass, reached) = host.with_store(|s| {
-        let active = library::current(s, host.system_light(), host.safe());
-        (library::glass_on(s), library::glass_settings(s), library::look(s, &active, host.safe(), backing).transparency)
+    let (on, corners_picked) = host.with_store(|s| {
+        let on = library::glass_on(s);
+        (on, if on { library::glass_settings(s).corners } else { library::classic_corners(s) })
     });
-    let about = library::style_note(backing != Backing::Opaque, crate::glass::available());
+    let about = library::style_note(crate::glass::available());
     let mut rows =
         group().children(lead).child(choice_row("Style", about, picks(pane, "Style", on, &[("Solid", false), ("Glass", true)], library::set_glass_on)));
     if on && crate::glass::available() {
         let clear = host.with_store(|s| library::LIQUID_CLEAR.on(s));
         rows = rows.child(choice_row("Glass", GLASS_NOTE, picks(pane, "Glass", clear, &[("Frosted", false), ("Clear", true)], library::set_liquid_clear)));
     }
-    if on {
-        let clearness = host.with_store(library::liquid_clearness);
-        let labels = CLEARNESS_STEPS.map(|v| format!("{} %", 100 - v));
-        let steps: Vec<(&str, u8)> = labels.iter().map(String::as_str).zip(CLEARNESS_STEPS).collect();
-        rows = rows.child(choice_row("Tint", TINT_NOTE, picks(pane, "Tint", clearness, &steps, library::set_liquid_clearness)));
+    if on && backing != Backing::Opaque {
+        let (see_through, reached) = host.with_store(|s| {
+            let active = library::current(s, host.system_light(), host.safe());
+            (library::SEE_THROUGH.on(s), library::look(s, &active, host.safe(), backing).transparency)
+        });
+        let note = library::see_through_note(see_through, reached, host.safe());
+        rows = rows.child(choice_row(
+            "See-through window",
+            note,
+            picks(pane, "See-through window", see_through, &[("Off", false), ("On", true)], library::set_see_through),
+        ));
     }
     let corners = Corners::ALL.map(|c| (c.label(), c));
-    if !on {
-        let picked = host.with_store(library::classic_corners);
-        return rows.child(choice_row("Corners", CORNERS_NOTE, picks(pane, "Corners", picked, &corners, library::set_classic_corners)));
-    }
-    if backing != Backing::Opaque {
-        let labels = library::TRANSPARENCY_STEPS.map(|v| format!("{v} %"));
-        let steps: Vec<(&str, u8)> = labels.iter().map(String::as_str).zip(library::TRANSPARENCY_STEPS).collect();
-        let note = library::transparency_note(glass.transparency, reached, host.safe());
-        rows = rows.child(choice_row("Transparency", note, picks(pane, "Transparency", glass.transparency, &steps, library::set_transparency)));
-    }
-    if backing == Backing::Blurred {
-        let blur = glass.blur;
-        rows = rows.child(switch_row("Blur behind the window", move || blur, move || pane.quietly(host.with_store(|s| library::set_blur(s, !blur)))));
-    }
-    rows.child(choice_row("Corners", CORNERS_NOTE, picks(pane, "Corners", glass.corners, &corners, library::set_corners)))
+    let set = if on { library::set_corners } else { library::set_classic_corners };
+    rows.child(choice_row("Corners", CORNERS_NOTE, picks(pane, "Corners", corners_picked, &corners, set)))
 }
 
 const CORNERS_NOTE: &str = "Panels, cards and tiles. Theme keeps the theme's own.";

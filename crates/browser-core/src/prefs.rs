@@ -201,7 +201,7 @@ pub fn accented(tokens: Tokens, store: &Store) -> Tokens {
 
 /// The settings that say only how Tarn looks. Android's private space runs in a process with a
 /// store of its own, which takes these from the main store when it opens (`looks`, `take_looks`).
-pub const LOOKS: [&str; 22] = [
+pub const LOOKS: [&str; 20] = [
     crate::layout::SETTING,
     crate::layout::TABS_SETTING,
     ORIGINAL_LOGO.key,
@@ -216,11 +216,9 @@ pub const LOOKS: [&str; 22] = [
     crate::theme_library::SEARCH_EFFECT_SETTING,
     crate::theme_library::BACKDROP_SETTING,
     crate::theme_library::DESIGN_SETTING,
-    crate::theme_library::TRANSPARENCY_SETTING,
     crate::theme_library::CORNERS_SETTING,
     crate::theme_library::CLASSIC_CORNERS_SETTING,
-    crate::theme_library::GLASS_BLUR.key,
-    crate::theme_library::LIQUID_CLEARNESS_SETTING,
+    crate::theme_library::SEE_THROUGH.key,
     crate::theme_library::LIQUID_CLEAR.key,
     crate::theme_library::YOUR_COLOURS_SETTING,
     crate::frame::SETTING,
@@ -348,7 +346,7 @@ mod tests {
         lib::add(&main, theme, 1).unwrap();
         lib::add_effect(&main, ":root { --tarn-effect: flames }", 1).unwrap();
         lib::add_backdrop(&main, "@tarn-backdrop { name: Rain; } @tarn-layer particles { motion: fall; colors: #8ab4ff; }", 1).unwrap();
-        lib::set_blur(&main, false).unwrap();
+        lib::set_see_through(&main, true).unwrap();
         main.set_setting(lib::YOUR_COLOURS_SETTING, "224466;60;135;dark").unwrap();
         let private = Store::open_in_memory().unwrap();
         take_looks(&private, &looks(&main));
@@ -356,7 +354,7 @@ mod tests {
         assert_eq!((active.parsed.meta.name.as_str(), active.notice), ("Mine", None));
         assert_eq!((lib::effect_notice(&private), lib::backdrop_notice(&private)), (None, None));
         assert_eq!(private.backdrop(1).unwrap().unwrap().name, "Rain");
-        assert!(!lib::GLASS_BLUR.on(&private));
+        assert!(lib::SEE_THROUGH.on(&private));
         assert_eq!(private.setting(lib::YOUR_COLOURS_SETTING).unwrap().as_deref(), Some("224466;60;135;dark"));
         lib::merge_revocations(&main, &shield::revocations::Revocations { sha256: vec![lib::sha256(theme.as_bytes())] });
         let fresh = Store::open_in_memory().unwrap();

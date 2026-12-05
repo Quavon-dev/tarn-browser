@@ -53,8 +53,8 @@ A theme that sets `--tarn-accent` but not `--tarn-selected` marks selected rows,
 in its accent at 32 % opacity, and the accent picked in Settings › Appearance replaces it there.
 The selection fill is held to 40 % opacity so it never hides the text of what it marks.
 
-No theme token makes the window see-through. The Glass design (Settings › Appearance › Style: under Window on desktop, under Design on iOS and Android)
-does that for any theme, in `browser_core::theme::glass`, holding transparency back until every
+No theme token makes the window see-through. The Glass design's See-through window switch (Settings › Appearance, under Window on
+desktop; off until the user turns it on) does that for any theme, in `browser_core::theme::glass`, holding transparency back until every
 text colour stays readable over a white and a black desktop.
 
 The Glass design also puts glass under controls with `ui::glass`, from the same setting

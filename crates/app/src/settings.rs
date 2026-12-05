@@ -1355,6 +1355,8 @@ impl SettingsWindow {
                                 )
                                 .child(section("Window"))
                                 .child(group().children(self.design_rows(true, cx)))
+                                .child(section("Shape"))
+                                .child(group().children(self.shape_rows(cx)))
                                 .child(section("Sidebar"))
                                 .child(
                                     group()

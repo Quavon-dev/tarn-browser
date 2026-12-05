@@ -486,13 +486,7 @@ fn body(ui: Ui, step: Step) -> AnyElement {
         )
         .into_element(),
         Step::Colour => colour_body(ui).into_element(),
-        Step::Design => options(
-            ui,
-            plain([(true, "Glass", "Rounder, softer panels"), (false, "Classic", "Flat and quiet")]),
-            |s| s.flow.choices.glass,
-            |s, v| s.flow.choices.glass = v,
-        )
-        .into_element(),
+        Step::Design => options(ui, plain(browser_core::theme_library::STYLES), |s| s.flow.choices.glass, |s, v| s.flow.choices.glass = v).into_element(),
         Step::CtrlTab | Step::Address | Step::Archive => view().into_element(),
         Step::Frame => {
             let margin = move || read(ui, |s| s.flow.choices.margin);
@@ -961,7 +955,7 @@ fn preview(ui: Ui, step: Step, big: bool) -> AnyElement {
         _ => {
             let note = match step {
                 Step::Tabs => if c.tabs == TabPlacement::Top { "Tabs across the top" } else { "Tabs in the sidebar" }.to_owned(),
-                Step::Design => if c.glass { "Glass" } else { "Classic" }.to_owned(),
+                Step::Design => browser_core::theme_library::style_name(c.glass).to_owned(),
                 Step::Frame => format!("{} · {} pt", Preset::of(c.margin).label(), c.margin),
                 Step::Apps => match c.apps.len() {
                     0 => "Pick apps to pin".to_owned(),

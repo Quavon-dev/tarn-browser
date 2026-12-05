@@ -8,6 +8,13 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
+- The Glass style no longer makes the window see-through on its own: Settings › Appearance has a
+  separate See-through window switch, off until you turn it on, on macOS and Linux. Glass now has at
+  most two more rows: Frosted or Clear where the system draws the glass, and that switch. The Tint,
+  Transparency and Blur behind the window settings are gone; Tarn uses the tint and transparency
+  it already defaulted to, always blurs the desktop where it can, and still holds transparency back
+  as far as text needs. Corners and Frame have their own Shape group on macOS and Windows. First-run
+  setup calls the plain style Solid, as Settings does.
 - New Tab on a tab that shows no page yet keeps that tab and puts the cursor in its address field
   instead of opening a second blank tab, on every client, from the New Tab button, shortcut, menu
   entry and command. A pinned tab, one in Split View and New Tab in Group still get a new tab.

@@ -19,15 +19,14 @@ pub const REVOKED_REPOS_SETTING: &str = "theme.revoked_repos";
 pub const SEARCH_EFFECT_SETTING: &str = "search_effect";
 pub const BACKDROP_SETTING: &str = "backdrop";
 pub const DESIGN_SETTING: &str = "design";
-pub const TRANSPARENCY_SETTING: &str = "design.transparency";
 pub const CORNERS_SETTING: &str = "design.corners";
 /// Classic's corners, apart from Glass's, so each design keeps its own.
 pub const CLASSIC_CORNERS_SETTING: &str = "design.classic_corners";
-pub const GLASS_BLUR: Switch = Switch { key: "design.blur", default: true };
-pub const LIQUID_CLEARNESS_SETTING: &str = "design.liquid.clearness";
+pub const SEE_THROUGH: Switch = Switch { key: "design.see_through", default: false };
 /// Liquid Glass in the system's clear style instead of frosted.
 pub const LIQUID_CLEAR: Switch = Switch { key: "design.liquid.clear", default: false };
-const LIQUID_CLEARNESS_DEFAULT: u8 = 70;
+/// How clear Liquid Glass controls are, from 0 (tinted with the theme) to 100 (clear).
+pub const LIQUID_CLEARNESS: u8 = 70;
 
 pub fn revoked(store: &Store) -> String {
     store.setting(REVOKED_SETTING).ok().flatten().unwrap_or_default()
@@ -414,14 +413,22 @@ fn glass_or_default(design: Option<&str>, system_glass: bool) -> bool {
     design.map_or(system_glass, |d| d == "glass")
 }
 
-pub fn style_note(translucent: bool, system_glass: bool) -> String {
-    let window = if translucent { "makes the window translucent over your desktop" } else { "softens the panels" };
-    let controls = if system_glass {
-        "gives buttons, tabs and the address field the system's Liquid Glass"
+pub const STYLES: [(bool, &str, &str); 2] = [(true, "Glass", "Buttons, tabs and pop-ups of glass"), (false, "Solid", "Flat and quiet")];
+
+pub fn style_name(glass: bool) -> &'static str {
+    if glass { "Glass" } else { "Solid" }
+}
+
+pub fn style_note(system_glass: bool) -> &'static str {
+    if system_glass {
+        "Glass gives buttons, tabs and the address field the system's Liquid Glass."
     } else {
-        "makes buttons, tabs and the address field look like glass"
-    };
-    format!("Glass {window} and {controls}.")
+        "Glass makes buttons, tabs and the address field look like glass."
+    }
+}
+
+pub fn set_see_through(store: &Store, on: bool) -> Result<(), String> {
+    if SEE_THROUGH.set(store, on) { Ok(()) } else { Err("The setting could not be saved.".to_owned()) }
 }
 
 pub fn set_glass_on(store: &Store, on: bool) -> Result<(), String> {
@@ -430,43 +437,19 @@ pub fn set_glass_on(store: &Store, on: bool) -> Result<(), String> {
 
 pub fn glass_settings(store: &Store) -> Glass {
     let default = Glass::default();
-    Glass {
-        transparency: store.setting(TRANSPARENCY_SETTING).ok().flatten().and_then(|v| v.parse::<u8>().ok()).map_or(default.transparency, |v| v.min(100)),
-        blur: GLASS_BLUR.on(store),
-        corners: store.setting(CORNERS_SETTING).ok().flatten().and_then(|v| Corners::parse(&v)).unwrap_or(default.corners),
+    Glass { corners: store.setting(CORNERS_SETTING).ok().flatten().and_then(|v| Corners::parse(&v)).unwrap_or(default.corners), ..default }
+}
+
+pub fn see_through_note(on: bool, reached: u8, safe: bool) -> &'static str {
+    match (on, reached) {
+        (true, _) if safe => "Safe mode keeps the window opaque until Tarn restarts.",
+        (true, 0) => "This theme's text cannot stay readable over the desktop, so the window stays opaque.",
+        _ => "Shows the desktop behind the window, blurred where the system can.",
     }
-}
-
-pub const TRANSPARENCY_STEPS: [u8; 5] = [20, 40, 60, 80, 100];
-
-pub fn transparency_note(requested: u8, reached: u8, safe: bool) -> String {
-    match reached {
-        _ if safe => "Safe mode keeps the window opaque until Tarn restarts.".to_owned(),
-        0 if requested > 0 => "This theme's text cannot stay readable over the desktop, so the window stays opaque.".to_owned(),
-        r if r < requested => format!("Set to {requested} %, held at {r} % so text stays readable on light and dark desktops."),
-        _ => "How much of the desktop shows through.".to_owned(),
-    }
-}
-
-pub fn set_transparency(store: &Store, percent: u8) -> Result<(), String> {
-    store.set_setting(TRANSPARENCY_SETTING, &percent.min(100).to_string()).map_err(|e| e.to_string())
-}
-
-pub fn set_blur(store: &Store, on: bool) -> Result<(), String> {
-    if GLASS_BLUR.set(store, on) { Ok(()) } else { Err("The setting could not be saved.".to_owned()) }
-}
-
-/// How clear Liquid Glass controls are, from 0 (tinted with the theme) to 100 (clear).
-pub fn liquid_clearness(store: &Store) -> u8 {
-    store.setting(LIQUID_CLEARNESS_SETTING).ok().flatten().and_then(|v| v.parse::<u8>().ok()).map_or(LIQUID_CLEARNESS_DEFAULT, |v| v.min(100))
 }
 
 pub fn set_liquid_clear(store: &Store, on: bool) -> Result<(), String> {
     if LIQUID_CLEAR.set(store, on) { Ok(()) } else { Err("The setting could not be saved.".to_owned()) }
-}
-
-pub fn set_liquid_clearness(store: &Store, percent: u8) -> Result<(), String> {
-    store.set_setting(LIQUID_CLEARNESS_SETTING, &percent.min(100).to_string()).map_err(|e| e.to_string())
 }
 
 /// Classic keeps the theme's own corners until the user picks others.
@@ -491,6 +474,7 @@ pub fn look(store: &Store, active: &Active, safe: bool, can: Backing) -> Look {
         tokens.radius = classic_corners(store).apply(tokens.radius);
         return Look { tokens, window: Backing::Opaque, transparency: 0 };
     }
+    let can = if SEE_THROUGH.on(store) { can } else { Backing::Opaque };
     let (tokens, window, transparency) = theme::glass(&tokens, glass_settings(store), can);
     Look { tokens, window, transparency }
 }
@@ -631,7 +615,7 @@ pub fn set_page_css(store: &Store, id: Id, on: bool) -> Result<(), String> {
 }
 
 pub fn reset(store: &Store) -> Result<(), String> {
-    for key in [DESIGN_SETTING, TRANSPARENCY_SETTING, CORNERS_SETTING, CLASSIC_CORNERS_SETTING, GLASS_BLUR.key, crate::frame::SETTING] {
+    for key in [DESIGN_SETTING, CORNERS_SETTING, CLASSIC_CORNERS_SETTING, SEE_THROUGH.key, crate::frame::SETTING] {
         store.delete_setting(key).map_err(|e| e.to_string())?;
     }
     Selection { dark: ThemeRef::DARK, light: ThemeRef::LIGHT, match_system: true }.save(store).map_err(|e| e.to_string())
@@ -905,17 +889,12 @@ mod tests {
     }
 
     #[test]
-    fn glass_starts_off_and_keeps_its_clearness_in_range() {
+    fn glass_and_clear_glass_start_off() {
         let (_d, s) = store();
         assert!(!glass_on(&s), "Solid until the user picks Glass");
         assert!(!LIQUID_CLEAR.on(&s), "frosted until the user picks clear");
         set_liquid_clear(&s, true).unwrap();
         assert!(LIQUID_CLEAR.on(&s));
-        assert_eq!(liquid_clearness(&s), 70);
-        set_liquid_clearness(&s, 250).unwrap();
-        assert_eq!(liquid_clearness(&s), 100);
-        s.set_setting(LIQUID_CLEARNESS_SETTING, "x").unwrap();
-        assert_eq!(liquid_clearness(&s), 70);
     }
 
     #[test]
@@ -1217,16 +1196,13 @@ mod tests {
         let (_d, s) = store();
         assert_eq!((glass_on(&s), glass_settings(&s)), (false, Glass { transparency: 60, blur: true, corners: Corners::Round }));
         set_glass_on(&s, true).unwrap();
-        set_transparency(&s, 250).unwrap();
-        set_blur(&s, false).unwrap();
         set_corners(&s, Corners::Rounder).unwrap();
-        assert_eq!((glass_on(&s), glass_settings(&s)), (true, Glass { transparency: 100, blur: false, corners: Corners::Rounder }));
-        s.set_setting(TRANSPARENCY_SETTING, "300").unwrap();
-        assert_eq!(glass_settings(&s).transparency, 60);
-        s.set_setting(TRANSPARENCY_SETTING, "x").unwrap();
+        s.set_setting("design.transparency", "100").unwrap();
+        s.set_setting("design.blur", "off").unwrap();
+        assert_eq!((glass_on(&s), glass_settings(&s)), (true, Glass { transparency: 60, blur: true, corners: Corners::Rounder }));
         s.set_setting(CORNERS_SETTING, "pointy").unwrap();
         s.set_setting(DESIGN_SETTING, "other").unwrap();
-        assert_eq!((glass_on(&s), glass_settings(&s).transparency, glass_settings(&s).corners), (false, 60, Corners::Round));
+        assert_eq!((glass_on(&s), glass_settings(&s).corners), (false, Corners::Round));
     }
 
     #[test]
@@ -1246,18 +1222,21 @@ mod tests {
         assert_eq!(look(&s, &active, false, Backing::Blurred), classic);
         set_glass_on(&s, true).unwrap();
         assert_eq!(look(&s, &active, true, Backing::Blurred), classic);
+        let solid_window = look(&s, &active, false, Backing::Blurred);
+        assert!(!solid_window.tokens.see_through && solid_window.window == Backing::Opaque && solid_window.transparency == 0);
+        set_see_through(&s, true).unwrap();
+        assert_eq!(look(&s, &active, true, Backing::Blurred), classic);
         let glassy = look(&s, &active, false, Backing::Blurred);
         assert!(glassy.tokens.see_through && glassy.window == Backing::Blurred && glassy.transparency > 0);
         assert_eq!(look(&s, &active, false, Backing::Opaque).window, Backing::Opaque);
     }
 
     #[test]
-    fn the_transparency_note_names_why_it_was_held() {
-        assert!(transparency_note(60, 0, true).starts_with("Safe mode"));
-        assert!(transparency_note(60, 0, false).contains("stays opaque"));
-        assert_eq!(transparency_note(0, 0, false), "How much of the desktop shows through.");
-        assert!(transparency_note(80, 40, false).starts_with("Set to 80 %, held at 40 %"));
-        assert_eq!(transparency_note(60, 60, false), "How much of the desktop shows through.");
+    fn the_see_through_note_names_why_the_window_stays_opaque() {
+        assert!(see_through_note(true, 0, true).starts_with("Safe mode"));
+        assert!(see_through_note(true, 0, false).contains("stays opaque"));
+        assert!(see_through_note(true, 40, false).starts_with("Shows the desktop"));
+        assert!(see_through_note(false, 0, false).starts_with("Shows the desktop"));
     }
 
     #[test]
@@ -1274,13 +1253,12 @@ mod tests {
     fn reset_clears_the_design() {
         let (_d, s) = store();
         set_glass_on(&s, true).unwrap();
-        set_transparency(&s, 10).unwrap();
-        set_blur(&s, false).unwrap();
+        set_see_through(&s, true).unwrap();
         set_corners(&s, Corners::Theme).unwrap();
         set_classic_corners(&s, Corners::Square).unwrap();
         crate::frame::set_margin(&s, 0).unwrap();
         reset(&s).unwrap();
-        assert_eq!((glass_on(&s), glass_settings(&s)), (false, Glass::default()));
+        assert_eq!((glass_on(&s), glass_settings(&s), SEE_THROUGH.on(&s)), (false, Glass::default(), false));
         assert_eq!((classic_corners(&s), crate::frame::margin(&s)), (Corners::Theme, crate::frame::DEFAULT));
     }
 
