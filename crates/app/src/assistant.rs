@@ -1352,8 +1352,8 @@ fn chat(view: &ChatView, b: &Browser, window: &mut Window, cx: &mut Context<Brow
     let will_send = if view.will_send.is_empty() {
         "Send carries your question only.".to_owned()
     } else {
-        let parts: Vec<String> = view.will_send.iter().map(|(label, n)| format!("{label} ({})", crate::downloads::bytes(*n as u64))).collect();
-        format!("Send carries your question and {}: {} in all.", parts.join(", "), crate::downloads::bytes(view.will_send_bytes as u64))
+        let parts: Vec<String> = view.will_send.iter().map(|(label, n)| format!("{label} ({})", browser_core::library::file_size(*n as u64))).collect();
+        format!("Send carries your question and {}: {} in all.", parts.join(", "), browser_core::library::file_size(view.will_send_bytes as u64))
     };
     let focused = b.assistant.input.focus_handle(cx).is_focused(window);
     let ready = view.can_cancel || (view.can_send && b.assistant.connect.is_none() && !typed.trim().is_empty());

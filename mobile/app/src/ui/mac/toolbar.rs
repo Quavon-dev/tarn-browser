@@ -296,6 +296,7 @@ fn state(ui: Ui) -> State {
         returns: s.model.active.and_then(|k| s.return_url(k)).is_some(),
         back: s.active_page().is_some_and(|p| p.back),
         forward: s.active_page().is_some_and(|p| p.forward),
+        no_page: s.active_url().is_empty(),
         ..State::default()
     })
 }

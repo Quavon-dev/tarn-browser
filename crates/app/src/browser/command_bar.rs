@@ -403,7 +403,7 @@ impl Browser {
             reopenable: !idle(&crate::ReopenClosedTab),
             duplicates: !self.duplicate_tabs().is_empty(),
             no_tab: tab.is_none(),
-            no_page: self.model.active.and_then(|k| self.tab_url(k)).is_none(),
+            no_page: self.model.active.and_then(|k| self.tab_url(k)).is_none_or(|url| url.is_empty()),
             private: self.model.private(),
             muted: self.model.active.filter(|_| !idle(&crate::menubar::ToggleMute)).map(|k| self.tab_muted(k)),
             custom_title: tab.is_some_and(|t| !t.custom_title.is_empty()),

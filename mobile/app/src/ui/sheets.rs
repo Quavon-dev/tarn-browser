@@ -755,10 +755,6 @@ pub fn snapshots(ui: Ui) -> impl IntoElement {
         )
 }
 
-fn megabytes(bytes: u64) -> String {
-    format!("{:.1} MB", bytes as f64 / 1_000_000.)
-}
-
 pub fn transfers(ui: Ui) -> impl IntoElement {
     let rows = move || ui.read(|s| s.transfers.clone());
     framed(view().child(each(
@@ -769,9 +765,9 @@ pub fn transfers(ui: Ui) -> impl IntoElement {
             let id = t.id.clone();
             let progress = match (&t.state, t.total) {
                 (TransferState::Flagged(host), _) => engine::downloads::flagged_note(host),
-                (TransferState::Paused, _) => format!("Paused at {}", megabytes(t.done)),
-                (TransferState::Saving, Some(total)) => format!("{} of {}", megabytes(t.done), megabytes(total)),
-                (TransferState::Saving, None) => megabytes(t.done),
+                (TransferState::Paused, _) => format!("Paused at {}", browser_core::library::file_size(t.done)),
+                (TransferState::Saving, Some(total)) => format!("{} of {}", browser_core::library::file_size(t.done), browser_core::library::file_size(total)),
+                (TransferState::Saving, None) => browser_core::library::file_size(t.done),
             };
             let command = move |name: &'static str, keep: bool| {
                 let id = id.clone();

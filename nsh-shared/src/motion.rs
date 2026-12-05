@@ -117,6 +117,19 @@ pub fn animates(reduced: bool, lifecycle: Lifecycle) -> bool {
     !reduced && lifecycle == Lifecycle::Active
 }
 
+/// Runs `tick` every `period`, but never before the frame its last change asked for has started:
+/// a `set_interval` whose tick outlasts its period fires again at once and starves the redraw.
+pub fn paced(period: Duration, tick: impl Fn() + 'static) -> Spawned<()> {
+    let owner = Owner::current();
+    spawn(async move {
+        loop {
+            timer(period).await;
+            next_frame().await;
+            owner.run(&tick);
+        }
+    })
+}
+
 pub fn while_active(period: Duration, running: impl Fn() -> bool + 'static, tick: impl Fn(Duration) + Clone + 'static) {
     let timer: Rc<RefCell<Option<Spawned<()>>>> = Rc::default();
     let clock = Rc::new(RefCell::new(browser_core::effects::Clock::default()));
@@ -132,7 +145,7 @@ pub fn while_active(period: Duration, running: impl Fn() -> bool + 'static, tick
         if animates(reduced(), lifecycle()) && running() && browser_core::effects::awake(since_input()) {
             let (clock, tick) = (clock.clone(), tick.clone());
             *timer.borrow_mut() = Some(untracked(|| {
-                set_interval(period, move || {
+                paced(period, move || {
                     let held = clock.borrow_mut().tick(Instant::now(), browser_core::effects::awake(since_input()));
                     match held {
                         Some(held) => tick(held),

@@ -1267,6 +1267,7 @@ fn shown(s: &Setup) -> Option<Shown> {
         tabs: s.flow.offers_tabs().then_some(s.flow.choices.tabs),
         source: s.flow.choices.source,
         kinds: s.flow.bring_kinds(),
+        note: s.flow.bring_note(),
         brought: s.brought.clone(),
         importing: s.flow.bring() == Bring::Running,
         shield: s.flow.choices.shield,
@@ -1324,10 +1325,18 @@ fn tour_panel(ui: Ui) -> AnyElement {
         card: Box::new(move || card(ui)),
         below_levels: Some(Box::new(move || super::lockdown_confirm(ui))),
     };
+    let layer = element_ref();
+    let scene = computed(move || read.with(|s| s.as_ref().map(|s| s.scene)));
+    effect(move || {
+        scene.get();
+        super::peek::later(ui, Duration::ZERO, move || layer.focus());
+    });
     view()
         .relative()
         .flex_1()
         .overflow_hidden()
+        .focusable(true)
+        .element_ref(&layer)
         .child(tour::tour(read, Rc::new(hooks), Client::Desktop, glided))
         .child(dynamic(move || playing.get().map(|start| intro(ui, start))))
         .into_element()

@@ -201,6 +201,17 @@ pub fn memory_size(bytes: u64) -> String {
     if mb < 1000. { format!("{mb:.0} MB") } else { format!("{:.1} GB", mb / 1024.) }
 }
 
+/// A file's size: "1 byte", "7 bytes", "12 KB", "1.5 MB", "3.00 GB".
+pub fn file_size(bytes: u64) -> String {
+    match bytes {
+        1 => "1 byte".to_owned(),
+        0..1_000 => format!("{bytes} bytes"),
+        1_000..999_500 => format!("{:.0} KB", bytes as f64 / 1e3),
+        999_500..999_950_000 => format!("{:.1} MB", bytes as f64 / 1e6),
+        _ => format!("{:.2} GB", bytes as f64 / 1e9),
+    }
+}
+
 /// What the processes use together, each counted once, once one of them has been measured.
 pub fn memory_used(pids: impl IntoIterator<Item = i32>, footprint: impl Fn(i32) -> Option<u64>) -> Option<u64> {
     pids.into_iter().collect::<HashSet<_>>().into_iter().filter_map(footprint).reduce(|a, b| a + b)
@@ -409,6 +420,24 @@ mod tests {
     fn memory_reads_in_megabytes_then_gigabytes() {
         assert_eq!(memory_size(312 * 1024 * 1024), "312 MB");
         assert_eq!(memory_size(1_503_238_553), "1.4 GB");
+    }
+
+    #[test]
+    fn a_small_file_reads_in_bytes_not_as_zero_megabytes() {
+        assert_eq!(file_size(7), "7 bytes");
+        assert_eq!(file_size(12_400), "12 KB");
+        assert_eq!(file_size(1_500_000), "1.5 MB");
+        assert_eq!(file_size(3_000_000_000), "3.00 GB");
+    }
+
+    #[test]
+    fn a_size_that_rounds_up_to_the_next_unit_reads_in_that_unit() {
+        assert_eq!(file_size(1), "1 byte");
+        assert_eq!(file_size(2), "2 bytes");
+        assert_eq!(file_size(999_499), "999 KB");
+        assert_eq!(file_size(999_500), "1.0 MB");
+        assert_eq!(file_size(999_949_999), "999.9 MB");
+        assert_eq!(file_size(999_950_000), "1.00 GB");
     }
 
     #[test]

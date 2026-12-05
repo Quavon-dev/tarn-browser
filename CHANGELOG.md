@@ -512,6 +512,40 @@ All notable changes to Tarn are documented in this file. The format is based on
   clients. On macOS, the shortcuts overlay scrolls inside its panel, and with Liquid Glass the Lockdown confirmation in Settings, the start page's
   search card and two stacked notifications no longer show what lies behind them through their
   glass. A tab set to Chromium says once when Chromium cannot start and tabs open in WebKit.
+- Linux: on a slow renderer the first launch reaches the tour instead of freezing on the glide.
+  iOS and Android share the change: the glide, the moving backdrops and a toast's countdown ring
+  wait for each frame before drawing the next.
+
+- The command bar on a blank new tab no longer offers Copy Link, Bookmark Tab, Pin Tab or Show
+  Reader, which have no page to act on.
+
+- The warning after downloading a file that can run code now says to open it only if you trust the
+  site it came from, not just "the site".
+
+- The Shield card's mark no longer runs behind its counters, so the third number stays readable.
+
+- Downloads show a small file's size in bytes or KB instead of "0 MB", the same way on every client,
+  and the Linux downloads list shows a row's whole details instead of cutting them off.
+
+- Linux: the Site icons and AI requests rows in Settings › Protection › Connections Tarn makes show
+  their whole text instead of cutting it off.
+
+- Linux: in a window narrower than 640 px the sidebar folds away so the page keeps its room, and
+  comes back when the window widens again. The sidebar button still opens it.
+
+- Linux: Settings fits a narrow window. Its tabs wrap onto more rows, the search field and the close
+  button stay in view, and the Shield card shrinks to fit.
+
+- On Linux, the Keyboard Shortcuts sheet (Ctrl+/) lists every shortcut again; it showed only its
+  heading.
+
+- On Linux, Tab moves through the first-run tour's tiles and buttons with a focus ring, and Space
+  picks the focused one; before, the keys went to the blank page behind the tour.
+
+- In the first-run tour, picking a browser that Tarn found no profile of, or cannot import from, now
+  says that Continue takes only its layout and imports nothing, instead of moving on without a word.
+  Where a profile was found, Continue still asks before anything is read.
+
 - On Linux, a finished download of a file that can run code shows a warning until you dismiss it,
   Settings › Protection › Connections Tarn makes lists every connection with its switch, as on the
   other desktop clients, Ctrl+Shift+A opens the Library and Ctrl+M minimises the window.

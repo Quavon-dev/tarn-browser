@@ -392,12 +392,11 @@ fn download_row(name: String, note: String, warning: bool) -> View {
     let glyph = if warning { icons::TRIANGLE_ALERT } else { icons::glyph(browser_core::glyphs::file_glyph(&name)) };
     let tint = move || if warning { Secure::warning() } else { Theme::muted() };
     view().flex_row().items_center().gap(px(10.)).min_h(px(44.)).px_2().child(tarn_nsh_shared::controls::glyph_tile(glyph, 28., Theme::control, tint)).child(
-        view()
-            .flex_col()
-            .flex_1()
-            .min_w(px(0.))
-            .child(label(name).truncate())
-            .child(small(note).text_color(if warning { Secure::warning() } else { Theme::muted() }).truncate()),
+        view().flex_col().flex_1().min_w(px(0.)).child(label(name).truncate()).child(small(note).text_color(if warning {
+            Secure::warning()
+        } else {
+            Theme::muted()
+        })),
     )
 }
 
@@ -420,7 +419,7 @@ pub(super) fn saved_download(ui: Ui, d: store::Download) -> AnyElement {
     let path = d.path.clone();
     let file = std::path::Path::new(&d.path);
     let name = browser_core::library::download_name(&d);
-    let size = std::fs::metadata(file).map(|m| crate::memory::size(m.len())).ok();
+    let size = std::fs::metadata(file).map(|m| browser_core::library::file_size(m.len())).ok();
     let host = url::Url::parse(&d.url).ok().and_then(|u| u.host_str().map(str::to_owned));
     let ended = matches!(d.state.as_str(), "failed" | "cancelled").then(|| capitalised(&d.state));
     let missing = browser_core::library::download_missing(&d);
@@ -450,8 +449,8 @@ fn downloads_panel(ui: Ui) -> AnyElement {
         .map(|d| {
             let running = d.state == "started";
             let state = match (running, d.total) {
-                (true, Some(total)) => format!("{} of {}", crate::memory::size(d.done), crate::memory::size(total)),
-                (true, None) => crate::memory::size(d.done),
+                (true, Some(total)) => format!("{} of {}", browser_core::library::file_size(d.done), browser_core::library::file_size(total)),
+                (true, None) => browser_core::library::file_size(d.done),
                 _ => capitalised(&d.state),
             };
             let flagged = d.state == "flagged";
@@ -945,6 +944,7 @@ fn shortcuts_panel(ui: Ui) -> AnyElement {
     let sheet = element_ref();
     super::peek::later(ui, std::time::Duration::ZERO, move || sheet.focus());
     popover()
+        .flex_1()
         .child(heading(ui, title("Keyboard Shortcuts")))
         .child(scroll().flex_1().focusable(true).element_ref(&sheet).child(view().flex_row().flex_wrap().gap_6().children(columns.collect::<Vec<_>>())))
         .into_element()
@@ -1009,7 +1009,7 @@ pub fn panel_view(ui: Ui) -> AnyElement {
             _ => scroll().flex_1().child(body).into_element(),
         };
         let column = view().flex_col().child(content);
-        let column = if panel == Panel::Setup { column.w_full() } else { column.w(px(width)) };
+        let column = if panel == Panel::Setup { column.w_full() } else { column.w(px(width)).max_w(relative(1.)) };
         let column = if footer { column.flex_shrink(1.).min_h(px(0.)) } else { column.flex_1() };
         let outside = matches!(panel, Panel::NewSpace | Panel::Space)
             .then(|| nsh_base::button().accessibility_label("Close").on_press(move || show(ui, Panel::None)).absolute().inset_0());

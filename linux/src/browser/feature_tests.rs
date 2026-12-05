@@ -118,7 +118,7 @@ fn a_finished_executable_download_warns_until_dismissed() {
     );
     let toast = b.toast.as_ref().unwrap();
     assert_eq!((toast.tone, toast.held), (browser_core::toast::Tone::Warning, true));
-    assert_eq!(toast.text, "This file type can run code; open it only if you trust the site: \u{201C}Setup.AppImage\u{201D}.");
+    assert_eq!(toast.text, "This file type can run code; open it only if you trust the site it came from. File: \u{201C}Setup.AppImage\u{201D}");
 }
 
 #[test]

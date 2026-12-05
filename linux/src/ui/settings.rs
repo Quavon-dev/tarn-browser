@@ -33,6 +33,7 @@ const SEARCH_WIDTH: f32 = 180.;
 const CONTENT_WIDTH: f32 = 720.;
 const TAB_HEIGHT: f32 = 52.;
 const CARD_SCALE: u32 = 3;
+const CARD_MARGIN: f32 = 120.;
 
 #[derive(Clone, Copy)]
 struct Notes(Ui);
@@ -118,13 +119,14 @@ fn shield_card(ui: Ui, card: Card) -> AnyElement {
         let (base, shapes, labels) = if flipped { back(&card) } else { front(&card, true) };
         let counts = card.counters.iter().map(|(name, n)| format!("{name}: {}", thousands((*n).max(0) as u64))).collect::<Vec<_>>().join(", ");
         let name = if flipped { format!("Shield card, stamps side: {}", stamps_text(&card.stamps)) } else { format!("Shield card of {}: {counts}", card.name) };
+        let scale = ((ui.size.get().0 - CARD_MARGIN) / W as f32).clamp(0.5, 1.);
         crate::controls::pressable(name, move || flip(ui))
-            .w(px(W as f32))
-            .h(px(H as f32))
+            .w(px(W as f32 * scale))
+            .h(px(H as f32 * scale))
             .flex_none()
             .rounded(px(Theme::radius_card()))
             .shadow(Theme::elevation(10., 30.))
-            .child(tarn_nsh_shared::card::picture(&face(base, &shapes), W as f32, H as f32, &words(&labels), 1.))
+            .child(tarn_nsh_shared::card::picture(&face(base, &shapes), W as f32, H as f32, &words(&labels), scale))
     })
 }
 
@@ -640,7 +642,7 @@ fn bar(ui: Ui, current: Pane) -> View {
                 open_pane(ui, panes::first(ix));
             })
         });
-        Some(view().flex_row().gap_1().children(buttons.collect::<Vec<_>>()))
+        Some(view().flex_row().flex_wrap().justify_center().w_full().gap_1().children(buttons.collect::<Vec<_>>()))
     });
     view()
         .flex_col()
@@ -655,7 +657,7 @@ fn bar(ui: Ui, current: Pane) -> View {
                 .child(field)
                 .child(crate::controls::icon_button(icons::CLOSE, "Close", move || super::show(ui, Panel::None))),
         )
-        .child(view().flex_row().justify_center().child(tabs))
+        .child(tabs)
 }
 
 /// The search results, listed above the tab's settings while the field holds a query.
@@ -1080,12 +1082,12 @@ fn pane_body(ui: Ui, pane: Pane, head: View) -> Option<View> {
                     })
                     .fold(ui.settings_folds, Fold::Connections, icons::LINK, None, move || {
                         let rows = settings_layout::connections(&settings_layout::Connections { filters: &filter_status, updates: None, translation: false });
-                        let rows = rows.into_iter().enumerate().map(|(ix, c)| match c.connection {
+                        let rows = rows.into_iter().map(|c| match c.connection {
                             Connection::FilterUpdates if filter_updates.is_some() => {
                                 described(switch(filter_updates == Some(true), c.name, toggle(shield::update::SETTING)), c.detail)
                             }
                             Connection::Downloads => described(switch(downloads, c.name, toggle(DOWNLOADS_SETTING)), c.detail),
-                            _ => list_row(ix, c.name, c.detail),
+                            _ => described(setting_row(c.name, view()), c.detail),
                         });
                         view().flex_col().child(group().children(rows)).child(note(settings_layout::CONNECTIONS_NOTE).pt_1())
                     })

@@ -1019,6 +1019,7 @@ fn shown(ui: Ui) -> Option<Shown> {
             tabs: s.flow.offers_tabs().then_some(s.flow.choices.tabs),
             source: s.flow.choices.source,
             kinds: s.flow.bring_kinds(),
+            note: s.flow.bring_note(),
             brought: None,
             importing: false,
             shield: s.flow.choices.shield,
