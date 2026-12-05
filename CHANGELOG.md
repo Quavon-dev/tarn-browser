@@ -109,6 +109,9 @@ All notable changes to Tarn are documented in this file. The format is based on
   space always keeps a dot. With one space only the name shows. The space name there is now set in
   the regular text size instead of bold, to leave the dots room. On macOS, Windows, Linux and in the
   Mac layout on iPad and Android tablets.
+- The Tarn and Tarn Light themes' start page shows a snowy peak mirrored in a mountain lake, drawn in ASCII
+  behind the start card, with ripples moving on the water. Settings › Appearance › Backdrop switches
+  to none or an installed backdrop; the other themes keep the fog. On every client.
 - A new first run: after the opening glide, five short scenes ask what most people set once. Bring
   your bookmarks, history and sign-ins over from the browser you used, which is read only once you
   press Continue and then counts up what came over; pick a look (Night, Daylight or Dusk) with

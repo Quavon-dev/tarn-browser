@@ -206,8 +206,10 @@ every client.
 A theme carries a backdrop with the same `@tarn-layer` blocks in its file. Settings › Appearance ›
 Backdrop chooses the theme's (the default), none, or an installed backdrop; the command palette's
 Next Backdrop goes through them in turn. The theme's backdrop is its own layers, or today's fog drawn
-from its `--tarn-fog` tokens when it has none, so nothing changes until a user picks or installs
-one. Official backdrops come from the same signed catalog as official themes (`backdrops` beside
+from its `--tarn-fog` tokens when it has none; the built-in Tarn and Tarn Light themes carry a peak
+mirrored in a tarn, drawn as three still `sprite` layers and a fourth whose frames move ripples on
+the water.
+Official backdrops come from the same signed catalog as official themes (`backdrops` beside
 `themes` and `effects`, each pinned by size, sha256, layer count and whether it reacts, installed
 from themes.tarnbrowser.com or updated with Check for Updates); a backdrop from a file is
 Unverified. A withdrawn backdrop is no longer drawn and the theme's shows instead, with a notice.
