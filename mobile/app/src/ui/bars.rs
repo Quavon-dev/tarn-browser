@@ -10,7 +10,7 @@ use shield::ShieldLevel;
 use tarn_nsh_shared::motion::Grows;
 
 use super::controls::icon;
-use super::{Screen, Ui, accent_pill, address_caption, detail_row, glass_icon_button, icons, label, pill, small, surface};
+use super::{Screen, Ui, accent_pill, address_caption, detail_row, glass_icon_button, icon_button, icons, label, pill, small, surface};
 use crate::shell::Page;
 use tarn_nsh_shared::icons as glyphs;
 
@@ -298,13 +298,13 @@ fn page_actions(ui: Ui) -> impl IntoElement {
         .child(themed(move || {
             dynamic(move || {
                 (!ui.editing.get() && ui.read(|s| s.active_page().is_some_and(|p| p.article)))
-                    .then(|| glass_icon_button(icons::BOOK_OPEN, "Reader", move || ui.act(|s| s.open_reader())))
+                    .then(|| icon_button(icons::BOOK_OPEN, "Reader", move || ui.act(|s| s.open_reader())))
             })
         }))
         .child(themed(move || {
             dynamic(move || {
                 (!ui.editing.get() && !ui.read(|s| s.active_url().is_empty())).then(|| {
-                    tarn_nsh_shared::controls::glass_icon_button(view().text_color(Theme::text).child(glyphs::icon(glyphs::SHARE, ICON)), "Share", move || {
+                    tarn_nsh_shared::controls::icon_button(view().text_color(Theme::text).child(glyphs::icon(glyphs::SHARE, ICON)), "Share", move || {
                         ui.show(Screen::Share)
                     })
                     .element_ref(&ui.popovers.share)
@@ -322,6 +322,7 @@ pub fn top_bar(ui: Ui) -> impl IntoElement {
                 .items_center()
                 .gap_1()
                 .px_2()
+                .py_1()
                 .min_h(px(TOOLBAR_HEIGHT))
                 .child(themed(move || view().flex_row().child(back(ui)).child(forward(ui)).child(reload(ui))))
                 .child(
