@@ -143,7 +143,7 @@ clients still lack are listed in [`docs/port-backlog.md`](docs/port-backlog.md).
   </tr>
   <tr>
     <td><img src="docs/media/site-settings.png" alt="Site card with the connection, the Shield level, pop-ups, mute, dark mode and zoom for this site" /></td>
-    <td><img src="docs/media/reader.png" alt="A Wikipedia article in Reader view" /></td>
+    <td><img src="docs/media/reader.png" alt="A WebKit blog post in Reader view" /></td>
   </tr>
   <tr>
     <td align="center"><sub><b>Site settings</b> · Shield level and permissions per site</sub></td>
