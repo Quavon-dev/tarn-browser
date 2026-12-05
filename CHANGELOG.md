@@ -189,18 +189,18 @@ All notable changes to Tarn are documented in this file. The format is based on
   you drag their title, and resize from their right edge, bottom edge and bottom-right corner.
 - On macOS and Windows an extension's sign-in window moves when you drag its title.
 - Settings › Appearance › Style › Glass on macOS 26 and later, where it is the default until you
-  pick Solid, with the window translucent over the desktop: buttons, switches, menus, text fields,
-  the active tab, pinned sites, group cards, tooltips, the find bar, the command bar and every pop-up
-  use the system's Liquid Glass; pop-ups and the command bar float over the page as glass. The
-  address field keeps its solid fill, so a theme cannot make "Not Secure" hard to read. Clearness
-  sets how much of what sits behind shows through, from tinted with the theme's colours to clear.
-  Glass becomes the style for every install that never picked one, existing ones included; if you
-  had turned on the earlier Liquid Glass switch, you get Glass, and if you had turned it off, your
-  style stays as it was.
+  pick Solid: buttons, switches, menus, text fields, the address field, the active tab, pinned
+  sites, group cards, tooltips, the find bar, the command bar and every pop-up use the system's
+  Liquid Glass; pop-ups and the command bar float over the page as glass. The address field's glass
+  is tinted with Tarn's own security colours, so a theme cannot make "Not Secure" hard to read.
+  Frosted or Clear sets how much of what sits behind shows through. Glass becomes the style for
+  every install that never picked one, existing ones included; if you had turned on the earlier
+  Liquid Glass switch, you get Glass, and if you had turned it off, your style stays as it was.
 - Settings › Appearance › Style › Glass on iOS 26 and later, where it is the default until you pick
   Solid, existing installs that never picked one included: toolbar buttons, pills, segmented
   controls, the selected tab, pinned sites and group cards use the system's Liquid Glass, with the
-  same Clearness as on macOS. The address field keeps its solid fill.
+  same Frosted or Clear choice as on macOS. The address field's glass is tinted with Tarn's own
+  security colours.
 - Backdrops can hold creatures: animals that Tarn simulates as a flock and draws on the start
   page's cell grid, built from parts and animated by short maths formulas, so anyone can write new
   ones as a file. They can shy away from your pointer or come to a click. On every client.
