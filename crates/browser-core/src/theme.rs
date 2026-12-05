@@ -1197,15 +1197,15 @@ impl Tokens {
         [plain, wells].concat()
     }
 
-    /// The backgrounds the text colour `name` sits on; row text also under the selected and hover
-    /// fills of the sidebar, the backdrop and settings rows (`panel_row` on `panel`).
+    /// The backgrounds the text colour `name` sits on; row text also under the selected, hover and
+    /// pressed fills of the sidebar, the backdrop and settings rows (`panel_row` on `panel`).
     fn backgrounds_for(&self, name: &str) -> Vec<u32> {
         let all = self.text_backgrounds();
         if !ON_ROWS.contains(&name) {
             return all;
         }
         let rows = self.row_backgrounds();
-        let filled = [self.selected, self.hover].into_iter().flat_map(|f| rows.iter().map(move |bg| over(f, *bg)));
+        let filled = [self.selected, self.hover, self.pressed].into_iter().flat_map(|f| rows.iter().map(move |bg| over(f, *bg)));
         all.into_iter().chain(filled).collect()
     }
 
@@ -1505,7 +1505,7 @@ fn enforce_contrast(t: &mut Tokens, scheme: Scheme) -> Vec<String> {
                 (t.page, t.panel, t.panel_nav, t.panel_row, t.surface, t.sidebar, t.backdrop) =
                     (d.page, d.panel, d.panel_nav, d.panel_row, d.surface, d.sidebar, d.backdrop);
                 (t.text, t.muted, t.space_label, t.faint) = (d.text, d.muted, d.space_label, d.faint);
-                (t.well, t.well_edge, t.selected, t.hover) = (d.well, d.well_edge, d.selected, d.hover);
+                (t.well, t.well_edge, t.selected, t.hover, t.pressed) = (d.well, d.well_edge, d.selected, d.hover, d.pressed);
                 return vec!["text and backgrounds".to_owned()];
             }
         }
@@ -2535,11 +2535,32 @@ mod tests {
         let css = ":root { --tarn-sidebar: #4a1670; --tarn-backdrop: #4a1670; --tarn-text: #523070; --tarn-muted: #4d2a6a; }";
         let t = parse(css, Source::Yours).unwrap().tokens;
         for fill in [t.selected, t.hover] {
-            for bg in [t.sidebar.from, t.sidebar.to, t.backdrop.from, t.panel] {
+            for bg in [t.sidebar.from, t.sidebar.to, t.backdrop.from, t.panel, over(t.panel_row, t.panel | 0xff)] {
                 let under = over(fill, bg);
                 assert!(contrast(t.text, under) >= 4.5 && contrast(t.space_label, under) >= 3., "{:08x} on {under:08x}", t.text);
             }
         }
+    }
+
+    #[test]
+    fn text_stays_readable_on_a_pressed_row() {
+        let css = ":root { --tarn-panel: #202020; --tarn-panel-row: #303030; --tarn-pressed: #ffffff40; --tarn-text: #c0c0c0; --tarn-space-label: #909090; }";
+        let p = parse(css, Source::Yours).unwrap();
+        let t = p.tokens;
+        assert_eq!(t.pressed, 0xffffff40);
+        for bg in [t.sidebar.from, t.backdrop.from, over(t.panel_row, t.panel | 0xff)] {
+            let row = over(t.pressed, bg);
+            assert!(contrast(t.text, row) >= 4.5 && contrast(t.space_label, row) >= 3., "{:08x} on {row:08x}", t.text);
+        }
+    }
+
+    #[test]
+    fn the_fallback_also_resets_the_pressed_fill() {
+        let p = parse(":root { --tarn-panel-row: #303030; --tarn-pressed: #ffffff59; }", Source::Yours).unwrap();
+        assert_eq!(p.adjusted, ["text and backgrounds"]);
+        let t = p.tokens;
+        let row = over(t.pressed, over(t.panel_row, t.panel | 0xff));
+        assert!(contrast(t.text, row) >= 4.5, "{:08x} on {row:08x}", t.text);
     }
 
     #[test]
