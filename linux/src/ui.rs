@@ -170,6 +170,7 @@ pub struct Ui {
     panel: Signal<Panel>,
     rev: Signal<u64>,
     sidebar: Signal<bool>,
+    floated: Stored<bool>,
     address: Signal<String>,
     typed: Signal<String>,
     completed: Signal<Option<(String, String)>>,
@@ -1847,6 +1848,7 @@ pub(super) fn set_tabs_on_top(top: bool) {
 /// Tabs on top hide this window's sidebar; back at the side it shows unless it hides automatically.
 fn toggle_tabs_on_top(ui: Ui) {
     act(ui, Browser::toggle_tabs_on_top);
+    ui.floated.replace(false);
     let (top, auto_hide) = read(ui, |b| (b.tabs_on_top(), b.auto_hide_sidebar())).unwrap_or_default();
     ui.slide.set(!top && !auto_hide);
     ui.sidebar.set(!top && !auto_hide);
@@ -1918,6 +1920,7 @@ fn toggle_sidebar(ui: Ui) {
     if read(ui, Browser::tabs_on_top) == Some(true) {
         return toggle_tabs_on_top(ui);
     }
+    ui.floated.replace(false);
     ui.sidebar.update(|o| *o = !*o);
     act(ui, |b| b.sidebar_moved(slide_time()));
     peek::close(ui);
@@ -1951,6 +1954,7 @@ pub(super) fn set_auto_hide_sidebar(ui: Ui) {
     act(ui, |b| b.toggle_off_setting(crate::browser::AUTO_HIDE_SIDEBAR));
     let hidden = read(ui, |b| b.auto_hide_sidebar()).unwrap_or_default();
     for other in WINDOWS.with_borrow(Vec::clone) {
+        other.floated.replace(false);
         if other.sidebar.get_untracked() == hidden {
             other.sidebar.set(!hidden);
             act(other, |b| b.sidebar_moved(slide_time()));
@@ -3322,6 +3326,7 @@ fn ui_for(window: u64, mut browser: Browser) -> Ui {
         panel: signal(Panel::None),
         rev: signal(0),
         sidebar: signal(!auto_hide),
+        floated: stored(false),
         address: signal(String::new()),
         typed: signal(String::new()),
         completed: signal(None),
@@ -3562,14 +3567,13 @@ fn browser_window(ui: Ui) -> AnyElement {
         untracked(|| slide_sidebar(ui, shown));
     });
     let beside = computed(move || browser_core::layout::sidebar_beside(ui.size.get().0));
-    let floated = Cell::new(false);
     effect(move || {
         let beside = beside.get();
         untracked(|| {
             if !beside && ui.sidebar.get() {
-                floated.set(true);
+                ui.floated.replace(true);
                 ui.sidebar.set(false);
-            } else if beside && floated.replace(false) && !ui.snap.with(|s| s.tabs_top) {
+            } else if beside && ui.floated.replace(false) {
                 ui.sidebar.set(true);
             }
         });
