@@ -329,6 +329,20 @@ impl Flow {
         self.found.iter().find(|found| source.browsers().contains(&found.browser))
     }
 
+    /// What the Bring scene says when the browser picked has nothing Continue could import here,
+    /// so picking it only takes its layout.
+    pub fn bring_note(&self) -> Option<String> {
+        let source = self.choices.source.filter(|s| *s != Source::Fresh && self.importable && self.client != Client::Phone)?;
+        if self.import_from().is_some() {
+            return None;
+        }
+        Some(if source.browsers().is_empty() {
+            format!("Tarn can't import from {} yet, so Continue only takes its layout.", source.label())
+        } else {
+            format!("No {} profile was found on this {DEVICE}, so Continue only takes its layout.", source.label())
+        })
+    }
+
     /// What the Bring scene's sheet lists; empty, and the sheet hidden, where nothing can be imported.
     pub fn bring_kinds(&self) -> Vec<Kind> {
         match (self.import_from(), self.choices.source) {
@@ -539,6 +553,29 @@ mod tests {
         f.choose(&t, |c| c.tabs = TabPlacement::Top);
         f.every_detail(&t);
         assert!(!f.steps.contains(&Step::Address), "the address field moves only beside side tabs");
+    }
+
+    #[test]
+    fn bring_says_when_the_browser_picked_has_nothing_to_import() {
+        let store = Store::open_in_memory().unwrap();
+        let (t, mut f) = tour(&store, Client::Desktop);
+        f.next(&t);
+        assert_eq!(f.bring_note(), None, "nothing picked");
+        f.pick_source(&t, Source::Firefox);
+        assert!(f.import_from().is_none());
+        assert_eq!(f.bring_note().as_deref(), Some(format!("No Firefox profile was found on this {DEVICE}, so Continue only takes its layout.").as_str()));
+        f.pick_source(&t, Source::Zen);
+        assert_eq!(f.bring_note().as_deref(), Some("Tarn can't import from Zen yet, so Continue only takes its layout."));
+        f.pick_source(&t, Source::BraveOrEdge);
+        assert_eq!(f.bring_note(), None, "a Brave profile was found, so Continue asks before importing");
+        let mut phone = Flow::new(&t, Client::Phone, Vec::new(), true);
+        phone.go(&t, Scene::Bring);
+        phone.pick_source(&t, Source::Chrome);
+        assert_eq!(phone.bring_note(), None, "a phone offers no import, so picking is only a layout");
+        let mut sandboxed = Flow::new(&t, Client::Desktop, Vec::new(), false);
+        sandboxed.go(&t, Scene::Bring);
+        sandboxed.pick_source(&t, Source::Chrome);
+        assert_eq!(sandboxed.bring_note(), None, "where import is not offered the scene never promised one");
     }
 
     #[test]

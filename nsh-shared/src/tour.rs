@@ -34,6 +34,8 @@ pub struct Shown {
     pub source: Option<Source>,
     /// `Flow::bring_kinds`.
     pub kinds: Vec<Kind>,
+    /// `Flow::bring_note`.
+    pub note: Option<String>,
     /// What the import brought of each kind, once it finished.
     pub brought: Option<Vec<usize>>,
     pub importing: bool,
@@ -336,6 +338,7 @@ fn bring(read: Read, hooks: &Rc<Hooks>, narrow: bool) -> AnyElement {
             .child(risen(sub(Scene::Bring.body(), narrow, read), 2))
             .child(risen(view().flex_row().flex_wrap().justify_center().gap(px(14.)).mt(px(36.)).children(tiles.collect::<Vec<_>>()), 3))
             .child(sheet)
+            .child(dynamic(move || read.with(|s| s.as_ref().and_then(|s| s.note.clone())).map(|n| sub(n, narrow, read).text_size(px(13.)).mt(px(18.)))))
             .child(risen(cta(label, read, move || (next.next)()).accessibility_label(Scene::Bring.primary()), 4))
             .child(risen(ghost(START_FRESH, read, move || (fresh.fresh)()), 5))
             .child(error_line(read)),

@@ -1250,6 +1250,7 @@ fn shown(s: &Setup) -> Option<Shown> {
         tabs: s.flow.offers_tabs().then_some(s.flow.choices.tabs),
         source: s.flow.choices.source,
         kinds: s.flow.bring_kinds(),
+        note: s.flow.bring_note(),
         brought: s.brought.clone(),
         importing: s.importing,
         shield: s.flow.choices.shield,

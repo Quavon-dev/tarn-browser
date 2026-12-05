@@ -624,6 +624,7 @@ fn bring(s: &Setup, p: Paints, cx: &mut Context<Browser>) -> AnyElement {
         .child(p.rise(p.sub(Scene::Bring.body()), 2))
         .child(p.rise(div().mt(p.u(36.)).flex().gap(p.u(14.)).children(tiles), 3))
         .children(sheet)
+        .children(s.flow.bring_note().map(|n| div().mt(p.u(18.)).max_w(p.u(520.)).text_center().text_size(p.u(13.)).text_color(p.fg2()).child(n)))
         .children(s.error.clone().map(|e| div().mt(p.u(12.)).text_size(p.u(12.)).text_color(Theme::warning()).child(e)))
         .child(p.rise(div().child(p.cta("tour-bring", primary, cx, Browser::tour_primary)), 4))
         .child(p.rise(div().child(p.ghost("tour-fresh", START_FRESH, cx, Browser::tour_fresh)), 5))
