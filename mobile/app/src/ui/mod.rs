@@ -805,7 +805,7 @@ fn start(ui: Ui) -> impl IntoElement {
                         .child(themed(move || bars::private_badge(ui)))
                         .child(themed(move || search_card(ui)))
                         .child(themed(move || view().w_full().px(px(SEARCH_SIDE)).children(start_pins(ui))))
-                        .child(themed(move || view().w_full().px(px(SEARCH_SIDE)).child(quick_links::row(ui)))),
+                        .child(themed(move || quick_links::row(ui, |v| v.w_full().px(px(SEARCH_SIDE))))),
                 )
         },
     )

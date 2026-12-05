@@ -9,7 +9,7 @@ use nsh_core::prelude::*;
 use super::{Screen, Ui, accent_pill, caption, pill, section, text_field};
 use crate::theme::Secure;
 
-fn links(ui: Ui) -> Vec<QuickLink> {
+fn links(ui: Ui) -> Rc<Vec<QuickLink>> {
     ui.read_data(|s| s.core.quick_links(s.model.profile()))
 }
 
@@ -45,14 +45,13 @@ fn open(ui: Ui, url: String) {
     ui.act(move |s| s.navigate(&url));
 }
 
-pub fn row(ui: Ui) -> impl IntoElement {
-    tarn_nsh_shared::controls::quick_links(move || {
+pub fn row(ui: Ui, frame: impl Fn(View) -> View + 'static) -> AnyElement {
+    tarn_nsh_shared::controls::quick_links(frame, move || {
         if !ui.read_data(|s| s.switch_on(quick_links::SHOW)) {
             return None;
         }
-        let links = links(ui);
         let editable = editable(ui);
-        let tiles = links
+        let tiles = links(ui)
             .iter()
             .enumerate()
             .map(|(ix, link)| {
@@ -60,12 +59,11 @@ pub fn row(ui: Ui) -> impl IntoElement {
                 let host = url::Url::parse(&url).ok().and_then(|u| u.host_str().map(str::to_owned)).unwrap_or_default();
                 let icon = ui.read(|s| s.site_icon(&url));
                 let menu: Option<Rc<dyn Fn()>> = editable.then(|| Rc::new(move || ui.show(Screen::QuickLink(Some(ix)))) as Rc<dyn Fn()>);
-                let open: Rc<dyn Fn()> = Rc::new(move || open(ui, url.clone()));
+                let open: Rc<dyn Fn(bool)> = Rc::new(move |_| open(ui, url.clone()));
                 (link.label(), host, icon, open, menu)
             })
             .collect();
-        let add = (editable && links.len() < MAX).then(|| Rc::new(move || ui.show(Screen::QuickLink(None))) as Rc<dyn Fn()>);
-        Some((tiles, add))
+        Some((tiles, None))
     })
 }
 
@@ -104,6 +102,7 @@ pub fn sheet(ui: Ui, ix: Option<usize>) -> impl IntoElement {
             .child(pill("Move Left", move || run(Edit::MoveLeft(ix))).disabled(ix == 0).disabled_style(|s| s.opacity(0.35)))
             .child(pill("Move Right", move || run(Edit::MoveRight(ix))).disabled(ix + 1 >= len).disabled_style(|s| s.opacity(0.35)))
             .child(pill("Remove", move || run(Edit::Remove(ix))))
+            .children((len < MAX).then(|| pill(quick_links::ADD, move || ui.show(Screen::QuickLink(None)))))
             .child(pill("Hide Quick Links", move || {
                 hide(ui);
                 close();

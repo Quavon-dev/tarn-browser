@@ -3,33 +3,82 @@
 
 use std::rc::Rc;
 
-use browser_core::quick_links::{self, ADD, EDIT, Edit, MAX};
+use browser_core::quick_links::{self, ADD, EDIT, Edit, MAX, MenuCommand, MenuItem};
+use browser_core::tabs::Opened;
 use nsh_core::prelude::*;
 
-use super::panels::{heading, popover};
+use super::panels::{heading, menu_row, popover};
 use super::tools::note;
 use super::{Panel, Ui, act, read, show};
 use crate::controls::{accent_pill, pill, small, title};
 use crate::theme::Theme;
 
-pub fn row(ui: Ui) -> View {
-    tarn_nsh_shared::controls::quick_links(move || {
-        let (links, editable) = ui.snap.with(|s| s.quick_links.clone())?;
-        let add = (editable && links.len() < MAX).then(|| Rc::new(move || open_card(ui, None)) as Rc<dyn Fn()>);
-        let tiles = links
-            .into_iter()
-            .enumerate()
-            .map(|(ix, link)| {
-                let host = url::Url::parse(&link.url).ok().and_then(|u| u.host_str().map(str::to_owned)).unwrap_or_default();
-                let icon = ui.icons.with(|i| i.find(&host)).map(|icon| icon.to_string());
+pub fn row(ui: Ui) -> AnyElement {
+    tarn_nsh_shared::controls::quick_links(
+        |v| v.w(px(super::CARD_WIDTH)).mt(px(12.)),
+        move || {
+            let (links, editable) = ui.snap.with(|s| s.quick_links.clone())?;
+            let add = (editable && links.len() < MAX).then(|| Rc::new(move || open_card(ui, None)) as Rc<dyn Fn()>);
+            let tiles = links
+                .iter()
+                .enumerate()
+                .map(|(ix, link)| {
+                    let host = url::Url::parse(&link.url).ok().and_then(|u| u.host_str().map(str::to_owned)).unwrap_or_default();
+                    let icon = ui.icons.with(|i| i.find(&host)).map(|icon| icon.to_string());
+                    let url = link.url.clone();
+                    let open: Rc<dyn Fn(bool)> = Rc::new(move |background| open(ui, &url, background));
+                    let menu: Rc<dyn Fn()> = Rc::new(move || show(ui, Panel::QuickLinkMenu(ix)));
+                    (link.label(), host, icon, open, Some(menu))
+                })
+                .collect();
+            Some((tiles, add))
+        },
+    )
+}
+
+fn open(ui: Ui, url: &str, background: bool) {
+    let Ok(parsed) = url::Url::parse(url) else { return };
+    act(ui, |b| {
+        if !background || b.model.burner_shown() || b.routed_space(&parsed).is_some() {
+            return b.navigate_in(url, false);
+        }
+        let clean = b.core.clean_counted_url(b.model.profile(), parsed);
+        if b.model.open_tab(&b.core, clean.as_str(), None, Opened::Typed, b.tab_placement).is_some() {
+            b.model.reload_space(&b.core);
+        }
+    });
+}
+
+pub fn menu_panel(ui: Ui, ix: usize) -> AnyElement {
+    let Some((links, editable)) = ui.snap.with_untracked(|s| s.quick_links.clone()) else { return view().into_element() };
+    let Some(link) = links.get(ix).cloned() else { return view().into_element() };
+    let rows: Vec<AnyElement> = quick_links::menu(ix, links.len(), editable)
+        .into_iter()
+        .map(|item| match item {
+            MenuItem::Command(command, label, enabled) => {
                 let url = link.url.clone();
-                let open: Rc<dyn Fn()> = Rc::new(move || act(ui, |b| b.navigate_in(&url, false)));
-                let menu = editable.then(|| Rc::new(move || open_card(ui, Some(ix))) as Rc<dyn Fn()>);
-                (link.label(), host, icon, open, menu)
+                menu_row(label, None, move || {
+                    show(ui, Panel::None);
+                    match (command, quick_links::menu_edit(command, ix)) {
+                        (MenuCommand::OpenInNewTab, _) => open(ui, &url, true),
+                        (MenuCommand::Edit, _) => open_card(ui, Some(ix)),
+                        (MenuCommand::Hide, _) => super::set_pref(quick_links::SHOW, false),
+                        (_, Some(edit)) => run(ui, edit),
+                        (_, None) => {}
+                    }
+                })
+                .disabled(!enabled)
+                .into_element()
+            }
+            MenuItem::Separator => view().h(px(1.)).my_1().bg(Theme::hairline()).into_element(),
+            MenuItem::Shown(label) => menu_row(label, None, move || {
+                show(ui, Panel::None);
+                super::set_pref(quick_links::SHOW, false);
             })
-            .collect();
-        Some((tiles, add))
-    })
+            .into_element(),
+        })
+        .collect();
+    popover().child(heading(ui, title(link.label()))).children(rows).into_element()
 }
 
 pub fn open_card(ui: Ui, ix: Option<usize>) {
@@ -82,27 +131,12 @@ fn field(ui: Ui, ix: Option<usize>, name: &str, placeholder: &str, value: Signal
 }
 
 pub fn card_panel(ui: Ui, ix: Option<usize>) -> AnyElement {
-    let len = ui.snap.with_untracked(|s| s.quick_links.as_ref().map_or(0, |(links, _)| links.len()));
-    let manage = ix.map(|ix| {
-        view()
-            .flex_row()
-            .flex_wrap()
-            .gap_2()
-            .child(pill("Move Left", move || run(ui, Edit::MoveLeft(ix))).disabled(ix == 0).disabled_style(|s| s.opacity(0.45)))
-            .child(pill("Move Right", move || run(ui, Edit::MoveRight(ix))).disabled(ix + 1 >= len).disabled_style(|s| s.opacity(0.45)))
-            .child(pill("Remove", move || run(ui, Edit::Remove(ix))))
-            .child(pill("Hide Quick Links", move || {
-                show(ui, Panel::None);
-                super::set_pref(quick_links::SHOW, false);
-            }))
-    });
     let error = ui.form.with_untracked(|f| f.error.clone());
     popover()
         .child(heading(ui, title(if ix.is_some() { EDIT } else { ADD })))
         .child(field(ui, ix, quick_links::NAME, quick_links::NAME, ui.card_name))
         .child(field(ui, ix, quick_links::URL, "example.com", ui.card_space))
         .children(error.map(|e| note(e).text_color(Theme::warning())))
-        .children(manage)
         .child(
             view()
                 .flex_row()

@@ -219,6 +219,7 @@ pub struct Core<D: WebsiteData> {
     /// Profiles of the private store that each hold one window's burner tab.
     pub burners: RefCell<HashSet<Id>>,
     snippets: RefCell<Option<(Id, Rc<Vec<store::Snippet>>)>>,
+    quick_links: RefCell<Option<quick_links::Cached>>,
     store_link_at: Cell<Option<std::time::Instant>>,
 }
 
@@ -277,6 +278,7 @@ impl<D: WebsiteData> Core<D> {
             judged: Cell::new(None),
             burners: RefCell::default(),
             snippets: RefCell::default(),
+            quick_links: RefCell::default(),
             store_link_at: Cell::default(),
         }
     }

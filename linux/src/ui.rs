@@ -149,6 +149,7 @@ pub enum Panel {
     Toolbar,
     ShieldLevel,
     QuickLink(Option<usize>),
+    QuickLinkMenu(usize),
 }
 
 #[derive(Clone, Copy)]
@@ -2482,7 +2483,7 @@ fn start_card(ui: Ui) -> AnyElement {
                         .child(view().relative().mt(px(22.)).child(tarn_nsh_shared::search_fx::search_fx(54.)).child(card))
                         .child(view().w(px(CARD_WIDTH)).child(devtools::server_strip(ui)))
                         .child(view().w(px(CARD_WIDTH)).mt(px(22.)).child(dynamic(move || if typing() { None } else { start_pins(ui) })))
-                        .child(view().w(px(CARD_WIDTH)).mt(px(12.)).child(quick_links::row(ui))),
+                        .child(quick_links::row(ui)),
                 )
                 .child(view().flex_grow(0.78_f32));
             view().flex_col().flex_1().relative().child(tarn_nsh_shared::backdrop::backdrop(move || placed.get())).child(column)

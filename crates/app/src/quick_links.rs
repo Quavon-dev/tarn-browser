@@ -41,7 +41,7 @@ pub(crate) struct LinkCard {
 }
 
 impl Browser {
-    pub(crate) fn quick_links(&self) -> Vec<QuickLink> {
+    pub(crate) fn quick_links(&self) -> std::rc::Rc<Vec<QuickLink>> {
         self.core.quick_links(self.model.profile())
     }
 
@@ -79,6 +79,11 @@ impl Browser {
 
     pub(crate) fn quick_link_command(&mut self, command: MenuCommand, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         match (command, quick_links::menu_edit(command, ix)) {
+            (MenuCommand::OpenInNewTab, _) => {
+                if let Some(url) = self.quick_links().get(ix).map(|l| l.url.clone()) {
+                    return self.open_quick_link(&url, true, window, cx);
+                }
+            }
             (MenuCommand::Edit, _) => return self.open_link_card(Some(ix), window, cx),
             (MenuCommand::Hide, _) => self.set_pref(Pref::QuickLinks, false, cx),
             (_, Some(edit)) => {
@@ -197,11 +202,11 @@ pub(crate) fn row(b: &Browser, typing: bool, cx: &mut Context<Browser>) -> Optio
         return None;
     }
     let links = b.quick_links();
-    let add = b.quick_links_editable() && links.len() < MAX;
-    if links.is_empty() && !add {
+    if links.is_empty() {
         return None;
     }
-    let tiles = links.into_iter().enumerate().map(|(ix, link)| {
+    let add = b.quick_links_editable() && links.len() < MAX;
+    let tiles = links.iter().enumerate().map(|(ix, link)| {
         let url = link.url.clone();
         let middle = link.url.clone();
         crate::sidebar::keyboard_row(
@@ -273,6 +278,7 @@ fn cell(id: impl Into<gpui::ElementId>, glyph: AnyElement, label: SharedString) 
     div()
         .id(id)
         .w(px(CELL))
+        .rounded(px(radius))
         .flex()
         .flex_col()
         .items_center()

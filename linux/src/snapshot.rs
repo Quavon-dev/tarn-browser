@@ -190,7 +190,7 @@ pub struct Snapshot {
     pub cleanable: bool,
     pub compact: bool,
     pub original_logo: bool,
-    pub quick_links: Option<(Vec<browser_core::quick_links::QuickLink>, bool)>,
+    pub quick_links: Option<(std::rc::Rc<Vec<browser_core::quick_links::QuickLink>>, bool)>,
     pub link_peek: Option<PeekItem>,
     pub mini_window: Option<PeekItem>,
     /// The recent-tab switcher's cards (host and title) and the selected one.

@@ -662,12 +662,20 @@ pub fn start_pins(pins: Vec<Pin>) -> Option<View> {
     (!tiles.is_empty()).then(|| view().w_full().flex_row().gap(px(10.)).children(tiles))
 }
 
-pub type QuickTile = (String, String, Option<String>, Rc<dyn Fn()>, Option<Rc<dyn Fn()>>);
+pub type QuickTile = (String, String, Option<String>, Rc<dyn Fn(bool)>, Option<Rc<dyn Fn()>>);
 
-pub fn quick_links(read: impl Fn() -> Option<(Vec<QuickTile>, Option<Rc<dyn Fn()>>)> + 'static) -> View {
-    let hovered = signal(false);
-    let cell = |name: String, tile: View, press: Rc<dyn Fn()>| {
-        pressable(name.clone(), move || press())
+pub fn quick_links(frame: impl Fn(View) -> View + 'static, read: impl Fn() -> Option<(Vec<QuickTile>, Option<Rc<dyn Fn()>>)> + 'static) -> AnyElement {
+    let (hovered, focused) = (signal(false), signal(false));
+    let cell = |name: String, tile: View| {
+        view()
+            .accessible(true)
+            .role(AccessibilityRole::Button)
+            .label(name.clone())
+            .focusable(true)
+            .focus_visible(|s| s.ring(px(2.)).ring_color(Theme::accent_text()))
+            .smooth()
+            .hover(|s| s.bg(Theme::hover()))
+            .active(|s| pressed(s.bg(Theme::pressed())))
             .w(px(QUICK_CELL))
             .items_center()
             .gap(px(7.))
@@ -678,24 +686,32 @@ pub fn quick_links(read: impl Fn() -> Option<(Vec<QuickTile>, Option<Rc<dyn Fn()
             .child(tile)
             .child(typeset(name, type_scale::DETAIL).text_color(Theme::muted).number_of_lines(1_u32))
     };
-    view().w_full().on_mouse_enter(move |_: &MouseEvent| hovered.set(true)).on_mouse_leave(move |_: &MouseEvent| hovered.set(false)).child(dynamic(move || {
+    dynamic(move || {
         let (tiles, add) = read()?;
+        if tiles.is_empty() {
+            return None;
+        }
         let mut cells: Vec<AnyElement> = tiles
             .into_iter()
             .map(|(name, host, icon, open, menu)| {
                 let tile = view().rounded(px(PIN_TILE * 0.28)).raised().child(site_tile(icon, &host, PIN_TILE));
-                let held = view();
-                let held = match menu {
+                let middle = open.clone();
+                let cell = cell(name, tile).on_press(move |e: &PressEvent| open(e.modifiers.ctrl || e.modifiers.cmd)).on_mouse_up(move |e: &MouseEvent| {
+                    if e.button == Some(MouseButton::Middle) {
+                        middle(true);
+                    }
+                });
+                match menu {
                     Some(menu) => {
                         let context = menu.clone();
-                        held.on_long_press(move || menu()).on_context_menu(move |_: &ContextMenuEvent| context())
+                        cell.on_long_press(move || menu()).on_context_menu(move |_: &ContextMenuEvent| context()).into_element()
                     }
-                    None => held,
-                };
-                held.child(cell(name, tile, open)).into_element()
+                    None => cell.into_element(),
+                }
             })
             .collect();
         cells.extend(add.map(|add| {
+            let shown = move || hovered.get() || focused.get();
             let tile = view()
                 .w(px(PIN_TILE))
                 .h(px(PIN_TILE))
@@ -705,17 +721,28 @@ pub fn quick_links(read: impl Fn() -> Option<(Vec<QuickTile>, Option<Rc<dyn Fn()
                 .raised()
                 .text_color(Theme::muted)
                 .child(icons::icon(icons::PLUS, 18.));
-            cell(browser_core::quick_links::ADD.to_owned(), tile, add)
-                .opacity(move || if hovered.get() { 1_f32 } else { 0_f32 })
-                .translate_y(move || px(if hovered.get() { 0. } else { crate::motion::RISE }))
+            cell(browser_core::quick_links::ADD.to_owned(), tile)
+                .on_press(move |_: &PressEvent| add())
+                .on_focus(move || focused.set(true))
+                .on_blur(move || focused.set(false))
+                .opacity(move || if shown() { 1_f32 } else { 0_f32 })
+                .translate_y(move || px(if shown() { 0. } else { crate::motion::RISE }))
                 .transition()
                 .duration(|| transition_ms(POP))
                 .ease_out()
-                .pointer_events(move || if hovered.get() { PointerEvents::Auto } else { PointerEvents::None })
                 .into_element()
         }));
-        (!cells.is_empty()).then(|| view().w_full().flex_row().flex_wrap().justify_center().gap(px(10.)).children(cells))
-    }))
+        Some(
+            frame(view())
+                .flex_row()
+                .flex_wrap()
+                .justify_center()
+                .gap(px(10.))
+                .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
+                .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
+                .children(cells),
+        )
+    })
 }
 
 pub fn section(name: impl IntoReactive<SharedString>) -> Text {

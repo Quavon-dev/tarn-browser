@@ -345,6 +345,10 @@ fn page_body(b: &mut Browser, window: &mut Window, blocked: Option<&crate::block
         None => body,
     };
 
+    let start = (b.command_mode.is_some() && !b.inline_editing()) || b.model.active.is_none();
+    if !start || !b.suggestions.is_empty() {
+        b.quick_links_hovered = false;
+    }
     if let Some(editor) = crate::profiles::render_editor(b, window, cx) {
         leaving(editor)
     } else if let Some(setup) = crate::onboarding::render(b, window, cx) {
@@ -353,8 +357,8 @@ fn page_body(b: &mut Browser, window: &mut Window, blocked: Option<&crate::block
         leaving(pop_in(div().flex_1().min_h_0().flex().flex_col().child(crate::shortcuts::render(&b.shortcuts_scroll, cx)), "shortcuts", reduce))
     } else if let Some(reader) = crate::reader::render(b, cx) {
         leaving(pop_in(div().flex_1().min_h_0().flex().flex_col().child(reader), "reader", reduce))
-    } else if (b.command_mode.is_some() && !b.inline_editing()) || b.model.active.is_none() {
-        leaving(start(b, window, reduce, cx))
+    } else if start {
+        leaving(self::start(b, window, reduce, cx))
     } else if let Some(split) = crate::split::render(b, window, cx) {
         split
     } else if let Some(blocked) = blocked {
