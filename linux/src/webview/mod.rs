@@ -428,7 +428,6 @@ fn apply_zaps(state: &Rc<State>) {
     });
 }
 
-/// Stops the page, and the shell's load still held for the extensions' rules with it.
 /// The back (`true`) or forward list, nearest page first, up to the first entry without an address.
 fn history_list(web: &WebView, back: bool) -> Vec<engine::view_policy::HistoryItem> {
     let Some(list) = web.back_forward_list() else { return Vec::new() };
@@ -442,6 +441,7 @@ fn history_list(web: &WebView, back: bool) -> Vec<engine::view_policy::HistoryIt
         .collect()
 }
 
+/// Stops the page, and the shell's load still held for the extensions' rules with it.
 fn stop(state: &State, web: &webkit6::WebView) {
     state.ext.waiting_load.take();
     if let Some((_, seq)) = state.load.borrow().clone() {

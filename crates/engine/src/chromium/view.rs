@@ -3485,8 +3485,13 @@ impl WebView {
             let id = value_at(entry.clone(), &["id"]).filter(|v| v.get_type() == ValueType::INT).map(|v| v.int());
             let same = string_at(entry, &["url"]).and_then(|u| Url::parse(&u).ok()).as_ref() == Some(&url);
             let Some(id) = id.filter(|_| same) else { return };
-            *tab.history_step.borrow_mut() = vec![url];
-            call(&tab, &host, "Page.navigateToHistoryEntry", &format!("{{\"entryId\":{id}}}"), |_| {});
+            *tab.history_step.borrow_mut() = vec![url.clone()];
+            let stepping = tab.clone();
+            call(&tab, &host, "Page.navigateToHistoryEntry", &format!("{{\"entryId\":{id}}}"), move |done| {
+                if done.is_none() && *stepping.history_step.borrow() == [url] {
+                    stepping.history_step.take();
+                }
+            });
         });
     }
 
