@@ -56,6 +56,8 @@ pub struct LinkPeek {
     web_engine: Option<store::WebEngine>,
     generation: u64,
     url: Option<Url>,
+    /// Whether `url` is the user's own first load (`nav_policy::app_link_typed`), until a page commits.
+    typed: bool,
     title: String,
     /// The space a mini window's page moves to; `None` for a peek.
     space: Option<Id>,
@@ -223,6 +225,7 @@ impl Browser {
             host: Some(popup.clone()),
             page,
             url: Some(url),
+            typed,
             generation,
             ..std::mem::take(&mut self.link_peek)
         };
@@ -258,6 +261,7 @@ impl Browser {
                 // From here on the peek's own page judges what it loads, also after a rebuild.
                 self.link_peek.opener = Some(url.clone());
                 self.link_peek.url = Some(url);
+                self.link_peek.typed = false;
                 self.link_peek.title = title;
             }
             Event::TitleChanged(title) => self.link_peek.title = title,
@@ -328,6 +332,7 @@ impl Browser {
     /// space that loads `url`, shows what it needs.
     fn peek_to_tab(&mut self, url: &Url, window: &mut Window, cx: &mut Context<Self>) -> Option<TabKey> {
         let mini = self.link_peek.space.is_some();
+        let typed = self.link_peek.typed && self.link_peek.url.as_ref() == Some(url);
         let home = mini && self.switch_to_mini_space(window, cx);
         if home {
             window.activate_window();
@@ -335,7 +340,7 @@ impl Browser {
         self.close_link_peek(cx);
         match (mini, home) {
             (false, _) => self.model.active,
-            (true, true) => self.open_link_tab(url, false, window, cx),
+            (true, true) => self.open_link_tab(url, typed, window, cx),
             (true, false) => None,
         }
     }
