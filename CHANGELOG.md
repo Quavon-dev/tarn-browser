@@ -11,6 +11,12 @@ All notable changes to Tarn are documented in this file. The format is based on
 - New Tab on a tab that shows no page yet keeps that tab and puts the cursor in its address field
   instead of opening a second blank tab, on every client, from the New Tab button, shortcut, menu
   entry and command. A pinned tab, one in Split View and New Tab in Group still get a new tab.
+- The start page's search card no longer casts a wide soft shadow around itself, the dimming behind it
+  over a backdrop fades out instead of ending in a visible box, and an empty space
+  shows only its New tab row in the sidebar, without the "Tabs you open here stay in this space."
+  note, on every client.
+- On macOS and Windows with Liquid Glass, the logo above the start page search is one clean,
+  slightly larger outline without a tile, instead of a doubled traced line on a glass tile.
 - Tarn looks more finished on every client. Buttons, tiles and the selected row look raised, with a
   light top edge and a soft shadow, and fields and switches look sunken, without outlines. Text
   follows one tighter scale with headings in sentence case. The command bar is quieter: no boxes

@@ -1014,8 +1014,7 @@ fn new_tab_row(bar: Bar) -> View {
         .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed())))
         .child(view().w(px(GLYPH)).h(px(GLYPH)).flex_none().items_center().justify_center().child(glyphs::icon(glyphs::PLUS, 14.)))
         .child(text("New tab").text_size(px(TEXT)).flex_1());
-    let hint = move || view().pl(px(ROW_INSET + GLYPH + CLOSE_GAP)).child(text(bar::EMPTY_SPACE_HINT).text_size(px(TEXT_SMALL)).text_color(Theme::faint));
-    view().flex_col().child(view().flex_row().items_center().pr(px(2.)).child(new)).child(when(move || ui.read(|s| bar::space_empty(&s.model)), hint))
+    view().flex_col().child(view().flex_row().items_center().pr(px(2.)).child(new))
 }
 
 fn open_chat(ui: Ui, id: Option<Id>) {

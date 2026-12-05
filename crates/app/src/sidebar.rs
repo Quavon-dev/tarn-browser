@@ -1569,9 +1569,6 @@ fn ephemeral(b: &Browser, scroll: &ScrollHandle, cx: &mut Context<Browser>) -> i
             Theme::muted(),
             Theme::text(),
         ))
-        .when(browser_core::sidebar::space_empty(&b.model), |d| {
-            d.child(div().pl(px(36.)).pr_2().text_size(px(TEXT_SMALL)).text_color(Theme::faint()).child(browser_core::sidebar::EMPTY_SPACE_HINT))
-        })
         .children(rows(b, None, |_| true, Some(&near), cx))
         .children(
             b.model.groups.iter().enumerate().filter(|(_, g)| Some(g.id) != b.model.top_group()).map(|(ix, g)| group_card(b, ix, g, cx)).collect::<Vec<_>>(),

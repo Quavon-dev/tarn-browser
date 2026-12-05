@@ -870,7 +870,8 @@ fn search_card(ui: Ui) -> impl IntoElement {
         .h(px(SEARCH_ROW))
         .px_4()
         .rounded(px(Theme::radius_card()))
-        .surface()
+        .bg(Theme::surface())
+        .raised()
         .child(controls::icon(icons::SEARCH, Theme::muted))
         .child(caption("Search or enter an address"));
     view()
