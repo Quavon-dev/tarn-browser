@@ -1911,6 +1911,7 @@ mod tests {
         assert_eq!(dark.backdrop.map(|s| s.layers.len()), Some(4), "Tarn draws its peak over the tarn");
         let light = parse(BUILT_IN[1].1, Source::BuiltIn).unwrap();
         assert_eq!((light.tokens, light.meta.scheme), (Tokens::LIGHT, Scheme::Light));
+        assert_eq!(light.backdrop.map(|s| s.layers.len()), Some(4), "Tarn Light draws the same peak");
     }
 
     fn built_in_tokens(id: &str) -> Tokens {

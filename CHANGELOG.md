@@ -65,7 +65,7 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
-- The Tarn theme's start page shows a snowy peak mirrored in a mountain lake, drawn in ASCII
+- The Tarn and Tarn Light themes' start page shows a snowy peak mirrored in a mountain lake, drawn in ASCII
   behind the start card, with ripples moving on the water. Settings › Appearance › Backdrop switches
   to none or an installed backdrop; the other themes keep the fog. On every client.
 - A new first run: after the opening glide, five short scenes ask what most people set once. Bring
