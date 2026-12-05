@@ -124,8 +124,8 @@ impl Tokens {
         well_edge: 0x00000073,
         ring: 0x00000059,
         text: 0xe8eef5ff,
-        muted: 0xc8d3e0b8,
-        faint: 0xc8d3e0a6,
+        muted: 0xc8d3e0cc,
+        faint: 0xc8d3e0c2,
         accent: 0x336ccdff,
         fog: [0x22344aff, 0x46678cff, 0xdfe8f2ff, 0x8fb3dfff],
         radius: [6., 9., 12., 14., 12., 16.],
@@ -1126,9 +1126,6 @@ pub fn on_fill(fill: u32, behind: u32) -> u32 {
 /// space name and placeholders.
 const FLOORS: [(&str, f32); 4] = [("text", 4.5), ("muted", 4.5), ("space-label", 3.), ("faint", 4.5)];
 
-/// The text colours a selected or hovered tab, space or settings row carries.
-const ON_ROWS: [&str; 2] = ["text", "space-label"];
-
 /// The accent's contrast floor where it is drawn as text or a focus ring (`Tokens::accent_text`).
 pub const ACCENT_TEXT_FLOOR: f32 = 4.5;
 
@@ -1142,14 +1139,16 @@ fn text_slot<'a>(t: &'a mut Tokens, name: &str) -> &'a mut u32 {
 }
 
 /// `fg` itself when it reaches `floor` on every one of `backgrounds`, else the first step towards
-/// white, then towards black, that does; text alpha stays at least 0.6.
+/// white, then towards black, that does; text alpha starts at least 0.6 and moves to opaque with
+/// the colour.
 fn readable(fg: u32, backgrounds: &[u32], floor: f32) -> Option<u32> {
     let passes = |c: u32| backgrounds.iter().all(|bg| contrast(c, *bg) >= floor);
+    let alpha = (fg & 0xff).max(153);
     let toward = |target: u32| {
         (1..=20).map(move |step| {
             let k = step as f32 / 20.;
             let mix = |shift: u32| ((fg >> shift & 0xff) as f32 * (1. - k) + (target >> shift & 0xff) as f32 * k).round() as u32;
-            (mix(24) << 24) | (mix(16) << 16) | (mix(8) << 8) | (fg & 0xff).max(153)
+            (mix(24) << 24) | (mix(16) << 16) | (mix(8) << 8) | (alpha as f32 + (255 - alpha) as f32 * k).round() as u32
         })
     };
     std::iter::once(fg).chain(toward(0xffffff00)).chain(toward(0)).find(|c| passes(*c))
@@ -1170,8 +1169,8 @@ impl Tokens {
         let accent = rgb << 8 | 0xff;
         let mut t = *self;
         t.replace_accent(accent);
-        let rows = FLOORS.into_iter().filter(|(name, _)| ON_ROWS.contains(name)).try_for_each(|(name, floor)| {
-            let backgrounds = t.backgrounds_for(name);
+        let rows = FLOORS.into_iter().try_for_each(|(name, floor)| {
+            let backgrounds = t.backgrounds_for();
             let slot = text_slot(&mut t, name);
             readable(*slot, &backgrounds, floor).map(|c| *slot = c)
         });
@@ -1193,13 +1192,10 @@ impl Tokens {
         [plain, wells].concat()
     }
 
-    /// The backgrounds the text colour `name` sits on; row text also under the selected, hover and
-    /// pressed fills of the sidebar, the backdrop and settings rows (`panel_row` on `panel`).
-    fn backgrounds_for(&self, name: &str) -> Vec<u32> {
+    /// The backgrounds text sits on, also under the selected, hover and pressed fills of the
+    /// sidebar, the backdrop, pop-ups (`surface`) and settings rows (`panel_row` on `panel`).
+    fn backgrounds_for(&self) -> Vec<u32> {
         let all = self.text_backgrounds();
-        if !ON_ROWS.contains(&name) {
-            return all;
-        }
         let rows = self.row_backgrounds();
         let filled = [self.selected, self.hover, self.pressed].into_iter().flat_map(|f| rows.iter().map(move |bg| over(f, *bg)));
         all.into_iter().chain(filled).collect()
@@ -1208,7 +1204,10 @@ impl Tokens {
     fn row_backgrounds(&self) -> Vec<u32> {
         let panels = self.plain_backgrounds(&[self.panel]);
         let settings = panels.iter().map(|p| over(self.panel_row, *p));
-        self.plain_backgrounds(&[self.panel, self.sidebar.from, self.sidebar.to, self.backdrop.from, self.backdrop.to]).into_iter().chain(settings).collect()
+        self.plain_backgrounds(&[self.panel, self.surface, self.sidebar.from, self.sidebar.to, self.backdrop.from, self.backdrop.to])
+            .into_iter()
+            .chain(settings)
+            .collect()
     }
 
     fn plain_backgrounds(&self, layers: &[u32]) -> Vec<u32> {
@@ -1418,7 +1417,7 @@ pub fn glass(tokens: &Tokens, glass: Glass, can: Backing) -> (Tokens, Backing, u
         c.backdrop = Gradient { from: fade(from, from, backdrop), to: fade(to, to, backdrop), ..t.backdrop };
         c.sidebar = Gradient { from: fade(t.sidebar.from, from, sidebar), to: fade(t.sidebar.to, to, sidebar), ..t.sidebar };
         let readable_text = FLOORS.iter().try_for_each(|(name, floor)| {
-            let backgrounds = c.backgrounds_for(name);
+            let backgrounds = c.backgrounds_for();
             let slot = text_slot(&mut c, name);
             readable(*slot, &backgrounds, *floor).map(|r| *slot = r)
         });
@@ -1486,7 +1485,7 @@ pub fn drawn_glass(t: &Tokens, clearness: u8, behind: Behind) -> DrawnGlass {
 fn enforce_contrast(t: &mut Tokens, scheme: Scheme) -> Vec<String> {
     let mut adjusted = Vec::new();
     for (name, floor) in FLOORS {
-        let backgrounds = t.backgrounds_for(name);
+        let backgrounds = t.backgrounds_for();
         let slot = text_slot(t, name);
         let original = *slot;
         match readable(original, &backgrounds, floor) {
@@ -1944,7 +1943,8 @@ mod tests {
     fn built_in_themes_parse_cleanly_and_tarn_is_todays_look() {
         for (id, css) in BUILT_IN.iter().chain(&RETIRED) {
             let p = parse(css, Source::BuiltIn).unwrap();
-            assert!(p.warnings.is_empty() && p.adjusted.is_empty(), "{id}: {:?} {:?}", p.warnings, p.adjusted);
+            let lifted: &[&str] = if RETIRED.iter().any(|(r, _)| r == id) { &["faint"] } else { &[] };
+            assert!(p.warnings.is_empty() && p.adjusted == lifted, "{id}: {:?} {:?}", p.warnings, p.adjusted);
             assert!(!p.meta.name.is_empty(), "{id}");
             assert!(contrast(0xf4f9fdff, p.tokens.accent) >= 4.5, "white on the accent of {id}");
         }
@@ -2027,9 +2027,9 @@ mod tests {
 
     #[test]
     fn a_selection_fill_never_hides_the_row_it_marks() {
-        let t = parse(":root { --tarn-selected: #e8eef5; }", Source::Unverified).unwrap().tokens;
+        let t = parse(":root { --tarn-surface: #121820; --tarn-selected: #e8eef5; }", Source::Unverified).unwrap().tokens;
         assert_eq!(t.selected, 0xe8eef566);
-        let t = parse(":root { --tarn-selected: #e8eef533; }", Source::Unverified).unwrap().tokens;
+        let t = parse(":root { --tarn-surface: #121820; --tarn-selected: #e8eef533; }", Source::Unverified).unwrap().tokens;
         assert_eq!(t.selected, 0xe8eef533);
     }
 
@@ -2114,7 +2114,7 @@ mod tests {
                     assert!(t.see_through, "{id}");
                     assert_eq!(backing, if blur && can == Backing::Blurred { Backing::Blurred } else { Backing::Clear });
                     for (name, floor) in FLOORS {
-                        let backgrounds = t.backgrounds_for(name);
+                        let backgrounds = t.backgrounds_for();
                         let text = *text_slot(&mut t, name);
                         for bg in &backgrounds {
                             assert!(contrast(text, *bg) >= floor, "{id} {name} on {bg:08x} at {effective}");
@@ -2163,7 +2163,7 @@ mod tests {
         let mut t = theme.with_accent(0xffffff);
         assert_eq!(t.selected, accent_selection(0xffffffff));
         for (name, floor) in FLOORS {
-            let backgrounds = t.backgrounds_for(name);
+            let backgrounds = t.backgrounds_for();
             let text = *text_slot(&mut t, name);
             assert!(backgrounds.iter().all(|bg| contrast(text, *bg) >= floor), "{name} {text:08x}");
         }
@@ -2532,6 +2532,38 @@ mod tests {
                 assert!(contrast(t.text, under) >= 4.5 && contrast(t.space_label, under) >= 3., "{:08x} on {under:08x}", t.text);
             }
         }
+    }
+
+    fn row_misses(t: &Tokens) -> Vec<String> {
+        let base = t.backdrop.from | 0xff;
+        let plain = [t.sidebar.from, t.sidebar.to, t.backdrop.from, t.backdrop.to, t.panel, t.surface].map(|bg| over(bg, base));
+        let rows = plain.into_iter().chain([over(t.panel_row, over(t.panel, base))]);
+        let under: Vec<u32> = rows.flat_map(|bg| [bg, over(t.selected, bg), over(t.hover, bg), over(t.pressed, bg)]).collect();
+        let roles = [("text", t.text, 4.5), ("muted", t.muted, 4.5), ("placeholder", t.faint, 4.5), ("space-label", t.space_label, 3.)];
+        roles
+            .into_iter()
+            .flat_map(|(name, fg, floor)| {
+                under.iter().filter(move |bg| contrast(fg, **bg) < floor).map(move |bg| format!("{name} {:.2} on {bg:08x}", contrast(fg, *bg)))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_built_in_theme_as_written_reads_on_every_row_and_pop_up() {
+        let misses: Vec<String> = BUILT_IN
+            .iter()
+            .flat_map(|(id, css)| row_misses(&parse_as_written(css, Source::BuiltIn).unwrap().tokens).into_iter().map(move |m| format!("{id}: {m}")))
+            .collect();
+        assert_eq!(misses, Vec::<String>::new());
+    }
+
+    #[test]
+    fn muted_and_placeholder_text_stay_readable_on_row_fills_and_pop_ups() {
+        let css = ":root { --tarn-surface: #3a3a3a; --tarn-selected: #ffffff40; --tarn-hover: #ffffff30; --tarn-pressed: #ffffff40; \
+                   --tarn-text: #ffffff; --tarn-space-label: #ffffff; --tarn-muted: #b0b0b0; --tarn-faint: #a8a8a8; }";
+        let p = parse(css, Source::Yours).unwrap();
+        assert_eq!(p.adjusted, ["muted", "faint"]);
+        assert_eq!(row_misses(&p.tokens), Vec::<String>::new());
     }
 
     #[test]
