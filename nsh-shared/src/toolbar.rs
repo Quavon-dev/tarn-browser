@@ -47,7 +47,7 @@ pub fn tool_button(glyph: &str, name: &str, side: Placement, press: impl Fn() + 
 }
 
 /// `tool_button` that also answers a long press and a secondary click.
-pub fn hold_tool_button(glyph: &str, name: &str, side: Placement, press: impl Fn() + 'static, hold: impl Fn() + Clone + 'static) -> View {
+pub fn hold_tool_button(glyph: &str, name: &str, side: Placement, press: impl Fn() + 'static, hold: (&'static str, impl Fn() + Clone + 'static)) -> View {
     let shown = view().size_full().items_center().justify_center().tooltip(tip(name, side)).child(icons::icon(glyph, TOOL_GLYPH));
     crate::controls::hold_icon_button(shown, name.to_owned(), true, press, hold)
 }

@@ -34,7 +34,8 @@ pub(super) fn history(ui: Ui, side: Placement) -> View {
 /// Back (`true`) or Forward, whose long press or right-click lists that side.
 fn listed(ui: Ui, icon: &str, name: &str, side: Placement, back: bool, disabled: impl Fn() -> bool + 'static) -> View {
     let press = move || act(ui, |b| if back { b.back() } else { b.forward() });
-    controls::hold_icon_button_at(icon, name, side, press, move || super::page_history::ask(ui, back))
+    let hold = (browser_core::page_history::heading(back), move || super::page_history::ask(ui, back));
+    controls::hold_icon_button_at(icon, name, side, press, hold)
         .disabled(disabled)
         .disabled_style(|s| s.text_color(Theme::faint()))
 }

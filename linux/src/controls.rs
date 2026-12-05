@@ -32,7 +32,7 @@ pub fn icon_button_at(icon: &str, name: &str, side: Placement, on: impl Fn() + '
 }
 
 /// `icon_button_at` that also answers a long press and a right-click.
-pub fn hold_icon_button_at(icon: &str, name: &str, side: Placement, on: impl Fn() + 'static, hold: impl Fn() + Clone + 'static) -> View {
+pub fn hold_icon_button_at(icon: &str, name: &str, side: Placement, on: impl Fn() + 'static, hold: (&'static str, impl Fn() + Clone + 'static)) -> View {
     tarn_nsh_shared::controls::hold_icon_button(glyph(icon, name, side), name.to_owned(), false, on, hold)
 }
 

@@ -53,9 +53,10 @@ pub(super) fn answered(ui: Ui, key: TabKey, data: &Value) {
     }
 }
 
-/// What a long press or right-click on Back (`true`) or Forward does: lists that side.
-pub(super) fn hold(ui: Ui, back: bool) -> impl Fn() + Clone + 'static {
-    move || ask(ui, Some(back))
+/// What a long press, a right-click or the screen reader's action on Back (`true`) or Forward
+/// does, under that action's name: lists that side.
+pub(super) fn hold(ui: Ui, back: bool) -> (&'static str, impl Fn() + Clone + 'static) {
+    (page_history::heading(back), move || ask(ui, Some(back)))
 }
 
 /// VoiceOver's and TalkBack's way to the lists a long press on the Gestures pill shows.

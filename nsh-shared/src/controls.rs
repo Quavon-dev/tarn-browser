@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use browser_core::toast::Tone;
 use nsh_base::{ButtonElement, Input, button, input};
+use nsh_core::AccessibilityActionDef;
 use nsh_core::element::IntoProp;
 use nsh_core::prelude::*;
 
@@ -99,24 +100,30 @@ pub fn glass_icon_button<M>(icon: impl IntoElement, name: impl IntoProp<Option<S
     button.child(crate::glass::backdrop(radius, Theme::surface)).child(icon)
 }
 
-/// `icon_button`, or with `glass` `glass_icon_button`, that also answers a long press and a
-/// secondary click. It is a view, as a `Button` keeps every press to itself, so a hold on one
-/// never reaches a view around it.
+/// `icon_button`, or with `glass` `glass_icon_button`, that also answers a long press, a
+/// secondary click and a screen reader's action named `held`. It is a view, as a `Button` keeps
+/// every press to itself, so a hold on one never reaches a view around it.
 pub fn hold_icon_button(
     icon: impl IntoElement,
     name: impl Into<SharedString>,
     glass: bool,
     press: impl Fn() + 'static,
-    hold: impl Fn() + Clone + 'static,
+    (held, hold): (&'static str, impl Fn() + Clone + 'static),
 ) -> View {
     let m = metrics();
     let touch = density() == Density::Touch;
     let radius = if touch { Theme::radius_control(m.target) } else { Theme::radius_row() };
-    let secondary = hold.clone();
+    let (secondary, assisted) = (hold.clone(), hold.clone());
     view()
         .accessible(true)
         .role(AccessibilityRole::Button)
         .label(name.into())
+        .accessibility_actions(vec![AccessibilityActionDef { name: HELD_ACTION.into(), label: Some(held.into()) }])
+        .on_accessibility_action(move |action: &str| {
+            if action == HELD_ACTION {
+                assisted()
+            }
+        })
         .on_press(press)
         .on_long_press(hold)
         .on_context_menu(move |_: &ContextMenuEvent| secondary())
@@ -133,6 +140,8 @@ pub fn hold_icon_button(
         .when(glass, |v| v.child(crate::glass::backdrop(radius, Theme::surface)))
         .child(icon)
 }
+
+const HELD_ACTION: &str = "held";
 
 fn icon_frame<M>(name: impl IntoProp<Option<SharedString>, M>, press: impl Fn() + 'static) -> (ButtonElement, f32) {
     let m = metrics();
