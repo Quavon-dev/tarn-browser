@@ -408,6 +408,9 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- On iOS and Android, the welcome tour no longer promises to bring over bookmarks and history from
+  other browsers, which the system keeps out of reach; it says Tarn sets itself up like the one you
+  pick.
 - On iOS and Android, the page stays in view behind a site's dialog or permission prompt and, on
   an iPad or Android tablet, behind the menu card, instead of going blank.
 - On every client, a page waiting for your answer to its own dialog, such as a confirm, no longer

@@ -34,6 +34,9 @@ pub const DEVICE: &str = if cfg!(target_os = "macos") {
     "device"
 };
 
+/// Each app's data stays in its own sandbox here, so the Bring scene imports nothing.
+const SANDBOXED: bool = cfg!(any(target_os = "ios", target_os = "android"));
+
 pub const WORDMARK: &str = "Tarn";
 pub const SKIP: &str = "Skip";
 pub const START_FRESH: &str = "Start fresh instead";
@@ -65,6 +68,11 @@ impl Scene {
     pub fn body(self) -> String {
         match self {
             Scene::Hello => "The calm, private browser.".to_owned(),
+            Scene::Bring if SANDBOXED => {
+                format!(
+                    "Other apps keep their bookmarks and history to themselves on this {DEVICE}, so nothing is copied over. Pick the browser you know and Tarn sets itself up like it."
+                )
+            }
             Scene::Bring => format!("Tarn reads bookmarks, history and sign-ins straight from this {DEVICE}. Nothing is uploaded, ever."),
             Scene::Look => "You can change it any time, along with everything else, in Settings.".to_owned(),
             Scene::Shield => {
@@ -470,6 +478,7 @@ mod tests {
         assert!(f.next(&t).finished && !needed(&store), "Return on the card starts browsing");
         assert_eq!(Scene::ALL.map(Scene::primary), ["Get started", "Continue", "Continue", "Continue", "Start browsing"]);
         assert!(Scene::Shield.body().ends_with(&format!("leaves your {DEVICE}.")));
+        assert_eq!(Scene::Bring.body().contains("nothing is copied over"), SANDBOXED, "the Bring scene promises an import only where one can run");
         assert!(!Scene::Hello.chrome() && Scene::Card.chrome());
     }
 
