@@ -305,8 +305,8 @@ impl Browser {
         self.navigate(&url, window, cx);
     }
 
-    /// "Try HTTPS": loads the secure address as the user's own navigation; nothing here loads the
-    /// insecure one.
+    /// "Try HTTPS": loads the secure address as the user's own navigation, whose failure shows this
+    /// page again; nothing here loads the insecure one.
     pub fn try_https(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(key) = self.model.active else { return };
         let Some(BlockedPage::Https(https)) = self.pages.get(&key).and_then(|p| p.blocked.clone()) else { return };
@@ -314,6 +314,9 @@ impl Browser {
             page.blocked = None;
         }
         self.navigate(&https.url, window, cx);
+        if let Some(page) = self.pages.get_mut(&key) {
+            page.upgraded = https.url.host_str().map(str::to_owned);
+        }
     }
 
     pub fn set_cert_step(&mut self, step: Step, cx: &mut Context<Self>) {

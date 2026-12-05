@@ -562,6 +562,7 @@ impl Browser {
         page.blocked = None;
         page.cert = None;
         page.https = None;
+        page.upgraded = None;
         page.error = None;
         page.found = None;
         if page.url.is_empty() {

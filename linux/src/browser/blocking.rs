@@ -208,12 +208,15 @@ impl Browser {
         }
     }
 
-    /// "Try HTTPS": loads the secure address as the user's own navigation; nothing here loads the
-    /// insecure one.
+    /// "Try HTTPS": loads the secure address as the user's own navigation, whose failure shows this
+    /// page again; nothing here loads the insecure one.
     pub fn try_https(&mut self) {
         let Some(key) = self.model.active else { return };
         let Some(https) = self.pages.get_mut(&key).and_then(|p| p.https.take()) else { return };
         self.load(key, https.url.as_str());
+        if let Some(page) = self.pages.get_mut(&key) {
+            page.upgraded = https.url.host_str().map(str::to_owned);
+        }
     }
 
     pub(super) fn on_cert_error(&mut self, key: TabKey, data: &Value) {

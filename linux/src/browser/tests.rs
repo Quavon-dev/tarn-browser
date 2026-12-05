@@ -736,6 +736,9 @@ fn a_plain_http_load_an_https_only_level_stops_shows_the_https_page() {
     assert!(b.pages[&key].https.is_none());
 
     b.on_event(key, "failed", &json!({ "url": "https://plain.test/a", "message": "refused" }));
+    assert!(b.pages[&key].https.as_ref().is_some_and(|p| p.detail().is_some_and(|d| d.ends_with("refused"))), "Try HTTPS failed again");
+    b.load(key, "https://plain.test/a");
+    b.on_event(key, "failed", &json!({ "url": "https://plain.test/a", "message": "refused" }));
     assert!(b.pages[&key].https.is_none(), "typed as HTTPS: the engine's error");
     b.on_event(key, "blocked", &json!({ "url": "http://plain.test/b", "reason": "https_only" }));
     assert_eq!(b.pages[&key].https.as_ref().map(|p| p.url.as_str()), Some("https://plain.test/b"));

@@ -1328,6 +1328,9 @@ fn a_plain_http_load_an_https_only_level_stops_shows_the_https_page() {
     let page = shell.active_page().unwrap();
     assert!(page.https.is_none() && page.url == "https://plain.test/y" && page.loading);
     shell.event(key, "failed", &json!({ "url": "https://plain.test/y", "message": "refused" }), 7);
+    assert!(shell.active_page().unwrap().https.is_some(), "Try HTTPS failed again");
+    shell.navigate("https://plain.test/y");
+    shell.event(key, "failed", &json!({ "url": "https://plain.test/y", "message": "refused" }), 8);
     assert!(shell.active_page().unwrap().https.is_none(), "typed as HTTPS: the engine's error");
 }
 
@@ -1620,6 +1623,19 @@ fn a_listed_site_in_the_mini_window_moves_to_a_tab_that_shows_the_warning() {
     shell.open_app_links(vec!["https://docs.test/".into()], std::time::Instant::now());
     shell.mini_event("crashed", &json!({}));
     assert!(shell.mini.is_none() && shell.views().into_iter().filter_map(|v| v.load).any(|l| l.url == "https://docs.test/"), "a tab reloads a crashed page");
+}
+
+#[test]
+fn a_failed_https_upgrade_in_the_mini_window_moves_to_a_tab_that_shows_the_https_page() {
+    let (_dir, mut shell) = open();
+    shell.mini_windows = true;
+    assert!(shell.set_default_level(ShieldLevel::Lockdown));
+    shell.open_app_links(vec!["http://plain.test/x".into()], std::time::Instant::now());
+    shell.mini_event("failed", &json!({ "url": "https://other.test/", "message": "refused" }));
+    assert!(shell.mini.is_some(), "another host's failure is the page's own");
+    shell.mini_event("failed", &json!({ "url": "https://plain.test/x", "message": "TLS handshake failed" }));
+    assert!(shell.mini.is_none());
+    assert!(shell.views().into_iter().filter_map(|v| v.load).any(|l| l.url == "http://plain.test/x"), "the tab loads the address again and shows the page");
 }
 
 #[test]
