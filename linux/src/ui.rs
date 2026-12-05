@@ -3561,6 +3561,19 @@ fn browser_window(ui: Ui) -> AnyElement {
         let shown = ui.sidebar.get();
         untracked(|| slide_sidebar(ui, shown));
     });
+    let beside = computed(move || browser_core::layout::sidebar_beside(ui.size.get().0));
+    let floated = Cell::new(false);
+    effect(move || {
+        let beside = beside.get();
+        untracked(|| {
+            if !beside && ui.sidebar.get() {
+                floated.set(true);
+                ui.sidebar.set(false);
+            } else if beside && floated.replace(false) && !ui.snap.with(|s| s.tabs_top) {
+                ui.sidebar.set(true);
+            }
+        });
+    });
     let sidebar_out = computed(move || ui.slide.shown() > 0.);
     let folded = computed(move || ui.sidebar.get() && ui.snap.with(|s| s.chrome));
     let folded = move || folded.get();

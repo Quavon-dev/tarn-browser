@@ -408,6 +408,9 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- Linux: in a window narrower than 640 px the sidebar folds away so the page keeps its room, and
+  comes back when the window widens again. The sidebar button still opens it.
+
 - Linux: Settings fits a narrow window. Its tabs wrap onto more rows, the search field and the close
   button stay in view, and the Shield card shrinks to fit.
 

@@ -163,6 +163,14 @@ pub fn slide_at(from: f32, to: f32, t: f32) -> f32 {
     from + (to - from) * t
 }
 
+/// The narrowest window that keeps an open sidebar beside the page; a narrower one floats it over
+/// the page from the window's edge, as the auto-hiding sidebar does, so the page keeps its room.
+pub const SIDEBAR_BESIDE_FROM: f32 = 640.;
+
+pub fn sidebar_beside(window_width: f32) -> bool {
+    window_width.is_nan() || window_width <= 0. || window_width >= SIDEBAR_BESIDE_FROM
+}
+
 /// An extension's side panel docked beside the sidebar: its width when it opens, and the bounds a
 /// drag keeps it within.
 pub const SIDE_PANEL_WIDTH: f32 = 360.;
@@ -179,6 +187,13 @@ pub fn side_panel_width(width: f32, window: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_narrow_window_floats_the_sidebar_over_the_page() {
+        assert!(sidebar_beside(1280.) && sidebar_beside(SIDEBAR_BESIDE_FROM));
+        assert!(!sidebar_beside(380.) && !sidebar_beside(SIDEBAR_BESIDE_FROM - 1.));
+        assert!(sidebar_beside(f32::NAN) && sidebar_beside(0.), "a window not laid out yet keeps the sidebar");
+    }
 
     #[test]
     fn the_side_panel_stays_within_its_bounds_and_half_the_window() {
