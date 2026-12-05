@@ -408,6 +408,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- With Gestures, a tab you leave through New Tab shows a picture of its page in the tab deck, as
+  one you swipe away from does.
 - On iOS and Android, a finished download of a file that can run code shows the same warning as
   on the desktop clients, with the warning icon, and it stays until you dismiss it; a long notice
   wraps inside its pill instead of running off the screen.

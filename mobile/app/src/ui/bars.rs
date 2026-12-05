@@ -72,6 +72,7 @@ fn new_tab(ui: Ui) -> impl IntoElement {
 /// Opens the address field over the current page; the tab is created once the user opens
 /// something from it, or at once when Settings asks for an empty tab.
 pub(super) fn open_new_tab(ui: Ui) {
+    super::gesture::remember(ui);
     let empty = ui.read(|s| s.setting_on(browser_core::prefs::NEW_TAB_START_PAGE.key));
     if empty {
         ui.act(|s| {
@@ -683,37 +684,36 @@ pub fn suggestions(ui: Ui) -> impl IntoElement {
             .bind_motion(&rise(ix.get_untracked()))
         },
     );
-    let list =
-        scroll().flex_shrink(1.).style_when(move || ui.wide() && !ui.gesture.get(), |s| s.flex_1()).child(suggestion_keys(ui)).child(ui.invalid_note()).child(
-            surface(Theme::radius_panel())
-                .p_1()
-                .m_2()
-                .style_when(move || found().is_empty() && answers().is_empty() && !sectioned() && !paged(), |s| s.hidden())
-                .child(action_list)
-                .child(section_list)
-                .child(answer_rows)
-                .child(each(
-                    found,
-                    |h: &store::HistoryEntry| h.url.clone(),
-                    move |h, ix| {
-                        let entry = h.get_untracked();
-                        let url = entry.url.clone();
-                        let name = browser_core::command::display_title("", &entry.title, &url);
-                        let item = browser_core::palette::Item::History(url.clone());
-                        let row_ = detail_row(Some(icons::GLOBE), name.clone(), Some(address_caption(&url, 1, true)), move || {
-                            ui.editing.set(false);
-                            dismiss_keyboard();
-                            ui.open_typed(&url);
-                        })
-                        .border_b(px(0.))
-                        .rounded(px(Theme::radius_row()));
-                        with_more(ui, row_, item, name)
-                            .bind_motion(&rise(ix.get_untracked()))
-                            .rounded(px(Theme::radius_row()))
-                            .bg(move || if ui.picked.get() == Some(ix.get()) { Theme::selected() } else { Theme::clear() })
-                    },
-                )),
-        );
+    let list = scroll().flex_shrink(1.).style_when(move || ui.wide(), |s| s.flex_1()).child(suggestion_keys(ui)).child(ui.invalid_note()).child(
+        surface(Theme::radius_panel())
+            .p_1()
+            .m_2()
+            .style_when(move || found().is_empty() && answers().is_empty() && !sectioned() && !paged(), |s| s.hidden())
+            .child(action_list)
+            .child(section_list)
+            .child(answer_rows)
+            .child(each(
+                found,
+                |h: &store::HistoryEntry| h.url.clone(),
+                move |h, ix| {
+                    let entry = h.get_untracked();
+                    let url = entry.url.clone();
+                    let name = browser_core::command::display_title("", &entry.title, &url);
+                    let item = browser_core::palette::Item::History(url.clone());
+                    let row_ = detail_row(Some(icons::GLOBE), name.clone(), Some(address_caption(&url, 1, true)), move || {
+                        ui.editing.set(false);
+                        dismiss_keyboard();
+                        ui.open_typed(&url);
+                    })
+                    .border_b(px(0.))
+                    .rounded(px(Theme::radius_row()));
+                    with_more(ui, row_, item, name)
+                        .bind_motion(&rise(ix.get_untracked()))
+                        .rounded(px(Theme::radius_row()))
+                        .bg(move || if ui.picked.get() == Some(ix.get()) { Theme::selected() } else { Theme::clear() })
+                },
+            )),
+    );
     view()
         .flex_1()
         .style_when(move || !sinks.visible(), |s| s.hidden())
