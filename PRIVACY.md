@@ -105,7 +105,7 @@ Tarn makes no connection for this: it listens on a local socket that only your u
 open, and only while the switch is on. The agent's window uses a new profile that keeps nothing and
 is wiped when the session ends. What the agent reads from the pages you allow goes to that agent;
 where it sends it is up to the agent and its provider. Tarn keeps a list of the session's actions
-and each agent tab's latest snapshot in memory and drops them when the session ends. The `tarn`
+and each agent tab's latest snapshot and screenshot width in memory and drops them when the session ends. The `tarn`
 commands keep the session's token and the number of the tab they use in the file `agent-cli` in
 Tarn's data folder, readable only by your user account, so the next command continues the same
 session; it holds no page content and is removed by `tarn stop` or once a command finds the

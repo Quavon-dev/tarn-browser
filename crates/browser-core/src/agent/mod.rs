@@ -137,6 +137,7 @@ pub enum Tool {
     ReadText { tab: u32 },
     Screenshot { tab: u32 },
     Click { tab: u32, target: u32 },
+    Point { tab: u32, x: u32, y: u32, to: Option<(u32, u32)> },
     Type { tab: u32, target: u32, text: String, submit: bool },
     Select { tab: u32, target: u32, value: String },
     PressKey { tab: u32, key: Key },
@@ -161,6 +162,8 @@ impl Tool {
             Tool::ReadText { .. } => "read_text",
             Tool::Screenshot { .. } => "screenshot",
             Tool::Click { .. } => "click",
+            Tool::Point { to: None, .. } => "click_at",
+            Tool::Point { to: Some(_), .. } => "drag",
             Tool::Type { .. } => "type",
             Tool::Select { .. } => "select",
             Tool::PressKey { .. } => "press_key",
@@ -197,6 +200,7 @@ impl Tool {
             | Tool::ReadText { tab }
             | Tool::Screenshot { tab }
             | Tool::Click { tab, .. }
+            | Tool::Point { tab, .. }
             | Tool::Type { tab, .. }
             | Tool::Select { tab, .. }
             | Tool::PressKey { tab, .. }
@@ -214,6 +218,7 @@ impl Tool {
                 | Tool::ReadText { .. }
                 | Tool::Screenshot { .. }
                 | Tool::Click { .. }
+                | Tool::Point { .. }
                 | Tool::Type { .. }
                 | Tool::Select { .. }
                 | Tool::PressKey { .. }
@@ -480,6 +485,9 @@ pub struct Session<K> {
     log: VecDeque<Entry>,
     /// Each tab's latest snapshot and the document it came from, kept only for this session.
     snapshots: HashMap<u32, (String, String)>,
+    /// The pixel width of each tab's latest screenshot and the document it shows, which
+    /// `Tool::Point` coordinates refer to.
+    shots: HashMap<u32, (u32, String)>,
 }
 
 impl<K: Copy + PartialEq> Session<K> {
@@ -497,6 +505,7 @@ impl<K: Copy + PartialEq> Session<K> {
             last: now,
             log: VecDeque::new(),
             snapshots: HashMap::new(),
+            shots: HashMap::new(),
         }
     }
 

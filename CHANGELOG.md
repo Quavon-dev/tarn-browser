@@ -17,6 +17,10 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- An AI agent controlling Tarn can now click and drag at a point of its latest screenshot
+  (`click_at` and `drag`, `tarn click-at` and `tarn drag`), so it can use what a page draws
+  without numbered elements, such as a chess board. The same checks as a click apply. On macOS,
+  Windows and Linux.
 - Drag a bookmark or folder in the sidebar to move it: drop it above or below another to reorder,
   on a folder to file it there, or on the Bookmarks header to bring it to the top of the list.
   From the keyboard, a bookmark's menu in the Library (Shift-F10) has Move Up and Move Down. On
