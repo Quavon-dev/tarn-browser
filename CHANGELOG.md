@@ -417,8 +417,10 @@ All notable changes to Tarn are documented in this file. The format is based on
 - While Settings is in front, New Tab, Open Location, Open File, the private space, a burner tab and
   Reopen Closed Tab work from their shortcuts on macOS and Windows, and from the menu bar on macOS,
   in the browser window you used last. On both, first-run setup keeps Tab inside it, and arrow keys
-  pick a look, the tab placement and the Shield level. On macOS, the shortcuts overlay scrolls
-  inside its panel, and with Liquid Glass the Lockdown confirmation in Settings, the start page's
+  pick a look, the tab placement and the Shield level. On macOS, Windows and Linux, Left in the
+  tour goes back a step only when no control other than a look card has the keyboard, and among
+  the looks only from the first; on Linux, Left and Right also pick a look, as on the other desktop
+  clients. On macOS, the shortcuts overlay scrolls inside its panel, and with Liquid Glass the Lockdown confirmation in Settings, the start page's
   search card and two stacked notifications no longer show what lies behind them through their
   glass. A tab set to Chromium says once when Chromium cannot start and tabs open in WebKit.
 - On Linux, a finished download of a file that can run code shows a warning until you dismiss it,

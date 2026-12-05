@@ -6,12 +6,13 @@
 //! and what each control does; wide windows lay the scenes out as the desktop prototype does,
 //! a narrow one stacks them.
 
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
 use browser_core::layout::TabPlacement;
 use browser_core::onboarding::import_step::Kind;
-use browser_core::onboarding::tour::{self, EVERY_DETAIL, Look, LookColours, SAMPLE_LABEL, SKIP, START_FRESH, WORDMARK};
+use browser_core::onboarding::tour::{self, EVERY_DETAIL, Look, LookColours, SAMPLE_LABEL, SKIP, START_FRESH, TourFocus, WORDMARK};
 use browser_core::onboarding::{Client, Scene, Source, glide, shield_label, shield_note};
 use browser_core::shield_card::{Card, W};
 use nsh_core::TransformOrigin;
@@ -342,8 +343,48 @@ fn bring(read: Read, hooks: &Rc<Hooks>, narrow: bool) -> AnyElement {
     )
 }
 
+thread_local! {
+    static WITHIN: Cell<bool> = const { Cell::new(false) };
+    static ON_LOOK: Cell<Option<usize>> = const { Cell::new(None) };
+    static LOOK_CARDS: RefCell<Vec<ElementRef>> = const { RefCell::new(Vec::new()) };
+}
+
+/// What has the keyboard in the tour.
+pub fn focus() -> TourFocus {
+    match ON_LOOK.get() {
+        Some(ix) => TourFocus::Look(ix),
+        None if WITHIN.get() => TourFocus::Other,
+        None => TourFocus::Nothing,
+    }
+}
+
+/// Gives the keyboard to the look card at `ix` of `Look::ALL` while the looks show.
+pub fn focus_look(ix: usize) {
+    if let Some(card) = LOOK_CARDS.with_borrow(|cards| cards.get(ix).copied()) {
+        card.focus();
+    }
+}
+
+fn watch(r: ElementRef, within: impl Fn(bool) + 'static) {
+    let within = Rc::new(within);
+    let out = within.clone();
+    r.on_focus_in(move || within(true));
+    r.on_focus_out(move || out(false));
+}
+
 fn look(read: Read, hooks: &Rc<Hooks>, narrow: bool) -> AnyElement {
-    let looks = Look::ALL.into_iter().map(|l| {
+    let cards: Vec<ElementRef> = Look::ALL.iter().map(|_| element_ref()).collect();
+    for (ix, card) in cards.iter().enumerate() {
+        watch(*card, move |within| {
+            if within {
+                ON_LOOK.set(Some(ix));
+            } else if ON_LOOK.get() == Some(ix) {
+                ON_LOOK.set(None);
+            }
+        });
+    }
+    LOOK_CARDS.set(cards.clone());
+    let looks = Look::ALL.into_iter().zip(cards).map(|(l, card)| {
         let h = hooks.clone();
         let picked = move || look_of(read) == l;
         let frame = view()
@@ -362,6 +403,7 @@ fn look(read: Read, hooks: &Rc<Hooks>, narrow: bool) -> AnyElement {
             })
             .child(tour_art::preview(l));
         tab_stop(nsh_base::button().accessibility_label(l.label()).on_press(move || (h.look)(l)))
+            .element_ref(&card)
             .selected(picked)
             .w(px(if narrow { 0. } else { 280. }))
             .when(narrow, |b| b.flex_1())
@@ -611,8 +653,12 @@ pub fn tour(read: Read, hooks: Rc<Hooks>, client: Client, glided: bool) -> View 
     let scene = computed(move || read.with(|s| s.as_ref().map(|s| s.scene)));
     let narrow = computed(move || size.get().0 > 0. && size.get().0 < NARROW);
     let h = hooks.clone();
+    let root = element_ref();
+    watch(root, |within| WITHIN.set(within));
     let scenes = dynamic(move || {
         let narrow = narrow.get();
+        ON_LOOK.set(None);
+        LOOK_CARDS.set(Vec::new());
         Some(match scene.get()? {
             Scene::Hello => hello(read, &h, glided, size),
             Scene::Bring => bring(read, &h, narrow),
@@ -625,6 +671,7 @@ pub fn tour(read: Read, hooks: Rc<Hooks>, client: Client, glided: bool) -> View 
         .relative()
         .flex_1()
         .overflow_hidden()
+        .element_ref(&root)
         .on_layout(move |b: &Bounds<Points>| {
             let next = (b.size.width.0, b.size.height.0);
             if size.get_untracked() != next {

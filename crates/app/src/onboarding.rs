@@ -10,7 +10,7 @@ use browser_core::command::ENGINES;
 use browser_core::layout::TabPlacement;
 use browser_core::onboarding::glide;
 use browser_core::onboarding::privacy;
-use browser_core::onboarding::tour::{Look, Scene};
+use browser_core::onboarding::tour::{ArrowKey, Look, Scene, TourFocus, arrow_key};
 use browser_core::onboarding::{self as setup, ANGLES, APPS, Bar, Client, Flow, Follow, SAMPLE_TABS, Source, Step, Target};
 use browser_core::shortcuts::CtrlTab;
 use browser_core::theme_library::Tint;
@@ -370,18 +370,17 @@ enum TourKey {
 /// controls has the keyboard, and `look` is the look shown.
 fn tour_key(k: &gpui::Keystroke, scene: Option<Scene>, on_control: bool, look: usize) -> Option<TourKey> {
     let plain = !k.modifiers.modified();
-    let picking_look = scene == Some(Scene::Look);
-    if picking_look
-        && !on_control
-        && plain
-        && matches!(k.key.as_str(), "left" | "right")
-        && let Some(to) = browser_core::focus::arrow_choice(&k.key, look, Look::ALL.len())
+    let focus = if on_control { TourFocus::Other } else { TourFocus::Nothing };
+    if let Some(scene) = scene.filter(|_| plain)
+        && let Some(arrow) = arrow_key(&k.key, scene, focus, look)
     {
-        return Some(TourKey::Look(to));
+        return Some(match arrow {
+            ArrowKey::Look(to) => TourKey::Look(to),
+            ArrowKey::Back => TourKey::Back,
+        });
     }
     match k.key.as_str() {
         "enter" if !on_control && plain => Some(TourKey::Primary),
-        "left" if scene.is_some() && !on_control && plain => Some(TourKey::Back),
         "[" if k.modifiers.platform || k.modifiers.control => Some(TourKey::Back),
         "left" if k.modifiers.alt => Some(TourKey::Back),
         _ => None,
