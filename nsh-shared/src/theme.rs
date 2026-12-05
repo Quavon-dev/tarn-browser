@@ -379,6 +379,12 @@ impl Theme {
     pub fn profile_color(name: &str) -> Option<Rgba> {
         browser_core::space_card::color_rgb(name, &PROFILE_COLORS).map(rgb)
     }
+    /// The dot of a space where it stands out (`Tokens::space_mark`).
+    pub fn space_mark(color: &str, private: bool) -> Rgba {
+        let color = browser_core::space_card::color_rgb(color, &PROFILE_COLORS);
+        let light = Theme::is_light();
+        get(|t| rgba(t.space_mark(color, private, light)))
+    }
     pub fn monogram(host: &str) -> Rgba {
         let hash = host.bytes().fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32));
         rgb(MONOGRAM[hash as usize % MONOGRAM.len()])

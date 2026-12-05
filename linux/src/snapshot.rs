@@ -563,7 +563,7 @@ pub fn snapshot_with(b: &Browser, web_shown: bool, heavy: &HashSet<TabKey>) -> S
                 }
             })
             .collect(),
-        space_dots: browser_core::sidebar::space_dots(&b.model),
+        space_dots: browser_core::sidebar::space_dots(&b.model, browser_core::sidebar::SPACE_DOTS_TARGETS, |_| true),
         profile: b.model.current_space().map(|_| space_label(b, b.model.space_ix)).unwrap_or_default(),
         profile_color: profile_row.map(|p| p.color).unwrap_or_default(),
         space_name: b.model.current_space().map(|s| if s.private { space_label(b, b.model.space_ix) } else { s.space.name.clone() }).unwrap_or_default(),

@@ -350,12 +350,13 @@ pub(super) fn footer(ui: Ui) -> View {
 
 fn space_dots(ui: Ui) -> View {
     let (shown, spaces) = ui.snap.with(|s| (s.space_dots.clone(), s.spaces.clone()));
-    let dots = shown
+    let dots: Vec<_> = shown
         .dots
         .iter()
         .filter_map(|&ix| spaces.iter().find(|s| s.ix == ix))
         .map(|s| tarn_nsh_shared::sidebar::SpaceDot { ix: s.ix, name: s.name.clone(), color: s.color.clone(), private: s.private, current: s.current })
         .collect();
+    let more = shown.more + shown.dots.len() - dots.len();
     let pick = move |ix| {
         tarn_nsh_shared::motion::space_switch();
         act(ui, |b| b.switch_space_by_user(ix));
@@ -365,7 +366,7 @@ fn space_dots(ui: Ui) -> View {
             show(ui, Panel::SpaceMenu(key));
         }
     };
-    tarn_nsh_shared::sidebar::space_dots(dots, shown.more, pick, open)
+    tarn_nsh_shared::sidebar::space_dots(dots, more, pick, open)
 }
 
 fn space_switcher(ui: Ui) -> nsh_base::ButtonElement {

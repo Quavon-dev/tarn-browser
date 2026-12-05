@@ -597,18 +597,14 @@ fn footer(b: &Browser, titles: Div, cx: &mut Context<Browser>) -> Div {
 
 /// One dot per space to switch to, the current one a pill, and "+N" for those left out.
 fn space_dots(b: &Browser, cx: &mut Context<Browser>) -> Option<Div> {
-    let shown = browser_core::sidebar::space_dots(&b.model);
+    let shown = browser_core::sidebar::space_dots(&b.model, browser_core::sidebar::SPACE_DOTS, |_| true);
     if shown.dots.is_empty() {
         return None;
     }
     let dots = shown.dots.iter().enumerate().map(|(at, &ix)| {
         let space = &b.model.spaces[ix];
         let current = shown.current == Some(at);
-        let color = match (space.private, current) {
-            (true, _) => Theme::warning(),
-            (false, true) => space_tint(space).unwrap_or(Theme::space_label()),
-            (false, false) => Theme::faint(),
-        };
+        let color = if current || space.private { Theme::space_mark(&space.space.color, space.private) } else { Theme::faint() };
         keyboard_row(div().id(("space-dot", ix)), move |b, w, cx| b.space_menu(ix, w, cx), cx)
             .h(px(20.))
             .px(px(3.))
@@ -616,6 +612,8 @@ fn space_dots(b: &Browser, cx: &mut Context<Browser>) -> Option<Div> {
             .items_center()
             .rounded(px(Theme::radius_row()))
             .cursor_pointer()
+            .relative()
+            .child(hover_fill(Theme::radius_row()))
             .tooltip(tooltip(SharedString::from(browser_core::sidebar::space_dot_label(&space.space.name, current)), None))
             .on_click(cx.listener(move |b, _, w, cx| b.switch_space(ix, w, cx)))
             .child(div().w(px(if current { 16. } else { 6. })).h(px(6.)).rounded(px(3.)).bg(color))
@@ -629,6 +627,8 @@ fn space_dots(b: &Browser, cx: &mut Context<Browser>) -> Option<Div> {
             .items_center()
             .rounded(px(Theme::radius_row()))
             .cursor_pointer()
+            .relative()
+            .child(hover_fill(Theme::radius_row()))
             .text_size(px(TEXT_SMALL))
             .text_color(Theme::faint())
             .tooltip(tooltip(SharedString::from(browser_core::sidebar::more_spaces_label(shown.more)), None))

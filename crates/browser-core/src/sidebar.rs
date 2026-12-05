@@ -498,6 +498,9 @@ pub fn neighbour_space(model: &Model, step: Step, allowed: impl Fn(&SpaceRef) ->
 /// How many dots the sidebar's bottom bar shows before the rest become "+N".
 pub const SPACE_DOTS: usize = 5;
 
+/// `SPACE_DOTS` where each dot is a full-size target, so the space name keeps its room.
+pub const SPACE_DOTS_TARGETS: usize = 3;
+
 /// The dots of the sidebar's bottom bar: `dots` are `model.spaces` indices in order, `current`
 /// is where the current space sits among them, and `more` counts the spaces left out.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -507,10 +510,11 @@ pub struct SpaceDots {
     pub more: usize,
 }
 
-/// One dot per space the switcher lists, none while there is only one, the current always among them.
-pub fn space_dots(model: &Model) -> SpaceDots {
-    let shown: Vec<usize> = (0..model.spaces.len()).filter(|&ix| model.space_shown(ix)).collect();
-    dots_for(&shown, model.space_ix, SPACE_DOTS)
+/// One dot per space the switcher lists and `allowed` lets this process show, at most `cap`, none
+/// while there is only one; past the cap the current space takes the last dot.
+pub fn space_dots(model: &Model, cap: usize, allowed: impl Fn(&SpaceRef) -> bool) -> SpaceDots {
+    let shown: Vec<usize> = (0..model.spaces.len()).filter(|&ix| model.space_shown(ix) && allowed(&model.spaces[ix])).collect();
+    dots_for(&shown, model.space_ix, cap)
 }
 
 fn dots_for(shown: &[usize], current: usize, cap: usize) -> SpaceDots {
@@ -1156,16 +1160,51 @@ mod tests {
     #[test]
     fn space_dots_skip_hidden_spaces_but_not_the_current_one() {
         let (_dir, core, mut model) = opened();
-        assert_eq!(space_dots(&model), SpaceDots::default());
+        assert_eq!(space_dots(&model, SPACE_DOTS, |_| true), SpaceDots::default());
         let profile = model.spaces[0].space.profile_id;
         core.disk.create_space(profile, "Work", "").unwrap();
         core.disk.create_space(profile, "Play", "").unwrap();
         model.reload_spaces(&core);
-        assert_eq!(space_dots(&model), SpaceDots { dots: vec![0, 1, 2], current: Some(0), more: 0 });
+        assert_eq!(space_dots(&model, SPACE_DOTS, |_| true), SpaceDots { dots: vec![0, 1, 2], current: Some(0), more: 0 });
         model.spaces[1].space.hidden = true;
-        assert_eq!(space_dots(&model).dots, vec![0, 2]);
+        assert_eq!(space_dots(&model, SPACE_DOTS, |_| true).dots, vec![0, 2]);
         model.space_ix = 1;
-        assert_eq!(space_dots(&model), SpaceDots { dots: vec![0, 1, 2], current: Some(1), more: 0 });
+        assert_eq!(space_dots(&model, SPACE_DOTS, |_| true), SpaceDots { dots: vec![0, 1, 2], current: Some(1), more: 0 });
+    }
+
+    #[test]
+    fn space_dots_keep_the_current_space_in_the_last_slot_past_the_real_cap() {
+        let (_dir, core, mut model) = opened();
+        let profile = model.spaces[0].space.profile_id;
+        for name in ["Work", "Study", "Travel", "Music", "Garden", "Cooking", "Sport", "Reading", "Photos", "Taxes"] {
+            core.disk.create_space(profile, name, "").unwrap();
+        }
+        model.reload_spaces(&core);
+        model.space_ix = 10;
+        let shown = space_dots(&model, SPACE_DOTS, |_| true);
+        assert_eq!(shown, SpaceDots { dots: vec![0, 1, 2, 3, 10], current: Some(SPACE_DOTS - 1), more: 6 });
+        let targets = space_dots(&model, SPACE_DOTS_TARGETS, |_| true);
+        assert_eq!(targets, SpaceDots { dots: vec![0, 1, 10], current: Some(2), more: 8 });
+    }
+
+    #[test]
+    fn space_dots_leave_out_spaces_the_process_may_not_show() {
+        let (_dir, core, mut model) = opened();
+        let profile = model.spaces[0].space.profile_id;
+        core.disk.create_space(profile, "Work", "").unwrap();
+        core.disk.create_space(profile, "Private", "").unwrap();
+        model.reload_spaces(&core);
+        model.spaces[2].private = true;
+        model.space_ix = 2;
+        let private_process = |s: &SpaceRef| s.private;
+        assert_eq!(space_dots(&model, SPACE_DOTS, private_process), SpaceDots::default(), "only the private space is left, so no dots");
+        core.disk.create_space(profile, "Burner", "").unwrap();
+        model.reload_spaces(&core);
+        model.spaces[2].private = true;
+        model.spaces[3].private = true;
+        model.space_ix = 2;
+        assert_eq!(space_dots(&model, SPACE_DOTS, private_process), SpaceDots { dots: vec![2, 3], current: Some(0), more: 0 });
+        assert_eq!(space_dots(&model, SPACE_DOTS, |_| true).dots, vec![0, 1, 2, 3]);
     }
 
     #[test]

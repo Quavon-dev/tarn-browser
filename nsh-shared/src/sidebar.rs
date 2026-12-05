@@ -6,7 +6,7 @@ use nsh_base::{ButtonElement, button};
 use nsh_core::element::StyleRefinement;
 use nsh_core::prelude::*;
 
-use crate::controls::{icon_button, tip};
+use crate::controls::{icon_button, target_size, tip};
 use crate::icons;
 use crate::theme::{PROFILE_COLORS, TEXT, TEXT_SMALL, TOOLBAR_HEIGHT, Theme};
 
@@ -241,18 +241,14 @@ pub struct SpaceDot {
 /// show as "+N", which opens the space menu like the switcher.
 pub fn space_dots(dots: Vec<SpaceDot>, more: usize, pick: impl Fn(usize) + Clone + 'static, open: impl Fn() + 'static) -> View {
     let dot = move |d: SpaceDot| {
-        let color = match (d.private, d.current) {
-            (true, _) => Theme::warning(),
-            (false, true) => Theme::profile_color(&d.color).unwrap_or(Theme::space_label()),
-            (false, false) => Theme::faint(),
-        };
+        let color = if d.current || d.private { Theme::space_mark(&d.color, d.private) } else { Theme::faint() };
         let name = browser_core::sidebar::space_dot_label(&d.name, d.current);
         let pick = pick.clone();
         let ix = d.ix;
         view().tooltip(tip(&name, Placement::Top)).child(
             crate::controls::pressable(name.clone(), move || pick(ix))
-                .h(px(20.))
-                .px(px(3.))
+                .w(px(target_size()))
+                .h(px(target_size()))
                 .items_center()
                 .justify_center()
                 .rounded(px(Theme::radius_small()))
@@ -261,7 +257,8 @@ pub fn space_dots(dots: Vec<SpaceDot>, more: usize, pick: impl Fn(usize) + Clone
     };
     let more = (more > 0).then(|| {
         crate::controls::pressable(browser_core::sidebar::more_spaces_label(more), open)
-            .h(px(20.))
+            .min_w(px(target_size()))
+            .h(px(target_size()))
             .px_1()
             .items_center()
             .justify_center()

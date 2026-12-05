@@ -1437,9 +1437,9 @@ fn footer(bar: Bar) -> View {
 
 fn space_dots(bar: Bar) -> View {
     let ui = bar.ui;
-    let (shown, dots) = ui.read(|s| {
-        let shown = bar::space_dots(&s.model);
-        let dots = shown
+    let (more, dots) = ui.read(|s| {
+        let shown = s.space_dots();
+        let dots: Vec<_> = shown
             .dots
             .iter()
             .filter_map(|&ix| {
@@ -1453,13 +1453,13 @@ fn space_dots(bar: Bar) -> View {
                 })
             })
             .collect();
-        (shown, dots)
+        (shown.more + shown.dots.len() - dots.len(), dots)
     });
     let pick = move |ix| {
         motion::space_switch();
         act(ui, move |s| s.choose_space(ix, browser_core::now()));
     };
-    tarn_nsh_shared::sidebar::space_dots(dots, shown.more, pick, move || open_menu(bar, Target::Space, Point::new(Points(0.), Points(0.))))
+    tarn_nsh_shared::sidebar::space_dots(dots, more, pick, move || open_menu(bar, Target::Space, Point::new(Points(0.), Points(0.))))
 }
 
 fn background(ui: Ui) -> AnyElement {
