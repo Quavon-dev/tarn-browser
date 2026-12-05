@@ -610,8 +610,8 @@ All notable changes to Tarn are documented in this file. The format is based on
   you had set to Ctrl+H or Ctrl+J goes back to its default.
 - On Windows, Chrome's own download bubble no longer opens over the
   page when a download starts; Tarn's download notice and list show it, as in WebKit tabs.
-- On macOS and Windows, a narrow address field no longer cuts "Not Secure — " down to "Secure — "
-  for a plain HTTP page: the warning shortens before the host and is never cut from its start.
+- On macOS, Windows and Linux, a narrow address field no longer cuts "Not Secure — " down to
+  "Secure — " for a plain HTTP page: the warning shortens before the host and is never cut from its start.
 - Find in page in Chromium tabs selects the first match as you type and shows "1 of 3", as in
   WebKit tabs, instead of only highlighting the matches until you press Enter.
 - On Windows, Settings › Extensions no longer speaks of Safari extensions and the Mac App Store

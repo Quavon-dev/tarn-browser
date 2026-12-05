@@ -54,22 +54,26 @@ pub(super) fn header(ui: Ui) -> View {
 /// The address field as a round pill, with the extension buttons beside it.
 fn address(ui: Ui) -> View {
     let hovered = signal(false);
-    let host =
-        move || ui.snap.with(|s| if s.url == crate::browser::START_URL || s.url.is_empty() { String::new() } else { crate::input::display_host(&s.url) });
+    let host = move || {
+        ui.snap.with(|s| if s.url == crate::browser::START_URL { None } else { url::Url::parse(&s.url).ok().map(|u| browser_core::command::address(&u)) })
+    };
     let shown =
         controls::pressable("Address", move || super::open_palette(ui)).flex_row().flex_1().min_w(px(0.)).h_full().items_center().child(dynamic(move || {
-            let host = host();
-            if host.is_empty() {
+            let Some((host, insecure)) = host() else {
                 return view().flex_1().min_w(px(0.)).child(body("Search or type a URL").text_color(Secure::faint()).truncate());
-            }
-            // Clipped from the start, so a host too wide for the pill keeps its registrable domain.
+            };
+            let color = if insecure { Secure::warning() } else { Secure::text() };
+            // "Not Secure" gives way first and keeps "Not"; the host is clipped from the start, so a
+            // host too wide for the pill keeps its registrable domain.
             view()
                 .flex_row()
                 .flex_1()
                 .min_w(px(0.))
-                .overflow_hidden()
-                .justify_end()
-                .child(body(host).text_color(if ui.snap.with(|s| s.secure) { Secure::text() } else { Secure::warning() }).flex_shrink(0.))
+                .gap(px(4.))
+                .children(insecure.then(|| {
+                    view().min_w(px(34.)).flex_shrink(1000.).overflow_hidden().child(body("Not Secure —").text_color(color).number_of_lines(1).flex_shrink(0.))
+                }))
+                .child(view().flex_row().flex_shrink(1.).min_w(px(0.)).overflow_hidden().justify_end().child(body(host).text_color(color).flex_shrink(0.)))
                 .child(view().flex_1())
         }));
     let has_host = computed(move || !ui.snap.with(|s| s.host.is_empty()));
