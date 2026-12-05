@@ -348,26 +348,43 @@ impl Browser {
             return cx.stop_propagation();
         }
         let on_control = s.focus.contains_focused(window, cx) && !s.focus.is_focused(window);
-        let in_tour = s.flow.scene().is_some();
-        let picking_look = s.flow.scene() == Some(Scene::Look);
-        let k = &e.keystroke;
         let look = Look::ALL.iter().position(|l| *l == s.tour.shown_look()).unwrap_or(0);
-        let next_look = (picking_look && !on_control && !k.modifiers.modified())
-            .then(|| browser_core::focus::arrow_choice(&k.key, look, Look::ALL.len()))
-            .flatten()
-            .filter(|_| matches!(k.key.as_str(), "left" | "right"));
-        if let Some(to) = next_look {
-            self.setup_choose(window, cx, |s| s.flow.choices.pick_look(Look::ALL[to]));
-            return cx.stop_propagation();
-        }
-        match k.key.as_str() {
-            "enter" if !on_control && !k.modifiers.modified() => self.tour_primary(window, cx),
-            "left" if in_tour && (!on_control || picking_look) && !k.modifiers.modified() => self.setup_back(window, cx),
-            "[" if k.modifiers.platform || k.modifiers.control => self.setup_back(window, cx),
-            "left" if k.modifiers.alt => self.setup_back(window, cx),
-            _ => return,
+        match tour_key(&e.keystroke, s.flow.scene(), on_control, look) {
+            Some(TourKey::Look(to)) => self.setup_choose(window, cx, |s| s.flow.choices.pick_look(Look::ALL[to])),
+            Some(TourKey::Primary) => self.tour_primary(window, cx),
+            Some(TourKey::Back) => self.setup_back(window, cx),
+            None => return,
         }
         cx.stop_propagation();
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum TourKey {
+    Look(usize),
+    Primary,
+    Back,
+}
+
+/// What a key does in setup when no control used it: `on_control` is true while one of setup's
+/// controls has the keyboard, and `look` is the look shown.
+fn tour_key(k: &gpui::Keystroke, scene: Option<Scene>, on_control: bool, look: usize) -> Option<TourKey> {
+    let plain = !k.modifiers.modified();
+    let picking_look = scene == Some(Scene::Look);
+    if picking_look
+        && !on_control
+        && plain
+        && matches!(k.key.as_str(), "left" | "right")
+        && let Some(to) = browser_core::focus::arrow_choice(&k.key, look, Look::ALL.len())
+    {
+        return Some(TourKey::Look(to));
+    }
+    match k.key.as_str() {
+        "enter" if !on_control && plain => Some(TourKey::Primary),
+        "left" if scene.is_some() && !on_control && plain => Some(TourKey::Back),
+        "[" if k.modifiers.platform || k.modifiers.control => Some(TourKey::Back),
+        "left" if k.modifiers.alt => Some(TourKey::Back),
+        _ => None,
     }
 }
 
@@ -2056,5 +2073,18 @@ mod tests {
         }
         assert_eq!(privacy_setter(privacy::BLOCK_DANGEROUS), Some(PrivacySetter::Pref(crate::prefs::Pref::BlockMalware)));
         assert_eq!(privacy_setter(privacy::UPDATE_CHECKS), Some(PrivacySetter::Pref(crate::prefs::Pref::UpdateChecks)));
+    }
+
+    #[test]
+    fn left_goes_back_only_when_no_control_keeps_it() {
+        use super::{Scene, TourKey, tour_key};
+        let key = |k: &str| gpui::Keystroke::parse(k).unwrap();
+        assert_eq!(tour_key(&key("left"), Some(Scene::Look), false, 0), Some(TourKey::Back));
+        assert_eq!(tour_key(&key("left"), Some(Scene::Look), false, 1), Some(TourKey::Look(0)));
+        assert_eq!(tour_key(&key("right"), Some(Scene::Look), false, 0), Some(TourKey::Look(1)));
+        assert_eq!(tour_key(&key("left"), Some(Scene::Look), true, 0), None);
+        assert_eq!(tour_key(&key("left"), Some(Scene::Shield), true, 0), None);
+        assert_eq!(tour_key(&key("alt-left"), Some(Scene::Look), true, 0), Some(TourKey::Back));
+        assert_eq!(tour_key(&key("enter"), Some(Scene::Look), true, 0), None);
     }
 }

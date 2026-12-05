@@ -725,7 +725,16 @@ fn looks(s: &Setup, shown: Look, p: Paints, cx: &mut Context<Browser>) -> AnyEle
                 .child(window)
                 .child(div().mt(p.u(12.)).font_weight(FontWeight::MEDIUM).child(look.label()))
                 .on_click(cx.listener(move |b, _, window, cx| b.setup_choose(window, cx, |s| s.flow.choices.pick_look(look))));
-            arrow_keys(card, ix, Look::ALL.len(), cx, |b, to, window, cx| b.setup_choose(window, cx, move |s| s.flow.choices.pick_look(Look::ALL[to])))
+            let card =
+                arrow_keys(card, ix, Look::ALL.len(), cx, |b, to, window, cx| b.setup_choose(window, cx, move |s| s.flow.choices.pick_look(Look::ALL[to])));
+            card.when(ix == 0, |card| {
+                card.on_key_down(cx.listener(|b, e: &gpui::KeyDownEvent, window, cx| {
+                    if super::tour_key(&e.keystroke, Some(Scene::Look), false, 0) == Some(super::TourKey::Back) {
+                        b.setup_back(window, cx);
+                        cx.stop_propagation();
+                    }
+                }))
+            })
         })
         .collect::<Vec<_>>();
     let tabs = s.flow.offers_tabs().then(|| {
