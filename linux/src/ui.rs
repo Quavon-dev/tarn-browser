@@ -3074,13 +3074,6 @@ fn open_settings(ui: Ui, pane: tarn_nsh_shared::panes::Pane) {
     }
 }
 
-fn shift_held() -> bool {
-    use webkit6::gdk;
-    use webkit6::prelude::*;
-    let keyboard = gdk::Display::default().and_then(|d| d.default_seat()).and_then(|s| s.keyboard());
-    keyboard.is_some_and(|k| k.modifier_state().contains(gdk::ModifierType::SHIFT_MASK))
-}
-
 fn keep_placement(ui: Ui, here: WindowRef) {
     let saved = here.is_main().then(|| read(ui, |b| b.core.disk.setting(PLACEMENT).ok().flatten()).flatten()).flatten();
     if let Some(placement) = saved.and_then(|json| serde_json::from_str::<WindowPlacement>(&json).ok()) {
@@ -3565,9 +3558,11 @@ pub fn App() -> impl IntoElement {
     LAUNCHING.set(saved.len().max(1));
     let mut rows = saved.into_iter();
     let ui = new_ui(rows.next().unwrap_or_default(), None);
-    if shift_held() {
-        act(ui, Browser::enter_safe_mode);
-    }
+    drop(spawn(async move {
+        if peek::held(webkit6::gdk::ModifierType::SHIFT_MASK).await {
+            act(ui, Browser::enter_safe_mode);
+        }
+    }));
     rows.for_each(|row| open_browser_window(row, None));
     LAUNCH_ARGS.set(std::env::args().skip(1).collect());
     drop(spawn(async move {

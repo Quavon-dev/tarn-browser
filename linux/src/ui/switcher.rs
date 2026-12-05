@@ -33,11 +33,17 @@ fn watch(ui: Ui, at: u64) {
         if presses(ui) != Some(at) {
             return;
         }
-        if peek::held(webkit6::gdk::ModifierType::CONTROL_MASK) {
-            watch(ui, at);
-        } else {
-            act(ui, Browser::commit_switcher);
-        }
+        drop(spawn(async move {
+            let held = peek::held(webkit6::gdk::ModifierType::CONTROL_MASK).await;
+            if presses(ui) != Some(at) {
+                return;
+            }
+            if held {
+                watch(ui, at);
+            } else {
+                act(ui, Browser::commit_switcher);
+            }
+        }));
     });
 }
 

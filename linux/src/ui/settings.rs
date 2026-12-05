@@ -128,13 +128,13 @@ fn shield_card(ui: Ui, card: Card) -> AnyElement {
 
 fn save_card(ui: Ui, card: Card) {
     let svg = front_svg(&card, true, !Theme::is_light());
-    let Some(png) = card_png(&svg) else {
-        return act(ui, |b| b.show_toast("The card could not be drawn as an image", None));
-    };
     let dialog =
         SaveDialog::new().file_name("Tarn Shield card.png").filter(FileFilter::new("PNG image", ["png"])).directory(crate::webview::session::downloads_dir());
     ui.root.run(|| {
         drop(spawn(async move {
+            let Ok(Some(png)) = run_on_main_thread(move || card_png(&svg)).await else {
+                return act(ui, |b| b.show_toast("The card could not be drawn as an image", None));
+            };
             let Ok(Some(path)) = pick_save_path(dialog).await else { return };
             let saved = std::fs::write(&path, png);
             act(ui, |b| b.show_toast(if saved.is_ok() { "Card saved" } else { "The card could not be saved" }, None));
