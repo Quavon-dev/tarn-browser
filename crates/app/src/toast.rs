@@ -528,12 +528,13 @@ impl Render for ToastWindow {
         let (inner_width, total) = (f32::from(area.width) - 2. * POPOVER_INSET, f32::from(area.height));
         let heights: Vec<f32> = stack.iter().map(|t| card_height(toast_size(t, window).1)).collect();
         let (front, tallest) = (heights[0], heights.iter().copied().fold(0., f32::max));
-        let spread = b.toast.over;
+        let (spread, stacked_up) = (b.toast.over, stack.len() > 1);
         if stack.iter().any(|t| t.clock.is_some_and(|c| c.running())) {
             window.request_animation_frame();
         }
         let cards = stack.iter().zip(heights).enumerate().rev().map(|(depth, (toast, height))| {
-            let card = if toast.owner.is_some() { secure_card(toast, main) } else { card(toast, main) };
+            let build = || if toast.owner.is_some() { secure_card(toast, main) } else { card(toast, main) };
+            let card = if stacked_up { Theme::without_liquid(build) } else { build() };
             let id = toast.serial;
             let place = Place { inner_width, total, front, tallest, height };
             let card = Rc::new(RefCell::new(Some(card)));
