@@ -475,6 +475,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- On Linux the compact address field shows the Shield, the address and the page title on one line
+  again, instead of stacked under the toolbar.
 - On macOS and Windows, a window with no tab open takes your typing in its start card when you come
   back to it, as it does when Tarn starts in front.
 - On iOS and Android the address field opens the full keyboard with a space bar, so you can type a

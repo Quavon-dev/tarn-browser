@@ -1765,6 +1765,7 @@ fn compact_address(ui: Ui) -> View {
     let hovered = signal(false);
     let has_host = computed(move || !ui.snap.with(|s| s.host.is_empty()));
     let field = controls::pressable("Address", move || open_palette(ui))
+        .flex_row()
         .flex_1()
         .min_w(px(0.))
         .h(px(COMPACT_FIELD))
