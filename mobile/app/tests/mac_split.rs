@@ -44,6 +44,7 @@ fn a_pinned_tab_closed_from_its_split_pane_is_unloaded_in_the_mac_layout() {
     app.press("label:Close Settings").unwrap();
     app.wait_for_gone("label:Close Settings", WAIT).unwrap();
 
+    open(&mut app, "example.net", "example.net");
     open(&mut app, "example.com", "example.com");
     app.press_key("mod+d").unwrap();
     app.wait_for_gone("Pin tabs from their menu", WAIT).unwrap();
@@ -55,5 +56,5 @@ fn a_pinned_tab_closed_from_its_split_pane_is_unloaded_in_the_mac_layout() {
     app.press(&format!("id:pane >> nth={pinned} >> label:Close Tab")).unwrap();
     app.wait_for_gone("id:pane", WAIT).unwrap();
     assert!(!app.screen().shows("Pin tabs from their menu"), "the pinned tab stays pinned");
-    assert_eq!(app.screen().count("id:tab").unwrap(), 3, "the pinned tab keeps its row beside the start tab and example.org");
+    assert_eq!(app.screen().count("id:tab").unwrap(), 3, "the pinned tab keeps its row beside example.net and example.org");
 }

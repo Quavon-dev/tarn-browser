@@ -119,7 +119,7 @@ fn phone_snippets_assistant_tabs_capture_and_density() {
 
     open(&mut app, "example.com");
     open(&mut app, "example.org");
-    app.press("label:Tabs 3").unwrap();
+    app.press("label:Tabs 2").unwrap();
     app.wait_for("label:example.org").unwrap();
     app.long_press("label:example.org").unwrap();
     app.wait_for("label:Clean Up").unwrap();
@@ -149,7 +149,7 @@ fn phone_snippets_assistant_tabs_capture_and_density() {
     assert!(app.screen().matches("label:API key").unwrap(), "Claude API asks for its key");
     app.press("label:Done").unwrap();
 
-    app.press("label:Tabs 3").unwrap();
+    app.press("label:Tabs 2").unwrap();
     app.wait_for("label:example.org").unwrap();
     app.long_press("label:example.org").unwrap();
     app.wait_for("label:Group with Assistant").expect("AI on offers Group with Assistant");

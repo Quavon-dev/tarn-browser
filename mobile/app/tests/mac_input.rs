@@ -52,11 +52,13 @@ fn the_mac_layout_answers_the_macos_keys() {
     app.wait_for_gone("id:palette-field", WAIT).unwrap();
     tabs(&mut app, 1);
 
-    app.press_key("mod+t").unwrap();
-    app.wait_for("id:palette-field").unwrap();
-    app.type_text("id:palette-field", "example.org").unwrap();
-    app.submit("id:palette-field").unwrap();
-    tabs(&mut app, 2);
+    for (address, n) in [("example.net", 1), ("example.org", 2)] {
+        app.press_key("mod+t").unwrap();
+        app.wait_for("id:palette-field").unwrap();
+        app.type_text("id:palette-field", address).unwrap();
+        app.submit("id:palette-field").unwrap();
+        tabs(&mut app, n);
+    }
     app.press_key("mod+k").unwrap();
     app.press_key("escape").unwrap();
     app.press_key("mod+1").unwrap();
@@ -125,7 +127,7 @@ fn the_mac_layout_answers_the_macos_keys() {
         app.wait_for_gone(entry, WAIT).unwrap();
     }
 
-    app.long_press("label:New Tab >> nth=1").unwrap();
+    app.long_press("id:tab").unwrap();
     app.press("label:New Group").unwrap();
     app.wait_for("label:Group 1").unwrap();
     app.press_key("mod+t").unwrap();
