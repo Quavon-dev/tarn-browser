@@ -942,10 +942,7 @@ fn start(b: &Browser, reduce: bool, cx: &mut Context<Browser>) -> AnyElement {
         .flex_col()
         .map(|d| match Theme::liquid() {
             Some(_) => ui::glass::control(d, Theme::radius_card()),
-            None => ui::glass::floating(
-                d.panel_fill(Theme::radius_card(), Theme::surface(), Some(Elevation::Modal.offset_blur()), Theme::surface_gradient()),
-                Theme::radius_card(),
-            ),
+            None => ui::glass::floating(d.panel_fill(Theme::radius_card(), Theme::surface(), None, Theme::surface_gradient()), Theme::radius_card()),
         })
         .text_size(px(TEXT))
         .when(!typing, |d| d.cursor_pointer().on_click(cx.listener(|b, _, w, cx| b.open_command(CommandMode::NewTab, w, cx))))

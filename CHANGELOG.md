@@ -8,6 +8,9 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
+- The start page's search card no longer casts a wide soft shadow around itself, and an empty space
+  shows only its New tab row in the sidebar, without the "Tabs you open here stay in this space."
+  note, on every client.
 - Tarn looks more finished on every client. Buttons, tiles and the selected row look raised, with a
   light top edge and a soft shadow, and fields and switches look sunken, without outlines. Text
   follows one tighter scale with headings in sentence case. The command bar is quieter: no boxes

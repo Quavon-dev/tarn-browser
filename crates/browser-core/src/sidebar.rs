@@ -142,10 +142,6 @@ pub fn start_pins(model: &Model) -> Vec<TabKey> {
     strip(model).start_pins().to_vec()
 }
 
-/// What the sidebar says under "New tab" in a space without a tab or folder, where it leaves out
-/// the rule and Tidy.
-pub const EMPTY_SPACE_HINT: &str = "Tabs you open here stay in this space.";
-
 pub fn space_empty(model: &Model) -> bool {
     model.tabs.is_empty() && model.folders.is_empty()
 }

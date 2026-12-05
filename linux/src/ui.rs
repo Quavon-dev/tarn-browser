@@ -1244,7 +1244,6 @@ fn sidebar(ui: Ui, card: bool) -> View {
         .child(sidebar_rows(ui, true))
         .child(when(move || !empty(), move || chrome::tidy(ui)))
         .child(new_tab_row(ui))
-        .child(when(empty, move || view().pl(px(36.)).pr_2().child(small(browser_core::sidebar::EMPTY_SPACE_HINT.to_owned()).text_color(Theme::faint()))))
         .child(sidebar_rows(ui, false));
     view()
         .flex_col()
@@ -2448,7 +2447,8 @@ fn start_card(ui: Ui) -> AnyElement {
                 .flex_col()
                 .w(px(CARD_WIDTH))
                 .rounded(px(Theme::radius_card()))
-                .lifted((18., 48.))
+                .bg(Theme::surface())
+                .raised()
                 .child(input_row)
                 .child(invalid_note(ui))
                 .child(when(typing, move || suggestion_rows(ui, ui.command, false, opening).mb_1().border_t_1().border_color(Theme::hairline())))
