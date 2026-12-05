@@ -129,6 +129,12 @@ pub fn go_args(data: &Value) -> Option<(i32, Url)> {
     Some((offset, Url::parse(data.get("url")?.as_str()?).ok()?))
 }
 
+/// Whether the entry a list showed as `shown` still holds it as `current`, compared as parsed
+/// addresses, as every engine compares them.
+pub fn still_shown(shown: &str, current: &str) -> bool {
+    matches!((Url::parse(shown), Url::parse(current)), (Ok(a), Ok(b)) if a == b)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -186,5 +192,15 @@ mod tests {
         assert_eq!(go_args(&json!({ "offset": 1 })), None);
         assert_eq!(read_args(&json!({ "back": false })), Some(false));
         assert_eq!((heading(true), heading(false)), ("Back History", "Forward History"));
+    }
+
+    #[test]
+    fn an_entry_is_still_shown_when_its_parsed_address_matches() {
+        let shown = Url::parse("https://a.example/?q=it's").unwrap();
+        assert_eq!(shown.as_str(), "https://a.example/?q=it%27s");
+        assert!(still_shown(shown.as_str(), "https://a.example/?q=it's"));
+        assert!(still_shown("https://A.example/b", "https://a.example/b"));
+        assert!(!still_shown("https://a.example/b", "https://a.example/c"));
+        assert!(!still_shown("https://a.example/", "not a url"));
     }
 }

@@ -299,7 +299,7 @@ final class TarnWebView implements NshComponent {
             case "goToHistory" -> {
                 int offset = map.get("offset") instanceof Number n ? n.intValue() : 0;
                 String url = Prompts.text(map, "url");
-                if (offset != 0 && Math.abs(offset) <= HISTORY_SHOWN && url != null && url.equals(historyUrl(offset))) step(offset);
+                if (offset != 0 && Math.abs(offset) <= HISTORY_SHOWN && url != null && Native.historyMatches(url, historyUrl(offset))) step(offset);
             }
             case "reload" -> reload();
             case "reloadFromOrigin" -> {

@@ -99,6 +99,8 @@ final class Native {
 
     static native int historyShown();
 
+    static native boolean historyMatches(String shown, String current);
+
     static native int downloadBurst();
 
     static native String readerScript(String page, boolean probe);

@@ -163,6 +163,12 @@ pub extern "system" fn Java_dev_tarn_android_Native_historyShown(_: JNIEnv, _: J
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_historyMatches(mut env: JNIEnv, _: JClass, shown: JString, current: JString) -> jboolean {
+    let current = string(&mut env, &current);
+    string(&mut env, &shown).zip(current).is_some_and(|(shown, current)| browser_core::page_history::still_shown(&shown, &current)).into()
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_tarn_android_Native_downloadBurst(_: JNIEnv, _: JClass) -> jint {
     jint::try_from(engine::view_policy::DOWNLOAD_BURST).unwrap_or(0)
 }
