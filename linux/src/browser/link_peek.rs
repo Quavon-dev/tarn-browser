@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use browser_core::https_page::HttpsPage;
+use browser_core::https_page::{Failure, HttpsPage, Upgrade};
 use browser_core::tabs::TabKey;
 use serde_json::{Value, json};
 use shield::{Category, ShieldLevel};
@@ -165,8 +165,9 @@ impl Browser {
             ("blocked", "listed") => Category::parse(&text("category")).is_some_and(Category::warns),
             ("blocked", "https_only") => url.is_some_and(|u| HttpsPage::refused(&u, level(&u)).is_some()),
             ("failed", _) => {
-                let asked = Url::parse(&peek.url).ok().filter(|u| u.scheme() == "http").and_then(|u| u.host_str().map(str::to_owned));
-                url.is_some_and(|u| HttpsPage::failed(&u, asked.as_deref(), level(&u), "").is_some())
+                let failure = Failure::from_event(data["domain"].as_str(), None, &text("message"));
+                let asked = Url::parse(&peek.url).ok();
+                url.zip(asked).is_some_and(|(u, asked)| Upgrade::asked(&asked).failed(&u, level(&u), failure, "").is_some())
             }
             _ => false,
         }

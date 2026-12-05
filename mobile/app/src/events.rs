@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use browser_core::https_page::HttpsPage;
+use browser_core::https_page::{Failure, HttpsPage};
 use browser_core::prompts::Prompt;
 use browser_core::suggest;
 use browser_core::tabs::TabKey;
@@ -90,8 +90,11 @@ impl<D: Platform> Shell<D> {
                     page.loading = false;
                     suggest::typed_visit(&mut page.typed, &text(data, "url").unwrap_or_default());
                     let message = text(data, "message");
-                    let upgraded = page.upgraded.take();
-                    match url.zip(level).and_then(|(u, l)| HttpsPage::failed(&u, upgraded.as_deref(), l, message.as_deref().unwrap_or_default())) {
+                    let message_text = message.as_deref().unwrap_or_default();
+                    let failure = Failure::from_event(data["domain"].as_str(), data["code"].as_i64(), message_text);
+                    let https = url.zip(level).and_then(|(u, l)| page.upgrade.failed(&u, l, failure, message_text));
+                    page.upgrade.clear();
+                    match https {
                         Some(https) => page.https = Some(https),
                         None => page.error = message,
                     }
@@ -111,7 +114,7 @@ impl<D: Platform> Shell<D> {
                     suggest::typed_visit(&mut page.typed, &url);
                 }
                 let reason = text(data, "reason").unwrap_or_default();
-                let refused = (reason == "https_only")
+                let refused = (reason == "https_only" && data["user"].as_bool() == Some(true))
                     .then(|| Url::parse(&url).ok())
                     .flatten()
                     .and_then(|u| HttpsPage::refused(&u, self.model.level_for(&self.core, key, u.as_str())));
@@ -245,7 +248,7 @@ impl<D: Platform> Shell<D> {
             page.error = None;
             page.cert = None;
             page.https = None;
-            page.upgraded = None;
+            page.upgrade.clear();
             page.engine_error_page = false;
         }
         let saved = if committed { Some(url) } else { self.pages.get(&key).and_then(|p| p.committed.clone()) };

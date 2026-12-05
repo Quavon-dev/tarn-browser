@@ -542,7 +542,7 @@ impl<D: Platform> Shell<D> {
         if counter == Counter::HttpsUpgrades
             && let Some(page) = self.pages.get_mut(&key)
         {
-            page.upgraded = url.as_ref().and_then(|u| u.host_str().map(str::to_owned));
+            page.upgrade.record(url.as_ref().and_then(Url::host_str));
         }
         if counter == Counter::PopupsBlocked && url.as_ref().is_none_or(shield::rules::local_target) {
             return;

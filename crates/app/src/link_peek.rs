@@ -4,7 +4,7 @@
 use std::rc::Rc;
 use std::time::Instant;
 
-use browser_core::https_page::HttpsPage;
+use browser_core::https_page::{Failure, HttpsPage, Upgrade};
 use engine::{Event, Host, PromptKind, WebView};
 use futures::StreamExt;
 use futures::channel::mpsc;
@@ -22,7 +22,6 @@ use ui::text::bounded_title;
 use ui::theme::{Secure, TEXT, TEXT_SMALL, TOOLBAR_HEIGHT, Theme};
 use url::Url;
 
-use crate::blocking::BlockedPage;
 use crate::browser::{Browser, TabKey, page_corner};
 use crate::prefs::Pref;
 
@@ -283,17 +282,25 @@ impl Browser {
                 }
             }
             Event::Blocked { url, category: Some(category), .. } if category.warns() => {
-                self.peek_blocked(BlockedPage::Listed { url, category }, window, cx);
-            }
-            Event::Blocked { url, message, category: None } if message == engine::nav_policy::HTTPS_ONLY_BLOCKED => {
-                if let Some(https) = HttpsPage::refused(&url, self.peek_level(&url)) {
-                    self.peek_blocked(BlockedPage::Https(https), window, cx);
+                if let Some(key) = self.peek_to_tab(&url, window, cx) {
+                    self.show_blocked(key, url, category);
                 }
             }
-            Event::Failed { url: Some(url), message, .. } if self.link_peek.space.is_some() => {
-                let asked = self.link_peek.url.as_ref().filter(|u| u.scheme() == "http").and_then(|u| u.host_str().map(str::to_owned));
-                if let Some(https) = HttpsPage::failed(&url, asked.as_deref(), self.peek_level(&url), &message) {
-                    self.peek_blocked(BlockedPage::Https(https), window, cx);
+            // A mini window's link that only HTTPS may open loads again in its tab, where a refusal or
+            // failed upgrade shows the HTTPS page.
+            Event::HttpsRefused(url) if self.link_peek.space.is_some() && self.refused_in_peek(&url) => {
+                self.peek_to_tab(&url, window, cx);
+            }
+            Event::Blocked { url, message, category: None }
+                if self.link_peek.space.is_some() && message == engine::nav_policy::HTTPS_ONLY_BLOCKED && self.refused_in_peek(&url) =>
+            {
+                self.peek_to_tab(&url, window, cx);
+            }
+            Event::Failed { url: Some(url), code, message } if self.link_peek.space.is_some() => {
+                let level = self.peek_level(&url);
+                let asked = self.link_peek.url.clone().filter(|a| Upgrade::asked(a).failed(&url, level, Failure::from_code(code as i64), &message).is_some());
+                if let Some(asked) = asked {
+                    self.peek_to_tab(&asked, window, cx);
                 }
             }
             Event::ShieldLevelChanged(url) | Event::RebuildForLink(url) => {
@@ -313,26 +320,23 @@ impl Browser {
         self.link_peek.profile.and_then(|(private, p)| self.core.level(private, p, Some(url))).unwrap_or(shield::ShieldLevel::Lockdown)
     }
 
-    /// A peek has no page to warn over: the warning shows in the tab under it, or for a mini window
-    /// in a tab of its own space.
-    fn peek_blocked(&mut self, blocked: BlockedPage, window: &mut Window, cx: &mut Context<Self>) {
-        let url = match &blocked {
-            BlockedPage::Listed { url, .. } => url.clone(),
-            BlockedPage::Https(https) => https.url.clone(),
-        };
+    fn refused_in_peek(&self, url: &Url) -> bool {
+        HttpsPage::refused(url, self.peek_level(url)).is_some()
+    }
+
+    /// A peek has no page to warn over: the tab under it, or for a mini window a new tab of its own
+    /// space that loads `url`, shows what it needs.
+    fn peek_to_tab(&mut self, url: &Url, window: &mut Window, cx: &mut Context<Self>) -> Option<TabKey> {
         let mini = self.link_peek.space.is_some();
         let home = mini && self.switch_to_mini_space(window, cx);
         if home {
             window.activate_window();
         }
         self.close_link_peek(cx);
-        let key = match (mini, home) {
+        match (mini, home) {
             (false, _) => self.model.active,
-            (true, true) => self.open_link_tab(&url, false, window, cx),
+            (true, true) => self.open_link_tab(url, false, window, cx),
             (true, false) => None,
-        };
-        if let Some(key) = key {
-            self.show_blocked_page(key, blocked);
         }
     }
 

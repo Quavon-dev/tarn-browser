@@ -1312,8 +1312,9 @@ fn a_plain_http_load_an_https_only_level_stops_shows_the_https_page() {
     assert!(shell.set_default_level(ShieldLevel::Lockdown));
     shell.navigate("http://plain.test/x");
     let key = active(&shell);
+    let refused = json!({ "url": "https://plain.test/x", "message": "net::ERR_CONNECTION_REFUSED" });
     shell.event(key, "shielded", &json!({ "kind": "https_upgrade", "url": "http://plain.test/x" }), 3);
-    shell.event(key, "failed", &json!({ "url": "https://plain.test/x", "message": "TLS handshake failed" }), 4);
+    shell.event(key, "failed", &refused, 4);
     let page = shell.active_page().unwrap();
     assert_eq!((page.https.as_ref().map(|h| h.url.as_str()), page.error.as_ref()), (Some("https://plain.test/x"), None));
     shell.event(key, "committed", &json!({ "url": "https://plain.test/x", "title": "", "canGoBack": true }), 5);
@@ -1321,20 +1322,30 @@ fn a_plain_http_load_an_https_only_level_stops_shows_the_https_page() {
     assert_eq!(shell.leave_cert_page(), vec![Effect::Command(key, "back", Value::Null)], "Android: back past its error page");
     assert!(shell.active_page().unwrap().https.is_none());
 
-    shell.event(key, "blocked", &json!({ "url": "http://plain.test/y", "reason": "https_only" }), 6);
+    shell.event(key, "blocked", &json!({ "url": "http://plain.test/y", "reason": "https_only", "user": false }), 6);
+    assert!(shell.active_page().unwrap().https.is_none() && shell.notice.is_some(), "the page's own navigation: a notice");
+    shell.notice = None;
+    shell.event(key, "blocked", &json!({ "url": "http://plain.test/y", "reason": "https_only", "user": true }), 6);
     assert_eq!(shell.active_page().unwrap().https.as_ref().map(|h| h.url.as_str()), Some("https://plain.test/y"));
     assert!(shell.notice.is_none());
     shell.try_https();
     let page = shell.active_page().unwrap();
     assert!(page.https.is_none() && page.url == "https://plain.test/y" && page.loading);
-    shell.event(key, "failed", &json!({ "url": "https://plain.test/y", "message": "refused" }), 7);
+    shell.event(key, "failed", &json!({ "url": "https://plain.test/y", "domain": "NSURLErrorDomain", "code": -1004, "message": "refused" }), 7);
     assert!(shell.active_page().unwrap().https.is_some(), "Try HTTPS failed again");
     shell.navigate("https://plain.test/y");
-    shell.event(key, "failed", &json!({ "url": "https://plain.test/y", "message": "refused" }), 8);
+    shell.event(key, "failed", &json!({ "url": "https://plain.test/y", "domain": "NSURLErrorDomain", "code": -1004, "message": "refused" }), 8);
     assert!(shell.active_page().unwrap().https.is_none(), "typed as HTTPS: the engine's error");
+    for (seq, blocked) in [(9, json!({ "domain": "WebKitErrorDomain", "code": 104 })), (11, json!({ "domain": "NSURLErrorDomain", "code": -1009 }))] {
+        shell.navigate("http://plain.test/w");
+        shell.event(key, "shielded", &json!({ "kind": "https_upgrade", "url": "http://plain.test/w" }), seq);
+        let failed = json!({ "url": "https://plain.test/w", "message": "x", "domain": blocked["domain"], "code": blocked["code"] });
+        shell.event(key, "failed", &failed, seq + 1);
+        assert!(shell.active_page().unwrap().https.is_none(), "a content rule or no network: the engine's error, {blocked}");
+    }
     shell.navigate("http://plain.test/z");
-    shell.event(key, "shielded", &json!({ "kind": "https_upgrade", "url": "http://plain.test/z" }), 9);
-    shell.event(key, "failed", &json!({ "url": "http://plain.test/z", "message": "refused" }), 10);
+    shell.event(key, "shielded", &json!({ "kind": "https_upgrade", "url": "http://plain.test/z" }), 13);
+    shell.event(key, "failed", &json!({ "url": "http://plain.test/z", "domain": "NSURLErrorDomain", "code": -1004, "message": "refused" }), 14);
     assert_eq!(shell.active_page().unwrap().https.as_ref().map(|h| h.url.as_str()), Some("https://plain.test/z"), "iOS reports the plain address");
 }
 
@@ -1635,9 +1646,11 @@ fn a_failed_https_upgrade_in_the_mini_window_moves_to_a_tab_that_shows_the_https
     shell.mini_windows = true;
     assert!(shell.set_default_level(ShieldLevel::Lockdown));
     shell.open_app_links(vec!["http://plain.test/x".into()], std::time::Instant::now());
-    shell.mini_event("failed", &json!({ "url": "https://other.test/", "message": "refused" }));
+    shell.mini_event("failed", &json!({ "url": "https://other.test/", "message": "net::ERR_CONNECTION_REFUSED" }));
     assert!(shell.mini.is_some(), "another host's failure is the page's own");
-    shell.mini_event("failed", &json!({ "url": "https://plain.test/x", "message": "TLS handshake failed" }));
+    shell.mini_event("failed", &json!({ "url": "https://plain.test/x", "message": "net::ERR_NAME_NOT_RESOLVED" }));
+    assert!(shell.mini.is_some(), "offline: the engine's error");
+    shell.mini_event("failed", &json!({ "url": "https://plain.test/x", "message": "net::ERR_CONNECTION_REFUSED" }));
     assert!(shell.mini.is_none());
     assert!(shell.views().into_iter().filter_map(|v| v.load).any(|l| l.url == "http://plain.test/x"), "the tab loads the address again and shows the page");
 }

@@ -315,7 +315,7 @@ impl Browser {
         }
         self.navigate(&https.url, window, cx);
         if let Some(page) = self.pages.get_mut(&key) {
-            page.upgraded = https.url.host_str().map(str::to_owned);
+            page.upgrade.retry(&https);
         }
     }
 

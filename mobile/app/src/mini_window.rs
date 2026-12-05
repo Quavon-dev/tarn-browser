@@ -80,11 +80,14 @@ impl<D: Platform> Shell<D> {
 
     /// The mini window's load of a plain-HTTP address failed after the upgrade to HTTPS: its tab
     /// shows the HTTPS page.
-    fn mini_https_failed(&self, failed: &str) -> bool {
-        let (Some(mini), Ok(failed)) = (self.mini.as_ref(), Url::parse(failed)) else { return false };
-        let asked = Url::parse(&mini.url).ok().filter(|u| u.scheme() == "http").and_then(|u| u.host_str().map(str::to_owned));
+    fn mini_https_failed(&self, data: &Value) -> bool {
+        use browser_core::https_page::{Failure, Upgrade};
+        let text = |k: &str| data[k].as_str().unwrap_or_default();
+        let (Some(mini), Ok(failed)) = (self.mini.as_ref(), Url::parse(text("url"))) else { return false };
+        let Ok(asked) = Url::parse(&mini.url) else { return false };
         let level = self.core.level(false, mini.profile, Some(&failed)).unwrap_or(shield::ShieldLevel::Lockdown);
-        browser_core::https_page::HttpsPage::failed(&failed, asked.as_deref(), level, "").is_some()
+        let failure = Failure::from_event(data["domain"].as_str(), data["code"].as_i64(), text("message"));
+        Upgrade::asked(&asked).failed(&failed, level, failure, "").is_some()
     }
 
     /// The mini window page's events; returns the commands its view gets back.
@@ -95,7 +98,7 @@ impl<D: Platform> Shell<D> {
             EVENT => self.mini = None,
             // The mini window shows no warning, error or certificate page, notice or new view, so a tab
             // that does opens the address as a link.
-            "failed" if self.mini_https_failed(&text("url")) => self.mini_to_tab(),
+            "failed" if self.mini_https_failed(data) => self.mini_to_tab(),
             "blocked" | "popup" | "certificate_error" | "crashed" if data["popup"] != Value::Bool(true) => {
                 if let Some(mini) = self.mini.as_mut().filter(|_| !text("url").is_empty()) {
                     mini.url = text("url");

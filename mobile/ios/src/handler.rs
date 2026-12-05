@@ -521,10 +521,12 @@ impl Handler {
             // SAFETY: Foundation stores a SecTrustRef under this key, kept alive by `trust`.
             let (problem, chain) = unsafe { evaluate(Retained::as_ptr(&trust).cast()) };
             let chain: Vec<String> = chain.iter().map(|der| der.iter().map(|b| format!("{b:02x}")).collect()).collect();
-            let Some(problem) = problem else { return self.emit("failed", json!({ "url": url, "message": error.localizedDescription().to_string() })) };
+            let Some(problem) = problem else {
+                return self.emit("failed", json!({ "url": url, "message": error.localizedDescription().to_string(), "domain": domain, "code": code }));
+            };
             return self.emit("certificate_error", json!({ "url": failed.as_str(), "problem": problem.as_str(), "chain": chain }));
         }
-        self.emit("failed", json!({ "url": url, "message": error.localizedDescription().to_string() }));
+        self.emit("failed", json!({ "url": url, "message": error.localizedDescription().to_string(), "domain": domain, "code": code }));
     }
 
     /// The credential that answers a server-trust challenge for a certificate the user confirmed,
