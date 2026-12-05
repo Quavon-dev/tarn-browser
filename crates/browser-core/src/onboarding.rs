@@ -91,7 +91,7 @@ impl Step {
             Step::Archive => "Tabs you stop using",
             Step::Habits => "Small things, your way",
             Step::Colour => "Pick a colour",
-            Step::Design => "Glass or classic?",
+            Step::Design => "Glass or Solid?",
             Step::CtrlTab => {
                 if cfg!(any(target_os = "macos", target_os = "ios")) {
                     "What does ⌃Tab do?"
