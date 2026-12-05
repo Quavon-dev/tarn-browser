@@ -87,7 +87,10 @@ fn sideways(ui: Ui, row: View, slide: AnimatedValue, origin: Rc<Origin>) -> View
         .claim_touches(TouchClaim::on_pan(PanActivation::horizontal(px(moves::SLOP), px(moves::SLOP))))
         .pan_values(Some(&slide), None)
         .on_pan_start(move |_: &PanEvent| {
-            if !picked.on_page.get() {
+            if picked.on_page.get() {
+                ui.page_slide.stay();
+                ui.swiping.set(None);
+            } else {
                 turns.set(turns.get() + 1);
                 follow(ui, Swiping { slide, fade, live, pin, previous: None, next: None, turn: turns.get() });
             }
