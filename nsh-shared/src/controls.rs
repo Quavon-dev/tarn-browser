@@ -126,7 +126,7 @@ pub(crate) fn pill_frame(name: String, press: impl Fn() + 'static, primary: bool
     .items_center()
     .justify_center()
     .gap_1p5()
-    .style_with(|s| if Theme::liquid().is_some() { s } else { s.shadow(Theme::raise()) })
+    .style_with(|s| if Theme::liquid().is_some() && !Theme::outlined() { s } else { s.shadow(Theme::raise()) })
     .bg(move || match (Theme::liquid(), primary) {
         (Some(_), _) => Theme::clear(),
         (None, true) => Theme::accent(),

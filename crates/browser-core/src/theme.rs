@@ -1227,6 +1227,12 @@ impl Tokens {
         bases.iter().copied().chain(bases.iter().flat_map(|base| layers.iter().map(|bg| over(*bg, *base)))).chain(cards).collect()
     }
 
+    /// Whether the edge of a raised card or control is an outline in its own right, at least 3:1
+    /// against the rows it frames, as in High Contrast; Glass keeps such edges as they are.
+    pub fn outlined(&self) -> bool {
+        contrast(self.ring, over(self.panel_row, self.backdrop.from | 0xff)) >= 3.
+    }
+
     /// The accent where it is text or a focus ring: the accent itself while it keeps
     /// `ACCENT_TEXT_FLOOR` on every background, otherwise lightened or darkened until it does.
     pub fn accent_text(&self) -> u32 {
@@ -1377,8 +1383,10 @@ pub fn glass(tokens: &Tokens, glass: Glass, can: Backing) -> (Tokens, Backing, u
     if glass.corners == Corners::Square {
         t.control_radius = t.control_radius.min(t.radius[0]);
     }
-    for edge in [&mut t.sidebar_edge, &mut t.surface_edge, &mut t.hairline, &mut t.separator] {
-        *edge = soften(*edge);
+    if !t.outlined() {
+        for edge in [&mut t.sidebar_edge, &mut t.surface_edge, &mut t.hairline, &mut t.separator] {
+            *edge = soften(*edge);
+        }
     }
     t.shadow = (t.shadow * 1.15).min(1.5);
     if can == Backing::Opaque {
@@ -2105,6 +2113,21 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn glass_keeps_high_contrast_outlines() {
+        let outlined: Vec<&str> = BUILT_IN.iter().filter(|(_, css)| parse(css, Source::BuiltIn).unwrap().tokens.outlined()).map(|(id, _)| *id).collect();
+        assert_eq!(outlined, ["high-contrast"]);
+        let hc = parse(BUILT_IN.iter().find(|(id, _)| *id == "high-contrast").unwrap().1, Source::BuiltIn).unwrap().tokens;
+        for can in [Backing::Opaque, Backing::Clear, Backing::Blurred] {
+            let (t, ..) = glass(&hc, Glass::default(), can);
+            assert_eq!(
+                (t.ring, t.hairline, t.separator, t.surface_edge, t.sidebar_edge),
+                (hc.ring, hc.hairline, hc.separator, hc.surface_edge, hc.sidebar_edge)
+            );
+            assert!(t.outlined());
         }
     }
 

@@ -275,6 +275,10 @@ impl Theme {
     pub fn ring() -> Rgba {
         get(|t| rgba(t.ring))
     }
+    /// The edges of raised cards and controls are outlines Glass keeps (`Tokens::outlined`).
+    pub fn outlined() -> bool {
+        get(|t| t.outlined())
+    }
     pub fn lit() -> Rgba {
         get(|t| rgba(t.lit))
     }

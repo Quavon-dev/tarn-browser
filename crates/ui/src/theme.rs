@@ -164,6 +164,10 @@ impl Theme {
     pub fn glass_on() -> bool {
         Self::liquid().is_some() || Self::drawn_clearness().is_some()
     }
+    /// The edges of raised cards and controls are outlines Glass keeps (`Tokens::outlined`).
+    pub fn outlined() -> bool {
+        get(|t| t.outlined())
+    }
     /// The theme's surface, as strong as Liquid Glass is tinted.
     pub fn liquid_tint() -> Option<Rgba> {
         Theme::liquid_tint_of(Theme::surface())

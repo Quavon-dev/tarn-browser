@@ -83,7 +83,12 @@ fn glass<E: Styled + ParentElement>(el: E, radius: f32, behind: Behind) -> E {
 
 /// Clears the fill, edge and shadow the glass replaces; a shadow left under the clear fill shows as a grey stain.
 fn clear<E: Styled>(el: E) -> E {
-    el.bg(gpui::transparent_black()).border_color(gpui::transparent_black()).shadow(Vec::new())
+    el.bg(gpui::transparent_black()).border_color(edge()).shadow(Vec::new())
+}
+
+/// The edge of a control on glass: none, or the theme's outline where it keeps one.
+fn edge() -> gpui::Hsla {
+    if Theme::outlined() { Theme::ring().into() } else { gpui::transparent_black() }
 }
 
 /// A control on Liquid Glass tinted with `color` when it is on, such as a filled button.
@@ -101,7 +106,7 @@ fn drawn<E: Styled + ParentElement>(el: E, radius: f32, g: DrawnGlass, fill: Rgb
     let layer = || div().absolute().inset_0().rounded(px(radius));
     let sheen = linear_gradient(180., linear_color_stop(gpui::rgba(g.sheen), 0.), linear_color_stop(gpui::transparent_black(), 0.6));
     el.bg(fill)
-        .border_color(gpui::transparent_black())
+        .border_color(edge())
         .child(layer().bg(sheen))
         .child(layer().border_t_1().border_color(gpui::rgba(g.rim)))
         .child(layer().border_b_1().border_color(gpui::rgba(g.rim_low)))

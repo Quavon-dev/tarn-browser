@@ -120,7 +120,12 @@ fn drawn(s: StyleRefinement, color: Rgba, filled: bool, behind: Behind, (y, blur
     let top = over(sheen, tint) & 0xffffff00 | (tint & 0xff);
     s.paint(crate::theme::Gradient { angle: 180., from: rgba(top), to: rgba(tint) })
         .border_color(Theme::clear())
-        .shadow([rim(g.rim, 1.), rim(g.rim_low, -1.)].into_iter().chain(Theme::elevation(y, blur)))
+        .shadow([rim(g.rim, 1.), rim(g.rim_low, -1.)].into_iter().chain(outline()).chain(Theme::elevation(y, blur)))
+}
+
+/// The theme's outline around a glass control, where it keeps one (`Theme::outlined`).
+fn outline() -> Option<BoxShadow> {
+    Theme::outlined().then(|| crate::theme::layer(Theme::ring(), 0., 0., 1., false))
 }
 
 impl<S: Styled> Liquid for S {}

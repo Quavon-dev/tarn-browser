@@ -410,6 +410,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 - A theme can no longer make the selected or hovered tab, space or settings row hard to read: Tarn
   also checks its text there and lightens or darkens it until it reaches 4.5:1, on every client.
+- High Contrast keeps its white outlines around groups, cards, buttons and the start page's search
+  card with the Glass style on, on every client.
 - On Linux, a finished download of a file that can run code shows a warning until you dismiss it,
   Settings › Protection › Connections Tarn makes lists every connection with its switch, as on the
   other desktop clients, Ctrl+Shift+A opens the Library and Ctrl+M minimises the window.
