@@ -17,6 +17,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- On Android 13 and later, Tarn's launcher icon follows themed icons: with themed icons on, the
+  home screen shows the Tarn mark, or the original logo when you picked it, in the system's colours.
 - Bookmarks in the sidebar, on by default and folded until you open them: every bookmark and
   folder of the profile, folders opening in place and pages opening in a tab. View › Bookmarks in
   Sidebar, the command palette, the section's menu and Settings › Appearance hide them. A profile
