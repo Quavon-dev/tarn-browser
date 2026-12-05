@@ -16,8 +16,9 @@ use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, 
 use objc2_foundation::{NSArray, NSData, NSDictionary, NSError, NSHTTPURLResponse, NSObject, NSString, NSURL, NSURLRequest};
 use objc2_ui_kit::{UIView, UIViewAutoresizing};
 use objc2_web_kit::{
-    WKContentRuleList, WKContentRuleListStore, WKContentWorld, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKScriptMessage,
-    WKScriptMessageHandler, WKURLSchemeHandler, WKURLSchemeTask, WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebViewConfiguration,
+    WKContentRuleList, WKContentRuleListStore, WKContentWorld, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate,
+    WKScriptMessage, WKScriptMessageHandler, WKURLSchemeHandler, WKURLSchemeTask, WKUserContentController, WKUserScript, WKUserScriptInjectionTime,
+    WKWebViewConfiguration,
 };
 use serde_json::{Value, json};
 use shield::ShieldLevel;
@@ -69,7 +70,8 @@ pub(crate) struct Page {
     attached: Cell<u64>,
     /// What to load once the latest change's rules are attached.
     pending: RefCell<Option<Retained<NSURL>>>,
-    /// Messages for the page held until the latest change's rules are attached, in order.
+    /// Messages for the page held until the latest change's rules are attached, in order; they
+    /// belong to the document that is showing, so a new document drops them when it commits.
     held: RefCell<Vec<String>>,
 }
 
@@ -361,6 +363,13 @@ define_class!(
             let origin = self.ivars().page.upgrade().and_then(|p| p.origin());
             let allowed = origin.zip(url).is_some_and(|(origin, url)| engine::tarn_ext::page_loads(&url, &origin, main));
             handler.call((if allowed { WKNavigationActionPolicy::Allow } else { WKNavigationActionPolicy::Cancel },));
+        }
+
+        #[unsafe(method(webView:didCommitNavigation:))]
+        fn committed(&self, _web: &WebView, _navigation: Option<&WKNavigation>) {
+            if let Some(page) = self.ivars().page.upgrade() {
+                page.held.take();
+            }
         }
     }
 

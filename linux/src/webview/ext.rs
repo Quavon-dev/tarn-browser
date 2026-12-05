@@ -548,7 +548,8 @@ pub struct PageView {
     /// The change whose rules are attached; the page loads only while it is the latest.
     attached: Cell<u64>,
     pending: RefCell<Option<Url>>,
-    /// Messages for the page held until the latest change's rules are attached, in order.
+    /// Messages for the page held until the latest change's rules are attached, in order; they
+    /// belong to the document that is showing, so a new document drops them when it commits.
     held: RefCell<Vec<String>>,
     servers: RefCell<(Option<String>, Vec<String>)>,
 }
@@ -803,7 +804,11 @@ fn make_page(id: u64, spec: PageSpec) {
         }
     });
     let base = origin.clone();
+    let shown = Rc::downgrade(&page);
     web.connect_load_changed(move |web, event| {
+        if let Some(page) = shown.upgrade().filter(|_| event == webkit6::LoadEvent::Committed) {
+            page.held.take();
+        }
         if event == webkit6::LoadEvent::Committed && !web.uri().is_some_and(|u| loads(&u, &base, true)) {
             web.stop_loading();
             on_gtk(move || failed(id));

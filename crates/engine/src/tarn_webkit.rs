@@ -453,6 +453,9 @@ pub(crate) struct PageState {
     resources: Resources,
     sink: RefCell<Rc<dyn Fn(Event)>>,
     closed: Rc<dyn Fn()>,
+    /// Messages for the page held until the latest change's rules are attached, in order; they
+    /// belong to the document that is showing, so a new document drops them when it commits.
+    held: Rc<RefCell<Vec<Retained<NSString>>>>,
 }
 
 fn respond(task: &ProtocolObject<dyn WKURLSchemeTask>, url: &NSURL, resource: crate::tarn_ext::Resource) {
@@ -545,6 +548,11 @@ define_class!(
                 sink(Event::OpenTab { url, from: None, background: false, split: false });
             }
             handler.call((WKNavigationActionPolicy::Cancel,));
+        }
+
+        #[unsafe(method(webView:didCommitNavigation:))]
+        fn did_commit(&self, _web_view: &WKWebView, _navigation: Option<&WKNavigation>) {
+            self.ivars().held.take();
         }
 
         #[unsafe(method(webView:didFinishNavigation:))]
@@ -648,7 +656,6 @@ pub struct ExtensionPage {
     attached: Rc<std::cell::Cell<u64>>,
     /// What to load once the latest change's rules are attached.
     pending: Rc<RefCell<Option<Retained<NSURL>>>>,
-    /// Messages for the page held until the latest change's rules are attached, in order.
     held: Rc<RefCell<Vec<Retained<NSString>>>>,
     /// The rules and CORS patterns given last.
     servers: RefCell<(Option<String>, Vec<String>)>,
@@ -662,7 +669,8 @@ impl ExtensionPage {
         let PageSpec { world, origin, bootstrap, resources, inspectable, rules, cors } = spec;
         let servers = RefCell::new((rules.clone(), cors.clone()));
         let (builtin, list) = page_rules(data, level, &origin, rules);
-        let state = PageState { world, origin, resources, sink: RefCell::new(sink), closed };
+        let held = Rc::default();
+        let state = PageState { world, origin, resources, sink: RefCell::new(sink), closed, held: Rc::clone(&held) };
         let this = PageDelegate::alloc(mtm).set_ivars(state);
         // SAFETY: NSObject's designated initialiser on a freshly allocated instance.
         let delegate: Retained<PageDelegate> = unsafe { msg_send![super(this), init] };
@@ -692,16 +700,8 @@ impl ExtensionPage {
             view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate)));
             view.setUIDelegate(Some(ProtocolObject::from_ref(&*delegate)));
             view.setInspectable(inspectable);
-            let page = ExtensionPage {
-                view,
-                delegate,
-                rules: Rc::default(),
-                changes: Rc::default(),
-                attached: Rc::default(),
-                pending: Rc::default(),
-                held: Rc::default(),
-                servers,
-            };
+            let page =
+                ExtensionPage { view, delegate, rules: Rc::default(), changes: Rc::default(), attached: Rc::default(), pending: Rc::default(), held, servers };
             page.attach(&builtin, list, Some(cors));
             Some(page)
         }
