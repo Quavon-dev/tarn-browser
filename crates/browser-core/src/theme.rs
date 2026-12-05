@@ -1185,15 +1185,21 @@ impl Tokens {
     }
 
     /// The backgrounds the text colour `name` sits on; row text also under the selected and hover
-    /// fills of the sidebar, the backdrop and settings panels.
+    /// fills of the sidebar, the backdrop and settings rows (`panel_row` on `panel`).
     fn backgrounds_for(&self, name: &str) -> Vec<u32> {
         let all = self.text_backgrounds();
         if !ON_ROWS.contains(&name) {
             return all;
         }
-        let rows = self.plain_backgrounds(&[self.panel, self.sidebar.from, self.sidebar.to, self.backdrop.from, self.backdrop.to]);
+        let rows = self.row_backgrounds();
         let filled = [self.selected, self.hover].into_iter().flat_map(|f| rows.iter().map(move |bg| over(f, *bg)));
         all.into_iter().chain(filled).collect()
+    }
+
+    fn row_backgrounds(&self) -> Vec<u32> {
+        let panels = self.plain_backgrounds(&[self.panel]);
+        let settings = panels.iter().map(|p| over(self.panel_row, *p));
+        self.plain_backgrounds(&[self.panel, self.sidebar.from, self.sidebar.to, self.backdrop.from, self.backdrop.to]).into_iter().chain(settings).collect()
     }
 
     fn plain_backgrounds(&self, layers: &[u32]) -> Vec<u32> {
@@ -2494,6 +2500,14 @@ mod tests {
                 assert!(contrast(t.text, under) >= 4.5 && contrast(t.space_label, under) >= 3., "{:08x} on {under:08x}", t.text);
             }
         }
+    }
+
+    #[test]
+    fn text_stays_readable_on_a_hovered_settings_row() {
+        let css = ":root { --tarn-panel: #202020; --tarn-panel-row: #6e6e6e; --tarn-hover: #ffffff4d; --tarn-text: #ffffff; --tarn-muted: #ffffff; --tarn-faint: #ffffff; --tarn-space-label: #ffffff; }";
+        let t = parse(css, Source::Yours).unwrap().tokens;
+        let row = over(t.hover, over(t.panel_row, t.panel | 0xff));
+        assert!(contrast(t.text, row) >= 4.5, "{:08x} on {row:08x}", t.text);
     }
 
     #[test]
