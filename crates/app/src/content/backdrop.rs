@@ -72,7 +72,7 @@ impl gpui::Render for StartBackdrop {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scene = Theme::scene();
         let strength = scene.strength();
-        let reacts = !self.reduce && scene.reacts();
+        let reacts = scene.takes_input(self.reduce);
         let run = !self.reduce && scene.moves();
         let elapsed = self.motion.elapsed(run, scene.period(), window, cx);
         let t = if run { elapsed.as_secs_f32() } else { effects::STILL };

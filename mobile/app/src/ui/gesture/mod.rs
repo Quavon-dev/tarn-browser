@@ -102,7 +102,7 @@ pub(super) fn start(ui: Ui) -> impl IntoElement {
         .inset_0()
         .pointer_events(PointerEvents::BoxNone)
         .accessibility_elements_hidden(true)
-        .child(themed(move || (!Theme::scene().reacts()).then(|| button().on_press(open).absolute().inset(px(0.)))));
+        .child(themed(move || (!Theme::scene().takes_input(m::reduced())).then(|| button().on_press(open).absolute().inset(px(0.)))));
     view().flex_1().relative().child(tarn_nsh_shared::backdrop::backdrop(move || placed.get())).child(open_space).child(
         view().flex_1().items_center().justify_center().gap_4().pointer_events(PointerEvents::BoxNone).child(
             view()

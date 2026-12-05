@@ -266,6 +266,11 @@ impl Scene {
         self.layers.iter().any(Layer::reacts)
     }
 
+    /// Whether shells give it the pointer and taps: it reacts, and motion is not reduced, which draws one still frame.
+    pub fn takes_input(&self, reduce: bool) -> bool {
+        !reduce && self.reacts()
+    }
+
     pub fn strength(&self) -> f32 {
         let todays_fog = !self.layers.is_empty() && self.layers.iter().all(|l| !l.dims);
         if todays_fog { FOG_STRENGTH } else { 1. }
@@ -1248,6 +1253,7 @@ mod tests {
         let still_frame = still(&scene, SIZE, CARD);
         assert_eq!(still_frame, frame(&scene, SIZE, CARD, STILL, &Input::default()));
         assert_eq!(still_frame, still(&scene, SIZE, CARD));
+        assert!(scene.takes_input(false) && !scene.takes_input(true), "reduced motion takes no pointer or taps");
     }
 
     #[test]

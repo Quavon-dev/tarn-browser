@@ -29,16 +29,16 @@ pub fn backdrop(card: impl Fn() -> Rect + Copy + 'static) -> View {
     let kept = Rc::new(RefCell::new(None::<Rc<RefCell<Stage>>>));
     view().absolute().inset_0().pointer_events(PointerEvents::BoxNone).child(themed(move || {
         let scene = Theme::scene();
-        (!scene.layers.is_empty()).then(|| layer(scene, card, &kept))
+        let reacts = scene.takes_input(crate::motion::reduced());
+        (!scene.layers.is_empty()).then(|| layer(scene, reacts, card, &kept))
     }))
 }
 
-fn layer(scene: Scene, card: impl Fn() -> Rect + 'static, kept: &RefCell<Option<Rc<RefCell<Stage>>>>) -> View {
+fn layer(scene: Scene, reacts: bool, card: impl Fn() -> Rect + 'static, kept: &RefCell<Option<Rc<RefCell<Stage>>>>) -> View {
     let size = signal((0f32, 0f32));
     let elapsed = signal(Duration::ZERO);
     let pointer = signal(None::<(f32, f32)>);
     let click = signal(None::<((f32, f32), Instant)>);
-    let reacts = scene.reacts();
     let moving = scene.moves();
     let strength = scene.strength();
     crate::motion::while_active(scene.period(), move || moving, move |held| elapsed.set(held));
