@@ -870,7 +870,7 @@ pub fn toast_action(name: impl Into<String>, press: impl Fn() + 'static) -> Butt
 pub fn toast_close(clock: impl Fn() -> Option<browser_core::toast::Countdown> + 'static, press: impl Fn() + 'static) -> ButtonElement {
     let clock = computed(clock);
     let now = signal(std::time::Instant::now());
-    set_interval(std::time::Duration::from_millis(50), move || {
+    crate::motion::paced(std::time::Duration::from_millis(50), move || {
         if clock.with_untracked(|c| c.is_some_and(|c| c.running())) {
             now.set(std::time::Instant::now());
         }

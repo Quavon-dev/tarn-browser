@@ -408,9 +408,9 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
-- Linux: on a slow renderer the first-launch glide finishes and hands over to the tour instead of
-  freezing on its last frame. iOS and Android share the change: the glide waits for each frame
-  before drawing the next.
+- Linux: on a slow renderer the first launch reaches the tour instead of freezing on the glide.
+  iOS and Android share the change: the glide, the moving backdrops and a toast's countdown ring
+  wait for each frame before drawing the next.
 
 - The command bar on a blank new tab no longer offers Copy Link, Bookmark Tab, Pin Tab or Show
   Reader, which have no page to act on.

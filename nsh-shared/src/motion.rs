@@ -145,7 +145,7 @@ pub fn while_active(period: Duration, running: impl Fn() -> bool + 'static, tick
         if animates(reduced(), lifecycle()) && running() && browser_core::effects::awake(since_input()) {
             let (clock, tick) = (clock.clone(), tick.clone());
             *timer.borrow_mut() = Some(untracked(|| {
-                set_interval(period, move || {
+                paced(period, move || {
                     let held = clock.borrow_mut().tick(Instant::now(), browser_core::effects::awake(since_input()));
                     match held {
                         Some(held) => tick(held),
