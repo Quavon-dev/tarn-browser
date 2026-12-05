@@ -232,6 +232,10 @@ mod tests {
         tap.down(3, (100., 100.), 0., 1);
         tap.down(3, (150., 150.), 100., 1);
         assert_eq!(tap.up(3, (150., 150.), 150.), Some((150., 150.)), "the same id going down again");
+
+        tap.down(4, (100., 100.), 0., 1);
+        tap.down(5, (200., 200.), TAP_MS + 1., 2);
+        assert_eq!(tap.up(5, (200., 200.), TAP_MS + 50.), None, "a stale press with its finger still down");
     }
 
     #[test]
