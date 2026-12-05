@@ -1039,11 +1039,10 @@ Gestures, offered on every size, replaces the top and bottom bars with one bar a
 page the rest of the screen. Its deck of cards is the Tabs screen; a long press on a card opens the Tabs list,
 so every Tabs action stays reachable, and other long presses reach what the bar leaves out. Its start page draws
 the theme's backdrop as Touch does, with the mark as the start card: a tap on the mark or the bar's New Tab pill
-opens the address field, and so does a tap on open space unless the backdrop reacts to taps, which then go to
-it. In every layout,
-pulling the page down from its top reloads it (`pullReload`). Which swipe
-switches tabs, opens or leaves the deck, tucks the bar away or closes a card is decided in the shared core, so
-a client that adds the layout reuses those thresholds rather than tuning its own. Deck previews are page
+opens the address field, and so does a tap on open space unless the backdrop takes taps (it reacts and Reduce
+Motion is off), which then go to it. In every layout, pulling the page down from its top reloads it
+(`pullReload`). Which swipe switches tabs, opens or leaves the deck, tucks the bar away or closes a card is
+decided in the shared core, so a client that adds the layout reuses those thresholds rather than tuning its own. Deck previews are page
 captures held in memory only, a few at a time, taken when the deck opens or a swipe leaves a tab, and dropped
 with their tab, on a space change or when the layout is left.
 
