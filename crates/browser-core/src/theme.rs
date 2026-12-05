@@ -1164,9 +1164,22 @@ pub(crate) fn accent_selection(accent: u32) -> u32 {
 
 impl Tokens {
     /// Replaces the accent with `rgb` (`0xRRGGBB`), the user's pick; a selection fill taken from
-    /// the old accent follows it.
+    /// the old accent follows it while the row text stays readable on it, moved as the contrast
+    /// check moves it, and otherwise stays as it was.
     pub fn set_accent(&mut self, rgb: u32) {
-        self.replace_accent(rgb << 8 | 0xff);
+        let (before, accent) = (*self, rgb << 8 | 0xff);
+        self.replace_accent(accent);
+        for (name, floor) in FLOORS.into_iter().filter(|(name, _)| ON_ROWS.contains(name)) {
+            let backgrounds = self.backgrounds_for(name);
+            let slot = text_slot(self, name);
+            match readable(*slot, &backgrounds, floor) {
+                Some(c) => *slot = c,
+                None => {
+                    *self = Tokens { accent, ..before };
+                    return;
+                }
+            }
+        }
     }
 
     fn replace_accent(&mut self, accent: u32) {
@@ -2134,6 +2147,19 @@ mod tests {
                 (hc.ring, hc.hairline, hc.separator, hc.surface_edge, hc.sidebar_edge)
             );
             assert!(t.outlined());
+        }
+    }
+
+    #[test]
+    fn a_picked_accent_keeps_the_selected_row_readable() {
+        let mut t = parse(":root { --tarn-accent: #3070c0; --tarn-text: #b0b0b0; }", Source::Yours).unwrap().tokens;
+        assert_eq!(t.selected, accent_selection(t.accent));
+        t.set_accent(0xffffff);
+        assert_eq!(t.selected, accent_selection(0xffffffff));
+        for (name, floor) in FLOORS {
+            let backgrounds = t.backgrounds_for(name);
+            let text = *text_slot(&mut t, name);
+            assert!(backgrounds.iter().all(|bg| contrast(text, *bg) >= floor), "{name} {text:08x}");
         }
     }
 

@@ -408,8 +408,10 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
-- A theme can no longer make the selected or hovered tab, space or settings row hard to read: Tarn
-  also checks its text there and lightens or darkens it until it reaches 4.5:1, on every client.
+- A theme or a picked accent can no longer make the selected or hovered tab, space or settings row
+  hard to read: Tarn also checks its text there, over the sidebar, the window's backdrop and a
+  settings row on its panel, and lightens or darkens it until text reaches 4.5:1 and the space name
+  3:1, on every client.
 - High Contrast keeps its white outlines around groups, cards, buttons and the start page's search
   card with the Glass style on, on every client.
 - In Settings, an open section under More, such as Themes, shows its content right below its
