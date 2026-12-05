@@ -842,7 +842,6 @@ fn palette_field(ui: Ui, completed: Signal<Option<(String, String)>>, sectioned:
         })
         .on_selection_change(move |s: &Selection| caret.set((s.start, s.end)))
         .on_submit(move |value: &str| submit(ui, value.to_owned(), completed.get_untracked(), &sectioned))
-        .keyboard_type(KeyboardType::Url)
         .return_key_type(ReturnKeyType::Go)
         .auto_capitalize(AutoCapitalize::None)
         .auto_correct(false)

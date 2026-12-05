@@ -257,7 +257,6 @@ fn address_input(ui: Ui) -> nsh_base::Input {
             dismiss_keyboard();
             ui.open_typed(&typed);
         })
-        .keyboard_type(KeyboardType::Url)
         .return_key_type(ReturnKeyType::Go)
         .auto_capitalize(AutoCapitalize::None)
         .auto_correct(false)
