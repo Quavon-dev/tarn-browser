@@ -108,9 +108,14 @@ colour's wash slides.
 
 ## Safety nets
 
-- **Contrast:** text, muted text, the space name and placeholders are moved until they are
-  readable on every background they sit on; if no colour works, text and backgrounds return to the
-  defaults. Settings lists what was adjusted.
+- **Contrast:** text, muted text, placeholders (`--tarn-faint`, also the shortcuts and details in
+  menus and pop-ups) and the space name are moved, lighter or darker and up to opaque, until they
+  reach 4.5:1 (the space name 3:1) on every background they sit on, also under the selected, hover
+  and pressed fills of the sidebar, the backdrop, pop-ups and menus (`--tarn-surface`) and
+  settings rows (a row on its panel). If no colour works, text, backgrounds and those fills return
+  to the defaults. Settings lists what was adjusted. When you pick an accent, a selection fill
+  taken from the theme's accent follows it only while every text colour can stay readable on it;
+  otherwise the theme's own fill stays.
 - **Safe mode:** hold Shift while Tarn opens its first window to use the built-in theme without
   website styles for that run.
 - **Bad stored theme:** a theme that no longer parses falls back to the built-in theme of the same

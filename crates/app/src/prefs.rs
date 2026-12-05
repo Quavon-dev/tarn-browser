@@ -258,13 +258,6 @@ impl Choice {
 /// The accent choice that keeps the theme's own accent.
 pub const THEME_ACCENT: &str = "Theme";
 
-/// Puts the user's accent over the theme's; "Theme" keeps the theme's.
-pub fn apply_accent(store: &Store) {
-    if let Some(ix) = Choice::Accent.load(store).checked_sub(1) {
-        ui::theme::Theme::set_accent(ui::theme::ACCENTS[ix].1);
-    }
-}
-
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub struct Prefs(u64);
 

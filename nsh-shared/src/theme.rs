@@ -275,6 +275,10 @@ impl Theme {
     pub fn ring() -> Rgba {
         get(|t| rgba(t.ring))
     }
+    /// The edges of raised cards and controls are outlines Glass keeps (`Tokens::outlined`).
+    pub fn outlined() -> bool {
+        get(|t| t.outlined())
+    }
     pub fn lit() -> Rgba {
         get(|t| rgba(t.lit))
     }
@@ -310,11 +314,6 @@ impl Theme {
         let b = |v: f32| (v * 255.).round() as u32;
         let packed = |c: Rgba| b(c.r) << 24 | b(c.g) << 16 | b(c.b) << 8 | b(c.a);
         rgba(browser_core::theme::on_fill(packed(fill), packed(Self::surface())))
-    }
-    pub fn set_accent(color: u32) {
-        if update(|t| t.set_accent(color)) {
-            changed();
-        }
     }
     /// The start page backdrop to draw, today's fog from the theme until the core chooses.
     pub fn scene() -> Scene {
@@ -577,7 +576,6 @@ mod tests {
             "pub fn asleep() -> Rgba {\n        Self::muted()",
             "rgba(t.accent_text())",
             "rgba(t.selected)",
-            "set_accent(color)",
             "t.accent & 0xffffff00 | 0x47",
             "rgb(0xf4f9fd)",
             "shadow(0.18, y * 3., blur * 3.), shadow(0.28, y, blur), shadow(0.25, 1., 2.)",
@@ -629,7 +627,7 @@ mod tests {
             }
             assert!(contrast(hex(Secure::success()), hex(bg)) >= 3.);
         }
-        Theme::set_accent(0x0a7aff);
+        Theme::set_tokens(Tokens::LIGHT.with_accent(0x0a7aff), Scheme::Light, Some("Inter".into()));
         assert_eq!((hex(Theme::accent()), hex(Theme::selected()), hex(Theme::accent_soft())), (0x0a7affff, Tokens::LIGHT.selected, 0x0a7aff47));
         assert_eq!(Theme::search_effect().colors(), [0x0a7affff], "before the core chooses, the theme's effect in the accent");
         Theme::set_search_effect(Effect::Glow.into());
@@ -648,5 +646,42 @@ mod tests {
         assert_eq!((control_radius(&Tokens::DARK, 26.), control_radius(&Tokens::LIGHT, 44.)), (13., 22.));
         let square = Tokens { control_radius: 8., ..Tokens::DARK };
         assert_eq!((control_radius(&square, 26.), control_radius(&square, 10.)), (8., 5.));
+    }
+
+    #[test]
+    fn every_placeholder_takes_the_checked_faint_colour() {
+        fn rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).unwrap().map(Result::unwrap) {
+                let path = entry.path();
+                if path.is_dir() {
+                    rust_files(&path, out);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    out.push(path);
+                }
+            }
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut files = Vec::new();
+        for dir in ["nsh-shared/src", "linux/src", "mobile/app/src"] {
+            rust_files(&root.join(dir), &mut files);
+        }
+        let mut seen = 0;
+        for file in files {
+            let source = std::fs::read_to_string(&file).unwrap();
+            for (ix, _) in source.match_indices(".placeholder(").filter(|(ix, _)| !source[..*ix].ends_with('"')) {
+                let bounds = [";", "fn ", ".placeholder("];
+                let start = bounds.iter().filter_map(|b| source[..ix].rfind(b).map(|at| at + b.len())).max().unwrap_or(0);
+                let end = bounds.iter().filter_map(|b| source[ix + 1..].find(b).map(|at| ix + 1 + at)).min().unwrap_or(source.len());
+                let chain = &source[start..end];
+                seen += 1;
+                assert!(
+                    chain.contains(".placeholder_color(Theme::faint)") || chain.contains(".placeholder_color(Secure::faint)"),
+                    "{}: {}",
+                    file.display(),
+                    &source[ix..end.min(ix + 80)]
+                );
+            }
+        }
+        assert!(seen > 10, "{seen}");
     }
 }

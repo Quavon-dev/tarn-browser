@@ -704,6 +704,7 @@ pub fn snippets_panel(ui: Ui) -> AnyElement {
         .value(move || query.get())
         .on_change(move |v: &str| query.set(v.to_owned()))
         .placeholder("Filter snippets")
+        .placeholder_color(Theme::faint)
         .label("Filter snippets")
         .auto_focus(true)
         .w_full()

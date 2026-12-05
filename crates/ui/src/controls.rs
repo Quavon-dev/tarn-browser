@@ -22,7 +22,7 @@ use crate::theme::{Elevation, ROW_HEIGHT, SYSTEM_FONT, Secure, TEXT, TEXT_LABEL,
 /// outline; where you type is sunken into a well. Liquid Glass draws its own rims instead.
 pub trait Depth: Styled + ParentElement + Sized {
     fn raised(self, radius: f32) -> Self {
-        if Theme::glass_on() { self } else { self.raised_in(radius, Theme::ring(), Theme::lit()) }
+        if Theme::glass_on() && !Theme::outlined() { self } else { self.raised_in(radius, Theme::ring(), Theme::lit()) }
     }
 
     /// `raised` with the edge and light given, with Liquid Glass on or off, such as the fixed

@@ -21,6 +21,20 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### Glass sidebar controls (2026-12-05)
+
+What it does: with the Glass style on, the sidebar's toolbar buttons and its address field are
+glass controls, as the pop-ups, buttons and segmented controls already are.
+Shared API: `tarn_nsh_shared::controls::glass_icon_button`, `tarn_nsh_shared::glass::behind`.
+Reference: `crates/app/src/toolbar.rs` (`Theme::glass_on`).
+
+- [x] macOS
+- [x] Windows
+- [ ] Linux — the sidebar's toolbar buttons and address field in `linux/src/ui.rs`
+- [ ] iOS — the Mac layout's toolbar in `mobile/app/src/ui/mac/toolbar.rs`, where only the spinning
+  reload button is glass; check its other buttons and the address capsule
+- [ ] Android — as iOS
+
 ### Gliding highlights on iPad and phone tabs (2026-12-04)
 
 What it does: the selected tab's highlight glides to the newly selected tab, its leading edge

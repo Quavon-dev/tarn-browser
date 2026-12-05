@@ -46,7 +46,7 @@ pub(crate) fn apply(core: &AppCore, system_light: bool) {
     let p = &shown.parsed;
     let can = if cfg!(target_os = "macos") { browser_core::theme::Backing::Blurred } else { browser_core::theme::Backing::Opaque };
     let look = browser_core::theme_library::look(&core.disk, shown, state.safe, can);
-    Theme::set_tokens(look.tokens, p.meta.scheme, p.font.clone());
+    Theme::set_tokens(browser_core::prefs::accented(look.tokens, &core.disk), p.meta.scheme, p.font.clone());
     Theme::set_frame(browser_core::frame::margin(&core.disk));
     let liquid = apply_glass(&core.disk);
     Theme::set_liquid_clear(browser_core::theme_library::LIQUID_CLEAR.on(&core.disk));
@@ -61,7 +61,6 @@ pub(crate) fn apply(core: &AppCore, system_light: bool) {
     BACKING.store(backing, Ordering::Relaxed);
     state.reached = look.transparency;
     state.glass = browser_core::theme_library::glass_on(&core.disk);
-    crate::prefs::apply_accent(&core.disk);
     let effect = browser_core::theme_library::search_effect(&core.disk, shown);
     Theme::set_search_effect(effect.style);
     Theme::set_scene(browser_core::theme_library::scene(&core.disk, shown));

@@ -164,6 +164,10 @@ impl Theme {
     pub fn glass_on() -> bool {
         Self::liquid().is_some() || Self::drawn_clearness().is_some()
     }
+    /// The edges of raised cards and controls are outlines Glass keeps (`Tokens::outlined`).
+    pub fn outlined() -> bool {
+        get(|t| t.outlined())
+    }
     /// The theme's surface, as strong as Liquid Glass is tinted.
     pub fn liquid_tint() -> Option<Rgba> {
         Theme::liquid_tint_of(Theme::surface())
@@ -315,14 +319,6 @@ impl Theme {
         let b = |v: f32| (v * 255.).round() as u32;
         let packed = |c: Rgba| b(c.r) << 24 | b(c.g) << 16 | b(c.b) << 8 | b(c.a);
         rgba(browser_core::theme::on_fill(packed(fill), packed(Self::surface())))
-    }
-    /// Replaces the theme's accent with `color` (`0xRRGGBB`), the user's pick in Settings.
-    pub fn set_accent(color: u32) {
-        let mut tokens = TOKENS.write().unwrap_or_else(PoisonError::into_inner);
-        tokens.set_accent(color);
-        ACCENT_TEXT.store(tokens.accent_text(), Ordering::Relaxed);
-        drop(tokens);
-        GENERATION.fetch_add(1, Ordering::Relaxed);
     }
     /// The search bar effect to draw, `browser_core::theme_library::search_effect`.
     pub fn search_effect() -> Style {
@@ -574,7 +570,7 @@ mod tests {
         Theme::set_tokens(Tokens::LIGHT, Scheme::Light, Some("Inter".into()));
         assert_eq!(Theme::font(), "Inter");
         readable();
-        Theme::set_accent(0x0a7aff);
+        Theme::set_tokens(Tokens::LIGHT.with_accent(0x0a7aff), Scheme::Light, Some("Inter".into()));
         assert_eq!(hex(Theme::accent()), 0x0a7affff);
         assert_eq!(hex(Theme::selected()), Tokens::LIGHT.selected, "a picked accent leaves the selection fill to the theme");
         Theme::set_tokens(Tokens::DARK, Scheme::Dark, None);

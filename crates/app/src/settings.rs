@@ -690,7 +690,7 @@ impl SettingsWindow {
                     let head = fold_head(info.title, glyph, summary.unwrap_or_else(|| info.summary.to_owned()), content.is_some(), first, last)
                         .anchor_scroll(anchor)
                         .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(fold, cx)));
-                    opened.extend(content);
+                    opened.push((heads.len() + 1, content));
                     head.into_any_element()
                 }
                 FoldRow::Row(row) => row(first).when(last, last_row).into_any_element(),
@@ -711,7 +711,12 @@ impl SettingsWindow {
                     .into_any_element(),
             );
         }
-        div().pt_2().child(group().children(heads)).children(opened.into_iter().map(|c| div().pl_3().child(c)))
+        for (at, content) in opened.into_iter().rev() {
+            if let Some(c) = content {
+                heads.insert(at, div().p_3().child(c).into_any_element());
+            }
+        }
+        div().pt_2().child(group().children(heads))
     }
 
     fn found(&self, cx: &App) -> Vec<layout::Hit> {

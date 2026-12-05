@@ -124,8 +124,8 @@ impl Tokens {
         well_edge: 0x00000073,
         ring: 0x00000059,
         text: 0xe8eef5ff,
-        muted: 0xc8d3e0b8,
-        faint: 0xc8d3e0a6,
+        muted: 0xc8d3e0cc,
+        faint: 0xc8d3e0c2,
         accent: 0x336ccdff,
         fog: [0x22344aff, 0x46678cff, 0xdfe8f2ff, 0x8fb3dfff],
         radius: [6., 9., 12., 14., 12., 16.],
@@ -1139,14 +1139,16 @@ fn text_slot<'a>(t: &'a mut Tokens, name: &str) -> &'a mut u32 {
 }
 
 /// `fg` itself when it reaches `floor` on every one of `backgrounds`, else the first step towards
-/// white, then towards black, that does; text alpha stays at least 0.6.
+/// white, then towards black, that does; text alpha starts at least 0.6 and moves to opaque with
+/// the colour.
 fn readable(fg: u32, backgrounds: &[u32], floor: f32) -> Option<u32> {
     let passes = |c: u32| backgrounds.iter().all(|bg| contrast(c, *bg) >= floor);
+    let alpha = (fg & 0xff).max(153);
     let toward = |target: u32| {
         (1..=20).map(move |step| {
             let k = step as f32 / 20.;
             let mix = |shift: u32| ((fg >> shift & 0xff) as f32 * (1. - k) + (target >> shift & 0xff) as f32 * k).round() as u32;
-            (mix(24) << 24) | (mix(16) << 16) | (mix(8) << 8) | (fg & 0xff).max(153)
+            (mix(24) << 24) | (mix(16) << 16) | (mix(8) << 8) | (alpha as f32 + (255 - alpha) as f32 * k).round() as u32
         })
     };
     std::iter::once(fg).chain(toward(0xffffff00)).chain(toward(0)).find(|c| passes(*c))
@@ -1160,10 +1162,19 @@ pub(crate) fn accent_selection(accent: u32) -> u32 {
 }
 
 impl Tokens {
-    /// Replaces the accent with `rgb` (`0xRRGGBB`), the user's pick; a selection fill taken from
-    /// the old accent follows it.
-    pub fn set_accent(&mut self, rgb: u32) {
-        self.replace_accent(rgb << 8 | 0xff);
+    /// The theme's tokens with `rgb` (`0xRRGGBB`), the user's pick, as the accent. A selection
+    /// fill taken from the theme's accent follows it while the row text, moved as the contrast
+    /// check moves it, stays readable on it; otherwise the selection and text stay the theme's.
+    pub fn with_accent(&self, rgb: u32) -> Tokens {
+        let accent = rgb << 8 | 0xff;
+        let mut t = *self;
+        t.replace_accent(accent);
+        let rows = FLOORS.into_iter().try_for_each(|(name, floor)| {
+            let backgrounds = t.backgrounds_for();
+            let slot = text_slot(&mut t, name);
+            readable(*slot, &backgrounds, floor).map(|c| *slot = c)
+        });
+        if rows.is_some() { t } else { Tokens { accent, ..*self } }
     }
 
     fn replace_accent(&mut self, accent: u32) {
@@ -1176,14 +1187,36 @@ impl Tokens {
     /// Every background text sits on: opaque over the backdrop, or, in the Glass design, over the
     /// backdrop over a white and a black desktop.
     fn text_backgrounds(&self) -> Vec<u32> {
-        let plain = if self.see_through {
-            self.text_backgrounds_over_desktops()
-        } else {
-            let base = self.backdrop.from | 0xff;
-            self.layers().iter().map(|bg| over(*bg, base)).collect()
-        };
+        let plain = self.plain_backgrounds(&self.layers());
         let wells: Vec<u32> = plain.iter().map(|bg| over(self.well, *bg)).collect();
         [plain, wells].concat()
+    }
+
+    /// The backgrounds text sits on, also under the selected, hover and pressed fills of the
+    /// sidebar, the backdrop, pop-ups (`surface`) and settings rows (`panel_row` on `panel`).
+    fn backgrounds_for(&self) -> Vec<u32> {
+        let all = self.text_backgrounds();
+        let rows = self.row_backgrounds();
+        let filled = [self.selected, self.hover, self.pressed].into_iter().flat_map(|f| rows.iter().map(move |bg| over(f, *bg)));
+        all.into_iter().chain(filled).collect()
+    }
+
+    fn row_backgrounds(&self) -> Vec<u32> {
+        let panels = self.plain_backgrounds(&[self.panel]);
+        let settings = panels.iter().map(|p| over(self.panel_row, *p));
+        self.plain_backgrounds(&[self.panel, self.surface, self.sidebar.from, self.sidebar.to, self.backdrop.from, self.backdrop.to])
+            .into_iter()
+            .chain(settings)
+            .collect()
+    }
+
+    fn plain_backgrounds(&self, layers: &[u32]) -> Vec<u32> {
+        if self.see_through {
+            self.text_backgrounds_over_desktops(layers)
+        } else {
+            let base = self.backdrop.from | 0xff;
+            layers.iter().map(|bg| over(*bg, base)).collect()
+        }
     }
 
     /// The sidebar as Classic draws it, for a card over the page, where nothing may show through.
@@ -1197,16 +1230,23 @@ impl Tokens {
     }
 
     /// Over a desktop, plus the opaque sidebar a card over the page paints.
-    fn text_backgrounds_over_desktops(&self) -> Vec<u32> {
+    fn text_backgrounds_over_desktops(&self, layers: &[u32]) -> Vec<u32> {
         let desktops = [0xffffffff, 0x000000ff];
-        let layers = self.layers();
         let ends = [self.backdrop.from, self.backdrop.to];
         let mut bases: Vec<u32> = ends.iter().map(|e| e | 0xff).chain(ends.iter().flat_map(|e| desktops.iter().map(move |d| over(*e, *d)))).collect();
         bases.sort_unstable();
         bases.dedup();
         let card = self.sidebar_card();
         let cards = [card.from, card.to];
-        bases.iter().copied().chain(bases.iter().flat_map(|base| layers.map(|bg| over(bg, *base)))).chain(cards).collect()
+        bases.iter().copied().chain(bases.iter().flat_map(|base| layers.iter().map(|bg| over(*bg, *base)))).chain(cards).collect()
+    }
+
+    /// Whether the edge of a raised card or control is an outline in its own right, at least 3:1
+    /// against the rows it frames (`panel_row` on `panel`, over a white and a black desktop), as
+    /// in High Contrast; Glass keeps such edges as they are. It reads no colour `glass` changes,
+    /// so the answer is the same before and after it.
+    pub fn outlined(&self) -> bool {
+        [0xffffffff, 0x000000ff].into_iter().all(|desktop| contrast(self.ring, over(self.panel_row, over(self.panel, desktop))) >= 3.)
     }
 
     /// The accent where it is text or a focus ring: the accent itself while it keeps
@@ -1320,14 +1360,13 @@ pub fn tinted(base: &Tokens, colours: [u32; 2], intensity: u8, angle: f32, schem
     };
     let (a, b) = (shade(colours[0]), shade(colours[1]));
     let glow = toward(colours[0] << 8 | 0xff, 0xffffffff, 0.45);
-    let mut t = *base;
-    t.set_accent(colours[0]);
+    let follows_accent = base.selected == accent_selection(base.accent);
+    let mut t = Tokens { accent: colours[0] << 8 | 0xff, ..*base };
     t.backdrop = Gradient { angle, from: toward(base.backdrop.from, a, k), to: toward(base.backdrop.to, b, k) };
     t.sidebar = Gradient { angle, from: toward(base.sidebar.from, a, k * 0.9), to: toward(base.sidebar.to, b, k * 0.9) };
     for slot in [&mut t.surface, &mut t.page, &mut t.panel, &mut t.panel_nav, &mut t.panel_row] {
         *slot = toward(*slot, a, k * 0.5);
     }
-    let follows_accent = t.selected == accent_selection(t.accent);
     for slot in [
         &mut t.sidebar_edge,
         &mut t.surface_edge,
@@ -1359,8 +1398,10 @@ pub fn glass(tokens: &Tokens, glass: Glass, can: Backing) -> (Tokens, Backing, u
     if glass.corners == Corners::Square {
         t.control_radius = t.control_radius.min(t.radius[0]);
     }
-    for edge in [&mut t.sidebar_edge, &mut t.surface_edge, &mut t.hairline, &mut t.separator] {
-        *edge = soften(*edge);
+    if !t.outlined() {
+        for edge in [&mut t.sidebar_edge, &mut t.surface_edge, &mut t.hairline, &mut t.separator] {
+            *edge = soften(*edge);
+        }
     }
     t.shadow = (t.shadow * 1.15).min(1.5);
     if can == Backing::Opaque {
@@ -1375,12 +1416,12 @@ pub fn glass(tokens: &Tokens, glass: Glass, can: Backing) -> (Tokens, Backing, u
         let (from, to) = (over(t.backdrop.from, 0x000000ff), over(t.backdrop.to, 0x000000ff));
         c.backdrop = Gradient { from: fade(from, from, backdrop), to: fade(to, to, backdrop), ..t.backdrop };
         c.sidebar = Gradient { from: fade(t.sidebar.from, from, sidebar), to: fade(t.sidebar.to, to, sidebar), ..t.sidebar };
-        let backgrounds = c.text_backgrounds();
         let readable_text = FLOORS.iter().try_for_each(|(name, floor)| {
+            let backgrounds = c.backgrounds_for();
             let slot = text_slot(&mut c, name);
             readable(*slot, &backgrounds, *floor).map(|r| *slot = r)
         });
-        if readable_text.is_some() && readable(c.accent | 0xff, &backgrounds, ACCENT_TEXT_FLOOR).is_some() {
+        if readable_text.is_some() && readable(c.accent | 0xff, &c.text_backgrounds(), ACCENT_TEXT_FLOOR).is_some() {
             let backing = if glass.blur && can == Backing::Blurred { Backing::Blurred } else { Backing::Clear };
             return (c, backing, percent);
         }
@@ -1442,9 +1483,9 @@ pub fn drawn_glass(t: &Tokens, clearness: u8, behind: Behind) -> DrawnGlass {
 /// it sits on. When no colour can (light and dark backgrounds mixed), the text and background
 /// colours go back to the scheme's defaults. Returns what it changed.
 fn enforce_contrast(t: &mut Tokens, scheme: Scheme) -> Vec<String> {
-    let backgrounds = t.text_backgrounds();
     let mut adjusted = Vec::new();
     for (name, floor) in FLOORS {
+        let backgrounds = t.backgrounds_for();
         let slot = text_slot(t, name);
         let original = *slot;
         match readable(original, &backgrounds, floor) {
@@ -1458,7 +1499,7 @@ fn enforce_contrast(t: &mut Tokens, scheme: Scheme) -> Vec<String> {
                 (t.page, t.panel, t.panel_nav, t.panel_row, t.surface, t.sidebar, t.backdrop) =
                     (d.page, d.panel, d.panel_nav, d.panel_row, d.surface, d.sidebar, d.backdrop);
                 (t.text, t.muted, t.space_label, t.faint) = (d.text, d.muted, d.space_label, d.faint);
-                (t.well, t.well_edge) = (d.well, d.well_edge);
+                (t.well, t.well_edge, t.selected, t.hover, t.pressed) = (d.well, d.well_edge, d.selected, d.hover, d.pressed);
                 return vec!["text and backgrounds".to_owned()];
             }
         }
@@ -1902,7 +1943,8 @@ mod tests {
     fn built_in_themes_parse_cleanly_and_tarn_is_todays_look() {
         for (id, css) in BUILT_IN.iter().chain(&RETIRED) {
             let p = parse(css, Source::BuiltIn).unwrap();
-            assert!(p.warnings.is_empty() && p.adjusted.is_empty(), "{id}: {:?} {:?}", p.warnings, p.adjusted);
+            let lifted: &[&str] = if RETIRED.iter().any(|(r, _)| r == id) { &["faint"] } else { &[] };
+            assert!(p.warnings.is_empty() && p.adjusted == lifted, "{id}: {:?} {:?}", p.warnings, p.adjusted);
             assert!(!p.meta.name.is_empty(), "{id}");
             assert!(contrast(0xf4f9fdff, p.tokens.accent) >= 4.5, "white on the accent of {id}");
         }
@@ -1926,11 +1968,9 @@ mod tests {
     fn a_theme_without_a_selection_fill_keeps_its_accent_tint() {
         let red = parse(":root { --tarn-accent: #c0392b; }", Source::Unverified).unwrap().tokens;
         assert_eq!(red.selected, 0xc0392b52);
-        let mut picked = red;
-        picked.set_accent(0x0a7aff);
+        let picked = red.with_accent(0x0a7aff);
         assert_eq!((picked.accent, picked.selected), (0x0a7affff, 0x0a7aff52));
-        let mut slate = Tokens::DARK;
-        slate.set_accent(0x0a7aff);
+        let slate = Tokens::DARK.with_accent(0x0a7aff);
         assert_eq!(slate.selected, Tokens::DARK.selected);
         for (id, css) in RETIRED {
             let t = parse(css, Source::Official).unwrap().tokens;
@@ -1987,9 +2027,9 @@ mod tests {
 
     #[test]
     fn a_selection_fill_never_hides_the_row_it_marks() {
-        let t = parse(":root { --tarn-selected: #e8eef5; }", Source::Unverified).unwrap().tokens;
+        let t = parse(":root { --tarn-surface: #121820; --tarn-selected: #e8eef5; }", Source::Unverified).unwrap().tokens;
         assert_eq!(t.selected, 0xe8eef566);
-        let t = parse(":root { --tarn-selected: #e8eef533; }", Source::Unverified).unwrap().tokens;
+        let t = parse(":root { --tarn-surface: #121820; --tarn-selected: #e8eef533; }", Source::Unverified).unwrap().tokens;
         assert_eq!(t.selected, 0xe8eef533);
     }
 
@@ -1999,10 +2039,9 @@ mod tests {
         assert_ne!(t.selected, Tokens::DARK.selected);
         assert_eq!(t.accent, 0xc0392bff);
         let lake = parse(BUILT_IN[3].1, Source::BuiltIn).unwrap().tokens;
-        let mut t = tinted(&lake, [0xc0392b, 0x8e44ad], 100, 160., Scheme::Dark);
+        let t = tinted(&lake, [0xc0392b, 0x8e44ad], 100, 160., Scheme::Dark);
         assert_eq!(t.selected, 0xc0392b52);
-        t.set_accent(0x0a7aff);
-        assert_eq!(t.selected, 0x0a7aff52, "a tinted theme selecting in its accent follows a picked one");
+        assert_eq!(t.with_accent(0x0a7aff).selected, 0x0a7aff52, "a tinted theme selecting in its accent follows a picked one");
     }
 
     #[test]
@@ -2074,18 +2113,59 @@ mod tests {
                     }
                     assert!(t.see_through, "{id}");
                     assert_eq!(backing, if blur && can == Backing::Blurred { Backing::Blurred } else { Backing::Clear });
-                    let backgrounds = t.text_backgrounds();
                     for (name, floor) in FLOORS {
+                        let backgrounds = t.backgrounds_for();
                         let text = *text_slot(&mut t, name);
                         for bg in &backgrounds {
                             assert!(contrast(text, *bg) >= floor, "{id} {name} on {bg:08x} at {effective}");
                         }
                     }
+                    let backgrounds = t.text_backgrounds();
                     for bg in &backgrounds {
                         assert!(contrast(t.accent_text(), *bg) >= ACCENT_TEXT_FLOOR, "{id} accent on {bg:08x}");
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn glass_keeps_high_contrast_outlines() {
+        let outlined: Vec<&str> = BUILT_IN.iter().filter(|(_, css)| parse(css, Source::BuiltIn).unwrap().tokens.outlined()).map(|(id, _)| *id).collect();
+        assert_eq!(outlined, ["high-contrast"]);
+        let hc = parse(BUILT_IN.iter().find(|(id, _)| *id == "high-contrast").unwrap().1, Source::BuiltIn).unwrap().tokens;
+        for can in [Backing::Opaque, Backing::Clear, Backing::Blurred] {
+            let (t, ..) = glass(&hc, Glass::default(), can);
+            assert_eq!(
+                (t.ring, t.hairline, t.separator, t.surface_edge, t.sidebar_edge),
+                (hc.ring, hc.hairline, hc.separator, hc.surface_edge, hc.sidebar_edge)
+            );
+            assert!(t.outlined());
+        }
+    }
+
+    #[test]
+    fn outlines_are_decided_the_same_before_and_after_glass() {
+        let translucent = ":root { --tarn-backdrop: #30303040; --tarn-panel-row: #ffffff20; --tarn-ring: #808080; }";
+        let themes = BUILT_IN.iter().map(|(_, css)| *css).chain([translucent]);
+        for css in themes {
+            let t = parse(css, Source::Yours).unwrap().tokens;
+            for can in [Backing::Opaque, Backing::Clear, Backing::Blurred] {
+                assert_eq!(glass(&t, Glass::default(), can).0.outlined(), t.outlined(), "{css}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_picked_accent_keeps_the_selected_row_readable() {
+        let theme = parse(":root { --tarn-accent: #3070c0; --tarn-text: #b0b0b0; }", Source::Yours).unwrap().tokens;
+        assert_eq!(theme.selected, accent_selection(theme.accent));
+        let mut t = theme.with_accent(0xffffff);
+        assert_eq!(t.selected, accent_selection(0xffffffff));
+        for (name, floor) in FLOORS {
+            let backgrounds = t.backgrounds_for();
+            let text = *text_slot(&mut t, name);
+            assert!(backgrounds.iter().all(|bg| contrast(text, *bg) >= floor), "{name} {text:08x}");
         }
     }
 
@@ -2440,6 +2520,102 @@ mod tests {
         }
         let light = parse("@tarn-theme { scheme: light } :root { --tarn-text: #eeeeee }", Source::Yours).unwrap();
         assert!(contrast(light.tokens.text, light.tokens.page) >= 4.5 && luminance(light.tokens.text) < 0.2, "darkened on light");
+    }
+
+    #[test]
+    fn text_stays_readable_on_the_selected_and_hover_fills() {
+        let css = ":root { --tarn-sidebar: #4a1670; --tarn-backdrop: #4a1670; --tarn-text: #523070; --tarn-muted: #4d2a6a; }";
+        let t = parse(css, Source::Yours).unwrap().tokens;
+        for fill in [t.selected, t.hover] {
+            for bg in [t.sidebar.from, t.sidebar.to, t.backdrop.from, t.panel, over(t.panel_row, t.panel | 0xff)] {
+                let under = over(fill, bg);
+                assert!(contrast(t.text, under) >= 4.5 && contrast(t.space_label, under) >= 3., "{:08x} on {under:08x}", t.text);
+            }
+        }
+    }
+
+    fn row_misses(t: &Tokens) -> Vec<String> {
+        let base = t.backdrop.from | 0xff;
+        let plain = [t.sidebar.from, t.sidebar.to, t.backdrop.from, t.backdrop.to, t.panel, t.surface].map(|bg| over(bg, base));
+        let rows = plain.into_iter().chain([over(t.panel_row, over(t.panel, base))]);
+        let under: Vec<u32> = rows.flat_map(|bg| [bg, over(t.selected, bg), over(t.hover, bg), over(t.pressed, bg)]).collect();
+        let roles = [("text", t.text, 4.5), ("muted", t.muted, 4.5), ("placeholder", t.faint, 4.5), ("space-label", t.space_label, 3.)];
+        roles
+            .into_iter()
+            .flat_map(|(name, fg, floor)| {
+                under.iter().filter(move |bg| contrast(fg, **bg) < floor).map(move |bg| format!("{name} {:.2} on {bg:08x}", contrast(fg, *bg)))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_built_in_theme_as_written_reads_on_every_row_and_pop_up() {
+        let misses: Vec<String> = BUILT_IN
+            .iter()
+            .flat_map(|(id, css)| row_misses(&parse_as_written(css, Source::BuiltIn).unwrap().tokens).into_iter().map(move |m| format!("{id}: {m}")))
+            .collect();
+        assert_eq!(misses, Vec::<String>::new());
+    }
+
+    #[test]
+    fn muted_and_placeholder_text_stay_readable_on_row_fills_and_pop_ups() {
+        let css = ":root { --tarn-surface: #3a3a3a; --tarn-selected: #ffffff40; --tarn-hover: #ffffff30; --tarn-pressed: #ffffff40; \
+                   --tarn-text: #ffffff; --tarn-space-label: #ffffff; --tarn-muted: #b0b0b0; --tarn-faint: #a8a8a8; }";
+        let p = parse(css, Source::Yours).unwrap();
+        assert_eq!(p.adjusted, ["muted", "faint"]);
+        assert_eq!(row_misses(&p.tokens), Vec::<String>::new());
+    }
+
+    #[test]
+    fn text_stays_readable_on_a_pressed_row() {
+        let css = ":root { --tarn-panel: #202020; --tarn-panel-row: #303030; --tarn-pressed: #ffffff40; --tarn-text: #c0c0c0; --tarn-space-label: #909090; }";
+        let p = parse(css, Source::Yours).unwrap();
+        let t = p.tokens;
+        assert_eq!(t.pressed, 0xffffff40);
+        for bg in [t.sidebar.from, t.backdrop.from, over(t.panel_row, t.panel | 0xff)] {
+            let row = over(t.pressed, bg);
+            assert!(contrast(t.text, row) >= 4.5 && contrast(t.space_label, row) >= 3., "{:08x} on {row:08x}", t.text);
+        }
+    }
+
+    #[test]
+    fn the_fallback_also_resets_the_pressed_fill() {
+        let p = parse(":root { --tarn-panel-row: #303030; --tarn-pressed: #ffffff59; }", Source::Yours).unwrap();
+        assert_eq!(p.adjusted, ["text and backgrounds"]);
+        let t = p.tokens;
+        let row = over(t.pressed, over(t.panel_row, t.panel | 0xff));
+        assert!(contrast(t.text, row) >= 4.5, "{:08x} on {row:08x}", t.text);
+    }
+
+    const REFUSES_PALE: &str = ":root { --tarn-accent: #202020; --tarn-sidebar: #626262; --tarn-backdrop: #626262; --tarn-text: #ffffff; \
+                                --tarn-space-label: #ffffff; --tarn-muted: #ffffff; --tarn-faint: #ffffff; }";
+
+    #[test]
+    fn a_refused_accent_leaves_the_selection_following_later_picks() {
+        let theme = parse(REFUSES_PALE, Source::Yours).unwrap().tokens;
+        assert_eq!(theme.selected, accent_selection(theme.accent));
+        let refused = theme.with_accent(0xffffff);
+        assert_eq!(refused, Tokens { accent: 0xffffffff, ..theme }, "white text cannot be read on a white selection here");
+        assert_eq!(theme.with_accent(0x0a7aff).selected, accent_selection(0x0a7affff));
+        let tint = tinted(&theme, [0xffffff, 0xffffff], 0, 160., Scheme::Dark);
+        assert_eq!(tint.selected, accent_selection(0xffffffff), "a tint selects in its colour; parsing it checks what is drawn");
+    }
+
+    #[test]
+    fn text_moved_for_one_accent_returns_for_the_next() {
+        let theme =
+            parse(":root { --tarn-accent: #202020; --tarn-sidebar: #4a4a4a; --tarn-backdrop: #4a4a4a; --tarn-text: #d8d8d8; }", Source::Yours).unwrap().tokens;
+        let moved = theme.with_accent(0x8c8c8c);
+        assert_ne!(moved.text, theme.text);
+        assert_eq!(theme.with_accent(0x202020).text, theme.text);
+    }
+
+    #[test]
+    fn text_stays_readable_on_a_hovered_settings_row() {
+        let css = ":root { --tarn-panel: #202020; --tarn-panel-row: #6e6e6e; --tarn-hover: #ffffff4d; --tarn-text: #ffffff; --tarn-muted: #ffffff; --tarn-faint: #ffffff; --tarn-space-label: #ffffff; }";
+        let t = parse(css, Source::Yours).unwrap().tokens;
+        let row = over(t.hover, over(t.panel_row, t.panel | 0xff));
+        assert!(contrast(t.text, row) >= 4.5, "{:08x} on {row:08x}", t.text);
     }
 
     #[test]

@@ -852,6 +852,7 @@ fn github_row<H: Host>(pane: Pane<H>) -> View {
         .auto_capitalize(AutoCapitalize::None)
         .auto_correct(false)
         .placeholder("owner/repository")
+        .placeholder_color(Theme::faint)
         .label("GitHub repository")
         .min_w(px(180.))
         .flex_1()

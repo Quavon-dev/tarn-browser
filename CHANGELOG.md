@@ -419,6 +419,21 @@ All notable changes to Tarn are documented in this file. The format is based on
   within seconds too, and also syncs each time Tarn comes back to the foreground. On macOS,
   Settings › Sync now finds Google Drive's My Drive under the name your system's language gives
   it, when it is the only folder Google Drive shows there; on Windows it also offers iCloud Drive.
+- A theme or a picked accent can no longer make the selected, hovered or pressed tab, space or
+  settings row hard to read: Tarn also checks its title and the space name there, over the
+  sidebar, the window's backdrop and a settings row on its panel, and lightens or darkens them
+  until the title reaches 4.5:1 and the space name 3:1, on every client. A picked accent now
+  recolours a selection taken from the theme's accent on Linux, iOS and Android too.
+- Secondary text, placeholders and the shortcuts and details in menus and pop-ups stay readable on
+  a selected, hovered or pressed row and in pop-ups too: Tarn now checks them there at 4.5:1, as it
+  does text. The Tarn, Lake and Lake Light themes draw secondary text and placeholders slightly
+  brighter (darker in Lake Light) to reach it. On Linux, iOS and Android every text field's
+  placeholder now uses the theme's placeholder colour instead of half-transparent text or the
+  system grey.
+- High Contrast keeps its white outlines around groups, cards, buttons and the start page's search
+  card with the Glass style on, on every client.
+- In Settings, an open section under More, such as Themes, shows its content right below its
+  heading instead of after every other section, on every client.
 - On Linux, a finished download of a file that can run code shows a warning until you dismiss it,
   Settings › Protection › Connections Tarn makes lists every connection with its switch, as on the
   other desktop clients, Ctrl+Shift+A opens the Library and Ctrl+M minimises the window.
