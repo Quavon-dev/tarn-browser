@@ -444,17 +444,24 @@ impl Browser {
 
     /// The floating sidebar steps aside and the field takes the keyboard, on the start page too.
     pub fn new_tab_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let replaced = self.model.active.filter(|_| self.pref(Pref::NewTabStartPage) && !self.overlay_open() && !self.inline_editing());
-        if replaced.is_some() {
-            if let Some(view) = self.active_view() {
-                view.set_visible(false);
+        let committed = self.model.active.and_then(|k| self.tab_url(k)).unwrap_or_default();
+        let pending = self.model.active.and_then(|k| self.pages.get(&k)?.retry.as_ref().map(|u| u.to_string()));
+        if self.model.new_tab_reuses(&committed, pending.as_deref(), &self.splits).is_some() {
+            self.open_command(CommandMode::Current, window, cx);
+            self.command.update(cx, |input, cx| input.set_text(String::new(), cx));
+        } else {
+            let replaced = self.model.active.filter(|_| self.pref(Pref::NewTabStartPage) && !self.overlay_open() && !self.inline_editing());
+            if replaced.is_some() {
+                if let Some(view) = self.active_view() {
+                    view.set_visible(false);
+                }
+                self.model.active = None;
             }
-            self.model.active = None;
-        }
-        // Before the sidebar closes, so a click in it still hands the field to the main window.
-        self.open_command(CommandMode::NewTab, window, cx);
-        if replaced.is_some() {
-            self.launcher_from = replaced;
+            // Before the sidebar closes, so a click in it still hands the field to the main window.
+            self.open_command(CommandMode::NewTab, window, cx);
+            if replaced.is_some() {
+                self.launcher_from = replaced;
+            }
         }
         if self.peek.window.is_some() {
             self.close_peek(cx);

@@ -181,13 +181,19 @@ fn the_phone_shell_opens_tabs_spaces_and_settings() {
     app.wait_for("label:Ads: Off").unwrap();
     app.press("label:Done").unwrap();
 
-    app.press("label:Menu").unwrap();
-    app.wait_for("label:Find in Page").unwrap();
-    app.press("label:More").unwrap();
-    app.press("New Tab >> nth=0").unwrap();
-    app.wait_for("label:Cancel").unwrap();
-    app.type_text("id:address", "example.org").unwrap();
-    app.submit("id:address").unwrap();
+    for address in ["example.com", "example.org"] {
+        app.press("label:Menu").unwrap();
+        app.wait_for("label:Find in Page").unwrap();
+        app.press("label:More").unwrap();
+        app.press("New Tab >> nth=0").unwrap();
+        app.wait_for("label:Cancel").unwrap();
+        app.type_text("id:address", address).unwrap();
+        app.submit("id:address").unwrap();
+        app.wait_for(&format!("label:Address: {address}")).unwrap();
+        if address == "example.com" {
+            assert!(app.screen().matches("label:Tabs 1").unwrap(), "New Tab on the space's blank tab loads the address there");
+        }
+    }
     app.wait_for("label:Tabs 2").unwrap();
     app.wait_for("label:Shield: Strict").unwrap();
     tab_list(&mut app, "Tabs 2", "example.org");

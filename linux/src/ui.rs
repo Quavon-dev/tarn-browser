@@ -592,6 +592,11 @@ fn act_moving(ui: Ui, f: impl FnOnce(&mut Browser)) {
 }
 
 fn new_tab(ui: Ui) {
+    open_new_tab(ui, read(ui, Browser::new_tab_reuses).unwrap_or(false));
+}
+
+/// Opens the new-tab card or a new tab, or with `reuse` the current blank tab's address field.
+fn open_new_tab(ui: Ui, reuse: bool) {
     ui.panel.set(Panel::None);
     if !read(ui, |b| b.pref(browser_core::prefs::NEW_TAB_START_PAGE)).unwrap_or(true) {
         if ui.find_tabs.get_untracked() {
@@ -604,13 +609,15 @@ fn new_tab(ui: Ui) {
         ui.picked.set(0);
         ui.suggest.set(Vec::new());
         fill_sections(ui);
-        ui.new_tab_card.set(true);
+        ui.new_tab_card.set(!reuse);
         return;
     }
-    animate_next(POP);
-    act(ui, |b| {
-        b.new_tab(START_URL);
-    });
+    if !reuse {
+        animate_next(POP);
+        act(ui, |b| {
+            b.new_tab(START_URL);
+        });
+    }
     ui.command.set(String::new());
     ui.command_ref.focus();
 }

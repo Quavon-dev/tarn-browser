@@ -30,7 +30,7 @@ pub(super) fn new_group(ui: Ui, tab: Option<TabKey>) {
 /// Opens a new tab in group `id`, its address field focused as for any new tab.
 fn new_tab_in(ui: Ui, id: Id) {
     let before = read(ui, |b| b.model.active).flatten();
-    super::new_tab(ui);
+    super::open_new_tab(ui, false);
     act(ui, |b| {
         if let Some(key) = b.model.active.filter(|k| Some(*k) != before) {
             b.set_tab_group(key, Some(id));
