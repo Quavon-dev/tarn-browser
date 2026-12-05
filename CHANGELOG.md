@@ -408,6 +408,9 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- On Linux, the Keyboard Shortcuts sheet (Ctrl+/) lists every shortcut again; it showed only its
+  heading.
+
 - On Linux, Tab moves through the first-run tour's tiles and buttons with a focus ring, and Space
   picks the focused one; before, the keys went to the blank page behind the tour.
 

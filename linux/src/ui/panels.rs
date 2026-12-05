@@ -945,6 +945,7 @@ fn shortcuts_panel(ui: Ui) -> AnyElement {
     let sheet = element_ref();
     super::peek::later(ui, std::time::Duration::ZERO, move || sheet.focus());
     popover()
+        .flex_1()
         .child(heading(ui, title("Keyboard Shortcuts")))
         .child(scroll().flex_1().focusable(true).element_ref(&sheet).child(view().flex_row().flex_wrap().gap_6().children(columns.collect::<Vec<_>>())))
         .into_element()
